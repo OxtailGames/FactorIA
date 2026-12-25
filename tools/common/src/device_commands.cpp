@@ -123,6 +123,9 @@ struct Bot {
         if (opt.speed != 1)
             throw CommandError("invalid_argument", "/speed: the game on a device plays at its own speed.",
                                "Leave speed out (or 1) with `device`.");
+        if (opt.net.clients > 0)
+            throw CommandError("invalid_argument", "/clients: with `device` the bot plays the one game on the device.",
+                               "Leave clients out, or leave `device` out to play several on this computer.");
         bool restart = false;
         if (const auto it = args.find("restart"); it != args.end()) {
             if (!it->is_boolean())

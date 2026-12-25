@@ -107,6 +107,10 @@ struct ExportOptions {
     // Vulkan backend (M77), so it is off; the other platforms ship no SPIR-V either way
     bool live = false;  // android, ios: the development app, with the live link to this computer (devices.deploy,
                         // docs/LIVE_EDITS.md). Never with release
+    bool server =
+        false;  // linux, windows, macos: a dedicated server in <out>/<slug>-<platform>-server/: a plain folder whose
+                // player starts with no window, graphics or sound, a console program on Windows; the pictures and
+                // sounds only a client needs are stand-ins (docs/EXPORTING.md, "A server of its own")
     bool allowDebugKey =
         false;  // android release without a keystore: sign with the debug key (fine to try on a device,
                 // Google Play rejects it) instead of failing
@@ -263,6 +267,7 @@ struct ExportReport {
     std::vector<std::string>
         builtinFonts;  // the built-in fonts that are files, not inside the player ("builtin:serif"), that the project
                        // names: shipped as builtin-fonts/<file>, with their licenses in FACTORIA_NOTICES.txt
+    Json server;  // a server's export: {standIns[], leftOut[], keptForSimulation[], savedBytes}; null for the others
     std::vector<std::string>
         pluginsLeftOut;  // allowMissingPlugins: the native plugins whose build for this platform was missing, so the
                          // export does not hold them (a warning names each); empty otherwise

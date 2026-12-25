@@ -289,11 +289,11 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
                 along = std::max(along, square(dot(w.point - fb.center, axes[2])));
                 across = std::max(across, square(dot(w.point - fb.center, axes[0])));
             }
-            const float kUp =
+            const float upDrag =
                 std::min(coefficient(hull.y), maxK / (1.0f + mass * along / pitch + mass * across / roll));
-            if (kUp > 0.0f) {
+            if (upDrag > 0.0f) {
                 const Vec3 spin = rb->angularVelocity * kDegToRad;
-                const float each = mass * kUp / float(fb.points.size());
+                const float each = mass * upDrag / float(fb.points.size());
                 for (const Wet& w : wet) {
                     const Vec3 v = rel + cross(spin, w.point - fb.center);
                     const Vec3 drag = axes[1] * (dot(v, axes[1]) * (-each * w.fraction));

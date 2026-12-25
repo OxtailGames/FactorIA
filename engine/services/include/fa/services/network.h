@@ -13,6 +13,7 @@
 //   - websocket.connect follows the same rules with wss:// in place of https:// and ws:// in place of http:// (check_ws_url).
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,18 @@ struct NetworkPolicy {
     std::vector<std::string>
         hosts;            // lower case, as written: "api.example.com", "*.example.com", "localhost", "127.0.0.1", "::1"
     std::string purpose;  // one sentence for the privacy notice; optional
+    bool lan = false;     // the game looks for players on the local network (fa/platform/net/lan.h)
+    std::string lanPurpose;       // ...and what an Apple system tells the player then; "" = the engine's sentence
+    bool lanIosMulticast = true;  // ...and an iOS export asks for Apple's multicast entitlement
+    // Client prediction (Networked.predict, docs/design/NETWORK_PREDICTION.md). Unset: where the script heap can be
+    // copied anyway (desktop). true: everywhere; false: nowhere.
+    std::optional<bool> prediction;
+    int predictionHistoryMB = 0;  // memory its history may take; 0 = the platform's default
+    std::string lobbies;          // "platform", "relay" or empty: relay when `relay` is set, else the platform
+    std::string relay;            // the developer's relay: "host:port", "ws://..." or "wss://..." (lobbies, game rooms)
+    bool webrtc = true;           // "webrtc": "auto" (true) lets web players' real-time data take a data channel
+    std::vector<std::string> iceServers;  // "stun:host:port" servers the developer chose; none by default
+    std::string migration = "off";        // who takes a match over when its host goes: "off", "known" or "full"
     bool declared() const { return !hosts.empty(); }
     // True when `host` (lower case, no port, IPv6 without brackets) is covered by an entry.
     bool allows(const std::string& host) const;

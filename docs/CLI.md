@@ -47,7 +47,7 @@ instead; an MCP client or an agent cannot write there, and keeps the linked fold
 ## Projects
 
 ### `factoria new <dir> [--template T] [--name NAME] [--id ID] [--force] [--json]`
-Creates a project (default template `2d-empty`; also `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d`, `diorama`). Writes `factoria.json`, a scene,
+Creates a project (default template `2d-empty`; also `2d-platformer`, `3d-empty`, `3d-racing`, `retro-2d`, `retro-3d`, `diorama`). Writes `factoria.json`, a scene,
 a script, a test, a project tool, `AGENTS.md` (the guide for AIs) and `CLAUDE.md` (the one line `@AGENTS.md`, which
 Claude Code imports; projects made earlier keep their own copy of the guide), `ENGINE_FEEDBACK.json`, `.mcp.json`
 and the real script typings `types/factoria.d.ts` (generated from the engine's script API, not a placeholder).
@@ -334,6 +334,13 @@ answers signed with the project's key, every grant written to `<data-dir>/grants
 project here) takes the id and the signing key from the key store; `--game-id` takes the key from `FACTORIA_PACK_SIGNING_SEED`
 (a server that never sees the project). `--config` is the server's `validator.json`. Everything about it, the limits and what it
 stores: [PLATFORM_VALIDATOR.md](platform/PLATFORM_VALIDATOR.md).
+
+### `factoria relay [--host ADDR] [--port N] [--web-port N | --no-web] [--token-env NAME | --token-file FILE] [--origins LIST] [--json]`
+Runs a relay (`net.serve_relay`) until Ctrl+C or SIGTERM: rooms by code for games whose host and players cannot reach
+each other, over UDP (7778) and WebSocket (7779, plain: put TLS in front for `wss://`). Listens on 127.0.0.1 unless
+`--host` says otherwise. Limits: `--max-rooms`, `--max-peers`, `--max-per-address`, `--max-kbytes`, `--idle-seconds`,
+`--trusted-proxies`. `FACTORIA_RELAY_TOKEN` is the token when neither flag names one. How to host it:
+[NETWORKING_REALTIME.md](NETWORKING_REALTIME.md#a-relay).
 
 ### `factoria session [project] [options]`
 A JSON-lines loop on ONE engine for AIs without MCP: read one request per stdin line, write one JSON answer per stdout

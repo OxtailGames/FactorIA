@@ -591,3 +591,41 @@ TEST_CASE("export steam: a pack without the plugin never requires Steam, and wri
     CHECK(staged_steam(left).is_null());
     CHECK_FALSE(has_warning(*l, "requireSteam not applied"));
 }
+
+TEST_CASE("export: a game with a predicted prefab turns network.prediction on in the pack, and false wins") {
+    const auto shipped = [](const Setup& s) {
+        auto r = export_project(s.options("linux", false));
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        auto j = parse_json(testing::read_all(s.tmp.sub("out/pack-test-linux/game/factoria.json")), "factoria.json");
+        REQUIRE(j.ok());
+        return j->value("network", Json::object());
+    };
+    const auto add_rider = [](const Setup& s, bool predict) {
+        testing::write_all(s.proj + "/prefabs/rider.prefab.json",
+                           std::string(R"({"format":"factoria.prefab/1","entity":{"name":"rider","components":{)"
+                                       R"("Transform":{},"Networked":{"predict":)") +
+                               (predict ? "true" : "false") + "}}}}");
+    };
+    {
+        Setup s(false, false);
+        add_rider(s, false);
+        CHECK_FALSE(shipped(s).contains("prediction"));
+    }
+    {
+        Setup s(false, false);
+        add_rider(s, true);
+        CHECK(shipped(s).value("prediction", Json()) == true);
+        // The project's own file is not changed.
+        CHECK(testing::read_all(stdfs::path(s.proj) / "factoria.json").find("prediction") == std::string::npos);
+    }
+    {
+        Setup s(false, false);
+        add_rider(s, true);
+        const stdfs::path file = stdfs::path(s.proj) / "factoria.json";
+        auto j = parse_json(testing::read_all(file), "factoria.json");
+        REQUIRE(j.ok());
+        (*j)["network"]["prediction"] = false;
+        testing::write_all(file, j->dump(2));
+        CHECK(shipped(s).value("prediction", Json()) == false);
+    }
+}

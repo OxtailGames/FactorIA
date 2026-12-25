@@ -1,6 +1,8 @@
 // fa::Physics front-end: delegates to the 2D (Box2D) and 3D (custom) back-ends.
 #include "fa/physics/physics.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string_view>
 
 #include "fa/core/features.h"
@@ -59,10 +61,123 @@ struct Physics::Impl {
     detail::Physics2D p2d;
     // Made by Physics() only when the profile has Physics3D (a run-time profile is read once, there); null in the slim player.
     std::unique_ptr<detail::Physics3D, Delete3D> p3d;
+    std::vector<PastPose> past;        // Physics::set_query_past, sorted by entity
+    std::vector<Entity> pastEntities;  // and their entities alone (RaycastOptions::without)
 };
 
 detail::Physics2D& PhysicsSnapshotAccess::backend2d(Physics& physics) { return physics.impl_->p2d; }
 detail::Physics3D* PhysicsSnapshotAccess::backend3d(Physics& physics) { return physics.impl_->p3d.get(); }
+
+namespace {
+// A query moved from where an entity was to where its body is: `into` takes a point of the past to the present.
+struct Moved {
+    Mat4 into, back;
+};
+
+bool moved_of(const World& world, const PastPose& p, Moved& out) {
+    if (!world.alive(p.entity)) return false;
+    const Mat4 now = world.world_matrix(p.entity);
+    out.into = now * p.transform.inverse();
+    out.back = p.transform * now.inverse();
+    for (int i = 0; i < 16; ++i)
+        if (!std::isfinite(out.into.m[i]) || !std::isfinite(out.back.m[i])) return false;  // scaled to nothing
+    return true;
+}
+
+// Whether a sweep of `reach` around the segment can meet the collider where it was.
+bool may_meet(const PastPose& p, Vec3 from, Vec3 to, float reach, bool flat) {
+    Vec3 at{p.transform.at(3, 0), p.transform.at(3, 1), p.transform.at(3, 2)};
+    if (flat) at.z = from.z;
+    const Vec3 d = to - from;
+    const float len2 = dot(d, d);
+    const float t = len2 > 0.0f ? clamp(dot(at - from, d) / len2, 0.0f, 1.0f) : 0.0f;
+    return length(at - (from + d * t)) <= p.radius + reach;
+}
+
+// `from`-`to` is the segment as asked, `localFrom`-`localTo` what was cast. The fraction along it is the same in both;
+// the length is not when the scale changed since.
+RaycastHit back_to_past(const Moved& m, RaycastHit h, bool flat, Vec3 from, Vec3 to, Vec3 localFrom, Vec3 localTo) {
+    Vec3 asked = to - from, cast = localTo - localFrom;
+    if (flat) asked.z = cast.z = 0.0f;
+    const float local = length(cast);
+    if (local > 0.0f) h.distance *= length(asked) / local;
+    h.point = m.back.transform_point(h.point);
+    h.normal = normalize(m.back.transform_dir(h.normal));
+    if (flat) h.point.z = 0.0f;
+    return h;
+}
+
+// The nearest of what `present` answers and what `cast(options, from, to)` answers for each entity seen where it was.
+template <class Cast>
+std::optional<RaycastHit> nearest_with_past(const World& world, std::span<const PastPose> past, Vec3 from, Vec3 to,
+                                            float reach, bool flat, RaycastOptions options,
+                                            std::optional<RaycastHit> present, Cast&& cast) {
+    for (const PastPose& p : past) {
+        Moved m;
+        if (!may_meet(p, from, to, reach, flat) || !moved_of(world, p, m)) continue;
+        options.only = p.entity;
+        options.without = {};
+        const Vec3 localFrom = m.into.transform_point(from), localTo = m.into.transform_point(to);
+        std::optional<RaycastHit> h = cast(options, localFrom, localTo);
+        if (!h) continue;
+        const RaycastHit there = back_to_past(m, *h, flat, from, to, localFrom, localTo);
+        if (!present || there.distance < present->distance) present = there;
+    }
+    return present;
+}
+
+template <class Cast>
+std::vector<RaycastHit> all_with_past(const World& world, std::span<const PastPose> past, Vec3 from, Vec3 to, bool flat,
+                                      RaycastOptions options, std::vector<RaycastHit> present, Cast&& cast) {
+    const std::int32_t maxHits = options.maxHits;
+    for (const PastPose& p : past) {
+        Moved m;
+        if (!may_meet(p, from, to, 0.0f, flat) || !moved_of(world, p, m)) continue;
+        options.only = p.entity;
+        options.without = {};
+        const Vec3 localFrom = m.into.transform_point(from), localTo = m.into.transform_point(to);
+        for (const RaycastHit& h : cast(options, localFrom, localTo))
+            present.push_back(back_to_past(m, h, flat, from, to, localFrom, localTo));
+    }
+    std::stable_sort(present.begin(), present.end(),
+                     [](const RaycastHit& a, const RaycastHit& b) { return a.distance < b.distance; });
+    if (maxHits >= 0 && present.size() > static_cast<std::size_t>(maxHits))
+        present.resize(static_cast<std::size_t>(maxHits));
+    return present;
+}
+
+// Overlaps: `at(centre)` asks the present around a point.
+template <class Query>
+std::vector<Entity> overlap_with_past(const World& world, std::span<const PastPose> past,
+                                      std::span<const Entity> pastEntities, Vec3 center, float reach, bool flat,
+                                      Query&& at) {
+    std::vector<Entity> out = at(center);
+    std::erase_if(out, [&](Entity e) {
+        return std::binary_search(pastEntities.begin(), pastEntities.end(), e,
+                                  [](Entity a, Entity b) { return a.bits() < b.bits(); });
+    });
+    for (const PastPose& p : past) {
+        Moved m;
+        if (!may_meet(p, center, center, reach, flat) || !moved_of(world, p, m)) continue;
+        const std::vector<Entity> there = at(m.into.transform_point(center));
+        if (std::find(there.begin(), there.end(), p.entity) != there.end()) out.push_back(p.entity);
+    }
+    return out;
+}
+}  // namespace
+
+void Physics::set_query_past(std::span<const PastPose> poses) {
+    impl_->past.assign(poses.begin(), poses.end());
+    std::sort(impl_->past.begin(), impl_->past.end(),
+              [](const PastPose& a, const PastPose& b) { return a.entity.bits() < b.entity.bits(); });
+    impl_->pastEntities.clear();
+    for (const PastPose& p : impl_->past) impl_->pastEntities.push_back(p.entity);
+}
+
+void Physics::clear_query_past() {
+    impl_->past.clear();
+    impl_->pastEntities.clear();
+}
 
 Physics::Physics() : impl_(std::make_unique<Impl>()) {
     if constexpr (physics3d_possible())
@@ -125,53 +240,107 @@ void Physics::origin_shifted(World& world, Vec3 offset) {
 std::optional<RaycastHit> Physics::raycast2d(World& world, Vec2 from, Vec2 to, std::int32_t mask) {
     RaycastOptions o;
     o.mask = mask;
-    return impl_->p2d.raycast(world, from, to, o);
+    return raycast2d(world, from, to, o);
 }
 std::optional<RaycastHit> Physics::raycast2d(World& world, Vec2 from, Vec2 to, const RaycastOptions& options) {
-    return impl_->p2d.raycast(world, from, to, options);
+    if (impl_->past.empty()) return impl_->p2d.raycast(world, from, to, options);
+    RaycastOptions o = options;
+    o.without = impl_->pastEntities;
+    return nearest_with_past(world, impl_->past, {from.x, from.y, 0.0f}, {to.x, to.y, 0.0f}, 0.0f, true, o,
+                             impl_->p2d.raycast(world, from, to, o), [&](const RaycastOptions& one, Vec3 a, Vec3 b) {
+                                 return impl_->p2d.raycast(world, {a.x, a.y}, {b.x, b.y}, one);
+                             });
 }
 std::vector<RaycastHit> Physics::raycast2d_all(World& world, Vec2 from, Vec2 to, const RaycastOptions& options) {
-    return impl_->p2d.raycast_all(world, from, to, options);
+    if (impl_->past.empty()) return impl_->p2d.raycast_all(world, from, to, options);
+    RaycastOptions o = options;
+    o.without = impl_->pastEntities;
+    return all_with_past(world, impl_->past, {from.x, from.y, 0.0f}, {to.x, to.y, 0.0f}, true, o,
+                         impl_->p2d.raycast_all(world, from, to, o), [&](const RaycastOptions& one, Vec3 a, Vec3 b) {
+                             return impl_->p2d.raycast_all(world, {a.x, a.y}, {b.x, b.y}, one);
+                         });
 }
 std::vector<Entity> Physics::overlap_circle2d(World& world, Vec2 center, float radius, std::int32_t mask) {
-    return impl_->p2d.overlap_circle(world, center, radius, mask);
+    if (impl_->past.empty()) return impl_->p2d.overlap_circle(world, center, radius, mask);
+    return overlap_with_past(world, impl_->past, impl_->pastEntities, {center.x, center.y, 0.0f}, radius, true,
+                             [&](Vec3 c) { return impl_->p2d.overlap_circle(world, {c.x, c.y}, radius, mask); });
 }
 std::vector<Entity> Physics::overlap_box2d(World& world, Rect box, std::int32_t mask) {
-    return impl_->p2d.overlap_box(world, box, mask);
+    if (impl_->past.empty()) return impl_->p2d.overlap_box(world, box, mask);
+    const Vec2 half{box.w * 0.5f, box.h * 0.5f};
+    return overlap_with_past(
+        world, impl_->past, impl_->pastEntities, {box.x + half.x, box.y + half.y, 0.0f}, length(half), true,
+        [&](Vec3 c) { return impl_->p2d.overlap_box(world, {c.x - half.x, c.y - half.y, box.w, box.h}, mask); });
 }
 std::optional<RaycastHit> Physics::raycast3d(World& world, Vec3 origin, Vec3 dir, float maxDistance,
                                              std::int32_t mask) {
     RaycastOptions o;
     o.mask = mask;
-    if constexpr (physics3d_possible())
-        if (auto* p3 = impl_->p3d.get()) return p3->raycast(world, origin, dir, maxDistance, o);
-    return std::nullopt;
+    return raycast3d(world, origin, dir, maxDistance, o);
 }
 std::optional<RaycastHit> Physics::raycast3d(World& world, Vec3 origin, Vec3 dir, float maxDistance,
                                              const RaycastOptions& options) {
     if constexpr (physics3d_possible())
-        if (auto* p3 = impl_->p3d.get()) return p3->raycast(world, origin, dir, maxDistance, options);
+        if (auto* p3 = impl_->p3d.get()) {
+            if (impl_->past.empty()) return p3->raycast(world, origin, dir, maxDistance, options);
+            RaycastOptions o = options;
+            o.without = impl_->pastEntities;
+            return nearest_with_past(world, impl_->past, origin, origin + normalize(dir) * maxDistance, 0.0f, false, o,
+                                     p3->raycast(world, origin, dir, maxDistance, o),
+                                     [&](const RaycastOptions& one, Vec3 a, Vec3 b) {
+                                         return p3->raycast(world, a, b - a, length(b - a), one);
+                                     });
+        }
     return std::nullopt;
 }
 std::vector<RaycastHit> Physics::raycast3d_all(World& world, Vec3 origin, Vec3 dir, float maxDistance,
                                                const RaycastOptions& options) {
     if constexpr (physics3d_possible())
-        if (auto* p3 = impl_->p3d.get()) return p3->raycast_all(world, origin, dir, maxDistance, options);
+        if (auto* p3 = impl_->p3d.get()) {
+            if (impl_->past.empty()) return p3->raycast_all(world, origin, dir, maxDistance, options);
+            RaycastOptions o = options;
+            o.without = impl_->pastEntities;
+            return all_with_past(world, impl_->past, origin, origin + normalize(dir) * maxDistance, false, o,
+                                 p3->raycast_all(world, origin, dir, maxDistance, o),
+                                 [&](const RaycastOptions& one, Vec3 a, Vec3 b) {
+                                     return p3->raycast_all(world, a, b - a, length(b - a), one);
+                                 });
+        }
     return {};
 }
 std::vector<Entity> Physics::overlap_sphere3d(World& world, Vec3 center, float radius, std::int32_t mask) {
     if constexpr (physics3d_possible())
-        if (auto* p3 = impl_->p3d.get()) return p3->overlap_sphere(world, center, radius, mask);
+        if (auto* p3 = impl_->p3d.get()) {
+            if (impl_->past.empty()) return p3->overlap_sphere(world, center, radius, mask);
+            return overlap_with_past(world, impl_->past, impl_->pastEntities, center, radius, false,
+                                     [&](Vec3 c) { return p3->overlap_sphere(world, c, radius, mask); });
+        }
     return {};
 }
 std::optional<RaycastHit> Physics::shape_cast2d(World& world, const CastShape& shape, Vec2 from, Vec2 to,
                                                 const RaycastOptions& options) {
-    return impl_->p2d.shape_cast(world, shape, from, to, options);
+    if (impl_->past.empty()) return impl_->p2d.shape_cast(world, shape, from, to, options);
+    RaycastOptions o = options;
+    o.without = impl_->pastEntities;
+    const float reach = std::max(shape.radius, length(shape.size) * 0.5f);
+    return nearest_with_past(world, impl_->past, {from.x, from.y, 0.0f}, {to.x, to.y, 0.0f}, reach, true, o,
+                             impl_->p2d.shape_cast(world, shape, from, to, o),
+                             [&](const RaycastOptions& one, Vec3 a, Vec3 b) {
+                                 return impl_->p2d.shape_cast(world, shape, {a.x, a.y}, {b.x, b.y}, one);
+                             });
 }
 std::optional<RaycastHit> Physics::shape_cast3d(World& world, const CastShape& shape, Vec3 from, Vec3 to,
                                                 const RaycastOptions& options) {
     if constexpr (physics3d_possible())
-        if (auto* p3 = impl_->p3d.get()) return p3->shape_cast(world, shape, from, to, options);
+        if (auto* p3 = impl_->p3d.get()) {
+            if (impl_->past.empty()) return p3->shape_cast(world, shape, from, to, options);
+            RaycastOptions o = options;
+            o.without = impl_->pastEntities;
+            const float reach = std::max(shape.radius, length(shape.size) * 0.5f);
+            return nearest_with_past(
+                world, impl_->past, from, to, reach, false, o, p3->shape_cast(world, shape, from, to, o),
+                [&](const RaycastOptions& one, Vec3 a, Vec3 b) { return p3->shape_cast(world, shape, a, b, one); });
+        }
     return std::nullopt;
 }
 

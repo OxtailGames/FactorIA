@@ -900,8 +900,27 @@ Result<SignReport> sign_macos(const SignMacosOptions& options) {
                           profileInfo.appId + ")";
         }
 
-        // The entitlements: sandbox + the plugins' (only with a profile) + the game's extras + the profile's identifiers.
+        // The entitlements: sandbox + what the game's network needs + the plugins' (only with a profile) + the game's
+        // extras + the profile's identifiers.
         planned[kSandboxKey] = true;
+        // The sandbox cuts the network off unless the signature asks for it: declared hosts are connected to, and finding
+        // players on the local network sends and listens.
+        const NetworkPolicy network = options.projectDir.empty()
+                                          ? NetworkPolicy{}
+                                          : export_detail::project_network(fs::path_from_utf8(options.projectDir));
+        std::vector<const char*> networkKeys;
+        if (network.declared() || network.lan || !network.relay.empty())
+            networkKeys.push_back("com.apple.security.network.client");
+        if (network.lan) networkKeys.push_back("com.apple.security.network.server");
+        for (const char* key : networkKeys) planned[key] = true;
+        if (!options.entitlements.empty()) {
+            const auto own = tooling_detail::read_file(entitlements);
+            for (const char* key : networkKeys)
+                if (own && own->find(key) == std::string::npos)
+                    rep.warnings.push_back(generic(entitlements) + " lacks " + key +
+                                           ", which factoria.json \"network\" needs in a sandboxed app: add it, or "
+                                           "leave `entitlements` out and FactorIA writes it.");
+        }
         std::vector<stdfs::path> found;
         for (stdfs::directory_iterator it(os_path(app.parent_path()), ec), end; !ec && it != end; it.increment(ec))
             if (it->is_regular_file(ec) && it->path().extension() == ".entitlements" &&

@@ -32,6 +32,12 @@
       "readFirst": ["docs/MODELING.md", "docs/SHADERS.md"]
     },
     {
+      "name": "gem-scrum",
+      "title": "Gem Scrum",
+      "shows": "A game of one to four over the network: one code base that plays alone, hosts, joins or runs on a dedicated server.",
+      "readFirst": ["docs/MULTIPLAYER.md", "docs/SCRIPTING.md"]
+    },
+    {
       "name": "kindlewatch",
       "title": "Kindlewatch",
       "shows": "A small complete 3D game whose every picture, model, character, sound and song was made with the engine's own commands.",
@@ -54,6 +60,12 @@
       "title": "Neon Swarm",
       "shows": "A twin-stick arena shooter: the neon glow comes from PostProcess bloom and additive shapes, with an adaptive score and an animation drawn with code.",
       "readFirst": ["docs/EFFECTS.md", "docs/PARTICLES.md"]
+    },
+    {
+      "name": "push-duel",
+      "title": "Push Duel",
+      "shows": "A two-player duel that runs the same on both machines: rollback over the network, or two at one keyboard, with one script of rules.",
+      "readFirst": ["docs/MULTIPLAYER.md", "docs/SCRIPTING.md"]
     },
     {
       "name": "sky-hopper",

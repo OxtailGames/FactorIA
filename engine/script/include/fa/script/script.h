@@ -93,6 +93,9 @@ public:
 };
 
 // Implemented by fa_runtime's Engine. Everything scripts can reach.
+// The multiplayer role a script sees (`net.role`; docs/MULTIPLAYER.md).
+enum class ScriptNetRole : std::uint8_t { Off, Server, Client };
+
 class ScriptHost {
 public:
     virtual ~ScriptHost() = default;
@@ -181,6 +184,49 @@ public:
     virtual bool background_load_cancel(int id) {
         (void)id;
         return false;
+    }
+    // The multiplayer session (`net` in scripts). A host without networking (a test host) is off: every entity is this
+    // machine's own and a request is refused.
+    virtual ScriptNetRole net_role() const { return ScriptNetRole::Off; }
+    // Whether this machine is the one `e` belongs to: always without a session or without a Networked component.
+    // A script of this machine writes `component`.`field` of `e` (field "" = the component): true when the server's
+    // value will replace it, a client writing a replicated field.
+    virtual bool net_replaces(Entity, std::string_view /*component*/, std::string_view /*field*/) const {
+        return false;
+    }
+    virtual bool net_owns(Entity e) const {
+        (void)e;
+        return true;
+    }
+    // Network play: the devices a behaviour of `e` reads are those of the player that owns it, on the server and on
+    // that player's machine. routes_input() false (the default): every behaviour reads input().
+    virtual bool routes_input() const { return false; }
+    virtual Input& input_for(Entity e) {
+        (void)e;
+        return input();
+    }
+    // For input read after an `await`, where nothing says whose code runs: another device to read, or null when this
+    // machine's are right (docs/MULTIPLAYER.md, "Your own character without delay").
+    virtual Input* input_after_await() { return nullptr; }
+    // Whether `e` is simulated here ahead of the server (Networked.predict), so its behaviours may spawn.
+    virtual bool net_predicts(Entity) const { return false; }
+    // A behaviour of `by` made `e`.
+    virtual void script_spawned(Entity, Entity /*by*/) {}
+    // Around a physics query a behaviour of `by` makes: a server judges it where `by`'s player saw the others
+    // (docs/MULTIPLAYER.md, "Who judges a hit"). Only called while routes_input().
+    virtual void query_begin(Entity /*by*/) {}
+    virtual void query_end() {}
+    // {localPeer, peers, joined, dedicated}
+    virtual Json net_status() const {
+        return Json::object({{"localPeer", 0}, {"peers", Json::array()}, {"joined", false}, {"dedicated", false}});
+    }
+    // "host", "join", "leave", "info", "set_owner", "set_team", "set_view" or "call", with its arguments; `e` is the
+    // entity it is about, or none. Answers the result, or the error for the script layer to throw.
+    virtual Result<Json> net_request(std::string_view op, const Json& args, Entity e) {
+        (void)op;
+        (void)args;
+        (void)e;
+        return make_error("this host has no networking", "Run the game with the engine's runtime.");
     }
     // A test file starts: every background job stops and every file read ahead is dropped.
     virtual void background_loads_reset() {}
@@ -390,6 +436,12 @@ public:
     // remembers it (and tells the world, whose layout and drawing read it); Engine hands it to the renderer too. A change sends
     // the game event `ui.scale` {value, previous}. It is not saved: the game stores its options.
     float ui_scale() const { return uiScale_; }
+    // Both at once for a moment that every machine of a match must see the same: no event, nothing handed to a renderer.
+    void put_scales(float text, float ui) {
+        textScale_ = text;
+        uiScale_ = ui;
+        world().set_ui_scale(ui);
+    }
     virtual void set_ui_scale(float scale) {
         const float previous = uiScale_;
         uiScale_ = scale;
@@ -643,6 +695,32 @@ public:
     // False without a behaviour, or when the field is undefined or a function.
     bool instance_field(Entity e, std::string_view name, Json& out);
     bool set_instance_field(Entity e, std::string_view name, const Json& value);
+    // For a behaviour of `e` whose onStart has not run: `fields` ({name: value}) are assigned again right after it, so
+    // that what it sets does not wipe them (a server that took over starts behaviours on a world that already has
+    // values), and onReplicated gets the names of those it had changed. Nothing for a behaviour that has started.
+    void restore_after_start(Entity e, Json fields);
+
+    // Multiplayer (fa/runtime/replication.h). What the session has for the scripts, in the order it happened:
+    // {k: "call", name, args, from, entity}, {k: "event", type, peer, entity, text} and {k: "replicated", entity, fields},
+    // entities as their bits (0: none). Behaviours new to the world are constructed and started first.
+    void deliver_net(Json list);
+    // While a client plays steps again to apply a correction, the session delivers what arrived in them itself: what
+    // the record of a snapshot holds of the network is dropped, and what is delivered goes straight to the scripts.
+    void set_net_live(bool on);
+    // Every script module starts again from its first version, as a machine that has just started would have it.
+    void reset_modules();
+    // While on, the game runs a step every machine of a match runs: reading the real clock throws, and the camera
+    // conversions answer from the cameras as they were before the step, at the design size.
+    void set_in_match_step(bool on);
+    // While on, the game is one that is only watched (a spectator, a replay, net.sync_test): what it asks the platform
+    // (achievements, scores, purchases, ads, HTTP) is not sent and its promise stays pending.
+    void set_outside_muted(bool on);
+    // How a script declared the call `name` about `e` (or about no entity): {from, perSecond, maxBytes}; null: nobody did.
+    Json net_call_spec(std::string_view name, Entity e);
+    // The net.call command: what `net.call` does in a script, with {name, args, to, entity, reliable}.
+    Result<void> net_command_call(const Json& args);
+    // The behaviours with `static runsOn` narrowed: [{script, runsOn, entities}], by script path.
+    Json net_narrowed() const;
 
     // Developer tools.
     Result<Json> eval(std::string_view code);  // REPL in the game context; returns the value as JSON
@@ -657,6 +735,11 @@ public:
     Result<void> check_load(std::string_view modulePath);
     TestReport run_tests(const std::vector<std::string>& files, std::string_view nameFilter = {});
     const std::vector<ScriptError>& errors() const;
+    // An error is logged and listed once: after this, one that was already reported counts as new again (net.sync_test,
+    // which must see what its own run throws).
+    void forget_logged_errors();
+    // Text put before each script error in the log (not in errors()): whose it is, when several engines share the log.
+    void set_error_label(std::string label);
     void clear_errors();
     // Scene-load refresh: marks every loaded module whose file changed on disk (all of them with `force`), and the modules
     // importing them, for re-import on next use; reloads tools if affected; clears script errors. Behaviours are NOT
@@ -716,6 +799,10 @@ public:
     double time_scale() const;
     // `time.scale` alone, what scripts set and read (a hit-stop does not change it).
     double user_time_scale() const;
+    // A match starts at time.scale 1 on every machine and gives the game's back when it ends. take: the value to give
+    // back (the one from before a suspension that paused the game).
+    double take_time_scale();
+    void set_user_time_scale(double scale);
     // The operating system's "reduce motion" (a window: the system value; headless and tests: what game.setAccessibility set).
     bool system_reduce_motion() const;
 

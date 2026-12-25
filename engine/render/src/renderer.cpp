@@ -373,6 +373,18 @@ GpuBackend Renderer::device_backend() const {
     return public_backend_of(impl_->gpu.device().backend());
 }
 
+namespace {
+
+// The renderer that opened the sokol context, while it lives; null when the caller opened it (a player, a test).
+const Renderer* gContextRenderer = nullptr;
+
+void close_own_context() {
+    gpu::close_context();
+    gContextRenderer = nullptr;
+}
+
+}  // namespace
+
 Renderer::Renderer() : compute_(std::make_unique<Compute>()) {}
 Renderer::~Renderer() { shutdown(); }
 
@@ -396,6 +408,12 @@ bool Renderer::open_context(const GfxEnvironment& env, std::string* error) {
 }
 
 bool Renderer::context_open() { return gpu::context_open(); }
+
+const char* Renderer::context_refusal() {
+    if (!gContextRenderer) return nullptr;
+    return "another engine of this process is drawing already, and a process has one graphics context (hint: shut that "
+           "one down first, or start this one with EngineConfig::graphics = false)";
+}
 
 void Renderer::close_context() { gpu::close_context(); }
 
@@ -635,6 +653,7 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
             impl_.reset();
             return false;
         }
+        if (!im.adopted) gContextRenderer = this;
     } else {
         im.adopted = true;  // no sokol context of this renderer's: shutdown closes none
         if (next_device() && next_device()->backend() == backend) {
@@ -679,7 +698,7 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
         if (error) *error = why;
         if (im.gpu.has_device()) im.gpu.device().destroy_swapchain();
         im.gpu.shutdown();
-        if (!im.adopted) gpu::close_context();
+        if (!im.adopted) close_own_context();
         impl_.reset();
         return false;
     };
@@ -832,7 +851,7 @@ void Renderer::shutdown() {
         if (im.gpu.has_device()) im.gpu.device().destroy_swapchain();
         im.gpu.shutdown();
         if (!im.adopted)
-            gpu::close_context();  // an adopted context stays open for close_context(): the player may still present
+            close_own_context();  // an adopted context stays open for close_context(): the player may still present
     }
     impl_.reset();
 }

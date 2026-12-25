@@ -105,6 +105,12 @@ public:
         } catch (...) {
             plugin_reject(req, "failed", (spec_.plugin + " threw while handling " + method).c_str(), nullptr);
         }
+        // A lobby message has no answer: what happens in the lobby comes as "lobby" events. One left unanswered would
+        // wait for ever.
+        if (method == "lobby.send") {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            waiting().erase(token);
+        }
     }
 
     void frame() override {

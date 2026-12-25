@@ -73,6 +73,7 @@ public:
         return {};
     }
 
+    void admit(PeerId peer) override { inner_->admit(peer); }
     void disconnect(PeerId peer, std::string_view text) override {
         flush_outgoing(peer);
         inner_->disconnect(peer, text);
@@ -131,13 +132,9 @@ private:
             }
         }
         for (const u64 at : times_) latestIn_[peer] = std::max(latestIn_[peer], at);
-        for (std::size_t i = 0; i < times_.size(); ++i) {
-            heldBytes_ += bytes;
-            if (i + 1 < times_.size())
-                incoming_.emplace(times_[i], e);
-            else
-                incoming_.emplace(times_[i], std::move(e));
-        }
+        heldBytes_ += bytes * times_.size();
+        for (std::size_t i = 0; i + 1 < times_.size(); ++i) incoming_.emplace(times_[i], e);
+        if (!times_.empty()) incoming_.emplace(times_.back(), std::move(e));
     }
 
     // A reliable message the transport below has no room for waits here and is tried again, and those behind it of the

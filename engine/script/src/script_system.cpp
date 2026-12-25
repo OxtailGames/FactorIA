@@ -413,7 +413,9 @@ void ScriptSystem::Impl::run_jobs() {
         {
             RunningScope context(*this);
             context.set(JS_NULL);  // a promise job does not say which behaviour it continues
+            ++promiseJob;
             r = JS_ExecutePendingJob(rt, &jctx);
+            --promiseJob;
         }
         pop_guard(depth);  // a job the watchdog stopped inside a JS guard (an async world.on listener) left its frame
         if (r == 0) break;
@@ -708,7 +710,7 @@ void ScriptSystem::Impl::record_error(ScriptError e, const std::string& where) {
     bool fresh = loggedKeys.insert(key).second;
     if (!fresh) return;
     std::string hint = hint_for(e.message);
-    std::string text = e.to_string();
+    std::string text = errorLabel + e.to_string();
     if (!where.empty() && where != e.file) text += " [in " + where + "]";
     if (e.message.find("not a function") != std::string::npos) text += source_caret(e.file, e.line, e.column);
     if (!hint.empty()) text += "\n  hint: " + hint;
@@ -877,7 +879,8 @@ JSValue ScriptSystem::Impl::from_json(const Json& j) {
         }
         default: break;
     }
-    std::string text = j.dump();
+    // A string from outside (a file, the network) may not be UTF-8: replaced, never thrown.
+    std::string text = j.dump(-1, ' ', false, Json::error_handler_t::replace);
     return JS_ParseJSON(ctx, text.c_str(), text.size(), "<json>");
 }
 
@@ -1708,7 +1711,8 @@ void ScriptSystem::Impl::deliver(InboxDelivery what) {
 
 void ScriptSystem::Impl::drain_inbox() {
     InboxDelivery due;
-    while (inbox.take_due(due)) hand_over(due);
+    while (inbox.take_due(due))
+        if (!netLive || due.kind != InboxKind::Net) hand_over(due);
 }
 
 bool ScriptSystem::Impl::orphaned(InboxKind kind, std::uint64_t id) {
@@ -1767,6 +1771,13 @@ void ScriptSystem::Impl::hand_over(const InboxDelivery& what) {
             JS_FreeValue(ctx, ev);
             return;
         }
+        case InboxKind::Net: {
+            sync();  // what the server just sent is here: its behaviours exist and have started
+            JSValue list = from_json(what.data);
+            call_hook("net", "netDeliver", {list});
+            JS_FreeValue(ctx, list);
+            return;
+        }
     }
 }
 
@@ -1786,7 +1797,8 @@ void ScriptSystem::Impl::pause_for_suspend() {
     const Json settings = host->project_settings();
     const bool pauseOnSuspend = !settings.is_object() || !settings.contains("pauseOnSuspend") ||
                                 !settings["pauseOnSuspend"].is_boolean() || settings["pauseOnSuspend"].get<bool>();
-    if (!pauseOnSuspend || timeScale <= 0.0) return;
+    // A match's clock runs on every machine: this one being in the background does not stop it (netLive: in one).
+    if (!pauseOnSuspend || timeScale <= 0.0 || netLive) return;
     scaleBeforeSuspend = timeScale;
     timeScale = 0.0;
     pausedBySuspend = true;
@@ -1992,13 +2004,27 @@ bool ScriptSystem::instance_field(Entity e, std::string_view name, Json& out) {
 bool ScriptSystem::set_instance_field(Entity e, std::string_view name, const Json& value) {
     if (!impl_->initialized) return false;
     Behaviour* b = impl_->find_behaviour(e);
+    if (!b) {  // it arrived this moment: construct it (onStart comes later and reads the value)
+        impl_->construct_for({e});
+        b = impl_->find_behaviour(e);
+    }
     if (!b || b->dead || b->loadFailed || !JS_IsObject(b->instance.get())) return false;
     JSContext* ctx = impl_->ctx;
-    if (JS_SetPropertyStr(ctx, b->instance.get(), std::string(name).c_str(), impl_->from_json(value)) < 0) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-        return false;
-    }
-    return true;
+    const Impl::FrameScope frameScope(*impl_);
+    // As Script.props are assigned: a field that holds a vector or a colour keeps its type.
+    JsVal fn(ctx, JS_GetPropertyStr(ctx, impl_->hooks.get(), "assignField"));
+    JsVal key(ctx, JS_NewStringLen(ctx, name.data(), name.size()));
+    JsVal v(ctx, impl_->from_json(value));
+    bool failed = false;
+    JsVal r(ctx, impl_->call("replicated field", "", fn.get(), impl_->hooks.get(),
+                             {b->instance.get(), key.get(), v.get()}, &failed));
+    return !failed;
+}
+
+void ScriptSystem::restore_after_start(Entity e, Json fields) {
+    if (!impl_->initialized || !fields.is_object() || fields.empty()) return;
+    const Behaviour* b = impl_->find_behaviour(e);
+    if (b && !b->started) impl_->restoreAfterStart.insert_or_assign(e.bits(), std::move(fields));
 }
 
 Result<Json> ScriptSystem::eval(std::string_view code) {
@@ -2037,6 +2063,8 @@ TestReport ScriptSystem::run_tests(const std::vector<std::string>& files, std::s
     return impl_->run_tests(files, nameFilter);
 }
 const std::vector<ScriptError>& ScriptSystem::errors() const { return impl_->errors; }
+void ScriptSystem::forget_logged_errors() { impl_->loggedKeys.clear(); }
+void ScriptSystem::set_error_label(std::string label) { impl_->errorLabel = std::move(label); }
 void ScriptSystem::clear_errors() {
     impl_->errors.clear();
     impl_->loggedKeys.clear();
@@ -2129,6 +2157,11 @@ double ScriptSystem::time_scale() const {
 }
 
 double ScriptSystem::user_time_scale() const { return impl_->xrHold ? 0.0 : impl_->timeScale; }
+double ScriptSystem::take_time_scale() {
+    impl_->end_suspend_pause();
+    return std::exchange(impl_->timeScale, 1.0);
+}
+void ScriptSystem::set_user_time_scale(double scale) { impl_->timeScale = scale; }
 
 bool ScriptSystem::system_reduce_motion() const {
     return impl_->host->window() ? system_accessibility().reduceMotion : impl_->testAccessibility.reduceMotion;

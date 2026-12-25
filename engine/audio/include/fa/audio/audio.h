@@ -448,8 +448,12 @@ public:
                                     std::optional<MusicQuantize> quantize = {});
     // Jumps to a section on the boundary (empty: the component's quantize) with a crossfade of `fadeSeconds` (negative: transitionFade).
     // Before the song is loaded it only sets where the song will start. Returns the frame the jump lands on.
+    // `inMatchStep`: the call is part of a step every machine of a match runs, and the song may have started on one and
+    // not on another. The world is left the same on both (`startSection` is not written), and a section the song does not
+    // have is logged and ignored.
     Result<MusicChange> music_go_to_section(World& world, Entity e, std::string_view section,
-                                            std::optional<MusicQuantize> quantize = {}, float fadeSeconds = -1.0f);
+                                            std::optional<MusicQuantize> quantize = {}, float fadeSeconds = -1.0f,
+                                            bool inMatchStep = false);
     Result<void> music_play_stinger(World& world, Entity e, const MusicStingerSpec& stinger);
     // Crosses over to another song on the boundary (empty: the component's quantize) over `bars` bars of the outgoing song
     // (negative: crossfadeBars). It starts at `section` ("" = the beginning of the song, never the component's startSection).
@@ -537,6 +541,14 @@ public:
     // the play history, and a looping sound that was playing before restore() is taken up again instead of starting over.
     void set_replaying(bool on);
     bool replaying() const;
+    // For a game whose steps are taken back and run again while it is heard (a rollback match). mark_step(n) before step n
+    // from then on keeps which one-shots each step started. redo_from(n), before set_replaying(true): the one-shots of
+    // the steps from n on are about to be asked for again. One asked for again is the one that sounds (its id comes
+    // back, nothing starts); one not asked for before is heard; one not asked for again is faded out when
+    // set_replaying(false). forget_steps() ends it.
+    void mark_step(std::uint64_t step);
+    void redo_from(std::uint64_t step);
+    void forget_steps();
     // A played-again step was told the first time that its sound was voice `asked`; it is `now` this time. Calls with
     // `asked` reach `now`, unless `asked` still sounds (then they keep reaching the one that is heard).
     void alias_voice(VoiceId asked, VoiceId now);

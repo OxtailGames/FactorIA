@@ -75,6 +75,14 @@ TEST_CASE("zlib_compress and zlib_decompress round-trip, and shrink repeated tex
     CHECK(!fa::zlib_decompress("not a zlib stream").ok());
 }
 
+TEST_CASE("strings: valid_utf8 keeps the text and the length, and replaces what is not UTF-8") {
+    CHECK(valid_utf8("plain \xC3\xB1 \xF0\x9F\x8E\xAE") == "plain \xC3\xB1 \xF0\x9F\x8E\xAE");
+    CHECK(valid_utf8("a\xFFz") == "a?z");
+    CHECK(valid_utf8("\xE2\x82") == "??");  // cut short
+    CHECK(valid_utf8("\xC3") == "?");
+    CHECK(valid_utf8("") == "");
+}
+
 TEST_CASE("strings: is_valid_utf8 accepts well-formed UTF-8 only") {
     CHECK(is_valid_utf8(""));
     CHECK(is_valid_utf8("plain ascii"));

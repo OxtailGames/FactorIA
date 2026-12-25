@@ -258,6 +258,7 @@ int main(int argc, char** argv) {
     add_jobs_benches(all);
     add_terrain_benches(all);
     add_ragdoll_benches(all);
+    add_vehicle_benches(all);
 
     if (args.list) {
         for (const Bench& b : all) std::printf("%-26s %s\n", b.name.c_str(), b.summary.c_str());

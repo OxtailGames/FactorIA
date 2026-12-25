@@ -103,7 +103,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 160  # a cold build took 100 min in M103 (fa/core/command.h changed) and the suite ~30: cancelled at 130 with 180 of 187 tests run
+    timeout-minutes: 240  # a cold-ccache build took 135 min in 0.78.0 and the suite ~35: cancelled at 160 with 85 of 203 tests run
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (gh cache delete)
@@ -313,7 +313,7 @@ jobs:
   # tools/ci/sanitizers/*.supp. Debug: the example games' tests are disabled, as in any Debug build.
   # Two machines, each builds (a warm ccache makes that quick) and runs half of the tests: scripts/ctest_shard.py gives every
   # test to exactly one shard, balanced by the times of its linux-asan table. The `tooling` test alone took 19 minutes when
-  # the whole suite ran on one machine (four tests at a time), so it is now five entries (tooling_1 ... tooling_5) that
+  # the whole suite ran on one machine (four tests at a time), so it is now eight entries (tooling_1 ... tooling_8) that
   # the shards share.
   linux-asan:
     name: Linux (Clang, ASan + UBSan, tests ${{ matrix.shard }}/2)
@@ -923,7 +923,7 @@ jobs:
           FA_REQUIRE_SHDC: '1'
           FA_D3D12_REQUIRE: '1'  # every runner has D3D12 WARP: the renderer's D3D12 case must run, not skip
         # One test at a time: the software D3D11 (WARP) of the editor autotests and the tooling suite (tooling_1 ...
-        # tooling_5) already fill the 4 vCPUs. With --parallel 4 the step took longer (17.5 min against 15) and the
+        # tooling_8) already fill the 4 vCPUs. With --parallel 4 the step took longer (17.5 min against 15) and the
         # timing-sensitive tests failed.
         run: python scripts/ctest_shard.py --preset windows-release --shard ${{ matrix.shard }} --of 3
 
@@ -2472,7 +2472,7 @@ jobs:
         run: |
           sudo apt-get install -y clang
           ver=$(clang --version | sed -n 's/.*version \([0-9]*\)\..*/\1/p' | head -n 1)
-          sudo apt-get install -y "llvm-${ver}"
+          sudo apt-get install -y "llvm-${ver}" "lld-${ver}"
           echo "LLVM_COV=llvm-cov-${ver}" >> "$GITHUB_ENV"
           echo "LLVM_PROFDATA=llvm-profdata-${ver}" >> "$GITHUB_ENV"
 
@@ -2484,6 +2484,17 @@ jobs:
           key: ccache-${{ runner.os }}-linux-coverage-${{ github.run_id }}
           restore-keys: ccache-${{ runner.os }}-linux-coverage-
 
+      # GitHub lost the runner of three builds in a row (0.77.0, 0.78.0) near step 2,570 of 3,090: `factoria` links there
+      # while three more instrumented files compile. As in the ASan job, 8 GB of swap turn that peak into a slower minute.
+      - name: Swap file
+        run: |
+          sudo fallocate -l 8G /swapfile-coverage
+          sudo chmod 600 /swapfile-coverage
+          sudo mkswap /swapfile-coverage
+          sudo swapon /swapfile-coverage
+          free -m
+          df -h .
+
       - name: Configure and build (Clang, Debug, FA_COVERAGE)
         id: build
         run: |
@@ -2492,11 +2503,15 @@ jobs:
           # GitHub lost it twice (M93), and two at once lost it again while linking the editor's binaries (0.30.0, 0.30.1).
           # So links run one at a time, and the objects carry line tables only (-gline-tables-only): llvm-cov reads the
           # coverage mapping, not the debug info, and full Debug info is most of what the linker holds in memory.
+          # With swap too the runner was lost (0.79.0), so lld links, in a fraction of GNU ld's memory, and three jobs run
+          # instead of the runner's four, which leaves it a core to answer GitHub with.
           cmake -S . -B build/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DFA_COVERAGE=ON \
               -DCMAKE_C_FLAGS_DEBUG="-O0 -gline-tables-only" -DCMAKE_CXX_FLAGS_DEBUG="-O0 -gline-tables-only" \
-              -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
-          cmake --build build/coverage -- -k 0
+              -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link \
+              -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
+              -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=lld
+          cmake --build build/coverage -j3 -- -k 0
           ccache --show-stats --verbose
 
       # Trim, save and prune: see the linux job.

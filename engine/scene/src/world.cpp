@@ -177,6 +177,8 @@ struct World::Impl {
 
     std::vector<Slot> slots;
     std::vector<std::uint32_t> freeIndices;
+    std::uint32_t slotFloor = 0;  // set_canonical_slots
+    bool slotFloorFresh = false;  // no clear() since it was set
     std::size_t aliveCount = 0;
     std::vector<std::unique_ptr<ComponentPool>> pools;  // indexed by TypeId
     ComponentPool* infoPool = nullptr;
@@ -357,8 +359,8 @@ Entity World::create(std::string_view name, std::string_view id) {
         e.generation = d.slots[e.index].generation;
     } else {
         e.index = std::uint32_t(d.slots.size());
-        e.generation = 0;
-        d.slots.emplace_back();
+        e.generation = d.slotFloor;
+        d.slots.emplace_back().generation = d.slotFloor;
         d.hstate.emplace_back();
         d.hworld.emplace_back();
     }
@@ -492,10 +494,26 @@ void World::flush() {
     d.flushing = false;
 }
 
+void World::set_canonical_slots(std::uint32_t floor) {
+    impl_->slotFloor = floor;
+    impl_->slotFloorFresh = floor != 0;
+}
+
 void World::clear() {
     Impl& d = *impl_;
     for (Entity e : roots()) destroy_immediate(e);
     d.pending.clear();
+    if (d.slotFloor != 0) {
+        // The first time the floor is the one given, the same everywhere: what the slots held before is this machine's.
+        if (!d.slotFloorFresh) {
+            for (const auto& s : d.slots) d.slotFloor = std::max(d.slotFloor, s.generation);
+            ++d.slotFloor;
+        }
+        d.slotFloorFresh = false;
+        for (auto& s : d.slots)
+            if (!s.alive) s.generation = d.slotFloor;
+        std::sort(d.freeIndices.begin(), d.freeIndices.end(), [](const auto a, const auto b) { return a > b; });
+    }
     d.ids.clear();
     d.autoId = 1;
     settings_ = SceneSettings{};

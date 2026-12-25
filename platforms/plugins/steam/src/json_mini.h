@@ -117,9 +117,21 @@ private:
                 out += static_cast<char>(c);
                 ++i;
             } else if (c < 0x20) {
-                char buf[8];
-                std::snprintf(buf, sizeof buf, "\\u%04x", c);
-                out += buf;
+                // The short escapes where JSON has one, as the engine writes them: the same text is the same size in both.
+                const char brief = c == '\n'   ? 'n'
+                                   : c == '\t' ? 't'
+                                   : c == '\r' ? 'r'
+                                   : c == '\b' ? 'b'
+                                   : c == '\f' ? 'f'
+                                               : '\0';
+                if (brief) {
+                    out += '\\';
+                    out += brief;
+                } else {
+                    char buf[8];
+                    std::snprintf(buf, sizeof buf, "\\u%04x", c);
+                    out += buf;
+                }
                 ++i;
             } else if (c < 0x80) {
                 out += static_cast<char>(c);
@@ -162,8 +174,11 @@ private:
                     std::snprintf(buf, sizeof buf, "null");
                 else if (number_ == std::floor(number_) && std::fabs(number_) < 9e15)
                     std::snprintf(buf, sizeof buf, "%.0f", number_);
-                else
-                    std::snprintf(buf, sizeof buf, "%.9g", number_);
+                else  // the shortest of these that reads back as the same number (17 digits always do)
+                    for (int digits = 15; digits <= 17; ++digits) {
+                        std::snprintf(buf, sizeof buf, "%.*g", digits, number_);
+                        if (std::strtod(buf, nullptr) == number_) break;
+                    }
                 out += buf;
                 break;
             }

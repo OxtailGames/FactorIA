@@ -18,6 +18,7 @@
 #include "fa/scene/geo_cache.h"
 #include "fa/scene/world.h"
 #include "fa_test_paths.h"
+#include "vehicle_test_model.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -308,6 +309,32 @@ export default class Open extends Behaviour {
         for (std::size_t v = 0; v < 4; ++v)
             check_near(now[v], {start[v].x, start[v].y + (v >= 2 ? 0.1f * float(f) : 0.0f), 0.0f}, 1e-3f);
     }
+}
+
+TEST_CASE("bake_cache: a model of more parts than materials gives one submesh per material, in the order they appear") {
+    Rig r("parts");
+    // A body and, after two wheels, a second painted box: paint, rubber, rubber, paint.
+    const std::vector<vehicle_test::Node> nodes = {{"body", false, {0, 1, 0}, {1, 1, 3}},
+                                                   {"left", true, {1, 0, 0}, {0.2f, 1, 1}},
+                                                   {"right", true, {-1, 0, 0}, {0.2f, 1, 1}},
+                                                   {"roof", false, {0, 2, 0}, {1, 1, 1}}};
+    std::ofstream(r.dir / "assets/parts.gltf", std::ios::binary) << vehicle_test::gltf(nodes);
+    write_scene(r, R"({"id":"toy","name":"Toy","components":{"MeshRenderer":{"mesh":"assets/parts.gltf"}}})");
+    r.bake({{"entity", "Toy"}, {"scene", "scenes/other.scene.json"}, {"duration", 0.1}, {"fps", 10}});
+    Cache c("assets/toy.fageo");
+    const GeoCacheTrackInfo& track = c.cache->info().tracks[0];
+    REQUIRE(track.materials.size() == 2);
+    CHECK(track.constantTopology);
+    const std::vector<Vec3> at = c.at(0);
+    REQUIRE(c.frame.submeshes.size() == 2);
+    // 12 triangles a box, 32 + 28 a wheel.
+    CHECK(c.frame.submeshes[0] == GeoCacheSubmesh{0, 0, 2 * 36});
+    CHECK(c.frame.submeshes[1].material == 1);
+    CHECK(c.frame.submeshes[1].start == 72);
+    CHECK(std::size_t(c.frame.submeshes[1].start + c.frame.submeshes[1].count) == c.frame.indices.size());
+    // The painted run has the body's and the roof's triangles and the other one only the wheels'.
+    for (std::size_t i = 0; i < c.frame.indices.size(); ++i)
+        CHECK((std::fabs(at[c.frame.indices[i]].x) > 0.6f) == (i >= 72));
 }
 
 TEST_CASE("bake_cache: a spring bone pulled sideways is recorded where the chain comes to rest") {

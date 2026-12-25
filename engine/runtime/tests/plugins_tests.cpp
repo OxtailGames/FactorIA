@@ -366,7 +366,7 @@ TEST_CASE(
         std::string err;
         REQUIRE_MESSAGE(engine.init(cfg, nullptr, &err), err);
         const SettingsSeen& s = g_seen;
-        CHECK(s.version == 6);
+        CHECK(s.version == 7);
         CHECK(s.exported == 1);
         CHECK(s.appId == 3);
         CHECK(s.appIdValue == "480");

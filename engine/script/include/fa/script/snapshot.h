@@ -51,6 +51,7 @@ struct ScriptSnapshotAccess {
     // The heap is in an arena, so it can be captured: desktop always; the web and phones only when set_snapshots(true)
     // was called before the scripts started.
     static bool available(const ScriptSystem& scripts);
+    static bool debugger_attached(const ScriptSystem& scripts);  // capture() refuses then, too
 
     // Between calls into the scripts (between frames or between two fixed steps). The first capture starts the record of
     // what arrives from outside. Refused, changing nothing, when there is no arena, a debugger is attached, a script is
@@ -67,6 +68,9 @@ struct ScriptSnapshotAccess {
     // What restore() would refuse, without touching anything; it also commits the memory the restore needs, so a
     // restore() right after it does not fail.
     static Result<void> can_restore(ScriptSystem& scripts, const ScriptImage& image);
+    // Whether the code is still the one `image` was captured from: false once a module or a tool was (re)loaded, or for
+    // another runtime. Cheap; can_restore refuses such an image.
+    static bool same_code(const ScriptSystem& scripts, const ScriptImage& image);
     // No image older than `oldest` will be restored: the record drops what only those would need.
     static void forget_before(ScriptSystem& scripts, const ScriptImage& oldest);
 

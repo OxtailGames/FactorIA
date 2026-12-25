@@ -23,6 +23,8 @@ bool decode_handshake(std::span<const u8> datagram, Handshake& m) {
                     in.into(m.cookie);
                 }
                 in.into(m.ephemeral);
+                // The last byte of the padding, which an older end leaves at zero and does not read.
+                m.features = datagram[kPaddedHandshake - 1];
             }
             break;
         case kChallenge:
@@ -33,6 +35,7 @@ bool decode_handshake(std::span<const u8> datagram, Handshake& m) {
             in.into(m.ephemeral);
             in.into(m.identity);
             in.into(m.signature);
+            if (in.ok && in.left() > 0) m.features = in.u8_();  // an older client ignores it
             break;
         case kReject:
             m.code = in.u8_();
@@ -60,6 +63,7 @@ void encode_handshake(const Handshake& m, std::vector<u8>& out) {
             }
             w.bytes(m.ephemeral);
             if (out.size() < kPaddedHandshake) out.resize(kPaddedHandshake, 0);
+            out[kPaddedHandshake - 1] = m.features;
             break;
         case kChallenge:
             w.u32_(m.slot);
@@ -69,6 +73,7 @@ void encode_handshake(const Handshake& m, std::vector<u8>& out) {
             w.bytes(m.ephemeral);
             w.bytes(m.identity);
             w.bytes(m.signature);
+            if (m.features != 0) w.u8_(m.features);
             break;
         case kReject:
             w.u8_(m.code);
@@ -98,6 +103,11 @@ Parsed parse_frame(Reader& in, Frame& f) {
         f.code = in.u8_();
         const std::size_t n = in.u8_();
         if (n > kMaxCloseText) return Parsed::Bad;
+        f.data = in.take(n);
+    } else if (type == kSignal) {
+        f.type = kSignal;
+        const std::size_t n = in.u16_();
+        if (n == 0 || n > kMaxSignal) return Parsed::Bad;
         f.data = in.take(n);
     } else if (type >= kMessage && type < kFragment + 4) {
         const bool fragment = type >= kFragment;

@@ -16,8 +16,11 @@
 #include <thread>
 
 #include "connection.h"
+#include "udp_path.h"
 #include "fa/core/detail/ed25519_internal.h"
+#include "fa/platform/net/lan.h"
 #include "fa/platform/net/simulator.h"
+#include "multicast_lock.h"
 #include "wire.h"
 
 namespace fa::net {
@@ -121,8 +124,13 @@ Address bind_for(const Address& server) {
 struct SocketSender final : Connection::Sender {
     SimulatedSocket& socket;
     const Address& to;
-    SocketSender(SimulatedSocket& s, const Address& a) : socket(s), to(a) {}
-    void datagram(std::span<const u8> data) override { socket.send(to, data); }
+    PathLink* path;  // the connection's data channel, which takes what it can
+    u64 nowUs;
+    SocketSender(SimulatedSocket& s, const Address& a, PathLink* channel = nullptr, u64 now = 0)
+        : socket(s), to(a), path(channel), nowUs(now) {}
+    void datagram(std::span<const u8> data) override {
+        if (!path || !path->send(data, nowUs)) socket.send(to, data);
+    }
 };
 
 Event disconnected(PeerId peer, DisconnectReason reason, std::string text) {
@@ -144,7 +152,7 @@ Event connected(PeerId peer) {
 // What both ends share: the sockets, the clock and the events.
 class UdpBase : public UdpTransport {
 public:
-    std::string_view kind() const override { return "udp"; }
+    std::string_view kind() const override { return sockets_.empty() ? "udp" : sockets_[0]->transport_kind(); }
 
     bool poll(Event& out) override { return events_.pop(out); }
 
@@ -158,7 +166,8 @@ public:
 
     std::vector<Address> local_addresses() const override {
         std::vector<Address> out;
-        for (const auto& s : sockets_) out.push_back(s->local_address());
+        for (const auto& s : sockets_)
+            for (const Address& a : s->local_addresses()) out.push_back(a);
         return out;
     }
 
@@ -190,8 +199,10 @@ class Server final : public UdpBase {
 public:
     Server(std::vector<std::unique_ptr<DatagramSocket>> sockets, const NetIdentity& identity, const UdpConfig& config,
            const std::array<u8, 32>& secret)
-        : identity_(identity), config_(config), secret_(secret) {
+        : identity_(identity), config_(config), secret_(secret), paths_(config_) {
         for (auto& s : sockets) add_socket(std::move(s));
+        for (const auto& s : sockets_)
+            if (s->transport_kind() == "udp") paths_.share(*s);
     }
 
     ~Server() override {
@@ -212,16 +223,26 @@ public:
                 if (!sockets_[i]->receive(from, datagram_)) break;
                 handle(i, from);
             }
+            gone_.clear();
+            sockets_[i]->take_closed(gone_);
+            for (const Address& a : gone_) drop(a);
+        }
+        paths_.advance(now_);
+        {
+            Address from;
+            for (int n = 0; n < kDatagramsPerSocket && paths_.receive(from, datagram_); ++n) channel_udp(from);
         }
         for (auto it = peers_.begin(); it != peers_.end();) {
             Peer& p = it->second;
-            SocketSender out(*sockets_[p.socket], p.address);
+            update_path(p);
+            SocketSender out(*sockets_[p.socket], p.address, p.path.get(), now_);
             p.connection->update(now_, out);
             it = p.connection->dead() ? erase(it) : std::next(it);
         }
         for (auto it = pending_.begin(); it != pending_.end();)
             it = now_ - it->second.createdUs > kPendingLifeUs ? pending_.erase(it) : std::next(it);
         flush();
+        paths_.flush();
     }
 
     Result<void> send(PeerId peer, std::span<const u8> data, const SendOptions& options) override {
@@ -229,6 +250,11 @@ public:
         if (it == peers_.end() || it->second.reported)
             return make_error("net: no connected peer " + std::to_string(peer));
         return it->second.connection->send(data, options, now_);
+    }
+
+    void admit(PeerId peer) override {
+        const auto it = peers_.find(peer);
+        if (it != peers_.end()) it->second.admitted = true;
     }
 
     void disconnect(PeerId peer, std::string_view text) override {
@@ -241,6 +267,13 @@ public:
         SocketSender out(*sockets_[p.socket], p.address);
         p.connection->update(now_, out);  // the game may not call update() again
         flush();
+    }
+
+    bool simulate(const Conditions& conditions, u64 seed) override {
+        // The simulator is on the sockets: nothing may go round it.
+        if (conditions.any())
+            for (auto& [id, p] : peers_) end_path(p);
+        return UdpBase::simulate(conditions, seed);
     }
 
     void close(std::string_view text) override {
@@ -260,7 +293,8 @@ public:
         const auto it = peers_.find(peer);
         if (it == peers_.end() || it->second.reported) return std::nullopt;
         PeerStats s = it->second.connection->stats(now_);
-        s.address = it->second.address.to_string();
+        s.address = sockets_[it->second.socket]->describe(it->second.address);
+        s.dataChannel = it->second.path && it->second.path->carrying(now_);
         return s;
     }
 
@@ -270,6 +304,10 @@ public:
     }
 
     std::size_t pending_count() const override { return pending_.size(); }
+    Address peer_address(PeerId peer) const override {
+        const auto it = peers_.find(peer);
+        return it == peers_.end() || it->second.reported ? Address{} : it->second.address;
+    }
 
 private:
     struct Peer {
@@ -277,18 +315,70 @@ private:
         std::size_t socket = 0;
         wire::Nonce16 clientNonce{};
         std::unique_ptr<Connection> connection;
-        TokenBucket packets;    // authentic datagrams
-        TokenBucket junk;       // the others, which anyone can send from the peer's address
+        TokenBucket packets;  // authentic datagrams
+        TokenBucket junk;     // the others, which anyone can send from the peer's address
+        u8 features = 0;      // of the client's handshake
+        bool channelTried = false;
+        bool admitted = false;    // by the game (UdpConfig::webrtcOnAdmission)
+        TokenBucket channelUdp;   // STUN and DTLS datagrams
+        TokenBucket channelJunk;  // DTLS that proved to be nobody's
+        std::unique_ptr<PathLink> path;
         bool reported = false;  // its Disconnected event is out; it lives on until the close is sent
     };
     struct Pending {
         std::size_t socket = 0;
         PeerId id = 0;
         wire::Nonce16 clientNonce{};
+        u8 features = 0;
         std::vector<u8> accept;  // to answer a CONNECT that is sent again
         std::unique_ptr<Connection> connection;
         u64 createdUs = 0;
     };
+
+    void end_path(Peer& p) {
+        if (!p.path) return;
+        p.path.reset();
+        p.connection->limit_datagram(0);
+    }
+
+    // The peer's data channel: made once, dropped when it fails, and what came by it handled.
+    void update_path(Peer& p) {
+        const bool in = p.admitted || !config_.webrtcOnAdmission;
+        if (!p.channelTried && !p.reported && in && !conditions_.any()) {
+            p.channelTried = true;
+            p.path = PathLink::make(config_, p.features, true, paths_);
+        }
+        if (!p.path) return;
+        p.path->update(*p.connection, now_);
+        SocketSender out(*sockets_[p.socket], p.address, p.path.get(), now_);
+        const double rate = std::max(config_.maxPacketsPerSecond, 1);
+        for (int n = 0; n < kDatagramsPerSocket && events_.bytes < kMaxEventBytes && !p.connection->dead(); ++n) {
+            if (!p.path->receive(channelDatagram_)) break;
+            if (p.packets.take(now_, rate, rate)) (void)p.connection->receive(channelDatagram_, now_, events_, out);
+        }
+        if (p.path->failed()) end_path(p);
+    }
+
+    // STUN or DTLS from a UDP socket: the channel it belongs to takes it; one that is nobody's is dropped.
+    void channel_udp(const Address& from) {
+        if (!is_channel_datagram(datagram_)) return;
+        // Anyone can send these from a peer's address and checking them costs, so there are two budgets, as for the
+        // datagrams of the socket: what is the peer's spends its own (twice the limit of its datagrams: each may come
+        // with an acknowledgement of ours), and the rest another, without which only what looks like the peer's next
+        // is looked at. A forger does not silence the channel.
+        const double rate = std::max(config_.maxPacketsPerSecond, 1);
+        for (auto& [id, p] : peers_) {
+            if (!p.path || !p.channelUdp.has(now_, 2 * rate, 2 * rate)) continue;
+            if (!p.channelJunk.has(now_, rate, rate) && !p.path->likely_udp(datagram_)) continue;
+            const rtc::UdpInput was = p.path->input_udp(from, datagram_, now_);
+            if (was == rtc::UdpInput::NotMine) continue;
+            if (was == rtc::UdpInput::Mine)
+                (void)p.channelUdp.take(now_, 2 * rate, 2 * rate);
+            else
+                (void)p.channelJunk.take(now_, rate, rate);
+            return;
+        }
+    }
 
     std::map<PeerId, Peer>::iterator erase(std::map<PeerId, Peer>::iterator it) {
         Peer& p = it->second;
@@ -296,6 +386,21 @@ private:
         const auto at = byAddress_.find(p.address);
         if (at != byAddress_.end() && at->second == it->first) byAddress_.erase(at);
         return peers_.erase(it);
+    }
+
+    // The link under a peer's address ended: the peer is gone with it. A peer that closed said so first; one that did
+    // not was lost (Timeout), and a session waits for it to come back.
+    void drop(const Address& address) {
+        pending_.erase(address);
+        const auto known = byAddress_.find(address);
+        if (known == byAddress_.end()) return;
+        const auto it = peers_.find(known->second);
+        if (it == peers_.end()) return;
+        if (!it->second.reported && !it->second.connection->dead()) {
+            events_.push(disconnected(it->first, DisconnectReason::Timeout, "the peer's connection closed"));
+            it->second.reported = true;
+        }
+        erase(it);
     }
 
     void reply(std::size_t socket, const Address& to, const wire::Handshake& m) {
@@ -335,6 +440,10 @@ private:
         if (datagram_.empty()) return;
         if ((datagram_[0] & ~wire::kKeyPhase) == wire::kData) {
             on_data(from);
+            return;
+        }
+        if (is_channel_datagram(datagram_) && sockets_[socket]->transport_kind() == "udp") {
+            channel_udp(from);
             return;
         }
         wire::Handshake m;
@@ -420,11 +529,13 @@ private:
         accept.ephemeral = x.serverEphemeral;
         accept.identity = x.identity;
         accept.signature = crypto::detail::ed25519_sign_with_seed(identity_.seed, signed_message(hash));
+        accept.features = PathLink::features(config_);
 
         Pending p;
         p.socket = socket;
         p.id = nextPeer_++;
         p.clientNonce = m.clientNonce;
+        p.features = m.features;
         p.createdUs = now_;
         wire::encode_handshake(accept, p.accept);
         p.connection =
@@ -467,7 +578,7 @@ private:
             const auto it = peers_.find(old->second);
             if (it != peers_.end()) {
                 if (!it->second.reported)
-                    events_.push(disconnected(it->first, DisconnectReason::Remote,
+                    events_.push(disconnected(it->first, DisconnectReason::Timeout,
                                               "replaced by a new connection from the same address"));
                 it->second.reported = true;
                 erase(it);
@@ -478,6 +589,7 @@ private:
         peer.address = from;
         peer.socket = pending.socket;
         peer.clientNonce = pending.clientNonce;
+        peer.features = pending.features;
         peer.connection = std::move(pending.connection);
         pending_.erase(waiting);
         events_.push(connected(id));
@@ -490,6 +602,8 @@ private:
     NetIdentity identity_;
     UdpConfig config_;
     std::array<u8, 32> secret_;
+    PathSockets paths_;  // before the peers, whose channels send through it
+    std::vector<u8> channelDatagram_;
     std::map<PeerId, Peer> peers_;
     std::map<Address, PeerId> byAddress_;
     std::map<Address, Pending> pending_;
@@ -498,6 +612,7 @@ private:
     PeerId nextPeer_ = 1;
     bool closed_ = false;
     std::vector<u8> datagram_;
+    std::vector<Address> gone_;
 };
 
 // ---- client --------------------------------------------------------------------------------------------------------
@@ -512,7 +627,7 @@ struct Resolve {
 class Client final : public UdpBase {
 public:
     Client(const std::optional<crypto::Ed25519PublicKey>& serverKey, const UdpConfig& config)
-        : serverKey_(serverKey), config_(config) {}
+        : serverKey_(serverKey), config_(config), paths_(config_) {}
 
     ~Client() override {
         abort("closed");
@@ -563,14 +678,29 @@ public:
             if (state_ == State::Closed || !sockets_[0]->receive(from, datagram_)) break;
             if (from == server_) handle();
         }
+        if (state_ != State::Closed) {
+            const std::string why = sockets_[0]->broken();
+            if (!why.empty()) {
+                lost(why);
+                flush();
+                return;
+            }
+        }
         if (state_ == State::Open || state_ == State::Closing) {
-            SocketSender out(*sockets_[0], server_);
+            update_path();
+            SocketSender out(*sockets_[0], server_, path_.get(), now_);
             connection_->update(now_, out);
             if (connection_->dead()) ended();
         } else if (state_ != State::Closed) {
             handshake_timers();
         }
         flush();
+        paths_.flush();
+    }
+
+    bool simulate(const Conditions& conditions, u64 seed) override {
+        if (conditions.any()) end_path();  // the simulator is on the socket: nothing may go round it
+        return UdpBase::simulate(conditions, seed);
     }
 
     Result<void> send(PeerId peer, std::span<const u8> data, const SendOptions& options) override {
@@ -598,10 +728,14 @@ public:
     std::vector<PeerId> peers() const override {
         return state_ == State::Open ? std::vector<PeerId>{1} : std::vector<PeerId>{};
     }
+    Address peer_address(PeerId peer) const override {
+        return peer == 1 && state_ == State::Open ? server_ : Address{};
+    }
     std::optional<PeerStats> stats(PeerId peer) const override {
         if (peer != 1 || state_ != State::Open) return std::nullopt;
         PeerStats s = connection_->stats(now_);
-        s.address = server_.to_string();
+        s.address = sockets_[0]->describe(server_);
+        s.dataChannel = path_ && path_->carrying(now_);
         return s;
     }
     double pressure(PeerId peer) const override {
@@ -611,6 +745,31 @@ public:
 private:
     enum class State : u8 { Resolving, Hello, Connect, Open, Closing, Closed };
 
+    void end_path() {
+        if (!path_) return;
+        path_.reset();
+        connection_->limit_datagram(0);
+    }
+
+    void update_path() {
+        if (!channelTried_ && state_ == State::Open && !conditions_.any()) {
+            channelTried_ = true;
+            path_ = PathLink::make(config_, serverFeatures_, false, paths_);
+        }
+        if (!path_) return;
+        paths_.advance(now_);
+        Address from;
+        for (int n = 0; n < kDatagramsPerSocket && paths_.receive(from, datagram_); ++n)
+            if (is_channel_datagram(datagram_)) (void)path_->input_udp(from, datagram_, now_);
+        path_->update(*connection_, now_);
+        SocketSender out(*sockets_[0], server_, path_.get(), now_);
+        for (int n = 0; n < kDatagramsPerSocket && events_.bytes < kMaxEventBytes && !connection_->dead(); ++n) {
+            if (!path_->receive(datagram_)) break;
+            (void)connection_->receive(datagram_, now_, events_, out);
+        }
+        if (path_->failed()) end_path();
+    }
+
     void abort(std::string_view text) {
         if ((state_ != State::Open && state_ != State::Closing) || connection_->dead()) return;
         SocketSender out(*sockets_[0], server_);
@@ -619,6 +778,14 @@ private:
     void fail(DisconnectReason reason, std::string text) {
         state_ = State::Closed;
         events_.push(disconnected(1, reason, std::move(text)));
+    }
+    // The link under the connection ended (a stream that closed): no goodbye can be sent or will come.
+    void lost(const std::string& why) {
+        if (state_ == State::Open)
+            events_.push(disconnected(1, DisconnectReason::Timeout, "the connection was lost: " + why));
+        else if (state_ != State::Closing)
+            events_.push(disconnected(1, DisconnectReason::Failed, why));
+        state_ = State::Closed;
     }
     void ended() {
         if (state_ == State::Open) events_.push(disconnected(1, connection_->reason(), connection_->reason_text()));
@@ -662,6 +829,7 @@ private:
         m.clientNonce = nonce_;
         m.gameVersion = config_.gameVersion;
         m.ephemeral = publicEphemeral_;
+        m.features = PathLink::features(config_);
         return m;
     }
 
@@ -673,7 +841,7 @@ private:
 
     void handshake_timers() {
         if (now_ - startUs_ >= connection_config(config_).timeoutUs) {
-            fail(DisconnectReason::Timeout, "no answer from " + server_.to_string());
+            fail(DisconnectReason::Timeout, "no answer from " + sockets_[0]->describe(server_));
             return;
         }
         // The cookie may have expired or the server restarted: ask again from the start.
@@ -746,7 +914,8 @@ private:
     }
 
     void accepted(const wire::Handshake& m) {
-        if (serverKey_ && m.identity != *serverKey_) {
+        if (serverKey_ && m.identity != *serverKey_ &&
+            std::find(config_.acceptKeys.begin(), config_.acceptKeys.end(), m.identity) == config_.acceptKeys.end()) {
             fail(DisconnectReason::BadServer,
                  "the server's key is " + crypto::hex_encode(m.identity) + ", not the one expected");
             return;
@@ -767,6 +936,7 @@ private:
         if (!keys.ok()) return;
         connection_ = std::make_unique<Connection>(1, keys->toServer, keys->toClient, connection_config(config_), now_);
         connection_->confirm();
+        serverFeatures_ = m.features;
         state_ = State::Open;
         events_.push(connected(1));
     }
@@ -784,6 +954,10 @@ private:
     bool askedToConnect_ = false;
     std::vector<u8> request_;
     std::unique_ptr<Connection> connection_;
+    PathSockets paths_;
+    std::unique_ptr<PathLink> path_;  // after paths_, which it sends through
+    u8 serverFeatures_ = 0;
+    bool channelTried_ = false;
     std::vector<u8> datagram_;
 };
 
@@ -854,6 +1028,8 @@ Result<std::unique_ptr<UdpTransport>> UdpTransport::connect(std::unique_ptr<Data
 Result<std::unique_ptr<UdpTransport>> listen_udp(const std::vector<Address>& addresses, const NetIdentity& identity,
                                                  const UdpConfig& config) {
     std::vector<std::unique_ptr<DatagramSocket>> sockets;
+    if (std::any_of(addresses.begin(), addresses.end(), [](const Address& a) { return !a.is_loopback(); }))
+        lan::ask_local_network_permission();
     for (const Address& a : addresses) {
         auto s = UdpSocket::open(a);
         if (!s.ok()) return s.error();
@@ -873,6 +1049,7 @@ Result<std::unique_ptr<UdpTransport>> connect_udp(std::string_view server,
         return make_error("net: '" + std::string(server) + "' has no port", "Write it as \"host:7777\".");
     const Result<Address> numeric = Address::parse(server);
     if (numeric.ok()) {
+        if (lan::local_network(*numeric) && !numeric->is_loopback()) lan::ask_local_network_permission();
         auto socket = UdpSocket::open(bind_for(*numeric));
         if (!socket.ok()) return socket.error();
         return UdpTransport::connect(std::move(*socket), *numeric, serverKey, config);

@@ -1,9 +1,13 @@
 // The client of a replication session: what it is told becomes entities of its own world (fa/runtime/replication.h).
 // Everything here reads bytes another machine wrote.
 #include <limits>
+#include <utility>
 
+#include "fa/core/build_info.h"
 #include "fa/scene/components.h"
 #include "net_internal.h"
+#include "net_match.h"
+#include "net_predict.h"
 
 namespace fa::net {
 
@@ -13,10 +17,10 @@ using State = Replication::State;
 
 constexpr std::size_t kMaxSamples = 32;
 constexpr std::size_t kMaxSceneText = 512;
-constexpr std::size_t kMaxPrefabText = 256;
 constexpr double kNow = std::numeric_limits<double>::infinity();  // a render tick: take the newest sample
 
 void send_to_server(State& s, const BitWriter& message, Delivery delivery, std::uint8_t channel) {
+    if (s.links.empty()) return;  // between two connections
     s.send(s.links.front(), s.client->server, message, delivery, channel);
 }
 
@@ -48,8 +52,10 @@ bool find_ref(State& s, const NetRef& ref, Entity& out) {
 
 // Finds the entity of a remote that has none yet.
 void bind(State& s, Remote& r) {
-    if (r.bound) return;
     World& world = s.world();
+    // An entity found by its id is looked for again after it went: its cell was unloaded and is loaded once more.
+    if (r.bound && !(r.kind == SpawnKind::ById && !world.alive(r.e))) return;
+    r.bound = false;
     switch (r.kind) {
         case SpawnKind::Roster:
             r.e = roster_entity(s, r.netId);
@@ -58,6 +64,7 @@ void bind(State& s, Remote& r) {
         case SpawnKind::ById:
             r.e = world.find_by_id(r.sceneId);  // its cell may not be loaded yet
             r.bound = r.e != kNullEntity;
+            r.hidden = false;
             break;
         case SpawnKind::Part: {
             const auto root = s.client->remotes.find(r.root);
@@ -77,6 +84,50 @@ void bind(State& s, Remote& r) {
     if (r.bound) r.stateDirty = r.parentDirty = true;
 }
 
+// Said once per script and field.
+void say_overwritten(State& s, const Remote& r, const std::string& field) {
+    const Script* script = s.world().get<Script>(r.e);
+    const std::string path = script ? script->path : std::string();
+    if (s.client->warnedWrites.insert(path + "#" + field).second)
+        FA_WARN("net",
+                "{}: this machine changed the replicated field '{}', which the server owns: the server's value is "
+                "back. Change it on the server (this.call(\"name\", args) runs a method there).",
+                path, field);
+}
+
+// A replicated field of a script. A value that changed here since it was last written was changed by a script of this
+// machine, which the server's value replaces: that is said once per script and field. A change the server made is told
+// to the behaviour (onReplicated); the first value it gets is what onStart reads. A value that is the same on both
+// sides is not written again, so an array or an object keeps its identity between two changes.
+void write_script_field(State& s, Remote& r, const std::string& field, const Json& value) {
+    ScriptSystem& scripts = s.game.scripts;
+    if (r.scriptsOf != r.e) {
+        r.scriptsOf = r.e;
+        r.scriptValues.clear();
+    }
+    const auto last = r.scriptValues.find(field);
+    Json now;
+    const bool written = last != r.scriptValues.end();
+    if (written && scripts.instance_field(r.e, field, now)) {
+        const bool untouched = now == last->second.here;
+        if (untouched && value == last->second.sent) return;
+        if (!untouched) say_overwritten(s, r, field);
+    }
+    if (!scripts.set_instance_field(r.e, field, value)) return;
+    Json after;
+    if (!scripts.instance_field(r.e, field, after)) return;
+    if (!written) {
+        r.scriptValues.emplace(field, Remote::ScriptValue{value, std::move(after)});
+        return;
+    }
+    last->second.sent = value;
+    if (after != last->second.here) {
+        last->second.here = std::move(after);
+        std::vector<std::string>& names = s.scriptChanged[r.e.bits()];
+        if (std::find(names.begin(), names.end(), field) == names.end()) names.push_back(field);
+    }
+}
+
 void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double t) {
     World& world = s.world();
     const RefToEntity refs = [&s](const NetRef& ref, Entity& out) { return find_ref(s, ref, out); };
@@ -94,15 +145,28 @@ void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double 
             value = &blended;
         }
         if (field.script()) {
-            s.game.scripts.set_instance_field(r.e, field.name, value->json);
+            write_script_field(s, r, field.name, value->json);
         } else if (void* component = world.get(r.e, *field.type)) {
             apply_field(field, component, *value, refs, origin);
         }
     }
 }
 
+// Whether this machine simulates the entity itself (Networked.predict), and what that makes of the component.
+bool decide_predicted(State& s, Remote& r) {
+    const ClientState& c = *s.client;
+    Networked* n = s.world().get<Networked>(r.e);
+    const bool mine = r.owner == static_cast<std::int32_t>(c.localPeer);
+    if (n && n->predict && mine) s.client->wanted = true;
+    const bool predicted = n && n->predict && !c.unpredictable && r.relevant && (mine || r.adopted);
+    if (n && n->remote == predicted) n->remote = !predicted;
+    return predicted;
+}
+
 // Writes what the server said about one entity, as of the render tick `at`.
 void apply(State& s, Remote& r, double at) {
+    ClientState& c = *s.client;
+    if (r.owner == static_cast<std::int32_t>(c.localPeer)) c.owns = true;
     bind(s, r);
     World& world = s.world();
     if (r.e == kNullEntity || !world.alive(r.e)) return;
@@ -135,6 +199,17 @@ void apply(State& s, Remote& r, double at) {
             }
             r.parentDirty = r.orphaned = false;
         }
+    }
+    // A predicted entity is simulated here. It starts from the newest thing the server said (one this machine made
+    // starts from itself); from then on the server's values only correct it (net_predict.h).
+    const bool predicted = decide_predicted(s, r);
+    const bool began = predicted && !r.predicted && !r.adopted;
+    r.predicted = predicted;
+    if (predicted) {
+        c.predicting = true;
+        while (r.samples.size() > 1) r.samples.pop_front();
+        if (began && !r.samples.empty()) write_values(s, r, r.samples.front(), nullptr, 0);
+        return;
     }
     if (!r.relevant || r.samples.empty()) return;
     const bool newest = at == kNow || !r.interpolate || r.owner == static_cast<std::int32_t>(s.client->localPeer);
@@ -204,8 +279,14 @@ bool read_values(ClientState& c, Remote& r, BitReader& in, std::uint32_t seq, do
         last.values[i] = std::make_shared<const HeldValue>(std::move(values[i]), sizes[i], c.heldBytes);
     }
     while (r.samples.size() > kMaxSamples) r.samples.pop_front();
-    while (r.samples.size() > 1 && *c.heldBytes > kMaxHeldBytes) r.samples.pop_front();  // less smooth, not larger
-    return *c.heldBytes <= kMaxNewestBytes;
+    while (r.samples.size() > 1 && c.held_here() > kMaxHeldBytes) {  // less smooth, not larger
+        const Sample gone = std::move(r.samples.front());
+        r.samples.pop_front();
+        for (std::size_t i = 0; i < gone.values.size(); ++i)  // what a mirror keeps alive moves to its account
+            if (gone.values[i] && gone.values[i].use_count() > 1 && r.samples.front().values[i] != gone.values[i])
+                c.mirrorBytes += gone.values[i]->bytes;
+    }
+    return c.held_here() <= kMaxNewestBytes;
 }
 
 // The state part of a Spawn or an Update.
@@ -276,7 +357,10 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
     DVec3 at;
     switch (kind) {
         case SpawnKind::Roster: break;
-        case SpawnKind::ById: r.sceneId = in.str(kMaxNetEntityId); break;
+        case SpawnKind::ById:
+            r.sceneId = in.str(kMaxNetEntityId);
+            c.goneIds.erase(r.sceneId);
+            break;
         case SpawnKind::Part:
             r.root = static_cast<std::uint32_t>(in.count(0xffffffffu));
             r.part = static_cast<std::uint32_t>(in.count(kMaxRemotes));
@@ -292,12 +376,16 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
             if (!in.ok() || (kind == SpawnKind::Prefab && !safe_path(prefab))) return false;
             const Json json = parse_json_lenient(text);
             if (json.is_discarded() || !json.is_object()) return false;
-            if (r.e != kNullEntity && s.world().alive(r.e)) s.world().destroy(r.e);
-            r.e = make_entity(s, kind, prefab, json);
+            // Made here already by a predicted behaviour: that entity becomes the server's.
+            bool gone = false;  // ... and destroyed here since: the server is about to say the same
+            const Entity ahead = s.prediction ? s.prediction->adopt(netId, gone) : kNullEntity;
+            if (r.e != kNullEntity && r.e != ahead && s.world().alive(r.e)) s.world().destroy(r.e);
+            r.adopted = ahead != kNullEntity;
+            r.e = r.adopted || gone ? ahead : make_entity(s, kind, prefab, json);
             r.tree.clear();
             if (r.e != kNullEntity) collect_tree(s.world(), r.e, r.tree);
             r.bound = true;
-            made = true;
+            made = !r.adopted && !gone;
             break;
         }
     }
@@ -307,7 +395,8 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
     r.relevant = true;
     r.stateDirty = r.parentDirty = true;
     apply(s, r, kNow);
-    if (made || wasAway) s.emit({NetEvent::Type::Spawned, static_cast<std::uint32_t>(r.owner), r.e, netId, {}});
+    if (made || wasAway || (r.adopted && !existed))
+        s.emit({NetEvent::Type::Spawned, static_cast<std::uint32_t>(r.owner), r.e, netId, {}});
     return true;
 }
 
@@ -417,6 +506,20 @@ bool on_world(State& s, BitReader& in) {
             case Op::Update: ok = on_update(s, in, seq, tick); break;
             case Op::Despawn: ok = on_despawn(s, in); break;
             case Op::Detach: ok = on_detach(s, in); break;
+            case Op::Gone: {
+                const std::string id = in.str(kMaxNetEntityId);
+                const bool destroyedThere = in.flag();
+                ok = in.ok() && !id.empty();
+                // Past the limit a server keeps none either; one that sends more is not remembered further.
+                if (ok && destroyedThere && c.goneIds.size() < kMaxGoneCells) c.goneIds.emplace(id, false);
+                const auto back = ok && !destroyedThere ? c.goneIds.find(id) : c.goneIds.end();
+                if (back != c.goneIds.end()) {  // the server read its cell again, and it is there once more
+                    const Entity e = back->second ? s.world().find_by_id(id) : kNullEntity;
+                    if (e != kNullEntity) s.world().set_active(e, true);
+                    c.goneIds.erase(back);
+                }
+                break;
+            }
         }
         if (!ok) return false;
     }
@@ -491,7 +594,7 @@ void send_ready(State& s) {
                                  "' it names, and the two differ: load a scene file on the server (scene.load), or "
                                  "save its world there (scene.save) and give the clients that file"
                            : "the scene '" + c.scene + "' differs between the server and this client");
-    for (std::size_t i = 0; i < s.game.netRoster.ids.size(); ++i) {
+    for (std::size_t i = 0; !s.match && i < s.game.netRoster.ids.size(); ++i) {
         const Entity e = roster_entity(s, static_cast<std::uint32_t>(i + 1));
         if (e == kNullEntity) continue;
         if (Networked* n = s.world().get<Networked>(e)) {
@@ -507,6 +610,36 @@ void send_ready(State& s) {
     send_to_server(s, out, Delivery::ReliableOrdered, kWorldChannel);
 }
 
+// What a Welcome says of a rollback or lockstep match: how it is played, and what this machine must have the same as
+// the host. False: it cannot be read. A client that is not the same is told why and leaves.
+bool read_match(State& s, BitReader& in) {
+    MatchOptions m;
+    const std::uint8_t mode = in.u8();
+    if (!in.ok() || mode > static_cast<std::uint8_t>(SessionMode::Lockstep)) return false;
+    m.mode = static_cast<SessionMode>(mode);
+    if (m.mode == SessionMode::Replicate) return !s.match && !s.client->spectate;
+    m.players = in.u8();
+    m.inputDelay = in.u8();
+    m.maxRollback = in.u8();
+    m.stopOnDesync = in.flag();
+    const std::string version = in.str(kMaxNetName);
+    const std::uint64_t data = in.bits(64);
+    if (!in.ok() || m.players < 2 || m.players > kMaxPlayers || m.inputDelay > kMaxInputDelay || m.maxRollback < 1 ||
+        m.maxRollback > kMaxMatchRollback)
+        return false;
+    if (version != engine_version()) {
+        stop(s, "the engines differ: the host runs " + version + " and this client " + engine_version() +
+                    ", and a match needs the same one on every machine");
+        return true;
+    }
+    s.prediction.reset();  // nothing is predicted from a server's state in a match
+    if (!s.match) s.match = std::make_unique<NetMatch>(s, m, s.client->spectate);
+    if (s.match->data_hash() != data)
+        stop(s, "the project's scripts or data differ between the host and this client, and a match runs them on both: "
+                "give both machines the same build");
+    return true;
+}
+
 bool on_welcome(State& s, BitReader& in) {
     ClientState& c = *s.client;
     const std::uint32_t peer = static_cast<std::uint32_t>(in.count(0x7fffffff));
@@ -515,11 +648,24 @@ bool on_welcome(State& s, BitReader& in) {
     const std::uint64_t hash = in.bits(64);
     const double step = in.f64();
     const bool looseScene = in.flag();
+    const std::uint32_t seconds = static_cast<std::uint32_t>(in.count(kMaxReconnectSeconds));
+    const ResumeToken secret = seconds > 0 ? read_token(in) : ResumeToken{};
     if (!in.ok() || (!scene.empty() && !safe_path(scene))) return false;
+    if (!read_match(s, in)) return false;
+    const auto host = static_cast<std::uint32_t>(in.count(0x7fffffff));  // the server's own peer number
+    if (!in.ok()) return false;
+    if (s.leaving) return true;
     if (std::abs(step - s.game.fixedDt) > 1e-9) {
         stop(s, "the server's fixed step is not this client's: both need the same project settings");
         return true;
     }
+    client_host_answered(s, host);
+    // In a running match the game is here and goes on: only the inputs that are missing travel again.
+    const bool resumed = c.resume.reconnecting && s.match && s.match->running();
+    // Back after a lost connection: what the old one left here goes, and the world is told again from the start.
+    if (c.resume.reconnecting && !resumed) client_release(s);
+    c.resume.seconds = seconds;
+    c.resume.token = secret;
     c.localPeer = peer;
     c.generation = generation;
     c.scene = scene;
@@ -527,13 +673,26 @@ bool on_welcome(State& s, BitReader& in) {
     c.looseScene = looseScene;
     c.welcomed = true;
     c.ready = c.joined = false;
+    c.hasWorld = resumed;
     c.layouts.clear();
     c.remotes.clear();
-    if (scene.empty()) {
+    c.goneIds.clear();
+    if (resumed) {
+        c.ready = true;
+        BitWriter out;
+        out.u8(static_cast<std::uint8_t>(Msg::Ready));
+        out.varuint(c.generation);
+        out.bits(c.rosterHash, 64);
+        send_to_server(s, out, Delivery::ReliableOrdered, kWorldChannel);
+    } else if (scene.empty()) {
         send_ready(s);
     } else {
         c.awaitingScene = true;
-        s.engine.request_scene_change(scene);
+        // The scene this machine is already in is loaded again with its props: the server does not send its own.
+        if (s.game.currentScene == scene)
+            s.engine.request_scene_reload(scene);
+        else
+            s.engine.request_scene_change(scene);
     }
     return true;
 }
@@ -561,17 +720,28 @@ bool on_server_call(State& s, BitReader& in) {
     std::string name, text;
     NetRef about;
     if (!read_call(in, name, text, about)) return false;
-    const CallEntry* entry = s.find_call(name);
-    if (!entry || text.size() > std::min(entry->spec.maxBytes, kMaxCallBytes)) return true;  // not one of ours
-    const Json args = parse_json_lenient(text);
-    if (args.is_discarded()) return false;
+    const std::uint32_t seq = static_cast<std::uint32_t>(in.count(0xffffffffu));
+    if (!in.ok()) return false;
+    if (seq > s.client->resume.callsSeen) {
+        s.client->resume.callsSeen = seq;
+        s.client->resume.callsSeenDue = true;
+    }
     Entity e = kNullEntity;
     // An unreliable call may overtake the spawn of its entity, and the game may have destroyed it here.
     if (!find_ref(s, about, e) && !about.null()) {
         FA_WARN("net", "the call '{}' is about an entity this client does not have: not run", name);
         return true;
     }
-    s.run_call(name, args, 0, e);
+    CallEntry scratch;
+    const CallEntry* entry = s.find_call(name, e, scratch);
+    if (!entry) {
+        scratch = script_sink(s);
+        entry = &scratch;
+    }
+    if (text.size() > std::min(entry->spec.maxBytes, kMaxCallBytes)) return true;
+    const Json args = parse_json_lenient(text);
+    if (args.is_discarded()) return false;
+    s.run_call(*entry, name, args, 0, e);
     return true;
 }
 
@@ -593,6 +763,10 @@ void client_connected(State& s, PeerId peer) {
         out.str(component.name);
         out.bits(component.hash, 64);
     }
+    client_write_secret(c, out);
+    out.flag(c.spectate);
+    if (c.spectate) out.varuint(c.delayMs);
+    write_heir_hello(s, out);
     send_to_server(s, out, Delivery::ReliableOrdered, kWorldChannel);
 }
 
@@ -615,11 +789,20 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
         case Msg::Joined:
             ok = true;
             if (c.ready && !c.joined) {
-                c.joined = true;
-                s.emit({NetEvent::Type::Joined, c.localPeer, kNullEntity, 0, {}});
+                c.joined = c.hasWorld = true;
+                s.emit({client_joined(c), c.localPeer, kNullEntity, 0, {}});
+                if (std::exchange(c.hostChanged, false))
+                    s.emit({NetEvent::Type::Host, c.host, kNullEntity, 0, {}, {}, s.leftHost});
             }
             break;
+        case Msg::Heirs: client_heirs(s, in, ok); break;
         case Msg::ServerCall: ok = on_server_call(s, in); break;
+        case Msg::InputAck: ok = !c.ready || !s.prediction || s.prediction->on_input_ack(in); break;
+        case Msg::SpawnKeys: ok = !c.ready || !s.prediction || s.prediction->on_spawn_keys(in); break;
+        case Msg::MatchData:
+            ok = true;
+            if (s.match) s.match->message(0, in);
+            break;
         default: break;
     }
     if (!ok) stop(s, "the server sent something this client cannot read");
@@ -627,6 +810,13 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
 
 void client_flush(State& s) {
     ClientState& c = *s.client;
+    if (c.resume.callsSeenDue && c.welcomed) {
+        c.resume.callsSeenDue = false;
+        BitWriter out;
+        out.u8(static_cast<std::uint8_t>(Msg::CallsSeen));
+        out.varuint(c.resume.callsSeen);
+        send_to_server(s, out, Delivery::Unreliable, kStateChannel);
+    }
     if (c.ackDue) {
         c.ackDue = false;
         BitWriter out;
@@ -645,27 +835,74 @@ void client_flush(State& s) {
         out.f64(c.view.z);
         send_to_server(s, out, Delivery::UnreliableSequenced, kStateChannel);
     }
-    s.links.front().transport->update(s.now());
+    if (!s.links.empty()) s.links.front().transport->update(s.now());
 }
 
 void client_apply(State& s) {
     ClientState& c = *s.client;
     ++c.localTick;
+    if (s.game.streamer) {  // this machine streams around itself: its camera, what it owns and where it looks
+        WorldStreamer::Session session;
+        session.client = true;
+        session.localPeer = static_cast<std::int32_t>(c.localPeer);
+        if (c.hasView) session.points.push_back(c.view);
+        s.game.streamer->set_session(std::move(session));
+    }
     if (!c.ready) return;
+    c.owns = c.predicting = c.wanted = false;
     const double delay = std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0);
     const double at = c.haveOffset ? static_cast<double>(c.localTick) + c.offset - delay : kNow;
+    c.viewAt = c.haveOffset ? at : 0;
+    World& world = s.world();
+    // A cell loaded from its file holds what the server has destroyed since: that is switched off, not destroyed, for
+    // the server may read the cell again before this client does.
+    if (s.game.streamer)
+        for (auto& [id, hidden] : c.goneIds) {
+            const Entity e = world.find_by_id(id);
+            const EntityInfo* info = e != kNullEntity ? world.get<EntityInfo>(e) : nullptr;
+            if (!info || !info->active || s.game.streamer->cell_of(e) == kNullEntity) continue;
+            world.set_active(e, false);
+            hidden = true;
+        }
     for (auto& [netId, r] : c.remotes) apply(s, r, at);
+    // What a predicted behaviour made and the server has not named yet is simulated here too.
+    c.predicting = c.predicting || !c.provisional.empty();
 }
 
 void client_scene_loaded(State& s) {
     ClientState& c = *s.client;
+    c.provisional.clear();  // gone with the scene
+    c.spawnKeys.clear();
     if (!c.welcomed) return;  // the client's own game, before the server answered
     if (c.awaitingScene && s.game.currentScene == c.scene) return send_ready(s);
     if (!c.awaitingScene) stop(s, "this client loaded another scene");
 }
 
+void client_apply_newest(State& s) {
+    client_stop_predicting(s);
+    s.client->unpredictable = true;  // what the server said last is the state, for the entities of this peer too
+    for (auto& [netId, r] : s.client->remotes) apply(s, r, kNow);
+}
+
+void client_stop_predicting(State& s) {
+    ClientState& c = *s.client;
+    World& world = s.world();
+    for (const SpawnKey& made : c.provisional)
+        if (world.alive(made.e)) world.destroy(made.e);
+    c.provisional.clear();
+    c.spawnKeys.clear();
+    for (auto& [netId, r] : c.remotes) {
+        if (!std::exchange(r.predicted, false)) continue;
+        if (Networked* n = world.alive(r.e) ? world.get<Networked>(r.e) : nullptr) n->remote = true;
+    }
+    c.owns = c.predicting = c.wanted = false;
+    if (s.prediction) s.prediction->scene_loaded();  // what it kept leads to no state the server will confirm
+}
+
 void client_release(State& s) {
     World& world = s.world();
+    for (const SpawnKey& made : s.client->provisional)
+        if (world.alive(made.e)) world.destroy(made.e);
     // What the session spawned goes; what it switched off for being out of interest comes back.
     for (const auto& [netId, r] : s.client->remotes) {
         if (!world.alive(r.e) || world.pending_destroy(r.e)) continue;
@@ -676,10 +913,18 @@ void client_release(State& s) {
             world.set_active(r.e, true);
         }
     }
+    for (const auto& [id, hidden] : s.client->goneIds)
+        if (const Entity e = hidden ? world.find_by_id(id) : kNullEntity; e != kNullEntity) world.set_active(e, true);
     world.each<Networked>([](Entity, Networked& n) {
         n.netId = 0;
         n.remote = false;
     });
+}
+
+Entity find_ref_of(State& s, const NetRef& ref) {
+    Entity e = kNullEntity;
+    find_ref(s, ref, e);
+    return e;
 }
 
 Json client_info(State& s) {
@@ -694,17 +939,24 @@ Json client_info(State& s) {
                                          {"relevant", r.relevant},
                                          {"bytes", (r.bits + 7) / 8}}));
     }
-    const auto stats = s.links.front().transport->stats(c.server);
-    return Json::object({{"role", "client"},
-                         {"tick", s.tick},
-                         {"joined", c.joined},
-                         {"peer", c.localPeer},
-                         {"stateBytes", c.stateBytes},
-                         {"worldBytes", c.worldBytes},
-                         {"bufferedBytes", *c.heldBytes},
-                         {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
-                         {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
-                         {"entities", std::move(entities)}});
+    const auto stats = s.links.empty() ? std::nullopt : s.links.front().transport->stats(c.server);
+    Json info = Json::object({{"role", "client"},
+                              {"reconnecting", c.resume.reconnecting},
+                              {"tick", s.tick},
+                              {"joined", c.joined},
+                              {"peer", c.localPeer},
+                              {"stateBytes", c.stateBytes},
+                              {"worldBytes", c.worldBytes},
+                              {"bufferedBytes", c.held_here()},
+                              {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
+                              {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
+                              {"entities", std::move(entities)}});
+    if (!s.links.empty())
+        info["path"] =
+            stats && stats->dataChannel ? std::string("webrtc") : std::string(s.links.front().transport->kind());
+    if (s.prediction) info["prediction"] = s.prediction->info();
+    if (c.heirs.mode != Migration::Off) info["migration"] = migration_info(c.heirs.mode, c.heirs.heirs, c.host);
+    return info;
 }
 
 }  // namespace fa::net

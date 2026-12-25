@@ -608,7 +608,7 @@ TEST_CASE("call: @args.json, --batch-file and --input are found in the current d
 // validate, run and screenshots; this one needs no GPU and no Python, so it runs wherever the unit tests do (Wine too).
 TEST_CASE("templates: every template's tests pass on the engine that factoria test builds") {
     const stdfs::path oldRoot = fa::fs::project_root();
-    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d", "diorama"}) {
+    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty", "3d-racing", "retro-2d", "retro-3d", "diorama"}) {
         CAPTURE(name);
         const stdfs::path root = fa::fs::make_temp_dir(std::string("fa_cli_template_") + name).value();
         const std::string dir = (root / "game").string();
@@ -683,14 +683,51 @@ TEST_CASE("session --no-scene: the project opens with an empty world, and the fl
     fa::fs::set_project_root(oldRoot);
 }
 
+TEST_CASE("play.auto {clients}: a server and its clients, and a wrong network condition names its pointer") {
+    const stdfs::path oldRoot = fa::fs::project_root();
+    const stdfs::path root = fa::fs::make_temp_dir("fa_cli_play_together").value();
+    const std::string dir = (root / "game").string();
+    fa::ScaffoldOptions opt;
+    opt.writeTypings = false;
+    auto made = fa::create_project(dir, "2d-empty", opt);
+    REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().to_string()));
+    {
+        fa::cli::SessionOptions so;
+        so.gfx = fa::cli::Gfx::None;
+        auto session = fa::cli::Session::open(dir, so);
+        auto r = session->registry().call(
+            "play.auto", fa::Json::parse(R"({"clients":2,"seconds":1,"screenshots":false,"net":{"delayMs":30}})"));
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result["net"]["clients"] == 2);
+        CHECK(r.result["net"]["delayMs"] == 30.0);
+        CHECK(r.result["clients"].size() == 2);
+        CHECK(r.result["netProblems"].empty());
+        const auto refused = [&](const char* args, const char* pointer) {
+            auto bad = session->registry().call("play.auto", fa::Json::parse(args));
+            CHECK_FALSE(bad.ok);
+            CHECK_MESSAGE(bad.error.dump().find(pointer) != std::string::npos, bad.error.dump());
+        };
+        refused(R"({"clients":9})", "clients");
+        refused(R"({"clients":2,"net":{"lag":5}})", "/net");
+        refused(R"({"clients":2,"net":{"loss":2}})", "loss");
+        refused(R"({"net":{"delayMs":5}})", "/clients");
+    }
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
+    fa::fs::set_project_root(oldRoot);
+}
+
 // `factoria call play.auto` on a project made from each template: the platformer's bot (scripts/autoplay.js) finishes its sample
-// level, the empty templates are played by the generic explorer, and every run leaves a session that play.report reads. Graphics
-// off, so there are no pictures (the notes say so); the game time asked for is a few seconds.
+// level, the racing template's bot wins its race (the same lap time in two runs), the other templates are played by the
+// generic explorer, and every run leaves a session that play.report reads. Graphics off, so there are no pictures (the
+// notes say so).
 TEST_CASE("play.auto: runs on a project made from each template and writes a session play.report reads") {
     const stdfs::path oldRoot = fa::fs::project_root();
-    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty", "retro-2d", "retro-3d", "diorama"}) {
+    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty", "3d-racing", "retro-2d", "retro-3d", "diorama"}) {
         CAPTURE(name);
         const bool platformer = std::string(name) == "2d-platformer";
+        const bool racing = std::string(name) == "3d-racing";
+        const bool scripted = platformer || racing;  // the template has its own bot, which finishes the game
         const stdfs::path root = fa::fs::make_temp_dir(std::string("fa_cli_play_auto_") + name).value();
         const std::string dir = (root / "game").string();
         fa::ScaffoldOptions opt;
@@ -704,16 +741,29 @@ TEST_CASE("play.auto: runs on a project made from each template and writes a ses
             so.gfx = fa::cli::Gfx::None;
             auto session = fa::cli::Session::open(dir, so);
             REQUIRE(session->registry().has("play.auto"));
-            auto r = session->registry().call(
-                "play.auto", fa::Json{{"seconds", platformer ? 30 : 3}, {"seed", 5}, {"screenshots", false}});
+            const int seconds = racing ? 150 : platformer ? 30 : 3;
+            auto r = session->registry().call("play.auto",
+                                              fa::Json{{"seconds", seconds}, {"seed", 5}, {"screenshots", false}});
             REQUIRE_MESSAGE(r.ok, r.error.dump());
-            CHECK(r.result["bot"] == (platformer ? "hook" : "explorer"));
+            CHECK(r.result["bot"] == (scripted ? "hook" : "explorer"));
             // The empty templates have nothing that moves, so the explorer ends in a stuck mark before the 3 seconds are over.
-            if (platformer)
+            if (scripted)
                 CHECK(r.result["ended"] == "won");
             else
                 CHECK((r.result["ended"] == "timeout" || r.result["ended"] == "stuck"));
             CHECK(r.result["seed"] == 5);
+            if (racing) {
+                // The score is the best lap in seconds; a lap of the template's circuit takes about half a minute.
+                REQUIRE(r.result["score"].is_number());
+                CHECK(r.result["score"].get<double>() > 20.0);
+                CHECK(r.result["score"].get<double>() < 40.0);
+                auto again = session->registry().call(
+                    "play.auto", fa::Json{{"seconds", seconds}, {"seed", 5}, {"screenshots", false}});
+                REQUIRE_MESSAGE(again.ok, again.error.dump());
+                CHECK(again.result["ended"] == "won");
+                CHECK(again.result["score"] == r.result["score"]);
+                CHECK(again.result["gameSeconds"] == r.result["gameSeconds"]);
+            }
             CHECK(r.result["phases"].size() >= 1);
             auto rep = session->registry().call("play.report", fa::Json{{"session", r.result["session"]}});
             REQUIRE_MESSAGE(rep.ok, rep.error.dump());

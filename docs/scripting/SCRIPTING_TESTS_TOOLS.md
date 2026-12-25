@@ -369,11 +369,16 @@ game.autoplay((bot) => {
 - Nothing (`undefined`) presses nothing.
 
 `bot` is read only: `time` and `step` (game time and fixed steps since the run began), `dt` (the game seconds this decision lasts), `scene`,
-`sceneTime`, `phase`, `actions` (the declared actions), `uiActions`, `held` (what the previous step held), `seed` and `rng`.
+`sceneTime`, `phase`, `actions` (the declared actions), `uiActions`, `held` (what the previous step held), `seed`, `rng` and
+`client` (0, or the number of the player in a run with several: [MULTIPLAYER.md](../MULTIPLAYER.md#playing-with-several)).
 Take every random choice from `bot.rng` (a generator seeded with the run's `seed`), never `Math.random`: the same `seed` then plays the same game.
 `fn` may keep state in the module (the last position, a counter). It reads the world and answers with actions; it must not change the game
 (no teleporting, no spawning), or the replay would not reproduce the run. `fn` must answer at once, not return a promise. A hook that throws
 presses nothing in that step and the error goes to the session's `scriptErrors`; a hook that fails every step is reported as an exception loop.
+
+Vehicles are the exception. An action is all or nothing, too coarse to steer with, so a bot of a driving game may write the inputs of a
+`Vehicle` (`car.vehicle.steer = 0.3`, `throttle`, `brake`). The same `seed` still plays the same run, but those writes are not in its
+recorded input: `factoria run --input` and a test written by `play.to_test` from that session do not drive the car.
 
 `game.phase(name, { ends? })` marks a stage of the run for the report ("boss", "shop", "level 2"): the session lists it with its game time and a
 screenshot. `{ ends: "won" }` or `{ ends: "lost" }` also ends the run, so a game without a hook can tell the explorer it is over
@@ -381,7 +386,8 @@ screenshot. `{ ends: "won" }` or `{ ends: "lost" }` also ends the run, so a game
 
 A game without `scripts/autoplay.js` is played by a generic explorer: it holds one or two of the declared actions for 0.5 to 1.5 game seconds, then
 changes, and taps `ui_submit`, `ui_down` or `ui_next` when the scene has buttons, all drawn from the run's `seed`. That finds crashes,
-stuck screens and slow frames, but not a level that needs a plan: write the hook for that. The templates ship one that finishes their sample level.
+stuck screens and slow frames, but not a level that needs a plan: write the hook for that. The `2d-platformer` template ships one that
+finishes its sample level, and `3d-racing` one that drives the car through its race.
 
 ## Runtime notes
 - `Math.random()` is routed to the deterministic world RNG (`rng.*`; write `rng`). `Date` is NOT replaced in game

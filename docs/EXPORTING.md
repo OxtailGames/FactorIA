@@ -7,7 +7,7 @@ function is available to tools as `fa::export_project` (`fa/tooling/export.h`), 
 ```bash
 factoria export [project] --platform <linux|windows|macos|android|ios|web|playable> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
                 [--player PATH] [--engine-root DIR | --mobile-dir DIR] [--allow-player-mismatch] [--allow-missing-plugins]
-                [--single-file [--single-file-max-mb N]] [--headset quest|pico|androidxr|none] [--json]
+                [--single-file [--single-file-max-mb N]] [--headset quest|pico|androidxr|none] [--server] [--json]
 ```
 
 `--format` is for Android (`apk` by default, `aab` for Google Play, `gradle` for only the project): see [Android](exporting/EXPORTING_MOBILE.md#android);
@@ -77,7 +77,7 @@ The same export is the command `project.export` (MCP tool `project_export`, also
 editor console and `fa.call` in scripts), so an AI connected over MCP can build a Windows folder or the Android
 APK without a shell. Arguments are all optional: `platform` (default: this machine), `format` (Android: `apk`, `aab` or
 `gradle`; Linux: `appimage`), `out` (parent folder, relative to the project and inside it like the `fs.*` commands, default `build/export`),
-`headset` (Android: [above](#android-headsets)) and `release`. It returns the report (`outputDir`, `mode` (Android, iOS, web), `format`, `artifact`, `notices`, `pack` and `packed` for a release desktop export, `pluginsLeftOut` with `allowMissingPlugins`, `materials` when the game has custom materials, `files`, `nextSteps`, `warnings`); an
+`headset` (Android: [above](#android-headsets)), `release` and `server` ([a server of its own](#a-server-of-its-own)). It returns the report (`outputDir`, `mode` (Android, iOS, web), `format`, `artifact`, `notices`, `pack` and `packed` for a release desktop export, `pluginsLeftOut` with `allowMissingPlugins`, `materials` when the game has custom materials, `files`, `nextSteps`, `warnings`); an
 unknown platform or format or a failed validation is an error with a hint. An Android export runs Gradle, which takes from
 seconds to minutes (the first one much longer): the call returns when the build is done.
 `dryRun: true` runs every check of the export and writes nothing: it returns `platform`, `outputDir` (the folder an
@@ -96,6 +96,76 @@ project_export {"platform":"android","live":true}
 
 `live: true` (CLI `--live`; Android and iOS, never with `release`) exports the development app, the one scripts, scenes
 and assets reach while it runs: [the development app](exporting/EXPORTING_MOBILE.md#the-development-app---live).
+
+## A server of its own
+
+`factoria export --platform linux --server` (`project.export {"server": true}`; also `windows` and `macos`) writes the
+game as a **dedicated server**: the same export, in `<game-slug>-<platform>-server/`, with the same player, which the
+marker file `fa_server.txt` beside it starts with no window, no graphics and no audio device. It hosts the multiplayer
+session ([Multiplayer](MULTIPLAYER.md)) by itself, logs to standard output and needs no one at a screen.
+
+```bash
+cd mygame-linux-server
+./mygame                                  # the settings of factoria.json
+./mygame --port 7801 --max-peers 16       # the command line wins
+./mygame --scene scenes/arena.scene.json
+```
+
+The project may say how its server runs; every field is optional:
+
+```json
+"net": {"server": {"port": 7777, "address": "*", "maxPeers": 32, "kilobytesPerSecond": 64, "sendRate": 30,
+                   "radius": 0, "scene": "scenes/arena.scene.json"}}
+```
+
+`port` 0 takes any free one (the log says which), `address` `"*"` (the default) listens on every interface,
+`radius` 0 leaves it to the game ([who gets what](MULTIPLAYER.md#who-gets-what)) and `scene` defaults to `mainScene`.
+The command line has `--port`, `--address`, `--max-peers`, `--scene` and `--frames N` (stop after N fixed steps). The
+same server runs from a project folder while you develop: `factoria_player <project> --server`.
+
+- **Ports.** One **UDP** port. Open it in the machine's firewall and, behind a home router, forward it
+  (`sudo ufw allow 7777/udp`; in Windows, allow the program when asked).
+- **Stopping.** Ctrl+C, SIGINT and SIGTERM (Windows: Ctrl+C, closing the console) end the session cleanly: the clients
+  are told and the log ends with `stopped`. Exit code 0; 2 when the game or its scene
+  cannot start or the port cannot be opened; 1 when `game.pak` itself cannot be read.
+- **What it leaves out.** Pictures and sounds only a client uses ship as stand-ins of the same size and length (black
+  pictures, silent `.wav`, `.ogg` and `.qoa`), and `.hdr`/`.exr` skies are left out: the game's logic reads the same
+  sizes and durations. The pictures a `Terrain` reads (heights, holes, splat) ship as they are, and so does `.mp3`.
+  The report's `server` lists all of it (`standIns`, `leftOut`, `keptForSimulation`, `savedBytes`). Read the list once: a
+  script that reads the pixels of another picture gets black, and so does a terrain whose picture a script names with
+  a text put together while the game runs (`"assets/level" + n + ".png"`). Name those files or their folder in
+  `net.server.keep`: `["assets/levels/"]`.
+- **The clients** are an ordinary export of the same project and version. A server and a client that differ refuse each
+  other and say what differs.
+- **Cost.** A server steps at the game's fixed rate and sleeps in between. Measured on an Apple M5 laptop with a `-O1`
+  debug player: about 1% of one core and 22 MB of memory with an empty scene; with 100 replicated entities that move
+  every step, about 2% with nobody connected and 3% (29 MB) with one client.
+- **Linux libraries.** It is the game's player, so the machine needs the libraries it links even with no screen:
+  `libX11`, `libXi`, `libXcursor`, `libGL`, `libEGL` and `libasound`
+  (`sudo apt install libx11-6 libxi6 libxcursor1 libgl1 libegl1 libasound2`; Ubuntu 24.04 calls the last
+  `libasound2t64`).
+
+As a systemd service, in `/etc/systemd/system/mygame.service`:
+
+```ini
+[Unit]
+Description=My game's server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/mygame-linux-server/mygame
+DynamicUser=yes
+# What the game saves goes under $HOME.
+StateDirectory=mygame
+Environment=HOME=/var/lib/mygame
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`sudo systemctl enable --now mygame`, and `journalctl -u mygame -f` shows the log.
 
 ## From the editor
 

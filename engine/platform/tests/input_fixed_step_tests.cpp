@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include "fa/platform/input.h"
+#include "fa/platform/input_state.h"
 
 using namespace fa;
 
@@ -407,4 +408,31 @@ TEST_CASE("fixed-step view: a text burst past the cap is cut at the cap, in ever
     CHECK(in.text_input().size() == Input::kMaxTextPerView);
     Input::FixedScope scope(in);
     CHECK(in.text_input().size() == Input::kMaxTextPerView);
+}
+
+TEST_CASE("framed devices: an edge is seen by one frame, whatever the number of steps in it") {
+    Input base;
+    base.set_actions(Json::parse(R"({"jump": ["Space"]})"));
+    Input in(base);
+    in.make_framed(base.action_names());
+    InputState press;
+    press.actions.push_back({255, true, false});
+    InputState held;
+    held.actions.push_back({255, false, false});
+    Input frame;  // an Input in its frame view
+    in.view_as(frame);
+    // Two steps in one frame: the second one brings no edge.
+    in.write_state(press);
+    in.write_state(held);
+    CHECK(in.action_pressed("jump"));
+    {
+        Input::FixedScope scope(frame);
+        in.view_as(frame);
+        CHECK_FALSE(in.action_pressed("jump"));  // the step view has the last step's edges
+    }
+    in.view_as(frame);
+    in.end_framed_frame();
+    // A frame without a step.
+    CHECK_FALSE(in.action_pressed("jump"));
+    CHECK(in.action_down("jump"));
 }

@@ -19,6 +19,7 @@
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/net_play.h"
 
 namespace fa {
 
@@ -52,11 +53,17 @@ struct PlayAutoOptions {
         false;  // true (bot "hook"): a project whose scripts/autoplay.js registers no bot ends "broken" instead of using the explorer
     double wallSecondsCap =
         800;  // real seconds: a safety net far above normal use (and below the 900 s of the child process that may host the run); the run ends "aborted" when it passes
+    // net.clients > 0: several players. The engine of the run is the server and that many client engines join it in this
+    // process (fa/runtime/net_play.h), each with its own bot and timeline (<session>/client-<n>).
+    net::NetPlayOptions net;
+    int client =
+        0;  // which player a bot is (bot.client): 0 the server or the only one, 1.. the clients (set by the run)
 };
 
 // Plays the project of `config` (its projectDir, scene, language...; the determinism settings are forced: headless, no audio
 // device, fake platform, in-memory storage, `options.seed`) and writes the session under .factoria/sessions of that project.
-// The error is for a run that could not start (the project does not load) or a session that could not be written; a game that
+// With `net.clients` the result also has net, clients, differences and netProblems (docs/MULTIPLAYER.md, "Playing with
+// several"). The error is for a run that could not start (the project does not load) or a session that could not be written; a game that
 // misbehaves is a normal result. Result: {session, dir, ended, endedWhy, score, ...} (the summary the play.auto command returns).
 Result<Json> play_auto(const EngineConfig& config, const PlayAutoOptions& options);
 

@@ -291,8 +291,10 @@ int add_backend(const FaPluginApi* api, const FaBackendDesc* d) {
                           "' has no request handler: it receives every platform request "
                           "(\"achievements.unlock\", \"purchases.buy\", ...; docs/PLATFORM.md lists them)");
     const std::string services = d->services ? d->services : "";
-    const std::string example = "e.g. \"services\": \"[\\\"achievements\\\",\\\"stats\\\"]\" (all of them: " +
-                                join(platform_services_all(), ", ") + ")";
+    std::vector<std::string> all = platform_services_all();
+    all.push_back("lobbies");  // version 7: not a service of platform.*, the lobby client's
+    const std::string example =
+        "e.g. \"services\": \"[\\\"achievements\\\",\\\"stats\\\"]\" (all of them: " + join(all, ", ") + ")";
     if (services.empty())
         return refuse(*p, "add_backend",
                       "'" + name + "' has no services: pass a JSON array of the ones it offers, " + example);
@@ -305,7 +307,6 @@ int add_backend(const FaPluginApi* api, const FaBackendDesc* d) {
     std::vector<std::string> offered;
     for (const Json& item : parsed.value()) {
         const std::string service = item.is_string() ? item.get<std::string>() : "";
-        const auto& all = platform_services_all();
         if (service == "http")
             return refuse(*p, "add_backend",
                           "'" + name +

@@ -1,7 +1,8 @@
 // What reaches the scripts from outside the simulation, in one record per fixed step, so that a game taken back to an
 // earlier step (fa/script/snapshot.h) is handed the same things at the same steps:
 //   deliveries: what arrives on its own (answers and events of the platform, background load progress, WebSocket events,
-//     finished storage writes, the share of work of a generation), stamped with the fixed steps done when it arrived;
+//     finished storage writes, the multiplayer session's events and calls, the share of work of a generation), stamped
+//     with the fixed steps done when it arrived;
 //   calls: what a script asked the outside and was told at once (platform requests, storage, WebSocket sends...). A replay
 //     that asks the same at the same step is answered from the record, and nothing is done a second time.
 // Kept outside the script heap, never rewound, bounded in bytes and entries. It records from the first capture on: a
@@ -21,11 +22,11 @@
 
 namespace fa {
 
-enum class InboxKind : std::uint8_t { Platform, Preload, WebSocket, StorageDone, Generate };
+enum class InboxKind : std::uint8_t { Platform, Preload, WebSocket, StorageDone, Generate, Net };
 
 struct InboxDelivery {
     InboxKind kind = InboxKind::Platform;
-    Json data;  // Platform {answers, events}, Preload and StorageDone the list, Generate the time budget in ms
+    Json data;  // Platform {answers, events}, Preload, StorageDone and Net the list, Generate the time budget in ms
     std::vector<std::pair<int, WebSocketEvent>> socket;  // WebSocket: (connection id, event)
 };
 

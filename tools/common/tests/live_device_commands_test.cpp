@@ -93,6 +93,8 @@ TEST_CASE("live device commands: each command of the list runs in the linked gam
         {"game.state", Json::object()},
         {"game.state_hash", Json::object()},
         {"game.step", Json::object({{"frames", 2}})},
+        {"net.info", Json::object()},
+        {"net.stats", Json::object()},
         {"render.frame_graph", Json::object()},
         {"render.output", Json::object()},
         {"render.supports", Json::object()},

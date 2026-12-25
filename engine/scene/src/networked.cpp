@@ -248,6 +248,22 @@ void register_networked_components(TypeRegistry& r) {
             "interpolate", &Networked::interpolate,
             "true (default): a client that does not own it moves it smoothly between the states it received, a little "
             "behind the server. false: it takes each state as it arrives.")
+        .enum_field(
+            "onOwnerLeft", &Networked::onOwnerLeft, {"keep", "despawn"},
+            "What the server does with it when its owner leaves for good (not while a lost connection may still "
+            "come back): keep (default; it stays and becomes the server's, owner 0) or despawn (destroyed).")
+        .field(
+            "predict", &Networked::predict,
+            "true: the machine of its owner runs this entity (its scripts and physics) without waiting for the server "
+            "and is corrected when the server disagrees. For the character or vehicle a player controls, and what "
+            "that spawns and the player must see at once; false (default) for everything else (docs/MULTIPLAYER.md, "
+            "\"Your own character without delay\").")
+        .field(
+            "rewindHits", &Networked::rewindHits,
+            "true: the server keeps where the colliders of this entity and of its children (hitboxes, bones) were for "
+            "the last 0.4 s, and a raycast, shape cast or overlap made by a behaviour of another player's entity "
+            "sees them where that player's machine drew them. For what players aim at; false (default) otherwise "
+            "(docs/MULTIPLAYER.md, \"Who judges a hit\").")
         .field(
             "precision", &Networked::precision,
             "Quantization steps by field, e.g. {\"Transform.position\": 0.01}; 0 = exact. Defaults: position and scale "

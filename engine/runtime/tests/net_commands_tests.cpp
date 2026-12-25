@@ -111,6 +111,7 @@ TEST_CASE("net commands: the connections of the engine, and a bad network on the
     CHECK(peer["address"] == "10.0.0.1:7000");
     CHECK(peer["rttMs"].get<double>() >= 40);  // twice the delay of one end, and the other has it too
     CHECK(peer["mtu"].get<int>() > 0);
+    CHECK(peer["path"] == stats["transports"][0]["kind"]);  // no data channel between native ends
 
     // One transport only, then all off.
     call(engine, "net.simulate", Json{{"loss", 0.5}, {"transport", "client"}});

@@ -70,6 +70,7 @@ void Impl::drop_all_behaviours() {
     for (auto& b : behaviours) b->dead = true;
     behaviours.clear();
     byEntity.clear();
+    restoreAfterStart.clear();
 }
 
 void Impl::on_entity_destroyed(Entity e) {
@@ -146,6 +147,16 @@ void Impl::create_behaviour(Entity e, const std::string& path, const Json& props
         }
     }
     JS_FreeValue(ctx, nameV);
+    JSValue runsOn = JS_GetPropertyStr(ctx, cls, "runsOn");
+    if (JS_IsString(runsOn)) {
+        if (const char* s = JS_ToCString(ctx, runsOn)) {
+            b->runsOn = std::string_view(s) == "server" ? 1 : std::string_view(s) == "owner" ? 2 : 0;
+            JS_FreeCString(ctx, s);
+        }
+    } else if (JS_IsException(runsOn)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, runsOn);
 
     JSValue propsV = from_json(props.is_object() ? props : Json::object());
     JSValue hv = JS_NewFloat64(ctx, static_cast<double>(e.bits()));
@@ -174,13 +185,46 @@ void Impl::start_behaviour(Behaviour& b) {
     std::string id = host->world().alive(b.entity) ? host->world().id_of(b.entity) : std::string();
     JSValue r = call_method(b.path + "#onStart", id, b.instance.get(), "onStart", {}, nullptr, &b);
     JS_FreeValue(ctx, r);
+    if (auto held = restoreAfterStart.extract(b.entity.bits())) restore_fields(b, held.mapped());
+}
+
+void Impl::restore_fields(Behaviour& b, const Json& fields) {
+    if (b.dead || !JS_IsObject(b.instance.get())) return;
+    const auto read = [&](const std::string& name) {
+        JsVal v(ctx, JS_GetPropertyStr(ctx, b.instance.get(), name.c_str()));
+        if (!JS_IsException(v.get())) return to_json(v.get());
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return Json();
+    };
+    JsVal assign(ctx, JS_GetPropertyStr(ctx, hooks.get(), "assignField"));
+    JsVal changed(ctx, JS_NewArray(ctx));
+    std::uint32_t count = 0;
+    for (const auto& [name, value] : fields.items()) {
+        const Json before = read(name);
+        JsVal key(ctx, JS_NewStringLen(ctx, name.data(), name.size()));
+        JsVal v(ctx, from_json(value));
+        JsVal r(ctx, call("replicated field", "", assign.get(), hooks.get(), {b.instance.get(), key.get(), v.get()}));
+        if (read(name) != before)
+            JS_SetPropertyUint32(ctx, changed.get(), count++, JS_NewStringLen(ctx, name.data(), name.size()));
+    }
+    if (count == 0 || b.dead) return;
+    const std::string id = host->world().alive(b.entity) ? host->world().id_of(b.entity) : std::string();
+    JSValue r =
+        call_method(b.path + "#onReplicated", id, b.instance.get(), "onReplicated", {changed.get()}, nullptr, &b);
+    JS_FreeValue(ctx, r);
+}
+
+bool Impl::runs_here(const Behaviour& b) const {
+    if (b.runsOn == 0) return true;
+    if (b.runsOn == 1) return host->net_role() != ScriptNetRole::Client;
+    return host->net_owns(b.entity);
 }
 
 bool Impl::is_active(const Behaviour& b) {
     World& W = host->world();
     if (b.dead || b.loadFailed || JS_IsUndefined(b.instance.get()) || !W.alive(b.entity)) return false;
     const Script* s = W.get<Script>(b.entity);
-    return s && s->enabled && W.active_in_hierarchy(b.entity);
+    return s && s->enabled && W.active_in_hierarchy(b.entity) && runs_here(b);
 }
 
 // Brings one behaviour up to date with its entity's activation: onStart on the first activation, then onEnable /
@@ -383,7 +427,7 @@ void Impl::dispatch(const char* method, Entity self, std::initializer_list<JSVal
     if (b && !b->dead && !b->faulted && !b->loadFailed && !JS_IsUndefined(b->instance.get())) {
         World& W = host->world();
         const Script* s = W.get<Script>(self);
-        if (s && s->enabled && W.active_in_hierarchy(self)) {
+        if (s && s->enabled && W.active_in_hierarchy(self) && runs_here(*b)) {
             update_activation(*b);
             if (b->dead) {
                 for (JSValue a : args) JS_FreeValue(ctx, a);

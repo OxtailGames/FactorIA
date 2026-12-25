@@ -222,11 +222,22 @@ void plane(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
             {"wing", {middle.x, wingY, zWing + 0.25f * chord}, {span, 0.08f * chord, chord}, paint},
             {"tailplane", {middle.x, tailY, zTail}, {std::sqrt(4 * tailArea), 0.05f * chord, 0.6f * chord}, paint},
             {"fin", finAt, {0.05f * chord, std::sqrt(1.8f * finArea), 0.7f * chord}, trim}};
-        for (const Unit& u : out.units)
-            if (u.component == "Wheel") {
-                const float r = u.fields.value("radius", radius);
-                out.stands.push_back({u.name + "Tyre", u.position, {0.6f * r, 2 * r, 2 * r}, {0.08f, 0.08f, 0.09f}});
-            }
+        for (const Unit& u : out.units) {
+            if (u.component != "Wheel") continue;
+            const float r = u.fields.value("radius", radius);
+            out.stands.push_back(
+                {u.name + "Tyre", u.position, {2 * r, 0.6f * r, 2 * r}, {0.08f, 0.08f, 0.09f}, "cylinder", {0, 0, 90}});
+            // A leg from the hub to the underside of the fuselage, so that the wheel does not float under it.
+            const float dx = clamp(u.position.x, cLo.x, cHi.x) - u.position.x, dy = cLo.y - u.position.y;
+            if (dy <= 0.0f) continue;
+            const Vec3 leg{u.position.x + 0.5f * dx, u.position.y + 0.5f * dy, u.position.z};
+            out.stands.push_back({u.name + "Leg",
+                                  leg,
+                                  {0.25f * r, std::sqrt(dx * dx + dy * dy), 0.25f * r},
+                                  trim,
+                                  "cube",
+                                  {0, 0, round3(std::atan2(-dx, dy) * kRadToDeg)}});
+        }
     }
 }
 

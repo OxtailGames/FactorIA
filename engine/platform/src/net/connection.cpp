@@ -12,6 +12,7 @@ constexpr u64 kCloseFlushUs = 2'000'000;
 // The goodbye is said again until the peer answers it, at most this many times.
 constexpr u64 kCloseRepeatUs = 100'000;
 constexpr u8 kCloseSends = 10;
+constexpr std::size_t kSignalsKept = 4;  // data channel signals waiting, each way
 constexpr double kMinWindow = 8.0 * double(wire::kBaseMtu);
 constexpr double kMaxWindow = double(1u << 20);
 constexpr double kMinPacedRate = 100'000;  // bytes per second
@@ -104,6 +105,18 @@ void Connection::abort(DisconnectReason code, std::string_view text, u64 nowUs, 
     w.u8_(u8(code));
     w.text(text.substr(0, wire::kMaxCloseText));
     seal(frames, nowUs, out, 0);
+}
+
+void Connection::send_signal(std::vector<u8> signal) {
+    if (!dead_ && !signal.empty() && signal.size() <= wire::kMaxSignal && signalsOut_.size() < kSignalsKept)
+        signalsOut_.push_back(std::move(signal));
+}
+
+bool Connection::take_signal(std::vector<u8>& out) {
+    if (signalsIn_.empty()) return false;
+    out = std::move(signalsIn_.front());
+    signalsIn_.pop_front();
+    return true;
 }
 
 // ---- receiving -----------------------------------------------------------------------------------------------------
@@ -204,7 +217,11 @@ bool Connection::handle_frames(std::span<const u8> plaintext, u64 nowUs, EventQu
             return true;
         } else {
             eliciting = true;
-            if (f.type != wire::kPing && !on_message(f, events)) return false;
+            if (f.type == wire::kSignal) {
+                if (signalsIn_.size() < kSignalsKept) signalsIn_.emplace_back(f.data.begin(), f.data.end());
+            } else if (f.type != wire::kPing && !on_message(f, events)) {
+                return false;
+            }
         }
     }
     if (eliciting) {
@@ -369,6 +386,7 @@ bool Connection::on_ack(const wire::Frame& f, u64 nowUs) {
     }
     const bool limited = double(inFlight_) * 2 >= cwnd_;
     u64 ackedBytes = 0;
+    const std::size_t waiting = sent_.size();
     for (auto it = sent_.begin(); it != sent_.end() && it->counter <= f.largest;) {
         const u64 age = f.largest - it->counter;
         bool acked = age == 0;
@@ -403,6 +421,7 @@ bool Connection::on_ack(const wire::Frame& f, u64 nowUs) {
         if (it->bytes >= smallestLargeLost_) largeLosses_ = 0;  // the path still passes that size
         it = sent_.erase(it);
     }
+    if (sent_.size() != waiting) awaitingUs_ = sent_.empty() ? 0 : nowUs;
     largestAcked_ = anyAcked_ ? std::max(largestAcked_, f.largest) : f.largest;
     anyAcked_ = true;
     if (ackedBytes != 0 && limited) {
@@ -628,10 +647,19 @@ void Connection::update(u64 nowUs, Sender& out) {
         std::vector<u8> frames;
         wire::Writer w{frames};
         if (ackPending_) write_ack(frames, nowUs);
-        const std::size_t budget = std::size_t(mtu_) - wire::kDataOverhead;
+        const u16 largest = limit_ != 0 ? std::min(mtu_, limit_) : mtu_;
+        const std::size_t budget = std::size_t(largest) - wire::kDataOverhead;
         const bool open = sendProbe_ || ((inFlight_ == 0 || double(inFlight_ + mtu_) <= cwnd_) && tokens_ > 0);
         bool eliciting = false;
         std::vector<Pending> carried;
+        bool noRoom = false;  // something waits that did not fit beside the acknowledgement
+        if (!signalsOut_.empty() && frames.size() + 3 + signalsOut_.front().size() <= budget) {
+            w.u8_(wire::kSignal);
+            w.u16_(u16(signalsOut_.front().size()));
+            w.bytes(signalsOut_.front());
+            signalsOut_.pop_front();
+            eliciting = true;
+        }
         // From the highest priority down. Within one, the reliable and the unreliable queue take turns to go first:
         // neither a large transfer makes the messages that may be lost wait until they are stale, nor a stream of those
         // that fills the link stops the transfer for ever.
@@ -655,7 +683,10 @@ void Connection::update(u64 nowUs, Sender& out) {
                 const std::size_t at = std::size_t(head.index) * wire::kFragmentBytes;
                 const std::size_t size = std::min(m.data.size() - at, wire::kFragmentBytes);
                 const bool fragment = m.fragments > 1;
-                if (frames.size() + size + (fragment ? 12 : 8) > budget) break;
+                if (frames.size() + size + (fragment ? 12 : 8) > budget) {
+                    noRoom = true;
+                    break;
+                }
                 if (reliable && window_blocks(m)) break;
                 w.u8_(u8((fragment ? wire::kFragment : wire::kMessage) + u8(m.delivery)));
                 w.u8_(m.channel);
@@ -685,7 +716,10 @@ void Connection::update(u64 nowUs, Sender& out) {
         const u64 counter = seal(frames, nowUs, out, 0);
         pingDue = false;
         sendProbe_ = false;
-        if (!eliciting) break;  // only the acknowledgement
+        if (!eliciting) {  // only the acknowledgement
+            if (noRoom) continue;
+            break;
+        }
         Sent record;
         record.counter = counter;
         record.sentUs = nowUs;
@@ -696,9 +730,11 @@ void Connection::update(u64 nowUs, Sender& out) {
         tokens_ -= double(record.bytes);
         lastElicitingUs_ = nowUs;
         sent_.push_back(std::move(record));
+        if (awaitingUs_ == 0) awaitingUs_ = nowUs;
     }
 
-    if (haveRtt_ && !probeOut_ && !closing_ && probeStep_ < std::size(kProbeSizes)) {
+    if (haveRtt_ && !probeOut_ && !closing_ && probeStep_ < std::size(kProbeSizes) &&
+        (limit_ == 0 || kProbeSizes[probeStep_] <= limit_)) {
         const u16 size = kProbeSizes[probeStep_];
         const std::vector<u8> frames{wire::kPing};
         const u64 counter = seal(frames, nowUs, out, size);
@@ -709,6 +745,7 @@ void Connection::update(u64 nowUs, Sender& out) {
         record.epoch = sendEpoch_;
         record.probeMtu = size;
         sent_.push_back(std::move(record));
+        if (awaitingUs_ == 0) awaitingUs_ = nowUs;
         lastElicitingUs_ = nowUs;
         probeOut_ = true;
     }

@@ -3161,7 +3161,7 @@ bool Physics3D::ray_vs_body(const Body& b, Vec3 origin, Vec3 d, float limit, flo
 bool Physics3D::ray_candidate(const World& world, const Body& b, const RaycastOptions& opt, std::uint64_t qmask) {
     if (!b.enabled || !b.hasShape || (b.trigger && opt.ignoreTriggers) || !live(world, b.e)) return false;
     if ((category_bits(b.layer) & qmask) == 0) return false;
-    return !entity_or_ancestor_is(world, b.e, opt.ignore);
+    return !left_out(opt, b.e) && !entity_or_ancestor_is(world, b.e, opt.ignore);
 }
 
 std::optional<RaycastHit> Physics3D::raycast(World& world, Vec3 origin, Vec3 dir, float maxDistance,
@@ -3264,7 +3264,7 @@ std::optional<RaycastHit> Physics3D::shape_cast(World& world, const CastShape& s
         Body& b = bodies_[k];
         if (!b.enabled || !b.hasShape || (b.trigger && opt.ignoreTriggers) || !live(world, b.e)) continue;
         if ((category_bits(b.layer) & qmask) == 0) continue;
-        if (entity_or_ancestor_is(world, b.e, opt.ignore)) continue;
+        if (left_out(opt, b.e) || entity_or_ancestor_is(world, b.e, opt.ignore)) continue;
         // At `from`, like the 2D cast: a collider penetrated deeper than the skin is skipped; one only touched (a body
         // resting on it penetrates ~1 mm) blocks the cast at distance 0, but only when the shape moves towards it.
         const Contact c0 = collide(b, probe, 0.0f);  // normal: collider -> shape

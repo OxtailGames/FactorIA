@@ -16,6 +16,7 @@ namespace fa {
 class World;
 
 enum class NetRelevance : std::int32_t { Distance, Team, Always, Owner };
+enum class NetOwnerLeft : std::int32_t { Keep, Despawn };
 
 struct Networked {
     Json fields =
@@ -27,6 +28,9 @@ struct Networked {
     float distance = 0.0f;
     std::int32_t team = 0;
     bool interpolate = true;
+    bool predict = false;     // its owner's machine simulates it ahead of the server
+    bool rewindHits = false;  // the server keeps where its colliders were, to judge other players' hits
+    NetOwnerLeft onOwnerLeft = NetOwnerLeft::Keep;
     Json precision = Json::object();  // "Component.field" -> quantization step
     // Runtime state of the session, never saved.
     std::uint32_t netId = 0;  // the number both machines know the entity by; 0 = not in a session

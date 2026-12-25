@@ -16,11 +16,25 @@ Two ways, which work together:
 |---|---|
 | `play.snapshot {name}` | Keeps the game now. The answer has `step`, `time`, `bytes` and `issues` (below). At most 32 names. |
 | `play.restore {name}` | Back to that snapshot. |
-| `play.restore {secondsAgo}` or `{step}` | Back to any step the rewind still reaches. Needs `runtime.rewind`. |
-| `play.snapshots` | The names kept, and how far back the rewind goes (`oldestStep`, `reachSeconds`, `bytes`). |
+| `play.restore {secondsAgo}` or `{step}` | Back to any step the rewind still reaches. Needs `runtime.rewind`, or the past the editor keeps while playing. |
+| `play.snapshots` | The names kept, and how far back the rewind goes (`oldestStep`, `reachSeconds`, `bytes` of the ring; each name has its own `bytes`). |
+| `play.rename {name, to}` | Gives a snapshot another name. |
 | `play.forget {name}` or `{all: true}` | Drops snapshots. |
 
+With `keepLater: true`, `play.restore` only looks: the game as it was before the call is kept, so a later call can go
+forward again (with `step`, up to `latestStep` of `play.snapshots`) until the game runs, which goes on from the moment
+shown.
+
+A name kept before the game went back to an earlier step and went on from there stays usable, and is marked
+`otherRun`: it holds a run of events that the game as it is now never had.
+
 They work the same in a live preview and headless (`factoria run --headless`, `serve`, MCP, tests).
+
+## In the editor
+
+While you play, the toolbar has a time bar: drag it to take the game back, keep and name moments, F8 for one step back.
+The editor keeps the last 10 seconds for it, without `runtime.rewind` and without touching `factoria.json`. See
+[EDITOR_REVIEW.md](editor/EDITOR_REVIEW.md#going-back-while-you-play).
 
 ## From a script
 
@@ -98,6 +112,7 @@ the point the game returns to calls its `onEnded` again, once. A very long recor
 those steps read the sound as it is now. After the restore the loops that should be playing play, and the others stop.
 
 `play.restore` by name empties the ring (what it held led to another game). Going back by step drops what came after.
+With `keepLater` neither happens until the game runs again.
 
 ## What it costs
 
@@ -153,18 +168,22 @@ A restore happens whole or changes nothing. It is refused, with the reason:
 
 - after a scene change (snapshots are dropped, and the rewind starts again). A game with several scenes marks points in
   the one that is running;
-- after a script or a tool was hot reloaded: the captures are of the old code;
+- after a script or a tool was hot reloaded: the captures are of the old code. The snapshots and the past are dropped
+  at the reload (`reloads` in `play.snapshots` counts it); a game that was being looked at in its past goes on from the
+  moment shown;
 - while a `tilemap.generate`, a `level.assemble` or an async `scene.load` runs;
 - with a debugger attached;
 - in a network session, for `play.snapshot`, `play.restore` and the script calls: the other machines cannot be put back
-  with this one. The ring forgets its past when a session starts;
+  with this one. The ring forgets its past when a session starts. A match in `"rollback"` mode takes its own steps
+  back with snapshots of its own, on every machine alike, without `restored`
+  ([games that run the same on every machine](multiplayer/MULTIPLAYER_MATCH.md));
 - inside a `factoria test`: the test is a script on the stack while it steps the game, and a restore would replace it.
   A game's rewind cannot be tested there; drive it with the `play.*` commands (MCP, `factoria serve`);
 - in a scene with an enabled `StreamedWorld`;
 - on the web and on phones without `runtime.rewind` in `factoria.json`: the scripts must know before they start. For
   snapshots by name only, write `"runtime": { "rewind": {} }`.
 
-A restore while input is being recorded stops the recording, with a warning.
+A restore while input is being recorded stops the recording, and the log says so.
 
 ## The C++ API
 

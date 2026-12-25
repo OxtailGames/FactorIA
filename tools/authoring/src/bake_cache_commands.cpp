@@ -561,7 +561,7 @@ GeoCacheMesh cache_mesh(const Posed& p, const Rgba& top) {
         m.uvs[i] = uvs[i] * p.uvScale.x;
         m.uvs[i + 1] = uvs[i + 1] * p.uvScale.y;
     }
-    m.indices = p.model.indices();
+    const std::vector<std::uint32_t>& indices = p.model.indices();
     std::vector<float> colors = p.model.colors();
     bool white = true;
     const std::vector<render::BakeSubmesh>& parts = p.model.submeshes();
@@ -573,7 +573,17 @@ GeoCacheMesh cache_mesh(const Posed& p, const Rgba& top) {
                 value *= top[c] > 0.0f ? p.colors[i][c] / top[c] : 1.0f;
                 white = white && value >= 1.0f - 0.5f / 255.0f;
             }
-        m.submeshes.push_back({p.slots[i], part.firstIndex, part.indexCount});
+        // One run of triangles per material slot, however many parts of the model share it (a car's four wheels): the
+        // format has no more submeshes than slots, and what told the parts apart is in the vertices.
+        if (std::find(p.slots.begin(), p.slots.begin() + std::ptrdiff_t(i), p.slots[i]) !=
+            p.slots.begin() + std::ptrdiff_t(i))
+            continue;
+        const std::uint32_t start = std::uint32_t(m.indices.size());
+        for (std::size_t k = i; k < parts.size(); ++k)
+            if (p.slots[k] == p.slots[i])
+                m.indices.insert(m.indices.end(), indices.begin() + std::ptrdiff_t(parts[k].firstIndex),
+                                 indices.begin() + std::ptrdiff_t(parts[k].firstIndex + parts[k].indexCount));
+        m.submeshes.push_back({p.slots[i], start, std::uint32_t(m.indices.size()) - start});
     }
     if (!white) m.colors = std::move(colors);
     return m;
@@ -850,12 +860,18 @@ Json bake_cache(Engine& engine, Engine::Impl& I, const Json& args) {
     if (s.textures.size() > 1 || s.normalMaps.size() > 1 || s.materialFiles.size() > 1)
         s.warnings.insert("The recorded entities differ in texture, normalMap or material; the cache uses those of "
                           "one of them (GeometryCache.materials gives a slot its own material).");
-    // Where the file came from, for assets.json.
+    // Where the file came from, for assets.json. It is made of the meshes of the recorded entities, so what their
+    // records say about who made them holds for it too.
     Json provenance = {
-        {"origin", "generated"},    {"date", assets::today()}, {"tool", "model.bake_cache"},
-        {"source", sceneName},      {"entity", entityName},    {"start", req.start},
-        {"duration", req.duration}, {"fps", req.fps},          {"precision", rounded(req.precision, 1e7)},
-        {"children", req.children}};
+        {"origin", "generated"},
+        {"date", assets::today()},
+        {"tool", "model.bake_cache"},
+        {"notes", std::format("Recorded from '{}' in {}: start {} s, duration {} s, {} fps, precision {}, {}.",
+                              entityName, sceneName, req.start, req.duration, req.fps, rounded(req.precision, 1e7),
+                              req.children ? "with its children" : "without its children")}};
+    std::vector<std::string> meshes;
+    for (const auto& [mesh, model] : files) meshes.push_back(mesh);
+    inherit_provenance(provenance, meshes);
     if (auto r = assets::update_entry(req.path, [&](Json& e) { e["provenance"] = provenance; }); !r.ok())
         s.warnings.insert("'" + req.path + "' was written, but assets.json was not updated: " + r.error().message);
 

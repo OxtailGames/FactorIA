@@ -38,6 +38,8 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 
 ### [3D](components/3d.md)
 
+- [AeroSurface](components/3d.md#aerosurface): A wing, tailplane or fin: the air pushes the RigidBody3D on its entity or above it, at the point where the entity is (put it at a quarter of the chord). _Since 0.80.0._
+- [Aircraft](components/3d.md#aircraft): Makes a Vehicle one that flies: what the pilot asks of it, the flying aids and the air around it. _Since 0.80.0._
 - [Billboard](components/3d.md#billboard): Puts the Sprite of the same entity in a 3D scene: a flat cutout that the 3D Lights light (ambient, the sun with its shadows, point and spot lights), that the meshes hide by depth and that casts a shadow of its alpha shape. _Since 0.64.0._
 - [BoneAttachment](components/3d.md#boneattachment): Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt (docs/animation/ANIMATION_3D_ATTACH.md). _Since 0.78.0._
 - [BoneConstraints](components/3d.md#boneconstraints): Bones of the skinned model of the Animator on the same entity that follow other bones: forearm twist bones, eyes, the helper bones of sleeves and shoulders (docs/animation/ANIMATION_3D_CONSTRAINTS.md). _Since 0.78.0._
@@ -45,7 +47,9 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Crowd](components/3d.md#crowd): A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one skinned model (docs/NAVIGATION.md, "Crowds"). _Since 0.70.0._
 - [Decal](components/3d.md#decal): A texture projected onto the 3D meshes that stand inside the box of this entity: bullet holes, blood, graffiti, dirt, road markings, the cracks of a wall. _Since 0.33.0._
 - [Foliage](components/3d.md#foliage): Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU instancing from a data file of positions, rotations, scales and mesh indices, with wind, a fade-out and LODs. _Since 0.35.0._
+- [FollowCamera](components/3d.md#followcamera): A 3D camera that follows `target`: put it on the entity that has the Camera (with no parent is simplest). _Since 0.80.0._
 - [GeometryCache](components/3d.md#geometrycache): Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). _Since 0.77.0._
+- [HoverCushion](components/3d.md#hovercushion): The air cushion of a hovercraft, on the entity with a dynamic RigidBody3D: it carries the body `height` over ground and water (waves too), leaks on steep ground and over edges, and slides with little friction. _Since 0.80.0._
 - [IK3D](components/3d.md#ik3d): 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"). _Since 0.16.0._
 - [LevelGeometry](components/3d.md#levelgeometry): A level made of brushes (a greybox: boxes, wedges, cylinders, stairs, arches and extruded polygons that add solid or cut it away) drawn in 3D. _Since 0.73.0._
 - [Light](components/3d.md#light): A light source for 3D meshes.
@@ -57,14 +61,21 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Occluder](components/3d.md#occluder): A solid that hides what is behind it from the camera, for the occlusion culling of dense scenes (a wall, a hill, the body of a building): the renderer rasterises it into a small depth buffer and does not draw the objects that the depth proves hidden. _Since 0.35.0._
 - [OcclusionArea](components/3d.md#occlusionarea): A room of an interior, for portal culling (M75.2): a mesh whose world bounds touch this box belongs to the area (and also to area 0, "outside", unless its bounds lie wholly inside one box), and is drawn in the main pass only when one of its areas is reached: the camera is in it, or a chain of open OcclusionPortal entities in view leads to it. _Since 0.35.0._
 - [OcclusionPortal](components/3d.md#occlusionportal): An opening between two OcclusionArea rooms (M75.2; a door, a window, an archway): what is seen through it from the first room is drawn in the second. _Since 0.35.0._
+- [Propeller](components/3d.md#propeller): A propeller, water jet or fan: it pushes the RigidBody3D on its entity or above it, at the point where the entity is and along the entity's -Z (turned by `pitch` and `yaw`), and can carry a rudder blade there. _Since 0.80.0._
 - [RealtimeGI](components/3d.md#realtimegi): Realtime global illumination: a grid of probes over an axis-aligned box of the world (centred on the entity's world position + `offset`, `size` and `spacing` as LightProbeGroup) that the renderer captures a few at a time while the game runs. _Since 0.33.0._
 - [ReflectionProbe](components/3d.md#reflectionprobe): Captures the scene around this entity into a small map (an octahedral image: the six directions of a cube unfolded onto a square) with its blurry versions for rough surfaces and the diffuse light as nine spherical harmonics, and keeps it in the engine's probe atlas. _Since 0.33.0._
+- [Rotor](components/3d.md#rotor): A rotor of a helicopter or a drone: it pushes the RigidBody3D above it along the entity's +Y, at the point where the entity is. _Since 0.80.0._
+- [Sail](components/3d.md#sail): A sail: the scene's wind (SceneSettings.wind) pushes the RigidBody3D on its entity or above it, at the point where the entity is (put it at the middle of the cloth). _Since 0.80.0._
 - [ScatterRule](components/3d.md#scatterrule): The recipe `foliage.scatter` follows to fill the Foliage of this entity (or of the entity named by `terrain`'s) with instances: which meshes, how dense, on which slopes, heights and painted layers. _Since 0.35.0._
 - [Shells](components/3d.md#shells): Fur, short grass or moss drawn as shells: the mesh of the entity's MeshRenderer is drawn `layers` more times, each copy pushed a little further out along the surface normal (up to `height` metres), and every layer keeps only the pixels a strand passes through, so the stack reads as thousands of strands on a mesh with no hair geometry. _Since 0.67.0._
 - [SpringBones](components/3d.md#springbones): Secondary motion for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. _Since 0.48.0._
 - [Terrain](components/3d.md#terrain): A large landscape: a heightmap drawn as a mesh that coarsens with distance, painted with up to 8 material layers weighted by splat maps, with holes (caves, wells) and an automatic collider. _Since 0.35.0._
+- [Tracks](components/3d.md#tracks): Makes the Vehicle on this entity a tracked one (a tank, an excavator): the Wheel children of each side turn as one under a track, none of them steers, and the vehicle turns by the difference of the two speeds, on the spot too. _Since 0.80.0._
+- [Vehicle](components/3d.md#vehicle): A vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it child entities with a Wheel component (kind wheeled; a Tracks beside this component makes it tracked) or with Propeller and Sail components (kind boat, or hovercraft with a HoverCushion). _Since 0.80.0._
+- [VehicleEffects](components/3d.md#vehicleeffects): Skid marks, dust, sound and rumble of a Vehicle, on the same entity. _Since 0.80.0._
 - [VoxelVolume](components/3d.md#voxelvolume): A grid of cubes (a voxel model) drawn in 3D that the game can dig into. _Since 0.72.0._
 - [Water](components/3d.md#water): A body of water in 3D: a lake or pond (`plane`), a model (`mesh`), a river that follows a Spline (`spline`) or the open sea (`ocean`). _Since 0.66.0._
+- [Wheel](components/3d.md#wheel): One wheel of a Vehicle, on a child entity (at any depth) placed where the wheel's centre is with the car standing still. _Since 0.80.0._
 
 ### [Animation](components/animation.md)
 
@@ -87,6 +98,10 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [EntityInfo](components/core.md#entityinfo): Identity of an entity; present on every entity.
 - [Interpolation](components/core.md#interpolation): Draws this entity at the pose BETWEEN the last two fixed simulation steps, so a 60 Hz simulation moves smoothly on a 120-144 Hz display (docs/RENDERING.md, "Render interpolation"). _Since 0.30.0._
 - [Transform](components/core.md#transform): Position, rotation and scale of an entity relative to its parent.
+
+### [Gameplay](components/gameplay.md)
+
+- [Networked](components/gameplay.md#networked): Replicates the entity in a multiplayer session (docs/MULTIPLAYER.md): the server owns its state and sends the fields listed here to the clients. _Since 0.81.0._
 
 ### [Physics](components/physics.md)
 
@@ -631,6 +646,11 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`graphics.detect`](commands/game.md#graphicsdetect): Measures this GPU with a short benchmark and suggests the graphics preset that suits it. Changes nothing. _Since 0.36.0._
 - [`graphics.preset`](commands/game.md#graphicspreset-modifies-state): Reads or applies a graphics preset (low, medium, high, ultra, custom): a quality layer over the render settings of the game. _Since 0.36.0._
 - [`input.record`](commands/game.md#inputrecord-modifies-state): Record the input the game receives as an input replay (start / stop). _Since 0.3.0._
+- [`play.forget`](commands/game.md#playforget-modifies-state): Drop a snapshot, or all of them, and free its memory. _Since 0.81.0._
+- [`play.rename`](commands/game.md#playrename-modifies-state): Give a snapshot another name. _Since 0.81.0._
+- [`play.restore`](commands/game.md#playrestore-modifies-state): Take the running game back: to a snapshot by name, or to an earlier step of runtime.rewind. _Since 0.81.0._
+- [`play.snapshot`](commands/game.md#playsnapshot-modifies-state): Keep the running game as it is now, under a name, to go back to it with play.restore. _Since 0.81.0._
+- [`play.snapshots`](commands/game.md#playsnapshots): The snapshots kept and how far back the running game can go. _Since 0.81.0._
 - [`render.debug_view`](commands/game.md#renderdebug_view-modifies-state): Show the depth or the normals of the depth and normal prepass, the ambient occlusion, the cascades of the sun's shadow, the occlusion culling, the overdraw, the shading cost or the texel density, instead of the game picture, or report which view is on. _Since 0.31.0._
 - [`render.dynamic_resolution`](commands/game.md#renderdynamic_resolution-modifies-state): Reads or changes the dynamic resolution: the render scale follows the frame time so the game holds a target. _Since 0.36.0._
 - [`render.frame_generation`](commands/game.md#renderframe_generation-modifies-state): Reads or changes the frame generation setting: a vendor SDK puts a generated frame between two rendered ones. _Since 0.38.0._
@@ -697,6 +717,36 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`material.texture.rename`](commands/material.md#materialtexturerename-modifies-state): Rename a texture of a material file and the graph nodes that read it. _Since 0.32.0._
 - [`material.toon`](commands/material.md#materialtoon-modifies-state): Write a toon material (two tones, rim, matcap, outline) with FactorIA's stock toon shader. _Since 0.77.0._
 
+### [net](commands/net.md)
+
+- [`net.call`](commands/net.md#netcall-modifies-state): Calls another machine of the session as a script's net.call does. _Since 0.81.0._
+- [`net.check`](commands/net.md#netcheck): Find what will break or cost too much in a multiplayer game: its files, and a session of play.auto {clients}. _Since 0.81.0._
+- [`net.command`](commands/net.md#netcommand-modifies-state): Gives a command of the game's to every machine of a rollback or lockstep match. _Since 0.81.0._
+- [`net.discover`](commands/net.md#netdiscover-modifies-state): Looks for games of this project on the local network and lists those that answered. _Since 0.81.0._
+- [`net.host`](commands/net.md#nethost-modifies-state): Makes this engine the server of a multiplayer session: its world is replicated to who joins. _Since 0.81.0._
+- [`net.info`](commands/net.md#netinfo): The multiplayer session: peers, replicated entities and the bytes each one and each field costs. _Since 0.81.0._
+- [`net.join`](commands/net.md#netjoin-modifies-state): Joins a multiplayer session: loads the server's scene and follows its world. _Since 0.81.0._
+- [`net.leave`](commands/net.md#netleave-modifies-state): Ends the multiplayer session of this engine, as server or client. _Since 0.81.0._
+- [`net.lobby.chat`](commands/net.md#netlobbychat-modifies-state): Says something to everybody in the lobby. _Since 0.81.0._
+- [`net.lobby.create`](commands/net.md#netlobbycreate-modifies-state): Makes a lobby, where players meet before a game, and enters it. _Since 0.81.0._
+- [`net.lobby.info`](commands/net.md#netlobbyinfo): The lobby this game is in. _Since 0.81.0._
+- [`net.lobby.invite`](commands/net.md#netlobbyinvite-modifies-state): An invitation to this lobby: a text to share, or sent to a friend. _Since 0.81.0._
+- [`net.lobby.join`](commands/net.md#netlobbyjoin-modifies-state): Enters a lobby by its code or its id. _Since 0.81.0._
+- [`net.lobby.kick`](commands/net.md#netlobbykick-modifies-state): Puts a member out of the lobby (owner only). _Since 0.81.0._
+- [`net.lobby.leave`](commands/net.md#netlobbyleave-modifies-state): Leaves the lobby. _Since 0.81.0._
+- [`net.lobby.list`](commands/net.md#netlobbylist-modifies-state): The public lobbies of this game and version that have room. _Since 0.81.0._
+- [`net.lobby.set_data`](commands/net.md#netlobbyset_data-modifies-state): Changes the lobby's data, name or visibility (owner only). _Since 0.81.0._
+- [`net.lobby.set_member`](commands/net.md#netlobbyset_member-modifies-state): Changes this player's name, data or readiness in the lobby. _Since 0.81.0._
+- [`net.lobby.set_ready`](commands/net.md#netlobbyset_ready-modifies-state): Says this player is ready to play, or not yet. _Since 0.81.0._
+- [`net.lobby.start`](commands/net.md#netlobbystart-modifies-state): Turns the lobby into a game: this engine hosts and every member joins (owner only). _Since 0.81.0._
+- [`net.quick_match`](commands/net.md#netquick_match-modifies-state): Enters the first public lobby that fits, or makes one. _Since 0.81.0._
+- [`net.replay_save`](commands/net.md#netreplay_save-modifies-state): Saves the rollback or lockstep match being played or watched as an input replay. _Since 0.81.0._
+- [`net.serve_relay`](commands/net.md#netserve_relay-modifies-state): Run a relay: rooms by code for games whose host and players cannot reach each other. _Since 0.81.0._
+- [`net.set_owner`](commands/net.md#netset_owner-modifies-state): Gives a replicated entity to a peer of the session (server only). _Since 0.81.0._
+- [`net.simulate`](commands/net.md#netsimulate-modifies-state): Makes the engine's real-time network bad on purpose: delay, jitter, loss, duplicates, reorder, bandwidth. _Since 0.81.0._
+- [`net.stats`](commands/net.md#netstats): The engine's real-time connections: who is connected, round trip, loss, bytes, send queue. _Since 0.81.0._
+- [`net.sync_test`](commands/net.md#netsync_test-modifies-state): Runs a scene the way a rollback or lockstep match does and reports what would make two machines disagree. _Since 0.81.0._
+
 ### [physics](commands/physics.md)
 
 - [`nav.bake`](commands/physics.md#navbake): Bake the NavMesh3D walkable grid from the static 3D colliders and return its stats. _Since 0.3.0._
@@ -714,6 +764,12 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`ragdoll.hit`](commands/physics.md#ragdollhit-modifies-state): Hit a character with a Ragdoll: the struck part gives, then returns to the animation. _Since 0.79.0._
 - [`ragdoll.recover`](commands/physics.md#ragdollrecover-modifies-state): Get a limp character up. _Since 0.79.0._
 - [`ragdoll.release`](commands/physics.md#ragdollrelease-modifies-state): Let go of what ragdoll.grab holds. _Since 0.79.0._
+- [`vehicle.hitch`](commands/physics.md#vehiclehitch-modifies-state): Couple a trailer to a tractor that stands at it. _Since 0.80.0._
+- [`vehicle.info`](commands/physics.md#vehicleinfo): What a vehicle is doing and, when it does not move, why. _Since 0.80.0._
+- [`vehicle.set`](commands/physics.md#vehicleset-modifies-state): Drive a vehicle from a tool or a script, or put it back on its wheels. _Since 0.80.0._
+- [`vehicle.telemetry`](commands/physics.md#vehicletelemetry-modifies-state): Record what a vehicle does, step by step, and summarise it. _Since 0.80.0._
+- [`vehicle.tune_report`](commands/physics.md#vehicletune_report): Check how a vehicle is set up and say what to change. _Since 0.80.0._
+- [`vehicle.unhitch`](commands/physics.md#vehicleunhitch-modifies-state): Uncouple a trailer. _Since 0.80.0._
 
 ### [platform](commands/platform.md)
 
@@ -925,6 +981,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`tilemap.stamp`](commands/scene.md#tilemapstamp-modifies-state): Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated. _Since 0.56.0._
 - [`tilemap.terrains`](commands/scene.md#tilemapterrains): The autotile rules of a Tilemap: its terrains, their slots and how many cells belong to each. _Since 0.16.0._
 - [`timeofday.evaluate`](commands/scene.md#timeofdayevaluate): What the TimeOfDay gives at an hour: sun and moon, light colours, ambient, fog, stars. _Since 0.64.0._
+- [`vehicle.apply_preset`](commands/scene.md#vehicleapply_preset-modifies-state): Tune a vehicle with a preset and a feel. _Since 0.80.0._
+- [`vehicle.create`](commands/scene.md#vehiclecreate-modifies-state): Make a car, boat or aircraft out of a model, out of an entity's parts or out of simple shapes. _Since 0.80.0._
 - [`voxel.add_frame`](commands/scene.md#voxeladd_frame-modifies-state): Add an animation frame to a voxel document: empty, or a copy of another frame. _Since 0.72.0._
 - [`voxel.add_layer`](commands/scene.md#voxeladd_layer-modifies-state): Add an empty layer to a voxel document (in every frame). _Since 0.72.0._
 - [`voxel.boolean`](commands/scene.md#voxelboolean-modifies-state): Combine another voxel document into a layer: union, subtract or intersect. _Since 0.72.0._

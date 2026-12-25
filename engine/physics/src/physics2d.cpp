@@ -1634,7 +1634,7 @@ std::optional<RaycastHit> Physics2D::raycast(World& world, Vec2 from, Vec2 to, c
         Entity e = entity_of(s, &trig);
         if (e.is_null() || !live(world, e)) return false;
         if (trig && opt.ignoreTriggers) return false;
-        if (entity_or_ancestor_is(world, e, opt.ignore)) return false;
+        if (left_out(opt, e) || entity_or_ancestor_is(world, e, opt.ignore)) return false;
         if (b2Shape_TestPoint(s, origin)) return false;  // origin inside this collider: skip it
         return true;
     };
@@ -1674,7 +1674,7 @@ std::vector<RaycastHit> Physics2D::raycast_all(World& world, Vec2 from, Vec2 to,
         Entity e = entity_of(s, &trig);
         if (e.is_null() || !live(world, e)) return false;
         if (trig && opt.ignoreTriggers) return false;
-        if (entity_or_ancestor_is(world, e, opt.ignore)) return false;
+        if (left_out(opt, e) || entity_or_ancestor_is(world, e, opt.ignore)) return false;
         if (b2Shape_TestPoint(s, origin)) return false;  // origin inside this collider: skip it
         return true;
     };
@@ -1855,7 +1855,7 @@ std::optional<RaycastHit> Physics2D::shape_cast(World& world, const CastShape& s
         Entity e = entity_of(sh, &trig);
         if (e.is_null() || !live(world, e)) return false;
         if (trig && opt.ignoreTriggers) return false;
-        return !entity_or_ancestor_is(world, e, opt.ignore);
+        return !left_out(opt, e) && !entity_or_ancestor_is(world, e, opt.ignore);
     };
     b2QueryFilter qf = b2DefaultQueryFilter();
     qf.categoryBits = ~0ull;

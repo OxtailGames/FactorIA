@@ -536,7 +536,8 @@ TEST_CASE("prefab: JSON from another machine opens and names nothing outside the
                    {"MeshRenderer", {{"mesh", "//host/share/a.glb"}, {"materials", {{"Hair", "../m.json"}}}}},
                    {"Text", {{"text", "see http://example.org"}}}}}},
             report);
-        CHECK_MESSAGE(report.error_count() == 5, report.summary());
+        // Two of the five are the MeshRenderer's paths; a playable has no 3D meshes and says that instead, once.
+        CHECK_MESSAGE(report.error_count() == (World::type_of_or_null<MeshRenderer>() ? 5 : 4), report.summary());
         CHECK(world.get<Sprite>(e)->texture.empty());
         CHECK(world.get<Sprite>(e)->normalMap == "assets/ok.png");
         CHECK(world.get<Script>(e)->path.empty());

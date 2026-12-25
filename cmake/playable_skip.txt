@@ -211,6 +211,8 @@ case: level components: LevelGeometry is reflected, every field with a doc strin
 case: level components: the defaults are stored as nothing, and a scene keeps the values it was given
 
 # ---- engine physics (engine/physics/tests)
+# test_query_past.cpp: 1 case with 3D colliders
+case: query past: 3D raycasts, casts and overlaps see a collider where and how it was turned
 # test_determinism.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_determinism.cpp
 # test_floating_origin.cpp: 5 of 9 cases
@@ -374,6 +376,7 @@ case: music player: volume, loop, intensity and bus dropped while the device sta
 case: music player: a player that lost its entity gets its last settings again after a stall
 case: music player: a queued crossfade shows as pendingSong / pendingSection / pendingAt until it starts, and the call says its frame
 case: music player: goToSection and setIntensity say the frame they land on; the applied intensity follows at that frame
+case: music player: goToSection in a match's step leaves the world the same whether the song has loaded or not
 case: music player: crossfadeTo without a section starts the other song at its beginning, not at the component's startSection
 case: music player: a crossfade queued by the previous scene is dropped when the next scene's player takes the transport over
 case: music player: a crossfade that had started when the scene changed is adopted with its target song
@@ -457,7 +460,34 @@ case: project trust: mesh.save and ui.speak are refused to the code of an untrus
 # test_video_script.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_video_script.cpp
 
+# the read-only saved fields it writes are Vehicle's (Feature::Physics3D)
+case: component views: no way of writing sets a read-only field that is saved
+
 # ---- engine runtime (engine/runtime/tests)
+# net_commands_tests.cpp, net_session_tests.cpp and others: the commands it tries are development ones (Feature::DevCommands), which no small player has
+file: net_commands_tests.cpp
+case: net sync test: a game that keeps the rules gives the same hash every time, and the scene comes back
+case: net sync test: a state kept outside the game is found and named
+case: net sync test: a run that ends in another scene does not move the start of the next one
+case: net sync test: the pointer in the world is the same when a step is run again after the camera moved
+case: net sync test: reading the machine's clock inside a step is an error that says what to use
+case: net sync test: a world with changes its file lacks is refused, and the time scale is given back
+case: net sync test: what it cannot run is refused
+case: net match: a replay saved inside the project plays back, whatever else the tools wrote there
+case: net play: a test session goes to no lobby and searches no network
+case: net scripts: with no session this machine is the server, so one code base plays alone
+case: net sessions: what the options of a way in get wrong is said before anything opens
+case: net sessions: a search by command keeps the open session served
+case: play session: a recording that going back in time stopped says which marks cannot be replayed
+case: replication: the net commands host and join over UDP on this machine
+# net_match_tests.cpp: 2 cases whose scene has a Crowd (Feature::Mesh3D)
+case: net match: machines that differ in all that is theirs run the same match
+case: net match: what a step asks of the machine is done on every machine and stays
+# net_predict_tests.cpp: 2 cases with 3D bodies
+case: prediction: two predicted bodies push each other, in 2D and in 3D
+case: prediction: a CharacterController3D with rewindHits is judged in the past
+# net_script_tests.cpp: 1 case with a StreamedWorld (Feature::Terrain)
+case: net scripts: with a streamed world the server keeps the cells of every player and each client its own
 # Snapshots of a game with a ragdoll, a vehicle and 3D bodies.
 file: test_engine_snapshot.cpp
 # apple_backend_tests.cpp: 2 of 3 cases
@@ -514,7 +544,7 @@ file: level_geometry_tests.cpp
 file: music_commands_tests.cpp
 # pack_tests.cpp: 1 of 5 cases
 case: pack: an Engine runs the game from a mounted pack for some frames
-# platform_backend_tests.cpp: 9 of 12 cases
+# platform_backend_tests.cpp: 10 of 13 cases
 case: platform backend choice: an Engine without a store plugin
 case: ownership gate in the engine: a nonce for the backend only with a validator and outside the replay child
 case: platform plugin: a backend answers later from its frame callback and emits events
@@ -524,6 +554,7 @@ case: platform plugin: add_backend refuses what it cannot use, and says why
 case: platform plugin: a version 1 plugin keeps working next to the new API
 case: platform plugin: an ads plugin gets ads.*, the store plugin the rest, and the age reaches it
 case: platform plugin: development runs keep the fake even when the game has an ads plugin
+case: platform backend: a plugin with lobbies carries net.lobby's messages there and back
 # play_auto_tests.cpp: 6 of 28 cases
 case: play.auto: the hook plays and ends the run, and the session is a play session
 case: play.report: an automatic session lists its marks and phases, and phase and mark are not combined
@@ -639,6 +670,8 @@ case: anim additive: an aim offset turns the head and the hands to the parameter
 case: entity.animator.aim: the two parameters of an aim offset from a world point, limited and smoothed
 # vehicle.create and vehicle.apply_preset are authoring commands (fa_authoring), not in the small player.
 file: vehicle_commands_tests.cpp
+# vehicle_presets_tests.cpp: checks the presets against the Vehicle and Wheel components (Feature::Physics3D)
+file: vehicle_presets_tests.cpp
 # vehicle_drive_tests.cpp: vehicles drive with the 3D physics, which the playable profile leaves out
 file: vehicle_drive_tests.cpp
 # test_physics.cpp, test_prefab_instance.cpp: the cases with 3D bodies, colliders and joints (Feature::Physics3D)

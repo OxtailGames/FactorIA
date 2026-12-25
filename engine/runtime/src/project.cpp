@@ -381,6 +381,50 @@ Result<void> read_double(const Json& obj, const char* key, std::string_view ptr,
         if (!r_.ok()) return r_.error();                                                                               \
     } while (0)
 
+// "net": {"server": {...}}: net.host's options and the scene of a dedicated server, checked here so that a wrong one is
+// found before the server is exported or started. The ranges are net.host's own.
+template <class At>
+Result<void> check_net_server(const Json& server, const At& where) {
+    const std::string base = "/net/server";
+    if (!server.is_object()) return field_error(base, "an object like {\"port\": 7777, \"maxPeers\": 16}", server);
+    static const std::vector<std::string> keys = {"port",     "address", "radius", "maxPeers", "kilobytesPerSecond",
+                                                  "sendRate", "scene",   "keep"};
+    static constexpr struct {
+        const char* key;
+        double min, max;
+        bool whole;
+    } numbers[] = {{"port", 0, 65535, true},
+                   {"radius", 0, 1'000'000, false},
+                   {"maxPeers", 1, 256, true},
+                   {"kilobytesPerSecond", 1, 100'000, true},
+                   {"sendRate", 1, 120, true}};
+    for (auto e = server.begin(); e != server.end(); ++e) {
+        const std::string ptr = base + "/" + e.key();
+        if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
+            return make_error(where(ptr) + ": there is no setting '" + e.key() + "'", did_you_mean(e.key(), keys));
+        if (e.key() == "address" || e.key() == "scene") {
+            if (!e->is_string() || e->template get<std::string>().empty())
+                return field_error(ptr, "a non-empty string", *e);
+            continue;
+        }
+        if (e.key() == "keep") {
+            bool names = e->is_array();
+            if (names)
+                for (const Json& name : *e) names = names && name.is_string() && !name.get<std::string>().empty();
+            if (!names) return field_error(ptr, "a list of project files and folders like [\"assets/levels/\"]", *e);
+            continue;
+        }
+        for (const auto& n : numbers) {
+            if (e.key() != n.key) continue;
+            const double d = e->is_number() ? e->template get<double>() : std::nan("");
+            if (!(d >= n.min && d <= n.max) || (n.whole && d != std::floor(d)))
+                return field_error(ptr, std::format("a{} number from {} to {}", n.whole ? " whole" : "", n.min, n.max),
+                                   *e, "Remove the field to use net.host's default.");
+        }
+    }
+    return {};
+}
+
 // "world": {"floatingOrigin": {...}} (docs/BIG_WORLDS.md): a number in a range, a name that fits, else an error with the pointer.
 Result<void> read_floating_origin(const Json& fo, FloatingOriginSettings& out) {
     const std::string base = "/world/floatingOrigin";
@@ -939,6 +983,17 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                 "Do not write it by hand: delete the field and run `factoria call "
                 "project.create_storage_secret` for a random one (saves written with the old secret cannot "
                 "be opened afterwards).");
+    }
+    if (auto it = j.find("net"); it != j.end() && !it->is_null()) {
+        if (!it->is_object()) return field_error("/net", "an object like {\"server\": {\"port\": 7777}}", *it);
+        for (auto e = it->begin(); e != it->end(); ++e)
+            if (e.key() != "server")
+                return make_error(at("/net/" + e.key()) + ": there is no setting '" + e.key() + "'",
+                                  did_you_mean(e.key(), std::vector<std::string>{"server"}));
+        if (auto server = it->find("server"); server != it->end() && !server->is_null()) {
+            FA_TRY(check_net_server(*server, [](std::string_view p) { return at(p); }));
+            s.netServer = *server;
+        }
     }
     if (auto it = j.find("runtime"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/runtime", "an object like {\"jobThreads\": \"auto\"}", *it);
@@ -2047,6 +2102,28 @@ constexpr const char* kSchemaText =
         }
       }
     },
+    "net": {
+      "type": "object",
+      "description": "Multiplayer (docs/MULTIPLAYER.md).",
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "type": "object",
+          "description": "What a player started as a dedicated server hosts with: net.host's options and the scene. Command-line arguments win over these.",
+          "additionalProperties": false,
+          "properties": {
+            "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "UDP port (default 7777, 0 takes a free one)."},
+            "address": {"type": "string", "description": "Address to listen on (default \"*\", every address; \"127.0.0.1\" this machine only)."},
+            "radius": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "How far from a client's entities an entity with relevance distance still travels (0: no limit, or the camera load radius of a streamed world)."},
+            "maxPeers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Clients at once (default 32)."},
+            "kilobytesPerSecond": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "State sent to each client at most (default 64)."},
+            "sendRate": {"type": "integer", "minimum": 1, "maximum": 120, "description": "State packets per second at most (default 30)."},
+            "scene": {"type": "string", "description": "The scene the server runs (default the mainScene): a scene of the match when the mainScene is a menu."},
+            "keep": {"type": "array", "items": {"type": "string"}, "description": "Pictures and sounds the server's export ships whole because its scripts read them, as files or folders of the project (\"assets/levels/\"). The others become black or silent stand-ins, except those a Terrain or a script names."}
+          }
+        }
+      }
+    },
     "budgets": {
       "type": "object",
       "description": "What the game may cost on each platform (docs/performance/PERFORMANCE_BUDGETS.md): assets.optimize_report compares the project's textures, meshes and scenes with them; assets.validate_model, project.validate and the mobile exports compare the skinned models with the skin ones. Each key is a number for every platform, or an object with one number per platform: {\"default\": 256, \"android\": 128, \"web\": 96} (platforms: windows, macos, linux, ios, android, web; \"default\" covers the others). Nothing here changes what the game computes.",
@@ -2118,7 +2195,8 @@ constexpr const char* kSchemaText =
             }
           ]
         },
-        "vertexInfluences": {
+)JSON"
+    R"JSON(        "vertexInfluences": {
           "description": "Joints one vertex of a skinned mesh follows (skin_influences_heavy over it). Default 8 on desktop, 4 on phones and the web. A number, or one number per platform.",
           "oneOf": [
             { "type": "number", "minimum": 1, "maximum": 8 },
@@ -2503,6 +2581,49 @@ constexpr const char* kSchemaText =
             "type": "string",
             "minLength": 1
           }
+        },
+        "lan": {
+          "type": "boolean",
+          "description": "The game finds players on the local network (docs/NETWORKING_REALTIME.md, \"On the local network\"): an Android export gets INTERNET and CHANGE_WIFI_MULTICAST_STATE (and ACCESS_LOCAL_NETWORK with targetSdk 37), an iOS export NSLocalNetworkUsageDescription (`lanPurpose`) and the multicast entitlement, a macOS export NSLocalNetworkUsageDescription, and sign.macos for the Mac App Store the sandbox's network client and server entitlements. `hosts` may then be left out."
+        },
+        "lanPurpose": {
+          "type": "string",
+          "description": "With `lan`: what an iPhone, iPad or Mac tells the player when the game first looks on the local network (NSLocalNetworkUsageDescription). Default: \"Finds players of this game on your local network.\" (`purpose` is for the privacy policy and is not used here)."
+        },
+        "lanIosMulticast": {
+          "type": "boolean",
+          "description": "With `lan`: false leaves com.apple.developer.networking.multicast out of an iOS export. Apple grants that entitlement on request and a device build signed without the grant fails; without it an iOS device finds no one and is not found. Default true."
+        },
+        "prediction": {
+          "type": "boolean",
+          "description": "Client prediction (Networked.predict, docs/MULTIPLAYER.md) copies the scripts' memory every few steps. Desktop can always; true makes the web and phones able to (an export writes it by itself when a packed scene or prefab has Networked with predict). false: no entity is predicted, on any platform. Set true when only a script sets predict. `hosts` may be left out."
+        },
+        "predictionHistoryMB": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "description": "Megabytes of past steps client prediction keeps at most. Default 128, on phones and the web 48. When they do not cover the round trip, the player's character follows the server without prediction and the log says so."
+        },
+        "lobbies": {
+          "enum": ["platform", "relay"],
+          "description": "Whose lobbies net.lobby and net.quickMatch use: the store platform's (Steam) or your own relay's (`relay`, run with `factoria relay --lobbies`). Default: \"relay\" when `relay` is set, else \"platform\". See docs/MULTIPLAYER.md."
+        },
+        "relay": {
+          "type": "string", "minLength": 1, "maxLength": 256,
+          "description": "Your relay server: \"host:port\", \"ws://host/path\" or \"wss://host/path\". net.lobby uses its lobbies and net.lobby.start opens the game's room on it. A web build reaches it by wss:// only."
+        },
+        "webrtc": {
+          "enum": ["auto", "off"],
+          "description": "Web players of a multiplayer game (docs/NETWORKING_REALTIME.md, \"Web players over WebRTC\"): \"auto\" (default) moves a connection that has a browser at one end to a WebRTC data channel, unordered and without retransmission, once it opens, and keeps WebSocket when it does not; \"off\" always stays on WebSocket."
+        },
+        "iceServers": {
+          "type": "array", "maxItems": 2,
+          "description": "STUN servers of your choice, \"stun:host:port\", which the two ends of a data channel ask what address they are seen at. None by default: then only the addresses the machines have are tried, which covers a host with a public address. A STUN server learns each player's IP address: say so in your privacy policy (docs/LEGAL.md).",
+          "items": { "type": "string", "maxLength": 256 }
+        },
+        "migration": {
+          "enum": ["off", "known", "full"],
+          "description": "Host migration of a net.host match (docs/MULTIPLAYER.md, \"Host migration\"): when its host leaves or dies, \"known\" makes another player the host, which goes on with what it knows of the match; \"full\" also tells that player of everything all along, outside its interest too, which costs it bandwidth; \"off\" (default): the match ends. With it on, the players who may take over are given the others' addresses on a direct connection."
         },
         "purpose": {
           "type": "string",
@@ -3216,7 +3337,7 @@ constexpr const char* kSchemaText =
             },
             "entitlements": {
               "type": "object",
-              "description": "Sandbox capabilities the game needs beyond the default, added to the entitlements of the Mac App Store signature (sign.macos with distribution \"appStore\"): {\"com.apple.security.network.client\": true} lets the game open network connections. The default is only com.apple.security.app-sandbox (the player's save folder, log, screenshots, gamepads, audio and opening links need nothing else); the entitlements of the native plugins are added on top. Values are true/false, a string, a whole number or an array of strings. Keys that FactorIA sets itself (the sandbox, the application and team identifiers) are not allowed. Default: none. See docs/EXPORTING.md, \"Mac App Store\".",
+              "description": "Sandbox capabilities the game needs beyond the default, added to the entitlements of the Mac App Store signature (sign.macos with distribution \"appStore\"): {\"com.apple.security.network.client\": true} lets the game open network connections. The default is only com.apple.security.app-sandbox (the player's save folder, log, screenshots, gamepads, audio and opening links need nothing else); the entitlements of the native plugins are added on top. Values are true/false, a string, a whole number or an array of strings. sign.macos adds com.apple.security.network.client itself when factoria.json declares network.hosts or network.lan, and com.apple.security.network.server with network.lan; a value here wins over those. Keys that FactorIA sets itself (the sandbox, the application and team identifiers) are not allowed. Default: none. See docs/EXPORTING.md, \"Mac App Store\".",
               "additionalProperties": {
                 "anyOf": [
                   {"type": "boolean"},

@@ -118,6 +118,59 @@ TEST_CASE("network: every problem of the section says where it is and how to fix
         CHECK(n.issues[0].pointer == "/network/purpose");
         CHECK(n.issues[0].warning);
     }
+    {
+        // Finding players on the local network needs no host, and says so or not in the privacy notice.
+        NetworkParse n = problems(R"({"lan": true})");
+        CHECK(n.ok());
+        CHECK(n.issues.empty());
+        CHECK(n.policy.lan);
+        CHECK(n.policy.lanIosMulticast);
+        CHECK_FALSE(n.policy.declared());
+        CHECK_FALSE(problems(R"({"lan": true, "lanIosMulticast": false})").policy.lanIosMulticast);
+        CHECK_FALSE(problems(R"({"lan": false})").ok());
+        CHECK(problems(R"({"lan": "yes"})").issues[0].pointer == "/network/lan");
+        CHECK(problems(R"({"lan": true, "lanPurpose": "Finds friends."})").policy.lanPurpose == "Finds friends.");
+        CHECK(problems(R"({"lan": true, "lanPurpose": 3})").issues[0].pointer == "/network/lanPurpose");
+    }
+    {
+        // Web players' data channel: on unless "off", with the developer's STUN servers and none by default.
+        NetworkParse n = problems(R"({"iceServers": ["stun:stun.example.com:3478", "stun:192.0.2.1"]})");
+        CHECK(n.ok());
+        CHECK(n.issues.empty());
+        CHECK(n.policy.webrtc);
+        CHECK(n.policy.iceServers.size() == 2);
+        CHECK(problems(R"({"webrtc": "auto"})").policy.webrtc);
+        CHECK_FALSE(problems(R"({"webrtc": "off"})").policy.webrtc);
+        CHECK(problems(R"({"webrtc": "of"})").issues[0].pointer == "/network/webrtc");
+        CHECK(has(problems(R"({"webrtc": "of"})").issues[0].hint, "\"off\""));
+        CHECK(problems(R"({"webrtc": false})").issues[0].pointer == "/network/webrtc");
+        CHECK(problems(R"({"iceServers": "stun:a.example"})").issues[0].pointer == "/network/iceServers");
+        CHECK(problems(R"({"iceServers": ["stun:a", "stun:b", "stun:c"]})").issues[0].pointer == "/network/iceServers");
+        const NetworkParse turn = problems(R"({"iceServers": ["turn:relay.example.com"]})");
+        CHECK(turn.issues[0].pointer == "/network/iceServers/0");
+        CHECK(has(turn.issues[0].hint, "network.relay"));
+        CHECK(turn.policy.iceServers.empty());
+        for (const char* bad :
+             {R"({"iceServers": ["stun:"]})", R"({"iceServers": ["stun:a b"]})", R"({"iceServers": [3]})",
+              R"({"iceServers": ["https://a.example"]})", R"({"iceServers": ["stun:a:"]})",
+              R"({"iceServers": ["stun::3478"]})", R"({"iceServers": ["stun:a:abc"]})",
+              R"({"iceServers": ["stun:a:0"]})", R"({"iceServers": ["stun:a:65536"]})",
+              R"({"iceServers": ["stun:a:999999999999"]})", R"({"iceServers": ["stun:a,b"]})",
+              R"({"iceServers": ["stun:::1"]})", R"({"iceServers": ["stun:[::1"]})",
+              R"({"iceServers": ["stun:[a.example]"]})", R"({"iceServers": ["stun:[::1]3478"]})"}) {
+            CAPTURE(bad);
+            const NetworkParse n2 = problems(bad);
+            CHECK(n2.issues[0].pointer == "/network/iceServers/0");
+            CHECK(n2.policy.iceServers.empty());
+        }
+        CHECK(has(problems(R"({"iceServers": ["stun:a:abc"]})").issues[0].message, "not a port"));
+        CHECK(has(problems(R"({"iceServers": ["stun:fd00::1:3478"]})").issues[0].message, "brackets"));
+        for (const char* good : {R"({"iceServers": ["stun:a:1"]})", R"({"iceServers": ["stun:[2001:db8::1]:3478"]})",
+                                 R"({"iceServers": ["stun:[::1]"]})", R"({"iceServers": ["stun:a:65535"]})"}) {
+            CAPTURE(good);
+            CHECK(problems(good).issues.empty());
+        }
+    }
     CHECK(parse_network(Json()).issues.empty());  // no section: no network, nothing to say
     CHECK_FALSE(load_network(Json::parse(R"({"hosts": [3]})")).ok());
     CHECK(has(load_network(Json::parse(R"({"hosts": [3]})")).error().to_string(), "factoria.json#/network/hosts/0"));
@@ -464,4 +517,18 @@ TEST_CASE("network: WebSocket addresses follow the host list of http.fetch") {
     CHECK(has(message("wss://api.example.com/a b", p), "space"));
     // http.fetch does not take a ws address, and the other way round.
     CHECK_FALSE(check_http_url("wss://api.example.com/x", p).ok());
+}
+
+TEST_CASE("network: a relay and lobbies, with or without web hosts") {
+    const NetworkParse relay = parse_network(Json{{"relay", "wss://relay.example.com/play"}});
+    CHECK(relay.ok());
+    CHECK(relay.policy.relay == "wss://relay.example.com/play");
+    CHECK(relay.policy.lobbies.empty());
+    CHECK(parse_network(Json{{"lobbies", "platform"}}).policy.lobbies == "platform");
+    const NetworkParse bad = parse_network(Json{{"lobbies", "relais"}, {"relay", "a b"}});
+    CHECK_FALSE(bad.ok());
+    REQUIRE(bad.issues.size() == 2);
+    CHECK(bad.issues[0].pointer == "/network/lobbies");
+    CHECK(bad.issues[0].hint.find("relay") != std::string::npos);
+    CHECK(bad.issues[1].pointer == "/network/relay");
 }

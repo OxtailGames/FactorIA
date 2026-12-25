@@ -53,6 +53,8 @@ struct Unit {
 struct Stand {
     std::string name;
     Vec3 centre{}, size{}, color{};
+    const char* mesh = "cube";
+    Vec3 rotation{};  // degrees
 };
 
 struct Plan {

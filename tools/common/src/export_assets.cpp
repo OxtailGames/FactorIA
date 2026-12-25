@@ -19,7 +19,8 @@ void ExportAssets::replace(const std::string& original, const std::string& shipp
 }
 
 Result<void> prepare_game_assets(Project& p, const std::string& platform, std::vector<std::string>& files,
-                                 ExportReport& report, const SetupContext& setup, bool vulkan, bool liveIndex) {
+                                 ExportReport& report, const SetupContext& setup, bool vulkan, bool liveIndex,
+                                 bool server) {
     // The sources of the assets, before the steps below swap some for their converted forms.
     Json live = Json::object();
     if (liveIndex) {
@@ -58,11 +59,15 @@ Result<void> prepare_game_assets(Project& p, const std::string& platform, std::v
         }
     }
 
-    if (auto r = convert_shaders(ea); !r.ok())
-        return r;  // first: a material that does not compile stops the export before slow steps
-    if (auto r = convert_textures(ea); !r.ok()) return r;
+    // A dedicated server draws and plays nothing: no shaders to compile and no formats for a GPU or a mixer. Its models
+    // are converted as a client's are, so that both collide with the same triangles.
+    if (!server)
+        if (auto r = convert_shaders(ea); !r.ok())
+            return r;  // first: a material that does not compile stops the export before slow steps
+    if (!server)
+        if (auto r = convert_textures(ea); !r.ok()) return r;
     if (auto r = convert_meshes(ea); !r.ok()) return r;
-    if (auto r = convert_audio(ea); !r.ok()) return r;
+    if (auto r = server ? stand_in_client_assets(ea) : convert_audio(ea); !r.ok()) return r;
     if (auto r = stage_builtin_fonts(ea); !r.ok()) return r;
     if (auto r = strip_asset_sources(ea); !r.ok()) return r;
     if (auto r = strip_graph_editor_data(ea); !r.ok()) return r;

@@ -1,10 +1,11 @@
 # The check of a doctest executable that CMake split into several ctest entries with --fa-files / --fa-files-exclude
-# (cmake/doctest_main.cpp): the entries together list exactly the test cases the whole executable lists, each once. Plain
+# / --fa-part (cmake/doctest_main.cpp): the entries together list exactly the test cases the whole executable lists, each once. Plain
 # CMake, so it runs under any `ctest` on every platform (no Python).
 #
 #   cmake -DFA_TEST_EXE=<executable> "-DFA_SPLIT_ENTRIES=<arg>|<arg>|..." -P fa_doctest_split_check.cmake
 #
-# Every <arg> is the command-line argument of one entry (for example --fa-files=a_test.cpp,b_test.cpp). It fails when a test case
+# Every <arg> is the command-line argument of one entry (for example --fa-files=a_test.cpp,b_test.cpp), or several with a
+# space between them (--fa-files-exclude=a_test.cpp --fa-part=1/4). It fails when a test case
 # is in no entry, in two, or when an entry lists a test case the executable does not have.
 
 if(NOT FA_TEST_EXE OR NOT FA_SPLIT_ENTRIES)
@@ -41,7 +42,8 @@ set(together "")
 set(number 0)
 foreach(entry IN LISTS entries)
     math(EXPR number "${number} + 1")
-    fa_listed_test_cases(part "${entry}")
+    string(REPLACE " " ";" entry_args "${entry}")
+    fa_listed_test_cases(part ${entry_args})
     list(LENGTH part part_count)
     message(STATUS "entry ${number} (${entry}): ${part_count} test cases")
     if(part_count EQUAL 0)

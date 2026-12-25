@@ -63,6 +63,8 @@ public:
     bool receive(std::span<const u8> datagram, u64 nowUs, EventQueue& events, Sender& out);
     // The frames of one authentic datagram. False when they break the protocol (the connection is then dead).
     bool handle_frames(std::span<const u8> plaintext, u64 nowUs, EventQueue& events);
+    // For how long datagrams that ask for an acknowledgement have gone out and none was acknowledged.
+    u64 unanswered_for(u64 nowUs) const { return awaitingUs_ == 0 ? 0 : nowUs - awaitingUs_; }
     // Sends what is due: acknowledgements, messages, resends, probes, keep-alives, the close. Checks the timeout.
     void update(u64 nowUs, Sender& out);
 
@@ -73,6 +75,13 @@ public:
     void abort(DisconnectReason code, std::string_view text, u64 nowUs, Sender& out);
     // Asks for a PING every 200 ms until the first datagram of the peer arrives (the client's confirmation).
     void confirm() { confirming_ = true; }
+
+    // The signalling of a data channel: frames of their own, only for a peer whose handshake said it takes them
+    // (wire::kFeatureDataChannel). Sent once; whoever signals repeats what is not answered. A few wait at most.
+    void send_signal(std::vector<u8> signal);
+    bool take_signal(std::vector<u8>& out);
+    // The largest datagram to build while it may go by a data channel; 0: what MTU probing found.
+    void limit_datagram(u16 bytes) { limit_ = bytes; }
 
     bool closing() const { return closing_; }
     bool dead() const { return dead_; }
@@ -172,6 +181,7 @@ private:
     bool anyAcked_ = false;
     u64 inFlight_ = 0;
     u64 lastElicitingUs_ = 0;
+    u64 awaitingUs_ = 0;  // the first one sent since the last was acknowledged, or that moment; 0 = none
     u32 probeTimeouts_ = 0;
     bool sendProbe_ = false;
     u32 largeLosses_ = 0;  // round trips in a row that lost a datagram larger than the base
@@ -219,6 +229,8 @@ private:
 
     PeerStats counters_;
     std::vector<u8> scratch_, plain_;
+    std::deque<std::vector<u8>> signalsIn_, signalsOut_;
+    u16 limit_ = 0;
 };
 
 }  // namespace fa::net

@@ -185,8 +185,8 @@ with the same arguments, the same result (plus `device`) and the same errors.
 ```
 
 The commands: `audio.log`, `game.click`, `game.input`, `game.logs`, `game.pause`, `game.render_stats`, `game.resume`,
-`game.screenshot`, `game.state`, `game.state_hash`, `game.step`, `play.auto`, `render.frame_graph`, `render.output`,
-`render.supports`, `scene.destroy`, `scene.get_entity`, `scene.list_entities`, `scene.set_component`, `scene.spawn`,
+`game.screenshot`, `game.state`, `game.state_hash`, `game.step`, `net.info`, `net.stats`, `play.auto`,
+`render.frame_graph`, `render.output`, `render.supports`, `scene.destroy`, `scene.get_entity`, `scene.list_entities`, `scene.set_component`, `scene.spawn`,
 `script.errors`, `script.eval`, `ui.state` and `world.stream_status`. None of them writes a project file, and the device
 runs no other name, whatever the computer asks. What they change lives in the running game only.
 

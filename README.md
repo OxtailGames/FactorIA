@@ -28,14 +28,15 @@ It builds for Windows, macOS, Linux, iOS and Android from a single codebase.
 
 ## Status
 
-Version 0.79 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
-hub and the editor work, and the 11 example games in `examples/` (counted on 2026-11-09) were built by AI agents through
+Version 0.81 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
+hub and the editor work, and the 13 example games in `examples/` (counted on 2026-12-25) were built by AI agents through
 the public interface; their tests run with the test suite on a Release build (`ctest -L example`). Six are reference
 games: Lantern Keep (a 2D platformer with menus, save slots, store services, accessibility options and four languages),
 Clockwork Courier (a 3D game made for phones first), Burrow Brigade (2D couch co-op for up to four players, for desktop
 and Steam), Tidewater Market (an isometric management game for the web and desktop), Larkspur Lodge (a 3D narrative
 adventure) and Kindlewatch (a small 3D game whose every asset was made with the engine's own commands). The others are
-smaller: Block Push, Ember Descent, Gem Roller, Neon Swarm and Sky Hopper. Each example's README says what it shows.
+smaller: Block Push, Ember Descent, Gem Roller, Neon Swarm and Sky Hopper, and two for the network: Gem Scrum (a
+server and its players) and Push Duel (rollback). Each example's README says what it shows.
 
 CI builds and tests every pull request and every push to `main` on Linux, Windows
 (MSVC) and macOS, builds the iOS Simulator app and the Android library and APK, and runs them on the iOS Simulator and
@@ -165,6 +166,7 @@ Topics, one page each:
 - Sound: [docs/SOUND.md](docs/SOUND.md) (sound patches and audio documents), [docs/MUSIC.md](docs/MUSIC.md) (songs as data).
 - Text and menus: [docs/TEXT.md](docs/TEXT.md) (fonts, fallback, shaping, right-to-left text, text size), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (string tables, `key` fields, the `i18n` API), [docs/MENUS.md](docs/MENUS.md) (main menu, options, credits, loading screen, pause), [docs/UI.md](docs/UI.md) (declared UI motion: appear, leave, hover, press with no tween code).
 - Floating on water: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (a RigidBody3D with a Buoyancy floats on Water: float points, lift, drag, the current).
+- Multiplayer: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) (host and join, the `Networked` component, prediction, remote calls, lobbies, host migration), [docs/multiplayer/MULTIPLAYER_MATCH.md](docs/multiplayer/MULTIPLAYER_MATCH.md) (rollback and lockstep), [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md) (the connections, the relay, web players).
 - Vehicles: [docs/VEHICLES.md](docs/VEHICLES.md) (`Vehicle` and `Wheel` components, tyres and ground surfaces).
 - Headsets (VR/AR): [docs/XR.md](docs/XR.md) (the OpenXR runtime and `xr.info`; what works on each platform, so far only tried with a simulated runtime; nothing is drawn to a headset yet).
 - Soft bodies in 2D: [docs/SOFT_BODIES_2D.md](docs/SOFT_BODIES_2D.md) (`SoftBody2D`: jelly, slime, balloons and tyres that squash, push and are pushed).
@@ -200,6 +202,8 @@ Read [CLAUDE.md](CLAUDE.md) and [docs/design/ARCHITECTURE.md](docs/design/ARCHIT
 - [docs/design/FEEDBACK_SHARING.md](docs/design/FEEDBACK_SHARING.md): design of sharing feedback with the engine developer.
 - [docs/design/SCRIPT_DEBUGGER.md](docs/design/SCRIPT_DEBUGGER.md): design of the script debugger and its VS Code extension.
 - [docs/design/NETWORK_REPLICATION.md](docs/design/NETWORK_REPLICATION.md): design and messages of multiplayer replication (using it: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_PREDICTION.md](docs/design/NETWORK_PREDICTION.md): design of client prediction, correction and judging hits in the past (using it: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_MATCH.md](docs/design/NETWORK_MATCH.md): design of rollback and lockstep matches, spectators and the sync test (using them: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): wire format and rules of the real-time transport over UDP (using it: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [docs/design/XR.md](docs/design/XR.md): how the engine talks to an OpenXR runtime: discovery, the session, frames and graphics bindings (using it: [docs/XR.md](docs/XR.md)).
 - [CHANGELOG.md](CHANGELOG.md): what shipped in each version (the roadmap is kept outside this repository).

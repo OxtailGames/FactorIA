@@ -36,6 +36,10 @@ public:
     void f64(double v);
     void str(std::string_view s);                                         // length + bytes
     void raw(std::span<const std::uint8_t> bytes, std::size_t bitCount);  // another writer's bits
+    void clear() {                                                        // empty again, keeping its memory
+        bytes_.clear();
+        bits_ = 0;
+    }
     std::size_t bit_size() const { return bits_; }
     std::size_t byte_size() const { return bytes_.size(); }
     const std::vector<std::uint8_t>& data() const { return bytes_; }

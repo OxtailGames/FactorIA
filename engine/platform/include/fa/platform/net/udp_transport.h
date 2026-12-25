@@ -3,6 +3,7 @@
 // docs/NETWORKING_REALTIME.md.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -36,6 +37,19 @@ struct UdpConfig {
     int maxConnectionsPerAddress = 4;  // per IPv4 address, or per /64 of IPv6 (a link-local address counts alone)
     int maxPacketsPerSecond = 4000;    // from one peer; more are dropped
     int maxHandshakesPerSecond = 100;  // connections started per second, all addresses together
+    // A WebRTC data channel beside a connection with an end in a browser (docs/NETWORKING_REALTIME.md): datagrams go by
+    // it while it works, else by the socket as before. Both ends must allow it.
+    bool webrtc = true;
+    std::vector<std::string> iceServers;  // STUN servers, "stun:host:port"; none by default
+    // A client given a server's key accepts these too: the hosts that server named to take its place.
+    std::vector<crypto::Ed25519PublicKey> acceptKeys;
+    // A server offers a peer the channel, and with it this machine's addresses, only once admit() let the peer in (the
+    // engine's sessions do). Off: as soon as the peer is connected.
+    bool webrtcOnAdmission = false;
+    // For tests: the sockets a native end opens for the channel (default: real UDP on a port of its own), and the
+    // channel also between two native ends.
+    std::function<std::vector<std::unique_ptr<DatagramSocket>>()> webrtcSockets;
+    bool webrtcBetweenNatives = false;
 };
 
 class UdpTransport : public Transport {
@@ -50,6 +64,8 @@ public:
                                                          const UdpConfig& config);
 
     virtual std::vector<Address> local_addresses() const = 0;
+    // The address a peer's datagrams come from (no family: no such peer).
+    virtual Address peer_address(PeerId peer) const = 0;
     // Server: handshakes answered whose client has not spoken yet.
     virtual std::size_t pending_count() const = 0;
 };

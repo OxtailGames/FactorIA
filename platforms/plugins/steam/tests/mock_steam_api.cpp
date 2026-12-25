@@ -132,6 +132,23 @@ struct World {
     // the keyboards (ISteamUtils): where Steam runs, which of them it offers, and the text the modal one returns
     bool onDeck = false, bigPicture = false, floatingOffered = true, modalOffered = true;
     std::string enteredText;
+    // ISteamMatchmaking: every lobby there is (the player's and the others'), and the filters of the search being made
+    struct Lobby {
+        u64 owner = 0;
+        int type = 2;  // ELobbyType: 0 private, 1 friends only, 2 public, 3 invisible
+        int limit = 8;
+        bool joinable = true;
+        std::map<std::string, std::string> data;
+        std::vector<u64> members;
+        std::map<u64, std::map<std::string, std::string>> memberData;
+        std::vector<std::pair<u64, std::string>> chat;
+    };
+    std::map<u64, Lobby> lobbies;
+    u64 nextLobby = 109775240000000000ull;
+    std::map<std::string, std::string> filters;
+    int resultCount = 50;
+    std::vector<u64> matches;
+    std::string launchLine;  // what ISteamApps::GetLaunchCommandLine gives
     // overlay and presence
     bool overlayEnabled = true;
     std::map<std::string, std::string> presence;
@@ -156,7 +173,8 @@ struct World {
 World g;
 // Kept across "reset": how Steam starts (decides what SteamAPI_Init does) and where the calls of a process that exits are logged.
 std::string g_initMode, g_exitLog;
-bool g_noRemotePlay = false;  // a Steam client that hands out no ISteamRemotePlay (the accessor returns null)
+bool g_noRemotePlay = false;   // a Steam client that hands out no ISteamRemotePlay (the accessor returns null)
+bool g_noMatchmaking = false;  // and no ISteamMatchmaking
 
 void log_line(const std::string& line) {
     if (g_exitLog.empty()) return;
@@ -201,7 +219,7 @@ struct Init {
 
 // ------------------------------------------------------------------------------------------------------ interfaces --
 // The accessors hand out these; every method checks that it got the right one.
-char g_user, g_friends, g_utils, g_apps, g_userStats, g_remoteStorage, g_remotePlay;
+char g_user, g_friends, g_utils, g_apps, g_userStats, g_remoteStorage, g_remotePlay, g_matchmaking;
 
 void violation(const std::string& what) { g.violations.push_back(what); }
 
@@ -254,6 +272,26 @@ int rank_of(const Board& b, u64 steamId) {
 Board* find_board(u64 handle) {
     auto it = g.boards.find(handle);
     return it == g.boards.end() ? nullptr : &it->second;
+}
+
+World::Lobby* find_lobby(u64 id) {
+    auto it = g.lobbies.find(id);
+    return it == g.lobbies.end() ? nullptr : &it->second;
+}
+
+bool in_lobby(const World::Lobby& lobby, u64 who) {
+    return std::find(lobby.members.begin(), lobby.members.end(), who) != lobby.members.end();
+}
+
+void drop_member(u64 id, u64 who) {
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby) return;
+    lobby->members.erase(std::remove(lobby->members.begin(), lobby->members.end(), who), lobby->members.end());
+    lobby->memberData.erase(who);
+    if (lobby->members.empty())
+        g.lobbies.erase(id);
+    else if (lobby->owner == who)
+        lobby->owner = lobby->members.front();
 }
 
 // Everything that needs the player's stats: false until they are loaded.
@@ -323,6 +361,27 @@ Json state() {
     s["fileTimes"] = fileTimes;
     s["guests"] = guests;
     s["presence"] = presence;
+    Json lobbies = Json::object();
+    for (const auto& [id, lobby] : g.lobbies) {
+        Json members = Json::array(), memberData = Json::object(), data = Json::object(), chat = Json::array();
+        for (const u64 who : lobby.members) members.push_back(std::to_string(who));
+        for (const auto& [who, values] : lobby.memberData) {
+            Json own = Json::object();
+            for (const auto& v : values) own[v.first] = v.second;
+            memberData[std::to_string(who)] = own;
+        }
+        for (const auto& v : lobby.data) data[v.first] = v.second;
+        for (const auto& line : lobby.chat) chat.push_back(line.second);
+        lobbies[std::to_string(id)] = Json{{"owner", std::to_string(lobby.owner)},
+                                           {"type", lobby.type},
+                                           {"limit", lobby.limit},
+                                           {"joinable", lobby.joinable},
+                                           {"data", data},
+                                           {"members", members},
+                                           {"memberData", memberData},
+                                           {"chat", chat}};
+    }
+    s["lobbies"] = lobbies;
     s["dlc"] = dlc;
     s["dlcLicensed"] = licensed;
     s["pending"] = g.ready.size() + g.completed.size();
@@ -358,6 +417,12 @@ Json state() {
 //   fire remotePlayDisconnect {id}  the guest leaves: SteamRemotePlaySessionDisconnected_t (Steam no longer knows the session)
 //   set guests [{id, steamId, device, formFactor, width, height}]  guests that are connected already, announced by no callback
 //   set noRemotePlay (kept by reset)  the accessor of ISteamRemotePlay returns null, as a client without Remote Play does
+//   set noMatchmaking (kept by reset)  the same for ISteamMatchmaking; set launchLine: what GetLaunchCommandLine gives
+//   lobby {lobby?, data?, limit?, type?, member? {steamId, data?, leaves?}, chat? {steamId, text}}  what other players do
+//                                 in a lobby: without "lobby" a new one is made (its first member owns it) and its id is
+//                                 answered; a change of the data, the members or the chat is announced with Steam's callback
+//   fire lobbyKicked {lobby}      LobbyKicked_t; fire joinRequested {lobby, friendId}: GameLobbyJoinRequested_t;
+//                                 fire richJoin {connect, friendId}: GameRichPresenceJoinRequested_t
 //   set fileTimes {name: unix seconds}, clock n  the time of a cloud file, and the time the next write gets
 //   clearCalls                    forget the call log
 Json control(const Json& cmd) {
@@ -391,6 +456,8 @@ Json control(const Json& cmd) {
         flag("holdTicket", g.holdTicket);
         if (cmd.contains("ticketResult")) g.ticketResult = cmd["ticketResult"].get<i32>();
         flag("noRemotePlay", g_noRemotePlay);
+        flag("noMatchmaking", g_noMatchmaking);
+        if (cmd.contains("launchLine")) g.launchLine = cmd["launchLine"].get<std::string>();
         if (cmd.contains("clock")) g.clock = cmd["clock"].get<i64>();
         if (cmd.contains("fileTimes"))
             for (auto it = cmd["fileTimes"].begin(); it != cmd["fileTimes"].end(); ++it)
@@ -436,6 +503,51 @@ Json control(const Json& cmd) {
                 sort_board(*b);
             }
         }
+    } else if (op == "lobby") {
+        u64 id = std::stoull(cmd.value("lobby", std::string("0")));
+        const bool made = id == 0;
+        if (made) id = ++g.nextLobby;
+        World::Lobby& lobby = g.lobbies[id];
+        lobby.limit = cmd.value("limit", lobby.limit);
+        lobby.type = cmd.value("type", lobby.type);
+        if (cmd.contains("data")) {
+            for (auto it = cmd["data"].begin(); it != cmd["data"].end(); ++it)
+                lobby.data[it.key()] = it->get<std::string>();
+            push_callback(kLobbyDataUpdate, bytes_of(LobbyDataUpdate{id, id, 1}));
+        }
+        if (cmd.contains("member")) {
+            const Json& m = cmd["member"];
+            const u64 who = std::stoull(m.value("steamId", std::string("76561198000000002")));
+            const bool there = in_lobby(lobby, who);
+            const bool leaves = m.value("leaves", false);
+            if (!there && !leaves) {
+                if (lobby.members.empty()) lobby.owner = who;
+                lobby.members.push_back(who);
+            }
+            if (m.contains("data"))
+                for (auto it = m["data"].begin(); it != m["data"].end(); ++it)
+                    lobby.memberData[who][it.key()] = it->get<std::string>();
+            if (leaves) {
+                push_callback(kLobbyChatUpdate, bytes_of(LobbyChatUpdate{id, who, who, 2}));
+                drop_member(id, who);
+            } else if (!there) {
+                push_callback(kLobbyChatUpdate, bytes_of(LobbyChatUpdate{id, who, who, 1}));
+            } else {
+                push_callback(kLobbyDataUpdate, bytes_of(LobbyDataUpdate{id, who, 1}));
+            }
+        }
+        World::Lobby* kept = find_lobby(id);
+        if (kept && cmd.contains("chat")) {
+            const u64 who = std::stoull(cmd["chat"].value("steamId", std::string("76561198000000002")));
+            kept->chat.emplace_back(who, cmd["chat"].value("text", std::string()));
+            LobbyChatMsg msg{};
+            msg.lobby = id;
+            msg.user = who;
+            msg.type = 1;
+            msg.chatId = static_cast<u32>(kept->chat.size() - 1);
+            push_callback(kLobbyChatMsg, bytes_of(msg));
+        }
+        return Json::object({{"ok", true}, {"lobby", std::to_string(id)}});
     } else if (op == "fire") {
         const std::string what = cmd.value("what", "");
         if (what == "overlay") {
@@ -484,6 +596,22 @@ Json control(const Json& cmd) {
                 std::remove_if(g.guests.begin(), g.guests.end(), [&](const World::Guest& x) { return x.id == id; }),
                 g.guests.end());
             push_callback(kSteamRemotePlaySessionDisconnected, bytes_of(SteamRemotePlaySessionDisconnected{id}));
+        } else if (what == "lobbyKicked") {
+            LobbyKicked k{};
+            k.lobby = std::stoull(cmd.value("lobby", std::string("0")));
+            drop_member(k.lobby, g.steamId);
+            push_callback(kLobbyKicked, bytes_of(k));
+        } else if (what == "joinRequested") {
+            GameLobbyJoinRequested j{};
+            j.lobby = std::stoull(cmd.value("lobby", std::string("0")));
+            j.friendId = std::stoull(cmd.value("friendId", std::string("76561198000000002")));
+            push_callback(kGameLobbyJoinRequested, bytes_of(j));
+        } else if (what == "richJoin") {
+            GameRichPresenceJoinRequested j{};
+            j.friendId = std::stoull(cmd.value("friendId", std::string("76561198000000002")));
+            const std::string connect = cmd.value("connect", std::string());
+            std::memcpy(j.connect, connect.data(), std::min(connect.size(), sizeof j.connect - 1));
+            push_callback(kGameRichPresenceJoinRequested, bytes_of(j));
         } else if (what == "stray") {
             SteamAPICallCompleted c{424242, kLeaderboardFindResult, sizeof(LeaderboardFindResult)};
             Completed result;
@@ -611,7 +739,221 @@ MOCK_API bool SteamAPI_ManualDispatch_GetAPICallResult(i32, u64 call, void* buff
     return true;
 }
 
+// ISteamMatchmaking: the lobbies above, as far as the plugin uses them. As in Steam, data is written by the owner only,
+// member data by its member, and the owner is told to members only.
+MOCK_API void SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(void* self, const char* key, const char* value,
+                                                                         int comparison) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::AddRequestLobbyListStringFilter");
+    if (comparison != 0) violation("a lobby filter that is not Equal");
+    g.filters[key] = value;
+}
+
+MOCK_API void SteamAPI_ISteamMatchmaking_AddRequestLobbyListFilterSlotsAvailable(void* self, int slots) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::AddRequestLobbyListFilterSlotsAvailable");
+    if (slots != 1) violation("a lobby search for " + std::to_string(slots) + " free slots");
+}
+
+MOCK_API void SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter(void* self, int distance) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::AddRequestLobbyListDistanceFilter");
+    if (distance != 3) violation("a lobby search that is not worldwide");
+}
+
+MOCK_API void SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter(void* self, int count) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::AddRequestLobbyListResultCountFilter");
+    g.resultCount = count;
+}
+
+MOCK_API u64 SteamAPI_ISteamMatchmaking_RequestLobbyList(void* self) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::RequestLobbyList");
+    record("RequestLobbyList");
+    g.matches.clear();
+    for (const auto& [id, lobby] : g.lobbies) {
+        const bool listed = (lobby.type == 2 || lobby.type == 3) && lobby.joinable &&
+                            static_cast<int>(lobby.members.size()) < lobby.limit;
+        const bool fits = std::all_of(g.filters.begin(), g.filters.end(), [&](const auto& f) {
+            const auto it = lobby.data.find(f.first);
+            return it != lobby.data.end() && it->second == f.second;
+        });
+        if (listed && fits && static_cast<int>(g.matches.size()) < g.resultCount) g.matches.push_back(id);
+    }
+    g.filters.clear();
+    g.resultCount = 50;
+    return new_call(LobbyMatchList{static_cast<u32>(g.matches.size())});
+}
+
+MOCK_API u64 SteamAPI_ISteamMatchmaking_GetLobbyByIndex(void* self, int index) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::GetLobbyByIndex");
+    return index >= 0 && index < static_cast<int>(g.matches.size()) ? g.matches[static_cast<std::size_t>(index)] : 0;
+}
+
+MOCK_API u64 SteamAPI_ISteamMatchmaking_CreateLobby(void* self, int type, int limit) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::CreateLobby");
+    record("CreateLobby " + std::to_string(type) + " " + std::to_string(limit));
+    LobbyCreated r{};
+    r.result = kResultOk;
+    r.lobby = g.nextLobby + 1;
+    const u64 call = new_call(r);
+    if (call == 0) return 0;
+    World::Lobby& lobby = g.lobbies[++g.nextLobby];
+    lobby.owner = g.steamId;
+    lobby.type = type;
+    lobby.limit = limit;
+    lobby.members = {g.steamId};
+    return call;
+}
+
+MOCK_API u64 SteamAPI_ISteamMatchmaking_JoinLobby(void* self, u64 id) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::JoinLobby");
+    record("JoinLobby " + std::to_string(id));
+    World::Lobby* lobby = find_lobby(id);
+    LobbyEnter r{};
+    r.lobby = id;
+    r.response = 1;
+    if (!lobby || !lobby->joinable)
+        r.response = 2;
+    else if (!in_lobby(*lobby, g.steamId) && static_cast<int>(lobby->members.size()) >= lobby->limit)
+        r.response = 4;
+    else if (!in_lobby(*lobby, g.steamId))
+        lobby->members.push_back(g.steamId);
+    return new_call(r);
+}
+
+MOCK_API void SteamAPI_ISteamMatchmaking_LeaveLobby(void* self, u64 id) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::LeaveLobby");
+    record("LeaveLobby " + std::to_string(id));
+    drop_member(id, g.steamId);
+}
+
+MOCK_API bool SteamAPI_ISteamMatchmaking_InviteUserToLobby(void* self, u64 id, u64 who) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::InviteUserToLobby");
+    record("InviteUserToLobby " + std::to_string(id) + " " + std::to_string(who));
+    return find_lobby(id) != nullptr;
+}
+
+MOCK_API int SteamAPI_ISteamMatchmaking_GetNumLobbyMembers(void* self, u64 id) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::GetNumLobbyMembers");
+    World::Lobby* lobby = find_lobby(id);
+    return lobby ? static_cast<int>(lobby->members.size()) : 0;
+}
+
+MOCK_API u64 SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex(void* self, u64 id, int index) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::GetLobbyMemberByIndex");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby || index < 0 || index >= static_cast<int>(lobby->members.size())) return 0;
+    return lobby->members[static_cast<std::size_t>(index)];
+}
+
+MOCK_API const char* SteamAPI_ISteamMatchmaking_GetLobbyData(void* self, u64 id, const char* key) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::GetLobbyData");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby) return "";
+    const auto it = lobby->data.find(key);
+    return it == lobby->data.end() ? "" : it->second.c_str();
+}
+
+MOCK_API bool SteamAPI_ISteamMatchmaking_SetLobbyData(void* self, u64 id, const char* key, const char* value) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::SetLobbyData");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby || lobby->owner != g.steamId) return false;
+    lobby->data[key] = value;
+    push_callback(kLobbyDataUpdate, bytes_of(LobbyDataUpdate{id, id, 1}));
+    return true;
+}
+
+MOCK_API bool SteamAPI_ISteamMatchmaking_DeleteLobbyData(void* self, u64 id, const char* key) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::DeleteLobbyData");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby || lobby->owner != g.steamId) return false;
+    lobby->data.erase(key);
+    return true;
+}
+
+MOCK_API const char* SteamAPI_ISteamMatchmaking_GetLobbyMemberData(void* self, u64 id, u64 who, const char* key) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::GetLobbyMemberData");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby) return "";
+    const auto member = lobby->memberData.find(who);
+    if (member == lobby->memberData.end()) return "";
+    const auto it = member->second.find(key);
+    return it == member->second.end() ? "" : it->second.c_str();
+}
+
+MOCK_API void SteamAPI_ISteamMatchmaking_SetLobbyMemberData(void* self, u64 id, const char* key, const char* value) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::SetLobbyMemberData");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby || !in_lobby(*lobby, g.steamId)) return;
+    lobby->memberData[g.steamId][key] = value;
+    push_callback(kLobbyDataUpdate, bytes_of(LobbyDataUpdate{id, g.steamId, 1}));
+}
+
+MOCK_API bool SteamAPI_ISteamMatchmaking_SendLobbyChatMsg(void* self, u64 id, const void* body, int size) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::SendLobbyChatMsg");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby || size <= 0 || size > 4096) return false;
+    lobby->chat.emplace_back(g.steamId, std::string(static_cast<const char*>(body), static_cast<std::size_t>(size)));
+    LobbyChatMsg msg{};
+    msg.lobby = id;
+    msg.user = g.steamId;
+    msg.type = 1;
+    msg.chatId = static_cast<u32>(lobby->chat.size() - 1);
+    push_callback(kLobbyChatMsg, bytes_of(msg));
+    return true;
+}
+
+MOCK_API int SteamAPI_ISteamMatchmaking_GetLobbyChatEntry(void* self, u64 id, int index, u64* user, void* buffer,
+                                                          int size, int* type) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::GetLobbyChatEntry");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby || index < 0 || index >= static_cast<int>(lobby->chat.size())) return 0;
+    const auto& line = lobby->chat[static_cast<std::size_t>(index)];
+    const int copied = std::min(size, static_cast<int>(line.second.size()));
+    std::memcpy(buffer, line.second.data(), static_cast<std::size_t>(copied));
+    *user = line.first;
+    *type = 1;
+    return copied;
+}
+
+MOCK_API bool SteamAPI_ISteamMatchmaking_SetLobbyType(void* self, u64 id, int lobbyType) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::SetLobbyType");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby || lobby->owner != g.steamId) return false;
+    lobby->type = lobbyType;
+    return true;
+}
+
+MOCK_API bool SteamAPI_ISteamMatchmaking_SetLobbyJoinable(void* self, u64 id, bool joinable) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::SetLobbyJoinable");
+    World::Lobby* lobby = find_lobby(id);
+    if (!lobby || lobby->owner != g.steamId) return false;
+    lobby->joinable = joinable;
+    return true;
+}
+
+MOCK_API u64 SteamAPI_ISteamMatchmaking_GetLobbyOwner(void* self, u64 id) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::GetLobbyOwner");
+    World::Lobby* lobby = find_lobby(id);
+    return lobby && in_lobby(*lobby, g.steamId) ? lobby->owner : 0;
+}
+
+MOCK_API int SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit(void* self, u64 id) {
+    expect(self, &g_matchmaking, "ISteamMatchmaking::GetLobbyMemberLimit");
+    World::Lobby* lobby = find_lobby(id);
+    return lobby ? lobby->limit : 0;
+}
+
+MOCK_API void SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog(void* self, u64 id) {
+    expect(self, &g_friends, "ISteamFriends::ActivateGameOverlayInviteDialog");
+    record("ActivateGameOverlayInviteDialog " + std::to_string(id));
+}
+MOCK_API int SteamAPI_ISteamApps_GetLaunchCommandLine(void* self, char* buffer, int size) {
+    expect(self, &g_apps, "ISteamApps::GetLaunchCommandLine");
+    if (!buffer || size <= 0) return 0;
+    std::snprintf(buffer, static_cast<std::size_t>(size), "%s", g.launchLine.c_str());
+    return static_cast<int>(std::strlen(buffer)) + 1;
+}
+
 // Interface accessors: the versions each variant exports.
+MOCK_API void* SteamAPI_SteamMatchmaking_v009() { return g_noMatchmaking ? nullptr : &g_matchmaking; }
 #if defined(MOCK_NEXT)
 // What a Steamworks SDK after the newest the plugin knows exports (SDK 1.65 bumped ISteamUtils to v011): one version above
 // each, everything else as in the current variant.

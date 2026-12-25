@@ -90,7 +90,8 @@ manifest:
 ### Google Play (Android)
 
 **Data safety** (Play Console > App content > Data safety) is also filled in by hand; Play compares it with the app. The
-engine adds only what a feature needs to `AndroidManifest.xml`: `INTERNET` when `factoria.json` declares `"network"` hosts (nothing otherwise), and `VIBRATE` (add others with `export.android.permissions`). The answers:
+engine adds only what a feature needs to `AndroidManifest.xml`: `INTERNET` when `factoria.json` declares `"network"` hosts or `"network": {"lan": true}` (nothing otherwise),
+`CHANGE_WIFI_MULTICAST_STATE` with `lan`, and `VIBRATE` (add others with `export.android.permissions`). The answers:
 
 | Your game | What to declare |
 |---|---|

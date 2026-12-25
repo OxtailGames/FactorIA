@@ -423,3 +423,36 @@ export default class Practice extends Behaviour {
 ```
 
 Not from a `factoria test`: the test is a script on the stack while it steps the game, and a restore cannot replace it.
+
+### 9.34 Network games: host and join
+
+One code base plays alone, hosted, joined and on a dedicated server: the **server** owns the world, clients are told about the entities with a `Networked` component. Read [Multiplayer](../MULTIPLAYER.md) (`docs_read {"name":"multiplayer"}`) before you build one; the example `gem-scrum` is a whole game.
+
+- Put `"Networked": {"fields": ["Transform.position", "Script.score"]}` on what moves or counts. The server spawns it (`world.spawnPrefab`) and gives a player its own with `net.setOwner(entity, peer)` on `game.on("netJoined", ...)`.
+- A client sends intentions, never results: `static calls = { steer: { from: "owner", perSecond: 100 } }`, `this.call("steer", { dir })` from `if (this.isMine)`, and the handler checks the arguments.
+- Game rules run on the server: `static runsOn = "server"`, or `if (!net.isServer) return;` (true with no session too).
+
+```js
+import { Behaviour, input, net } from "factoria";
+
+export default class Player extends Behaviour {
+  static calls = { steer: { from: "owner", perSecond: 100 } };
+  dir = 0;
+  sent = 0;
+  onUpdate() {
+    if (!this.isMine) return;
+    const dir = Math.round(input.axis("move_left", "move_right"));
+    if (dir !== this.sent) this.call("steer", { dir: (this.sent = dir) });
+  }
+  steer({ dir }) {
+    this.dir = Math.max(-1, Math.min(1, Number(dir) || 0));
+  }
+  onFixedUpdate(dt) {
+    if (net.isServer) this.entity.transform.position.x += this.dir * 170 * dt;
+  }
+}
+```
+
+`net.host({ address: "*" })` and `net.join("host:7777")` start a session (UDP; not in a browser). Try it with `net.simulate {"delayMs": 100, "loss": 0.05}` and read `net.info`. A dedicated server is `factoria export --platform linux --server`. So the player sees itself move a round trip late; for a character or vehicle set `"predict": true` in its `Networked`, move it in `onFixedUpdate` from `input` (the owner's on both machines) and send no call, and set `"rewindHits": true` on what players aim at ([your own character without delay](../MULTIPLAYER.md#your-own-character-without-delay)).
+
+Play it with several before you say it works: `play.auto {"clients": 2, "net": {"delayMs": 60, "loss": 0.02}}` must answer with empty `netProblems` and `differences`, then `net.check {"session": "<its session>"}` lists what breaks or costs too much, each with its fix. In a test, `net.testSession({ clients: 2 })` ([finding out what goes wrong](../MULTIPLAYER.md#finding-out-what-goes-wrong)).

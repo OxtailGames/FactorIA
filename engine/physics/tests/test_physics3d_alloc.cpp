@@ -27,6 +27,10 @@ void* take(std::size_t n) noexcept {
     if (p != nullptr) g_live.fetch_add(1, std::memory_order_relaxed);
     return p;
 }
+// Not inlined: GCC would see free() given a pointer of the operator new below and warn (-Wmismatched-new-delete).
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
 void give_back(void* p) noexcept {
     if (p != nullptr) g_live.fetch_sub(1, std::memory_order_relaxed);
     std::free(p);

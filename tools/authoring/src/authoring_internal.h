@@ -32,6 +32,11 @@ void register_animator_authoring_commands(
 // The project files (scripts, scenes, prefabs, timelines) that write `word` as a string (anim_graph_check.cpp): a text
 // search, so it says what mentions a name, not what uses it.
 std::vector<std::string> project_files_quoting(const std::string& word);
+// derived_provenance.cpp: completes the assets.json record of a file made out of the asset files `inputs` (vehicle.create,
+// model.bake_cache) with what their records say: origin, ai, license, author, attribution, source, provider, model and
+// date. An input with no record is "imported" and claims nothing else; names that are not files are skipped, and with
+// none left the record stays as it was.
+void inherit_provenance(Json& provenance, const std::vector<std::string>& inputs);
 Json animator_graph_get(Engine::Impl& impl, const Json& args);  // animator_commands.cpp: animator.get
 // anim_graph_check.cpp: anim.check's findings for {graph} or {entity}, each with a `fix` command where there is one.
 Json check_animation_graph(Engine::Impl& impl, const Json& args);

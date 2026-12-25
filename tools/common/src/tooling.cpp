@@ -13,6 +13,7 @@
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
+#include "fa/tooling/net_check.h"
 #include "fa/tooling/credits.h"
 #include "fa/tooling/perf.h"
 #include "fa/tooling/project_graph.h"
@@ -27,6 +28,7 @@
 #include "fa/tooling/play_to_test.h"
 #include "fa/tooling/agent_cost.h"
 #include "fa/tooling/self_update.h"
+#include "fa/tooling/relay_server.h"
 #include "fa/tooling/serve_web.h"
 #include "fa/tooling/sign.h"
 #include "fa/tooling/validator.h"
@@ -46,6 +48,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_fs_commands(registry, projectDir);
     register_asset_commands(registry, projectDir);
     register_validate_commands(registry, projectDir);
+    register_net_check_commands(registry, projectDir);
     register_project_graph_commands(registry, projectDir);
     register_ui_lint_commands(registry, projectDir);
     register_shader_commands(registry, projectDir);
@@ -58,6 +61,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_serve_web_commands(registry, projectDir);
     register_live_commands(registry, projectDir);
     register_validator_commands(registry, projectDir);
+    register_relay_commands(registry);
     register_publish_commands(registry, projectDir);
     register_ios_sim_commands(registry, projectDir);
     register_audio_commands(registry, projectDir);
@@ -209,7 +213,7 @@ void register_project_commands(Engine& engine, const std::string& projectDir, bo
           "type":"object","required":["dir"],
           "properties":{
             "dir":{"type":"string","x-fa-path":"write","description":"Target folder (created; must be empty or new). With a project open, a caller that may not write anywhere (an agent, an MCP client) gives a folder inside the project, relative to it; the command line may name any folder."},
-            "template":{"type":"string","description":"2d-empty, 2d-platformer, 3d-empty, retro-2d, retro-3d or diorama (see project.templates). Default 2d-empty; not together with `example`."},
+            "template":{"type":"string","description":"2d-empty, 2d-platformer, 3d-empty, 3d-racing, retro-2d, retro-3d or diorama (see project.templates). Default 2d-empty; not together with `example`."},
             "example":{"type":"string","description":"Start from this example game of the installed version instead of a template (names: project.examples). Downloads it the first time. Not together with `template`."},
             "name":{"type":"string","description":"Display name (default: folder name; an example keeps its own unless given)."},
             "id":{"type":"string","description":"Reverse-DNS id, e.g. com.example.mygame (an example keeps its own unless given)."}
