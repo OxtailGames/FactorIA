@@ -169,9 +169,16 @@ Hand hand_of(const Frame& frame, Entity e, const XRGrabber& grabber) {
             out.angular = state.grip.angularValid ? turn.rotate(state.grip.angularVelocity) : Vec3{};
             out.velocityValid = true;
         }
-        const float strength = state.joints.active
-                                   ? std::max(xr::pinch_strength(state.joints, 1), xr::grab_strength(state.joints))
-                                   : state.controls.grip;
+        float strength = state.joints.active
+                             ? std::max(xr::pinch_strength(state.joints, 1), xr::grab_strength(state.joints))
+                             : state.controls.grip;
+        // Where the system says when a hand presses, its pinch counts and the joints add only the fist.
+        if ((state.pinch & xr::kPinchSystem) != 0) {
+            out.far = (state.pinch & xr::kPinchRay) != 0;
+            strength = (state.pinch & xr::kPinchHeld) != 0 ? 1.0f
+                       : state.joints.active             ? xr::grab_strength(state.joints)
+                                                         : 0.0f;
+        }
         // Two thresholds, so a value that trembles at one does not take and drop.
         out.down = grabber.action.empty() ? strength >= (wasDown ? 0.4f : 0.6f) : action;
     } else {

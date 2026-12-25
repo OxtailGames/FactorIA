@@ -14,6 +14,7 @@ namespace fa::xr::compositor {
 namespace {
 
 constexpr i64 kDefaultPeriod = 11'111'111;  // 90 Hz, until two frames say otherwise
+constexpr std::size_t kMaxAnchorAsks = 256;
 
 struct Registry {
     std::mutex mutex;
@@ -30,32 +31,10 @@ bool finite(const Mat4& m) {
     return std::all_of(std::begin(m.m), std::end(m.m), [](float v) { return std::isfinite(v); });
 }
 
-// The rotation of a rigid transform as a quaternion.
-Quat rotation_of(const Mat4& m) {
-    const float r00 = m.at(0, 0), r01 = m.at(1, 0), r02 = m.at(2, 0);
-    const float r10 = m.at(0, 1), r11 = m.at(1, 1), r12 = m.at(2, 1);
-    const float r20 = m.at(0, 2), r21 = m.at(1, 2), r22 = m.at(2, 2);
-    const auto twice_root = [](float v) { return 2.0f * std::sqrt(std::max(v, 1e-12f)); };
-    if (const float trace = r00 + r11 + r22; trace > 0) {
-        const float s = twice_root(trace + 1.0f);
-        return normalize(Quat{(r21 - r12) / s, (r02 - r20) / s, (r10 - r01) / s, 0.25f * s});
-    }
-    if (r00 > r11 && r00 > r22) {
-        const float s = twice_root(1.0f + r00 - r11 - r22);
-        return normalize(Quat{0.25f * s, (r01 + r10) / s, (r02 + r20) / s, (r21 - r12) / s});
-    }
-    if (r11 > r22) {
-        const float s = twice_root(1.0f + r11 - r00 - r22);
-        return normalize(Quat{(r01 + r10) / s, 0.25f * s, (r12 + r21) / s, (r02 - r20) / s});
-    }
-    const float s = twice_root(1.0f + r22 - r00 - r11);
-    return normalize(Quat{(r02 + r20) / s, (r12 + r21) / s, 0.25f * s, (r10 - r01) / s});
-}
-
 Pose pose_of(const Mat4& m, Vec3 centre) {
     Pose pose;
     pose.position = Vec3{m.at(3, 0), m.at(3, 1), m.at(3, 2)} - centre;
-    pose.orientation = rotation_of(m);
+    pose.orientation = vision::rotation_of(m);
     pose.positionValid = pose.orientationValid = pose.tracked = true;
     return pose;
 }
@@ -87,6 +66,7 @@ void describe_host(Host& host, Info& info) {
     info.referenceSpaces = {"local", "localFloor"};
     info.blendMode = host.mixed() ? "alphaBlend" : "opaque";
     info.blendModes = {info.blendMode};
+    if (host.mixed()) info.passthrough = info.blendMode;  // the room shows where the game's picture is transparent
 }
 
 class CompositorBackend final : public detail::Backend {
@@ -106,6 +86,9 @@ public:
             return error_;
         }
         origin_ = options.origin;
+        forget_input();
+        if (options.handTracking) host_->start(Sense::Hands);
+        host_->start(Sense::Controllers);  // nothing until one is connected
         open_ = true;
         state_ = SessionState::Waiting;
         changes_ = {SessionState::Waiting};
@@ -133,6 +116,7 @@ public:
         } else if (layer == LayerState::Paused && state_ == SessionState::Focused) {
             change(SessionState::Visible);
             change(SessionState::Waiting);  // the headset shows nothing of the game
+            forget_input();                 // a pinch does not outlive the picture it was made on
         }
         return out;
     }
@@ -164,6 +148,7 @@ public:
         data.posesReadTime = host_->now();
         data.shouldRender = true;
         locate(data, timing.presentation);
+        sense(data, timing.presentation);
         frameOpen_ = true;
         latched_ = drawable_ = false;
         images_ = {};
@@ -210,8 +195,28 @@ public:
         return {};
     }
 
-    void haptic(Hand, float, float, float) override {}  // the hands have no motor; a game controller rumbles as a pad
-    void stop_haptics(Hand) override {}
+    void haptic(Hand hand, float amplitude, float seconds, float frequency) override {
+        host_->haptic(hand, amplitude, seconds, frequency);  // spatial controllers; the hands have no motor
+    }
+    void stop_haptics(Hand hand) override { host_->stop_haptics(hand); }
+
+    void set_room_wanted(bool on) override {
+        roomWanted_ = on;
+        if (on && open_) host_->start(Sense::Room);
+    }
+    real_room::RoomPtr room() const override { return roomWanted_ && open_ ? host_->room(centre_) : nullptr; }
+    void set_light_wanted(bool on) override {
+        lightWanted_ = on;
+        if (on && open_) host_->start(Sense::Light);
+    }
+    Access access(Need need) override { return host_->access(need == Need::Room ? Sense::Room : Sense::Anchors); }
+    bool anchor_request(const anchors::Request& request) override {
+        if (!open_ || !host_->anchor_platform() || host_->access(Sense::Anchors) == Access::Unavailable) return false;
+        host_->start(Sense::Anchors);
+        if (anchorAsks_.size() < kMaxAnchorAsks) anchorAsks_.push_back(request);
+        return true;
+    }
+    anchors::SetPtr anchors() const override { return anchors_.set(); }
 
     SessionState state() const override { return state_; }
     bool running() const override { return state_ == SessionState::Focused; }
@@ -232,11 +237,43 @@ public:
         info.imageWidth = width_;
         info.imageHeight = height_;
         info.refreshRate = static_cast<float>(1.0e9 / static_cast<double>(period_));
-        info.inputProblem = "hands and pinches are not read on visionOS by this version: use a game controller";
+        const Access hands = host_->access(Sense::Hands);
+        info.handTracking = hands == Access::Granted;
+        if (hands == Access::Refused)
+            info.inputProblem =
+                "the player did not allow hand tracking: the hands' joints are not read (look and pinch still works)";
+        info.lightEstimation = host_->access(Sense::Light) != Access::Unavailable;
         return info;
     }
 
 private:
+    // The hands, pinches, light and anchors of one frame.
+    void sense(FrameData& data, i64 time) {
+        std::array<vision::RawHand, 2> raw{};
+        std::array<vision::RawController, 2> held{};
+        host_->sample(time, raw, held);
+        hands_.push(host_->take_pinches());
+        data.hands = hands_.frame(raw, held, data.head, centre_);
+        data.light = lightWanted_ ? host_->light() : real_light::Estimate{};
+
+        vision::AnchorPlatform* platform = host_->anchor_platform();
+        if (!platform) return;
+        const Access allowed = host_->access(Sense::Anchors);
+        if (allowed != Access::Asking && allowed != Access::NotAsked)
+            for (const anchors::Request& r : std::exchange(anchorAsks_, {})) {
+                if (allowed == Access::Granted)
+                    anchors_.apply(r, *platform, centre_);
+                else
+                    anchors_.deny(r, "the player did not allow anchors (game.xr.permission(\"anchors\"))");
+            }
+        for (const vision::AnchorEvent& e : host_->take_anchor_events()) anchors_.event(e, *platform, centre_);
+    }
+
+    void forget_input() {
+        (void)host_->take_pinches();
+        hands_.reset();
+    }
+
     // The head and the eyes at `time`. The eyes come from the last drawable's views: none before the first one.
     void locate(FrameData& data, i64 time) {
         data.head = {};
@@ -264,6 +301,10 @@ private:
         stopping_ = false;
         frameOpen_ = drawable_ = false;
         state_ = SessionState::Off;
+        forget_input();
+        if (vision::AnchorPlatform* platform = host_->anchor_platform()) anchors_.end(*platform);
+        anchorAsks_.clear();
+        roomWanted_ = lightWanted_ = false;
         host_->stop_tracking();
     }
 
@@ -282,6 +323,10 @@ private:
     std::array<View, 2> views_{};
     u32 viewCount_ = 0, width_ = 0, height_ = 0;
     EyeImages images_;
+    vision::Hands hands_;
+    vision::Anchors anchors_;
+    std::vector<anchors::Request> anchorAsks_;  // until the player has answered
+    bool roomWanted_ = false, lightWanted_ = false;
 };
 
 }  // namespace

@@ -6,6 +6,7 @@
 
 #if defined(FA_XR_FAKE_MANIFEST)
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -33,7 +34,7 @@ Mat4 projection(float left, float right, float up, float down) {
     return p;
 }
 
-class FakeHost final : public compositor::Host {
+class FakeHost : public compositor::Host {
 public:
     compositor::LayerState layer = compositor::LayerState::Running;
     u32 viewCount = 2;
@@ -87,6 +88,66 @@ public:
     void present(const xr::EyeImages& images) override {
         calls.push_back("present");
         shown = images;
+    }
+};
+
+// A headset whose ARKit has everything, each behind the player's answer in `answers`.
+class SensingHost final : public FakeHost, public xr::vision::AnchorPlatform {
+public:
+    std::array<xr::Access, 5> answers{xr::Access::NotAsked, xr::Access::NotAsked, xr::Access::NotAsked,
+                                      xr::Access::NotAsked, xr::Access::Unavailable};
+    std::array<bool, 5> started{};
+    std::vector<xr::vision::PinchEvent> pinches;
+    std::array<xr::vision::RawHand, 2> hands{};
+    std::vector<xr::vision::AnchorEvent> events;
+    std::uint32_t serial = 0;
+    real_light::Estimate lit{true, {0.5f, 0.5f, 0.5f}, false, {0, 1, 0}, {}};
+    bool isMixed = false;
+
+    bool mixed() const override { return isMixed; }
+    xr::Access access(compositor::Sense sense) override { return answers[static_cast<std::size_t>(sense)]; }
+    void start(compositor::Sense sense) override {
+        started[static_cast<std::size_t>(sense)] = true;
+        xr::Access& a = answers[static_cast<std::size_t>(sense)];
+        if (a == xr::Access::NotAsked) a = xr::Access::Asking;
+    }
+    void sample(i64, std::array<xr::vision::RawHand, 2>& out, std::array<xr::vision::RawController, 2>&) override {
+        out = hands;
+    }
+    std::vector<xr::vision::PinchEvent> take_pinches() override { return std::exchange(pinches, {}); }
+    real_room::RoomPtr room(Vec3) override { return real_room::preset("office"); }
+    real_light::Estimate light() override { return lit; }
+    xr::vision::AnchorPlatform* anchor_platform() override { return this; }
+    std::vector<xr::vision::AnchorEvent> take_anchor_events() override { return std::exchange(events, {}); }
+    void add(std::uint32_t s, const Mat4&) override { serial = s; }
+    void list(std::uint32_t s) override { serial = s; }
+    void remove(std::uint32_t, const std::string& id) override { calls.push_back("forget " + id); }
+};
+
+struct Sensing {
+    std::shared_ptr<SensingHost> host = std::make_shared<SensingHost>();
+    xr::Session session;
+    Sensing() { compositor::set_host(host); }
+    ~Sensing() {
+        session.stop();
+        compositor::set_host(nullptr);
+    }
+    // One whole frame: what the game reads of it.
+    xr::FrameData frame() {
+        xr::Frame f = session.begin_frame();
+        REQUIRE(f);
+        const xr::FrameData data = f.data();
+        REQUIRE(f.end());
+        return data;
+    }
+    void pinch(std::uint64_t id, xr::vision::PinchEvent::Phase phase) {
+        xr::vision::PinchEvent e;
+        e.id = id;
+        e.phase = phase;
+        e.chirality = 2;
+        e.hasRay = e.hasPose = true;
+        e.position = {0.2f, 1, -0.3f};
+        host->pinches.push_back(e);
     }
 };
 
@@ -254,6 +315,95 @@ TEST_CASE("compositor: a tracking failure is the session's error, and probe answ
     CHECK(info.system == "a fake headset");
     CHECK(info.runtimeName == "Compositor Services");
     CHECK(info.state == SessionState::Off);
+}
+
+TEST_CASE("compositor: hands and pinches reach the frame, and a session or a pause ends a pinch") {
+    using Phase = xr::vision::PinchEvent::Phase;
+    Sensing s;
+    REQUIRE(s.session.start());
+    CHECK(s.host->started[static_cast<std::size_t>(compositor::Sense::Hands)]);
+    CHECK_FALSE(s.host->started[static_cast<std::size_t>(compositor::Sense::Room)]);  // asked at first use
+    s.session.poll();
+    CHECK_FALSE(s.session.info().handTracking);  // still asking
+    s.host->answers[0] = xr::Access::Refused;
+    CHECK(s.session.info().inputProblem.find("did not allow hand tracking") != std::string::npos);
+
+    s.pinch(1, Phase::Active);
+    xr::FrameData data = s.frame();
+    CHECK(data.hands[1].source == xr::HandSource::Hand);
+    CHECK(data.hands[1].pinch == (xr::kPinchSystem | xr::kPinchHeld | xr::kPinchRay));
+    CHECK(close(data.hands[1].grip.pose.position, Vec3{0.2f, 1, -0.3f}));
+    CHECK(data.hands[0].source == xr::HandSource::None);
+
+    // The headset is taken off in the middle of it: nothing is held when it comes back.
+    s.host->layer = compositor::LayerState::Paused;
+    s.session.poll();
+    s.host->layer = compositor::LayerState::Running;
+    s.session.poll();
+    CHECK(s.frame().hands[1].source == xr::HandSource::None);
+
+    // A session that ends in the middle of one leaves nothing for the next.
+    s.pinch(2, Phase::Active);
+    CHECK(s.frame().hands[1].pinch != 0);
+    s.pinch(2, Phase::Active);
+    s.session.stop();
+    s.session.poll();
+    REQUIRE(s.session.start());
+    s.session.poll();
+    CHECK(s.frame().hands[1].source == xr::HandSource::None);
+}
+
+TEST_CASE("compositor: the room, the light and the anchors wait for the player's answer") {
+    Sensing s;
+    s.host->isMixed = true;
+    REQUIRE(s.session.start());
+    s.session.poll();
+    CHECK(s.session.info().passthrough == "alphaBlend");
+    CHECK(s.session.info().blendMode == "alphaBlend");
+
+    CHECK(s.session.access(xr::Need::Room) == xr::Access::NotAsked);
+    CHECK_FALSE(s.session.room());
+    s.session.set_room_wanted(true);
+    CHECK(s.session.access(xr::Need::Room) == xr::Access::Asking);
+    s.host->answers[1] = xr::Access::Granted;
+    REQUIRE(s.session.room());
+    CHECK_FALSE(s.session.room()->pieces.empty());
+
+    CHECK_FALSE(s.frame().light.valid);  // not wanted
+    s.session.set_light_wanted(true);
+    CHECK(s.host->started[static_cast<std::size_t>(compositor::Sense::Light)]);
+    CHECK(s.frame().light.valid);
+
+    anchors::Request make;
+    make.name = "door";
+    REQUIRE(s.session.anchor_request(make));
+    CHECK(s.session.access(xr::Need::Anchors) == xr::Access::Asking);
+    s.frame();
+    CHECK_FALSE(s.session.anchors());  // held until the answer
+    s.host->answers[2] = xr::Access::Granted;
+    s.frame();
+    REQUIRE(s.session.anchors());
+    CHECK(s.session.anchors()->find("door")->state == anchors::State::Pending);
+    xr::vision::AnchorEvent added;
+    added.kind = xr::vision::AnchorEvent::Kind::Added;
+    added.serial = s.host->serial;
+    added.ok = true;
+    added.id = "uuid-1";
+    s.host->events.push_back(added);
+    s.frame();
+    CHECK(s.session.anchors()->find("door")->state == anchors::State::Tracked);
+
+    s.host->answers[2] = xr::Access::Refused;
+    make.name = "lamp";
+    REQUIRE(s.session.anchor_request(make));
+    s.frame();
+    CHECK(s.session.anchors()->find("lamp")->error.find("did not allow anchors") != std::string::npos);
+
+    // Never saved: it goes with the session.
+    s.host->calls.clear();
+    s.session.stop();
+    s.session.poll();
+    CHECK(std::find(s.host->calls.begin(), s.host->calls.end(), "forget uuid-1") != s.host->calls.end());
 }
 
 #endif

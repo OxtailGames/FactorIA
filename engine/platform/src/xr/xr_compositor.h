@@ -7,9 +7,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "fa/core/math.h"
 #include "fa/platform/xr.h"
+#include "xr/xr_vision.h"
 
 namespace fa::xr::detail {
 class Backend;
@@ -42,6 +44,10 @@ enum class LayerState : u8 {
     Invalidated  // the layer is gone for good: the session ends
 };
 
+// What ARKit measures beyond the device's pose. Each has a provider of its own, run from the first time the game uses
+// it, once the player has said yes where visionOS asks.
+enum class Sense : u8 { Hands, Room, Anchors, Light, Controllers };
+
 class Host {
 public:
     virtual ~Host() = default;
@@ -65,6 +71,20 @@ public:
     // Shows `images` (color[0] null: black, or the room in a mixed space) in the drawable of the last start_submission
     // and ends the submission.
     virtual void present(const EyeImages& images) = 0;
+
+    // The rest has a default of "not there". Unavailable: the device has no such provider, or the app's Info.plist has
+    // no usage text for it (visionOS would end an app that asked without one). NotAsked: start() would ask.
+    virtual Access access(Sense) { return Access::Unavailable; }
+    virtual void start(Sense) {}  // asks the player once, then runs the provider; nothing when it already does
+    // The hands and the spatial controllers as they will be at `time`, in ARKit's origin space.
+    virtual void sample(i64 /*time*/, std::array<vision::RawHand, 2>&, std::array<vision::RawController, 2>&) {}
+    virtual std::vector<vision::PinchEvent> take_pinches() { return {}; }
+    virtual real_room::RoomPtr room(Vec3 /*centre*/) { return nullptr; }
+    virtual real_light::Estimate light() { return {}; }
+    virtual vision::AnchorPlatform* anchor_platform() { return nullptr; }
+    virtual std::vector<vision::AnchorEvent> take_anchor_events() { return {}; }
+    virtual void haptic(Hand, float /*amplitude*/, float /*seconds*/, float /*frequency*/) {}
+    virtual void stop_haptics(Hand) {}
 };
 
 // The host of this process; null (the default) where no compositor takes the game's pictures.
