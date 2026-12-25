@@ -223,7 +223,7 @@ bool NetRig::on_rig(Peer& peer, BitReader& in) {
         rig.off = false;
         return true;
     }
-    if (epoch == 0 || seq <= rig.seq) return true;  // late
+    if (seq <= rig.seq) return true;  // late
     // Sent before the server placed it: not where the rig is, but its head and hands are still where they are in it.
     const bool stale = epoch != rig.epoch;
     rig.seq = seq;
@@ -404,7 +404,7 @@ Entity NetRig::origin_of(std::uint32_t netId) const {
 }
 
 bool NetRig::mine(Entity e) const {
-    if (netId_ == 0 || epoch_ == 0 || !s_.client) return false;
+    if (netId_ == 0 || (epoch_ == 0 && !lost_) || !s_.client) return false;
     const Entity origin = origin_of(netId_);
     return origin != kNullEntity && (e == origin || xr_rig_part(s_.world(), origin, e));
 }
@@ -432,18 +432,19 @@ void NetRig::after_step() {
     const auto begin = [&](BitWriter& out, std::uint32_t about, bool on) {
         out.u8(static_cast<std::uint8_t>(Msg::Rig));
         out.varuint(c.generation);
-        out.varuint(epoch_);
+        out.varuint(lost_ ? 0 : epoch_);
         out.varuint(++seq_);
         out.varuint(about);
         out.flag(on);
     };
     if (netId != netId_) {
-        if (netId_ != 0 && epoch_ != 0 && !s_.links.empty()) {  // the headset is off, or the rig another's
+        if (netId_ != 0 && told_ && !s_.links.empty()) {  // the headset is off, or the rig another's
             BitWriter out;
             begin(out, netId_, false);
             s_.send(s_.links.front(), c.server, out, Delivery::ReliableOrdered, kWorldChannel);
         }
         netId_ = netId;
+        told_ = lost_ = false;
         epoch_ = 0;
         wait_ = 0;
     }
@@ -457,6 +458,7 @@ void NetRig::after_step() {
     if (!tracking.head.orientationValid) parts.known = static_cast<std::uint16_t>(parts.known & ~1u);
     BitWriter out;
     begin(out, netId_, true);
+    told_ = true;
     const Entity space = space_of(read, origin);
     const auto [at, rotation] = pose_in(read, origin, space);
     out.varuint(space_id(read, space));
@@ -482,9 +484,10 @@ bool NetRig::on_place(BitReader& in) {
     const Entity origin = origin_of(netId);
     // Under another parent here than on the server: not taken, and asked for again until the two agree.
     if (origin != kNullEntity && space_id(world, space_of(world, origin)) != space) {
-        epoch_ = 0;
+        lost_ = true;
         return true;
     }
+    lost_ = false;
     epoch_ = std::max(epoch_, epoch);
     if (origin != kNullEntity) set_pose_in(world, origin, space_of(world, origin), at, rotation);
     return true;
@@ -544,6 +547,7 @@ void NetRig::reset() {
     hostDue_ = 0;
     netId_ = 0;
     epoch_ = 0;
+    told_ = lost_ = false;
     wait_ = 0;
     others_.clear();
 }

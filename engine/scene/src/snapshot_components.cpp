@@ -97,7 +97,10 @@ ComponentStates register_states() {
         .member<&EntityInfo::prefab>("prefab")
         .member<&EntityInfo::fromPrefab>("fromPrefab");
     Registration<SpriteAnimator>(s, "SpriteAnimator").member<&SpriteAnimator::eventStep>("eventStep");
-    Registration<XRSocket>(s, "XRSocket").member<&XRSocket::away>("away");
+    Registration<XRSocket>(s, "XRSocket")
+        .member<&XRSocket::away>("away")
+        .member<&XRSocket::wasAt>("wasAt")
+        .member<&XRSocket::went>("went");
     Registration<Networked>(s, "Networked").member<&Networked::netId>("netId").member<&Networked::remote>("remote");
     Registration<SpriteSkin>(s, "SpriteSkin").member<&SpriteSkin::warned>("warned");
     Registration<IK2D>(s, "IK2D")

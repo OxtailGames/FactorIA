@@ -258,7 +258,8 @@ until the answer is yes, and a refusal lets go.
   server's once the thing is the server's again, and a socket forgets what another player draws from it.
 - A socket on the player's own rig (a holster, a belt) goes on placing what is in it while no other player has it, so it
   keeps up with the player. The server's copy of that socket takes the thing only if it was let go within its `radius`;
-  otherwise the others see it where it was let go.
+  otherwise the others see it where it was let go. Once the server shows it somewhere else for half a second (its own
+  script moved it, or the player walked off from where it was let go), the player's socket forgets it too.
 - A game with its own `Engine::set_xr_ownership` keeps it, and the session does not touch it.
 
 Limits: only a grabbable that is carried is shared. A lever, a door, a wheel or anything climbed stays as each machine

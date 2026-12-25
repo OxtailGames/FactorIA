@@ -1079,6 +1079,13 @@ TEST_CASE("net xr: what a client puts on its own belt goes with it, without wait
     game.step(60);
     CHECK(client.where("guest").z != doctest::Approx(0));
     CHECK(differ(client, server, "ball") < 0.05f);
+
+    // The server's game takes it off and puts it elsewhere: the player's own belt does not keep it from being seen there.
+    server.world().get<XRSocket>(server.find("belt"))->enabled = false;
+    server.world().get<Transform>(server.find("ball"))->position = {8, 1, 0};
+    game.step(90);
+    CHECK(worn(client) == kNullEntity);
+    CHECK(apart(client.where("ball"), {8, 1, 0}) < 0.1f);
 }
 
 TEST_CASE("net xr: a rig on something that moves is told from there, and nothing of the ride counts against it") {
@@ -1118,7 +1125,21 @@ TEST_CASE("net xr: a rig on something that moves is told from there, and nothing
     client.world().get<Transform>(client.find("guest"))->position.z += 2;
     ride(30);
     CHECK(apart(on_it(server), kept) < 0.02f);
+    // Nor does it take where the server puts it on the seat for a place in the world.
+    server.world().get<Transform>(server.find("guest"))->position.y = 5;
+    const Vec3 stays = client.where("guest");
+    ride(30);
+    CHECK(apart(client.where("guest"), stays) < 0.02f);
+    server.world().get<Transform>(server.find("guest"))->position = kept;
+    // The headset comes off meanwhile: the server hears of it all the same.
+    REQUIRE(std::as_const(server.world()).get<XRTracked>(server.find("guestRight"))->placed);
+    client.call("xr.simulate", Json::parse(R"({"state":"quit"})"));
+    ride(30);
+    CHECK_FALSE(std::as_const(server.world()).get<XRTracked>(server.find("guestRight"))->placed);
+    Pair::put_on_headset(client);
     client.world().set_parent(client.find("guest"), client.find("seat"), false);
+    ride(30);
+    CHECK(apart(on_it(client), kept) < 0.02f);
     client.world().get<Transform>(client.find("guest"))->position = kept + Vec3{1, 0, 0};
     ride(30);
     CHECK(apart(on_it(server), kept + Vec3{1, 0, 0}) < 0.02f);
