@@ -160,11 +160,11 @@ TEST_CASE("glyph atlas: lines outside the clip rectangle are skipped") {
 }
 
 TEST_CASE("glyph atlas: it grows page by page, drops what does not fit and makes room at the next frame") {
-    UiGlyphAtlas::Options small;
-    small.pageSize = 64;
-    small.maxPages = 2;
-    small.subpixelPhases = 1;
-    UiGlyphAtlas atlas(small);
+    UiGlyphAtlas::Options tiny;
+    tiny.pageSize = 64;
+    tiny.maxPages = 2;
+    tiny.subpixelPhases = 1;
+    UiGlyphAtlas atlas(tiny);
     atlas.begin_frame();
     std::vector<UiGlyphQuad> first;
     atlas.add(layout_text("A", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, first);

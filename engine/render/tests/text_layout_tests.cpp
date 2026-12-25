@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <vector>
@@ -398,7 +399,7 @@ TEST_CASE("text layout: fonts from bytes, files and collections") {
 
     // The first candidate that can be read and parsed; the embedded font when none can.
     const SystemFont missing{"none", {data("no-such-font.ttf"), 0}, {}};
-    const SystemFont broken{"not a font", {data("../text_layout_tests_none"), 0}, {}};
+    const SystemFont broken{"not a font", {data("make_subsets.py"), 0}, {}};  // readable, refused by the parser
     const SystemFont good{"kr", {data("NotoSansKR-Regular-subset.ttf"), 0}, {data("no-such-font.ttf"), 0}};
     CHECK(UiFont::first_of({missing, broken, good}).name() == "NotoSansKR-Regular-subset.ttf");
     CHECK(UiFont::first_of({missing}).embedded());
