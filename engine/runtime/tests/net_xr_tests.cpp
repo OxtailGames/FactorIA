@@ -531,6 +531,12 @@ TEST_CASE("net xr: a correction plays each step again with the head it had, and 
     CHECK(client.held("guestRight") == client.find("ball"));
     CHECK(server.owner("ball") == game.peer());
     CHECK(apart(server.where("ball"), client.where("ball")) < 0.05f);
+
+    // More than a metre in a step is the server putting the player somewhere, predicted or not.
+    server.world().get<Transform>(server.find("guest"))->position.x += 5;
+    game.step(30);
+    CHECK(client.where("guest").x == doctest::Approx(5).epsilon(0.01));
+    CHECK(server.where("guest").x == doctest::Approx(5).epsilon(0.01));
 }
 
 TEST_CASE("net xr: a host that leaves while a player holds a thing does not leave it that player's for good") {
@@ -806,6 +812,19 @@ TEST_CASE("net xr: where the server puts a rig wins over what its player said be
     CHECK(client.where("guest").x == doctest::Approx(40).epsilon(0.01));
     CHECK(client.where("guest").z < 11.5f);
     CHECK(differ(client, server, "guest") < 0.02f);
+
+    // Carried by the server, a little every step: what the player said is always about where it was, but its hands go
+    // on being heard.
+    client.move("right", {0.5f, 1.4f, -0.4f}, 30, 0);
+    for (int i = 0; i < 60; ++i) {
+        server.world().get<Transform>(server.find("guest"))->position.x += 0.01f;
+        game.step();
+    }
+    const Vec3 hand = server.where("guestRight") - server.where("guest");
+    CHECK(apart(hand, {0.5f, 1.4f, -0.4f}) < 0.02f);
+    game.step(30);
+    CHECK(client.where("guest").x == doctest::Approx(40.6).epsilon(0.01));
+    CHECK(differ(client, server, "guestRight") < 0.02f);
 }
 
 TEST_CASE("net xr: a pose the server cannot take is put back, unless the host sets no limit") {

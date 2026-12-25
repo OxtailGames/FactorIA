@@ -16,10 +16,8 @@
 
 namespace fa::net {
 
-// How far from its origin a part can be said to be, on each axis, metres: what fits the 16 bits it travels in.
-inline constexpr float kRigPartRange = 32.0f;
-
-// A rotation in 35 bits and the parts of a rig in 10 bytes and a few bits each; fuzzed with the messages.
+// A rotation in 35 bits and the parts of a rig in 10 bytes and a few bits each; fuzzed with the messages. A part is
+// said to the millimetre, up to 32.767 m from its origin on each axis.
 void write_rig_rotation(BitWriter& out, Quat rotation);
 Quat read_rig_rotation(BitReader& in);
 void write_rig_parts(BitWriter& out, const XrRigPose& parts);

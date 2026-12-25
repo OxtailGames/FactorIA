@@ -128,7 +128,6 @@ void NetRig::rebase(ServerRig& rig) {
 void NetRig::place_again(ServerRig& rig) {
     rig.epoch = ++epochs_;
     rig.placeDue = true;
-    rig.fresh = false;
     rig.budget = cap();
     rig.heard = s_.tick;
 }
@@ -171,7 +170,9 @@ bool NetRig::on_rig(Peer& peer, BitReader& in) {
         rig.heard = s_.tick;
         return true;
     }
-    if (epoch != rig.epoch || seq <= rig.seq) return true;  // sent before the server placed it, or late
+    if (epoch == 0 || seq <= rig.seq) return true;  // late
+    // Sent before the server placed it: not where the rig is, but its head and hands are still where they are in it.
+    const bool stale = epoch != rig.epoch;
     rig.seq = seq;
     if (!on) {
         rig.off = true;
@@ -187,6 +188,13 @@ bool NetRig::on_rig(Peer& peer, BitReader& in) {
             if ((parts.known & (1u << i)) != 0 &&
                 !(length(parts.position[static_cast<std::size_t>(i)]) <= options.rigMaxReach))
                 refused = "the head or a hand is too far from the origin";
+    if (stale) {
+        if (refused) return true;
+        rig.parts = parts;
+        rig.fresh = true;
+        rig.off = false;
+        return true;
+    }
     const double regained =
         static_cast<double>(options.rigMaxSpeed) * static_cast<double>(s_.tick - rig.heard) / s_.tick_rate();
     const double budget = options.rigMaxSpeed > 0 ? std::min(cap(), rig.budget + regained) : 0;
