@@ -67,7 +67,8 @@ private:
 
     bool rig_of(Entity e, std::uint32_t owner) const;
     void rebase(ServerRig& rig);  // `at` and `written` are what the world has now
-    void place_again(ServerRig& rig);
+    void place_again(ServerRig& rig);  // what was sent before is not where it is, and the owner is told where
+    void refill(ServerRig& rig);       // all of `budget` again: a new record, or the game has placed it
     double cap() const;
     void tell(std::uint32_t netId, std::uint32_t owner, const XrRigPose& parts);
     Entity origin_of(std::uint32_t netId) const;  // a client's
@@ -77,7 +78,8 @@ private:
     // The server.
     std::map<std::uint32_t, ServerRig> rigs_;  // by net id
     std::uint64_t epochs_ = 0;
-    std::set<std::uint32_t> warned_;  // peers told once that a pose of theirs was refused
+    std::set<std::uint32_t> warned_;   // peers told once that a pose of theirs was refused
+    std::set<std::uint32_t> flooded_;  // and once that they say too much
     bool hostShown_ = false;          // the server's own player has been told about
     std::uint64_t hostDue_ = 0;       // the tick it is told about again
     // A client.

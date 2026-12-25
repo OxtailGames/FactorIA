@@ -24,6 +24,7 @@
 #include "fa/scene/xr_interaction.h"
 #include "fa/script/script.h"
 #include "../src/net_internal.h"
+#include "../src/net_rig.h"
 #include "script_arena_env.h"
 
 namespace fa::net {
@@ -255,6 +256,29 @@ void send_grab(Node& node, std::uint8_t kind, std::uint32_t netId, std::uint64_t
         for (const float v : {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}) out.f32(v);
     }
     s.send(s.links.front(), s.client->server, out, Delivery::ReliableOrdered, kWorldChannel);
+}
+
+// What a modified client says of its rig: the origin at `at`, and nothing of a head or a hand.
+void send_rig(Node& node, std::uint64_t epoch, std::uint64_t seq, std::uint32_t netId, const Vec3& at) {
+    Replication::State& s = ReplicationTestAccess::state(*node.net);
+    BitWriter out;
+    out.u8(static_cast<std::uint8_t>(Msg::Rig));
+    out.varuint(s.client->generation);
+    out.varuint(epoch);
+    out.varuint(seq);
+    out.varuint(netId);
+    out.flag(true);  // the headset is on
+    for (const float v : {at.x, at.y, at.z}) out.f64(v);
+    write_rig_rotation(out, Quat{});
+    write_rig_parts(out, XrRigPose{});
+    REQUIRE(s.send(s.links.front(), s.client->server, out, Delivery::ReliableOrdered, kWorldChannel));
+}
+
+// The guest's machine takes its headset off: from here it says of the rig only what is written for it.
+std::uint32_t silence_rig(Pair& game) {
+    game.client->call("xr.simulate", Json::parse(R"({"state":"quit"})"));
+    game.step(120);
+    return std::as_const(game.client->world()).get<Networked>(game.client->find("guest"))->netId;
 }
 
 // A way in that nobody arrives through: what the next server opens (players reach it by a pair of their own).
@@ -946,4 +970,46 @@ TEST_CASE("net xr: a headset taken off is seen by the others, and can be put on 
     CHECK(std::as_const(server.world()).get<XRTracked>(server.find("guestRight"))->placed);
     CHECK(apart(client.where("guest"), {3, 0, 0}) < 0.02f);
     CHECK(differ(client, server, "guestRight") < 0.02f);
+}
+
+TEST_CASE("net xr: asking where its rig is, or being refused, gives a client no more metres") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    const std::uint32_t netId = silence_rig(game);
+    std::uint64_t epoch = 1, seq = 100'000;
+    float walked = 0;
+    for (int round = 0; round < 80; ++round) {
+        const Vec3 before = server.where("guest");
+        send_rig(client, 0, ++seq, netId, before);  // "where am I?"
+        send_rig(client, epoch, ++seq, netId, before + Vec3{29, 0, 0});
+        game.step(4);
+        const float moved = apart(server.where("guest"), before);
+        walked += moved;
+        if (moved == 0) ++epoch;  // refused, and placed again: the next number
+    }
+    // 80 rounds are 5.3 seconds: what was saved up (30 m) and 20 m/s since.
+    CHECK(walked > 25);
+    CHECK(walked < 30 + 20 * 5.5f);
+}
+
+TEST_CASE("net xr: what a client says of its rig beyond a few times its rate is dropped and counted") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    const std::uint32_t netId = silence_rig(game);
+    const auto refused = [&] { return match_info(server)["peers"][0].value("refusedCalls", 0); };
+    CHECK(refused() == 0);
+    const Vec3 rig = server.where("guest");
+    for (std::uint64_t i = 1; i <= 1000; ++i) send_rig(client, 0, 100'000 + i, netId, rig);
+    game.step(2);
+    const int dropped = refused();
+    CHECK(dropped >= 900);
+    CHECK(dropped < 1000);  // a second's worth passes
+    game.step(120);
+    Pair::put_on_headset(client);
+    client.move("right", {0.3f, 1.2f, -0.4f}, 1, 0);
+    game.step(30);
+    CHECK(differ(client, server, "guestRight") < 0.02f);
+    CHECK(refused() == dropped);
 }

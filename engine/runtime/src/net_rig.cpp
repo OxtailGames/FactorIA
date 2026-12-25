@@ -22,6 +22,7 @@ constexpr float kRigPredictedJump = 1.0f;  // metres a step: less, on a predicte
 constexpr double kRigTeleportSeconds = 1.5;  // what may be saved up of rigMaxSpeed, for a teleport
 constexpr float kRootTwo = 1.41421356f;
 constexpr int kRigTurnSteps = 1023;  // each way of zero, in 11 bits
+constexpr double kRigFlood = 3.0;    // times what a rig sends in a second: past it, its messages are dropped
 constexpr std::uint32_t kRigPartsMask = (1u << kXrRigRoles) - 1;
 
 // The steps between two messages about a rig: its Networked.rate (20 a second when unset).
@@ -134,6 +135,9 @@ void NetRig::rebase(ServerRig& rig) {
 void NetRig::place_again(ServerRig& rig) {
     rig.epoch = ++epochs_;
     rig.placeDue = true;
+}
+
+void NetRig::refill(ServerRig& rig) {
     rig.budget = cap();
     rig.heard = s_.tick;
 }
@@ -157,7 +161,16 @@ bool NetRig::on_rig(Peer& peer, BitReader& in) {
 
     const auto found = s_.server->entities.find(netId);
     const Entity e = found == s_.server->entities.end() ? kNullEntity : found->second.e;
-    if (!rig_of(e, peer.id)) return true;  // not (any more) a rig of this player's
+    const bool owned = rig_of(e, peer.id);
+    const float rate = owned ? std::as_const(s_.world()).get<Networked>(e)->rate : 0.0f;
+    const double sent = s_.tick_rate() / static_cast<double>(steps_between(s_.tick_rate(), rate));
+    if (!s_.allow(peer.rigMessages, kRigFlood * std::max(20.0, sent))) {
+        ++peer.refusedCalls;
+        if (flooded_.insert(peer.id).second)
+            FA_WARN("net", "peer {} sends more about its headset than a rig does: what is over is dropped", peer.id);
+        return true;
+    }
+    if (!owned) return true;  // not (any more) a rig of this player's
     const auto [it, made] = rigs_.try_emplace(netId);
     ServerRig& rig = it->second;
     if (made || rig.peer != peer.id || rig.e != e) {
@@ -166,14 +179,13 @@ bool NetRig::on_rig(Peer& peer, BitReader& in) {
         rig.peer = peer.id;
         rebase(rig);
         place_again(rig);
+        refill(rig);
         rig.placeDue = false;  // it has not asked yet
     }
     if (on && epoch == 0) {  // where am I?
         rig.placeDue = true;
         rig.seq = seq;
         rig.off = false;
-        rig.budget = cap();
-        rig.heard = s_.tick;
         return true;
     }
     if (epoch == 0 || seq <= rig.seq) return true;  // late
@@ -247,6 +259,7 @@ void NetRig::before_step() {
         if (!rig.off && placed) {
             rebase(rig);
             place_again(rig);
+            refill(rig);
         }
         if (rig.fresh) {
             rig.fresh = false;
@@ -330,6 +343,7 @@ void NetRig::drop_peer(std::uint32_t peer) {
         return true;
     });
     warned_.erase(peer);
+    flooded_.erase(peer);
 }
 
 Entity NetRig::origin_of(std::uint32_t netId) const {
@@ -467,6 +481,7 @@ void NetRig::apply(double at) {
 void NetRig::reset() {
     rigs_.clear();
     warned_.clear();
+    flooded_.clear();
     hostShown_ = false;
     hostDue_ = 0;
     netId_ = 0;
