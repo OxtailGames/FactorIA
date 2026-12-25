@@ -1,10 +1,13 @@
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "fa/platform/clipboard.h"
+#include "fa/toolui/paint.h"
 #include "fa/toolui/widgets/lists.h"
 #include "widgets_test_support.h"
 
@@ -1304,4 +1307,118 @@ TEST_CASE("table: the registry presses a cell that is neither on screen nor decl
     t.build();
     CHECK(t.selection.cursor == "delta.png");
     CHECK(t.selection.column == "kind");
+}
+
+// ---- What it costs ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr int kMany = 100000;
+
+// Rows that are not held anywhere: each is made when it is asked for.
+struct Counted : TableModel {
+    std::size_t count() const override { return kMany; }
+    std::string key(std::size_t i) const override { return "k" + std::to_string(i); }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        if (key.size() < 2 || key[0] != 'k') return std::nullopt;
+        const unsigned long i = std::strtoul(std::string(key.substr(1)).c_str(), nullptr, 10);
+        return i < kMany ? std::optional<std::size_t>(i) : std::nullopt;
+    }
+    std::string text(std::size_t i) const override { return "Row number " + std::to_string(i); }
+    std::string cell(std::size_t i, std::string_view column) const override {
+        return std::string(column) + " " + std::to_string(i);
+    }
+};
+
+// A thousand folders of a hundred files.
+struct Deep : TreeModel {
+    std::size_t child_count(std::string_view key) const override {
+        return key.empty() ? 1000 : key.find('.') == std::string_view::npos ? 100 : 0;
+    }
+    std::string child(std::string_view key, std::size_t i) const override {
+        return key.empty() ? "d" + std::to_string(i) : std::string(key) + "." + std::to_string(i);
+    }
+    std::optional<std::string> parent(std::string_view key) const override {
+        const std::size_t dot = key.find('.');
+        return std::string(dot == std::string_view::npos ? std::string_view{} : key.substr(0, dot));
+    }
+    std::string text(std::string_view key) const override { return std::string(key); }
+};
+
+// The first build, then what a frame (built and painted) takes on average while the view jumps down a few screenfuls
+// at a time.
+void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) {
+    std::size_t declared = 0, shown = 0;
+    const auto start = std::chrono::steady_clock::now();
+    Stage s([&](Ui& ui) {
+        const ListResult r = declare(ui);
+        declared = r.declared;
+        shown = r.first;
+    });
+    const auto between = [](std::chrono::steady_clock::time_point a) {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
+    };
+    const double first = between(start);
+    IconAtlas icons;
+    icons.attach(5);
+    fa::render::UiGlyphAtlas glyphs;
+    std::vector<fa::render::UiGlyphQuad> scratch;
+    DrawList drawn;
+    const auto painted = [&] {
+        glyphs.begin_frame();
+        icons.begin_frame();
+        drawn.begin({s.width, s.height, s.scale}, icons.white());
+        paint(s.ui, drawn, icons, glyphs, scratch);
+    };
+    s.frame();
+    painted();
+    constexpr int kFrames = 100;
+    const auto scrolling = std::chrono::steady_clock::now();
+    for (int i = 1; i <= kFrames; ++i) {
+        s.ui.set_scroll("test/x/view/rows", {0.0f, float(i) * 517.0f});
+        s.frame();
+        painted();
+    }
+    CHECK(shown > 500);  // the frames did scroll
+    const double frame = between(scrolling) / kFrames;
+    MESSAGE(std::string(what) << ", 100,000 rows: first build " << first << " ms, then " << frame << " ms a frame ("
+                 << declared << " rows declared)");
+    CHECK(s.ui.errors().empty());
+    CHECK(declared > 4);
+    CHECK(declared < 80);
+    CHECK(s.ui.nodes().size() < 1500);
+    CHECK(first < 20000);  // safety nets far above what it takes
+    CHECK(frame < 100);
+}
+
+}  // namespace
+
+TEST_CASE("lists: what a hundred thousand rows cost") {
+    const Counted rows;
+    const Deep deep;
+    OpenKeys open;
+    time_view("list", [&](Ui& ui) { return list(ui, "x", {.name = literal_text("L"), .model = &rows}); });
+    time_view("tree", [&](Ui& ui) {
+        return tree(ui, "x", {.name = literal_text("T"), .model = &deep, .open = &open, .startOpen = true});
+    });
+    time_view("table", [&](Ui& ui) -> ListResult {
+        return table(ui, "x",
+                     {.name = literal_text("Ta"), .model = &rows,
+                      .columns = {{"name", literal_text("Name")}, {"size", literal_text("Size")},
+                                  {"kind", literal_text("Kind")}, {"date", literal_text("Date")}}});
+    });
+    time_view("grid", [&](Ui& ui) { return grid(ui, "x", {.name = literal_text("G"), .model = &rows}); });
+    TableState sorted;
+    sorted.sort = "name";
+    time_view("table sorted by a column", [&](Ui& ui) -> ListResult {
+        return table(ui, "x",
+                     {.name = literal_text("Ta"), .model = &rows, .columns = {{"name", literal_text("Name")}},
+                      .state = &sorted});
+    });
+    struct Uneven : Counted {
+        bool mixed_heights() const override { return true; }
+        float height(std::size_t i) const override { return i % 3 == 0 ? 48.0f : 24.0f; }
+    } uneven;
+    time_view("list of rows of two heights",
+              [&](Ui& ui) { return list(ui, "x", {.name = literal_text("L"), .model = &uneven}); });
 }
