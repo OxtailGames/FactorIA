@@ -35,6 +35,7 @@
 #include "fa/scene/voxel_doc.h"
 #include "fa/scene/screen_fx.h"
 #include "fa/scene/world.h"
+#include "fa/scene/world_canvas.h"
 #include "gpu/device.h"
 #include "gpu_types.h"
 #include "postprocess_resolve.h"
@@ -1694,6 +1695,11 @@ public:
     // shows it (at most kMaxSpriteQuads: past that the sprite gets the quad of the whole texture and one warning). Never null.
     // Render thread only, like mesh().
     MeshAsset* sprite_quad(const TextureAsset* tex, const Rect& region, bool flipX, bool flipY, float cutoff);
+    // The rectangle of a WorldCanvas in the entity's local space (flat, or bent; with the back face of a doubleSided one,
+    // whose u is mirrored so that it reads), blended and with v = 0 at the top. The caller owns it and gives it back with
+    // release_canvas_mesh.
+    std::unique_ptr<MeshAsset> canvas_mesh(const WorldCanvas& canvas);
+    void release_canvas_mesh(MeshAsset& mesh) { destroy_mesh(mesh); }
     static constexpr std::size_t kMaxSpriteQuads = 4096;
     // The procedural meshes ("mesh:N" ids of MeshRenderer.mesh, fa/scene/mesh_store.h) are looked up in `store`, the store of the
     // world being drawn: call this before mesh() once per frame. It frees the GPU copy of every mesh that left the store (destroyed,

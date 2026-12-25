@@ -28,7 +28,7 @@ Vec3 flat(Vec3 v) { return {v.x, 0.0f, v.z}; }
 // The stick of one hand: x = right, y = forward. Zero without a controller.
 Vec2 stick_of(const Frame& frame, XrSide side) {
     const xr::Tracking& tracking = frame.ctx.input.xr_tracking();
-    if (tracking.state == xr::SessionState::Off) return {0, 0};
+    if (tracking.state == xr::SessionState::Off || frame.ctx.stickTaken[static_cast<std::size_t>(side)]) return {0, 0};
     const xr::HandState& hand = tracking.hands[static_cast<std::size_t>(side)];
     return hand.source == xr::HandSource::Controller ? hand.controls.stick : Vec2{0, 0};
 }

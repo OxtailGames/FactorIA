@@ -608,7 +608,8 @@ TEST_CASE("call: @args.json, --batch-file and --input are found in the current d
 // validate, run and screenshots; this one needs no GPU and no Python, so it runs wherever the unit tests do (Wine too).
 TEST_CASE("templates: every template's tests pass on the engine that factoria test builds") {
     const stdfs::path oldRoot = fa::fs::project_root();
-    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty", "3d-racing", "retro-2d", "retro-3d", "diorama"}) {
+    for (const char* name :
+         {"2d-empty", "2d-platformer", "3d-empty", "3d-racing", "retro-2d", "retro-3d", "diorama", "xr-room"}) {
         CAPTURE(name);
         const stdfs::path root = fa::fs::make_temp_dir(std::string("fa_cli_template_") + name).value();
         const std::string dir = (root / "game").string();
@@ -723,7 +724,8 @@ TEST_CASE("play.auto {clients}: a server and its clients, and a wrong network co
 // notes say so).
 TEST_CASE("play.auto: runs on a project made from each template and writes a session play.report reads") {
     const stdfs::path oldRoot = fa::fs::project_root();
-    for (const char* name : {"2d-empty", "2d-platformer", "3d-empty", "3d-racing", "retro-2d", "retro-3d", "diorama"}) {
+    for (const char* name :
+         {"2d-empty", "2d-platformer", "3d-empty", "3d-racing", "retro-2d", "retro-3d", "diorama", "xr-room"}) {
         CAPTURE(name);
         const bool platformer = std::string(name) == "2d-platformer";
         const bool racing = std::string(name) == "3d-racing";

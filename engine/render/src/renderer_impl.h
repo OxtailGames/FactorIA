@@ -43,6 +43,7 @@
 #include "baked_animation.h"
 #include "renderer_foliage.h"
 #include "renderer_clip.h"
+#include "renderer_canvas.h"
 #include "renderer_impostor.h"
 #include "renderer_crowd.h"
 #include "renderer_shells.h"
@@ -1218,6 +1219,24 @@ struct Renderer::Impl {
     // the panel's own plane), which has no clip rectangles.
     // `clear`: over a transparent picture instead of what `into` holds.
     void hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label, bool clear = false);
+
+    // ---- WorldCanvas (renderer_canvas.cpp; docs/UI_WORLD.md) ----
+    // By world and entity: the world being drawn decides, and another one's (the editor's views) are kept for a while.
+    std::map<std::pair<const World*, std::uint64_t>, std::unique_ptr<CanvasImage>> canvases;
+    std::uint64_t canvasSerial = 0;
+    std::set<std::pair<const World*, std::uint64_t>> canvasBudgetWarned;  // the canvases already named
+    // This frame's canvases, with their images and meshes made and the mesh scene told what to draw.
+    std::vector<CanvasWork> prepare_canvases(World& world);
+    bool make_canvas_images(CanvasImage& ci, int w, int h);
+    // Declares the pass that draws `fr`, the gather of one canvas, into its image.
+    void plan_canvas(World& world, Frame& fr, CanvasImage& ci, const CameraInfo& post, std::vector<std::uint64_t> shows,
+                     int index);
+    void draw_canvas(DrawContext& ctx, CanvasImage& ci);
+    void canvas_blit(const Target& dst, gpu::View src, bool flip, float mode, const char* label);
+    // The WorldCanvas.onTop canvases `fr`'s camera sees, as quads drawn over its world.
+    void add_on_top_canvases(World& world, Frame& fr, const std::vector<CanvasWork>& work);
+    void release_canvas(CanvasImage& ci);
+    void release_canvases();
     // The histories of a camera's job (TAA, motion, 2D GI, custom passes) are one per eye.
     static std::uint64_t history_key(const Frame& fr, int eye) {
         return fr.cam.entity.bits() | (eye == 1 ? std::uint64_t(1) << 63 : 0);

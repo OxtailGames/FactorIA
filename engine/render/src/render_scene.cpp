@@ -15,6 +15,7 @@
 #include "fa/scene/retro3d.h"
 #include "fa/scene/shells.h"
 #include "fa/scene/sprite_animator.h"
+#include "fa/scene/world_canvas.h"
 #include "fa/scene/xr_interaction.h"
 #include "color_space.h"
 #include "morph.h"
@@ -382,6 +383,28 @@ void RenderScene::add_billboards(World& world, Assets& assets, Entity scopeRoot)
     });
 }
 
+void RenderScene::add_canvases(World& world, Entity scopeRoot) {
+    world.each<WorldCanvas>([&](Entity e, WorldCanvas& c) {
+        const auto it = canvases_.find(e.bits());
+        if (it == canvases_.end() || !entity_active_in_scope(world, scopeRoot, e)) return;
+        MeshRenderer& r = canvasRenderers_.emplace_back();
+        r.mesh = "quad";
+        r.roughness = 1.0f;  // no highlight over the text
+        r.specular = 0.0f;
+        r.unlit = !c.lit;
+        r.castShadows = false;
+        r.receiveShadows = c.lit;
+        r.lightmapScale = 0.0f;
+        r.receiveGI = false;
+        r.contributeGI = false;
+        SceneMesh& sm = meshes_.emplace_back();
+        sm.mr = &r;
+        sm.entity = e;
+        sm.canvasMesh = it->second.mesh;
+        sm.canvasTex = it->second.tex;
+    });
+}
+
 void RenderScene::add_geometry_caches(World& world, Assets& assets, Entity scopeRoot) {
     geoRenderers_.clear();
     const bool any = world.any<GeometryCache>();
@@ -446,6 +469,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         // none of their code is in that player. The scene is built and empty, as a world with no MeshRenderer.
         hlodRenderers_.clear();
         billboardRenderers_.clear();
+        canvasRenderers_.clear();
         geoRenderers_.clear();
         lodGroups_.clear();
         lodChains_.clear();
@@ -480,6 +504,8 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         add_hlod_proxies(world, assets, scopeRoot);
     billboardRenderers_.clear();
     if (world.any<Billboard>()) add_billboards(world, assets, scopeRoot);
+    canvasRenderers_.clear();
+    if (!canvases_.empty() && canvasWorld_ == &world) add_canvases(world, scopeRoot);
     if (wholeWorld) {
         ++voxelBuild_;
         assets.voxel_begin_build(&world, voxelBuild_);
@@ -512,8 +538,9 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     for (std::size_t i = 0; i < meshes_.size(); ++i) {
         SceneMesh& sm = meshes_[i];
         const MeshRenderer& mr = *sm.mr;
-        sm.tex = mr.texture.empty() ? nullptr : assets.texture(mr.texture);
-        sm.mesh = sm.geo         ? sm.geo
+        sm.tex = sm.canvasTex ? sm.canvasTex : mr.texture.empty() ? nullptr : assets.texture(mr.texture);
+        sm.mesh = sm.canvasMesh  ? sm.canvasMesh
+                  : sm.geo       ? sm.geo
                   : sm.billboard ? assets.sprite_quad(sm.tex, sm.bb.region, sm.bb.flipX, sm.bb.flipY, sm.bb.cutoff)
                                  : assets.mesh(mr.mesh);
         sm.material = mr.material.empty() ? nullptr : assets.material(mr.material);

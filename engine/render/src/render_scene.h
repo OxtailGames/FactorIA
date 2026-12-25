@@ -175,6 +175,10 @@ struct SceneMesh {
     bool billboard = false;
     BillboardDraw bb;
     Mat4 entityModel;  // World::drawn_matrix of the entity (a Billboard's `model` is already placed)
+    // The rectangle of a WorldCanvas (renderer_canvas.cpp): `mr` is one of the scene's own MeshRenderers, `canvasMesh` the
+    // rectangle and `canvasTex` the image of its widgets, sampled clamped; only its front faces are drawn.
+    MeshAsset* canvasMesh = nullptr;
+    TextureAsset* canvasTex = nullptr;
     // One material slot of a GeometryCache (geo_cache_draw.h): `mr` is one of the scene's own MeshRenderers, made from the
     // component, and `geo` the slot's mesh. geoMoves: its vertices can differ from the frame before's.
     MeshAsset* geo = nullptr;
@@ -213,8 +217,20 @@ struct SceneLodGroup {
         false;  // LodGroup.hlodProxy is set and its mesh was read: the proxy is a mesh of the scene (SceneMesh::hlodGroup)
 };
 
+// What a WorldCanvas is drawn with in the world (set_canvases).
+struct CanvasSurface {
+    TextureAsset* tex = nullptr;
+    MeshAsset* mesh = nullptr;
+};
+
 class RenderScene {
 public:
+    // The canvases the next builds draw, by the entity's bits: those with an image that are hidden by the scene (not
+    // WorldCanvas.onTop, whose rectangles are quads of each camera's frame).
+    void set_canvases(const World* world, std::unordered_map<std::uint64_t, CanvasSurface> canvases) {
+        canvasWorld_ = world;
+        canvases_ = std::move(canvases);
+    }
     // Forgets what the scene kept of the VoxelVolumes (the chunk versions the meshes in Assets were made from): called when Assets drops
     // every mesh (Renderer::clear_asset_cache), so the next frame puts them in again.
     void forget_voxels() { voxelCache_.clear(); }
@@ -252,6 +268,7 @@ public:
         lodChains_.clear();
         hlodRenderers_.clear();
         billboardRenderers_.clear();
+        canvasRenderers_.clear();
         geoRenderers_.clear();
         anyLods_ = false;
     }
@@ -293,6 +310,10 @@ private:
     std::uint64_t hlodChecks_ = 0;
     void add_hlod_proxies(World& world, Assets& assets, Entity scopeRoot);
     void add_billboards(World& world, Assets& assets, Entity scopeRoot);
+    void add_canvases(World& world, Entity scopeRoot);
+    const World* canvasWorld_ = nullptr;  // whose entities canvases_ names
+    std::unordered_map<std::uint64_t, CanvasSurface> canvases_;
+    std::deque<MeshRenderer> canvasRenderers_;  // as billboardRenderers_, for the WorldCanvas rectangles
     void add_voxel_volumes(World& world, Assets& assets, Entity scopeRoot);
     void add_geometry_caches(World& world, Assets& assets, Entity scopeRoot);
     std::deque<MeshRenderer> geoRenderers_;  // the MeshRenderers of the GeometryCaches' slots (SceneMesh::geo)

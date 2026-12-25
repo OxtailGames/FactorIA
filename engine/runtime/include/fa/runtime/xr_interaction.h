@@ -2,6 +2,7 @@
 // fixed step, before the physics step, from the recorded input only. All its state is in those components.
 #pragma once
 
+#include <array>
 #include <functional>
 
 #include "fa/core/math.h"
@@ -34,6 +35,8 @@ struct XrInteractionContext {
     std::function<bool(Vec3& origin, Vec3& dir)> mouseRay;
     // Puts the XRTracked and XRHand entities where the hands are again, after the origin moved. May be empty.
     std::function<void()> replaceTracked;
+    // Left and right: the stick is scrolling a list of the UI in the world, so it does not move or turn the player.
+    std::array<bool, 2> stickTaken{};
 };
 
 // One fixed step. Nothing to do, at no cost, in a world with none of the kit's components.

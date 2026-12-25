@@ -5,6 +5,7 @@
 #include "fa/core/det_math.h"
 #include "fa/physics/physics.h"
 #include "fa/platform/input.h"
+#include "fa/scene/world_canvas.h"
 #include "fa/scene/xr_origin.h"
 #include "xr_interaction_common.h"
 
@@ -83,6 +84,8 @@ Entity best(const Frame& frame, const std::vector<Entity>& all, Entity grabber, 
     Entity reach = kNullEntity;
     float reachScore = 1e30f;
     std::vector<std::pair<float, Entity>> pointed;
+    // A ray that stops on a panel of the UI in the world does not take what stands behind it.
+    const float uiLimit = canvas_ray_limit(world, hand.rayOrigin, hand.rayDirection, 1.0e9f);
     for (Entity e : all) {
         if (!is_thing(world, e) || is_below(world, grabber, e) || e == own) continue;
         const XRGrabbable* what = world.get<XRGrabbable>(e);
@@ -102,7 +105,7 @@ Entity best(const Frame& frame, const std::vector<Entity>& all, Entity grabber, 
         if (g.distance > 0.0f && (what ? what->farGrab : true) && !climbs(world, e)) {
             const Vec3 to = centre - hand.rayOrigin;
             const float d = length(to), r = radius_of(world, e);
-            if (d > g.distance + r || d < 1e-4f) continue;
+            if (d > g.distance + r || d < 1e-4f || d > uiLimit) continue;
             const float angle = degrees(det::acos(clamp(dot(to * (1.0f / d), hand.rayDirection), -1.0f, 1.0f)));
             const float width = degrees(det::asin(clamp(r / d, 0.0f, 1.0f)));
             if (std::max(angle - width, 0.0f) > g.angle) continue;

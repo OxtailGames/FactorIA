@@ -6459,6 +6459,7 @@
       const why = what === "game.mouseMove" || !check ? null : N.uiUnclickable(h);
       if (why) throw new Error(`${what}: ${inspect(p)} cannot be clicked: ${why}`);
       const aim = N.uiAim(h);  // an Interactable that only a render-target page shows: a point of the mesh that shows it
+      if (typeof aim === "string") throw new Error(`${what}: ${inspect(p)} has no place on the screen: ${aim}`);
       if (aim !== null) return aim;
       const r = N.screenRect(h);
       if (r === null) throw new Error(`${what}: ${inspect(p)} has no screen rectangle: pass a UI widget or a screen-space Text, or a position {x, y}`);

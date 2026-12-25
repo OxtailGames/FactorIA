@@ -1,0 +1,10 @@
+{
+  "rows": [
+    ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+    ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
+    ["{shift}", "z", "x", "c", "v", "b", "n", "m", "{backspace}"],
+    ["{symbols}", ",", "{space}", ".", "{left}", "{right}", "{done}", "{close}"]
+  ],
+  "accents": {"a": "à", "e": "èé", "i": "ì", "o": "ò", "u": "ù"},
+  "labels": {"{done}": "Fine", "{close}": "Chiudi", "{backspace}": "Canc", "{shift}": "Maiusc", "{space}": "Spazio"}
+}

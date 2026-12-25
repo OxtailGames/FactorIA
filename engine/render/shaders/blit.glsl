@@ -95,8 +95,8 @@ void main() {
 layout(binding=0) uniform texture2D tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform blit_fs_params {
-    vec4 encode;    // as in fs (the readback of a final pass picture, x = 0, copies its display values as they are); x = -1 decodes them,
-                    // x = -2 decodes a premultiplied picture
+    vec4 encode;    // as in fs (the readback of a final pass picture, x = 0, copies its display values as they are); x = -1 decodes
+                    // them, x = -2 decodes a premultiplied picture; y = 2: a premultiplied picture is stored as straight alpha
     vec4 hdr;       // as in fs (not read here: the copy keeps the source's range)
     vec4 sharp;     // as in fs (the sharp-bilinear read of the low-resolution stage image)
 };
@@ -107,7 +107,12 @@ out vec4 frag_color;
 void main() {
     vec2 read_uv = sharp.z > 0.5 ? sharp_bilinear_uv(uv, sharp.xy, max(sharp.zw, vec2(1.0))) : uv;
     vec4 c = texture(sampler2D(tex, smp), read_uv);
-    if (encode.x > 0.5) {
+    if (encode.y > 1.5) {
+        // A WorldCanvas's picture (renderer_canvas.cpp), premultiplied, stored as straight alpha. An additive item adds
+        // colour with no alpha: it counts as covering as much as its brightest channel.
+        c.a = max(c.a, max(c.r, max(c.g, c.b)));
+        c.rgb /= max(c.a, 1e-5);
+    } else if (encode.x > 0.5) {
         // Premultiplied (a world capture drawn on a transparent background): encode the straight colour, then multiply back.
         float a = encode.y > 0.5 ? max(c.a, 1e-5) : 1.0;
         c.rgb = fa_linear_to_srgb(c.rgb / a) * a;

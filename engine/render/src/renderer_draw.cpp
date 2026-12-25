@@ -85,6 +85,7 @@ struct Renderer::Impl::PartDraw {
     gpu::View
         lightmap{};  // the lightmap page of the entity (view 26 of the engine's program); id 0 = none, a white texel is bound
     bool nearest = false;  // M80.4: the textures of the surface are sampled without filtering (the entity's retro look)
+    bool clamp = false;    // a WorldCanvas's image: clamped to its edges instead of repeated
     bool clip = false;     // `mat` is the engine's clip material (renderer_clip.h): the part's own alphaMode "clip"
 };
 
@@ -1708,6 +1709,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
                                 : sm.model;  // a Billboard faces THIS camera
         mi.mesh = sm.mesh;
         mi.tex = sm.tex;
+        mi.canvas = sm.canvasTex != nullptr;
         mi.normalTex = sm.normalTex;
         mi.material = sm.material;
         mi.flash = sm.flash;
@@ -4312,6 +4314,7 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     TextureAsset* white = ctx.white;
     PartDraw d;
     d.nearest = mesh_retro(ctx.fr, ctx.retroScene, *mi.mr).nearest;
+    d.clamp = mi.canvas;
     // A material that built but declares a channel this part lacks (vertexAttributes) is drawn as the error material
     // too.
     const char* lacks = mi.material && mi.material->ok ? missing_channel(*mi.material, part) : nullptr;
@@ -4788,7 +4791,9 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     // M79-P4b-1: the per-pixel GI image takes the lightmap slot of an opaque draw that has no lightmap (fill_fs sets fa_gi_px for the same draws).
     if (!shadowPass && opaquePhase && !d.lightmap.id && ctx.giPixel.view.id)
         b.views[VIEW_mesh_fa_lightmap] = ctx.giPixel.view;
-    b.samplers[SMP_mesh_fa_smp] = gpu.sampler(d.nearest ? SamplerKind::NearestRepeat : SamplerKind::LinearRepeat);
+    b.samplers[SMP_mesh_fa_smp] = gpu.sampler(d.nearest ? SamplerKind::NearestRepeat
+                                              : d.clamp ? SamplerKind::Linear  // trilinear, clamped: a canvas's edges
+                                                        : SamplerKind::LinearRepeat);
     b.samplers[SMP_mesh_fa_shadow_smp] = gpu.sampler(SamplerKind::Nearest);
     // The light data of the view (the shadow pass has no lights: any image does for a program that declares the slot).
     b.views[VIEW_mesh_fa_light_tex] = shadowPass ? white->view : ctx.lightView;
@@ -6987,7 +6992,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                                 isBlend, !hull && (part.doubleSided || (pd.mat && pd.mat->doubleSided)),
                                 skin_kind(part, skinned), prog ? prog->shader : gpu::Shader{},
                                 pd.mat ? pd.mat->extras() : MeshExtras{},
-                                isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material), mi.lodFade != 0.0f,
+                                isBlend && (mi.canvas || mesh_is_transmissive(mr, *mi.mesh, mi.material)),
+                                mi.lodFade != 0.0f,
                                 // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
                                 // multisampled target
                                 pd.clip && gpu.scene_a2c(isBlend), morphed, hull));
@@ -7331,26 +7337,27 @@ Renderer::Impl::HudFacts Renderer::Impl::hud_facts(const DrawContext& ctx) const
 }
 
 void Renderer::Impl::hud_picture(DrawContext& ctx, const Target& into) {
-    // The items at the picture's size: clip rectangles are in pixels of it.
-    const JobEnv env = ctx.env;
-    const float scale = renderScale;
-    ctx.env.physW = into.w;
-    ctx.env.physH = into.h;
-    renderScale = static_cast<float>(into.w) / static_cast<float>(std::max(1, env.targetW));
     hud_into(ctx, into, nullptr, "ui-panel-layer", true);
-    ctx.env = env;
-    renderScale = scale;
 }
 
 void Renderer::Impl::hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label, bool clear) {
     const JobEnv saved = job_env();
     set_job_env(ctx.env);
     const bool linear = ctx.fr.linear, over = ctx.fr.displayOverLinear;
+    // A clip rectangle (a ScrollList) is in the pixels the items were laid out in: those of a WorldCanvas's own image, or
+    // the design size for the window's picture of a headset and for its panel layer. `into` may be larger or smaller than that.
+    const int savedW = physW, savedH = physH;
+    const float savedScale = renderScale;
+    if (!panel) {
+        physW = into.w;
+        physH = into.h;
+        renderScale = float(into.w) / float(std::max(1, targetW));
+    }
     ctx.fr.displayOverLinear = linear;  // `into` holds display values, as in hud_pass after a final pass
     ctx.fr.linear = false;
     PassDesc p = pass_into(into, label);
     p.colorLoad = clear ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
-    p.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+    p.clearColor = gpu::Color{0, 0, 0, 0};
     p.colorStore = gpu::StoreAction::Store;
     p.depthLoad = gpu::LoadAction::Clear;
     p.clearDepth = 1.0f;
@@ -7366,6 +7373,9 @@ void Renderer::Impl::hud_into(DrawContext& ctx, const Target& into, const Mat4* 
     cl.end_pass();
     ctx.fr.linear = linear;
     ctx.fr.displayOverLinear = over;
+    physW = savedW;
+    physH = savedH;
+    renderScale = savedScale;
     set_job_env(saved);
 }
 

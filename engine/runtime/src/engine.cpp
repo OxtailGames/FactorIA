@@ -7,6 +7,7 @@
 #include "engine_impl.h"
 #include "fa/runtime/xr_interaction.h"
 #include "xr_hand_look.h"
+#include "xr_canvas.h"
 #include "xr_play.h"
 #include "net_lobby.h"
 #include "fa/audio/snapshots.h"
@@ -1315,6 +1316,7 @@ void Engine::Impl::simulate_step() {
                             xr_apply_head(world, input.xr_tracking());
                         xr_apply_tracked(world, input.xr_tracking());
                     };
+                    hands.stickTaken = {ui.canvas_scrolls("left"), ui.canvas_scrolls("right")};
                     xr_interaction_step(hands);
                 }
                 // A Ragdoll told to go limp (or back) lets its bodies go before they are stepped.
@@ -1517,6 +1519,30 @@ void Engine::Impl::frame_game(double dt) {
         ProfSystemScope prof(ProfSystem::Ui);
         // Text a plugin's platform keyboard returned (api->submit_text), for the field that took it.
         for (const std::string& typed : plugin_take_submitted_text()) ui.submit_text(world, typed);
+        ui.set_canvas_pointers(xr_canvas_pointers(world, input, physics, ui, float(dt)));
+        UiKeyboardContext keys;
+        keys.mode = project.uiVirtualKeyboard == "always"    ? UiKeyboardMode::Always
+                    : project.uiVirtualKeyboard == "gamepad" ? UiKeyboardMode::Gamepad
+                    : project.uiVirtualKeyboard == "off"     ? UiKeyboardMode::Off
+                                                             : UiKeyboardMode::Headset;
+        if (const xr::Tracking& t = input.xr_tracking(); t.state != xr::SessionState::Off && t.head.orientationValid)
+            keys.head = xr_world_from_tracking(world, t) * Mat4::translate(t.head.position) *
+                        Mat4::from_quat(t.head.orientation);
+        keys.layout = [](std::string_view name) -> std::optional<std::string> {
+            const std::string path = "keyboards/" + std::string(name) + ".json";
+            if (!fs::exists(path)) return std::nullopt;
+            if (fs::file_size(path) > 65536) return std::string();  // no layout is that big: said as a broken one
+            Result<std::string> text = fs::read_text(path);
+            if (!text.ok()) return std::nullopt;
+            return std::move(text.value());
+        };
+        keys.layouts = [] {
+            std::vector<std::string> names;
+            for (const std::string& path : fs::list("keyboards", false, ".json"))
+                names.push_back(path.substr(10, path.size() - 15));  // keyboards/<name>.json
+            return names;
+        };
+        ui.set_keyboard_context(std::move(keys));
         ui.update(world, input, design_size(), float(dt), measure());
         // The timed reveal of screen-space Text (Text.revealSpeed) runs on the frame time like the UI: a dialogue box keeps
         // typing at time.scale 0. Its events are dispatched with the UI's just below.
@@ -1787,6 +1813,23 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.ui.set_world_blocked([&I](const Vec2* pointer) {
         Renderer* r = I.matchViewDepth > 0 ? nullptr : I.renderer.get();
         return pointer && r && r->initialized() && !r->cameras().empty() && !r->design_to_view(*pointer);
+    });
+    // The mouse on a panel in the world (WorldCanvas): the ray of the camera that draws under it, and how far along it
+    // something solid stands.
+    I.ui.set_canvas_ray([&I](Vec2 screen) -> std::optional<UiCanvasRay> {
+        Renderer* r = I.renderer.get();
+        UiCanvasRay ray;
+        if (r && r->initialized() && !r->cameras().empty()) {
+            if (!r->design_to_view(screen)) return std::nullopt;  // a bar of the low-resolution picture
+            r->screen_ray(screen, ray.origin, ray.direction, r->camera_at(screen));
+        } else if (!r && !I.cpuCameras.all().empty()) {
+            I.cpuCameras.screen_ray(screen, ray.origin, ray.direction, I.cpuCameras.camera_at(screen));
+        } else {
+            return std::nullopt;
+        }
+        if (const auto hit = I.physics.raycast3d(I.world, ray.origin, ray.direction, 1000.0f))
+            ray.blockedAt = hit->distance;
+        return ray;
     });
     I.ui.set_surface_pointer(make_ui_surface_pointer(I));  // the pointer through a render target shown on a mesh
     I.ui.set_page_aim(make_ui_page_aim(I));  // ...and the way back: where to click a widget only such a mesh shows

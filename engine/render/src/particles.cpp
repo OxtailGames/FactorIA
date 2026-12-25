@@ -393,7 +393,7 @@ void Scene2D::gather_particles(World& world, Frame& f) {
         const ParticleSim& sim = st.sim;
         if (sim.empty() && sim.emitterTrail.empty()) return;
         const bool screen = particle_screen_space(em);
-        if (screen ? !f.wantScreen : !f.wantWorld) return;
+        if (screen ? !f.wantScreen || other_surface(world, e, f) : !f.wantWorld) return;
         if (!screen && !f.mask.draws(world, e)) return;  // Camera.showTags / hideTags
         if (sl.state == State::Share && sl.donor != &f.world) {
             steps.push_back({e.index, -1});

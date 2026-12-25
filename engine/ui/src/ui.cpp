@@ -8,15 +8,36 @@
 
 #include "fa/core/utf8.h"
 #include "fa/scene/text_fit.h"
+#include "fa/scene/world_canvas.h"
 #include "ui_internal.h"
 
 namespace fa {
+
+namespace ui_detail {
+
+float snap_slider(const Slider& s, float v) { return snap_value(v, s.min, s.max, s.step); }
+float snap_slider(const Interactable& s, float v) { return snap_value(v, s.min, s.max, s.step); }
+
+float slider_value_at(const World& w, const Item& it, const Slider& s, Vec2 at, Vec2 design) {
+    const float k = ui_scale_clamped(w.ui_scale());  // the track is laid out in UI units, the pointer is in pixels
+    // A turned slider: the pointer in the slider's own frame, against its own (unturned) rectangle.
+    const Rect unitRect = it.oriented ? *ui_layout_rect(w, it.e, design)
+                                      : Rect{it.rect.x / k, it.rect.y / k, it.rect.w / k, it.rect.h / k};
+    const float px = it.oriented ? ui_local_point(w, it.e, design, at).x : at.x;
+    const bool mirrored = ui_mirrored(w, it.e);
+    const float t = ui_slider_fraction(ui_slider_track(s, unitRect, mirrored), px / k, mirrored);
+    return snap_slider(s, s.min + t * (std::max(s.min, s.max) - s.min));
+}
+
+}  // namespace ui_detail
 
 using ui_detail::control_of;
 using ui_detail::depth_of;
 using ui_detail::is_custom;
 using ui_detail::Item;
 using ui_detail::item_contains;
+using ui_detail::slider_value_at;
+using ui_detail::snap_slider;
 
 namespace {
 
@@ -34,9 +55,6 @@ void emit(World& w, const char* name, Entity source, Json value = nullptr) {
 }
 
 // ----------------------------------------------------------------------------------------------------------- slider --
-float snap_slider(const Slider& s, float v) { return ui_detail::snap_value(v, s.min, s.max, s.step); }
-float snap_slider(const Interactable& s, float v) { return ui_detail::snap_value(v, s.min, s.max, s.step); }
-
 // The keyboard / pad increment of a slider.
 float slider_increment(float step, float lo, float hi) { return step > 0.0f ? step : (hi - lo) / 20.0f; }
 
@@ -76,6 +94,7 @@ std::vector<Item> controls(const World& w, Vec2 design, Entity modal) {
         if (modal) {
             inScope = false;
             for (Entity a = e; a && !inScope; a = w.parent(a)) inScope = a == modal;
+            inScope = inScope || ui_detail::keyboard_in_modal(w, e, modal);
         }
         out.push_back(ui_detail::widget_item(w, e, k, design, c->layer, c->interactable && inScope, inScope));
     }
@@ -127,7 +146,11 @@ void reading_order(std::vector<Item>& items) {
     });
 }
 
-// Does a ScrollList have more content than it shows? Its children sit scroll pixels above their unscrolled place.
+}  // namespace
+
+namespace ui_detail {
+
+// The children of a ScrollList sit scroll pixels above their unscrolled place.
 bool scrollable(const World& w, Entity e, Vec2 design, const VisualMeasure& measure) {
     const ScrollList& s = *w.get<ScrollList>(e);
     const Rect r = *ui_layout_rect(w, e, design);  // UI units, like screen_rect, padding and scroll
@@ -141,15 +164,17 @@ bool scrollable(const World& w, Entity e, Vec2 design, const VisualMeasure& meas
     return content - (r.h - s.padding.y - s.padding.w) > 0.5f;
 }
 
-}  // namespace
-
-Entity ui_modal_panel(const World& w) {
+namespace {
+// The topmost active modal Panel of one surface (kNullEntity: the screen).
+Entity modal_of(const World& w, Entity canvas) {
     Entity best;
     int bestLayer = 0;
     if (!w.any<Panel>()) return best;
+    const bool canvases = w.any<WorldCanvas>();
     for (Entity e : w.entities()) {
         const Panel* p = w.get<Panel>(e);
         if (!p || !p->modal || !w.active_in_hierarchy(e)) continue;
+        if (canvases && canvas_of(w, e) != canvas) continue;
         if (!best || p->layer >= bestLayer) {
             best = e;
             bestLayer = p->layer;
@@ -157,6 +182,13 @@ Entity ui_modal_panel(const World& w) {
     }
     return best;
 }
+}  // namespace
+
+Entity canvas_modal(const World& w, Entity canvas) { return modal_of(w, canvas); }
+
+}  // namespace ui_detail
+
+Entity ui_modal_panel(const World& w) { return ui_detail::canvas_modal(w, kNullEntity); }
 
 namespace {
 bool within(const World& w, Entity e, Entity scope) {
@@ -166,14 +198,18 @@ bool within(const World& w, Entity e, Entity scope) {
 }
 }  // namespace
 
-Entity ui_widget_at(const World& w, Vec2 design, Vec2 p, Entity ignore) {
+namespace {
+// The topmost widget of one surface (kNullEntity: the screen) under `p`, in that surface's pixels.
+Entity widget_on(const World& w, Entity canvas, Vec2 design, Vec2 p, Entity ignore) {
     Entity best;
     int bestLayer = 0;
-    const Entity modal = ui_modal_panel(w);
+    const Entity modal = ui_detail::canvas_modal(w, canvas);
+    const bool canvases = w.any<WorldCanvas>();
     for (Entity e : w.entities()) {
         const UiKind k = ui_kind(w, e);
         if (k == UiKind::None || k == UiKind::Captions || !w.active_in_hierarchy(e)) continue;
-        if (modal && !within(w, e, modal)) continue;
+        if (modal && !within(w, e, modal) && !ui_detail::keyboard_in_modal(w, e, modal)) continue;
+        if (canvases && canvas_of(w, e) != canvas) continue;
         if (ignore) {
             bool under = false;
             for (Entity a = e; a && !under; a = w.parent(a)) under = a == ignore;
@@ -191,6 +227,16 @@ Entity ui_widget_at(const World& w, Vec2 design, Vec2 p, Entity ignore) {
         }
     }
     return best;
+}
+}  // namespace
+
+Entity ui_widget_at(const World& w, Vec2 design, Vec2 p, Entity ignore) {
+    return widget_on(w, kNullEntity, design, p, ignore);
+}
+
+Entity ui_canvas_widget_at(const World& w, Entity canvas, Vec2 p, Entity ignore) {
+    // Canvas widgets are laid out in the canvas's own pixels: the design size is not read.
+    return canvas ? widget_on(w, canvas, {}, p, ignore) : kNullEntity;
 }
 
 // --------------------------------------------------------------------------------------------------------- actions --
@@ -229,6 +275,7 @@ static std::string interactable_label(const World& w, Entity e, const Interactab
 
 Entity UiSystem::widget_at(const World& w, Vec2 design, Vec2 p, const VisualMeasure& measure, Entity ignore) const {
     if (const Entity e = ui_widget_at(w, design, p, ignore)) return e;
+    if (const std::optional<Entity> onCanvas = canvas_widget_at(w, p, ignore)) return *onCanvas;
     const Entity modal = ui_modal_panel(w);
     Entity best;
     bool any = false;
@@ -354,6 +401,11 @@ void UiSystem::release_ime(bool cancel) {
 }
 
 void UiSystem::reset() {
+    canvasStates_.clear();
+    canvasInput_.clear();
+    mouseCanvas_ = kNullEntity;
+    kbFocus_ = kbPressed_ = submitKey_ = kNullEntity;
+    kbHolds_.clear();
     motion_.clear();
     warnedCounterEasing_.clear();
     release_platform_keyboard(nullptr);
@@ -461,6 +513,7 @@ void UiSystem::sync_touch_controls(World& w, Input& in, Vec2 design) { touch_con
 void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMeasure& measure) {
     imeUpdate_ = ++g_imeUpdates;
     layout(w, design, measure);
+    const std::size_t eventsBefore = w.events().game.size();  // the virtual keyboard reads this update's own
     touch_controls(w, in, design);
     clock_ += dt;
     const Entity modal = ui_modal_panel(w);
@@ -473,6 +526,15 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     std::vector<Item> items = controls(w, design, modal);  // creation order
     for (Item& it : ui_detail::interactable_items(w, design, measure, modal, project_, &mouse, mask_at(&mouse)))
         items.push_back(std::move(it));
+    // Widgets drawn on a WorldCanvas: their rectangles are in its pixels, and their own modal Panel scopes them.
+    if (w.any<WorldCanvas>())
+        for (Item& it : items) {
+            it.canvas = it.world ? kNullEntity : canvas_of(w, it.e);
+            if (!it.canvas) continue;
+            const Entity canvasModal = modal ? modal : ui_detail::canvas_modal(w, it.canvas);
+            if (canvasModal && !within(w, it.e, canvasModal) && !ui_detail::keyboard_in_modal(w, it.e, canvasModal))
+                it.inScope = it.interactable = false;
+        }
     if (!press_ &&
         world_blocked(&mouse))  // over a bar of the low-resolution picture: the world takes no new hover or press
         for (Item& it : items)
@@ -520,17 +582,19 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     }
     if (!focus_ && !focusCleared_) {
         for (const Item& it : ordered) {
-            if (!it.interactable || !wants_auto_focus(w, it.e)) continue;  // out of scope: not interactable
+            // A panel in the world never takes the focus by itself: the arrows would move in it while the game plays.
+            if (!it.interactable || it.canvas || !wants_auto_focus(w, it.e))
+                continue;  // out of scope: not interactable
             set_focus(w, it.e);
             break;
         }
         // The panel's autoFocus widget is greyed out: the first interactable widget takes the focus instead.
         if (!focus_) {
             bool anyAuto = modal != kNullEntity;  // a modal keeps the focus inside whatever its widgets are
-            for (const Item& it : ordered) anyAuto = anyAuto || (it.inScope && wants_auto_focus(w, it.e));
+            for (const Item& it : ordered) anyAuto = anyAuto || (it.inScope && !it.canvas && wants_auto_focus(w, it.e));
             if (anyAuto)
                 for (const Item& it : ordered)
-                    if (it.interactable) {
+                    if (it.interactable && !it.canvas) {
                         set_focus(w, it.e);
                         break;
                     }
@@ -580,7 +644,7 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         const Item* best = nullptr;
         std::array<float, 3> bestKey{};
         for (const Item& it : ordered) {
-            if (it.e == focus_ || !it.interactable) continue;
+            if (it.e == focus_ || !it.interactable || it.canvas != cur->canvas) continue;
             const Vec2 delta = it.rect.center() - r.center();
             const float along = dot(delta, dir);
             if (along <= 1e-3f) continue;  // not in that half-plane of the current centre
@@ -602,7 +666,9 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         if (!focus_ || navWoke || !in.action_pressed(step > 0 ? "ui_next" : "ui_previous")) continue;
         std::vector<const Item*> order;
         std::size_t at = 0;
+        const Item* from = find(focus_);
         for (const Item& it : ordered) {
+            if (from && it.canvas != from->canvas) continue;  // Tab stays on the screen, or on its canvas
             if (it.e == focus_) at = order.size();
             if (it.interactable || it.e == focus_) order.push_back(&it);
         }
@@ -614,7 +680,10 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
 
     if (in.action_pressed("ui_submit") && focus_) {
         const UiKind kind = ui_kind(w, focus_);
-        if (kind == UiKind::Button) {
+        if (kind == UiKind::Button && keyboard_keeps_focus(w, focus_)) {
+            submitKey_ = focus_;  // held, it shows accents or repeats like under a pointer
+            in.consume_action("ui_submit");
+        } else if (kind == UiKind::Button) {
             emit(w, "ui.click", focus_);
             in.consume_action("ui_submit");  // handled: a script that reads the same key later does not act on it too
         } else if (kind == UiKind::Toggle) {
@@ -633,6 +702,10 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
             }
         }
     }
+    if (submitKey_ && (submitKey_ != focus_ || !in.action_down("ui_submit"))) {
+        if (submitKey_ == focus_) emit(w, "ui.click", focus_);  // moved away while held: nothing is typed
+        submitKey_ = kNullEntity;
+    }
     const bool navCancel = in.action_pressed("ui_cancel");
     if (navCancel && !drag_.active) emit(w, "ui.cancel", focus_);   // while dragging, cancel ends the drag instead
     if (navCancel && drag_.active) in.consume_action("ui_cancel");  // the drag took it
@@ -647,16 +720,27 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     // ---- pointer: hovered = the top-most (highest layer, then latest) visible interactable widget under the mouse
     const Entity uiUnder = ui_widget_at(w, design, mouse, dragImage_);
     pointerOverUi_ = modal || uiUnder != kNullEntity;
+    wheelConsumed_ = false;
+    // The mouse on a panel in the world: it goes before what the camera sees behind it, after the screen's widgets.
+    std::optional<UiCanvasPointer> canvasMouse;
+    bool overScreenItem = pointerOverUi_;
+    for (const Item& it : items)
+        overScreenItem = overScreenItem || (!it.world && !it.canvas && it.interactable && item_contains(it, it.at));
+    canvasMouse = mouse_canvas_pointer(w, mouse, overScreenItem, ptrDown);
+    if (canvasMouse && canvasMouse->canvas) {
+        canvasMouse->scroll = in.mouse_wheel();
+        pointerOverUi_ = true;
+    }
     update_chart_hover(w, design, mouse);
     hover_ = kNullEntity;
     // Two tiers: what is drawn on the screen (built-in widgets and screen-space Interactables), then, when the pointer is over no
     // screen widget, the Interactables in the world (seen through the camera).
     for (const bool worldTier : {false, true}) {
-        if (worldTier && (hover_ || uiUnder)) break;
+        if (worldTier && (hover_ || uiUnder || mouseCanvas_)) break;
         int hoverLayer = 0;
         for (std::size_t i = 0; i < items.size(); ++i) {  // creation order, so on equal layers the later entity wins
             const Item& it = items[i];
-            if (it.world != worldTier || !it.interactable || !item_contains(it, it.at)) continue;
+            if (it.world != worldTier || it.canvas || !it.interactable || !item_contains(it, it.at)) continue;
             if (!it.surface && !ui_clip_contains(w, it.e, design, mouse)) continue;
             if (dragImage_) {  // the drag image is not a target
                 bool onImage = false;
@@ -690,7 +774,7 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         press_ = hover_;
         const Item* hit = find(hover_);
         pressSurface_ = hit && hit->surface && surface ? surface->pin : UiSurfacePin{};
-        set_focus(w, hover_);
+        if (!keyboard_keeps_focus(w, hover_)) set_focus(w, hover_);  // a key types where the focus is
         if (is_custom(w, hover_)) emit(w, "ui.press", hover_);
     }
     // A press on a TextField puts the caret there (a double click selects a word, a triple click all), a drag selects.
@@ -712,15 +796,7 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         }
         if (Slider* s = w.get<Slider>(press_)) {
             const Item* it = find(press_);
-            const float k =
-                ui_scale_clamped(w.ui_scale());  // the track is laid out in UI units, the pointer is in pixels
-            // A turned slider: the pointer in the slider's own frame, against its own (unturned) rectangle.
-            const Rect unitRect = it->oriented ? *ui_layout_rect(w, press_, design)
-                                               : Rect{it->rect.x / k, it->rect.y / k, it->rect.w / k, it->rect.h / k};
-            const float px = it->oriented ? ui_local_point(w, press_, design, mouse).x : mouse.x;
-            const bool mirrored = ui_mirrored(w, press_);
-            const float t = ui_slider_fraction(ui_slider_track(*s, unitRect, mirrored), px / k, mirrored);
-            const float v = snap_slider(*s, s->min + t * (std::max(s->min, s->max) - s->min));
+            const float v = slider_value_at(w, *it, *s, mouse, design);
             if (v != s->value) {
                 s->value = v;
                 emit(w, "ui.change", press_, to_json(s->value));
@@ -752,8 +828,10 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         }
     }
 
+    // ---- the pointers on panels in the world (canvas.cpp), then the wheel
+    update_canvas_pointers(w, in, design, measure, items, canvasMouse);
+
     // ---- wheel: scrolls the innermost ScrollList under the pointer
-    wheelConsumed_ = false;
     update_view_pointer(w, in, design, mouse, ptrDown, ptrPressed,
                         ptrReleased);  // before the lists: a view under the pointer takes the wheel
     if (in.mouse_wheel() != 0.0f) {
@@ -761,7 +839,7 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         Entity targetEntity;
         int targetDepth = -1;
         w.each<ScrollList>([&](Entity e, ScrollList& s) {
-            if (!w.active_in_hierarchy(e) || !ui_contains(w, e, design, mouse)) return;
+            if (!w.active_in_hierarchy(e) || canvas_of(w, e) || !ui_contains(w, e, design, mouse)) return;
             if (modal && !within(w, e, modal)) return;
             if (!ui_clip_contains(w, e, design, mouse)) return;
             const int depth = depth_of(w, e);
@@ -772,7 +850,7 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
             }
         });
         if (target) {
-            const bool scrolls = scrollable(w, targetEntity, design, measure);  // before the scroll moves
+            const bool scrolls = ui_detail::scrollable(w, targetEntity, design, measure);  // before the scroll moves
             target->scroll -= in.mouse_wheel() * target->scrollSpeed;  // wheel up (positive) scrolls towards the top
             // A list with more to show keeps the wheel for itself, also at the end of its range (the map must not zoom there).
             if (scrolls) {
@@ -810,14 +888,14 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         if (it.custom) {
             Interactable* ia = w.get<Interactable>(it.e);
             ia->focused = it.e == focus_;
-            ia->hovered = it.e == hover_;
-            ia->pressed = it.e == press_;
+            ia->hovered = it.e == hover_ || canvas_hovered(it.e);
+            ia->pressed = it.e == press_ || canvas_held(it.e);
             continue;
         }
         UiControl* c = control_of(w, it.e);
         c->focused = it.e == focus_;
-        c->hovered = it.e == hover_;
-        c->pressed = it.e == press_;
+        c->hovered = it.e == hover_ || canvas_hovered(it.e);
+        c->pressed = it.e == press_ || it.e == submitKey_ || canvas_held(it.e);
         if (TextField* tf = w.get<TextField>(it.e)) {
             tf->caret = it.e == focus_ && std::fmod(clock_ - caretStart_, 1.0f) < 0.5f;
             tf->clamp_indices();
@@ -835,8 +913,8 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     if (w.any<Interactable>())
         w.each<Interactable>([&](Entity e, Interactable& ia) {
             ia.focused = e == focus_;
-            ia.hovered = e == hover_;
-            ia.pressed = e == press_;
+            ia.hovered = e == hover_ || canvas_hovered(e);
+            ia.pressed = e == press_ || canvas_held(e);
         });
     sync_interactables(w, design, measure);
     update_motion(w, dt);
@@ -849,7 +927,7 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     if (platformField_ && (focus_ != platformField_ || !w.alive(platformField_))) release_platform_keyboard(&w);
     if (textInput_) {
         const TextField* tf = focus_ ? w.get<TextField>(focus_) : nullptr;
-        const bool padOnField = tf && in.last_device() == InputDevice::Gamepad;
+        const bool padOnField = tf && in.last_device() == InputDevice::Gamepad && !keyboard_serves(w, focus_);
         // A on the field after the player closed the keyboard.
         const bool again = padOnField && in.action_pressed("ui_submit");
         if (!padOnField && !platformField_) askedField_ = kNullEntity;
@@ -896,11 +974,14 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     // ---- the phone's keyboard follows a TextField's focus: up when one gets it, down when it goes. Only the changes
     // count, so a script's input.showKeyboard() in between still works. A pad player gets the game's on-screen keyboard
     // instead (docs/MENUS.md), not the phone's.
-    const bool wantKeyboard = focus_ && w.get<TextField>(focus_) && in.last_device() != InputDevice::Gamepad;
+    // The phone's (or the headset's) own keyboard stays down where the engine's one, or the scene's, serves the field.
+    const bool wantKeyboard =
+        focus_ && w.get<TextField>(focus_) && in.last_device() != InputDevice::Gamepad && !keyboard_serves(w, focus_);
     if (wantKeyboard != keyboardRaised_) {
         keyboardRaised_ = wantKeyboard;
         in.set_keyboard_shown(wantKeyboard);
     }
+    keyboard_step(w, in, dt, eventsBefore);
 }
 
 // ----------------------------------------------------------------------------------------------------------- state --

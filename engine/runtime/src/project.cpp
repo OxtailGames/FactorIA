@@ -213,9 +213,14 @@ Json ProjectSettings::to_json() const {
     else
         input.erase("schemes");
     j["input"] = input;
-    if (uiScale != 1.0f || !uiMirrorRtl || (j.contains("ui") && j["ui"].is_object())) {
+    if (uiScale != 1.0f || !uiMirrorRtl || uiVirtualKeyboard != "headset" ||
+        (j.contains("ui") && j["ui"].is_object())) {
         Json ui = j.contains("ui") && j["ui"].is_object() ? j["ui"] : Json::object();
         ui["scale"] = uiScale;
+        if (uiVirtualKeyboard != "headset")
+            ui["virtualKeyboard"] = uiVirtualKeyboard;
+        else
+            ui.erase("virtualKeyboard");
         if (!uiMirrorRtl)
             ui["mirrorRtl"] = false;
         else
@@ -1219,6 +1224,12 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                     "(docs/TEXT.md, \"Interface size\"). The Options menu and scripts change it with ui.scale.");
             s.uiScale = float(v);
         }
+        if (auto vk = it->find("virtualKeyboard"); vk != it->end() && !vk->is_null()) {
+            const std::string mode = vk->is_string() ? vk->get<std::string>() : std::string();
+            if (mode != "headset" && mode != "gamepad" && mode != "always" && mode != "off")
+                return field_error("/ui/virtualKeyboard", "\"headset\", \"gamepad\", \"always\" or \"off\"", *vk);
+            s.uiVirtualKeyboard = mode;
+        }
         if (auto mr = it->find("mirrorRtl"); mr != it->end() && !mr->is_null()) {
             if (!mr->is_boolean()) return field_error("/ui/mirrorRtl", "true or false", *mr);
             s.uiMirrorRtl = mr->get<bool>();
@@ -1409,6 +1420,11 @@ constexpr const char* kSchemaText =
           "minimum": 0.5,
           "maximum": 3,
           "description": "The interface scale the game starts with (default 1): the size, offset, padding, spacing, margins and font size of every screen-space widget (Panel, Button, Label, Text with space \"screen\"...) are multiplied by it, on top of the text size option (ui.textScale). Scripts and the Options menu change it while the game runs (ui.scale = 1.25, the ui.set_scale command); tests start from this value. docs/TEXT.md, \"Interface size\"."
+        },
+        "virtualKeyboard": {
+          "type": "string",
+          "enum": ["headset", "gamepad", "always", "off"],
+          "description": "When the engine's on-screen keyboard opens by itself for a focused TextField (default \"headset\": with a headset only). \"gamepad\": also when the player is on a pad and the platform has no keyboard of its own. \"always\": for every player, mouse and touch too. docs/UI_WORLD.md, \"Virtual keyboard\"."
         },
         "mirrorRtl": {
           "type": "boolean",

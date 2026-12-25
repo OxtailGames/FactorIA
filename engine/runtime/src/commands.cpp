@@ -13,6 +13,7 @@
 #include "fa/runtime/internal/scene_diff.h"
 #include "fa/runtime/project.h"
 #include "fa/runtime/test_files.h"
+#include "fa/scene/world_canvas.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/state_hash.h"
 #include "fa/scene/ui_rect.h"
@@ -1200,8 +1201,16 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                     if (!why.empty())
                         throw CommandError("invalid_argument", "'" + id + "' cannot be clicked: " + why + ".",
                                            "ui.state lists the widgets you can click.");
-                    box = !I.world.active_in_hierarchy(e) ? std::nullopt
-                                                          : ui_screen_rect(I.world, e, design, I.measure());
+                    if (canvas_of(I.world, e) != kNullEntity) {  // a WorldCanvas: through the camera
+                        const UiClickAim aim = I.ui.click_aim(I.world, e, design, I.measure());
+                        if (!aim.point)
+                            throw CommandError("invalid_argument",
+                                               "'" + id + "' cannot be clicked: " + aim.problem + ".",
+                                               "ui.state lists the widgets you can click.");
+                        box = Rect{aim.point->x, aim.point->y, 0.0f, 0.0f};
+                    } else {
+                        box = ui_screen_rect(I.world, e, design, I.measure());
+                    }
                 } else {
                     box = !I.world.active_in_hierarchy(e) ? std::nullopt
                                                           : ui_screen_rect(I.world, e, design, I.measure());
@@ -1432,6 +1441,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, \"Many characters of one model\"). "
          "geometryCaches counts the entities that play a GeometryCache, geometryCacheVertices the vertices of the "
          "frames they hold and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. "
+         "uiCanvases counts the WorldCanvases drawn and uiCanvasRedraws those whose picture was drawn again this frame "
+         "because something in them changed (both absent without any). "
          "With a headset on, stereoPasses is \"onePass\" or \"twoPass\" (both eyes drawn together, or one after the "
          "other) and stereoWhy says why; stereoSamples is the samples per pixel of the eyes' images (\"xr\": "
          "{\"msaa\"}). triangles counts what both eyes rasterise. In one pass a draw call covers both, and meshes, "
