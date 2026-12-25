@@ -129,6 +129,10 @@ NetMatch::NetMatch(Replication::State& s, const MatchOptions& options, bool watc
 NetMatch::~NetMatch() {
     if (phase_ == Phase::Waiting) return;
     I_.scripts.set_net_live(false);
+    if (watching_) {
+        I_.scripts.set_outside_muted(false);
+        I_.scripts.set_storage_mode(storage_);
+    }
     I_.world.set_canonical_slots(false);
     I_.audio.forget_steps();
 }
@@ -141,7 +145,9 @@ NetMatch::Remote* NetMatch::remote_of(std::uint32_t peer) {
 void NetMatch::send_to(std::uint32_t peer, const BitWriter& message, Delivery delivery) {
     const std::uint8_t channel = delivery == Delivery::Unreliable ? kStateChannel : kWorldChannel;
     if (!host()) {
-        if (!s_.links.empty()) s_.send(s_.links.front(), s_.client->server, message, delivery, channel);
+        // Not before the host has answered this connection's hello (again): it would read them as noise.
+        if (!s_.links.empty() && s_.client->welcomed)
+            s_.send(s_.links.front(), s_.client->server, message, delivery, channel);
         return;
     }
     const auto it = s_.server->peers.find(peer);
@@ -204,6 +210,11 @@ void NetMatch::start_message(BitReader& in) {
 std::string NetMatch::begin() {
     if (I_.sceneFromJson || I_.currentScene.empty())
         return "a match starts from a scene file, and this game's world did not come from one (scene.load it)";
+    if (watching_) {  // nothing is saved, bought or unlocked on the machine that only looks
+        storage_ = I_.scripts.storage_mode();
+        I_.scripts.set_storage_mode(StorageMode::Memory);
+        I_.scripts.set_outside_muted(true);
+    }
     // Every module as new: what one machine played before the match does not come into it.
     I_.scripts.reset_modules();
     I_.world.set_canonical_slots(true);
@@ -297,11 +308,12 @@ void NetMatch::frame(int count) {
             }
             change_scene();
         }
+        // Before asking whether the step can run: with no input delay it is this very frame the others wait for.
+        sample();
         if (!can_advance()) {
             stalled = true;
             break;
         }
-        sample();
         run_step(false);
     }
     if (stalled) {
@@ -336,8 +348,9 @@ void NetMatch::change_scene() {
 
 std::uint64_t NetMatch::confirmed() const {
     std::uint64_t out = kNever;
+    // A dropped player still counts until its frames up to the drop are here: the drop may arrive before they do.
     for (const Track& t : tracks_)
-        if (t.playing && t.dropStep == kNever) out = std::min(out, t.have());
+        if (t.playing && (t.dropStep == kNever || t.have() < t.dropStep)) out = std::min(out, t.have());
     return out;
 }
 
@@ -350,10 +363,6 @@ bool NetMatch::can_advance() const {
 
 int NetMatch::time_sync(int count) {
     if (cooldown_ > 0) --cooldown_;
-    // Behind what everybody already sent (a long frame, a load): one step more until it has caught up.
-    const std::uint64_t all = confirmed();
-    if (all != kNever && all > step_ + static_cast<std::uint64_t>(delay_) + 2 && count > 0)
-        return std::min(count + 1, 5);
     if (host() || options_.mode != SessionMode::Rollback || cooldown_ > 0) return count;
     const Remote* h = remote_of(0);
     if (!h || h->heardUs == 0 || h->rttMs < 0) return count;
@@ -632,16 +641,44 @@ void NetMatch::watch_players() {
                           static_cast<double>(quiet) > options_.dropSeconds * 1e6 &&
                           static_cast<double>(now - stalledSinceUs_) > options_.dropSeconds * 1e6;
         const bool behind = step_ > t.have() + kMaxMatchBehind;
-        if (!gone && !behind) continue;
-        FA_WARN("net", "player {} is dropped from the match: nothing of it for {:.1f} s", p,
-                static_cast<double>(quiet) / 1e6);
+        const bool deaf = not_taking(p);
+        if (!gone && !behind && !deaf) continue;
+        if (deaf)
+            FA_WARN("net", "player {} is dropped from the match: it has not taken the others' inputs for {} steps", p,
+                    kMaxMatchBehind);
+        else
+            FA_WARN("net", "player {} is dropped from the match: nothing of it for {:.1f} s", p,
+                    static_cast<double>(quiet) / 1e6);
         const std::uint32_t peer = t.peer;
         drop_player(p, t.have());
-        if (const auto it = s_.server->peers.find(peer); it != s_.server->peers.end())
-            s_.links[it->second.link].transport->disconnect(it->second.remote, "dropped: too far behind the match");
-        remotes_.erase(peer);
-        s_.server->away.erase(peer);  // one that lost its connection is not taken back any more
+        disconnect_player(peer, "dropped: too far behind the match");
     }
+}
+
+// Host: whether this player's machine leaves the others' inputs unacknowledged, which this one has to keep for it.
+bool NetMatch::not_taking(int player) const {
+    if (step_ <= kMaxMatchBehind) return false;
+    const std::uint64_t oldest = step_ - kMaxMatchBehind;
+    for (const auto& [id, r] : remotes_) {
+        if (r.player != player) continue;
+        for (int p = 0; p < options_.players; ++p)
+            if (p != player && r.acked[static_cast<std::size_t>(p)] <
+                                   std::min(oldest, tracks_[static_cast<std::size_t>(p)].dropStep))
+                return true;
+    }
+    return false;
+}
+
+// Host: a player that is no longer in the match leaves the session too.
+void NetMatch::disconnect_player(std::uint32_t peer, const char* why) {
+    s_.server->away.erase(peer);  // one that lost its connection is not taken back any more
+    const auto it = s_.server->peers.find(peer);
+    if (it == s_.server->peers.end()) {
+        remotes_.erase(peer);
+        return;
+    }
+    s_.links[it->second.link].transport->disconnect(it->second.remote, why);
+    server_remove(s_, peer);  // some transports say nothing about a connection this end closed
 }
 
 void NetMatch::drop_player(int player, std::uint64_t from) {
@@ -776,9 +813,7 @@ void NetMatch::receive_inputs(std::uint32_t peer, Remote& remote, BitReader& in)
     const auto bad = [&](const char* what) {
         if (!host()) return s_.lost(std::string("the host sent ") + what);
         FA_WARN("net", "player {} is dropped from the match: it sent {}", remote.player, what);
-        const auto it = s_.server->peers.find(peer);
-        if (it != s_.server->peers.end()) s_.links[it->second.link].transport->disconnect(it->second.remote, what);
-        player_left(peer);
+        disconnect_player(peer, what);  // `remote` is gone after it
     };
     const std::uint64_t theirStep = in.count(kMaxInputSeq);
     const std::uint32_t sentMs = static_cast<std::uint32_t>(in.count(0xffffffffu));

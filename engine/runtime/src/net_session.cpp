@@ -195,7 +195,8 @@ bool same_match(const MatchOptions& a, const MatchOptions& b) {
     return a.mode == b.mode && (a.mode == SessionMode::Replicate ||
                                 (a.players == b.players && a.inputDelay == b.inputDelay &&
                                  a.maxRollback == b.maxRollback && a.stopOnDesync == b.stopOnDesync &&
-                                 a.spectatorDelay == b.spectatorDelay && (b.seed == 0 || a.seed == b.seed)));
+                                 a.spectatorDelay == b.spectatorDelay && a.dropSeconds == b.dropSeconds &&
+                                 (b.seed == 0 || a.seed == b.seed)));
 }
 
 }  // namespace
@@ -591,6 +592,8 @@ bool Replication::match_steps(double /*dt*/, int steps) {
     if (!s.match || (s.role == SessionRole::Off && !s.match->from_file())) return false;
     const bool nested = std::exchange(s.processing, true);
     const bool ran = s.match->steps(steps);
+    // The server's steps do not run in a match, and with them what it does for its connections.
+    if (ran && s.role == SessionRole::Server && !s.leaving && s.match->running()) server_match_frame(s);
     s.processing = nested;
     if (s.leaving && !nested) s.teardown();
     flush_scripts(s);

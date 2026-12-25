@@ -6055,6 +6055,10 @@ NATIVE(platformStart) {  // (method, args) -> {id, answer?} | {mistake: {message
                           I->from_json(Json::object({{"message", "this run has no platform services"}, {"hint", ""}})));
         return o;
     }
+    if (I->outsideMuted) {  // no request has the id 0: the promise is never settled
+        JS_SetPropertyStr(ctx, o, "id", JS_NewInt32(ctx, 0));
+        return o;
+    }
     auto started = services->start(method, args);
     if (!started.ok()) {
         JS_SetPropertyStr(

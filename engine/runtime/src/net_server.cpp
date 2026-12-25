@@ -1053,7 +1053,13 @@ void server_message(State& s, std::size_t link, PeerId from, std::span<const std
         if (peer->hello) return violation(s, *peer, "a second hello");
         return on_hello(s, *peer, in);
     }
-    if (!peer->hello) return violation(s, *peer, "a message before the hello");
+    if (!peer->hello) {
+        // A match's inputs travel beside the hello, on a channel of their own: they may arrive before it does.
+        if (type == Msg::Match && s.match) return;
+        return violation(s, *peer, "a message before the hello");
+    }
+    // In a match only inputs travel: a call, a view or an input of the other kind would run on this machine alone.
+    if (s.match && s.match->owns_scene() && (type == Msg::Call || type == Msg::View || type == Msg::Input)) return;
     switch (type) {
         case Msg::Ready: return on_ready(s, *peer, in);
         case Msg::Ack: return on_ack(s, *peer, in);
@@ -1203,7 +1209,41 @@ void drop_stuck(State& s) {
     }
 }
 
+void drop_refused(State& s) {
+    std::vector<std::uint32_t> drop;
+    for (const auto& [id, peer] : s.server->peers)
+        if (peer.closing && s.tick - peer.since > kRefusedGraceTicks) drop.push_back(id);
+    for (const std::uint32_t id : drop) {
+        const Peer& peer = s.server->peers[id];
+        s.links[peer.link].transport->disconnect(peer.remote, "refused");
+        remove_peer(s, id);
+    }
+}
+
+void join_match(State& s) {
+    std::vector<std::pair<std::uint32_t, NetEvent::Type>> in;
+    for (auto& [id, peer] : s.server->peers) {
+        if (!peer.ready || peer.joined || peer.watching) continue;
+        peer.joined = true;
+        BitWriter out;
+        out.u8(static_cast<std::uint8_t>(Msg::Joined));
+        send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
+        server_joined(peer, in);
+    }
+    for (const Link& link : s.links) link.transport->update(s.now());
+    for (const auto& [id, type] : in) s.emit({type, id, kNullEntity, 0, {}});
+}
+
 }  // namespace
+
+void server_remove(State& s, std::uint32_t id) { remove_peer(s, id); }
+
+void server_match_frame(State& s) {
+    ++s.tick;
+    drop_stuck(s);
+    drop_refused(s);
+    join_match(s);  // one that lost its connection and is back
+}
 
 void server_tick(State& s) {
     drop_stuck(s);
@@ -1222,28 +1262,8 @@ void server_tick(State& s) {
         s.game.streamer->set_session(std::move(session));
     }
     if (s.tick % static_cast<std::uint64_t>(sendEvery) != 0) return;
-    std::vector<std::uint32_t> drop;
-    for (auto& [id, peer] : server.peers)
-        if (peer.closing && s.tick - peer.since > kRefusedGraceTicks) drop.push_back(id);
-    for (const std::uint32_t id : drop) {
-        const Peer& peer = server.peers[id];
-        s.links[peer.link].transport->disconnect(peer.remote, "refused");
-        remove_peer(s, id);
-    }
-    if (s.match) {  // no world is sent: a client that has the scene is in
-        std::vector<std::pair<std::uint32_t, NetEvent::Type>> in;
-        for (auto& [id, peer] : server.peers) {
-            if (!peer.ready || peer.joined || peer.watching) continue;
-            peer.joined = true;
-            BitWriter out;
-            out.u8(static_cast<std::uint8_t>(Msg::Joined));
-            send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
-            server_joined(peer, in);
-        }
-        for (const Link& link : s.links) link.transport->update(s.now());
-        for (const auto& [id, type] : in) s.emit({type, id, kNullEntity, 0, {}});
-        return;
-    }
+    drop_refused(s);
+    if (s.match) return join_match(s);  // no world is sent: a client that has the scene is in
 
     std::vector<std::uint32_t> destroyed;
     std::vector<std::uint32_t> unloaded;

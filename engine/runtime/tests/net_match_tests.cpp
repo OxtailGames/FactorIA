@@ -21,6 +21,7 @@
 #include "fa/scene/world.h"
 #include "fa_test_paths.h"
 #include "script_arena_env.h"
+#include "../src/net_internal.h"
 #include "../src/net_match.h"
 
 namespace fa::net {
@@ -34,8 +35,28 @@ struct MatchTestAccess {
         for (const auto& c : m.checkpoints_) out.emplace(c.step, c.hash);
         return out;
     }
+    // How far the match is settled for a machine that has the others' inputs for ten steps more than `player`'s, and is
+    // then told that `player` left five steps after the last input it has of it.
+    static std::uint64_t settled_after_early_drop(NetMatch& m, int player) {
+        const std::uint64_t have = inputs_of(m, player);
+        for (int p = 0; p < m.options_.players; ++p) {
+            auto& t = m.tracks_[static_cast<std::size_t>(p)];
+            while (p != player && t.have() < have + 10) t.frames.push_back(t.frames.back());
+        }
+        m.drop_player(player, have + 5);
+        return m.confirmed();
+    }
+    static std::uint64_t inputs_of(const NetMatch& m, int player) {
+        return m.tracks_[static_cast<std::size_t>(player)].have();
+    }
     // A snapshot every fourth step, as a large game takes them.
     static void sparse_snapshots(NetMatch& m) { m.sparseAbove_ = 0; }
+    // Host: the machine of `player` says it has none of the others' inputs, as one that never acknowledges them would.
+    static void forget_acks(NetMatch& m, int player) {
+        for (auto& [id, remote] : m.remotes_)
+            if (remote.player == player) remote.acked.fill(0);
+        m.watch_players();
+    }
 };
 }  // namespace fa::net
 
@@ -490,6 +511,7 @@ TEST_CASE("net match: a script has the options of the commands") {
     // The command's own refusal, so the script passed the option on.
     CHECK(why("net.host({ spectatorDelay: 1 })").find("spectatorDelay is for a match") != std::string::npos);
     CHECK(why("net.join('127.0.0.1:1', { delay: 1 })").find("delay is for a spectator") != std::string::npos);
+    CHECK(why("net.host({ dropSeconds: 3 })").find("dropSeconds is for a match") != std::string::npos);
 }
 
 TEST_CASE("net match: a spectator that comes late runs the same match, and the saved replay plays to it") {
@@ -671,7 +693,85 @@ TEST_CASE("net match: a player that stops answering is named to the others, then
     CHECK(rig.server->info().value("dropped", Json::array()) == Json::array({who}));
     CHECK(second.info().value("dropped", Json::array()) == Json::array({who}));
     CHECK(rig.server->stat("step") > stalled + 100);
+    CHECK(rig.server->net->peers().size() == 1);  // the dropped one has left the session, not only the match
     rig.check_same(*rig.server, second);
+}
+
+TEST_CASE("net match: without an input delay both modes run") {
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
+        CAPTURE(static_cast<int>(mode));
+        Rig rig(mode);
+        rig.match.inputDelay = 0;
+        Node& client = rig.connect(link_of(20, 0.0), 2);
+        REQUIRE(rig.until([&] { return rig.running(); }));
+        play(rig, client, 200);
+        rig.step(30);
+        CHECK(rig.server->stat("step") > 100);
+        CHECK(client.stat("step") > 100);
+        rig.check_same(*rig.server, client);
+    }
+}
+
+// The host has to keep every input a player has not acknowledged, so one that never does cannot stay.
+TEST_CASE("net match: a player that takes none of the others' inputs is dropped") {
+    Rig rig(SessionMode::Rollback);
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    rig.step(1300);
+    CHECK(rig.server->info().value("dropped", Json::array()).empty());
+    MatchTestAccess::forget_acks(*ReplicationTestAccess::state(*rig.server->net).match, 1);
+    CHECK(rig.server->info().value("dropped", Json::array()) == Json::array({1}));
+    rig.step(10);  // up to the step it left at: the same on every machine
+    CHECK(rig.server->net->peers().empty());
+    CHECK(rig.until([&] { return client.net->role() == SessionRole::Off; }, 600));
+}
+
+// A call that only a changed client would send: it would run on the host and on nobody else.
+TEST_CASE("net match: a call sent by a client during a match runs nowhere") {
+    Rig rig(SessionMode::Lockstep);
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    int calls = 0;
+    rig.server->net->register_call("score", CallSpec{}, [&](const RemoteCall&) { ++calls; });
+    auto& state = ReplicationTestAccess::state(*client.net);
+    BitWriter call;
+    write_call(call, Msg::Call, "score", "1", NetRef{});
+    REQUIRE(state.send(state.links.front(), state.client->server, call, Delivery::ReliableOrdered, kWorldChannel));
+    rig.step(30);
+    CHECK(calls == 0);
+    CHECK(rig.server->net->peers().size() == 1);
+}
+
+// The host settles that a player left as soon as it leaves; a machine on a bad link may hear it before the last inputs.
+TEST_CASE("net match: the steps before a dropped player left are not settled until its inputs for them are in") {
+    for (const std::uint64_t seed : {3u, 41u}) {
+        CAPTURE(seed);
+        Rig rig(SessionMode::Rollback, 3);
+        rig.connect(link_of(10, 0.0), seed + 1);  // player 1 moves p1, and leaves
+        Node& watching = rig.connect(link_of(100, 0.4), seed);
+        REQUIRE(rig.until([&] { return rig.running(); }));
+        for (int f = 0; f < 90 + static_cast<int>(seed % 7); ++f) {
+            rig.clients.front()->hold("left", f % 3 == 0);
+            rig.clients.front()->hold("fire", f % 7 < 2);
+            rig.step();
+        }
+        rig.clients.front()->net->leave("done");
+        rig.step();
+        rig.clients.erase(rig.clients.begin());
+        rig.step(400);
+        INFO(rig.server->info().dump() << watching.info().dump());
+        CHECK(watching.info().value("dropped", Json::array()) == Json::array({1}));
+        rig.check_same(*rig.server, watching);
+    }
+    // The order itself, without the luck of a link: told of the drop, a machine still waits for the inputs before it.
+    Rig rig(SessionMode::Rollback, 3);
+    rig.connect();
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    rig.step(30);
+    NetMatch& match = *ReplicationTestAccess::state(*client.net).match;
+    const std::uint64_t have = MatchTestAccess::inputs_of(match, 1);
+    CHECK(MatchTestAccess::settled_after_early_drop(match, 1) == have);
 }
 
 TEST_CASE("net match: a game too large for a snapshot at every step goes back the same way") {
@@ -780,6 +880,9 @@ TEST_CASE("net match: a player whose connection drops comes back and takes the m
         Rig rig(mode);
         Wired wire{rig};
         Node& client = wire.connect();
+        std::map<NetEvent::Type, int> atServer, atClient;
+        rig.server->net->add_listener([&](const NetEvent& e) { ++atServer[e.type]; });
+        client.net->add_listener([&](const NetEvent& e) { ++atClient[e.type]; });
         REQUIRE(rig.until([&] { return rig.running(); }));
         play(rig, client, 200);
         wire.reachable = false;
@@ -798,6 +901,37 @@ TEST_CASE("net match: a player whose connection drops comes back and takes the m
         CHECK(client.stat("step") > before + 200);
         rig.check_same(*rig.server, client);
         CHECK(rig.server->x("p1") == doctest::Approx(client.x("p1")));
+        // The session knows the player is back, not only the match.
+        CHECK(atServer[NetEvent::Type::Reconnected] == 1);
+        CHECK(atClient[NetEvent::Type::Reconnected] == 1);
+        CHECK(client.net->joined());
+        wire.cut();
+        play(rig, client, 200);
+        CHECK(atClient[NetEvent::Type::Reconnecting] == 2);
+        CHECK(atClient[NetEvent::Type::Reconnected] == 2);
+        CHECK(atServer[NetEvent::Type::Reconnected] == 2);
+    }
+}
+
+// The hello of a player that comes back can be lost or late: nothing of the match may get to the host ahead of it.
+TEST_CASE("net match: a player comes back over a slow and lossy link") {
+    for (const std::uint64_t seed : {5u, 13u, 21u, 34u}) {
+        CAPTURE(seed);
+        Rig rig(SessionMode::Rollback);
+        Wired wire{rig};
+        Node& client = wire.connect();
+        REQUIRE(rig.until([&] { return rig.running(); }));
+        client.engine.net_hub().simulate(link_of(100, 0.3), seed);
+        play(rig, client, 120);
+        wire.cut();
+        play(rig, client, 400);
+        rig.step(120);
+        INFO(rig.server->info().dump() << client.info().dump());
+        CHECK(client.net->role() == SessionRole::Client);
+        CHECK(client.net->joined());
+        CHECK(rig.server->info().value("dropped", Json::array()).empty());
+        CHECK(rig.server->net->peers().size() == 1);
+        rig.check_same(*rig.server, client);
     }
 }
 
@@ -818,6 +952,51 @@ TEST_CASE("net match: a player away longer than the match waits is out, and told
     const auto info = client.engine.commands().call("net.info", Json::object());
     CHECK(info.result.value("disconnected", "").find("does not keep a place") != std::string::npos);
     CHECK(rig.server->stat("step") > alone);
+}
+
+namespace {
+
+// The rules of the ring, plus a write to the player's storage inside a step.
+void stores(const Project& project) {
+    std::string rules = kRules;
+    const std::string at = "  onFixedUpdate() {";
+    rules.replace(rules.find(at), at.size(),
+                  "  steps = 0;\n  onFixedUpdate() { if (++this.steps === 30) storage.set('seen', 1);");
+    const std::string from = "game, net }";
+    rules.replace(rules.find(from), from.size(), "game, net, storage }");
+    project.write("scripts/rules.js", rules);
+}
+
+}  // namespace
+
+TEST_CASE("net match: a machine that only watches writes nothing of the player's") {
+    Rig rig(SessionMode::Lockstep, 2, stores);
+    const auto seen = [&] { return rig.start()->eval("storage.get('seen', 0)").get<int>(); };
+    const auto forget = [&] { rig.start()->eval("storage.remove('seen') ?? null"); };
+    forget();
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    play(rig, client, 90);
+    CHECK(seen() == 1);  // a player's machine does write
+    const auto saved = rig.server->engine.commands().call("net.replay_save", Json::object());
+    REQUIRE(saved.ok);
+    const Json match = saved.result["replay"]["match"];
+    forget();
+    {
+        Node& watcher = rig.spectate();
+        REQUIRE(rig.until([&] { return watcher.info().value("running", false); }));
+        rig.step(120);
+        CHECK(watcher.stat("step") > 60);
+        CHECK(seen() == 0);
+        rig.clients.pop_back();
+    }
+    {
+        auto again = rig.start();
+        REQUIRE(again->net->play(match));
+        for (int i = 0; i < 90; ++i) again->engine.step(1);
+        CHECK(again->stat("step") > 60);
+    }
+    CHECK(seen() == 0);
 }
 
 namespace {

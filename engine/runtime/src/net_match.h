@@ -202,7 +202,9 @@ private:
     void trim();
     MatchFrame used_frame(int player, std::uint64_t step) const;
     void watch_players();
+    bool not_taking(int player) const;
     void drop_player(int player, std::uint64_t from);
+    void disconnect_player(std::uint32_t peer, const char* why);
     void send();
     void drop_outside_change();
     void change_scene();
@@ -276,6 +278,7 @@ private:
     std::map<std::uint32_t, Spectator> spectators_;  // host: by peer id
     bool watching_ = false;
     bool fromFile_ = false;
+    StorageMode storage_ = StorageMode::Persistent;  // watching: what it was, given back with the match
     std::uint64_t decoded_ = 0;                         // watching: steps of the log that are in the tracks
     std::map<std::uint64_t, std::uint64_t> fedHashes_;  // watching: the match's state before those steps
 };

@@ -285,7 +285,9 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
     const StorageMode storage = I.scripts.storage_mode();
     const auto empty_storage = [&] { I.scripts.set_storage_mode(StorageMode::Memory); };
     empty_storage();
+    I.scripts.set_outside_muted(true);  // nor send anything anywhere
     const auto put_back = [&] {
+        I.scripts.set_outside_muted(false);
         I.scripts.set_storage_mode(storage);
         if (back.empty() || fromJson) return;
         std::string error;

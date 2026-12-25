@@ -144,7 +144,7 @@ void match_args(const Json& a, net::MatchOptions& match, bool hosted) {
                            "net.host: mode: \"" + mode + "\" is not a mode. " + did_you_mean(mode, modes),
                            "The modes are: " + join(modes, ", ") + ".");
     match.mode = static_cast<net::SessionMode>(found - modes.begin());
-    for (const char* key : {"players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay"})
+    for (const char* key : {"players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds"})
         if (match.mode == net::SessionMode::Replicate && a.is_object() && a.contains(key))
             throw CommandError("invalid_argument",
                                std::string("net.host: ") + key + " is for a match, and mode is \"replicate\".",
@@ -164,6 +164,8 @@ void match_args(const Json& a, net::MatchOptions& match, bool hosted) {
     match.stopOnDesync = desync == "stop";
     if (a.is_object() && a.contains("spectatorDelay"))
         match.spectatorDelay = number_arg(a, "spectatorDelay", net::kMaxSpectatorDelayMs / 1000.0, command);
+    if (a.is_object() && a.contains("dropSeconds"))
+        match.dropSeconds = number_arg(a, "dropSeconds", 600, command);
 }
 
 // net.sync_test's `inputs`: [{"step": 10, "player": 1, "actions": {"jump": true}, "command": "build", "args": {...}}].
@@ -293,7 +295,7 @@ Json net::host_session(Engine& engine, const Json& a) {
     check_args_known(a,
                      {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "relay", "token",
                       "code", "lan", "reconnectSeconds", "mode", "players", "inputDelay", "maxRollback", "seed",
-                      "desync", "spectatorDelay"},
+                      "desync", "spectatorDelay", "dropSeconds"},
                      "net.host");
     const bool object = a.is_object();
     const std::string relay = text_arg(a, "relay", "", "net.host");
@@ -595,6 +597,7 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
                "seed":{"type":"integer","minimum":0,"maximum":2147483647,"description":"Rollback and lockstep: seed of the match's random numbers; 0 (default) takes any."},
                "desync":{"type":"string","enum":["stop","continue"],"description":"Rollback and lockstep: what happens when two machines' states differ; default stop."},
                "spectatorDelay":{"type":"number","minimum":0,"maximum":600,"description":"Rollback and lockstep: seconds a spectator sees the match late, at least, so that nobody playing learns from one what the others do. Default 0."},
+               "dropSeconds":{"type":"number","minimum":0,"maximum":600,"description":"Rollback and lockstep: seconds the match waits for a player it hears nothing from before it goes on without it; 0 waits for ever. Default 10."},
                "lan":{"type":"object","description":"Answer who searches the local network (net.discover). Listens on every address unless `address` says otherwise.","properties":{
                    "name":{"type":"string","description":"Shown to players, at most 64 bytes; default the project's name."},
                    "extra":{"type":"string","description":"Anything else players should see (a map, a mode), at most 256 bytes."}}}}})"),

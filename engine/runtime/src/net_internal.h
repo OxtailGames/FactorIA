@@ -501,6 +501,10 @@ void server_message(Replication::State& s, std::size_t link, PeerId from, std::s
 void server_disconnected(Replication::State& s, std::size_t link, PeerId from, DisconnectReason reason);
 void server_left(Replication::State& s, std::uint32_t id);  // gone for good: its entities and NetEvent::Left
 void server_tick(Replication::State& s);
+// The host's part of a running match, once a frame: connections to close and players that are back.
+void server_match_frame(Replication::State& s);
+// Takes the peer off the server's list, after its connection was closed here.
+void server_remove(Replication::State& s, std::uint32_t id);
 void server_scene_loaded(Replication::State& s);
 NetRef server_ref(Replication::State& s, Entity e);
 void server_flush_calls(Replication::State& s, Peer& peer, bool final);

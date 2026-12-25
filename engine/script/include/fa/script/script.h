@@ -694,6 +694,9 @@ public:
     // While on, the game runs a step every machine of a match runs: reading the real clock throws, and the camera
     // conversions answer from the cameras as they were before the step, at the design size.
     void set_in_match_step(bool on);
+    // While on, the game is one that is only watched (a spectator, a replay, net.sync_test): what it asks the platform
+    // (achievements, scores, purchases, ads, HTTP) is not sent and its promise stays pending.
+    void set_outside_muted(bool on);
     // How a script declared the call `name` about `e` (or about no entity): {from, perSecond, maxBytes}; null: nobody did.
     Json net_call_spec(std::string_view name, Entity e);
     // The net.call command: what `net.call` does in a script, with {name, args, to, entity, reliable}.
