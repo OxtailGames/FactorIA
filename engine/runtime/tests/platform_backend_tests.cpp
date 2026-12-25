@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/json.h"
 #include "fa/core/log.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/platform_backend.h"
@@ -142,6 +143,29 @@ int v1_init(const FaPluginApi* api) {
     return api->add_function(api, &f);
 }
 
+// Version 7: a backend with the platform's lobbies. It refuses every request, which is enough to see a message go out
+// and its answer come back.
+const FaPluginApi* g_lobbies = nullptr;
+std::vector<std::string> g_lobbyOps;
+
+void lobby_request(FaRequest* req, const char* method, const char* args, void*) {
+    CHECK(std::string(method) == "lobby.send");
+    const Json message = parse_json(args, "lobby.send").value().at("message");
+    g_lobbyOps.push_back(message.value("op", std::string()));
+    const Json answer = {{"op", "error"},
+                         {"rid", message.value("rid", 0)},
+                         {"code", "notFound"},
+                         {"message", "the plugin's store has no lobby like that"}};
+    g_lobbies->emit(g_lobbies, "lobby", answer.dump().c_str());
+    g_lobbies->resolve(req, "null");
+}
+
+int lobbies_init(const FaPluginApi* api) {
+    g_lobbies = api;
+    FaBackendDesc d = {"lobbystore", R"(["lobbies"])", lobby_request, nullptr, nullptr};
+    return api->add_backend(api, &d);
+}
+
 struct StoreGame {
     stdfs::path dir;
     StoreGame(const std::string& plugins, const std::string& platform) {
@@ -180,6 +204,7 @@ void register_test_plugins() {
     fa_register_static_plugin("oldplugin", v1_init);
     fa_register_static_plugin("padsnet", ads_init);
     fa_register_static_plugin("padsnet2", ads2_init);
+    fa_register_static_plugin("plobbies", lobbies_init);
 }
 
 Json run(Engine& engine, const std::string& code) {
@@ -319,6 +344,24 @@ TEST_CASE("platform backend choice: an Engine without a store plugin") {
         CHECK(engine.platform_services()->info()["httpBackend"] == "fake");
         engine.shutdown();
     }
+}
+
+TEST_CASE("platform backend: a plugin with lobbies carries net.lobby's messages there and back") {
+    register_test_plugins();
+    StoreGame game(R"({"plobbies": {"path": "native/plobbies"}})", "{}");
+    EngineConfig config = game.cfg();
+    config.platformBackend = "lobbystore";
+    Engine engine;
+    std::string err;
+    REQUIRE_MESSAGE(engine.init(config, nullptr, &err), err);
+    g_lobbyOps.clear();
+    run(engine, "globalThis.out = []; net.lobby.join('ABC234').catch((e) => out.push(e.message)); 0");
+    for (int i = 0; i < 10 && run(engine, "out").empty(); ++i) engine.step(1);
+    const Json out = run(engine, "out");
+    REQUIRE(out.size() == 1);
+    CHECK(has(out[0].get<std::string>(), "the plugin's store has no lobby like that"));
+    CHECK(g_lobbyOps == std::vector<std::string>{"hello", "join"});
+    engine.shutdown();
 }
 
 TEST_CASE("platform backend choice: a catalog with errors is ignored with a warning, not fatal") {

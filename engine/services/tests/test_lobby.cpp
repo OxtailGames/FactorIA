@@ -362,6 +362,23 @@ TEST_CASE("net lobby: who is put out of a lobby stays out of it for a minute") {
     CHECK(rig.ask(b, op("join", {{"code", code}})).value("op", "") == "ok");
 }
 
+TEST_CASE("net lobby: an invitation is the lobby's code, and joins like it; another platform's is refused") {
+    Rig rig;
+    const u64 a = rig.open(), b = rig.open(), c = rig.open();
+    CHECK(code_of(rig.ask(a, op("invite"))) == "notInLobby");
+    const Json made = rig.ask(a, op("create", {{"public", false}}));
+    const std::string invite = rig.ask(a, op("invite")).value("invite", std::string());
+    CHECK(invite == "lobby:" + made["lobby"].value("code", std::string()));
+    CHECK(code_of(rig.ask(a, op("invite", {{"friend", "76561198000000002"}}))) == "badRequest");
+
+    CHECK(rig.ask(b, op("join", {{"invite", invite}}))["lobby"]["members"].size() == 2);
+    CHECK(code_of(rig.ask(c, op("join", {{"invite", "lobby:ZZZZZZ"}}))) == "notFound");
+    CHECK(code_of(rig.ask(c, op("join", {{"invite", "ABC234"}}))) == "badRequest");
+    const Json steam = rig.ask(c, op("join", {{"invite", "+connect_lobby 109775240000000123"}}));
+    CHECK(code_of(steam) == "badRequest");
+    CHECK(steam.value("message", std::string()).find("Steam") != std::string::npos);
+}
+
 TEST_CASE("net lobby: the fake platform keeps lobbies, two that share a hub see each other") {
     const auto hub = std::make_shared<lobby::Hub>();
     PlatformServices one, two;

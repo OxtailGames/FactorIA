@@ -43,6 +43,7 @@ export default class Rules extends Behaviour {
     game.on("netLobbyChat", ({ name, text }) => heard.push("chat " + name + " " + text));
     game.on("netLobbyLeft", ({ reason }) => heard.push("left " + reason));
     game.on("netLobbyStarted", ({ error }) => heard.push("started " + (error ?? "ok")));
+    game.on("netInvite", ({ invite }) => heard.push("invite " + invite));
   }
 }
 )JS");
@@ -74,7 +75,8 @@ struct RelayRig {
         REQUIRE_MESSAGE(made.ok(), made.error().message);
         relay = std::move(*made);
     }
-    Engine& add() {
+    // `invite`: the invitation this game was started with.
+    Engine& add(const std::string& invite = {}) {
         engines.push_back(std::make_unique<Engine>());
         Engine& engine = *engines.back();
         EngineConfig config;
@@ -83,6 +85,7 @@ struct RelayRig {
         config.graphics = false;
         config.hotReload = false;
         config.jobThreads = "0";
+        config.invite = invite;
         std::string error;
         REQUIRE_MESSAGE(engine.init(config, nullptr, &error), error);
         Replication& net = Replication::of(engine);
@@ -310,6 +313,36 @@ TEST_CASE("net lobby sessions: the platform's lobbies by command, and a platform
     CHECK_MESSAGE(!started.contains("error"), started.dump());
     REQUIRE(rig.until([&] { return joined(b); }));
     CHECK(call(b, "net.info").value("role", std::string()) == "client");
+}
+
+TEST_CASE("net lobby sessions: an invitation is made, heard by a game started with it, and joined") {
+    RelayRig rig;
+    Engine& a = rig.add();
+    auto hub = std::make_shared<lobby::Hub>();
+    a.platform_services()->fake()->set_lobbies(hub);
+    CHECK_FALSE(a.commands().call("net.lobby.invite").ok);  // in no lobby
+    const Json made = call(a, "net.lobby.create");
+    const std::string invite = call(a, "net.lobby.invite").value("invite", std::string());
+    CHECK(invite == "lobby:" + made["lobby"].value("code", std::string()));
+
+    Engine& b = rig.add(invite);
+    b.platform_services()->fake()->set_lobbies(hub);
+    rig.step(2);
+    CHECK(heard(b, "invite " + invite));
+    CHECK(call(b, "net.lobby.info")["invite"]["invite"] == invite);
+    CHECK_FALSE(b.commands().call("net.lobby.join", Json{{"invite", "my place"}}).ok);
+    CHECK_FALSE(b.commands().call("net.lobby.join", Json{{"invite", invite}, {"code", "ABC234"}}).ok);
+    CHECK(call(b, "net.lobby.join", Json{{"invite", invite}})["lobby"]["members"].size() == 2);
+    CHECK_FALSE(call(b, "net.lobby.info").contains("invite"));  // used
+    // What a script writes: the event's object, or its string.
+    call(b, "net.lobby.leave");
+    eval(b, "globalThis.joined = null; net.lobby.join({invite: '" + invite + "'}).then((r) => { joined = r; }); 0");
+    REQUIRE(rig.until([&] { return !eval(b, "globalThis.joined").is_null(); }));
+
+    // A game that ends leaves the platform's lobby: the others are not left waiting for it.
+    rig.engines.pop_back();
+    rig.step(2);
+    CHECK(call(a, "net.lobby.info")["lobby"]["members"].size() == 1);
 }
 
 TEST_CASE("net lobby sessions: a relay that goes while a game is being started answers the start, and leaves") {
