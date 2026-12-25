@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -76,6 +77,59 @@ Vec3 look_at_rotation(const Vec3& from, const Vec3& to) {
     if (level < 1.0e-6f && std::fabs(d.y) < 1.0e-6f)
         refuse("'lookAt' is where the head is", "Name a point some distance away, or give 'rotation'.");
     return {degrees(det::atan2(d.y, level)), level < 1.0e-6f ? 0.0f : degrees(det::atan2(-d.x, -d.z)), 0.0f};
+}
+
+// "anchors": {move: {name: {position?, rotation?}}, lose: [names], find: [names], missing: [names]}.
+void simulate_anchors(const Json& a, anchors::Simulated& sim) {
+    constexpr const char* kExample =
+        "{\"anchors\": {\"move\": {\"poster\": {\"position\": [0.02, 1.5, -2]}}, \"lose\": [\"poster\"]}}";
+    if (!a.is_object()) refuse("'anchors' must be an object", kExample);
+    known_keys(a, {"move", "lose", "find", "missing"}, "'anchors'");
+    const auto names = [&](const char* key) {
+        std::set<std::string> out;
+        const auto it = a.find(key);
+        if (it == a.end()) return out;
+        if (!it->is_array() || it->size() > anchors::kMaxAnchors)
+            refuse(std::string("'anchors.") + key + "' must be a list of anchor names", kExample);
+        for (const Json& n : *it) {
+            if (!n.is_string() || n.get<std::string>().size() > anchors::kMaxName)
+                refuse(std::string("'anchors.") + key + "' must be a list of anchor names", kExample);
+            out.insert(n.get<std::string>());
+        }
+        return out;
+    };
+    const auto there = [&](const std::string& name) {
+        const anchors::SetPtr set = sim.set();
+        if (set && set->find(name)) return;
+        std::vector<std::string> known;
+        if (set)
+            for (const anchors::Anchor& x : set->anchors) known.push_back(x.name);
+        refuse("there is no anchor '" + name.substr(0, 60) + "'",
+               known.empty() ? "The game has made or loaded none yet; a request takes effect at the next frame."
+                             : did_you_mean(name, known));
+    };
+    if (a.contains("missing")) sim.set_missing(names("missing"));
+    if (auto it = a.find("move"); it != a.end()) {
+        if (!it->is_object()) refuse("'anchors.move' must be {name: {position, rotation}}", kExample);
+        for (const auto& [name, to] : it->items()) {
+            there(name);
+            if (!to.is_object()) refuse("'anchors.move' must be {name: {position, rotation}}", kExample);
+            known_keys(to, {"position", "rotation"}, "'anchors.move'");
+            const anchors::Anchor now = *sim.set()->find(name);
+            const Vec3 position =
+                to.contains("position") ? vector(to["position"], "anchors.move.position", kFar) : now.position;
+            const Quat orientation =
+                to.contains("rotation")
+                    ? Quat::from_euler_deg(vector(to["rotation"], "anchors.move.rotation", 36000))
+                    : now.orientation;
+            sim.move(name, position, orientation);
+        }
+    }
+    for (const bool tracked : {false, true})
+        for (const std::string& name : names(tracked ? "find" : "lose")) {
+            there(name);
+            sim.set_tracked(name, tracked);
+        }
 }
 
 // One hand of the simulated headset.
@@ -309,6 +363,7 @@ struct XrPlay::Simulated {
     std::vector<Key> path;  // the first key is where the path started
     u64 pathStart = 0;
     room::RoomPtr room;  // null: nothing is said of the room
+    anchors::Simulated anchors;
 };
 
 XrPlay::XrPlay() = default;
@@ -345,7 +400,7 @@ Result<void> XrPlay::start(const xr::SessionOptions& options, bool ownsWindow) {
 void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
     known_keys(a,
                {"position", "rotation", "lookAt", "room", "floor", "eyeDistance", "fov", "size", "refreshRate", "state",
-                "path", "controls", "hands", "gaze", "realWorld"},
+                "path", "controls", "hands", "gaze", "realWorld", "anchors"},
                "xr.simulate");
     Simulated next;
     if (simulated_) {
@@ -379,6 +434,7 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
         }
         next.room = xr_simulated_room(*it, next.room);
     }
+    if (auto it = a.find("anchors"); it != a.end()) simulate_anchors(*it, next.anchors);
     if (auto it = a.find("eyeDistance"); it != a.end()) next.eyeDistance = number(*it, "eyeDistance", 0, 1);
     if (auto it = a.find("fov"); it != a.end()) {
         if (!it->is_object()) refuse("'fov' must be {\"left\", \"right\", \"up\", \"down\"} degrees", "Each is 45.");
@@ -727,6 +783,7 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
     tracking_ = t;
     input.on_xr_tracking(t);
     feed_room(input, t.state);
+    feed_anchors(input, t.state);
     // A lost or broken session never comes back: it ends, now that the game has heard of it.
     if (t.state == xr::SessionState::Lost || t.state == xr::SessionState::Error) stopping_ = true;
 }
@@ -758,6 +815,55 @@ void XrPlay::haptics(const std::vector<HapticRequest>& requests) {
 room::RoomPtr XrPlay::source_room() const {
     if (simulated_) return simulated_->room;
     return session_ ? session_->room() : nullptr;
+}
+
+anchors::SetPtr XrPlay::source_anchors() const {
+    if (simulated_) return simulated_->anchors.set();
+    if (!session_) return nullptr;
+    const anchors::SetPtr set = session_->anchors();
+    return set ? set : refusedAnchors_.set();
+}
+
+void XrPlay::anchor_requests(const std::vector<anchors::Request>& requests) {
+    const Quat forth = Quat::from_euler_deg({0, heading_, 0});
+    for (const anchors::Request& asked : requests) {
+        anchors::Request r = asked;
+        if (r.kind == anchors::Request::Kind::Create && (heading_ != 0 || centre_.x != 0 || centre_.z != 0)) {
+            r.position = forth.rotate(r.position) + centre_;
+            r.orientation = normalize(forth * r.orientation);
+        }
+        if (simulated_) {
+            simulated_->anchors.apply(r);
+        } else if (session_ && !session_->anchor_request(r)) {
+            if (r.kind == anchors::Request::Kind::Remove)
+                refusedAnchors_.erase(r.name);
+            else
+                refusedAnchors_.put({r.name, anchors::State::Failed, {}, {}, {},
+                                     "this headset or browser keeps no anchors here (docs/XR_MIXED_REALITY.md, "
+                                     "\"Anchors\": the project setting \"xr\": {\"anchors\": true})"});
+        }
+    }
+}
+
+void XrPlay::feed_anchors(Input& input, xr::SessionState state) {
+    if (state == xr::SessionState::Off || state == xr::SessionState::Lost || state == xr::SessionState::Error) return;
+    const anchors::SetPtr source = source_anchors();
+    if (source != anchorSource_ || anchorRecentred_ != recentred_) {
+        anchorSource_ = source;
+        anchorRecentred_ = recentred_;
+        if (!source || (heading_ == 0 && centre_.x == 0 && centre_.z == 0)) {
+            anchorShown_ = source;
+        } else {
+            const Quat back = Quat::from_euler_deg({0, -heading_, 0});
+            anchors::Set moved = *source;
+            for (anchors::Anchor& a : moved.anchors) {
+                a.position = back.rotate(a.position - centre_);
+                a.orientation = normalize(back * a.orientation);
+            }
+            anchorShown_ = std::make_shared<const anchors::Set>(std::move(moved));
+        }
+    }
+    input.on_xr_anchors(anchorShown_);
 }
 
 std::optional<xr::Tracking> XrPlay::frame_tracking() const {
@@ -812,6 +918,8 @@ Json XrPlay::describe() const {
                                       {"height", info.imageHeight},
                                       {"count", info.imageCount}});
     if (const room::RoomPtr room = source_room()) out["room"] = Json::object({{"pieces", room->pieces.size()}});
+    if (const anchors::SetPtr set = source_anchors(); set && !set->anchors.empty())
+        out["anchors"] = set->anchors.size();
     Json real = Json::object({{"available", can_see_through()}, {"on", seeingThrough_}});
     if (simulated_) {
         real["method"] = can_see_through() ? "simulated" : "";
@@ -1134,6 +1242,7 @@ xr::SessionOptions Engine::Impl::xr_session_options() const {
     }
     options.eyeGaze = project.xr.eyeGaze;
     options.room = project.xr.room;
+    options.anchors = project.xr.anchors;
     options.refreshRate = static_cast<float>(project.xr.refreshRate);
     options.cpuLevel = project.xr.cpuLevel;
     options.gpuLevel = project.xr.gpuLevel;

@@ -49,6 +49,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/anchors.h"
 #include "fa/platform/room.h"
 #include "fa/platform/xr_types.h"
 
@@ -313,6 +314,8 @@ public:
     virtual void observe_xr(const xr::Tracking&) {}
     // What the game knows of the real room changed (on_xr_room).
     virtual void observe_xr_room(const room::RoomPtr& /*previous*/, const room::RoomPtr& /*next*/) {}
+    // What the headset says of the game's anchors changed (on_xr_anchors).
+    virtual void observe_xr_anchors(const anchors::SetPtr& /*previous*/, const anchors::SetPtr& /*next*/) {}
 };
 
 class Input {
@@ -456,6 +459,15 @@ public:
     void on_xr_room(room::RoomPtr room);
     const room::RoomPtr& xr_room() const { return room_; }
     std::vector<room::Change> take_room_events();
+    // The game's anchors as the headset has them (fa/platform/anchors.h), in the tracking origin's space: game input
+    // like the room, cleared when the session ends. What changed is kept for take_anchor_events (at most 256).
+    void on_xr_anchors(anchors::SetPtr set);
+    const anchors::SetPtr& xr_anchors() const { return anchors_; }
+    std::vector<anchors::Change> take_anchor_events();
+    // What the game asks of its anchors: queued for the headset (the engine drains it each frame; at most 256 wait).
+    // A request is output, not input: it is not recorded, and a replay drops it.
+    void anchor_request(anchors::Request request);
+    std::vector<anchors::Request> take_anchor_requests();
     // Test isolation (and nothing else): bindings back to the project's, the mouse back at (0, 0) with no delta or wheel
     // (as in a fresh process), cursor visible and unlocked, on-screen keyboard
     // hidden, last device the keyboard, every pad generic, no pending Back press, no recorded vibration, and no tap that
@@ -974,6 +986,9 @@ private:
     xr::Tracking xr_;
     room::RoomPtr room_;
     std::vector<room::Change> roomEvents_;
+    anchors::SetPtr anchors_;
+    std::vector<anchors::Change> anchorEvents_;
+    std::vector<anchors::Request> anchorRequests_;
     std::array<XrEdges, 3> xrEdges_;  // per layer
     std::vector<XrEvent> xrEvents_;
     std::vector<std::pair<std::string, int>> padSlotMemory_;  // id -> the slot it last held, newest last

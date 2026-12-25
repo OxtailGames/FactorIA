@@ -4029,6 +4029,51 @@ NATIVE(xrRoom) {  // the pieces of the player's room as this step knows them, or
     return I->from_json(pieces);
 }
 
+NATIVE(xrAnchors) {  // the game's anchors as this step knows them, in the world
+    SETUP;
+    const anchors::SetPtr& set = I->host->input().xr_anchors();
+    Json out = Json::array();
+    if (!set) return I->from_json(out);
+    const XrSpaceOfWorld space = xr_space(W, I->host->input().xr_tracking());
+    for (const anchors::Anchor& a : set->anchors) {
+        Json entity;
+        for (Entity e : std::as_const(W).entities_with<RealAnchor>())
+            if (!W.pending_destroy(e) && std::as_const(W).get<RealAnchor>(e)->anchor == a.name) {
+                entity = W.id_of(e);
+                break;
+            }
+        out.push_back({{"name", a.name},
+                       {"state", std::string(anchors::to_string(a.state))},
+                       {"position", xr_vec(space.place.transform_point(a.position))},
+                       {"rotation", xr_vec(normalize(space.turn * a.orientation).to_euler_deg())},
+                       {"saved", !a.saved.empty()},
+                       {"error", a.error.empty() ? Json() : Json(a.error)},
+                       {"entity", entity}});
+    }
+    return I->from_json(out);
+}
+
+// (kind 0 create, 1 load, 2 save, 3 remove; name; position x, y, z; rotation x, y, z; saved id): false with no headset.
+NATIVE(xrAnchorRequest) {
+    SETUP;
+    const xr::Tracking& t = I->host->input().xr_tracking();
+    if (t.state == xr::SessionState::Off || t.state == xr::SessionState::Lost || t.state == xr::SessionState::Error)
+        return JS_FALSE;
+    anchors::Request r;
+    const int kind = static_cast<int>(std::clamp(arg_num(ctx, argc, argv, 0, 0), 0.0, 3.0));
+    r.kind = static_cast<anchors::Request::Kind>(kind);
+    r.name = arg_str(ctx, argc, argv, 1);
+    if (r.kind == anchors::Request::Kind::Create) {
+        const auto n = [&](int i) { return static_cast<float>(std::clamp(arg_num(ctx, argc, argv, i, 0), -1e6, 1e6)); };
+        const XrSpaceOfWorld space = xr_space(W, t);
+        r.position = space.place.inverse().transform_point(Vec3{n(2), n(3), n(4)});
+        r.orientation = normalize(space.turn.conjugate() * Quat::from_euler_deg({n(5), n(6), n(7)}));
+    }
+    if (r.kind == anchors::Request::Kind::Load) r.id = arg_str(ctx, argc, argv, 8);
+    I->host->input().anchor_request(std::move(r));
+    return JS_TRUE;
+}
+
 NATIVE(xrPose) {  // (0 head, 1 gaze)
     SETUP;
     const xr::Tracking& t = I->host->input().xr_tracking();
@@ -6974,6 +7019,8 @@ const Reg kRegs[] = {
     R(inStopHaptics, 1),
     R(xrState, 0),
     R(xrRoom, 0),
+    R(xrAnchors, 0),
+    R(xrAnchorRequest, 9),
     R(xrPose, 1),
     R(xrHand, 1),
     R(xrGrabber, 1),

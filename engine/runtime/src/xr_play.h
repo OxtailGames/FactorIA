@@ -62,6 +62,8 @@ public:
     // A frame of a paused engine: the session is kept alive and nothing is fed to the game. Its headset frame stays open
     // for what is drawn: frame_end() hands it back.
     void idle(const std::vector<HapticRequest>& haptics);
+    // What the game asked of its anchors, in the space the game sees (recentred). The answer comes with a later frame.
+    void anchor_requests(const std::vector<anchors::Request>& requests);
     bool paced() const { return paced_; }  // the headset's frames pace the loop
     bool done() const { return done_; }
     bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it
@@ -90,6 +92,8 @@ private:
     // The room of this frame, recentred, into `input` (xr_room.cpp).
     void feed_room(Input& input, xr::SessionState state);
     room::RoomPtr source_room() const;  // what the headset, real or simulated, says of it
+    void feed_anchors(Input& input, xr::SessionState state);
+    anchors::SetPtr source_anchors() const;
     struct Simulated;
     xr::Tracking sample_simulated(const Input& input, u64 step, double dt);
     xr::Tracking sample_session();
@@ -123,6 +127,9 @@ private:
     bool paced_ = false;
     room::RoomPtr roomSource_, roomShown_;  // source_room() as last seen, and recentred
     u32 roomRecentred_ = 0;
+    anchors::SetPtr anchorSource_, anchorShown_;  // as last seen, and recentred
+    u32 anchorRecentred_ = 0;
+    anchors::Book refusedAnchors_;  // what a headset that keeps no anchors answers
 };
 
 // What `xr.simulate {"room": value}` makes of the room `current` (xr_room.cpp): "none" or null, a preset, a file of the

@@ -639,6 +639,10 @@ public:
     // "app.roomAdded" / "app.roomChanged" / "app.roomRemoved" {id, label, entity}. Once per fixed step, after the room's
     // entities were made.
     void dispatch_room();
+    // What happened to the game's anchors (Input::take_anchor_events): the game events "app.anchorFound" ...
+    // "app.anchorRemoved" {name, entity, error}, and what the headset keeps is written to the save data. Once per
+    // fixed step, with dispatch_room.
+    void dispatch_anchors();
     // The engine holds the game while a headset is not focused (factoria.json "xr": {"pauseUnfocused"}): the game
     // clock stops like a pause, and the game's own time.scale is not touched.
     void set_xr_hold(bool held);

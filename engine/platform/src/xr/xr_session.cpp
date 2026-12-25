@@ -804,6 +804,12 @@ void Session::set_room_wanted(bool on) {
 
 room::RoomPtr Session::room() const { return backend_ ? backend_->room() : nullptr; }
 
+bool Session::anchor_request(const anchors::Request& request) {
+    return backend_ && backend_->anchor_request(request);
+}
+
+anchors::SetPtr Session::anchors() const { return backend_ ? backend_->anchors() : nullptr; }
+
 void Session::relabel(const std::string& buttonText) {
     if (backend_) backend_->relabel(buttonText);
 }

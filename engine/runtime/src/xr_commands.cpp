@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "engine_impl.h"
+#include "fa/core/strings.h"
 #include "fa/platform/xr.h"
 #include "fa/render/renderer.h"
 #include "fa/scene/world.h"
@@ -243,7 +244,9 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "that cannot show the real world. room: what the headset knows of the real room (docs/XR_MIXED_REALITY.md, "
          "\"The room\"): a preset, a .json file of the project with {pieces}, {pieces: [{id, label, position, "
          "rotation, "
-         "size, polygon, mesh}]}, {set: [pieces], remove: [ids]} to change it, or \"none\". The pose takes effect "
+         "size, polygon, mesh}]}, {set: [pieces], remove: [ids]} to change it, or \"none\". anchors: the headset "
+         "corrects the game's anchors: {move: {name: {position, rotation}}, lose: [names], find: [names], "
+         "missing: [names it cannot load]} (game.xr.anchors). The pose takes effect "
          "at the next frame. A scene whose XROrigin.space is \"local\" starts at 0, 0, 0 with no floor. It "
          "answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.",
          parse_schema(R"({"type":"object","properties":{
@@ -251,6 +254,7 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             "rotation":{"type":"array","items":{"type":"number"},"description":"[pitch, yaw, roll] degrees."},
             "lookAt":{"type":"array","items":{"type":"number"},"description":"A point to look at, from the origin."},
             "room":{"description":"The real room: \"livingRoom\", \"office\", \"hall\", a .json file, \"none\", {pieces}, {set, remove}; {width, depth} is the play area."},
+            "anchors":{"type":"object","description":"{move: {name: {position, rotation}}, lose, find, missing: [names]}."},
             "floor":{"type":"boolean","description":"false: the runtime has no floor."},
             "eyeDistance":{"type":"number","description":"Metres between the eyes."},
             "realWorld":{"type":"string","description":"pattern, a colour, the path of a picture or none."},
@@ -290,11 +294,52 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             return session_json(I);
         });
 
+    I.commands.add(
+        {"xr.anchor", "The game's anchors: list them, or create, save, load and remove one.",
+         "The same as game.xr.anchors in a script (docs/XR_MIXED_REALITY.md, \"Anchors\"): an anchor is a place of the "
+         "real room the headset keeps track of, under a name of the game's. `do`: \"list\" (default), \"create\" "
+         "(name, position, rotation), \"save\" (name), \"load\" (name), \"remove\" (name). A request takes effect "
+         "with the next frames: list again to see it. It needs a session (xr.simulate {} in a test). Answers "
+         "{anchors: [{name, state, position, rotation, saved, error, entity}], saved: [names in the save data]}. "
+         "Example: xr.anchor {\"do\": \"create\", \"name\": \"poster\", \"position\": [0, 1.5, -2]}",
+         parse_schema(R"({"type":"object","properties":{
+            "do":{"type":"string","description":"list, create, save, load or remove."},
+            "name":{"type":"string","description":"The anchor's name, 1 to 64 bytes."},
+            "position":{"type":"array","items":{"type":"number"},"description":"create: [x, y, z] in the world."},
+            "rotation":{"type":"array","items":{"type":"number"},"description":"create: [pitch, yaw, roll] degrees."}}})"),
+         false, "xr"},
+        [&I](const Json& a) {
+            const std::vector<std::string> verbs = {"list", "create", "save", "load", "remove"};
+            const std::string verb = a.value("do", std::string("list"));
+            if (std::find(verbs.begin(), verbs.end(), verb) == verbs.end())
+                throw CommandError("invalid_args", "xr.anchor: there is no do '" + verb.substr(0, 40) + "'",
+                                   did_you_mean(verb, verbs));
+            const std::string name = a.value("name", std::string());
+            if (verb != "list" && name.empty())
+                throw CommandError("invalid_args", "xr.anchor: /name is needed to " + verb,
+                                   R"(xr.anchor {"do": ")" + verb + R"(", "name": "poster"})");
+            std::string call;
+            if (verb == "create") {
+                Json pose = Json::object();
+                for (const char* key : {"position", "rotation"})
+                    if (a.contains(key)) pose[key] = a[key];
+                call = "game.xr.anchors.create(" + Json(name).dump() + ", " + pose.dump() + "); ";
+            } else if (verb != "list") {
+                call = "game.xr.anchors." + verb + "(" + Json(name).dump() + "); ";
+            }
+            const auto r = I.scripts.eval(
+                call + "({anchors: game.xr.anchors.list().map((a) => Object.assign({}, a, {entity: a.entity && "
+                       "a.entity.id})), saved: game.xr.anchors.saved()})");
+            if (!r.ok()) throw CommandError("script_error", r.error().message, r.error().hint);
+            return r.value();
+        });
+
     declare_command_capabilities(I.commands, {{"xr.info", capability_sets::reads()},
                                               {"xr.start", capability_sets::changes_state()},
                                               {"xr.stop", capability_sets::changes_state()},
                                               {"xr.recenter", capability_sets::changes_state()},
-                                              {"xr.simulate", capability_sets::changes_state()}});
+                                              {"xr.simulate", capability_sets::changes_state()},
+                                              {"xr.anchor", capability_sets::changes_state()}});
 }
 
 }  // namespace fa

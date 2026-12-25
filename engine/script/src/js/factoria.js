@@ -2810,7 +2810,7 @@
     get generation() { return N.sceneGeneration(); },
   };
 
-  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", "xrState", "xrRecentred", "roomAdded", "roomChanged", "roomRemoved"];
+  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", "xrState", "xrRecentred", "roomAdded", "roomChanged", "roomRemoved", "anchorFound", "anchorLost", "anchorSaved", "anchorNotFound", "anchorFailed", "anchorRemoved"];
   const graphicsResult = (r) => {
     if (!r.ok) throw new Error(r.error);
     return r.value;
@@ -2949,8 +2949,76 @@
   function xrPiece(p) {
     return Object.freeze(Object.assign({}, p, { entity: p.entity === null ? null : world.find(p.entity) }));
   }
+  // game.xr.anchors (docs/XR_MIXED_REALITY.md, "Anchors"). What the headset keeps for later sessions is in the save
+  // data, under this key: {name: what the headset calls it}.
+  const ANCHOR_KEY = "xr.anchors";
+  function anchorName(name, what) {
+    if (typeof name !== "string" || name.length === 0 || utf8Length(name) > 64)
+      throw new Error(`game.xr.anchors.${what} expects a name of 1 to 64 bytes, but got ${inspect(name)}`);
+    return name;
+  }
+  function anchorRecord() {
+    const stored = storage.get(ANCHOR_KEY, {});
+    return isObj(stored) ? stored : {};
+  }
+  function anchorAsk(what, kind, name, position, rotation, id) {
+    if (!N.xrAnchorRequest(kind, name, position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], id))
+      throw new Error(`game.xr.anchors.${what}: there is no headset session (game.xr.state is "${N.xrState()}"); in a test, xr.simulate {} starts a simulated one`);
+  }
+  function anchorOf(a) {
+    return Object.freeze(Object.assign({}, a, { entity: a.entity === null ? null : world.find(a.entity) }));
+  }
+  const ZERO = [0, 0, 0];
+  const anchorsApi = Object.freeze({
+    create(name, pose) {
+      const what = "create(name, {position, rotation?})";
+      anchorName(name, what);
+      if (!isObj(pose)) throw new Error(`game.xr.anchors.${what} expects where to make it, but got ${inspect(pose)}`);
+      for (const k of Object.keys(pose)) {
+        if (k === "position" || k === "rotation") continue;
+        const sug = closest(k, ["position", "rotation"]);
+        throw new Error(`game.xr.anchors.${what}: unknown field '${k}'${sug ? `; did you mean '${sug}'?` : ""}`);
+      }
+      const position = vecArr(pose.position, 3, `game.xr.anchors.${what}`);
+      const rotation = pose.rotation === undefined || pose.rotation === null ? ZERO : vecArr(pose.rotation, 3, `game.xr.anchors.${what}`);
+      anchorAsk(what, 0, name, position, rotation, "");
+    },
+    save(name) {
+      anchorName(name, "save(name)");
+      anchorAsk("save(name)", 2, name, ZERO, ZERO, "");
+    },
+    load(name) {
+      anchorName(name, "load(name)");
+      const id = anchorRecord()[name];
+      if (typeof id !== "string") return false;
+      anchorAsk("load(name)", 1, name, ZERO, ZERO, id);
+      return true;
+    },
+    remove(name) {
+      anchorName(name, "remove(name)");
+      const record = anchorRecord();
+      if (Object.prototype.hasOwnProperty.call(record, name)) {
+        delete record[name];
+        storage.set(ANCHOR_KEY, record);
+      }
+      N.xrAnchorRequest(3, name, 0, 0, 0, 0, 0, 0, "");
+    },
+    get(name) {
+      anchorName(name, "get(name)");
+      const a = N.xrAnchors().find((x) => x.name === name);
+      return a === undefined ? null : anchorOf(a);
+    },
+    list() { return N.xrAnchors().map(anchorOf); },
+    saved() { return Object.keys(anchorRecord()).sort(); },
+  });
+  function anchorsStore(list) {
+    const record = anchorRecord();
+    for (const a of list) record[a.name] = a.id;
+    storage.set(ANCHOR_KEY, record);
+  }
   const xrApi = Object.freeze({
     get state() { return N.xrState(); },
+    anchors: anchorsApi,
     room() {
       const pieces = N.xrRoom();
       return pieces === null ? null : pieces.map((p) => xrPiece(p));
@@ -3128,6 +3196,8 @@
       }
       if (event === "roomAdded" || event === "roomChanged" || event === "roomRemoved")
         return addListener(`app.${event}`, (data) => fn(xrPiece(data)), null);
+      if (typeof event === "string" && event.startsWith("anchor") && APP_EVENTS.includes(event))
+        return addListener(`app.${event}`, (data) => fn(Object.freeze({ name: data.name, error: data.error, entity: data.entity === null ? null : world.find(data.entity) })), null);
       if (event === "originShifted")
         return addListener("app.originShifted", (data) => fn(Object.freeze({ offset: Object.freeze(data.offset.slice()), origin: Object.freeze(data.origin.slice()) })), null);
       if (event === "restored")
@@ -7023,7 +7093,7 @@
   return {
     applyDeprecations,
     tooltipFor, worldTooltip, dropAccepts, worldDropAccepts,
-    factoria, test: testApi,
+    factoria, test: testApi, anchorsStore,
     isBehaviourClass, instantiate, checkProps, checkHooks, resetSession, makeInfo, serialize, platformDeliver, websocketDeliver, preloadDeliver, generateTick, storageDeliver, back: deliverBack,
     tick: (dt) => { timers.tick(dt); tickTweens(dt); tickVoices(); },
     // runtime.scriptClock "fixed": the same, split between the fixed step and the frame.

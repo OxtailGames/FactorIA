@@ -735,14 +735,14 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
         const std::vector<std::string> keys = {
-            "start", "pauseUnfocused", "handsAsControllers", "eyeGaze",  "stereo",  "room",
+            "start", "pauseUnfocused", "handsAsControllers", "eyeGaze",  "stereo",  "room",    "anchors",
             "msaa",  "renderScale",    "refreshRate",        "cpuLevel", "gpuLevel"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(
                     at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
                     did_you_mean(e.key(), keys) +
-                        " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, room, msaa, "
+                        " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, room, anchors, msaa, "
                         "renderScale, refreshRate, cpuLevel and gpuLevel.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
@@ -758,6 +758,7 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "handsAsControllers", "/xr", s.xr.handsAsControllers));
         FA_TRY(read_bool(*it, "eyeGaze", "/xr", s.xr.eyeGaze));
         FA_TRY(read_bool(*it, "room", "/xr", s.xr.room));
+        FA_TRY(read_bool(*it, "anchors", "/xr", s.xr.anchors));
         if (auto st = it->find("stereo"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"auto", "onePass", "twoPass"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -1285,6 +1286,10 @@ constexpr const char* kSchemaText =
         "room": {
           "type": "boolean",
           "description": "Default false. The game uses the player's room (the RealRoom component): a headset is asked for its planes and a browser for plane and mesh detection, and the system may ask the player. The room stays on the device."
+        },
+        "anchors": {
+          "type": "boolean",
+          "description": "Default false. The game keeps anchors (game.xr.anchors): a headset or browser is asked for them, and the system may ask the player. Without it only xr.simulate keeps anchors."
         },
         "stereo": {
           "type": "string",

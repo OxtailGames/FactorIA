@@ -507,13 +507,13 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
         // Misspelled entry fields used to be ignored silently ("pres" => nothing pressed).
         static const std::vector<std::string> known = {"press",     "release", "keys", "mouse",     "gamepad",
                                                        "touch",     "actions", "back", "clipboard", "http",
-                                                       "loadUnits", "xr",      "room"};
+                                                       "loadUnits", "xr",      "room", "anchors"};
         for (auto it = entry.begin(); it != entry.end(); ++it)
             if (std::find(known.begin(), known.end(), it.key()) == known.end())
                 note(
                     "unknown field '" + it.key() + "' (ignored). " + did_you_mean(it.key(), known) +
                     " A frame entry takes press, release, keys, actions, mouse, gamepad, touch, back, clipboard, http, "
-                    "loadUnits, xr and room.");
+                    "loadUnits, xr, room and anchors.");
     }
     for (const char* key : {"press", "release"}) {
         if (!entry.contains(key)) continue;
@@ -546,6 +546,13 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
         const Result<room::RoomPtr> next = room::apply_delta(I.input.xr_room(), entry["room"], "/room");
         if (next)
             I.input.on_xr_room(next.value());
+        else
+            note(next.error().to_string());
+    }
+    if (entry.contains("anchors")) {
+        const Result<anchors::SetPtr> next = anchors::from_json(entry["anchors"], "/anchors");
+        if (next)
+            I.input.on_xr_anchors(next.value());
         else
             note(next.error().to_string());
     }

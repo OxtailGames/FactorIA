@@ -40,6 +40,12 @@ struct RealPiece {
     std::string made;
 };
 
+// An entity that stands where an anchor of this name is (game.xr.anchors; docs/XR_MIXED_REALITY.md, "Anchors").
+struct RealAnchor {
+    std::string anchor;
+    std::string state = "none";  // written by the engine
+};
+
 void register_real_world_components(TypeRegistry& registry);
 
 }  // namespace fa

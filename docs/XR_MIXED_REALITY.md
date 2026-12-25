@@ -143,7 +143,63 @@ A piece is `{"id", "label", "position", "rotation", "size", "polygon", "mesh"}`:
 `polygon` the outline as `[x, z]` pairs around the position, `mesh` `{"vertices": [x, y, z, ...], "indices": [...]}`.
 A room holds at most 256 pieces and 262144 mesh vertices.
 
+## Anchors
+
+An anchor is a place of the real room that the headset keeps track of, under a name the game gives it. What stands on an
+anchor stays on the same spot of the room when the headset corrects itself, and the headset can keep it for the next time
+the game runs.
+
+```json
+"xr": {"anchors": true}
+```
+
+```js
+game.xr.anchors.create("poster", { position: [0, 1.5, -2], rotation: [0, 0, 0] });  // world, degrees
+game.on("anchorFound", (a) => game.xr.anchors.save(a.name));                        // keep it for later runs
+// next run:
+if (!game.xr.anchors.load("poster")) { /* nothing was ever saved under that name */ }
+game.on("anchorNotFound", (a) => { /* another room: place it again, or leave it out */ });
+```
+
+A request takes effect with the next frames; the answer is an event (and `game.xr.anchors.get(name)`):
+
+| Call | Answer |
+|---|---|
+| `create(name, {position, rotation?})` | `anchorFound`; an anchor of that name moves there |
+| `save(name)` | `anchorSaved`, or `anchorFailed` when it is not tracked |
+| `load(name)` | returns false when the save data has no such anchor; else `anchorFound` or `anchorNotFound` |
+| `remove(name)` | `anchorRemoved`; the headset and the save data forget it |
+
+`anchorLost` says the headset does not see where it is (the pose stays the last one), and `anchorFailed` carries `error`.
+Events give `{name, entity, error}`; `get(name)` and `list()` give `{name, state, position, rotation, saved, error,
+entity}` with the pose in the world and `state` one of `pending`, `tracked`, `lost`, `notFound`, `failed`; `saved()`
+lists the names the save data holds. There are at most 64 anchors, names are 1 to 64 bytes.
+
+An entity with `RealAnchor {anchor: "poster"}` takes the anchor's position and rotation while it is tracked and keeps
+them while it is not; `RealAnchor.state` says which (`none` while there is no anchor of that name). A `Rigidbody` that is
+dynamic moves it as physics says, so give a static or kinematic one, or a child.
+
+The command `xr.anchor {"do": "create"|"save"|"load"|"remove"|"list"}` does the same from outside a script.
+
+The save data holds, under the storage key `xr.anchors`, each saved name and what the headset calls that anchor. A new
+session starts with no anchors: the game loads the ones it wants. Calling `create`, `save` or `load` with no headset
+session is an error.
+
+In a test the simulated headset keeps them: it places what it saved at the same spot of its own space, and
+`xr.simulate {"anchors": ...}` plays what a real one does later:
+
+```json
+{"anchors": {"move": {"poster": {"position": [0.02, 1.5, -2]}}, "lose": ["poster"], "missing": ["lamp"]}}
+```
+
+`move` corrects an anchor (in the headset's space), `lose` and `find` take and give back its tracking, and `missing`
+names what it cannot load (the player is somewhere else).
+
 ## What recordings and saves contain
+
+A recording of a game with anchors holds their names and poses at each change, and plays with no headset; a rewind puts
+back that moment's. A save holds only the names and what the headset calls them (the simulated headset's names include
+the place). None of it goes into logs, reports or network messages by the engine's own doing.
 
 The room is above, "Recordings, replays and rewind". The picture of the real world never reaches the game: the headset or the browser composes it after the game's frame, so
 no screenshot, recording, replay, save or network message holds it.

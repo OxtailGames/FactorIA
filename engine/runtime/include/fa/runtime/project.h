@@ -218,6 +218,7 @@ struct ProjectSettings {
         bool handsAsControllers = true;  // a tracked hand's pinch is the trigger and its fist the grip
         bool eyeGaze = false;            // ask the headset where the eyes look (the player is asked for permission)
         bool room = false;            // the game uses the player's room: what it needs for that is asked and declared
+        bool anchors = false;         // the game keeps anchors (game.xr.anchors): asked and declared like the room
         std::string stereo = "auto";  // "auto", "onePass" or "twoPass": how the two eyes are drawn (docs/design/XR.md)
         int msaa = 1;                 // 1, 2 or 4: samples per pixel of the eyes' images
         double renderScale = 1.0;     // 0.5 to 1.5: the eyes' images, against the size the headset recommends

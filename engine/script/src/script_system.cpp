@@ -1912,6 +1912,41 @@ void ScriptSystem::dispatch_xr() {
     dispatch_events();
 }
 
+void ScriptSystem::dispatch_anchors() {
+    Impl& I = *impl_;
+    if (!I.host) return;
+    const std::vector<anchors::Change> changes = I.host->input().take_anchor_events();
+    if (!I.initialized || changes.empty()) return;
+    const World& world = I.host->world();
+    Json saved = Json::array();
+    for (const anchors::Change& c : changes) {
+        const char* name = "app.anchorFound";
+        switch (c.kind) {
+            case anchors::Change::Kind::Found: break;
+            case anchors::Change::Kind::Lost: name = "app.anchorLost"; break;
+            case anchors::Change::Kind::Saved:
+                name = "app.anchorSaved";
+                saved.push_back({{"name", c.name}, {"id", c.saved}});
+                break;
+            case anchors::Change::Kind::NotFound: name = "app.anchorNotFound"; break;
+            case anchors::Change::Kind::Failed: name = "app.anchorFailed"; break;
+            case anchors::Change::Kind::Removed: name = "app.anchorRemoved"; break;
+        }
+        Json data = {{"name", c.name}, {"error", c.error.empty() ? Json() : Json(c.error)}};
+        for (Entity e : world.entities_with<RealAnchor>())
+            if (!world.pending_destroy(e) && world.get<RealAnchor>(e)->anchor == c.name) {
+                data["entity"] = world.id_of(e);
+                break;
+            }
+        if (!data.contains("entity")) data["entity"] = Json();
+        I.host->world().events().game.push_back(GameEvent{name, std::move(data), kNullEntity});
+    }
+    if (saved.empty()) return;
+    JSValue list = I.from_json(saved);
+    I.call_hook("saving anchors", "anchorsStore", {list});
+    JS_FreeValue(I.ctx, list);
+}
+
 void ScriptSystem::dispatch_room() {
     Impl& I = *impl_;
     if (!I.host) return;

@@ -1035,8 +1035,11 @@ void Input::on_xr_tracking(const xr::Tracking& tracking) {
     xr_ = tracking;
     if (released) forget_fixed_consumption();
     const xr::SessionState state = tracking.state;
-    if (state == xr::SessionState::Off || state == xr::SessionState::Lost || state == xr::SessionState::Error)
+    if (state == xr::SessionState::Off || state == xr::SessionState::Lost || state == xr::SessionState::Error) {
         on_xr_room(nullptr);  // the room of a session that is over is of nobody
+        on_xr_anchors(nullptr);
+        anchorRequests_.clear();
+    }
 }
 
 void Input::on_xr_room(room::RoomPtr room) {
@@ -1050,6 +1053,24 @@ void Input::on_xr_room(room::RoomPtr room) {
 }
 
 std::vector<room::Change> Input::take_room_events() { return std::exchange(roomEvents_, {}); }
+
+void Input::on_xr_anchors(anchors::SetPtr set) {
+    if (set == anchors_) return;
+    if (InputObserver* o = tap()) o->observe_xr_anchors(anchors_, set);
+    for (anchors::Change& change : anchors::changes(anchors_, set)) {
+        if (anchorEvents_.size() >= 256) anchorEvents_.erase(anchorEvents_.begin());
+        anchorEvents_.push_back(std::move(change));
+    }
+    anchors_ = std::move(set);
+}
+
+std::vector<anchors::Change> Input::take_anchor_events() { return std::exchange(anchorEvents_, {}); }
+
+void Input::anchor_request(anchors::Request request) {
+    if (anchorRequests_.size() < 256) anchorRequests_.push_back(std::move(request));
+}
+
+std::vector<anchors::Request> Input::take_anchor_requests() { return std::exchange(anchorRequests_, {}); }
 
 std::vector<XrEvent> Input::take_xr_events() { return std::exchange(xrEvents_, {}); }
 
@@ -1129,6 +1150,9 @@ void Input::reset_options() {
     xrEvents_.clear();
     room_.reset();
     roomEvents_.clear();
+    anchors_.reset();
+    anchorEvents_.clear();
+    anchorRequests_.clear();
     endedTouches_.clear();
     for (Touch& t : touches_)
         t.pressedThisFrame = t.pressedThisStep = t.pressedLate = false;  // a tap of the last test is not new

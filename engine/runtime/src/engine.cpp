@@ -8,6 +8,7 @@
 #include "fa/runtime/xr_interaction.h"
 #include "xr_hand_look.h"
 #include "xr_play.h"
+#include "xr_anchor_entities.h"
 #include "xr_room_entities.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
@@ -1155,7 +1156,10 @@ void Engine::Impl::simulate_step() {
             xr_apply_tracked(world, input.xr_tracking());  // also once after a session ended: what it lost is lost
             // The player's room as entities, before the physics sync gives them bodies.
             if (player_features().has(Feature::XR))
+            {
                 update_room_entities(world, input.xr_room(), input.xr_tracking(), roomMeshes);
+                update_anchor_entities(world, input.xr_anchors(), input.xr_tracking());
+            }
         }
         // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
         // the world, so a step sees the same whether a frame was drawn before it or not.
@@ -1172,6 +1176,7 @@ void Engine::Impl::simulate_step() {
         bind_pending_skins(
             world);  // skins added since the last step bind at the pose they have now, before the animators move bones
         scripts.dispatch_room();  // pieces of the room that came, changed or went: game.on("roomAdded" ...)
+        scripts.dispatch_anchors();
         {
             ProfSystemScope prof(ProfSystem::ScriptsFixedUpdate);
             scripts.fixed_update(fdt);
@@ -1459,7 +1464,9 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
     inFrame = false;
     // The headset's controllers follow what the game asked for this frame; a replayed past frame vibrates nothing.
     const std::vector<HapticRequest> haptics = input.take_haptics();
+    const std::vector<anchors::Request> anchorRequests = input.take_anchor_requests();
     if (xrPlay && !resimulating) {
+        xrPlay->anchor_requests(anchorRequests);
         xrPlay->frame_end(haptics);
         xr_after_runtime();
     }
@@ -2938,6 +2945,7 @@ void start_recording(Engine::Impl& I, bool withHttp) {
         I.recorder.action(f, name, true);  // game.input actions held now
     if (in.xr_tracking().state != xr::SessionState::Off) I.recorder.xr_tracking(f, in.xr_tracking());
     if (in.xr_room()) I.recorder.xr_room(f, nullptr, in.xr_room());
+    if (in.xr_anchors()) I.recorder.xr_anchors(f, in.xr_anchors());
 }
 }  // namespace
 

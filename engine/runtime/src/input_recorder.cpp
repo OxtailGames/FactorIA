@@ -444,6 +444,10 @@ void InputRecorder::xr_room(std::uint64_t frame, const room::RoomPtr& previous, 
         entry(frame)["room"] = std::move(delta);
 }
 
+void InputRecorder::xr_anchors(std::uint64_t frame, const anchors::SetPtr& set) {
+    entry(frame)["anchors"] = anchors::to_json(set);
+}
+
 void InputRecorder::release_all(std::uint64_t frame) {
     for (Key k : std::set<Key>(keys_)) key(frame, k, false);
     for (MouseButton b : std::set<MouseButton>(buttons_)) mouse_button(frame, b, false);
@@ -500,6 +504,9 @@ void InputRecorder::observe_xr(const xr::Tracking& tracking) {
 }
 void InputRecorder::observe_xr_room(const room::RoomPtr& previous, const room::RoomPtr& next) {
     if (active_) xr_room(now(), previous, next);
+}
+void InputRecorder::observe_xr_anchors(const anchors::SetPtr& /*previous*/, const anchors::SetPtr& next) {
+    if (active_) xr_anchors(now(), next);
 }
 void InputRecorder::observe_gamepad_button(int index, GamepadButton b, bool down) {
     if (active_) gamepad_button(now(), index, b, down);

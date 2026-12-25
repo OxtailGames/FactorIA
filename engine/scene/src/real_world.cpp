@@ -70,6 +70,17 @@ void register_real_world_components(TypeRegistry& r) {
                "What RealRoom asked for when the entity was made: the prefab's path, or \"default\" followed by "
                "+colliders and +occluders.")
         .read_only();
+
+    r.add<RealAnchor>(
+         "RealAnchor",
+         "Puts the entity where an anchor is (game.xr.anchors.create or load): it takes the anchor's position and "
+         "rotation while the headset tracks it, so it stays on the same spot of the real room when the headset "
+         "corrects itself, and keeps its last pose while it does not. docs/XR_MIXED_REALITY.md, \"Anchors\".",
+         "XR")
+        .field("anchor", &RealAnchor::anchor, "The anchor's name, as given to game.xr.anchors.")
+        .field("state", &RealAnchor::state,
+               "Written by the engine: none (no anchor of that name), pending, tracked, lost, notFound or failed.")
+        .read_only();
 }
 
 }  // namespace fa

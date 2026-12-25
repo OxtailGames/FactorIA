@@ -29,6 +29,7 @@
 
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/anchors.h"
 #include "fa/platform/room.h"
 #include "fa/platform/xr_types.h"  // SessionState, Pose, Tracking
 
@@ -148,6 +149,7 @@ struct SessionOptions {
     std::shared_ptr<GraphicsBinding> graphics;
     bool handTracking = true;  // follow bare hands where the headset can
     bool room = false;         // the game uses the player's room: a browser is asked for planes and meshes
+    bool anchors = false;      // the game keeps anchors: the headset or browser is asked for them
     bool eyeGaze = false;      // follow the eyes: stores and Android ask the player for it, so only a game that uses it
     // What to ask of the headset once the session exists, where its runtime has the extension (docs/XR.md). 0 and ""
     // leave the runtime's choice.
@@ -243,6 +245,10 @@ public:
     // which is when a system asks the player for the permission; room() is null until it answers, and where it cannot.
     void set_room_wanted(bool on);
     room::RoomPtr room() const;
+    // Asks the headset for an anchor (fa/platform/anchors.h), in the tracking origin's space. False when this headset
+    // or browser keeps none (or SessionOptions::anchors is off); anchors() then stays null.
+    bool anchor_request(const anchors::Request& request);
+    anchors::SetPtr anchors() const;
 
     // Vibrates the controller of one hand: amplitude 0..1, `seconds` (0: the shortest pulse it has), `frequency` in
     // hertz (0: the controller's own). Nothing without a controller, or while the game is not focused.
