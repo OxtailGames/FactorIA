@@ -74,6 +74,11 @@ function makeSession() {
             return Promise.resolve().then(() => this.dispatch('end'));
         },
     });
+    // As a session without depth sensing: a browser throws on reading it, and does not answer ''.
+    Object.defineProperty(session, 'depthUsage', {
+        configurable: true,
+        get() { throw Object.assign(new Error('depth sensing is not enabled'), {name: 'InvalidStateError'}); },
+    });
     return session;
 }
 
@@ -566,13 +571,13 @@ test('the depth and the light of a frame, where the browser gives them to the CP
     const world = makeWorld();
     await world.enter({optional: ['depth-sensing', 'light-estimation']});
     assert.deepEqual(world.log.requests[0].init.depthSensing, {
-        usagePreference: ['cpu-optimized', 'gpu-optimized'],
+        usagePreference: ['cpu-optimized'],
         dataFormatPreference: ['luminance-alpha', 'float32'],
     });
     let probes = 0;
+    Object.defineProperty(world.session, 'depthUsage', {value: 'cpu-optimized', writable: true, configurable: true});
     Object.assign(world.session, {
         enabledFeatures: ['depth-sensing', 'light-estimation'],
-        depthUsage: 'cpu-optimized',
         requestLightProbe: () => { probes++; return Promise.resolve({probeSpace: {pose: transform(0, 0, 0)}}); },
     });
     // A picture bigger than what is sampled, whose distance tells where it was asked.
@@ -606,6 +611,15 @@ test('the depth and the light of a frame, where the browser gives them to the CP
     assert.equal(got.light, 13);
     assert.deepEqual(Array.from(got.numbers), [1, 2, 3, 0, 1, 0, 4, 5, 6, 0, 0, 0, 1]);
     assert.equal(probes, 1);
+
+    // One picture for both views: read once, and both eyes have it.
+    let asked = 0;
+    world.session.run({...frame, getDepthInformation: (view) => (view.eye === 'right' ? null : {
+        width: 320, height: 2, getDepthInMeters: (x, y) => { asked++; return 1 + x + 10 * y; },
+    })});
+    assert.equal(got.depth, 2 + 2 * 160 * 2);
+    assert.equal(asked, 160 * 2);
+    assert.deepEqual(Array.from(got.out.slice(2, 2 + 320)), Array.from(got.out.slice(2 + 320, 2 + 640)));
 
     world.session.depthUsage = 'gpu-optimized';
     world.session.run(frame);

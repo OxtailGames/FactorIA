@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 #include "fa/core/log.h"
 #include "xr_input.h"
@@ -9,6 +10,18 @@
 namespace fa::xr {
 
 using namespace openxr;
+
+namespace {
+
+// Angles a picture can be looked up by: each within a quarter turn of straight ahead (NaN is not) and with some width
+// and height between them, since the lookup divides by it.
+bool usable(const XrFovf& fov) {
+    const auto ahead = [](float angle) { return std::abs(angle) < 1.5707f; };
+    return ahead(fov.angleLeft) && ahead(fov.angleRight) && ahead(fov.angleUp) && ahead(fov.angleDown) &&
+           fov.angleLeft != fov.angleRight && fov.angleUp != fov.angleDown;
+}
+
+}  // namespace
 
 void add_depth_extensions(std::vector<std::string>& extensions) {
     extensions.emplace_back(XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME);
@@ -29,6 +42,7 @@ void SessionDepth::create(const Runtime& rt, XrSystemId system, const GraphicsBi
     supported_ = succeeded(r) && depth.supportsEnvironmentDepth != 0;
     handRemoval_ = supported_ && depth.supportsHandRemoval != 0;
     if (supported_) info.environmentDepth = true;
+    if (handRemoval_) info.environmentDepthWithoutHands = true;
 }
 
 bool SessionDepth::start(Runtime& rt, XrSession session, GraphicsBinding& binding) {
@@ -125,19 +139,26 @@ void SessionDepth::update(Runtime& rt, XrSession session, XrSpace origin, XrTime
     XrEnvironmentDepthImageMETA image{};
     image.type = XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_META;
     for (XrEnvironmentDepthImageViewMETA& view : image.views) view.type = XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_VIEW_META;
-    const XrResult r = acquire(provider_, &info, &image);
+    XrResult r = XR_SUCCESS;
+    {
+        // As around the swapchains' images: the runtime may use the graphics queue here.
+        const std::unique_lock<std::mutex> queue = binding.queue_lock();
+        r = acquire(provider_, &info, &image);
+    }
     if (r == XR_ENVIRONMENT_DEPTH_NOT_AVAILABLE_META) return;
     if (!succeeded(r)) {
         give_up(rt, binding, rt.failure("xrAcquireEnvironmentDepthImageMETA", r).message);
         return;
     }
     if (image.swapchainIndex >= images_.size() || !std::isfinite(image.nearZ) || !(image.nearZ > 0.0f)) return;
+    for (const XrEnvironmentDepthImageViewMETA& view : image.views)
+        if (!usable(view.fov)) return;
     auto picture = std::make_shared<real_depth::Picture>();
     picture->width = width_;
     picture->height = height_;
     picture->image = images_[image.swapchainIndex];
     picture->nearZ = image.nearZ;
-    picture->farZ = image.farZ;
+    picture->farZ = std::isfinite(image.farZ) ? image.farZ : 0.0f;  // +infinity: no far plane, the picture's 0
     picture->serial = ++serial_;
     for (std::size_t i = 0; i < 2; ++i) {
         real_depth::View& view = data.depth.views[i];

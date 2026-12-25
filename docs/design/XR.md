@@ -600,8 +600,8 @@ first time it is needed and paused while it is not, else the mode `ADDITIVE` of 
   GLES and Vulkan). An image is first read into an `R32F` target in metres (`unpack`, one draw per eye).
 - A full-screen triangle per eye, drawn twice for the soft edge, takes the coverage and colour out of the opaque picture
   where a real thing is in front and writes that thing's depth into the eye's depth buffer (`passthrough.glsl`,
-  `depth`). It runs before anything blended, so the depth test hides glass and particles behind it, and no material
-  shader knows of it.
+  `depth`). It runs before anything blended, so the depth test hides glass and particles behind it (wherever any cover
+  is, so they have no soft edge), and no material shader knows of it.
 - Light: `RealLightShown` (`xr_real_sense.cpp`) smooths the estimate; `Renderer::Impl::room_ambient` and `room_sun`
   change the ambient colour and one directional light of the eyes' jobs. `SceneSettings` and the lights of the world are
   not touched.

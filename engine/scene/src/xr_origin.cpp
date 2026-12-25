@@ -234,7 +234,8 @@ void register_xr_origin_components(TypeRegistry& r) {
                "the RealSurfaces of the scene hide things, the RealRoom's among them.")
         .field("realOcclusionHands", &XROrigin::realOcclusionHands,
                "With realOcclusion, the player's own hands hide virtual things too. false cuts them out of the "
-               "measured depth, for a game that draws hands or tools in their place.")
+               "measured depth, for a game that draws hands or tools in their place. Not every device can (xr.info "
+               "environmentDepth.handsCanBeLeftOut): there the hands go on hiding.")
         .field("lightEstimation", &XROrigin::lightEstimation,
                "In mixed reality, light the scene as the room is lit where the headset or browser estimates it: its "
                "ambient colour becomes SceneSettings.ambientLight and its main direction, colour and strength the "

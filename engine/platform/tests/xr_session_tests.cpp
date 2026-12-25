@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -148,6 +149,13 @@ struct FakeBinding final : xr::GraphicsBinding {
         return out;
     }
     void depth_closing() override { depthHeld = false; }
+    // The lock of the queue the runtime may use, and how often the session took it.
+    std::mutex queue;
+    int queueLocks = 0;
+    std::unique_lock<std::mutex> queue_lock() override {
+        ++queueLocks;
+        return std::unique_lock<std::mutex>(queue);
+    }
 };
 
 }  // namespace
@@ -875,6 +883,7 @@ TEST_CASE("xr session: how far the real surroundings are, where the headset meas
     SUBCASE("nothing is made before a game wants it, then a picture each frame, and it stops with the game") {
         fake.start(session, options);
         CHECK(session.info().environmentDepth);
+        CHECK(session.info().environmentDepthWithoutHands);
         CHECK_FALSE(frames(false).picture);
         CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 0);
         const real_depth::Frame one = frames(true);
@@ -886,7 +895,7 @@ TEST_CASE("xr session: how far the real surroundings are, where the headset meas
         CHECK(one.picture->meters.empty());
         CHECK(one.picture->image.sample >= 1200);
         CHECK(one.picture->nearZ == doctest::Approx(0.1f));
-        CHECK(one.picture->farZ == 0.0f);
+        CHECK(one.picture->farZ == 0.0f);  // the runtime's +infinity: a shader cannot do sums with that
         CHECK(one.views[1].pose.position.x == doctest::Approx(0.03f));
         CHECK(one.views[1].right == doctest::Approx(1.0f));
         CHECK(one.views[1].down == doctest::Approx(-0.8f));
@@ -907,6 +916,23 @@ TEST_CASE("xr session: how far the real surroundings are, where the headset meas
         const std::string history = fake.runtime.history();
         CHECK(history.find("depth images destroyed\n") < history.find("depth provider destroyed\n"));
     }
+    SUBCASE("an image is acquired under the queue's lock, as the eyes' are") {
+        fake.start(session, options);
+        frames(true);
+        int before = binding->queueLocks;
+        frames(false, true, 1);
+        const int without = binding->queueLocks - before;
+        before = binding->queueLocks;
+        CHECK(frames(true, true, 1).picture);
+        CHECK(binding->queueLocks - before == without + 1);
+    }
+    SUBCASE("views no picture can be looked up in give none") {
+        fake.runtime.set("depthNoWidth", 1);
+        fake.start(session, options);
+        CHECK_FALSE(frames(true).picture);
+        fake.runtime.set("depthNoWidth", 0);
+        CHECK(frames(true).picture);
+    }
     SUBCASE("the hands are left out on request, where the headset can") {
         fake.start(session, options);
         frames(true, false);
@@ -918,6 +944,8 @@ TEST_CASE("xr session: how far the real surroundings are, where the headset meas
         session.close();
         fake.runtime.set("depthHands", 0);
         fake.start(session, options);
+        CHECK(session.info().environmentDepth);
+        CHECK_FALSE(session.info().environmentDepthWithoutHands);
         CHECK(frames(true, false).picture);
         CHECK(fake.runtime.calls("xrSetEnvironmentDepthHandRemovalMETA") == 2);
     }
@@ -934,6 +962,8 @@ TEST_CASE("xr session: how far the real surroundings are, where the headset meas
         fake.runtime.fail("xrAcquireEnvironmentDepthImageMETA", openxr::XR_ERROR_RUNTIME_FAILURE, 0, 1);
         CHECK_FALSE(frames(true, true, 1).picture);
         CHECK_FALSE(binding->depthHeld);
+        CHECK_FALSE(session.info().environmentDepth);  // and no longer offered
+        CHECK_FALSE(session.info().environmentDepthWithoutHands);
         CHECK_FALSE(frames(true).picture);
         CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 1);
         CHECK(session.state() == SessionState::Focused);

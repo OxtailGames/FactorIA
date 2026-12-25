@@ -1,6 +1,7 @@
 // XR_META_environment_depth, part of fake_runtime.cpp: one provider and its swapchain of three images, measured from the
 // head. Options: "depth" 0 (the system does not measure), "depthHands" 0 (it cannot leave the hands out),
-// "depthWidth" (of the square images, 64), "depthNotAvailable" (nothing to hand out yet).
+// "depthWidth" (of the square images, 64), "depthNotAvailable" (nothing to hand out yet), "depthNoWidth" (views whose
+// angles leave the picture no width).
 
 bool g_depthRunning = false;
 std::uint32_t g_depthNext = 0;
@@ -111,10 +112,11 @@ XrResult FA_XRAPI_CALL fakeAcquireDepthImage(XrEnvironmentDepthProviderMETA prov
     out->swapchainIndex = g_depthNext;
     g_depthNext = (g_depthNext + 1) % kImages;
     out->nearZ = 0.1f;
-    out->farZ = 0.0f;  // no far plane
+    out->farZ = INFINITY;  // no far plane, as headsets give it
     for (int eye = 0; eye < 2; ++eye) {
         XrEnvironmentDepthImageViewMETA& view = out->views[eye];
         view.fov = {-1.0f, 1.0f, 0.8f, -0.8f};
+        if (option("depthNoWidth", 0) != 0) view.fov.angleRight = view.fov.angleLeft;
         view.pose = {{0, 0, 0, 1}, {eye == 0 ? -0.03f : 0.03f, kEyeHeight, 0}};
     }
     return XR_SUCCESS;

@@ -93,12 +93,14 @@ struct Installed {
 struct Game {
     stdfs::path dir = fs::make_temp_dir("fa_xr_compositor_test").value();
 
-    explicit Game(const char* xr) {
+    // `origin`: more fields of the XROrigin.
+    explicit Game(const char* xr, const char* origin = "") {
         put("factoria.json", std::string(R"({"format":"factoria.project/1","name":"Room","id":"com.example.room",
               "mainScene":"main.scene.json","display":{"width":200,"height":200},"xr":{"start":"auto")") +
                                  xr + "}}");
-        put("main.scene.json", R"({"format":"factoria.scene/1","entities":[
-            {"id":"player","components":{"Transform":{},"XROrigin":{"uiDistance":2}},"children":[
+        put("main.scene.json", std::string(R"({"format":"factoria.scene/1","entities":[
+            {"id":"player","components":{"Transform":{},"XROrigin":{"uiDistance":2)") +
+                                   origin + R"(}},"children":[
               {"id":"head","components":{"Transform":{"position":[0,1.6,0]},"Camera":{"projection":"perspective"}}}]},
             {"id":"red","components":{"Transform":{"position":[0,1.6,-2],"scale":[0.8,0.8,0.01]},
               "MeshRenderer":{"mesh":"cube","color":"#ff2010","unlit":true}}},
@@ -136,18 +138,21 @@ TEST_CASE("xr compositor: the host is given both eyes and their depth, drawn fro
         const char* what;
         const char* xr;
         bool room, depth;
+        const char* origin = "";
     };
     const Case cases[] = {
         {"mixed", "", true, true},
         {"full: auto keeps no depth that nothing draws", "", false, false},
         {"mixed without depth", R"(,"depthLayer":"off")", true, false},
+        // The room shows by depth here: a rig that asks to see it by the eyes' coverage is drawn as any other.
+        {"mixed, a passthrough rig", "", true, true, R"(,"background":"passthrough")"},
     };
     for (const Case& c : cases) {
         CAPTURE(std::string(c.what));
         Installed installed;
         FakeHost& host = *installed.host;
         host.room = c.room;
-        Game game(c.xr);
+        Game game(c.xr, c.origin);
         Engine e;
         std::string err;
         REQUIRE_MESSAGE(e.init(game.config(), nullptr, &err), err);
@@ -157,6 +162,10 @@ TEST_CASE("xr compositor: the host is given both eyes and their depth, drawn fro
         }
         for (int i = 0; i < 8; ++i) e.frame(kDt);
 
+        const auto info = e.commands().call("xr.info", Json::object());
+        REQUIRE_MESSAGE(info.ok, info.error.dump());
+        CHECK(info.result["passthrough"]["available"] == false);
+        CHECK(info.result["passthrough"]["on"] == false);
         CHECK(host.presents >= 6);
         REQUIRE(host.shown.color[0] != nullptr);
         REQUIRE(host.shown.color[1] != nullptr);
@@ -187,6 +196,9 @@ TEST_CASE("xr compositor: the host is given both eyes and their depth, drawn fro
             CHECK(seen.red > 100);  // the card ahead: the pose of the latch
             CHECK(seen.grey == 0);  // not the one the frame began with
             CHECK(seen.green > 50);
+            std::size_t covered = 0;
+            for (std::size_t i = 0; i < std::size_t(kEye) * kEye; ++i) covered += picture.rgba[i * 4 + 3] == 255;
+            CHECK(covered == std::size_t(kEye) * kEye);  // no coverage cut out as well
             if (!c.depth) continue;
             CHECK(seen.greenNear * 20 > seen.green * 19);  // the screen UI is not left to the room
             CHECK(seen.empty > 1000);                      // which shows where nothing was drawn

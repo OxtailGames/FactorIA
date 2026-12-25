@@ -152,66 +152,77 @@ real_depth::Frame xr_simulated_depth_frame(const SimulatedDepth& depth, const xr
     return out;
 }
 
+namespace {
+
+// The samples of one axis of a picture that the tangents lo..hi can fall on. `from` is the tangent of the picture's
+// first edge and `extent` how far the tangents run to the other (negative downwards). None: first > last.
+void samples_between(float lo, float hi, float from, float extent, int count, int& first, int& last) {
+    const float n = static_cast<float>(count);
+    const float a = (lo - from) / extent * n - 0.5f, b = (hi - from) / extent * n - 0.5f;
+    first = static_cast<int>(std::clamp(std::floor(std::min(a, b)), 0.0f, n));
+    last = static_cast<int>(std::clamp(std::ceil(std::max(a, b)), -1.0f, n - 1.0f));
+}
+
+}  // namespace
+
 real_depth::Frame xr_without_hands(const real_depth::Frame& frame,
                                    const std::array<xr::HandState, xr::kHandCount>& hands) {
     if (!frame.picture || frame.picture->meters.empty()) return frame;
-    // Balls that hold the hands: each joint of a tracked hand, or one around a controller's grip; and around each hand a
-    // bigger one, so that almost every sample is told apart with one test.
+    // Balls that hold the hands: each joint of a tracked hand, or one around a controller's grip.
     struct Ball {
         Vec3 at;
         float radius;
     };
     constexpr float kMargin = 0.03f;  // a measured hand is wider than its bones say
-    struct HandBalls {
-        Ball around;
-        std::vector<Ball> parts;
-    };
-    std::vector<HandBalls> all;
+    std::vector<Ball> balls;
     for (const xr::HandState& hand : hands) {
-        HandBalls balls;
         if (hand.joints.active) {
-            for (const xr::Joint& j : hand.joints.joints) balls.parts.push_back({j.position, j.radius + kMargin});
+            for (const xr::Joint& j : hand.joints.joints) balls.push_back({j.position, j.radius + kMargin});
         } else if (hand.grip.pose.positionValid) {
-            balls.parts.push_back({hand.grip.pose.position, 0.08f});
+            balls.push_back({hand.grip.pose.position, 0.08f});
         }
-        if (balls.parts.empty()) continue;
-        balls.around = balls.parts.front();
-        for (const Ball& part : balls.parts) {
-            const Vec3 d = part.at - balls.around.at;
-            balls.around.radius = std::max(balls.around.radius, std::sqrt(dot(d, d)) + part.radius);
-        }
-        all.push_back(std::move(balls));
     }
-    if (all.empty()) return frame;
+    if (balls.empty()) return frame;
     const real_depth::Picture& in = *frame.picture;
     const std::size_t side =
         static_cast<std::size_t>(std::max(in.width, 0)) * static_cast<std::size_t>(std::max(in.height, 0));
     if (side == 0 || in.meters.size() < 2 * side) return frame;
-    const auto inside = [](const Ball& ball, const Vec3& p) {
-        const Vec3 d = p - ball.at;
-        return dot(d, d) <= ball.radius * ball.radius;
-    };
     std::shared_ptr<real_depth::Picture> out;
     for (std::size_t view = 0; view < frame.views.size(); ++view) {
         const real_depth::View& v = frame.views[view];
         const float left = det::tan(v.left), right = det::tan(v.right), up = det::tan(v.up), down = det::tan(v.down);
-        for (std::size_t i = 0; i < side; ++i) {
-            const float z = in.meters[view * side + i];
-            if (!(z > 0.0f)) continue;
-            const float u =
-                (static_cast<float>(i % static_cast<std::size_t>(in.width)) + 0.5f) / static_cast<float>(in.width);
-            const float w =
-                (static_cast<float>(i / static_cast<std::size_t>(in.width)) + 0.5f) / static_cast<float>(in.height);
-            const Vec3 ray{left + (right - left) * u, up + (down - up) * w, -1.0f};
-            const Vec3 p = v.pose.position + v.pose.orientation.rotate(ray * z);
-            bool hit = false;
-            for (const HandBalls& hand : all) {
-                if (!inside(hand.around, p)) continue;
-                for (const Ball& part : hand.parts) hit = hit || inside(part, p);
+        const float across = right - left, downward = down - up;
+        if (!std::isfinite(across) || !std::isfinite(downward) || across == 0.0f || downward == 0.0f) continue;
+        const Quat back = v.pose.orientation.conjugate();
+        for (const Ball& ball : balls) {
+            // Only the samples the ball can fall on are visited: the rectangle around it, as this view sees it.
+            const Vec3 c = back.rotate(ball.at - v.pose.position);
+            const float ahead = -c.z, r = ball.radius;
+            if (!std::isfinite(c.x) || !std::isfinite(c.y) || !(ahead + r > 0.0f)) continue;
+            int x0 = 0, x1 = in.width - 1, y0 = 0, y1 = in.height - 1;
+            if (ahead - r > 0.01f) {  // else it reaches the view's own place: anywhere in the picture
+                const float nearest = ahead - r, farthest = ahead + r;
+                samples_between(std::min((c.x - r) / nearest, (c.x - r) / farthest),
+                                std::max((c.x + r) / nearest, (c.x + r) / farthest), left, across, in.width, x0, x1);
+                samples_between(std::min((c.y - r) / nearest, (c.y - r) / farthest),
+                                std::max((c.y + r) / nearest, (c.y + r) / farthest), up, downward, in.height, y0, y1);
             }
-            if (!hit) continue;
-            if (!out) out = std::make_shared<real_depth::Picture>(in);
-            out->meters[view * side + i] = 0.0f;
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    const std::size_t i = view * side +
+                                          static_cast<std::size_t>(y) * static_cast<std::size_t>(in.width) +
+                                          static_cast<std::size_t>(x);
+                    const float z = out ? out->meters[i] : in.meters[i];
+                    if (!(z > 0.0f)) continue;
+                    const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(in.width);
+                    const float w = (static_cast<float>(y) + 0.5f) / static_cast<float>(in.height);
+                    const Vec3 ray{left + across * u, up + downward * w, -1.0f};
+                    const Vec3 d = v.pose.position + v.pose.orientation.rotate(ray * z) - ball.at;
+                    if (!(dot(d, d) <= r * r)) continue;
+                    if (!out) out = std::make_shared<real_depth::Picture>(in);
+                    out->meters[i] = 0.0f;
+                }
+            }
         }
     }
     if (!out) return frame;

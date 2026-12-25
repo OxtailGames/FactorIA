@@ -16,7 +16,8 @@ void add_depth_extensions(std::vector<std::string>& extensions);
 
 class SessionDepth {
 public:
-    // Says in info.environmentDepth whether this headset measures it and the graphics API reads it.
+    // Says in info.environmentDepth whether this headset measures it and the graphics API reads it, and in
+    // info.environmentDepthWithoutHands whether it can leave the hands out.
     void create(const Runtime& rt, openxr::XrSystemId system, const GraphicsBinding& binding, Info& info);
     bool supported() const { return supported_; }
     // Each frame, between xrBeginFrame and xrEndFrame: starts or stops measuring as `wanted`, leaves the player's

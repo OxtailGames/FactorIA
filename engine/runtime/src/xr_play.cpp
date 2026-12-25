@@ -1068,6 +1068,8 @@ Json XrPlay::describe() const {
     const bool depthHere =
         simulated_ ? simulated_->depth.picture != nullptr : session_ && session_->info().environmentDepth;
     Json depth = Json::object({{"available", depthHere}, {"on", data_.depth.picture != nullptr}});
+    // Distances the engine holds (simulated, a browser's) can be cut; a headset's image only where it cuts them itself.
+    depth["handsCanBeLeftOut"] = depthHere && (simulated_ || session_->info().environmentDepthWithoutHands);
     if (data_.depth.picture) depth["size"] = Json::array({data_.depth.picture->width, data_.depth.picture->height});
     out["environmentDepth"] = depth;
     const bool lightHere = simulated_ ? simulated_->light.valid : session_ && session_->info().lightEstimation;

@@ -135,6 +135,18 @@ void unpack_depth(gpu::Device& device) {
         device.commit();
         device.destroy_view(view);
     }
+    // Where layouts are the application's (Vulkan) a runtime hands the array over ready to be sampled, and the engine
+    // imports it as that: nothing has to be handed back.
+    if (device.backend() == gpu::Backend::Vulkan) {
+        gpu::NativeUse read;
+        read.image = owner;
+        read.state = gpu::NativeState::ShaderRead;
+        gpu::CommandList& list = device.begin_commands("handed over");
+        REQUIRE(list.begin_native({&read, 1}).ok());
+        REQUIRE(list.end_native().ok());
+        device.submit(list);
+        device.commit();
+    }
 
     gpu::ImageImport import = import_of(handle_of(device, owner), 4, 4, gpu::PixelFormat::Depth);
     import.layers = 2;
@@ -195,27 +207,6 @@ void unpack_depth(gpu::Device& device) {
         REQUIRE(pixels.size() == 4 * 4 * 4);
         CHECK(int(pixels[0]) == doctest::Approx(layer == 0 ? 64 : 128).epsilon(0.03));
         CHECK(int(pixels[4 * 4 * 4 - 4]) == int(pixels[0]));
-    }
-    // The renderer's last step where layouts are the application's (Vulkan): a pass that only names each layer as its
-    // depth attachment hands it back as it came, and the owner can write it again.
-    for (const gpu::Image image : {imported, owner}) {
-        gpu::ViewDesc attach;
-        attach.depthStencilAttachment.image = image;
-        const gpu::View view = device.make_view(attach);
-        gpu::PassDesc pass;
-        pass.label = "give back";
-        pass.depth = view;
-        pass.format.color = gpu::PixelFormat::None;
-        pass.format.depth = gpu::PixelFormat::Depth;
-        pass.format.samples = 1;
-        pass.depthLoad = gpu::LoadAction::Load;
-        pass.depthStore = gpu::StoreAction::Store;
-        gpu::CommandList& list = device.begin_commands("give back");
-        list.begin_pass(pass);
-        list.end_pass();
-        device.submit(list);
-        device.commit();
-        device.destroy_view(view);
     }
     device.destroy_pipeline(pipeline);
     device.destroy_shader(shader);

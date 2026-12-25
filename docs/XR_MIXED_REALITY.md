@@ -80,14 +80,18 @@ virtual thing hides it, pixel by pixel:
 with `"xr": {"depth": true}` in `factoria.json`, which asks a headset or browser for the depth. It is on by default in
 mixed reality (`XROrigin.realOcclusion`; `false` turns it off) and does nothing over a `"scene"` background.
 
-- What is hidden: everything the eyes draw, glass, particles and sprites included, in colour and in coverage, so the
-  real thing shows in its place. A camera that is not an eye (a `CameraView`, a render target) sees the scene whole.
-- The edge is soft, over the width of one measured sample. Where nothing was measured, nothing is hidden.
+- What is hidden: everything in the world, glass, particles and sprites included, in colour and in coverage, so the
+  real thing shows in its place. What is not part of the world stays: screen-space UI, the HUD and debug lines. A camera
+  that is not an eye (a `CameraView`, a render target) sees the scene whole.
+- The edge is soft, over the width of one measured sample. Glass, particles and sprites have no soft edge: they are cut
+  along the outer side of it. Where nothing was measured, nothing is hidden.
 - A real thing must be 3 cm and 1.5 % of its distance nearer than a virtual one, so that what stands on a real table
   is not eaten by the noise of the measure.
 - The depth is measured from its own place with its own angles; each pixel of an eye looks up where it falls there.
 - The player's own hands hide things too. `XROrigin.realOcclusionHands: false` cuts them out of the measured depth, for
-  a game that draws hands or tools in their place.
+  a game that draws hands or tools in their place. Not every device can: a browser's depth and the simulated one are cut
+  by the engine, a headset's only where its runtime cuts them (`xr.info` `environmentDepth.handsCanBeLeftOut`); elsewhere
+  the hands go on hiding.
 - Without a depth (the device has none, the player said no, or `"depth"` is off) only the `RealSurface`s of the scene
   hide things, the room's among them ("The room", below).
 
@@ -101,7 +105,7 @@ mixed reality (`XROrigin.realOcclusion`; `false` turns it off) and does nothing 
 
 All of this is tested only with the simulated runtime, a fake browser and images the tests make themselves: no headset's
 or browser's depth has been seen. On Quest the depth is behind the permission of the room ("Permissions", below).
-`xr.info` says `environmentDepth` `{available, on, size}`, and `render.supports` has the row `environmentDepth`.
+`xr.info` says `environmentDepth` `{available, on, handsCanBeLeftOut, size}`, and `render.supports` has the row `environmentDepth`.
 
 ```json
 {"depth": {"meters": 3, "boxes": [{"at": [0, 0.5, 1, 1], "meters": 1}]}}

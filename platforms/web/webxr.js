@@ -124,10 +124,11 @@ function faWebXr(env) {
         let promise;
         try {
             const init = {'requiredFeatures': mine.required, 'optionalFeatures': mine.optional};
-            // The engine reads depth on the CPU: a browser that only hands it to the GPU says so (depthUsage).
+            // The engine reads depth on the CPU, so nothing else is asked for: a browser that cannot hand it out that
+            // way starts the session without the feature.
             if (mine.optional.includes('depth-sensing')) {
                 init['depthSensing'] = {
-                    'usagePreference': ['cpu-optimized', 'gpu-optimized'],
+                    'usagePreference': ['cpu-optimized'],
                     'dataFormatPreference': ['luminance-alpha', 'float32']
                 };
             }
@@ -297,7 +298,8 @@ function faWebXr(env) {
             'boundsWidth': width, 'boundsDepth': depth,
             'features': s.session && s.session.enabledFeatures ? Array.from(s.session.enabledFeatures) : []
         };
-        if (s.session && s.session.depthUsage) told['depthUsage'] = s.session.depthUsage;
+        const usage = depthUsage(s.session);
+        if (usage) told['depthUsage'] = usage;
         return JSON.stringify(told);
     }
 
@@ -611,6 +613,16 @@ function faWebXr(env) {
         return json;
     }
 
+    // How the session hands out depth ('cpu-optimized' or 'gpu-optimized'); '' without one. Reading depthUsage of a
+    // session that has no depth sensing (every VR session) throws InvalidStateError.
+    function depthUsage(session) {
+        try {
+            return (session && session.depthUsage) || '';
+        } catch (e) {
+            return '';
+        }
+    }
+
     // The depth of the frame being given, into `out` (a Float32Array): width, height, then each view's distances in
     // metres along the view, rows from the top (0: not measured). Sampled from the browser's picture, whatever its size
     // and orientation (getDepthInMeters takes a place of the view). Returns the numbers written.
@@ -618,7 +630,7 @@ function faWebXr(env) {
         const mine = now;
         const f = mine.current;
         if (!f || mine.phase !== 'running' || !f.getDepthInformation) return 0;
-        if (mine.session.depthUsage === 'gpu-optimized' || !granted(mine.session, 'depth-sensing')) return 0;
+        if (!granted(mine.session, 'depth-sensing') || depthUsage(mine.session) === 'gpu-optimized') return 0;
         const viewer = f.getViewerPose(mine.refSpace);
         if (!viewer) return 0;
         const seen = [null, null];
@@ -636,6 +648,10 @@ function faWebXr(env) {
             let at = 2;
             for (let eye = 0; eye < 2; eye++) {
                 const info = seen[eye] || first;
+                if (eye === 1 && !(seen[0] && seen[1])) {  // one picture: read once, both eyes have it
+                    out.copyWithin(at, 2, at);
+                    return at + width * height;
+                }
                 for (let y = 0; y < height; y++) {
                     for (let x = 0; x < width; x++)
                         out[at++] = +info.getDepthInMeters((x + 0.5) / width, (y + 0.5) / height) || 0;

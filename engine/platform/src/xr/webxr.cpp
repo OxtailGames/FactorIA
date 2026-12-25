@@ -316,6 +316,7 @@ Info info_of(const Status& s, bool augmented) {
         return std::find(s.features.begin(), s.features.end(), feature) != s.features.end();
     };
     info.environmentDepth = live && given("depth-sensing") && s.depthUsage != "gpu-optimized";
+    info.environmentDepthWithoutHands = info.environmentDepth;  // read as distances: the engine cuts them out
     info.lightEstimation = live && given("light-estimation");
     info.headset = live || (info.installed && (augmented ? s.ar : s.vr) == "yes");
     if (info.headset) {

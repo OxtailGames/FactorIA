@@ -131,6 +131,7 @@ struct Info {
     std::array<std::string, kHandCount> profiles;
     bool handTracking = false;        // the runtime and the headset track bare hands
     bool environmentDepth = false;    // how far the real surroundings are can be measured (SessionOptions::depth)
+    bool environmentDepthWithoutHands = false;  // ... and the player's hands can be left out of it
     bool lightEstimation = false;     // the light of the real surroundings can be estimated
     bool eyeGaze = false;             // the eyes are followed (asked for, and granted)
     std::string eyeGazeProblem;       // asked for and not given: why

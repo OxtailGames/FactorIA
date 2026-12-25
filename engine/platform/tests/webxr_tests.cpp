@@ -562,6 +562,7 @@ TEST_CASE("webxr: the depth and the light are read only when they are wanted, fr
     CHECK_FALSE(idle.depth.picture);
     CHECK_FALSE(idle.light.valid);
     CHECK(session.info().environmentDepth);
+    CHECK(session.info().environmentDepthWithoutHands);
     CHECK(session.info().lightEstimation);
 
     session.set_depth_wanted(true, true);

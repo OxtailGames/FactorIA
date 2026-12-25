@@ -3,16 +3,22 @@
 // light, which lights the eyes where XROrigin.lightEstimation asks.
 #include <doctest.h>
 
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <vector>
 
+#include "fa/core/det_math.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/platform/xr_hands.h"
 #include "fa/render/renderer.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/world.h"
+#include "xr_real_sense.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -159,6 +165,7 @@ TEST_CASE("xr depth: what is behind the virtual thing, or not measured, hides no
     CHECK(plain.info["environmentDepth"]["on"] == false);
     CHECK(far.info["environmentDepth"]["on"] == true);
     CHECK(far.info["environmentDepth"]["available"] == true);
+    CHECK(far.info["environmentDepth"]["handsCanBeLeftOut"] == true);
 }
 
 TEST_CASE("xr depth: glass, particles and sprites behind a real thing are hidden too") {
@@ -215,6 +222,75 @@ TEST_CASE("xr depth: the player's hands hide virtual things unless the scene ask
     REQUIRE(shoot(without, shown, depth, hand));
     CHECK(at(hidden.left, 100, 100).a == 0);
     CHECK(at(shown.left, 100, 100).a == 255);
+}
+
+TEST_CASE("xr depth: exactly the measured samples that lie on a hand are taken out") {
+    // A surface 50 cm away from two turned views with lopsided angles; a tracked hand and a controller in front of them.
+    real_depth::Frame frame;
+    auto picture = std::make_shared<real_depth::Picture>();
+    picture->width = 48;
+    picture->height = 32;
+    picture->meters.assign(2 * 48 * 32, 0.5f);
+    frame.picture = picture;
+    for (std::size_t n = 0; n < 2; ++n) {
+        real_depth::View& v = frame.views[n];
+        v.pose.position = {n == 0 ? -0.03f : 0.03f, 1.6f, 0.0f};
+        v.pose.orientation = Quat::from_euler_deg({-8.0f, 17.0f, 12.0f});
+        v.left = -0.9f;
+        v.right = 0.5f;
+        v.up = 0.6f;
+        v.down = -0.8f;
+    }
+    // Where a point of view 0 is in the world: `x` and `y` tangents from straight ahead, `z` metres deep.
+    const auto seen_at = [&](float x, float y, float z) {
+        return frame.views[0].pose.position + frame.views[0].pose.orientation.rotate(Vec3{x * z, y * z, -z});
+    };
+    std::array<xr::HandState, xr::kHandCount> hands{};
+    xr::Pose wrist;
+    wrist.position = seen_at(0.1f, -0.1f, 0.52f);
+    hands[0].joints = xr::make_hand(xr::Hand::Left, wrist, xr::Gesture::Open, 1.0f);
+    REQUIRE(hands[0].joints.active);
+    hands[1].grip.pose.position = seen_at(-0.6f, 0.3f, 0.47f);
+    hands[1].grip.pose.positionValid = true;
+    const auto expected = [&](const std::array<xr::HandState, xr::kHandCount>& with) {
+        std::vector<float> out = picture->meters;
+        for (std::size_t n = 0; n < 2; ++n) {
+            const real_depth::View& v = frame.views[n];
+            const float l = det::tan(v.left), r = det::tan(v.right), u = det::tan(v.up), d = det::tan(v.down);
+            for (int y = 0; y < 32; ++y) {
+                for (int x = 0; x < 48; ++x) {
+                    const Vec3 ray{l + (r - l) * ((static_cast<float>(x) + 0.5f) / 48.0f),
+                                   u + (d - u) * ((static_cast<float>(y) + 0.5f) / 32.0f), -1.0f};
+                    const Vec3 p = v.pose.position + v.pose.orientation.rotate(ray * 0.5f);
+                    bool hit = false;
+                    if (with[0].joints.active)
+                        for (const xr::Joint& j : with[0].joints.joints)
+                            hit = hit || length(p - j.position) <= j.radius + 0.03f;
+                    if (with[1].grip.pose.positionValid) hit = hit || length(p - with[1].grip.pose.position) <= 0.08f;
+                    if (hit) out[n * 48 * 32 + static_cast<std::size_t>(y * 48 + x)] = 0.0f;
+                }
+            }
+        }
+        return out;
+    };
+    const real_depth::Frame cut = xr_without_hands(frame, hands);
+    REQUIRE(cut.picture);
+    CHECK(cut.picture->serial != picture->serial);
+    const std::vector<float> want = expected(hands);
+    CHECK(cut.picture->meters == want);
+    int gone = 0;
+    for (float m : want) gone += m == 0.0f ? 1 : 0;
+    CHECK(gone > 60);
+    CHECK(gone < 1500);
+    // A controller held where the measure was taken from reaches anywhere in the picture.
+    hands[0] = {};
+    hands[1].grip.pose.position = seen_at(0.0f, 0.0f, 0.05f);
+    const real_depth::Frame near_eye = xr_without_hands(frame, hands);
+    REQUIRE(near_eye.picture);
+    CHECK(near_eye.picture->meters == expected(hands));
+    // One behind the view takes nothing, and the picture is handed back as it was.
+    hands[1].grip.pose.position = seen_at(0.0f, 0.0f, -0.5f);
+    CHECK(xr_without_hands(frame, hands).picture == frame.picture);
 }
 
 TEST_CASE("xr depth: off, or in a world of its own, the eyes are drawn as without it, in as many draws") {

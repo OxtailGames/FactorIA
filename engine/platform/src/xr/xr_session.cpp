@@ -440,6 +440,9 @@ public:
     Info info() const override {
         Info out = info_;
         if (binding_) binding_->describe(out);
+        // A runtime that refused since the start offers none.
+        out.environmentDepth = info_.environmentDepth && depth_.supported();
+        out.environmentDepthWithoutHands = info_.environmentDepthWithoutHands && depth_.supported();
         return out;
     }
 
