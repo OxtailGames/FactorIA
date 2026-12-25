@@ -11,6 +11,7 @@
 
 #include "fa/platform/real_sense.h"
 #include "gpu/device.h"
+#include "render_internal.h"
 #include "renderer_test_access.h"
 
 using namespace fa;
@@ -154,11 +155,13 @@ TEST_CASE("real depth: an edge lands where a turned camera with lopsided angles 
 TEST_CASE("real depth: a headset's own depth image hides virtual things, a layer for each eye") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
-    if (gpu::built_sokol_backend() == gpu::Backend::D3d11) {
-        MESSAGE("a headset's depth is read with OpenGL and Vulkan only: Direct3D 11 is skipped");
+    // The renderer records its frame in one list, which stays open between frames: the passes here go into it.
+    render::Gpu& renderer = *RendererTestAccess::gpu(g.renderer);
+    gpu::Device& device = renderer.device();
+    if (device.backend() == gpu::Backend::D3d11 || device.backend() == gpu::Backend::D3d12) {
+        MESSAGE("a headset's depth is read with OpenGL and Vulkan only: Direct3D is skipped");
         return;
     }
-    gpu::Device& device = *render::RendererTestAccess::device(g.renderer);
     // The runtime's array as it would hand it over: window depths of a projection from 0.1 m with no far plane, 1 m in
     // the left eye's layer and 3 m in the right's.
     gpu::ImageDesc desc;
@@ -185,12 +188,17 @@ TEST_CASE("real depth: a headset's own depth image hides virtual things, a layer
         pass.depthLoad = gpu::LoadAction::Clear;
         pass.depthStore = gpu::StoreAction::Store;
         pass.clearDepth = 1.0f - 0.1f / (layer == 0 ? 1.0f : 3.0f);
-        gpu::CommandList& list = device.begin_commands("measure");
+        gpu::CommandList& list = renderer.commands();
         list.begin_pass(pass);
         list.end_pass();
-        device.submit(list);
-        device.commit();
         device.destroy_view(view);
+    }
+    if (device.backend() == gpu::Backend::Vulkan) {  // a runtime hands it over ready to be sampled
+        gpu::NativeUse read;
+        read.image = owner;
+        read.state = gpu::NativeState::ShaderRead;
+        CHECK(renderer.commands().begin_native({&read, 1}).ok());
+        CHECK(renderer.commands().end_native().ok());
     }
     const gpu::NativeImage native = device.native_image(owner);
     gpu::ImageImport import;
