@@ -1,7 +1,8 @@
 # UI elements
 
 How the UI widgets (Panel, Button, Toggle, Slider, TextField, ScrollList, Interactable) move and animate, bars with a trailing segment (`UiMeter`) and numbers that count (`NumberCounter`). Layout, widgets
-and menus: [MENUS.md](MENUS.md); text: [TEXT.md](TEXT.md); the component fields: `docs/reference/components/ui.md` (repository only, not in the binary).
+and menus: [MENUS.md](MENUS.md); text: [TEXT.md](TEXT.md); widgets on a rectangle in the world: [UI_WORLD.md](UI_WORLD.md);
+the component fields: `docs/reference/components/ui.md` (repository only, not in the binary).
 
 ## Motion
 

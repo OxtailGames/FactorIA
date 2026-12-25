@@ -14,20 +14,20 @@ namespace fa {
 class TypeRegistry;
 
 struct WorldCanvas {
-    Vec2 size{0.8f, 0.6f};          // metres
+    Vec2 size{0.8f, 0.6f};           // metres
     float pixelsPerMetre = 1000.0f;  // 1000: a UI pixel is a millimetre
     float curve = 0.0f;              // radius in metres of the vertical cylinder it is bent on; 0 = flat
     bool doubleSided = false;
     bool onTop = false;  // drawn over the scene instead of hidden by it
     bool lit = false;
-    bool interactable = true;  // false: a display only, pointers and grabs go through it
+    bool interactable = true;    // false: a display only, pointers and grabs go through it
     float pokeDepth = 0.004f;    // a finger tip presses when it gets this far past the surface
     float pokeRelease = 0.012f;  // and lets go when it comes back this far in front of it
 };
 
 void register_world_canvas_components(TypeRegistry& registry);
 
-constexpr int kMaxCanvasSide = 4096;                       // pixels per side
+constexpr int kMaxCanvasSide = 4096;                        // pixels per side
 constexpr long long kMaxCanvasPixels = 16LL * 1024 * 1024;  // all the canvases of a scene together
 
 // The canvas `e` is laid out on: the nearest WorldCanvas ABOVE it (never its own), or none. Free when the world has no
@@ -47,14 +47,13 @@ Vec3 canvas_local_normal(const WorldCanvas& c, Vec2 px);
 std::optional<Vec3> canvas_world_point(const World& w, Entity canvas, Vec2 px);
 
 struct CanvasHit {
-    Vec2 px;               // canvas pixels
+    Vec2 px;                // canvas pixels
     float distance = 0.0f;  // world units along the ray
     bool front = true;      // false: the ray met the back of a doubleSided canvas
 };
 // Where the ray (origin, unit direction) meets the canvas, up to maxDistance. A canvas that is not doubleSided has no
 // back: the ray goes through it.
-std::optional<CanvasHit> canvas_raycast(const World& w, Entity canvas, Vec3 origin, Vec3 direction,
-                                        float maxDistance);
+std::optional<CanvasHit> canvas_raycast(const World& w, Entity canvas, Vec3 origin, Vec3 direction, float maxDistance);
 
 struct CanvasProbe {
     Vec2 px;              // canvas pixels of the nearest point of the surface

@@ -34,7 +34,8 @@ struct CanvasUi : fa_ui_test::Ui {
     std::vector<std::string> pointer_events() {
         std::vector<std::string> out;
         for (const GameEvent& e : w.events().game) {
-            std::string s = e.name + ":" + (e.data["id"].is_null() ? std::string("null") : e.data["id"].get<std::string>());
+            std::string s =
+                e.name + ":" + (e.data["id"].is_null() ? std::string("null") : e.data["id"].get<std::string>());
             if (e.data.contains("pointer")) s += "@" + e.data["pointer"].get<std::string>();
             if (e.data.contains("value")) s += "=" + e.data["value"].dump();
             out.push_back(s);
@@ -195,4 +196,16 @@ TEST_CASE("canvas ui: focus, navigation and modal panels stay on their surface")
     CHECK(ui_modal_panel(t.w) == kNullEntity);
     CHECK(ui_canvas_widget_at(t.w, t.canvas, {30, 30}) == kNullEntity);
     CHECK(ui_widget_at(t.w, t.design, {10, 10}) == hud);
+}
+
+TEST_CASE("canvas ui: a doubleSided canvas is not pressed from behind") {
+    CanvasUi t;
+    t.w.get<WorldCanvas>(t.canvas)->doubleSided = true;
+    t.on_canvas("b", {200, 130});
+    t.ui.set_canvas_ray([](Vec2 s) -> std::optional<UiCanvasRay> {
+        return UiCanvasRay{{(s.x - 250.0f) / 1000.0f, (150.0f - s.y) / 1000.0f, -1.0f}, {0, 0, 1}, 1.0e9f};
+    });
+    t.click({250, 150});
+    CHECK(t.pointer_events().empty());
+    CHECK(t.ui.mouse_canvas() == kNullEntity);
 }

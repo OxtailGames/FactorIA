@@ -367,6 +367,34 @@ TEST_CASE("xr stereo: the screen UI is on the eyes only as the origin's panel") 
     CHECK(differing(without, with) > 50);
 }
 
+TEST_CASE("xr stereo: a world canvas is in both eyes, by the eye's side, and hidden by what stands in front") {
+    const std::string canvas =
+        R"({"id":"canvas","components":{"Transform":{"position":[0,1.6,-1]},"WorldCanvas":{"size":[0.4,0.4]}},"children":[
+            {"id":"panel","components":{"UiElement":{"anchor":"center"},"Panel":{"size":[400,400],"color":"#ff2010"}}}]})";
+    for (const std::string& stereo : {std::string("auto"), std::string("twoPass")}) {
+        StereoGame game(player("", "", canvas), "{}", stereo);
+        STEREO_INIT(e, game);
+        headset(e);
+        Image left, right;
+        if (!eye_picture(e, 0, left) || !eye_picture(e, 1, right)) return;
+        const Blob l = red(left), r = red(right);
+        CHECK(l.pixels > 200);
+        CHECK(r.pixels > 200);
+        CHECK(l.x > r.x + 5);  // 1 m away: the left eye sees it further to the right
+        CHECK(e.renderer()->stats().uiCanvases == 1);
+        CHECK(e.renderer()->stats().uiCanvasRedraws == 0);  // one image, drawn once, shown to both eyes
+    }
+    const std::string wall =
+        R"(,{"id":"wall","components":{"Transform":{"position":[0,1.6,-0.8],"scale":[0.6,0.6,0.01]},
+            "MeshRenderer":{"mesh":"cube","color":"#2040ff","unlit":true}}})";
+    StereoGame game(player("", "", canvas + wall));
+    STEREO_INIT(e, game);
+    headset(e);
+    Image covered;
+    if (!eye_picture(e, 0, covered)) return;
+    CHECK(red(covered).pixels == 0);
+}
+
 TEST_CASE("xr stereo: the editor's view stays one until the scene plays") {
     StereoGame game(player("", "", card("card", "[0,1.6,-1]", 0.2f)));
     STEREO_INIT(e, game, true);

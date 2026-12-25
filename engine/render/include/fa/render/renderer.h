@@ -372,6 +372,9 @@ struct RenderStats {
     // magenta. A post material of PostProcess.customPasses that did not build, is not a "post" material or cannot be
     // drawn is here too, and its pass is skipped (the picture is drawn without it).
     std::vector<std::string> materialFallbacks;
+    // WorldCanvases of the frame (with their images and widgets gathered), and how many of them were drawn again because
+    // something in them changed. 0 and absent from to_json without any.
+    int uiCanvases = 0, uiCanvasRedraws = 0;
     // A frame of two eyes (set_stereo): "onePass" or "twoPass", and why. Both empty in a flat frame.
     std::string stereoPasses, stereoWhy;
     int stereoSamples = 0;  // the MSAA samples of the eyes' images (0 in a flat frame)

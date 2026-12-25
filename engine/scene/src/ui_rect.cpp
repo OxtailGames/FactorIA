@@ -140,9 +140,7 @@ Vec2 ui_design_size(const World& w, Entity e, Vec2 designSize) {
     return canvas ? canvas_pixels(*w.get<WorldCanvas>(canvas)) : designSize;
 }
 
-EdgeInsets ui_layout_insets(const World& w, Entity e) {
-    return canvas_of(w, e) ? EdgeInsets{} : ui_layout_insets(w);
-}
+EdgeInsets ui_layout_insets(const World& w, Entity e) { return canvas_of(w, e) ? EdgeInsets{} : ui_layout_insets(w); }
 
 Mat4 ui_surface_matrix(const World& w, Entity e, bool blended) {
     const Entity canvas = canvas_of(w, e);

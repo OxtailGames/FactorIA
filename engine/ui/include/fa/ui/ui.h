@@ -470,8 +470,7 @@ private:
     Entity mouseCanvas_;
     std::optional<UiCanvasPointer> mouse_canvas_pointer(const World& world, Vec2 screen, bool overScreenUi, bool down);
     void update_canvas_pointers(World& world, Input& input, Vec2 designSize, const VisualMeasure& measure,
-                                const std::vector<ui_detail::Item>& items,
-                                const std::optional<UiCanvasPointer>& mouse);
+                                const std::vector<ui_detail::Item>& items, const std::optional<UiCanvasPointer>& mouse);
     bool canvas_hovered(Entity e) const;
     bool canvas_held(Entity e) const;
     // A press that drags a slider, as the screen pointer does; ui.change carries the pointer's name.

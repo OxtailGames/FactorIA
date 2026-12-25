@@ -245,7 +245,8 @@ void apply_anchor(Mat4& m, Vec2 anchor, bool safeArea, const World& world, const
         anchor.x = 1.0f - anchor.x;
         m.at(3, 0) = -m.at(3, 0);
     }
-    const Vec2 a = anchor_point(anchor, safeArea, Vec2{float(f.targetW), float(f.targetH)}, world.safe_insets());
+    const Vec2 a = anchor_point(anchor, safeArea, Vec2{float(f.targetW), float(f.targetH)},
+                                f.canvas ? EdgeInsets{} : world.safe_insets());  // a canvas has no notch
     m.at(3, 0) += a.x;
     m.at(3, 1) += a.y;
 }
@@ -260,7 +261,7 @@ bool axis_aligned(const Mat4& m) {
 // anchor point (not scaled) is added: sizes, offsets and glyphs all grow, the anchor stays.
 Mat4 draw_matrix(const World& world, Entity e, bool screen) {
     return screen ? Mat4::scale({ui_scale_clamped(world.ui_scale()), ui_scale_clamped(world.ui_scale()), 1.0f}) *
-                        world.drawn_matrix(e)
+                        ui_surface_matrix(world, e, true)  // the drawn matrix; on a canvas, the chain below the canvas
                   : drawn_visual_matrix(world, e);
 }
 
@@ -287,7 +288,7 @@ bool turned_parent_matrix(const World& world, Entity e, const Frame& f, Vec2 anc
         anchor.x = 1.0f - anchor.x;
         sum.x = -sum.x;
     }
-    const Vec2 a = anchor_point(anchor, safeArea, ui_layout_screen(world, design), ui_layout_insets(world));
+    const Vec2 a = anchor_point(anchor, safeArea, ui_layout_screen(world, design), ui_layout_insets(world, e));
     Mat4 g4 = Mat4::identity();
     g4.at(0, 0) = g.a;
     g4.at(0, 1) = g.b;
@@ -1206,7 +1207,7 @@ void gather_tilemaps_and_text(World& world, Frame& f) {
         if (!entity_active(world, f, e) || t.text.empty() || t.color.a <= 0.0f || t.fontSize <= 0.0f) return;
         Color textTint = inherited_tint(world, f, e, t.space != RenderSpace::Screen);
         if (textTint.a <= 0.0f) return;
-        if (t.space == RenderSpace::Screen ? !f.wantScreen : !f.wantWorld) return;
+        if (t.space == RenderSpace::Screen ? !f.wantScreen || other_surface(world, e, f) : !f.wantWorld) return;
         if (t.space == RenderSpace::World && !f.mask.draws(world, e)) return;  // Camera.showTags / hideTags
         bool screen = t.space == RenderSpace::Screen;
         Mat4 m = draw_matrix(world, e, screen);
@@ -1374,7 +1375,7 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
             return;
         }
         const bool screen = s.space == RenderSpace::Screen;
-        if (screen ? !f.wantScreen : !f.wantWorld) return;
+        if (screen ? !f.wantScreen || other_surface(world, e, f) : !f.wantWorld) return;
         if (!screen && !f.mask.draws(world, e)) return;  // Camera.showTags / hideTags
         if (sl.state == State::Share && sl.donor != &f.world) {
             steps.push_back({e.index, -1});
@@ -1741,7 +1742,7 @@ void Scene2D::gather_shapes(World& world, Frame& f) {
         Slot& sl = slot_of(shapes_, world, e);
         if (sl.state == State::Skip) return;
         const bool screen = s.space == RenderSpace::Screen;
-        if (screen ? !f.wantScreen : !f.wantWorld) return;
+        if (screen ? !f.wantScreen || other_surface(world, e, f) : !f.wantWorld) return;
         if (!screen && !f.mask.draws(world, e)) return;  // Camera.showTags / hideTags
         QuadList& list = screen ? f.screen : f.world;
         if (sl.state == State::Share && sl.donor != &list) {

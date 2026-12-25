@@ -88,6 +88,10 @@ Json RenderStats::to_json() const {
              {"materialResolves", materialResolves},
              {"sortKeyFallbacks", sortKeyFallbacks},
              {"cpuMs", std::round(cpuMs * 1000.0) / 1000.0}};
+    if (uiCanvases > 0) {  // as above: a game without a WorldCanvas answers as before
+        out["uiCanvases"] = uiCanvases;
+        out["uiCanvasRedraws"] = uiCanvasRedraws;
+    }
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;
@@ -476,7 +480,7 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
         const bool mesh3d = feature_on(player_features(), Feature::Mesh3D);
         bool meshes = false;
         if (mesh3d) world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
-        if (mesh3d && world.any<GeometryCache>()) meshes = true;
+        if (mesh3d && (world.any<GeometryCache>() || world.any<WorldCanvas>())) meshes = true;
         const bool billboards =
             mesh3d &&
             world.any<Billboard>();  // M109: a sprite drawn as a mesh with an alpha cutout (the clip programs)
@@ -777,6 +781,7 @@ void Renderer::shutdown() {
         im.skyEnv.release();
         im.probes_release();
         im.hiz_release();
+        im.release_canvases();
         if (feature_on(player_features(), Feature::RayTracing)) {
             im.rtEffects.release(
                 im.gpu);  // the effects' shaders and images (the pass reads the scene's records buffer): before the scene's buffers go
@@ -2447,6 +2452,11 @@ void Renderer::Impl::render(World& world, float dt) {
         outputIdleFrames = 0;
     }
 
+    // The WorldCanvases (renderer_canvas.cpp): their images exist before the gathers and the scene of meshes. A world without
+    // any costs this one check.
+    std::vector<CanvasWork> canvasWork;
+    if (world.any<WorldCanvas>() || !canvases.empty()) canvasWork = prepare_canvases(world);
+    std::vector<Frame> canvasFrames;  // one per canvasWork, in order: its widgets, laid out in its pixels
     std::vector<Frame> frames(specs.size());
     std::vector<Frame> targetFrames;        // one per Camera.renderTarget, in targetCams order
     std::vector<std::set<int>> targetDeps;  // targetDeps[i]: the targets that the frame of target i shows
@@ -2483,6 +2493,26 @@ void Renderer::Impl::render(World& world, float dt) {
             if (fr.wantScreen) gather_ui(world, fr);
             scene2d.gather_particles(world, fr);
             gather_debug(*debug.impl(), fr);
+            add_on_top_canvases(world, fr, canvasWork);
+        }
+        canvasFrames.clear();
+        canvasFrames.reserve(canvasWork.size());
+        for (const CanvasWork& cw : canvasWork) {
+            Frame& fr = canvasFrames.emplace_back();
+            fr.cam = lastCams.front();
+            fr.wantWorld = false;
+            fr.wantScreen = screenItems;
+            setup(fr);
+            fr.canvas = cw.entity;
+            fr.targetW = cw.image->w;
+            fr.targetH = cw.image->h;
+            fr.screenScale = fr.renderScale = 1.0f;
+            if (!fr.wantScreen) continue;
+            Scene2D items;  // its own: nothing under a canvas is shared with a camera's gather
+            items.set_single_destination(true);
+            items.gather(world, fr);
+            gather_ui_canvas(world, fr);
+            items.gather_particles(world, fr);
         }
         // One job per CameraView the UI met: a world gather of its camera at the size of its rectangle.
         // One job per render target: a world gather of its camera at the size of its texture. Its own texture is the checker meanwhile.
@@ -2509,14 +2539,19 @@ void Renderer::Impl::render(World& world, float dt) {
                 fr.shadowKey = 0;
             }
             scene2d.gather_particles(world, fr);
+            add_on_top_canvases(world, fr, canvasWork);
             set_target_self({});
         }
         viewFrames.clear();
         std::size_t viewCount = 0;
         for (const Frame& main : frames) viewCount += main.views.size();
+        for (const Frame& canvas : canvasFrames) viewCount += canvas.views.size();
         viewFrames.reserve(viewCount);
-        for (const Frame& main : frames)
-            for (const ViewRequest& rq : main.views) {
+        std::vector<const std::vector<ViewRequest>*> requests;
+        for (const Frame& main : frames) requests.push_back(&main.views);
+        for (const Frame& canvas : canvasFrames) requests.push_back(&canvas.views);
+        for (const std::vector<ViewRequest>* views : requests)
+            for (const ViewRequest& rq : *views) {
                 bool seen = false;
                 for (const auto& v : viewFrames) seen = seen || v.first == rq.key;
                 if (seen) continue;
@@ -2541,6 +2576,7 @@ void Renderer::Impl::render(World& world, float dt) {
                     fr.shadowKey = 0;
                 }
                 scene2d.gather_particles(world, fr);
+                add_on_top_canvases(world, fr, canvasWork);
             }
         if (fonts->atlas_epoch() == atlasEpoch) break;
     }
@@ -2764,6 +2800,21 @@ void Renderer::Impl::render(World& world, float dt) {
     stats.views = int(viewFrames.size());
 
     const CameraInfo post = specs.front().cam;
+    // The canvases whose pictures changed, after the images they show and before the cameras that see them.
+    stats.uiCanvases = int(canvasFrames.size());
+    stats.uiCanvasRedraws = 0;
+    for (std::size_t i = 0; i < canvasFrames.size(); ++i) {
+        CanvasImage& ci = *canvasWork[i].image;
+        bool always = false;
+        const std::uint64_t hash = canvas_hash(canvasFrames[i], fonts->atlas_epoch(), always);
+        if (ci.drawn && !always && hash == ci.hash) continue;
+        ci.hash = hash;
+        std::vector<std::uint64_t> shows;
+        for (const ViewRequest& rq : canvasFrames[i].views) shows.push_back(rq.key);
+        for (const TargetCam& tc : targetCams) shows.push_back(tc.key);
+        plan_canvas(world, canvasFrames[i], ci, post, std::move(shows), int(i));
+        ++stats.uiCanvasRedraws;
+    }
     Frame eyeLeft, eyeRight;  // the gathered world, seen by each eye; they live until the graph has run
     if (twoEyes) {
         eyeLeft = frames[0];

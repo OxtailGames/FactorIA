@@ -67,7 +67,8 @@ bool UiSystem::canvas_held(Entity e) const {
 
 // The mouse is always a pointer while the game has a canvas, on one or not, so a button held from elsewhere never
 // presses what it is dragged onto.
-std::optional<UiCanvasPointer> UiSystem::mouse_canvas_pointer(const World& w, Vec2 screen, bool overScreenUi, bool down) {
+std::optional<UiCanvasPointer> UiSystem::mouse_canvas_pointer(const World& w, Vec2 screen, bool overScreenUi,
+                                                              bool down) {
     mouseCanvas_ = kNullEntity;
     if (!canvasRay_ || !w.any<WorldCanvas>()) return std::nullopt;
     UiCanvasPointer pointer;
@@ -91,7 +92,8 @@ std::optional<UiCanvasPointer> UiSystem::mouse_canvas_pointer(const World& w, Ve
         const WorldCanvas* c = w.get<WorldCanvas>(e);
         if (!c || !c->interactable || !w.active_in_hierarchy(e)) continue;
         const std::optional<CanvasHit> hit = canvas_raycast(w, e, ray->origin, ray->direction, 1.0e9f);
-        if (!hit || (!c->onTop && hit->distance > ray->blockedAt + kInFront)) continue;
+        // Only the front is pointed at: a doubleSided canvas seen from behind is a picture.
+        if (!hit || !hit->front || (!c->onTop && hit->distance > ray->blockedAt + kInFront)) continue;
         // What is drawn over the scene takes the pointer before what stands in it.
         if (pointer.canvas && (bestOnTop != c->onTop ? bestOnTop : bestDistance <= hit->distance)) continue;
         pointer.canvas = mouseCanvas_ = e;
@@ -195,8 +197,7 @@ void UiSystem::update_canvas_pointers(World& w, Input& in, Vec2 design, const Vi
             }
         }
         if (s.scrolling && on && w.alive(s.list))
-            if (ScrollList* list = w.get<ScrollList>(s.list))
-                list->scroll = s.scrollStart - (at.y - s.start.y) / scale;
+            if (ScrollList* list = w.get<ScrollList>(s.list)) list->scroll = s.scrollStart - (at.y - s.start.y) / scale;
 
         if (s.press) {
             if (const Item* held = find(s.press); held && on) drag_slider(w, *held, at, design, s.name);

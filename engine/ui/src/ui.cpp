@@ -577,15 +577,15 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     if (!focus_ && !focusCleared_) {
         for (const Item& it : ordered) {
             // A panel in the world never takes the focus by itself: the arrows would move in it while the game plays.
-            if (!it.interactable || it.canvas || !wants_auto_focus(w, it.e)) continue;  // out of scope: not interactable
+            if (!it.interactable || it.canvas || !wants_auto_focus(w, it.e))
+                continue;  // out of scope: not interactable
             set_focus(w, it.e);
             break;
         }
         // The panel's autoFocus widget is greyed out: the first interactable widget takes the focus instead.
         if (!focus_) {
             bool anyAuto = modal != kNullEntity;  // a modal keeps the focus inside whatever its widgets are
-            for (const Item& it : ordered)
-                anyAuto = anyAuto || (it.inScope && !it.canvas && wants_auto_focus(w, it.e));
+            for (const Item& it : ordered) anyAuto = anyAuto || (it.inScope && !it.canvas && wants_auto_focus(w, it.e));
             if (anyAuto)
                 for (const Item& it : ordered)
                     if (it.interactable && !it.canvas) {

@@ -1,0 +1,165 @@
+// WorldCanvas: UI widgets on a rectangle standing in the world, drawn from an image of its own that is made again only
+// when something in it changed. Geometry is checked with a panel of a flat colour in front of a perspective camera.
+#include "test_util.h"
+
+#include <cmath>
+
+#include "fa/scene/world_canvas.h"
+
+using namespace fa;
+using namespace fa::test;
+
+namespace {
+
+// Eyes 1 m in front of the origin, looking down -Z, 60 degrees: at z = 0 the 180 rows show 1.155 m (156 px a metre).
+Entity eyes(World& w, Vec3 pos = {0, 0, 1}) {
+    Entity e = make(w, "eyes", pos);
+    Camera& c = w.add<Camera>(e);
+    c.projection = Projection::Perspective;
+    c.fov = 60;
+    c.clearColor = Color{0.0f, 0.0f, 0.3f, 1};
+    return e;
+}
+
+// A canvas of 0.8 x 0.6 m at the origin with a panel filling `panel` of its 800 x 600 pixels.
+Entity canvas(World& w, Color color, Vec2 panel = {800, 600}, Entity* panelOut = nullptr) {
+    Entity e = make(w, "canvas");
+    w.add<WorldCanvas>(e);
+    Entity p = make(w, "panel");
+    w.set_parent(p, e);
+    Panel& box = w.add<Panel>(p);
+    box.size = panel;
+    box.anchor = {0.5f, 0.5f};
+    box.color = color;
+    if (panelOut) *panelOut = p;
+    return e;
+}
+
+bool is_red(const Color& c) {
+    return c.r > 0.7f && c.g < 0.25f && c.b < 0.25f;
+}
+bool is_green(const Color& c) {
+    return c.g > 0.5f && c.r < 0.3f;
+}
+
+const Color kRed{1, 0, 0, 1};
+
+}  // namespace
+
+TEST_CASE("world canvas render: a panel stands on its rectangle in the world, at its size in metres") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    eyes(w);
+    canvas(w, kRed);
+    const Image img = g.render(w);
+    CHECK(g.renderer.stats().uiCanvases == 1);
+    CHECK(g.renderer.stats().uiCanvasRedraws == 1);
+    CHECK(is_red(img.pixel(160, 90)));
+    // 0.8 m is 125 px wide (97..222) and 0.6 m is 94 px tall (43..137).
+    CHECK(is_red(img.pixel(100, 90)));
+    CHECK(is_red(img.pixel(219, 90)));
+    CHECK(is_red(img.pixel(160, 46)));
+    CHECK(is_red(img.pixel(160, 134)));
+    CHECK_FALSE(is_red(img.pixel(93, 90)));
+    CHECK_FALSE(is_red(img.pixel(227, 90)));
+    CHECK_FALSE(is_red(img.pixel(160, 39)));
+    CHECK_FALSE(is_red(img.pixel(160, 141)));
+}
+
+TEST_CASE("world canvas render: where the widgets do not draw, the world is seen through") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    eyes(w);
+    canvas(w, kRed, {400, 300});  // the middle quarter
+    const Image img = g.render(w);
+    CHECK(is_red(img.pixel(160, 90)));
+    CHECK_FALSE(is_red(img.pixel(105, 50)));
+    CHECK(img.pixel(105, 50).b > 0.2f);  // the camera's clear colour
+}
+
+TEST_CASE("world canvas render: hidden by what stands in front of it, unless it is drawn on top") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    eyes(w);
+    const Entity c = canvas(w, kRed);
+    const Entity wall = make(w, "wall", {0, 0, 0.3f});
+    w.get<Transform>(wall)->scale = {0.2f, 0.2f, 0.02f};
+    MeshRenderer& m = w.add<MeshRenderer>(wall);
+    m.mesh = "cube";
+    m.color = Color{0, 1, 0, 1};
+    m.unlit = true;
+    const Image hidden = g.render(w);
+    CHECK(is_green(hidden.pixel(160, 90)));
+    CHECK(is_red(hidden.pixel(105, 50)));
+    w.get<WorldCanvas>(c)->onTop = true;
+    const Image onTop = g.render(w);
+    CHECK(is_red(onTop.pixel(160, 90)));
+    CHECK(is_red(onTop.pixel(105, 50)));
+}
+
+TEST_CASE("world canvas render: an image is made again only when something in it changed") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    const Entity head = eyes(w);
+    Entity panel;
+    const Entity c = canvas(w, kRed, {800, 600}, &panel);
+    g.render(w);
+    for (int i = 0; i < 3; ++i) {
+        g.render(w);
+        CHECK(g.renderer.stats().uiCanvases == 1);
+        CHECK(g.renderer.stats().uiCanvasRedraws == 0);
+    }
+    // Moving the eyes or the canvas changes the picture of the world, not the canvas's own.
+    w.get<Transform>(head)->position = {0.1f, 0, 1.2f};
+    w.get<Transform>(c)->rotation = {0, 20, 0};
+    g.render(w);
+    CHECK(g.renderer.stats().uiCanvasRedraws == 0);
+    w.get<Panel>(panel)->color = Color{0, 1, 0, 1};
+    const Image changed = g.render(w);
+    CHECK(g.renderer.stats().uiCanvasRedraws == 1);
+    CHECK(is_green(changed.pixel(160, 90)));
+    g.render(w);
+    CHECK(g.renderer.stats().uiCanvasRedraws == 0);
+    // Without a canvas nothing of the feature is left in the frame.
+    w.destroy(c);
+    w.flush();
+    g.render(w);
+    CHECK(g.renderer.stats().uiCanvases == 0);
+}
+
+TEST_CASE("world canvas render: seen from behind only when it is double sided") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    eyes(w);
+    const Entity c = canvas(w, kRed);
+    w.get<Transform>(c)->rotation = {0, 180, 0};
+    CHECK_FALSE(is_red(g.render(w).pixel(160, 90)));
+    w.get<WorldCanvas>(c)->doubleSided = true;
+    CHECK(is_red(g.render(w).pixel(160, 90)));
+    w.get<WorldCanvas>(c)->onTop = true;
+    CHECK(is_red(g.render(w).pixel(160, 90)));
+    w.get<WorldCanvas>(c)->doubleSided = false;
+    CHECK_FALSE(is_red(g.render(w).pixel(160, 90)));
+}
+
+TEST_CASE("world canvas render: a curved canvas brings its sides towards the viewer") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    eyes(w);
+    const Entity c = canvas(w, kRed);
+    const Image flat = g.render(w);
+    w.get<WorldCanvas>(c)->curve = 0.5f;
+    const Image curved = g.render(w);
+    CHECK(is_red(curved.pixel(160, 90)));
+    // The arc of 0.8 m on a radius of 0.5 m: its ends are 0.359 m to the sides and 0.151 m nearer (0.849 m away), so
+    // they stand taller than the middle: 110 rows against 94.
+    CHECK_FALSE(is_red(flat.pixel(110, 40)));
+    CHECK(is_red(curved.pixel(100, 40)));
+    CHECK_FALSE(is_red(curved.pixel(160, 40)));
+}

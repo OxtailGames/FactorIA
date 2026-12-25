@@ -73,7 +73,8 @@ the same shadows, levels of detail and exposure.
 Not on the eyes:
 
 - The screen-space UI and HUD, unless `XROrigin.uiDistance` is above 0: then they are on a flat panel that many metres
-  in front of the origin, 1.2 times as wide as it is far. It stays there when the head turns.
+  in front of the origin, 1.2 times as wide as it is far. It stays there when the head turns. UI that stands somewhere
+  in the room, and that hands can point at and touch, is a `WorldCanvas` ([UI_WORLD.md](UI_WORLD.md)).
 - Depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur and sun shafts,
   because the two pictures would not agree. `XROrigin.screenEffects: true` draws them anyway.
 - Ray tracing and path tracing, occlusion culling (hierarchical, `Occluder`, portals and areas), upscalers, the display

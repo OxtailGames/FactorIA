@@ -1431,6 +1431,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, \"Many characters of one model\"). "
          "geometryCaches counts the entities that play a GeometryCache, geometryCacheVertices the vertices of the "
          "frames they hold and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. "
+         "uiCanvases counts the WorldCanvases drawn and uiCanvasRedraws those whose picture was drawn again this frame "
+         "because something in them changed (both absent without any). "
          "With a headset on, stereoPasses is \"onePass\" or \"twoPass\" (both eyes drawn together, or one after the "
          "other) and stereoWhy says why; stereoSamples is the samples per pixel of the eyes' images (\"xr\": "
          "{\"msaa\"}). triangles counts what both eyes rasterise. In one pass a draw call covers both, and meshes, "

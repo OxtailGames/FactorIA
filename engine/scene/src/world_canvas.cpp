@@ -87,8 +87,7 @@ std::optional<Vec3> canvas_world_point(const World& w, Entity canvas, Vec2 px) {
     return w.world_matrix(canvas).transform_point(canvas_local_point(*c, px));
 }
 
-std::optional<CanvasHit> canvas_raycast(const World& w, Entity canvas, Vec3 origin, Vec3 direction,
-                                        float maxDistance) {
+std::optional<CanvasHit> canvas_raycast(const World& w, Entity canvas, Vec3 origin, Vec3 direction, float maxDistance) {
     const WorldCanvas* c = w.get<WorldCanvas>(canvas);
     if (!c) return std::nullopt;
     const Mat4 inv = w.world_matrix(canvas).inverse();
@@ -177,9 +176,11 @@ float canvas_mip_level(float pixelsPerMetre, float distance, float fovDegrees, f
 void register_world_canvas_components(TypeRegistry& r) {
     r.add<WorldCanvas>(
          "WorldCanvas",
-         "A rectangle in the world that shows the UI widgets below this entity (Panel, Button, Slider, ...): a menu on a "
+         "A rectangle in the world that shows the UI widgets below this entity (Panel, Button, Slider, ...): a menu on "
+         "a "
          "wall, a watch, a computer screen. Its children are laid out in its pixels as screen UI is in the screen's "
-         "(position, anchor, Panel layout). Pointed at with the mouse, a controller's ray or a finger. docs/UI_WORLD.md.",
+         "(position, anchor, Panel layout). Pointed at with the mouse, a controller's ray or a finger. "
+         "docs/UI_WORLD.md.",
          "UI")
         .field("size", &WorldCanvas::size, "Width and height of the rectangle in metres (times Transform.scale).")
         .field("pixelsPerMetre", &WorldCanvas::pixelsPerMetre,
