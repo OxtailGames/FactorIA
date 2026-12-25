@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/platform/input.h"
 #include "fa/platform/net/hub.h"
 #include "fa/platform/net/transport.h"
@@ -19,6 +20,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/state_hash.h"
 #include "fa/scene/world.h"
+#include "fa/script/script.h"
 #include "fa_test_paths.h"
 #include "script_arena_env.h"
 #include "../src/net_internal.h"
@@ -488,6 +490,69 @@ TEST_CASE("net sync test: reading the machine's clock inside a step is an error 
     CHECK(out["scriptErrors"][0]["message"].get<std::string>().find("time.elapsed") != std::string::npos);
     // Outside a match the clock is there as always.
     CHECK(node.eval("Date.now() > 1000000 && new Date().getFullYear() > 2000 && performance.now() >= 0").get<bool>());
+    CHECK(node.eval("new Date().constructor === Date").get<bool>());
+    // The same error a second time: logged once, and still a failed test. So is the calendar.
+    CHECK_FALSE(sync_test(node, {{"steps", 20}})["ok"].get<bool>());
+    rig.project.write("scripts/fighter.js", "import { Behaviour, game } from \"factoria\";\n"
+                                            "export default class Day extends Behaviour {\n"
+                                            "  onFixedUpdate() { game.today(); }\n}\n");
+    node.engine.scripts().refresh_modules(true);
+    const Json day = sync_test(node, {{"steps", 20}});
+    REQUIRE(day["scriptErrors"].size() >= 1);
+    CHECK(day["scriptErrors"][0]["message"].get<std::string>().find("game.today()") != std::string::npos);
+}
+
+TEST_CASE("net sync test: a world with changes its file lacks is refused, and the time scale is given back") {
+    Rig rig(SessionMode::Rollback);
+    Node& node = *rig.server;
+    node.eval("time.scale = 0.5; input.rebind('fire', ['F'])");
+    const Json out = sync_test(node, {{"steps", 40}});
+    CHECK(out["ok"].get<bool>());
+    CHECK(node.eval("time.scale").get<double>() == doctest::Approx(0.5));
+    CHECK(node.eval("input.bindings('fire')") == Json::array({"F"}));
+    node.eval("world.spawn('mine')");
+    auto r = node.engine.commands().call("net.sync_test", Json::object({{"steps", 10}}));
+    CHECK_FALSE(r.ok);
+    CHECK(r.error.dump().find("scene.save") != std::string::npos);
+    CHECK(node.world().find_by_id("mine") != kNullEntity);
+    // Saved, the file holds it: the test runs and leaves it there.
+    REQUIRE(node.engine.commands().call("scene.save", Json::object()).ok);
+    CHECK(sync_test(node, {{"steps", 10}})["ok"].get<bool>());
+    CHECK(node.world().find_by_id("mine") != kNullEntity);
+}
+
+TEST_CASE("net match: time.scale starts at 1, and what a machine changes outside a step stays its own") {
+    Rig rig(SessionMode::Rollback);
+    rig.project.write("scripts/rules.js", std::string(kRules) + R"JS(
+import { input, world } from "factoria";
+const started = Rules.prototype.onStart;
+Rules.prototype.onStart = function () {
+  started.call(this);
+  input.onBack(() => { world.spawn("menu"); return true; });
+};
+)JS");
+    rig.otherMachine = [](Node& node) { node.eval("time.scale = 0.25"); };
+    Node& client = rig.connect(link_of(20, 0.0), 7);
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    rig.step(30);
+    CHECK(client.eval("time.scale").get<double>() == doctest::Approx(1.0));
+    // A rebind made outside the steps (a settings menu of this machine) is not undone by the next one.
+    client.eval("input.rebind('fire', ['F'])");
+    rig.step(10);
+    CHECK(client.eval("input.bindings('fire')") == Json::array({"F"}));
+    CHECK(rig.server->eval("input.bindings('fire')") == Json::array({"Space"}));
+    // A handler that runs on one machine and changes the world is told about.
+    const std::uint64_t before = log_last_seq();
+    client.engine.input().on_back();
+    rig.step(2);
+    int warnings = 0;
+    for (const LogEntry& e : recent_logs(4096, LogLevel::Warn, before))
+        if (e.message.find("outside the steps") != std::string::npos) ++warnings;
+    CHECK(warnings == 1);
+    // Leaving gives the machine its own time scale back.
+    REQUIRE(client.engine.commands().call("net.leave", Json::object()).ok);
+    client.engine.step(2);
+    CHECK(client.eval("time.scale").get<double>() == doctest::Approx(0.25));
 }
 
 TEST_CASE("net sync test: what it cannot run is refused") {

@@ -1,11 +1,13 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "fa/scene/serialize.h"
+#include "fa/scene/state_hash.h"
 #include "fa/scene/world.h"
 
 using namespace fa;
@@ -889,4 +891,18 @@ TEST_CASE("world: canonical slots give two worlds the same handles, whatever eac
     const auto second = handles(a);
     CHECK(second == handles(b));
     for (const std::uint64_t h : second) CHECK(std::find(first.begin(), first.end(), h) == first.end());
+}
+
+TEST_CASE("world: the portable state hash takes every NaN for the same one") {
+    // 0/0 sets the sign bit on x86 and not on ARM.
+    StateHashOptions options;
+    World a, b;
+    options.portable = &a;
+    a.create("e");
+    b.create("e");
+    a.add<Transform>(a.find_by_id("e")).position.x = std::numeric_limits<float>::quiet_NaN();
+    b.add<Transform>(b.find_by_id("e")).position.x = -std::numeric_limits<float>::quiet_NaN();
+    const std::uint64_t one = world_state_hash(a, options).hash;
+    options.portable = &b;
+    CHECK(world_state_hash(b, options).hash == one);
 }
