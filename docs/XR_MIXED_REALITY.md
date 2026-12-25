@@ -2,7 +2,8 @@
 
 A game in a headset can show the player's surroundings behind and inside its scene. Everything here has been tested only
 with the simulated runtime of the engine's tests and with `xr.simulate`: no headset and no headset browser has run it.
-Headsets in general: [XR.md](XR.md). How it is built: [design/XR.md](design/XR.md), "Seeing through".
+Headsets in general: [XR.md](XR.md). How it is built: design/XR.md, "Seeing through" (repository only,
+not in the binary).
 
 ## Passthrough
 

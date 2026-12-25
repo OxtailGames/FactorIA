@@ -7,6 +7,7 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 - ["In the browser"](#in-the-browser), at the end: the second provider, WebXR.
 
 - [docs/XR_INTERACTION.md](../XR_INTERACTION.md): the components for hands and moving (for users).
+- [docs/XR_MIXED_REALITY.md](../XR_MIXED_REALITY.md): passthrough and `RealSurface` (for users).
 
 ## Where it lives
 
