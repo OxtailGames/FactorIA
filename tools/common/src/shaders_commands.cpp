@@ -391,6 +391,38 @@ std::vector<ValidationIssue> shader_validation_issues(const ShaderCompileResult&
     return out;
 }
 
+// Whether the material snippet `shader` of the project reads the identifier `word`, as a whole word. Comments are left out (a
+// note that names the value is no use of it) and so are string literals (`#include "a//b.glsl"` holds no comment). A material
+// snippet has no #include of its own: the compiler does not resolve one, so only this file is read.
+bool snippet_reads(const std::string& projectDir, const std::string& shader, const std::string& word) {
+    const auto text = tooling_detail::read_file(stdfs::path(projectDir) / fs::path_from_utf8(shader));
+    if (!text) return false;
+    std::string code;
+    const std::string& src = *text;
+    for (std::size_t at = 0; at < src.size();) {
+        if (src[at] == '"') {
+            const std::size_t end = src.find_first_of("\"\n", at + 1);
+            at = end == std::string::npos ? src.size() : (src[end] == '"' ? end + 1 : end);
+            code += ' ';
+        } else if (src.compare(at, 2, "//") == 0) {
+            while (at < src.size() && src[at] != '\n') ++at;
+        } else if (src.compare(at, 2, "/*") == 0) {
+            const std::size_t end = src.find("*/", at + 2);
+            at = end == std::string::npos ? src.size() : end + 2;
+            code += ' ';
+        } else {
+            code += src[at++];
+        }
+    }
+    // the identifier by hand (no regex built per material)
+    const auto is_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    for (std::size_t at = code.find(word); at != std::string::npos; at = code.find(word, at + 1))
+        if ((at == 0 || !is_word(code[at - 1])) &&
+            (at + word.size() >= code.size() || !is_word(code[at + word.size()])))
+            return true;
+    return false;
+}
+
 void validate_materials(const std::string& projectDir, const SetupContext& context, ValidationReport& report) {
     const std::vector<std::string> materials = find_material_files(projectDir);
     if (materials.empty()) return;
@@ -404,45 +436,24 @@ void validate_materials(const std::string& projectDir, const SetupContext& conte
         // material without buffers it is always 0. One warning per material (this loop visits each once).
         const MaterialParse parsed = read_material(projectDir, path);
         const MaterialDef& material = parsed.material;
-        if (parsed.ok() && material.kind == "sprite" && material.buffers.empty() && !material.shader.empty()) {
-            if (auto text = tooling_detail::read_file(stdfs::path(projectDir) / fs::path_from_utf8(material.shader))) {
-                // The snippet without its comments (a note that names the value is no use of it) and without string
-                // literals (`#include "a//b.glsl"` holds no comment). A material snippet has no #include of its own:
-                // the compiler does not resolve one, so only this file is read.
-                std::string code;
-                const std::string& src = *text;
-                for (std::size_t at = 0; at < src.size();) {
-                    if (src[at] == '"') {
-                        const std::size_t end = src.find_first_of("\"\n", at + 1);
-                        at = end == std::string::npos ? src.size() : (src[end] == '"' ? end + 1 : end);
-                        code += ' ';
-                    } else if (src.compare(at, 2, "//") == 0) {
-                        while (at < src.size() && src[at] != '\n') ++at;
-                    } else if (src.compare(at, 2, "/*") == 0) {
-                        const std::size_t end = src.find("*/", at + 2);
-                        at = end == std::string::npos ? src.size() : end + 2;
-                        code += ' ';
-                    } else {
-                        code += src[at++];
-                    }
-                }
-                // the identifier by hand, as a whole word (no regex built per material)
-                const std::string word = "fa_instance_index";
-                const auto is_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
-                bool reads = false;
-                for (std::size_t at = code.find(word); at != std::string::npos && !reads; at = code.find(word, at + 1))
-                    reads = (at == 0 || !is_word(code[at - 1])) &&
-                            (at + word.size() >= code.size() || !is_word(code[at + word.size()]));
-                if (reads)
-                    report.warnings.push_back(
-                        {material.shader, "",
-                         "this sprite snippet reads fa_instance_index, but the material declares no buffers, so the "
-                         "value is always 0 (a Sprite draws its quad instances times only from compute buffers)",
-                         "Add \"buffers\" to " + path +
-                             " (docs/shaders/SHADERS_COMPUTE.md) and set Sprite.instances, or remove the use of "
-                             "fa_instance_index."});
-            }
-        }
+        if (parsed.ok() && material.kind == "sprite" && material.buffers.empty() && !material.shader.empty() &&
+            snippet_reads(projectDir, material.shader, "fa_instance_index"))
+            report.warnings.push_back(
+                {material.shader, "",
+                 "this sprite snippet reads fa_instance_index, but the material declares no buffers, so the "
+                 "value is always 0 (a Sprite draws its quad instances times only from compute buffers)",
+                 "Add \"buffers\" to " + path +
+                     " (docs/shaders/SHADERS_COMPUTE.md) and set Sprite.instances, or remove the use of "
+                     "fa_instance_index."});
+        // A mesh material's snippet is drawn twice per instance when a headset draws both eyes in one pass. A full shader
+        // and a material with buffers are drawn once per eye, so their gl_InstanceIndex is the instance.
+        if (parsed.ok() && material.kind == "mesh" && !material.full && material.buffers.empty() &&
+            !material.shader.empty() && snippet_reads(projectDir, material.shader, "gl_InstanceIndex"))
+            report.warnings.push_back(
+                {material.shader, "",
+                 "this mesh snippet reads gl_InstanceIndex, which counts two instances per object when a headset draws "
+                 "both eyes in one pass (2k the left eye's copy of object k, 2k + 1 the right eye's)",
+                 "Use fa_instance_index, the object's instance number in every picture (docs/SHADERS.md)."});
         auto result = compile_material(projectDir, path, options);
         if (!result.ok()) {
             const std::string state = material_snippet_state(projectDir, path);

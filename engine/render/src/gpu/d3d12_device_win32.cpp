@@ -521,6 +521,7 @@ Result<void> D3d12Device::init(const D3d12Options& options) {
 void D3d12Device::init_caps() {
     Features& f = features_;
     f.originTopLeft = true;
+    f.clipDistance = true;
     f.imageClampToBorder = true;
     f.mrtIndependentBlendState = true;
     f.mrtIndependentWriteMask = true;

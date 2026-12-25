@@ -270,6 +270,8 @@ struct RendererTestAccess {
     // blended with its history, how often a history was started, the format of the histories (sg_pixel_format as an
     // int), whether the renderer gave the effect up, and 8-bit histories as a GPU without half-float targets has.
     static int taa_images(Renderer& r);
+    // M124: whether the image of both eyes side by side (one pass) is held now.
+    static bool stereo_wide(Renderer& r);
     static bool taa_used_history(Renderer& r, Entity camera);
     static int taa_resets(Renderer& r);
     static int taa_format(Renderer& r);

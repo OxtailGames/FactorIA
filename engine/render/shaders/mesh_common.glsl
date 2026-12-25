@@ -292,7 +292,23 @@ layout(binding=0) uniform fa_mesh_vs_params {
                                 // that is not a part with the wind channel drawn by the engine's own program), 1 = the trunk level only, 2 = trunk, branches and leaves
     vec4 fa_wind_b;             // x = the gust amount 0..1 (SceneSettings.windGust), y = the gusts per second (SceneSettings.windGustFrequency), z = 1 for the
                                 // outline draw of a material with "outline" (FA_OUTLINE, fa_outline_hull), w not used
+    mat4 fa_view_proj_r;        // two eyes in one pass (M124, docs/design/XR.md): the right eye's view-projection; fa_view_proj is the left's
+    vec4 fa_stereo;             // x = 1: this draw is one pass for both eyes (every instance twice, parity = the eye), y..w not used
 };
+
+// Two eyes in one pass: the dialects that clip by gl_ClipDistance (Metal, D3D11, D3D12, Vulkan). GL, GLES3, WebGL2 and WebGPU draw
+// two passes, so their vertex stage is the plain one.
+#if !defined(SOKOL_GLSL) && !defined(SOKOL_WGSL)
+#define FA_STEREO_CLIP
+// The view-projection of the eye this vertex is drawn for, under the one name everything reads: in one pass the outline's hull
+// and a snippet's vertex() get the right eye's matrix for the right eye's copy. A full shader is drawn once per eye and keeps
+// the uniform itself (mesh_full_common.glsl undefines the name).
+mat4 fa_view_proj_eye() {
+    bool right = fa_stereo.x > 0.5 && (gl_InstanceIndex & 1) != 0;
+    return right ? fa_view_proj_r : fa_view_proj;
+}
+#define fa_view_proj fa_view_proj_eye()
+#endif
 
 // Retro 3D (M80.4): the clip-space position of a vertex snapped to a grid of screen pixels (the grid is fa_retro.x pixels high, fa_retro.x *
 // aspect wide); the position of a vertex behind the camera is left as it is. Free when fa_retro.x is 0.
@@ -314,7 +330,7 @@ vec2 fa_retro_uv_out(vec2 uv, vec4 p) {
 // MeshRenderer.instances GPU instances, so the model matrix is one value per draw, a uniform block (binding 6,
 // kMeshInstanceBaseUniform in fa/tooling/shaders.h), not the per-instance vertex buffer (which holds one matrix and would be
 // read past its end); vertex() finds its instance in fa_instance_index (0 .. instances - 1).
-#define fa_instance_index gl_InstanceIndex
+#define fa_instance_index (fa_stereo.x > 0.5 ? gl_InstanceIndex >> 1 : gl_InstanceIndex)
 #ifdef FA_BUFFER_INST
 layout(binding=6) uniform fa_inst_base {
     mat4 fa_base_model;
@@ -683,7 +699,7 @@ void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 
     fa_world_normal = v.world_normal;
     fa_world_tangent = v.world_tangent;
     fa_vertex_color = v.color;
-    vec4 clip = fa_view_proj * wp;
+    vec4 clip = fa_view_proj * wp;  // the eye's own in one pass (fa_view_proj_eye)
 #ifdef FA_OUTLINE
     if (fa_wind_b.z > 0.5) {
         vec3 pushed = v.world_pos;  // fog and lights keep the surface point (the hull is flat colour)
@@ -693,6 +709,18 @@ void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 
 #endif
     clip = fa_retro_snap(clip);
     fa_uv = fa_retro_uv_out(v.uv, clip);
+#ifdef FA_STEREO_CLIP
+    // The eye's clip volume squeezed into its half of the double-wide target. Only the edge at the middle needs a clip plane (the outer
+    // one is the viewport's): no pixel of one half ever takes a triangle of the other eye.
+    float inside = 1.0;
+    if (fa_stereo.x > 0.5) {
+        // Instance 2k is the left eye's copy of instance k, 2k + 1 the right eye's.
+        float side = (gl_InstanceIndex & 1) != 0 ? 1.0 : -1.0;
+        inside = clip.w + side * clip.x;
+        clip.x = 0.5 * clip.x + 0.5 * side * clip.w;
+    }
+    gl_ClipDistance[0] = inside;
+#endif
     gl_Position = clip;
 }
 @end
@@ -893,7 +921,14 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
     vec4 fa_weather3;           // the roof map of the weather look (internal, M109; fa_shelter): x = the first texel of its region of the light data texture, -1 = none, yz = the lowest cell of its window (x, z), w unused
     vec4 fa_weather4;           // the world origin the puddles and the ripples are placed by (internal, M109; fa_weather_origin): xy = the x and z of World::origin() in whole metres modulo 1280, 0 at the origin
+    vec4 fa_camera_pos_r;       // two eyes in one pass (M124): the right eye's position (fa_camera_pos is the left's)
+    vec4 fa_stereo_px;          // x = the first pixel column of the right eye's half (0 = not one pass), y..w not used
 };
+
+// The eye of this pixel in one pass (M124): every read of the camera below takes its eye's position, and every pattern that is a
+// function of the pixel starts again at the right eye's half, so both halves dither as two separate pictures do.
+#define fa_camera_pos (fa_stereo_px.x > 0.0 && gl_FragCoord.x >= fa_stereo_px.x ? fa_camera_pos_r : fa_camera_pos)
+#define FA_FRAG_XY (gl_FragCoord.xy - vec2(gl_FragCoord.x >= fa_stereo_px.x ? fa_stereo_px.x : 0.0, 0.0))
 
 // The texture LOD bias of the frame (M76-P4b, docs/UPSCALING.md "Texture mip bias"): negative while the temporal upscaler or the temporal
 // antialiasing accumulates jittered frames, so the textures keep the detail of the accumulated picture; 0 everywhere else (an image drawn
@@ -923,7 +958,7 @@ in vec4 fa_vertex_color;
 #if defined(FA_LOD_DITHER) || defined(FA_ALPHA_CLIP)
 // The ordered pattern (interleaved gradient noise of the pixel, 0..1): stable in screen space, so a temporal resolve keeps it.
 float fa_dither_noise() {
-    highp float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    highp float n = fract(52.9829189 * fract(dot(FA_FRAG_XY, vec2(0.06711056, 0.00583715))));
     return n;
 }
 
@@ -1020,7 +1055,7 @@ vec3 fa_retro_depth(vec3 c) {
     c = clamp(c, 0.0, 1.0);
     if (fa_retro.z > 0.5) { c = fa_linear_to_srgb(c); }
     float levels = exp2(fa_retro.x) - 1.0;
-    float t = fa_retro.y > 0.5 ? fa_bayer4(gl_FragCoord.xy) : 0.5;
+    float t = fa_retro.y > 0.5 ? fa_bayer4(FA_FRAG_XY) : 0.5;
     c = floor(c * levels + t) / levels;
     if (fa_retro.z > 0.5) { c = fa_srgb_to_linear(c); }
     return c;

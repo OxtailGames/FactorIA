@@ -1294,6 +1294,29 @@ TEST_CASE("sprite material: validate compiles it next to the mesh materials") {
     CHECK(err->message.find("line 2") != std::string::npos);
 }
 
+// M124: one pass of a headset draws every instance twice, so gl_InstanceIndex is not the object's number there.
+TEST_CASE("mesh material: validate warns about gl_InstanceIndex in the snippet, and fa_instance_index is quiet") {
+    Project p;
+    FakeShdc shdc;
+    const auto warnings = [&](const std::string& snippet) {
+        p.write("shaders/gem.surface.glsl", snippet);
+        ValidationReport report;
+        validate_materials(p.str(), shdc.context(p.str()), report);
+        int count = 0;
+        for (const auto& w : report.warnings)
+            if (w.message.find("gl_InstanceIndex") != std::string::npos) {
+                CHECK(w.file == "shaders/gem.surface.glsl");
+                CHECK(w.hint.find("fa_instance_index") != std::string::npos);
+                ++count;
+            }
+        return count;
+    };
+    const std::string snippet = kGemSnippet;
+    CHECK(warnings(snippet) == 0);
+    CHECK(warnings(snippet + "\nfloat k() { return float(gl_InstanceIndex); }\n") == 1);
+    CHECK(warnings(snippet + "\n// gl_InstanceIndex\nfloat k() { return float(fa_instance_index); }\n") == 0);
+}
+
 TEST_CASE(
     "sky material: the generator includes sky_common.glsl, takes views and samplers from 0 and lists the sky program") {
     Project p;

@@ -289,8 +289,81 @@ level or cascade differs between the eyes. Billboards face it too.
 | Upscalers, frame generation, display screen (`render.screen`), dynamic resolution | off |
 | Screen-space UI and HUD | the window, and the panel when `XROrigin.uiDistance` is above 0 |
 
+"Per eye" above is how two passes draw. With one pass (next section) the main pass is made once for both.
+
 SSAO rebuilds view positions from the depth, so it takes the frustum's lean (`SsaoCamera::leanX/leanY`); a new effect
 that does the same must too.
+
+### One pass for both eyes
+
+The meshes, the sky and the world's 2D items go into one image twice as wide as an eye (`stereoWide`): each mesh draw
+has twice the instances and the eye is `gl_InstanceIndex & 1`. No shader variant is added: every mesh program takes a
+switch (`fa_stereo.x`) that is 0 in a flat or two-pass picture. In the vertex stage (`fa_shade_vertex`,
+`mesh_common.glsl`) the clip-space x is halved and moved into the eye's half, and `gl_ClipDistance[0]` cuts the
+triangle at the middle line, so no pixel of one half ever receives the other eye's triangle. The camera block holds
+both eyes (`fa_view_proj`, `fa_view_proj_r`, `fa_camera_pos`, `fa_camera_pos_r`); the pixel shader picks its eye by
+its column. The instance buffer is the culled one with every record twice, and so are the material params of the
+instances.
+
+| Backend | Technique | State |
+|---|---|---|
+| Metal | instanced double-wide, `[[clip_distance]]` | built and run |
+| Direct3D 11 | instanced double-wide, `SV_ClipDistance` | written, never run |
+| Direct3D 12 | instanced double-wide, `SV_ClipDistance` | written, never run |
+| Vulkan | instanced double-wide, `shaderClipDistance` | written, never run |
+| OpenGL, GLES3, WebGL2 | two passes | |
+| Multiview (Vulkan) | not used: the shader compiler and the pipeline layer have no view mask | |
+
+Drawn once per half of the wide image instead (two viewports, the same draw list): full-shader materials and meshes
+from a mesh buffer (their vertex stage is their own), the sky, the sprites, texts and particles of the world and the
+debug lines. What follows the main pass (bloom, fog of the post chain, colour filter) runs per eye on the half copied
+back to the eye's size, so no effect can read across the seam.
+
+A picture is drawn in two passes, and says why in `renderStats.stereoWhy` and `xr.info`, when `xr.stereo` is
+`twoPass`, the backend has no clip distances, the camera draws no world or does not clear all of the picture, a depth
+prepass is drawn, an eye is under water or sees the sun of `sunShaftsEnabled`, a material or a 2D shader reads the picture behind it, a sprite outline needs
+a coverage pass, a debug view is on, or the wide image is above the largest texture or cannot be made
+(`Impl::one_pass_block`).
+
+The first eye's job plans for both: the second one gathers nothing, and plans no environment (it has no lights, so it
+would key another one and evict the first's). What is each camera's own is asked for both eyes (underwater). The wide
+image is kept for 60 frames of two passes, then freed.
+
+In the vertex stage `fa_view_proj` is the matrix of the eye the instance belongs to (`fa_view_proj_eye`), so the
+outline's hull and a snippet's `vertex()` are right in both. A device without `shaderClipDistance` (Vulkan) draws two
+passes, and its shader modules are made without the clip distance (`strip_clip_distance`).
+
+### MSAA
+
+`"xr": {"msaa"}` is the sample count of the game target (and of `stereoWide`) while two eyes are drawn
+(`Impl::game_samples`); pipelines are keyed by the format of the pass, so no other image changes. The multisampled
+samples resolve inside the main pass and are not stored; the resolved image is then copied into the eye's image
+(`eye-copy`), so the headset's swapchain is not the resolve attachment itself. `drop_depth_effects` takes the
+`PostProcess` effects that read the depth off the eyes' post stacks, so those do not cost an MSAA picture its one pass.
+The rest of what needs a depth prepass or reads the picture (water, glass, contact shadows, subsurface scattering,
+volumetric fog) is drawn, in two passes.
+
+### Cost, and what `auto` picks
+
+`auto` draws one pass whenever the backend and the frame can. The rule does not look at the scene: one pass always
+records less on the CPU, and the engine cannot tell from a frame whether the CPU or the GPU limits it on a backend
+with no GPU timer. It costs the GPU one more copy of each eye (its half of `stereoWide`). Measured on an Apple M5
+(Metal, Release, 1440x1584 per eye, two example scenes whose frame time the GPU sets; frame = wall time per redraw
+with no readback, CPU = process CPU time of the same redraws):
+
+| Scene | Picture | Frame ms | CPU ms | Draws |
+|---|---|---|---|---|
+| gem-roller | flat (one camera) | 2.31 | 0.49 | 18 |
+| | two passes | 2.58 to 2.66 | 1.12 to 1.14 | 27 |
+| | one pass | 2.67 to 2.83 | 0.73 to 1.01 | 19 |
+| | one pass, MSAA 4x | 3.28 | 1.05 | 19 |
+| larkspur-lodge (ground) | flat (one camera) | 11.21 | 1.60 | 199 |
+| | two passes | 14.16 to 14.51 | 2.56 to 2.74 | 399 |
+| | one pass | 14.46 to 14.62 | 1.85 to 1.86 | 267 |
+| | one pass, MSAA 4x | 17.38 | 1.98 | 267 |
+
+So on this machine one pass is not faster in frame time (2 to 5 % slower, the copy) and takes 10 to 35 % less CPU
+than two passes. No headset GPU has been measured.
 
 Not built or not checked:
 
@@ -302,7 +375,9 @@ Not built or not checked:
   the headset.
 - Android has no images yet: the runtime's OpenGL ES and Vulkan paths there are not wired.
 - Only the head camera is drawn in the eyes: split screen and other cameras with a viewport are not.
-- No single pass for both eyes (multiview or instanced stereo): the draw calls of an eye's passes are made twice.
+- One pass has run on Metal only: it is written for Direct3D 11, Direct3D 12 and Vulkan and has never run there.
+- One pass shares the main pass only: a camera with a depth prepass (ambient occlusion, reflections, TAA, motion
+  vectors, GI2D), a material that reads the picture behind it or a 2D shader that reads the scene draws two passes.
 - The design size (queries, input, the layout of screen items) stays the window's.
 - The engine has no planar mirror. A game's own, rendered from the head camera into a texture, is the same in both eyes.
 - Losing the graphics device while two eyes are drawn has no test. The two-eye tests have run on Metal only.

@@ -111,7 +111,7 @@ void Renderer::Impl::create_targets(int w, int h, bool settle) {
         make_game_targets();
         if (refused()) continue;
         FA_WARN("render", "The GPU cannot make the {}x{} game target in {}{}, but can in {}: the game is drawn in {}{}",
-                physW, physH, pixel_format_name(firstFormat), gpu.sample_count() > 1 ? " with multisampling" : "",
+                physW, physH, pixel_format_name(firstFormat), game_samples() > 1 ? " with multisampling" : "",
                 pixel_format_name(gpu.scene_format()), pixel_format_name(gpu.scene_format()),
                 gpu.scene_is_float()
                     ? ""
@@ -198,16 +198,33 @@ void Renderer::Impl::update_editor_copy() {
     cl.end_pass();
 }
 
+int Renderer::Impl::game_samples() {
+    const int base = gpu.sample_count();
+    if (!player_features().has(Feature::XR) || !stereoView || stereoView->samples <= base) return base;
+    if (!gpu.device().pixel_format_caps(gpu.scene_format()).msaa) {
+        if (!warnedStereoSamples) {
+            warnedStereoSamples = true;
+            FA_WARN("render",
+                    "Two eyes: this GPU cannot multisample the {} of the scene, so the eyes are drawn with 1 sample "
+                    "instead of {} (\"xr\": {{\"msaa\"}}).",
+                    pixel_format_name(gpu.scene_format()), stereoView->samples);
+        }
+        return base;
+    }
+    return stereoView->samples;
+}
+
 void Renderer::Impl::make_game_targets() {
     TargetDesc d;
     d.label = "game";
     d.width = physW;
     d.height = physH;
     d.colorFormat = gpu.scene_format();
-    d.samples = gpu.sample_count();
+    d.samples = game_samples();
     d.resolveAsColor = true;  // PostProcess bloom adds its glow to the resolved image
     d.depthFormat = kSceneDepthFormat;
     gameTarget = make_target(gpu.device(), d);
+    gpu.set_scene_samples(gameTarget.samples);
 }
 
 bool Renderer::Impl::game_targets_valid() const { return gameTarget.valid(gpu.device()); }
@@ -619,7 +636,7 @@ bool Renderer::Impl::ensure_hud_target() {
     d.width = physW;
     d.height = physH;
     d.colorFormat = gpu.display_format();
-    d.samples = gpu.sample_count();
+    d.samples = game_samples();
     d.depthFormat = kSceneDepthFormat;
     hudTarget = make_target(gpu.device(), d);
     if (!hudTarget.valid(gpu.device())) {

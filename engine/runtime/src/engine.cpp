@@ -858,6 +858,10 @@ void Engine::Impl::sync_stereo() {
     view.nearClip = settings->nearClip * scale;
     view.farClip = settings->farClip * scale;
     view.screenEffects = settings->screenEffects;
+    view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
+                  : project.xr.stereo == "onePass" ? render::StereoPasses::One
+                                                   : render::StereoPasses::Auto;
+    view.samples = project.xr.msaa;
     if (settings->uiDistance > 0.0f) {
         const float height = settings->space == XrSpace::Local ? 0.0f : settings->heightWithoutFloor;
         view.hasPanel = true;

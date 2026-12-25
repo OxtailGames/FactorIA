@@ -987,6 +987,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     e.samplerAnisotropy = q.samplerAnisotropy;
     e.independentBlend = q.independentBlend;
     e.dualSrcBlend = q.dualSrcBlend;
+    e.shaderClipDistance = q.shaderClipDistance;
     e.depthBiasClamp = q.depthBiasClamp;
     e.imageCubeArray = q.imageCubeArray;
     e.shaderStorageImageReadWithoutFormat = q.shaderStorageImageReadWithoutFormat;
@@ -1002,6 +1003,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     features_.mrtIndependentBlendState = q.independentBlend == VK_TRUE;
     features_.mrtIndependentWriteMask = q.independentBlend == VK_TRUE;
     features_.dualSourceBlending = q.dualSrcBlend == VK_TRUE;
+    features_.clipDistance = q.shaderClipDistance == VK_TRUE;
 
     // The queues of each family: as many as its highest index needs (the async compute queue may be the graphics
     // family's second).

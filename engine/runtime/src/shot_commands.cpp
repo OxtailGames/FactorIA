@@ -1232,7 +1232,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "render.supports "
          "{\"feature\":\"floatTargets\"}" FA_COMMAND_DETAILS
          "`kind` is capability (a fact of the GPU: floatTargets, r11g11b10, sampledDepth, computeShaders, "
-         "float32Targets), engine "
+         "float32Targets, singlePassStereo), engine "
          "(linearColor, hdrOutput, and the lighting rows of M73: clusteredLights, areaLights, lightCookies, "
          "iesProfiles, "
          "cascadedShadows, pointShadows, spotShadows, contactShadows, environmentMap, reflectionProbes, physicalSky, "
@@ -1272,7 +1272,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "this "
          "GPU reports (the Terrain's heightmap, layers, splat maps and holes must fit them).",
          parse_schema(R"({"type":"object","properties":{
-               "feature":{"type":"string","description":"One feature name (floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets, linearColor, hdrOutput, a lighting feature of M73 such as cascadedShadows, or a post effect such as bloom or ssao). Omitted: every feature."}}})"),
+               "feature":{"type":"string","description":"One feature name (floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets, singlePassStereo, linearColor, hdrOutput, a lighting feature of M73 such as cascadedShadows, or a post effect such as bloom or ssao). Omitted: every feature."}}})"),
          true, "game"},
         [&I](const Json& a) {
             check_args_known(a, {"feature"}, "render.supports");

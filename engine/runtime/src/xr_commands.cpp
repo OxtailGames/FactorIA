@@ -6,6 +6,7 @@
 
 #include "engine_impl.h"
 #include "fa/platform/xr.h"
+#include "fa/render/renderer.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_origin.h"
 #include "xr_play.h"
@@ -105,6 +106,13 @@ Json session_json(Engine::Impl& I) {
     }
     add_scene(out, I.world);
     if (play) out["stereo"] = I.renderer && I.renderer->stereo();
+    if (play && I.renderer && I.renderer->stereo()) {
+        const RenderStats st = I.renderer->stats(false);
+        if (!st.stereoPasses.empty()) {  // "onePass" or "twoPass", and why: the last picture's (docs/design/XR.md)
+            out["stereoPasses"] = st.stereoPasses;
+            out["stereoWhy"] = st.stereoWhy;
+        }
+    }
     return out;
 }
 
@@ -134,6 +142,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "answers {headset, replay: true, state} of the recording and asks no runtime; xr.start then succeeds only if "
          "the recording has a headset, and xr.stop, xr.recenter and xr.simulate change nothing. "
          "`stereo` (with a headset on): the last picture was drawn in two eyes; game.screenshot {\"eye\"} shows them. "
+         "`stereoPasses` then says whether both were drawn in one pass (\"onePass\") or one after the other "
+         "(\"twoPass\") and `stereoWhy` why (factoria.json \"xr\": {\"stereo\"}). "
          "`images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of "
          "each eye's images and how many there are; absent in the editor, in a run with no window and on Metal, "
          "OpenGL ES and the web. A real session has been tried only with the simulated runtime of its tests. See "

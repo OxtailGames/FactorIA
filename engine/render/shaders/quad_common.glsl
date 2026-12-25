@@ -253,12 +253,14 @@ layout(binding=1) uniform quad_fs_params {
     vec4 fog_b;                // x = fogStart, y = height density, z = height base (world y), w = height falloff
     vec4 fog_c;                // xyz = the camera's forward axis, w = 1 for an orthographic camera
     vec4 fog_eye;              // xyz = the camera's world position
-    // For the snippets of sprite materials (the engine's own programs never read them): zero in a program without a material.
+    // For the snippets of sprite materials: zero in a program without a material, but for fa_target.w, which the engine's
+    // gradient grain reads as well.
     vec4 fa_time;              // x = seconds of game time since the scene started
     vec4 fa_weather;           // the weather (M109): x = wetness, y = snow cover, z = lightning flash, w = puddles
     vec4 fa_weather2;          // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
     vec4 fa_target;            // xy = 1 / the size of the render target in pixels, z = 1 when render targets have their origin at the
-                               // bottom (OpenGL), which flips screen_uv.y so that it runs down on every backend
+                               // bottom (OpenGL), which flips screen_uv.y so that it runs down on every backend; w = the left edge
+                               // in pixels of the eye's half when one pass draws both eyes (M124), else 0
     // M74 (docs/rendering/RENDERING_2D_EMISSION.md). The emission, rim light and cookies of the quads; all 0 for a batch without them.
     vec4 fx_emit;              // rgb = the HDR light the item gives out, added after the lighting; w = 0 none, 1 = no emissive map,
                                //     2, 3, 4 = the emissive map, decoded with fa_tex_fix mode w - 2
@@ -277,6 +279,9 @@ layout(binding=1) uniform quad_fs_params {
     vec4 gi_xf;
     vec4 gi_p;
 };
+// The pixel within the eye's own picture: in one pass (M124) the right eye's columns start at fa_target.w. Every pattern tied
+// to the screen reads this (the grain below, a sprite snippet's), as on a mesh (mesh_common.glsl).
+#define FA_FRAG_XY (gl_FragCoord.xy - vec2(fa_target.w, 0.0))
 @end
 
 @block fa_quad_fs_common
@@ -319,7 +324,7 @@ vec2 fa_world_to_uv(vec3 world) {
 
 // The screen position of the fragment as the snippet sees it: 0..1 over the render target, y running down on every backend.
 vec2 fa_screen_uv() {
-    vec2 p = gl_FragCoord.xy * fa_target.xy;
+    vec2 p = (gl_FragCoord.xy - vec2(fa_target.w, 0.0)) * fa_target.xy;
     return vec2(p.x, mix(p.y, 1.0 - p.y, fa_target.z));
 }
 
@@ -532,7 +537,7 @@ vec4 shape_color() {
     c.a *= cov;
     if (graded || soft > 0.0) {
         // Interleaved gradient noise, +-0.5/255: breaks the 8-bit steps of a slow gradient or a wide soft edge into fine grain.
-        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+        float n = fract(52.9829189 * fract(dot(FA_FRAG_XY, vec2(0.06711056, 0.00583715)))) - 0.5;  // the eye's own column
         // The grain is added in the display's encoding: that is where its 8-bit steps are.
         if (xform.x > 0.5) {
             c.rgb = fa_srgb_to_linear(fa_linear_to_srgb(c.rgb) + n / 255.0);

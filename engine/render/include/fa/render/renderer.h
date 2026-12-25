@@ -372,6 +372,9 @@ struct RenderStats {
     // magenta. A post material of PostProcess.customPasses that did not build, is not a "post" material or cannot be
     // drawn is here too, and its pass is skipped (the picture is drawn without it).
     std::vector<std::string> materialFallbacks;
+    // A frame of two eyes (set_stereo): "onePass" or "twoPass", and why. Both empty in a flat frame.
+    std::string stereoPasses, stereoWhy;
+    int stereoSamples = 0;  // the MSAA samples of the eyes' images (0 in a flat frame)
     // How many times, since the renderer was made, the 3D scene it builds (one per frame, and one per capture_world of an
     // entity's subtree) had more distinct meshes, textures, materials or pipelines than a sort key holds, so its opaque meshes
     // were sorted by the slower comparator instead. The picture is the same; 0 is normal. Unlike the other counters this one is
@@ -445,6 +448,11 @@ int debug_draw_bones(DebugDraw& draw, const World& world, Entity root, Color col
 
 // ---- Two eyes (XR; docs/design/XR.md) -----------------------------------------------------------------------------------------
 namespace render {
+// How the two eyes are drawn (docs/design/XR.md, "One pass for both eyes"). Auto and One draw both in one pass wherever the
+// backend and the camera allow it, else in two; Two always draws them one after the other. RenderStats says which one a frame
+// used and why.
+enum class StereoPasses { Auto, One, Two };
+
 // One eye of a stereo frame, seen from the head camera: the offset in the camera's own axes (x right, y up, z back), in world
 // units; the turn from the camera; and the lens, four angles from the view axis in radians (`left` and `down` negative).
 struct StereoEye {
@@ -466,6 +474,9 @@ struct StereoView {
     // shape. To world space.
     Mat4 panel;
     bool screenEffects = false;  // keep the post effects that are off in two eyes (design/XR.md)
+    StereoPasses passes = StereoPasses::Auto;
+    // MSAA of the eyes' images, 1, 2 or 4. Above 1 the post effects that read the depth of the scene are not drawn.
+    int samples = 1;
 };
 }  // namespace render
 

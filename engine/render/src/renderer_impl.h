@@ -27,6 +27,7 @@
 #include "fa/core/strings.h"
 #include "fa/core/load_trace.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/core/profiler.h"
 #include "fa/scene/text_fit.h"
@@ -1122,13 +1123,32 @@ struct Renderer::Impl {
         CameraInfo head;                 // as build_camera made it
         CameraInfo cull;                 // one frustum that holds both eyes: the gather and the shadows use it
         std::array<CameraInfo, 2> eyes;  // eyes[0] is also the camera whose bloom and colour filter the frame gets
+        // Both eyes in one pass (decided by the first eye's job): its main pass draws them side by side into stereoWide, and
+        // each eye's job takes its half from there before its own effects, which so never read across the middle.
+        bool onePass = false;
     };
     std::optional<StereoFrame> stereoFrame;  // this frame's, while it draws two eyes
     std::array<Target, 2> eyeImage;          // what each eye shows, display values
-    Target mirrorImage;                      // what the window shows in a stereo frame
-    bool eyesDrawn = false;                  // eyeImage holds pictures
-    std::uint64_t eyesSerial = 0;            // grows with each frame drawn in two eyes (RendererDeviceAccess)
-    bool mirrorActive = false;               // the finished picture of the frame is mirrorImage
+    Target stereoWide;  // one pass: the scene of both eyes side by side, as the game target but twice as wide
+    static constexpr int kStereoWideIdleFrames = 60;  // two-eye frames without one pass before stereoWide is freed
+    int stereoWideIdle = 0;
+    // This frame draws both eyes in one pass. A build without XR folds it to false and drops what only one pass reaches.
+    bool one_pass_frame() const { return player_features().has(Feature::XR) && stereoFrame && stereoFrame->onePass; }
+    bool warnedStereoPerEye = false;  // one note: a material that one pass draws once per eye
+    bool warnedStereoSamples = false, warnedStereoEffects = false;  // one note each about "xr": {"msaa"}
+    // The samples of the game target: the renderer's own, or the eyes' MSAA where the GPU can multisample the scene.
+    int game_samples();
+    void drop_depth_effects(PostStack& stack);
+    // Why the eyes of the first eye's job `ctx` cannot share a pass ("" = they can; then stereoWide is made).
+    std::string one_pass_block(const DrawContext& ctx, const World& world);
+    // The instance data of the job with every instance twice in a row, the eye the parity of the instance.
+    void upload_stereo_instances(DrawContext& ctx);
+    // The half of stereoWide that is eye `eye`'s, over the whole game target.
+    void split_eye(int eye);
+    Target mirrorImage;            // what the window shows in a stereo frame
+    bool eyesDrawn = false;        // eyeImage holds pictures
+    std::uint64_t eyesSerial = 0;  // grows with each frame drawn in two eyes (RendererDeviceAccess)
+    bool mirrorActive = false;     // the finished picture of the frame is mirrorImage
     bool warnedStereoHead = false;
     struct StereoExposure {  // the first eye's adapted exposure, used by both
         AutoExposure* exposure = nullptr;
@@ -1389,6 +1409,7 @@ struct Renderer::Impl {
     struct JobEnv {
         int targetW = 0, targetH = 0, physW = 0, physH = 0;
         gpu::View colorAtt{}, resolveAtt{}, depthAtt{};
+        int samples = 1;  // of those attachments
     };
     JobEnv job_env() const;
     void set_job_env(const JobEnv& env);
