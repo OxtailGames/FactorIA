@@ -334,6 +334,9 @@ Image D3d12Device::make_image(const ImageDesc& desc) {
         error = "a depth image is a 2D, cube or array depth attachment (not storage, colour or 3D)";
     else if (u.depthStencilAttachment && !depth)
         error = std::string("a depth attachment needs a depth format, not ") + pixel_format_name(rec.format);
+    else if (u.shadingRate && (rec.format != PixelFormat::R8Ui || rec.type != ImageType::Tex2d || rec.mips != 1 ||
+                               rec.samples != 1 || attachment || u.storageImage))
+        error = "a shading rate image is a 2D R8Ui image of 1 mip level and 1 sample, not an attachment or storage";
     else if (u.storageImage && !caps_[std::size_t(rec.format)].write)
         error = std::string("pixel format ") + pixel_format_name(rec.format) +
                 " cannot be a storage image on this GPU (usage storageImage needs typed UAV stores) (hint: " +

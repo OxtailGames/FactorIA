@@ -373,6 +373,7 @@ struct PixelFormatCaps {
 struct Features {
     bool originTopLeft = false;             // framebuffer y goes down (D3D, Metal, Vulkan)
     bool clipDistance = false;              // the vertex stage's gl_ClipDistance clips (two eyes in one pass, M124)
+    bool shadingRateImage = false;          // PassDesc::shadingRate coarsens the fragment rate by tile (foveation)
     bool imageClampToBorder = false;        // Wrap::ClampToBorder works
     bool mrtIndependentBlendState = false;  // each colour target can blend differently
     bool mrtIndependentWriteMask = false;   // each colour target can have its own ColorMask
@@ -413,6 +414,8 @@ struct Features {
 // Limits of the device (sg_limits).
 struct Limits {
     int maxImageSize2d = 0;
+    int shadingRateTile = 0;     // Features::shadingRateImage: the side in pixels of one texel of the rate image
+    int shadingRateMaxSide = 0;  // and the coarsest rate it takes: 2 (up to 2x2) or 4 (up to 4x4)
     int maxImageSizeCube = 0;
     int maxImageSize3d = 0;
     int maxImageSizeArray = 0;
@@ -536,7 +539,12 @@ struct ImageUsage {
     bool copySrc = false;
     bool copyDst = false;    // a destination of copy_buffer_to_image
     bool immutable = false;  // explicit immutability (the default when nothing else is set)
+    bool shadingRate = false;  // a PassDesc::shadingRate image (R8Ui, kShadingRate* values; Features::shadingRateImage)
 };
+
+// A texel of a shading rate image: (log2(width) << 2) | log2(height) of the block one fragment covers, the values of
+// D3D12_SHADING_RATE and of Vulkan's fragment shading rate attachments.
+inline constexpr std::uint8_t kShadingRate1x1 = 0, kShadingRate2x1 = 4, kShadingRate2x2 = 5, kShadingRate4x4 = 10;
 
 // The initial contents of an image: one range per mip level, each holding every slice (cube faces, array layers,
 // 3D slices) of that level, tightly packed.
@@ -1052,6 +1060,10 @@ struct PassDesc {
     View resolve{};  // MSAA: the ResolveAttachment view `color` resolves into at the end; id 0 when not resolving
     View depth{};    // the DepthStencilAttachment view; id 0 without depth
     const Swapchain* swapchain = nullptr;  // a pass into the window (not owned, valid for begin_pass)
+    // A texture view of an image with ImageUsage::shadingRate: the pass shades each tile of Limits::shadingRateTile
+    // pixels at the rate of its texel. It holds ceil(width / tile) x ceil(height / tile) texels at least. id 0: every
+    // pixel. Ignored without Features::shadingRateImage.
+    View shadingRate{};
 
     TargetFormat format{};  // the formats and sample count of the attachments (what its pipelines must match)
 

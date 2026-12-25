@@ -172,6 +172,7 @@ void VulkanCommandList::clear_pass_state() {
     passFailed_ = false;
     passFormat_ = {};
     passColors_ = 0;
+    passShadingRate_ = false;
     passWidth_ = passHeight_ = 0;
     viewportEmpty_ = false;
     rec_ = VK_NULL_HANDLE;
@@ -289,6 +290,7 @@ const char* layout_use(VkImageLayout layout) {
         case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: return "a depth attachment";
         case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL: return "a texture";
         case VK_IMAGE_LAYOUT_GENERAL: return "a storage image";
+        case VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR: return "a shading rate image";
         default: return "a buffer";
     }
 }
@@ -306,6 +308,9 @@ constexpr SubState kDepthAttachmentState{
     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+constexpr SubState kShadingRateState{VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR,
+                                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR,
+                                     VK_ACCESS_2_FRAGMENT_SHADING_RATE_ATTACHMENT_READ_BIT_KHR};
 constexpr SubState kVertexBufferState{VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT,
                                       VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT};
 constexpr SubState kIndexBufferState{VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT,
@@ -417,7 +422,7 @@ void VulkanCommandList::begin_pass(const PassDesc& pass) {
         std::uint64_t id = 0;              // the View handle
         bool bound = false;
     };
-    Attachment color, color1, resolve, depth;
+    Attachment color, color1, resolve, depth, rate;
     std::string error;
     {
         std::lock_guard<std::mutex> lock(device_.resMutex_);
@@ -456,6 +461,8 @@ void VulkanCommandList::begin_pass(const PassDesc& pass) {
         look(pass.color1, ViewType::ColorAttachment, "colour attachment 1 (PassDesc::color1)", color1);
         look(pass.resolve, ViewType::ResolveAttachment, "the resolve attachment (PassDesc::resolve)", resolve);
         look(pass.depth, ViewType::DepthStencilAttachment, "the depth attachment (PassDesc::depth)", depth);
+        if (device_.features_.shadingRateImage)
+            look(pass.shadingRate, ViewType::Texture, "the shading rate image (PassDesc::shadingRate)", rate);
     }
     if (error.empty() && !color.bound && !depth.bound)
         error = "it has no attachment (hint: set PassDesc::color or PassDesc::depth to a view)";
@@ -470,6 +477,15 @@ void VulkanCommandList::begin_pass(const PassDesc& pass) {
                 error = "its attachments differ in size (" + std::to_string(first.width) + "x" +
                         std::to_string(first.height) + " and " + std::to_string(a->width) + "x" +
                         std::to_string(a->height) + ") (hint: every attachment of a pass has the same size)";
+    }
+    if (error.empty() && rate.bound) {
+        const std::uint32_t tile = std::uint32_t(device_.limits_.shadingRateTile);
+        if (rate.format != PixelFormat::R8Ui)
+            error = "its shading rate image is not R8Ui (PassDesc::shadingRate)";
+        else if (rate.width < (first.width + tile - 1) / tile || rate.height < (first.height + tile - 1) / tile)
+            error = "its shading rate image is " + std::to_string(rate.width) + "x" + std::to_string(rate.height) +
+                    " texels, too few for " + std::to_string(first.width) + "x" + std::to_string(first.height) +
+                    " pixels (hint: ceil(side / Limits::shadingRateTile) texels per side)";
     }
     if (error.empty() && resolve.bound && (color.samples < 2 || resolve.format != color.format))
         error = std::string("it resolves a colour attachment that ") +
@@ -541,6 +557,13 @@ void VulkanCommandList::begin_pass(const PassDesc& pass) {
         serials.push_back(resolve.serial);
         ids.push_back(resolve.id);
     }
+    if (rate.bound) {
+        key.shadingRateTexel = std::uint32_t(device_.limits_.shadingRateTile);
+        passClears_.push_back(VkClearValue{});
+        views.push_back(rate.view);
+        serials.push_back(rate.serial);
+        ids.push_back(rate.id);
+    }
     const VkRenderPass renderPass = device_.render_pass(key, error);
     if (!renderPass) {
         fail("begin_pass", passName + ": " + error);
@@ -564,6 +587,7 @@ void VulkanCommandList::begin_pass(const PassDesc& pass) {
         if (a->bound && !need(a->t, a->mip, 1, a->layer, 1, kColorAttachmentState, error)) break;
     }
     if (error.empty() && depth.bound) need(depth.t, depth.mip, 1, depth.layer, 1, kDepthAttachmentState, error);
+    if (error.empty() && rate.bound) need(rate.t, rate.mip, 1, rate.layer, 1, kShadingRateState, error);
     if (!error.empty()) {
         fail("begin_pass", passName + ": " + error);
         return;
@@ -598,6 +622,7 @@ void VulkanCommandList::begin_pass(const PassDesc& pass) {
     passWidth_ = first.width;
     passHeight_ = first.height;
     passColors_ = key.colorCount;
+    passShadingRate_ = rate.bound;
     // The whole pass, y up as on the other backends (a negative viewport height flips Vulkan's y down).
     const VkViewport vp{0.0f, float(passHeight_), float(passWidth_), -float(passHeight_), 0.0f, 1.0f};
     f.vkCmdSetViewport(rec_, 0, 1, &vp);
@@ -718,7 +743,19 @@ void VulkanCommandList::set_pipeline(Pipeline pipeline) {
     const VkFunctions& f = device_.fn_;
     const VkCommandBuffer c = recording();
     const VkPipelineBindPoint point = st->compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
-    f.vkCmdBindPipeline(c, point, st->pipeline);
+    VkPipeline bound = st->pipeline;
+    if (!st->compute && passShadingRate_ && st->makeShadingRate) {
+        // Under the state's own lock: several lists may bind it at once and the variant is made once.
+        std::lock_guard<std::mutex> lock(st->shadingRateMutex);
+        if (!st->shadingRateObject) st->shadingRateObject = st->makeShadingRate(error);
+        bound = st->shadingRateObject ? st->shadingRateObject->pipeline : VK_NULL_HANDLE;
+    }
+    if (!bound) {
+        drawsFailed_ = true;
+        fail("set_pipeline", "pipeline '" + st->label + "' cannot draw into a pass with a shading rate: " + error);
+        return;
+    }
+    f.vkCmdBindPipeline(c, point, bound);
     // The list holds the state until it is submitted (or dropped): destroy_pipeline() and wait_idle() cannot free the
     // VkPipeline its command buffer names before it runs.
     boundPipelines_.insert(st);

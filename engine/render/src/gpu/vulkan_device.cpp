@@ -846,6 +846,8 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     const bool deferredExtension = has_extension(extensions, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     const bool maint1Extension = has_extension(extensions, VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME);
     rayTracingPipeline_ = has_extension(extensions, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+    // A shading rate attachment (foveated rendering, M124): opt-in like ray tracing, never a reason to fail.
+    const bool rateExtension = has_extension(extensions, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
 
     // What the device has.
     VkPhysicalDeviceVulkan12Features q12{};
@@ -862,6 +864,8 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     qRayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
     VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR qMaint1{};
     qMaint1.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR;
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR qRate{};
+    qRate.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
     VkPhysicalDeviceFeatures2 q2{};
     q2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     q2.pNext = &q12;
@@ -876,6 +880,10 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     if (portability_) {
         *tail = &qPort;
         tail = &qPort.pNext;
+    }
+    if (rateExtension) {
+        *tail = &qRate;
+        tail = &qRate.pNext;
     }
     if (accelExtension) {  // an extension's struct is queried only on a device that has the extension
         *tail = &qAccel;
@@ -961,6 +969,15 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         *tail = &ePort;
         tail = &ePort.pNext;
     }
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR eRate{};
+    eRate.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
+    shadingRate_ = rateExtension && qRate.attachmentFragmentShadingRate;
+    if (shadingRate_) {
+        eRate.attachmentFragmentShadingRate = VK_TRUE;
+        *tail = &eRate;
+        tail = &eRate.pNext;
+        enabled.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+    }
     // Ray tracing goes last in the engine's chain (`rtLink` is where it hangs: the retry without it unlinks it there).
     void** const rtLink = tail;
     if (wantRt) {
@@ -1015,6 +1032,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     // struct of the chain gets the hooks' own feature structs after it; the snapshots undo every merge for the retry.
     void* chainEnd = useMaint1                 ? static_cast<void*>(&eMaint1)
                      : wantRt                  ? static_cast<void*>(&eRayQuery)
+                     : shadingRate_            ? static_cast<void*>(&eRate)
                      : portability_            ? static_cast<void*>(&ePort)
                      : core13                  ? static_cast<void*>(&e13)
                      : eSync2.synchronization2 ? static_cast<void*>(&eSync2)
@@ -1027,6 +1045,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     const VkPhysicalDeviceVulkan13Features snap13 = e13;
     const VkPhysicalDeviceSynchronization2FeaturesKHR snapSync2 = eSync2;
     const VkPhysicalDevicePortabilitySubsetFeaturesKHR snapPort = ePort;
+    const VkPhysicalDeviceFragmentShadingRateFeaturesKHR snapRate = eRate;
     if (wanted) add_asked_extensions(wanted->deviceExtensions, extensions, enabled, "device");
     const std::size_t engineExtensions = enabled.size();
     std::vector<std::uint32_t> familyQueues = engineQueues;    // with the hooks' queues
@@ -1234,6 +1253,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         eAccel = snapAccel;
         eRayQuery = snapRayQuery;
         eMaint1 = snapMaint1;
+        eRate = snapRate;
         enabled.resize(engineExtensions);
         queue_infos(engineQueues);
         dci.queueCreateInfoCount = std::uint32_t(queueInfos.size());
@@ -1257,6 +1277,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         e13 = snap13;
         eSync2 = snapSync2;
         ePort = snapPort;
+        eRate = snapRate;
         *rtLink = nullptr;
         e12.bufferDeviceAddress = VK_FALSE;
         enabled.resize(engineExtensions);
@@ -1601,6 +1622,27 @@ void VulkanDevice::init_caps() {
     l.maxStorageImageBindingsPerStage = std::min(clamp_int(d.maxPerStageDescriptorStorageImages), kMaxViews);
     l.vkMinUniformBufferOffsetAlignment = clamp_int(d.minUniformBufferOffsetAlignment);
     l.maxStorageBufferRange = d.maxStorageBufferRange;
+
+    features_.shadingRateImage = false;
+    if (shadingRate_ && fn_.vkGetPhysicalDeviceProperties2) {
+        VkPhysicalDeviceFragmentShadingRatePropertiesKHR rate{};
+        rate.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR;
+        VkPhysicalDeviceProperties2 p2{};
+        p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        p2.pNext = &rate;
+        fn_.vkGetPhysicalDeviceProperties2(physical_, &p2);
+        VkFormatProperties r8{};
+        fn_.vkGetPhysicalDeviceFormatProperties(physical_, VK_FORMAT_R8_UINT, &r8);
+        const std::uint32_t lo = std::max(rate.minFragmentShadingRateAttachmentTexelSize.width,
+                                          rate.minFragmentShadingRateAttachmentTexelSize.height);
+        const std::uint32_t hi = std::min(rate.maxFragmentShadingRateAttachmentTexelSize.width,
+                                          rate.maxFragmentShadingRateAttachmentTexelSize.height);
+        if (lo > 0 && lo <= hi && (r8.optimalTilingFeatures & VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR)) {
+            features_.shadingRateImage = true;
+            l.shadingRateTile = int(std::clamp(std::uint32_t(16), lo, hi));
+            l.shadingRateMaxSide = rate.maxFragmentSize.width >= 4 && rate.maxFragmentSize.height >= 4 ? 4 : 2;
+        }
+    }
 
     // DepthStencil: D24S8 where the device renders to it (most desktop GPUs), D32S8 elsewhere (Apple GPUs).
     VkFormatProperties ds{};

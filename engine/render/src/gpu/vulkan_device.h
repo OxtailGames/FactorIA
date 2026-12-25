@@ -132,6 +132,7 @@ std::uint64_t storage_buffer_range(std::uint64_t bufferBytes, std::uint64_t offs
 #include <atomic>
 #include <deque>
 #include <map>
+#include <functional>
 #include <mutex>
 #include <type_traits>
 #include <unordered_map>
@@ -244,6 +245,7 @@ std::string prepare_validation_layer();
     X(vkDestroyPipelineCache)                                                                                          \
     X(vkGetPipelineCacheData)                                                                                          \
     X(vkCreateRenderPass)                                                                                              \
+    X(vkCreateRenderPass2)                                                                                             \
     X(vkDestroyRenderPass)                                                                                             \
     X(vkCreateFramebuffer)                                                                                             \
     X(vkDestroyFramebuffer)                                                                                            \
@@ -798,6 +800,11 @@ struct PipelineState {
     float blendColor[4]{};
     std::uint32_t stencilRef = 0;
     TargetFormat format{};
+    // A render pipeline on a device with a shading rate attachment: the same pipeline made for a pass that has one
+    // (another render pass, to Vulkan). Made on first use in such a pass; null with `error` when it cannot be.
+    std::function<std::shared_ptr<const PipelineObject>(std::string& error)> makeShadingRate;
+    mutable std::mutex shadingRateMutex;
+    mutable std::shared_ptr<const PipelineObject> shadingRateObject;
     int colorCount = 0;
     std::string label;
 };
@@ -816,6 +823,7 @@ struct RenderPassKey {
     VkAttachmentStoreOp depthStore = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     VkAttachmentLoadOp stencilLoad = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     VkAttachmentStoreOp stencilStore = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    std::uint32_t shadingRateTexel = 0;  // > 0: a last attachment of shading rates, one texel per that many pixels
     std::string text() const;
 };
 
@@ -999,6 +1007,7 @@ private:
     bool drawsFailed_ = false;  // a pipeline, bindings or uniforms failed: draws are skipped until the next pipeline
     TargetFormat passFormat_{};
     int passColors_ = 0;
+    bool passShadingRate_ = false;  // the pass has a shading rate attachment: pipelines bind their variant for it
     std::uint32_t passWidth_ = 0, passHeight_ = 0;
     bool viewportEmpty_ = false;            // the viewport has no area: draws are skipped
     VkCommandBuffer rec_ = VK_NULL_HANDLE;  // the render pass's secondary command buffer (null outside one)
@@ -1620,6 +1629,7 @@ private:
     bool syncValidation_ = false;
     bool debugUtils_ = false;
     bool portability_ = false;
+    bool shadingRate_ = false;  // VK_KHR_fragment_shading_rate with attachment rates was turned on
     std::vector<std::string> extensionsInUse_;  // instance and device (native_extensions)
     bool imageView2DOn3D_ = true;
     bool imageView2DOn3DReal_ = true;  // what the device has (imageView2DOn3D_ may be turned off by a test)
