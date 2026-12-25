@@ -2,8 +2,9 @@
 
 The engine finds the OpenXR runtime of the machine, runs a headset session in the game's loop, moves the scene's
 camera with the player's head, draws the picture of each eye, reads the controllers, the hands and the eyes and, in a
-game window on Windows or Linux, hands the pictures to the headset. Everything below has been run only against the
-simulated runtime of the engine's tests: never against a real runtime or a headset.
+game window on Windows or Linux, hands the pictures to the headset. A web export does the same in a browser's headset
+("On the web"). Everything below has been run only against the simulated runtime and the fake browser of the engine's
+tests: never against a real runtime or a headset.
 
 ## First steps
 
@@ -333,7 +334,8 @@ because they name code to load.
 
 ## What works where
 
-`simulated` means built and tested against the simulated runtime only. `not built` means it does not exist.
+`simulated` means built and tested against the simulated runtime only, `fake browser` against the browser objects the
+tests make. `not built` means it does not exist.
 
 | Function | Windows | Linux | macOS | Android headsets | Web |
 |---|---|---|---|---|---|

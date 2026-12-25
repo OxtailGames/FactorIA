@@ -65,7 +65,7 @@ public:
         return openFrame_ && data_.layer.framebuffer != 0 ? &data_.layer : nullptr;
     }
 
-    xr::SessionState state() const { return tracking_.state; }
+    xr::SessionState state() const { return waiting() ? xr::SessionState::Off : tracking_.state; }
     const xr::FrameData& frame() const { return data_; }  // of this frame, for drawing
     // The head of this frame's headset frame, recentred, for drawing. Nothing for the simulated headset (the camera's
     // Transform is what is drawn), without a frame, or while the orientation is not valid.

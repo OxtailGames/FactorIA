@@ -4,6 +4,8 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 
 ## Pages
 
+- ["In the browser"](#in-the-browser), at the end: the second provider, WebXR.
+
 - [docs/XR_INTERACTION.md](../XR_INTERACTION.md): the components for hands and moving (for users).
 
 ## Where it lives
@@ -395,3 +397,35 @@ is in component fields (`XRGrabber.memory` for a hold), so saves and snapshots c
 collide with are set on the physics each step and are part of its snapshot. Events go to `WorldEvents` (`calls` for the
 behaviour methods, `game` for `game.on`). `XrOwnership` (`fa/runtime/xr_interaction.h`) is where a network session says
 who may move a thing.
+
+## In the browser
+
+`Session` has a second backend (`src/xr/webxr.cpp`) behind the same interface: it is chosen when a page was installed
+with `xr::web::set_page` (`include/fa/platform/webxr.h`), which the web player's host does and tests do with a page of
+their own. So it builds and is tested on a desktop; only `src/xr/webxr_host_web.cpp` and `platforms/web/webxr.js` are
+the browser's, and both are left out when `FA_WEB_XR` is off (the playable profile).
+
+The script only asks the browser and copies: the status as JSON, each frame as a flat array of doubles whose places
+`webxr.h` names. What it means (controls, hands, the angles of each eye taken out of its projection matrix) is C++, which
+trusts none of it. `platforms/web/webxr_frame.fixture.json` is one such frame and status, written by the glue's test and
+read by the C++ tests, so the two cannot drift apart. A change of the places raises `kFrameVersion`.
+
+A projection matrix gives the engine's four angles exactly when it has no shear; a browser with one would lose it.
+
+**The click.** `requestSession` needs a gesture, so `start()` only arms: `pending()` is true, the state stays `off`, and
+the engine tells the game of no headset until the session runs. `SessionOptions::Page::buttonOnly` keeps a session the
+player just left from being entered again by the gesture that left it.
+
+**Frames.** While a session runs, the script calls `fa_web_xr_frame` from `XRSession.requestAnimationFrame`, and it runs
+the same `game_frame` as sokol's callback does; `on_frame` (`app.cpp`) returns without a step while the headset gave a
+frame in the last 250 ms. sokol_app keeps its own `requestAnimationFrame` loop, untouched, and takes over by itself when
+the headset stops. The frame's time comes from one clock for both, so nothing is stepped twice.
+
+**Drawing.** The session draws into its `XRWebGLLayer`'s framebuffer, which is registered with Emscripten's GL table so
+sokol can name it (`FrameData::layer`). The renderer draws the two eyes into its own images as on a desktop, then
+`Renderer::present_layer` copies each into its viewport of that framebuffer. No graphics binding and no swapchain of the
+engine's are involved, and nothing reads the framebuffer back.
+
+**The context.** `makeXRCompatible` may lose a WebGL context that was made on another adapter, and the engine cannot
+rebuild one. So the player wraps `getContext` to ask for `xrCompatible` before sokol makes the context, when the project
+has XR settings.

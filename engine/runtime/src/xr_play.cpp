@@ -738,9 +738,12 @@ void XrPlay::idle(const std::vector<HapticRequest>& requests) {
 
 Json XrPlay::describe() const {
     Json out = Json::object({{"simulated", simulated_ != nullptr},
-                             {"state", std::string(xr::to_string(tracking_.state))},
+                             {"state", std::string(xr::to_string(state()))},
                              {"floorOrigin", tracking_.floorOrigin},
                              {"recentred", recentred_}});
+    if (waiting())
+        if (const std::optional<Error> why = session_->info().problem)
+            out["problem"] = Json::object({{"message", why->message}, {"hint", why->hint}});
     if (tracking_.boundsWidth > 0 && tracking_.boundsDepth > 0)
         out["bounds"] =
             Json::object({{"width", rounded(tracking_.boundsWidth)}, {"depth", rounded(tracking_.boundsDepth)}});

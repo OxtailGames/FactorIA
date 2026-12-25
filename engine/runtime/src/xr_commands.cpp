@@ -27,7 +27,8 @@ Json info_json(const xr::Info& info) {
     Json out = Json::object({{"installed", info.installed},
                              {"headset", info.headset},
                              {"state", std::string(xr::to_string(info.state))},
-                             {"tested", "only with the simulated runtime"}});
+                             {"tested", info.source == "browser" ? "only with a fake browser"
+                                                                 : "only with the simulated runtime"}});
     if (!info.source.empty()) out["source"] = info.source;
     if (!info.manifest.empty()) out["manifest"] = info.manifest;
     if (!info.library.empty()) out["library"] = info.library;
@@ -164,7 +165,9 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "Vulkan or desktop OpenGL gives the session its pictures (xr.info `images`); it fails when the headset is on "
          "another GPU than the game draws with, which \"start\": \"auto\" avoids by asking before the graphics "
          "device is made. Any other session (the editor's, a run with no window) draws nothing into the headset and "
-         "needs a runtime with headless sessions (XR_MND_headless). Example: xr.start {}",
+         "needs a runtime with headless sessions (XR_MND_headless). In a web export the browser enters only from a "
+         "click: unless the call comes from one, the page shows its \"Enter VR\" button and the state stays \"off\" "
+         "until it is pressed. Example: xr.start {}",
          parse_schema(R"({"type":"object","properties":{}})"), false, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.start");
