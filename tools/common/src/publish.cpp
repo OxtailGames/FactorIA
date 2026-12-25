@@ -815,8 +815,7 @@ CommandInfo store_command(const std::string& store) {
             "Runs `fastlane supply --aab <aab> --track <track> --release_status <draft|completed> "
             "--package_name <id of factoria.json> --json_key <service account key>` on the bundle `factoria "
             "export --platform android --format aab --release` writes "
-            "(build/export/<game-slug>-android/<game-slug>.aab; for export.android.headset \"androidxr\", "
-            "<game-slug>-android-androidxr/<game-slug>-androidxr.aab), or on `artifact`. A bundle signed with the "
+            "(build/export/<game-slug>-android/<game-slug>.aab), or on `artifact`. A bundle signed with the "
             "debug key (no export.android.signing keystore, or a -debug.aab) is refused: Google Play rejects "
             "it. Needs: id (the package name), optionally factoria.json publish.googleplay {track (default "
             "internal), releaseStatus (draft, the default, or completed), changelogs: {\"en-US\": "
@@ -827,7 +826,8 @@ CommandInfo store_command(const std::string& store) {
             "shown or logged. The first bundle of a new app must be uploaded by hand in the Play Console; "
             "this command works from the second one. Examples: {\"dryRun\":true}, "
             "{\"track\":\"beta\",\"releaseStatus\":\"completed\"}. Details: docs_read "
-            "{\"name\":\"exporting\"}." FA_COMMAND_DETAILS
+            "{\"name\":\"exporting\"}." FA_COMMAND_DETAILS "With export.android.headset \"androidxr\" the bundle is "
+            "build/export/<game-slug>-android-androidxr/<game-slug>-androidxr.aab. "
             "Returns {store, dryRun, uploaded, version, tool, uploads[{platform, folder, destination, files, "
             "bytes, uploaded}], steps[{title, command, commandLine, files, ran, exitCode, env}], exitCode, log, "
             "warnings[], nextSteps[]}; a failed fastlane is an error whose data is that report.";
