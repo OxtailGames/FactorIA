@@ -140,6 +140,7 @@ void handshake_as_match_host(Game& game, Transport& from, PeerId client, bool sp
     start.u8(2);
     start.u8(8);
     if (!spectator) start.u8(1);  // this client is player 1
+    start.bits(kSyncSlotBase, 32);
     send(game, from, client, start.data());
 }
 
@@ -161,6 +162,7 @@ void play_replay(Game& game, const std::uint8_t* data, std::size_t size) {
                                      {"mode", "rollback"},
                                      {"players", 2},
                                      {"inputDelay", 2},
+                                     {"slotBase", kSyncSlotBase},
                                      {"fixedDt", game.engine.runtime_impl().fixedDt},
                                      {"actions", game.engine.input().action_names()},
                                      {"steps", steps},
