@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/platform/clipboard.h"
 #include "fa/toolui/widgets/lists.h"
 #include "widgets_test_support.h"
 
@@ -615,4 +616,299 @@ TEST_CASE("tree: the tail of a row has its own buttons") {
     CHECK(pressed == 1);
     CHECK(t.selection.keys.empty());
     CHECK(t.stage.at(Treed::row("code") + "/eye").rect.x > t.stage.at(Treed::row("code") + "/body").rect.x);
+}
+
+// ---- Tables ----------------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct Files : TableModel {
+    struct File {
+        std::string name, size, kind;
+    };
+    std::vector<File> files{{"beta.png", "200", "image"},
+                            {"Alpha.wav", "30", "sound"},
+                            {"gamma.txt", "", "text"},
+                            {"delta.png", "1000", "image"}};
+    std::uint64_t changes = 0;
+
+    std::size_t count() const override { return files.size(); }
+    std::string key(std::size_t i) const override { return files[i].name; }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        for (std::size_t i = 0; i < files.size(); ++i)
+            if (files[i].name == key) return i;
+        return std::nullopt;
+    }
+    std::string text(std::size_t i) const override { return files[i].name; }
+    std::string cell(std::size_t i, std::string_view column) const override {
+        return column == "name" ? files[i].name : column == "size" ? files[i].size : files[i].kind;
+    }
+    std::uint64_t revision() const override { return changes; }
+};
+
+struct Tabled {
+    Files model;
+    Selection selection;
+    TableState state;
+    TableProps props;
+    TableResult last;
+    bool laid = false;
+    fa::MemoryClipboard clipboard;
+    Stage stage;
+
+    explicit Tabled(float width = 400, const std::function<void(TableProps&)>& set = {})
+        : stage([this](Ui& ui) {
+              TableResult r = table(ui, "t", props);
+              laid = laid || r.layoutChanged;
+              if (r.activated || r.renamed || r.dropped || r.changed || r.copied || r.headerContext || !r.remove.empty())
+                  last = r;
+          }) {
+        stage.ui.set_clipboard(&clipboard);
+        props.name = literal_text("Files");
+        props.model = &model;
+        props.columns = {{"name", literal_text("Name"), 150, 60},
+                         {"size", literal_text("Size"), 80, 40},
+                         {"kind", literal_text("Kind"), 100, 40}};
+        props.state = &state;
+        props.selection = &selection;
+        props.layout = toolui_test::sized(width, 240);
+        if (set) set(props);
+        build();
+    }
+    void build() {
+        stage.frame();
+        stage.frame();
+    }
+    static std::string head(const std::string& column, bool frozen = false) {
+        return std::string("t/header/") + (frozen ? "" : "~scroll/") + column;
+    }
+    static std::string row(const std::string& key) { return "t/view/rows/" + key; }
+    static std::string cell(const std::string& key, const std::string& column, bool frozen = false) {
+        return row(key) + (frozen ? "/" : "/~scroll/") + column;
+    }
+    // The rows from the top.
+    std::string shown() {
+        std::vector<std::pair<float, std::string>> at;
+        const std::string under = "test/t/view/rows/";
+        for (const Node& n : stage.ui.nodes())
+            if (n.role == Role::Row && n.id.compare(0, under.size(), under) == 0)
+                at.emplace_back(n.rect.y, n.id.substr(under.size()));
+        std::sort(at.begin(), at.end());
+        std::string out;
+        for (const auto& [y, key] : at) out += (out.empty() ? "" : " ") + key;
+        return out;
+    }
+    void click(const std::string& id, std::uint8_t mods = 0) {
+        const fa::Vec2 at = toolui_test::middle(stage, id);
+        stage.ui.feed(InputEvent::move(at.x, at.y));
+        stage.ui.feed(InputEvent::down(at.x, at.y, time, PointerButton::Primary, mods));
+        stage.ui.feed(InputEvent::up(at.x, at.y, time, PointerButton::Primary, mods));
+        time += 1.0;
+        build();
+    }
+    void press(UiKey k, std::uint8_t mods = 0) {
+        stage.press(k, mods);
+        build();
+    }
+    double time = 1.0;
+};
+
+}  // namespace
+
+TEST_CASE("table: a click on a header sorts up, down and not at all") {
+    Tabled t;
+    CHECK(t.stage.ui.errors().empty());
+    CHECK(t.shown() == "beta.png Alpha.wav gamma.txt delta.png");
+    t.click(Tabled::head("name"));
+    CHECK(t.laid);
+    CHECK(t.shown() == "Alpha.wav beta.png delta.png gamma.txt");
+    CHECK(t.stage.at(Tabled::head("name")).value == "ascending");
+    t.click(Tabled::head("name"));
+    CHECK(t.shown() == "gamma.txt delta.png beta.png Alpha.wav");
+    t.click(Tabled::head("name"));
+    CHECK(t.shown() == "beta.png Alpha.wav gamma.txt delta.png");
+    CHECK(t.stage.at(Tabled::head("name")).value.is_null());
+    // Numbers by value and before texts.
+    t.click(Tabled::head("size"));
+    CHECK(t.shown() == "Alpha.wav beta.png delta.png gamma.txt");
+    // The same ones: by key.
+    t.click(Tabled::head("kind"));
+    CHECK(t.shown() == "beta.png delta.png Alpha.wav gamma.txt");
+}
+
+TEST_CASE("table: the selection holds by key while it is sorted and the model changes") {
+    Tabled t;
+    t.click(Tabled::row("beta.png"));
+    t.click(Tabled::head("name"));
+    CHECK(t.selection.keys.count("beta.png") == 1);
+    t.click(Tabled::row("delta.png"), mods::kShift);
+    CHECK(t.selection.keys.size() == 2);  // the two next to each other in the order shown
+    t.model.files.push_back({"carrot.png", "1", "image"});
+    ++t.model.changes;
+    t.build();
+    CHECK(t.shown() == "Alpha.wav beta.png carrot.png delta.png gamma.txt");
+    t.stage.focus("t");
+    t.press(UiKey::Delete);
+    CHECK(t.last.remove == std::vector<std::string>{"beta.png", "delta.png"});
+}
+
+TEST_CASE("table: the grip resizes, Escape gives it back, a double click fits") {
+    Tabled t;
+    const std::string grip = Tabled::head("name") + "/grip";
+    const auto drag = [&](float by, bool escape) {
+        const fa::Vec2 from = toolui_test::middle(t.stage, grip);
+        t.stage.ui.feed(InputEvent::move(from.x, from.y));
+        t.stage.ui.feed(InputEvent::down(from.x, from.y, t.time));
+        t.stage.ui.feed(InputEvent::move(from.x + by, from.y));
+        t.stage.frame();
+        if (escape) t.stage.press(UiKey::Escape);
+        t.stage.ui.feed(InputEvent::up(from.x + by, from.y, t.time));
+        t.time += 1.0;
+        t.build();
+    };
+    drag(40, false);
+    CHECK(t.stage.at(Tabled::head("name")).rect.w == 190);
+    CHECK(t.stage.at(Tabled::cell("beta.png", "name")).rect.w == 190);
+    CHECK(t.shown() == "beta.png Alpha.wav gamma.txt delta.png");  // no sort by it
+    drag(-500, false);
+    CHECK(t.state.width["name"] == 60);
+    drag(100, true);
+    CHECK(t.state.width["name"] == 60);
+    toolui_test::click(t.stage, grip);
+    toolui_test::click(t.stage, grip);
+    t.build();
+    CHECK(t.state.width["name"] > 60);
+    CHECK(t.state.width["name"] < 150);
+    CHECK(registry_set(t.stage.ui, "test/" + grip, 222));
+    t.build();
+    CHECK(t.state.width["name"] == 222);
+}
+
+TEST_CASE("table: headers are moved by dragging and by the keyboard, and columns hidden") {
+    Tabled t;
+    const fa::Vec2 from = toolui_test::middle(t.stage, Tabled::head("kind"));
+    t.stage.drag(from, {t.stage.at(Tabled::head("name")).rect.x + 5, from.y});
+    t.build();
+    CHECK(shown_columns(t.state, t.props.columns) == std::vector<std::string>{"kind", "name", "size"});
+    CHECK(t.stage.at(Tabled::head("kind")).rect.x < t.stage.at(Tabled::head("name")).rect.x);
+    CHECK(t.shown() == "beta.png Alpha.wav gamma.txt delta.png");  // the drag was no click
+
+    t.stage.focus(Tabled::head("kind"));
+    t.press(UiKey::Right, t.stage.mod());
+    CHECK(shown_columns(t.state, t.props.columns) == std::vector<std::string>{"name", "kind", "size"});
+    t.press(UiKey::Right, mods::kShift);
+    CHECK(t.state.width["kind"] == 108);
+
+    CHECK(set_column_hidden(t.state, t.props.columns, "size", true));
+    CHECK(set_column_hidden(t.state, t.props.columns, "kind", true));
+    CHECK_FALSE(set_column_hidden(t.state, t.props.columns, "name", true));
+    CHECK_FALSE(set_column_hidden(t.state, t.props.columns, "none", true));
+    t.build();
+    CHECK_FALSE(t.stage.has(Tabled::head("size")));
+    CHECK_FALSE(t.stage.has(Tabled::cell("beta.png", "kind")));
+    CHECK(set_column_hidden(t.state, t.props.columns, "kind", false));
+    t.build();
+    CHECK(t.stage.has(Tabled::cell("beta.png", "kind")));
+}
+
+TEST_CASE("table: the frozen column stays while the others scroll sideways") {
+    Tabled t(220, [](TableProps& p) { p.frozen = 1; });
+    const std::string name = Tabled::cell("beta.png", "name", true);
+    const float left = t.stage.at(name).rect.x;
+    const float size = t.stage.at(Tabled::cell("beta.png", "size")).rect.x;
+    const fa::Vec2 at = toolui_test::middle(t.stage, "t/view/rows");
+    t.stage.ui.feed(InputEvent::wheel(at.x, at.y, 50, 0, true));
+    t.build();
+    CHECK(t.stage.at(name).rect.x == left);
+    CHECK(t.stage.at(Tabled::cell("beta.png", "size")).rect.x == size - 50);
+    CHECK(t.stage.at(Tabled::cell("delta.png", "size")).rect.x == size - 50);
+    CHECK(t.stage.at(Tabled::head("size")).rect.x == size - 50);
+    CHECK(t.stage.has("t/across/bar/thumb"));
+    // The registry asks for a header that is out of sight.
+    CHECK(registry_scroll_to(t.stage.ui, "test/" + Tabled::head("kind")));
+    t.build();
+    CHECK(t.stage.at(Tabled::head("kind")).visible());
+    CHECK(t.stage.at(Tabled::head("kind")).rect.x == t.stage.at(Tabled::cell("beta.png", "kind")).rect.x);
+}
+
+TEST_CASE("table: cells are selected in a rectangle and copied with tabs") {
+    Tabled t(400, [](TableProps& p) { p.cells = true; });
+    t.model.files[1].kind = "so\tu\nnd";
+    ++t.model.changes;
+    t.build();
+    t.click(Tabled::cell("beta.png", "size"));
+    CHECK(t.selection.column == "size");
+    CHECK(t.stage.at(Tabled::cell("beta.png", "size")).selected);
+    CHECK_FALSE(t.stage.at(Tabled::cell("beta.png", "name")).selected);
+    t.click(Tabled::cell("Alpha.wav", "kind"), mods::kShift);
+    t.press(UiKey::C, t.stage.mod());
+    CHECK(t.clipboard.get() == "200\timage\n30\tso u nd");
+    CHECK(t.last.copied == std::optional<std::string>("200\timage\n30\tso u nd"));
+    // By the keyboard alone.
+    t.press(UiKey::Home);
+    t.press(UiKey::Left);
+    t.press(UiKey::Left);
+    CHECK(t.selection.column == "name");
+    t.press(UiKey::Right, mods::kShift);
+    t.press(UiKey::Down, mods::kShift);
+    t.press(UiKey::C, t.stage.mod());
+    CHECK(t.clipboard.get() == "beta.png\t200\nAlpha.wav\t30");
+    t.press(UiKey::A, t.stage.mod());
+    t.press(UiKey::C, t.stage.mod());
+    CHECK(t.clipboard.get().size() > 60);
+    CHECK(t.selection.keys.size() == 4);
+}
+
+TEST_CASE("table: rows are copied whole, and F2 renames the cell of the cursor") {
+    Tabled t(400, [](TableProps& p) { p.renamable = true; });
+    t.click(Tabled::row("delta.png"));
+    t.press(UiKey::C, t.stage.mod());
+    CHECK(t.clipboard.get() == "delta.png\t1000\timage");
+    t.press(UiKey::F2);
+    const std::string field = Tabled::cell("delta.png", "name") + "/rename";
+    REQUIRE(t.stage.has(field));
+    t.stage.type("echo.png");
+    t.press(UiKey::Enter);
+    REQUIRE(t.last.renamed);
+    CHECK(t.last.renamed->key == "delta.png");
+    CHECK(t.last.renamed->column == "name");
+    CHECK(t.last.renamed->value == "echo.png");
+}
+
+TEST_CASE("table: 100,000 rows declare only the ones seen, sorted too") {
+    struct Big : TableModel {
+        std::size_t count() const override { return 100000; }
+        std::string key(std::size_t i) const override { return std::to_string(i); }
+        std::optional<std::size_t> index_of(std::string_view key) const override {
+            return std::size_t(std::stoul(std::string(key)));
+        }
+        std::string text(std::size_t i) const override { return key(i); }
+        std::string cell(std::size_t i, std::string_view column) const override {
+            return column == "a" ? std::to_string(i) : std::to_string((i * 7919) % 100000);
+        }
+    };
+    Big model;
+    TableState state;
+    state.sort = "b";
+    Selection selection;
+    std::size_t declared = 0;
+    Stage s([&](Ui& ui) {
+        declared = table(ui, "t",
+                         {.name = literal_text("Big"), .model = &model,
+                          .columns = {{"a", literal_text("A"), 100}, {"b", literal_text("B"), 100}}, .state = &state,
+                          .selection = &selection, .layout = toolui_test::sized(240, 240)})
+                       .declared;
+    });
+    s.frame();
+    s.frame();
+    CHECK(s.ui.errors().empty());
+    CHECK(declared <= 13);
+    CHECK(s.ui.nodes().size() < 120);
+    s.focus("t");
+    s.press(UiKey::Home);
+    s.frame();
+    CHECK(selection.cursor == "0");
+    s.press(UiKey::End);
+    s.frame();
+    CHECK(model.cell(std::stoul(selection.cursor), "b") == "99999");
 }
