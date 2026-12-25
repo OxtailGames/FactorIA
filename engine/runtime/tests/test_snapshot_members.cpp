@@ -121,7 +121,7 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"left: of the scene that was loaded, and a restore stays in its scene", "sceneFromJson"},
          {"left: the headset, a device; what the game knows of it is in Input", "xrPlay xrStartPending xrOffPending"},
          {"left: how this run draws for the headset: its images, a screenshot's switch and a warning already said",
-          "xrGraphics xrPrepared xrImagesApi flatPicture warnedFlatHead"},
+          "xrGraphics xrPrepared xrImagesApi flatPicture warnedFlatHead captureView"},
          {"left: what the run was started as (a replay) and how it ends, not state", "xrReplay xrRequiredFailure"},
          {"left: the ring and the named snapshots themselves, and the switch that is on only while a step is played "
           "again",

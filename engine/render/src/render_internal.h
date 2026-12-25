@@ -1487,6 +1487,9 @@ struct CameraInfo : CameraGeometry {
         false;  // Camera.lighting == studio: the camera's own rig instead of the scene's lights, ambient, sky and fog
     float studioIntensity = 1.0f;  // Camera.studioIntensity after clamping
     bool areaCulling = true;  // Camera.areaCulling: the OcclusionArea / OcclusionPortal culling applies to this camera
+    // Set for a view that is not the game's camera (view_camera.h): the Parallax layers stay where this position (the game camera's)
+    // puts them, so what is seen is what picking, bounds() and the game answer.
+    std::optional<Vec2> parallaxFrom;
     // A reflection probe capture with ReflectionProbe.clear = color: the picture's background is clearColor, no sky is drawn behind the
     // meshes (the meshes are still lit by the sky). Only the probe captures set it.
     bool noSky = false;

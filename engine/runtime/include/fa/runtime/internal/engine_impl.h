@@ -398,6 +398,7 @@ struct Engine::Impl {
     void xr_drop();                                  // the headset is off at once, and nothing is told to the game
     bool flatPicture = false;                        // an .exr: the head camera's own view, not the eyes
     bool warnedFlatHead = false;                     // the headset is on and the head camera is orthographic: said once
+    std::optional<ViewCamera> captureView;           // Engine::set_capture_view: where the next captures look from
     void sync_stereo();                              // before a picture: the two eyes of the headset, or one view
     bool resimulating = false;    // steps already run are played again: nothing towards the outside happens twice
     std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)

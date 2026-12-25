@@ -40,7 +40,8 @@ Rect sanitize_camera_viewport(const Rect& v, std::string& warned) {
 }
 
 CameraGeometry camera_geometry(World& world, Entity best, const CameraTarget& target, std::string& warnedViewport,
-                               const Vec2* viewSize, bool renderTarget, bool blended, const Mat4* place) {
+                               const Vec2* viewSize, bool renderTarget, bool blended, const Mat4* place,
+                               const CameraLens* lens) {
     CameraGeometry ci;
     Camera cam;  // defaults when no camera exists
     Mat4 camWorld;
@@ -61,6 +62,15 @@ CameraGeometry camera_geometry(World& world, Entity best, const CameraTarget& ta
     }
     // A CameraView's camera fills its image whatever its Camera.viewport says, and always clears it.
     if (viewSize) ci.viewport = Rect{0, 0, 1, 1};
+    if (lens) {  // another lens: the whole target, the component's projection does not count
+        if (place) camWorld = *place;
+        ci.viewport = Rect{0, 0, 1, 1};
+        cam.projection = lens->orthographic ? Projection::Orthographic : Projection::Perspective;
+        cam.fov = lens->fov;
+        cam.orthoSize = lens->halfHeight;
+        cam.nearPlane = lens->nearPlane;
+        cam.farPlane = lens->farPlane;
+    }
     // The view is drawn into the viewport: its aspect and its height in design pixels are the rectangle's.
     const float viewW = viewSize ? viewSize->x : float(target.width) * ci.viewport.w,
                 viewH = viewSize ? viewSize->y : float(target.height) * ci.viewport.h;
@@ -102,7 +112,7 @@ CameraGeometry camera_geometry(World& world, Entity best, const CameraTarget& ta
     } else {
         float halfH = cam.orthoSize > 0 ? cam.orthoSize : viewH * 0.5f;
         float halfW = halfH * aspect;
-        if (target.expand && cam.orthoSize > 0 && !renderTarget) {
+        if (target.expand && cam.orthoSize > 0 && !renderTarget && !lens) {
             // Expand: the design height (landscape-ish targets) or design width (taller targets) stays fixed;
             // the other axis grows with the window aspect.
             float designAspect = float(target.designWidth) / float(std::max(1, target.designHeight));
@@ -114,14 +124,25 @@ CameraGeometry camera_geometry(World& world, Entity best, const CameraTarget& ta
         ci.halfH = halfH;
         ci.halfW = halfW;
         ci.pixelsPerUnit = viewH / (2.0f * halfH);
-        ci.nearPlane = -1000.0f;
-        ci.farPlane = 1000.0f;
-        ci.proj = Mat4::ortho(-halfW, halfW, -halfH, halfH, -1000.0f, 1000.0f, target.zeroToOne);
-        projGl = target.zeroToOne ? Mat4::ortho(-halfW, halfW, -halfH, halfH, -1000.0f, 1000.0f, false) : ci.proj;
+        const float depth = lens ? std::max(lens->farPlane, 1.0f) : 1000.0f;
+        ci.nearPlane = -depth;
+        ci.farPlane = depth;
+        ci.proj = Mat4::ortho(-halfW, halfW, -halfH, halfH, -depth, depth, target.zeroToOne);
+        projGl = target.zeroToOne ? Mat4::ortho(-halfW, halfW, -halfH, halfH, -depth, depth, false) : ci.proj;
         ci.visible = Rect{t.x - halfW, t.y - halfH, halfW * 2, halfH * 2};
         // Rotated 2D cameras: use a conservative (circumscribed) rectangle for culling.
         float rad = std::sqrt(halfW * halfW + halfH * halfH);
         if (std::fabs(x.y) > 1e-3f) ci.visible = Rect{t.x - rad, t.y - rad, rad * 2, rad * 2};
+        if (lens) {  // any direction: the rectangle of x and y that the whole view box covers
+            Vec2 lo{t.x, t.y}, hi{t.x, t.y};
+            for (int corner = 0; corner < 8; ++corner) {
+                const Vec3 p = t + x * (corner & 1 ? halfW : -halfW) + y * (corner & 2 ? halfH : -halfH) +
+                               z * (corner & 4 ? depth : -depth);
+                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+                hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+            }
+            ci.visible = Rect{lo.x, lo.y, hi.x - lo.x, hi.y - lo.y};
+        }
     }
     ci.viewProj = ci.proj * ci.view;
     ci.invViewProj = ci.viewProj.inverse();

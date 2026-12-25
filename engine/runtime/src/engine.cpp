@@ -891,7 +891,7 @@ void Engine::Impl::draw(double dt, bool settled) {
     }
     if (gpu)
         gpu->end_frame();
-    else if (windowed && !cfg.editorMode)
+    else if (windowed && !cfg.editorMode && !renderer->capturing_view())  // a window never shows a capture's own view
         renderer->present(app_gfx_swapchain(), app_framebuffer_width(), app_framebuffer_height(), project.scaleMode);
     renderStale = false;
     lastRenderDt = dt;
@@ -2415,6 +2415,7 @@ void Engine::set_play_world(bool on) {
     // The editor's Stop: the headset stops with the game.
     if (!on && impl_->cfg.editorMode && impl_->xrPlay) impl_->xr_drop();
 }
+void Engine::set_capture_view(const std::optional<ViewCamera>& view) { impl_->captureView = view; }
 void Engine::reset_simulated_headset() {
     if (impl_->xrPlay && impl_->xrPlay->simulated()) impl_->xr_drop();
 }
@@ -2525,7 +2526,26 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         bool& flat;
         ~FlatGuard() { flat = false; }
     } flatView{I.flatPicture};
-    flatView.flat = linear != nullptr;
+    flatView.flat = linear != nullptr || I.captureView.has_value();
+    // A capture is taken from the game's camera (or from set_capture_view's), never from the view the editor's viewport has
+    // (Renderer::set_view): that one is left as it was, and the next frame draws it again.
+    const bool otherView = I.captureView.has_value() || I.renderer->has_view();
+    if (I.captureView && I.inFrame)
+        return fail("A picture from another point of view cannot be drawn from inside a frame: ask from a tool.");
+    struct ViewGuard {
+        Impl& I;
+        bool on;
+        ~ViewGuard() {
+            if (on) {
+                I.renderer->end_capture_view();
+                I.renderStale = true;
+            }
+        }
+    } viewGuard{I, otherView && !I.inFrame};
+    if (viewGuard.on) {
+        I.renderer->begin_capture_view(I.captureView);
+        I.renderStale = true;  // what is on screen is another point of view
+    }
     if (linear) {
         I.renderer->set_screen_items(false);
         I.renderStale = true;
