@@ -44,7 +44,7 @@ float3 fa_linear(float3 c) {
 }
 
 fragment FragmentOut fa_eye_fs(VertexOut in [[stage_in]], constant Params& p [[buffer(0)]],
-                               texture2d<float> color [[texture(0)]], depth2d<float> depth [[texture(1)]]) {
+                               texture2d<float> color [[texture(0)]], texture2d<float> depth [[texture(1)]]) {
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
     constexpr sampler exact(filter::nearest, address::clamp_to_edge);
     FragmentOut out;
@@ -52,7 +52,7 @@ fragment FragmentOut fa_eye_fs(VertexOut in [[stage_in]], constant Params& p [[b
     if (p.decode != 0) c = fa_linear(c);
     float distance = p.flatDistance;
     if (p.hasDepth != 0) {
-        const float d = depth.sample(exact, in.uv);
+        const float d = depth.sample(exact, in.uv).r;  // R32Float, the engine's window depth
         if (d >= 1.0) {
             out.color = p.mixed != 0 ? float4(0.0) : float4(c, 1.0);
             out.depth = 0.0;
