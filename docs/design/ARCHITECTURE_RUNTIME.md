@@ -182,9 +182,9 @@ one). A game does not need any of this: it has the `Text` component and `FontSet
 - **`UiTextCache`** keeps layouts by text, style and box, so a list of 100,000 rows shapes the visible ones only.
 - **`UiGlyphAtlas`** rasterizes each glyph once per size and third of a pixel (baselines on whole pixels) into pages of
   updatable `UiPainter` textures and returns quads. It adds pages as needed and drops glyphs only in `begin_frame`: a
-  glyph with no room is missing from that frame, and the next one drops the rows out of use, or every glyph when that
-  is not enough, so it has room. A frame that needs more than all the pages hold stays short of glyphs. It makes its
-  textures again after `device_lost`. Colour emoji are not supported, as in the engine.
+  glyph with no room is missing from that frame, and the next ones drop the rows out of use, or every glyph when that
+  is not enough. It empties itself at most once in 60 frames when the frame after still lacks room, so a frame that
+  needs more than all the pages hold stays short of glyphs. It makes its textures again after `device_lost`. Colour emoji are not supported, as in the engine.
 
 The pure editing model of a text field (caret, selection, words, grapheme clusters) is `fa/core/text_edit.h`, shared by
 the `TextField` of games and by tools.
