@@ -354,4 +354,11 @@ TEST_CASE("pick bounds: a flat view leaves meshes and billboard sprites to its r
     const Entity lone = make_entity(w, "lone", {10, 10, 0});
     CHECK(flat_pick_bounds(w, lone, {}, handle).valid);
     CHECK(handle);
+    // A trigger in front of a 3D backdrop keeps its outline; a mesh's own collider gives way to the mesh.
+    const Entity trigger = make_entity(w, "trigger", {0, 0, 0});
+    w.add<Collider2D>(trigger);
+    CHECK(flat_pick_bounds(w, trigger, {}, handle).valid);
+    CHECK_FALSE(handle);
+    w.add<MeshRenderer>(trigger);
+    CHECK_FALSE(flat_pick_bounds(w, trigger, {}, handle).valid);
 }

@@ -32,6 +32,19 @@ const char* const kCameraScene = R"({
   ]
 })";
 
+// An isometric 2D game: its orthographic camera looks at an angle, so the picture is not head on to the sprites' plane.
+const char* const kIsometricScene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "cm_camera", "components": { "Transform": { "position": [0, 10, 10], "rotation": [-45, 0, 0] },
+        "Camera": { "projection": "orthographic", "orthoSize": 5, "primary": true } } },
+    { "id": "cm_tile", "components": { "Transform": { "position": [1, 0, 2] },
+        "Sprite": { "size": [1.5, 1.5], "color": [0.9, 0.4, 0.3, 1] } } },
+    { "id": "cm_box", "components": { "Transform": { "position": [-2, 0, 0] },
+        "MeshRenderer": { "mesh": "cube", "color": [0.3, 0.6, 0.9, 1] } } }
+  ]
+})";
+
 struct CmState {
     Vec2 from{};
     EditorCamera kept;
@@ -268,6 +281,31 @@ void Editor::at_section_CM(AtScript& at) {
     step(4, [this] {
         at_check(!viewCam_.free && !engine_->renderer()->has_view(), "the button goes back to the game's camera");
     });
+
+    // ---- an orthographic game camera at an angle: sprites are clicked in their own plane, meshes along the ray
+    step(3, [this, project_file] {
+        write_file(project_file(scenePath_), kIsometricScene);
+        reload_scene_from_disk();
+        select_id("");
+    });
+    struct Tilted {
+        const char* id;
+        Vec3 at;
+    };
+    for (const Tilted& want : {Tilted{"cm_tile", {1, 0, 2}}, Tilted{"cm_box", {-2, 0, 0}}}) {
+        step(4, [this, m, panel_of, want] {
+            m->from = panel_of(want.at);
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, m->from);
+        });
+        step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, m->from); });
+        step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, m->from); });
+        step(3, [this, want] {
+            at_check(!view_is_flat() && !view_is_perspective() &&
+                         selection_peek().ids() == std::vector<std::string>{want.id},
+                     std::string("an isometric camera: a click picks ") + want.id);
+            select_id("");
+        });
+    }
     step(3, [this, project_file] {
         stop();
         write_file(project_file(scenePath_), kFixtureScene);

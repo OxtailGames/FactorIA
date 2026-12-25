@@ -176,9 +176,9 @@ Entity Editor::pick_at(Vec2 design) {
     // The 3D things (meshes, geometry caches, billboards) are under the view's ray, whatever its projection.
     Entity best3d = kNullEntity;
     float bestT = 1e30f;
+    Vec3 o, d;
+    r->view_screen_ray(design, o, d);
     {
-        Vec3 o, d;
-        r->view_screen_ray(design, o, d);
         const BillboardView view = billboard_view(r->view_geometry(&design));
         for (Entity e : all) {
             if (!w.active_in_hierarchy(e) || !mask.draws(w, e) || w.info(e).streamedProxy) continue;
@@ -226,13 +226,16 @@ Entity Editor::pick_at(Vec2 design) {
         }
     }
     // A Spline has no mesh: a click within a few pixels of its curve picks it.
-    if (!view_is_flat()) {
+    const bool flat = view_is_flat();
+    if (!flat) {
         // In a 3D view it wins unless a mesh is nearer along the ray.
         float splineDepth = 0.0f;
         const Entity sp = spline_pick(*r, design, true, &splineDepth);
-        return !sp.is_null() && (best3d.is_null() || splineDepth < bestT) ? sp : best3d;
+        if (!sp.is_null() && (best3d.is_null() || splineDepth < bestT)) return sp;
+        if (view_is_perspective()) return best3d;
+        // An orthographic camera that looks at an angle (an isometric game) goes on: its sprites and HUD are picked too.
     }
-    const Vec3 wp = r->view_screen_to_world(design, 0.0f);
+    const Vec3 wp = flat ? r->view_screen_to_world(design, 0.0f) : Vec3{};
     const Vec2 designSize{float(r->target_width()), float(r->target_height())};
     const bool scene2d = scene_is_2d();
     Entity best = kNullEntity, drawn = kNullEntity;   // the topmost of all, and the topmost that is not just a handle
@@ -247,10 +250,17 @@ Entity Editor::pick_at(Vec2 design) {
         if (!b.valid || (b.screenSpace ? !hud_shown() : !mask.draws(w, e))) continue;
         // The square handle of an empty, light or camera is 24 units wide, sized for pixels: in a 3D scene it would be metres
         // wide, so there it is not picked, as in the other views.
-        if (handle && !scene2d && !*b.parts.front().component) continue;
+        if (handle && !scene2d) continue;
+        Vec2 under{wp.x, wp.y};
+        if (!flat && !b.screenSpace) {
+            // Seen at an angle, the point under the cursor depends on the plane the thing is in; edge on there is none.
+            if (std::abs(d.z) < 1e-3f * length(d)) continue;
+            const Vec3 q = o + d * ((w.world_position(e).z - o.z) / d.z);
+            under = Vec2{q.x, q.y};
+        }
         int layer = 0;
         // World-space entities are tested at the world point under the cursor, screen-space ones at the design pixel.
-        if (!pick_hit(w, e, b, b.screenSpace ? design : Vec2{wp.x, wp.y}, designSize, &layer)) continue;
+        if (!pick_hit(w, e, b, b.screenSpace ? design : under, designSize, &layer)) continue;
         // Higher layer wins, then later in the scene; screen-space items (HUD) are drawn over the world, so they win over it.
         const std::int64_t key =
             std::int64_t(layer) * 1000000 + order + (b.screenSpace ? std::int64_t(100000000000) : 0);
@@ -264,7 +274,8 @@ Entity Editor::pick_at(Vec2 design) {
         }
     }
     // A Spline's curve (a few pixels wide) wins over the sprites under it.
-    if (const Entity sp = spline_pick(*r, design, false, nullptr); !sp.is_null()) return sp;
+    if (flat)
+        if (const Entity sp = spline_pick(*r, design, false, nullptr); !sp.is_null()) return sp;
     // Where 2D and 3D things overlap, what is on top is decided here: what is drawn flat (the HUD, then the world's sprites,
     // tiles, shapes and text, which the renderer paints over the meshes), then the nearest 3D thing, then the handles.
     if (best3d.is_null()) return best;

@@ -47,7 +47,7 @@ on a flat picture (tilemap, bones) need it head on: the game's 2D camera, or an 
 (Front). With split screen the free view is one view over the whole picture.
 
 Meshes and billboard sprites are clicked, marqueed and outlined through any view, orthographic ones included. Where a
-view head on (Front, or the game's 2D camera) has 2D and 3D things under the pointer, a click takes what is drawn flat
+view that is orthographic (Front, the game's 2D or isometric camera) has 2D and 3D things under the pointer, a click takes what is drawn flat
 first (the HUD, then sprites, tiles, shapes and text, which are painted over the meshes), then the nearest mesh or
 billboard, then what draws nothing. In a 3D scene an empty, a light or a camera is not clicked in the viewport: pick it
 in the Hierarchy.

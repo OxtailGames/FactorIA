@@ -240,7 +240,7 @@ bool ray_hits_quad(Vec3 origin, Vec3 dir, const std::array<Vec3, 4>& quad, float
 // The flat side of an entity, for a view head on to the XY plane: pick_bounds without what such a view takes by its ray. A mesh,
 // a geometry cache and a billboard sprite are 3D things: they have no handle of their own, and a billboard's Sprite no flat box
 // (the result is then not valid when nothing else is left). `handle`: the result is the handle of an entity that draws nothing
-// flat (the small square of an empty, light or camera, a Collider2D, a SoftBody2D).
+// at all (the small square of an empty, light or camera; the outline of a Collider2D or a SoftBody2D counts as drawn).
 PickBounds flat_pick_bounds(const World& w, Entity e, const VisualMeasure& measure, bool& handle);
 
 // One thing in memory that closing the project would lose (Editor::unsaved_things).
