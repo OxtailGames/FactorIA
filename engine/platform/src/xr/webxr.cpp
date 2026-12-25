@@ -523,6 +523,7 @@ private:
 
 }  // namespace
 
+#if !defined(__EMSCRIPTEN__) || defined(FA_WEB_XR)
 std::shared_ptr<Page> page() {
     {
         std::lock_guard lock(installed().mutex);
@@ -534,6 +535,7 @@ std::shared_ptr<Page> page() {
     return nullptr;
 #endif
 }
+#endif
 
 void set_page(std::shared_ptr<Page> replacement) {
     std::lock_guard lock(installed().mutex);

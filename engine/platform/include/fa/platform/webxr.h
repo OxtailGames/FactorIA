@@ -59,7 +59,11 @@ public:
 
 // The page of this process: in the web player the browser's (null when the build has no headsets); elsewhere what a test
 // installed with set_page, else null. Safe from any thread.
+#if defined(__EMSCRIPTEN__) && !defined(FA_WEB_XR)
+inline std::shared_ptr<Page> page() { return nullptr; }  // the playable: all that asks for a page is left out
+#else
 std::shared_ptr<Page> page();
+#endif
 void set_page(std::shared_ptr<Page> page);  // null: back to none
 
 // What xr.info says of a page: the browser's support and, while it has a session, what the session found.
