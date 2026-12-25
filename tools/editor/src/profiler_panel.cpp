@@ -182,7 +182,8 @@ void Editor::draw_profiler_panel() {
         else
             ImGui::SetItemTooltip("Milliseconds of the last %zu frames", ProfilerView::kHistory);
         if (budget > 0.0f) {  // where PlotLines puts that value: inside the frame's padding, scaled 0 .. top * 1.1
-            const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax(), pad = ImGui::GetStyle().FramePadding;
+            const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax(),
+                         pad = ImGui::GetStyle().FramePadding;
             const float y = hi.y - pad.y - budget / (top * 1.1f) * (hi.y - lo.y - 2.0f * pad.y);
             ImGui::GetWindowDrawList()->AddLine(ImVec2(lo.x + pad.x, y), ImVec2(hi.x - pad.x, y),
                                                 IM_COL32(255, 191, 77, 200));

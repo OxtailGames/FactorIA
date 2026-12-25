@@ -7,45 +7,44 @@
 namespace fa::render {
 namespace {
 
-    // The numbers of a swapchain's images, out of the structure of the API.
+// The numbers of a swapchain's images, out of the structure of the API.
 template <class Structure, class Read>
-Result<std::vector<std::uint64_t>> image_handles(const xr::Swapchain& chain, u32 count,
-                                                            openxr::XrStructureType type, Read read) {
-        Structure blank{};
-        blank.type = type;
-        std::vector<Structure> images(count, blank);
-        if (Result<void> r = chain.images(reinterpret_cast<openxr::XrSwapchainImageBaseHeader*>(images.data()), count);
-            !r)
-            return r.error();
-        std::vector<std::uint64_t> out;
-        for (const Structure& image : images) out.push_back(read(image));
-        return out;
-    }
+Result<std::vector<std::uint64_t>> image_handles(const xr::Swapchain& chain, u32 count, openxr::XrStructureType type,
+                                                 Read read) {
+    Structure blank{};
+    blank.type = type;
+    std::vector<Structure> images(count, blank);
+    if (Result<void> r = chain.images(reinterpret_cast<openxr::XrSwapchainImageBaseHeader*>(images.data()), count); !r)
+        return r.error();
+    std::vector<std::uint64_t> out;
+    for (const Structure& image : images) out.push_back(read(image));
+    return out;
+}
 
-    Result<std::vector<std::uint64_t>> handles_of(XrApi api, const xr::Swapchain& chain, u32 count) {
-        const auto pointer = [](const auto& image) {
-            return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(image.texture));
-        };
-        const auto number = [](const auto& image) { return static_cast<std::uint64_t>(image.image); };
-        switch (api) {
-            case XrApi::D3d11:
-                return image_handles<openxr::XrSwapchainImageD3D11KHR>(
-                    chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR, pointer);
-            case XrApi::D3d12:
-                return image_handles<openxr::XrSwapchainImageD3D12KHR>(
-                    chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR, pointer);
-            case XrApi::Vulkan:
-                return image_handles<openxr::XrSwapchainImageVulkanKHR>(
-                    chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR, number);
-            case XrApi::OpenGL:
-            case XrApi::OpenGLES: break;
-        }
-        if (api == XrApi::OpenGLES)
-            return image_handles<openxr::XrSwapchainImageOpenGLESKHR>(
-                chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR, number);
-        return image_handles<openxr::XrSwapchainImageOpenGLKHR>(chain, count,
-                                                                openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR, number);
+Result<std::vector<std::uint64_t>> handles_of(XrApi api, const xr::Swapchain& chain, u32 count) {
+    const auto pointer = [](const auto& image) {
+        return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(image.texture));
+    };
+    const auto number = [](const auto& image) { return static_cast<std::uint64_t>(image.image); };
+    switch (api) {
+        case XrApi::D3d11:
+            return image_handles<openxr::XrSwapchainImageD3D11KHR>(chain, count,
+                                                                   openxr::XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR, pointer);
+        case XrApi::D3d12:
+            return image_handles<openxr::XrSwapchainImageD3D12KHR>(chain, count,
+                                                                   openxr::XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR, pointer);
+        case XrApi::Vulkan:
+            return image_handles<openxr::XrSwapchainImageVulkanKHR>(chain, count,
+                                                                    openxr::XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR, number);
+        case XrApi::OpenGL:
+        case XrApi::OpenGLES: break;
     }
+    if (api == XrApi::OpenGLES)
+        return image_handles<openxr::XrSwapchainImageOpenGLESKHR>(
+            chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR, number);
+    return image_handles<openxr::XrSwapchainImageOpenGLKHR>(chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR,
+                                                            number);
+}
 
 }  // namespace
 

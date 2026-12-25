@@ -12,7 +12,7 @@ constexpr double kBusy = 0.85;  // of the budget: coarser
 constexpr double kIdle = 0.60;  // finer
 constexpr int kUpAfter = 30;
 constexpr int kDownAfter = 180;
-constexpr i64 kMostMissedAtOnce = 1000;  // a clock that jumps is not a million missed frames
+constexpr i64 kMostMissedAtOnce = 1000;      // a clock that jumps is not a million missed frames
 constexpr i64 kMostLatency = 1'000'000'000;  // ns: a longer wait for a frame to be seen is a broken clock
 
 void smooth(std::optional<double>& value, std::optional<double> sample) {

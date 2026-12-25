@@ -34,10 +34,10 @@ struct LayerInfo {
     std::uint64_t flags = 0;
     int eyeVisibility = 0;  // quad and cylinder
     float position[3] = {0, 0, 0}, orientation[4] = {0, 0, 0, 1};
-    float width = 0, height = 0;                             // a quad's size, metres
-    float radius = 0, centralAngle = 0, aspectRatio = 0;     // a cylinder's
-    int rectWidth = 0, rectHeight = 0;                       // of the sub-image
-    std::uint64_t image = 0;                                 // the image released last into its swapchain
+    float width = 0, height = 0;                          // a quad's size, metres
+    float radius = 0, centralAngle = 0, aspectRatio = 0;  // a cylinder's
+    int rectWidth = 0, rectHeight = 0;                    // of the sub-image
+    std::uint64_t image = 0;                              // the image released last into its swapchain
 };
 
 // The depth chained to a view of the last frame's projection layer (XrCompositionLayerDepthInfoKHR).

@@ -473,11 +473,11 @@ void Gpu::shutdown() {
     pacedFrame_ = pacerCopyFrame_ = 0;
     pacerFailed_ = false;
     blitKeepOverFailed_ = false;
-    for (gpu::Shader* s : {&quad_shader_, &quadPlainShader_, &mesh_shader_, &sky_shader_, &shadow_shader_,
-                           &blit_shader_, &blitKeepShader_, &blitKeepOverShader_, &meshSkinShader_, &shadowSkinShader_,
-                           &xrDepthConvertShader_, &xrDepthWriteShader_,
-                           &meshLodShader_, &meshSkinLodShader_, &prepassLodShader_, &prepassSkinLodShader_,
-                           &meshMorphShader_, &meshSkinMorphShader_, &meshMorphLodShader_, &meshSkinMorphLodShader_})
+    for (gpu::Shader* s : {&quad_shader_,     &quadPlainShader_,     &mesh_shader_,          &sky_shader_,
+                           &shadow_shader_,   &blit_shader_,         &blitKeepShader_,       &blitKeepOverShader_,
+                           &meshSkinShader_,  &shadowSkinShader_,    &xrDepthConvertShader_, &xrDepthWriteShader_,
+                           &meshLodShader_,   &meshSkinLodShader_,   &prepassLodShader_,     &prepassSkinLodShader_,
+                           &meshMorphShader_, &meshSkinMorphShader_, &meshMorphLodShader_,   &meshSkinMorphLodShader_})
         drop_shader(*s);
     for (gpu::Shader* group :
          {shadowMorphShader_, prepassMorphShader_, prepassMorphLodShader_, gbufferMorphShader_, debugViewMorphShader_})

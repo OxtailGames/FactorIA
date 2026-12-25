@@ -715,7 +715,7 @@ std::vector<FeatureDef> build_table() {
             row == "metalfx" ? bit(FeatureBackend::Metal)
             : row == "xr" || row == "xrQuadLayer" || row == "xrDepthLayer"
                 ? bit(FeatureBackend::Gl) | bit(FeatureBackend::Gles3) | bit(FeatureBackend::D3d11)
-            : row == "xess"  ? bit(FeatureBackend::D3d11)
+            : row == "xess" ? bit(FeatureBackend::D3d11)
             : row == "dlss" || row == "dlssRayReconstruction" || row == "fsr" || row == "reflex" || row == "antilag2" ||
                     row == "xell" || framegen_row_index(row) >= 0
                 ? 0u

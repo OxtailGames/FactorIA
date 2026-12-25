@@ -148,8 +148,7 @@ TEST_CASE("xr layers: the panel goes back into the eyes, with the reason, when i
     };
     const Case cases[] = {
         {R"("uiDistance":2,"uiLayer":"off")", kItems, "uiLayer is off"},
-        {R"("uiDistance":2)",
-         std::string(kItems) + R"(,{"id":"shade","components":{"Transform":{"position":[100,20]},
+        {R"("uiDistance":2)", std::string(kItems) + R"(,{"id":"shade","components":{"Transform":{"position":[100,20]},
              "Sprite":{"size":[20,20],"space":"screen","color":"#808080","blend":"multiply"}}})",
          "multipl"},
     };
@@ -204,7 +203,7 @@ TEST_CASE("xr layers: a runtime that refuses the panel's swapchain leaves it in 
     runtime.fail("xrCreateSwapchain", openxr::XR_ERROR_RUNTIME_FAILURE, 2, 1);
     frames(e, 8);
     CHECK(runtime.calls("quadLayer") == 0);
-    CHECK(runtime.calls("projectionLayer") > 0);  // the eyes go on
+    CHECK(runtime.calls("projectionLayer") > 0);     // the eyes go on
     CHECK(runtime.calls("xrCreateSwapchain") == 3);  // asked once, not every frame
     const Json info = call(e, "xr.info").at("uiLayer");
     CHECK(info.value("drawn", "") == "eyes");

@@ -3611,8 +3611,7 @@ std::string Renderer::Impl::one_pass_block(const DrawContext& ctx, const World& 
                "without shaderClipDistance draw two passes)";
     if (!ctx.fr.wantWorld || !ctx.doMainPass) return "the camera draws no world";
     if (ctx.partial || !ctx.clearByLoad) return "the camera does not clear the whole picture";
-    if (stereoView->depth == render::EyeDepth::Prepass)
-        return "xr.depthLayer \"prepass\" draws the depth of each eye";
+    if (stereoView->depth == render::EyeDepth::Prepass) return "xr.depthLayer \"prepass\" draws the depth of each eye";
     if (ctx.doPrepass) return "an effect reads the depth of the scene (a depth prepass is drawn)";
     // The first eye's plans answer for both, except what is each camera's own: one eye can be under water and the other not.
     if (postfx3d_on() && (!qualityOn || quality.waterDepth) &&

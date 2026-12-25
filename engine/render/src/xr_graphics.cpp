@@ -677,7 +677,8 @@ private:
             XrImageDesc desc;
             desc.format = depthFormat_;
             desc.pixel = gpu::PixelFormat::Depth;
-            desc.usage = openxr::XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | openxr::XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+            desc.usage =
+                openxr::XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | openxr::XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
             desc.width = width_;
             desc.height = height_;
             if (Result<void> r = make_xr_images(api_, *runtime_, session_, dev, desc, one); !r) {

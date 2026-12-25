@@ -48,11 +48,9 @@ Placed placed(const Mat4& m) {
 
 }  // namespace
 
-const openxr::XrCompositionLayerBaseHeader* make_quad_layer(openxr::XrSpace space,
-                                                           const openxr::XrSwapchainSubImage& image, const Mat4& place,
-                                                           float radius, bool cylinders,
-                                                           openxr::XrCompositionLayerQuad& flat,
-                                                           openxr::XrCompositionLayerCylinderKHR& bent) {
+const openxr::XrCompositionLayerBaseHeader*
+make_quad_layer(openxr::XrSpace space, const openxr::XrSwapchainSubImage& image, const Mat4& place, float radius,
+                bool cylinders, openxr::XrCompositionLayerQuad& flat, openxr::XrCompositionLayerCylinderKHR& bent) {
     Placed at = placed(place);
     if (cylinders && radius > 0.0f && at.width > 0.0f && at.height > 0.0f) {
         bent = {};

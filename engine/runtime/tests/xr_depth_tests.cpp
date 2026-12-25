@@ -83,8 +83,8 @@ TEST_CASE("xr depth: each view of the projection layer carries the depth of its 
                 cards += std::abs(d - card) < 0.0005f ? 1 : 0;
                 empty += d == 1.0f ? 1 : 0;
             }
-            CHECK(cards > 100);                  // the two cards, where nothing else is in front
-            CHECK(empty > 1000);                 // nothing drawn: the far plane
+            CHECK(cards > 100);                   // the two cards, where nothing else is in front
+            CHECK(empty > 1000);                  // nothing drawn: the far plane
             CHECK(cards + empty == kEye * kEye);  // and nothing else in this scene
         }
     }

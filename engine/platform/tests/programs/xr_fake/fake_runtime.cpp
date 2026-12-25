@@ -100,8 +100,8 @@ struct State {
     fa_xr_fake::SwapchainImageMaker makeImage = nullptr;
     void* makeContext = nullptr;
     std::uint64_t shown[2] = {0, 0};
-    std::optional<std::array<XrPosef, 2>> layerPoses;  // of the last frame's projection layer
-    std::vector<fa_xr_fake::LayerInfo> layers;         // of the last frame
+    std::optional<std::array<XrPosef, 2>> layerPoses;            // of the last frame's projection layer
+    std::vector<fa_xr_fake::LayerInfo> layers;                   // of the last frame
     std::array<std::optional<fa_xr_fake::DepthInfo>, 2> depths;  // of its projection views
     std::string vulkanInstanceExtensions, vulkanDeviceExtensions;
     void* vulkanPhysicalDevice = nullptr;
@@ -1576,7 +1576,9 @@ FA_XR_FAKE_EXPORT const fa_xr_fake::Control* fa_xr_fake_control() {
                                              control_shown,
                                              control_vulkan_extensions,
                                              control_vulkan_physical_device,
-                                             control_layer_pose, control_layer_count, control_layer,
+                                             control_layer_pose,
+                                             control_layer_count,
+                                             control_layer,
                                              control_depth,
                                              control_profile,
                                              control_input,

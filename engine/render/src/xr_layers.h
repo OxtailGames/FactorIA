@@ -17,11 +17,9 @@ namespace fa::render {
 
 // The layer of one picture: `place` puts its unit square (x and y in -1..1, front +Z) in `space`. `bent` is filled and
 // returned where the picture has a radius and the runtime takes cylinders, `flat` otherwise.
-const openxr::XrCompositionLayerBaseHeader* make_quad_layer(openxr::XrSpace space,
-                                                           const openxr::XrSwapchainSubImage& image, const Mat4& place,
-                                                           float radius, bool cylinders,
-                                                           openxr::XrCompositionLayerQuad& flat,
-                                                           openxr::XrCompositionLayerCylinderKHR& bent);
+const openxr::XrCompositionLayerBaseHeader*
+make_quad_layer(openxr::XrSpace space, const openxr::XrSwapchainSubImage& image, const Mat4& place, float radius,
+                bool cylinders, openxr::XrCompositionLayerQuad& flat, openxr::XrCompositionLayerCylinderKHR& bent);
 
 class XrQuadLayers {
 public:

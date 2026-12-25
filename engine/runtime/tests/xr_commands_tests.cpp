@@ -118,7 +118,8 @@ TEST_CASE("xr commands: xr.info says why a runtime cannot be used") {
     CHECK(r.at("problem").value("hint", "") != "");
 }
 
-TEST_CASE("xr commands: xr.info says how old the poses are when a frame is seen, where the runtime converts the clock") {
+TEST_CASE(
+    "xr commands: xr.info says how old the poses are when a frame is seen, where the runtime converts the clock") {
 #if defined(_WIN32)
     const char* extension = "XR_KHR_win32_convert_performance_counter_time";
 #else
