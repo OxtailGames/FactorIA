@@ -111,7 +111,7 @@ void Renderer::Impl::create_targets(int w, int h, bool settle) {
         make_game_targets();
         if (refused()) continue;
         FA_WARN("render", "The GPU cannot make the {}x{} game target in {}{}, but can in {}: the game is drawn in {}{}",
-                physW, physH, pixel_format_name(firstFormat), gpu.sample_count() > 1 ? " with multisampling" : "",
+                physW, physH, pixel_format_name(firstFormat), game_samples() > 1 ? " with multisampling" : "",
                 pixel_format_name(gpu.scene_format()), pixel_format_name(gpu.scene_format()),
                 gpu.scene_is_float()
                     ? ""

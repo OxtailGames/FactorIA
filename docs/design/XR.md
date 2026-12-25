@@ -321,16 +321,27 @@ back to the eye's size, so no effect can read across the seam.
 
 A picture is drawn in two passes, and says why in `renderStats.stereoWhy` and `xr.info`, when `xr.stereo` is
 `twoPass`, the backend has no clip distances, the camera draws no world or does not clear all of the picture, a depth
-prepass is drawn, a material or a 2D shader reads the picture behind it, a sprite outline needs a coverage pass, a
-debug view is on, or the wide image is above the largest texture or cannot be made.
+prepass is drawn, an eye is under water, a material or a 2D shader reads the picture behind it, a sprite outline needs
+a coverage pass, a debug view is on, or the wide image is above the largest texture or cannot be made
+(`Impl::one_pass_block`).
+
+The first eye's job plans for both: the second one gathers nothing, and plans no environment (it has no lights, so it
+would key another one and evict the first's). What is each camera's own is asked for both eyes (underwater). The wide
+image is kept for 60 frames of two passes, then freed.
+
+In the vertex stage `fa_view_proj` is the matrix of the eye the instance belongs to (`fa_view_proj_eye`), so the
+outline's hull and a snippet's `vertex()` are right in both. A device without `shaderClipDistance` (Vulkan) draws two
+passes, and its shader modules are made without the clip distance (`strip_clip_distance`).
 
 ### MSAA
 
 `"xr": {"msaa"}` is the sample count of the game target (and of `stereoWide`) while two eyes are drawn
 (`Impl::game_samples`); pipelines are keyed by the format of the pass, so no other image changes. The multisampled
 samples resolve inside the main pass and are not stored; the resolved image is then copied into the eye's image
-(`eye-copy`), so the headset's swapchain is not the resolve attachment itself. `drop_depth_effects` takes the effects
-that read the depth off the eyes' post stacks, so an MSAA picture needs no depth prepass and stays in one pass.
+(`eye-copy`), so the headset's swapchain is not the resolve attachment itself. `drop_depth_effects` takes the
+`PostProcess` effects that read the depth off the eyes' post stacks, so those do not cost an MSAA picture its one pass.
+The rest of what needs a depth prepass or reads the picture (water, glass, contact shadows, subsurface scattering,
+volumetric fog) is drawn, in two passes.
 
 ### Cost, and what `auto` picks
 
@@ -351,7 +362,7 @@ with no readback, CPU = process CPU time of the same redraws):
 | | one pass | 14.46 to 14.62 | 1.85 to 1.86 | 267 |
 | | one pass, MSAA 4x | 17.38 | 1.98 | 267 |
 
-So on this machine one pass is not faster in frame time (2 to 5 % slower, the copy) and takes 20 to 35 % less CPU
+So on this machine one pass is not faster in frame time (2 to 5 % slower, the copy) and takes 10 to 35 % less CPU
 than two passes. No headset GPU has been measured.
 
 Not built or not checked:

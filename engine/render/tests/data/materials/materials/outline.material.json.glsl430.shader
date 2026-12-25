@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.79.0",
-  "template": "5c318d801aa107855a5d20a6b3635804b50d78bb15df7b3f4dcccb4f9458d420",
+  "template": "8ef0c9b84a80a3c45c2eea84d80df314fb3286aea029b930b5622517b65a0915",
   "slang": "glsl430",
   "params": [
     "outlineColor",

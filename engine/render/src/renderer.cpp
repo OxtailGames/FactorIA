@@ -1936,6 +1936,7 @@ void RendererTestAccess::set_before_frame_graph(Renderer& r, std::function<void(
 }
 
 int RendererTestAccess::taa_images(Renderer& r) { return r.impl_ ? r.impl_->taa.history_image_count() : 0; }
+bool RendererTestAccess::stereo_wide(Renderer& r) { return r.impl_ && r.impl_->stereoWide.color.id != 0; }
 bool RendererTestAccess::taa_used_history(Renderer& r, Entity camera) {
     return r.impl_ && r.impl_->taa.last_used_history(camera.bits());
 }

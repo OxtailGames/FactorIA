@@ -90,11 +90,20 @@ The editor's view of a scene stays the camera's until you press Play.
 - `"onePass"` asks for the same.
 - `"twoPass"` draws each eye on its own.
 
-OpenGL, OpenGL ES and WebGL2 always draw two passes, and so does a picture with ambient occlusion, screen-space
-reflections, temporal antialiasing or motion vectors, water or glass that reads what is behind it, or a render debug
-view (with MSAA, below, those effects are off instead). `xr.info` and the frame statistics (`game.render_stats`) say which is in use (`stereoPasses`) and why
-(`stereoWhy`). `render.supports {"feature": "singlePassStereo"}` says whether this backend can. A custom material needs
-no change.
+OpenGL, OpenGL ES and WebGL2 always draw two passes. So does a picture that needs something one pass cannot do yet,
+among them:
+
+- an effect that reads the depth of the scene: ambient occlusion, screen-space reflections, temporal antialiasing,
+  motion blur, depth of field, the `PostProcess` fog, outline and sun shafts, a custom post pass that reads it, contact
+  shadows, subsurface scattering and volumetric fog;
+- `Water`, an eye under water, and glass that reads what is behind it;
+- `Water2D` and the other 2D draws that read the picture (`fa_scene_color`), and a sprite outline;
+- a render debug view, or a camera that does not clear the whole picture.
+
+`xr.info` and the frame statistics (`game.render_stats`) say which way is in use (`stereoPasses`) and why
+(`stereoWhy`, which names the reason when the list above is not enough). `render.supports
+{"feature": "singlePassStereo"}` says whether this backend can. A custom material needs no change; in its `vertex()`
+use `fa_instance_index`, not `gl_InstanceIndex`, which counts two instances per object in one pass.
 
 ### Antialiasing in the headset
 
@@ -102,7 +111,9 @@ no change.
 headset's GPU smooths edges cheaply. The window's picture without a headset does not change. With 2 or 4 samples the
 `PostProcess` effects that read the depth of the scene are not drawn in the eyes, and the log says which once: ambient
 occlusion, screen-space reflections, fog, outline, sun shafts, depth of field, motion blur and temporal antialiasing.
-`SceneSettings.fogDensity` and bloom work as ever. A GPU that cannot multisample the scene draws with 1.
+Everything else is drawn as ever, `SceneSettings.fogDensity` and bloom too, and what needs two passes without MSAA
+still does (water, glass, contact shadows, subsurface scattering, volumetric fog). A GPU that cannot multisample the
+scene draws with 1.
 
 ## Controllers and hands
 

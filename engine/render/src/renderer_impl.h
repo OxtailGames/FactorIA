@@ -1130,6 +1130,8 @@ struct Renderer::Impl {
     std::optional<StereoFrame> stereoFrame;  // this frame's, while it draws two eyes
     std::array<Target, 2> eyeImage;          // what each eye shows, display values
     Target stereoWide;  // one pass: the scene of both eyes side by side, as the game target but twice as wide
+    static constexpr int kStereoWideIdleFrames = 60;  // two-eye frames without one pass before stereoWide is freed
+    int stereoWideIdle = 0;
     // This frame draws both eyes in one pass. A build without XR folds it to false and drops what only one pass reaches.
     bool one_pass_frame() const { return player_features().has(Feature::XR) && stereoFrame && stereoFrame->onePass; }
     bool warnedStereoPerEye = false;  // one note: a material that one pass draws once per eye
@@ -1138,7 +1140,7 @@ struct Renderer::Impl {
     int game_samples();
     void drop_depth_effects(PostStack& stack);
     // Why the eyes of the first eye's job `ctx` cannot share a pass ("" = they can; then stereoWide is made).
-    std::string one_pass_block(const DrawContext& ctx);
+    std::string one_pass_block(const DrawContext& ctx, const World& world);
     // The instance data of the job with every instance twice in a row, the eye the parity of the instance.
     void upload_stereo_instances(DrawContext& ctx);
     // The half of stereoWide that is eye `eye`'s, over the whole game target.

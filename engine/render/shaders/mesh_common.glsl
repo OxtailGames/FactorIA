@@ -300,6 +300,14 @@ layout(binding=0) uniform fa_mesh_vs_params {
 // two passes, so their vertex stage is the plain one.
 #if !defined(SOKOL_GLSL) && !defined(SOKOL_WGSL)
 #define FA_STEREO_CLIP
+// The view-projection of the eye this vertex is drawn for, under the one name everything reads: in one pass the outline's hull
+// and a snippet's vertex() get the right eye's matrix for the right eye's copy. A full shader is drawn once per eye and keeps
+// the uniform itself (mesh_full_common.glsl undefines the name).
+mat4 fa_view_proj_eye() {
+    bool right = fa_stereo.x > 0.5 && (gl_InstanceIndex & 1) != 0;
+    return right ? fa_view_proj_r : fa_view_proj;
+}
+#define fa_view_proj fa_view_proj_eye()
 #endif
 
 // Retro 3D (M80.4): the clip-space position of a vertex snapped to a grid of screen pixels (the grid is fa_retro.x pixels high, fa_retro.x *
@@ -691,13 +699,7 @@ void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 
     fa_world_normal = v.world_normal;
     fa_world_tangent = v.world_tangent;
     fa_vertex_color = v.color;
-#ifdef FA_STEREO_CLIP
-    // One pass: instance 2k is the left eye's copy of instance k, 2k + 1 the right eye's.
-    int eye = fa_stereo.x > 0.5 ? gl_InstanceIndex & 1 : 0;
-    vec4 clip = (eye == 1 ? fa_view_proj_r : fa_view_proj) * wp;
-#else
-    vec4 clip = fa_view_proj * wp;
-#endif
+    vec4 clip = fa_view_proj * wp;  // the eye's own in one pass (fa_view_proj_eye)
 #ifdef FA_OUTLINE
     if (fa_wind_b.z > 0.5) {
         vec3 pushed = v.world_pos;  // fog and lights keep the surface point (the hull is flat colour)
@@ -712,7 +714,8 @@ void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 
     // one is the viewport's): no pixel of one half ever takes a triangle of the other eye.
     float inside = 1.0;
     if (fa_stereo.x > 0.5) {
-        float side = eye == 1 ? 1.0 : -1.0;
+        // Instance 2k is the left eye's copy of instance k, 2k + 1 the right eye's.
+        float side = (gl_InstanceIndex & 1) != 0 ? 1.0 : -1.0;
         inside = clip.w + side * clip.x;
         clip.x = 0.5 * clip.x + 0.5 * side * clip.w;
     }

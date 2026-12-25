@@ -1864,6 +1864,10 @@ private:
 // block. A declaration alone does not count (glslang declares the member in every vertex shader). vulkan_pipelines.cpp.
 bool spirv_writes_point_size(const std::vector<std::uint32_t>& words);
 
+// Removes gl_ClipDistance (capability, access chains, stores) from a stage's SPIR-V (words checked by make_shader), for a
+// device without shaderClipDistance. A module without the capability comes back as it was. vulkan_pipelines.cpp.
+void strip_clip_distance(std::vector<std::uint32_t>& words);
+
 // Moves the descriptor sets of a ray-query kernel's bindings where the backend's layout has them: `moves` maps a
 // (set << 8 | binding) the SPIR-V declares (OpDecorate DescriptorSet and Binding) to the set it goes to; the binding
 // number stays, and a pair `moves` does not name is left as it is. vulkan_pipelines.cpp.

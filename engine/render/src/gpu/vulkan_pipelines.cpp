@@ -284,6 +284,75 @@ bool spirv_writes_point_size(const std::vector<std::uint32_t>& words) {
     return false;
 }
 
+// Takes gl_ClipDistance out of a stage's (checked) SPIR-V, for a device without shaderClipDistance (M124: every vertex
+// shader that can draw both eyes in one pass declares and stores it, and such a device never draws that way): the
+// ClipDistance capability, every access chain into the built-in, every store to it, and the names and decorations of
+// what went. A load of it becomes an undefined value. The member of gl_PerVertex stays declared, which needs no
+// capability (glslang declares it in shaders that never write it), and the arithmetic that only fed a store stays as
+// dead code. A module without the capability comes back as it was.
+void strip_clip_distance(std::vector<std::uint32_t>& words) {
+    constexpr std::uint32_t kOpUndef = 1, kOpName = 5, kOpCapability = 17, kOpTypePointer = 32, kOpConstant = 43,
+                            kOpVariable = 59, kOpLoad = 61, kOpStore = 62, kOpAccessChain = 65,
+                            kOpInBoundsAccessChain = 66, kOpDecorate = 71, kOpMemberDecorate = 72, kBuiltIn = 11,
+                            kClipDistance = 3, kCapabilityClipDistance = 32;
+    std::unordered_map<std::uint32_t, std::uint32_t> blockMember;    // struct type -> its ClipDistance member
+    std::unordered_map<std::uint32_t, std::uint32_t> blockPointer;   // pointer type to such a struct -> the member
+    std::unordered_map<std::uint32_t, std::uint32_t> blockVariable;  // variable of such a struct -> the member
+    std::unordered_map<std::uint32_t, std::uint32_t> constants;      // 32-bit integer constant -> its value
+    std::unordered_set<std::uint32_t> pointers;                      // variables and chains that are the built-in
+    std::unordered_set<std::uint32_t> chains;                        // of those, the access chains (they go)
+    bool declared = false;
+    for (std::size_t i = 5; i < words.size();) {
+        const std::uint32_t count = words[i] >> 16, op = words[i] & 0xFFFFu;
+        if (count == 0 || count > words.size() - i) return;  // spirv_words checked it already
+        const std::uint32_t* w = words.data() + i;
+        if (op == kOpCapability && count == 2 && w[1] == kCapabilityClipDistance) declared = true;
+        if (op == kOpDecorate && count >= 4 && w[2] == kBuiltIn && w[3] == kClipDistance) pointers.insert(w[1]);
+        if (op == kOpMemberDecorate && count >= 5 && w[3] == kBuiltIn && w[4] == kClipDistance)
+            blockMember[w[1]] = w[2];
+        if (op == kOpConstant && count == 4) constants[w[2]] = w[3];
+        if (op == kOpTypePointer && count == 4) {
+            const auto m = blockMember.find(w[3]);
+            if (m != blockMember.end()) blockPointer[w[1]] = m->second;
+        }
+        if (op == kOpVariable && count >= 4) {
+            const auto m = blockPointer.find(w[1]);
+            if (m != blockPointer.end()) blockVariable[w[2]] = m->second;
+        }
+        if ((op == kOpAccessChain || op == kOpInBoundsAccessChain) && count >= 4) {
+            bool clip = pointers.count(w[3]) != 0;
+            const auto v = blockVariable.find(w[3]);
+            if (v != blockVariable.end() && count >= 5) {
+                const auto c = constants.find(w[4]);
+                clip = c != constants.end() && c->second == v->second;
+            }
+            if (clip) {
+                pointers.insert(w[2]);
+                chains.insert(w[2]);
+            }
+        }
+        i += count;
+    }
+    if (!declared) return;
+    std::vector<std::uint32_t> out(words.begin(), words.begin() + 5);
+    out.reserve(words.size());
+    for (std::size_t i = 5; i < words.size();) {
+        const std::uint32_t count = words[i] >> 16, op = words[i] & 0xFFFFu;
+        const std::uint32_t* w = words.data() + i;
+        i += count;  // the first walk checked every count
+        if (op == kOpCapability && count == 2 && w[1] == kCapabilityClipDistance) continue;
+        if ((op == kOpName || op == kOpDecorate) && count >= 2 && chains.count(w[1])) continue;
+        if ((op == kOpAccessChain || op == kOpInBoundsAccessChain) && count >= 4 && chains.count(w[2])) continue;
+        if (op == kOpStore && count >= 3 && pointers.count(w[1])) continue;
+        if (op == kOpLoad && count >= 4 && pointers.count(w[3])) {
+            out.insert(out.end(), {(3u << 16) | kOpUndef, w[1], w[2]});
+            continue;
+        }
+        out.insert(out.end(), w, w + count);
+    }
+    words = std::move(out);
+}
+
 namespace {
 
 // The state structs of a graphics pipeline. The create info points into this struct: it is filled in place and never
@@ -489,6 +558,7 @@ Shader VulkanDevice::make_shader(const ShaderDesc& desc) {
         }
         entry = fn.entry && *fn.entry ? fn.entry : "main";
         if (&out == &info->vs) info->pointSize = spirv_writes_point_size(words);
+        if (!features_.clipDistance) strip_clip_distance(words);
         if (moveSets) move_descriptor_sets(words, setMoves);
         h.update(std::string(stage) + ":" + std::to_string(words.size()) + ":" + entry + ":");
         h.update(words.data(), words.size() * 4);

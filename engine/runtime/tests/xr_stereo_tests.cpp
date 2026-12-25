@@ -13,6 +13,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/image_float.h"
+#include "fa/core/log.h"
 #include "fa/render/renderer.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
@@ -432,8 +433,9 @@ TEST_CASE("xr stereo: ambient occlusion of a flat floor does not darken it throu
 
 namespace {
 
-// One of everything the main pass draws: lit meshes with shadows, a blended one, a skinned one, a terrain, instanced
-// plants, particles, a decal, a sprite and a text in the world, a surface material with instanced params and a full one.
+// One of everything the main pass draws: lit meshes with shadows (a sun, a point and a spot light), a blended one, one
+// with holes, a skinned one, a terrain, instanced plants, particles, a decal, a sprite, a gradient shape and a text in the
+// world, a surface material with instanced params and a full one. eyes_of adds debug lines.
 std::string busy_world() {
     return card("card", "[0,1.6,-3]", 0.8f) + R"(,
         {"id":"floor","components":{"Transform":{"position":[0,-0.1,-5],"scale":[20,0.2,20]},
@@ -451,6 +453,14 @@ std::string busy_world() {
             "Decal":{"color":"#40ff40"}}},
         {"id":"sprite","components":{"Transform":{"position":[-1.2,2.2,-3]},"Sprite":{"size":[0.5,0.5],"color":"#ffff20"}}},
         {"id":"words","components":{"Transform":{"position":[0.2,2.3,-3]},"Text":{"text":"HH","fontSize":0.4}}},
+        {"id":"bulb","components":{"Transform":{"position":[-1,1.5,-2]},
+            "Light":{"type":"point","color":"#ffa040","range":4,"intensity":2}}},
+        {"id":"lamp","components":{"Transform":{"position":[1,3,-3],"rotation":[-90,0,0]},
+            "Light":{"type":"spot","color":"#40a0ff","range":6,"spotAngle":30,"intensity":3}}},
+        {"id":"holes","components":{"Transform":{"position":[-1.6,1.2,-3],"scale":[0.5,0.5,0.5]},
+            "MeshRenderer":{"mesh":"cube","material":"materials/cutout.material.json"}}},
+        {"id":"slope","components":{"Transform":{"position":[0,0.9,-3.2]},
+            "Shape2D":{"shape":"rectangle","size":[3,0.5],"color":"#101010","color2":"#404040","gradient":"linear"}}},
         {"id":"tinted","components":{"Transform":{"position":[0.8,2.0,-3],"scale":[0.4,0.4,0.4]},
             "MeshRenderer":{"mesh":"cube","material":"materials/inst.material.json",
             "materialParams":{"tint":[1,0,1,1]}}}},
@@ -458,7 +468,7 @@ std::string busy_world() {
             "MeshRenderer":{"mesh":"cube","material":"materials/full_flat.material.json"}}})";
 }
 
-// The files busy_world reads: the rig, the plants and the two materials with their committed twins (no compiler needed).
+// The files the worlds below read: the rig, the plants and the materials with their committed twins (no compiler needed).
 void busy_files(const StereoGame& game) {
     const std::string data = std::string(FA_REPO_ROOT) + "/engine/render/tests/data/";
     const auto copy = [&](const std::string& from, const std::string& to, bool twin) {
@@ -474,7 +484,7 @@ void busy_files(const StereoGame& game) {
         game.put(to, bytes);
     };
     copy("skinned_two_bone.gltf", "assets/rig.gltf", false);
-    for (const std::string name : {"inst", "full_flat"}) {
+    for (const std::string name : {"inst", "full_flat", "cutout", "outline", "outline_screen", "skysun"}) {
         const std::string material = "materials/" + name + ".material.json";
         copy("materials/" + material, material, false);
         for (const char* dialect : {"metal_macos", "hlsl5", "glsl430"})
@@ -482,6 +492,10 @@ void busy_files(const StereoGame& game) {
     }
     copy("materials/shaders/inst.surface.glsl", "shaders/inst.surface.glsl", false);
     copy("materials/shaders/full_flat.full.glsl", "shaders/full_flat.full.glsl", false);
+    for (const std::string shader : {"cutout.surface.glsl", "empty.surface.glsl", "skysun.sky.glsl"})
+        copy("materials/shaders/" + shader, "shaders/" + shader, false);
+    for (const std::string texture : {"checker.png", "white.png"})
+        copy("materials/textures/" + texture, "textures/" + texture, false);
     std::vector<FoliageInstance> plants;
     for (int i = 0; i < 40; ++i) {
         FoliageInstance f;
@@ -498,7 +512,20 @@ struct Eyes {
     Image left, right;
     RenderStats stats;
     Json info;
+    int skyBuilds = 0;  // times the physical sky drew its environment again once it had settled
 };
+
+// Both eyes of one new picture, with debug lines across it (they last one picture).
+bool both_eyes(Engine& e, Image& left, Image& right) {
+    e.renderer()->debug().line(Vec3{-1.0f, 1.2f, -2.0f}, Vec3{1.0f, 2.0f, -3.0f}, Color{0.0f, 1.0f, 1.0f, 1.0f});
+    std::string err;
+    Image window;
+    if (!e.capture_scaled(window, 1.0, &err)) return false;
+    const bool ok = e.renderer()->capture_eye(0, left, &err) && e.renderer()->capture_eye(1, right, &err);
+    INFO(err);
+    CHECK(ok);
+    return ok;
+}
 
 // The two eyes of a scene after some frames, with "xr": {"stereo"} as given.
 bool eyes_of(const std::string& stereo, const std::string& world, const std::string& head, const std::string& settings,
@@ -511,7 +538,10 @@ bool eyes_of(const std::string& stereo, const std::string& world, const std::str
     if (!e.renderer()) return false;
     headset(e);
     for (int i = 0; i < 20; ++i) e.frame(kDt);
-    if (!eye_picture(e, 0, out.left) || !eye_picture(e, 1, out.right)) return false;
+    const int builds = RendererTestAccess::sky_builds(*e.renderer()).envView;
+    for (int i = 0; i < 4; ++i) e.frame(kDt);
+    out.skyBuilds = RendererTestAccess::sky_builds(*e.renderer()).envView - builds;
+    if (!both_eyes(e, out.left, out.right)) return false;
     out.stats = e.renderer()->stats();
     out.info = call(e, "xr.info");
     return true;
@@ -535,8 +565,9 @@ TEST_CASE("xr one pass: both eyes in one pass draw the same pictures as two pass
     }
     const std::string bloom = R"(,"PostProcess":{"bloomEnabled":true})";
     Eyes two, one;
-    if (!eyes_of("twoPass", busy_world(), bloom, R"({"fogDensity":0.03})", two)) return;
-    if (!eyes_of("auto", busy_world(), bloom, R"({"fogDensity":0.03})", one)) return;
+    const std::string sky = R"({"fogDensity":0.03,"skyModel":"physical"})";
+    if (!eyes_of("twoPass", busy_world(), bloom, sky, two)) return;
+    if (!eyes_of("auto", busy_world(), bloom, sky, one)) return;
     CHECK(two.stats.stereoPasses == "twoPass");
     CHECK(two.info["stereoPasses"] == "twoPass");
     CHECK(two.info["stereoWhy"].get<std::string>().find("xr.stereo") != std::string::npos);
@@ -571,9 +602,151 @@ TEST_CASE("xr one pass: an eye never receives the other eye's triangles") {
         CHECK(one.stats.stereoPasses == "onePass");
         CHECK(red(x < 0 ? one.right : one.left).pixels == 0);
         CHECK(red(x < 0 ? one.left : one.right).pixels > 50);
-        CHECK(differing(one.left, two.left) == 0);
-        CHECK(differing(one.right, two.right) == 0);
+        CHECK(differing(one.left, two.left) < 5);  // a rasterizer may round an edge's pixel the other way
+        CHECK(differing(one.right, two.right) < 5);
     }
+}
+
+// The eye that the first eye's job draws gathers no lights: it must not bake an environment from no sun over the one
+// both eyes read.
+TEST_CASE("xr one pass: the environment is baked once, from the sun that lights the eyes") {
+    if (!one_pass_here()) {
+        MESSAGE("no one-pass path on this backend: skipped");
+        return;
+    }
+    const std::string world = card("card", "[0,1.6,-3]", 0.8f) + R"(,
+        {"id":"floor","components":{"Transform":{"position":[0,-0.1,-5],"scale":[20,0.2,20]},
+            "MeshRenderer":{"mesh":"cube","color":"#808890"}}},
+        {"id":"sun","components":{"Transform":{"rotation":[-5,30,0]},"Light":{"type":"directional","castShadows":true}}})";
+    for (const std::string settings :
+         {R"({"skyModel":"physical"})", R"({"skyMaterial":"materials/skysun.material.json"})"}) {
+        INFO(settings);
+        Eyes two, one;
+        if (!eyes_of("twoPass", world, "", settings, two)) return;
+        if (!eyes_of("auto", world, "", settings, one)) return;
+        CHECK(one.stats.stereoPasses == "onePass");
+        CHECK(one.skyBuilds == 0);
+        CHECK(differing(one.left, two.left) < 40);
+        CHECK(differing(one.right, two.right) < 40);
+        INFO("draws " << one.stats.drawCalls << " against " << two.stats.drawCalls);
+        CHECK(one.stats.drawCalls <= two.stats.drawCalls);  // a cube baked again in every picture costs dozens of draws
+    }
+}
+
+TEST_CASE("xr one pass: an outline follows its own eye, in metres and as a fraction of the picture") {
+    if (!one_pass_here()) {
+        MESSAGE("no one-pass path on this backend: skipped");
+        return;
+    }
+    for (const std::string material : {"outline", "outline_screen"}) {
+        INFO(material);
+        const std::string world =
+            R"({"id":"box","components":{"Transform":{"position":[0,1.6,-1.2],"scale":[0.4,0.4,0.4]},
+                "MeshRenderer":{"mesh":"cube","color":"#2040ff","material":"materials/)" +
+            material + R"(.material.json"}}})";
+        Eyes two, one;
+        if (!eyes_of("twoPass", world, "", "{}", two)) return;
+        if (!eyes_of("auto", world, "", "{}", one)) return;
+        CHECK(one.stats.stereoPasses == "onePass");
+        CHECK(red(two.right).pixels > 100);  // the outline is red
+        CHECK(differing(one.left, two.left) < 40);
+        CHECK(differing(one.right, two.right) < 40);
+    }
+}
+
+// The grain that breaks a slow gradient's steps is a pattern of the eye's own pixels, in the right eye's half as well.
+TEST_CASE("xr one pass: the grain of a gradient is the same in both ways") {
+    if (!one_pass_here()) {
+        MESSAGE("no one-pass path on this backend: skipped");
+        return;
+    }
+    const std::string world = R"({"id":"slope","components":{"Transform":{"position":[0,1.6,-2]},
+        "Shape2D":{"shape":"rectangle","size":[6,6],"color":"#101010","color2":"#303030","gradient":"linear"}}})";
+    // Pixels that are not exactly the same: the grain moves a level by one, which differing() lets through.
+    const auto changed = [](const Image& a, const Image& b) {
+        int count = 0;
+        for (std::size_t i = 0; i < a.rgba.size() && i < b.rgba.size(); i += 4)
+            if (a.rgba[i] != b.rgba[i] || a.rgba[i + 1] != b.rgba[i + 1] || a.rgba[i + 2] != b.rgba[i + 2]) ++count;
+        return count;
+    };
+    Eyes two, one;
+    if (!eyes_of("twoPass", world, "", "{}", two)) return;
+    if (!eyes_of("auto", world, "", "{}", one)) return;
+    CHECK(one.stats.stereoPasses == "onePass");
+    INFO("left " << changed(one.left, two.left) << ", right " << changed(one.right, two.right));
+    CHECK(changed(one.left, two.left) < 400);
+    CHECK(changed(one.right, two.right) < 400);
+}
+
+// One eye under water and the other not (the head is on its side, a near plane dipping through the surface counts):
+// the underwater view reads the depth, so the right eye's answer counts as much as the left's.
+TEST_CASE("xr one pass: the right eye alone under water draws the eyes in two passes") {
+    if (!one_pass_here()) {
+        MESSAGE("no one-pass path on this backend: skipped");
+        return;
+    }
+    // 1 m between the eyes, the head on its side: the left eye is at 2.1 m, the right one at 1.1 m. A near clip of 0.7 m
+    // reaches 1.27 m from the eye, so water at 0.5 m is the right eye's alone. The water is smaller than the near clip
+    // is far, so nothing sees its surface.
+    const std::string world = card("card", "[0,1.6,-3]", 2.0f) + R"(,
+        {"id":"sea","components":{"Transform":{"position":[0,0.5,0]},"Water":{"size":[2,0.3],"waveHeight":0}}})";
+    Eyes got[2];
+    for (int i = 0; i < 2; ++i) {
+        StereoGame game(player("", R"("nearClip":0.7)", world), "{}", i == 0 ? "twoPass" : "onePass");
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(game.config(), nullptr, &err), err);
+        if (!e.renderer()) return;
+        headset(e, {{"eyeDistance", 1.0}, {"rotation", {0, 0, -90}}});
+        if (!both_eyes(e, got[i].left, got[i].right)) return;
+        got[i].stats = e.renderer()->stats();
+    }
+    INFO("why: " << got[1].stats.stereoWhy);
+    CHECK(got[1].stats.stereoPasses == "twoPass");
+    CHECK(got[1].stats.stereoWhy.find("under water") != std::string::npos);
+    CHECK(differing(got[0].left, got[1].left) < 5);
+    CHECK(differing(got[0].right, got[1].right) < 5);
+}
+
+TEST_CASE("xr one pass: water entering and leaving the view goes to two passes and back, and the wide image is freed") {
+    if (!one_pass_here()) {
+        MESSAGE("no one-pass path on this backend: skipped");
+        return;
+    }
+    const std::string sea =
+        R"(,{"id":"sea","components":{"Transform":{"position":[0,0.2,30]},"Water":{"size":[4,4],"waveHeight":0}}})";
+    StereoGame game(player("", "", card("card", "[0,1.6,-1]", 0.2f) + sea));
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(game.config(), nullptr, &err), err);
+    if (!e.renderer()) return;
+    headset(e);
+    // Moves the water to `z` and draws `count` pictures; the last one's eyes.
+    Image left, right;
+    const auto at = [&](float z, int count) {
+        const Entity water = e.world().find("sea");
+        REQUIRE(water != kNullEntity);
+        e.world().get<Transform>(water)->position.z = z;
+        for (int i = 0; i < count; ++i) e.frame(kDt);
+        return both_eyes(e, left, right);
+    };
+    if (!at(30.0f, 2)) return;
+    CHECK(e.renderer()->stats().stereoPasses == "onePass");
+    CHECK(RendererTestAccess::stereo_wide(*e.renderer()));
+    const Image first = right;
+    REQUIRE(at(-4.0f, 2));
+    CHECK(e.renderer()->stats().stereoPasses == "twoPass");
+    CHECK(RendererTestAccess::stereo_wide(*e.renderer()));  // kept: the water may be gone in the next picture
+    REQUIRE(at(30.0f, 2));
+    CHECK(e.renderer()->stats().stereoPasses == "onePass");
+    CHECK(differing(first, right) < 5);
+    REQUIRE(at(-4.0f, 70));
+    CHECK(e.renderer()->stats().stereoPasses == "twoPass");
+    CHECK_FALSE(RendererTestAccess::stereo_wide(*e.renderer()));  // a second without one pass: freed
+    REQUIRE(at(30.0f, 2));
+    CHECK(e.renderer()->stats().stereoPasses == "onePass");
+    CHECK(RendererTestAccess::stereo_wide(*e.renderer()));
+    CHECK(differing(first, right) < 5);
 }
 
 TEST_CASE("xr one pass: what cannot share a pass is drawn in two, and the engine says why") {
@@ -639,6 +812,36 @@ TEST_CASE("xr msaa: the eyes' edges are smoothed, the same in one pass and two, 
     CHECK(differing(one.right, two.right) < 20);
     // Ambient occlusion reads the depth: with MSAA it is not drawn, so it no longer keeps the eyes to two passes.
     if (one_pass_here()) CHECK(one.stats.stereoPasses == "onePass");
+}
+
+// What reads the picture or its depth (glass, water, Water2D, the underwater view) draws over multisampled eyes too.
+TEST_CASE("xr msaa: glass, water, Water2D and the underwater view with four samples") {
+    const std::string card_ = card("card", "[0,1.6,-3]", 1.5f);
+    const std::string surface = card_ + R"(,
+        {"id":"glass","components":{"Transform":{"position":[-0.6,1.4,-2.5],"scale":[0.6,0.6,0.05]},
+            "MeshRenderer":{"mesh":"cube","color":"#2060ff80"}}},
+        {"id":"sea","components":{"Transform":{"position":[0,0.4,-4]},"Water":{"size":[4,4],"waveHeight":0}}},
+        {"id":"pond","components":{"Transform":{"position":[0.6,1.2,-2.4]},
+            "Water2D":{"size":[0.8,0.5],"waveAmplitude":0}}})";
+    const std::string under =
+        card_ + R"(,{"id":"sea","components":{"Transform":{"position":[0,2.6,0]},"Water":{"waveHeight":0}}})";
+    for (const std::string& world : {surface, under}) {
+        INFO(world);
+        Eyes one, four;
+        clear_recent_logs();
+        if (!eyes_of("auto", world, "", "{}", one, 1)) return;
+        if (!eyes_of("auto", world, "", "{}", four, 4)) return;
+        if (four.stats.stereoSamples != 4) {
+            MESSAGE("the device takes no 4 samples: skipped");
+            return;
+        }
+        CHECK(error_count() == 0);
+        CHECK(red(four.left).pixels + red(four.right).pixels ==
+              doctest::Approx(red(one.left).pixels + red(one.right).pixels).epsilon(0.05));
+        INFO("left " << differing(one.left, four.left) << ", right " << differing(one.right, four.right));
+        CHECK(differing(one.left, four.left) < 1500);  // the edges, smoothed
+        CHECK(differing(one.right, four.right) < 1500);
+    }
 }
 
 TEST_CASE("xr msaa: a number of samples that does not exist is said") {

@@ -21,6 +21,8 @@
 
 @block fa_full_vs_head
 @include_block fa_vs_common
+// One draw per eye here: the author's fa_view_proj is the uniform, which holds the eye being drawn.
+#undef fa_view_proj
 #ifdef FA_SKIN
 @include_block fa_skin_common
 #endif

@@ -253,7 +253,8 @@ layout(binding=1) uniform quad_fs_params {
     vec4 fog_b;                // x = fogStart, y = height density, z = height base (world y), w = height falloff
     vec4 fog_c;                // xyz = the camera's forward axis, w = 1 for an orthographic camera
     vec4 fog_eye;              // xyz = the camera's world position
-    // For the snippets of sprite materials (the engine's own programs never read them): zero in a program without a material.
+    // For the snippets of sprite materials: zero in a program without a material, but for fa_target.w, which the engine's
+    // gradient grain reads as well.
     vec4 fa_time;              // x = seconds of game time since the scene started
     vec4 fa_weather;           // the weather (M109): x = wetness, y = snow cover, z = lightning flash, w = puddles
     vec4 fa_weather2;          // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
@@ -278,6 +279,9 @@ layout(binding=1) uniform quad_fs_params {
     vec4 gi_xf;
     vec4 gi_p;
 };
+// The pixel within the eye's own picture: in one pass (M124) the right eye's columns start at fa_target.w. Every pattern tied
+// to the screen reads this (the grain below, a sprite snippet's), as on a mesh (mesh_common.glsl).
+#define FA_FRAG_XY (gl_FragCoord.xy - vec2(fa_target.w, 0.0))
 @end
 
 @block fa_quad_fs_common
@@ -533,7 +537,7 @@ vec4 shape_color() {
     c.a *= cov;
     if (graded || soft > 0.0) {
         // Interleaved gradient noise, +-0.5/255: breaks the 8-bit steps of a slow gradient or a wide soft edge into fine grain.
-        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+        float n = fract(52.9829189 * fract(dot(FA_FRAG_XY, vec2(0.06711056, 0.00583715)))) - 0.5;  // the eye's own column
         // The grain is added in the display's encoding: that is where its 8-bit steps are.
         if (xform.x > 0.5) {
             c.rgb = fa_srgb_to_linear(fa_linear_to_srgb(c.rgb) + n / 255.0);

@@ -1635,8 +1635,14 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         ctx.doMainPass = fr.wantWorld;
     }
     if (player_features().has(Feature::XR) && plan.eye == 0 && stereoFrame) {
-        const std::string why = one_pass_block(ctx);
+        const std::string why = one_pass_block(ctx, world);
         stereoFrame->onePass = why.empty();
+        // The wide image (two eyes, with its depth and samples) goes after a second or so without one pass, not at the first
+        // frame of two: water at the edge of the view would make it again and again.
+        if (stereoFrame->onePass)
+            stereoWideIdle = 0;
+        else if (stereoWide.color.id && ++stereoWideIdle >= kStereoWideIdleFrames)
+            destroy_target(gpu.device(), stereoWide);
         stats.stereoPasses = stereoFrame->onePass ? "onePass" : "twoPass";
         stats.stereoWhy = stereoFrame->onePass ? "both eyes share one pass over the meshes, sky and 2D items" : why;
         stats.stereoSamples = gameTarget.samples;
@@ -3595,13 +3601,18 @@ void Renderer::Impl::upload_instances(DrawContext& ctx) {
 }
 
 // ---- both eyes in one pass (M124, docs/design/XR.md) ----
-std::string Renderer::Impl::one_pass_block(const DrawContext& ctx) {
+std::string Renderer::Impl::one_pass_block(const DrawContext& ctx, const World& world) {
     if (stereoView->passes == render::StereoPasses::Two) return "xr.stereo is \"twoPass\"";
     if (!gpu.device().features().clipDistance)
         return "this graphics backend has no one-pass path (OpenGL, GLES3 and WebGL2 draw two passes)";
     if (!ctx.fr.wantWorld || !ctx.doMainPass) return "the camera draws no world";
     if (ctx.partial || !ctx.clearByLoad) return "the camera does not clear the whole picture";
     if (ctx.doPrepass) return "an effect reads the depth of the scene (a depth prepass is drawn)";
+    // The first eye's plans answer for both, except what is each camera's own: one eye can be under water and the other not.
+    if (postfx3d_on() && (!qualityOn || quality.waterDepth) &&
+        make_underwater_plan(world, stereoFrame->eyes[1], ctx.fr.cam.postStack.get(), ctx.fr.linear, true, &waterCache)
+            .any())
+        return "an eye is under water (the underwater view reads the depth of the scene)";
     if (ctx.xmit.want) return "a glass or water material reads the picture behind it";
     if (count_scene_readers(ctx.gWorld.batches) > 0) return "2D draws read the picture drawn so far (fa_scene_color)";
     if (ctx.doCoverage) return "a sprite outline needs a coverage pass";
@@ -4100,6 +4111,9 @@ void Renderer::Impl::plan_env(DrawContext& ctx) {
     ctx.envRotation = std::isfinite(ctx.ss.environmentRotation) ? std::fmod(ctx.ss.environmentRotation, 360.0f) : 0.0f;
     const Frame& fr = ctx.fr;
     if (!ctx.doMainPass || !fr.wantWorld || fr.cam.studio) return;
+    // The eye that the first eye's job draws plans no environment: it draws no mesh and no sky, and it gathered no lights,
+    // so the sun it would key by is not the frame's.
+    if (ctx.plan.eye == 1 && one_pass_frame()) return;
     // The environment map (renderer_hdri.h says who decides what): an HDRI that loaded lights the meshes whatever the background is.
     const HdriAsset* hdri = nullptr;
     if (!ctx.ss.environmentMap.empty() && hdriSky.ready(gpu)) hdri = assets->hdri(ctx.ss.environmentMap);
@@ -6337,6 +6351,8 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
         std::memset(s.fx_emit_uv, 0, sizeof s.fx_emit_uv);
         std::memset(s.fx_rim, 0, sizeof s.fx_rim);
         std::memset(s.fx_rim_uv, 0, sizeof s.fx_rim_uv);
+        s.fa_target[3] =
+            ctx.targetX;  // the eye's half in one pass: the engine's gradient grain reads it too (FA_FRAG_XY)
         const QuadFx& f = qb.fx;
         if (f.has_emissive()) {
             for (int c = 0; c < 3; ++c) s.fx_emit[c] = f.emissive[c];
@@ -6387,7 +6403,7 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
         std::memcpy(litUniforms.gi_xf, ctx.gi2d.xf, sizeof(litUniforms.gi_xf));
         litUniforms.gi_p[0] = ctx.gi2d.intensity;
     }
-    // The material draws: fa_time and fa_target are filled for them only (the engine's own programs never read them).
+    // The material draws: fa_time and fa_target.xyz are filled for them only (the engine's own programs never read them).
     // (the size of the image the pass draws into: the game target's, or `passW` x `passH` for a smaller one)
     const float targetInv[2] = {1.0f / float(std::max(1, passW > 0 ? passW : physW)),
                                 1.0f / float(std::max(1, passH > 0 ? passH : physH))};
@@ -6558,7 +6574,6 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
                 fu.fa_target[0] = targetInv[0];
                 fu.fa_target[1] = targetInv[1];
                 fu.fa_target[2] = gpu.is_gl() ? 1.0f : 0.0f;
-                fu.fa_target[3] = ctx.targetX;
                 if (sceneGroup &&
                     sc.view
                         .id) {  // fa_scene_color(): where the copy is (zero = no picture: it reads transparent black)
