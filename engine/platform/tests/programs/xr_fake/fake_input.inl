@@ -517,6 +517,28 @@ void fill_system_chain(void* next) {
             if (g.enabled.count("XR_EXT_eye_gaze_interaction") == 0) violation("chain_without_extension:eye_gaze");
             eyes->supportsEyeGazeInteraction = option("eyeGaze", 1) != 0 ? 1 : 0;
             next = eyes->next;
+        } else if (type == XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES_FB) {
+            auto* cameras = static_cast<XrSystemPassthroughPropertiesFB*>(next);
+            if (g.enabled.count("XR_FB_passthrough") == 0) violation("chain_without_extension:passthrough");
+            cameras->supportsPassthrough = option("passthroughCameras", 1) != 0 ? 1 : 0;
+            next = const_cast<void*>(cameras->next);
+        } else if (type == XR_TYPE_SYSTEM_SPATIAL_ENTITY_PROPERTIES_FB) {
+            auto* kept = static_cast<XrSystemSpatialEntityPropertiesFB*>(next);
+            if (g.enabled.count("XR_FB_spatial_entity") == 0) violation("chain_without_extension:anchors");
+            kept->supportsSpatialEntity = option("anchors", 1) != 0 ? 1 : 0;
+            next = const_cast<void*>(kept->next);
+        } else if (type == XR_TYPE_SYSTEM_PLANE_DETECTION_PROPERTIES_EXT) {
+            auto* planes = static_cast<XrSystemPlaneDetectionPropertiesEXT*>(next);
+            if (g.enabled.count("XR_EXT_plane_detection") == 0) violation("chain_without_extension:planes");
+            planes->supportedFeatures =
+                option("planes", 1) != 0 ? XR_PLANE_DETECTION_CAPABILITY_PLANE_DETECTION_BIT_EXT : 0;
+            next = planes->next;
+        } else if (type == XR_TYPE_SYSTEM_ENVIRONMENT_DEPTH_PROPERTIES_META) {
+            auto* depth = static_cast<XrSystemEnvironmentDepthPropertiesMETA*>(next);
+            if (g.enabled.count("XR_META_environment_depth") == 0) violation("chain_without_extension:depth");
+            depth->supportsEnvironmentDepth = option("depth", 1) != 0 ? 1 : 0;
+            depth->supportsHandRemoval = option("depthHands", 1) != 0 ? 1 : 0;
+            next = const_cast<void*>(depth->next);
         } else {
             violation("chain_unknown");
             return;

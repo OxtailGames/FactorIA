@@ -145,7 +145,17 @@ void set_extra_layout(gpu::PipelineDesc& d, int firstAttr, const MeshExtras& e) 
 void Gpu::refresh_scene_format() {
     const SceneChain& c = sceneChain_[linear_ ? 1 : 0];
     if (c.count <= 0) return;  // no chain (nothing was queried yet): keep the format
-    sceneFormat_ = c.formats[std::min(c.at, c.count - 1)];
+    int at = std::min(c.at, c.count - 1);
+    while (needAlpha_ && at + 1 < c.count && c.formats[at] == gpu::PixelFormat::Rg11B10F) ++at;
+    sceneFormat_ = c.formats[at];
+}
+
+bool Gpu::set_need_alpha(bool on) {
+    if (on == needAlpha_) return false;
+    const gpu::PixelFormat before = sceneFormat_;
+    needAlpha_ = on;
+    refresh_scene_format();
+    return sceneFormat_ != before;
 }
 
 bool Gpu::set_linear(bool on) {

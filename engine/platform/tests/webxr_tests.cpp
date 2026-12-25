@@ -57,10 +57,37 @@ struct FakePage final : web::Page {
     }
     void end() override { ++ended; }
     std::string status() override { return said.dump(); }
+    std::string roomSays;
+    int roomAsked = 0;
+    std::string room() override {
+        ++roomAsked;
+        return std::exchange(roomSays, "");  // told once, as the page does
+    }
+    std::string anchorsSay;
+    std::vector<std::string> anchorAsks;  // what each frame asked, "" too
+    std::string anchors(const std::string& asks) override {
+        anchorAsks.push_back(asks);
+        return std::exchange(anchorsSay, "");
+    }
     std::size_t frame(double* out, std::size_t capacity) override {
         if (silent || capacity < numbers.size()) return 0;
         std::copy(numbers.begin(), numbers.end(), out);
         return numbers.size();
+    }
+    std::vector<float> depthSays;
+    std::vector<double> lightSays;
+    int depthAsked = 0, lightAsked = 0;
+    std::size_t depth(float* out, std::size_t capacity) override {
+        ++depthAsked;
+        if (depthSays.size() > capacity) return 0;
+        std::copy(depthSays.begin(), depthSays.end(), out);
+        return depthSays.size();
+    }
+    std::size_t light(double* out, std::size_t capacity) override {
+        ++lightAsked;
+        if (lightSays.size() > capacity) return 0;
+        std::copy(lightSays.begin(), lightSays.end(), out);
+        return lightSays.size();
     }
     void haptic(int hand, double amplitude, double) override { vibrated.emplace_back(hand, amplitude); }
     void relabel(const std::string& text) override { labels.push_back(text); }
@@ -352,4 +379,212 @@ TEST_CASE("webxr: a page with no headset says what to do") {
     here.page->said = Json::parse(R"({"secure": "yes", "phase": 7, "width": "wide", "profiles": 3})");
     Session session;
     CHECK_FALSE(session.start({}));
+}
+
+TEST_CASE("webxr: the planes and meshes of the page are the room, when the game wants it") {
+    Installed installed;
+    FakePage& page = *installed.page;
+    Session session;
+    SessionOptions options;
+    options.room = true;
+    REQUIRE(session.start(options).ok());
+    const auto has = [&](const char* feature) {
+        const Json& optional = page.asked.at("optional");
+        return std::find(optional.begin(), optional.end(), Json(feature)) != optional.end();
+    };
+    CHECK(has("plane-detection"));
+    CHECK(has("mesh-detection"));
+    page.said["phase"] = "running";
+    const auto frame = [&] {
+        session.poll();
+        Frame f = session.begin_frame();
+        REQUIRE(f);
+        REQUIRE(f.end().ok());
+    };
+    page.roomSays = R"({"pieces": [
+        {"id": "plane-1", "label": "table", "position": [0, 0.75, -1],
+         "polygon": [[-0.6, -0.4], [0.6, -0.4], [0.6, 0.4], [-0.6, 0.4]]},
+        {"id": "plane-2", "label": "no such thing", "position": [0, 0, 0], "size": [1, 0, 1]},
+        {"id": "mesh-3", "label": "mesh", "position": [0, 0, 0],
+         "mesh": {"vertices": [0,0,0, 1,0,0, 0,0,1], "indices": [0,2,1]}},
+        {"id": "mesh-4", "label": "mesh", "position": [0, 0, 0],
+         "mesh": {"vertices": [0,0,0, 1,0,0, 0,0,1], "indices": [0,2,7]}}]})";
+    frame();
+    CHECK(page.roomAsked == 0);  // nothing is read for a game that did not ask
+    CHECK(!session.room());
+    session.set_room_wanted(true);
+    frame();
+    const real_room::RoomPtr first = session.room();
+    REQUIRE(first);
+    REQUIRE(first->pieces.size() == 2);  // the two that are wrong are left out, each on its own
+    CHECK(first->find("plane-1")->size.x == doctest::Approx(1.2f));
+    CHECK(first->find("mesh-3")->mesh());
+    frame();
+    CHECK(session.room() == first);  // "": nothing new
+    page.roomSays = "not JSON";
+    frame();
+    CHECK(session.room() == first);
+    session.set_room_wanted(false);
+    CHECK(!session.room());
+    // Back from a menu: the page says "" (nothing changed since it last told), and the room is still the one it told.
+    page.roomSays = "";
+    frame();
+    session.set_room_wanted(true);
+    CHECK(session.room() == first);
+    frame();
+    CHECK(session.room() == first);
+    session.close();
+}
+
+TEST_CASE("webxr: anchors go to the page inside a frame and come back checked") {
+    Installed installed;
+    FakePage& page = *installed.page;
+    Session session;
+    anchors::Request make;
+    make.name = "poster";
+    make.position = {0, 1, -2};
+    SessionOptions options;
+    REQUIRE(session.start(options).ok());
+    CHECK_FALSE(session.anchor_request(make));  // a game without the setting asks the browser for none
+    session.close();
+
+    options.anchors = true;
+    REQUIRE(session.start(options).ok());
+    const Json& optional = page.asked.at("optional");
+    CHECK(std::find(optional.begin(), optional.end(), Json("anchors")) != optional.end());
+    REQUIRE(session.anchor_request(make));  // before the player entered: kept for the first frame
+    page.said["phase"] = "running";
+    const auto frame = [&] {
+        session.poll();
+        Frame f = session.begin_frame();
+        REQUIRE(f);
+        REQUIRE(f.end().ok());
+    };
+    page.anchorsSay = R"({"anchors": [{"name": "poster", "state": "tracked", "position": [0, 1, -2],
+                                      "rotation": [0, 0, 0, 1], "saved": "uuid-1"}]})";
+    frame();
+    const Json asked = Json::parse(page.anchorAsks.back());
+    REQUIRE(asked.size() == 1);
+    CHECK(asked[0]["do"] == "create");
+    CHECK(asked[0]["name"] == "poster");
+    CHECK(asked[0]["position"] == Json::array({0.0, 1.0, -2.0}));
+    const anchors::SetPtr first = session.anchors();
+    REQUIRE(first);
+    REQUIRE(first->find("poster"));
+    CHECK(first->find("poster")->state == anchors::State::Tracked);
+    CHECK(first->find("poster")->saved == "uuid-1");
+    for (const char* wrong : {"", "not JSON", R"({"anchors": [{"name": "x", "state": "asleep"}]})",
+                              R"({"anchors": [{"name": "x", "state": "tracked", "position": [0, 1e9, 0]}]})"}) {
+        page.anchorsSay = wrong;
+        frame();
+        CHECK(session.anchors() == first);
+    }
+    CHECK(page.anchorAsks.back().empty());  // nothing asked since
+    // The page's answers that change nothing else come through too: a number on the anchor, or a reply.
+    page.anchorsSay = R"({"anchors": [{"name": "poster", "state": "tracked", "position": [0, 1, -2],
+                                      "rotation": [0, 0, 0, 1], "saved": "uuid-1", "answers": {"saved": 7}}],
+                          "replies": [{"number": 8, "name": "nothing", "removed": true}]})";
+    frame();
+    const auto answered = anchors::changes(first, session.anchors());
+    REQUIRE(answered.size() == 2);
+    CHECK(answered[0].kind == anchors::Change::Kind::Saved);
+    CHECK(answered[1].kind == anchors::Change::Kind::Removed);
+    CHECK(answered[1].name == "nothing");
+    session.close();
+    CHECK(!session.anchors());
+}
+
+TEST_CASE("webxr: what the player gave is what the running session enabled") {
+    Installed installed;
+    FakePage& page = *installed.page;
+    Session session;
+    SessionOptions options;
+    REQUIRE(session.start(options).ok());
+    CHECK(session.access(Need::Room) == Access::Unavailable);  // a game without the setting never asks
+    CHECK(session.access(Need::Anchors) == Access::Unavailable);
+    session.close();
+
+    options.room = true;
+    options.anchors = true;
+    REQUIRE(session.start(options).ok());
+    CHECK(session.access(Need::Room) == Access::Asking);  // the browser asks when the player enters
+    page.said["phase"] = "running";
+    page.said["features"] = {"local-floor", "plane-detection"};
+    session.poll();
+    CHECK(session.access(Need::Room) == Access::Granted);
+    CHECK(session.access(Need::Anchors) == Access::Unavailable);
+    page.said["features"] = {"anchors"};
+    session.poll();
+    CHECK(session.access(Need::Room) == Access::Unavailable);
+    CHECK(session.access(Need::Anchors) == Access::Granted);
+    page.said.erase("features");  // a browser that does not say: what was asked for is taken as there
+    session.poll();
+    CHECK(session.access(Need::Room) == Access::Granted);
+    session.close();
+}
+
+TEST_CASE("webxr: the depth and the light are read only when they are wanted, from a session that sees through") {
+    Installed installed;
+    FakePage& page = *installed.page;
+    Session session;
+    SessionOptions options;
+    options.depth = true;
+    options.light = true;
+    const auto asked = [&](const char* feature) {
+        const Json& optional = page.asked.at("optional");
+        return std::find(optional.begin(), optional.end(), Json(feature)) != optional.end();
+    };
+    REQUIRE(session.start(options).ok());
+    CHECK_FALSE(asked("depth-sensing"));  // an immersive-vr session shows nothing real
+    CHECK_FALSE(asked("light-estimation"));
+    session.close();
+
+    options.page.augmented = true;
+    page.said["ar"] = "yes";
+    REQUIRE(session.start(options).ok());
+    CHECK(asked("depth-sensing"));
+    CHECK(asked("light-estimation"));
+    page.said["phase"] = "running";
+    page.said["features"] = {"local-floor", "depth-sensing", "light-estimation"};
+    const auto frame = [&] {
+        session.poll();
+        Frame f = session.begin_frame();
+        REQUIRE(f);
+        FrameData data = f.data();
+        REQUIRE(f.end().ok());
+        return data;
+    };
+    page.depthSays = {2, 1, 1.5f, 0, 2.5f, 3};
+    page.lightSays = {1, 2, 3, 0, 0, -1, 4, 5, 600, 0, std::sqrt(0.5), 0, std::sqrt(0.5)};
+    const FrameData idle = frame();
+    CHECK(page.depthAsked == 0);
+    CHECK(page.lightAsked == 0);
+    CHECK_FALSE(idle.depth.picture);
+    CHECK_FALSE(idle.light.valid);
+    CHECK(session.info().environmentDepth);
+    CHECK(session.info().lightEstimation);
+
+    session.set_depth_wanted(true, true);
+    session.set_light_wanted(true);
+    const FrameData seen = frame();
+    REQUIRE(seen.depth.picture);
+    CHECK(seen.depth.picture->width == 2);
+    CHECK(seen.depth.picture->height == 1);
+    CHECK(seen.depth.picture->meters == std::vector<float>{1.5f, 0.0f, 2.5f, 3.0f});
+    CHECK(seen.depth.views[1].pose.position.x == seen.eyes[1].pose.position.x);
+    CHECK(seen.depth.views[1].left == seen.eyes[1].fov.left);
+    REQUIRE(seen.light.valid);
+    CHECK(seen.light.ambient.y == doctest::Approx(2 * real_light::kShAverage));
+    REQUIRE(seen.light.hasMain);
+    CHECK(seen.light.toMain.x == doctest::Approx(-1.0));  // the probe's space is turned a quarter
+    CHECK(seen.light.mainColor.z == 16.0f);               // what a page says is bounded
+    CHECK(frame().depth.picture->serial != seen.depth.picture->serial);
+
+    // A picture that says more than it holds, and a browser that hands the depth to the GPU alone.
+    page.depthSays = {160, 160, 1.0f};
+    CHECK_FALSE(frame().depth.picture);
+    page.said["depthUsage"] = "gpu-optimized";
+    session.poll();
+    CHECK_FALSE(session.info().environmentDepth);
+    session.close();
 }

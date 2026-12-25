@@ -28,6 +28,7 @@
 #include "fa/runtime/entity_input.h"
 #include "fa/runtime/internal/net_hooks.h"
 #include "fa/scene/networked.h"
+#include "fa/platform/room.h"
 #include "fa/platform/websocket.h"
 #include "fa/render/text_measure.h"
 #include "fa/render/xr_graphics.h"
@@ -382,6 +383,8 @@ struct Engine::Impl {
     // The headset (xr_play.h): null unless the game asked for one, so a flat game has none of it. A device, not state:
     // what the simulation knows of it is Input::xr_tracking, which snapshots and replays keep.
     std::unique_ptr<XrPlay> xrPlay;
+    // Which piece of the room each entity's hidden mesh was made from (src/xr_room_entities.h): no snapshot holds them.
+    std::map<std::uint32_t, real_room::PiecePtr> roomMeshes;
     bool xrStartPending = false;    // factoria.json "xr": {"start"}: tried at the first frame, with the scene there
     bool xrOffPending = false;      // xr_start ended a session: the next frame tells the game, whatever came after
     std::string xrRequiredFailure;  // "xr": {"start": "required"} found no headset: what the player is told

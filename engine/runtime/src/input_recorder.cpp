@@ -184,7 +184,14 @@ bool hand_from_json(const Json& json, xr::HandState& out, std::string& error) {
 bool replay_has_xr(const Json& frames) {
     if (!frames.is_object()) return false;
     for (const Json& entry : frames)
-        if (entry.is_object() && entry.contains("xr")) return true;
+        if (entry.is_object() && (entry.contains("xr") || entry.contains("room"))) return true;
+    return false;
+}
+
+bool replay_has_real_world(const Json& frames) {
+    if (!frames.is_object()) return false;
+    for (const Json& entry : frames)
+        if (entry.is_object() && (entry.contains("room") || entry.contains("anchors"))) return true;
     return false;
 }
 
@@ -201,6 +208,10 @@ Json xr_tracking_to_json(const xr::Tracking& t, const xr::Tracking& before) {
                                                     {"tracked", t.head.tracked}})},
                              {"room", short_array({t.boundsWidth, t.boundsDepth})},
                              {"recentred", t.recentred}});
+    for (std::size_t n = 0; n < t.access.size(); ++n)
+        if (t.access[n] != xr::Access::NotAsked)
+            out["access"][std::string(xr::to_string(static_cast<xr::Need>(n)))] =
+                std::string(xr::to_string(t.access[n]));
     // The hands that are not as they were. Never the gaze: where a player looks is personal data.
     for (std::size_t h = 0; h < t.hands.size(); ++h)
         if (!(t.hands[h] == before.hands[h]))
@@ -257,6 +268,18 @@ bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& err
         }
         t.recentred = static_cast<u32>(v);
     }
+    if (auto access = json.find("access"); access != json.end()) {
+        bool known = access->is_object();
+        for (auto it = access->begin(); known && it != access->end(); ++it) {
+            xr::Need need{};
+            known = xr::need_from_string(it.key(), need) && it->is_string() &&
+                    xr::access_from_string(it->get<std::string>(), t.access[static_cast<std::size_t>(need)]);
+        }
+        if (!known) {
+            error = "'xr.access' must be {\"room\", \"anchors\"}, each asking, granted, refused or unavailable";
+            return false;
+        }
+    }
     if (auto hands = json.find("hands"); hands != json.end()) {
         if (!hands->is_object()) {
             error = "'xr.hands' must be an object with 'left' and 'right'";
@@ -285,6 +308,8 @@ void InputRecorder::start(std::uint64_t startFrame) {
     actions_.clear();
     pads_ = {};
     xrLast_ = {};
+    roomBase_.reset();
+    roomFrame_ = ~std::uint64_t{0};
 }
 
 const char* InputRecorder::button_name(MouseButton b) {
@@ -423,6 +448,22 @@ void InputRecorder::xr_tracking(std::uint64_t frame, const xr::Tracking& trackin
     xrLast_ = tracking;
 }
 
+void InputRecorder::xr_room(std::uint64_t frame, const real_room::RoomPtr& previous, const real_room::RoomPtr& next) {
+    if (roomFrame_ != frame) {
+        roomFrame_ = frame;
+        roomBase_ = previous;
+    }
+    Json delta = real_room::delta_to_json(roomBase_, next);
+    if (delta.empty())
+        entry(frame).erase("room");
+    else
+        entry(frame)["room"] = std::move(delta);
+}
+
+void InputRecorder::xr_anchors(std::uint64_t frame, const anchors::SetPtr& set) {
+    entry(frame)["anchors"] = anchors::to_json(set);
+}
+
 void InputRecorder::release_all(std::uint64_t frame) {
     for (Key k : std::set<Key>(keys_)) key(frame, k, false);
     for (MouseButton b : std::set<MouseButton>(buttons_)) mouse_button(frame, b, false);
@@ -476,6 +517,12 @@ void InputRecorder::observe_gamepad_connected(int index, bool connected) {
 }
 void InputRecorder::observe_xr(const xr::Tracking& tracking) {
     if (active_) xr_tracking(now(), tracking);
+}
+void InputRecorder::observe_xr_room(const real_room::RoomPtr& previous, const real_room::RoomPtr& next) {
+    if (active_) xr_room(now(), previous, next);
+}
+void InputRecorder::observe_xr_anchors(const anchors::SetPtr& /*previous*/, const anchors::SetPtr& next) {
+    if (active_) xr_anchors(now(), next);
 }
 void InputRecorder::observe_gamepad_button(int index, GamepadButton b, bool down) {
     if (active_) gamepad_button(now(), index, b, down);

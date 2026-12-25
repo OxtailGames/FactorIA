@@ -33,6 +33,7 @@
 #include "fa/scene/virtual_keyboard.h"
 #include "fa/scene/world_canvas.h"
 #include "fa/scene/xr_interaction.h"
+#include "fa/scene/real_world.h"
 #include "fa/scene/xr_origin.h"
 
 namespace fa {
@@ -6663,6 +6664,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         register_world_canvas_components(r);  // fa/scene/world_canvas.h (M124): drawn as a mesh
     if (feature_on(fs, Feature::XR)) {
         register_xr_origin_components(r);       // fa/scene/xr_origin.h
+        register_real_world_components(r);      // fa/scene/real_world.h
         register_xr_interaction_components(r);  // fa/scene/xr_interaction.h
     } else {
         mark_feature_components_unavailable(r, Feature::XR);

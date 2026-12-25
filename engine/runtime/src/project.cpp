@@ -787,15 +787,19 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
 
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
-        const std::vector<std::string> keys = {"start",    "pauseUnfocused", "handsAsControllers", "eyeGaze",
-                                               "stereo",   "msaa",           "renderScale",        "refreshRate",
-                                               "cpuLevel", "gpuLevel",       "foveation",          "depthLayer"};
+        const std::vector<std::string> keys = {"start",     "pauseUnfocused", "handsAsControllers",
+                                               "eyeGaze",   "stereo",         "room",
+                                               "anchors",   "depth",          "light",
+                                               "msaa",      "renderScale",    "refreshRate",
+                                               "cpuLevel",  "gpuLevel",       "foveation",
+                                               "depthLayer"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
                                   did_you_mean(e.key(), keys) +
-                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, msaa, "
-                                      "renderScale, refreshRate, cpuLevel, gpuLevel, foveation and depthLayer.");
+                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, room, "
+                                      "anchors, depth, light, msaa, renderScale, refreshRate, cpuLevel, gpuLevel, "
+                                      "foveation and depthLayer.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -809,6 +813,10 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "pauseUnfocused", "/xr", s.xr.pauseUnfocused));
         FA_TRY(read_bool(*it, "handsAsControllers", "/xr", s.xr.handsAsControllers));
         FA_TRY(read_bool(*it, "eyeGaze", "/xr", s.xr.eyeGaze));
+        FA_TRY(read_bool(*it, "room", "/xr", s.xr.room));
+        FA_TRY(read_bool(*it, "anchors", "/xr", s.xr.anchors));
+        FA_TRY(read_bool(*it, "depth", "/xr", s.xr.depth));
+        FA_TRY(read_bool(*it, "light", "/xr", s.xr.light));
         if (auto st = it->find("stereo"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"auto", "onePass", "twoPass"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -1371,6 +1379,22 @@ constexpr const char* kSchemaText =
         "eyeGaze": {
           "type": "boolean",
           "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
+        },
+        "room": {
+          "type": "boolean",
+          "description": "Default false. The game uses the player's room (the RealRoom component): a headset is asked for its planes and a browser for plane and mesh detection, and the system may ask the player. The room stays on the device."
+        },
+        "anchors": {
+          "type": "boolean",
+          "description": "Default false. The game keeps anchors (game.xr.anchors): a headset or browser is asked for them, and the system may ask the player. Without it only xr.simulate keeps anchors."
+        },
+        "depth": {
+          "type": "boolean",
+          "description": "Default false. Real things hide virtual ones in mixed reality (XROrigin.realOcclusion): a headset or browser is asked for the depth of the surroundings, and the system may ask the player. The depth stays on the device. Without it only xr.simulate measures any."
+        },
+        "light": {
+          "type": "boolean",
+          "description": "Default false. The light of the player's room lights the scene in mixed reality (XROrigin.lightEstimation): a browser is asked for its estimate. Without it only xr.simulate gives one."
         },
         "stereo": {
           "type": "string",
@@ -3272,7 +3296,7 @@ constexpr const char* kSchemaText =
                 "mode": {
                   "type": "string",
                   "enum": ["vr", "ar"],
-                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session. The background is not see-through yet: the game still covers it."
+                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session, where XROrigin.background \"passthrough\" shows the player's surroundings (docs/XR_MIXED_REALITY.md)."
                 },
                 "button": {
                   "type": "object",

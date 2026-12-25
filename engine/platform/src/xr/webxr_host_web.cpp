@@ -46,6 +46,16 @@ EM_JS(char*, fa_webxr_status, (), { return stringToNewUTF8(Module['faXr']['statu
 EM_JS(int, fa_webxr_frame, (double* out, int capacity), {
     return Module['faXr']['frame'](HEAPF64.subarray(out >> 3, (out >> 3) + capacity));
 });
+EM_JS(char*, fa_webxr_room, (), { return stringToNewUTF8(Module['faXr']['room']()); });
+EM_JS(char*, fa_webxr_anchors, (const char* asks), {
+    return stringToNewUTF8(Module['faXr']['anchors'](UTF8ToString(asks)));
+});
+EM_JS(int, fa_webxr_depth, (float* out, int capacity), {
+    return Module['faXr']['depth'](HEAPF32.subarray(out >> 2, (out >> 2) + capacity));
+});
+EM_JS(int, fa_webxr_light, (double* out, int capacity), {
+    return Module['faXr']['light'](HEAPF64.subarray(out >> 3, (out >> 3) + capacity));
+});
 EM_JS(void, fa_webxr_haptic, (int hand, double amplitude, double ms), {
     Module['faXr']['haptic'](hand, amplitude, ms);
 });
@@ -65,8 +75,28 @@ public:
         std::free(text);
         return out;
     }
+    std::string room() override {
+        char* text = fa_webxr_room();
+        std::string out = text ? text : "";
+        std::free(text);
+        return out;
+    }
+    std::string anchors(const std::string& asks) override {
+        char* text = fa_webxr_anchors(asks.c_str());
+        std::string out = text ? text : "";
+        std::free(text);
+        return out;
+    }
     std::size_t frame(double* out, std::size_t capacity) override {
         const int written = fa_webxr_frame(out, static_cast<int>(capacity));
+        return written > 0 ? static_cast<std::size_t>(written) : 0;
+    }
+    std::size_t depth(float* out, std::size_t capacity) override {
+        const int written = fa_webxr_depth(out, static_cast<int>(capacity));
+        return written > 0 ? static_cast<std::size_t>(written) : 0;
+    }
+    std::size_t light(double* out, std::size_t capacity) override {
+        const int written = fa_webxr_light(out, static_cast<int>(capacity));
         return written > 0 ? static_cast<std::size_t>(written) : 0;
     }
     void haptic(int hand, double amplitude, double milliseconds) override {

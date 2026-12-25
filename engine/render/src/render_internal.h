@@ -2534,6 +2534,9 @@ public:
     // cache under their own format key; the ones for the new format are made on first use, and nothing is flushed.
     bool linear() const { return linear_; }
     bool set_linear(bool on);
+    // An eye that sees the real world (M124) keeps its coverage in the picture's alpha: while `on`, the chain skips the formats
+    // without one (R11G11B10). Returns true when scene_format() changed, like set_linear.
+    bool set_need_alpha(bool on);
     // Renderer::Impl::create_targets, when the GPU accepted a format but could not make the game target's images in it (GLES3/
     // WebGL2 with multisampling and no EXT_color_buffer_float, a framebuffer the driver finds incomplete): next_scene_format()
     // moves to the next format of the chain (false at its end) and scene_pick() / set_scene_pick() save and restore the position.
@@ -2779,6 +2782,7 @@ private:
     };
     SceneChain sceneChain_[2];  // [0] gamma, [1] linear
     bool linear_ = false, srgbTextures_ = false;
+    bool needAlpha_ = false;  // set_need_alpha
     void refresh_scene_format();
     gpu::Sampler samplers_[int(SamplerKind::Count)]{};
     gpu::Buffer quadIndices_{}, fsTriangle_{};

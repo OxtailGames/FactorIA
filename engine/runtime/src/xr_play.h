@@ -16,10 +16,13 @@
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/platform/input.h"
+#include "fa/platform/room.h"
 #include "fa/platform/xr.h"
 #include "fa/platform/xr_hands.h"
 #include "fa/scene/xr_origin.h"
 #include "xr_timing.h"
+
+#include "xr_real_sense.h"
 
 namespace fa {
 
@@ -41,6 +44,17 @@ public:
     // CommandError on a bad option, and then nothing changes.
     void simulate(const Json& options, u64 step, bool localSpace);
     bool simulated() const;
+    // Seeing the real world (docs/XR_MIXED_REALITY.md). Whether the headset can show it, what stands for it in the
+    // simulated one (xr.simulate "realWorld"), and whether the frame being drawn does.
+    bool can_see_through() const;
+    std::string simulated_real_world() const;
+    void set_see_through(bool on);
+    // Whether the game uses the player's room now (an enabled RealRoom, game.xr.room()): a headset is asked only then.
+    void set_room_wanted(bool on);
+    // What the active XROrigin asks of the real world (xr_real_sense.h): its depth, with the player's hands in it or
+    // not, and its light. frame().depth holds the first; real_light() what the second has become.
+    void set_real_wanted(bool depth, bool hands, bool light);
+    const RealLightShown& real_light() const { return realLight_; }
     void stop();  // the next frames end the session; done() then
     // factoria.json "xr": {"handsAsControllers"}: a tracked hand's pinch and fist are the trigger and the grip.
     void set_hands_as_controllers(bool on) { handsAsControllers_ = on; }
@@ -56,6 +70,8 @@ public:
     // A frame of a paused engine: the session is kept alive and nothing is fed to the game. Its headset frame stays open
     // for what is drawn: frame_end() hands it back.
     void idle(const std::vector<HapticRequest>& haptics);
+    // What the game asked of its anchors, in the space the game sees (recentred). The answer comes with a later frame.
+    void anchor_requests(const std::vector<anchors::Request>& requests);
     bool paced() const { return paced_; }  // the headset's frames pace the loop
     bool done() const { return done_; }
     bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it
@@ -95,6 +111,13 @@ public:
 
 private:
     void haptics(const std::vector<HapticRequest>& requests);
+    // The room of this frame, recentred, into `input` (xr_room.cpp).
+    void feed_room(Input& input, xr::SessionState state);
+    real_room::RoomPtr source_room() const;  // what the headset, real or simulated, says of it
+    xr::Access access(xr::Need need);        // NotAsked until the game uses it
+    void pass_anchors();                     // what the game asked goes on once the player has answered
+    void feed_anchors(Input& input, xr::SessionState state);
+    anchors::SetPtr source_anchors() const;
     struct Simulated;
     xr::Tracking sample_simulated(const Input& input, u64 step, double dt);
     xr::Tracking sample_session();
@@ -103,6 +126,8 @@ private:
     void pace(bool headsetFrame);
     void apply_recentre(xr::Tracking& tracking);
     void move_to_centre(xr::Pose& pose) const;  // of the last recentre
+    void sample_real();                         // the simulated headset's depth and light of the frame just sampled
+    void real_sense(double dt);                 // the hands left out of frame().depth, and real_light()
 
     std::unique_ptr<xr::Session> session_;
     std::unique_ptr<Simulated> simulated_;
@@ -121,6 +146,7 @@ private:
     bool handsAsControllers_ = true;
     bool eyeGaze_ = false;
     double renderScale_ = 1.0;
+    bool seeingThrough_ = false;
     bool vibrating_ = false;                                          // a controller may still be vibrating
     std::array<std::array<xr::Pose, 2>, xr::kHandCount> previous_{};  // each hand's grip and aim of the frame before
     std::array<xr::HandGestures, xr::kHandCount> gestures_{};         // of each bare hand, between frames
@@ -131,7 +157,22 @@ private:
     // Of the headset frame that is open: when its wait ended, and how long that wait was (a real session only).
     std::chrono::steady_clock::time_point begun_{};
     double waitMs_ = 0;
+    real_room::RoomPtr roomSource_, roomShown_;  // source_room() as last seen, and recentred
+    u32 roomRecentred_ = 0;
+    anchors::SetPtr anchorSource_, anchorShown_;  // as last seen, and recentred
+    u32 anchorRecentred_ = 0;
+    // What a headset that keeps no anchors answers; its numbers are apart from those of the source's own book.
+    anchors::Book refusedAnchors_{0x80000000u};
+    std::vector<anchors::Request> heldAnchors_;
+    bool wantedRoom_ = false, wantedAnchors_ = false;  // the game has used it in this session
+    bool roomOn_ = false;                              // the game uses the room now
+    bool depthWanted_ = false, handsInDepth_ = true, lightWanted_ = false;
+    RealLightShown realLight_;
 };
+
+// What `xr.simulate {"room": value}` makes of the room `current` (xr_room.cpp): "none" or null, a preset, a file of the
+// project, {"pieces"} or {"set", "remove"}. CommandError when it is wrong.
+real_room::RoomPtr xr_simulated_room(const Json& value, const real_room::RoomPtr& current);
 
 // Where the head is in the space of an XROrigin with these settings (metres, before the origin's own transform):
 // the height of a standing game is added where the runtime has no floor or no position.

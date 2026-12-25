@@ -49,6 +49,8 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/anchors.h"
+#include "fa/platform/room.h"
 #include "fa/platform/xr_types.h"
 
 namespace fa {
@@ -217,6 +219,9 @@ struct XrEvent {
     xr::SessionState state = xr::SessionState::Off;
     xr::SessionState previous = xr::SessionState::Off;
     bool closedByRuntime = false;  // ended from the headset's menu
+    bool permission = false;       // else: what the player allows changed
+    xr::Need need{};
+    xr::Access access{};
 };
 
 // A pad that came or went: what game.on("gamepadConnected" / "gamepadDisconnected") hands to scripts.
@@ -312,6 +317,10 @@ public:
     virtual void observe_release_all() {}
     // What the game knows of the headset changed (on_xr_tracking).
     virtual void observe_xr(const xr::Tracking&) {}
+    // What the game knows of the real room changed (on_xr_room).
+    virtual void observe_xr_room(const real_room::RoomPtr& /*previous*/, const real_room::RoomPtr& /*next*/) {}
+    // What the headset says of the game's anchors changed (on_xr_anchors).
+    virtual void observe_xr_anchors(const anchors::SetPtr& /*previous*/, const anchors::SetPtr& /*next*/) {}
 };
 
 class Input {
@@ -449,6 +458,25 @@ public:
     void on_xr_tracking(const xr::Tracking& tracking);
     const xr::Tracking& xr_tracking() const { return xr_; }
     std::vector<XrEvent> take_xr_events();
+    // The player's real room, in the tracking origin's space (fa/platform/room.h); null while nothing is known of it,
+    // which a session that ends or is lost goes back to. Game input like the tracking: the simulation reads it here,
+    // so a recording replays it. Each piece that comes, changes or goes is kept for take_room_events (at most 512).
+    void on_xr_room(real_room::RoomPtr room);
+    const real_room::RoomPtr& xr_room() const { return room_; }
+    // The game has used the room itself (game.xr.room(), a room event listener): the headset is asked for it, as for a
+    // RealRoom. Like anchor_request this is output: it is not recorded.
+    void want_room() { roomWanted_ = true; }
+    bool room_wanted() const { return roomWanted_; }
+    std::vector<real_room::Change> take_room_events();
+    // The game's anchors as the headset has them (fa/platform/anchors.h), in the tracking origin's space: game input
+    // like the room, cleared when the session ends. What changed is kept for take_anchor_events (at most 256).
+    void on_xr_anchors(anchors::SetPtr set);
+    const anchors::SetPtr& xr_anchors() const { return anchors_; }
+    std::vector<anchors::Change> take_anchor_events();
+    // What the game asks of its anchors: queued for the headset (the engine drains it each frame; at most 256 wait).
+    // A request is output, not input: it is not recorded, and a replay drops it.
+    void anchor_request(anchors::Request request);
+    std::vector<anchors::Request> take_anchor_requests();
     // Test isolation (and nothing else): bindings back to the project's, the mouse back at (0, 0) with no delta or wheel
     // (as in a fresh process), cursor visible and unlocked, on-screen keyboard
     // hidden, last device the keyboard, every pad generic, no pending Back press, no recorded vibration, and no tap that
@@ -985,6 +1013,12 @@ private:
     std::array<Pad, kMaxGamepads + 1> pads_;
     std::vector<GamepadEvent> padEvents_;
     xr::Tracking xr_;
+    real_room::RoomPtr room_;
+    bool roomWanted_ = false;
+    std::vector<real_room::Change> roomEvents_;
+    anchors::SetPtr anchors_;
+    std::vector<anchors::Change> anchorEvents_;
+    std::vector<anchors::Request> anchorRequests_;
     std::array<XrEdges, 3> xrEdges_;  // per layer
     std::vector<XrEvent> xrEvents_;
     std::vector<std::pair<std::string, int>> padSlotMemory_;  // id -> the slot it last held, newest last

@@ -42,6 +42,7 @@
 #include "fa/core/math.h"
 #include "fa/platform/app.h"
 #include "fa/platform/hdr_output.h"
+#include "fa/platform/real_sense.h"
 #include "fa/render/gpu_info.h"
 #include "fa/render/graphics_preset.h"
 #include "fa/render/ui_painter.h"
@@ -472,6 +473,28 @@ struct StereoEye {
 // The depth of the eyes for a headset's runtime: none, the one the frame's effects have it draw anyway (the depth
 // prepass), or that prepass drawn for it.
 enum class EyeDepth : std::uint8_t { None, IfThere, Prepass };
+
+// What stands for the real world in the window's picture of a stereo frame the player sees through: nothing (black: a
+// headset shows the real one by itself), a test pattern, one colour or a picture (xr.simulate).
+enum class RealWorld { None, Pattern, Color, Picture };
+
+// Seeing the real world through the eyes' pictures (XROrigin.background, RealSurface; docs/XR_MIXED_REALITY.md).
+struct SeeThrough {
+    bool on = false;          // the eyes' alpha says how much they cover of the real world (premultiplied)
+    bool background = false;  // nothing is painted behind the scene: no sky, a transparent clear
+    RealWorld realWorld = RealWorld::None;
+    Vec4 color{0, 0, 0, 1};  // RealWorld::Color, display values
+    std::string picture;     // RealWorld::Picture, a project texture
+    // What the headset, browser or phone measures of the surroundings (fa/platform/real_sense.h). With a picture in
+    // `depth`, real things hide what the scene draws behind them; its views' poses are from the head, in the head's
+    // axes and in world units.
+    real_depth::Frame depth;
+    float depthScale = 1.0f;  // world units per measured metre (the player's size)
+    // The room's light in place of the scene's own, by lightWeight (0: the scene's). light.toMain is in the world.
+    real_light::Estimate light;
+    float lightWeight = 0.0f;
+};
+
 struct StereoView {
     Entity head = kNullEntity;  // the camera the two eyes are (XROrigin.camera); perspective
     int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
@@ -501,6 +524,7 @@ struct StereoView {
     // in the head camera's axes; unset, each eye's lens straight ahead.
     int foveation = 0;
     std::optional<Vec3> gaze;
+    SeeThrough seeThrough;
 };
 }  // namespace render
 

@@ -393,3 +393,222 @@ test('vibration goes to the controller of that hand, and stops', async () => {
     await tick();
     assert.deepEqual(calls, [['pulse', 0.5, 20], ['reset']]);
 });
+
+test('the planes and meshes of a frame are told as the engine\'s room, once per change', async () => {
+    const world = makeWorld();
+    await world.enter({optional: ['plane-detection', 'mesh-detection']});
+    const table = {
+        planeSpace: {pose: transform(0, 0.75, -1)}, lastChangedTime: 1, semanticLabel: 'desk',
+        polygon: [{x: -0.6, y: 0, z: -0.4}, {x: 0.6, y: 0, z: -0.4}, {x: 0, y: 0, z: 0.4}],
+    };
+    const scanned = {
+        meshSpace: {pose: transform(1, 0, 0)}, lastChangedTime: 1, semanticLabel: 'global mesh',
+        vertices: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]), indices: new Uint32Array([0, 2, 1]),
+    };
+    const told = [];
+    const env = world.env;
+    env['frame'] = (release) => { if (!release) told.push(world.page.room()); };
+    const run = (time, planes, meshes) => {
+        world.session.run({
+            ...xrFrame(), detectedPlanes: planes, detectedMeshes: meshes,
+            getPose: (space) => (space.pose ? {transform: space.pose} : null),
+        }, time);
+        return told.at(-1);
+    };
+    const first = JSON.parse(run(1000, new Set([table]), new Set([scanned])));
+    assert.deepEqual(first.pieces.map((p) => [p.id, p.label]), [['plane-1', 'table'], ['mesh-2', 'mesh']]);
+    assert.deepEqual(first.pieces[0].position, [0, 0.75, -1]);
+    assert.deepEqual(first.pieces[0].polygon, [[-0.6, -0.4], [0.6, -0.4], [0, 0.4]]);
+    assert.deepEqual(first.pieces[1].mesh, {vertices: [0, 0, 0, 1, 0, 0, 0, 0, 1], indices: [0, 2, 1]});
+    assert.equal(run(2000, new Set([table]), new Set([scanned])), '');  // nothing changed
+    table.lastChangedTime = 2;
+    assert.equal(run(2100, new Set([table]), new Set([scanned])), '');  // looked at twice a second at most
+    assert.equal(JSON.parse(run(3000, new Set([table]), new Set([scanned]))).pieces[0].id, 'plane-1');
+    assert.deepEqual(JSON.parse(run(4000, new Set(), new Set())), {pieces: []});
+    assert.equal(run(5000, undefined, undefined), '');  // a browser that was not granted either
+});
+
+test('anchors are made, followed, kept and loaded through the browser', async () => {
+    const world = makeWorld();
+    world.env.win.XRRigidTransform = class { constructor(position, orientation) { Object.assign(this, {position, orientation}); } };
+    await world.enter({optional: ['anchors']});
+    const kept = new Map(), deleted = [];
+    const handle = (at) => ({
+        anchorSpace: {pose: at}, deleted: false, delete() { this.deleted = true; },
+        requestPersistentHandle() { kept.set('uuid-' + (kept.size + 1), at); return Promise.resolve('uuid-' + kept.size); },
+    });
+    Object.assign(world.session, {
+        enabledFeatures: ['anchors'],
+        restorePersistentAnchor: (id) => (kept.has(id) ? Promise.resolve(handle(kept.get(id))) : Promise.reject(new Error('unknown'))),
+        deletePersistentAnchor: (id) => { deleted.push(id); kept.delete(id); return Promise.resolve(); },
+    });
+    const tracked = new Set();
+    let asks = '', said = '';
+    world.env['frame'] = (release) => { if (!release) said = world.page.anchors(asks); asks = ''; };
+    const run = async (ask) => {
+        asks = ask ? JSON.stringify(ask) : '';
+        world.session.run({
+            ...xrFrame(), trackedAnchors: tracked, getPose: (space) => (space.pose ? {transform: space.pose} : null),
+            createAnchor: (at) => {
+                const made = handle(transform(at.position.x, at.position.y, at.position.z));
+                tracked.add(made);
+                return Promise.resolve(made);
+            },
+        });
+        await tick();
+        return said ? JSON.parse(said).anchors : null;
+    };
+    const ask = (verb, name, more) => ({do: verb, name, position: [0, 1, -2], rotation: [0, 0, 0, 1], id: '', ...more});
+    assert.equal(await run(), null);  // nothing to tell
+    assert.deepEqual((await run([ask('create', 'poster')])).map((a) => [a.name, a.state]), [['poster', 'pending']]);
+    let now = await run();
+    assert.deepEqual([now[0].state, now[0].position], ['tracked', [0, 1, -2]]);
+    assert.equal(await run(), null);  // as before
+    assert.equal(await run([ask('save', 'poster')]), null);  // told with the frame after the browser answered
+    now = await run();
+    assert.equal(now[0].saved, 'uuid-1');
+    assert.equal(kept.size, 1);
+    tracked.clear();
+    now = await run();
+    assert.deepEqual([now[0].state, now[0].position], ['lost', [0, 1, -2]]);
+
+    // Loading: one it kept is found, one it did not is not, and removing forgets what it kept.
+    await run([ask('load', 'poster', {id: 'uuid-1'}), ask('load', 'lamp', {id: 'uuid-9'})]);
+    now = await run();
+    assert.deepEqual(now.map((a) => [a.name, a.state]), [['poster', 'pending'], ['lamp', 'notFound']]);
+    await run([ask('remove', 'poster', {id: 'uuid-1'}), ask('remove', 'lamp')]);
+    assert.deepEqual(deleted, ['uuid-1']);
+    assert.deepEqual(JSON.parse(said).anchors, []);
+
+    // A session without the feature says why.
+    world.session.enabledFeatures = [];
+    now = await run([ask('create', 'other')]);
+    assert.deepEqual([now[0].state, now[0].error], ['failed', 'this browser cannot make anchors']);
+});
+
+test('every anchor request is answered, also one that changes nothing', async () => {
+    const world = makeWorld();
+    world.env.win.XRRigidTransform = class { constructor(position, orientation) { Object.assign(this, {position, orientation}); } };
+    await world.enter({optional: ['anchors']});
+    const handle = (at) => ({
+        anchorSpace: {pose: at}, delete() {},
+        requestPersistentHandle: () => Promise.resolve('uuid-1'),
+    });
+    Object.assign(world.session, {
+        enabledFeatures: ['anchors'],
+        restorePersistentAnchor: () => Promise.reject(new Error('unknown')),
+        deletePersistentAnchor: () => Promise.resolve(),
+    });
+    const tracked = new Set();
+    let asks = '', last = {anchors: []};
+    world.env['frame'] = (release) => {
+        if (release) return;
+        const said = world.page.anchors(asks);
+        asks = '';
+        if (said) last = JSON.parse(said);
+    };
+    const run = async (...ask) => {
+        asks = ask.length ? JSON.stringify(ask) : '';
+        for (let i = 0; i < 3; ++i) {
+            world.session.run({
+                ...xrFrame(), trackedAnchors: tracked, getPose: (space) => (space.pose ? {transform: space.pose} : null),
+                createAnchor: (at) => {
+                    const made = handle(transform(at.position.x, at.position.y, at.position.z));
+                    tracked.add(made);
+                    return Promise.resolve(made);
+                },
+            });
+            await tick();
+        }
+        return last;
+    };
+    const ask = (verb, name, more) => ({do: verb, name, position: [0, 1, -2], rotation: [0, 0, 0, 1], id: '', ...more});
+    const answers = (name) => last.anchors.find((a) => a.name === name).answers;
+
+    await run(ask('create', 'door'));
+    const made = answers('door').found;
+    assert.ok(made > 0);
+    await run(ask('create', 'door'));  // one that is tracked already
+    assert.ok(answers('door').found > made);
+    await run(ask('save', 'door'));
+    const saved = answers('door').saved;
+    await run(ask('save', 'door'));  // not moved since
+    assert.ok(answers('door').saved > saved);
+
+    await run(ask('load', 'lamp', {id: 'uuid-9'}));
+    const missing = answers('lamp').notFound;
+    await run(ask('load', 'lamp', {id: 'uuid-9'}));
+    assert.ok(answers('lamp').notFound > missing);
+    await run(ask('save', 'lamp'));
+    const failed = answers('lamp').failed;
+    await run(ask('save', 'lamp'));  // the same refusal again
+    assert.ok(answers('lamp').failed > failed);
+
+    await run(ask('remove', 'nothing'));
+    assert.deepEqual(last.replies.map((r) => [r.name, r.removed]), [['nothing', true]]);
+
+    for (let i = 2; i < 64; ++i) await run(ask('create', 'a' + i));
+    assert.equal(last.anchors.length, 64);
+    await run(ask('create', 'one more'));
+    await run(ask('load', 'one more', {id: 'uuid-1'}));
+    await run(ask('save', 'one more'));
+    assert.equal(last.anchors.length, 64);
+    assert.deepEqual(last.replies.slice(1).map((r) => [r.name, r.error]), [
+        ['one more', 'there are already 64 anchors: remove one (game.xr.anchors.remove)'],
+        ['one more', 'there are already 64 anchors: remove one (game.xr.anchors.remove)'],
+        ['one more', 'only a tracked anchor can be saved'],
+    ]);
+    const numbers = last.replies.map((r) => r.number);
+    assert.equal(new Set(numbers).size, numbers.length);
+});
+
+test('the depth and the light of a frame, where the browser gives them to the CPU', async () => {
+    const world = makeWorld();
+    await world.enter({optional: ['depth-sensing', 'light-estimation']});
+    assert.deepEqual(world.log.requests[0].init.depthSensing, {
+        usagePreference: ['cpu-optimized', 'gpu-optimized'],
+        dataFormatPreference: ['luminance-alpha', 'float32'],
+    });
+    let probes = 0;
+    Object.assign(world.session, {
+        enabledFeatures: ['depth-sensing', 'light-estimation'],
+        depthUsage: 'cpu-optimized',
+        requestLightProbe: () => { probes++; return Promise.resolve({probeSpace: {pose: transform(0, 0, 0)}}); },
+    });
+    // A picture bigger than what is sampled, whose distance tells where it was asked.
+    const picture = (near) => ({width: 320, height: 2, getDepthInMeters: (x, y) => near + x + 10 * y});
+    let got;
+    world.env['frame'] = (release) => {
+        if (release) return;
+        const out = new Float32Array(2 + 2 * 160 * 160);
+        const light = new Float64Array(13);
+        got = {depth: world.page.depth(out), out, light: world.page.light(light), numbers: light};
+    };
+    const frame = {
+        ...xrFrame(),
+        getDepthInformation: (view) => picture(view.eye === 'right' ? 100 : 1),
+        getLightEstimate: () => ({
+            sphericalHarmonicsCoefficients: new Float32Array([1, 2, 3]),
+            primaryLightDirection: {x: 0, y: 1, z: 0},
+            primaryLightIntensity: {x: 4, y: 5, z: 6},
+        }),
+    };
+    world.session.run(frame);
+    assert.equal(got.depth, 2 + 2 * 160 * 2);
+    assert.deepEqual([got.out[0], got.out[1]], [160, 2]);
+    const near = (at, value) => assert.ok(Math.abs(got.out[at] - value) < 1e-4, `${got.out[at]} != ${value}`);
+    near(2, 1 + 0.5 / 160 + 2.5);  // the left eye, first row
+    near(2 + 160, 1 + 0.5 / 160 + 7.5);
+    near(2 + 320, 100 + 0.5 / 160 + 2.5);  // the right eye
+    assert.equal(got.light, 0, 'the probe is asked for first');
+    await tick();
+    world.session.run(frame);
+    assert.equal(got.light, 13);
+    assert.deepEqual(Array.from(got.numbers), [1, 2, 3, 0, 1, 0, 4, 5, 6, 0, 0, 0, 1]);
+    assert.equal(probes, 1);
+
+    world.session.depthUsage = 'gpu-optimized';
+    world.session.run(frame);
+    assert.equal(got.depth, 0);
+    assert.equal(world.status().depthUsage, 'gpu-optimized');
+});

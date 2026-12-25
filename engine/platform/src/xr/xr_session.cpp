@@ -17,7 +17,11 @@
 #include "fa/platform/xr_binding.h"
 #include "xr/xr_discovery.h"
 #include "xr/xr_input.h"
+#include "xr/xr_passthrough.h"
 #include "xr/xr_performance.h"
+#include "xr/xr_anchors_fb.h"
+#include "xr/xr_env_depth.h"
+#include "xr/xr_planes.h"
 #include "xr/xr_system.h"
 #include "fa/platform/xr_runtime.h"
 
@@ -251,6 +255,10 @@ Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const Sessio
     request.optional.emplace_back(sys::clock_extension());  // to say how old the poses of a frame are when it is seen
     if (options.graphics)
         for (const char* name : options.graphics->optional_extensions()) request.optional.emplace_back(name);
+    add_passthrough_extensions(request.optional);
+    add_plane_extensions(request.optional);
+    add_anchor_extensions(request.optional);
+    if (options.depth) add_depth_extensions(request.optional);
     request.android = sys::android_host();
     Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
     if (!runtime) return runtime.error();
@@ -366,6 +374,11 @@ public:
         data.shouldRender = frame_.shouldRender != 0;
         if (!locate(data)) return false;  // the session went away
         data.posesReadTime = sys::runtime_now(clock_, rt_->instance).value_or(0);
+        // The detector is made only once the player allows it, and asked for only once the game wants the room.
+        planes_.want(roomWanted_ && access(Need::Room) == Access::Granted);
+        planes_.update(*rt_, session_, origin_, frame_.predictedDisplayTime);
+        anchors_.update(*rt_, session_, origin_, frame_.predictedDisplayTime);
+        update_depth(data);
         serial = serial_;
         return true;
     }
@@ -373,8 +386,11 @@ public:
     Result<void> end_frame(u64 serial) override {
         if (!frameOpen_ || serial != serial_) return {};  // the session ended it already
         layers_.clear();
-        if (frame_.shouldRender != 0 && viewsValid_)
-            binding_->layers(FrameLayers{origin_, views_, frame_.predictedDisplayTime}, layers_);
+        const bool show = frame_.shouldRender != 0 && viewsValid_;
+        if (const XrCompositionLayerBaseHeader* real = passthrough_.layer(*rt_, session_, seeThrough_ && show, info_))
+            layers_.push_back(real);  // under the game's
+        const bool alpha = seeThrough_ && !info_.passthrough.empty();
+        if (show) binding_->layers(FrameLayers{origin_, views_, frame_.predictedDisplayTime, alpha}, layers_);
         const XrResult r = submit(layers_);
         if (succeeded(r)) return {};
         Error why = rt_->failure("xrEndFrame", r);
@@ -389,6 +405,34 @@ public:
     void stop_haptics(Hand hand) override {
         if (rt_ && running_) input_.stop_haptics(*rt_, hand);
     }
+
+    void set_passthrough(bool on) override { seeThrough_ = on; }
+    void set_room_wanted(bool on) override { roomWanted_ = on; }
+    void set_depth_wanted(bool on, bool hands) override {
+        depthWanted_ = on;
+        depthHands_ = hands;
+    }
+    // The depth of the surroundings needs what the room needs: the player's permission.
+    void update_depth(FrameData& data) {
+        if (!depth_.supported()) return;
+        bool allowed = depthWanted_;
+#if defined(__ANDROID__)
+        allowed = allowed && headset_access(Need::Room) == Access::Granted;
+#endif
+        depth_.update(*rt_, session_, origin_, frame_.predictedDisplayTime, allowed, depthHands_, *binding_, data);
+    }
+    Access access(Need need) override {
+        if (need == Need::Room ? !planes_.supported() : !anchors_.supported()) return Access::Unavailable;
+        if (need == Need::Room && planes_.refused()) return Access::Refused;
+#if defined(__ANDROID__)
+        return headset_access(need);
+#else
+        return Access::Granted;  // a desktop runtime asks the player itself, and refuses the calls if they say no
+#endif
+    }
+    real_room::RoomPtr room() const override { return planes_.room(); }
+    bool anchor_request(const anchors::Request& request) override { return anchors_.request(request); }
+    anchors::SetPtr anchors() const override { return anchors_.set(); }
 
     SessionState state() const override { return state_; }
     bool running() const override { return running_; }
@@ -440,6 +484,10 @@ private:
         if (Result<void> s = create_spaces(options.origin); !s) return s;
         input_.create(*rt_, session_, system->id, options, info_);
         apply_performance(*rt_, session_, options, info_);
+        passthrough_.create(*rt_, system->id, info_);
+        planes_.create(*rt_, system->id);
+        anchors_.create(*rt_, system->id, options.anchors);
+        depth_.create(*rt_, system->id, *binding_, info_);
         return binding_->session_created(*rt_, session_, system->views);
     }
 
@@ -503,6 +551,8 @@ private:
                 query_bounds(*rt_, session_, spaceTypes_, info_);
                 publish();
             }
+        } else if (session_ != XrSession{}) {
+            anchors_.handle(*rt_, session_, buffer);
         }
     }
 
@@ -605,7 +655,7 @@ private:
         XrFrameEndInfo end{};
         end.type = XR_TYPE_FRAME_END_INFO;
         end.displayTime = frame_.predictedDisplayTime;
-        end.environmentBlendMode = blend_;
+        end.environmentBlendMode = passthrough_.blend(blend_, seeThrough_ && !layers.empty());
         end.layerCount = static_cast<std::uint32_t>(layers.size());
         end.layers = layers.empty() ? nullptr : layers.data();
         frameOpen_ = false;
@@ -631,6 +681,10 @@ private:
             finish_frame();
             if (session_ != XrSession{}) {
                 input_.destroy(*rt_);
+                passthrough_.destroy(*rt_);
+                planes_.destroy(*rt_);
+                anchors_.destroy(*rt_);
+                depth_.destroy(*rt_, *binding_);
                 if (bound_) binding_->session_ending(*rt_);
                 if (head_ != XrSpace{}) rt_->api.xrDestroySpace(head_);
                 if (origin_ != XrSpace{}) rt_->api.xrDestroySpace(origin_);
@@ -641,7 +695,7 @@ private:
         binding_.reset();
         session_ = XrSession{};
         head_ = origin_ = XrSpace{};
-        bound_ = running_ = frameOpen_ = stopRequested_ = lost_ = viewsValid_ = false;
+        bound_ = running_ = frameOpen_ = stopRequested_ = lost_ = viewsValid_ = seeThrough_ = false;
         std::lock_guard lock(registry().mutex);
         if (registry().owner == this) {
             registry().owner = nullptr;
@@ -707,6 +761,14 @@ private:
     std::array<XrView, 2> views_{};
     std::vector<const XrCompositionLayerBaseHeader*> layers_;
     SessionInput input_;
+    SessionPassthrough passthrough_;
+    SessionPlanes planes_;
+    SessionAnchors anchors_;
+    SessionDepth depth_;
+    bool roomWanted_ = false;
+    bool depthWanted_ = false;
+    bool depthHands_ = true;
+    bool seeThrough_ = false;  // of the frame being drawn
 };
 
 }  // namespace
@@ -783,6 +845,30 @@ Result<void> Session::start(const SessionOptions& options) {
 
 bool Session::pending() const { return backend_ && backend_->pending(); }
 bool Session::asking() const { return backend_ && backend_->asking(); }
+
+void Session::set_passthrough(bool on) {
+    if (backend_) backend_->set_passthrough(on);
+}
+
+Access Session::access(Need need) { return backend_ ? backend_->access(need) : Access::Unavailable; }
+
+void Session::set_depth_wanted(bool on, bool hands) {
+    if (backend_) backend_->set_depth_wanted(on, hands);
+}
+
+void Session::set_light_wanted(bool on) {
+    if (backend_) backend_->set_light_wanted(on);
+}
+
+void Session::set_room_wanted(bool on) {
+    if (backend_) backend_->set_room_wanted(on);
+}
+
+real_room::RoomPtr Session::room() const { return backend_ ? backend_->room() : nullptr; }
+
+bool Session::anchor_request(const anchors::Request& request) { return backend_ && backend_->anchor_request(request); }
+
+anchors::SetPtr Session::anchors() const { return backend_ ? backend_->anchors() : nullptr; }
 
 void Session::relabel(const std::string& buttonText) {
     if (backend_) backend_->relabel(buttonText);

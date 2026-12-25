@@ -8,6 +8,7 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 - ["On visionOS"](#on-visionos), after it: the third, the operating system's own compositor.
 
 - [docs/XR_INTERACTION.md](../XR_INTERACTION.md): the components for hands and moving (for users).
+- [docs/XR_MIXED_REALITY.md](../XR_MIXED_REALITY.md): passthrough and `RealSurface` (for users).
 
 ## Where it lives
 
@@ -567,3 +568,75 @@ thread belongs to SwiftUI. A game without a headset opens a window with an `MTKV
 the backend (`Backend`'s controls and hands) and the host. A mixed space shows the room where the eyes' depth says nothing
 was drawn (`Session::blends_by_depth`, so `Engine::sync_stereo` asks `EyeDepth::Prepass` with `xr.depthLayer` "auto");
 with "off" there is no depth and the picture covers the whole view.
+
+## Seeing through
+
+The alpha of an eye's picture is how much the scene covers of the real world, the colour premultiplied by it. It is made
+only in a frame that sees through (the headset can, and `XROrigin.background` is `passthrough` or an entity has a
+`RealSurface`); every other frame records the passes and pipelines it always did (`renderer_see_through.cpp`).
+
+- The main pass of an eye clears to transparent and skips the sky when the background is passthrough (else to alpha 1).
+- After the opaque meshes and the fog, before anything blended: a triangle at the far plane writes alpha 1 where the
+  depth says something is (materials may leave any alpha), and each `RealSurface` mesh is drawn again over itself,
+  writing nothing (a hole) or black with the darkness of the sun's shadow as alpha.
+- The alpha is copied aside at the end of the main pass, before the effects, which do not keep it. The copy of each
+  eye's finished picture premultiplies its colour by that alpha, in display values; a pixel brighter than its coverage
+  (a glow) keeps its coverage and adds its light.
+- The window shows that picture over the simulated real world. The headset's sRGB images get it decoded as premultiplied
+  colour, and the projection layer says `BLEND_TEXTURE_SOURCE_ALPHA`.
+
+The session decides how once, and each frame whether: the blend mode `ALPHA_BLEND` if the runtime offers it, else
+an `XR_FB_passthrough` layer (where the system says `supportsPassthrough`) under the projection layer, created the
+first time it is needed and paused while it is not, else the mode `ADDITIVE` of a runtime that has no opaque one (clear glasses) (`xr_passthrough.cpp`). A browser composes an `immersive-ar` session by the layer's alpha itself.
+
+
+## Depth and light of the surroundings
+
+`fa::real_depth` and `fa::real_light` (`fa/platform/real_sense.h`) are what a device measures. They come with a frame's
+`FrameData`, are neither simulated, recorded nor saved, and reach the renderer in `render::SeeThrough`.
+
+- Depth: pictures in memory (the simulated headset, `web::Page`) or an image of the graphics API
+  (`XR_META_environment_depth`, `xr_env_depth.cpp`; `GraphicsBinding::depth_images` imports its swapchain, on OpenGL,
+  GLES and Vulkan). An image is first read into an `R32F` target in metres (`unpack`, one draw per eye).
+- A full-screen triangle per eye, drawn twice for the soft edge, takes the coverage and colour out of the opaque picture
+  where a real thing is in front and writes that thing's depth into the eye's depth buffer (`passthrough.glsl`,
+  `depth`). It runs before anything blended, so the depth test hides glass and particles behind it, and no material
+  shader knows of it.
+- Light: `RealLightShown` (`xr_real_sense.cpp`) smooths the estimate; `Renderer::Impl::room_ambient` and `room_sun`
+  change the ambient colour and one directional light of the eyes' jobs. `SceneSettings` and the lights of the world are
+  not touched.
+
+A frame with neither records the passes, draws and uniforms it did before.
+
+## The room
+
+`fa::room` (`fa/platform/room.h`) is what a device reports: pieces with an id, a label, a pose, a size and an outline
+or a mesh, in the tracking origin's space. `sanitize` drops what is broken and cuts to the limits before anything is
+allocated from it; `update` keeps a piece that moved less than a centimetre as it was and returns the previous `RoomPtr`
+when nothing changed, so a still room costs a pointer comparison. A source is the session's (`XrPlay::source_room`).
+
+The real sources are `SessionPlanes` (`xr_planes.cpp`, `XR_EXT_plane_detection`: one detector, begun at most once a
+second and read when it says done) and the page of a browser (`web::Page::room`, the room as JSON when it changed).
+Both are asked only while `set_room_wanted` is on, which the engine sets from the enabled `RealRoom`s.
+
+It reaches the simulation by the same rule as tracking: `XrPlay::feed_room` recentres it and calls `Input::on_xr_room`,
+the recorder writes the frame's difference (`"room": {set, removed}` or `{gone}`), a replay applies it, and the rewind
+ring keeps it with the rest of `Input`. Nothing else reads the device.
+
+`update_room_entities` (`engine/runtime/src/xr_room_entities.cpp`) runs once per step before the physics sync. It holds
+no state of its own that the simulation depends on: an entity says which piece and which version of it it was made from
+(`RealPiece`), so a rewound or replayed step does what the first one did. The default pieces' meshes are hidden keyed
+meshes of `MeshStore`, which no snapshot holds; `Engine::Impl::roomMeshes` says which piece each was made from, and the
+next step makes a stale one again. The entities are `streamedProxy`, as a streamed cell's: no save, scene file or
+network message holds them.
+
+## Anchors
+
+`fa::anchors` (`fa/platform/anchors.h`) splits them in two: the set a device keeps, which is simulation input
+(`Input::on_xr_anchors`, recorded whole when it changes), and the requests the game makes, which are output (drained at
+the end of a frame, not in a resimulation; a replay drops them). `from_json` checks what a page or a recording sends.
+
+The real keepers are `SessionAnchors` (`xr_anchors_fb.cpp`: `XR_FB_spatial_entity`, `_storage` and `_query`) and the
+page of a browser. In OpenXR every step answers with a later event: an anchor is created or queried by uuid, a
+component is switched on (locatable after a load, storable before a save), and a late answer for an anchor that was
+removed or replaced since is told apart by a serial and dropped, its space destroyed and what it saved erased.

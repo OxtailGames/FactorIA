@@ -474,12 +474,15 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
     for (const std::string& perm : s.permissions)
         if (perm != "android.permission.VIBRATE")  // the manifest template always has it (input.vibrate)
             permissions.push_back("<uses-permission android:name=\"" + xml_escape(perm) + "\" />");
-    bool eyeGaze = false;
+    HeadsetUses uses;
     if (!a.headset.empty()) {
         const Json game = project_json(p);
-        eyeGaze = game.is_object() && game.value(Json::json_pointer("/xr/eyeGaze"), Json()) == Json(true);
+        const auto on = [&game](const char* pointer) {
+            return game.is_object() && game.value(Json::json_pointer(pointer), Json()) == Json(true);
+        };
+        uses = {on("/xr/eyeGaze"), on("/xr/room"), on("/xr/anchors"), on("/xr/depth")};
     }
-    const HeadsetManifest headset = headset_manifest(a.headset, eyeGaze);
+    const HeadsetManifest headset = headset_manifest(a.headset, uses);
     for (const std::string& perm : headset.permissions)
         if (std::find(s.permissions.begin(), s.permissions.end(), perm) == s.permissions.end())
             permissions.push_back("<uses-permission android:name=\"" + perm + "\" />");

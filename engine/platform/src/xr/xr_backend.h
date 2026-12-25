@@ -34,6 +34,14 @@ public:
     virtual bool pending() const { return false; }  // open() waits for a gesture of the player (a browser)
     virtual bool asking() const { return false; }   // of pending(): the browser is already asking the player
     virtual void relabel(const std::string&) {}
+    virtual void set_passthrough(bool) {}  // a browser composites an AR layer by its alpha with nothing to say
+    virtual void set_room_wanted(bool) {}
+    virtual real_room::RoomPtr room() const { return nullptr; }
+    virtual void set_depth_wanted(bool, bool) {}  // FrameData::depth is filled by begin_frame
+    virtual void set_light_wanted(bool) {}        // FrameData::light likewise
+    virtual Access access(Need) { return Access::Granted; }
+    virtual bool anchor_request(const anchors::Request&) { return false; }
+    virtual anchors::SetPtr anchors() const { return nullptr; }
 };
 
 }  // namespace fa::xr::detail

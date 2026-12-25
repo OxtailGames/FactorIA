@@ -313,6 +313,9 @@ struct XrEventDataInstanceLossPending {
 struct XrQuaternionf {
     float x, y, z, w;
 };
+struct XrVector2f {
+    float x, y;
+};
 struct XrVector3f {
     float x, y, z;
 };
@@ -673,6 +676,438 @@ enum XrPerfSettingsLevelEXT : std::int32_t {
 using PFN_xrPerfSettingsSetPerformanceLevelEXT = XrResult(FA_XRAPI_PTR*)(XrSession, XrPerfSettingsDomainEXT,
                                                                          XrPerfSettingsLevelEXT);
 
+// XR_FB_passthrough: the cameras' picture as a layer under the game's, for runtimes with no see-through blend mode.
+inline constexpr const char* XR_FB_PASSTHROUGH_EXTENSION_NAME = "XR_FB_passthrough";
+inline constexpr XrStructureType XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES_FB = static_cast<XrStructureType>(1000118000);
+inline constexpr XrStructureType XR_TYPE_PASSTHROUGH_CREATE_INFO_FB = static_cast<XrStructureType>(1000118001);
+inline constexpr XrStructureType XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB = static_cast<XrStructureType>(1000118002);
+inline constexpr XrStructureType XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB = static_cast<XrStructureType>(1000118003);
+inline constexpr XrFlags64 XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB = 1;
+inline constexpr XrFlags64 XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT = 2;
+enum XrPassthroughLayerPurposeFB : std::int32_t {
+    XR_PASSTHROUGH_LAYER_PURPOSE_RECONSTRUCTION_FB = 0,
+    XR_PASSTHROUGH_LAYER_PURPOSE_MAX_ENUM_FB = 0x7FFFFFFF,
+};
+#if UINTPTR_MAX > 0xffffffffu
+using XrPassthroughFB = struct XrPassthroughFB_T*;
+using XrPassthroughLayerFB = struct XrPassthroughLayerFB_T*;
+#else
+using XrPassthroughFB = std::uint64_t;
+using XrPassthroughLayerFB = std::uint64_t;
+#endif
+struct XrSystemPassthroughPropertiesFB {  // chained to XrSystemProperties
+    XrStructureType type;
+    const void* next;
+    XrBool32 supportsPassthrough;
+};
+struct XrPassthroughCreateInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 flags;
+};
+struct XrPassthroughLayerCreateInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrPassthroughFB passthrough;
+    XrFlags64 flags;
+    XrPassthroughLayerPurposeFB purpose;
+};
+struct XrCompositionLayerPassthroughFB {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 flags;
+    XrSpace space;
+    XrPassthroughLayerFB layerHandle;
+};
+using PFN_xrCreatePassthroughFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrPassthroughCreateInfoFB*,
+                                                          XrPassthroughFB*);
+using PFN_xrDestroyPassthroughFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughFB);
+using PFN_xrPassthroughStartFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughFB);
+using PFN_xrPassthroughPauseFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughFB);
+using PFN_xrCreatePassthroughLayerFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrPassthroughLayerCreateInfoFB*,
+                                                               XrPassthroughLayerFB*);
+using PFN_xrDestroyPassthroughLayerFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
+using PFN_xrPassthroughLayerPauseFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
+using PFN_xrPassthroughLayerResumeFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
+
+// XR_META_environment_depth: how far the real surroundings are from each eye, as a depth image of the graphics API with
+// a layer per view, new in every frame it is acquired in.
+inline constexpr const char* XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME = "XR_META_environment_depth";
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_PROVIDER_CREATE_INFO_META =
+    static_cast<XrStructureType>(1000291000);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_SWAPCHAIN_CREATE_INFO_META =
+    static_cast<XrStructureType>(1000291001);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_SWAPCHAIN_STATE_META =
+    static_cast<XrStructureType>(1000291002);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_ACQUIRE_INFO_META =
+    static_cast<XrStructureType>(1000291003);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_VIEW_META = static_cast<XrStructureType>(1000291004);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_META = static_cast<XrStructureType>(1000291005);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_HAND_REMOVAL_SET_INFO_META =
+    static_cast<XrStructureType>(1000291006);
+inline constexpr XrStructureType XR_TYPE_SYSTEM_ENVIRONMENT_DEPTH_PROPERTIES_META =
+    static_cast<XrStructureType>(1000291007);
+// A success: the runtime has no depth picture yet.
+inline constexpr XrResult XR_ENVIRONMENT_DEPTH_NOT_AVAILABLE_META = static_cast<XrResult>(1000291000);
+
+#if UINTPTR_MAX > 0xffffffffu
+using XrEnvironmentDepthProviderMETA = struct XrEnvironmentDepthProviderMETA_T*;
+using XrEnvironmentDepthSwapchainMETA = struct XrEnvironmentDepthSwapchainMETA_T*;
+#else
+using XrEnvironmentDepthProviderMETA = std::uint64_t;
+using XrEnvironmentDepthSwapchainMETA = std::uint64_t;
+#endif
+
+struct XrSystemEnvironmentDepthPropertiesMETA {  // chained to XrSystemProperties
+    XrStructureType type;
+    void* next;
+    XrBool32 supportsEnvironmentDepth;
+    XrBool32 supportsHandRemoval;
+};
+struct XrEnvironmentDepthProviderCreateInfoMETA {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 createFlags;
+};
+struct XrEnvironmentDepthSwapchainCreateInfoMETA {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 createFlags;
+};
+struct XrEnvironmentDepthSwapchainStateMETA {
+    XrStructureType type;
+    void* next;
+    std::uint32_t width;
+    std::uint32_t height;
+};
+struct XrEnvironmentDepthImageAcquireInfoMETA {
+    XrStructureType type;
+    const void* next;
+    XrSpace space;
+    XrTime displayTime;
+};
+struct XrEnvironmentDepthImageViewMETA {
+    XrStructureType type;
+    const void* next;
+    XrFovf fov;
+    XrPosef pose;
+};
+struct XrEnvironmentDepthImageMETA {
+    XrStructureType type;
+    const void* next;
+    std::uint32_t swapchainIndex;
+    float nearZ;
+    float farZ;  // at most nearZ: no far plane
+    XrEnvironmentDepthImageViewMETA views[2];
+};
+struct XrEnvironmentDepthHandRemovalSetInfoMETA {
+    XrStructureType type;
+    const void* next;
+    XrBool32 enabled;
+};
+using PFN_xrCreateEnvironmentDepthProviderMETA = XrResult(FA_XRAPI_PTR*)(
+    XrSession, const XrEnvironmentDepthProviderCreateInfoMETA*, XrEnvironmentDepthProviderMETA*);
+using PFN_xrDestroyEnvironmentDepthProviderMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA);
+using PFN_xrStartEnvironmentDepthProviderMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA);
+using PFN_xrStopEnvironmentDepthProviderMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA);
+using PFN_xrCreateEnvironmentDepthSwapchainMETA = XrResult(FA_XRAPI_PTR*)(
+    XrEnvironmentDepthProviderMETA, const XrEnvironmentDepthSwapchainCreateInfoMETA*, XrEnvironmentDepthSwapchainMETA*);
+using PFN_xrDestroyEnvironmentDepthSwapchainMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA);
+using PFN_xrEnumerateEnvironmentDepthSwapchainImagesMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA,
+                                                                                   std::uint32_t, std::uint32_t*,
+                                                                                   XrSwapchainImageBaseHeader*);
+using PFN_xrGetEnvironmentDepthSwapchainStateMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA,
+                                                                            XrEnvironmentDepthSwapchainStateMETA*);
+using PFN_xrAcquireEnvironmentDepthImageMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA,
+                                                                       const XrEnvironmentDepthImageAcquireInfoMETA*,
+                                                                       XrEnvironmentDepthImageMETA*);
+using PFN_xrSetEnvironmentDepthHandRemovalMETA =
+    XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA, const XrEnvironmentDepthHandRemovalSetInfoMETA*);
+
+// XR_EXT_plane_detection: the flat surfaces of the player's room, asked for and answered some frames later.
+inline constexpr const char* XR_EXT_PLANE_DETECTION_EXTENSION_NAME = "XR_EXT_plane_detection";
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_CREATE_INFO_EXT = static_cast<XrStructureType>(1000429001);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_BEGIN_INFO_EXT = static_cast<XrStructureType>(1000429002);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_GET_INFO_EXT = static_cast<XrStructureType>(1000429003);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_LOCATIONS_EXT = static_cast<XrStructureType>(1000429004);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_LOCATION_EXT = static_cast<XrStructureType>(1000429005);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_POLYGON_BUFFER_EXT = static_cast<XrStructureType>(1000429006);
+inline constexpr XrStructureType XR_TYPE_SYSTEM_PLANE_DETECTION_PROPERTIES_EXT =
+    static_cast<XrStructureType>(1000429007);
+inline constexpr XrResult XR_ERROR_SPACE_NOT_LOCATABLE_EXT = static_cast<XrResult>(-1000429000);
+inline constexpr XrResult XR_ERROR_PLANE_DETECTION_PERMISSION_DENIED_EXT = static_cast<XrResult>(-1000429001);
+#if UINTPTR_MAX > 0xffffffffu
+using XrPlaneDetectorEXT = struct XrPlaneDetectorEXT_T*;
+#else
+using XrPlaneDetectorEXT = std::uint64_t;
+#endif
+inline constexpr XrFlags64 XR_PLANE_DETECTION_CAPABILITY_PLANE_DETECTION_BIT_EXT = 1;
+inline constexpr XrFlags64 XR_PLANE_DETECTOR_ENABLE_CONTOUR_BIT_EXT = 1;
+enum XrPlaneDetectorOrientationEXT : std::int32_t {
+    XR_PLANE_DETECTOR_ORIENTATION_HORIZONTAL_UPWARD_EXT = 0,
+    XR_PLANE_DETECTOR_ORIENTATION_HORIZONTAL_DOWNWARD_EXT = 1,
+    XR_PLANE_DETECTOR_ORIENTATION_VERTICAL_EXT = 2,
+    XR_PLANE_DETECTOR_ORIENTATION_ARBITRARY_EXT = 3,
+    XR_PLANE_DETECTOR_ORIENTATION_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+enum XrPlaneDetectorSemanticTypeEXT : std::int32_t {
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_UNDEFINED_EXT = 0,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_CEILING_EXT = 1,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_FLOOR_EXT = 2,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_WALL_EXT = 3,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_PLATFORM_EXT = 4,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+enum XrPlaneDetectionStateEXT : std::int32_t {
+    XR_PLANE_DETECTION_STATE_NONE_EXT = 0,
+    XR_PLANE_DETECTION_STATE_PENDING_EXT = 1,
+    XR_PLANE_DETECTION_STATE_DONE_EXT = 2,
+    XR_PLANE_DETECTION_STATE_ERROR_EXT = 3,
+    XR_PLANE_DETECTION_STATE_FATAL_EXT = 4,
+    XR_PLANE_DETECTION_STATE_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+struct XrSystemPlaneDetectionPropertiesEXT {  // chained to XrSystemProperties
+    XrStructureType type;
+    void* next;
+    XrFlags64 supportedFeatures;
+};
+struct XrPlaneDetectorCreateInfoEXT {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 flags;
+};
+struct XrExtent3DfEXT {
+    float width, height, depth;
+};
+struct XrPlaneDetectorBeginInfoEXT {
+    XrStructureType type;
+    const void* next;
+    XrSpace baseSpace;
+    XrTime time;
+    std::uint32_t orientationCount;
+    const XrPlaneDetectorOrientationEXT* orientations;
+    std::uint32_t semanticTypeCount;
+    const XrPlaneDetectorSemanticTypeEXT* semanticTypes;
+    std::uint32_t maxPlanes;
+    float minArea;
+    XrPosef boundingBoxPose;
+    XrExtent3DfEXT boundingBoxExtent;
+};
+struct XrPlaneDetectorGetInfoEXT {
+    XrStructureType type;
+    const void* next;
+    XrSpace baseSpace;
+    XrTime time;
+};
+struct XrPlaneDetectorLocationEXT {
+    XrStructureType type;
+    void* next;
+    std::uint64_t planeId;
+    XrFlags64 locationFlags;
+    XrPosef pose;  // the plane lies in its XY, +Z is the normal
+    XrExtent2Df extents;
+    XrPlaneDetectorOrientationEXT orientation;
+    XrPlaneDetectorSemanticTypeEXT semanticType;
+    std::uint32_t polygonBufferCount;
+};
+struct XrPlaneDetectorLocationsEXT {
+    XrStructureType type;
+    void* next;
+    std::uint32_t planeLocationCapacityInput;
+    std::uint32_t planeLocationCountOutput;
+    XrPlaneDetectorLocationEXT* planeLocations;
+};
+struct XrPlaneDetectorPolygonBufferEXT {
+    XrStructureType type;
+    void* next;
+    std::uint32_t vertexCapacityInput;
+    std::uint32_t vertexCountOutput;
+    XrVector2f* vertices;
+};
+using PFN_xrCreatePlaneDetectorEXT = XrResult(FA_XRAPI_PTR*)(XrSession, const XrPlaneDetectorCreateInfoEXT*,
+                                                             XrPlaneDetectorEXT*);
+using PFN_xrDestroyPlaneDetectorEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT);
+using PFN_xrBeginPlaneDetectionEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT, const XrPlaneDetectorBeginInfoEXT*);
+using PFN_xrGetPlaneDetectionStateEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT, XrPlaneDetectionStateEXT*);
+using PFN_xrGetPlaneDetectionsEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT, const XrPlaneDetectorGetInfoEXT*,
+                                                            XrPlaneDetectorLocationsEXT*);
+using PFN_xrGetPlanePolygonBufferEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT, std::uint64_t, std::uint32_t,
+                                                               XrPlaneDetectorPolygonBufferEXT*);
+
+// ---------------------------------------------------------------------------
+// XR_FB_spatial_entity, XR_FB_spatial_entity_storage and XR_FB_spatial_entity_query: anchors a headset keeps.
+// ---------------------------------------------------------------------------
+inline constexpr const char* XR_FB_SPATIAL_ENTITY_EXTENSION_NAME = "XR_FB_spatial_entity";
+inline constexpr const char* XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME = "XR_FB_spatial_entity_storage";
+inline constexpr const char* XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME = "XR_FB_spatial_entity_query";
+
+inline constexpr XrStructureType XR_TYPE_SPACE_COMPONENT_STATUS_FB = static_cast<XrStructureType>(1000113001);
+inline constexpr XrStructureType XR_TYPE_SPATIAL_ANCHOR_CREATE_INFO_FB = static_cast<XrStructureType>(1000113003);
+inline constexpr XrStructureType XR_TYPE_SYSTEM_SPATIAL_ENTITY_PROPERTIES_FB = static_cast<XrStructureType>(1000113004);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPATIAL_ANCHOR_CREATE_COMPLETE_FB =
+    static_cast<XrStructureType>(1000113005);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_SET_STATUS_COMPLETE_FB =
+    static_cast<XrStructureType>(1000113006);
+inline constexpr XrStructureType XR_TYPE_SPACE_COMPONENT_STATUS_SET_INFO_FB = static_cast<XrStructureType>(1000113007);
+inline constexpr XrStructureType XR_TYPE_SPACE_QUERY_INFO_FB = static_cast<XrStructureType>(1000156001);
+inline constexpr XrStructureType XR_TYPE_SPACE_QUERY_RESULTS_FB = static_cast<XrStructureType>(1000156002);
+inline constexpr XrStructureType XR_TYPE_SPACE_UUID_FILTER_INFO_FB = static_cast<XrStructureType>(1000156054);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_QUERY_RESULTS_AVAILABLE_FB =
+    static_cast<XrStructureType>(1000156103);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB = static_cast<XrStructureType>(1000156104);
+inline constexpr XrStructureType XR_TYPE_SPACE_SAVE_INFO_FB = static_cast<XrStructureType>(1000158000);
+inline constexpr XrStructureType XR_TYPE_SPACE_ERASE_INFO_FB = static_cast<XrStructureType>(1000158001);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_SAVE_COMPLETE_FB = static_cast<XrStructureType>(1000158106);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_ERASE_COMPLETE_FB = static_cast<XrStructureType>(1000158107);
+inline constexpr XrResult XR_ERROR_SPACE_COMPONENT_STATUS_ALREADY_SET_FB = static_cast<XrResult>(-1000113003);
+
+using XrAsyncRequestIdFB = std::uint64_t;
+inline constexpr std::size_t XR_UUID_SIZE = 16;
+struct XrUuidEXT {
+    std::uint8_t data[XR_UUID_SIZE];
+};
+
+enum XrSpaceComponentTypeFB : std::int32_t {
+    XR_SPACE_COMPONENT_TYPE_LOCATABLE_FB = 0,
+    XR_SPACE_COMPONENT_TYPE_STORABLE_FB = 1,
+};
+enum XrSpaceStorageLocationFB : std::int32_t { XR_SPACE_STORAGE_LOCATION_LOCAL_FB = 1 };
+enum XrSpacePersistenceModeFB : std::int32_t { XR_SPACE_PERSISTENCE_MODE_INDEFINITE_FB = 1 };
+enum XrSpaceQueryActionFB : std::int32_t { XR_SPACE_QUERY_ACTION_LOAD_FB = 0 };
+
+struct XrSystemSpatialEntityPropertiesFB {  // chained to XrSystemProperties
+    XrStructureType type;
+    void* next;
+    XrBool32 supportsSpatialEntity;
+};
+struct XrSpatialAnchorCreateInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpace space;
+    XrPosef poseInSpace;
+    XrTime time;
+};
+struct XrSpaceComponentStatusSetInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpaceComponentTypeFB componentType;
+    XrBool32 enabled;
+    XrDuration timeout;
+};
+struct XrSpaceComponentStatusFB {
+    XrStructureType type;
+    void* next;
+    XrBool32 enabled;
+    XrBool32 changePending;
+};
+struct XrEventDataSpatialAnchorCreateCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+    XrSpace space;
+    XrUuidEXT uuid;
+};
+struct XrEventDataSpaceSetStatusCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+    XrSpace space;
+    XrUuidEXT uuid;
+    XrSpaceComponentTypeFB componentType;
+    XrBool32 enabled;
+};
+struct XrSpaceSaveInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpace space;
+    XrSpaceStorageLocationFB location;
+    XrSpacePersistenceModeFB persistenceMode;
+};
+struct XrSpaceEraseInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpace space;
+    XrSpaceStorageLocationFB location;
+};
+struct XrEventDataSpaceSaveCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+    XrSpace space;
+    XrUuidEXT uuid;
+    XrSpaceStorageLocationFB location;
+};
+struct XrEventDataSpaceEraseCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+    XrSpace space;
+    XrUuidEXT uuid;
+    XrSpaceStorageLocationFB location;
+};
+struct XrSpaceQueryInfoBaseHeaderFB {
+    XrStructureType type;
+    const void* next;
+};
+struct XrSpaceFilterInfoBaseHeaderFB {
+    XrStructureType type;
+    const void* next;
+};
+struct XrSpaceUuidFilterInfoFB {
+    XrStructureType type;
+    const void* next;
+    std::uint32_t uuidCount;
+    XrUuidEXT* uuids;
+};
+struct XrSpaceQueryInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpaceQueryActionFB queryAction;
+    std::uint32_t maxResultCount;
+    XrDuration timeout;
+    const XrSpaceFilterInfoBaseHeaderFB* filter;
+    const XrSpaceFilterInfoBaseHeaderFB* excludeFilter;
+};
+struct XrSpaceQueryResultFB {
+    XrSpace space;
+    XrUuidEXT uuid;
+};
+struct XrSpaceQueryResultsFB {
+    XrStructureType type;
+    void* next;
+    std::uint32_t resultCapacityInput;
+    std::uint32_t resultCountOutput;
+    XrSpaceQueryResultFB* results;
+};
+struct XrEventDataSpaceQueryResultsAvailableFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+};
+struct XrEventDataSpaceQueryCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+};
+
+using PFN_xrCreateSpatialAnchorFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrSpatialAnchorCreateInfoFB*,
+                                                            XrAsyncRequestIdFB*);
+using PFN_xrGetSpaceComponentStatusFB = XrResult(FA_XRAPI_PTR*)(XrSpace, XrSpaceComponentTypeFB,
+                                                                XrSpaceComponentStatusFB*);
+using PFN_xrSetSpaceComponentStatusFB = XrResult(FA_XRAPI_PTR*)(XrSpace, const XrSpaceComponentStatusSetInfoFB*,
+                                                                XrAsyncRequestIdFB*);
+using PFN_xrSaveSpaceFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrSpaceSaveInfoFB*, XrAsyncRequestIdFB*);
+using PFN_xrEraseSpaceFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrSpaceEraseInfoFB*, XrAsyncRequestIdFB*);
+using PFN_xrQuerySpacesFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrSpaceQueryInfoBaseHeaderFB*,
+                                                    XrAsyncRequestIdFB*);
+using PFN_xrRetrieveSpaceQueryResultsFB = XrResult(FA_XRAPI_PTR*)(XrSession, XrAsyncRequestIdFB,
+                                                                  XrSpaceQueryResultsFB*);
+
 // ---------------------------------------------------------------------------
 // Layout checks
 // ---------------------------------------------------------------------------
@@ -763,6 +1198,42 @@ FA_XR_SIZE(XrSwapchainImageBaseHeader, 16, 8);
 FA_XR_SIZE(XrSwapchainImageAcquireInfo, 16, 8);
 FA_XR_SIZE(XrSwapchainImageWaitInfo, 24, 16);
 FA_XR_SIZE(XrSwapchainImageReleaseInfo, 16, 8);
+FA_XR_SIZE(XrSystemSpatialEntityPropertiesFB, 24, 12);
+FA_XR_SIZE(XrSpatialAnchorCreateInfoFB, 64, 56);
+FA_XR_SIZE(XrSpaceComponentStatusSetInfoFB, 32, 24);
+FA_XR_SIZE(XrSpaceComponentStatusFB, 24, 16);
+FA_XR_SIZE(XrEventDataSpatialAnchorCreateCompleteFB, 56, 48);
+FA_XR_SIZE(XrEventDataSpaceSetStatusCompleteFB, 64, 56);
+FA_XR_SIZE(XrSpaceSaveInfoFB, 32, 24);
+FA_XR_SIZE(XrSpaceEraseInfoFB, 32, 24);
+FA_XR_SIZE(XrEventDataSpaceSaveCompleteFB, 64, 56);
+FA_XR_SIZE(XrEventDataSpaceEraseCompleteFB, 64, 56);
+FA_XR_SIZE(XrSpaceUuidFilterInfoFB, 32, 16);
+FA_XR_SIZE(XrSpaceQueryInfoFB, 48, 32);
+FA_XR_SIZE(XrSpaceQueryResultFB, 24, 24);
+FA_XR_SIZE(XrSpaceQueryResultsFB, 32, 20);
+FA_XR_SIZE(XrEventDataSpaceQueryResultsAvailableFB, 24, 16);
+FA_XR_SIZE(XrEventDataSpaceQueryCompleteFB, 32, 24);
+FA_XR_SIZE(XrSystemPlaneDetectionPropertiesEXT, 24, 16);
+FA_XR_SIZE(XrPlaneDetectorCreateInfoEXT, 24, 16);
+FA_XR_SIZE(XrPlaneDetectorBeginInfoEXT, 112, 88);
+FA_XR_SIZE(XrPlaneDetectorGetInfoEXT, 32, 24);
+FA_XR_SIZE(XrPlaneDetectorLocationEXT, 80, 72);
+FA_XR_SIZE(XrPlaneDetectorLocationsEXT, 32, 20);
+FA_XR_SIZE(XrPlaneDetectorPolygonBufferEXT, 32, 20);
+FA_XR_SIZE(XrSystemPassthroughPropertiesFB, 24, 12);
+FA_XR_SIZE(XrPassthroughCreateInfoFB, 24, 16);
+FA_XR_SIZE(XrPassthroughLayerCreateInfoFB, 40, 32);
+FA_XR_SIZE(XrCompositionLayerPassthroughFB, 40, 32);
+FA_XR_SIZE(XrSystemEnvironmentDepthPropertiesMETA, 24, 16);
+FA_XR_SIZE(XrEnvironmentDepthProviderCreateInfoMETA, 24, 16);
+FA_XR_SIZE(XrEnvironmentDepthSwapchainCreateInfoMETA, 24, 16);
+FA_XR_SIZE(XrEnvironmentDepthSwapchainStateMETA, 24, 16);
+FA_XR_SIZE(XrEnvironmentDepthImageAcquireInfoMETA, 32, 24);
+FA_XR_SIZE(XrEnvironmentDepthImageViewMETA, 64, 52);
+FA_XR_SIZE(XrEnvironmentDepthImageMETA, 160, 124);
+FA_XR_AT(XrEnvironmentDepthImageMETA, views, 32, 20);
+FA_XR_SIZE(XrEnvironmentDepthHandRemovalSetInfoMETA, 24, 12);
 FA_XR_SIZE(XrNegotiateLoaderInfo, 40, 40);
 FA_XR_AT(XrNegotiateLoaderInfo, minApiVersion, 24, 24);
 FA_XR_SIZE(XrNegotiateRuntimeRequest, 40, 32);

@@ -10,6 +10,8 @@
 #include "xr_canvas.h"
 #include "xr_play.h"
 #include "net_lobby.h"
+#include "xr_anchor_entities.h"
+#include "xr_room_entities.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -41,6 +43,7 @@
 #include "fa/scene/feel.h"
 #include "fa/scene/interpolation.h"
 #include "fa/scene/mesh_surface.h"
+#include "fa/scene/real_world.h"
 #include "fa/scene/terrain_spline.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
@@ -880,6 +883,7 @@ void Engine::Impl::sync_stereo() {
                 world.id_of(head));
     if (camera) warnedFlatHead = flat;
     if (!camera || !settings || flat) {
+        if (xrPlay) xrPlay->set_see_through(false);
         renderer->set_stereo(nullptr);
         return;
     }
@@ -920,6 +924,41 @@ void Engine::Impl::sync_stereo() {
     if (keepsDepth && project.xr.depthLayer != "off")
         view.depth = project.xr.depthLayer == "prepass" || xrPlay->blends_by_depth() ? render::EyeDepth::Prepass
                                                                                      : render::EyeDepth::IfThere;
+    // Seeing through: where the origin asks for the real world behind the scene, or something is a RealSurface.
+    render::SeeThrough& see = view.seeThrough;
+    see.background = settings->background == XrBackground::Passthrough;
+    // The surfaces of a RealRoom (onlyInPassthrough) do not ask for it by themselves.
+    bool surfaces = false;
+    for (Entity e : world.entities_with<RealSurface>())
+        surfaces = surfaces || !std::as_const(world).get<RealSurface>(e)->onlyInPassthrough;
+    see.on = (see.background || surfaces) && xrPlay->can_see_through();
+    see.background = see.background && see.on;
+    xrPlay->set_see_through(see.on);
+    if (const std::string real = see.on ? xrPlay->simulated_real_world() : std::string(); !real.empty()) {
+        Color colour;
+        if (real == "pattern") {
+            see.realWorld = render::RealWorld::Pattern;
+        } else if (parse_color(real, colour)) {
+            see.realWorld = render::RealWorld::Color;
+            see.color = {colour.r, colour.g, colour.b, 1.0f};
+        } else {
+            see.realWorld = render::RealWorld::Picture;
+            see.picture = real;
+        }
+    }
+    if (see.background && data->depth.picture) {
+        see.depth = data->depth;
+        for (real_depth::View& measured : see.depth.views) {
+            measured.pose.position = toHead.rotate(measured.pose.position - data->head.position) * scale;
+            measured.pose.orientation = toHead * measured.pose.orientation;
+        }
+        see.depthScale = scale;
+    }
+    if (const RealLightShown& shown = xrPlay->real_light(); see.background && shown.weight > 0.0f) {
+        see.light = shown.light;
+        see.lightWeight = shown.weight;
+        if (see.light.hasMain) see.light.toMain = normalize(place.transform_dir(see.light.toMain));
+    }
     view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
                   : project.xr.stereo == "onePass" ? render::StereoPasses::One
                                                    : render::StereoPasses::Auto;
@@ -1197,12 +1236,29 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         }
         // The headset: its frame begins here (a real one waits for the display) and its pose joins the input. A replay
         // and a step played again have theirs already.
+        // A headset is asked for the room, and the player for the permission, only by a game that uses it: an enabled
+        // RealRoom, game.xr.room() or a listener of the room's events.
+        const auto want_room = [&] {
+            if (!xrPlay) return;
+            bool roomWanted = input.room_wanted();
+            for (Entity e : world.entities_with<RealRoom>())
+                roomWanted = roomWanted || std::as_const(world).get<RealRoom>(e)->enabled;
+            xrPlay->set_room_wanted(roomWanted);
+            const Entity origin = xr_active_origin(world);
+            const XROrigin* o = origin != kNullEntity ? std::as_const(world).get<XROrigin>(origin) : nullptr;
+            // Mixed reality only: in a world of its own a real thing cutting through it would be a fault.
+            const bool mixed = o && o->background == XrBackground::Passthrough;
+            xrPlay->set_real_wanted(mixed && o->realOcclusion, !o || o->realOcclusionHands,
+                                    mixed && o->lightEstimation);
+        };
+        want_room();  // before the headset's frame, so a simulated room comes with it
         if (!resimulating && !replaying && !xrReplay && (xrPlay || xrStartPending || xrOffPending))
             xr_frame_begin(dt, fixedSteps);
         // A headset shows 72 to 120 frames a second of a simulation at another rate: with one on, what moves is drawn
         // between the last two steps whatever render.interpolation says (only drawing reads it). Head and hands are
         // drawn from the frame's own pose (xr_draw_late).
         world.interp().enabled = project.renderInterpolation || input.xr_tracking().state != xr::SessionState::Off;
+        want_room();  // a headset whose session has just started
         xr_update_hold();
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         // In a match, a handler that runs here runs on one machine: what it does to the world the others do not do.
@@ -1261,6 +1317,11 @@ void Engine::Impl::simulate_step() {
         if (!cfg.editorMode || playWorld) {
             if (headsetOn) xr_apply_head(world, input.xr_tracking());
             xr_apply_tracked(world, input.xr_tracking());  // also once after a session ended: what it lost is lost
+            // The player's room as entities, before the physics sync gives them bodies.
+            if (player_features().has(Feature::XR)) {
+                update_room_entities(world, input.xr_room(), input.xr_tracking(), roomMeshes);
+                update_anchor_entities(world, input.xr_anchors(), input.xr_tracking());
+            }
         }
         // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
         // the world, so a step sees the same whether a frame was drawn before it or not.
@@ -1276,6 +1337,8 @@ void Engine::Impl::simulate_step() {
         }
         bind_pending_skins(
             world);  // skins added since the last step bind at the pose they have now, before the animators move bones
+        scripts.dispatch_room();  // pieces of the room that came, changed or went: game.on("roomAdded" ...)
+        scripts.dispatch_anchors();
         {
             ProfSystemScope prof(ProfSystem::ScriptsFixedUpdate);
             scripts.fixed_update(fdt);
@@ -1619,7 +1682,9 @@ void Engine::Impl::frame_present(double dt, int fixedSteps, bool profiled) {
     inFrame = false;
     // The headset's controllers follow what the game asked for this frame; a replayed past frame vibrates nothing.
     const std::vector<HapticRequest> haptics = input.take_haptics();
+    const std::vector<anchors::Request> anchorRequests = input.take_anchor_requests();
     if (xrPlay && !resimulating) {
+        xrPlay->anchor_requests(anchorRequests);
         xrPlay->frame_end(haptics);
         xr_after_runtime();
     }
@@ -2232,6 +2297,13 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                     return ev;
                 }
                 ev.recording = impl->recorder.input();
+                if (ev.recording.contains("frames") && replay_has_real_world(ev.recording["frames"])) {
+                    ev.recording = Json::object();
+                    ev.error =
+                        "the run's recording holds what was found of the player's real room (its shape or the game's "
+                        "anchors), which is not sent anywhere; submit with { proof: \"limits\" }";
+                    return ev;
+                }
                 ev.frames = impl->recorder.frame_count();
                 ev.ok = true;
                 return ev;
@@ -3118,6 +3190,8 @@ void start_recording(Engine::Impl& I, bool withHttp) {
     for (const std::string& name : in.action_overrides())
         I.recorder.action(f, name, true);  // game.input actions held now
     if (in.xr_tracking().state != xr::SessionState::Off) I.recorder.xr_tracking(f, in.xr_tracking());
+    if (in.xr_room()) I.recorder.xr_room(f, nullptr, in.xr_room());
+    if (in.xr_anchors()) I.recorder.xr_anchors(f, in.xr_anchors());
 }
 }  // namespace
 
