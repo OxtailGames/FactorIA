@@ -13,6 +13,7 @@ using namespace render;
 namespace {
 
 constexpr int kMostPanelSide = 4096;
+constexpr float kPanelCover = 0.02f;   // the panel's alpha from which its distance is the eye's depth there
 constexpr std::size_t kMostQuads = 8;  // a runtime composes 16 layers at least (XrSystemProperties)
 
 int side_of(double px) { return static_cast<int>(std::clamp(std::round(px), 1.0, double(kMostPanelSide))); }
@@ -24,10 +25,7 @@ void Renderer::Impl::add_quad_layer(gpu::View source, int width, int height, con
     xrQuads.push_back({source, width, height, stereoView->tracking.inverse() * place, radius});
 }
 
-bool Renderer::Impl::plan_panel_layer(DrawContext& hud, const HudFacts& facts, const std::vector<ResourceId>& reads) {
-    panelWhy = facts.readsBehind;
-    if (!panelWhy.empty()) return false;
-
+bool Renderer::Impl::make_panel_image(const HudFacts& facts) {
     // As many pixels across as the design size has at the render scale, or as the panel covers of an eye's picture if
     // that is more (the panel is 1.2 times as wide as it is far). The dynamic resolution's steps do not change it.
     const float base = renderBaseScale > 0.0f ? renderBaseScale : 1.0f;
@@ -38,24 +36,76 @@ bool Renderer::Impl::plan_panel_layer(DrawContext& hud, const HudFacts& facts, c
     const int width = side_of(std::max(designW * double(base), seen));
     const int height = side_of(double(width) * designH / designW);
 
-    if (!panelImage.color.id || panelImage.w != width || panelImage.h != height) {
-        destroy_target(gpu.device(), panelImage);
-        const bool failedBefore = panelFailedW == width && panelFailedH == height;
-        TargetDesc d;
-        d.label = "eye-panel";
-        d.width = width;
-        d.height = height;
-        d.colorFormat = gpu::PixelFormat::Rgba8;
-        d.depthFormat = kSceneDepthFormat;
-        if (!failedBefore) panelImage = make_target(gpu.device(), d);
-        if (failedBefore || !panelImage.valid(gpu.device())) {
-            destroy_target(gpu.device(), panelImage);
-            panelFailedW = width;
-            panelFailedH = height;
-            panelWhy = "the image of the panel could not be made (see the gpu lines of the log)";
-            return false;
-        }
+    if (panelImage.color.id && panelImage.w == width && panelImage.h == height) return true;
+    destroy_target(gpu.device(), panelImage);
+    if (panelFailedW == width && panelFailedH == height) return false;
+    TargetDesc d;
+    d.label = "eye-panel";
+    d.width = width;
+    d.height = height;
+    d.colorFormat = gpu::PixelFormat::Rgba8;
+    d.depthFormat = kSceneDepthFormat;
+    panelImage = make_target(gpu.device(), d);
+    if (panelImage.valid(gpu.device())) return true;
+    destroy_target(gpu.device(), panelImage);
+    panelFailedW = width;
+    panelFailedH = height;
+    return false;
+}
+
+void Renderer::Impl::plan_panel_depth(DrawContext& hud, const HudFacts& facts, const std::array<Mat4, 2>& toClip,
+                                      const std::vector<ResourceId>& reads) {
+    if (!make_panel_image(facts)) return;
+    DrawContext* ctx = &hud;
+    GraphPass flat;
+    flat.name = "ui-panel:flat";
+    flat.reads = reads;
+    flat.sideEffect = true;
+    flat.execute = [this, ctx](const PassContext&) { hud_picture(*ctx, panelImage); };
+    graph.add_pass(std::move(flat));
+    for (int i = 0; i < 2; ++i) {
+        GraphPass pass;
+        pass.name = "ui-panel-depth:" + std::to_string(i);
+        pass.sideEffect = true;
+        pass.execute = [this, i, clip = toClip[std::size_t(i)]](const PassContext&) {
+            const Target& to = eyeDepth[std::size_t(i)];
+            PassDesc p = pass_into(to, "eye-panel-depth");
+            p.colorLoad = gpu::LoadAction::Load;  // the scene's depth, around the panel
+            p.colorStore = gpu::StoreAction::Store;
+            gpu::CommandList& cl = gpu.commands();
+            cl.begin_pass(p);
+            cl.set_pipeline(gpu.xr_depth_panel_pipeline(to.format));
+            gpu::Bindings b;
+            b.vertexBuffers[0] = gpu.fullscreen_triangle();
+            b.views[VIEW_xr_depth_panel_tex] = panelImage.texView;
+            b.samplers[SMP_xr_depth_panel_smp] = gpu.sampler(SamplerKind::Linear);
+            cl.set_bindings(b);
+            xr_depth_xr_depth_panel_vs_params_t vu{};
+            std::memcpy(vu.mvp, clip.m, sizeof vu.mvp);
+            vu.rows[0] = gpu.is_gl() ? 1.0f : 0.0f;
+            apply_uniforms(cl, UB_xr_depth_xr_depth_panel_vs_params, vu);
+            xr_depth_xr_depth_panel_fs_params_t fu{};
+            // The planes in world units, as the eye's own projection has them.
+            const float metre = stereoView->unitsPerMetre > 0.0f ? stereoView->unitsPerMetre : 1.0f;
+            fu.limits[0] = eyeDepthNear * metre;
+            fu.limits[1] = eyeDepthFar * metre;
+            fu.limits[2] = kPanelCover;
+            apply_uniforms(cl, UB_xr_depth_xr_depth_panel_fs_params, fu);
+            cl.draw(0, 3, 1);
+            cl.end_pass();
+        };
+        graph.add_pass(std::move(pass));
     }
+}
+
+bool Renderer::Impl::plan_panel_layer(DrawContext& hud, const HudFacts& facts, const std::vector<ResourceId>& reads) {
+    panelWhy = facts.readsBehind;
+    if (!panelWhy.empty()) return false;
+    if (!make_panel_image(facts)) {
+        panelWhy = "the image of the panel could not be made (see the gpu lines of the log)";
+        return false;
+    }
+    const int width = panelImage.w, height = panelImage.h;
 
     GraphPass pass;
     pass.name = "ui-panel:layer";

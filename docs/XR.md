@@ -126,9 +126,10 @@ In a mixed immersive space of Apple Vision Pro the room is shown where the depth
 `"auto"` draws the depth as `"prepass"` does, and `"off"` leaves the room hidden behind a picture that covers the whole
 view ([EXPORTING.md](EXPORTING.md#apple-vision-pro)).
 
-What that depth does not hold (translucent materials, sprites, particles, text, the sky, the panel, a custom material
+What that depth does not hold (translucent materials, sprites, particles, text, the sky, a custom material
 that keeps out of the depth prepass) writes none: those pixels carry the depth of the opaque mesh behind them, or of the
-far clip plane where there is none. `xr.info` `depthLayer` says `sent` and, when no depth
+far clip plane where there is none. The `uiDistance` panel drawn into the eyes is the exception: where its items cover
+more than faintly, the depth is that of the panel. `xr.info` `depthLayer` says `sent` and, when no depth
 reaches the headset, `why`; `render.supports` `xrDepthLayer` says whether the backend can. Without the extension in the
 runtime nothing is made or drawn for it.
 

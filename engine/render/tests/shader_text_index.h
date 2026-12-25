@@ -305,5 +305,6 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &water3d_water_shader_desc,
     &xmit_copy_shader_desc,
     &xr_depth_xr_depth_convert_shader_desc,
+    &xr_depth_xr_depth_panel_shader_desc,
     &xr_depth_xr_depth_write_shader_desc,
 };

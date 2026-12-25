@@ -2504,6 +2504,8 @@ public:
     // image, and that image written as the depth of a depth-only pass. Their shaders are made on first use.
     gpu::Pipeline xr_depth_convert_pipeline(const TargetFormat& format);
     gpu::Pipeline xr_depth_write_pipeline();
+    // The screen UI panel's distance into the same R32F image, where the panel's flat picture covers.
+    gpu::Pipeline xr_depth_panel_pipeline(const TargetFormat& format);
     // The same copy, blended over the target as a premultiplied image (One, OneMinusSrcAlpha): the path tracer's picture over the raster's.
     gpu::Pipeline blit_keep_over_pipeline(const TargetFormat& format);
     static TargetFormat blit_keep_target_format() { return {gpu::PixelFormat::Rgba8, gpu::PixelFormat::None, 1}; }
@@ -2681,7 +2683,7 @@ public:
     bool shadows_supported() const { return shadowsSupported_; }
 
     gpu::Shader quad_shader_{}, quadPlainShader_{}, mesh_shader_{}, sky_shader_{}, shadow_shader_{}, blit_shader_{},
-        blitKeepShader_{}, blitKeepOverShader_{}, xrDepthConvertShader_{}, xrDepthWriteShader_{};
+        blitKeepShader_{}, blitKeepOverShader_{}, xrDepthConvertShader_{}, xrDepthWriteShader_{}, xrDepthPanelShader_{};
     bool blitKeepOverFailed_ =
         false;  // the shader of blit_keep_over_pipeline could not be made: said once, not tried again
     gpu::Shader meshSkinShader_{}, shadowSkinShader_{};

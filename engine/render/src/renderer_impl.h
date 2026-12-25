@@ -1184,6 +1184,12 @@ struct Renderer::Impl {
     void hud_picture(DrawContext& ctx, const Target& into);  // the items alone, over transparent, filling `into`
     // The screen-space items of `hud` as a layer on the panel. False: they stay in the eyes, panelWhy says why.
     bool plan_panel_layer(DrawContext& hud, const HudFacts& facts, const std::vector<ResourceId>& reads);
+    // panelImage at the size the panel's flat picture has; false when it cannot be made.
+    bool make_panel_image(const HudFacts& facts);
+    // Declares the passes that add the panel the eyes show to their depth (eyeDepth): `toClip` takes the panel's
+    // picture, -1..1, into each eye's clip space.
+    void plan_panel_depth(DrawContext& hud, const HudFacts& facts, const std::array<Mat4, 2>& toClip,
+                          const std::vector<ResourceId>& reads);
     bool eyesDrawn = false;        // eyeImage holds pictures
     std::uint64_t eyesSerial = 0;  // grows with each frame drawn in two eyes (RendererDeviceAccess)
     bool mirrorActive = false;     // the finished picture of the frame is mirrorImage

@@ -473,11 +473,12 @@ void Gpu::shutdown() {
     pacedFrame_ = pacerCopyFrame_ = 0;
     pacerFailed_ = false;
     blitKeepOverFailed_ = false;
-    for (gpu::Shader* s : {&quad_shader_,     &quadPlainShader_,     &mesh_shader_,          &sky_shader_,
-                           &shadow_shader_,   &blit_shader_,         &blitKeepShader_,       &blitKeepOverShader_,
-                           &meshSkinShader_,  &shadowSkinShader_,    &xrDepthConvertShader_, &xrDepthWriteShader_,
-                           &meshLodShader_,   &meshSkinLodShader_,   &prepassLodShader_,     &prepassSkinLodShader_,
-                           &meshMorphShader_, &meshSkinMorphShader_, &meshMorphLodShader_,   &meshSkinMorphLodShader_})
+    for (gpu::Shader* s : {&quad_shader_,           &quadPlainShader_,  &mesh_shader_,          &sky_shader_,
+                           &shadow_shader_,         &blit_shader_,      &blitKeepShader_,       &blitKeepOverShader_,
+                           &meshSkinShader_,        &shadowSkinShader_, &xrDepthConvertShader_, &xrDepthWriteShader_,
+                           &xrDepthPanelShader_,    &meshLodShader_,    &meshSkinLodShader_,    &prepassLodShader_,
+                           &prepassSkinLodShader_,  &meshMorphShader_,  &meshSkinMorphShader_,  &meshMorphLodShader_,
+                           &meshSkinMorphLodShader_})
         drop_shader(*s);
     for (gpu::Shader* group :
          {shadowMorphShader_, prepassMorphShader_, prepassMorphLodShader_, gbufferMorphShader_, debugViewMorphShader_})
@@ -1068,6 +1069,20 @@ gpu::Pipeline Gpu::xr_depth_convert_pipeline(const TargetFormat& format) {
     d.depth.writeEnabled = false;
     d.faceWinding = gpu::FaceWinding::Ccw;
     d.label = "xr-depth-convert";
+    return find_or_make(key, format, d);
+}
+
+gpu::Pipeline Gpu::xr_depth_panel_pipeline(const TargetFormat& format) {
+    if (!xrDepthPanelShader_.id)
+        xrDepthPanelShader_ = make_builtin(xr_depth_xr_depth_panel_shader_desc, "xr_depth_panel");
+    PipelineKey key{0x2b00u};
+    gpu::PipelineDesc d{};
+    d.shader = xrDepthPanelShader_;
+    d.layout.attrs[ATTR_xr_depth_xr_depth_panel_pos].format = gpu::VertexFormat::Float2;
+    d.depth.compare = gpu::CompareFunc::Always;
+    d.depth.writeEnabled = false;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.label = "xr-depth-panel";
     return find_or_make(key, format, d);
 }
 

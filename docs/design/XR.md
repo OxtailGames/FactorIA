@@ -245,6 +245,10 @@ where no mesh was drawn (`xr_depth.glsl`); `copy_depth` writes it into the runti
 (`gl_FragDepth`). `nearZ` and `farZ` are the clip planes in metres of the room: the world planes divided by the
 player's scale (`StereoView::unitsPerMetre`). The depth swapchains are made at the first frame that has a depth; a
 runtime that refuses them is not asked again in that session, and the pictures go on without.
+The UI panel drawn into the eyes is over every mesh, so it then stamps its own distance into that R32F image
+(`Renderer::Impl::plan_panel_depth`): `ui-panel:flat` draws the panel's items into the panel image, and
+`ui-panel-depth:<eye>` writes the window depth of the panel's plane where that image's alpha is at least 0.02 (program
+`xr_depth_panel`; the rest of the image is loaded as it was).
 
 **Motion (not made).** A layer that lets the runtime synthesize every other frame (`XR_FB_space_warp`, which the
 specification marks deprecated by `XR_EXT_frame_synthesis`) takes, per eye, the motion of each pixel's surface as

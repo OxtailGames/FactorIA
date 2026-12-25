@@ -94,6 +94,52 @@ TEST_CASE("xr depth: each view of the projection layer carries the depth of its 
     CHECK(runtime.liveHandles() == 0);
 }
 
+TEST_CASE("xr depth: the panel drawn in the eyes has its own distance where its items cover") {
+    Game game("auto", R"("Transform":{},"XROrigin":{})", R"(,"depthLayer":"prepass")");
+    // A red square of the screen UI, on a panel 2 units ahead that is drawn into the eyes: nothing else in the scene.
+    game.put("main.scene.json", R"({"format":"factoria.scene/1","entities":[
+        {"id":"player","components":{"Transform":{},
+          "XROrigin":{"uiDistance":2,"uiLayer":"off","nearClip":0.1,"farClip":50}},"children":[
+          {"id":"head","components":{"Transform":{"position":[0,1.6,0]},"Camera":{"projection":"perspective"}}}]},
+        {"id":"solid","components":{"Transform":{"position":[100,100]},
+          "Sprite":{"size":[60,60],"space":"screen","color":"#ff2010"}}}]})");
+    const fa_xr_fake::Control& runtime = with_depth();
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    frames(e, 8);
+    CHECK(pass_drawn(e, "ui-panel-depth:0"));
+    CHECK(pass_drawn(e, "ui-panel-depth:1"));
+    if (owner.device->features().compute) {
+        for (int eye = 0; eye < 2; ++eye) {
+            CAPTURE(eye);
+            Image picture;
+            std::vector<float> depth;
+            int width = 0, height = 0;
+            std::string err;
+            REQUIRE_MESSAGE(e.renderer()->capture_eye(eye, picture, &err), err);
+            REQUIRE_MESSAGE(e.renderer()->capture_eye_depth(eye, depth, width, height, &err), err);
+            REQUIRE(picture.width == width);
+            REQUIRE(picture.height == height);
+            const float panel = window_depth(2.0f, 0.1f, 50.0f);
+            int red = 0, redWithout = 0, atPanel = 0, empty = 0;
+            for (std::size_t i = 0; i < depth.size(); ++i) {
+                const bool isRed = picture.rgba[i * 4] > 200 && picture.rgba[i * 4 + 1] < 80;
+                const bool there = std::abs(depth[i] - panel) < 0.0005f;
+                red += isRed ? 1 : 0;
+                redWithout += isRed && !there ? 1 : 0;
+                atPanel += there ? 1 : 0;
+                empty += depth[i] == 1.0f ? 1 : 0;
+            }
+            CHECK(red > 100);
+            CHECK(redWithout * 20 < red);           // every pixel of the square, edges aside
+            CHECK(atPanel < red + red / 4);         // and nothing much beyond it
+            CHECK(atPanel + empty == kEye * kEye);  // the rest is as far as it was
+        }
+    }
+    CHECK(std::string(runtime.violations()) == "");
+}
+
 TEST_CASE("xr depth: a prepass is drawn under MSAA too") {
     Game game("auto", R"("Transform":{},"XROrigin":{})", R"(,"depthLayer":"prepass","msaa":4)");
     const fa_xr_fake::Control& runtime = with_depth();

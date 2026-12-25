@@ -89,7 +89,7 @@ FA_IOS_DEVELOPMENT_TEAM=<TEAMID> ./build_visionos.sh --run    # on a paired Appl
 
 | The game | The app |
 |---|---|
-| `"xr": {"start": "auto"}` or `"required"` | an immersive space, drawn for each eye; `export.visionos.immersion` `"full"` (default) hides the room, `"mixed"` shows it where the game draws nothing |
+| `"xr": {"start": "auto"}` or `"required"` | an immersive space, drawn for each eye; `export.visionos.immersion` `"full"` (default) hides the room, `"mixed"` shows it where the game draws no opaque surface and no screen UI |
 | no `xr`, or `"start": "off"` | a window with the flat game, played with touch (look and pinch) or a game controller |
 
 Signing, the icon, its background colour, the build number, the privacy manifest and `usesNonExemptEncryption` are those
@@ -101,9 +101,10 @@ What it does not have yet, each said by the export when the game asks for it:
 
 - In an immersive space the hands, look-and-pinch and the room's surfaces and anchors do not reach the game: it is played
   with a game controller. The gaze itself is never readable by an app.
-- In `"mixed"`, what writes no depth (a sky, the screen-space UI, particles, transparent surfaces over nothing) is not
-  seen over the room. With `"xr": {"depthLayer": "off"}` there is no depth at all: the picture covers the whole view and
-  the room is never seen.
+- In `"mixed"`, what writes no depth (a sky, particles, transparent surfaces over nothing) is not seen over the room.
+  The screen UI is seen where it is in the eyes at all, on the `XROrigin.uiDistance` panel: where an item of the panel
+  covers more than faintly the room is hidden, also behind its half-transparent parts. With
+  `"xr": {"depthLayer": "off"}` there is no depth at all: the picture covers the whole view and the room is never seen.
 - No native plugins (so no ads, purchases or platform services), no `--live`, no `devices.deploy`; a window game has no
   on-screen keyboard.
 

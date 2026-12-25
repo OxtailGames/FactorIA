@@ -378,8 +378,10 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     if (hud && stereoView->hasPanel && facts.any && !(stereoView->panelLayer && plan_panel_layer(*hud, facts, reads))) {
         panelDrawn = Renderer::PanelDrawn::Eyes;
         const Mat4 shape = Mat4::scale(Vec3{1.0f, float(mirrorH) / float(mirrorW), 1.0f});
+        std::array<Mat4, 2> panelClip{};
         for (int i = 0; i < 2; ++i) {
             const Mat4 toClip = stereoFrame->eyes[std::size_t(i)].viewProj * stereoView->panel * shape;
+            panelClip[std::size_t(i)] = toClip;
             GraphPass panel;
             panel.name = "ui-panel:" + std::to_string(i);
             panel.reads = reads;
@@ -389,6 +391,9 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
             };
             graph.add_pass(std::move(panel));
         }
+        // The items write no depth of their own: without theirs, a compositor that puts the room behind the pictures
+        // by their depth would hide them, and one that moves a late picture would move them as what is behind.
+        if (eyeDepthDrawn) plan_panel_depth(*hud, facts, panelClip, reads);
     }
     eyesDrawn = true;
     ++eyesSerial;
