@@ -111,9 +111,11 @@ private:
     };
     void apply_events(const std::array<RawController, 2>& controllers, const Pose& head, Vec3 centre);
     void update(Slot& slot, const PinchEvent& event);
+    void forget(std::uint64_t id);
 
     std::array<Slot, 2> slots_;
     std::deque<PinchEvent> pending_;
+    std::deque<std::uint64_t> cut_;  // pinches let go here that the system has not ended: the rest of them is not read
 };
 
 // --- The room --------------------------------------------------------------------------------------------------------
@@ -206,9 +208,11 @@ public:
     void deny(const anchors::Request& request, const std::string& error);
     void event(const AnchorEvent& event, AnchorPlatform& platform, Vec3 centre);
     // The session's clock (ns), once a frame: one loaded that the headset does not place in kLoadWait is not found, and
-    // is found all the same if it is placed later (ARKit does not say that an anchor belongs to another room).
+    // is found all the same if it is placed later (ARKit does not say that an anchor belongs to another room). A pause
+    // between two frames counts as kLongestStep.
     void tick(i64 time);
     static constexpr i64 kLoadWait = 10'000'000'000;
+    static constexpr i64 kLongestStep = 250'000'000;
     // Removes what was never saved and forgets everything.
     void end(AnchorPlatform& platform);
     anchors::SetPtr set() const { return book_.set(); }
@@ -217,7 +221,7 @@ private:
     struct Held {
         std::string id;  // "" while ARKit has not said
         bool saved = false, loading = false;
-        i64 since = 0;  // of `loading`, on tick()'s clock; 0: not counted yet, -1: said not found
+        i64 waited = 0;  // of `loading`, while the game runs (tick()); -1: said not found
     };
     struct Flight {
         std::uint32_t serial = 0;
@@ -232,6 +236,7 @@ private:
     std::vector<Flight> flights_;
     std::map<std::string, AnchorEvent> seen_;  // the latest of each anchor ARKit told of
     std::uint32_t serial_ = 0;
+    i64 tickedAt_ = 0;
 };
 
 }  // namespace fa::xr::vision

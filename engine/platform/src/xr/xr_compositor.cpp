@@ -227,7 +227,12 @@ public:
     }
     bool anchor_request(const anchors::Request& request) override {
         if (!open_ || !host_->anchor_platform() || access(Need::Anchors) == Access::Unavailable) return false;
-        if (anchorAsks_.size() >= kMaxAnchorAsks) return false;
+        // A removal is not refused as early: the headset would keep what the game takes for removed.
+        const bool removal = request.kind == anchors::Request::Kind::Remove;
+        if (anchorAsks_.size() >= (removal ? 4 : 1) * kMaxAnchorAsks) {
+            anchors_.deny(request, "too many anchor requests are waiting for the headset to find where it is");
+            return true;
+        }
         host_->start(Sense::Anchors);
         anchorAsks_.push_back(request);
         return true;

@@ -13,6 +13,7 @@ namespace {
 constexpr float kBlindReach = 0.45f;
 constexpr std::uint64_t kCancelAll = ~std::uint64_t{0};
 constexpr std::size_t kMaxEvents = 256;
+constexpr std::size_t kMaxCut = 16;
 
 bool finite(Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 bool finite(const Mat4& m) {
@@ -173,9 +174,24 @@ PinchQueue& pinch_queue() {
 void Hands::reset() {
     slots_ = {};
     pending_.clear();
+    cut_.clear();
+}
+
+// The system may still tell of a pinch that was let go: a late end must not click, nor its next event be a new pinch.
+void Hands::forget(std::uint64_t id) {
+    if (std::find(cut_.begin(), cut_.end(), id) != cut_.end()) return;
+    if (cut_.size() >= kMaxCut) cut_.pop_front();
+    cut_.push_back(id);
 }
 
 void Hands::let_go() {
+    for (const PinchEvent& e : pending_) {
+        if (e.id == kCancelAll) continue;
+        if (e.phase == PinchEvent::Phase::Active)
+            forget(e.id);
+        else
+            std::erase(cut_, e.id);
+    }
     pending_.clear();
     PinchEvent cancel;
     cancel.id = kCancelAll;
@@ -218,9 +234,15 @@ void Hands::apply_events(const std::array<RawController, 2>& controllers, const 
         if (e.id == kCancelAll && e.phase == PinchEvent::Phase::Cancelled) {
             for (Slot& s : slots_)
                 if (s.active) {
+                    if (!s.ending) forget(s.id);
                     s.ending = true;
                     s.hasRay = false;
                 }
+            pending_.pop_front();
+            continue;
+        }
+        if (std::find(cut_.begin(), cut_.end(), e.id) != cut_.end()) {
+            if (e.phase != PinchEvent::Phase::Active) std::erase(cut_, e.id);
             pending_.pop_front();
             continue;
         }

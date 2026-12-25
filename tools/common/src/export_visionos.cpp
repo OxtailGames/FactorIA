@@ -51,7 +51,7 @@ void warn_left_out(const Project& p, const ProjectSettings& settings, ExportRepo
 void add_headset_usage(const Project& p, const ProjectSettings::XrSettings& xr, const VisionosExportSettings& settings,
                        const std::vector<std::string>& files, Json& plist) {
     // The joints are read for hands as controllers, for a XRHand (in a scene, or added by a script) and for a script
-    // that asks for them (game.xr.hand). A text too many asks the player nothing; a missing one leaves no joints.
+    // that asks for them (game.xr.hand). With the text the player is asked when a session starts; without it there are no joints.
     bool hands = xr.handsAsControllers;
     for (const std::string& file : files) {
         if (hands) break;
@@ -59,7 +59,7 @@ void add_headset_usage(const Project& p, const ProjectSettings::XrSettings& xr, 
         if (!script && !file.ends_with(".json")) continue;
         auto text = fs::read_text(fs::path_to_utf8(p.dir / fs::path_from_utf8(file)));
         if (!text.ok()) continue;
-        hands = script ? text->find("XRHand") != std::string::npos || text->find("xr.hand") != std::string::npos
+        hands = script ? text->find("XRHand") != std::string::npos || text->find("xr.hand(") != std::string::npos
                        : text->find("\"XRHand\"") != std::string::npos;
     }
     const auto say = [&plist](const char* key, const std::string& own, const char* standard) {

@@ -309,6 +309,26 @@ TEST_CASE("vision: a pinch cut by a pause is let go when the game goes on") {
     CHECK(f.next({})[1].source == xr::HandSource::None);
 }
 
+TEST_CASE("vision: what the system still says of a pinch that a pause cut does not click") {
+    Frames f;
+    f.next({pinch(1, Phase::Active, 2, {})});
+    f.hands.let_go();
+    // Its end comes with the first frame after the pause, with the ray it began with.
+    CHECK(f.next({pinch(1, Phase::Active, 2, {}), pinch(1, Phase::Ended, 2, {})})[1].pinch == xr::kPinchSystem);
+    CHECK(f.next({})[1].source == xr::HandSource::None);
+
+    // Or frames later: it is not a new pinch.
+    f.next({pinch(2, Phase::Active, 2, {})});
+    f.hands.let_go();
+    f.next({});
+    CHECK(f.next({pinch(2, Phase::Active, 2, {})})[1].source == xr::HandSource::None);
+    CHECK(f.next({pinch(2, Phase::Ended, 2, {})})[1].source == xr::HandSource::None);
+    CHECK(f.next({pinch(3, Phase::Active, 2, {})})[1].pinch == kPressed);
+    f.next({pinch(3, Phase::Ended, 2, {})});
+    f.next({});
+    CHECK(f.next({pinch(2, Phase::Active, 2, {})})[1].pinch == kPressed);  // it ended: the number may come again
+}
+
 TEST_CASE("vision: the hand that holds a controller is not the one pinching") {
     Frames f;
     f.held[1].present = true;
@@ -540,18 +560,23 @@ TEST_CASE("vision: a saved anchor that is not placed in a while is not found, an
     vision::AnchorEvent listed = answer(Event::Listed, arkit.last, "");
     listed.ids = {"uuid-1"};
     anchors.event(listed, arkit, {});
-    constexpr i64 kStart = 5'000'000'000;
-    anchors.tick(kStart);
+    i64 now = 5'000'000'000;
+    const auto play = [&](i64 time) {  // the game runs for this long, ten frames a second
+        for (i64 passed = 0; passed < time; passed += 100'000'000) anchors.tick(now += 100'000'000);
+    };
+    anchors.tick(now);
     vision::AnchorEvent untracked = answer(Event::Updated, 0, "uuid-1");
     untracked.tracked = false;
     anchors.event(untracked, arkit, {});
-    anchors.tick(kStart + vision::Anchors::kLoadWait - 1);
+    play(vision::Anchors::kLoadWait / 2);
+    now += 5 * vision::Anchors::kLoadWait;  // the headset is off the head: nothing can be found meanwhile
+    play(vision::Anchors::kLoadWait / 2 - 1'000'000'000);
     CHECK(anchors.set()->find("door")->state == anchors::State::Pending);
-    anchors.tick(kStart + vision::Anchors::kLoadWait);
+    play(1'000'000'000);
     CHECK(anchors.set()->find("door")->state == anchors::State::NotFound);
     const auto said = answered(anchors, "door", anchors::Answer::NotFound);
     CHECK(said > 0);
-    anchors.tick(kStart + 3 * vision::Anchors::kLoadWait);
+    play(2 * vision::Anchors::kLoadWait);
     CHECK(answered(anchors, "door", anchors::Answer::NotFound) == said);  // said once
     anchors.event(answer(Event::Updated, 0, "uuid-1", {1, 1, -2}), arkit, {});
     CHECK(anchors.set()->find("door")->state == anchors::State::Tracked);

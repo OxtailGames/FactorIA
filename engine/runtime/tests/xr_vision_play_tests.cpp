@@ -7,6 +7,7 @@
 
 #include "fa/ui/ui.h"
 #include "fa/runtime/input_recorder.h"
+#include "../src/xr_play.h"
 #include "xr_interaction_room.h"
 
 using namespace xrtest;
@@ -51,6 +52,21 @@ TEST_CASE("xr vision: a hand takes from afar only while it pinches, and hovers n
     Room plain(box("crate", "[0.2,1.2,-1.5]", "[0.1,0.1,0.1]", 1.0f), kPlayer, {}, false);
     right_hand(plain, {0.2f, 1.2f, -0.2f}, 0);
     CHECK(plain.get<XRGrabber>("rightHand").hovered == plain.find("crate"));
+}
+
+TEST_CASE("xr vision: without joints the finger that touches is where the pinch is, not at the eyes") {
+    xr::Tracking t;
+    xr::HandState& hand = t.hands[1];
+    hand.source = xr::HandSource::Hand;
+    hand.grip.pose = {{0.2f, 1.0f, -0.3f}, {}, true, true, true};
+    hand.aim.pose = {{0, 1.6f, 0}, {}, true, true, true};
+    xr::Pose finger;
+    hand.pinch = kHeld;
+    REQUIRE(xr_tracked_pose(t, XrTrack::RightHand, XrPoint::Poke, finger));
+    CHECK(finger.position == hand.grip.pose.position);
+    hand.pinch = 0;  // a hand of any other system aims from itself
+    REQUIRE(xr_tracked_pose(t, XrTrack::RightHand, XrPoint::Poke, finger));
+    CHECK(finger.position == hand.aim.pose.position);
 }
 
 TEST_CASE("xr vision: a pinch presses a panel of the world, a cancelled one clicks nothing") {

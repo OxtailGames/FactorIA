@@ -179,6 +179,8 @@ TEST_CASE("export visionos: the permission texts follow what the game uses of th
     CHECK(contains(plist_of(), "NSHandsTrackingUsageDescription"));
     stdfs::remove(stdfs::path(proj) / "scenes" / "hands.scene.json");
     CHECK_FALSE(contains(plist_of(), "NSHandsTrackingUsageDescription"));
+    testing::write_all(stdfs::path(proj) / "scripts" / "joints.js", "export const off = 'xr.handsAsControllers';\n");
+    CHECK_FALSE(contains(plist_of(), "NSHandsTrackingUsageDescription"));  // it reads no joints
     testing::write_all(stdfs::path(proj) / "scripts" / "joints.js",
                        "export const palm = () => game.xr.hand('left');\n");
     CHECK(contains(plist_of(), "NSHandsTrackingUsageDescription"));

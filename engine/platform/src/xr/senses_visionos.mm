@@ -269,11 +269,14 @@ void put_mesh(vision::RoomStore& room, ar_mesh_anchor_t anchor) {
         room.put(vision::mesh_piece(std::move(mesh)));
 }
 
-void push_anchor(const std::shared_ptr<Results>& results, vision::AnchorEvent event) {
+// False once the session is over: nobody will read it.
+bool push_anchor(const std::shared_ptr<Results>& results, vision::AnchorEvent event) {
     std::lock_guard lock(results->mutex);
+    if (results->ended) return false;
     // Answers are never dropped; news of where anchors are is, when nobody has read it for long.
-    if (event.kind == vision::AnchorEvent::Kind::Updated && results->anchors.size() >= kMaxAnchorEvents) return;
-    results->anchors.push_back(std::move(event));
+    if (event.kind != vision::AnchorEvent::Kind::Updated || results->anchors.size() < kMaxAnchorEvents)
+        results->anchors.push_back(std::move(event));
+    return true;
 }
 
 vision::AnchorEvent anchor_news(ar_world_anchor_t anchor) {
@@ -294,8 +297,8 @@ void load_accessory(const std::shared_ptr<Pads>& pads, GCController* controller)
                 FA_WARN("xr", "a spatial controller cannot be tracked: {}", text_of(error));
                 return;
             }
-            if (![GCController.controllers containsObject:controller]) return;  // gone while it loaded
             std::lock_guard lock(into->mutex);
+            if (![GCController.controllers containsObject:controller]) return;  // gone while it loaded
             if (into->list.size() >= kMaxAccessories) return;
             // One that was there at the start may also be told of as it connects.
             for (const Accessory& a : into->list)
@@ -857,14 +860,7 @@ void Senses::add(std::uint32_t serial, const Mat4& originFromAnchor) {
             event.serial = serial;
             event.ok = successful;
             event.error = text_of(error);
-            bool ended = false;
-            {
-                std::lock_guard lock(into->mutex);
-                ended = into->ended;
-            }
-            if (!ended) {
-                push_anchor(into, std::move(event));
-            } else if (successful) {  // made for a session that is over: it must not stay behind
+            if (!push_anchor(into, std::move(event)) && successful) {  // made for a session that is over: it must not stay behind
                 dispatch_group_enter(group);
                 ar_world_tracking_provider_remove_anchor(
                     world, made, ^(ar_world_anchor_t, bool, ar_error_t) { dispatch_group_leave(group); });

@@ -192,11 +192,14 @@ void Anchors::event(const AnchorEvent& e, AnchorPlatform& platform, Vec3 centre)
 }
 
 void Anchors::tick(i64 time) {
+    // Only while frames come: ARKit places nothing while the headset is off the head.
+    const i64 step = tickedAt_ > 0 ? std::clamp<i64>(time - tickedAt_, 0, kLongestStep) : 0;
+    tickedAt_ = time;
     for (auto& [name, held] : held_) {
-        if (!held.loading || held.since < 0) continue;
-        if (held.since == 0) held.since = std::max<i64>(time, 1);
-        if (time - held.since < kLoadWait) continue;
-        held.since = -1;
+        if (!held.loading || held.waited < 0) continue;
+        held.waited += step;
+        if (held.waited < kLoadWait) continue;
+        held.waited = -1;
         const anchors::Anchor* there = book_.find(name);
         if (!there) continue;
         anchors::Anchor a = *there;
