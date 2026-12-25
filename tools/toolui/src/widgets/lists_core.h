@@ -1,0 +1,172 @@
+// What lists, trees, tables and grids share: rows that are declared only while they are seen, the selection by key, the
+// keyboard, renaming in place, and drag and drop (fa/toolui/widgets/lists.h).
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/toolui/widgets/lists.h"
+
+namespace fa::toolui::lists {
+
+inline constexpr std::size_t kOverscan = 1;          // lines declared past each end of what is seen
+inline constexpr std::size_t kMaxRowName = 1024;     // bytes of a row's text that are shown
+inline constexpr std::size_t kMaxRowKey = 100;       // a longer key is hashed in the row's id
+inline constexpr std::size_t kMaxFind = 128;         // bytes typed to find a row
+inline constexpr double kFindSeconds = 1.0;          // after this long, typing starts a new search
+inline constexpr double kOpenSeconds = 0.6;          // a closed node held over opens
+inline constexpr float kEdgeSpeed = 480.0f;          // logical units a second while a drag is at an edge
+inline constexpr float kMaxRowHeight = 4096.0f;      // of a mixed row
+
+// The key of the node of a row, and the id it gets under `prefix`.
+std::string row_node_key(std::string_view key);
+std::string row_id(std::string_view prefix, std::string_view key);
+
+struct Declared {
+    std::string key, id;
+};
+
+// Kept by the view's id.
+struct ViewState {
+    Selection own;  // the selection of a view that was given none
+    double offset = 0.0;  // of the rows, logical units from their top
+    float given = 0.0f;   // what the scroll area was told, to see a scroll that came from elsewhere
+    bool placed = false;
+    std::string anchorKey;  // the first row seen: it stays where it is when the model changes
+    double anchorDelta = 0.0;
+    std::vector<Declared> rows;  // declared by the last build
+    std::size_t cursorRow = 0;   // where the cursor was, for when its row goes away
+    std::string find;
+    double findAt = -1.0e9;
+    std::string renaming, renameColumn, renameText;
+    bool renameNew = false;
+    // Where each line of mixed heights starts.
+    std::vector<double> tops;
+    const void* topsModel = nullptr;
+    std::uint64_t topsRevision = 0;
+    std::size_t topsCount = 0;
+    float barGrab = 0.0f;
+    bool barHeld = false;
+    double scrollAt = -1.0;  // the last step of the scroll of a drag at an edge
+    std::string hover;       // the node a drag rests on
+    double hoverSince = 0.0;
+    std::optional<std::string> reveal;  // waits until the view has a size
+};
+
+struct ViewSpec {
+    std::string_view kind;
+    Role role = Role::List, rowRole = Role::ListItem;
+    Selection* selection = nullptr;
+    bool multiple = true, renamable = false, dropBetween = true, dropInto = false;
+    Text name, placeholder;
+    const DragSource* drag = nullptr;
+    const DropCheck* accept = nullptr;
+    const std::function<void(Ui&, const RowInfo&)>* content = nullptr;
+    const std::function<void(Ui&, const RowInfo&)>* tail = nullptr;
+    Text tooltip, reason;
+    bool enabled = true, shown = true;
+    Layout layout;
+};
+
+// One build of one view. The rows are those of `model`, in its order.
+class View {
+public:
+    View(Ui& ui, std::string_view key, ViewSpec spec, const ListModel* model, ListResult& out);
+    virtual ~View() = default;
+    void run();
+
+protected:
+    // ---- What a kind of view changes ----------------------------------------------------------------------------------
+    virtual std::size_t columns(float /*widthPx*/) const { return 1; }
+    virtual float line_height() const;  // of lines of one height
+    virtual float line_gap() const { return 0.0f; }
+    virtual float body_width() const;                  // what the rows would like to be given
+    virtual void read_input() {}                       // its own input, before the shared one
+    virtual bool key_input(const FieldInput&) { return false; }
+    virtual void row_input(std::size_t /*row*/, const Declared&) {}
+    virtual bool refresh() { return false; }           // the model is another after the input
+    virtual void declare_row(std::size_t row, const std::string& nodeKey);
+    virtual std::optional<std::size_t> item_at(double x, double y) const;  // logical, from the top left of the rows
+    virtual DropPlace place_at(double x, double y) const;
+    virtual Rect mark_of(const DropPlace& place) const;  // of the drop indicator, logical, from the top of the rows
+    virtual void held_over(const DropPlace&) {}
+    virtual void before_rows() {}
+    virtual void after_rows() {}
+    virtual void body_desc(NodeDesc&) {}
+    virtual bool wheel_wanted() const { return false; }
+    virtual std::string field_id(const std::string& rowId, const std::string& /*column*/) const {
+        return rowId + "/rename";
+    }
+    virtual bool can_rename(std::size_t row) const { return model_->can_rename(row); }
+    virtual std::string rename_value(std::size_t row, const std::string& /*column*/) const { return model_->text(row); }
+    virtual std::string rename_column() const { return {}; }
+
+    // ---- What they use --------------------------------------------------------------------------------------------------
+    Selection& selection() const { return *selection_; }
+    std::size_t count() const { return count_; }
+    std::size_t line_count() const { return lines_; }
+    double line_top(std::size_t line) const;
+    double line_size(std::size_t line) const;
+    double total() const;
+    std::size_t line_at(double y) const;
+    std::optional<std::size_t> cursor_index() const;
+    std::optional<std::size_t> find_row(std::string_view key) const;  // by key, or by the key of its node
+    std::vector<std::string> selected_in_order() const;
+    bool draggable() const { return spec_.drag && *spec_.drag; }
+    bool keys_shown() const;  // the keyboard is on the view and shows
+
+    void select_only(const std::string& key);
+    void select_range(std::size_t from, std::size_t to, bool add);
+    void click(std::size_t row, std::uint8_t modifiers);
+    void move(std::size_t row, std::uint8_t modifiers);  // the keyboard goes there
+    void show(std::size_t row);                          // scrolls until it is seen
+    void begin_rename(std::size_t row);
+
+    // Puts the desc of a row (or tile) of `row` in `desc`: the caller adds what its view has.
+    RowInfo row_desc(std::size_t row, NodeDesc& desc) const;
+    // The field in the place of a name while it is renamed; false when it is not.
+    bool rename_field(const std::string& key, const std::string& column, const std::string& value);
+    // The icon and the text of a row, or the field, or what the caller's content() declares.
+    void row_content(std::size_t row, const RowInfo& info);
+    void row_tail(const RowInfo& info);
+
+    Ui& ui_;
+    std::string key_;
+    ViewSpec spec_;
+    const ListModel* model_;
+    ListResult& out_;
+    std::string id_, viewId_, bodyId_, barId_;
+    ViewState& mem_;
+    float scale_ = 1.0f;
+    Rect body_;  // where the rows were, pixels
+    double view_ = 0.0;  // the height seen, logical
+    bool measured_ = false;
+    float lineHeight_ = 24.0f;
+
+private:
+    void measure();
+    void follow();
+    void wheel_and_bar();
+    void pointer_input();
+    void start_drag();
+    void keyboard(const Response& own);
+    void type_to_find(const std::string& text);
+    void key(const FieldInput& input);
+    void set_from(const Json& value);
+    void drop_target();
+    void clamp();
+    void declare();
+    void declare_bar();
+    void end_rename();
+
+    Selection* selection_;
+    std::size_t count_ = 0, lines_ = 0, cols_ = 1;
+    bool mixed_ = false, fieldSeen_ = false;
+    std::optional<DropPlace> mark_;
+};
+
+}  // namespace fa::toolui::lists

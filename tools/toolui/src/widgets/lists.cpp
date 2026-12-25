@@ -1,8 +1,954 @@
-// Lists and trees: none yet (fa/toolui/widgets/lists.h).
-#include "fa/toolui/widgets/lists.h"
+// The views of many rows and what they share (fa/toolui/widgets/lists.h): only the lines that are seen are declared, so
+// a model of 100,000 rows costs what a screen of them costs.
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "clip.h"
+#include "fa/toolui/widgets/fields.h"
+#include "widgets/lists_core.h"
+#include "widgets/widget.h"
 
 namespace fa::toolui {
 
-void register_lists_kinds(KindTable&) {}
+std::optional<std::size_t> VectorModel::index_of(std::string_view key) const {
+    if (!indexed_) {
+        index_.clear();
+        index_.reserve(items.size());
+        for (std::size_t i = 0; i < items.size(); ++i) index_.emplace(items[i].key, i);
+        indexed_ = true;
+    }
+    const auto it = index_.find(std::string(key));
+    if (it == index_.end() || it->second >= items.size()) return std::nullopt;
+    return it->second;
+}
+
+namespace lists {
+
+namespace {
+
+// FNV-1a, for the node key of a row whose own key is too long to be one.
+std::uint64_t hash_of(std::string_view text) {
+    std::uint64_t h = 14695981039346656037ull;
+    for (const char c : text) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    return h;
+}
+
+char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; }
+
+bool starts_with(std::string_view text, std::string_view what) {
+    if (what.size() > text.size()) return false;
+    for (std::size_t i = 0; i < what.size(); ++i)
+        if (lower(text[i]) != lower(what[i])) return false;
+    return true;
+}
+
+// The bytes of the first code point of `text`.
+std::size_t first_code_point(std::string_view text) {
+    std::size_t n = 1;
+    while (n < text.size() && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) ++n;
+    return std::min(n, text.size());
+}
+
+}  // namespace
+
+std::string row_node_key(std::string_view key) {
+    std::size_t written = 0;  // as the Ui writes it: "/" and "%" take three bytes
+    for (const char c : key) written += c == '/' || c == '%' ? 3 : 1;
+    if (!key.empty() && written <= kMaxRowKey) return std::string(key);
+    std::size_t keep = std::min<std::size_t>(key.size(), 64);
+    while (keep > 0 && keep < key.size() && (static_cast<unsigned char>(key[keep]) & 0xC0) == 0x80) --keep;
+    std::string out;
+    for (const char c : key.substr(0, keep))
+        if (c != '/' && c != '%') out += c;
+    constexpr char kHex[] = "0123456789abcdef";
+    const std::uint64_t h = hash_of(key);
+    out += '~';
+    for (int shift = 60; shift >= 0; shift -= 4) out += kHex[(h >> shift) & 15u];
+    return out;
+}
+
+std::string row_id(std::string_view prefix, std::string_view key) {
+    std::string out(prefix);
+    out += '/';
+    for (const char c : row_node_key(key)) {
+        if (c == '/')
+            out += "%2F";
+        else if (c == '%')
+            out += "%25";
+        else
+            out += c;
+    }
+    return out;
+}
+
+View::View(Ui& ui, std::string_view key, ViewSpec spec, const ListModel* model, ListResult& out)
+    : ui_(ui), key_(key), spec_(std::move(spec)), model_(model), out_(out), id_(ui.child_id(key)),
+      viewId_(id_ + "/view"), bodyId_(viewId_ + "/rows"), barId_(viewId_ + "/bar"),
+      mem_(ui.state<ViewState>(id_)), selection_(spec_.selection ? spec_.selection : &mem_.own) {}
+
+float View::line_height() const { return ui_.theme().size(Size::Control); }
+float View::body_width() const { return ui_.theme().size(Size::Field); }
+
+// ---- Where the lines are ----------------------------------------------------------------------------------------------
+
+double View::line_top(std::size_t line) const {
+    if (mixed_) return mem_.tops[std::min(line, lines_)];
+    return double(line) * double(lineHeight_ + line_gap());
+}
+
+double View::line_size(std::size_t line) const {
+    return mixed_ ? line_top(line + 1) - line_top(line) - double(line_gap()) : double(lineHeight_);
+}
+
+double View::total() const { return lines_ ? line_top(lines_) - double(line_gap()) : 0.0; }
+
+std::size_t View::line_at(double y) const {
+    if (lines_ == 0 || y <= 0.0) return 0;
+    if (mixed_) {
+        const auto it = std::upper_bound(mem_.tops.begin(), mem_.tops.end(), y);
+        return std::min(std::size_t(it - mem_.tops.begin()) - 1, lines_ - 1);
+    }
+    const double line = std::floor(y / double(lineHeight_ + line_gap()));
+    return line >= double(lines_ - 1) ? lines_ - 1 : std::size_t(line);
+}
+
+void View::measure() {
+    body_ = ui_.last_rect(bodyId_);
+    scale_ = ui_.scale() > 0.0f ? ui_.scale() : 1.0f;
+    measured_ = body_.w > 0.5f && body_.h > 0.5f;
+    lineHeight_ = std::max(1.0f, line_height());
+    count_ = model_ ? model_->count() : 0;
+    cols_ = std::max<std::size_t>(1, columns(measured_ ? body_.w : 0.0f));
+    lines_ = (count_ + cols_ - 1) / cols_;
+    mixed_ = cols_ == 1 && model_ && model_->mixed_heights();
+    if (mixed_) {
+        const std::uint64_t revision = model_->revision();
+        if (mem_.topsModel != model_ || mem_.topsRevision != revision || mem_.topsCount != count_ ||
+            mem_.tops.size() != count_ + 1) {
+            mem_.tops.resize(count_ + 1);
+            double at = 0.0;
+            for (std::size_t i = 0; i < count_; ++i) {
+                mem_.tops[i] = at;
+                const float h = model_->height(i);
+                const float used = h > 0.0f && std::isfinite(h) ? std::clamp(h, 1.0f, kMaxRowHeight) : lineHeight_;
+                at += double(used + line_gap());
+            }
+            mem_.tops[count_] = at;
+            mem_.topsModel = model_;
+            mem_.topsRevision = revision;
+            mem_.topsCount = count_;
+        }
+    } else if (!mem_.tops.empty()) {
+        mem_.tops = {};
+        mem_.topsModel = nullptr;
+    }
+    // Before the first layout the height is a guess; the next build has it (Ui::expect_size).
+    view_ = measured_ ? double(body_.h / scale_) : 12.0 * double(lineHeight_ + line_gap());
+}
+
+// The rows seen stay where they are when the model changes, and a scroll that came from elsewhere (a finger, the
+// registry) is taken.
+void View::follow() {
+    if (mem_.offset > 0.0 && lines_ > 0 && !mem_.anchorKey.empty()) {
+        const std::size_t at = line_at(mem_.offset) * cols_;
+        if (at >= count_ || model_->key(at) != mem_.anchorKey)
+            if (const auto i = model_->index_of(mem_.anchorKey))
+                mem_.offset = line_top(*i / cols_) + mem_.anchorDelta;
+    }
+    if (mem_.placed) {
+        const float now = ui_.scroll_offset(bodyId_).y;
+        if (std::abs(now - mem_.given) > 2.0f) mem_.offset += double(now - mem_.given);
+    }
+}
+
+void View::clamp() {
+    const double most = std::max(0.0, total() - view_);
+    if (!(mem_.offset > 0.0)) mem_.offset = 0.0;
+    if (measured_ && mem_.offset > most) mem_.offset = most;
+}
+
+void View::show(std::size_t row) {
+    if (row >= count_) return;
+    if (!measured_) {
+        mem_.reveal = model_->key(row);
+        return;
+    }
+    const std::size_t line = row / cols_;
+    const double top = line_top(line), bottom = top + line_size(line);
+    if (top < mem_.offset)
+        mem_.offset = top;
+    else if (bottom > mem_.offset + view_)
+        mem_.offset = bottom - view_;
+}
+
+// ---- The selection ----------------------------------------------------------------------------------------------------
+
+std::optional<std::size_t> View::cursor_index() const {
+    if (!model_ || selection_->cursor.empty()) return std::nullopt;
+    return model_->index_of(selection_->cursor);
+}
+
+std::optional<std::size_t> View::find_row(std::string_view key) const {
+    if (!model_) return std::nullopt;
+    if (const auto i = model_->index_of(key)) return i;
+    if (key.find('~') != std::string_view::npos)
+        for (std::size_t i = 0; i < count_; ++i)
+            if (row_node_key(model_->key(i)) == key) return i;
+    return std::nullopt;
+}
+
+std::vector<std::string> View::selected_in_order() const {
+    std::vector<std::pair<std::size_t, const std::string*>> at;
+    if (model_) {
+        at.reserve(selection_->keys.size());
+        for (const std::string& key : selection_->keys)
+            if (const auto i = model_->index_of(key)) at.emplace_back(*i, &key);
+    }
+    std::sort(at.begin(), at.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::string> out;
+    out.reserve(at.size());
+    for (const auto& [i, key] : at) out.push_back(*key);
+    return out;
+}
+
+void View::select_only(const std::string& key) {
+    Selection& s = *selection_;
+    if (s.keys.size() != 1 || !s.contains(key)) {
+        s.keys = {key};
+        out_.changed = true;
+    }
+    s.anchor = key;
+}
+
+void View::select_range(std::size_t from, std::size_t to, bool add) {
+    Selection& s = *selection_;
+    std::set<std::string, std::less<>> keys;
+    if (add) keys = s.keys;
+    for (std::size_t i = std::min(from, to); i <= std::max(from, to) && i < count_; ++i) keys.insert(model_->key(i));
+    if (keys != s.keys) {
+        s.keys = std::move(keys);
+        out_.changed = true;
+    }
+}
+
+void View::click(std::size_t row, std::uint8_t modifiers) {
+    Selection& s = *selection_;
+    const std::uint8_t primary = ui_.input_settings().mac ? mods::kSuper : mods::kCtrl;
+    const std::string key = model_->key(row);
+    const bool add = (modifiers & primary) != 0;
+    if (spec_.multiple && (modifiers & mods::kShift) != 0) {
+        std::optional<std::size_t> from = s.anchor.empty() ? std::nullopt : model_->index_of(s.anchor);
+        if (!from) from = cursor_index();
+        if (!from) from = row;
+        s.anchor = model_->key(*from);
+        select_range(*from, row, add);
+    } else if (spec_.multiple && add) {
+        if (!s.keys.erase(key)) s.keys.insert(key);
+        s.anchor = key;
+        out_.changed = true;
+    } else {
+        select_only(key);
+    }
+    s.cursor = key;
+    mem_.cursorRow = row;
+}
+
+void View::move(std::size_t row, std::uint8_t modifiers) {
+    if (row >= count_) return;
+    Selection& s = *selection_;
+    const std::uint8_t primary = ui_.input_settings().mac ? mods::kSuper : mods::kCtrl;
+    const std::string key = model_->key(row);
+    const bool add = (modifiers & primary) != 0;
+    if (spec_.multiple && (modifiers & mods::kShift) != 0) {
+        std::optional<std::size_t> from = s.anchor.empty() ? std::nullopt : model_->index_of(s.anchor);
+        if (!from) from = cursor_index();
+        if (!from) from = row;
+        s.anchor = model_->key(*from);
+        select_range(*from, row, add);
+    } else if (!(spec_.multiple && add)) {
+        select_only(key);
+    }
+    s.cursor = key;
+    mem_.cursorRow = row;
+    show(row);
+}
+
+bool View::keys_shown() const { return ui_.focus() == id_ && ui_.focus_visible(); }
+
+// ---- Input ------------------------------------------------------------------------------------------------------------
+
+void View::wheel_and_bar() {
+    const Response body = ui_.response(bodyId_);
+    if (body.wheel.y != 0.0f && std::isfinite(body.wheel.y))
+        mem_.offset += double(body.preciseWheel ? body.wheel.y : body.wheel.y * ui_.input_settings().wheelStep);
+    const Response bar = ui_.response(barId_);
+    const float height = ui_.last_rect(barId_).h / scale_;
+    const double most = total() - view_;
+    if ((bar.pressed || bar.clicked()) && most > 0.0 && height > 0.0f) {
+        const float least = 3.0f * ui_.theme().size(Size::Bar);
+        const float length = std::min(height, std::max(least, float(view_ * view_ / total())));
+        const float top = float(mem_.offset / most) * (height - length);
+        if (!mem_.barHeld) {
+            const float p = bar.pointer.y;
+            mem_.barGrab = p >= top && p <= top + length ? p - top : length * 0.5f;
+            mem_.barHeld = true;
+        }
+        if (height > length)
+            mem_.offset = double(std::clamp((bar.pointer.y - mem_.barGrab) / (height - length), 0.0f, 1.0f)) * most;
+    }
+    if (!bar.pressed) mem_.barHeld = false;
+}
+
+void View::pointer_input() {
+    for (const Declared& row : mem_.rows) {
+        const auto i = model_ ? model_->index_of(row.key) : std::nullopt;
+        if (!i) continue;
+        row_input(*i, row);
+        const Response r = ui_.response(row.id);
+        out_.hovered = out_.hovered || r.hovered;
+        if (r.clicked()) {
+            out_.clicked = true;
+            click(*i, r.modifiers);
+        }
+        if (r.doubleClicked) out_.activated = row.key;
+        if (r.context) {
+            if (!selection_->contains(row.key)) select_only(row.key);
+            selection_->cursor = row.key;
+            out_.context = row.key;
+        }
+    }
+    const Response body = ui_.response(bodyId_);
+    if (body.clicked() && !selection_->keys.empty()) {
+        selection_->keys.clear();
+        out_.changed = true;
+    }
+    if (body.context) out_.context = std::string();
+}
+
+std::optional<std::size_t> View::item_at(double /*x*/, double y) const {
+    if (y < 0.0 || y >= total()) return std::nullopt;
+    const std::size_t line = line_at(y);
+    if (y > line_top(line) + line_size(line)) return std::nullopt;
+    return line < count_ ? std::optional<std::size_t>(line) : std::nullopt;
+}
+
+// The view takes the drag of one of its rows: the row may scroll out while it lasts.
+void View::start_drag() {
+    const Response own = ui_.response(id_);
+    if (!own.dragStarted || !draggable() || !model_) return;
+    const Rect root = ui_.last_rect(id_);
+    const double x = double(root.x + (own.pointer.x - own.dragTotal.x) * scale_ - body_.x) / scale_;
+    const double y = double(root.y + (own.pointer.y - own.dragTotal.y) * scale_ - body_.y) / scale_ + mem_.offset;
+    const auto i = item_at(x, y);
+    if (!i) return;
+    const std::string key = model_->key(*i);
+    if (!selection_->contains(key)) select_only(key);
+    selection_->cursor = key;
+    const std::vector<std::string> keys = selected_in_order();
+    std::optional<DragData> data = (*spec_.drag)(keys);
+    if (!data) return;
+    if (data->label.empty()) {
+        data->label = clipped(model_->text(*i), 128);
+        if (keys.size() > 1) data->label += " +" + std::to_string(keys.size() - 1);
+    }
+    ui_.start_drag(id_, std::move(*data));
+}
+
+void View::type_to_find(const std::string& text) {
+    if (!model_ || count_ == 0) return;
+    const double now = ui_.now();
+    if (now - mem_.findAt > kFindSeconds) mem_.find.clear();
+    if (mem_.find.empty() && (text.empty() || text.front() == ' ')) return;
+    if (mem_.find.size() + text.size() > kMaxFind) return;
+    mem_.find += text;
+    mem_.findAt = now;
+    // One letter typed again and again goes through the rows that start with it.
+    const std::size_t one = first_code_point(mem_.find);
+    bool same = mem_.find.size() % one == 0;
+    for (std::size_t i = one; same && i < mem_.find.size(); i += one)
+        same = mem_.find.compare(i, one, mem_.find, 0, one) == 0;
+    const std::string needle = same ? mem_.find.substr(0, one) : mem_.find;
+    const auto cursor = cursor_index();
+    const std::size_t start = cursor ? *cursor + (same ? 1 : 0) : 0;
+    for (std::size_t k = 0; k < count_; ++k) {
+        const std::size_t i = (start + k) % count_;
+        if (starts_with(model_->text(i), needle)) {
+            move(i, 0);
+            return;
+        }
+    }
+}
+
+void View::begin_rename(std::size_t row) {
+    if (!spec_.renamable || row >= count_ || !can_rename(row)) return;
+    mem_.renaming = model_->key(row);
+    mem_.renameColumn = rename_column();
+    mem_.renameText = rename_value(row, mem_.renameColumn);
+    mem_.renameNew = true;
+    show(row);
+    ui_.set_focus(field_id(row_id(bodyId_, mem_.renaming), mem_.renameColumn));
+}
+
+void View::end_rename() {
+    mem_.renaming.clear();
+    mem_.renameColumn.clear();
+    mem_.renameText.clear();
+    mem_.renameNew = false;
+    ui_.invalidate();
+}
+
+void View::key(const FieldInput& input) {
+    if (!model_ || count_ == 0) return;
+    const InputSettings& settings = ui_.input_settings();
+    const std::uint8_t primary = settings.mac ? mods::kSuper : mods::kCtrl;
+    const bool command = (input.modifiers & primary) != 0;
+    const auto cursor = cursor_index();
+    const bool none = selection_->cursor.empty();
+    const std::size_t last = count_ - 1;
+    const std::size_t was = std::min(mem_.cursorRow, last);  // of a cursor whose row went away
+    const std::size_t pitchLines =
+        std::max<std::size_t>(1, std::size_t(view_ / double(lineHeight_ + line_gap())));
+    const std::size_t page = (pitchLines > 1 ? pitchLines - 1 : 1) * cols_;
+    const auto back = [&](std::size_t step) -> std::size_t {
+        if (!cursor) return none ? 0 : was ? was - 1 : 0;
+        if (step == cols_ && *cursor < cols_) return *cursor;
+        return *cursor >= step ? *cursor - step : 0;
+    };
+    const auto on = [&](std::size_t step) -> std::size_t {
+        if (!cursor) return none ? 0 : was;
+        if (step == cols_ && cols_ > 1 && *cursor / cols_ == lines_ - 1) return *cursor;
+        return std::min(*cursor + step, last);
+    };
+    switch (input.key) {
+        case UiKey::Up: move(back(cols_), input.modifiers); break;
+        case UiKey::Down: move(on(cols_), input.modifiers); break;
+        case UiKey::Left:
+            if (cols_ > 1) move(back(1), input.modifiers);
+            break;
+        case UiKey::Right:
+            if (cols_ > 1) move(on(1), input.modifiers);
+            break;
+        case UiKey::PageUp: move(back(page), input.modifiers); break;
+        case UiKey::PageDown: move(on(page), input.modifiers); break;
+        case UiKey::Home: move(0, input.modifiers); break;
+        case UiKey::End: move(last, input.modifiers); break;
+        case UiKey::Space: {
+            const bool typing = ui_.now() - mem_.findAt <= kFindSeconds && !mem_.find.empty();
+            if (!cursor || (typing && !command)) break;
+            if (spec_.multiple)
+                click(*cursor, primary);
+            else
+                select_only(selection_->cursor);
+            break;
+        }
+        case UiKey::A:
+            if (command && spec_.multiple) select_range(0, last, true);
+            break;
+        case UiKey::Enter:
+            if (cursor) out_.activated = selection_->cursor;
+            break;
+        case UiKey::F2:
+            if (cursor && input.modifiers == 0) begin_rename(*cursor);
+            break;
+        case UiKey::Delete:
+        case UiKey::Backspace:
+            if (input.key == UiKey::Backspace && !settings.mac) break;
+            if (!input.repeat) out_.remove = selected_in_order();
+            break;
+        default: break;
+    }
+}
+
+// A value from the registry: the key of a row, or a list of them.
+void View::set_from(const Json& value) {
+    if (!model_) return;
+    std::vector<std::string> keys;
+    if (value.is_string()) {
+        keys.push_back(value.get<std::string>());
+    } else if (value.is_array()) {
+        for (const Json& item : value)
+            if (item.is_string() && keys.size() < count_) keys.push_back(item.get<std::string>());
+    } else {
+        return;
+    }
+    std::set<std::string, std::less<>> present;
+    std::string first;
+    for (const std::string& key : keys) {
+        if (!model_->index_of(key)) continue;
+        if (first.empty()) first = key;
+        present.insert(key);
+        if (!spec_.multiple) break;
+    }
+    if (present != selection_->keys) {
+        selection_->keys = std::move(present);
+        out_.changed = true;
+    }
+    if (first.empty()) return;
+    selection_->cursor = selection_->anchor = first;
+    mem_.reveal = first;
+}
+
+void View::keyboard(const Response& own) {
+    if (own.setValue) set_from(*own.setValue);
+    if (own.context) {  // Shift+F10 or the menu key
+        if (cursor_index()) {
+            if (!selection_->contains(selection_->cursor)) select_only(selection_->cursor);
+            out_.context = selection_->cursor;
+        } else {
+            out_.context = std::string();
+        }
+    }
+    for (const FieldInput& input : own.input) {
+        if (!mem_.renaming.empty()) break;  // the rest of this input was for the field
+        if (input.kind != FieldInput::Kind::Key) {
+            type_to_find(input.text);
+            continue;
+        }
+        if (!key_input(input)) key(input);
+    }
+}
+
+// ---- Drag and drop ----------------------------------------------------------------------------------------------------
+
+DropPlace View::place_at(double x, double y) const {
+    DropPlace out;
+    if (count_ == 0) return out;
+    if (y >= total()) {
+        if (spec_.dropBetween) out = {model_->key(count_ - 1), DropSide::After};
+        return out;
+    }
+    const std::optional<std::size_t> i = item_at(x, std::max(0.0, y));
+    if (!i) return out;
+    const std::size_t line = *i / cols_;
+    const double part = (y - line_top(line)) / std::max(1.0, line_size(line));
+    const bool middle = part >= 0.25 && part <= 0.75;
+    if (spec_.dropInto && (!spec_.dropBetween || middle))
+        out = {model_->key(*i), DropSide::Into};
+    else if (spec_.dropBetween)
+        out = {model_->key(*i), part < 0.5 ? DropSide::Before : DropSide::After};
+    return out;
+}
+
+Rect View::mark_of(const DropPlace& place) const {
+    const float width = body_.w / scale_;
+    const std::optional<std::size_t> i = place.key.empty() ? std::nullopt : model_->index_of(place.key);
+    if (!i) return {0.0f, float(mem_.offset), width, float(view_)};
+    const std::size_t line = *i / cols_;
+    const double top = line_top(line), height = line_size(line);
+    if (place.side == DropSide::Into) return {0.0f, float(top), width, float(height)};
+    const double y = place.side == DropSide::Before ? top : top + height;
+    return {0.0f, float(y - 1.0), width, 2.0f};
+}
+
+void View::drop_target() {
+    mark_.reset();
+    if (!spec_.accept || !*spec_.accept || !spec_.enabled) return;
+    const DropHover hover = ui_.drop_target(bodyId_);
+    if (!hover.data || !measured_) {
+        mem_.scrollAt = -1.0;
+        mem_.hover.clear();
+        return;
+    }
+    const double x = double(hover.pointer.x - body_.x) / scale_;
+    const double inView = double(hover.pointer.y - body_.y) / scale_;
+    const DropPlace place = place_at(x, inView + mem_.offset);
+    const DropVerdict verdict = (*spec_.accept)(*hover.data, place);
+    ui_.drop_verdict(verdict);
+    if (hover.dropped) {
+        if (verdict.accept) out_.dropped = Drop{*hover.data, place};
+        return;
+    }
+    if (verdict.accept) mark_ = place;
+    held_over(place);
+
+    const double edge = std::min(double(lineHeight_), view_ * 0.25);
+    const double way = inView < edge ? -1.0 : inView > view_ - edge ? 1.0 : 0.0;
+    const bool can = way < 0.0 ? mem_.offset > 0.0 : way > 0.0 && mem_.offset < total() - view_;
+    if (!can) {
+        mem_.scrollAt = -1.0;
+        return;
+    }
+    const double now = ui_.now();
+    if (mem_.scrollAt >= 0.0) mem_.offset += way * double(kEdgeSpeed) * std::clamp(now - mem_.scrollAt, 0.0, 0.1);
+    mem_.scrollAt = now;
+    ui_.wake_in(1.0 / 60.0);
+}
+
+// ---- Declaring --------------------------------------------------------------------------------------------------------
+
+RowInfo View::row_desc(std::size_t row, NodeDesc& desc) const {
+    RowInfo info;
+    info.row = row;
+    info.key = model_->key(row);
+    info.text = model_->text(row);
+    info.selected = selection_->contains(info.key);
+    info.cursor = info.key == selection_->cursor;
+    desc.kind = "row";
+    desc.role = spec_.rowRole;
+    desc.name = literal_text(clipped(info.text, kMaxRowName));
+    desc.selected = info.selected;
+    desc.decor.skin = Skin::Row;
+    desc.decor.cursor = info.cursor && keys_shown();
+    desc.input.click = true;
+    desc.input.context = true;
+    desc.input.dragUp = draggable();
+    desc.layout.shrink = 0.0f;
+    return info;
+}
+
+bool View::rename_field(const std::string& key, const std::string& column, const std::string& value) {
+    if (mem_.renaming != key || mem_.renameColumn != column) return false;
+    TextFieldProps props;
+    props.name = "toolui.lists.rename"_k;
+    props.value = value;
+    props.layout.grow = 1.0f;
+    props.layout.minWidth = 0.0f;
+    const std::string field = ui_.child_id("rename");
+    const TextFieldResult r = text_field(ui_, "rename", props);
+    fieldSeen_ = true;
+    mem_.renameText = r.value;
+    const bool left = !mem_.renameNew && ui_.focus() != field;
+    mem_.renameNew = false;
+    if (r.submitted || r.cancelled || left) {
+        if (!r.cancelled && r.value != value) out_.renamed = Rename{key, r.value, column};
+        if (r.submitted || r.cancelled) ui_.set_focus(id_);
+        end_rename();
+    }
+    return true;
+}
+
+void View::row_content(std::size_t row, const RowInfo& info) {
+    if (rename_field(info.key, "", info.text)) return;
+    if (spec_.content && *spec_.content) {
+        (*spec_.content)(ui_, info);
+        return;
+    }
+    if (const std::optional<Icon> icon = model_->icon(row)) {
+        NodeDesc d;
+        d.kind = "icon";
+        d.layout.width = d.layout.height = ui_.theme().iconSize;
+        d.layout.shrink = 0.0f;
+        d.decor.icon = *icon;
+        ui_.leaf("icon", d);
+    }
+    NodeDesc label;
+    label.kind = "text";
+    label.role = Role::Text;
+    label.text = literal_text(clipped(info.text, kMaxRowName));
+    label.layout.grow = 1.0f;
+    label.layout.minWidth = 0.0f;
+    ui_.leaf("label", label);
+}
+
+void View::row_tail(const RowInfo& info) {
+    if (spec_.tail && *spec_.tail) (*spec_.tail)(ui_, info);
+}
+
+void View::declare_row(std::size_t row, const std::string& nodeKey) {
+    NodeDesc desc;
+    const RowInfo info = row_desc(row, desc);
+    desc.layout.direction = Direction::Row;
+    desc.layout.align = Align::Center;
+    desc.layout.height = desc.layout.minHeight = float(line_size(row));
+    desc.layout.paddingX = Space::X6;
+    desc.layout.gap = Space::X6;
+    ui_.open(nodeKey, desc);
+    row_content(row, info);
+    row_tail(info);
+    ui_.close();
+}
+
+void View::declare_bar() {
+    const float barWidth = ui_.theme().size(Size::Bar);
+    const double most = total() - view_;
+    if (!measured_ || most <= 0.5) return;
+    const float height = float(view_);
+    const float least = std::min(height, 3.0f * barWidth);
+    const float length = std::min(height, std::max(least, float(view_ * view_ / total())));
+    const float top = float(std::clamp(mem_.offset / most, 0.0, 1.0)) * (height - length);
+    NodeDesc bar;
+    bar.kind = "scrollBar";
+    bar.input.click = true;
+    bar.input.drag = true;
+    bar.layout.width = barWidth;
+    bar.layout.shrink = 0.0f;
+    bar.layout.scroll = ScrollAxis::Y;
+    bar.layout.ownScroll = true;
+    ui_.open("bar", bar);
+    // The room is shared by how much each is to get, so the thumb is where it goes at any height of the bar.
+    NodeDesc above;
+    above.layout.height = 0.0f;
+    above.layout.minHeight = 0.0f;
+    above.layout.grow = top;
+    ui_.leaf("above", above);
+    NodeDesc thumb;
+    thumb.kind = "thumb";
+    thumb.decor.skin = Skin::Thumb;
+    thumb.layout.height = thumb.layout.minHeight = least;
+    thumb.layout.grow = length - least;
+    ui_.leaf("thumb", thumb);
+    NodeDesc below = above;
+    below.layout.grow = std::max(0.0f, height - length - top);
+    ui_.leaf("below", below);
+    ui_.close();
+}
+
+void View::declare() {
+    Selection& s = *selection_;
+    NodeDesc root;
+    root.kind = spec_.kind;
+    root.role = spec_.role;
+    root.name = spec_.name;
+    if (!s.cursor.empty()) root.value = clipped(s.cursor, kMaxRowName);
+    root.input.focus = true;
+    root.input.arrows = true;
+    root.input.context = true;
+    root.input.set = true;
+    root.input.drag = draggable();
+    widget::apply_common(root, spec_);
+    if (root.layout.minWidth == kAuto) root.layout.minWidth = 0.0f;
+    if (root.layout.minHeight == kAuto) root.layout.minHeight = 0.0f;
+    out_.node = ui_.open(key_, root);
+    before_rows();
+
+    NodeDesc view;
+    view.layout.direction = Direction::Row;
+    view.layout.grow = 1.0f;
+    view.layout.minHeight = 0.0f;
+    view.layout.minWidth = 0.0f;
+    // What it would like: its rows, eight at most. The rows take whatever height the view ends up with.
+    const double pitch = double(lineHeight_ + line_gap());
+    view.layout.height = float(count_ ? std::min(total(), 8.0 * pitch) : 2.0 * pitch);
+    ui_.open("view", view);
+    NodeDesc body;
+    body.kind = "rows";
+    body.layout.scroll = ScrollAxis::Y;
+    body.layout.ownScroll = true;
+    body.layout.width = body_width();
+    body.layout.minWidth = body.layout.minHeight = 0.0f;
+    body.layout.grow = 1.0f;
+    body.input.click = true;
+    body.input.context = true;
+    body.input.wheel = (measured_ && total() - view_ > 0.5) || wheel_wanted();
+    body_desc(body);
+    ui_.open("rows", body);
+
+    mem_.rows.clear();
+    std::size_t first = 0, end = 0;
+    if (count_ == 0) {
+        if (!spec_.placeholder.empty()) {
+            NodeDesc hint;
+            hint.kind = "text";
+            hint.role = Role::Text;
+            hint.text = spec_.placeholder;
+            hint.decor.ink = ColorRole::TextDim;
+            hint.look.wrap = true;
+            hint.look.align = render::UiTextAlign::Center;
+            hint.layout.paddingX = hint.layout.paddingY = Space::X6;
+            ui_.leaf("placeholder", hint);
+        }
+    } else {
+        first = line_at(mem_.offset);
+        first = first > kOverscan ? first - kOverscan : 0;
+        end = std::min(lines_, line_at(mem_.offset + view_) + 1 + kOverscan);
+        const std::size_t from = first * cols_, to = std::min(count_, end * cols_);
+        mem_.rows.reserve(to - from);
+        for (std::size_t i = from; i < to && !ui_.full(); ++i) {
+            const std::string key = model_->key(i);
+            const std::string nodeKey = row_node_key(key);
+            mem_.rows.push_back({key, row_id(bodyId_, key)});
+            declare_row(i, nodeKey);
+        }
+        out_.first = from;
+        out_.declared = mem_.rows.size();
+    }
+
+    // Where a drop would go: drawn over the rows, above all of them.
+    if (mark_ && measured_) {
+        const Rect at = mark_of(*mark_);
+        const float y = at.y - float(mem_.offset);
+        if (y + at.h >= 0.0f && y <= float(view_)) {
+            Overlay where;
+            where.rect = Rect{body_.x + at.x * scale_, body_.y + std::max(0.0f, y) * scale_, at.w * scale_,
+                              at.h * scale_};
+            where.side = Side::Center;
+            NodeDesc mark;
+            mark.kind = "dropMark";
+            mark.overlay = where;
+            mark.decor.skin = mark_->side == DropSide::Into ? Skin::DropFrame : Skin::DropMark;
+            mark.input.passThrough = true;
+            mark.layout.width = at.w;
+            mark.layout.height = at.h;
+            ui_.leaf("~mark", mark);
+        }
+    }
+    ui_.close();  // rows
+
+    const double shift = count_ ? mem_.offset - line_top(first) : 0.0;
+    mem_.given = float(std::max(0.0, shift));
+    ui_.set_scroll(bodyId_, {0.0f, mem_.given});
+    mem_.placed = true;
+    declare_bar();
+    ui_.close();  // view
+    after_rows();
+    ui_.close();  // the view's root
+    ui_.expect_size(bodyId_, {body_.w, body_.h});
+}
+
+void View::run() {
+    ui_.set_virtual_rows(bodyId_, id_);
+    const Response own = ui_.response(id_);
+    widget::note_response(out_, own);
+    measure();
+    read_input();
+    if (refresh()) measure();
+    follow();
+    wheel_and_bar();
+    pointer_input();
+    // The field of a rename closes on Escape also before anything was typed in it.
+    if (!mem_.renaming.empty()) {
+        const Response field = ui_.response(field_id(row_id(bodyId_, mem_.renaming), mem_.renameColumn));
+        for (const FieldInput& input : field.input)
+            if (input.kind == FieldInput::Kind::Key && input.key == UiKey::Escape) {
+                ui_.set_focus(id_);
+                end_rename();
+                break;
+            }
+    }
+    keyboard(own);
+    if (refresh()) measure();
+    if (!mem_.renaming.empty() && (!model_ || !model_->index_of(mem_.renaming))) end_rename();  // its row went away
+    if (std::optional<std::string> asked = ui_.take_reveal(id_)) mem_.reveal = std::move(asked);
+    if (mem_.reveal && measured_) {
+        const std::optional<std::size_t> i = find_row(*mem_.reveal);
+        mem_.reveal.reset();
+        if (i) show(*i);
+    }
+    clamp();
+    start_drag();
+    drop_target();
+    clamp();
+    if (const auto i = cursor_index()) mem_.cursorRow = *i;
+    declare();
+    // Scrolled out of sight while its name was typed: what was typed is given.
+    if (!mem_.renaming.empty() && !fieldSeen_) {
+        if (const auto i = model_->index_of(mem_.renaming))
+            if (mem_.renameText != rename_value(*i, mem_.renameColumn))
+                out_.renamed = Rename{mem_.renaming, mem_.renameText, mem_.renameColumn};
+        if (ui_.focus() == field_id(row_id(bodyId_, mem_.renaming), mem_.renameColumn)) ui_.set_focus(id_);
+        end_rename();
+    }
+    if (lines_ > 0) {
+        const std::size_t line = line_at(mem_.offset);
+        mem_.anchorKey = mem_.offset > 0.0 && line * cols_ < count_ ? model_->key(line * cols_) : std::string();
+        mem_.anchorDelta = mem_.offset - line_top(line);
+    } else {
+        mem_.anchorKey.clear();
+    }
+    out_.focused = out_.focused || (!mem_.renaming.empty());
+}
+
+}  // namespace lists
+
+ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
+    ListResult out;
+    lists::ViewSpec spec;
+    spec.kind = "list";
+    spec.selection = props.selection;
+    spec.multiple = props.multiple;
+    spec.renamable = props.renamable;
+    spec.dropBetween = props.dropBetween;
+    spec.dropInto = props.dropInto;
+    spec.name = props.name;
+    spec.placeholder = props.placeholder;
+    spec.drag = &props.drag;
+    spec.accept = &props.accept;
+    spec.content = &props.content;
+    spec.tail = &props.tail;
+    spec.tooltip = props.tooltip;
+    spec.reason = props.reason;
+    spec.enabled = props.enabled;
+    spec.shown = props.shown;
+    spec.layout = props.layout;
+    lists::View(ui, key, std::move(spec), props.model, out).run();
+    return out;
+}
+
+// ---- From data --------------------------------------------------------------------------------------------------------
+
+namespace {
+
+void declare_list(DataNode& node) {
+    struct Held {
+        VectorModel model;
+        Selection selection;
+        std::string value;
+        bool filled = false;
+    };
+    const std::string id = node.ui.child_id(node.key);
+    Held& held = node.ui.state<Held>(id);
+    std::vector<VectorModel::Item> items;
+    const auto given = node.props.find("items");
+    if (given != node.props.end() && given->is_array()) {
+        for (const Json& item : *given) {
+            VectorModel::Item one;
+            if (item.is_string()) {
+                one.key = one.text = item.get<std::string>();
+            } else {
+                one.key = widget::text_prop(item, "id");
+                const Text name = item.contains("name") ? widget::text_value(item, "name") : literal_text(one.key);
+                one.text = node.ui.strings().resolve(name);
+                one.icon = icon_from_name(widget::text_prop(item, "icon"));
+            }
+            items.push_back(std::move(one));
+        }
+    }
+    const bool same = held.model.items.size() == items.size() &&
+                      std::equal(items.begin(), items.end(), held.model.items.begin(), [](const auto& a, const auto& b) {
+                          return a.key == b.key && a.text == b.text && a.icon == b.icon;
+                      });
+    if (!same) {
+        held.model.items = std::move(items);
+        held.model.changed();
+    }
+    const std::string value = widget::text_prop(node.props, "value");
+    if (!held.filled || value != held.value) {
+        held.filled = true;
+        held.value = value;
+        held.selection.clear();
+        if (!value.empty()) held.selection.select(value);
+    }
+
+    ListProps props;
+    props.name = node.name;
+    props.model = &held.model;
+    props.selection = &held.selection;
+    props.multiple = widget::bool_prop(node.props, "multiple", false);
+    props.placeholder = widget::text_value(node.props, "placeholder");
+    widget::common_from_data(props, node);
+    const auto chosen = [&] {
+        if (!props.multiple)
+            return held.selection.keys.empty() ? Json("") : Json(*held.selection.keys.begin());
+        Json out = Json::array();
+        for (const std::string& key : held.selection.keys) out.push_back(key);
+        return out;
+    };
+    const Json before = chosen();
+    const ListResult result = list(node.ui, node.key, props);
+    if (result.changed) node.ui.edit_set(id, before, chosen());
+}
+
+}  // namespace
+
+void register_lists_kinds(KindTable& table) {
+    table.add(widget::widget_kind(
+        "list", Role::List, false,
+        {{"items", PropType::Choices, 0, 0, "", "", "The rows: ids, or {\"id\", \"name\", \"icon\"}."},
+         {"value", PropType::String, 0, 0, "", "", "The id of the selected row."},
+         {"multiple", PropType::Bool, 0, 0, "", "false", "Shift and Cmd/Ctrl select more than one."},
+         {"placeholder", PropType::Text, 0, 0, "", "", "Shown while there are no rows."}},
+        "A list of rows of text, called by its \"name\".", declare_list));
+}
 
 }  // namespace fa::toolui

@@ -13,7 +13,8 @@ to one never edits another:
 | `basic` | label, heading, separator, button, checkbox, switch, radio group, segmented control |
 | `fields` | text field of one line |
 | `layout` | form row, section, scroll area, splitter |
-| `lists`, `menus`, `tabs`, `feedback` | none yet |
+| `lists` | list, tree, table, grid of pictures ("Views of many rows") |
+| `menus`, `tabs`, `feedback` | none yet |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
 
@@ -319,3 +320,14 @@ Two panes (the first child, the others) with a handle that resizes them.
 | `min` | number | `80` | The smallest first pane. |
 | `minOther` | number | `80` | The smallest second pane. |
 | `max` | number | none | The largest first pane. |
+
+### `list`
+
+A list of rows of text, called by its "name".
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `items` | choices | none | The rows: ids, or {"id", "name", "icon"}. |
+| `value` | string | none | The id of the selected row. |
+| `multiple` | bool | `false` | Shift and Cmd/Ctrl select more than one. |
+| `placeholder` | text | none | Shown while there are no rows. |

@@ -1,5 +1,323 @@
-// Lists and trees (docs/design/TOOLUI_WIDGETS.md, "The files"). None yet: they are added in this header, in
-// src/widgets/lists.cpp and in register_lists_kinds().
+// Lists, trees, tables and grids of pictures (docs/design/TOOLUI_WIDGETS.md, "Lists, trees and tables"). Each shows a
+// model it does not copy: it asks for the rows it needs, so 100,000 rows cost what the ones on screen cost. A row is
+// known by its key, never by its place: what is selected, open, being renamed or dragged stays when the model is
+// filtered, sorted or read again.
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
 #include "fa/toolui/widgets/common.h"
+
+namespace fa::toolui {
+
+// ---- Models ----------------------------------------------------------------------------------------------------------
+
+// The rows of a list, in the order they are shown. Keys are the model's own and not empty; two rows never share one.
+class ListModel {
+public:
+    virtual ~ListModel() = default;
+    virtual std::size_t count() const = 0;
+    virtual std::string key(std::size_t row) const = 0;
+    // Asked often: answer without looking at every row.
+    virtual std::optional<std::size_t> index_of(std::string_view key) const = 0;
+    virtual std::string text(std::size_t row) const = 0;  // what the row is called: shown, searched by typing
+    virtual std::optional<Icon> icon(std::size_t) const { return std::nullopt; }
+    virtual bool can_rename(std::size_t) const { return true; }
+    // Rows of different heights: then height() of every row is read once per revision() and count().
+    virtual bool mixed_heights() const { return false; }
+    virtual float height(std::size_t) const { return kAuto; }  // logical units; kAuto: a control's
+    // Another value whenever the rows, their order or their heights are others.
+    virtual std::uint64_t revision() const { return 0; }
+};
+
+// A model of rows the caller holds in a vector. Call changed() after changing them.
+class VectorModel : public ListModel {
+public:
+    struct Item {
+        std::string key, text;
+        std::optional<Icon> icon;
+    };
+    std::vector<Item> items;
+
+    VectorModel() = default;
+    explicit VectorModel(std::vector<Item> list) : items(std::move(list)) {}
+    void changed() {
+        ++revision_;
+        indexed_ = false;
+    }
+    std::size_t count() const override { return items.size(); }
+    std::string key(std::size_t row) const override { return items[row].key; }
+    std::optional<std::size_t> index_of(std::string_view key) const override;
+    std::string text(std::size_t row) const override { return items[row].text; }
+    std::optional<Icon> icon(std::size_t row) const override { return items[row].icon; }
+    std::uint64_t revision() const override { return revision_; }
+
+private:
+    mutable std::unordered_map<std::string, std::size_t> index_;
+    mutable bool indexed_ = false;
+    std::uint64_t revision_ = 0;
+};
+
+// The nodes of a tree. "" is what holds the roots. revision() must change with every change of the tree: what is shown
+// of it is kept until then.
+class TreeModel {
+public:
+    virtual ~TreeModel() = default;
+    virtual std::size_t child_count(std::string_view key) const = 0;
+    virtual std::string child(std::string_view key, std::size_t i) const = 0;
+    virtual std::optional<std::string> parent(std::string_view key) const = 0;  // "" of a root; none: no such node
+    virtual std::string text(std::string_view key) const = 0;
+    virtual std::optional<Icon> icon(std::string_view) const { return std::nullopt; }
+    virtual bool can_rename(std::string_view) const { return true; }
+    virtual std::uint64_t revision() const { return 0; }
+};
+
+// ---- What is kept by the caller --------------------------------------------------------------------------------------
+
+struct Selection {
+    std::set<std::string, std::less<>> keys;
+    std::string cursor, anchor;        // where the keyboard is, and where a range starts
+    std::string column, anchorColumn;  // of a table whose cells are selected
+
+    bool contains(std::string_view key) const { return keys.find(key) != keys.end(); }
+    std::size_t size() const { return keys.size(); }
+    void clear() {
+        keys.clear();
+        cursor.clear();
+        anchor.clear();
+    }
+    // One row only.
+    void select(const std::string& key) {
+        keys = {key};
+        cursor = anchor = key;
+    }
+};
+
+// Which nodes of a tree are open: it keeps the ones the user opened or closed, by key.
+class OpenKeys {
+public:
+    bool open(std::string_view key, bool startOpen) const { return startOpen != (other_.find(key) != other_.end()); }
+    void set(std::string_view key, bool open, bool startOpen);
+    void clear() {
+        other_.clear();
+        ++revision_;
+    }
+    // The keys whose state is not startOpen's: what a host saves and gives back.
+    const std::set<std::string, std::less<>>& flipped() const { return other_; }
+    void restore(std::set<std::string, std::less<>> flipped) {
+        other_ = std::move(flipped);
+        ++revision_;
+    }
+    std::uint64_t revision() const { return revision_; }
+
+private:
+    std::set<std::string, std::less<>> other_;
+    std::uint64_t revision_ = 0;
+};
+
+// ---- What the views share --------------------------------------------------------------------------------------------
+
+// The row a callback declares the inside of.
+struct RowInfo {
+    std::size_t row = 0;  // in the order shown
+    std::string key, text;
+    bool selected = false, cursor = false;
+};
+
+// Where something dragged would go: before or after the row of `key`, or into it. key "": into the view itself.
+enum class DropSide : std::uint8_t { Before, Into, After };
+struct DropPlace {
+    std::string key;
+    DropSide side = DropSide::Into;
+};
+struct Drop {
+    DragData data;
+    DropPlace place;
+};
+struct Rename {
+    std::string key, value;
+    std::string column;  // of a table whose cells are renamed
+};
+
+// The rows that are dragged, the selected ones in their order: what they are as data, or none.
+using DragSource = std::function<std::optional<DragData>(const std::vector<std::string>& keys)>;
+// Whether what is dragged can go there, and why not.
+using DropCheck = std::function<DropVerdict(const DragData& data, const DropPlace& place)>;
+
+struct ListResult : WidgetResult {
+    // `changed`: what is selected is another set.
+    std::optional<std::string> activated;  // a double click or Enter on this row
+    std::vector<std::string> remove;       // Delete was pressed: the selected rows, in their order
+    std::optional<std::string> context;    // its context menu was asked for: the row, "" the empty space
+    std::optional<Rename> renamed;         // a new name was typed: the model is the caller's to change
+    std::optional<Drop> dropped;           // let go over it, and accepted
+    std::size_t first = 0, declared = 0;   // the rows this build declared
+};
+
+// ---- List ------------------------------------------------------------------------------------------------------------
+
+struct ListProps {
+    Text name;                           // what it is, for the registry and for tools
+    const ListModel* model = nullptr;    // the rows; null: none
+    Selection* selection = nullptr;      // null: the list keeps it
+    bool multiple = true;                // Shift and Cmd/Ctrl select more than one
+    bool renamable = false;              // F2 renames the row of the cursor
+    Text placeholder;                    // shown while there are no rows
+    std::function<void(Ui&, const RowInfo&)> content;  // what a row holds; else its icon and its text
+    std::function<void(Ui&, const RowInfo&)> tail;     // at the right end of a row: small buttons
+    DragSource drag;                     // rows can be dragged
+    DropCheck accept;                    // things can be dropped on it
+    bool dropBetween = true;             // between two rows
+    bool dropInto = false;               // into a row
+    Text tooltip;
+    bool enabled = true;
+    Text reason;
+    bool shown = true;
+    Layout layout;
+};
+ListResult list(Ui& ui, std::string_view key, const ListProps& props);
+
+// ---- Tree ------------------------------------------------------------------------------------------------------------
+
+struct TreeProps {
+    Text name;
+    const TreeModel* model = nullptr;
+    Selection* selection = nullptr;
+    OpenKeys* open = nullptr;  // null: the tree keeps it
+    bool startOpen = false;    // a node nobody opened nor closed is open
+    std::string filter;        // only the nodes whose text holds it, and their parents, opened
+    bool multiple = true;
+    bool renamable = false;
+    Text placeholder;
+    std::function<void(Ui&, const RowInfo&)> content;
+    std::function<void(Ui&, const RowInfo&)> tail;
+    DragSource drag;
+    DropCheck accept;
+    bool dropBetween = true;
+    bool dropInto = true;
+    Text tooltip;
+    bool enabled = true;
+    Text reason;
+    bool shown = true;
+    Layout layout;
+};
+// ui.reveal(its id, key) opens the parents of `key` and scrolls to it. `first` and `declared` count the rows shown.
+ListResult tree(Ui& ui, std::string_view key, const TreeProps& props);
+
+// ---- Table -----------------------------------------------------------------------------------------------------------
+
+struct TableColumn {
+    std::string key;  // what the model and the state know it by
+    Text name;
+    float width = 120.0f, minWidth = 40.0f;
+    bool sortable = true;
+};
+
+class TableModel : public ListModel {
+public:
+    virtual std::string cell(std::size_t row, std::string_view column) const = 0;
+    // The order of two rows by a column (< 0: a first). As shipped: numbers by value and before texts, texts without
+    // regard to the case of A to Z. Rows that compare the same keep the order of their keys.
+    virtual int compare(std::size_t a, std::size_t b, std::string_view column) const;
+};
+
+// What the user made of the columns; a host saves and gives it back.
+struct TableState {
+    std::vector<std::string> order;       // column keys; the ones not here follow, in the order declared
+    std::map<std::string, float> width;   // the ones resized, logical units
+    std::set<std::string> hidden;
+    std::string sort;                     // the column the rows are sorted by, "" the model's order
+    bool descending = false;
+};
+
+struct CellInfo {
+    std::size_t row = 0;  // in the order shown
+    std::string key, column, text;
+    bool selected = false;
+};
+
+struct TableProps {
+    Text name;
+    const TableModel* model = nullptr;
+    std::vector<TableColumn> columns;
+    TableState* state = nullptr;  // null: the table keeps it
+    Selection* selection = nullptr;
+    int frozen = 0;      // the first columns shown, which do not scroll sideways
+    bool cells = false;  // cells are selected, not rows
+    std::function<void(Ui&, const CellInfo&)> cell;  // what a cell holds; else its text
+    bool multiple = true;
+    bool renamable = false;
+    Text placeholder;
+    DragSource drag;
+    DropCheck accept;
+    bool dropBetween = true;
+    bool dropInto = false;
+    Text tooltip;
+    bool enabled = true;
+    Text reason;
+    bool shown = true;
+    Layout layout;
+};
+
+struct TableResult : ListResult {
+    std::optional<std::string> headerContext;  // the context menu of this column's header
+    bool layoutChanged = false;                // the state is another: order, width, hidden or sort
+    std::optional<std::string> copied;         // Mod+C put this on the clipboard, one line per row, tabs between cells
+};
+TableResult table(Ui& ui, std::string_view key, const TableProps& props);
+
+// Shows or hides a column; the last one shown cannot be hidden. False: nothing changed.
+bool set_column_hidden(TableState& state, const std::vector<TableColumn>& columns, const std::string& column,
+                       bool hidden);
+// The columns shown, in their order.
+std::vector<std::string> shown_columns(const TableState& state, const std::vector<TableColumn>& columns);
+
+// ---- Grid of pictures ------------------------------------------------------------------------------------------------
+
+struct Thumbnail {
+    std::uint32_t view = 0;  // the texture's view, as DrawList::image takes it
+    Vec2 size;               // of the picture, pixels
+    Vec2 uv0{0.0f, 0.0f}, uv1{1.0f, 1.0f};
+    bool nearest = false;  // pixel art
+};
+
+// Where a grid gets its pictures. It is asked at every build for the tiles seen, and told when one is no longer seen.
+class ThumbnailSource {
+public:
+    virtual ~ThumbnailSource() = default;
+    // None while there is no picture (yet): the icon is shown. A source that loads calls Ui::invalidate() when done.
+    virtual std::optional<Thumbnail> thumbnail(const std::string& key) = 0;
+    virtual void dropped(const std::string&) {}
+};
+
+struct GridProps {
+    Text name;
+    const ListModel* model = nullptr;
+    Selection* selection = nullptr;
+    float tile = 96.0f;  // the side of a picture, logical units
+    ThumbnailSource* thumbnails = nullptr;
+    bool multiple = true;
+    bool renamable = false;
+    Text placeholder;
+    DragSource drag;
+    DropCheck accept;
+    bool dropBetween = false;
+    bool dropInto = true;
+    Text tooltip;
+    bool enabled = true;
+    Text reason;
+    bool shown = true;
+    Layout layout;
+};
+ListResult grid(Ui& ui, std::string_view key, const GridProps& props);
+
+}  // namespace fa::toolui
