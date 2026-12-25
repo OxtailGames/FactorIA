@@ -1,0 +1,91 @@
+// The icons of the developer tools' own interface: outlines on a 16 px grid with a 1.5 px line, written as data in
+// src/icons.cpp, rasterized at the size they are shown and kept in one atlas picture (docs/design/TOOLUI_DRAWING.md).
+// The atlas also holds the white pixel every untextured shape samples, so shapes and icons draw in the same commands.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "fa/toolui/draw_list.h"
+
+namespace fa::toolui {
+
+enum class Icon : std::uint8_t {
+    Play, Pause, Stop, Step,
+    Save, Folder, FolderOpen, File, FileNew,
+    Undo, Redo, Search, Add, Remove, Close, Delete, Copy, Duplicate, Paste, Cut,
+    Settings, Refresh, Check, Warning, Error, Info, Help,
+    Eye, EyeOff, Lock, Unlock,
+    ChevronRight, ChevronDown, ChevronUp, ChevronLeft,
+    Image, Sound, Model, Script, Scene, Camera, Light, Entity,
+    Move, Rotate, Scale, Select, Grid,
+    Screenshot, Export, Import, Link, Pin, More, Menu, Filter, Console, Assistant,
+    Count
+};
+inline constexpr std::size_t kIconCount = std::size_t(Icon::Count);
+inline constexpr int kMaxIconPixels = 128;
+
+// The name of an icon ("folder-open"), and back. did_you_mean over icon_names() for a wrong one.
+std::string_view icon_name(Icon icon);
+std::optional<Icon> icon_from_name(std::string_view name);
+std::vector<std::string> icon_names();
+
+// The coverage (0 to 255, rows top to bottom) of an icon drawn `pixels` x `pixels`, with a line `lineWidth` wide on the
+// 16 px grid. `pixels` is clamped to 1..kMaxIconPixels.
+std::vector<std::uint8_t> rasterize_icon(Icon icon, int pixels, float lineWidth = 1.5f);
+
+struct IconSlot {
+    Vec2 uv0, uv1;
+    int pixels = 0;  // 0: there was no room for it
+    bool valid() const { return pixels > 0; }
+};
+
+// The picture the icons are cached in. Each frame: begin_frame(), slot() or draw() while the DrawList is filled, flush()
+// before the painter uploads the frame.
+class IconAtlas {
+public:
+    static constexpr int kPageSize = 512;
+
+    explicit IconAtlas(float lineWidth = 1.5f);
+
+    // Makes the texture once. Needs the painter's graphics context.
+    bool create(render::UiPainter& painter, std::string* error = nullptr);
+    // Writes the pixels that changed since the last flush.
+    bool flush(render::UiPainter& painter, std::string* error = nullptr);
+    void release(render::UiPainter& painter);
+    // The graphics context is gone and the texture with it: create() again. The icons stay rasterized.
+    void device_lost();
+    // The view the atlas is drawn with, for a user that owns the texture itself (tests).
+    void attach(std::uint32_t view) { view_ = view; }
+    std::uint32_t view() const { return view_; }
+    WhiteTexel white() const;
+
+    // Empties the page when an icon found no room since the last call (never in the middle of a frame).
+    void begin_frame();
+    // The icon at `pixels` x `pixels`, rasterized the first time it is asked for.
+    IconSlot slot(Icon icon, int pixels);
+    // The icon centred in `box` (framebuffer pixels), `size` pixels wide, on whole pixels.
+    void draw(DrawList& list, Icon icon, const Rect& box, int size, const Color& color);
+
+    const std::uint8_t* pixels() const { return page_.data(); }  // kPageSize x kPageSize RGBA8
+    std::size_t cached() const { return slots_.size(); }
+
+private:
+    void clear();
+
+    float lineWidth_;
+    std::vector<std::uint8_t> page_;
+    std::vector<std::pair<std::uint32_t, IconSlot>> slots_;  // by icon and size, sorted
+    int shelfX_ = 0, shelfY_ = 0, shelfHeight_ = 0;
+    int dirtyTop_ = 0, dirtyBottom_ = 0;  // rows not yet written to the texture
+    bool full_ = false;
+    std::uint32_t view_ = 0;
+    render::UiTexture texture_;
+};
+
+}  // namespace fa::toolui

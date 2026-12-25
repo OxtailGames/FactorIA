@@ -1,0 +1,18 @@
+# The developer tools' own interface (docs/design/TOOLUI_DRAWING.md): the drawing helpers, the theme and the icons. It
+# draws with render::UiPainter and knows nothing of ImGui, a World or the editor, and players never link it.
+fa_add_module(toolui
+    DEPS fa_core fa_platform fa_render
+)
+
+fa_add_tests(toolui)
+if(TARGET fa_test_toolui)
+    # fa_toolui_gallery: everything the helpers draw, dark and light at 1x and 2x, as PNG files (tests/programs/). It
+    # reads the picture back with the painter's private headers, as the renderer's own tests do.
+    add_executable(fa_toolui_gallery tests/programs/gallery.cpp)
+    target_link_libraries(fa_toolui_gallery PRIVATE fa_toolui fa_render fa_platform fa_core)
+    target_include_directories(fa_toolui_gallery PRIVATE "${PROJECT_SOURCE_DIR}/engine/render/src")
+    add_test(NAME toolui_gallery
+        COMMAND fa_toolui_gallery "${PROJECT_BINARY_DIR}/toolui_gallery"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(toolui_gallery PROPERTIES LABELS gpu SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()

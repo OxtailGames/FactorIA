@@ -192,6 +192,7 @@ endif()
 
 # ---- developer tools (desktop only) -----------------------------------------
 if(FA_BUILD_TOOLS)
+    add_subdirectory(tools/toolui)  # fa_toolui  drawing, theme and icons of the tools' own interface (not in the player)
     add_subdirectory(tools/authoring)  # fa_authoring  the commands only developer tools need (not in the player)
     add_subdirectory(tools/common)  # fa_tooling   project scaffolding, validation, feedback, docs
     add_subdirectory(tools/mcp)     # fa_mcp       Model Context Protocol server (stdio)
@@ -241,6 +242,10 @@ fa_check_not_linked(factoria_player_vulkan fa_authoring)  # when FA_PLAYER_VULKA
 fa_check_not_linked(factoria_player fa_live)
 fa_check_not_linked(factoria_player_main fa_live)
 fa_check_not_linked(factoria_player_vulkan fa_live)
+# Nor the developer tools' own interface (tools/toolui).
+fa_check_not_linked(factoria_player fa_toolui)
+fa_check_not_linked(factoria_player_main fa_toolui)
+fa_check_not_linked(factoria_player_vulkan fa_toolui)
 
 # fa_check_not_linked itself: a configure-only project where a target reaches the forbidden library directly, through a
 # chain and inside generator expressions must fail with the message (cmake/tests/check_not_linked_test.cmake).
