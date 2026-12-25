@@ -67,6 +67,14 @@
           "type": "boolean",
           "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
         },
+        "room": {
+          "type": "boolean",
+          "description": "Default false. The game uses the player's room (the RealRoom component): a headset is asked for its planes and a browser for plane and mesh detection, and the system may ask the player. The room stays on the device."
+        },
+        "anchors": {
+          "type": "boolean",
+          "description": "Default false. The game keeps anchors (game.xr.anchors): a headset or browser is asked for them, and the system may ask the player. Without it only xr.simulate keeps anchors."
+        },
         "stereo": {
           "type": "string",
           "enum": [
