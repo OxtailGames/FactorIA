@@ -109,3 +109,26 @@ tooltip_layer(ui);
   when it closes. From a menu item, that is where it was before the menu.
 - In a window too small for it, what is between the title and the buttons scrolls.
 - What a dialog was about can go away: `close(id)` takes it away without an answer.
+
+## Popover and sheet
+
+Both hold content of the caller's, are declared while open, and say `closed` when they ask to stop being declared. The
+keyboard goes to them when they appear and back when they go; the rest of the window keeps working.
+
+```cpp
+if (cameraOpen) {
+    PopoverProps props{.name = "camera.title"_k, .anchor = cameraButton};
+    if (popover(ui, "camera", props, [&] { /* widgets */ }).closed) cameraOpen = false;
+}
+```
+
+- A popover sits next to a widget and never covers it; declare it after that widget. Escape or a press outside closes
+  it, and the press still reaches what it was on. It also asks to close when its widget is not there any more.
+- A sheet lies along one side of a panel, over it (`SheetProps::over`, `side`, `size`): a title, an X and a content that
+  scrolls. Escape or the X closes it; a press beside it does not.
+
+## Over the game view
+
+What is open is drawn over another owner's rectangle and takes the pointer and the keyboard there. A press beside it: a
+menu and a drop-down close and keep the press, a popover and the search box close and let it through, and a dialog does
+not move and lets nothing through.

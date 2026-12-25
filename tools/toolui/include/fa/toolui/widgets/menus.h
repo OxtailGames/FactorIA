@@ -233,6 +233,49 @@ private:
     std::size_t next_ = 0;  // where in the queue the next one pushed by an answer goes
 };
 
+// ---- Popover and sheet --------------------------------------------------------------------------------------------------
+
+struct PopoverResult : WidgetResult {
+    bool closed = false;  // it asks to be closed (Escape, a press outside, its X, its anchor gone): stop declaring it
+};
+
+// Any content next to a widget, declared while it is open and after its anchor. It takes the keyboard when it appears
+// and gives it back when it goes. A press outside closes it and still reaches what it was on.
+struct PopoverProps {
+    Text name;
+    std::string anchor;  // the id of the widget it belongs to
+    Side side = Side::Below;
+    Align align = Align::Start;
+    Layout layout;
+};
+PopoverResult popover_begin(Ui& ui, std::string_view key, const PopoverProps& props);
+void popover_end(Ui& ui, const PopoverResult& result);
+template <class Content>
+PopoverResult popover(Ui& ui, std::string_view key, const PopoverProps& props, Content&& content) {
+    const PopoverResult result = popover_begin(ui, key, props);
+    if (result.node != kNoNode) std::forward<Content>(content)();
+    popover_end(ui, result);
+    return result;
+}
+
+// A panel along one side of another, over it: the settings of the scene over the scene. It has a title and an X, its
+// content scrolls, what it does not cover keeps working, and Escape closes it.
+struct SheetProps {
+    Text name;           // its title
+    std::string over;    // the id of the panel it lies over
+    Side side = Side::Right;  // of that panel: Right, Left, Below (its bottom) or Above
+    float size = 0.0f;   // its width (Right, Left) or height, logical units; 0: twice the size of a field
+};
+PopoverResult sheet_begin(Ui& ui, std::string_view key, const SheetProps& props);
+void sheet_end(Ui& ui, const PopoverResult& result);
+template <class Content>
+PopoverResult sheet(Ui& ui, std::string_view key, const SheetProps& props, Content&& content) {
+    const PopoverResult result = sheet_begin(ui, key, props);
+    if (result.node != kNoNode) std::forward<Content>(content)();
+    sheet_end(ui, result);
+    return result;
+}
+
 // ---- Tooltips ----------------------------------------------------------------------------------------------------------
 
 inline constexpr double kTooltipDelay = 0.5;  // seconds of rest on a thing before it is explained

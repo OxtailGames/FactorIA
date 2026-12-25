@@ -1,0 +1,179 @@
+#include <string>
+
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/menus.h"
+#include "widgets_test_support.h"
+
+using namespace fa;
+using namespace fa::toolui;
+using namespace toolui_test;
+
+namespace {
+
+// A view (another owner's rectangle), a button with a popover and another with a sheet over the view.
+struct PanelStage {
+    bool popoverOpen = false, sheetOpen = false, anchorThere = true;
+    int resets = 0, others = 0;
+    Side side = Side::Right;
+    Stage stage{[this](Ui& ui) { declare(ui); }};
+
+    void declare(Ui& ui) {
+        if (anchorThere) {
+            ButtonProps camera;
+            camera.name = literal_text("Camera");
+            if (button(ui, "camera", camera).clicked) popoverOpen = true;
+        }
+        ButtonProps other;
+        other.name = literal_text("Other");
+        if (button(ui, "other", other).clicked) ++others;
+        NodeDesc view = box(600, 400);
+        view.input.foreign = true;
+        view.input.click = view.input.focus = true;
+        ui.leaf("view", view);
+        if (popoverOpen) {
+            PopoverProps props;
+            props.name = literal_text("Camera");
+            props.anchor = "test/camera";
+            const PopoverResult r = popover(ui, "options", props, [&] {
+                ButtonProps reset;
+                reset.name = literal_text("Reset view");
+                if (button(ui, "reset", reset).clicked) ++resets;
+            });
+            if (r.closed) popoverOpen = false;
+        }
+        if (sheetOpen) {
+            SheetProps props;
+            props.name = literal_text("Scene settings");
+            props.over = "test/view";
+            props.side = side;
+            const PopoverResult r = sheet(ui, "settings", props, [&] {
+                ButtonProps fog;
+                fog.name = literal_text("Fog");
+                button(ui, "fog", fog);
+            });
+            if (r.closed) sheetOpen = false;
+        }
+    }
+    void show() {
+        stage.ui.invalidate();
+        stage.frame();
+        stage.frame();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("popover: it takes the keyboard, Escape closes it and gives it back") {
+    PanelStage t;
+    t.stage.frame();
+    t.stage.focus("camera");
+    t.stage.press(UiKey::Enter);
+    t.show();
+    REQUIRE(t.stage.has("options"));
+    CHECK(t.stage.ui.focus() == "test/options");
+    t.stage.press(UiKey::Tab);
+    CHECK(t.stage.ui.focus() == "test/options/reset");
+    t.stage.press(UiKey::Enter);
+    t.show();
+    CHECK(t.resets == 1);
+    CHECK(t.popoverOpen);
+    const Rect panel = t.stage.at("options").rect, anchor = t.stage.at("camera").rect;
+    CHECK(panel.y >= anchor.y + anchor.h);
+    t.stage.press(UiKey::Escape);
+    t.show();
+    CHECK_FALSE(t.stage.has("options"));
+    CHECK(t.stage.ui.focus() == "test/camera");
+}
+
+TEST_CASE("popover: a press outside closes it and still lands; it goes with its anchor") {
+    PanelStage t;
+    t.stage.frame();
+    t.stage.click_on("camera");
+    t.show();
+    REQUIRE(t.stage.has("options"));
+    t.stage.click_on("other");
+    t.show();
+    CHECK(t.others == 1);
+    CHECK_FALSE(t.stage.has("options"));
+
+    t.stage.click_on("camera");
+    t.show();
+    REQUIRE(t.stage.has("options"));
+    t.anchorThere = false;
+    t.show();
+    CHECK_FALSE(t.popoverOpen);
+    CHECK_FALSE(t.stage.has("options"));
+}
+
+TEST_CASE("sheet: along a side of the view, over it, closed by Escape or its X") {
+    for (const Side side : {Side::Right, Side::Left, Side::Below, Side::Above}) {
+        PanelStage t;
+        t.side = side;
+        t.stage.frame();
+        t.sheetOpen = true;
+        t.show();
+        REQUIRE(t.stage.has("settings"));
+        const Rect view = t.stage.at("view").rect, panel = t.stage.at("settings").rect;
+        INFO("side " << int(side) << " view " << describe(view) << " panel " << describe(panel));
+        const bool vertical = side == Side::Right || side == Side::Left;
+        CHECK(panel.w == (vertical ? 320.0f : view.w));
+        CHECK(panel.h == (vertical ? view.h : 320.0f));
+        CHECK(panel.x == (side == Side::Right ? view.x + view.w - panel.w : view.x));
+        CHECK(panel.y == (side == Side::Below ? view.y + view.h - panel.h : view.y));
+        CHECK(t.stage.at("settings/head/close").name == "Close");
+        t.stage.click_on("other");  // what it does not cover keeps working
+        t.show();
+        CHECK(t.others == 1);
+        CHECK(t.sheetOpen);
+        t.stage.click_on("settings/body/fog");
+        t.stage.press(UiKey::Escape);
+        t.show();
+        CHECK_FALSE(t.sheetOpen);
+        t.sheetOpen = true;
+        t.show();
+        t.stage.click_on("settings/head/close");
+        t.show();
+        CHECK_FALSE(t.sheetOpen);
+    }
+}
+
+TEST_CASE("over the game view: a popover lets the press through to it, a dialog keeps it") {
+    PanelStage t;
+    t.stage.frame();
+    const auto press_view = [&] {
+        const Rect view = t.stage.at("view").rect;
+        const float x = view.x + view.w - 20.0f, y = view.y + view.h - 20.0f;
+        t.stage.ui.feed(InputEvent::move(x, y));
+        const InputResult down = t.stage.ui.feed(InputEvent::down(x, y));
+        t.stage.ui.feed(InputEvent::up(x, y));
+        t.show();
+        return down;
+    };
+    CHECK(press_view().host);
+    t.stage.click_on("camera");
+    t.show();
+    REQUIRE(t.stage.has("options"));
+    CHECK(press_view().host);
+    CHECK_FALSE(t.stage.has("options"));
+
+    Dialogs dialogs;
+    Stage stage([&](Ui& ui) {
+        NodeDesc view = box(600, 400);
+        view.input.foreign = true;
+        view.input.click = view.input.focus = true;
+        ui.leaf("view", view);
+        dialogs.declare(ui);
+    });
+    dialogs.message("about", literal_text("About"), {});
+    stage.frame();
+    stage.frame();
+    REQUIRE(stage.has("dialogs/about"));
+    stage.ui.feed(InputEvent::move(5.0f, 5.0f));
+    const InputResult down = stage.ui.feed(InputEvent::down(5.0f, 5.0f));
+    stage.ui.feed(InputEvent::up(5.0f, 5.0f));
+    CHECK_FALSE(down.host);
+    const InputResult key = stage.ui.feed(InputEvent::key_down(UiKey::W));
+    CHECK_FALSE(key.host);
+    stage.frame();
+    CHECK(stage.has("dialogs/about"));  // a press outside does not answer it
+}
