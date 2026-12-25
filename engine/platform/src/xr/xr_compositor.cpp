@@ -63,6 +63,7 @@ void describe_host(Host& host, Info& info) {
     info.system = host.system_name();
     info.orientationTracking = info.positionTracking = true;
     info.spacesKnown = true;
+    info.hover = false;  // the system tells no gaze: a ray comes with a pinch
     info.referenceSpaces = {"local", "localFloor"};
     info.blendMode = host.mixed() ? "alphaBlend" : "opaque";
     info.blendModes = {info.blendMode};

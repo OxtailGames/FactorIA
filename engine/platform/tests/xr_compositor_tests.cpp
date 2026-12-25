@@ -200,6 +200,7 @@ TEST_CASE("compositor: a session goes to focused, reads the eyes late and shows 
 
     const xr::Info info = session.info();
     CHECK(info.source == "visionos");
+    CHECK_FALSE(info.hover);  // no gaze: a bare hand points from afar only while it pinches
     CHECK(info.eyeWidth == 1920);
     CHECK(info.eyeHeight == 1824);
     CHECK(info.graphicsApi == "metal");

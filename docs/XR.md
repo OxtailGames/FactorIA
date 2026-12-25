@@ -122,9 +122,9 @@ runtime has `XR_KHR_composition_layer_depth`:
   drawn once more, and the eyes take two passes.
 - `"off"` sends none.
 
-In a mixed immersive space of Apple Vision Pro the room is shown where the depth says nothing was drawn, so there
-`"auto"` draws the depth as `"prepass"` does, and `"off"` leaves the room hidden behind a picture that covers the whole
-view ([EXPORTING.md](EXPORTING.md#apple-vision-pro)).
+In a mixed immersive space of Apple Vision Pro the system places the picture over the room by its depth, so there
+`"auto"` draws the depth as `"prepass"` does. What shows the room is the picture's coverage, as everywhere
+([XR_MIXED_REALITY.md](XR_MIXED_REALITY.md)), whatever the depth.
 
 What that depth does not hold (translucent materials, sprites, particles, text, the sky, a custom material
 that keeps out of the depth prepass) writes none: those pixels carry the depth of the opaque mesh behind them, or of the
@@ -338,6 +338,22 @@ trembling tracking presses once; a relaxed hand's trigger and grip are 0, and th
 `"xr": {"handsAsControllers": false}` turns the pinch and fist off; the joints and `game.xr.hand(side).pinch` and `grab`
 still say what the hand does.
 
+### Apple Vision Pro: hands and look and pinch
+
+- The joints of the hands come from the system once the player allows hand tracking, asked when a session starts in a
+  game with `handsAsControllers` (the default) or with a `XRHand` in the scene that starts it. The joints' radii are the engine's estimate. Refused,
+  there are no joints and look and pinch still works; `xr.info` `inputProblem` says so.
+- The press is the system's pinch, never the joints: `trigger` is 1 while the system says the fingers are pinched, so
+  one pinch is taken once. It needs no permission. The fist is still the grip, from the joints.
+- Where the eyes look is never told to the app. A ray comes with a pinch: `aim` starts where the eyes looked when the
+  fingers met, moves as far as the hand moves, and goes with the pinch. So **there is no hover** before a press, on
+  panels or on things (`xr.info` `"hover": false`); a pinch the system cancels clicks nothing. A pinch each hand, so two
+  at once are two pointers.
+- A spatial controller (visionOS 26) is a controller as on any headset, with its own ray and haptics; the player is
+  asked when the first one is connected.
+
+The engine compiles this for device and simulator; it has never run on either.
+
 ### Gaze
 
 Where the eyes look is personal data and many stores and Android ask the player for permission, so the engine asks for
@@ -481,7 +497,7 @@ tests make. `not run` means built for that system and never run on it. `not buil
 | `xr.simulate` | built | built | built | not run | not run | not run |
 | A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run | not run |
 | Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not run (Vulkan, OpenGL ES) | not run | not run (compiled for device and simulator) |
-| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not run | fake browser (no gaze) | game controllers not run; hands, gaze and haptics not built |
+| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not run | fake browser (no gaze) | fake ARKit and pinches (no gaze to read); not run |
 
 visionOS is the Apple Vision Pro app of `factoria export --platform visionos`
 ([Exporting](EXPORTING.md#apple-vision-pro)): its session is made of the system's compositor, not of an OpenXR runtime.

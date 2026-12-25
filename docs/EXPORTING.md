@@ -89,24 +89,23 @@ FA_IOS_DEVELOPMENT_TEAM=<TEAMID> ./build_visionos.sh --run    # on a paired Appl
 
 | The game | The app |
 |---|---|
-| `"xr": {"start": "auto"}` or `"required"` | an immersive space, drawn for each eye; `export.visionos.immersion` `"full"` (default) hides the room, `"mixed"` shows it where the game draws no opaque surface and no screen UI |
+| `"xr": {"start": "auto"}` or `"required"` | an immersive space, drawn for each eye; `export.visionos.immersion` `"full"` (default) hides the room, `"mixed"` shows it where the picture covers nothing, while the game sees through ([XR_MIXED_REALITY.md](XR_MIXED_REALITY.md)) |
 | no `xr`, or `"start": "off"` | a window with the flat game, played with touch (look and pinch) or a game controller |
 
 Signing, the icon, its background colour, the build number, the privacy manifest and `usesNonExemptEncryption` are those
 of `export.ios`. The icon becomes a layered icon: the background colour behind, the icon in front, both cut round by the
-system. `Info.plist` gets a usage text only for what the game uses (the local network, with `network.lan`).
+system. `Info.plist` gets a usage text only for what the game uses: the local network with `network.lan`; in a headset
+game, hand tracking with `handsAsControllers` or a `XRHand`, the surroundings with `xr.room`, `anchors` or `light`, and
+spatial controllers. No entitlement is needed for them. The texts are the engine's English ones.
 `xr.foveation` other than `"off"` asks the system for its foveated layer. `export.protect` works as on iOS.
 
 What it does not have yet, each said by the export when the game asks for it:
 
-- In an immersive space the hands, look-and-pinch and the room's surfaces and anchors do not reach the game: it is played
-  with a game controller. The gaze itself is never readable by an app.
-  By default the system also turns a controller's presses into pinches at what the player looks at; the player's window
+- The gaze is never readable by an app, so there is no `xr.eyeGaze` and no hover before a pinch; the depth of the
+  surroundings (`xr.depth`) is not measured. Hands, look and pinch, spatial controllers, the room, its light and anchors
+  are built as [XR.md](XR.md#apple-vision-pro-hands-and-look-and-pinch) says, and have never run on a device.
+- By default the system turns a game controller's presses into pinches at what the player looks at; the player's window
   opts out of it, but an immersive space has no view that could, and what happens there has not been tried on a device.
-- In `"mixed"`, what writes no depth (a sky, particles, transparent surfaces over nothing) is not seen over the room.
-  The screen UI is seen where it is in the eyes at all, on the `XROrigin.uiDistance` panel: where an item of the panel
-  covers more than faintly the room is hidden, also behind its half-transparent parts. With
-  `"xr": {"depthLayer": "off"}` there is no depth at all: the picture covers the whole view and the room is never seen.
 - No native plugins (so no ads, purchases or platform services), no `--live`, no `devices.deploy`; a window game has no
   on-screen keyboard.
 

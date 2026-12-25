@@ -1101,6 +1101,7 @@ Json XrPlay::describe() const {
     if (session_) {
         const xr::Info info = session_->info();
         out["handTracking"] = info.handTracking;
+        if (!info.hover) out["hover"] = false;
         out["eyeGaze"] = info.eyeGaze;
         if (!info.eyeGazeProblem.empty()) out["eyeGazeProblem"] = info.eyeGazeProblem;
         if (!info.inputProblem.empty()) out["inputProblem"] = info.inputProblem;

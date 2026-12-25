@@ -21,6 +21,7 @@
 #include "fa/platform/visionos_shell.h"
 #include "sokol_window.h"
 #include "xr/compositor_host_visionos.h"
+#include "xr/xr_vision.h"
 
 // The player's (player/main.cpp): sokol_app's entry of the mobile platforms.
 extern "C" sapp_desc sokol_main(int argc, char* argv[]);
@@ -232,6 +233,26 @@ void fa_visionos_render(cp_layer_renderer_t renderer) {
     s.thread.stackSize = 8 * 1024 * 1024;  // the main thread's: scripts and the job system expect it
     s.thread.qualityOfService = NSQualityOfServiceUserInteractive;
     [s.thread start];
+}
+
+void fa_visionos_pinch(uint64_t id, int phase, int chirality, const float* ray, const float* pose) {
+    using fa::xr::vision::PinchEvent;
+    PinchEvent e;
+    e.id = std::min<std::uint64_t>(id, ~std::uint64_t{1});  // all ones is the queue's own "every pinch"
+    e.phase = phase == 0 ? PinchEvent::Phase::Active
+                         : (phase == 1 ? PinchEvent::Phase::Ended : PinchEvent::Phase::Cancelled);
+    e.chirality = chirality;
+    if (ray) {
+        e.hasRay = true;
+        e.rayOrigin = {ray[0], ray[1], ray[2]};
+        e.rayDirection = {ray[3], ray[4], ray[5]};
+    }
+    if (pose) {
+        e.hasPose = true;
+        e.position = {pose[0], pose[1], pose[2]};
+        e.orientation = {pose[3], pose[4], pose[5], pose[6]};
+    }
+    fa::xr::vision::pinch_queue().push(e);
 }
 
 // ---- sokol_app ------------------------------------------------------------------------------------------------------

@@ -8,6 +8,7 @@
 #import <CompositorServices/CompositorServices.h>
 #import <UIKit/UIKit.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -28,6 +29,11 @@ UIView* _Nonnull fa_visionos_make_view(void);
 void fa_visionos_scene_phase(int phase);
 // The immersive space's layer is up: starts the game's loop on a thread of its own and returns.
 void fa_visionos_render(cp_layer_renderer_t _Nonnull renderer);
+// A pinch among the events of the immersive space's onSpatialEvent. `id` names it while it lasts; `phase` 0 active,
+// 1 ended, 2 cancelled; `chirality` 1 left, 2 right, 0 the system does not say. `ray` is the origin and the direction
+// of its selection ray (6 floats), `pose` the position and the quaternion (x y z w) of the pinching fingers (7 floats),
+// each NULL when the event has none. Metres of the immersive space. Main thread.
+void fa_visionos_pinch(uint64_t id, int phase, int chirality, const float* _Nullable ray, const float* _Nullable pose);
 
 #ifdef __cplusplus
 }

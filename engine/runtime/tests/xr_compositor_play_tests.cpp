@@ -168,6 +168,7 @@ TEST_CASE("xr compositor: the host is given both eyes and their depth, drawn fro
         const bool through = c.room && *c.origin != '\0';
         CHECK(info.result["passthrough"]["available"] == c.room);
         CHECK(info.result["passthrough"]["on"] == through);
+        CHECK(info.result["hover"] == false);
         CHECK(host.shown.covered == through);
         CHECK(host.presents >= 6);
         REQUIRE(host.shown.color[0] != nullptr);

@@ -564,10 +564,21 @@ an `ImmersiveSpace` with a `CompositorLayer`, and its loop runs on a thread of i
 paused (with the engine's suspend and resume events) and ends the process when the layer is invalidated, since the main
 thread belongs to SwiftUI. A game without a headset opens a window with an `MTKView`.
 
-**What is missing.** Hands and spatial events (look-and-pinch), and the room's planes, meshes and anchors: they plug into
-the backend (`Backend`'s controls and hands) and the host. A mixed space shows the room where the eyes' depth says nothing
-was drawn (`Session::blends_by_depth`, so `Engine::sync_stereo` asks `EyeDepth::Prepass` with `xr.depthLayer` "auto");
-with "off" there is no depth and the picture covers the whole view.
+**The senses.** The backend asks the host for hands, the room, light, anchors and controllers one by one (`Sense`), each
+with its own permission (`access`, `start`); `senses_visionos.mm` answers with one ARKit session per sense, started at
+first use once the player allows it. A permission whose usage text the app lacks is `unavailable` and never asked, since
+the system ends an app that does. What needs no SDK is in `xr/xr_vision*.cpp`, tested everywhere
+(`tests/xr_vision_tests.cpp`): ARKit's 27 joints to the engine's 26, the pinches to a hand's ray and press, planes and
+meshes to room pieces, the cube map to a light estimate and the anchor requests.
+
+**One pinch.** The system's spatial event (`onSpatialEvent`, in the Swift shell, queued by `fa_visionos_pinch`) is the
+only press: it needs no permission, is there for every pinch and says when it is cancelled. `HandState::pinch` marks it,
+and the joints then only give poses, the grip and an analog trigger that stays below what presses. The ray is the first
+selection ray, moved as far as the fingers have since; a pinch that began and ended between two frames is held for one.
+
+**The room in a mixed space** is shown by the picture's coverage (`EyeImages::covered`, `eye_copy_apple.mm`), as the
+other headsets do with their blend mode; the depth (`Session::blends_by_depth` asks `EyeDepth::Prepass` with
+`xr.depthLayer` "auto") is for the system to place the picture.
 
 ## Seeing through
 

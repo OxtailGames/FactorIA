@@ -133,6 +133,7 @@ struct Info {
     // Of a session: the interaction profile of each hand ("" while the runtime has none: no controller yet).
     std::array<std::string, kHandCount> profiles;
     bool handTracking = false;      // the runtime and the headset track bare hands
+    bool hover = true;              // false: a bare hand points from afar only while it pinches (visionOS)
     bool environmentDepth = false;  // how far the real surroundings are can be measured (SessionOptions::depth)
     bool environmentDepthWithoutHands = false;  // ... and the player's hands can be left out of it
     bool lightEstimation = false;               // the light of the real surroundings can be estimated
