@@ -46,7 +46,6 @@ private:
     int level_ = 1;
     int high_ = 0;  // frames in a row the load asks for a coarser level
     int low_ = 0;   // and for a finer one
-    bool missedSinceGpu_ = false;
 };
 
 }  // namespace fa

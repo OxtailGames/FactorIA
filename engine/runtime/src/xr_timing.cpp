@@ -42,7 +42,6 @@ void XrTiming::frame(const XrFrameSample& s) {
         }
     }
     lastDisplayTime_ = s.displayTime;
-    missedSinceGpu_ = missedSinceGpu_ || late;
 
     // The level: the GPU's share of the budget where it is measured, else the missed frames.
     const double budget = budget_ms();
