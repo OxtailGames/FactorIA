@@ -224,6 +224,47 @@ TEST_CASE("xr passthrough: a half transparent surface is half its colour, and a 
     }
 }
 
+TEST_CASE("xr passthrough: glass and water let the real world through where nothing of the scene is behind them") {
+    const Json white = {{"realWorld", "#ffffff"}};
+    {
+        CAPTURE("glass");
+        const std::string glass = box("glass", "[0,1.6,-2]", "[0.8,0.8,0.01]", "#ffffff");
+        std::string clear = glass;
+        clear.insert(clear.find(R"("color")"), R"("transmission":1,)");
+        const Room alone("passthrough", clear);
+        Shot shot;
+        if (!shoot(alone, shot, white, 6)) return;
+        CHECK(at(shot.left, 100, 100).a < 64);  // the real world shows: it was 255, black glass
+        CHECK(at(shot.window, 50, 100).r > 180);
+
+        std::string wall = box("behind", "[0,1.6,-2.5]", "[2,2,0.01]", "#ff2010");
+        wall.insert(wall.find(R"("color")"), R"("unlit":true,)");
+        const Room before("passthrough", clear + "," + wall);
+        REQUIRE(shoot(before, shot, white, 6));
+        const Px through = at(shot.left, 100, 100);
+        CHECK(through.a >= 253);  // the scene behind covers as much through the glass as without it
+        CHECK(through.r > 120);
+        CHECK(through.g < through.r / 2);
+    }
+    {
+        CAPTURE("water");
+        const std::string water =
+            R"({"id":"water","components":{"Transform":{"position":[0,1.0,-2]},"Water":{"size":[4,4],"waveHeight":0,"shoreFoamWidth":0}}})";
+        const Json down = {{"realWorld", "#ffffff"}, {"lookAt", {0, 0.9, -1.5}}};
+        const Room over("passthrough",
+                        water + "," + box("floor", "[0,0.8,-2]", "[6,0.1,6]", "#ffffff", R"(,"RealSurface":{})"));
+        Shot shot;
+        REQUIRE(shoot(over, shot, down, 8));
+        const Px shallow = at(shot.left, 100, 100);
+        INFO("alpha over the real floor " << shallow.a);
+        CHECK(shallow.a < 200);
+        CHECK(shallow.a > 0);  // the water itself is there: its reflections and its colour
+        const Room pool("passthrough", water + "," + box("bottom", "[0,0.8,-2]", "[6,0.1,6]", "#ffffff"));
+        REQUIRE(shoot(pool, shot, down, 8));
+        CHECK(at(shot.left, 100, 100).a >= 253);  // over a floor of the scene it covers all of it
+    }
+}
+
 TEST_CASE("xr passthrough: a RealSurface hole opens the scene onto the real world, and hides what is behind it") {
     // A portal in front of a red card, over the sky of an opaque background.
     const std::string things =

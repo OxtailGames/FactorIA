@@ -17,6 +17,13 @@ tonemapping and antialiasing keep their coverage, so they blend with the real wo
 glow (bloom, an additive particle) over empty space shows over the real world as light. A colour grade that lifts black
 veils the real world the same way, and auto exposure counts what nothing covers as black.
 
+Glass (`MeshRenderer.transmission`) and `Water` refract the scene behind them; where nothing of the scene is behind,
+the real world shows through them, unbent and untinted, and only their reflections and their own colour cover it. With
+ray traced translucency on, an eye that sees the real world refracts on screen instead. A `Water` with nothing under it
+is as deep as it gets and covers the real world; over a real floor give it a `RealSurface` to be shallow on.
+
+A multiplicative material or particle has nothing to multiply where only the real world is: it has no effect there.
+
 ### A hole, and shadows on the real floor
 
 `RealSurface` on an entity with a `MeshRenderer` says that the mesh is not there to be seen:

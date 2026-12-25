@@ -335,6 +335,7 @@ struct Renderer::Impl::DrawContext {
         int levels = 0;
         int maxLevels = kXmitMaxLevels;  // plan_transmission: 1 while only a Water reads the atlas
         bool traced = false;             // level 0 of the atlas holds the ray traced translucency (M79-P3b)
+        bool coverage = false;           // M124: the eye sees the real world, so the atlas's alpha says where the scene is behind
         gpu::View atlasView{};
     } xmit;
     // M109-W2a: a visible Water surface reads the scene depth and the opaque picture behind it (shaders/water3d.glsl). plan_water3d sets `want`
@@ -4645,13 +4646,13 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
         fu.fa_tr_a[0] = 0.0f;
         fu.fa_tr_a[3] = 0.0f;
     } else {
-        fu.fa_tr_a[3] = (blended && ctx.xmit.on) ? (ctx.xmit.traced ? 3.0f : 1.0f) : 2.0f;
+        fu.fa_tr_a[3] = (blended && ctx.xmit.on) ? (ctx.xmit.traced ? 3.0f : ctx.xmit.coverage ? 1.25f : 1.0f) : 2.0f;
         fu.fa_tr_b[3] = float(ctx.xmit.levels);
     }
     // A Water surface (M109-W2a) transmits nothing of its own: fa_tr_a.w = 1 when the atlas of the opaque picture is bound at view 28 (the
     // refraction and the colour of what is under the water), fa_tr_b.w = 1 when the prepass is bound at the first material texture (the depth).
     if (mi.water) {
-        fu.fa_tr_a[3] = (blended && ctx.xmit.on && ctx.xmit.atlasView.id) ? 1.0f : 0.0f;
+        fu.fa_tr_a[3] = (blended && ctx.xmit.on && ctx.xmit.atlasView.id) ? (ctx.xmit.coverage ? 1.25f : 1.0f) : 0.0f;
         fu.fa_tr_b[3] = (blended && ctx.water3d.on && ctx.screenView.id) ? 1.0f : 0.0f;
     }
     // Baked light probes (M73.4d): the SH the mesh receives (coverage 0 = none: the shader keeps the sky's ambient).
@@ -7189,9 +7190,11 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         if (mesh3d_on() && ctx.xmit.want) {
             cl.end_pass();
             const int row = gpu.is_gl() ? gameTarget.h - camPx.y - camPx.h : camPx.y;  // image rows (xmit.h)
-            // The ray traced translucency's image, when the kernel ran this frame (a device or a scene without a TLAS leaves `ran` false).
+            // The ray traced translucency's image, when the kernel ran this frame (a device or a scene without a TLAS leaves `ran` false). Not
+            // for an eye that sees the real world: it has no coverage, so those eyes refract on screen.
             gpu::View traced{};
-            if (ctx.rtTranslucency.img && ctx.rtTranslucency.img->ran && ctx.rtTranslucency.img->texture.id)
+            ctx.xmit.coverage = seeEye;
+            if (!seeEye && ctx.rtTranslucency.img && ctx.rtTranslucency.img->ran && ctx.rtTranslucency.img->texture.id)
                 traced = ctx.rtTranslucency.img->texture;
             if (xmit.build(transient_targets(), gpu, gameTarget, camPx.x, row, camPx.w, camPx.h, xmitImages, traced,
                            ctx.xmit.maxLevels)) {
