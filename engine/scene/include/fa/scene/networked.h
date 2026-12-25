@@ -72,6 +72,10 @@ std::vector<NetProblem> networked_problems(const World& world, Entity e, const N
 // A replica whose server says where it is (Networked::remote): physics follows it instead of moving it.
 bool network_placed(World& world, Entity e);
 
+// Whether another machine's player drives this entity: the nearest Networked of it or of its parents belongs to a peer
+// that is not this one (World::net_peer). Never without a session. This machine's headset and input actions skip it.
+bool network_elsewhere(const World& world, Entity e);
+
 struct NetRoster {
     // The entities with Networked, by stable id in byte order: their net ids are 1, 2, ... on every such machine.
     // Spawned and streamed entities are left out.

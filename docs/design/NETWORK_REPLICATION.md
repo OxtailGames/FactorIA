@@ -77,6 +77,8 @@ channel 1 the state.
 | `InputAck` | server | unreliable | the input used, how many wait, every value of the peer's predicted entities |
 | `SpawnKeys` | server | reliable | which entities about to be spawned the client has already made |
 | `Heirs` | server | reliable | who takes its place, and for them what it takes ([host migration](#host-migration)) |
+| `Grab` | client | reliable; a pose unreliable, sequenced | generation, kind (ask, move, drop), net id; a move: sequence, whether it flies, pose; a drop: a pose if it moved (`net_grab.cpp`) |
+| `GrabRefused` | server | reliable | generation, net id: no. A yes is the entity's new owner |
 
 `generation` counts the server's scene loads, so an answer about a scene that is gone is ignored. A `Spawn` names its
 entity in one of five ways: an entry of the roster, a stable id (streamed), a part of a spawned tree (root and position),
@@ -195,10 +197,17 @@ client leaves the session.
 
 ## Hostile input
 
-A client sends only `Hello`, `Ready`, `Ack`, `View`, `Input` and `Call`, never state. A message of an impossible size, one that
+A client sends only `Hello`, `Ready`, `Ack`, `View`, `Input`, `Call` and, of things in its XR hands, `Grab`; it sends
+state only through that one, for what the server has given it. A message of an impossible size, one that
 cannot be read, or one out of place counts against the peer, and 8 of them disconnect it. Calls are checked by the
 receiver (registered, permission, size, rate). Everything a client reads from a server is bounded too: spawn JSON is at
 most 64 KB, layouts and remotes are capped. Fuzz targets: `net_codec`, `net_session` (`tools/fuzz/`).
+
+`Grab` is judged by the server: only an entity with an enabled `XRGrabbable` (not one that is climbed) and
+`Networked`, not in a locked socket, free or passed on as `secondHand` allows, within `grabReach` of something the peer
+owns that is not itself in a hand; at most 8 at once and 20 asks a second. A pose counts only for a thing the peer has,
+with finite numbers, newer than the last, within reach while held and no farther than 50 m/s allows while flying;
+velocities are capped. Silence for 2 s, or a flight of 10 s, takes the thing back.
 
 No path from the other machine leaves the project (`net_path_problem`: absolute, UNC, drive letter, URL scheme,
 backslash, `..`, NUL). The welcome's scene and a spawn's prefab are checked before they are opened; spawn JSON is loaded

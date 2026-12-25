@@ -22,6 +22,9 @@ public:
     enum class Answer { Mine, Asked, Refused };
     virtual ~XrOwnership() = default;
     virtual Answer request(World& world, Entity thing) = 0;
+    // Asked at every step for a thing a grabber has in its hand. True: it is another player's now, and the grabber
+    // lets go where it is, without a throw.
+    virtual bool lost(World& /*world*/, Entity /*thing*/) { return false; }
 };
 
 struct XrInteractionContext {

@@ -6734,7 +6734,7 @@
        "doc": "Says something to every member."
       },
       {
-       "sig": "start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>",
+       "sig": "start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; grabReach?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>",
        "doc": "Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened."
       },
       {
@@ -6784,7 +6784,7 @@
        "doc": "Enters the first public lobby that fits, or makes one. Two who ask at once meet."
       },
       {
-       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: \"stop\" | \"continue\"; spectatorDelay?: number; dropSeconds?: number; migration?: \"off\" | \"known\" | \"full\" }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
+       "sig": "host(options?: { port?: number; address?: string; radius?: number; grabReach?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: \"stop\" | \"continue\"; spectatorDelay?: number; dropSeconds?: number; migration?: \"off\" | \"known\" | \"full\" }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
        "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode \"rollback\" or \"lockstep\" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, \"Games that run the same on every machine\"). migration (\"known\" or \"full\"; default network.migration of factoria.json) lets a player take this server's place when it leaves (netHost)."
       },
       {

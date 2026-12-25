@@ -292,6 +292,13 @@ explains (a client that delays all it sends looks like a slow connection, within
 the `physics.raycast` command and the shooter's own entities see the present. Somebody who had just stepped behind a
 wall can still be hit: that is the price of judging for the shooter, so keep it for what players aim at.
 
+## Headsets
+
+In a `replicate` session each player's headset drives only its own rig (`XROrigin` with `Networked`, given with
+`net.setOwner`), and a hand asks the server before it takes a networked `XRGrabbable`; while it holds it, the thing is
+that player's. `net.host`'s `grabReach` bounds how far from its own things a player may take one. A `rollback` or
+`lockstep` match has no headset. See docs/XR_INTERACTION.md, "Over the network".
+
 ## Remote calls
 
 A call has a name, JSON arguments and a receiver. Declare it on every machine that calls or handles it, which one script

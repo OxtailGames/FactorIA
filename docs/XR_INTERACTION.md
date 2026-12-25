@@ -160,6 +160,28 @@ runs on the fixed step from the recorded input, and snapshots and rewind restore
 
 ## Over the network
 
-A grab asks the session for the entity first (`Engine::set_xr_ownership`, an `XrOwnership`): `held` says it at once,
-nothing in the world changes until the answer is yes, and a refusal lets go. Without one set, as now in every game, the
-answer is always yes; the built-in network session does not set it yet.
+Each player has a rig of its own: an entity with `XROrigin` and `Networked`, its hands under it, given to that player
+with `net.setOwner`. A machine's headset, actions and hands drive only its own rig. A rig of another player (`Networked`
+with another owner, one not given to anybody yet included) grabs, teleports and walks nothing, and takes no head or hand
+pose.
+
+A thing to be handed around carries `XRGrabbable` and `Networked` (with `Transform.position` and `Transform.rotation`
+among its fields). In a `replicate` session a grab asks for it first: `held` says it at once, nothing in the world changes
+until the answer is yes, and a refusal lets go.
+
+- The server decides. It says yes when the thing is free, within reach of something the player owns (`grabReach` of
+  `net.host`, default 6 m, 0 for no limit) and not in a socket that is locked. A player may have 8 things at once.
+- While a player holds it, the thing is that player's (`Networked.owner`): the machine with the hand says where it is.
+  Thrown, it stays that player's until it comes to rest (5 s at most) and flies on without a jump; then it is again
+  whose it was.
+- A second player takes it out of the first one's hand if `secondHand` is `handOver` (the default), and the first hand
+  lets go (`onRelease`). With any other `secondHand` a held thing is refused to another player: two-hand steering and
+  scaling are for the two hands of one player.
+- A player who leaves lets go. What was its own follows `Networked.onOwnerLeft`; what it only held goes back to whose it
+  was. A connection that is lost lets go too. On a host migration the new server asks again for what is in its hands.
+- A game with its own `Engine::set_xr_ownership` keeps it, and the session does not touch it.
+
+Limits: only a grabbable that is carried is shared. A lever, a door, a wheel or anything climbed stays as each machine
+leaves it, and so does a grabbable without `Networked`. The server knows a client's rig where the server has it: a rig
+that moves by `XRLocomotion` on the client alone needs `grabReach` 0, or the server to move it too. A `rollback` or
+`lockstep` match has no headset (docs/XR.md, "Multiplayer").

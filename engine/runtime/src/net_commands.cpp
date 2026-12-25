@@ -411,6 +411,7 @@ Json net::host_session(Engine& engine, const Json& a) {
                      {"port",
                       "address",
                       "radius",
+                      "grabReach",
                       "maxPeers",
                       "kilobytesPerSecond",
                       "sendRate",
@@ -470,6 +471,8 @@ Json net::host_session(Engine& engine, const Json& a) {
     if (const net::ServerOptions* first = session.hosted_options()) options = *first;
     options.radius = object && a.contains("radius") ? static_cast<float>(number_arg(a, "radius", 1'000'000, "net.host"))
                                                     : options.radius;
+    if (object && a.contains("grabReach"))
+        options.grabReach = static_cast<float>(number_arg(a, "grabReach", 1'000'000, "net.host"));
     options.maxPeers = whole_arg(a, "maxPeers", options.maxPeers, 1, 256, "net.host");
     options.maxBytesPerSecond =
         static_cast<std::size_t>(whole_arg(a, "kilobytesPerSecond", static_cast<int>(options.maxBytesPerSecond / 1024u),
@@ -761,6 +764,7 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
                "port":{"type":"integer","minimum":0,"maximum":65535,"description":"UDP port; default 7777, 0 takes a free one."},
                "address":{"type":"string","description":"Address to listen on; default 127.0.0.1 (this machine only), \"*\" every address."},
                "radius":{"type":"number","minimum":0,"maximum":1000000,"description":"How far from a client's entities an entity with relevance distance still travels; 0 (default) is no limit, or the camera load radius of a streamed world."},
+               "grabReach":{"type":"number","minimum":0,"maximum":1000000,"description":"Replicate mode: how far (m) a grabbable may be from something a client owns for it to take it in an XR hand; 0 is no limit, default 6."},
                "maxPeers":{"type":"integer","minimum":1,"maximum":256,"description":"Clients at once; default 32."},
                "kilobytesPerSecond":{"type":"integer","minimum":1,"maximum":100000,"description":"State sent to each client at most; default 64."},
                "sendRate":{"type":"integer","minimum":1,"maximum":120,"description":"State packets per second at most; default 30."},

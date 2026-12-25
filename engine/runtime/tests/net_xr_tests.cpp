@@ -1,0 +1,459 @@
+// The headset in a networked game (docs/XR_INTERACTION.md, "Over the network"): a server and a client in one process over
+// the memory pair, each with a simulated headset and its own player's rig.
+#include <doctest.h>
+
+#include <cmath>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <memory>
+#include <string>
+
+#include "fa/core/features.h"
+#include "fa/core/fs.h"
+#include "fa/platform/net/transport.h"
+#include "fa/runtime/engine.h"
+#include "fa/runtime/replication.h"
+#include "fa/scene/components.h"
+#include "fa/scene/net_codec.h"
+#include "fa/scene/networked.h"
+#include "fa/scene/world.h"
+#include "fa/scene/xr_interaction.h"
+#include "fa/script/script.h"
+#include "../src/net_internal.h"
+#include "script_arena_env.h"
+
+namespace fa::net {
+struct ReplicationTestAccess {
+    static Replication::State& state(Replication& net) { return *net.s_; }
+};
+}  // namespace fa::net
+
+using namespace fa;
+using namespace fa::net;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+const Vec3 kAtBall{0.2f, 1.0f, -0.3f};  // where the right hand starts
+const Vec3 kAside{0.6f, 1.2f, -0.3f};
+
+// `traced`: predicted by its owner, with a script that notes where the head is at every step.
+std::string rig_of(const std::string& name, bool traced = false) {
+    return std::format(
+        R"({{"id":"{0}","components":{{"Transform":{{}},"XROrigin":{{}},"Networked":{{"relevance":"always"{1}}}{2}}},"children":[
+      {{"id":"{0}Head","components":{{"Transform":{{}},"Camera":{{"projection":"perspective"}}}}}},
+      {{"id":"{0}Right","components":{{"Transform":{{}},"XRTracked":{{"track":"rightHand"}},"XRGrabber":{{}}}}}},
+      {{"id":"{0}Left","components":{{"Transform":{{}},"XRTracked":{{"track":"leftHand"}},"XRGrabber":{{}}}}}}]}})",
+        name, traced ? R"(,"predict":true)" : "", traced ? R"(,"Script":{"path":"trace.js"})" : "");
+}
+
+// The head's place in the player's room, a number a step.
+const char* kTrace = R"JS(
+import { Behaviour, world } from "factoria";
+export default class Trace extends Behaviour {
+  onFixedUpdate() {
+    (this.trace ||= []).push(world.find(this.entity.id + "Head").transform.position.x);
+  }
+}
+)JS";
+
+std::string thing(const std::string& id, const std::string& position, const std::string& grabbable = "{}") {
+    return std::format(
+        R"({{"id":"{}","components":{{"Transform":{{"position":{}}},"Collider3D":{{"size":[0.2,0.2,0.2]}},
+      "RigidBody3D":{{"mass":1,"gravityScale":0,"linearDamping":2,"angularDamping":2}},"XRGrabbable":{},
+      "Networked":{{"fields":["Transform.position","Transform.rotation"],"relevance":"always"}}}}}})",
+        id, position, grabbable);
+}
+
+struct Node {
+    Engine engine;
+    Replication* net = nullptr;
+
+    World& world() { return engine.world(); }
+    Entity find(const std::string& id) {
+        const Entity e = world().find_by_id(id);
+        REQUIRE(e != kNullEntity);
+        return e;
+    }
+    Vec3 where(const std::string& id) { return world().world_position(find(id)); }
+    Entity held(const std::string& hand) { return std::as_const(world()).get<XRGrabber>(find(hand))->held; }
+    std::int32_t owner(const std::string& id) { return std::as_const(world()).get<Networked>(find(id))->owner; }
+    void call(const char* command, const Json& args) {
+        auto r = engine.commands().call(command, args);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+    }
+    // Moves a hand there over `steps` steps; its grip as given.
+    void move(const std::string& side, Vec3 to, int steps, int grip) {
+        const Json hand = Json::object({{"position", Json::array({to.x, to.y, to.z})}, {"grip", grip}});
+        call("xr.simulate",
+             Json{{"path", Json::array({Json::object({{"step", steps}, {"hands", Json::object({{side, hand}})}})})}});
+    }
+};
+
+// A project with two rigs and a server and a client of it, not connected yet.
+struct Machines {
+    stdfs::path dir = fs::make_temp_dir("fa_net_xr").value();
+    std::uint64_t now = 0;  // microseconds; a frame is one step of every engine
+    std::unique_ptr<Node> server, client;
+
+    explicit Machines(const std::string& grabbable = "{}", bool traced = false) {
+        put("trace.js", kTrace);
+        put("factoria.json", R"({"format":"factoria.project/1","name":"Hands","id":"com.example.nethands",
+              "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60}})");
+        put("main.scene.json", std::format(R"({{"format":"factoria.scene/1","entities":[{},{},{},{},
+              {{"id":"wall","components":{{"Transform":{{"position":[0,1,-2]}},"Networked":{{"relevance":"always"}}}}}}]}})",
+                                           rig_of("host"), rig_of("guest", traced), thing("ball", "[0.2,1,-0.3]", grabbable),
+                                           thing("rock", "[20,1,0]")));
+        server = start();
+        client = start();
+    }
+    ~Machines() {
+        std::error_code ec;
+        stdfs::remove_all(dir, ec);
+    }
+    void put(const std::string& rel, const std::string& text) const {
+        std::ofstream(dir / rel, std::ios::binary) << text;
+    }
+    std::unique_ptr<Node> start() {
+        auto node = std::make_unique<Node>();
+        EngineConfig config;
+        config.projectDir = dir.generic_string();
+        config.headless = true;
+        config.graphics = false;
+        config.hotReload = false;
+        config.jobThreads = "0";
+        std::string error;
+        REQUIRE_MESSAGE(node->engine.init(config, nullptr, &error), error);
+        node->net = &Replication::of(node->engine);
+        node->net->set_clock([this] { return now; });
+        return node;
+    }
+    void step(int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            now += 16'667;
+            server->engine.step(1);
+            if (client) client->engine.step(1);
+        }
+    }
+    template <class Done>
+    bool until(Done done, int cap = 600) {
+        for (int i = 0; i < cap; ++i) {
+            if (done()) return true;
+            step();
+        }
+        return done();
+    }
+    std::int32_t peer() { return static_cast<std::int32_t>(client->net->local_peer()); }
+};
+
+// A replicate session: the client's rig is its own, and both headsets are on with their hands at the ball.
+struct Pair : Machines {
+    explicit Pair(const std::string& grabbable = "{}", const ServerOptions& options = {}, bool traced = false)
+        : Machines(grabbable, traced) {
+        auto [a, b] = make_memory_pair();
+        REQUIRE(server->net->host(std::move(a), options));
+        REQUIRE(client->net->join(std::move(b)));
+        REQUIRE(until([&] { return client->net->joined(); }));
+        REQUIRE(server->net->set_owner(server->find("guest"), client->net->local_peer()));
+        REQUIRE(until([&] { return client->owner("guest") == peer(); }));
+        for (Node* node : {server.get(), client.get()}) put_on_headset(*node);
+        step(30);
+    }
+    static void put_on_headset(Node& node) {
+        node.call("xr.simulate", Json::parse(R"({"hands":{"right":{"position":[0.2,1,-0.3]},
+                                                          "left":{"position":[-0.2,1,-0.3]}}})"));
+    }
+};
+
+ServerOptions match_of(SessionMode mode) {
+    ServerOptions options;
+    options.match.mode = mode;
+    options.match.players = 2;
+    options.match.seed = 42;
+    return options;
+}
+
+Json match_info(Node& node) {
+    auto r = node.engine.commands().call("net.info", Json::object());
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    return r.result;
+}
+
+float apart(const Vec3& a, const Vec3& b) { return length(a - b); }
+
+}  // namespace
+
+TEST_CASE("net xr: each headset drives its own player's rig and no other") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    CHECK(server.world().net_peer() == 0);
+    CHECK(client.world().net_peer() == game.peer());
+
+    client.move("right", kAtBall, 5, 1);
+    game.step(30);
+    CHECK(client.held("guestRight") == client.find("ball"));
+    CHECK(client.held("hostRight") == kNullEntity);  // the other player's hand, seen here
+    CHECK(server.held("guestRight") == kNullEntity);
+    CHECK(server.held("hostRight") == kNullEntity);
+    CHECK(server.owner("ball") == game.peer());
+
+    // The server's hands are the host's alone.
+    const Vec3 before = server.where("guestLeft");
+    server.move("left", {-1.0f, 2.0f, 0.0f}, 5, 0);
+    game.step(10);
+    CHECK(apart(server.where("hostLeft"), {-1.0f, 2.0f, 0.0f}) < 0.01f);
+    CHECK(apart(server.where("guestLeft"), before) < 0.01f);
+}
+
+TEST_CASE("net xr: what a client holds is where its hand says, and flies on from it") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    client.move("right", kAtBall, 5, 1);
+    game.step(30);
+    REQUIRE(server.owner("ball") == game.peer());
+
+    client.move("right", kAside, 30, 1);
+    game.step(60);
+    CHECK(apart(client.where("ball"), kAside) < 0.05f);
+    CHECK(apart(server.where("ball"), kAside) < 0.05f);
+
+    // Thrown: the server follows the flight with no jump, and has the ball again when it stops.
+    client.move("right", {0.6f, 1.2f, -1.5f}, 15, 1);
+    game.step(15);
+    client.move("right", {0.6f, 1.2f, -1.5f}, 1, 0);
+    Vec3 last = server.where("ball");
+    float longest = 0, gone = 0;
+    for (int i = 0; i < 420; ++i) {
+        game.step();
+        const Vec3 at = server.where("ball");
+        longest = std::max(longest, apart(at, last));
+        gone += apart(at, last);
+        last = at;
+    }
+    CHECK(client.held("guestRight") == kNullEntity);
+    CHECK(gone > 0.5f);
+    CHECK(longest < 0.4f);
+    CHECK(server.owner("ball") == 0);
+    CHECK(apart(client.where("ball"), server.where("ball")) < 0.05f);
+}
+
+TEST_CASE("net xr: what is out of a player's reach, or is not to be taken, stays where it is") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    client.move("right", {20.0f, 1.0f, 0.0f}, 2, 0);
+    game.step(10);
+    client.move("right", {20.0f, 1.0f, 0.0f}, 1, 1);
+    game.step(60);
+    CHECK(server.owner("rock") == 0);
+    CHECK(client.held("guestRight") == kNullEntity);
+    CHECK(apart(server.where("rock"), {20.0f, 1.0f, 0.0f}) < 0.01f);
+
+    // A client that asks for what no hand may take: nothing changes, whatever it sends afterwards.
+    Replication::State& s = ReplicationTestAccess::state(*client.net);
+    const std::uint32_t netId = std::as_const(client.world()).get<Networked>(client.find("wall"))->netId;
+    for (const std::uint8_t kind : {std::uint8_t{0}, std::uint8_t{2}}) {
+        BitWriter out;
+        out.u8(static_cast<std::uint8_t>(Msg::Grab));
+        out.varuint(s.client->generation);
+        out.u8(kind);
+        out.varuint(netId);
+        if (kind == 2) out.flag(false);
+        REQUIRE(s.send(s.links.front(), s.client->server, out, Delivery::ReliableOrdered, kWorldChannel));
+    }
+    game.step(20);
+    CHECK(server.owner("wall") == 0);
+    CHECK(client.net->joined());
+}
+
+TEST_CASE("net xr: with no limit of reach, what is far is given too") {
+    ServerOptions options;
+    options.grabReach = 0;
+    Pair game("{}", options);
+    Node& client = *game.client;
+    client.move("right", {20.0f, 1.0f, 0.0f}, 2, 0);
+    game.step(10);
+    client.move("right", {20.0f, 1.0f, 0.0f}, 1, 1);
+    CHECK(game.until([&] { return game.server->owner("rock") == game.peer(); }, 60));
+}
+
+TEST_CASE("net xr: a second player takes a thing out of the first one's hand as the thing says") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    server.move("right", kAtBall, 2, 1);
+    game.step(30);
+    REQUIRE(server.held("hostRight") == server.find("ball"));
+    client.move("right", kAtBall, 2, 1);
+    game.step(40);
+    CHECK(client.held("guestRight") == client.find("ball"));
+    CHECK(server.held("hostRight") == kNullEntity);
+    CHECK(server.owner("ball") == game.peer());
+
+    // And back: the server takes it, and the client's hand lets go.
+    server.move("right", kAtBall, 2, 0);
+    game.step(10);
+    server.move("right", kAtBall, 2, 1);
+    game.step(40);
+    CHECK(server.held("hostRight") == server.find("ball"));
+    CHECK(client.held("guestRight") == kNullEntity);
+    CHECK(server.owner("ball") == 0);
+}
+
+TEST_CASE("net xr: a thing that no second hand may take stays with the first player") {
+    Pair game(R"({"secondHand":"none"})");
+    Node& server = *game.server;
+    Node& client = *game.client;
+    server.move("right", kAtBall, 2, 1);
+    game.step(30);
+    REQUIRE(server.held("hostRight") == server.find("ball"));
+    client.move("right", kAtBall, 2, 1);
+    game.step(60);
+    CHECK(client.held("guestRight") == kNullEntity);
+    CHECK(server.held("hostRight") == server.find("ball"));
+    CHECK(server.owner("ball") == 0);
+}
+
+TEST_CASE("net xr: a player who leaves lets go, and the thing is the server's again") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    client.move("right", kAtBall, 2, 1);
+    REQUIRE(game.until([&] { return server.owner("ball") == game.peer(); }, 60));
+    client.net->leave("left");
+    game.step(30);
+    CHECK(server.owner("ball") == 0);
+    CHECK(std::as_const(server.world()).get<Networked>(server.find("ball"))->remote == false);
+    CHECK(client.world().net_peer() == -1);
+    // The client goes on alone with both rigs its own.
+    CHECK_FALSE(network_elsewhere(client.world(), client.find("hostRight")));
+}
+
+TEST_CASE("net xr: a match is refused while a headset is on, and a headset while a match is on") {
+    ScriptArenaOn arena;
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
+        CAPTURE(static_cast<int>(mode));
+        Machines game;
+        Node& server = *game.server;
+        Pair::put_on_headset(server);
+        {
+            auto [a, b] = make_memory_pair();
+            const auto refused = server.net->host(std::move(a), match_of(mode));
+            REQUIRE_FALSE(refused);
+            CHECK(refused.error().message.find("no headset") != std::string::npos);
+            CHECK(refused.error().hint.find("xr.stop") != std::string::npos);
+        }
+        server.call("xr.stop", Json::object());
+        game.step(2);
+        auto [a, b] = make_memory_pair();
+        const auto hosted = server.net->host(std::move(a), match_of(mode));
+        REQUIRE_MESSAGE(hosted.ok(), (hosted ? std::string() : hosted.error().message));
+        // Still waiting for the second player, and already a match.
+        for (const char* command : {"xr.simulate", "xr.start"}) {
+            CAPTURE(command);
+            const auto r = server.engine.commands().call(command, Json::object());
+            REQUIRE_FALSE(r.ok);
+            CHECK(r.error.dump().find("no headset") != std::string::npos);
+        }
+        CHECK(server.engine.input().xr_tracking().state == xr::SessionState::Off);
+
+        // A player who joins with the headset on leaves with the reason.
+        Node& client = *game.client;
+        Pair::put_on_headset(client);
+        REQUIRE(client.net->join(std::move(b)));
+        CHECK(game.until([&] { return match_info(client).contains("disconnected"); }));
+        CHECK(match_info(client).value("disconnected", std::string()).find("no headset") != std::string::npos);
+    }
+}
+
+TEST_CASE("net xr: a match of a scene with rigs runs on screens, and a headset's state does not hold it") {
+    ScriptArenaOn arena;
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
+        CAPTURE(static_cast<int>(mode));
+        Machines game;
+        auto [a, b] = make_memory_pair();
+        REQUIRE(game.server->net->host(std::move(a), match_of(mode)));
+        REQUIRE(game.client->net->join(std::move(b)));
+        REQUIRE(game.until([&] { return game.server->net->match_running() && game.client->net->match_running(); }));
+        game.step(60);
+        // What a headset that is taken off reports: the match's clock is every machine's and goes on.
+        xr::Tracking away;
+        away.state = xr::SessionState::Visible;
+        game.client->engine.input().on_xr_tracking(away);
+        game.step();
+        CHECK(game.client->engine.scripts().user_time_scale() == 1.0);
+        const int before = match_info(*game.client)["match"].value("step", 0);
+        game.step(120);
+        for (Node* node : {game.server.get(), game.client.get()}) {
+            const Json info = match_info(*node);
+            INFO(info.dump());
+            CHECK_FALSE(info["match"].contains("desync"));
+        }
+        CHECK(match_info(*game.client)["match"].value("step", 0) >= before + 100);
+    }
+}
+
+TEST_CASE("net xr: a correction plays each step again with the head it had, and keeps what is held") {
+    ScriptArenaOn arena;
+    Pair game("{}", {}, true);
+    Node& server = *game.server;
+    Node& client = *game.client;
+    Conditions link;
+    link.delayMs = 80;
+    client.engine.net_hub().simulate(link, 3);
+    client.call("xr.simulate", Json::parse(R"({"position":[0,1.7,0]})"));
+    client.move("right", kAtBall, 5, 1);
+    game.step(120);
+    REQUIRE(client.held("guestRight") == client.find("ball"));
+    const auto trace = [&] {
+        auto r = client.engine.commands().call("script.eval",
+                                               Json{{"code", "world.find('guest').behaviour.trace"}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        return r.result["value"].get<std::vector<float>>();
+    };
+    const auto corrections = [&](const char* key) {
+        return match_info(client)["prediction"].value(key, 0);
+    };
+    const std::size_t from = trace().size() - 1;
+    const int before = corrections("corrections");
+
+    // The head and the hand walk a metre, a centimetre a step, while the server keeps moving the player.
+    client.call("xr.simulate", Json::parse(R"({"path":[{"step":100,"position":[1,1.7,0],
+        "hands":{"right":{"position":[1.2,1,-0.3],"grip":1}}}]})"));
+    for (int i = 0; i < 180; ++i) {
+        if (i % 20 == 10) server.world().get<Transform>(server.find("guest"))->position.z += 0.3f;
+        game.step();
+        CAPTURE(i);
+        REQUIRE(client.held("guestRight") == client.find("ball"));
+    }
+    CHECK(corrections("corrections") >= before + 3);
+    CHECK(corrections("stepsReplayed") > 20);
+
+    // A step played again with today's head would leave a run of steps at one place and a jump before it.
+    const std::vector<float> seen = trace();
+    REQUIRE(seen.size() > from + 100);
+    float longest = 0, back = 0;
+    int still = 0, stillest = 0;
+    for (std::size_t i = from + 1; i < seen.size(); ++i) {
+        const float step = seen[i] - seen[i - 1];
+        longest = std::max(longest, step);
+        back = std::min(back, step);
+        still = step == 0 && seen[i] > 0.001f && seen[i] < 0.999f ? still + 1 : 0;
+        stillest = std::max(stillest, still);
+    }
+    CHECK(longest < 0.04f);
+    CHECK(back > -0.001f);
+    CHECK(stillest <= 3);
+    CHECK(seen.back() == doctest::Approx(1.0f));
+    // The head and the hand are where the newest poses say, from the corrected place.
+    const Vec3 origin = client.where("guest");
+    CHECK(apart(client.where("guestHead"), origin + Vec3{1.0f, 1.7f, 0.0f}) < 0.01f);
+    CHECK(apart(client.where("guestRight"), origin + Vec3{1.2f, 1.0f, -0.3f}) < 0.01f);
+    game.step(60);
+    CHECK(client.held("guestRight") == client.find("ball"));
+    CHECK(server.owner("ball") == game.peer());
+    CHECK(apart(server.where("ball"), client.where("ball")) < 0.05f);
+}

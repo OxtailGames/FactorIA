@@ -18,6 +18,7 @@
 #include "fa/platform/xr_hands.h"
 #include "fa/platform/xr_types.h"
 #include "fa/scene/components.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_origin.h"
 #include "xr_hand_look.h"
@@ -857,7 +858,7 @@ std::vector<Entity> tracked_below(const World& world, Entity origin) {
         int depth = 0;
         bool under = false;
         for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p), ++depth) under = under || p == origin;
-        if (under) found.emplace_back(depth, e);
+        if (under && !network_elsewhere(world, e)) found.emplace_back(depth, e);
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
         return a.first != b.first ? a.first < b.first : a.second.bits() < b.second.bits();
@@ -1021,6 +1022,10 @@ void xr_draw_late(World& world, const xr::Tracking& tracking, const xr::FrameDat
 }
 
 Result<void> Engine::Impl::xr_start(bool waitForClick) {
+    // What the headset writes into the world is this machine's alone, and a match must be the same on every one.
+    if (netSession && netSession->in_match())
+        return Error{"a rollback or lockstep match has no headset: heads and hands are not among its players' inputs",
+                     "Call net.leave first, or play with mode \"replicate\" (docs/XR.md, \"Multiplayer\")."};
     if (xrPlay) {
         const xr::SessionState state = xrPlay->state();
         if (xrPlay->asking()) return {};  // the player is answering the browser

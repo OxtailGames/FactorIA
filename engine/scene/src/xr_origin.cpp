@@ -5,6 +5,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/follow_camera.h"
 #include "fa/scene/mesh_store.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_interaction.h"
 
@@ -42,9 +43,11 @@ Entity xr_active_origin(const World& world) {
     // Asked at every step with a headset: one XROrigin, the usual scene, is found without listing every entity.
     const std::vector<Entity> with = world.entities_with<XROrigin>();
     if (with.empty()) return kNullEntity;
-    if (with.size() == 1) return world.active_in_hierarchy(with.front()) ? with.front() : kNullEntity;
+    // In a network session another player's rig is not this machine's.
+    const auto mine = [&](Entity e) { return world.active_in_hierarchy(e) && !network_elsewhere(world, e); };
+    if (with.size() == 1) return mine(with.front()) ? with.front() : kNullEntity;
     for (Entity e : world.entities())  // two or more: the first in creation order
-        if (world.get<XROrigin>(e) && world.active_in_hierarchy(e)) return e;
+        if (world.get<XROrigin>(e) && mine(e)) return e;
     return kNullEntity;
 }
 
@@ -128,7 +131,9 @@ std::vector<XrOriginProblem> xr_origin_problems(const World& world) {
         const XROrigin* origin = world.get<XROrigin>(e);
         if (!origin) continue;
         const std::string id = world.id_of(e);
-        if (active != kNullEntity && e != active && world.active_in_hierarchy(e))
+        // Two networked rigs are two players': in a session each machine's headset drives its own.
+        const bool players = active != kNullEntity && world.get<Networked>(active) && world.get<Networked>(e);
+        if (active != kNullEntity && e != active && !players && world.active_in_hierarchy(e))
             out.push_back({id,
                            "a second XROrigin: the player stands at '" + world.id_of(active) + "' and this is not used",
                            "Keep one active XROrigin per scene; to move the player, move that entity's Transform."});

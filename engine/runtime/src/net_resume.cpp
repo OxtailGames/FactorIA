@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "fa/core/crypto.h"
+#include "net_grab.h"
 #include "net_internal.h"
 #include "net_match.h"
 
@@ -84,6 +85,7 @@ bool server_hold(State& s, std::uint32_t id) {
     FA_INFO("net", "peer {} lost its connection: its place is kept for {} s", id, away.peer.resume.seconds);
     const bool wasReturning = away.peer.resume.returning;
     server.away.insert_or_assign(id, std::move(away));
+    if (s.grab) s.grab->drop_peer(id, false);  // a hand that is not there holds nothing
     if (!wasReturning) s.emit({NetEvent::Type::Reconnecting, id, kNullEntity, 0, {}});
     return true;
 }

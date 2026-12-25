@@ -191,6 +191,14 @@ bool network_placed(World& world, Entity e) {
     return n && n->remote;
 }
 
+bool network_elsewhere(const World& world, Entity e) {
+    const std::int32_t self = world.net_peer();
+    if (self < 0) return false;
+    for (Entity p = e; p != kNullEntity && world.alive(p); p = world.parent(p))
+        if (const Networked* n = world.get<Networked>(p)) return n->owner >= 0 && n->owner != self;
+    return false;
+}
+
 NetRoster collect_net_roster(World& world) {
     NetRoster out;
     world.each<EntityInfo>([&](Entity e, EntityInfo& info) {

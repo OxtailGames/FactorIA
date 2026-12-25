@@ -1,4 +1,5 @@
 // A replication session: its links, its events and its remote calls (fa/runtime/replication.h).
+#include "net_grab.h"
 #include "net_internal.h"
 #include "net_match.h"
 #include "net_predict.h"
@@ -98,6 +99,12 @@ void Replication::State::teardown() {
     match.reset();
     noInput.reset();
     if (role == SessionRole::Client) client_release(*this);
+    if (grab) {
+        grab->reset();
+        if (game.xrOwnership == grab.get()) engine.set_xr_ownership(nullptr);  // a game's own stays
+        grab.reset();
+        world().set_net_peer(-1);
+    }
     if (server)
         for (auto& [id, entity] : server->entities)
             if (world().alive(entity.e))
@@ -127,6 +134,11 @@ const CallEntry* Replication::State::find_call(std::string_view name, Entity e, 
     if (const auto it = calls.find(name); it != calls.end()) return &it->second;
     if (script_call(*this, name, e, scratch)) return &scratch;
     return fallback.get();
+}
+
+void Replication::State::join_hands() {
+    grab = std::make_unique<NetGrab>(*this);
+    if (!game.xrOwnership) engine.set_xr_ownership(grab.get());
 }
 
 bool Replication::State::allow(Bucket& b, double perSecond) {
@@ -198,6 +210,13 @@ Error asked_twice() {
 }
 }  // namespace
 
+std::optional<Error> headset_forbids_match(const Engine::Impl& game) {
+    if (!game.xrPlay && game.input.xr_tracking().state == xr::SessionState::Off) return std::nullopt;
+    return Error{"a rollback or lockstep match has no headset: every machine runs it from the players' inputs alone, "
+                 "and heads and hands are not among them",
+                 "Call xr.stop first, or host with mode \"replicate\" (docs/XR.md, \"Multiplayer\")."};
+}
+
 namespace {
 
 // What a rollback or lockstep match needs of the options and of the game before it can be hosted.
@@ -209,6 +228,7 @@ Result<void> match_possible(const Engine::Impl& game, const MatchOptions& m) {
         return Error{"inputDelay is 0 to " + std::to_string(kMaxInputDelay) + " steps", "2 suits most games."};
     if (m.maxRollback < 1 || m.maxRollback > kMaxMatchRollback)
         return Error{"maxRollback is 1 to " + std::to_string(kMaxMatchRollback) + " steps", "8 suits most games."};
+    if (auto headset = headset_forbids_match(game)) return *headset;
     if (game.sceneFromJson || game.currentScene.empty())
         return Error{"a rollback or lockstep match starts from a scene file, and this world did not come from one",
                      "Load one with scene.load (or set startScene) before net.host."};
@@ -261,7 +281,12 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
         s.server->nextNetId = static_cast<std::uint32_t>(s.game.netRoster.ids.size()) + 1;
         s.role = SessionRole::Server;
         s.lastDisconnect.clear();
-        if (options.match.mode != SessionMode::Replicate) s.match = std::make_unique<NetMatch>(s, options.match);
+        if (options.match.mode != SessionMode::Replicate) {
+            s.match = std::make_unique<NetMatch>(s, options.match);
+        } else {
+            s.join_hands();
+            s.world().set_net_peer(static_cast<std::int32_t>(s.server->self));
+        }
     }
     return {};
 }
@@ -291,6 +316,7 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFa
         static_cast<std::uint32_t>(std::clamp(options.delay * 1000.0, 0.0, static_cast<double>(kMaxSpectatorDelayMs)));
     s.role = SessionRole::Client;
     s.lastDisconnect.clear();
+    s.join_hands();
     return {};
 }
 
@@ -551,7 +577,10 @@ void Replication::receive() {
 
 void Replication::before_step() {
     if (s_->match && s_->match->running()) return s_->match->before_step();
-    if (s_->role == SessionRole::Server) return server_input_step(*s_);
+    if (s_->role == SessionRole::Server) {
+        if (s_->grab) s_->grab->before_step();
+        return server_input_step(*s_);
+    }
     if (s_->role != SessionRole::Client) return;
     ++s_->tick;
     s_->processing = true;
@@ -564,13 +593,18 @@ void Replication::before_step() {
 
 void Replication::after_step() {
     if (s_->match && s_->match->running()) return;
-    if (s_->role == SessionRole::Client && s_->prediction) return s_->prediction->after_step();
+    if (s_->role == SessionRole::Client) {
+        if (s_->grab) s_->grab->after_step();
+        if (s_->prediction) s_->prediction->after_step();
+        return;
+    }
     if (s_->role != SessionRole::Server) return;
     ++s_->tick;
     s_->processing = true;
     s_->server->hits.record(s_->world(), s_->tick, s_->tick_rate());
     if (std::exchange(s_->hostDue, false))  // the first step as the server, after another one left
         s_->emit({NetEvent::Type::Host, s_->server->self, kNullEntity, 0, {}, {}, s_->leftHost});
+    if (s_->grab) s_->grab->after_step();
     server_tick(*s_);
     s_->processing = false;
     if (s_->leaving) s_->teardown();
@@ -644,6 +678,8 @@ bool Replication::match_steps(double /*dt*/, int steps) {
 }
 
 bool Replication::match_running() const { return s_->match && s_->match->running(); }
+
+bool Replication::in_match() const { return s_->match != nullptr; }
 
 bool Replication::holds_scene_change() const { return s_->match && s_->match->holds_scene_change(); }
 

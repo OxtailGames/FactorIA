@@ -5,6 +5,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/components_world.h"
 #include "fa/scene/components.h"
+#include "net_grab.h"
 #include "net_internal.h"
 #include "net_match.h"
 #include "net_predict.h"
@@ -89,6 +90,7 @@ void refuse(State& s, Peer& peer, const std::string& why,
 }  // namespace
 
 void release_ownership(State& s, std::uint32_t id) {
+    if (s.grab && id != 0) s.grab->drop_peer(id, true);
     std::vector<Entity> owned;
     s.world().each<Networked>([&](Entity e, Networked& n) {
         if (n.owner == static_cast<std::int32_t>(id)) owned.push_back(e);
@@ -1072,7 +1074,9 @@ void server_message(State& s, std::size_t link, PeerId from, std::span<const std
         return violation(s, *peer, "a message before the hello");
     }
     // In a match only inputs travel: a call, a view or an input of the other kind would run on this machine alone.
-    if (s.match && s.match->owns_scene() && (type == Msg::Call || type == Msg::View || type == Msg::Input)) return;
+    if (s.match && s.match->owns_scene() &&
+        (type == Msg::Call || type == Msg::View || type == Msg::Input || type == Msg::Grab))
+        return;
     switch (type) {
         case Msg::Ready: return on_ready(s, *peer, in);
         case Msg::Ack: return on_ack(s, *peer, in);
@@ -1085,6 +1089,9 @@ void server_message(State& s, std::size_t link, PeerId from, std::span<const std
             return;
         }
         case Msg::Call: return on_call(s, *peer, in);
+        case Msg::Grab:
+            if (s.grab && !s.grab->on_grab(*peer, in)) violation(s, *peer, "a grab that cannot be read");
+            return;
         case Msg::Input:
             if (!server_input(s, *peer, in)) violation(s, *peer, "input that cannot be read");
             return;
@@ -1309,6 +1316,7 @@ void server_tick(State& s) {
 
 void server_scene_loaded(State& s) {
     ServerState& server = *s.server;
+    if (s.grab) s.grab->reset();
     ++server.generation;
     server.entities.clear();
     server.byEntity.clear();

@@ -1,6 +1,7 @@
 // XRSocket: takes a thing that fits, moves it into place and keeps it until a hand does.
 #include <algorithm>
 
+#include "fa/scene/networked.h"
 #include "xr_interaction_common.h"
 
 namespace fa::xrkit {
@@ -139,6 +140,8 @@ void step_sockets(Frame& frame) {
         for (Entity thing : read.entities_with<XRGrabbable>()) {
             const float d = length(read.world_position(thing) - place);
             if (d > s.radius || !fits(read, s, socket, thing)) continue;
+            // Another machine says where it is (a session): that one's sockets take it.
+            if (const Networked* n = read.get<Networked>(thing); n && n->remote) continue;
             if (held_by_any(read, thing)) {
                 hovering = true;
                 continue;

@@ -11,6 +11,7 @@
 #include "fa/core/crypto.h"
 #include "fa/platform/net/address.h"
 #include "fa/runtime/internal/world_streamer.h"
+#include "net_grab.h"
 #include "net_internal.h"
 #include "net_match.h"
 #include "net_predict.h"
@@ -135,6 +136,7 @@ void write_list(BitWriter& out, const ServerState& server, const Estate* estate)
     out.varuint(estate->nextPeer);
     out.varuint(estate->nextNetId);
     out.f32(estate->options.radius);
+    out.f32(estate->options.grabReach);
     out.varuint(estate->options.maxBytesPerSecond);
     out.varuint(static_cast<std::uint64_t>(std::max(estate->options.maxPeers, 0)));
     out.varuint(static_cast<std::uint64_t>(std::max(estate->options.sendRate, 0)));
@@ -273,6 +275,9 @@ void take_over(State& s, ClaimedWay way) {
     s.role = SessionRole::Server;
     s.lastDisconnect.clear();
     s.listenPort = way.port;
+    // Its claims were a client's. What is in a hand here is asked for again, as the server, after the next step.
+    if (s.grab) s.grab->reset();
+    s.world().set_net_peer(static_cast<std::int32_t>(s.server->self));
     if (s.game.streamer) s.game.streamer->set_session({});
     RelayTransport* const relay = way.relay;
     if (auto added = s.add_link(std::move(way.transport)); !added) return s.lost(added.error().message);
@@ -373,6 +378,7 @@ void client_heirs(State& s, BitReader& in, bool& ok) {
         estate.nextPeer = static_cast<std::uint32_t>(bounded(0x3fffffffu));
         estate.nextNetId = static_cast<std::uint32_t>(bounded(0x3fffffffu));
         estate.options.radius = std::clamp(in.f32(), 0.0f, 1.0e6f);
+        estate.options.grabReach = std::clamp(in.f32(), 0.0f, 1.0e6f);
         estate.options.maxBytesPerSecond = static_cast<std::size_t>(std::max<std::uint64_t>(bounded(1u << 30), 1024u));
         estate.options.maxPeers = static_cast<int>(std::max<std::uint64_t>(bounded(256), 1));
         estate.options.sendRate = static_cast<int>(std::max<std::uint64_t>(bounded(120), 1));

@@ -7,6 +7,7 @@
 #include "fa/physics/nav.h"
 #include "fa/physics/physics.h"
 #include "fa/platform/input.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/screen_fx.h"
 #include "fa/scene/xr_origin.h"
 #include "xr_interaction_common.h"
@@ -271,6 +272,7 @@ void step_locomotion(Frame& frame) {
     for (Entity e : read.entities_with<XRLocomotion>()) {
         const XRLocomotion& other = *read.get<XRLocomotion>(e);
         if (e == origin && other.enabled && read.active_in_hierarchy(e)) continue;
+        if (network_elsewhere(read, e)) continue;  // its own machine moves it
         if (!other.blocked && !other.aiming && !other.aimValid && other.vignetteNow == 0.0f &&
             other.fallSpeed == 0.0f && other.climbing == kNullEntity)
             continue;

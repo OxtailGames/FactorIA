@@ -251,10 +251,16 @@ consent.
 ## Multiplayer
 
 The headset, its hands and its gaze are input of the player's own machine, like the keyboard: nothing of them is sent
-by itself. Only the local player's entity should carry an `XROrigin`. To show a player's head and hands to the others,
-copy what `XRTracked` writes into plain entities with a `Networked` component, whose `Transform` replicates. Fingers are
-not replicated: send what the others should see (the trigger and grip, a gesture) as script fields and animate the
-avatar's hands from them.
+by itself. Give each player a rig (`XROrigin` and `Networked` on its root) with `net.setOwner`: a machine's head, hands
+and actions drive only its own, and another player's rig is never the active one. To show a player's head and hands to
+the others, copy what `XRTracked` writes into plain entities with a `Networked` component, whose `Transform` replicates.
+Fingers are not replicated: send what the others should see (the trigger and grip, a gesture) as script fields and
+animate the avatar's hands from them. Passing things between players: docs/XR_INTERACTION.md, "Over the network".
+
+A `rollback` or `lockstep` match cannot have a headset: every machine runs every step from the players' inputs alone,
+and heads and hands are not among them. While a headset session is on, real or simulated, `net.host` of such a match is
+refused and a client that joins one leaves with the reason; while the engine is in one, `xr.start` and `xr.simulate` are
+refused. A scene with an `XROrigin` plays in a match on a screen, where nothing writes the rig.
 
 ## Testing without a headset
 

@@ -5,6 +5,7 @@
 #include "fa/core/det_math.h"
 #include "fa/physics/physics.h"
 #include "fa/platform/input.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/xr_origin.h"
 #include "xr_interaction_common.h"
 
@@ -137,7 +138,7 @@ Entity second_of(const World& world, Entity thing) {
     Entity found = kNullEntity;
     for (Entity e : world.entities_with<XRGrabber>()) {
         const XRGrabber& g = *world.get<XRGrabber>(e);
-        if (!holds(g, thing) || (grabber_flags(g) & kSecond) == 0) continue;
+        if (!holds(g, thing) || (grabber_flags(g) & kSecond) == 0 || network_elsewhere(world, e)) continue;
         if (found == kNullEntity || e.bits() < found.bits()) found = e;
     }
     return found;
@@ -539,7 +540,9 @@ Entity holder_of(const World& world, Entity thing, Entity except) {
     Entity found = kNullEntity;
     for (Entity e : world.entities_with<XRGrabber>()) {
         const XRGrabber& g = *world.get<XRGrabber>(e);
-        if (e == except || !holds(g, thing) || (grabber_flags(g) & kSecond) != 0) continue;
+        // Another player's hand is the session's to arbitrate (XrOwnership), not this machine's to take from.
+        if (e == except || !holds(g, thing) || (grabber_flags(g) & kSecond) != 0 || network_elsewhere(world, e))
+            continue;
         if (found == kNullEntity || e.bits() < found.bits()) found = e;
     }
     return found;
@@ -550,6 +553,8 @@ void step_grab(Frame& frame) {
     const World& read = world;
     if (!read.any<XRGrabber>()) return;
     std::vector<Entity> grabbers = read.entities_with<XRGrabber>();
+    // Another player's rig is left as its own machine says it is.
+    std::erase_if(grabbers, [&](Entity e) { return network_elsewhere(read, e); });
     std::sort(grabbers.begin(), grabbers.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });
     const auto off = [&](Entity e) { return !read.active_in_hierarchy(e) && !lost_pose(read, e); };
     // A hand the game switched off lets go where it is, without a throw.
@@ -590,6 +595,9 @@ void step_grab(Frame& frame) {
         // A hand whose pose is lost keeps its button too: nothing is dropped by a moment of no tracking.
         if (hand.present) m[kWasDown] = hand.down ? 1.0f : 0.0f;
         if (g.held != kNullEntity && !is_thing(world, g.held)) release(frame, grabber, g, m, false);
+        if (g.held != kNullEntity && (flags(m) & kAsking) == 0 && frame.ctx.ownership &&
+            frame.ctx.ownership->lost(world, g.held))
+            release(frame, grabber, g, m, false);
         if (g.drop || !g.enabled) {
             release(frame, grabber, g, m, false);
             g.drop = false;

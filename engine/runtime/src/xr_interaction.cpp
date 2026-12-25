@@ -4,6 +4,7 @@
 #include "fa/platform/input.h"
 #include "fa/platform/xr_hands.h"
 #include "fa/physics/physics.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/xr_origin.h"
 #include "xr_interaction_common.h"
 #include "xr_play.h"
@@ -216,7 +217,8 @@ void read_hands(Frame& frame) {
     std::sort(grabbers.begin(), grabbers.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });
     frame.hands.clear();
     for (Entity e : grabbers) {
-        if (!read.active_in_hierarchy(e)) continue;
+        // Another player's rig: this machine's headset, mouse and actions are not its hands.
+        if (!read.active_in_hierarchy(e) || network_elsewhere(read, e)) continue;
         frame.hands.emplace_back(e, hand_of(frame, e, *read.get<XRGrabber>(e)));
     }
 }
