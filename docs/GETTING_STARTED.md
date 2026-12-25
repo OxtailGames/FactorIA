@@ -278,6 +278,7 @@ Available templates:
 - `2d-empty`: an empty 2D scene with only a camera. Start from scratch.
 - `2d-platformer`: platforms with physics, coins, a score counter and a camera that follows the player.
 - `3d-empty`: an empty 3D scene with only a perspective camera.
+- `3d-racing`: a racing game: a short circuit, your car against three rivals, start lights, laps that cannot be cut, lap times and a saved record, keyboard, gamepad and touch (its README says where each thing is).
 - `retro-2d`: a 2D project with a console-like look: a 320x240 picture in whole pixels, a 16-colour palette and pixel-art sprites; a CRT screen is one line away (its README explains each setting).
 - `retro-3d`: a 3D project with the look of an early 3D console: a 320x240 picture, vertex snapping, affine textures, nearest filtering, 15-bit colour and linear fog.
 - `diorama`: a 3D scene seen from above at an angle with a narrow lens, tilt-shift blur, a sun with shadows that moves through the day and 2D sprites standing in it as billboards that cast shadows (its README explains each piece).
@@ -325,6 +326,7 @@ A window opens with the game. The controls are defined in `factoria.json`, under
 
 - `2d-empty`: nothing moves yet; the actions `move_left/right/up/down` (A, D, W, S or the arrows) and `action` are ready.
 - `2d-platformer`: A and D or the arrow keys to move; Space, W or the up arrow to jump.
+- `3d-racing`: W or the up arrow to accelerate, S or down to brake and reverse, A and D or the arrows to steer, Space for the handbrake, R back onto the road, Esc to pause.
 - `3d-empty`: nothing moves yet; the actions for W/S, A/D, E/Space and Q/LeftShift (`move_forward`, `move_back`, `move_left`, `move_right`, `move_up`, `move_down`) are ready.
 
 ## 4. Headless mode and screenshots
@@ -524,7 +526,7 @@ Keys and fixed values (`category`, `severity`) are in English, as in the example
 | Engine: scenes, JavaScript scripts, 2D and 3D rendering, physics (including one-way platforms and tilemaps), particles and screenshots | Works on Linux, Windows (Direct3D 11) and macOS (Metal). Text draws Latin, Greek, Cyrillic, Hebrew and Arabic with the built-in font, shaped and right to left where needed; other scripts need a font the game ships (`docs/TEXT.md`). Games can be translated into several languages (`docs/LOCALIZATION.md`). Audio has not been tested in the documentation environment |
 | `factoria` CLI: `new`, `templates`, `run`, `screenshot`, `test`, `validate`, `call`, `session`, `commands`, `api`, `mcp`, `ai`, `feedback`, `docs`, `export`, `setup` | Works on Linux, Windows and macOS |
 | `factoria editor` (visual editor) | Included in the desktop builds (`docs/EDITOR.md`). Needs a display. The ctest entries `editor_autotest_*` drive it end to end on Linux (under `xvfb-run`) and macOS |
-| Project templates (`factoria new`): `2d-empty`, `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d`, `diorama` | Works |
+| Project templates (`factoria new`): `2d-empty`, `2d-platformer`, `3d-empty`, `3d-racing`, `retro-2d`, `retro-3d`, `diorama` | Works |
 | MCP server for Claude Code and Codex (`factoria mcp`) | Works |
 | Built-in AI with an API key (`factoria ai`) | `doctor`, `providers` and `config` work. `ai run` needs an API key or an installed CLI (Claude Code or Codex) |
 | Exporting games (`factoria export`) | Linux tested (`--platform linux`); CI exports an Android game and builds its APK. Windows, macOS, Android and iOS: see `docs/EXPORTING.md` and `docs/MOBILE.md`. `--platform web` writes a browser build and the zip itch.io takes as an HTML5 game (`docs/EXPORTING.md`, "Web"); CI exports a template for the web and runs it in headless Chrome (Firefox, Safari and phone browsers untested) |

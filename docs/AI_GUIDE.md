@@ -14,7 +14,7 @@ Pages of this guide (the page name for `docs_read` is `ai-guide-<name>`; a headi
 - [tilemaps-generate](ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md): 9.8, generators.
 - [levels-from-pieces](ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md): `level.assemble`
 - [recipes-world](ai-guide/AI_GUIDE_RECIPES_WORLD.md): 9.9 to 9.18. 3D, saves, levels, particles.
-- [recipes-world-2](ai-guide/AI_GUIDE_RECIPES_WORLD_2.md): 9.19 to 9.21.2. Raycasts, glow, terrain.
+- [recipes-world-2](ai-guide/AI_GUIDE_RECIPES_WORLD_2.md): 9.19 to 9.21.4. Raycasts, terrain, vehicles.
 - [recipes-ui-assets](ai-guide/AI_GUIDE_RECIPES_UI_ASSETS.md): 9.22 to 9.25. Menus, art, sound.
 - [recipes-production](ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md): 9.26 to 9.34. 2D production, AI.
 - [checks](ai-guide/AI_GUIDE_CHECKS.md): 10 to 14. Tests, debugging, speed.

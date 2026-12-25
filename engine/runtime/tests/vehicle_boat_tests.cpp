@@ -114,6 +114,7 @@ struct BoatProject {
     }
     EngineConfig config(const std::string& jobThreads) const {
         EngineConfig c;
+        c.graphics = false;  // two engines are alive at once in some cases, and one per process may draw
         c.projectDir = dir.generic_string();
         c.headless = true;
         c.hotReload = false;

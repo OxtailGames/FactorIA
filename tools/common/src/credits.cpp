@@ -292,7 +292,8 @@ std::vector<LicenseFinding> check_asset_licenses(const Json& manifest, const std
                         "' is not an SPDX id, so tools cannot tell what it allows (write licenseId LicenseRef-<name> "
                         "when it is a licence of its own)",
                     fix_of(a, "LicenseRef-<name>"));
-        } else if (a.licenseId.empty() && !a.guessed.empty()) {
+        } else if (a.licenseId.empty() && a.guessed != a.licenseText) {
+            // (A text that is the id itself, as the engine's own generators write it, leaves nothing to guess.)
             add("warning", "unknownLicense", base + "/license",
                 "the licence text '" + a.licenseText + "' is probably " + a.guessed +
                     "; write it as licenseId so tools can read it",
