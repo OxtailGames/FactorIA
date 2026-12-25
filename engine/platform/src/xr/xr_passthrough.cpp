@@ -12,7 +12,24 @@ void add_passthrough_extensions(std::vector<std::string>& extensions) {
     extensions.emplace_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
 }
 
-void SessionPassthrough::create(const Runtime& rt, Info& info) {
+namespace {
+
+// The extension says that the runtime knows how, not that this headset has cameras to show: the system does.
+bool has_cameras(const Runtime& rt, XrSystemId system) {
+    if (std::find(rt.enabled.begin(), rt.enabled.end(), XR_FB_PASSTHROUGH_EXTENSION_NAME) == rt.enabled.end())
+        return false;
+    XrSystemPassthroughPropertiesFB cameras{XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES_FB, nullptr, 0};
+    XrSystemProperties properties{};
+    properties.type = XR_TYPE_SYSTEM_PROPERTIES;
+    properties.next = &cameras;
+    const XrResult r = rt.api.xrGetSystemProperties(rt.instance, system, &properties);
+    if (!succeeded(r)) FA_WARN("xr", "{}", rt.failure("xrGetSystemProperties", r).message);
+    return succeeded(r) && cameras.supportsPassthrough != 0;
+}
+
+}  // namespace
+
+void SessionPassthrough::create(const Runtime& rt, XrSystemId system, Info& info) {
     const auto mode = [&](const char* name) {
         return std::find(info.blendModes.begin(), info.blendModes.end(), name) != info.blendModes.end();
     };
@@ -21,7 +38,7 @@ void SessionPassthrough::create(const Runtime& rt, Info& info) {
     if (mode("alphaBlend")) {
         method_ = Method::AlphaBlend;
         info.passthrough = "alphaBlend";
-    } else if (std::find(rt.enabled.begin(), rt.enabled.end(), XR_FB_PASSTHROUGH_EXTENSION_NAME) != rt.enabled.end()) {
+    } else if (has_cameras(rt, system)) {
         method_ = Method::Layer;
         info.passthrough = "layer";
     } else if (mode("additive") && !mode("opaque")) {

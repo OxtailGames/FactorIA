@@ -517,6 +517,11 @@ void fill_system_chain(void* next) {
             if (g.enabled.count("XR_EXT_eye_gaze_interaction") == 0) violation("chain_without_extension:eye_gaze");
             eyes->supportsEyeGazeInteraction = option("eyeGaze", 1) != 0 ? 1 : 0;
             next = eyes->next;
+        } else if (type == XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES_FB) {
+            auto* cameras = static_cast<XrSystemPassthroughPropertiesFB*>(next);
+            if (g.enabled.count("XR_FB_passthrough") == 0) violation("chain_without_extension:passthrough");
+            cameras->supportsPassthrough = option("passthroughCameras", 1) != 0 ? 1 : 0;
+            next = const_cast<void*>(cameras->next);
         } else {
             violation("chain_unknown");
             return;

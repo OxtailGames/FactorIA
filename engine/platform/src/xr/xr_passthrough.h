@@ -16,7 +16,7 @@ void add_passthrough_extensions(std::vector<std::string>& extensions);
 class SessionPassthrough {
 public:
     // The session exists and `info.blendModes` is filled: says in info.passthrough how this headset sees through.
-    void create(const Runtime& rt, Info& info);
+    void create(const Runtime& rt, openxr::XrSystemId system, Info& info);
     // What xrEndFrame takes for a frame that is to show the real world (`on`), where `opaque` is what it takes else.
     openxr::XrEnvironmentBlendMode blend(openxr::XrEnvironmentBlendMode opaque, bool on) const;
     // The layer that goes under the game's for this frame, or null. Starts and pauses the cameras as `on` changes; a

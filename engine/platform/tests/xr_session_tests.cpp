@@ -887,6 +887,16 @@ TEST_CASE("xr session: showing the real world by a blend mode, else by the passt
         session.close();
         CHECK(std::string(fake.runtime.history()).find("passthrough destroyed\n") != std::string::npos);
     }
+    SUBCASE("the extension in a headset with no cameras to show is not a way to see through") {
+        fake.runtime.set("passthroughCameras", 0);
+        fake.runtime.extension("XR_FB_passthrough", 1);
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough.empty());
+        frames(true);
+        CHECK(fake.runtime.calls("xrCreatePassthroughFB") == 0);
+        CHECK(fake.runtime.calls("passthroughUnder") == 0);
+    }
     SUBCASE("a headset that cannot see through says so, and nothing changes") {
         REQUIRE(session.start(options).ok());
         session.poll();

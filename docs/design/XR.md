@@ -507,6 +507,6 @@ only in a frame that sees through (the headset can, and `XROrigin.background` is
   colour, and the projection layer says `BLEND_TEXTURE_SOURCE_ALPHA`.
 
 The session decides how once, and each frame whether: the blend mode `ALPHA_BLEND` if the runtime offers it, else
-an `XR_FB_passthrough` layer under the projection layer, created the first time it is needed and paused while it is
-not, else the mode `ADDITIVE` of a runtime that has no opaque one (clear glasses) (`xr_passthrough.cpp`). A browser composes an `immersive-ar` session by the layer's alpha itself.
+an `XR_FB_passthrough` layer (where the system says `supportsPassthrough`) under the projection layer, created the
+first time it is needed and paused while it is not, else the mode `ADDITIVE` of a runtime that has no opaque one (clear glasses) (`xr_passthrough.cpp`). A browser composes an `immersive-ar` session by the layer's alpha itself.
 

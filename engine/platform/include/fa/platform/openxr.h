@@ -621,6 +621,7 @@ using PFN_xrPerfSettingsSetPerformanceLevelEXT = XrResult(FA_XRAPI_PTR*)(XrSessi
 
 // XR_FB_passthrough: the cameras' picture as a layer under the game's, for runtimes with no see-through blend mode.
 inline constexpr const char* XR_FB_PASSTHROUGH_EXTENSION_NAME = "XR_FB_passthrough";
+inline constexpr XrStructureType XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES_FB = static_cast<XrStructureType>(1000118000);
 inline constexpr XrStructureType XR_TYPE_PASSTHROUGH_CREATE_INFO_FB = static_cast<XrStructureType>(1000118001);
 inline constexpr XrStructureType XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB = static_cast<XrStructureType>(1000118002);
 inline constexpr XrStructureType XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB = static_cast<XrStructureType>(1000118003);
@@ -637,6 +638,11 @@ using XrPassthroughLayerFB = struct XrPassthroughLayerFB_T*;
 using XrPassthroughFB = std::uint64_t;
 using XrPassthroughLayerFB = std::uint64_t;
 #endif
+struct XrSystemPassthroughPropertiesFB {  // chained to XrSystemProperties
+    XrStructureType type;
+    const void* next;
+    XrBool32 supportsPassthrough;
+};
 struct XrPassthroughCreateInfoFB {
     XrStructureType type;
     const void* next;
@@ -747,6 +753,7 @@ FA_XR_SIZE(XrSwapchainImageBaseHeader, 16, 8);
 FA_XR_SIZE(XrSwapchainImageAcquireInfo, 16, 8);
 FA_XR_SIZE(XrSwapchainImageWaitInfo, 24, 16);
 FA_XR_SIZE(XrSwapchainImageReleaseInfo, 16, 8);
+FA_XR_SIZE(XrSystemPassthroughPropertiesFB, 24, 12);
 FA_XR_SIZE(XrPassthroughCreateInfoFB, 24, 16);
 FA_XR_SIZE(XrPassthroughLayerCreateInfoFB, 40, 32);
 FA_XR_SIZE(XrCompositionLayerPassthroughFB, 40, 32);

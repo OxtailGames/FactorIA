@@ -441,7 +441,7 @@ private:
         if (Result<void> s = create_spaces(options.origin); !s) return s;
         input_.create(*rt_, session_, system->id, options, info_);
         apply_performance(*rt_, session_, options, info_);
-        passthrough_.create(*rt_, info_);
+        passthrough_.create(*rt_, system->id, info_);
         return binding_->session_created(*rt_, session_, system->views);
     }
 
