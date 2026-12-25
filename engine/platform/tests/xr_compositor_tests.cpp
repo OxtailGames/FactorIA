@@ -337,11 +337,12 @@ TEST_CASE("compositor: hands and pinches reach the frame, and a session or a pau
     CHECK(close(data.hands[1].grip.pose.position, Vec3{0.2f, 1, -0.3f}));
     CHECK(data.hands[0].source == xr::HandSource::None);
 
-    // The headset is taken off in the middle of it: nothing is held when it comes back.
+    // The headset is taken off in the middle of it: when it comes back the hand lets go, without a click (no ray).
     s.host->layer = compositor::LayerState::Paused;
     s.session.poll();
     s.host->layer = compositor::LayerState::Running;
     s.session.poll();
+    CHECK(s.frame().hands[1].pinch == xr::kPinchSystem);
     CHECK(s.frame().hands[1].source == xr::HandSource::None);
 
     // A session that ends in the middle of one leaves nothing for the next.

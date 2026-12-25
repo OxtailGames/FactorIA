@@ -342,7 +342,7 @@ still say what the hand does.
 
 - The joints of the hands come from the system once the player allows hand tracking, asked when a session starts in a
   game with `handsAsControllers` (the default) or with a `XRHand` in the scene that starts it. An export writes the text
-  that permission needs for those games and for one whose scripts name `XRHand` or call `game.xr.hand`. The joints' radii
+  that permission needs for those games and for one whose scripts name `XRHand` or call `game.xr.hand(side)`. The joints' radii
   are the engine's estimate. Refused, there are no joints and look and pinch still works; `xr.info` `inputProblem` says so.
 - The press is the system's pinch, never the joints: `trigger` is 1 while the system says the fingers are pinched, so
   one pinch is taken once. It needs no permission. The fist is still the grip, from the joints.
