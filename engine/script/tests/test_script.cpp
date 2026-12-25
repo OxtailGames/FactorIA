@@ -1674,6 +1674,7 @@ export default class Probe extends Behaviour {
   update(dt) {}
   onupdate(dt) {}
   onStrat() {}
+  onpress(by, pressed) {}
   fixedUpdate(dt) {}
   loadLevel(n) {}
   clickCell(x, y) {}
@@ -1689,6 +1690,7 @@ export default class Good extends Behaviour {
   onCollisionEnter(o, i) {} onCollisionExit(o) {} onTriggerEnter(o) {} onTriggerExit(o) {} onEvent(n, d, s) {}
   loadLevel(n) {} clickCell(x, y) {} updateHud() {} step() {}
   start(seconds) {} update(dt, extra) {}  // take arguments: methods of the game, not hooks
+  press() {} release() {} value() {} grab() {} hover() {} socket() {} teleport() {}  // not hooks without their `on`
 }
 )");
     REQUIRE(h.start());
@@ -1702,7 +1704,8 @@ export default class Good extends Behaviour {
                                                             {"'update()'", "'onUpdate()'"},
                                                             {"'onupdate()'", "'onUpdate()'"},
                                                             {"'onStrat()'", "'onStart()'"},
-                                                            {"'fixedUpdate()'", "'onFixedUpdate()'"}};
+                                                            {"'fixedUpdate()'", "'onFixedUpdate()'"},
+                                                            {"'onpress()'", "'onPress()'"}};
     for (auto [method, hook] : expected) {
         CAPTURE(method);
         int n = 0;
