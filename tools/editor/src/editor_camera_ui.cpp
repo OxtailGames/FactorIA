@@ -242,20 +242,24 @@ bool Editor::view_camera_place_game() {
     const std::string id = w.id_of(game);
     const std::string key = "view-camera-place:" + std::to_string(++viewCam_.placeEdits);
     const Json transform = Json::object(
-        {{"entity", id},
+        {{"id", id},
          {"component", "Transform"},
-         {"data", Json::object({{"position", Json::array({round4(position.x), round4(position.y), round4(position.z)})},
+         {"fields", Json::object({{"position", Json::array({round4(position.x), round4(position.y), round4(position.z)})},
                                 {"rotation", Json::array({round4(angles.x), round4(angles.y), round4(angles.z)})}})}});
+    // The lens is written only when the view shows another one: orthoSize 0 (the design resolution) stays 0 otherwise.
     Json lens = Json::object();
-    if (ortho)
-        lens["orthoSize"] = std::round(view.halfHeight * 1000.0) / 1000.0;
-    else
+    if (ortho) {
+        const double shown = view_camera_of_game(*r).halfHeight;
+        if (std::fabs(view.halfHeight - shown) > shown * 0.001)
+            lens["orthoSize"] = std::round(view.halfHeight * 1000.0) / 1000.0;
+    } else if (std::fabs(view.fov - camera.fov) > 0.001f) {
         lens["fov"] = round4(view.fov);
+    }
     std::string error;
     CommandResult moved = edit_command(key, "scene.set_component", transform, &error);
-    if (moved.ok)
+    if (moved.ok && !lens.empty())
         moved = edit_command(key, "scene.set_component",
-                             Json::object({{"entity", id}, {"component", "Camera"}, {"data", lens}}), &error);
+                             Json::object({{"id", id}, {"component", "Camera"}, {"fields", lens}}), &error);
     if (!moved.ok) {
         notify("The game's camera could not be moved: " + error, 2);
         return false;
