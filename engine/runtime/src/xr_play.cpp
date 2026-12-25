@@ -11,8 +11,10 @@
 #include "fa/core/command.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/core/web_host.h"
 #include "fa/platform/app.h"
 #include "fa/platform/input.h"
+#include "fa/platform/webxr.h"
 #include "fa/platform/xr_hands.h"
 #include "fa/platform/xr_types.h"
 #include "fa/scene/components.h"
@@ -651,6 +653,10 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
         input.on_xr_tracking(tracking_);
         return;
     }
+    if (waiting()) {
+        poll_session();
+        if (waiting()) return;  // no click yet: the game has heard of no headset
+    }
     xr::Tracking t = simulated_ ? sample_simulated(input, step, dt) : sample_session();
     apply_recentre(t);
     // Hands and gaze of this frame: what a tracked hand lacks is made from its joints, and everything the step reads is
@@ -676,6 +682,10 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
     input.on_xr_tracking(t);
     // A lost or broken session never comes back: it ends, now that the game has heard of it.
     if (t.state == xr::SessionState::Lost || t.state == xr::SessionState::Error) stopping_ = true;
+}
+
+void XrPlay::relabel(const std::string& buttonText) {
+    if (session_) session_->relabel(buttonText);
 }
 
 void XrPlay::haptics(const std::vector<HapticRequest>& requests) {
@@ -729,9 +739,12 @@ void XrPlay::idle(const std::vector<HapticRequest>& requests) {
 
 Json XrPlay::describe() const {
     Json out = Json::object({{"simulated", simulated_ != nullptr},
-                             {"state", std::string(xr::to_string(tracking_.state))},
+                             {"state", std::string(xr::to_string(state()))},
                              {"floorOrigin", tracking_.floorOrigin},
                              {"recentred", recentred_}});
+    if (waiting())
+        if (const std::optional<Error> why = session_->info().problem)
+            out["problem"] = Json::object({{"message", why->message}, {"hint", why->hint}});
     if (tracking_.boundsWidth > 0 && tracking_.boundsDepth > 0)
         out["bounds"] =
             Json::object({{"width", rounded(tracking_.boundsWidth)}, {"depth", rounded(tracking_.boundsDepth)}});
@@ -1007,14 +1020,19 @@ void xr_draw_late(World& world, const xr::Tracking& tracking, const xr::FrameDat
     }
 }
 
-Result<void> Engine::Impl::xr_start() {
+Result<void> Engine::Impl::xr_start(bool waitForClick) {
     if (xrPlay) {
         const xr::SessionState state = xrPlay->state();
-        if (!xrPlay->stopping() && state != xr::SessionState::Lost && state != xr::SessionState::Error) return {};
-        xrPlay.reset();       // ending, or the runtime went away: start again
-        xrOffPending = true;  // the game hears that the old one ended, even if the new one does not start
+        if (xrPlay->waiting()) {
+            xrPlay.reset();  // asked again, perhaps inside a click of the player's: the browser is asked again
+        } else {
+            if (!xrPlay->stopping() && state != xr::SessionState::Lost && state != xr::SessionState::Error) return {};
+            xrPlay.reset();       // ending, or the runtime went away: start again
+            xrOffPending = true;  // the game hears that the old one ended, even if the new one does not start
+        }
     }
     xr::SessionOptions options = xr_session_options();
+    options.page.buttonOnly = waitForClick;
     if (renderer && xrImagesApi) {
         if (!xrGraphics) xrGraphics = render::make_xr_graphics(*xrImagesApi);
         xrGraphics->attach(renderer.get());
@@ -1037,6 +1055,7 @@ Result<void> Engine::Impl::xr_start() {
 }
 
 std::optional<render::XrApi> Engine::Impl::xr_images_for(GpuBackend backend) const {
+    if (xr::web::page()) return std::nullopt;  // a browser's headset is drawn into its own framebuffer
     if (cfg.xrImagesApi) return cfg.xrImagesApi;
     if (!windowed || cfg.editorMode) return std::nullopt;
     return render::xr_api_of(backend);
@@ -1055,7 +1074,27 @@ xr::SessionOptions Engine::Impl::xr_session_options() const {
     options.refreshRate = static_cast<float>(project.xr.refreshRate);
     options.cpuLevel = project.xr.cpuLevel;
     options.gpuLevel = project.xr.gpuLevel;
+    if (xr::web::page()) {
+        const WebXrRules rules = web_xr_rules(project.raw);
+        options.page.augmented = rules.augmented;
+        options.page.buttonText = xr_button_text();
+        options.page.buttonColor = rules.buttonColor;
+        options.page.buttonBackground = rules.buttonBackground;
+        options.page.buttonCentre = rules.buttonCentre;
+        options.page.framebufferScale = rules.framebufferScale;
+        options.page.foveation = rules.foveation;
+        // The browser asks the player for the hands, so only a game that reads them does.
+        options.handTracking = project.xr.handsAsControllers || !world.entities_with<XRHand>().empty();
+    }
     return options;
+}
+
+std::string Engine::Impl::xr_button_text() const {
+    const WebXrRules rules = web_xr_rules(project.raw);
+    if (!rules.buttonKey.empty())
+        if (std::optional<std::string> translated = i18n.translate(rules.buttonKey)) return *translated;
+    if (!rules.buttonText.empty()) return rules.buttonText;
+    return rules.augmented ? "Enter AR" : "Enter VR";
 }
 
 void Engine::Impl::xr_prepare(GpuBackend backend, RendererDesc& desc) {
@@ -1102,7 +1141,7 @@ void Engine::Impl::xr_after_runtime() {
 void Engine::Impl::xr_frame_begin(double dt, int fixedSteps) {
     if (xrStartPending) {
         xrStartPending = false;
-        if (Result<void> started = xr_start(); !started) {
+        if (Result<void> started = xr_start(std::exchange(xrReturnButton, false)); !started) {
             if (project.xr.start == "required") {
                 FA_ERROR("xr", "this game needs a headset (factoria.json \"xr\": {{\"start\": \"required\"}}): {}",
                          started.error().to_string());
@@ -1117,7 +1156,13 @@ void Engine::Impl::xr_frame_begin(double dt, int fixedSteps) {
     if (std::exchange(xrOffPending, false) && !xrPlay) input.on_xr_tracking({});
     if (!xrPlay) return;
     xrPlay->frame_begin(input, fixedStep + static_cast<std::uint64_t>(std::max(fixedSteps, 0)), dt);
-    if (xrPlay->done()) xrPlay.reset();
+    if (xrPlay->waiting()) xrPlay->relabel(xr_button_text());
+    if (xrPlay->done()) {
+        // A browser's headset the player left: the page's button comes back in a game that starts there by itself.
+        if (xrPlay->closed_by_runtime() && project.xr.start != "off" && xr::web::page())
+            xrReturnButton = xrStartPending = true;
+        xrPlay.reset();
+    }
     xr_after_runtime();
 }
 

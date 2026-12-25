@@ -173,6 +173,8 @@ fa::GpuLaunchDecision vulkan_player_decision(const fa::EngineConfig& cfg, const 
 
 #include <cstdlib>
 
+#include "fa/platform/webxr.h"
+
 namespace {
 
 constexpr const char* kWebPack = "/game.pak";
@@ -275,6 +277,13 @@ bool web_place_allowed(const fa::Json& projectRaw) {
     return false;
 }
 
+bool web_has_xr_settings(const fa::Json& projectRaw) {
+    const auto exp = projectRaw.find("export");
+    if (exp == projectRaw.end() || !exp->is_object()) return false;
+    const auto web = exp->find("web");
+    return web != exp->end() && web->is_object() && web->contains("xr");
+}
+
 // The state of the start, which continues after the save folder is loaded from the browser's storage (asynchronous).
 fa::EngineConfig g_cfg;
 
@@ -349,6 +358,9 @@ int main() {
         if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_' && c != '.') c = '_';
     const stdfs::path saveDir = stdfs::path("/save") / id;
     fa::fs::set_user_dir(saveDir);
+    // A game with a headset (factoria.json "xr".start, export.web.xr): the window's graphics context is made on the
+    // headset's GPU from the start, so entering it loses nothing. Before start_game(), which makes the context.
+    if (proj->xr.start != "off" || web_has_xr_settings(proj->raw)) fa::xr::web::prepare_browser(true);
     fa::fs::restore_user_dir(saveDir, start_game);  // calls start_game() once the saves are loaded
     return 0;                                       // the runtime stays alive: the page runs the frames
 }

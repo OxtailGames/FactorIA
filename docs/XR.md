@@ -2,9 +2,9 @@
 
 The engine finds the OpenXR runtime of the machine, runs a headset session in the game's loop, moves the scene's
 camera with the player's head, draws the picture of each eye, reads the controllers, the hands and the eyes and, in a
-game window on Windows or Linux or in an [Android headset](#android-headsets), hands the pictures to the headset.
-Everything below has been run only against the simulated runtime of the engine's tests: never against a real runtime,
-and not yet verified on a headset.
+game window on Windows or Linux or in an [Android headset](#android-headsets), hands the pictures to the headset. A web
+export does the same in a browser's headset ("On the web"). Everything below has been run only against the simulated
+runtime and the fake browser of the engine's tests: never against a real runtime, and not yet verified on a headset.
 
 ## First steps
 
@@ -355,19 +355,77 @@ because they name code to load.
 
 ## What works where
 
-`simulated` means built and tested against the simulated runtime only. `not run` means built for that system and never
-run on it. `not built` means it does not exist.
+`simulated` means built and tested against the simulated runtime only, `fake browser` against the browser objects the
+tests make. `not run` means built for that system and never run on it. `not built` means it does not exist.
 
 | Function | Windows | Linux | macOS | Android headsets | Web |
 |---|---|---|---|---|---|
-| Find the runtime (`xr.info`) | simulated | simulated | simulated (`XR_RUNTIME_JSON` only; no maker ships a headset runtime for macOS) | not run (broker answers tested as data) | not built |
-| Session states, loss and restart | simulated | simulated | simulated | not run | not built |
-| Head and eye poses | simulated | simulated | simulated | not run | not built |
-| `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not run | not built |
+| Find the runtime (`xr.info`) | simulated | simulated | simulated (`XR_RUNTIME_JSON` only; no maker ships a headset runtime for macOS) | not run (broker answers tested as data) | fake browser |
+| Session states, loss and restart | simulated | simulated | simulated | not run | fake browser |
+| Head and eye poses | simulated | simulated | simulated | not run | fake browser |
+| `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not run | fake browser |
 | `xr.simulate` | built | built | built | not run | not run |
 | A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run |
-| Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not run (Vulkan, OpenGL ES) | not built |
-| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not run | not built |
+| Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not run (Vulkan, OpenGL ES) | not run |
+| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not run | fake browser (no gaze) |
+
+## On the web
+
+A web export plays in a browser's headset (WebXR) with the same commands, events, components and `xr.info` as above: no
+line of the game asks where it runs. It has been run against a fake of the browser's WebXR objects, never in a headset
+browser (the list below).
+
+A browser enters a headset only from a click. With `"xr": {"start": "auto"}`, or after `xr.start {}`, the page shows an
+"Enter VR" button, unless `xr.start` comes from a click of the player (a button of the game's own interface), which
+enters at once. While the page waits for the click, `xr.info` says the state is `off`, the game hears of no headset and
+`xr.stop {}` takes the button away. When the player leaves the session from the headset's menu, a game with `start`
+`"auto"` or `"required"` shows the button again. `"required"` ends the game only when the browser has already said at
+launch that it has no headset; otherwise it does what `"auto"` does.
+
+`export.web.xr` in `factoria.json` sets the page's part (all of it optional):
+
+```json
+"export": {"web": {"xr": {"mode": "vr", "framebufferScale": 1, "foveation": 0.5,
+  "button": {"text": "Play in VR", "key": "ui.enterVr", "color": "#ffffff", "background": "#000000c0",
+             "position": "center"}}}}
+```
+
+`key` is a key of the project's translations and follows the game's language; `text` shows when there is none.
+`framebufferScale` (0.25 to 2) trades sharpness for speed and `foveation` (0 to 1) takes resolution from the edges of
+each eye where the browser can. `"mode": "ar"` asks for an augmented session; the engine does not yet make the
+background see-through for it.
+
+No button appears where there is no headset, and `xr.start` fails saying why:
+
+| The reason | What to do |
+|---|---|
+| the page is not a secure context | serve it over `https`, or open it from `http://localhost` while you develop |
+| the browser has no WebXR | a headset's own browser, Chrome or Edge |
+| the frame the page is in does not allow the headset | `<iframe allow="xr-spatial-tracking; fullscreen">`, and no `Permissions-Policy` of the server that forbids it |
+| no immersive session on the device | connect the headset before the page loads, then reload |
+
+While a session runs, the headset gives the game its frames, and the window's stop. A headset taken off or a system
+menu over the game is `visible` or `waiting`, so `pauseUnfocused` holds the time; if the headset stops giving frames
+altogether, the page's own take over after a quarter of a second. The eyes are drawn in two passes.
+
+Controllers follow the browser's `xr-standard` mapping: trigger, squeeze (`grip`), touchpad, stick, the two face buttons
+(`primary`, `secondary`) and thumbrest; the browser keeps the menu button, and vibration ignores the frequency. Bare
+hands are asked for when `handsAsControllers` is on (the default) or the scene has an `XRHand` when the session starts.
+The browser gives 25 joints: the engine's `palm` is made up, half way along the middle finger's first bone. A pinch of a
+system that has only a gaze or a passing pointer is an aim that lives while pinched, with the trigger pulled. There is no
+eye gaze in a browser.
+
+The game asks for a graphics context that can go to the headset when `start` is not `"off"` or `export.web.xr` is there;
+a game that only calls `xr.start` from a script should have `"export": {"web": {"xr": {}}}`. A graphics context lost on
+the way to the headset leaves the session `lost`, and only reloading the page brings it back. A playable ad has no XR.
+
+Not yet verified on a headset (only the fake browser):
+
+- that the eyes' pictures reach the headset, the right way up, with the right depth and scale;
+- the controllers' buttons, sticks, poses and vibration, and the hands' joints, on real devices;
+- the headset's frame rate driving the game, and the pause when it is taken off;
+- the floor's height and the play area of `bounded-floor`;
+- phones and headsets whose move to the XR graphics adapter loses the context.
 
 ## Images in the headset
 

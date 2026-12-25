@@ -8,6 +8,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -56,8 +57,16 @@ public:
     bool paced() const { return paced_; }  // the headset's frames pace the loop
     bool done() const { return done_; }
     bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it
+    // A browser's session that waits for the player to click the page's button: nothing has started yet.
+    bool waiting() const { return !stopping_ && session_ && session_->pending(); }
+    void relabel(const std::string& buttonText);  // of that button, when the game's language changes
+    bool closed_by_runtime() const { return closedByRuntime_; }
+    // Where this frame's two eyes are drawn in a browser's headset; null for every other session.
+    const xr::PageLayer* page_layer() const {
+        return openFrame_ && data_.layer.framebuffer != 0 ? &data_.layer : nullptr;
+    }
 
-    xr::SessionState state() const { return tracking_.state; }
+    xr::SessionState state() const { return waiting() ? xr::SessionState::Off : tracking_.state; }
     const xr::FrameData& frame() const { return data_; }  // of this frame, for drawing
     // The head of this frame's headset frame, recentred, for drawing. Nothing for the simulated headset (the camera's
     // Transform is what is drawn), without a frame, or while the orientation is not valid.

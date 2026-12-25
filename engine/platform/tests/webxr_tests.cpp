@@ -1,0 +1,355 @@
+// The headset of a browser (fa/platform/webxr.h) with a page made here: what the glue writes (the frame and status that
+// platforms/web/webxr.test.mjs keeps in platforms/web/webxr_frame.fixture.json), what it means, the session's states,
+// and what a page can get wrong.
+#include <doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "fa/core/json.h"
+#include "fa/platform/webxr.h"
+#include "fa/platform/xr.h"
+
+using namespace fa;
+using namespace fa::xr;
+
+namespace {
+
+constexpr std::size_t kViewsAt = web::kHeadAt + web::kPoseSize;
+constexpr std::size_t kViewportAt = web::kPoseSize + 16;
+
+struct Fixture {
+    Json status;
+    std::vector<double> frame;
+};
+
+Fixture fixture() {
+    std::ifstream file("platforms/web/webxr_frame.fixture.json");
+    REQUIRE_MESSAGE(file.good(), "run the test from the repository's root");
+    const Json read = Json::parse(file);
+    Fixture out;
+    out.status = read.at("status");
+    out.frame.assign(web::kFrameSize, 0.0);
+    for (const Json& entry : read.at("frame")) out.frame.at(entry.at(0).get<std::size_t>()) = entry.at(1).get<double>();
+    return out;
+}
+
+struct FakePage final : web::Page {
+    Json said = fixture().status;
+    std::vector<double> numbers = fixture().frame;
+    Json asked;
+    std::vector<std::pair<int, double>> vibrated;
+    std::vector<std::string> labels;
+    int ended = 0;
+    bool silent = false;  // gives no frame
+
+    FakePage() { said["phase"] = "armed"; }
+    void request(const std::string& json) override {
+        asked = Json::parse(json);
+        said["id"] = asked["id"];
+    }
+    void end() override { ++ended; }
+    std::string status() override { return said.dump(); }
+    std::size_t frame(double* out, std::size_t capacity) override {
+        if (silent || capacity < numbers.size()) return 0;
+        std::copy(numbers.begin(), numbers.end(), out);
+        return numbers.size();
+    }
+    void haptic(int hand, double amplitude, double) override { vibrated.emplace_back(hand, amplitude); }
+    void relabel(const std::string& text) override { labels.push_back(text); }
+};
+
+struct Installed {
+    std::shared_ptr<FakePage> page = std::make_shared<FakePage>();
+    Installed() { web::set_page(page); }
+    ~Installed() { web::set_page(nullptr); }
+};
+
+// A source of a frame made by hand: its block's numbers.
+double* source_of(std::vector<double>& frame, std::size_t i) {
+    return frame.data() + web::kSourcesAt + i * web::kSourceSize;
+}
+constexpr std::size_t kButtonsAt = 4, kAxisAt = 4 + 2 * web::kMaxButtons, kGripAt = kAxisAt + 5,
+                      kAimAt = kGripAt + web::kPoseSize;
+
+void put_pose(double* at, double x, double y, double z) {
+    const double pose[web::kPoseSize] = {1, x, y, z, 0, 0, 0, 1};
+    std::copy(pose, pose + web::kPoseSize, at);
+}
+
+bool has(const ControllerState& c, Button button) { return (c.buttons & button_bit(button)) != 0; }
+
+}  // namespace
+
+TEST_CASE("webxr: the glue's frame is the engine's frame") {
+    const Fixture from = fixture();
+    FrameData data;
+    bool hands = false;
+    REQUIRE(web::decode_frame(from.frame.data(), from.frame.size(), data, hands));
+    CHECK(data.shouldRender);
+    CHECK(data.eyeCount == 2);
+    CHECK(data.head.positionValid);
+    CHECK(data.head.position.y == doctest::Approx(1.6));
+    CHECK(data.eyes[0].pose.position.x == doctest::Approx(-0.03125));
+    CHECK(data.eyes[1].pose.position.x == doctest::Approx(0.03125));
+    // The browser's projection matrices, back as the four angles they were made of.
+    CHECK(data.eyes[0].fov.left == doctest::Approx(-std::atan(1.0)).epsilon(0.0005));
+    CHECK(data.eyes[0].fov.right == doctest::Approx(std::atan(0.9)).epsilon(0.0005));
+    CHECK(data.eyes[0].fov.up == doctest::Approx(std::atan(1.1)).epsilon(0.0005));
+    CHECK(data.eyes[0].fov.down == doctest::Approx(-std::atan(1.2)).epsilon(0.0005));
+    CHECK(data.eyes[1].fov.left == doctest::Approx(-std::atan(0.9)).epsilon(0.0005));
+    CHECK(data.layer.framebuffer == 7);
+    CHECK(data.layer.width == 2048);
+    CHECK(data.layer.height == 1024);
+    CHECK(data.layer.eyes[0].x == 0);
+    CHECK(data.layer.eyes[1].x == 1024);
+    CHECK(data.layer.eyes[1].width == 1024);
+
+    const HandState& left = data.hands[0];
+    CHECK(left.source == HandSource::Controller);
+    CHECK(left.controls.trigger == doctest::Approx(0.75));
+    CHECK(left.controls.grip == doctest::Approx(0.5));
+    CHECK(left.controls.stick.x == doctest::Approx(0.5));
+    CHECK(left.controls.stick.y == doctest::Approx(1.0));  // the Gamepad API counts down as +1
+    CHECK(has(left.controls, Button::TriggerTouch));
+    CHECK(has(left.controls, Button::StickTouch));
+    CHECK_FALSE(has(left.controls, Button::StickClick));
+    CHECK(has(left.controls, Button::Primary));
+    CHECK(has(left.controls, Button::PrimaryTouch));
+    CHECK_FALSE(has(left.controls, Button::Secondary));
+    CHECK(left.grip.pose.position.x == doctest::Approx(-0.25));
+    CHECK(left.aim.pose.position.y == doctest::Approx(1.15));
+
+    const HandState& right = data.hands[1];
+    CHECK(hands);
+    CHECK(right.source == HandSource::Hand);
+    REQUIRE(right.joints.active);
+    // The browser's 25 joints after the palm, which is made half way along the middle finger's first bone.
+    CHECK(right.joints.joints[1].position.y == doctest::Approx(1.0));
+    CHECK(right.joints.joints[25].position.y == doctest::Approx(1.0 + 24.0 / 128.0));
+    CHECK(right.joints.joints[0].position.y == doctest::Approx(1.0 + 10.5 / 128.0));
+    CHECK(right.joints.joints[0].radius == doctest::Approx(1.0 / 128.0));
+    CHECK(right.aim.pose.position.x == doctest::Approx(0.2));
+}
+
+TEST_CASE("webxr: a pointer that lives while pinched is an aim that pulls the trigger") {
+    std::vector<double> frame(web::kFrameSize, 0.0);
+    frame[0] = web::kFrameVersion;
+    frame[7] = 2;
+    // Two pointers with no side: the first takes the right hand, the second the left.
+    for (std::size_t i = 0; i < 2; ++i) {
+        double* s = source_of(frame, i);
+        s[1] = static_cast<double>(web::RayMode::TransientPointer);
+        put_pose(s + kAimAt, static_cast<double>(i + 1), 0, 0);
+    }
+    FrameData data;
+    bool hands = false;
+    REQUIRE(web::decode_frame(frame.data(), frame.size(), data, hands));
+    CHECK_FALSE(hands);
+    CHECK(data.hands[1].source == HandSource::Controller);
+    CHECK(data.hands[1].aim.pose.position.x == doctest::Approx(1));
+    CHECK(data.hands[1].controls.trigger == 1.0f);
+    CHECK(data.hands[0].aim.pose.position.x == doctest::Approx(2));
+
+    // Over a controller the gaze gives the aim, and pulls its trigger only while it is pinched.
+    double* held = source_of(frame, 0);
+    held[0] = 2;  // right
+    held[1] = static_cast<double>(web::RayMode::TrackedPointer);
+    put_pose(held + kGripAt, 5, 0, 0);
+    put_pose(held + kAimAt, 5, 0, 0);
+    double* gaze = source_of(frame, 1);
+    gaze[0] = 2;
+    gaze[1] = static_cast<double>(web::RayMode::Gaze);
+    data = FrameData{};
+    REQUIRE(web::decode_frame(frame.data(), frame.size(), data, hands));
+    CHECK(data.hands[1].grip.pose.position.x == doctest::Approx(5));
+    CHECK(data.hands[1].aim.pose.position.x == doctest::Approx(2));
+    CHECK(data.hands[1].controls.trigger == 0.0f);
+    gaze[3] = 1;
+    gaze[kButtonsAt] = 1;
+    gaze[kButtonsAt + 1] = 3;
+    data = FrameData{};
+    REQUIRE(web::decode_frame(frame.data(), frame.size(), data, hands));
+    CHECK(data.hands[1].controls.trigger == 1.0f);
+    CHECK(data.hands[0].source == HandSource::None);
+}
+
+TEST_CASE("webxr: what a page can get wrong") {
+    const Fixture from = fixture();
+    FrameData data;
+    bool hands = false;
+    CHECK_FALSE(web::decode_frame(from.frame.data(), from.frame.size() - 1, data, hands));
+    CHECK_FALSE(web::decode_frame(nullptr, 0, data, hands));
+    std::vector<double> frame = from.frame;
+    frame[0] = 2;  // another version of the glue
+    CHECK_FALSE(web::decode_frame(frame.data(), frame.size(), data, hands));
+
+    const double wrong[] = {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), -1.0e300,
+                            1.0e300};
+    for (const double bad : wrong) {
+        CAPTURE(bad);
+        std::vector<double> all(web::kFrameSize, bad);
+        all[0] = web::kFrameVersion;
+        data = FrameData{};
+        REQUIRE(web::decode_frame(all.data(), all.size(), data, hands));
+        CHECK(data.layer.width >= 0);
+        CHECK(data.layer.width <= 16384);
+        CHECK(std::isfinite(data.head.position.x));
+        for (const Eye& eye : data.eyes) {
+            CHECK(std::isfinite(eye.fov.left));
+            CHECK(eye.fov.left < eye.fov.right);
+        }
+        for (const HandState& hand : data.hands) {
+            CHECK(hand.controls.trigger >= 0.0f);
+            CHECK(hand.controls.trigger <= 1.0f);
+            CHECK(std::isfinite(hand.aim.pose.position.x));
+        }
+    }
+    // A hand seen in part is a hand not seen.
+    frame = from.frame;
+    source_of(frame, 1)[kGripAt + 2 * web::kPoseSize + 3 * (web::kPoseSize + 1)] = 0;
+    data = FrameData{};
+    REQUIRE(web::decode_frame(frame.data(), frame.size(), data, hands));
+    CHECK_FALSE(data.hands[1].joints.active);
+    // One view (a phone held as a window): both eyes are it.
+    frame = from.frame;
+    frame[6] = 1;
+    data = FrameData{};
+    REQUIRE(web::decode_frame(frame.data(), frame.size(), data, hands));
+    CHECK(data.eyes[1].pose.position.x == data.eyes[0].pose.position.x);
+    CHECK(data.layer.eyes[1].x == data.layer.eyes[0].x);
+    CHECK(frame[kViewsAt + kViewportAt + 2] == 1024);
+}
+
+TEST_CASE("webxr: the session waits for the button, runs, loses the focus and ends") {
+    Installed here;
+    FakePage& page = *here.page;
+    Session session;
+    SessionOptions options;
+    options.page.buttonText = "Enter VR";
+    REQUIRE(session.start(options));
+    CHECK(session.pending());
+    CHECK(session.state() == SessionState::Off);
+    CHECK(page.asked["mode"] == "immersive-vr");
+    CHECK(page.asked["optional"] == Json::array({"local-floor", "hand-tracking"}));
+    CHECK(page.asked["wait"] == false);
+    CHECK(session.info().problem.has_value());
+    CHECK(session.info().source == "browser");
+    session.relabel("Entrar");
+    session.relabel("Entrar");
+    CHECK(page.labels == std::vector<std::string>{"Entrar"});
+    CHECK_FALSE(session.begin_frame());
+
+    page.said["phase"] = "running";
+    page.silent = true;
+    session.poll();
+    CHECK_FALSE(session.pending());
+    CHECK(session.state() == SessionState::Waiting);  // no frame yet
+    CHECK_FALSE(session.begin_frame());
+    page.silent = false;
+    {
+        Frame frame = session.begin_frame();
+        REQUIRE(frame);
+        CHECK(frame.data().layer.framebuffer == 7);
+    }
+    session.poll();
+    CHECK(session.state() == SessionState::Focused);
+    const Info info = session.info();
+    CHECK(info.runtimeName == "WebXR");
+    CHECK(info.handTracking);
+    CHECK(info.profiles[0] == "generic-trigger-squeeze-thumbstick");
+    CHECK(info.eyeWidth == 1024);
+    CHECK(info.floorOrigin);
+
+    session.haptic(Hand::Right, 0.5f, 0.1f);
+    CHECK(page.vibrated.size() == 1);
+    page.said["visibility"] = "visible-blurred";
+    session.poll();
+    CHECK(session.state() == SessionState::Visible);
+    session.haptic(Hand::Right, 0.5f, 0.1f);
+    CHECK(page.vibrated.size() == 1);  // a game without the focus vibrates nothing
+    page.said["visibility"] = "hidden";
+    session.poll();
+    CHECK(session.state() == SessionState::Waiting);
+
+    page.said["recentred"] = 1;
+    CHECK(session.poll().recentred);
+    page.said["phase"] = "ended";
+    page.said["closedByBrowser"] = true;
+    const PollResult last = session.poll();
+    CHECK(last.closedByRuntime);
+    CHECK(session.state() == SessionState::Off);
+    CHECK_FALSE(session.pending());
+}
+
+TEST_CASE("webxr: stop, a failed session, a lost context") {
+    Installed here;
+    FakePage& page = *here.page;
+    Session session;
+    SessionOptions options;
+    options.origin = OriginSpace::Stage;
+    options.handTracking = false;
+    options.page.augmented = true;
+    options.page.buttonOnly = true;
+    options.page.framebufferScale = 9.0f;
+    page.said["ar"] = "yes";
+    REQUIRE(session.start(options));
+    CHECK(page.asked["mode"] == "immersive-ar");
+    CHECK(page.asked["optional"] == Json::array({"local-floor", "bounded-floor"}));
+    CHECK(page.asked["wait"] == true);
+    CHECK(page.asked["scale"] == 2.0);
+    session.stop();  // it was only waiting for the click
+    CHECK(page.ended == 1);
+    session.poll();
+    CHECK(session.state() == SessionState::Off);
+    CHECK_FALSE(session.pending());
+
+    page.said["phase"] = "armed";
+    REQUIRE(session.start(options));
+    page.said["phase"] = "failed";
+    page.said["problem"] = "no reference space";
+    page.said["hint"] = "reload";
+    session.poll();
+    CHECK(session.state() == SessionState::Error);
+    CHECK(session.error().message == "no reference space");
+
+    page.said["phase"] = "armed";
+    page.said["problem"] = "";
+    REQUIRE(session.start(options));
+    page.said["phase"] = "running";
+    page.said["contextLost"] = true;
+    session.poll();
+    CHECK(session.state() == SessionState::Lost);
+    CHECK_FALSE(session.error().message.empty());
+}
+
+TEST_CASE("webxr: a page with no headset says what to do") {
+    for (const auto& [key, value, word] : {std::tuple<const char*, Json, const char*>{"secure", false, "https"},
+                                           {"api", false, "WebXR"},
+                                           {"policy", false, "xr-spatial-tracking"},
+                                           {"vr", "no", "immersive"}}) {
+        CAPTURE(key);
+        Installed here;
+        here.page->said["phase"] = "idle";
+        here.page->said[key] = value;
+        Session session;
+        const Result<void> started = session.start({});
+        REQUIRE_FALSE(started);
+        CHECK(started.error().to_string().find(word) != std::string::npos);
+        CHECK_FALSE(started.error().hint.empty());
+        CHECK(here.page->asked.is_null());
+        CHECK(probe({}).problem.has_value());
+    }
+    // A status that is not JSON, or has the wrong types, is no headset and no crash.
+    Installed here;
+    here.page->said = Json::parse(R"({"secure": "yes", "phase": 7, "width": "wide", "profiles": 3})");
+    Session session;
+    CHECK_FALSE(session.start({}));
+}

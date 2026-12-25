@@ -215,6 +215,20 @@ struct SteamExportSettings {
     bool operator==(const SteamExportSettings&) const = default;
 };
 
+// export.web.xr of factoria.json: the headset session of a web export (docs/XR.md, "On the web"). What is not set
+// keeps the player's own choice. The player reads it with fa::web_xr_rules (fa/core/web_host.h).
+struct WebXrExportSettings {
+    std::string mode;                        // "vr" (the default) or "ar"
+    std::string buttonText;                  // the words of the page's button ("Enter VR", or "Enter AR")
+    std::string buttonKey;                   // a key of the project's translations for them
+    std::string buttonColor;                 // CSS colour of its words
+    std::string buttonBackground;            // CSS colour behind them
+    std::string buttonPosition;              // "bottom" (the default) or "center"
+    std::optional<double> framebufferScale;  // 0.25 to 2: times the size the browser recommends
+    std::optional<double> foveation;         // 0 to 1: how much the edges of each eye lose
+    bool operator==(const WebXrExportSettings&) const = default;
+};
+
 // export.web of factoria.json: where a web export may run (docs/exporting/EXPORTING_WEB.md, "Where the game may run").
 struct WebExportSettings {
     // Hosts the player runs on, each an exact host ("example.com", "games.example.com:8080") or "*.example.com" (any
@@ -226,6 +240,7 @@ struct WebExportSettings {
     // Origins that may frame the page ("https://itch.io", "https://*.itch.zone"); written as the frame-ancestors of the
     // host headers the export generates. Empty (the default) = only the page's own origin ('self').
     std::vector<std::string> frameAncestors;
+    WebXrExportSettings xr;
     bool operator==(const WebExportSettings&) const = default;
 };
 

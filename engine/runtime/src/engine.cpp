@@ -887,6 +887,8 @@ void Engine::Impl::draw(double dt, bool settled) {
     ++drawCount;
     renderer->render_world(world, float(dt));
     renderer->end_frame();
+    if (xrPlay)  // a browser's headset is drawn into its page layer; a native one gets the images from the renderer
+        if (const xr::PageLayer* layer = xrPlay->page_layer()) renderer->present_layer(*layer);
     // HDR output (docs/RENDERING.md, "HDR output"): the window's swapchain follows SceneSettings.hdrOutput and the display the
     // window is on, before the swapchain of this frame is taken. The editor's window shows its own UI: it never switches.
     if (windowed && !gpu) {

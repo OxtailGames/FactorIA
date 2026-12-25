@@ -47,12 +47,21 @@ elseif(FA_PLATFORM STREQUAL "web")
     #   ALLOW_MEMORY_GROWTH            the pack and the assets live in memory; the heap grows as needed
     #   STACK_SIZE                     QuickJS and the layout code recurse deeper than the 64 KB default allows
     #   ENVIRONMENT=web                no node/worker glue
+    set(web_exports _main,_fa_web_save_restored,_fa_web_http_done,_fa_web_ws_ready,_fa_web_ime_event)
+    string(APPEND web_exports ,_emscripten_stack_get_current,__emscripten_stack_restore)
+    # The headsets of the browser (WebXR): platforms/web/webxr.js goes into the module's script, and calls fa_web_xr_frame
+    # once per frame of the headset. The playable profile has neither.
+    if(NOT FA_PLAYER_PROFILE STREQUAL "playable")
+        string(APPEND web_exports ,_fa_web_xr_frame)
+        target_link_options(factoria_player PRIVATE "SHELL:--pre-js ${FA_ROOT}/platforms/web/webxr.js")
+        set_property(TARGET factoria_player APPEND PROPERTY LINK_DEPENDS ${FA_ROOT}/platforms/web/webxr.js)
+    endif()
     target_link_options(factoria_player PRIVATE
         -sMODULARIZE=1 -sEXPORT_NAME=createFactoriaPlayer -sENVIRONMENT=web
         -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
         -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=2097152 -sINITIAL_MEMORY=67108864
         -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS -lidbfs.js
-        -sEXPORTED_FUNCTIONS=_main,_fa_web_save_restored,_fa_web_http_done,_fa_web_ws_ready,_fa_web_ime_event,_emscripten_stack_get_current,__emscripten_stack_restore
+        -sEXPORTED_FUNCTIONS=${web_exports}
         -sEXIT_RUNTIME=0)
     target_link_options(factoria_player PRIVATE "$<$<CONFIG:Debug>:-sASSERTIONS=1>")
     if(FA_WEB_SIZE)

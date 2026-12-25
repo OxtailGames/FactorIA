@@ -11,6 +11,7 @@
 #include "fa/core/log.h"
 #include "fa/platform/xr.h"
 #include "fa/platform/openxr.h"
+#include "fa/platform/webxr.h"
 #include "xr/xr_backend.h"
 #include "fa/platform/xr_binding.h"
 #include "xr/xr_discovery.h"
@@ -759,8 +760,22 @@ Result<void> Session::start(const SessionOptions& options) {
             return Error{"this headset session is already " + std::string(to_string(current)),
                          "stop() it and poll until it is off before you start it again"};
     }
-    backend_ = std::make_shared<OpenXrBackend>();
+    if (std::shared_ptr<web::Page> page = web::page()) {
+        backend_ = detail::make_web_backend(std::move(page));
+    } else {
+#if defined(__EMSCRIPTEN__)
+        return Error{"this web player has no headset support", "export with the full web player (platform web)"};
+#else
+        backend_ = std::make_shared<OpenXrBackend>();
+#endif
+    }
     return backend_->open(options);
+}
+
+bool Session::pending() const { return backend_ && backend_->pending(); }
+
+void Session::relabel(const std::string& buttonText) {
+    if (backend_) backend_->relabel(buttonText);
 }
 
 PollResult Session::poll() { return backend_ ? backend_->poll() : PollResult{}; }
@@ -806,6 +821,11 @@ void set_default_runtime_manifest(const std::filesystem::path& manifest) {
 }
 
 Info probe(const std::filesystem::path& runtimeManifest) {
+    if (std::shared_ptr<web::Page> page = web::page()) return web::probe(*page);
+#if defined(__EMSCRIPTEN__)
+    (void)runtimeManifest;
+    return {};
+#else
     std::lock_guard opening(registry().opening);
     {
         std::lock_guard lock(registry().mutex);
@@ -849,6 +869,7 @@ Info probe(const std::filesystem::path& runtimeManifest) {
         info.problem = types.error();
     rt.api.xrDestroySession(session);
     return info;
+#endif
 }
 
 }  // namespace fa::xr
