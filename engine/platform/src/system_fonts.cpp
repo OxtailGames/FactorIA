@@ -23,7 +23,8 @@ std::vector<SystemFont> system_font_candidates(SystemFontRole role) {
     if (role == SystemFontRole::Monospace)
         return {font("Consolas", L"consola.ttf", L"consolab.ttf"), font("Courier New", L"cour.ttf", L"courbd.ttf")};
     // Segoe UI Variable is one variable file (its default instance is drawn); the bold is Segoe UI's semibold.
-    return {font("Segoe UI Variable", L"SegUIVar.ttf", L"seguisb.ttf"), font("Segoe UI", L"segoeui.ttf", L"seguisb.ttf")};
+    return {font("Segoe UI Variable", L"SegUIVar.ttf", L"seguisb.ttf"),
+            font("Segoe UI", L"segoeui.ttf", L"seguisb.ttf")};
 }
 
 #elif defined(__APPLE__) && TARGET_OS_OSX

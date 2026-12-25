@@ -27,13 +27,12 @@ UiFont file_font(const std::filesystem::path& file) {
 
 // The embedded font with a Japanese, a Korean, a Thai and a Devanagari face behind it.
 const UiFont& world_font() {
-    static const UiFont font =
-        UiFont()
-            .with_fallback(file_font(data("NotoSansJP-Regular-subset.ttf")))
-            .with_fallback(file_font(data("NotoSansKR-Regular-subset.ttf")))
-            .with_fallback(file_font(data("NotoSansThai-Regular-subset.ttf")))
-            .with_fallback(file_font(std::filesystem::path(FA_RENDER_DATA_DIR) / ".." / ".." / "assets" / "fonts" /
-                                     "extra" / "Kalam-Regular.ttf"));
+    static const UiFont font = UiFont()
+                                   .with_fallback(file_font(data("NotoSansJP-Regular-subset.ttf")))
+                                   .with_fallback(file_font(data("NotoSansKR-Regular-subset.ttf")))
+                                   .with_fallback(file_font(data("NotoSansThai-Regular-subset.ttf")))
+                                   .with_fallback(file_font(std::filesystem::path(FA_RENDER_DATA_DIR) / ".." / ".." /
+                                                            "assets" / "fonts" / "extra" / "Kalam-Regular.ttf"));
     return font;
 }
 
@@ -76,8 +75,8 @@ void check_round_trip(const std::string& text, const UiTextLayout& l, bool oneDi
             CAPTURE(stop.byte);
             CHECK(on_boundary(text, stop.byte));
             if (s > line.firstStop) CHECK(stop.byte > l.stops()[s - 1].byte);
-            const bool lineEnd = stop.byte == line.byteEnd && i + 1 < l.lines().size() &&
-                                 l.lines()[i + 1].byteBegin == stop.byte;
+            const bool lineEnd =
+                stop.byte == line.byteEnd && i + 1 < l.lines().size() && l.lines()[i + 1].byteBegin == stop.byte;
             const UiCaret c = l.caret(stop.byte, lineEnd);
             CHECK(c.line == int(i));
             CHECK(c.x == doctest::Approx(stop.x));
@@ -112,8 +111,9 @@ TEST_CASE("text layout: caret and byte round trip in every script") {
     } cases[] = {
         {"latin", "Hello office, fi ffl AVA.", true},
         {"arabic and digits", "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7 123 \xD8\xA7\xD9\x84\xD9\x85 abc", false},
-        {"devanagari", "\xE0\xA4\xA8\xE0\xA4\xAE\xE0\xA4\xB8\xE0\xA5\x8D\xE0\xA4\xA4\xE0\xA5\x87 "
-                       "\xE0\xA4\x95\xE0\xA4\xBF\xE0\xA4\xA4\xE0\xA4\xBE\xE0\xA4\xAC",
+        {"devanagari",
+         "\xE0\xA4\xA8\xE0\xA4\xAE\xE0\xA4\xB8\xE0\xA5\x8D\xE0\xA4\xA4\xE0\xA5\x87 "
+         "\xE0\xA4\x95\xE0\xA4\xBF\xE0\xA4\xA4\xE0\xA4\xBE\xE0\xA4\xAC",
          true},
         {"thai", "\xE0\xB8\xAA\xE0\xB8\xA7\xE0\xB8\xB1\xE0\xB8\xAA\xE0\xB8\x94\xE0\xB8\xB5", true},
         {"cjk", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E\xE3\x81\xAE\xE6\x96\x87\xE7\xAB\xA0 \xED\x95\x9C\xEA\xB8\x80",
@@ -153,10 +153,10 @@ TEST_CASE("text layout: a grapheme is never cut by the caret") {
         for (const UiCaretStop& s : l.stops()) out.push_back(s.byte);
         return out;
     };
-    CHECK(stops("e\xCC\x81x") == std::vector<std::size_t>{0, 3, 4});             // e with a combining acute
+    CHECK(stops("e\xCC\x81x") == std::vector<std::size_t>{0, 3, 4});                     // e with a combining acute
     CHECK(stops("\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8") == std::vector<std::size_t>{0, 8});  // a flag
-    CHECK(stops("a\tb") == std::vector<std::size_t>{0, 1, 2, 3});                // a tab is one step
-    CHECK(stops("fi") == std::vector<std::size_t>{0, 1, 2});                     // a ligature still has two
+    CHECK(stops("a\tb") == std::vector<std::size_t>{0, 1, 2, 3});                        // a tab is one step
+    CHECK(stops("fi") == std::vector<std::size_t>{0, 1, 2});                             // a ligature still has two
     CHECK(stops("") == std::vector<std::size_t>{0});
     const UiTextLayout l = layout_text("e\xCC\x81x", style);
     CHECK(l.x_of(1) == l.x_of(0));  // inside a grapheme: its start
@@ -168,8 +168,8 @@ TEST_CASE("text layout: right to left text reads from the right") {
     const UiTextLayout l = layout_text(arabic, style_of(20.0f));
     REQUIRE(l.lines().size() == 1);
     CHECK(l.lines()[0].rtl);
-    CHECK(l.x_of(0) == doctest::Approx(l.width()));       // the first letter is at the right
-    CHECK(l.x_of(2) < l.x_of(0));                         // and the next one to its left
+    CHECK(l.x_of(0) == doctest::Approx(l.width()));  // the first letter is at the right
+    CHECK(l.x_of(2) < l.x_of(0));                    // and the next one to its left
     const std::vector<UiGrapheme>& g = l.graphemes();
     REQUIRE(g.size() == 8);
     CHECK(g[6].left < g[7].left);  // the digits read left to right, at the left end
@@ -183,7 +183,8 @@ TEST_CASE("text layout: right to left text reads from the right") {
     const UiTextLayout m = layout_text(mixed, style_of(20.0f));
     CHECK_FALSE(m.lines()[0].rtl);
     CHECK(m.selection(0, mixed.size()).size() == 1);
-    CHECK(m.selection(1, 5).size() == 2);  // "b " and the first Arabic letter, which stands at the far right of its word
+    CHECK(m.selection(1, 5).size() ==
+          2);  // "b " and the first Arabic letter, which stands at the far right of its word
 }
 
 TEST_CASE("text layout: selection rectangles cover the lines") {
@@ -326,9 +327,12 @@ TEST_CASE("text layout: a character no font has draws nothing and is reported") 
 
 TEST_CASE("text layout: hostile text and numbers") {
     const UiTextStyle style = style_of(14.0f);
-    for (const std::string& bad : {std::string("\xFF\xFE\x80" "abc\xC3"), std::string("\xE2\x80"),
-                                   std::string("a\0b", 3), std::string("\xED\xA0\x80\xF4\x90\x80\x80"),
-                                   std::string("\x01\x02\x7F\r\r"), std::string("\xE2\x80\xAE" "abc\xE2\x81\xA6")}) {
+    for (const std::string& bad : {std::string("\xFF\xFE\x80"
+                                               "abc\xC3"),
+                                   std::string("\xE2\x80"), std::string("a\0b", 3),
+                                   std::string("\xED\xA0\x80\xF4\x90\x80\x80"), std::string("\x01\x02\x7F\r\r"),
+                                   std::string("\xE2\x80\xAE"
+                                               "abc\xE2\x81\xA6")}) {
         for (const UiTextBox& box : {UiTextBox{}, wrapped(1.0f), elided(1.0f, UiTextElide::Middle)}) {
             const UiTextLayout l = layout_text(bad, style, box);
             REQUIRE_FALSE(l.lines().empty());
@@ -379,7 +383,8 @@ TEST_CASE("text layout: fonts from bytes, files and collections") {
     const std::size_t tables = std::size_t(font[4]) * 256 + font[5];
     for (std::size_t i = 0; i < tables; ++i) {
         std::uint8_t* at = &ttc[header + 12 + 16 * i + 8];
-        std::uint32_t offset = std::uint32_t(at[0]) << 24 | std::uint32_t(at[1]) << 16 | std::uint32_t(at[2]) << 8 | at[3];
+        std::uint32_t offset =
+            std::uint32_t(at[0]) << 24 | std::uint32_t(at[1]) << 16 | std::uint32_t(at[2]) << 8 | at[3];
         offset += std::uint32_t(header);
         for (int b = 0; b < 4; ++b) at[b] = std::uint8_t(offset >> (24 - 8 * b));
     }

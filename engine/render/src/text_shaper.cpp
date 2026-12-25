@@ -321,8 +321,7 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, float px, float 
             c.end = std::uint32_t(i + 1);
             c.g0 = std::uint32_t(pool.size());
             const int icon = attr_of(i).icon;
-            const float adv =
-                std::size_t(icon) < rich->iconAdvance.size() ? rich->iconAdvance[std::size_t(icon)] : px;
+            const float adv = std::size_t(icon) < rich->iconAdvance.size() ? rich->iconAdvance[std::size_t(icon)] : px;
             pool.push_back({nullptr, 0, adv, 0, 0, icon, false});
             c.g1 = std::uint32_t(pool.size());
             c.adv = adv;

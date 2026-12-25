@@ -174,8 +174,7 @@ GlyphInfo Fonts::glyph(FontFace* ff, int px, std::uint32_t gid, bool synthBold) 
         if (!im.pack(w, h, ax, ay)) return g;
     }
     ff->draw_glyph(&im.pixels[std::size_t(ay) * im.atlasSize + ax], w0, h, im.atlasSize, s, 0.0f, stbGid);
-    if (extraCols > 0)
-        embolden_bitmap(&im.pixels[std::size_t(ay) * im.atlasSize + ax], im.atlasSize, w0, w, h, extra);
+    if (extraCols > 0) embolden_bitmap(&im.pixels[std::size_t(ay) * im.atlasSize + ax], im.atlasSize, w0, w, h, extra);
     im.dirty = true;
     const float inv = 1.0f / float(im.atlasSize);
     g.empty = false;

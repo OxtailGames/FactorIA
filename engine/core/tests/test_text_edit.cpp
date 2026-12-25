@@ -200,4 +200,3 @@ TEST_CASE("text_edit cut and copy of the selection") {
     CHECK(s.text == "abef");
     CHECK(te::selected_text(s).empty());
 }
-

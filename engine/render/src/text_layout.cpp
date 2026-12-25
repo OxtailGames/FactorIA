@@ -657,8 +657,8 @@ std::shared_ptr<const UiTextLayout> UiTextCache::layout(std::string_view utf8, c
     append_raw(key_, style.lineHeight);
     append_raw(key_, box.width);
     append_raw(key_, box.maxLines);
-    const std::uint8_t flags[6] = {std::uint8_t(style.bold),  std::uint8_t(style.tabularFigures),
-                                   std::uint8_t(box.wrap),    std::uint8_t(box.elide),
+    const std::uint8_t flags[6] = {std::uint8_t(style.bold),    std::uint8_t(style.tabularFigures),
+                                   std::uint8_t(box.wrap),      std::uint8_t(box.elide),
                                    std::uint8_t(box.direction), std::uint8_t(box.align)};
     append_raw(key_, flags);
     key_.append(utf8.substr(0, UiTextLayout::kMaxTextBytes + 4));  // past the limit two texts draw the same

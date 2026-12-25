@@ -51,8 +51,8 @@ void UiGlyphAtlas::evict(std::uint64_t unusedSince) {
     for (std::size_t p = 0; p < pages_.size(); ++p) keep[p].assign(pages_[p].shelves.size(), 0);
     const auto shelf_of = [&](const Glyph& g) {
         const std::vector<Shelf>& shelves = pages_[std::size_t(g.page)].shelves;
-        const auto it = std::upper_bound(shelves.begin(), shelves.end(), g.y,
-                                         [](int y, const Shelf& s) { return y < s.y; });
+        const auto it =
+            std::upper_bound(shelves.begin(), shelves.end(), g.y, [](int y, const Shelf& s) { return y < s.y; });
         return std::size_t(it - shelves.begin()) - 1;
     };
     for (const auto& [key, g] : glyphs_)
@@ -166,9 +166,8 @@ const UiGlyphAtlas::Glyph* UiGlyphAtlas::glyph(const UiGlyph& g, float size, int
         const int cellW = std::min(int(w) + 1, options_.pageSize - made.x);
         const int cellH = std::min(int(h) + 1, options_.pageSize - made.y);
         for (int row = 0; row < cellH; ++row) {
-            std::uint8_t* out = &page.rgba[(std::size_t(made.y + row) * std::size_t(options_.pageSize) +
-                                            std::size_t(made.x)) *
-                                           4];
+            std::uint8_t* out =
+                &page.rgba[(std::size_t(made.y + row) * std::size_t(options_.pageSize) + std::size_t(made.x)) * 4];
             for (int col = 0; col < cellW; ++col)
                 out[col * 4 + 3] = row < h && col < w ? scratch_[std::size_t(row) * std::size_t(w) + std::size_t(col)]
                                                       : std::uint8_t(0);
@@ -183,8 +182,8 @@ const UiGlyphAtlas::Glyph* UiGlyphAtlas::glyph(const UiGlyph& g, float size, int
     return &glyphs_.emplace(key, made).first->second;
 }
 
-void UiGlyphAtlas::add(const UiTextLayout& layout, float x, float y, std::uint32_t color,
-                       std::vector<UiGlyphQuad>& out, const std::vector<UiColorSpan>* spans, const Rect* clip) {
+void UiGlyphAtlas::add(const UiTextLayout& layout, float x, float y, std::uint32_t color, std::vector<UiGlyphQuad>& out,
+                       const std::vector<UiColorSpan>* spans, const Rect* clip) {
     if (!std::isfinite(x) || !std::isfinite(y)) return;
     const int phases = options_.subpixelPhases;
     const float size = layout.size();

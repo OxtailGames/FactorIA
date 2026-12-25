@@ -56,7 +56,7 @@ public:
 
     // "builtin" for the embedded font, else the name or file name of the first face.
     const std::string& name() const;
-    bool embedded() const;  // the first face is the embedded DejaVu Sans
+    bool embedded() const;                     // the first face is the embedded DejaVu Sans
     bool has_glyph(char32_t codePoint) const;  // some face of the chain draws it
     UiFontMetrics metrics(float size) const;   // of the first face
     std::uint64_t id() const;                  // two fonts with one id draw the same: what a cache keys on
@@ -122,7 +122,7 @@ struct UiTextLine {
     std::uint32_t byteBegin = 0, byteEnd = 0;  // the text on the line (the spaces a wrap swallowed are on no line)
     float x = 0, top = 0;                      // where the line starts
     float width = 0, height = 0;
-    float baseline = 0;  // from `top` down
+    float baseline = 0;                                  // from `top` down
     std::uint32_t firstGlyph = 0, glyphCount = 0;        // left to right on screen
     std::uint32_t firstGrapheme = 0, graphemeCount = 0;  // in the order of the text
     std::uint32_t firstStop = 0, stopCount = 0;          // in the order of the text, bytes ascending
@@ -153,7 +153,7 @@ public:
     // Bytes or lines past a limit were left out: more than kMaxTextBytes, or than maxLines without an elide.
     bool truncated() const { return truncated_; }
     const std::vector<char32_t>& missing() const { return missing_; }  // characters no font has: drawn as nothing
-    float size() const { return size_; }                             // pixels per em, as used
+    float size() const { return size_; }                               // pixels per em, as used
 
     // The caret before the character at `byte`. A byte inside a grapheme counts as its start, one past the end as the end.
     // Where a line wrapped without a space, `lineEnd` picks the end of the upper line instead of the start of the lower.
@@ -195,7 +195,8 @@ class UiTextCache {
 public:
     explicit UiTextCache(std::size_t maxEntries = 8192, std::size_t maxBytes = std::size_t(32) << 20);
 
-    std::shared_ptr<const UiTextLayout> layout(std::string_view utf8, const UiTextStyle& style, const UiTextBox& box = {});
+    std::shared_ptr<const UiTextLayout> layout(std::string_view utf8, const UiTextStyle& style,
+                                               const UiTextBox& box = {});
     // Once per frame: when the cache is over a limit, what the last frame did not use is forgotten.
     void begin_frame();
     void clear();
