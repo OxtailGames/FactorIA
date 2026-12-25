@@ -65,7 +65,8 @@ struct Rig {
     int mainDatagrams = 0, sideDatagrams = 0;
     std::size_t largestSide = 0;
     bool sideDown = false;
-    int sideLoss = 0;  // percent
+    bool toClientDown = false;  // the channel, one way only
+    int sideLoss = 0;           // percent
     u64 roll = 1;
     std::vector<std::string> atServer, atClient;
     PeerId peer = 0;
@@ -77,7 +78,8 @@ struct Rig {
             ++mainDatagrams;
             return true;
         });
-        side.set_intercept([this](const Address&, const Address&, std::vector<u8>& data) {
+        side.set_intercept([this](const Address&, const Address& to, std::vector<u8>& data) {
+            if (toClientDown && to.host() == "10.1.0.2") return false;
             ++sideDatagrams;
             largestSide = std::max(largestSide, data.size());
             roll = roll * 6364136223846793005ull + 1442695040888963407ull;
@@ -240,11 +242,30 @@ TEST_CASE("rtc: a channel that was quiet for a while carries again") {
     }
     CHECK_FALSE(rig.carrying());
     rig.sideDown = false;
-    for (int i = 0; i < 600; ++i) {
+    for (int i = 0; i < 1200; ++i) {
         if (i % 10 == 0) rig.say(said++);
         rig.step();
     }
     CHECK(rig.carrying());
+    rig.check_all(said);
+    CHECK(rig.disconnects == 0);
+}
+
+TEST_CASE("rtc: a channel that delivers one way only leaves the datagrams to the socket") {
+    Rig rig(true, true);
+    rig.step(100);
+    REQUIRE(rig.carrying());
+    int said = 0;
+    rig.toClientDown = true;
+    std::size_t late = 0;  // the most the client was behind once the server had time to notice
+    for (int i = 0; i < 2500; ++i) {
+        if (i % 10 == 0) rig.say(said++);
+        rig.step();
+        if (i > 400) late = std::max(late, static_cast<std::size_t>(said) - rig.atClient.size());
+    }
+    CHECK(late <= 2);
+    CHECK_FALSE(rig.carrying());
+    rig.step(50);
     rig.check_all(said);
     CHECK(rig.disconnects == 0);
 }
@@ -298,7 +319,7 @@ TEST_CASE("rtc: the addresses of a path leave room for what the STUN servers wil
     REQUIRE(request);
     rtc::StunWriter answer(rtc::kStunBindingSuccess, request->transaction);
     answer.xor_mapped(at("198.51.100.7", 4444));
-    CHECK(path->input_udp(at("10.9.9.9", 3478), answer.finish({}), now));
+    CHECK(path->input_udp(at("10.9.9.9", 3478), answer.finish({}), now) == rtc::UdpInput::Mine);
     std::size_t told = 0;
     bool mapped = false;
     rtc::Bytes bytes;
@@ -369,6 +390,33 @@ TEST_CASE("rtc: a server on UDP shares its port with the channel") {
     CHECK(server->stats(peer)->dataChannel);
     CHECK(client->stats(1)->dataChannel);
     CHECK(channel > 5);
+
+    // Somebody else sends what looks like DTLS from the client's address, far over the limit of a peer. The channel
+    // goes on carrying: datagrams that prove to be nobody's do not spend what the player's may.
+    const PeerStats before = *client->stats(1);
+    std::vector<u8> forged(60, 0);
+    const u8 header[] = {23, 0xfe, 0xfd, 0, 1, 0, 0, 0x10, 0, 0, 0, 0, 47};
+    std::copy(std::begin(header), std::end(header), forged.begin());
+    int received = 0;
+    const int said = 300;
+    for (int i = 0; i < said; ++i) {
+        now += 10'000;
+        for (int k = 0; k < 200; ++k)
+            net.inject(at("10.0.0.2", 7000), at("10.0.0.1", 1000), k % 2 ? forged : std::vector<u8>{40});
+        SendOptions options;
+        options.delivery = Delivery::Unreliable;
+        CHECK(client->send(1, std::vector<u8>{1, 2, 3}, options).ok());
+        client->update(now);
+        server->update(now);
+        Event e;
+        while (server->poll(e))
+            if (e.type == Event::Type::Message) ++received;
+        while (client->poll(e)) {
+        }
+    }
+    CHECK(received >= said - 2);
+    CHECK(client->stats(1)->packetsLost <= before.packetsLost + 2);
+    CHECK(server->stats(peer)->dataChannel);
 }
 
 TEST_CASE("rtc: the signalling format") {

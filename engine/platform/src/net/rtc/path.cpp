@@ -133,20 +133,24 @@ public:
         return true;
     }
 
-    bool input_udp(const Address& from, ByteView datagram, std::uint64_t nowUs) override {
-        if (datagram.empty()) return false;
+    bool likely_udp(ByteView datagram) const override {
+        return is_stun(datagram) || (dtls_ && dtls_->next_in_line(datagram));
+    }
+
+    UdpInput input_udp(const Address& from, ByteView datagram, std::uint64_t nowUs) override {
+        if (datagram.empty()) return UdpInput::NotMine;
         if (is_stun(datagram)) {
-            if (gathered(from, datagram)) return true;
-            if (!ice_) return false;
+            if (gathered(from, datagram)) return UdpInput::Mine;
+            if (!ice_) return UdpInput::NotMine;
             std::vector<Outgoing> out;
             const bool ours = ice_->input(from, datagram, nowUs, out);
             send_ice(out);
-            return ours;
+            return ours ? UdpInput::Mine : UdpInput::NotMine;
         }
         // DTLS (RFC 7983), only from an address ICE has authenticated.
-        if (datagram[0] < 20 || datagram[0] > 63 || !ice_ || !ice_->knows(from)) return false;
+        if (datagram[0] < 20 || datagram[0] > 63 || !ice_ || !ice_->knows(from)) return UdpInput::NotMine;
         std::vector<Bytes> records, data;
-        dtls_->input(datagram, nowUs, records, data);
+        const bool authentic = dtls_->input(datagram, nowUs, records, data);
         send_records(records, &from);
         if (dtls_->connected()) associate(nowUs);
         for (const Bytes& packet : data) {
@@ -160,7 +164,7 @@ public:
             }
         }
         note_open(nowUs);
-        return true;
+        return authentic ? UdpInput::Mine : UdpInput::Junk;
     }
 
     void update(std::uint64_t nowUs) override {

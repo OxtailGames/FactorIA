@@ -383,7 +383,7 @@ TEST_CASE("rtc dtls: a signature by another key than the certificate's fails the
 }
 
 TEST_CASE("rtc dtls: a ServerHello may only carry an empty renegotiation_info") {
-    for (const int length : {0, 1}) {
+    for (const int length : {0, 1, 2}) {  // 2 = an empty one with a byte after it
         CAPTURE(int(length));
         DtlsWriter w;
         w.u16_(0xfefd);
@@ -392,8 +392,8 @@ TEST_CASE("rtc dtls: a ServerHello may only carry an empty renegotiation_info") 
         w.u16_(0xc02b);
         w.u8_(0);
         DtlsWriter info;
-        info.u8_(static_cast<std::uint8_t>(length));
-        info.bytes(Bytes(static_cast<std::size_t>(length), 9));
+        info.u8_(static_cast<std::uint8_t>(length == 2 ? 0 : length));
+        info.bytes(Bytes(static_cast<std::size_t>(length == 2 ? 1 : length), 9));
         DtlsWriter extensions;
         extensions.u16_(0xff01);
         extensions.vector16(info.out);

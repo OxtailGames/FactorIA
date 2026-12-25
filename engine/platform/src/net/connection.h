@@ -63,6 +63,8 @@ public:
     bool receive(std::span<const u8> datagram, u64 nowUs, EventQueue& events, Sender& out);
     // The frames of one authentic datagram. False when they break the protocol (the connection is then dead).
     bool handle_frames(std::span<const u8> plaintext, u64 nowUs, EventQueue& events);
+    // For how long datagrams that ask for an acknowledgement have gone out and none was acknowledged.
+    u64 unanswered_for(u64 nowUs) const { return awaitingUs_ == 0 ? 0 : nowUs - awaitingUs_; }
     // Sends what is due: acknowledgements, messages, resends, probes, keep-alives, the close. Checks the timeout.
     void update(u64 nowUs, Sender& out);
 
@@ -179,6 +181,7 @@ private:
     bool anyAcked_ = false;
     u64 inFlight_ = 0;
     u64 lastElicitingUs_ = 0;
+    u64 awaitingUs_ = 0;  // the first one sent since the last was acknowledged, or that moment; 0 = none
     u32 probeTimeouts_ = 0;
     bool sendProbe_ = false;
     u32 largeLosses_ = 0;  // round trips in a row that lost a datagram larger than the base

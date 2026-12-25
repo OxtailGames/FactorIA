@@ -47,6 +47,13 @@ struct PathOptions {
     std::function<void(const Address& to, ByteView datagram)> sendUdp;
 };
 
+// What a UDP datagram was to a path.
+enum class UdpInput : std::uint8_t {
+    NotMine,
+    Mine,  // the peer's, or a STUN message that knows the names of this path's session
+    Junk,  // DTLS from the peer's address that nothing shows to be the peer's
+};
+
 class PeerPath {
 public:
     virtual ~PeerPath() = default;
@@ -54,11 +61,17 @@ public:
     // A signal of the peer, and the next one for it (again while it is not answered).
     virtual void signal(ByteView bytes, std::uint64_t nowUs) = 0;
     virtual bool next_signal(Bytes& out) = 0;
-    // Natively: a UDP datagram that may be this path's (STUN or DTLS). True when it was.
-    virtual bool input_udp(const Address& from, ByteView datagram, std::uint64_t nowUs) {
+    // Natively: a UDP datagram that may be this path's (STUN or DTLS).
+    virtual UdpInput input_udp(const Address& from, ByteView datagram, std::uint64_t nowUs) {
         (void)from;
         (void)datagram;
         (void)nowUs;
+        return UdpInput::NotMine;
+    }
+    // Whether it is STUN, or DTLS numbered as the peer's next records are: what is looked at while the budget for junk
+    // is used up.
+    virtual bool likely_udp(ByteView datagram) const {
+        (void)datagram;
         return false;
     }
     virtual void update(std::uint64_t nowUs) = 0;

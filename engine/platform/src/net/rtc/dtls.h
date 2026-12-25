@@ -43,8 +43,11 @@ public:
 
     // The client's first flight and the retransmissions of either side.
     void update(std::uint64_t nowUs, std::vector<Bytes>& out);
-    // One datagram from the peer: answers in `out`, application data in `data`.
-    void input(ByteView datagram, std::uint64_t nowUs, std::vector<Bytes>& out, std::vector<Bytes>& data);
+    // One datagram from the peer: answers in `out`, application data in `data`. True when a record of it proved to be
+    // the peer's (it opened with the keys); before the keys exist nothing does.
+    bool input(ByteView datagram, std::uint64_t nowUs, std::vector<Bytes>& out, std::vector<Bytes>& data);
+    // Whether its first record is numbered as the peer's next ones are. Cheap, and no proof of anything.
+    bool next_in_line(ByteView datagram) const;
     // Application data as one record. False when not connected.
     bool send(ByteView data, std::vector<Bytes>& out);
     void close(std::vector<Bytes>& out);  // close_notify

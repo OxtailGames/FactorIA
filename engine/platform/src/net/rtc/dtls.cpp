@@ -682,11 +682,19 @@ void DtlsSession::handshake_record(ByteView bytes, std::uint16_t epoch, std::uin
         send_flight(nowUs, out);
 }
 
-void DtlsSession::input(ByteView datagram, std::uint64_t nowUs, std::vector<Bytes>& out, std::vector<Bytes>& data) {
+bool DtlsSession::next_in_line(ByteView datagram) const {
+    constexpr std::uint64_t kNext = 64;  // records
+    std::size_t used = 0;
+    const auto r = parse_dtls_record(datagram, used);
+    return r && keys_ && r->epoch == 1 && r->sequence >= replayTop_ && r->sequence - replayTop_ <= kNext;
+}
+
+bool DtlsSession::input(ByteView datagram, std::uint64_t nowUs, std::vector<Bytes>& out, std::vector<Bytes>& data) {
+    bool authentic = false;
     while (!datagram.empty() && !failed()) {
         std::size_t used = 0;
         const auto parsed = parse_dtls_record(datagram, used);
-        if (!parsed) return;
+        if (!parsed) return authentic;
         datagram = datagram.subspan(used);
         const DtlsRecord& r = *parsed;
         if (r.epoch > 1) continue;
@@ -703,6 +711,7 @@ void DtlsSession::input(ByteView datagram, std::uint64_t nowUs, std::vector<Byte
             }
             replayMask_ |= std::uint64_t(1) << (replayTop_ - r.sequence);
             payload = plain;
+            authentic = true;
         }
         if (r.type == kDtlsHandshake) {
             handshake_record(payload, r.epoch, r.sequence, nowUs, out);
@@ -719,6 +728,7 @@ void DtlsSession::input(ByteView datagram, std::uint64_t nowUs, std::vector<Byte
         }
         // ChangeCipherSpec says nothing the epoch of the next record does not.
     }
+    return authentic;
 }
 
 void DtlsSession::update(std::uint64_t nowUs, std::vector<Bytes>& out) {

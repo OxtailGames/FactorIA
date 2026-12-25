@@ -132,8 +132,9 @@ a relay cannot read them. A native end sends the addresses of its network cards,
 one, and with a STUN server the address that one saw it at. A browser hides its cards' addresses behind `.local` names,
 but whoever its packets reach sees the address they come from. So two players who meet through a relay can learn each
 other's IP address, also with no STUN server named; a STUN server learns it too. A host sends its addresses only to a
-player its session has let in, never to one it refuses. Say this in your privacy policy, or set `"webrtc": "off"`, which
-leaves the addresses to the relay (as `holePunching = false` does in C++).
+player its session has let in, never to one it refuses. Say this in your privacy policy. `"webrtc": "off"` takes away only the data
+channel: two native players who meet through a relay still try to reach each other directly and see each other's
+address. In C++ `holePunching = false` turns off both, and leaves the addresses to the relay.
 
 Where no direct path exists (a symmetric NAT, a firewall that blocks UDP) the connection stays on the relay. There is no
 TURN: the relay already does that job. A host that receives the players needs its UDP port open (its own port when it

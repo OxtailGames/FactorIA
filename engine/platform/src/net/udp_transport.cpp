@@ -319,8 +319,9 @@ private:
         TokenBucket junk;     // the others, which anyone can send from the peer's address
         u8 features = 0;      // of the client's handshake
         bool channelTried = false;
-        bool admitted = false;   // by the game (UdpConfig::webrtcOnAdmission)
-        TokenBucket channelUdp;  // STUN and DTLS datagrams
+        bool admitted = false;    // by the game (UdpConfig::webrtcOnAdmission)
+        TokenBucket channelUdp;   // STUN and DTLS datagrams
+        TokenBucket channelJunk;  // DTLS that proved to be nobody's
         std::unique_ptr<PathLink> path;
         bool reported = false;  // its Disconnected event is out; it lives on until the close is sent
     };
@@ -361,12 +362,20 @@ private:
     // STUN or DTLS from a UDP socket: the channel it belongs to takes it; one that is nobody's is dropped.
     void channel_udp(const Address& from) {
         if (!is_channel_datagram(datagram_)) return;
-        // Anyone can send these from a peer's address and checking them costs: what one peer is given of them has the
-        // limit of its datagrams.
+        // Anyone can send these from a peer's address and checking them costs, so there are two budgets, as for the
+        // datagrams of the socket: what is the peer's spends its own (twice the limit of its datagrams: each may come
+        // with an acknowledgement of ours), and the rest another, without which only what looks like the peer's next
+        // is looked at. A forger does not silence the channel.
         const double rate = std::max(config_.maxPacketsPerSecond, 1);
         for (auto& [id, p] : peers_) {
-            if (!p.path || !p.channelUdp.has(now_, rate, rate) || !p.path->input_udp(from, datagram_, now_)) continue;
-            (void)p.channelUdp.take(now_, rate, rate);
+            if (!p.path || !p.channelUdp.has(now_, 2 * rate, 2 * rate)) continue;
+            if (!p.channelJunk.has(now_, rate, rate) && !p.path->likely_udp(datagram_)) continue;
+            const rtc::UdpInput was = p.path->input_udp(from, datagram_, now_);
+            if (was == rtc::UdpInput::NotMine) continue;
+            if (was == rtc::UdpInput::Mine)
+                (void)p.channelUdp.take(now_, 2 * rate, 2 * rate);
+            else
+                (void)p.channelJunk.take(now_, rate, rate);
             return;
         }
     }
@@ -751,7 +760,7 @@ private:
         paths_.advance(now_);
         Address from;
         for (int n = 0; n < kDatagramsPerSocket && paths_.receive(from, datagram_); ++n)
-            if (is_channel_datagram(datagram_)) path_->input_udp(from, datagram_, now_);
+            if (is_channel_datagram(datagram_)) (void)path_->input_udp(from, datagram_, now_);
         path_->update(*connection_, now_);
         SocketSender out(*sockets_[0], server_, path_.get(), now_);
         for (int n = 0; n < kDatagramsPerSocket && events_.bytes < kMaxEventBytes && !connection_->dead(); ++n) {

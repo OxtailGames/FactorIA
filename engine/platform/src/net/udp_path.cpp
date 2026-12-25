@@ -11,6 +11,10 @@ namespace {
 // A datagram goes both ways this often while the channel carries, and while it is quiet.
 constexpr u64 kBothUs = 5'000'000;
 constexpr u64 kBothQuietUs = 1'000'000;
+// A channel can be heard and not deliver. Nothing acknowledged for this long while datagrams go by it: the socket
+// carries for a while, longer than the other end, which then hears nothing, takes to give the channel up.
+constexpr u64 kUnansweredUs = 2'000'000;
+constexpr u64 kAsideUs = rtc::kPathSilentUs + 2'000'000;
 
 #if defined(__EMSCRIPTEN__) && defined(FA_FEATURES_FIXED)
 // The small player of playable ads says it has no channel: its size is budgeted and an ad opens no connection, so the
@@ -130,6 +134,7 @@ void PathLink::update(Connection& connection, u64 nowUs) {
     std::vector<u8> signal;
     while (connection.take_signal(signal)) path_->signal(signal, nowUs);
     path_->update(nowUs);
+    if (carrying(nowUs) && connection.unanswered_for(nowUs) >= kUnansweredUs) asideUntilUs_ = nowUs + kAsideUs;
     while (path_->next_signal(signal)) connection.send_signal(std::move(signal));
     connection.limit_datagram(path_->open() ? u16(rtc::kPathDatagram) : u16(0));
 }
@@ -140,13 +145,14 @@ bool PathLink::send(std::span<const u8> datagram, u64 nowUs) {
     // and be taken for lost. By the channel, so that the other end goes on hearing it, also after it went quiet: neither
     // end sends on a channel it hears nothing from, and these copies are what brings it back.
     // One too large for the channel goes by the socket alone and does not count.
-    const u64 every = path_->usable(nowUs) ? kBothUs : kBothQuietUs;
+    const bool carries = carrying(nowUs);
+    const u64 every = carries ? kBothUs : kBothQuietUs;
     if (datagram.size() <= rtc::kPathDatagram && nowUs - bothUs_ >= every) {
         bothUs_ = nowUs;
         path_->probe(datagram, nowUs);
         return false;
     }
-    return path_->send(datagram, nowUs);
+    return carries && path_->send(datagram, nowUs);
 }
 
 }  // namespace fa::net

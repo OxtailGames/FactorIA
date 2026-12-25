@@ -386,6 +386,7 @@ bool Connection::on_ack(const wire::Frame& f, u64 nowUs) {
     }
     const bool limited = double(inFlight_) * 2 >= cwnd_;
     u64 ackedBytes = 0;
+    const std::size_t waiting = sent_.size();
     for (auto it = sent_.begin(); it != sent_.end() && it->counter <= f.largest;) {
         const u64 age = f.largest - it->counter;
         bool acked = age == 0;
@@ -420,6 +421,7 @@ bool Connection::on_ack(const wire::Frame& f, u64 nowUs) {
         if (it->bytes >= smallestLargeLost_) largeLosses_ = 0;  // the path still passes that size
         it = sent_.erase(it);
     }
+    if (sent_.size() != waiting) awaitingUs_ = sent_.empty() ? 0 : nowUs;
     largestAcked_ = anyAcked_ ? std::max(largestAcked_, f.largest) : f.largest;
     anyAcked_ = true;
     if (ackedBytes != 0 && limited) {
@@ -728,6 +730,7 @@ void Connection::update(u64 nowUs, Sender& out) {
         tokens_ -= double(record.bytes);
         lastElicitingUs_ = nowUs;
         sent_.push_back(std::move(record));
+        if (awaitingUs_ == 0) awaitingUs_ = nowUs;
     }
 
     if (haveRtt_ && !probeOut_ && !closing_ && probeStep_ < std::size(kProbeSizes) &&
@@ -742,6 +745,7 @@ void Connection::update(u64 nowUs, Sender& out) {
         record.epoch = sendEpoch_;
         record.probeMtu = size;
         sent_.push_back(std::move(record));
+        if (awaitingUs_ == 0) awaitingUs_ = nowUs;
         lastElicitingUs_ = nowUs;
         probeOut_ = true;
     }

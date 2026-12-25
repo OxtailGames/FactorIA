@@ -50,19 +50,21 @@ public:
     void update(Connection& connection, u64 nowUs);
     // False: the datagram goes the ordinary way (no channel, or it is one that goes both ways).
     bool send(std::span<const u8> datagram, u64 nowUs);
-    bool input_udp(const Address& from, std::span<const u8> datagram, u64 nowUs) {
+    rtc::UdpInput input_udp(const Address& from, std::span<const u8> datagram, u64 nowUs) {
         return path_->input_udp(from, datagram, nowUs);
     }
+    bool likely_udp(std::span<const u8> datagram) const { return path_->likely_udp(datagram); }
     bool receive(std::vector<u8>& datagram) { return path_->receive(datagram); }
     // Datagrams go by the channel now.
-    bool carrying(u64 nowUs) const { return path_->usable(nowUs); }
+    bool carrying(u64 nowUs) const { return nowUs >= asideUntilUs_ && path_->usable(nowUs); }
     bool failed() const { return path_->failed(); }
 
 private:
     explicit PathLink(std::unique_ptr<rtc::PeerPath> path) : path_(std::move(path)) {}
 
     std::unique_ptr<rtc::PeerPath> path_;
-    u64 bothUs_ = 0;  // the last datagram that went both ways
+    u64 bothUs_ = 0;        // the last datagram that went both ways
+    u64 asideUntilUs_ = 0;  // what went by the channel was not acknowledged: the socket carries until then
 };
 
 // Whether a datagram of a shared UDP socket is for a channel (STUN or DTLS, RFC 7983), never one of our protocol.
