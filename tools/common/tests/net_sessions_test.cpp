@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -64,6 +65,7 @@ struct RelayRig {
     int homes = 0;
     RoomProject project;
     std::vector<std::unique_ptr<Engine>> engines;
+    std::set<Engine*> stalled;  // their processes do not run
 
     explicit RelayRig(RelayConfig config = {}) {
         std::vector<std::unique_ptr<DatagramSocket>> entrances;
@@ -98,7 +100,8 @@ struct RelayRig {
         for (int i = 0; i < frames; ++i) {
             now += 16'667;
             if (relay) relay->update(now);
-            for (auto& engine : engines) engine->step(1);
+            for (auto& engine : engines)
+                if (!stalled.count(engine.get())) engine->step(1);
         }
     }
     template <class Done>
@@ -385,4 +388,91 @@ TEST_CASE("net lobby sessions: without {server} the open server stays, and an ad
         CHECK(error_of(refused).find("need the address") != std::string::npos);
     }
     CHECK(call(a, "net.info")["role"] == "off");
+}
+
+namespace {
+
+// A room that hands itself over (net.host {migration}): a server and two players on a relay, the list of heirs told.
+struct HandedRoom {
+    RelayRig rig;
+    Engine& server = rig.add();
+    Engine& first = rig.add();
+    Engine& second = rig.add();
+    std::string code;
+
+    HandedRoom() {
+        call(server, "net.host", Json{{"relay", "relay.test:7778"}, {"migration", "known"}});
+        REQUIRE(rig.until([&] { return !room_of(server).empty(); }));
+        code = room_of(server);
+        join(first);
+        join(second);
+        REQUIRE(rig.until([&] { return heirs(second) == Json::array({1, 2}); }));
+        rig.step(30);
+    }
+    void join(Engine& player) {
+        call(player, "net.join", Json{{"server", {{"relay", "relay.test:7778"}, {"room", code}}}});
+        REQUIRE(rig.until([&] { return joined(player); }));
+    }
+    static Json heirs(Engine& player) {
+        const Json info = call(player, "net.info");
+        return info.contains("migration") ? info["migration"]["heirs"] : Json();
+    }
+    static bool settled(Engine& player) { return joined(player) && !call(player, "net.info").value("reconnecting", true); }
+    static double car(Engine& player) { return eval(player, "world.find('car').transform.position.x").get<double>(); }
+    void move_car(Engine& host, int x) {
+        eval(host, "world.find('car').transform.position.x = " + std::to_string(x));
+        rig.step(40);
+    }
+    // The first heir holds the room of the same code, the other is in it again, and a new player finds it there.
+    void handed_over() {
+        REQUIRE(rig.until(
+            [&] {
+                return call(first, "net.info").value("role", "") == "server" && settled(second) &&
+                       call(first, "net.info")["peers"].size() == 1;
+            },
+            2400));
+        CHECK(room_of(first) == code);
+        CHECK(call(first, "net.info").value("peer", 0) == 1);  // the number it joined with
+        CHECK(rig.relay->counts().rooms == 1);
+        CHECK(rig.relay->counts().peers == 1);
+        CHECK(call(second, "net.info").value("peer", 0) == 2);
+        CHECK(car(second) == doctest::Approx(3));
+        move_car(first, 6);
+        CHECK(car(second) == doctest::Approx(6));
+        Engine& late = rig.add();
+        join(late);
+        CHECK(call(late, "net.info").value("peer", 0) >= 3);
+        CHECK(car(late) == doctest::Approx(6));
+    }
+};
+
+}  // namespace
+
+TEST_CASE("net sessions: a room goes to the first heir when its host leaves it") {
+    HandedRoom room;
+    room.move_car(room.server, 3);
+    CHECK(HandedRoom::car(room.second) == doctest::Approx(3));
+    call(room.server, "net.leave");
+    room.handed_over();
+}
+
+TEST_CASE("net sessions: a room goes to the first heir when its host dies, and the host that wakes up finds it taken") {
+    HandedRoom room;
+    room.move_car(room.server, 3);
+    room.rig.stalled.insert(&room.server);
+    room.handed_over();
+    room.rig.stalled.clear();
+    REQUIRE(room.rig.until([&] { return call(room.server, "net.info").value("role", "") == "off"; }, 2400));
+    CHECK(eval(room.server, "heard.join(', ')").get<std::string>().find("another player of this room is its host now") !=
+          std::string::npos);
+    CHECK(room.rig.relay->counts().rooms == 1);
+    CHECK(HandedRoom::settled(room.second));
+}
+
+TEST_CASE("net sessions: a room ended for everyone is nobody's to take") {
+    HandedRoom room;
+    call(room.server, "net.leave", Json{{"end", true}});
+    REQUIRE(room.rig.until([&] { return call(room.first, "net.info").value("role", "") == "off"; }, 2400));
+    REQUIRE(room.rig.until([&] { return call(room.second, "net.info").value("role", "") == "off"; }, 2400));
+    REQUIRE(room.rig.until([&] { return room.rig.relay->counts().rooms == 0; }, 2400));
 }

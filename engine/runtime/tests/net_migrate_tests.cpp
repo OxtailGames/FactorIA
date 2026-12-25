@@ -497,3 +497,57 @@ TEST_CASE("net migration: a match of inputs refuses it, and says what to do") {
     CHECK(refused.error().message.find("no host migration") != std::string::npos);
     CHECK(refused.error().hint.find("replicate") != std::string::npos);
 }
+
+// The real road of a direct session: sockets on this machine's own loopback.
+TEST_CASE("net migration: over UDP the next host listens where the one that left did") {
+    MigrateProject project;
+    ScriptArenaOn arena;
+    std::vector<std::unique_ptr<Engine>> engines;
+    std::uint64_t now = 1;
+    for (int i = 0; i < 3; ++i) {
+        engines.push_back(std::make_unique<Engine>());
+        EngineConfig config;
+        config.projectDir = project.dir.generic_string();
+        config.headless = true;
+        config.graphics = false;
+        config.hotReload = false;
+        config.jobThreads = "0";
+        std::string error;
+        REQUIRE_MESSAGE(engines.back()->init(config, nullptr, &error), error);
+        Replication::of(*engines.back()).set_clock([&now] { return now; });
+        engines.back()->step(1);
+    }
+    const auto call = [](Engine& engine, const char* command, const Json& args) {
+        auto r = engine.commands().call(command, args);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        return r.result;
+    };
+    const auto until = [&](const auto& done) {
+        for (int i = 0; i < 2000 && !done(); ++i) {
+            now += 16'667;
+            for (auto& engine : engines) engine->step(1);
+        }
+        return done();
+    };
+    const Json hosted = call(*engines[0], "net.host",
+                             Json{{"port", 0}, {"address", "127.0.0.1"}, {"migration", "known"}});
+    const std::string where = hosted["addresses"][0].get<std::string>();
+    for (std::size_t i = 1; i < 3; ++i) {
+        call(*engines[i], "net.join", Json{{"server", where}, {"serverKey", hosted["publicKey"]}});
+        REQUIRE(until([&] { return call(*engines[i], "net.info", Json::object()).value("joined", false); }));
+    }
+    REQUIRE(until([&] {
+        const Json info = call(*engines[2], "net.info", Json::object());
+        return info.contains("migration") && info["migration"]["heirs"] == Json::array({1, 2});
+    }));
+
+    call(*engines[0], "net.leave", Json::object());
+    REQUIRE(until([&] {
+        const Json first = call(*engines[1], "net.info", Json::object());
+        const Json second = call(*engines[2], "net.info", Json::object());
+        return first.value("role", "") == "server" && first["peers"].size() == 1 && second.value("joined", false) &&
+               !second.value("reconnecting", true);
+    }));
+    CHECK(call(*engines[2], "net.info", Json::object()).value("peer", 0) == 2);
+}
+

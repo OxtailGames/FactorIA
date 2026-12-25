@@ -824,13 +824,15 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"net.info", "The multiplayer session: peers, replicated entities and the bytes each one and each field costs.",
          "Returns {role: \"off\"} without a session, with `disconnected` (why) when the last one ended "
-         "without net.leave: refused, or the connection lost. A server: {role, tick, peers: [{id, joined, team, "
+         "without net.leave: refused, or the connection lost. A server: {role, tick, peer (its own number: 0, or "
+         "the one it had when it took a host's place), peers: [{id, joined, team, "
          "entities, "
          "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs, path}], entities: [{netId, id, "
          "owner, bytes, "
          "fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, bufferedBytes, "
          "rttMs, path, "
-         "delayTicks, entities: [{netId, id, owner, relevant, bytes}]}. Example: net.info {}" FA_COMMAND_DETAILS
+         "delayTicks, entities: [{netId, id, owner, relevant, bytes}]}. With host migration, both have migration: "
+         "{mode, heirs, host}. Example: net.info {}" FA_COMMAND_DETAILS
          "Bytes are the bits of values sent since the session started, rounded up. rttMs and ackMs are measurements, "
          "not part of the deterministic simulation. bufferedBytes is about the memory of the values received and not "
          "shown yet. path is how that connection's datagrams travel now, as in net.stats: \"webrtc\" once a web "
