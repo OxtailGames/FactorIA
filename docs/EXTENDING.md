@@ -463,6 +463,12 @@ FA_PLUGIN_INIT(example) {
   message, hint)`, now or later and from any thread, and push unasked news with `emit(api, "purchase" | "overlay" |
   "player" | "remotePlay", data_json)`. A plugin built for version 2 checks `api->version >= 2`; a version 1 plugin keeps working.
   [PLATFORM.md](PLATFORM.md), section 5, has the method table and a minimal backend.
+- **The platform's lobbies (version 7).** A backend that lists `"lobbies"` in its `services` is what `net.lobby.*` uses
+  when the game's lobbies are the platform's. It has no new function: each message of the engine arrives in `request` as
+  `lobby.send` with `{"message": {...}}` (resolve it inside the call; the answer is ignored), and every answer and every
+  change goes back with `emit(api, "lobby", json)`. The messages are those of the engine's own lobby server
+  (`fa/services/lobby.h`; `platforms/plugins/steam/src/lobby.cpp` implements them over Steam). An engine older than
+  version 7 refuses the whole backend for the unknown service, so a plugin lists it only when `api->version >= 7`.
 - **Platform keyboard (version 3).** A plugin that has a keyboard of the platform for gamepad players (the Steam plugin's
   Steam Deck keyboard) registers `add_text_input(api, handler, user)` (one per plugin, inside the entry point). The engine calls
   `int handler(const FaTextInput* in, void* user)` on the game thread, in the frame's UI update, when a `TextField` takes the

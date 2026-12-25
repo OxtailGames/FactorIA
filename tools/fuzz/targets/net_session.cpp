@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -89,6 +90,8 @@ void handshake_as_client(Game& game, Transport& from, PeerId server) {
     }
     hello.flag(false);  // not coming back for a lost place
     hello.flag(false);  // playing, not watching
+    hello.flag(true);   // could take the host's place
+    for (int i = 0; i < 32; ++i) hello.u8(static_cast<std::uint8_t>(i));
     send(game, from, server, hello.data());
     BitWriter ready;
     ready.u8(2);
@@ -107,9 +110,34 @@ void handshake_as_server(Game& game, Transport& from, PeerId client) {
     welcome.bits(impl.netRoster.hash, 64);
     welcome.f64(impl.fixedDt);
     welcome.flag(false);
-    welcome.varuint(0);  // no place is kept for a lost connection
+    welcome.varuint(20);  // how long a lost place is kept, and its secret
+    for (int i = 0; i < 16; ++i) welcome.u8(static_cast<std::uint8_t>(i));
     welcome.u8(0);       // replicated
+    welcome.varuint(0);  // the server's peer number
     send(game, from, client, welcome.data());
+    BitWriter joined;
+    joined.u8(20);
+    send(game, from, client, joined.data());
+}
+
+// A client that can take the server's place: the next way in is an end of a memory pair.
+JoinOptions heir_options() {
+    auto road = std::make_shared<MigrationRoad>();
+    auto others = std::make_shared<std::vector<std::unique_ptr<Transport>>>();
+    road->claim = [others](int) -> Result<ClaimedWay> {
+        auto [listening, connecting] = make_memory_pair();
+        others->push_back(std::move(connecting));
+        ClaimedWay way;
+        way.transport = std::move(listening);
+        return way;
+    };
+    road->reach = [](const MigrationHeir&,
+                     const std::vector<fa::crypto::Ed25519PublicKey>&) -> Result<std::unique_ptr<Transport>> {
+        return fa::Error{"nobody there", ""};
+    };
+    JoinOptions out;
+    out.road = std::move(road);
+    return out;
 }
 
 // The host of a match: the welcome says how it is played, then it is started, or shown to a spectator.
@@ -131,6 +159,7 @@ void handshake_as_match_host(Game& game, Transport& from, PeerId client, bool sp
     welcome.flag(true);
     welcome.str(engine_version());
     welcome.bits(project_data_hash(), 64);
+    welcome.varuint(0);  // the server's peer number
     send(game, from, client, welcome.data());
     BitWriter start;
     start.u8(24);
@@ -197,9 +226,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     auto [listening, connecting] = make_memory_pair();
     std::unique_ptr<Transport> mine = toServer ? std::move(connecting) : std::move(listening);
     ServerOptions options;
-    if (match) options.match.mode = SessionMode::Rollback;
+    if (match)
+        options.match.mode = SessionMode::Rollback;
+    else
+        options.migration = Migration::Full;
+    JoinOptions how = match ? JoinOptions{spectator, 0, nullptr} : heir_options();
+    const TransportFactory again = [] { return Result<std::unique_ptr<Transport>>(fa::Error{"nobody there", ""}); };
     const auto started = toServer ? session.host(std::move(listening), options)
-                                  : session.join(std::move(connecting), {}, JoinOptions{spectator, 0});
+                                  : session.join(std::move(connecting), match ? TransportFactory{} : again, how);
     if (!started) fa::fuzz::fail("the session did not start");
     game.step();
     mine->update(game.now);
@@ -233,6 +267,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             mine->update(game.now);
             while (mine->poll(event)) {
             }
+        }
+        if (!toServer && !match) {  // the host goes: whatever it said of its heirs is acted on
+            mine->close("the server closed");
+            mine->update(game.now);
+            for (int i = 0; i < 4; ++i) game.step();
         }
     }
     session.leave();

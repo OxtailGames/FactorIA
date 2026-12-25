@@ -43,6 +43,7 @@ struct NetworkPolicy {
     std::string relay;            // the developer's relay: "host:port", "ws://..." or "wss://..." (lobbies, game rooms)
     bool webrtc = true;           // "webrtc": "auto" (true) lets web players' real-time data take a data channel
     std::vector<std::string> iceServers;  // "stun:host:port" servers the developer chose; none by default
+    std::string migration = "off";        // who takes a match over when its host goes: "off", "known" or "full"
     bool declared() const { return !hosts.empty(); }
     // True when `host` (lower case, no port, IPv6 without brackets) is covered by an entry.
     bool allows(const std::string& host) const;

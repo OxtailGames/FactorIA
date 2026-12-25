@@ -184,6 +184,7 @@ a datagram of the protocol above, which the relay copies without reading. The re
 | Host | `CREATE` with the cookie and, when the relay has a token, HMAC-SHA256(token, cookie, nonce) → `WELCOME` or `DENIED`. The token is never sent |
 | Client | `JOIN` with the cookie and the room's code → `WELCOME` or `DENIED` |
 | Living | `PING` every second (`PONG` to a client); `PEERS` tells the host who is in the room, in parts of at most 16 clients (list number, part, parts) so that no datagram needs IP fragments; the host applies a list once it has every part; `LEAVE` |
+| Handover | `HEIRS` (session, list number, at most 8 member ids), from the host only: who may `CREATE` the room's code once it is gone (silent 8 s, or left), one every 4 s in order, without the token; the room waits 60 s ([host migration](NETWORK_REPLICATION.md#host-migration)) |
 | Hole punching | each side is told the address the relay sees the other at and a token; both send `PUNCH` (token, nonce) there and answer `PUNCHACK` with the same nonce. A side sends its data straight only after its own nonce came back, from the host it punched (the port may differ). Offered only between two addresses of one family |
 
 The relay keeps a session per peer by its number, which only that peer was told, and checks that it comes from the same

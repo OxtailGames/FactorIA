@@ -19,6 +19,7 @@ using Id = std::array<u8, 16>;
 inline constexpr std::size_t kPaddedHello = 512;  // the relay never answers a stranger with more than it received
 inline constexpr std::size_t kMaxCodeBytes = 8;
 inline constexpr std::size_t kMaxRoomPeers = 32;  // clients of one room
+inline constexpr std::size_t kMaxHeirs = 8;       // who may take a room over from its host
 // The host's list of them goes in parts, each a datagram that no path has to fragment.
 inline constexpr std::size_t kPeersPerPart = 16;
 inline constexpr std::size_t kMaxPeerParts = (kMaxRoomPeers + kPeersPerPart - 1) / kPeersPerPart;
@@ -41,6 +42,7 @@ enum class Type : u8 {
     Leave,      // peer -> relay: session
     Punch,      // peer -> peer, straight: token, nonce
     PunchAck,   // the answer to Punch: token and the same nonce, which proves the asker receives at its address
+    Heirs,      // host -> relay: session, list, the members that may take the room over, in order
 };
 
 enum class Denial : u8 {
@@ -79,6 +81,7 @@ struct Message {
     u32 list = 0;         // Peers: which list this is a part of; a later one has a higher number
     u8 part = 0, parts = 1;
     std::vector<PeerEntry> peers;  // Peers: at most kPeersPerPart
+    std::vector<Id> heirs;         // Heirs: at most kMaxHeirs; `list` is the number of the list
     std::span<const u8> payload;   // Data: points into the decoded bytes
 };
 

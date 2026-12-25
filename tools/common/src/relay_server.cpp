@@ -14,6 +14,11 @@ namespace {
 
 constexpr u64 kCookieSlotUs = 10'000'000;
 constexpr int kDatagramsPerEntrance = 4096;  // per update
+// A host with heirs that has said nothing for this long is gone: the first heir may take its room, each next one
+// kHeirStepUs later. A room nobody takes closes after kVacantUs.
+constexpr u64 kHostGoneUs = 8'000'000;
+constexpr u64 kHeirStepUs = 4'000'000;
+constexpr u64 kVacantUs = 60'000'000;
 
 u64 to_us(double seconds) { return u64(std::clamp(seconds, 1.0, 1e7) * 1e6); }
 
@@ -70,7 +75,9 @@ RelayServer::~RelayServer() {
 RelayCounts RelayServer::counts() const {
     RelayCounts out = counts_;
     out.rooms = rooms_.size();
-    out.peers = sessions_.size() - rooms_.size();
+    std::size_t hosts = 0;  // a room that waits for an heir has none
+    for (const auto& [code, room] : rooms_) hosts += room.host != 0 ? 1u : 0u;
+    out.peers = sessions_.size() - hosts;
     if (lobbies_) {
         out.lobbies = lobbies_->lobbies();
         out.lobbyPlayers = lobbies_->players();
@@ -108,6 +115,10 @@ std::size_t RelayServer::update(u64 nowUs) {
     for (const auto& [id, s] : sessions_)
         if (now_ - s.heardUs >= to_us(config_.idleSeconds)) idle.push_back(id);
     for (const u64 id : idle) remove(id);
+    std::vector<std::string> empty;  // rooms no heir came for
+    for (const auto& [code, room] : rooms_)
+        if (room.host == 0 && now_ >= room.vacantSinceUs + kVacantUs) empty.push_back(code);
+    for (const std::string& code : empty) close_room(code);
     for (auto& e : entrances_) e->flush();
     return arrived;
 }
@@ -145,7 +156,7 @@ bool RelayServer::others_send(const Room& room, const Session& but) const {
         const Session& s = sessions_.at(id);
         return &s != &but && s.sentUs != 0 && now_ - s.sentUs < 1'000'000;
     };
-    return lately(room.host) || std::any_of(room.clients.begin(), room.clients.end(), lately);
+    return (room.host != 0 && lately(room.host)) || std::any_of(room.clients.begin(), room.clients.end(), lately);
 }
 
 relay::Id RelayServer::cookie(std::size_t entrance, const net::Address& from, const relay::Id& nonce, u32 slot) const {
@@ -193,7 +204,7 @@ void RelayServer::handle(std::size_t entrance, const net::Address& from) {
         const double bytesRate = double(std::max<u64>(config_.maxBytesPerSecondPerRoom, 1));
         const Session* to = nullptr;
         if (!s->host) {
-            to = &sessions_.at(room.host);
+            if (room.host != 0) to = &sessions_.at(room.host);
         } else {
             for (const u64 id : room.clients)
                 if (sessions_.at(id).slot == in_.slot) to = &sessions_.at(id);
@@ -229,6 +240,13 @@ void RelayServer::handle(std::size_t entrance, const net::Address& from) {
             m.session = in_.session;
             reply(entrance, from, m);
         }
+    } else if (in_.type == relay::Type::Heirs) {
+        if (!s->host) return;  // only who has the room says who may take it
+        Room& room = rooms_.at(s->code);
+        s->heardUs = now_;
+        if (in_.list < room.heirList) return;  // one that was on its way for longer than a later one
+        room.heirList = in_.list;
+        room.heirs = in_.heirs;
     } else if (in_.type == relay::Type::Leave) {
         remove(in_.session);
     }
@@ -250,7 +268,7 @@ void RelayServer::welcome(u64 id) {
     m.session = id;
     m.code = s.code;
     m.seen = s.address;
-    if (!s.host && punching(sessions_.at(room.host), s)) {
+    if (!s.host && room.host != 0 && punching(sessions_.at(room.host), s)) {
         m.other = sessions_.at(room.host).address;
         m.token = s.token;
     }
@@ -258,6 +276,7 @@ void RelayServer::welcome(u64 id) {
 }
 
 void RelayServer::tell_host(Room& room) {
+    if (room.host == 0) return;
     const Session& host = sessions_.at(room.host);
     relay::Message m;
     m.type = relay::Type::Peers;
@@ -281,6 +300,19 @@ void RelayServer::tell_host(Room& room) {
         }
         reply(host.entrance, host.address, m);
     }
+}
+
+// The host named who may take its room, in order: the first once the host is gone, each next one a while later.
+bool RelayServer::may_claim(const Room& room, const relay::Id& member) const {
+    const auto found = std::find(room.heirs.begin(), room.heirs.end(), member);
+    u64 goneUs = room.vacantSinceUs;
+    if (room.host != 0) {
+        goneUs = sessions_.at(room.host).heardUs + kHostGoneUs;
+        if (now_ < goneUs) return false;  // the host is here
+    } else if (member == room.hostMember) {
+        return true;  // the host itself, back before any heir
+    }
+    return found != room.heirs.end() && now_ >= goneUs + u64(found - room.heirs.begin()) * kHeirStepUs;
 }
 
 void RelayServer::ask(std::size_t entrance, const net::Address& from) {
@@ -308,10 +340,14 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
         if (was.host && was.member == in_.member) code = was.code;
     }
     auto room = code.empty() ? rooms_.end() : rooms_.find(code);
-    u64 replaced = 0;  // the place it comes back to: only who made it knows the member id
+    u64 replaced = 0;     // the place it comes back to: only who made it knows the member id
+    bool taking = false;  // a host of a room somebody else made, or one that had no host
     if (room != rooms_.end()) {
         if (host) {
-            if (sessions_.at(room->second.host).member == in_.member) replaced = room->second.host;
+            if (room->second.host != 0 && sessions_.at(room->second.host).member == in_.member)
+                replaced = room->second.host;
+            else
+                taking = may_claim(room->second, in_.member);
         } else {
             for (const u64 id : room->second.clients)
                 if (sessions_.at(id).member == in_.member) replaced = id;
@@ -321,11 +357,11 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
     // But each one tells the host the list of its players again: past five at once, one a second. It asks again by itself.
     if (replaced == 0 && !may_try(from)) return refuse(relay::Denial::TooManyTries);
     if (replaced != 0 && !sessions_.at(replaced).returns.take(now_, 1, 5)) return;
-    if (host && !config_.token.empty()) {
+    if (host && !config_.token.empty() && !taking) {  // an heir was named by a host that had the token
         const auto proof = relay::create_proof(config_.token, in_.cookie, in_.nonce);
         if (!crypto::constant_time_equal(proof, in_.proof)) return refuse(relay::Denial::BadToken);
     }
-    if (host && room != rooms_.end() && replaced == 0) return refuse(relay::Denial::CodeTaken);
+    if (host && room != rooms_.end() && replaced == 0 && !taking) return refuse(relay::Denial::CodeTaken);
     if (!host) {
         // The address that made the room asks to join it: there is no host left to join.
         if (room == rooms_.end() || (before != 0 && room->second.host == before)) return refuse(relay::Denial::NoRoom);
@@ -338,9 +374,11 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
     std::size_t sameHost = 0;
     for (const auto& [id, s] : sessions_)
         sameHost += id != replaced && id != starting && s.address.same_host(from) ? 1u : 0u;
+    // A room that waits for an heir holds no place of its host: its maker answers for it (but not when it asks for it).
+    for (const auto& [name, r] : rooms_) sameHost += r.host == 0 && name != code && r.maker.same_host(from) ? 1u : 0u;
     if (sameHost >= std::size_t(std::max(config_.maxConnectionsPerAddress, 0))) return refuse(relay::Denial::Busy);
     const std::size_t closing = starting != 0 && sessions_.at(starting).host ? 1u : 0u;
-    if (host && replaced == 0 && rooms_.size() - closing >= std::size_t(std::max(config_.maxRooms, 0)))
+    if (host && replaced == 0 && !taking && rooms_.size() - closing >= std::size_t(std::max(config_.maxRooms, 0)))
         return refuse(relay::Denial::Busy);
     if (starting != 0) remove(starting);
 
@@ -374,12 +412,34 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
     }
     s.code = code;
     if (host) {
+        const bool fresh = rooms_.count(code) == 0;
         Room& made = rooms_[code];
+        if (fresh) made.maker = from;
         if (replaced != 0) {
             byAddress_.erase({sessions_.at(replaced).entrance, sessions_.at(replaced).address});
             sessions_.erase(replaced);
         }
+        if (taking) {
+            if (made.host != 0) {  // the silent host's session goes without taking the room with it
+                const Session& old = sessions_.at(made.host);
+                deny(old.entrance, old.address, old.nonce, relay::Denial::CodeTaken);
+                byAddress_.erase({old.entrance, old.address});
+                sessions_.erase(made.host);
+            }
+            // Its own place as a client, when the Leave was lost.
+            std::erase_if(made.clients, [&](u64 c) {
+                const Session& was = sessions_.at(c);
+                if (was.member != in_.member) return false;
+                byAddress_.erase({was.entrance, was.address});
+                sessions_.erase(c);
+                return true;
+            });
+            std::erase(made.heirs, in_.member);
+            made.heirList = 0;  // the new host numbers its lists by its own count
+        }
         made.host = id;
+        made.hostMember = in_.member;
+        made.vacantSinceUs = 0;
         made.maxPeers = std::clamp(int(in_.maxPeers), 1, config_.maxPeersPerRoom);
     } else {
         Room& into = room->second;
@@ -409,7 +469,21 @@ void RelayServer::remove(u64 id) {
     const auto it = sessions_.find(id);
     if (it == sessions_.end()) return;
     const std::string code = it->second.code;
-    if (it->second.host) return close_room(code);
+    if (it->second.host) {
+        Room& left = rooms_.at(code);
+        // Only an heir who is in the room is worth waiting for.
+        const bool heirHere = std::any_of(left.clients.begin(), left.clients.end(), [&](u64 c) {
+            return std::find(left.heirs.begin(), left.heirs.end(), sessions_.at(c).member) != left.heirs.end();
+        });
+        if (!heirHere) return close_room(code);
+        // The room waits for an heir; its clients stay in it.
+        const u64 heardUs = it->second.heardUs;
+        left.vacantSinceUs = now_ >= heardUs + kHostGoneUs ? heardUs + kHostGoneUs : now_;
+        left.host = 0;
+        byAddress_.erase({it->second.entrance, it->second.address});
+        sessions_.erase(it);
+        return;
+    }
     byAddress_.erase({it->second.entrance, it->second.address});
     sessions_.erase(it);
     Room& room = rooms_.at(code);
@@ -421,7 +495,7 @@ void RelayServer::close_room(const std::string& code) {
     const auto it = rooms_.find(code);
     if (it == rooms_.end()) return;
     std::vector<u64> all = it->second.clients;
-    all.push_back(it->second.host);
+    if (it->second.host != 0) all.push_back(it->second.host);
     for (const u64 id : all) {
         const Session& s = sessions_.at(id);
         deny(s.entrance, s.address, s.nonce, relay::Denial::NoRoom);

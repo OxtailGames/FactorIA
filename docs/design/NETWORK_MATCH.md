@@ -1,6 +1,6 @@
 # Rollback and lockstep: design and messages
 
-The modes where every machine runs the whole game. Using them: [docs/MULTIPLAYER.md](../MULTIPLAYER.md#games-that-run-the-same-on-every-machine).
+The modes where every machine runs the whole game. Using them: [docs/MULTIPLAYER.md](../multiplayer/MULTIPLAYER_MATCH.md).
 The session they are part of (links, lobby, reconnection): [NETWORK_REPLICATION.md](NETWORK_REPLICATION.md).
 
 ## Where the code is

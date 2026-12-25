@@ -3367,6 +3367,10 @@
         "doc": "Multiplayer: the peer that lost its connection is back with the same number and has the world again. On a client the server's scene was loaded again, as for somebody who joins late, so this reaches the handlers registered by the reloaded scripts, and netJoined is not repeated there: do here too what netJoined sets up. On the server netJoined comes again for that peer, before this, only when the scene changed while it was away. Reliable calls made to it meanwhile arrive by now (at most 256 and 256 KB are kept)."
       },
       {
+       "sig": "on(event: \"netHost\", fn: (e: { readonly peer: number; readonly previous: number; readonly wasLocal: boolean }) => void): () => void",
+       "doc": "Multiplayer with host migration (network.migration): the host left and peer is the server now; previous is the peer number the host that left had, and wasLocal says the new one is this machine. What the host that left owned was released first, as for any player that leaves (Networked.onOwnerLeft); on the new server, input of the server's entities (owner 0) reads nothing. On the new server it comes with its first step, after the runsOn \"server\" behaviours have started: rebuild here what was not replicated. The others get it after netReconnected."
+      },
+      {
        "sig": "on(event: \"netSpawn\", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void",
        "doc": "Multiplayer, on a client: the server gave this machine an entity (new, or back in interest)."
       },
@@ -3397,6 +3401,10 @@
       {
        "sig": "on(event: \"netLobbyStarted\", fn: (e: { readonly error?: string }) => void): () => void",
        "doc": "Multiplayer, on the members who did not call net.lobby.start: the owner started the game and this engine is joining it (netJoined follows). error says why it could not try. The lobby is gone either way."
+      },
+      {
+       "sig": "on(event: \"netInvite\", fn: (e: { readonly invite: string; readonly from?: string }) => void): () => void",
+       "doc": "Multiplayer: a friend invited this player (the platform's lobbies, or the invitation the game was started with). net.lobby.join(e) enters; net.lobby.info().invite keeps it for a listener added later."
       },
       {
        "sig": "on(event: \"netRoom\", fn: (e: { readonly code: string }) => void): () => void",
@@ -6418,8 +6426,12 @@
        "doc": "The public lobbies of this game and version that have room."
       },
       {
-       "sig": "join(codeOrId: string | number, options?: { player?: string; memberData?: object; server?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>",
-       "doc": "Enters a lobby by its code (a string) or its id (a number)."
+       "sig": "join(target: string | number | { readonly invite: string }, options?: { player?: string; memberData?: object; server?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>",
+       "doc": "Enters a lobby by its code (a string), its id (a number) or an invitation (its text, or a netInvite event)."
+      },
+      {
+       "sig": "invite(friend?: string): Promise<{ readonly invite: string; readonly sent?: boolean }>",
+       "doc": "An invitation to this lobby: the text another player joins with. On Steam, friend (a SteamID) is sent it, and without one the overlay's invite dialog opens; sent says whether it went. A lobby server of your own has no friends list."
       },
       {
        "sig": "leave(): Promise<object>",
@@ -6450,7 +6462,7 @@
        "doc": "Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened."
       },
       {
-       "sig": "info(): { readonly provider: string | null; readonly server?: string; readonly lobby: NetLobby | null; readonly you: number | null }",
+       "sig": "info(): { readonly provider: string | null; readonly server?: string; readonly lobby: NetLobby | null; readonly you: number | null; readonly invite?: { readonly invite: string; readonly from?: string } }",
        "doc": "The lobby this game is in, at once."
       }
      ]
@@ -6496,8 +6508,8 @@
        "doc": "Enters the first public lobby that fits, or makes one. Two who ask at once meet."
       },
       {
-       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: \"stop\" | \"continue\"; spectatorDelay?: number; dropSeconds?: number }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
-       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode \"rollback\" or \"lockstep\" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, \"Games that run the same on every machine\")."
+       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: \"stop\" | \"continue\"; spectatorDelay?: number; dropSeconds?: number; migration?: \"off\" | \"known\" | \"full\" }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
+       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode \"rollback\" or \"lockstep\" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, \"Games that run the same on every machine\"). migration (\"known\" or \"full\"; default network.migration of factoria.json) lets a player take this server's place when it leaves (netHost)."
       },
       {
        "sig": "discover(options?: { seconds?: number }): Promise<readonly { readonly name: string; readonly players: number; readonly maxPlayers: number; readonly version: string; readonly extra: string; readonly address: string }[]>",
@@ -6508,8 +6520,8 @@
        "doc": "Joins a server (\"192.168.1.20:7777\", or { relay: \"wss://...\", room: \"ABC234\" }), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on(\"netJoined\") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called. spectate watches a rollback or lockstep match instead of playing it, delay seconds behind."
       },
       {
-       "sig": "leave(): void",
-       "doc": "Leaves the session (a server drops its clients)."
+       "sig": "leave(options?: { end?: boolean }): void",
+       "doc": "Leaves the session. A server drops its clients; hosted with migration, one of them takes its place and the others follow, unless end is true."
       },
       {
        "sig": "readonly role: \"off\" | \"server\" | \"client\"",

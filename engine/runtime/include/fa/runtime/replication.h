@@ -13,16 +13,19 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "fa/core/crypto.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/platform/net/lan.h"
 #include "fa/platform/net/relay.h"
+#include "fa/platform/net/relay_protocol.h"
 #include "fa/platform/net/transport.h"
 #include "fa/runtime/internal/net_hooks.h"
 
@@ -46,6 +49,15 @@ inline constexpr std::size_t kMaxCommandsPerStep = 4;
 inline constexpr std::size_t kMaxCommandName = 64;
 inline constexpr std::size_t kMaxCommandBytes = 1024;  // of the arguments as JSON text
 
+// Host migration of a Replicate session (docs/MULTIPLAYER.md, "Host migration"): who goes on with the game when its host
+// is gone.
+enum class Migration : std::uint8_t {
+    Off,    // nobody: the session ends
+    Known,  // another player, with what it knows of the world
+    Full,   // ...and that player is told of everything all along, outside its interest too
+};
+inline constexpr std::size_t kMaxHeirs = relay::kMaxHeirs;  // players in the order of succession
+
 // Of a session in Rollback or Lockstep (docs/design/NETWORK_MATCH.md).
 struct MatchOptions {
     SessionMode mode = SessionMode::Replicate;
@@ -65,10 +77,41 @@ inline constexpr const char* kDataHashFile = ".factoria-data-hash";
 inline constexpr std::size_t kMaxSpectators = 8;  // of a match, besides its players
 inline constexpr std::uint32_t kMaxSpectatorDelayMs = 600'000;
 
+// A player who may take the server's place, as the server told it.
+struct MigrationHeir {
+    std::uint32_t peer = 0;
+    std::string address;  // where the server sees it (direct connections only; "" when it cannot say)
+    std::optional<crypto::Ed25519PublicKey> key;  // what it listens with, once it is the server
+};
+
+// A way in that the player who takes the server's place has opened.
+struct ClaimedWay {
+    std::unique_ptr<Transport> transport;  // listening
+    RelayTransport* relay = nullptr;       // the same one, when it is a room
+    std::string relayServer;
+    std::uint16_t port = 0;  // of an address listened on
+};
+
+// How a client gets to another server than the one it joined. Given with Replication::join by whoever knows how it
+// connected; without one this machine neither takes the server's place nor follows who does.
+struct MigrationRoad {
+    // A relay room is handed over by the relay, which only lets the players the server named take it, in order. Without
+    // one the players take turns by the clock.
+    bool relayed = false;
+    // This machine takes the server's place: a way in for `maxPeers` clients. A room may answer later: the way is kept
+    // until its room_code() is set or it fails.
+    std::function<Result<ClaimedWay>(int maxPeers)> claim;
+    // Connects to `heir` in the server's place, or to the same room. `keys` are those a server may show.
+    std::function<Result<std::unique_ptr<Transport>>(const MigrationHeir& heir,
+                                                     const std::vector<crypto::Ed25519PublicKey>& keys)>
+        reach;
+};
+
 // How a client comes into a session.
 struct JoinOptions {
     bool spectate = false;  // a rollback or lockstep match: watch it, from its start, instead of playing
     double delay = 0;       // spectate: seconds behind, at least (the host's spectatorDelay when that is more)
+    std::shared_ptr<const MigrationRoad> road;
 };
 
 struct ServerOptions {
@@ -79,6 +122,7 @@ struct ServerOptions {
     int sendRate = 30;  // state packets per second at most
     // How long the place of a client whose connection was lost is kept, its entities with it (0..600; 0 = not at all).
     int reconnectSeconds = 20;
+    Migration migration = Migration::Off;  // Replicate only
 };
 
 // Makes a connecting transport to the same server again (Replication::join).
@@ -122,6 +166,7 @@ struct NetEvent {
         Command,  // in the step it belongs to: player `peer` gave the command `text` with the JSON `data`
         Desync,   // the machines do not agree any more; `text` says where
         Lagging,  // the game waits for player `peer`
+        Host,     // the server is another one now: `peer`, which may be this machine
     };
     Type type = Type::Joined;
     std::uint32_t peer = 0;
@@ -129,6 +174,7 @@ struct NetEvent {
     std::uint32_t netId = 0;
     std::string text;
     std::string data;
+    std::uint32_t previous = 0;  // Host: the peer number of the host that left
 };
 using NetListener = std::function<void(const NetEvent&)>;
 
@@ -168,7 +214,8 @@ public:
     Result<Json> match_replay() const;
     // Plays the "match" of one, without a session: the same project and engine as recorded it.
     Result<void> play(const Json& match);
-    void leave(std::string_view reason = "left");
+    // `end`: a server that would be followed by another player (Migration) ends the session for everybody instead.
+    void leave(std::string_view reason = "left", bool end = false);
 
     // Ways in besides an address (docs/NETWORKING_REALTIME.md).
     // Server: a room on a relay as one more way in, or the only one. `relay` is the address it was given (net.info).

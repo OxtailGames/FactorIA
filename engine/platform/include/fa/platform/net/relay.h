@@ -5,9 +5,11 @@
 // that does not work. docs/NETWORKING_REALTIME.md.
 #pragma once
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
 #include "fa/platform/net/udp_transport.h"
@@ -23,6 +25,9 @@ struct RelayOptions {
     bool holePunching = true;
     int maxPeers = 16;             // host: the clients the room takes (the relay has its own limit)
     double reconnectSeconds = 30;  // how long a relay that stopped answering is tried again
+    // Who this is to the relay, so that it can come back to its place; all zero = one made here. Who joins a room that
+    // may be handed over keeps one and claims the room with it (RelayTransport::set_heirs).
+    std::array<u8, 16> member{};
 };
 
 // How the link to the relay is made, again after it was lost. Empty = the system's sockets for `server`.
@@ -39,6 +44,11 @@ public:
     virtual std::string room_code() const = 0;
     // How a peer's datagrams go now.
     virtual RelayRoute route(PeerId peer) const = 0;
+    // Host: the id a client came to the relay with; all zero when it is not known.
+    virtual std::array<u8, 16> member(PeerId peer) const = 0;
+    // Host: who may take the room over, in order, when the host is gone: each must join with that member id. `list`
+    // numbers the list; the relay keeps the highest it was told. An empty list hands the room to nobody.
+    virtual void set_heirs(u32 list, std::span<const std::array<u8, 16>> members) = 0;
 };
 
 // A server whose clients arrive through a room of the relay. It returns at once; a relay that refuses or never answers

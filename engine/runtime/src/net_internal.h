@@ -46,12 +46,13 @@ enum class Msg : std::uint8_t {
     // Of a rollback or lockstep match (net_match.h), both ways.
     Match = 9,
     MatchData = 24,
+    Heirs = 25,  // who takes the server's place if it goes, and what they need for it (net_migrate.cpp)
 };
 enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5, Gone = 6 };
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
-inline constexpr std::uint32_t kNetProtocol = 1;
+inline constexpr std::uint32_t kNetProtocol = 2;
 inline constexpr std::size_t kStatePacketBytes = 1100;         // fits a datagram: a lost fragment loses no more
 inline constexpr std::size_t kMaxClientMessage = 128u * 1024;  // anything longer from a client is hostile
 inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;  // a structural message is closed beyond this
@@ -85,6 +86,7 @@ struct PeerResume {             // the server's, per peer
     ResumeToken token{};
     std::optional<ResumeToken> previous;  // until the client shows it has the new one
     bool joinedOnce = false;              // only a client that had the world is waited for
+    bool hashed = false;                  // taken over from another server: `token` and `previous` are hashes
     bool returning = false;               // it came back and does not have the world yet
     std::uint32_t joinedGeneration = 0;   // of the scene of its last Joined
 };
@@ -101,6 +103,45 @@ struct ClientResume {
     std::uint64_t waitUs = 0;     // to try again
     std::uint64_t clockUs = 0;
     std::string why;
+};
+
+// Host migration (net_migrate.cpp).
+
+inline constexpr std::uint64_t kHeirWindowUs = 6'000'000;  // direct connections: the time each heir is tried
+inline constexpr int kHeirPlaceSeconds = 30;               // a place is kept this long after a migration, at least
+// What a server that is followed by another player says as it goes.
+inline constexpr const char* kHandoverText = "the host left the session";
+
+using TokenHash = ResumeToken;  // the first bytes of the SHA-256 of a ResumeToken
+TokenHash token_hash(const ResumeToken& token);
+
+// A player's place, as the one who takes the server's needs it to let it back in. Not its secret: its hash.
+struct Place {
+    std::uint32_t peer = 0;
+    std::int32_t team = 0;
+    TokenHash hash{};
+    std::optional<TokenHash> previous;
+};
+struct Estate {
+    std::uint32_t nextPeer = 1;
+    std::uint32_t nextNetId = 1;  // rounded up: told again only when the server passes it
+    ServerOptions options;
+    std::vector<Place> places;
+};
+struct HeirList {
+    std::uint32_t version = 0;
+    Migration mode = Migration::Off;
+    std::vector<MigrationHeir> heirs;  // in order
+    std::optional<Estate> estate;      // told to the heirs only
+};
+
+// Client: the server is gone and the players who may take its place are being tried.
+struct Takeover {
+    std::uint64_t elapsedUs = 0;
+    bool polite = false;  // the server said goodbye: no time is left for it to come back
+    int window = 0;       // direct: the turn last acted on; 0 = the old server
+    std::uint64_t claimAtUs = 0;
+    std::optional<ClaimedWay> claiming;  // a room asked for
 };
 
 // Calls.
@@ -265,6 +306,11 @@ struct Peer {
     std::uint64_t resentFields = 0;
     PeerResume resume;
     CallLog log;
+    // Host migration.
+    bool canHost = false;
+    bool everything = false;  // told of every entity, whatever its relevance ("full" migration's first heir)
+    std::optional<crypto::Ed25519PublicKey> key;
+    std::vector<std::uint8_t> heirsSent;  // the last Msg::Heirs, not to send it twice
 };
 
 // A client whose connection was lost, while its place is kept.
@@ -285,6 +331,11 @@ struct ServerState {
     std::uint32_t nextPeer = 1;
     std::uint32_t nextNetId = 1;
     std::uint32_t generation = 1;
+    std::uint32_t self = 0;  // the peer number of this machine's player: 0, or what it had before it took over
+    // Host migration: who takes this server's place, in order.
+    std::vector<MigrationHeir> heirs;
+    std::uint32_t heirList = 0;  // its number
+    std::uint64_t heirUs = 0;    // when the order was last worked out
     PrefabBaseCache prefabs;
     std::size_t predicted = 0;  // entities with Networked.predict, as of the latest send
     bool warnedActions = false;
@@ -404,6 +455,10 @@ struct ClientState {
     std::map<std::string, bool> goneIds;
     std::set<std::string> warnedWrites;  // "script#field" of the replicated fields a script here wrote
     ClientResume resume;
+    HeirList heirs;            // host migration, as the server told it
+    std::uint32_t host = 0;    // the peer number of the server's player
+    bool hostChanged = false;  // to be told once this machine has the new server's world
+    bool hasWorld = false;     // the whole of the server's world is here, so that this machine could take its place
     // Estimated memory of the values waiting in the samples of every entity (kMaxHeldBytes, kMaxNewestBytes).
     std::shared_ptr<std::size_t> heldBytes = std::make_shared<std::size_t>(0);
     // Of those, what only the history's mirrors of this state still hold: history memory, not the buffers'.
@@ -426,6 +481,25 @@ void ways_update(Replication::State& s);
 void ways_info(const Replication::State& s, Json& out);
 void link_failed(Replication::State& s, std::size_t link, std::string why);
 Json found_games(const std::vector<lan::FoundHost>& hosts);
+
+// net_migrate.cpp
+void server_heirs(Replication::State& s);  // works out who takes over and tells the peers what changed
+void server_goodbye(Replication::State& s, std::string& reason);  // before a server's links are closed
+void client_heirs(Replication::State& s, BitReader& in, bool& ok);
+bool host_gone(const Replication::State& s, const Event& event);  // the server is gone and another may follow it
+void client_host_lost(Replication::State& s, bool polite);
+void client_migrate_update(Replication::State& s, std::uint64_t stepUs);
+void client_host_answered(Replication::State& s, std::uint32_t host);
+void write_heir_hello(Replication::State& s, BitWriter& out);
+void read_heir_hello(Peer& peer, BitReader& in);
+
+// net_client.cpp: the newest of everything the server said, on every entity this machine does not predict.
+void client_apply_newest(Replication::State& s);
+// net_resume.cpp: the client's connections go; what it knows of the world stays.
+void client_drop_link(Replication::State& s);
+Json migration_info(Migration mode, const std::vector<MigrationHeir>& heirs, std::uint32_t host);
+// net_server.cpp
+void release_ownership(Replication::State& s, std::uint32_t peer);
 
 // net_script.cpp: the session's side of the scripts' `net`.
 void attach_scripts(Replication::State& s);
@@ -483,6 +557,13 @@ struct Replication::State {
     lan::Advert advert;
     std::unique_ptr<lan::Browser> browser;  // a search of the scripts, on its own of any session
     std::uint64_t browseUntil = 0;
+
+    // Host migration.
+    std::shared_ptr<const MigrationRoad> road;  // client: how to reach another server, or be one
+    std::unique_ptr<Takeover> takeover;         // client: while it looks for the new one
+    bool hostDue = false;                       // this machine is the server now: netHost after its first step
+    std::uint32_t leftHost = 0;                 // the peer number of the host that left, for netHost
+    bool endForAll = false;                     // the server's leave ends the session: nobody follows
 
     std::uint64_t now() const { return clock ? clock() : clock_us(); }
     int tick_rate() const { return std::max(1, static_cast<int>(std::lround(1.0 / game.fixedDt))); }

@@ -440,6 +440,17 @@ TEST_CASE("net: a client only talks to the server whose key it was given") {
     unpinned.listen();
     unpinned.client.transport = unpinned.make_client({}, "10.0.0.2:5000", false);
     CHECK(unpinned.until(5, [&] { return !unpinned.server.connected.empty(); }));
+
+    // The keys a host named for whoever takes its place count too.
+    World handed;
+    handed.listen();
+    UdpConfig config;
+    config.acceptKeys = {handed.identity.publicKey};
+    auto next = UdpTransport::connect(handed.net.open(at("10.0.0.2:5000")), handed.serverAt,
+                                      NetIdentity::from_seed(other).publicKey, config);
+    REQUIRE(next.ok());
+    handed.client.transport = std::move(*next);
+    CHECK(handed.until(5, [&] { return !handed.server.connected.empty(); }));
 }
 
 TEST_CASE("net: ten thousand attempts from false addresses keep nothing") {

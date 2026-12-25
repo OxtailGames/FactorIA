@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,7 @@ export default class Rules extends Behaviour {
     game.on("netLobbyChat", ({ name, text }) => heard.push("chat " + name + " " + text));
     game.on("netLobbyLeft", ({ reason }) => heard.push("left " + reason));
     game.on("netLobbyStarted", ({ error }) => heard.push("started " + (error ?? "ok")));
+    game.on("netInvite", ({ invite }) => heard.push("invite " + invite));
   }
 }
 )JS");
@@ -64,6 +66,7 @@ struct RelayRig {
     int homes = 0;
     RoomProject project;
     std::vector<std::unique_ptr<Engine>> engines;
+    std::set<Engine*> stalled;  // their processes do not run
 
     explicit RelayRig(RelayConfig config = {}) {
         std::vector<std::unique_ptr<DatagramSocket>> entrances;
@@ -72,7 +75,8 @@ struct RelayRig {
         REQUIRE_MESSAGE(made.ok(), made.error().message);
         relay = std::move(*made);
     }
-    Engine& add() {
+    // `invite`: the invitation this game was started with.
+    Engine& add(const std::string& invite = {}) {
         engines.push_back(std::make_unique<Engine>());
         Engine& engine = *engines.back();
         EngineConfig config;
@@ -81,6 +85,7 @@ struct RelayRig {
         config.graphics = false;
         config.hotReload = false;
         config.jobThreads = "0";
+        config.invite = invite;
         std::string error;
         REQUIRE_MESSAGE(engine.init(config, nullptr, &error), error);
         Replication& net = Replication::of(engine);
@@ -98,7 +103,8 @@ struct RelayRig {
         for (int i = 0; i < frames; ++i) {
             now += 16'667;
             if (relay) relay->update(now);
-            for (auto& engine : engines) engine->step(1);
+            for (auto& engine : engines)
+                if (!stalled.count(engine.get())) engine->step(1);
         }
     }
     template <class Done>
@@ -309,6 +315,36 @@ TEST_CASE("net lobby sessions: the platform's lobbies by command, and a platform
     CHECK(call(b, "net.info").value("role", std::string()) == "client");
 }
 
+TEST_CASE("net lobby sessions: an invitation is made, heard by a game started with it, and joined") {
+    RelayRig rig;
+    Engine& a = rig.add();
+    auto hub = std::make_shared<lobby::Hub>();
+    a.platform_services()->fake()->set_lobbies(hub);
+    CHECK_FALSE(a.commands().call("net.lobby.invite").ok);  // in no lobby
+    const Json made = call(a, "net.lobby.create");
+    const std::string invite = call(a, "net.lobby.invite").value("invite", std::string());
+    CHECK(invite == "lobby:" + made["lobby"].value("code", std::string()));
+
+    Engine& b = rig.add(invite);
+    b.platform_services()->fake()->set_lobbies(hub);
+    rig.step(2);
+    CHECK(heard(b, "invite " + invite));
+    CHECK(call(b, "net.lobby.info")["invite"]["invite"] == invite);
+    CHECK_FALSE(b.commands().call("net.lobby.join", Json{{"invite", "my place"}}).ok);
+    CHECK_FALSE(b.commands().call("net.lobby.join", Json{{"invite", invite}, {"code", "ABC234"}}).ok);
+    CHECK(call(b, "net.lobby.join", Json{{"invite", invite}})["lobby"]["members"].size() == 2);
+    CHECK_FALSE(call(b, "net.lobby.info").contains("invite"));  // used
+    // What a script writes: the event's object, or its string.
+    call(b, "net.lobby.leave");
+    eval(b, "globalThis.joined = null; net.lobby.join({invite: '" + invite + "'}).then((r) => { joined = r; }); 0");
+    REQUIRE(rig.until([&] { return !eval(b, "globalThis.joined").is_null(); }));
+
+    // A game that ends leaves the platform's lobby: the others are not left waiting for it.
+    rig.engines.pop_back();
+    rig.step(2);
+    CHECK(call(a, "net.lobby.info")["lobby"]["members"].size() == 1);
+}
+
 TEST_CASE("net lobby sessions: a relay that goes while a game is being started answers the start, and leaves") {
     RelayRig rig(with_lobbies());
     Engine& a = rig.add();
@@ -385,4 +421,107 @@ TEST_CASE("net lobby sessions: without {server} the open server stays, and an ad
         CHECK(error_of(refused).find("need the address") != std::string::npos);
     }
     CHECK(call(a, "net.info")["role"] == "off");
+}
+
+TEST_CASE("net lobby sessions: a platform's invitation does not change where the project's lobbies are") {
+    RelayRig rig(with_lobbies());
+    rig.project.put("factoria.json", R"({"format": "factoria.project/1", "name": "Room", "id": "com.example.room",
+                                         "mainScene": "scenes/main.scene.json",
+                                         "network": {"lobbies": "relay", "relay": "relay.test:7778"}})");
+    Engine& a = rig.add();
+    a.platform_services()->fake()->set_lobbies(std::make_shared<lobby::Hub>());
+    // An invitation of Steam's is of the platform's lobbies; this one leads nowhere.
+    CHECK(answered(rig, a, "net.lobby.join({invite: '+connect_lobby 123'})").contains("error"));
+    CHECK_FALSE(answered(rig, a, "net.lobby.create()").contains("error"));
+    CHECK(call(a, "net.lobby.info")["provider"] == "relay");
+}
+
+namespace {
+
+// A room that hands itself over (net.host {migration}): a server and two players on a relay, the list of heirs told.
+struct HandedRoom {
+    RelayRig rig;
+    Engine& server = rig.add();
+    Engine& first = rig.add();
+    Engine& second = rig.add();
+    std::string code;
+
+    HandedRoom() {
+        call(server, "net.host", Json{{"relay", "relay.test:7778"}, {"migration", "known"}});
+        REQUIRE(rig.until([&] { return !room_of(server).empty(); }));
+        code = room_of(server);
+        join(first);
+        join(second);
+        REQUIRE(rig.until([&] { return heirs(second) == Json::array({1, 2}); }));
+        rig.step(30);
+    }
+    void join(Engine& player) {
+        call(player, "net.join", Json{{"server", {{"relay", "relay.test:7778"}, {"room", code}}}});
+        REQUIRE(rig.until([&] { return joined(player); }));
+    }
+    static Json heirs(Engine& player) {
+        const Json info = call(player, "net.info");
+        return info.contains("migration") ? info["migration"]["heirs"] : Json();
+    }
+    static bool settled(Engine& player) {
+        return joined(player) && !call(player, "net.info").value("reconnecting", true);
+    }
+    static double car(Engine& player) { return eval(player, "world.find('car').transform.position.x").get<double>(); }
+    void move_car(Engine& host, int x) {
+        eval(host, "world.find('car').transform.position.x = " + std::to_string(x));
+        rig.step(40);
+    }
+    // The first heir holds the room of the same code, the other is in it again, and a new player finds it there.
+    void handed_over() {
+        REQUIRE(rig.until(
+            [&] {
+                return call(first, "net.info").value("role", "") == "server" && settled(second) &&
+                       call(first, "net.info")["peers"].size() == 1;
+            },
+            2400));
+        CHECK(room_of(first) == code);
+        CHECK(call(first, "net.info").value("peer", 0) == 1);  // the number it joined with
+        CHECK(rig.relay->counts().rooms == 1);
+        CHECK(rig.relay->counts().peers == 1);
+        CHECK(call(second, "net.info").value("peer", 0) == 2);
+        CHECK(car(second) == doctest::Approx(3));
+        move_car(first, 6);
+        CHECK(car(second) == doctest::Approx(6));
+        Engine& late = rig.add();
+        join(late);
+        CHECK(call(late, "net.info").value("peer", 0) >= 3);
+        CHECK(car(late) == doctest::Approx(6));
+    }
+};
+
+}  // namespace
+
+TEST_CASE("net sessions: a room goes to the first heir when its host leaves it") {
+    HandedRoom room;
+    room.move_car(room.server, 3);
+    CHECK(HandedRoom::car(room.second) == doctest::Approx(3));
+    call(room.server, "net.leave");
+    room.handed_over();
+}
+
+TEST_CASE("net sessions: a room goes to the first heir when its host dies, and the host that wakes up finds it taken") {
+    HandedRoom room;
+    room.move_car(room.server, 3);
+    room.rig.stalled.insert(&room.server);
+    room.handed_over();
+    room.rig.stalled.clear();
+    REQUIRE(room.rig.until([&] { return call(room.server, "net.info").value("role", "") == "off"; }, 2400));
+    CHECK(
+        eval(room.server, "heard.join(', ')").get<std::string>().find("another player of this room is its host now") !=
+        std::string::npos);
+    CHECK(room.rig.relay->counts().rooms == 1);
+    CHECK(HandedRoom::settled(room.second));
+}
+
+TEST_CASE("net sessions: a room ended for everyone is nobody's to take") {
+    HandedRoom room;
+    call(room.server, "net.leave", Json{{"end", true}});
+    REQUIRE(room.rig.until([&] { return call(room.first, "net.info").value("role", "") == "off"; }, 2400));
+    REQUIRE(room.rig.until([&] { return call(room.second, "net.info").value("role", "") == "off"; }, 2400));
+    REQUIRE(room.rig.until([&] { return room.rig.relay->counts().rooms == 0; }, 2400));
 }

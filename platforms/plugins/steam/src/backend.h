@@ -141,6 +141,14 @@ using Handler = void (*)(FaRequest*, const Json&);
 const std::map<std::string, Handler>& player_and_stats_methods();  // methods_game.cpp
 const std::map<std::string, Handler>& store_methods();             // methods_store.cpp
 const std::map<std::string, Handler>& remote_play_methods();       // remote_play.cpp
+const std::map<std::string, Handler>& lobby_methods();             // lobby.cpp
+
+// Steam's lobbies for net.lobby.* (lobby.cpp): whether the library has all they need, their callbacks (true when `id` is
+// one of theirs), what they do every frame and the rich presence they add after the game replaced it with `gameKeys`.
+bool lobbies_available(const SteamApi& s);
+bool lobby_callback(int id, const std::vector<std::uint8_t>& data);
+void lobby_frame();
+void lobby_presence_replaced(const std::set<std::string>& gameKeys);
 
 // Microtransactions (methods_store.cpp, docs/platform/PLATFORM_BACKENDS.md "Steam"): the plugin function
 // plugins.steam.expectOrder(orderId, itemId), and the callbacks Steam sends for them.

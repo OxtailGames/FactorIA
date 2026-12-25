@@ -44,6 +44,9 @@ std::uint32_t id_of(const Json& object, const char* key, std::uint32_t fallback 
     return static_cast<std::uint32_t>(std::min<std::uint64_t>(it->get<std::uint64_t>(), 0xffffffffU));
 }
 
+// Whether `text` can be an invitation: what a lobby server or a platform gave, short and printable.
+bool is_invite(const std::string& text) { return lobby::good_text(text, lobby::kMaxInviteBytes); }
+
 // The arguments of each operation: "name:type", type s(tring), n(umber), b(oolean), o(bject).
 struct Operation {
     const char* name;
@@ -61,10 +64,11 @@ const std::vector<Operation>& operations() {
           {"server", 's'},
           {"token", 's'}}},
         {"list", {{"filter", 'o'}, {"limit", 'n'}, {"server", 's'}}},
-        {"join", {{"id", 'n'}, {"code", 's'}, {"player", 's'}, {"memberData", 'o'}, {"server", 's'}}},
+        {"join", {{"id", 'n'}, {"code", 's'}, {"invite", 's'}, {"player", 's'}, {"memberData", 'o'}, {"server", 's'}}},
         {"quick_match",
          {{"data", 'o'}, {"players", 'n'}, {"player", 's'}, {"memberData", 'o'}, {"server", 's'}, {"token", 's'}}},
         {"leave", {}},
+        {"invite", {{"friend", 's'}}},
         {"set_data", {{"data", 'o'}, {"name", 's'}, {"public", 'b'}}},
         {"set_member", {{"name", 's'}, {"data", 'o'}, {"ready", 'b'}}},
         {"set_ready", {{"ready", 'b'}}},
@@ -131,9 +135,16 @@ Result<void> check_args(const std::string& op, const Json& args) {
 
 class Client final : public LobbyClient {
 public:
-    explicit Client(Engine& engine) : engine_(engine) {}
+    explicit Client(Engine& engine) : engine_(engine) {
+        // The one on the command line: told to the game at its first frame.
+        receive_invite(Json::object({{"invite", impl().cfg.invite}}));
+    }
     ~Client() override {
         if (transport_) transport_->close("done");  // the server frees the place at once
+        // The platform outlives the game's session (a reload): its lobby is left, or the others would keep waiting.
+        // One it is still being let into too (`pending_`): the leave waits behind that request.
+        if (open_ && !transport_ && (!lobby_.is_null() || !pending_.empty()))
+            (void)impl().platform.lobby_send(Json{{"op", "leave"}, {"rid", 0}});
     }
 
     Result<void> request(const std::string& op, const Json& args, Done done) override;
@@ -174,10 +185,13 @@ private:
     void start_tick();
     void join_game(const Json& join);
     void event(Json item);
+    void receive_invite(const Json& message);
+    void receive_invites();
 
     Engine& engine_;
     std::string provider_, server_, token_;  // of the open connection
     bool open_ = false, greeted_ = false;
+    bool byInvite_ = false;                 // open because of an invitation, not because the project or a call chose it
     std::unique_ptr<Transport> transport_;  // of the relay provider
     PeerId peer_ = 0;
     std::string nonce_;
@@ -188,6 +202,7 @@ private:
     Json lobby_;  // null: in none
     std::uint32_t you_ = 0;
     std::optional<Starting> starting_;
+    Json invite_;  // the last invitation not used yet: {invite, from?}; null: none
     Json events_ = Json::array();
 };
 
@@ -196,6 +211,7 @@ Json Client::info() const {
                              {"lobby", lobby_},
                              {"you", lobby_.is_null() ? Json(nullptr) : Json(you_)}});
     if (provider_ == "relay" && open_) out["server"] = server_;
+    if (!invite_.is_null()) out["invite"] = invite_;
     return out;
 }
 
@@ -205,10 +221,16 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
     const auto loaded = load_network(raw.is_object() && raw.contains(kNetworkKey) ? raw[kNetworkKey] : Json());
     const NetworkPolicy policy = loaded.ok() ? loaded.value() : NetworkPolicy{};
     std::string server = string_of(args, "server");
-    if (open_ && server.empty()) return {};  // without `server`, what is open stays
+    // A platform's invitation is of its own lobbies, whatever the project uses for the others.
+    const bool platformInvite = string_of(args, "invite").rfind(lobby::kSteamInvitePrefix, 0) == 0;
+    if (platformInvite) server.clear();
+    // What an invitation opened lasts while it is used: with no lobby and nothing pending, the project decides again.
+    const bool again = byInvite_ && !platformInvite && lobby_.is_null() && pending_.empty() && !starting_;
+    if (open_ && !again && server.empty() && (!platformInvite || provider_ == "platform"))
+        return {};  // without `server`, what is open stays
     std::string provider = "relay";
     if (server.empty()) {
-        if (policy.lobbies == "platform" || (policy.lobbies.empty() && policy.relay.empty()))
+        if (platformInvite || policy.lobbies == "platform" || (policy.lobbies.empty() && policy.relay.empty()))
             provider = "platform";
         else
             server = policy.relay;
@@ -217,7 +239,10 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
                          "Set \"network\": {\"relay\": \"host:port\"} in factoria.json, or pass {server}."};
     }
     if (open_) {
-        if (provider == provider_ && server == server_) return {};
+        if (provider == provider_ && server == server_) {
+            byInvite_ = byInvite_ && !again;
+            return {};
+        }
         if (!lobby_.is_null() || !pending_.empty())
             return Error{what + ": this game is in a lobby of " + (server_.empty() ? provider_ : server_),
                          "Call net.lobby.leave first."};
@@ -228,7 +253,7 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
             return Error{what + ": the " + impl().platform.backend().name() + " platform has no lobbies",
                          "Use your own server: \"network\": {\"lobbies\": \"relay\", \"relay\": \"host:port\"} in "
                          "factoria.json (docs/MULTIPLAYER.md)."};
-        (void)impl().platform.take_lobby_messages();  // of a connection given up
+        receive_invites();  // what is left of a connection given up is dropped, an invitation is not
     } else {
         UdpConfig config;
         config.gameVersion = lobby::kTransportVersion;
@@ -253,6 +278,7 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
         transport_ = std::move(made);
     }
     open_ = true;
+    byInvite_ = platformInvite;
     greeted_ = false;
     provider_ = provider;
     server_ = provider == "relay" ? server : std::string();
@@ -292,8 +318,12 @@ Result<void> Client::request(const std::string& op, const Json& args, Done done)
                      "Try the lobbies outside play.auto {clients} and net.testSession."};
     const bool enters = op == "create" || op == "join" || op == "quick_match";
     if (enters || op == "list") {
-        if (op == "join" && a.contains("id") == a.contains("code"))
-            return Error{what + " takes the id or the code of a lobby", "net.lobby.list gives both."};
+        if (op == "join" && int(a.contains("id")) + int(a.contains("code")) + int(a.contains("invite")) != 1)
+            return Error{what + " takes the id or the code of a lobby, or an invite",
+                         "net.lobby.list gives ids and codes, net.lobby.invite and netInvite give invites."};
+        if (a.contains("invite") && !is_invite(a["invite"].get<std::string>()))
+            return Error{what + ": invite has 1 to 128 bytes, without control characters",
+                         "Pass the text of net.lobby.invite or of a netInvite event."};
         if (starting_) return Error{what + ": a game is being started", "Wait for net.lobby.start to answer."};
         if (auto connected = connect(op, a); !connected) return connected.error();
         if (a.contains("token")) token_ = a["token"].get<std::string>();
@@ -430,6 +460,27 @@ void Client::event(Json item) {
     events_.push_back(std::move(item));
 }
 
+// An invitation that arrived, from the platform or the command line: the game is told and net.lobby.info keeps it.
+void Client::receive_invite(const Json& message) {
+    const std::string text = string_of(message, "invite");
+    if (!is_invite(text)) return;
+    Json invite = Json::object({{"invite", text}});
+    const std::string from = string_of(message, "from");
+    if (lobby::good_text(from, lobby::kMaxNameBytes)) invite["from"] = from;
+    // A game started by an invitation hears of it twice (its command line and the platform), with nobody's name: once is
+    // enough. One that names a friend is something somebody just did, told every time.
+    if (!invite.contains("from") && invite_.is_object() && string_of(invite_, "invite") == text) return;
+    invite_ = invite;
+    invite["type"] = "invite";
+    event(std::move(invite));
+}
+
+// What the platform sent while no lobby connection is with it: only an invitation means something.
+void Client::receive_invites() {
+    for (const Json& message : impl().platform.take_lobby_messages())
+        if (message.is_object() && string_of(message, "op") == "invite") receive_invite(message);
+}
+
 void Client::left(const std::string& reason) {
     if (lobby_.is_null()) return;
     lobby_ = Json();
@@ -501,6 +552,7 @@ void Client::handle(const Json& message) {
                 if (message.contains("lobby") && message["lobby"].is_object()) {
                     lobby_ = message["lobby"];
                     you_ = id_of(message, "you");
+                    invite_ = Json();  // used, or old news: this player is in a lobby
                 } else if (pending.op == "leave" || pending.op == "start") {
                     lobby_ = Json();
                     you_ = 0;
@@ -515,6 +567,8 @@ void Client::handle(const Json& message) {
         lobby_ = message["lobby"];
         you_ = id_of(message, "you");
         event(Json::object({{"type", "lobby"}, {"lobby", lobby_}, {"you", you_}}));
+    } else if (op == "invite") {
+        receive_invite(message);
     } else if (op == "chat") {
         event(Json::object({{"type", "lobbyChat"},
                             {"from", id_of(message, "from")},
@@ -557,6 +611,7 @@ void Client::receive() {
         }
         for (const Json& message : impl().platform.take_lobby_messages()) handle(message);
     }
+    if (!open_ || transport_) receive_invites();
     if (open_) {
         const u64 t = now();
         if (!greeted_ && t >= helloDeadlineUs_) lost("it did not answer");
@@ -653,6 +708,7 @@ void register_lobby_commands(Engine& engine, Engine::Impl& I) {
         R"({"type":"object","properties":{
             "code":{"type":"string","description":"The lobby's code, 6 letters and digits."},
             "id":{"type":"integer","minimum":1,"description":"Or its id, from net.lobby.list."},
+            "invite":{"type":"string","description":"Or an invitation: what net.lobby.invite or a netInvite event gave."},
             "player":{"type":"string","description":"This player's name in the lobby."},
             "memberData":{"type":"object","description":"This player's own data, at most 512 bytes."},
             "server":{"type":"string","description":"A lobby server instead of factoria.json's."}}})");
@@ -686,6 +742,13 @@ void register_lobby_commands(Engine& engine, Engine::Impl& I) {
         "Returns {}; every member is told. Example: net.lobby.set_ready {}",
         R"({"type":"object","properties":{
             "ready":{"type":"boolean","description":"Default true."}}})");
+    add("net.lobby.invite", "invite", "An invitation to this lobby: a text to share, or sent to a friend.",
+        "Returns {invite, sent?}: the text another player joins with (net.lobby.join {invite}). On Steam, without "
+        "`friend` its invite dialog opens in the overlay, and sent says whether it could (or whether the friend was "
+        "sent it). Example: net.lobby.invite {}" FA_COMMAND_DETAILS
+        "A lobby server of your own has no friends list: share the text. See docs/MULTIPLAYER.md.",
+        R"({"type":"object","properties":{
+            "friend":{"type":"string","description":"A friend of the platform to send it to (Steam: the SteamID, 17 digits)."}}})");
     add("net.lobby.kick", "kick", "Puts a member out of the lobby (owner only).",
         "Returns {}. Example: net.lobby.kick {\"member\":2}",
         R"({"type":"object","required":["member"],"properties":{
@@ -714,7 +777,8 @@ void register_lobby_commands(Engine& engine, Engine::Impl& I) {
             "sendRate":{"type":"integer","minimum":1,"maximum":120,"description":"As in net.host."},
             "reconnectSeconds":{"type":"integer","minimum":0,"maximum":600,"description":"As in net.host."}}})");
     I.commands.add({"net.lobby.info", "The lobby this game is in.",
-                    "Returns {provider, server?, lobby, you}; lobby is null in none. Example: net.lobby.info {}",
+                    "Returns {provider, server?, lobby, you, invite?}; lobby is null in none, invite is the last "
+                    "invitation not used yet ({invite, from?}). Example: net.lobby.info {}",
                     Json::parse(R"({"type":"object","properties":{}})"), true, "net"},
                    [&engine](const Json&) { return net::LobbyClient::of(engine).info(); });
 }

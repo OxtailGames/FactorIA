@@ -466,4 +466,5 @@ runs when it is another): `platform.state`, `platform.reset`, `platform.respond 
 
 **Lobbies.** The fake also offers `lobbies`: `net.lobby` and `net.quickMatch` run against it in memory, so a game's lobby
 screen is built and tested with no server ([MULTIPLAYER.md](../MULTIPLAYER.md#lobbies-and-matchmaking)). A backend
-plugin cannot offer the service yet, so no store backend has lobbies.
+plugin offers them from plugin ABI version 7 ([EXTENDING.md](../EXTENDING.md#g4-the-api)); of the bundled ones only
+Steam does.

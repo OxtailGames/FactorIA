@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/crypto.h"
@@ -362,6 +363,23 @@ TEST_CASE("net lobby: who is put out of a lobby stays out of it for a minute") {
     CHECK(rig.ask(b, op("join", {{"code", code}})).value("op", "") == "ok");
 }
 
+TEST_CASE("net lobby: an invitation is the lobby's code, and joins like it; another platform's is refused") {
+    Rig rig;
+    const u64 a = rig.open(), b = rig.open(), c = rig.open();
+    CHECK(code_of(rig.ask(a, op("invite"))) == "notInLobby");
+    const Json made = rig.ask(a, op("create", {{"public", false}}));
+    const std::string invite = rig.ask(a, op("invite")).value("invite", std::string());
+    CHECK(invite == "lobby:" + made["lobby"].value("code", std::string()));
+    CHECK(code_of(rig.ask(a, op("invite", {{"friend", "76561198000000002"}}))) == "badRequest");
+
+    CHECK(rig.ask(b, op("join", {{"invite", invite}}))["lobby"]["members"].size() == 2);
+    CHECK(code_of(rig.ask(c, op("join", {{"invite", "lobby:ZZZZZZ"}}))) == "notFound");
+    CHECK(code_of(rig.ask(c, op("join", {{"invite", "ABC234"}}))) == "badRequest");
+    const Json steam = rig.ask(c, op("join", {{"invite", "+connect_lobby 109775240000000123"}}));
+    CHECK(code_of(steam) == "badRequest");
+    CHECK(steam.value("message", std::string()).find("Steam") != std::string::npos);
+}
+
 TEST_CASE("net lobby: the fake platform keeps lobbies, two that share a hub see each other") {
     const auto hub = std::make_shared<lobby::Hub>();
     PlatformServices one, two;
@@ -388,4 +406,23 @@ TEST_CASE("net lobby: the fake platform keeps lobbies, two that share a hub see 
     two.fake()->set_lobbies(nullptr);  // one of its own: nothing there
     CHECK(send(two, op("hello", {{"game", "com.example.game"}})).size() == 1);
     CHECK(send(two, op("list"))[0]["lobbies"].empty());
+}
+
+TEST_CASE("net lobby: the invitation a game is started with is read from its arguments") {
+    // What the player program is given, argument by argument.
+    const auto read = [](std::vector<const char*> args) {
+        std::string invite;
+        std::vector<std::string> others;
+        const int count = static_cast<int>(args.size());
+        for (int i = 0; i < count; ++i)
+            if (!lobby::launch_invite(count, args.data(), i, invite))
+                others.emplace_back(args[static_cast<std::size_t>(i)]);
+        return std::pair{invite, others};
+    };
+    CHECK(read({"-novid", "+connect_lobby", "109775240000000123", "-x"}) ==
+          std::pair{std::string("+connect_lobby 109775240000000123"), std::vector<std::string>{"-novid", "-x"}});
+    CHECK(read({"+net_invite", "lobby:ABC234"}).first == "lobby:ABC234");
+    CHECK(read({"+net_invite"}).first.empty());
+    CHECK(read({"+connect_lobby", ""}).first.empty());
+    CHECK(read({"+connect", "10.0.0.1"}).second.size() == 2);
 }

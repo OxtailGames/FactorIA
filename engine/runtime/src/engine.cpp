@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "engine_impl.h"
+#include "net_lobby.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -1066,6 +1067,8 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         };
         local_handlers([&] { scripts.dispatch_platform(); });
         if (netSession) netSession->receive();
+        // A platform with lobbies may bring an invitation before the game asked it for anything.
+        if (!netLobby && (!cfg.invite.empty() || platform.has_service("lobbies"))) (void)net::LobbyClient::of(*self);
         if (netLobby) netLobby->receive();
         // The Back button of this frame: input.onBack handlers, else quit.
         local_handlers([&] { scripts.dispatch_back(); });
@@ -1077,8 +1080,8 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
                 "net",
                 "a handler that runs outside the steps (suspend, focus, back, a gamepad, the answer of a store or a "
                 "promise) changed the world during a match: only this machine did, and the match will part. Keep "
-                "what it does to entities tagged \"local\", or send it with net.command (docs/MULTIPLAYER.md, "
-                "\"Games that run the same on every machine\")");
+                "what it does to entities tagged \"local\", or send it with net.command "
+                "(docs/multiplayer/MULTIPLAYER_MATCH.md)");
         }
     }
     if (netSession && netSession->match_running()) return;  // the two below are of each of its steps (match_step)

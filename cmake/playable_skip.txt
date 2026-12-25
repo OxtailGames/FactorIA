@@ -517,7 +517,7 @@ file: level_geometry_tests.cpp
 file: music_commands_tests.cpp
 # pack_tests.cpp: 1 of 5 cases
 case: pack: an Engine runs the game from a mounted pack for some frames
-# platform_backend_tests.cpp: 9 of 12 cases
+# platform_backend_tests.cpp: 10 of 13 cases
 case: platform backend choice: an Engine without a store plugin
 case: ownership gate in the engine: a nonce for the backend only with a validator and outside the replay child
 case: platform plugin: a backend answers later from its frame callback and emits events
@@ -527,6 +527,7 @@ case: platform plugin: add_backend refuses what it cannot use, and says why
 case: platform plugin: a version 1 plugin keeps working next to the new API
 case: platform plugin: an ads plugin gets ads.*, the store plugin the rest, and the age reaches it
 case: platform plugin: development runs keep the fake even when the game has an ads plugin
+case: platform backend: a plugin with lobbies carries net.lobby's messages there and back
 # play_auto_tests.cpp: 6 of 28 cases
 case: play.auto: the hook plays and ends the run, and the session is a play session
 case: play.report: an automatic session lists its marks and phases, and phase and mark are not combined

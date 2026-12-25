@@ -46,6 +46,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/project.h"
+#include "fa/services/lobby.h"
 #if defined(FA_PLAYER_LIVE)
 #include "live/dev_link.h"  // factoria_player_dev only
 #endif
@@ -642,6 +643,8 @@ void print_usage() {
         "(default\n"
         "              \"*\": every address), --max-peers and --scene win over the project; --frames N stops after N "
         "steps.\n"
+        "  +connect_lobby ID, +net_invite TEXT  an invitation to a lobby (Steam passes the first): the game gets "
+        "netInvite\n"
         "  --version   print the engine version (the one `factoria version` prints) and exit");
 }
 
@@ -657,7 +660,7 @@ int main(int argc, char** argv) {
     attach_parent_console();
     if (!dllSearchRestricted) std::fprintf(stderr, "warning: %s\n", dllSearchWhy.c_str());
 #endif
-    std::string projectArg, scene;
+    std::string projectArg, scene, invite;
     bool fullscreen = false;
     int frames = 0;
     std::string inputArg, dumpStateArg, screenshotArg;
@@ -747,6 +750,8 @@ int main(int argc, char** argv) {
                 return 2;
             }
             (name == "--input" ? inputArg : name == "--dump-state" ? dumpStateArg : screenshotArg) = value;
+        } else if (fa::lobby::launch_invite(argc, argv, i, invite)) {
+            // An invitation accepted with the game closed (Steam starts it with "+connect_lobby <id>"): taken.
         } else if (!a.empty() && a[0] == '-') {
             std::fprintf(stderr, "error: unknown option '%s'\n", a.c_str());
             print_usage();
@@ -967,6 +972,7 @@ int main(int argc, char** argv) {
     cfg.scene = scene;
     cfg.hotReload = false;
     cfg.exportedPlayer = true;  // no read checks on the script API objects, errors may blame an old player
+    cfg.invite = invite;
     // Only a game that came out of an export trusts its plugins: the files that sit next to this executable (its game.pak or
     // game folder and the libraries beside them). A game folder or game.pak named on the command line, or the current
     // folder, is somebody's project: its plugins (pluginDir may still say where their libraries are) stay shut until the

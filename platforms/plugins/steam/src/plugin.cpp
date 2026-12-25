@@ -1,6 +1,6 @@
 /* The Steamworks backend of FactorIA's `platform` API (docs/PLATFORM.md, "Steam"): a native plugin (docs/EXTENDING.md,
  * "Native plugins") that registers the backend "steam" and answers the game's achievements, stats, leaderboards, cloud saves,
- * purchases (DLC), overlay, rich presence and Remote Play guests requests with the Steamworks flat C API.
+ * purchases (DLC), overlay, rich presence, Remote Play guests and lobby requests with the Steamworks flat C API.
  *
  * It contains no code or header of Valve's: steam_loader.cpp loads the Steamworks redistributable at run time (steam_api64.dll,
  * libsteam_api.dylib, libsteam_api.so), looked for next to this plugin first, and calls it through function pointers that
@@ -13,6 +13,7 @@
  *   methods_game.cpp   sign-in, achievements, stats, leaderboards, cloud saves
  *   methods_store.cpp  purchases (DLC), microtransactions (orders and the session ticket), overlay, rich presence
  *   remote_play.cpp    Remote Play Together guests (sessions and the connect and disconnect events)
+ *   lobby.cpp          lobbies for net.lobby.*, invitations (plugin API 7)
  */
 #include <cstdint>
 #include <cstdlib>
@@ -182,6 +183,8 @@ FA_PLUGIN_INIT(FA_PLUGIN_NAME) {
                            "\"presence\",\"ownership\"";
     if (s.remotePlay) services += ",\"remotePlay\"";
     if (s.SteamAPI_ISteamUser_GetAuthTicketForWebApi) services += ",\"integrity\"";
+    // lobbies: an engine before plugin API 7 would refuse the whole backend for naming them.
+    if (api->version >= 7 && lobbies_available(s)) services += ",\"lobbies\"";
     services += "]";
     FaBackendDesc desc = {"steam", services.c_str(), on_request, on_frame, nullptr};
     // Plugin API 3: the Steam Deck's own keyboard for a TextField a gamepad player focuses (an older engine has no hook).

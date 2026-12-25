@@ -41,6 +41,8 @@ struct UdpConfig {
     // it while it works, else by the socket as before. Both ends must allow it.
     bool webrtc = true;
     std::vector<std::string> iceServers;  // STUN servers, "stun:host:port"; none by default
+    // A client given a server's key accepts these too: the hosts that server named to take its place.
+    std::vector<crypto::Ed25519PublicKey> acceptKeys;
     // A server offers a peer the channel, and with it this machine's addresses, only once admit() let the peer in (the
     // engine's sessions do). Off: as soon as the peer is connected.
     bool webrtcOnAdmission = false;

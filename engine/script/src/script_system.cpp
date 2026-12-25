@@ -2002,6 +2002,12 @@ bool ScriptSystem::set_instance_field(Entity e, std::string_view name, const Jso
     return !failed;
 }
 
+void ScriptSystem::restore_after_start(Entity e, Json fields) {
+    if (!impl_->initialized || !fields.is_object() || fields.empty()) return;
+    const Behaviour* b = impl_->find_behaviour(e);
+    if (b && !b->started) impl_->restoreAfterStart.insert_or_assign(e.bits(), std::move(fields));
+}
+
 Result<Json> ScriptSystem::eval(std::string_view code) {
     if (!impl_->initialized) return Error{"script system is not initialized", ""};
     return impl_->eval(code);

@@ -112,6 +112,15 @@ Json parse_message(std::span<const u8> bytes, std::size_t maxBytes) {
     return message.is_object() ? message : Json();
 }
 
+bool launch_invite(int argc, const char* const* argv, int& at, std::string& invite) {
+    const std::string_view flag = argv[at];
+    const bool steam = flag == "+connect_lobby";
+    if (!steam && flag != "+net_invite") return false;
+    const std::string value = at + 1 < argc ? argv[++at] : "";
+    if (!value.empty()) invite = steam ? std::string(kSteamInvitePrefix) + value : value;
+    return true;
+}
+
 std::string join_problem(const Json& join) {
     if (!join.is_object()) return "it is an object {\"address\"} or {\"relay\", \"room\"}";
     for (auto it = join.begin(); it != join.end(); ++it) {
@@ -408,6 +417,16 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
         if (message.contains("code")) {
             const auto found = codes_.find(normal_code(text_of(message, "code")));
             if (found != codes_.end()) id = found->second;
+        } else if (message.contains("invite")) {
+            const std::string invite = text_of(message, "invite");
+            if (invite.rfind(kSteamInvitePrefix, 0) == 0)
+                return deny(connection, rid,
+                            {"badRequest", "that is an invitation of Steam, not of this lobby server",
+                             "It is joined with the game's Steam backend (docs/PLATFORM.md, \"Steam\")."});
+            if (invite.rfind(kInvitePrefix, 0) != 0)
+                return bad("invite is the text net.lobby.invite gave, \"lobby:ABC234\"");
+            const auto found = codes_.find(normal_code(std::string_view(invite).substr(kInvitePrefix.size())));
+            if (found != codes_.end()) id = found->second;
         } else {
             const auto it = message.find("id");
             if (it == message.end() || !it->is_number_unsigned())
@@ -493,6 +512,14 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
     lobby.heardUs = nowUs;
     const bool owner = lobby.owner == peer.member;
     const Refusal notOwner{"notOwner", "only the lobby's owner may do that", ""};
+
+    if (op == "invite") {
+        if (message.contains("friend"))
+            return deny(connection, rid,
+                        {"badRequest", "this lobby server has no friends to send an invitation to",
+                         "Leave friend out and share the text it answers with."});
+        return ok(connection, rid, Json::object({{"invite", std::string(kInvitePrefix) + lobby.code}}));
+    }
 
     if ((op == "setData" || op == "setMember") && !lobby.changes.take(nowUs, kChangesPerSecond, kChangeBurst))
         return deny(connection, rid, {"tooMany", "the lobby is changing too often", "Wait a moment."});

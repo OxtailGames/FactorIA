@@ -2500,6 +2500,10 @@ constexpr const char* kSchemaText =
           "description": "STUN servers of your choice, \"stun:host:port\", which the two ends of a data channel ask what address they are seen at. None by default: then only the addresses the machines have are tried, which covers a host with a public address. A STUN server learns each player's IP address: say so in your privacy policy (docs/LEGAL.md).",
           "items": { "type": "string", "maxLength": 256 }
         },
+        "migration": {
+          "enum": ["off", "known", "full"],
+          "description": "Host migration of a net.host match (docs/MULTIPLAYER.md, \"Host migration\"): when its host leaves or dies, \"known\" makes another player the host, which goes on with what it knows of the match; \"full\" also tells that player of everything all along, outside its interest too, which costs it bandwidth; \"off\" (default): the match ends. With it on, the players who may take over are given the others' addresses on a direct connection."
+        },
         "purpose": {
           "type": "string",
           "description": "What the game sends and why, in one or two sentences for the privacy policy, e.g. \"Sends the player's name and score to the leaderboard server, and reads the daily challenge.\" `factoria validate` warns when hosts are declared without it."

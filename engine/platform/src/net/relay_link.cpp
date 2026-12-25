@@ -62,7 +62,22 @@ public:
     RelayLink(const RelayLink&) = delete;
     RelayLink& operator=(const RelayLink&) = delete;
 
-    Result<void> start() { return crypto::random_bytes(member_); }
+    Result<void> start() {
+        member_ = options_.member;
+        return member_ != relay::Id{} ? Result<void>{} : crypto::random_bytes(member_);
+    }
+
+    relay::Id member_of(const Address& peer) const {
+        for (const auto& [id, m] : members_)
+            if (m.address == peer) return id;
+        return {};
+    }
+
+    void set_heirs(u32 list, std::span<const relay::Id> members) {
+        heirList_ = list;
+        heirs_.assign(members.begin(), members.begin() + std::ptrdiff_t(std::min(members.size(), relay::kMaxHeirs)));
+        tell_heirs();
+    }
 
     const std::string& code() const { return joined_ ? code_ : none_; }
     bool direct_to(const Address& peer) const {
@@ -165,6 +180,7 @@ public:
                 m.session = session_;
                 m.direct = direct_;
                 tell(m);
+                tell_heirs();  // unreliable: said again with every ping
                 nextSendUs_ = now_ + kPingUs;
             }
         }
@@ -233,6 +249,16 @@ private:
             greet();
         else
             state_ = State::Greeting;
+    }
+
+    void tell_heirs() {
+        if (!host_ || heirList_ == 0 || state_ != State::Joined || !inner_) return;
+        relay::Message m;
+        m.type = relay::Type::Heirs;
+        m.session = session_;
+        m.list = heirList_;
+        m.heirs = heirs_;
+        tell(m);
     }
 
     void tell(const relay::Message& m) {
@@ -320,6 +346,8 @@ private:
                 lastDenial_ = relay::denial_text(reason);
                 if (!joined_) {
                     fail(lastDenial_);
+                } else if (host_ && reason == relay::Denial::CodeTaken && heirList_ != 0) {
+                    fail("another player of this room is its host now");  // one of the heirs took it over
                 } else {
                     // The relay came back and the room is not there yet, or the host left: ask again for a while.
                     // Less often each time (every try counts against the address), and not in step with others.
@@ -471,6 +499,9 @@ private:
     // A host's clients, by the id each one came with.
     std::map<relay::Id, Member> members_;
     u32 made_ = 0;
+    // A host's: who may take the room over (RelayTransport::set_heirs).
+    std::vector<relay::Id> heirs_;
+    u32 heirList_ = 0;
     relay::Message in_;
     std::vector<u8> raw_, wrapped_, request_;
     std::vector<std::vector<u8>> early_;
@@ -517,6 +548,13 @@ public:
     RelayRoute route(PeerId peer) const override {
         const Address at = inner_->peer_address(peer);
         return at.valid() && link_->direct_to(at) ? RelayRoute::Direct : RelayRoute::Relayed;
+    }
+    std::array<u8, 16> member(PeerId peer) const override {
+        const Address at = inner_->peer_address(peer);
+        return host_ && at.valid() ? link_->member_of(at) : std::array<u8, 16>{};
+    }
+    void set_heirs(u32 list, std::span<const std::array<u8, 16>> members) override {
+        if (host_) link_->set_heirs(list, members);
     }
 
 private:

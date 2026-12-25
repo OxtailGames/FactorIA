@@ -152,6 +152,9 @@ struct EngineConfig {
     // errors may say the player is older than the game's engine (ScriptSystem::set_exported_player). `factoria test` /
     // `run` / `mcp` and the editor leave it false: engine and player are one binary there.
     bool exportedPlayer = false;
+    // An invitation to a lobby that came on the command line (the player: Steam's "+connect_lobby <id>", or
+    // "+net_invite <text>"): the game gets it as netInvite at its first frame and net.lobby.info keeps it. "" = none.
+    std::string invite;
     // Windowed runs: called with a sentence for the player when a native plugin ended the game before it started (plugin API
     // 6, api->request_quit with a message: "Start the game from Steam."). The exported player shows it where its platform has
     // a way to (a message box on Windows when nobody reads the console) and always writes it to standard error and the log.

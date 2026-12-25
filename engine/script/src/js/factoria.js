@@ -109,7 +109,7 @@
   const ownClock = (what) => {
     if (N.inMatchStep())
       throw new Error(`${what} reads this machine's clock, and every machine of a match that runs on all of them must compute the same: ` +
-        "count time with time.elapsed or the dt of onFixedUpdate (docs/MULTIPLAYER.md, \"Games that run the same on every machine\")");
+        "count time with time.elapsed or the dt of onFixedUpdate (docs/multiplayer/MULTIPLAYER_MATCH.md)");
   };
   const dateNow = () => { ownClock("Date.now()"); return RealDate.now(); };
   globalThis.Date = new Proxy(RealDate, {
@@ -2828,7 +2828,7 @@
   // The session is the engine's (fa/runtime/replication.h): here are who may call what, the handlers and the events.
   // Offline and on the server a call for the server runs at once, so one code base plays alone, hosted and joined.
   const NET_ROLES = ["off", "server", "client"];
-  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom", "netLobby", "netLobbyChat", "netLobbyLeft", "netLobbyStarted", "netStart", "netSample", "netCommand", "netLagging", "netDesync"];
+  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netHost", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom", "netLobby", "netLobbyChat", "netLobbyLeft", "netLobbyStarted", "netInvite", "netStart", "netSample", "netCommand", "netLagging", "netDesync"];
   const RUNS_ON = ["everywhere", "server", "owner"];
   const CALL_FROM = ["server", "owner", "any"];
   const CALL_TO = ["server", "owner", "all"];
@@ -3016,8 +3016,11 @@
     list(options) { return netLobbyAsk("net.lobby.list", "list", netOptions(options, ["filter", "limit", "server"], "net.lobby.list")); },
     join(target, options) {
       const o = netOptions(options, ["player", "memberData", "server"], "net.lobby.join");
-      return netLobbyAsk("net.lobby.join", "join", { ...o, [typeof target === "number" ? "id" : "code"]: target });
+      if (target !== null && typeof target === "object") target = target.invite; // a netInvite event
+      const key = typeof target === "number" ? "id" : /^(lobby:|\+connect_lobby )/.test(target) ? "invite" : "code";
+      return netLobbyAsk("net.lobby.join", "join", { ...o, [key]: target });
     },
+    invite(friend) { return netLobbyAsk("net.lobby.invite", "invite", friend === undefined ? {} : { friend }); },
     leave() { return netLobbyAsk("net.lobby.leave", "leave", {}); },
     setData(changes) { return netLobbyAsk("net.lobby.set_data", "set_data", netOptions(changes, ["data", "name", "public"], "net.lobby.setData")); },
     setMember(changes) { return netLobbyAsk("net.lobby.set_member", "set_member", netOptions(changes, ["name", "data", "ready"], "net.lobby.setMember")); },
@@ -3040,6 +3043,7 @@
       else if (item.k === "replicated") netHook(h, "onReplicated", [Object.freeze(item.fields)]);
       else if (item.k === "lobbyReply") netLobbyReply(item.id, item.reply);
       else if (item.type === "lobby") netEmit("netLobby", { lobby: item.lobby, you: item.you });
+      else if (item.type === "invite") netEmit("netInvite", item.from === undefined ? { invite: item.invite } : { invite: item.invite, from: item.from });
       else if (item.type === "lobbyChat") netEmit("netLobbyChat", { from: item.from, name: item.name, text: item.text });
       else if (item.type === "lobbyLeft") netEmit("netLobbyLeft", { reason: item.reason });
       else if (item.type === "lobbyStarted") netEmit("netLobbyStarted", item.error === undefined ? {} : { error: item.error });
@@ -3053,6 +3057,7 @@
       } else if (item.type === "left") netEmit("netLeft", { peer: item.peer });
       else if (item.type === "reconnecting") netEmit("netReconnecting", { peer: item.peer });
       else if (item.type === "reconnected") netEmit("netReconnected", { peer: item.peer });
+      else if (item.type === "host") netEmit("netHost", { peer: item.peer, previous: item.previous, wasLocal: item.local === true });
       else if (item.type === "spawned") {
         netEmit("netSpawn", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onSpawnRemote", []);
@@ -3105,7 +3110,7 @@
         netOptions(options, ["data", "players", "player", "memberData", "server", "token"], "net.quickMatch"));
     },
     host(options) {
-      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds"], "net.host")), null);
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds", "migration"], "net.host")), null);
     },
     discover(options) {
       const o = netOptions(options, ["seconds"], "net.discover");
@@ -3119,8 +3124,8 @@
       netRequest("net.join", "join", plain({ server: target, ...o }), null);
       return new Promise((resolve, reject) => { netJoinWait = { resolve, reject }; });
     },
-    leave() {
-      netRequest("net.leave", "leave", {}, null);
+    leave(options) {
+      netRequest("net.leave", "leave", plain(netOptions(options, ["end"], "net.leave")), null);
       netJoinFailed("net.leave was called before the server answered");
     },
     get role() { return NET_ROLES[netRole()]; },

@@ -176,7 +176,7 @@ A restore happens whole or changes nothing. It is refused, with the reason:
 - in a network session, for `play.snapshot`, `play.restore` and the script calls: the other machines cannot be put back
   with this one. The ring forgets its past when a session starts. A match in `"rollback"` mode takes its own steps
   back with snapshots of its own, on every machine alike, without `restored`
-  ([games that run the same on every machine](MULTIPLAYER.md#games-that-run-the-same-on-every-machine));
+  ([games that run the same on every machine](multiplayer/MULTIPLAYER_MATCH.md));
 - inside a `factoria test`: the test is a script on the stack while it steps the game, and a restore would replace it.
   A game's rewind cannot be tested there; drive it with the `play.*` commands (MCP, `factoria serve`);
 - in a scene with an enabled `StreamedWorld`;
