@@ -70,8 +70,7 @@ SimulatedDepth xr_simulated_depth(const Json& value) {
         height = static_cast<int>(number((*it)[1], "depth.size[1]", 8, kMostSimulatedSide, kDepthExample));
     }
     float all = 0.0f;  // not measured
-    if (auto it = value.find("meters"); it != value.end())
-        all = number(*it, "depth.meters", 0, 1000, kDepthExample);
+    if (auto it = value.find("meters"); it != value.end()) all = number(*it, "depth.meters", 0, 1000, kDepthExample);
     if (auto it = value.find("offset"); it != value.end())
         out.offset = vector(*it, "depth.offset", -1, 1, kDepthExample);
     const std::size_t side = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
@@ -120,8 +119,7 @@ real_light::Estimate xr_simulated_light(const Json& value) {
     if (auto it = value.find("ambient"); it != value.end())
         out.ambient = vector(*it, "light.ambient", 0, 16, kLightExample);
     Vec3 color{1, 1, 1};
-    if (auto it = value.find("color"); it != value.end())
-        color = vector(*it, "light.color", 0, 16, kLightExample);
+    if (auto it = value.find("color"); it != value.end()) color = vector(*it, "light.color", 0, 16, kLightExample);
     float intensity = 1.0f;
     if (auto it = value.find("intensity"); it != value.end())
         intensity = number(*it, "light.intensity", 0, 16, kLightExample);
@@ -185,7 +183,8 @@ real_depth::Frame xr_without_hands(const real_depth::Frame& frame,
     }
     if (all.empty()) return frame;
     const real_depth::Picture& in = *frame.picture;
-    const std::size_t side = static_cast<std::size_t>(std::max(in.width, 0)) * static_cast<std::size_t>(std::max(in.height, 0));
+    const std::size_t side =
+        static_cast<std::size_t>(std::max(in.width, 0)) * static_cast<std::size_t>(std::max(in.height, 0));
     if (side == 0 || in.meters.size() < 2 * side) return frame;
     const auto inside = [](const Ball& ball, const Vec3& p) {
         const Vec3 d = p - ball.at;
@@ -198,8 +197,10 @@ real_depth::Frame xr_without_hands(const real_depth::Frame& frame,
         for (std::size_t i = 0; i < side; ++i) {
             const float z = in.meters[view * side + i];
             if (!(z > 0.0f)) continue;
-            const float u = (static_cast<float>(i % static_cast<std::size_t>(in.width)) + 0.5f) / static_cast<float>(in.width);
-            const float w = (static_cast<float>(i / static_cast<std::size_t>(in.width)) + 0.5f) / static_cast<float>(in.height);
+            const float u =
+                (static_cast<float>(i % static_cast<std::size_t>(in.width)) + 0.5f) / static_cast<float>(in.width);
+            const float w =
+                (static_cast<float>(i / static_cast<std::size_t>(in.width)) + 0.5f) / static_cast<float>(in.height);
             const Vec3 ray{left + (right - left) * u, up + (down - up) * w, -1.0f};
             const Vec3 p = v.pose.position + v.pose.orientation.rotate(ray * z);
             bool hit = false;

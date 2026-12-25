@@ -135,6 +135,10 @@ private:
 class Simulated {
 public:
     void apply(const Request& request);
+    // The same request on a headset that may not do it (the player said no): it fails with `error`, a removal still
+    // forgets. Answered in the same set as the rest, so that no earlier answer reaches the game again when the player
+    // changes their mind.
+    void deny(const Request& request, const std::string& error);
     // The headset corrects itself: the anchor is where this says from now on. False when there is no such anchor.
     bool move(std::string_view name, Vec3 position, Quat orientation);
     bool set_tracked(std::string_view name, bool tracked);

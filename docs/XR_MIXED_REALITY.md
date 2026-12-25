@@ -177,8 +177,9 @@ A request takes effect with the next frames; the answer is an event (and `game.x
 | `remove(name)` | `anchorRemoved`, also when there is no anchor of that name here; the headset and the save data forget it |
 
 Each request is answered, also one that changes nothing: saving again an anchor that has not moved, loading one that is
-here already, the same failure a second time. Only requests of one kind about one anchor made in the same frame may be
-answered once.
+here already, the same failure a second time. Requests of one kind about one anchor made in the same frame may be
+answered once. A `create` or `load` of a name while the headset has not yet answered an earlier one of it replaces that
+anchor and abandons what was pending on it: the earlier request gets no answer.
 
 `anchorLost` says the headset does not see where it is (the pose stays the last one), and `anchorFailed` carries `error`.
 Events give `{name, entity, error}`; `get(name)` and `list()` give `{name, state, position, rotation, saved, error,

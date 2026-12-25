@@ -338,6 +338,32 @@ TEST_CASE("xr passthrough: a RealSurface hole opens the scene onto the real worl
     }
 }
 
+TEST_CASE("xr passthrough: a camera that is not an eye draws no surface that is there only over the real world") {
+    const std::string things =
+        card() + "," +
+        box("portal", "[0,1.6,-1]", "[0.2,0.2,0.01]", "#808080", R"(,"RealSurface":{"onlyInPassthrough":true})");
+    const Room room("passthrough", things);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(room.config(), nullptr, &err), err);
+    if (!e.renderer()) {
+        MESSAGE("no graphics on this machine: skipped");
+        return;
+    }
+    call(e, "xr.simulate", {{"position", {0, 1.6, 0}}, {"size", {200, 200}}});
+    for (int i = 0; i < 4; ++i) e.frame(kDt);
+    Image eye, other;
+    REQUIRE_MESSAGE(e.renderer()->capture_eye(0, eye, &err), err);
+    CHECK_PX(at(eye, 100, 100), 0, 0, 0, 0, 0);  // the eyes have it: a hole in front of the card
+    Renderer::CameraCapture spec;
+    spec.camera = e.world().find("head");
+    spec.width = spec.height = 200;
+    REQUIRE_MESSAGE(e.renderer()->capture_camera(e.world(), spec, other, &err), err);
+    // Neither the hole nor the grey box it would be otherwise: the red card behind.
+    CHECK(at(other, 100, 100).r > 40);
+    CHECK(at(other, 100, 100).g < 30);
+}
+
 TEST_CASE("xr passthrough: a shadows surface darkens the real floor where something shades it, and nowhere else") {
     const std::string things = box("floor", "[0,-0.05,-3]", "[6,0.1,6]", "#ffffff",
                                    R"(,"RealSurface":{"show":"shadows","shadowStrength":0.6})") +

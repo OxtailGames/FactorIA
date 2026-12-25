@@ -32,7 +32,8 @@ struct Scene {
               "mainScene":"main.scene.json","display":{"width":200,"height":200},"xr":{)" +
                                  xr + "}}");
         put("main.scene.json", R"({"format":"factoria.scene/1","entities":[{"id":"player","components":{"Transform":{},
-            "XROrigin":{)" + origin + R"(}},"children":[{"id":"head","components":{"Transform":{"position":[0,1.6,0]},
+            "XROrigin":{)" + origin +
+                                   R"(}},"children":[{"id":"head","components":{"Transform":{"position":[0,1.6,0]},
             "Camera":{"projection":"perspective"})" +
                                    camera + "}}]}," + entities + "]}");
     }

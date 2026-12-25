@@ -49,11 +49,11 @@ namespace fa::real_light {
 
 // The light of the place the player is in.
 struct Estimate {
-    bool valid = false;       // the source says something this frame
-    Vec3 ambient{};           // linear light, the average over every direction
-    bool hasMain = false;     // one direction is brighter than the rest
-    Vec3 toMain{0, 1, 0};     // towards it, unit length
-    Vec3 mainColor{};         // linear light: colour times strength
+    bool valid = false;    // the source says something this frame
+    Vec3 ambient{};        // linear light, the average over every direction
+    bool hasMain = false;  // one direction is brighter than the rest
+    Vec3 toMain{0, 1, 0};  // towards it, unit length
+    Vec3 mainColor{};      // linear light: colour times strength
 };
 
 // The average of an environment over every direction is its first spherical harmonic times this (Y00).

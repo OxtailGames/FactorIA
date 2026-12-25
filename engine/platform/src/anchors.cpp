@@ -311,6 +311,13 @@ void Simulated::apply(const Request& request) {
     }
 }
 
+void Simulated::deny(const Request& request, const std::string& error) {
+    if (request.kind == Request::Kind::Remove)
+        book_.remove(request.name);
+    else
+        book_.fail(request.name, error);
+}
+
 bool Simulated::move(std::string_view name, Vec3 position, Quat orientation) {
     const Anchor* there = book_.find(name);
     if (!there) return false;

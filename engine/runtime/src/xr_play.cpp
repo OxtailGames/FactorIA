@@ -877,10 +877,7 @@ real_room::RoomPtr XrPlay::source_room() const {
 }
 
 anchors::SetPtr XrPlay::source_anchors() const {
-    if (simulated_)
-        return simulated_->access[static_cast<std::size_t>(xr::Need::Anchors)] == xr::Access::Granted
-                   ? simulated_->anchors.set()
-                   : refusedAnchors_.set();
+    if (simulated_) return simulated_->anchors.set();  // refusals too: one set whatever the player answers
     if (!session_) return nullptr;
     const anchors::SetPtr set = session_->anchors();
     return set ? set : refusedAnchors_.set();
@@ -912,13 +909,15 @@ void XrPlay::pass_anchors() {
         }
         const bool refused = allowed == xr::Access::Refused;
         if (!refused && !simulated_ && (!session_ || session_->anchor_request(r))) continue;
-        if (r.kind == anchors::Request::Kind::Remove)
+        const char* const why = refused ? "the player did not allow anchors (game.xr.permission(\"anchors\"))"
+                                        : "this headset or browser keeps no anchors here (docs/XR_MIXED_REALITY.md, "
+                                          "\"Anchors\": the project setting \"xr\": {\"anchors\": true})";
+        if (simulated_)
+            simulated_->anchors.deny(r, why);
+        else if (r.kind == anchors::Request::Kind::Remove)
             refusedAnchors_.remove(r.name);
         else
-            refusedAnchors_.fail(r.name,
-                                 refused ? "the player did not allow anchors (game.xr.permission(\"anchors\"))"
-                                         : "this headset or browser keeps no anchors here (docs/XR_MIXED_REALITY.md, "
-                                           "\"Anchors\": the project setting \"xr\": {\"anchors\": true})");
+            refusedAnchors_.fail(r.name, why);
     }
 }
 

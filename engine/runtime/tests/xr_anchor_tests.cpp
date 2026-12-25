@@ -247,6 +247,13 @@ TEST_CASE("xr anchors: a game that asks twice hears twice, and removing what is 
     CHECK(ask("game.xr.anchors.create('late', {position: [0, 1, 0]})") == "anchorFailed late");
     CHECK(ask("game.xr.anchors.create('late', {position: [0, 1, 0]})") == "anchorFailed late");
     CHECK(ask("game.xr.anchors.remove('late')") == "anchorRemoved late");
+    // Allowed again, and refused again: nothing answered before is said a second time.
+    for (const char* answer : {"granted", "refused", "granted"}) {
+        CAPTURE(answer);
+        call(e, "xr.simulate", {{"permissions", {{"anchors", answer}}}});
+        frames(e, 3);
+        CHECK(heard(e) == "");
+    }
 }
 
 TEST_CASE("xr anchors: a session that is lost loses them and removes nothing") {
