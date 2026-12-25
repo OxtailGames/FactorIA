@@ -64,3 +64,19 @@ A search field with the results under it as you type, or with Down or a press on
 `search_order` is the ranking, a pure function: the name is what was typed, starts with it, has its words at the start
 of words, has them anywhere, has its letters in order, or the words are in the detail (`search_rank`); among equals the
 one used last comes first, and the entries of one section stay together. With nothing typed the recent ones are on top.
+
+## Tooltips
+
+```cpp
+// ... the whole window ...
+tooltip_layer(ui);  // once, last
+```
+
+- What the pointer rests on, or what has the keyboard, is explained after half a second: its name and its shortcut, and
+  under them why it is off, or its tooltip, or the whole of a text that was cut. A thing with neither an explanation nor
+  a shortcut has no tooltip.
+- After one has gone, the next thing is explained at once for a moment.
+- None is shown while a button of the pointer is held, nor again on a thing that was just pressed.
+- It never covers what it explains (`Overlay::avoidAnchor`): it takes another side, and in a window with no room for it
+  anywhere it is cut.
+- The pointer goes through it.

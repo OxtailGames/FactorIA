@@ -143,4 +143,14 @@ struct SearchBoxResult : WidgetResult {
 // results, Enter chooses one.
 SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& props);
 
+// ---- Tooltips ----------------------------------------------------------------------------------------------------------
+
+inline constexpr double kTooltipDelay = 0.5;  // seconds of rest on a thing before it is explained
+inline constexpr double kTooltipWarm = 0.3;   // after one has gone, the next thing is explained at once for this long
+
+// The explanation of what the pointer rests on, or of what has the keyboard: its name and its shortcut, and why it is
+// off, or its tooltip, or the whole of a text that was cut. Declared once, after everything else of the window. None is
+// shown while a button of the pointer is held, nor again on a thing that was just pressed, and it never covers it.
+void tooltip_layer(Ui& ui, std::string_view key = "tooltip");
+
 }  // namespace fa::toolui

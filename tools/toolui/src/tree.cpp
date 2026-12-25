@@ -132,15 +132,21 @@ void Ui::end() {
     building_ = false;
 
     for (std::size_t i = 0; i < count_; ++i) entries_[i]->lastRect = nodes_[i].rect;
-    end_input();  // where the keyboard and the pointer are now that everything has a place
+    // A text that is told whole when cut takes the pointer, before it is asked where the pointer is.
     for (std::size_t i = 0; i < count_; ++i) {
         Node& n = nodes_[i];
         if (n.decor.tip && n.textLayout && n.textLayout->elided()) n.input.hover = true;
     }
+    end_input();  // where the keyboard and the pointer are now that everything has a place
     place_carets();
-    for (std::size_t i = 0; i < count_; ++i)
-        if (nodes_[i].decor.located)
-            entries_[i]->placed = {nodes_[i].textLayout, text_origin(nodes_[i], theme_, scale_)};
+    // Where the text of a node is, for one that asked (Decor::located) or whose text was cut (a tooltip says it whole).
+    for (std::size_t i = 0; i < count_; ++i) {
+        const Node& n = nodes_[i];
+        if (n.decor.located || (n.textLayout && n.textLayout->elided()))
+            entries_[i]->placed = {n.textLayout, text_origin(n, theme_, scale_)};
+        else
+            entries_[i]->placed = {};
+    }
     const bool ring = focus_visible();
     for (std::size_t i = 0; i < count_; ++i) {
         Node& n = nodes_[i];

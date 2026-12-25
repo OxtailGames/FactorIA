@@ -56,6 +56,7 @@ struct Overlay {
     Align align = Align::Start;   // across the side: Start, Center or End
     std::optional<Space> offset;  // the distance to the anchor
     bool matchWidth = false;      // at least as wide as the anchor
+    bool avoidAnchor = false;     // never over its anchor: where no side has room for it, it is cut (a tooltip)
 };
 
 // How the text drawn inside a node looks.

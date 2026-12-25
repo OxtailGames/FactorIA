@@ -689,8 +689,20 @@ void Ui::lay_out() {
         }
         x = std::clamp(x, 0, std::max(0, screenWidth - width));
         y = std::clamp(y, 0, std::max(0, screenHeight - height));
-        n.rect = {float(x), float(y), float(width), float(height)};
         n.clip = all;
+        if (where.avoidAnchor && x < ax + aw && x + width > ax && y < ay + ah && y + height > ay) {
+            const int below = screenHeight - (ay + ah + gapPx), above = ay - gapPx;
+            const int right = screenWidth - (ax + aw + gapPx), left = ax - gapPx;
+            if (width <= std::max(right, left)) {  // beside it
+                x = right >= left ? ax + aw + gapPx : ax - gapPx - width;
+                y = std::clamp(ay, 0, std::max(0, screenHeight - height));
+            } else {  // under or over it, whichever has more room, and no more of it than fits there
+                height = std::min(height, std::max(0, std::max(below, above)));
+                y = below >= above ? ay + ah + gapPx : ay - gapPx - height;
+                n.clip = {float(x), float(y), float(width), float(height)};
+            }
+        }
+        n.rect = {float(x), float(y), float(width), float(height)};
         place(i);
     }
 }
