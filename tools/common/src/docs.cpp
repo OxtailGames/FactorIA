@@ -601,7 +601,8 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi, kUser, kEngineDev})},
         {"xr-interaction", "Grab and throw, sockets, levers and buttons, teleport and other moving: XR and flat games.",
          aud({kGameAi, kUser, kEngineDev})},
-        {"xr-mixed-reality", "The real world in a headset: passthrough, holes and shadows on it, and testing without one.",
+        {"xr-mixed-reality",
+         "The real world in a headset: passthrough, holes and shadows on it, and testing without one.",
          aud({kGameAi, kUser, kEngineDev})},
     };
     return m;

@@ -223,3 +223,37 @@ TEST_CASE("xr passthrough: a shadows surface darkens the real floor where someth
         CHECK_PX(lit, 0, 0, 0, 0, 2);
     }
 }
+
+TEST_CASE("xr passthrough: particles over the real world cover it as much as they are drawn") {
+    const Room room("passthrough", R"({"id":"dust","components":{"Transform":{"position":[0,1.6,-2]},"ParticleEmitter":
+        {"is3D":true,"rate":0,"burst":40,"lifetime":10,"speed":0.3,"spread":180,"gravity":[0,0,0],"startSize":0.3,
+         "endSize":0.3,"startColor":"#60606080","endColor":"#60606080"}}})");
+    Shot shot;
+    if (!shoot(room, shot, Json::object(), 10)) return;
+    for (const Image* eye : {&shot.left, &shot.right}) {
+        int partly = 0;
+        for (std::size_t i = 3; i < eye->rgba.size(); i += 4)
+            if (eye->rgba[i] > 40 && eye->rgba[i] < 255) ++partly;
+        CHECK(partly > 100);
+        CHECK_PX(at(*eye, 8, 8), 0, 0, 0, 0, 0);
+        CHECK(brighter_than_cover(*eye) == 0);
+    }
+}
+
+TEST_CASE("xr passthrough: a picture stands for the real world, and a word it does not know is refused") {
+    const Room room("passthrough", card());
+    Image picture;
+    picture.width = picture.height = 4;
+    for (int i = 0; i < 16; ++i) picture.rgba.insert(picture.rgba.end(), {10, 200, 90, 255});
+    REQUIRE(save_png(picture, (room.dir / "real.png").generic_string()).ok());
+    Shot shot;
+    if (!shoot(room, shot, {{"realWorld", "real.png"}})) return;
+    CHECK_PX(at(shot.window, 8, 8), 10, 200, 90, 255, 2);
+
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(room.config(), nullptr, &err), err);
+    const auto refused = e.commands().call("xr.simulate", {{"realWorld", "kitchen"}});
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.error.dump().find("pattern") != std::string::npos);
+}
