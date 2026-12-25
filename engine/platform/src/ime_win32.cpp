@@ -96,6 +96,10 @@ LONG to_long(float v) {
     return static_cast<LONG>(std::lround(std::clamp(v, -1.0e7f, 1.0e7f)));
 }
 
+// A tool has the input method and does not use it, and the game's field has the focus: the window works as if nothing were
+// hooked (the system composes in its own window and sends the result as WM_CHAR).
+bool g_lent = false;
+
 // The window's input context: the default one while a TextField has the focus, none otherwise (the IME is off for it).
 void associate(bool on) {
     if (g_hwnd) ImmAssociateContextEx(g_hwnd, nullptr, on ? static_cast<DWORD>(IACE_DEFAULT) : static_cast<DWORD>(0));
@@ -187,7 +191,7 @@ LRESULT CALLBACK ime_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_original = nullptr;
         g_chainHwnd = nullptr;
         g_hwnd = nullptr;
-    } else if (hwnd == g_hwnd && g_session.input() != nullptr) {
+    } else if (hwnd == g_hwnd && g_session.input() != nullptr && !g_lent) {
         switch (msg) {
             case WM_IME_SETCONTEXT:
                 lp = static_cast<LPARAM>(static_cast<ULONG_PTR>(lp) &
@@ -259,6 +263,7 @@ void detach() {
     cancel_os();
     g_session.attach(nullptr);
     g_haveCaret = false;
+    g_lent = false;
     associate(true);  // the window's default input context back
     unhook();
 }
@@ -278,6 +283,7 @@ void ime_win32_attach(Input* input) {
         detach();
         if (!hook(hwnd)) return;
     }
+    g_lent = false;
     g_session.attach(input);
     const ImeState s = ime_state();
     g_session.set_enabled(s.enabled);
@@ -296,9 +302,12 @@ void ime_backend_set_enabled(bool enabled) {
         g_session.set_enabled(false);  // Input's composition ends; the rest of the OS's one is dropped
         if (open) cancel_os();
         g_haveCaret = false;
-        associate(false);
+        g_lent = ime_state().enabled;  // only with a tool attached: without one the game's request is `enabled`
+        associate(g_lent);
         return;
     }
+    if (g_lent) cancel_os();  // what the system was composing for the game's field ends there
+    g_lent = false;
     g_session.set_enabled(true);
     associate(true);
     apply_caret();

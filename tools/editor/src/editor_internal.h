@@ -1948,6 +1948,7 @@ public:
     UndoEntry::Kind lastEditKind_ = UndoEntry::Kind::Snapshot;
     double time_ = 0.0;
     double fps_ = 60.0;
+    std::uint64_t skippedTurns_ = 0;  // app_skipped_turns() at the last frame
     std::uint64_t uiFrame_ = 0;
     int scriptErrors_ = 0;
     double scriptErrorsPolled_ = -10;

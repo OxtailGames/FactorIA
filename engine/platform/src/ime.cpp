@@ -45,7 +45,13 @@ void set_caret(ImeState& s, bool owner, Rect r) {
 }
 }  // namespace
 
-void ime_set_enabled(bool enabled) { set_enabled(g_state, !g_toolAttached, enabled); }
+void ime_set_enabled(bool enabled) {
+    const bool changed = enabled != g_state.enabled;
+    set_enabled(g_state, !g_toolAttached, enabled);
+    // A tool holds the input method and does not use it now. A backend that took the window's own one away (Windows) reads
+    // ime_state() again and gives it back while the game types, so a field of the Play view still takes the system's text.
+    if (changed && g_toolAttached && !g_platform.enabled) ime_backend_set_enabled(false);
+}
 
 void ime_set_caret_rect(Rect framebufferPixels) { set_caret(g_state, !g_toolAttached, framebufferPixels); }
 

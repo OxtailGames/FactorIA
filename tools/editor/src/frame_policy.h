@@ -21,6 +21,8 @@ struct EditorActivity {
 // so an idle editor draws two frames a second for them and nothing else.
 inline constexpr double kPollSeconds = 0.5;
 inline constexpr double kCaretSeconds = 0.2;
+// The game running in a covered or minimised window keeps its speed; a loop without the display's wait is held to this.
+inline constexpr double kPlaySeconds = 1.0 / 120.0;
 
 FrameRequest frame_request(const EditorActivity& a);
 

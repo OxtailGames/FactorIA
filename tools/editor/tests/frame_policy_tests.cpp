@@ -36,6 +36,19 @@ TEST_CASE("frame policy: what waits runs at once, what moves draws every frame")
     }
 }
 
+TEST_CASE("frame policy: a covered editor keeps the game at its speed") {
+    EditorActivity a;
+    a.playing = true;
+    FramePacer pacer;
+    int frames = 0;
+    for (int tick = 0; tick < 120; ++tick)
+        frames += pacer.step(tick / 60.0, frame_request(a), false, true).draw ? 1 : 0;
+    CHECK(frames == 120);
+    a.playing = false;
+    a.moving = true;  // a preview may wait
+    CHECK(frame_request(a).hiddenSeconds < 0.0);
+}
+
 TEST_CASE("frame policy: the soonest deadline wins") {
     EditorActivity a;
     a.typing = true;

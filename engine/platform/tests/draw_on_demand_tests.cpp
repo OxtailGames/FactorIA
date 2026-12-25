@@ -109,6 +109,8 @@ TEST_CASE("draw on demand: a deadline that comes sooner replaces a later one") {
 TEST_CASE("draw on demand: a wake and work run a frame at once, also hidden") {
     FramePacer pacer;
     CHECK(pacer.step(5.0, FrameRequest{}, true, false).draw);
+    CHECK(pacer.step(5.0002, FrameRequest{}, false, false).draw);  // what the wake opened is measured, then shown
+    CHECK(pacer.step(5.0004, FrameRequest{}, false, false).draw);
     CHECK_FALSE(pacer.step(5.001, FrameRequest{}, false, false).draw);
     CHECK(pacer.step(5.002, FrameRequest{}, true, true).draw);
     FrameRequest work;
@@ -128,6 +130,8 @@ TEST_CASE("draw on demand: an animation draws every turn, and four times a secon
     const int hidden = frames_in(pacer, 200.0, 2.0, animate, true);
     CHECK(hidden >= 8);
     CHECK(hidden <= 9);
+    animate.hiddenSeconds = 1.0 / 120.0;  // a running game
+    CHECK(frames_in(pacer, 250.0, 2.0, animate, true) >= 120);
     // A hidden window that lingers after an event is held to the same rate.
     pacer.event(300.0);
     CHECK(frames_in(pacer, 300.0, 0.7, FrameRequest{}, true) <= 4);

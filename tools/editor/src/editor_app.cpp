@@ -1543,7 +1543,11 @@ void Editor::on_frame(double dt) {
     poll_recipe_sources();
     poll_browser_action();
     poll_voxel_bake();
-    if (dt > 0) fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
+    // The rate while it draws: the dt after a sleep (draw on demand) says how long nothing happened, not how fast it goes.
+    if (const std::uint64_t skipped = app_skipped_turns(); skipped != skippedTurns_)
+        skippedTurns_ = skipped;
+    else if (dt > 0)
+        fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
     if ((!pendingOpen_.empty() || pendingWelcome_) && !has_unsaved_work()) {  // else draw_project_switch_ask() asks
         std::string dir = std::move(pendingOpen_);
         pendingOpen_.clear();

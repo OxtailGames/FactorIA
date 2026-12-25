@@ -22,11 +22,15 @@ FramePacer::Step FramePacer::step(double now, const FrameRequest& request, bool 
         const bool due = deadline_ >= 0.0 && now >= deadline_;
         const bool wanted = request.animate || framesLeft_ > 0 || now < lingerUntil_ || due;
         if (!wanted) return {false, deadline_ < 0.0 ? -1.0 : deadline_ - now};
-        const double next = lastFrame_ + settings_.hiddenSeconds;
+        const double next =
+            lastFrame_ + (request.hiddenSeconds >= 0.0 ? request.hiddenSeconds : settings_.hiddenSeconds);
         if (hidden && now < next) return {false, next - now};
     }
     lastFrame_ = now;
-    if (framesLeft_ > 0) --framesLeft_;
+    if (woken_)
+        framesLeft_ = std::max(framesLeft_, settings_.wakeFrames);
+    else if (framesLeft_ > 0)
+        --framesLeft_;
     deadline_ = -1.0;
     woken_ = false;
     return {true, 0.0};

@@ -8,13 +8,17 @@ namespace fa {
 // What the app says it needs, asked on each turn of the loop.
 struct FrameRequest {
     bool always = false;   // a frame on every turn and no sleep (the app's switch is off): as without needs_frame
-    bool work = false;     // something waits to be done inside a frame (a queued command, a running game): a frame now,
+    bool work = false;     // something waits to be done inside a frame (a queued command): a frame now,
                            // also while the window is hidden
     bool animate = false;  // something moves on screen: frames at the display's rate, at the hidden rate while hidden
+    double hiddenSeconds =
+        -1.0;              // while hidden, the shortest time between two frames of `animate` (a running game keeps
+                           // its speed); < 0: FramePacerSettings::hiddenSeconds
     double wakeIn = -1.0;  // seconds until the app wants a frame when nothing else happens (< 0: none)
 };
 
 struct FramePacerSettings {
+    int wakeFrames = 2;           // frames run after the one of a wake: a UI measures what appeared, then shows it
     int lingerFrames = 4;         // frames run after the last input event, at least
     double lingerSeconds = 0.75;  // and for at least this long: a UI settles, tooltips appear, double clicks are timed
     double hiddenSeconds = 0.25;  // hidden or minimised window: the shortest time between two frames that are not work

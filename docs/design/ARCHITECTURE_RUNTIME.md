@@ -230,7 +230,8 @@ Docs: [PLATFORM.md](../PLATFORM.md), [NETWORKING.md](../NETWORKING.md), [ANALYTI
 A game runs a frame on every refresh of the display. A tool (the editor) sets `AppDesc::needs_frame` and runs one only
 when something asks: the answer (`FrameRequest`: always, work waiting, something moving, a deadline) goes with the
 events and wakes into `FramePacer` (`fa/platform/frame_pacer.h`, pure, tested with a fake clock). After an event frames
-go on for 4 frames and 0.75 s; a hidden window gets at most one frame each 0.25 s unless work waits. `app_wake()` (any
+go on for 4 frames and 0.75 s; a hidden window gets at most one frame each 0.25 s unless work waits
+or the tool names another rate (`hiddenSeconds`: the editor's Play mode keeps the game's speed). `app_wake()` (any
 thread) signals `LoopWaker` once until the loop takes it, so a thousand wakes are one frame. With `needs_frame` empty
 nothing of this runs: `frame_loop::begin_turn` returns at once and a game's loop is as before.
 

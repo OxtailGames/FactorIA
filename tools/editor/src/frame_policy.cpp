@@ -8,6 +8,7 @@ FrameRequest frame_request(const EditorActivity& a) {
     FrameRequest r;
     r.work = a.waiting;
     r.animate = a.playing || a.held || a.background || a.moving;
+    if (a.playing) r.hiddenSeconds = kPlaySeconds;  // covered or minimised, the game goes on at its speed
     r.wakeIn = kPollSeconds;
     auto sooner = [&](double seconds) {
         if (seconds >= 0.0) r.wakeIn = std::min(r.wakeIn, seconds);
