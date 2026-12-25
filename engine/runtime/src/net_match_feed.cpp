@@ -171,8 +171,8 @@ void NetMatch::watch_message(BitReader& in) {
     const int delay = in.u8();
     const int rollback = in.u8();
     const auto slotBase = static_cast<std::uint32_t>(in.bits(32));
-    if (!in.ok() || !valid_slot_base(slotBase) || players < 2 || players > kMaxPlayers || delay > kMaxInputDelay || rollback < 1 ||
-        rollback > kMaxMatchRollback)
+    if (!in.ok() || !valid_slot_base(slotBase) || players < 2 || players > kMaxPlayers || delay > kMaxInputDelay ||
+        rollback < 1 || rollback > kMaxMatchRollback)
         return s_.lost("the host's match cannot be read");
     options_.seed = seed;
     slotBase_ = slotBase;

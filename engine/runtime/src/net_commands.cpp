@@ -164,8 +164,7 @@ void match_args(const Json& a, net::MatchOptions& match, bool hosted) {
     match.stopOnDesync = desync == "stop";
     if (a.is_object() && a.contains("spectatorDelay"))
         match.spectatorDelay = number_arg(a, "spectatorDelay", net::kMaxSpectatorDelayMs / 1000.0, command);
-    if (a.is_object() && a.contains("dropSeconds"))
-        match.dropSeconds = number_arg(a, "dropSeconds", 600, command);
+    if (a.is_object() && a.contains("dropSeconds")) match.dropSeconds = number_arg(a, "dropSeconds", 600, command);
 }
 
 // net.sync_test's `inputs`: [{"step": 10, "player": 1, "actions": {"jump": true}, "command": "build", "args": {...}}].

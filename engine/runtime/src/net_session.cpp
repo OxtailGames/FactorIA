@@ -192,11 +192,11 @@ Result<void> match_possible(const Engine::Impl& game, const MatchOptions& m) {
 }
 
 bool same_match(const MatchOptions& a, const MatchOptions& b) {
-    return a.mode == b.mode && (a.mode == SessionMode::Replicate ||
-                                (a.players == b.players && a.inputDelay == b.inputDelay &&
-                                 a.maxRollback == b.maxRollback && a.stopOnDesync == b.stopOnDesync &&
-                                 a.spectatorDelay == b.spectatorDelay && a.dropSeconds == b.dropSeconds &&
-                                 (b.seed == 0 || a.seed == b.seed)));
+    return a.mode == b.mode &&
+           (a.mode == SessionMode::Replicate ||
+            (a.players == b.players && a.inputDelay == b.inputDelay && a.maxRollback == b.maxRollback &&
+             a.stopOnDesync == b.stopOnDesync && a.spectatorDelay == b.spectatorDelay &&
+             a.dropSeconds == b.dropSeconds && (b.seed == 0 || a.seed == b.seed)));
 }
 
 }  // namespace

@@ -598,8 +598,7 @@ TEST_CASE("net match: a replay saved inside the project plays back, whatever els
     play(rig, client, 120);
     const std::uint64_t before = project_folder_data_hash(rig.project.dir);
     for (const char* path : {"replays/final.json", "match.json"}) {
-        const auto saved =
-            rig.server->engine.commands().call("net.replay_save", Json::object({{"path", path}}));
+        const auto saved = rig.server->engine.commands().call("net.replay_save", Json::object({{"path", path}}));
         INFO(saved.error.dump());
         REQUIRE(saved.ok);
     }
@@ -1190,7 +1189,8 @@ void other_machine(Node& node) {
         INFO(command << ": " << r.error.dump());
         REQUIRE(r.ok);
     }
-    node.eval("for (let i = 0; i < 9; ++i) { const e = world.spawn({ id: 'old' + i }); if (i % 2) e.destroy(); } time.scale = 0");
+    node.eval("for (let i = 0; i < 9; ++i) { const e = world.spawn({ id: 'old' + i }); if (i % 2) e.destroy(); } "
+              "time.scale = 0");
 }
 
 const char* kDifferRules = R"JS(
@@ -1229,7 +1229,8 @@ void differing_scene(const Project& project) {
       {"id":"system","components":{"Transform":{}}},
       {"id":"said","components":{"Transform":{}}},
       {"id":"floor","components":{"Transform":{"position":[-160,-90,0]},
-        "Tilemap":{"tileSize":[16,16],"width":20,"height":2,"solidTiles":[0],"tiles":[)" + tiles + R"(]}}},
+        "Tilemap":{"tileSize":[16,16],"width":20,"height":2,"solidTiles":[0],"tiles":[)" +
+                                                tiles + R"(]}}},
       {"id":"box","components":{"Transform":{"position":[3,40,0],"rotation":[0,0,20]},"RigidBody2D":{},
         "Collider2D":{"size":[14,14]}}},
       {"id":"crowd","components":{"Transform":{},"Crowd":{"count":800,
@@ -1300,8 +1301,9 @@ TEST_CASE("net match: the push duel plays the same on two machines that differ")
         rig.otherConfig = other_window;
         rig.otherMachine = [](Node& node) {
             node.engine.set_text_scale(1.5f);
-            node.eval("for (let i = 0; i < 9; ++i) { const e = world.spawn({ id: 'old' + i }); if (i % 2) e.destroy(); } "
-                      "time.scale = 0");
+            node.eval(
+                "for (let i = 0; i < 9; ++i) { const e = world.spawn({ id: 'old' + i }); if (i % 2) e.destroy(); } "
+                "time.scale = 0");
         };
         Node& client = rig.connect(link_of(60, 0.05), 5);
         REQUIRE(rig.until([&] { return rig.running(); }));

@@ -287,8 +287,8 @@ private:
     std::map<std::uint32_t, Spectator> spectators_;  // host: by peer id
     bool watching_ = false;
     bool fromFile_ = false;
-    StorageMode storage_ = StorageMode::Persistent;  // watching: what it was, given back with the match
-    std::uint32_t slotBase_ = kSyncSlotBase;          // where the match's entity handles start
+    StorageMode storage_ = StorageMode::Persistent;     // watching: what it was, given back with the match
+    std::uint32_t slotBase_ = kSyncSlotBase;            // where the match's entity handles start
     std::uint64_t decoded_ = 0;                         // watching: steps of the log that are in the tracks
     std::map<std::uint64_t, std::uint64_t> fedHashes_;  // watching: the match's state before those steps
 };

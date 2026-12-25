@@ -212,7 +212,8 @@ void NetMatch::desync_ask(BitReader& in) {
             differs = id;
             break;
         }
-        if (differs.empty()) {  // every one of the host's is the same here: the first this machine has and the host lacks
+        if (differs
+                .empty()) {  // every one of the host's is the same here: the first this machine has and the host lacks
             std::unordered_set<std::string> known;
             for (const auto& [id, hash] : theirs) known.insert(id);
             for (const EntityHash& e : c->entities) {

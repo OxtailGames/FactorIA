@@ -124,7 +124,7 @@ struct ScriptSystem::Impl {
     std::set<std::string> caseWarned;      // component names already warned about for a wrong case (find_type)
     std::set<std::string> netWriteWarned;  // "Component.field" a client's script wrote over the server's value
     bool netLive = false;                  // the network session delivers what arrived in the steps being replayed
-    bool outsideMuted = false;  // set_outside_muted: nothing is asked of the platform
+    bool outsideMuted = false;             // set_outside_muted: nothing is asked of the platform
     bool inMatchStep = false;  // a step of a match or of net.sync_test: nothing of this machine alone is read
     std::map<std::string, const TypeInfo*>
         caseFixed;  // the same names -> the component they mean, so a repeat skips the search

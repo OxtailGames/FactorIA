@@ -12,7 +12,7 @@
 #include "fa/core/build_info.h"
 #include "fa/core/integrity.h"
 #include "fa/live/protocol.h"
-#include "fa/runtime/engine.h"  // kServerMarkerFile
+#include "fa/runtime/engine.h"       // kServerMarkerFile
 #include "fa/runtime/replication.h"  // project_folder_data_hash
 #include "fa/scene/state_hash.h"
 #include "fa/core/pack.h"
@@ -735,8 +735,7 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
             if (auto r = copy_directstorage(options, exeDest.parent_path(), report); !r.ok()) return r;
     } else if (auto r = copy_game(p, files, gameDest); !r.ok()) {
         return r;
-    } else if (auto w = write_text(gameDest / net::kDataHashFile,
-                                   state_hash_hex(net::project_folder_data_hash(p.dir)));
+    } else if (auto w = write_text(gameDest / net::kDataHashFile, state_hash_hex(net::project_folder_data_hash(p.dir)));
                !w.ok()) {
         return w;
     }

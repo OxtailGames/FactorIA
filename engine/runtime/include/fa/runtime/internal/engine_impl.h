@@ -459,9 +459,9 @@ struct Engine::Impl {
     void simulate_step();                                        // one fixed step
     EntityInputs entity_inputs();                                // what the C++ components of each entity read
     void frame_end(double dt, int fixedSteps, bool profiled);
-    void match_step();           // one step of a match on every machine (net_match.h)
+    void match_step();  // one step of a match on every machine (net_match.h)
     // ---- a match on every machine (match_view.cpp, docs/design/NETWORK_MATCH.md "One screen for every machine")
-    bool matchRunning = false;  // one is on: what this machine draws with does not decide what exists in it
+    bool matchRunning = false;       // one is on: what this machine draws with does not decide what exists in it
     bool warnedOutsideStep = false;  // the warning about a local handler changing the world, once a match
     // What sync_test looks at before it loads scenes of its own: the world as its file holds it (at the last load or save).
     std::uint64_t savedRevision = 0;
@@ -486,7 +486,7 @@ struct Engine::Impl {
     struct LocalScreen {                      // what the view puts back
         EdgeInsets safe;
         float textScale = 1.0f, uiScale = 1.0f;
-        std::string language;                // "" = the view did not change it
+        std::string language;                 // "" = the view did not change it
         bool textSet = false, uiSet = false;  // a step chose a new one: it stays
     } localScreen;
     // The pointer of this machine's input, moved from the screen it draws to the one the steps see. `grabs`: what each

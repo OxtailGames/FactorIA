@@ -77,8 +77,7 @@ void Engine::Impl::to_match_space(InputState& state, std::map<int, Entity>& grab
         Rect drawnRect{};
     };
     std::vector<Pointer> pointers;
-    pointers.push_back(
-        {0, state.mousePressed != 0, state.mouse == 0 && state.mouseReleased != 0, &state.x, &state.y});
+    pointers.push_back({0, state.mousePressed != 0, state.mouse == 0 && state.mouseReleased != 0, &state.x, &state.y});
     for (InputState::Finger& f : state.fingers)
         pointers.push_back({1 + static_cast<int>(f.id), f.pressed, false, &f.x, &f.y});
 

@@ -248,8 +248,8 @@ void NetMatch::start_message(BitReader& in) {
     const int rollback = in.u8();
     const int me = in.u8();
     const auto slotBase = static_cast<std::uint32_t>(in.bits(32));
-    if (!in.ok() || !valid_slot_base(slotBase) || players < 2 || players > kMaxPlayers || delay > kMaxInputDelay || rollback < 1 ||
-        rollback > kMaxMatchRollback || me < 1 || me >= players)
+    if (!in.ok() || !valid_slot_base(slotBase) || players < 2 || players > kMaxPlayers || delay > kMaxInputDelay ||
+        rollback < 1 || rollback > kMaxMatchRollback || me < 1 || me >= players)
         return s_.lost("the host started a match this client cannot read");
     options_.seed = seed;
     slotBase_ = slotBase;
@@ -735,8 +735,8 @@ bool NetMatch::not_taking(int player) const {
     for (const auto& [id, r] : remotes_) {
         if (r.player != player) continue;
         for (int p = 0; p < options_.players; ++p)
-            if (p != player && r.acked[static_cast<std::size_t>(p)] <
-                                   std::min(oldest, tracks_[static_cast<std::size_t>(p)].dropStep))
+            if (p != player &&
+                r.acked[static_cast<std::size_t>(p)] < std::min(oldest, tracks_[static_cast<std::size_t>(p)].dropStep))
                 return true;
     }
     return false;

@@ -640,7 +640,7 @@ void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string
     scripts.on_scene_loaded();
     mark_world_saved();
     if (sceneFromJson) savedRevision = ~std::uint64_t{0};  // no file holds it
-    if (loader) loader->scene_loaded();  // files read ahead for this load are dropped at the next one
+    if (loader) loader->scene_loaded();                    // files read ahead for this load are dropped at the next one
     if (renderer) renderer->debug().clear();
     // The picture of the previous scene is outdated: the next screenshot / render_now must draw the new one, also when
     // no frame is stepped in between (game.load(...) then game.screenshot(...) in a test).
@@ -1070,11 +1070,12 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         local_handlers([&] { scripts.dispatch_gamepads(); });
         if (changed && netSession && netSession->match_running() && !warnedOutsideStep) {
             warnedOutsideStep = true;
-            FA_WARN("net",
-                    "a handler that runs outside the steps (suspend, focus, back, a gamepad, the answer of a store or a "
-                    "promise) changed the world during a match: only this machine did, and the match will part. Keep "
-                    "what it does to entities tagged \"local\", or send it with net.command (docs/MULTIPLAYER.md, "
-                    "\"Games that run the same on every machine\")");
+            FA_WARN(
+                "net",
+                "a handler that runs outside the steps (suspend, focus, back, a gamepad, the answer of a store or a "
+                "promise) changed the world during a match: only this machine did, and the match will part. Keep "
+                "what it does to entities tagged \"local\", or send it with net.command (docs/MULTIPLAYER.md, "
+                "\"Games that run the same on every machine\")");
         }
     }
     if (netSession && netSession->match_running()) return;  // the two below are of each of its steps (match_step)
