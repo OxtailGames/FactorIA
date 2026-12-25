@@ -1,0 +1,10 @@
+{
+  "$name": "Español",
+  "toolui": {
+    "close": "Cerrar",
+    "error": {
+      "title": "Aquí hay algo que no se ha podido mostrar",
+      "count": { "one": "{count} problema", "other": "{count} problemas" }
+    }
+  }
+}

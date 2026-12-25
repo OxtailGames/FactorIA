@@ -4,6 +4,11 @@ fa_add_module(toolui
     DEPS fa_core fa_platform fa_render
 )
 
+# The tools' own string tables (docs/design/TOOLUI.md, "Texts").
+fa_embed_files(fa_toolui fa::toolui_strings embedded_toolui_strings
+    FILES ${CMAKE_CURRENT_SOURCE_DIR}/strings/en.json ${CMAKE_CURRENT_SOURCE_DIR}/strings/es.json
+    BASE ${CMAKE_CURRENT_SOURCE_DIR}/strings)
+
 fa_add_tests(toolui)
 if(TARGET fa_test_toolui)
     # fa_toolui_gallery: everything the helpers draw, dark and light at 1x and 2x, as PNG files (tests/programs/). It

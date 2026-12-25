@@ -1,0 +1,518 @@
+// The tree from data: the property tables of the kinds of the core, their validation and the build (docs/design/TOOLUI.md,
+// "A tree from data").
+#include "fa/toolui/data.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+
+#include "fa/core/strings.h"
+
+namespace fa::toolui {
+
+namespace {
+
+constexpr double kMaxSize = 100000.0;  // logical units
+constexpr std::size_t kMaxLanguages = 32;
+
+constexpr std::array<PropSpec, 12> kCommonProps{{
+    {"width", PropType::Number, 0, kMaxSize, "", "", "Width in logical units; the content's when not given."},
+    {"height", PropType::Number, 0, kMaxSize, "", "", "Height in logical units; the content's when not given."},
+    {"minWidth", PropType::Number, 0, kMaxSize, "", "", "The smallest width; as small as the content allows."},
+    {"minHeight", PropType::Number, 0, kMaxSize, "", "", "The smallest height; as small as the content allows."},
+    {"maxWidth", PropType::Number, 0, kMaxSize, "", "", "The largest width."},
+    {"maxHeight", PropType::Number, 0, kMaxSize, "", "", "The largest height."},
+    {"grow", PropType::Number, 0, 1000, "", "0", "Its share of the free space along the row or column."},
+    {"shrink", PropType::Number, 0, 1000, "", "1", "Its share of the missing space, weighted by its size."},
+    {"alignSelf", PropType::Enum, 0, 0, "auto|start|center|end|stretch", "\"auto\"",
+     "Where it stands across the row or column; auto is the parent's align."},
+    {"enabled", PropType::Bool, 0, 0, "", "true", "false shows it off and what is inside it."},
+    {"reason", PropType::Text, 0, 0, "", "", "Why it is off: what its tooltip says."},
+    {"shown", PropType::Bool, 0, 0, "", "true", "false leaves it out of the layout."},
+}};
+
+constexpr PropSpec kSelected{"selected", PropType::Bool, 0, 0, "", "false", "Marked as the chosen one."};
+
+constexpr std::array<PropSpec, 7> kContainerProps{{
+    {"gap", PropType::Space, 0, 0, "", "0", "Space between the children."},
+    {"padding", PropType::Space, 0, 0, "", "0", "Space inside the edges."},
+    {"paddingX", PropType::Space, 0, 0, "", "0", "Space inside the left and right edges."},
+    {"paddingY", PropType::Space, 0, 0, "", "0", "Space inside the top and bottom edges."},
+    {"align", PropType::Enum, 0, 0, "start|center|end|stretch", "\"stretch\"", "Where the children stand across."},
+    {"justify", PropType::Enum, 0, 0, "start|center|end|spaceBetween", "\"start\"",
+     "Where the children stand along, when none grows."},
+    {"wrap", PropType::Bool, 0, 0, "", "false", "Children that do not fit go to another line."},
+}};
+
+constexpr std::array<PropSpec, 8> kTextProps{{
+    {"text", PropType::Text, 0, 0, "", "", "What it says."},
+    {"font", PropType::Enum, 0, 0, "small|body|strong|title|display", "\"body\"", "A step of the theme's font sizes."},
+    {"bold", PropType::Bool, 0, 0, "", "false", "Bold."},
+    {"tabular", PropType::Bool, 0, 0, "", "false", "Figures of equal width."},
+    {"wrap", PropType::Bool, 0, 0, "", "false", "Several lines; else one line, cut with an ellipsis."},
+    {"elide", PropType::Enum, 0, 0, "none|end|middle", "\"end\"", "What the ellipsis replaces when it does not fit."},
+    {"maxLines", PropType::Integer, 0, 1000, "", "0", "With wrap, the most lines; 0 is every line."},
+    {"textAlign", PropType::Enum, 0, 0, "start|center|end", "\"start\"", "Where the lines stand."},
+}};
+
+constexpr PropSpec kScrollAxis{"axis", PropType::Enum, 0, 0, "y|x|both", "\"y\"",
+                               "The direction the content may be longer than the area."};
+constexpr PropSpec kDirection{"direction", PropType::Enum, 0, 0, "column|row", "\"column\"",
+                              "How the children follow one another."};
+
+constexpr std::array<PropSpec, 5> kOverlayProps{{
+    {"anchor", PropType::String, 0, 0, "", "",
+     "The id of the node it stands next to, with or without the window's name; the parent when not given."},
+    {"side", PropType::Enum, 0, 0, "below|above|right|left|center", "\"below\"",
+     "Where it stands; it flips to the other side when there is more room there."},
+    {"anchorAlign", PropType::Enum, 0, 0, "start|center|end", "\"start\"", "Where it stands along that side."},
+    {"offset", PropType::Space, 0, 0, "", "0", "The distance to the anchor."},
+    {"matchWidth", PropType::Bool, 0, 0, "", "false", "At least as wide as the anchor."},
+}};
+
+// The position of `value` in "a|b|c".
+std::optional<int> choice_index(std::string_view choices, std::string_view value) {
+    int index = 0;
+    while (!choices.empty()) {
+        const std::size_t bar = choices.find('|');
+        if (choices.substr(0, bar) == value) return index;
+        choices = bar == std::string_view::npos ? std::string_view() : choices.substr(bar + 1);
+        ++index;
+    }
+    return std::nullopt;
+}
+
+std::vector<std::string> choice_list(std::string_view choices) {
+    return split(choices, '|');
+}
+
+const Json* member(const Json& object, std::string_view key) {
+    const auto it = object.find(std::string(key));
+    return it == object.end() ? nullptr : &*it;
+}
+
+int choice(const Props& props, std::string_view key, std::string_view choices, int fallback) {
+    const Json* value = member(props, key);
+    return value ? choice_index(choices, value->get_ref<const std::string&>()).value_or(fallback) : fallback;
+}
+
+bool flag(const Props& props, std::string_view key, bool fallback) {
+    const Json* value = member(props, key);
+    return value ? value->get<bool>() : fallback;
+}
+
+float number(const Props& props, std::string_view key, float fallback) {
+    const Json* value = member(props, key);
+    return value ? float(value->get<double>()) : fallback;
+}
+
+std::optional<Space> space_of(double units) {
+    constexpr std::array<double, 7> kSteps{2, 4, 6, 8, 12, 16, 24};
+    for (std::size_t i = 0; i < kSteps.size(); ++i)
+        if (units == kSteps[i]) return Space(i);
+    return std::nullopt;
+}
+
+std::optional<Space> space(const Props& props, std::string_view key) {
+    const Json* value = member(props, key);
+    return value ? space_of(value->get<double>()) : std::nullopt;
+}
+
+Text text_of(const Json& value) {
+    if (value.is_string()) return literal_text(value.get<std::string>());
+    return Text::localized(value);
+}
+
+void apply_container(const Props& props, NodeDesc& desc) {
+    Layout& layout = desc.layout;
+    const std::optional<Space> all = space(props, "padding");
+    layout.paddingX = member(props, "paddingX") ? space(props, "paddingX") : all;
+    layout.paddingY = member(props, "paddingY") ? space(props, "paddingY") : all;
+    layout.gap = space(props, "gap");
+    constexpr std::array<Align, 4> kAligns{Align::Start, Align::Center, Align::End, Align::Stretch};
+    layout.align = kAligns[std::size_t(choice(props, "align", "start|center|end|stretch", 3))];
+    layout.justify = Justify(choice(props, "justify", "start|center|end|spaceBetween", 0));
+    layout.wrap = flag(props, "wrap", false);
+}
+
+void apply_row(const Props& props, NodeDesc& desc) {
+    apply_container(props, desc);
+    desc.layout.direction = Direction::Row;
+    if (!desc.name.empty()) desc.role = Role::Group;
+}
+
+void apply_column(const Props& props, NodeDesc& desc) {
+    apply_container(props, desc);
+    if (!desc.name.empty()) desc.role = Role::Group;
+}
+
+void apply_scroll(const Props& props, NodeDesc& desc) {
+    apply_container(props, desc);
+    constexpr std::array<ScrollAxis, 3> kAxes{ScrollAxis::Y, ScrollAxis::X, ScrollAxis::Both};
+    desc.layout.scroll = kAxes[std::size_t(choice(props, "axis", "y|x|both", 0))];
+    desc.layout.direction = Direction(choice(props, "direction", "column|row", 0));
+}
+
+void apply_overlay(const Props& props, NodeDesc& desc) {
+    apply_container(props, desc);
+    Overlay where;
+    if (const Json* anchor = member(props, "anchor")) where.anchor = anchor->get<std::string>();
+    constexpr std::array<Side, 5> kSides{Side::Below, Side::Above, Side::Right, Side::Left, Side::Center};
+    where.side = kSides[std::size_t(choice(props, "side", "below|above|right|left|center", 0))];
+    constexpr std::array<Align, 3> kAligns{Align::Start, Align::Center, Align::End};
+    where.align = kAligns[std::size_t(choice(props, "anchorAlign", "start|center|end", 0))];
+    where.offset = space(props, "offset");
+    where.matchWidth = flag(props, "matchWidth", false);
+    desc.overlay = std::move(where);
+    desc.layout.direction = Direction(choice(props, "direction", "column|row", 0));
+    if (!desc.name.empty()) desc.role = Role::Group;
+}
+
+void apply_text(const Props& props, NodeDesc& desc) {
+    if (const Json* text = member(props, "text")) desc.text = text_of(*text);
+    TextLook& look = desc.look;
+    look.font = FontStep(choice(props, "font", "small|body|strong|title|display", int(FontStep::Body)));
+    look.bold = flag(props, "bold", false);
+    look.tabular = flag(props, "tabular", false);
+    look.wrap = flag(props, "wrap", false);
+    constexpr std::array<render::UiTextElide, 3> kElides{render::UiTextElide::None, render::UiTextElide::End,
+                                                          render::UiTextElide::Middle};
+    look.elide = kElides[std::size_t(choice(props, "elide", "none|end|middle", 1))];
+    look.maxLines = int(number(props, "maxLines", 0.0f));
+    constexpr std::array<render::UiTextAlign, 3> kAligns{render::UiTextAlign::Start, render::UiTextAlign::Center,
+                                                          render::UiTextAlign::End};
+    look.align = kAligns[std::size_t(choice(props, "textAlign", "start|center|end", 0))];
+}
+
+void apply_spacer(const Props& props, NodeDesc& desc) {
+    if (!member(props, "grow")) desc.layout.grow = 1.0f;
+}
+
+KindSpec kind(std::string name, Role role, bool container, std::vector<PropSpec> props, std::string doc,
+              void (*apply)(const Props&, NodeDesc&)) {
+    KindSpec out;
+    out.name = std::move(name);
+    out.role = role;
+    out.container = container;
+    out.props = std::move(props);
+    out.doc = std::move(doc);
+    out.apply = apply;
+    return out;
+}
+
+std::vector<PropSpec> container_props(std::initializer_list<PropSpec> more) {
+    std::vector<PropSpec> out(kContainerProps.begin(), kContainerProps.end());
+    out.insert(out.end(), more.begin(), more.end());
+    return out;
+}
+
+// What is wrong with a value for a property, and how to write it; empty when it is right.
+struct Problem {
+    std::string message, hint;
+};
+
+std::optional<Problem> check_text(const Json& value, const std::string& name) {
+    const std::string hint = "Write \"a text\", or {\"en\": \"...\", \"es\": \"...\"}.";
+    if (value.is_string()) {
+        if (value.get_ref<const std::string&>().size() > kMaxTextBytes)
+            return Problem{"'" + name + "' is longer than " + std::to_string(kMaxTextBytes) + " bytes",
+                           "Show the text a part at a time."};
+        return std::nullopt;
+    }
+    if (!value.is_object()) return Problem{"'" + name + "' must be a text, got " + value.type_name(), hint};
+    if (value.size() > kMaxLanguages || !value.contains("en"))
+        return Problem{"'" + name + "' needs an \"en\" text (and at most " + std::to_string(kMaxLanguages) +
+                           " languages)",
+                       hint};
+    std::size_t bytes = 0;
+    for (const auto& item : value.items()) {
+        if (!item.value().is_string())
+            return Problem{"'" + name + "' has a language that is not a text", hint};
+        bytes += item.value().get_ref<const std::string&>().size();
+    }
+    if (bytes > kMaxTextBytes)
+        return Problem{"'" + name + "' is longer than " + std::to_string(kMaxTextBytes) + " bytes",
+                       "Show the text a part at a time."};
+    return std::nullopt;
+}
+
+std::string plain_number(double v) {
+    std::string out = Json(v).dump();
+    if (out.size() > 2 && out.compare(out.size() - 2, 2, ".0") == 0) out.resize(out.size() - 2);
+    return out;
+}
+
+std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
+    const std::string name(spec.name);
+    const auto wrong_type = [&](const char* wanted) {
+        return Problem{"'" + name + "' must be " + wanted + ", got " + value.type_name(), std::string(spec.doc)};
+    };
+    switch (spec.type) {
+        case PropType::Bool:
+            if (!value.is_boolean()) return wrong_type("true or false");
+            break;
+        case PropType::String:
+            if (!value.is_string()) return wrong_type("a string");
+            if (value.get_ref<const std::string&>().size() > kMaxIdBytes)
+                return Problem{"'" + name + "' is longer than " + std::to_string(kMaxIdBytes) + " bytes",
+                               std::string(spec.doc)};
+            break;
+        case PropType::Text: return check_text(value, name);
+        case PropType::Enum: {
+            if (!value.is_string()) return wrong_type("a string");
+            const std::string& written = value.get_ref<const std::string&>();
+            if (!choice_index(spec.choices, written))
+                return Problem{"'" + name + "' cannot be '" + written.substr(0, 64) + "'. " +
+                                   did_you_mean(written.substr(0, 64), choice_list(spec.choices)),
+                               std::string(spec.doc)};
+            break;
+        }
+        case PropType::Space: {
+            if (!value.is_number()) return wrong_type("a number");
+            const double v = value.get<double>();
+            if (v != 0.0 && !space_of(v))
+                return Problem{"'" + name + "' is " + plain_number(v) + ", which is not a step of the spacing",
+                               "Use 0, 2, 4, 6, 8, 12, 16 or 24."};
+            break;
+        }
+        case PropType::Number:
+        case PropType::Integer: {
+            if (!value.is_number()) return wrong_type("a number");
+            const double v = value.get<double>();
+            if (!std::isfinite(v) || v < spec.min || v > spec.max)
+                return Problem{"'" + name + "' is " + plain_number(v) + "; it must be from " + plain_number(spec.min) +
+                                   " to " + plain_number(spec.max),
+                               std::string(spec.doc)};
+            if (spec.type == PropType::Integer && v != std::floor(v))
+                return Problem{"'" + name + "' must be a whole number", std::string(spec.doc)};
+            break;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string pointer_of(std::string_view key) {
+    std::string out;
+    for (const char c : key.substr(0, 64)) {
+        if (c == '~')
+            out += "~0";
+        else if (c == '/')
+            out += "~1";
+        else
+            out += c;
+    }
+    return out;
+}
+
+struct Builder {
+    Ui& ui;
+    const KindTable& kinds;
+
+    void build(const Json& node, const std::string& pointer, std::size_t ordinal) {
+        const std::string number = "#" + std::to_string(ordinal);
+        if (!node.is_object()) {
+            ui.error(number, std::string("a node must be an object, got ") + node.type_name(),
+                     "Write {\"kind\": \"text\", \"id\": \"title\", \"props\": {\"text\": \"Hello\"}}.", pointer);
+            return;
+        }
+        // The id first: the error of a node that has one stands under it.
+        const Json* id = member(node, "id");
+        const bool hasId = id && id->is_string() && !id->get_ref<const std::string&>().empty() &&
+                           id->get_ref<const std::string&>().size() <= kMaxKeyBytes;
+        const std::string key = hasId ? id->get<std::string>() : number;
+        const auto fail = [&](const std::string& message, const std::string& hint, const std::string& at) {
+            ui.error(key, message, hint, pointer + at);
+        };
+        if (!hasId)
+            return fail("a node needs an \"id\": a text of 1 to " + std::to_string(kMaxKeyBytes) + " bytes",
+                        "Give every node an id, unique among its siblings.", "/id");
+
+        static const std::vector<std::string> kKeys{"kind", "id", "name", "props", "children"};
+        for (const auto& item : node.items())
+            if (std::find(kKeys.begin(), kKeys.end(), item.key()) == kKeys.end())
+                return fail("a node has no key '" + item.key().substr(0, 64) + "'. " +
+                                did_you_mean(item.key().substr(0, 64), kKeys),
+                            "Properties go inside \"props\".", "/" + pointer_of(item.key()));
+
+        const Json* kindName = member(node, "kind");
+        if (!kindName || !kindName->is_string())
+            return fail("a node needs a \"kind\"", did_you_mean("", kinds.names()), "/kind");
+        const std::string written = kindName->get_ref<const std::string&>().substr(0, 64);
+        const KindSpec* spec = kinds.find(written);
+        if (!spec)
+            return fail("there is no kind of node '" + written + "'", did_you_mean(written, kinds.names()), "/kind");
+
+        NodeDesc desc;
+        desc.kind = spec->name;
+        desc.role = spec->role;
+        if (const Json* name = member(node, "name")) {
+            if (const auto problem = check_text(*name, "name")) return fail(problem->message, problem->hint, "/name");
+            desc.name = text_of(*name);
+        }
+
+        const Json* props = member(node, "props");
+        static const Json kNoProps = Json::object();
+        if (props && !props->is_object())
+            return fail(std::string("\"props\" must be an object, got ") + props->type_name(),
+                        "Write \"props\": {\"gap\": 8}.", "/props");
+        const Props& given = props ? *props : kNoProps;
+        for (const auto& item : given.items()) {
+            const PropSpec* property = find_prop(*spec, item.key());
+            if (!property) {
+                const std::string name = item.key().substr(0, 64);
+                return fail("the kind '" + spec->name + "' has no property '" + name + "'. " +
+                                did_you_mean(name, prop_names(*spec)),
+                            "The properties of each kind are in docs/design/TOOLUI.md.",
+                            "/props/" + pointer_of(item.key()));
+            }
+            if (const auto problem = check_value(*property, item.value()))
+                return fail(problem->message, problem->hint, "/props/" + pointer_of(item.key()));
+        }
+
+        const Json* children = member(node, "children");
+        if (children && !spec->container)
+            return fail("the kind '" + spec->name + "' has no children", "Take \"children\" out.", "/children");
+        if (children && !children->is_array())
+            return fail(std::string("\"children\" must be a list, got ") + children->type_name(),
+                        "Write \"children\": [ ... ].", "/children");
+
+        common(given, desc);
+        if (spec->apply) spec->apply(given, desc);
+
+        if (!spec->container) {
+            ui.leaf(key, desc);
+            return;
+        }
+        if (ui.open(key, desc) != kNoNode && children) {
+            const std::string under = pointer + "/children/";
+            for (std::size_t i = 0; i < children->size() && !ui.full(); ++i)
+                build((*children)[i], under + std::to_string(i), i);
+        }
+        ui.close();
+    }
+
+    static const PropSpec* find_prop(const KindSpec& spec, std::string_view name) {
+        for (const PropSpec& p : spec.props)
+            if (p.name == name) return &p;
+        for (const PropSpec& p : KindTable::common_props())
+            if (p.name == name) return &p;
+        return name == kSelected.name ? &kSelected : nullptr;
+    }
+
+    static std::vector<std::string> prop_names(const KindSpec& spec) {
+        std::vector<std::string> out;
+        for (const PropSpec& p : spec.props) out.emplace_back(p.name);
+        for (const PropSpec& p : KindTable::common_props()) out.emplace_back(p.name);
+        return out;
+    }
+
+    static void common(const Props& props, NodeDesc& desc) {
+        Layout& layout = desc.layout;
+        layout.width = number(props, "width", kAuto);
+        layout.height = number(props, "height", kAuto);
+        layout.minWidth = number(props, "minWidth", kAuto);
+        layout.minHeight = number(props, "minHeight", kAuto);
+        layout.maxWidth = number(props, "maxWidth", kAuto);
+        layout.maxHeight = number(props, "maxHeight", kAuto);
+        layout.grow = number(props, "grow", 0.0f);
+        layout.shrink = number(props, "shrink", 1.0f);
+        constexpr std::array<Align, 5> kAligns{Align::Auto, Align::Start, Align::Center, Align::End, Align::Stretch};
+        layout.alignSelf = kAligns[std::size_t(choice(props, "alignSelf", "auto|start|center|end|stretch", 0))];
+        desc.enabled = flag(props, "enabled", true);
+        if (const Json* reason = member(props, "reason")) desc.reason = text_of(*reason);
+        desc.shown = flag(props, "shown", true);
+        desc.selected = flag(props, "selected", false);
+    }
+};
+
+}  // namespace
+
+std::string_view prop_type_name(PropType type) {
+    constexpr std::array<std::string_view, 7> kNames{"bool", "number", "integer", "string", "text", "enum", "space"};
+    return kNames[std::size_t(type)];
+}
+
+std::span<const PropSpec> KindTable::common_props() {
+    static const std::vector<PropSpec> kAll = [] {
+        std::vector<PropSpec> out(kCommonProps.begin(), kCommonProps.end());
+        out.push_back(kSelected);
+        return out;
+    }();
+    return kAll;
+}
+
+const KindTable& KindTable::core() {
+    static const KindTable kCore = [] {
+        KindTable out;
+        out.add(kind("row", Role::None, true, container_props({}), "Children side by side.", apply_row));
+        out.add(kind("column", Role::None, true, container_props({}), "Children one under the other.", apply_column));
+        out.add(kind("scroll", Role::ScrollArea, true, container_props({kScrollAxis, kDirection}),
+                     "A column (or row) that scrolls when its content is longer than itself.", apply_scroll));
+        {
+            std::vector<PropSpec> props = container_props({kDirection});
+            props.insert(props.end(), kOverlayProps.begin(), kOverlayProps.end());
+            out.add(kind("overlay", Role::None, true, std::move(props),
+                         "Drawn above everything, next to a node; it flips and slides to stay in the window.",
+                         apply_overlay));
+        }
+        out.add(kind("text", Role::Text, false, {kTextProps.begin(), kTextProps.end()}, "A text.", apply_text));
+        out.add(kind("spacer", Role::None, false, {}, "Takes free space (grow 1 unless given).", apply_spacer));
+        return out;
+    }();
+    return kCore;
+}
+
+void KindTable::add(KindSpec spec) {
+    for (KindSpec& have : kinds_) {
+        if (have.name == spec.name) {
+            have = std::move(spec);
+            return;
+        }
+    }
+    kinds_.push_back(std::move(spec));
+}
+
+const KindSpec* KindTable::find(std::string_view name) const {
+    for (const KindSpec& spec : kinds_)
+        if (spec.name == name) return &spec;
+    return nullptr;
+}
+
+std::vector<std::string> KindTable::names() const {
+    std::vector<std::string> out;
+    for (const KindSpec& spec : kinds_) out.push_back(spec.name);
+    return out;
+}
+
+Json KindTable::describe() const {
+    Json out = Json::array();
+    const auto prop = [](const PropSpec& p) {
+        Json entry = {{"name", p.name}, {"type", prop_type_name(p.type)}, {"doc", p.doc}};
+        if (p.type == PropType::Number || p.type == PropType::Integer) {
+            entry["min"] = p.min;
+            entry["max"] = p.max;
+        }
+        if (p.type == PropType::Enum) entry["choices"] = choice_list(p.choices);
+        if (!p.fallback.empty()) entry["default"] = parse_json_lenient(p.fallback);
+        return entry;
+    };
+    for (const KindSpec& spec : kinds_) {
+        Json props = Json::array();
+        for (const PropSpec& p : spec.props) props.push_back(prop(p));
+        for (const PropSpec& p : common_props()) props.push_back(prop(p));
+        out.push_back({{"kind", spec.name},
+                       {"role", node_role_name(spec.role)},
+                       {"container", spec.container},
+                       {"doc", spec.doc},
+                       {"props", std::move(props)}});
+    }
+    return out;
+}
+
+void build_from_data(Ui& ui, const Json& tree, const KindTable& kinds) {
+    Builder builder{ui, kinds};
+    builder.build(tree, "", 0);
+}
+
+}  // namespace fa::toolui

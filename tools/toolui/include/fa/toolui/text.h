@@ -1,0 +1,113 @@
+// The texts of the developer tools' own interface (docs/design/TOOLUI.md, "Texts"). A widget takes a Text: a key of the
+// string tables, written "file.open"_k, or an explicit literal_text() for data (names, numbers, paths) and for the
+// windows a project makes. A bare string does not compile, so no fixed text can slip in untranslated. Strings holds the
+// tables (strings/en.json and es.json, embedded in the library) on fa::I18n: plural forms, {arguments}, a language
+// switch at run time and a pseudo-language that makes each text half as long again and marks it.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/i18n.h"
+#include "fa/core/json.h"
+#include "fa/core/types.h"
+
+namespace fa::toolui {
+
+class TextKey;
+consteval TextKey operator""_k(const char* text, std::size_t size);
+
+// The key of a string table entry. Only the "..."_k literal makes one, so a key is always written where it is used and a
+// test can find every key in the sources.
+class TextKey {
+public:
+    constexpr std::string_view key() const { return key_; }
+
+private:
+    friend consteval TextKey operator""_k(const char* text, std::size_t size);
+    constexpr explicit TextKey(std::string_view key) : key_(key) {}
+    std::string_view key_;
+};
+
+consteval TextKey operator""_k(const char* text, std::size_t size) {
+    return TextKey(std::string_view(text, size));
+}
+
+class Text {
+public:
+    enum class Kind : std::uint8_t { None, Key, Literal, Localized };
+
+    Text() = default;
+    Text(TextKey key) : kind_(Kind::Key), value_(key.key()) {}  // NOLINT: implicit, so a widget takes "x"_k as it is
+    // A key with {name} arguments; "count" picks the plural form.
+    Text(TextKey key, Json args) : kind_(Kind::Key), value_(key.key()), extra_(std::move(args)) {}
+    Text(const char*) = delete;         // write "key"_k, or literal_text() for data
+    Text(const std::string&) = delete;  // same
+    Text(std::nullptr_t) = delete;
+
+    // Text shown as it is in every language: a name, a number, a path, what a project's window gives.
+    static Text literal(std::string text);
+    // {"en": "...", "es": "..."}: the text of a project's window in each language; "en" stands in for a missing one.
+    static Text localized(Json byLanguage);
+
+    bool empty() const { return kind_ == Kind::None; }
+    Kind kind() const { return kind_; }
+    const std::string& value() const { return value_; }  // the key or the literal
+    const Json& extra() const { return extra_; }         // the arguments of a key, or the texts by language
+    std::size_t source_bytes() const;                    // what it holds: the text limit counts it
+
+private:
+    Kind kind_ = Kind::None;
+    std::string value_;
+    Json extra_;
+};
+
+inline Text literal_text(std::string text) {
+    return Text::literal(std::move(text));
+}
+
+// The string tables and the language in use. One for the whole tool; windows hold a reference to it.
+class Strings {
+public:
+    Strings();  // the toolkit's own tables, language "en"
+
+    // Adds the entries of a table (the format of fa::I18n: nested objects become dotted keys) to those of `language`
+    // ("en" or "es"). A key that exists already, or an error of the table, changes nothing.
+    Result<void> add(std::string_view language, const Json& table, std::string_view file);
+
+    static const std::vector<std::string>& languages();  // "en", "es", "pseudo"
+    // "pseudo" shows the English texts half as long again, in [ ]: a layout that breaks with it will break with a
+    // long translation. An unknown language is an error and changes nothing.
+    Result<void> set_language(std::string_view language);
+    const std::string& language() const { return language_; }
+    // Grows with every change that needs a redraw.
+    std::uint64_t generation() const { return generation_; }
+
+    // The text to show: valid UTF-8. A key no table has comes out as ?key? (marked, in a debug build) or as the key.
+    std::string resolve(const Text& text) const;
+    bool has(std::string_view key) const;                             // the English table has it
+    std::vector<std::string> keys(std::string_view language) const;    // sorted
+    // The English keys `language` has no text for.
+    std::vector<std::string> missing_keys(std::string_view language) const;
+    // Keys that were asked for and that no table has, sorted.
+    std::vector<std::string> unknown_keys() const { return {unknown_.begin(), unknown_.end()}; }
+    void set_mark_missing(bool on) { markMissing_ = on; }
+
+    // "[" + the text made half as long again (vowels doubled, then "~") + "]".
+    static std::string pseudo_localize(std::string_view text);
+
+private:
+    fa::I18n i18n_;
+    std::map<std::string, StringTable, std::less<>> tables_;
+    std::string language_ = "en";
+    mutable std::set<std::string> unknown_;
+    bool markMissing_;
+    std::uint64_t generation_ = 0;
+};
+
+}  // namespace fa::toolui

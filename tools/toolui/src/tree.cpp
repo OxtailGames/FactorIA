@@ -1,0 +1,456 @@
+// The tree of a window: declarations, ids, kept state and errors (docs/design/TOOLUI.md). Layout is in layout.cpp.
+#include "fa/toolui/tree.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+#include "fa/core/strings.h"
+
+namespace fa::toolui {
+
+namespace {
+
+constexpr std::array<std::string_view, std::size_t(Role::Count)> kRoleNames{
+    "none",   "window",    "group",    "text",       "button",    "toggle",   "checkbox", "slider",
+    "textField", "textArea", "list",   "listItem",   "tree",      "treeItem", "table",    "row",
+    "cell",   "tabList",   "tab",      "menu",       "menuItem",  "comboBox", "dialog",   "tooltip",
+    "scrollArea", "separator", "image", "link",      "progress",  "canvas",   "alert"};
+
+constexpr std::size_t kMaxErrorName = 512;  // bytes of a message shown in an error node
+
+// "/" separates the levels of an id, so a key may hold one only written another way.
+void append_key(std::string& out, std::string_view key) {
+    for (const char c : key) {
+        if (c == '/')
+            out += "%2F";
+        else if (c == '%')
+            out += "%25";
+        else
+            out += c;
+    }
+}
+
+// At most `bytes` bytes of valid UTF-8, cut between characters.
+std::string clipped(std::string text, std::size_t bytes) {
+    if (text.size() <= bytes) return text;
+    std::size_t cut = bytes;
+    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
+    text.resize(cut);
+    return text;
+}
+
+// What a value costs of the text limit: its strings, and 8 bytes for anything else. Stops at `budget`.
+std::size_t value_bytes(const Json& value, std::size_t budget, int depth) {
+    if (value.is_null()) return 0;
+    if (value.is_string()) return value.get_ref<const std::string&>().size();
+    if (!value.is_structured()) return 8;
+    std::size_t total = 8;
+    if (depth >= 4) return total;
+    for (const auto& item : value.items()) {
+        if (total > budget) break;
+        total += item.key().size() + value_bytes(item.value(), budget - total, depth + 1);
+    }
+    return total;
+}
+
+// A value that can always be written as JSON: valid UTF-8, finite numbers, at most four levels.
+Json clean_value(const Json& value, int depth) {
+    if (value.is_string()) return valid_utf8(value.get<std::string>());
+    if (value.is_number_float()) return std::isfinite(value.get<double>()) ? value : Json(nullptr);
+    if (value.is_binary()) return nullptr;
+    if (!value.is_structured()) return value;
+    if (depth >= 4) return nullptr;
+    Json out = value.is_array() ? Json::array() : Json::object();
+    for (const auto& item : value.items()) {
+        if (value.is_array())
+            out.push_back(clean_value(item.value(), depth + 1));
+        else
+            out[valid_utf8(item.key())] = clean_value(item.value(), depth + 1);
+    }
+    return out;
+}
+
+std::string described(std::string_view kind, const std::string& name) {
+    std::string out(kind);
+    if (!name.empty()) out += " \"" + clipped(name, 64) + "\"";
+    return out;
+}
+
+}  // namespace
+
+std::string_view node_role_name(Role role) {
+    return std::size_t(role) < kRoleNames.size() ? kRoleNames[std::size_t(role)] : std::string_view("none");
+}
+
+std::optional<Role> node_role_from_name(std::string_view name) {
+    for (std::size_t i = 0; i < kRoleNames.size(); ++i)
+        if (kRoleNames[i] == name) return Role(i);
+    return std::nullopt;
+}
+
+std::string UiError::to_string() const {
+    std::string out = "window '" + window + "', widget '" + path + "'";
+    if (!pointer.empty()) out += " (" + pointer + ")";
+    out += ": " + message;
+    if (!hint.empty()) out += " (hint: " + hint + ")";
+    return out;
+}
+
+Ui::Ui(std::string window, const Strings& strings)
+    : window_(window.empty() ? std::string("window") : valid_utf8(std::move(window))),
+      strings_(strings),
+      cache_(2 * kMaxNodes, std::size_t(64) << 20),
+      theme_(Theme::graphite()) {}
+
+Ui::Entry& Ui::touch(std::string_view id) {
+    auto it = retained_.find(id);
+    if (it == retained_.end()) it = retained_.emplace(std::string(id), Entry{}).first;
+    it->second.touched = build_;
+    return it->second;
+}
+
+void Ui::begin(const DrawSize& frame, const Theme& theme) {
+    ++build_;
+    building_ = true;
+    theme_ = theme;
+    frame_.width = std::clamp(frame.width, 0, 1 << 20);
+    frame_.height = std::clamp(frame.height, 0, 1 << 20);
+    frame_.scale = std::isfinite(frame.scale) && frame.scale > 0.0f ? std::clamp(frame.scale, 0.25f, 8.0f) : 1.0f;
+    scale_ = frame_.scale;
+    cache_.begin_frame();
+    count_ = 0;
+    entries_.clear();
+    paint_.clear();
+    stack_.clear();
+    errors_.clear();
+    errorCount_ = 0;
+    textBytes_ = 0;
+    nodesFull_ = textFull_ = false;
+
+    path_.clear();
+    append_key(path_, window_);
+    NodeDesc root;
+    root.kind = "window";
+    root.role = Role::Window;
+    root.name = literal_text(window_);
+    Entry& entry = touch(path_);
+    add_node(retained_.find(path_)->first, entry, root);
+    stack_.push_back({0, kNoNode, 0});
+}
+
+void Ui::end() {
+    if (!building_) return;
+    if (stack_.size() > 1) {
+        add_error(std::string(nodes_[0].id), {}, std::to_string(stack_.size() - 1) + " container(s) were left open",
+                  "Call close() once for every open().");
+        stack_.resize(1);
+    }
+    layout();
+    building_ = false;
+
+    for (std::size_t i = 0; i < count_; ++i) {
+        Node& n = nodes_[i];
+        n.focused = n.id == focus_;
+        n.hot = n.id == hot_;
+        n.pressed = n.id == pressed_;
+        entries_[i]->lastRect = n.rect;
+    }
+
+    for (auto it = retained_.begin(); it != retained_.end();) {
+        const Entry& entry = it->second;
+        if (!entry.keep && build_ - entry.touched >= std::uint64_t(forgetAfter_))
+            it = retained_.erase(it);
+        else
+            ++it;
+    }
+    // A tree that makes new ids at every build would otherwise grow without end.
+    for (auto it = retained_.begin(); it != retained_.end() && retained_.size() > kMaxRetained;) {
+        if (!it->second.keep && it->second.touched != build_)
+            it = retained_.erase(it);
+        else
+            ++it;
+    }
+}
+
+NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) {
+    const NodeIndex index = NodeIndex(count_);
+    if (count_ == nodes_.size()) nodes_.emplace_back();
+    ++count_;
+    Node& n = nodes_[index];
+    n = Node{};
+    n.id = id;
+    n.kind = desc.kind;
+    n.role = desc.role;
+    n.name = strings_.resolve(desc.name);
+    n.text = strings_.resolve(desc.text);
+    if (n.name.empty()) n.name = n.text;
+    n.value = clean_value(desc.value, 0);
+    n.look = desc.look;
+    n.layout = desc.layout;
+    n.overlay = desc.overlay;
+    n.selected = desc.selected;
+    n.enabled = desc.enabled;
+    n.shown = desc.shown;
+    if (!desc.enabled) n.reason = strings_.resolve(desc.reason);
+    if (!stack_.empty()) {
+        Open& open = stack_.back();
+        Node& parent = nodes_[open.node];
+        n.parent = open.node;
+        n.depth = parent.depth + 1;
+        n.layer = desc.overlay ? std::uint8_t(std::min(int(parent.layer) + 1, 255)) : parent.layer;
+        if (!parent.enabled) {
+            n.enabled = false;
+            if (n.reason.empty()) n.reason = parent.reason;
+        }
+        n.shown = n.shown && parent.shown;
+        if (open.lastChild == kNoNode)
+            parent.firstChild = index;
+        else
+            nodes_[open.lastChild].nextSibling = index;
+        open.lastChild = index;
+    }
+    entry.declared = entry.touched = build_;
+    entry.node = index;
+    entries_.push_back(&entry);
+    return index;
+}
+
+void Ui::add_error(std::string path, std::string pointer, std::string message, std::string hint) {
+    ++errorCount_;
+    if (errors_.size() >= kMaxErrors) return;
+    errors_.push_back({window_, std::move(path), std::move(pointer), std::move(message), std::move(hint)});
+}
+
+void Ui::place_error(std::string_view key, const std::string& message) {
+    if (count_ >= kMaxNodes || stack_.empty() || stack_.back().node == kNoNode) return;
+    const Node& parent = nodes_[stack_.back().node];
+    std::string base(parent.id);
+    base += '/';
+    if (!key.empty() && key.size() <= kMaxKeyBytes && base.size() + 3 * key.size() <= kMaxIdBytes)
+        append_key(base, valid_utf8(std::string(key)));
+    else
+        base += "~error";
+    std::string id = base;
+    for (std::uint32_t n = 2;; ++n) {
+        const auto found = retained_.find(id);
+        if (found == retained_.end() || found->second.declared != build_) break;
+        id = base + "~" + std::to_string(n);
+    }
+    NodeDesc d;
+    d.kind = "error";
+    d.role = Role::Alert;
+    d.text = literal_text(clipped(valid_utf8(message), kMaxErrorName));
+    d.look.wrap = true;
+    d.look.maxLines = 6;
+    Entry& entry = touch(id);
+    add_node(retained_.find(id)->first, entry, d);
+}
+
+NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
+    if (!building_ || stack_.empty() || stack_.back().node == kNoNode) return kNoNode;
+    const std::uint32_t ordinal = stack_.back().children++;
+    if (nodesFull_) return kNoNode;
+    const NodeIndex parent = stack_.back().node;
+    const std::string_view parentId = nodes_[parent].id;  // a key of retained_: stays where it is
+
+    const auto fail = [&](std::string_view errorKey, std::string path, const std::string& message,
+                          const std::string& hint) {
+        add_error(std::move(path), {}, message, hint);
+        place_error(errorKey, message + ". " + hint);
+        return kNoNode;
+    };
+
+    // One node is kept back for the error that says the tree is full.
+    if (count_ + 1 >= kMaxNodes) {
+        nodesFull_ = true;
+        return fail("~full", std::string(parentId), "the window has more than " + std::to_string(kMaxNodes) + " nodes",
+                    "Declare only the rows that can be seen, or split the window.");
+    }
+    if (key.empty() || key.size() > kMaxKeyBytes) {
+        const std::string number = "#" + std::to_string(ordinal);
+        return fail(number, std::string(parentId) + "/" + number,
+                    std::string(key.empty() ? "a node has an empty key" : "a key is longer than 128 bytes") +
+                        " (child " + std::to_string(ordinal) + " of '" + std::string(parentId) + "')",
+                    "Give every node a short key, unique among its siblings.");
+    }
+    path_ = parentId;
+    path_ += '/';
+    if (is_valid_utf8(key))
+        append_key(path_, key);
+    else
+        append_key(path_, valid_utf8(std::string(key)));
+    if (path_.size() > kMaxIdBytes) {
+        const std::string number = "#" + std::to_string(ordinal);
+        return fail(number, std::string(parentId), "an id is longer than " + std::to_string(kMaxIdBytes) + " bytes",
+                    "Use shorter keys.");
+    }
+    if (nodes_[parent].depth + 1 > kMaxDepth)
+        return fail(key, path_, "the tree is deeper than " + std::to_string(kMaxDepth) + " levels",
+                    "Flatten the containers.");
+
+    const auto found = retained_.find(path_);
+    if (found != retained_.end() && found->second.declared == build_) {
+        const Node& first = nodes_[found->second.node];
+        const std::string second = described(desc.kind, strings_.resolve(desc.name.empty() ? desc.text : desc.name));
+        return fail(key, path_,
+                    "duplicate id '" + path_ + "': the " + described(first.kind, first.name) +
+                        " was declared first with this key, and the " + second + " second",
+                    "Give each child of '" + std::string(parentId) + "' a key of its own.");
+    }
+
+    // The text limit: what the source holds is checked before it is copied, then what it became.
+    const std::size_t room = kMaxTextBytes - textBytes_;
+    std::size_t bytes = desc.name.source_bytes() + desc.text.source_bytes() + desc.reason.source_bytes() +
+                        value_bytes(desc.value, room, 0);
+    if (bytes <= room) {
+        const NodeIndex index = [&] {
+            Entry& entry = touch(path_);
+            return add_node(retained_.find(path_)->first, entry, desc);
+        }();
+        const Node& n = nodes_[index];
+        bytes = n.text.size() + n.reason.size() + value_bytes(n.value, room, 0) +
+                (n.name == n.text ? 0 : n.name.size());
+        if (bytes <= room) {
+            textBytes_ += bytes;
+            return index;
+        }
+        // Too much once translated: take the node out again.
+        Open& open = stack_.back();
+        --count_;
+        entries_.pop_back();
+        Entry& entry = retained_.find(path_)->second;
+        entry.declared = 0;
+        if (nodes_[parent].firstChild == index) {
+            nodes_[parent].firstChild = kNoNode;
+            open.lastChild = kNoNode;
+        } else {
+            NodeIndex before = nodes_[parent].firstChild;
+            while (nodes_[before].nextSibling != index) before = nodes_[before].nextSibling;
+            nodes_[before].nextSibling = kNoNode;
+            open.lastChild = before;
+        }
+    }
+    if (textFull_) return kNoNode;
+    textFull_ = true;
+    return fail(key, path_, "the window holds more than " + std::to_string(kMaxTextBytes) + " bytes of text",
+                "Show the text a part at a time.");
+}
+
+NodeIndex Ui::open(std::string_view key, const NodeDesc& desc) {
+    const NodeIndex index = declare(key, desc);
+    if (building_) stack_.push_back({index, kNoNode, 0});
+    return index;
+}
+
+void Ui::close() {
+    if (!building_) return;
+    if (stack_.size() <= 1) {
+        add_error(std::string(nodes_[0].id), {}, "close() without a container that is open",
+                  "Call close() once for every open().");
+        return;
+    }
+    stack_.pop_back();
+}
+
+NodeIndex Ui::leaf(std::string_view key, const NodeDesc& desc) {
+    return declare(key, desc);
+}
+
+void Ui::error(std::string_view key, std::string message, std::string hint, std::string pointer) {
+    if (!building_ || stack_.empty() || stack_.back().node == kNoNode || nodesFull_) return;
+    ++stack_.back().children;
+    std::string path(nodes_[stack_.back().node].id);
+    path += '/';
+    append_key(path, clipped(valid_utf8(std::string(key)), kMaxKeyBytes));
+    const std::string shownText = hint.empty() ? message : message + ". " + hint;
+    add_error(std::move(path), std::move(pointer), std::move(message), std::move(hint));
+    place_error(key, shownText);
+}
+
+NodeIndex Ui::column(std::string_view key, Layout layout, const Text& name) {
+    NodeDesc d;
+    d.kind = "column";
+    d.role = name.empty() ? Role::None : Role::Group;
+    d.name = name;
+    d.layout = layout;
+    d.layout.direction = Direction::Column;
+    return open(key, d);
+}
+
+NodeIndex Ui::row(std::string_view key, Layout layout, const Text& name) {
+    NodeDesc d;
+    d.kind = "row";
+    d.role = name.empty() ? Role::None : Role::Group;
+    d.name = name;
+    d.layout = layout;
+    d.layout.direction = Direction::Row;
+    return open(key, d);
+}
+
+NodeIndex Ui::scroll(std::string_view key, Layout layout, const Text& name) {
+    NodeDesc d;
+    d.kind = "scroll";
+    d.role = Role::ScrollArea;
+    d.name = name;
+    d.layout = layout;
+    if (d.layout.scroll == ScrollAxis::None) d.layout.scroll = ScrollAxis::Y;
+    return open(key, d);
+}
+
+NodeIndex Ui::overlay(std::string_view key, Overlay where, Layout layout, const Text& name) {
+    NodeDesc d;
+    d.kind = "overlay";
+    d.role = name.empty() ? Role::None : Role::Group;
+    d.name = name;
+    d.layout = layout;
+    d.overlay = std::move(where);
+    return open(key, d);
+}
+
+NodeIndex Ui::text(std::string_view key, const Text& text, const TextLook& look, const Layout& layout) {
+    NodeDesc d;
+    d.kind = "text";
+    d.role = Role::Text;
+    d.text = text;
+    d.look = look;
+    d.layout = layout;
+    return leaf(key, d);
+}
+
+NodeIndex Ui::spacer(std::string_view key, float grow) {
+    NodeDesc d;
+    d.kind = "spacer";
+    d.layout.grow = grow;
+    return leaf(key, d);
+}
+
+const Node* Ui::find(std::string_view id) const {
+    const auto it = retained_.find(id);
+    if (it == retained_.end() || it->second.declared != build_ || it->second.node >= count_) return nullptr;
+    return &nodes_[it->second.node];
+}
+
+std::vector<const Node*> Ui::find(Role role, std::string_view name) const {
+    std::vector<const Node*> out;
+    for (std::size_t i = 0; i < count_; ++i)
+        if (nodes_[i].role == role && nodes_[i].name == name) out.push_back(&nodes_[i]);
+    return out;
+}
+
+Rect Ui::last_rect(std::string_view id) const {
+    const auto it = retained_.find(id);
+    return it == retained_.end() ? Rect{} : it->second.lastRect;
+}
+
+void Ui::set_scroll(std::string_view id, Vec2 offset) {
+    const auto sane = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, float(1 << 24)) : 0.0f; };
+    touch(id).scroll = {sane(offset.x), sane(offset.y)};
+}
+
+Vec2 Ui::scroll_offset(std::string_view id) const {
+    const auto it = retained_.find(id);
+    return it == retained_.end() ? Vec2{} : it->second.scroll;
+}
+
+}  // namespace fa::toolui
