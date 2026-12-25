@@ -44,6 +44,15 @@ void main() {
 
 @program two_views plain_vs two_views_fs
 
+// Each fragment writes the pixel it was shaded at: with a shading rate one fragment fills a block, so the different
+// values of the picture count the fragments shaded.
+@fs where_fs
+out vec4 frag_color;
+void main() { frag_color = vec4(floor(gl_FragCoord.xy) / 255.0, 0.0, 1.0); }
+@end
+
+@program where plain_vs where_fs
+
 // Positions from vertex buffer 0, moved right by the instance index; instance 0 is red, the others green.
 @vs instance_vs
 layout(location=0) in vec2 pos;
