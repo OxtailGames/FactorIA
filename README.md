@@ -206,6 +206,7 @@ Read [CLAUDE.md](CLAUDE.md) and [docs/design/ARCHITECTURE.md](docs/design/ARCHIT
 - [docs/design/NETWORK_MATCH.md](docs/design/NETWORK_MATCH.md): design of rollback and lockstep matches, spectators and the sync test (using them: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): wire format and rules of the real-time transport over UDP (using it: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [docs/design/XR.md](docs/design/XR.md): how the engine talks to an OpenXR runtime: discovery, the session, frames and graphics bindings (using it: [docs/XR.md](docs/XR.md)).
+- [docs/design/TOOLUI_BASELINE.md](docs/design/TOOLUI_BASELINE.md): what the editor's window costs (processor, memory, start-up) and how to measure it.
 - [CHANGELOG.md](CHANGELOG.md): what shipped in each version (the roadmap is kept outside this repository).
 
 ## License

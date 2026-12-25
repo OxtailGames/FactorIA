@@ -1,4 +1,4 @@
-<!-- follows README.md sha256:a48602ca37ee66a1 -->
+<!-- follows README.md sha256:9f6036d3ac7496dd -->
 # FactorIA
 
 [English](README.md) | **Español**
@@ -214,6 +214,7 @@ Lee primero [CLAUDE.md](CLAUDE.md) y [docs/design/ARCHITECTURE.md](docs/design/A
 - [docs/design/NETWORK_MATCH.md](docs/design/NETWORK_MATCH.md): diseño de las partidas con rollback y lockstep, los espectadores y la prueba de sincronía (cómo usarlas: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): formato en el cable y reglas del transporte en tiempo real sobre UDP (cómo usarlo: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [docs/design/XR.md](docs/design/XR.md): cómo habla el motor con un runtime de OpenXR: detección, la sesión, los fotogramas y los enlaces gráficos (cómo usarlo: [docs/XR.md](docs/XR.md)).
+- [docs/design/TOOLUI_BASELINE.md](docs/design/TOOLUI_BASELINE.md): lo que cuesta la ventana del editor (procesador, memoria, arranque) y cómo medirlo.
 - [CHANGELOG.md](CHANGELOG.md): lo que se publicó en cada versión (la hoja de ruta se guarda fuera de este repositorio).
 
 ## Licencia
