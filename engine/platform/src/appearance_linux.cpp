@@ -27,7 +27,7 @@ long long settings_stamp() {
     } else {
         return 0;
     }
-    struct stat info {};
+    struct stat info{};
     if (stat((path + "/dconf/user").c_str(), &info) != 0) return 0;
     return static_cast<long long>(info.st_mtim.tv_sec) * 1000000000LL + static_cast<long long>(info.st_mtim.tv_nsec);
 }
@@ -41,8 +41,8 @@ void appearance_refresh_x11_scale() {
     unsigned long count = 0, left = 0;
     unsigned char* data = nullptr;
     // The root window's property: the copy Xlib keeps (XResourceManagerString) is the one of when the display was opened.
-    if (XGetWindowProperty(display, DefaultRootWindow(display), XA_RESOURCE_MANAGER, 0, 1 << 16, False, XA_STRING, &type,
-                           &format, &count, &left, &data) != 0)
+    if (XGetWindowProperty(display, DefaultRootWindow(display), XA_RESOURCE_MANAGER, 0, 1 << 16, False, XA_STRING,
+                           &type, &format, &count, &left, &data) != 0)
         return;
     if (data && format == 8) {
         if (const auto dpi = parse_xft_dpi(std::string_view(reinterpret_cast<const char*>(data), count)))

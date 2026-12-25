@@ -39,7 +39,9 @@ void Editor::at_section_DR(AtScript& at) {
     auto hold = [this, probe](double seconds) {
         probe->since = Clock::now();
         probe->frames = atFramesDrawn_;
-        atWaitUntil_ = [probe, seconds] { return std::chrono::duration<double>(Clock::now() - probe->since).count() >= seconds; };
+        atWaitUntil_ = [probe, seconds] {
+            return std::chrono::duration<double>(Clock::now() - probe->since).count() >= seconds;
+        };
     };
     step(1, [this] {
         atOnDemand_ = true;
@@ -70,10 +72,10 @@ void Editor::at_section_DR(AtScript& at) {
         std::sort(ms.begin(), ms.end());
         at_check(ms.size() == 9, "every queued command answered");
         if (ms.empty() || !app_draws_on_demand()) return;
-        FA_INFO("autotest", "queued command with the editor asleep: median {:.1f} ms, slowest {:.1f} ms", ms[ms.size() / 2],
-                ms.back());
-        at_check(ms[ms.size() / 2] < 150.0, "a queued command wakes the editor (median " +
-                                                std::to_string(ms[ms.size() / 2]) + " ms)");
+        FA_INFO("autotest", "queued command with the editor asleep: median {:.1f} ms, slowest {:.1f} ms",
+                ms[ms.size() / 2], ms.back());
+        at_check(ms[ms.size() / 2] < 150.0,
+                 "a queued command wakes the editor (median " + std::to_string(ms[ms.size() / 2]) + " ms)");
     });
     step(1, [this, hold] {
         play();

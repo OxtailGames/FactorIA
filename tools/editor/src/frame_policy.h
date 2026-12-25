@@ -7,7 +7,7 @@
 namespace fa::editor {
 
 struct EditorActivity {
-    bool waiting = false;     // work that must run now: a queued AI or MCP call, a command in slices, a step, a project to open
+    bool waiting = false;     // work to run now: a queued AI or MCP call, a sliced command, a step, a project to open
     bool playing = false;     // the game runs (not paused)
     bool held = false;        // a mouse button or a key is held down
     bool background = false;  // something runs on another thread and the screen shows how far it is

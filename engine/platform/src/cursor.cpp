@@ -12,16 +12,14 @@ namespace {
 
 constexpr int kSide = 16;
 // 'X' black, '.' white, ' ' nothing.
-const char* const kGrab[kSide] = {
-    "                ", "       XX       ", "   XX X..XXX    ", "  X..XX..X..X   ",
-    "  X..XX..X..X X ", "   X..X..X..XX.X", "   X..X..X..X..X", " XX X.......X..X",
-    "X..XX..........X", "X...X.........X ", " X............X ", "  X...........X ",
-    "  X..........X  ", "   X.........X  ", "    X.......X   ", "    X.......X   "};
-const char* const kGrabbing[kSide] = {
-    "                ", "                ", "                ", "                ",
-    "    XX XX XX    ", "   X..X..X..XX  ", "   X........X.X ", "    X.........X ",
-    "   XX.........X ", "  X...........X ", "  X..........X  ", "  X..........X  ",
-    "   X........X   ", "    X.......X   ", "    X.......X   ", "                "};
+const char* const kGrab[kSide] = {"                ", "       XX       ", "   XX X..XXX    ", "  X..XX..X..X   ",
+                                  "  X..XX..X..X X ", "   X..X..X..XX.X", "   X..X..X..X..X", " XX X.......X..X",
+                                  "X..XX..........X", "X...X.........X ", " X............X ", "  X...........X ",
+                                  "  X..........X  ", "   X.........X  ", "    X.......X   ", "    X.......X   "};
+const char* const kGrabbing[kSide] = {"                ", "                ", "                ", "                ",
+                                      "    XX XX XX    ", "   X..X..X..XX  ", "   X........X.X ", "    X.........X ",
+                                      "   XX.........X ", "  X...........X ", "  X..........X  ", "  X..........X  ",
+                                      "   X........X   ", "    X.......X   ", "    X.......X   ", "                "};
 
 // The system's cursor is drawn in points on macOS and in pixels elsewhere: the art grows there by whole steps of the scale.
 void bind_hand(sapp_mouse_cursor slot, const char* const* art) {
@@ -36,8 +34,8 @@ void bind_hand(sapp_mouse_cursor slot, const char* const* art) {
         for (int x = 0; x < side; ++x) {
             const char c = art[y / zoom][x / zoom];
             if (c == ' ') continue;
-            const std::size_t at = (static_cast<std::size_t>(y) * static_cast<std::size_t>(side) +
-                                    static_cast<std::size_t>(x)) * 4;
+            const std::size_t at =
+                (static_cast<std::size_t>(y) * static_cast<std::size_t>(side) + static_cast<std::size_t>(x)) * 4;
             const std::uint8_t value = c == '.' ? 255 : 0;
             rgba[at] = rgba[at + 1] = rgba[at + 2] = value;
             rgba[at + 3] = 255;

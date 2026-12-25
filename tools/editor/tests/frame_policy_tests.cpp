@@ -95,8 +95,9 @@ TEST_CASE("frame policy: a queued command starts in under 20 ms while the editor
         const auto called = Clock::now();
         const CommandResult r = q.call("engine.info", Json::object(), nullptr);
         CHECK(r.ok);
-        ms.push_back(std::chrono::duration<double, std::milli>(Clock::duration(ranAt.load()) - called.time_since_epoch())
-                         .count());
+        ms.push_back(
+            std::chrono::duration<double, std::milli>(Clock::duration(ranAt.load()) - called.time_since_epoch())
+                .count());
     }
     quit.store(true);
     app_wake();

@@ -7,7 +7,8 @@ namespace fa {
 
 std::optional<bool> parse_color_scheme(std::string_view text) {
     if (text.find("prefer-dark") != std::string_view::npos) return true;
-    if (text.find("prefer-light") != std::string_view::npos || text.find("default") != std::string_view::npos) return false;
+    if (text.find("prefer-light") != std::string_view::npos || text.find("default") != std::string_view::npos)
+        return false;
     return std::nullopt;
 }
 
