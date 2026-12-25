@@ -33,7 +33,7 @@ struct Layout {
     // allows (a text a couple of characters, a scroll area nothing).
     float minWidth = kAuto, minHeight = kAuto;
     float maxWidth = kAuto, maxHeight = kAuto;  // kAuto: no limit
-    float grow = 0.0f;    // share of the free space it takes, against the other growing items
+    float grow = 0.0f;                          // share of the free space it takes, against the other growing items
     float shrink = 1.0f;  // share of the missing space it gives up (weighted by its size), down to its minimum
     std::optional<Space> gap, paddingX, paddingY;
     Align align = Align::Stretch;  // of the children
@@ -50,12 +50,12 @@ struct Layout {
 
 // A node that is not part of the flow: it is drawn above everything, next to a node or a rectangle.
 struct Overlay {
-    std::string anchor;            // the id of a node of this window; empty: the parent
-    std::optional<Rect> rect;      // or a rectangle in pixels of the framebuffer (a context menu at the pointer)
+    std::string anchor;        // the id of a node of this window; empty: the parent
+    std::optional<Rect> rect;  // or a rectangle in pixels of the framebuffer (a context menu at the pointer)
     Side side = Side::Below;
-    Align align = Align::Start;    // across the side: Start, Center or End
-    std::optional<Space> offset;   // the distance to the anchor
-    bool matchWidth = false;       // at least as wide as the anchor
+    Align align = Align::Start;   // across the side: Start, Center or End
+    std::optional<Space> offset;  // the distance to the anchor
+    bool matchWidth = false;      // at least as wide as the anchor
 };
 
 // How the text drawn inside a node looks.

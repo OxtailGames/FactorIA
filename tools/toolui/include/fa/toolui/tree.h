@@ -63,13 +63,13 @@ std::string_view node_role_name(Role role);  // "button", "textField"...
 std::optional<Role> node_role_from_name(std::string_view name);
 
 // Limits of a window's tree: past them the tree shows an error where the limit was reached and drops the rest.
-inline constexpr int kMaxDepth = 64;                                     // below the window
-inline constexpr std::size_t kMaxNodes = 20000;                          // nodes of one build
-inline constexpr std::size_t kMaxTextBytes = std::size_t(1) << 20;       // names, texts, values and reasons of one build
-inline constexpr std::size_t kMaxKeyBytes = 128;                         // of one key
-inline constexpr std::size_t kMaxIdBytes = 1024;                         // of a whole id
-inline constexpr std::size_t kMaxErrors = 100;                           // errors listed for one build
-inline constexpr std::size_t kMaxRetained = 100000;                      // ids with kept state
+inline constexpr int kMaxDepth = 64;                                // below the window
+inline constexpr std::size_t kMaxNodes = 20000;                     // nodes of one build
+inline constexpr std::size_t kMaxTextBytes = std::size_t(1) << 20;  // names, texts, values and reasons of one build
+inline constexpr std::size_t kMaxKeyBytes = 128;                    // of one key
+inline constexpr std::size_t kMaxIdBytes = 1024;                    // of a whole id
+inline constexpr std::size_t kMaxErrors = 100;                      // errors listed for one build
+inline constexpr std::size_t kMaxRetained = 100000;                 // ids with kept state
 
 using NodeIndex = std::uint32_t;
 inline constexpr NodeIndex kNoNode = 0xFFFFFFFFu;
@@ -107,8 +107,8 @@ struct Node {
     std::string_view id;  // "window/panel/save", valid until the next begin()
     std::string kind;
     Role role = Role::None;
-    std::string name;    // in the language in use
-    std::string text;    // drawn inside, in the language in use
+    std::string name;  // in the language in use
+    std::string text;  // drawn inside, in the language in use
     Json value;
     std::string reason;  // why it is disabled
     TextLook look;
@@ -121,11 +121,11 @@ struct Node {
 
     // Pixels of the framebuffer, whole numbers. A node outside its clip is still laid out.
     Rect rect;
-    Rect clip;                         // what of it can be seen is rect ∩ clip
-    std::uint8_t layer = 0;            // 0: the content; 1, 2...: overlays
-    std::uint32_t order = kNotPainted;  // the order on screen: a higher one is drawn above
-    Vec2 contentSize;                  // of a scroll area: its content
-    Vec2 scroll;                       // and how far it is scrolled
+    Rect clip;                                               // what of it can be seen is rect ∩ clip
+    std::uint8_t layer = 0;                                  // 0: the content; 1, 2...: overlays
+    std::uint32_t order = kNotPainted;                       // the order on screen: a higher one is drawn above
+    Vec2 contentSize;                                        // of a scroll area: its content
+    Vec2 scroll;                                             // and how far it is scrolled
     std::shared_ptr<const render::UiTextLayout> textLayout;  // the text at the width it got
 
     NodeIndex parent = kNoNode, firstChild = kNoNode, nextSibling = kNoNode;
@@ -139,7 +139,7 @@ struct Node {
         int prefWidth = 0, prefHeight = 0, minWidth = 0, minHeight = 0;
         int explicitMinWidth = 0, explicitMinHeight = 0, maxWidth = 0, maxHeight = 0;
         int contentWidth = 0, contentHeight = 0;  // of the content and the padding, before the sizes asked for
-        bool heightByWidth = false;  // its height depends on the width it gets (wrapping)
+        bool heightByWidth = false;               // its height depends on the width it gets (wrapping)
         int memoWidth = -1, memoHeight = 0;
         NodeIndex end = 0;  // one past the last node of its subtree
     } metrics;
@@ -250,9 +250,9 @@ private:
         std::size_t operator()(std::string_view s) const { return std::hash<std::string_view>{}(s); }
     };
     struct Open {
-        NodeIndex node = kNoNode;       // kNoNode: what is declared inside is dropped
+        NodeIndex node = kNoNode;  // kNoNode: what is declared inside is dropped
         NodeIndex lastChild = kNoNode;
-        std::uint32_t children = 0;     // declared, for the ids of broken ones
+        std::uint32_t children = 0;  // declared, for the ids of broken ones
     };
 
     Entry& touch(std::string_view id);

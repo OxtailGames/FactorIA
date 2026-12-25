@@ -34,9 +34,7 @@ private:
     std::string_view key_;
 };
 
-consteval TextKey operator""_k(const char* text, std::size_t size) {
-    return TextKey(std::string_view(text, size));
-}
+consteval TextKey operator""_k(const char* text, std::size_t size) { return TextKey(std::string_view(text, size)); }
 
 class Text {
 public:
@@ -67,9 +65,7 @@ private:
     Json extra_;
 };
 
-inline Text literal_text(std::string text) {
-    return Text::literal(std::move(text));
-}
+inline Text literal_text(std::string text) { return Text::literal(std::move(text)); }
 
 // The string tables and the language in use. One for the whole tool; windows hold a reference to it.
 class Strings {
@@ -90,8 +86,8 @@ public:
 
     // The text to show: valid UTF-8. A key no table has comes out as ?key? (marked, in a debug build) or as the key.
     std::string resolve(const Text& text) const;
-    bool has(std::string_view key) const;                             // the English table has it
-    std::vector<std::string> keys(std::string_view language) const;    // sorted
+    bool has(std::string_view key) const;                            // the English table has it
+    std::vector<std::string> keys(std::string_view language) const;  // sorted
     // The English keys `language` has no text for.
     std::vector<std::string> missing_keys(std::string_view language) const;
     // Keys that were asked for and that no table has, sorted.

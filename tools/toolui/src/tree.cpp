@@ -12,10 +12,10 @@ namespace fa::toolui {
 namespace {
 
 constexpr std::array<std::string_view, std::size_t(Role::Count)> kRoleNames{
-    "none",   "window",    "group",    "text",       "button",    "toggle",   "checkbox", "slider",
-    "textField", "textArea", "list",   "listItem",   "tree",      "treeItem", "table",    "row",
-    "cell",   "tabList",   "tab",      "menu",       "menuItem",  "comboBox", "dialog",   "tooltip",
-    "scrollArea", "separator", "image", "link",      "progress",  "canvas",   "alert"};
+    "none",       "window",    "group", "text",     "button",   "toggle",   "checkbox", "slider",
+    "textField",  "textArea",  "list",  "listItem", "tree",     "treeItem", "table",    "row",
+    "cell",       "tabList",   "tab",   "menu",     "menuItem", "comboBox", "dialog",   "tooltip",
+    "scrollArea", "separator", "image", "link",     "progress", "canvas",   "alert"};
 
 constexpr std::size_t kMaxErrorName = 512;  // bytes of a message shown in an error node
 
@@ -98,10 +98,8 @@ std::string UiError::to_string() const {
 }
 
 Ui::Ui(std::string window, const Strings& strings)
-    : window_(window.empty() ? std::string("window") : valid_utf8(std::move(window))),
-      strings_(strings),
-      cache_(2 * kMaxNodes, std::size_t(64) << 20),
-      theme_(Theme::graphite()) {}
+    : window_(window.empty() ? std::string("window") : valid_utf8(std::move(window))), strings_(strings),
+      cache_(2 * kMaxNodes, std::size_t(64) << 20), theme_(Theme::graphite()) {}
 
 Ui::Entry& Ui::touch(std::string_view id) {
     auto it = retained_.find(id);
@@ -309,8 +307,8 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
             return add_node(retained_.find(path_)->first, entry, desc);
         }();
         const Node& n = nodes_[index];
-        bytes = n.text.size() + n.reason.size() + value_bytes(n.value, room, 0) +
-                (n.name == n.text ? 0 : n.name.size());
+        bytes =
+            n.text.size() + n.reason.size() + value_bytes(n.value, room, 0) + (n.name == n.text ? 0 : n.name.size());
         if (bytes <= room) {
             textBytes_ += bytes;
             return index;
@@ -353,9 +351,7 @@ void Ui::close() {
     stack_.pop_back();
 }
 
-NodeIndex Ui::leaf(std::string_view key, const NodeDesc& desc) {
-    return declare(key, desc);
-}
+NodeIndex Ui::leaf(std::string_view key, const NodeDesc& desc) { return declare(key, desc); }
 
 void Ui::error(std::string_view key, std::string message, std::string hint, std::string pointer) {
     if (!building_ || stack_.empty() || stack_.back().node == kNoNode || nodesFull_) return;

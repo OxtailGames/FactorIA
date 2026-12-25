@@ -14,9 +14,7 @@ namespace {
 
 constexpr int kMaxPx = 1 << 20;  // of a size; positions saturate at a few times it
 
-int saturate_px(long long v) {
-    return int(std::clamp<long long>(v, 0, kMaxPx));
-}
+int saturate_px(long long v) { return int(std::clamp<long long>(v, 0, kMaxPx)); }
 
 int size_px(float logical, float scale) {
     if (!std::isfinite(logical) || logical <= 0.0f) return 0;
@@ -30,17 +28,11 @@ int asked_px(float logical, float scale) {
     return size_px(logical, scale);
 }
 
-bool scrolls_down(const Node& n) {
-    return n.layout.scroll == ScrollAxis::Y || n.layout.scroll == ScrollAxis::Both;
-}
+bool scrolls_down(const Node& n) { return n.layout.scroll == ScrollAxis::Y || n.layout.scroll == ScrollAxis::Both; }
 
-bool scrolls_sideways(const Node& n) {
-    return n.layout.scroll == ScrollAxis::X || n.layout.scroll == ScrollAxis::Both;
-}
+bool scrolls_sideways(const Node& n) { return n.layout.scroll == ScrollAxis::X || n.layout.scroll == ScrollAxis::Both; }
 
-bool in_flow(const Node& n) {
-    return n.shown && !n.overlay;
-}
+bool in_flow(const Node& n) { return n.shown && !n.overlay; }
 
 int weight_of(float factor) {
     if (!std::isfinite(factor) || factor <= 0.0f) return 0;
@@ -205,9 +197,9 @@ struct Pass {
             width = ceil_px(one->width());
             height = ceil_px(one->height());
             const long long em = static_cast<long long>(std::ceil(theme.font(n.look.font) * scale));
-            minWidth = n.look.wrap                                    ? std::min(width, 4 * em)
+            minWidth = n.look.wrap                                 ? std::min(width, 4 * em)
                        : n.look.elide != render::UiTextElide::None ? std::min(width, 2 * em)
-                                                                      : width;
+                                                                   : width;
             minHeight = height;
             byWidth = n.look.wrap;
         }
@@ -369,8 +361,8 @@ struct Pass {
         }
 
         const bool row = n.layout.direction == Direction::Row;
-        const bool scrollsMain = n.layout.scroll == ScrollAxis::Both ||
-                                 n.layout.scroll == (row ? ScrollAxis::X : ScrollAxis::Y);
+        const bool scrollsMain =
+            n.layout.scroll == ScrollAxis::Both || n.layout.scroll == (row ? ScrollAxis::X : ScrollAxis::Y);
         int mainAvail = row ? width : height;
         const int crossAvail = row ? height : width;
         std::vector<std::vector<Item>> lines = lines_of(i, scrollsMain && !row ? kMaxPx : mainAvail, width);
@@ -513,11 +505,12 @@ void Ui::layout() {
         } else if (!where.anchor.empty()) {
             const Node* target = find(where.anchor);
             if (!target) target = find(window_ + "/" + where.anchor);
-            if (!target || !target->shown) {
+            // Not placed yet: itself, something inside it or an overlay that comes after it.
+            if (!target || !target->shown || target->order == kNotPainted) {
                 add_error(std::string(n.id), {},
-                          "the overlay is anchored to '" + where.anchor + "', which is not on screen in this window",
-                          "Anchor it to the id of a node that is declared and shown, or leave the anchor empty (the "
-                          "parent).");
+                          "the overlay is anchored to '" + where.anchor + "', which has no place on screen yet",
+                          "Anchor it to the id of a node that is declared and shown, in the content or in an overlay "
+                          "before this one, or leave the anchor empty (the parent).");
                 for (NodeIndex k = i; k < n.metrics.end; ++k) nodes_[k].shown = false;
                 continue;
             }

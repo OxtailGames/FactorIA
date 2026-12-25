@@ -96,9 +96,7 @@ Json random_node(Dice& dice, int depth, int& budget) {
     return node;
 }
 
-bool whole(float v) {
-    return std::isfinite(v) && v == std::floor(v);
-}
+bool whole(float v) { return std::isfinite(v) && v == std::floor(v); }
 
 bool inside(const Rect& a, const Rect& b) {
     return a.w <= 0 || a.h <= 0 || (a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h);
@@ -124,8 +122,7 @@ TEST_CASE("toolui: random trees never crash and every rectangle follows the clip
         std::vector<std::string> areas;
         for (const Node& n : w.ui.nodes())
             if (n.layout.scroll != ScrollAxis::None) areas.emplace_back(n.id);
-        for (const std::string& id : areas)
-            w.ui.set_scroll(id, {float(dice.roll(200)), float(dice.roll(200))});
+        for (const std::string& id : areas) w.ui.set_scroll(id, {float(dice.roll(200)), float(dice.roll(200))});
         w.build([&](Ui& ui) { build_from_data(ui, tree); });
         const std::span<const Node> all = w.ui.nodes();
         nodes += all.size();

@@ -56,10 +56,10 @@ constexpr std::array<PropSpec, 8> kTextProps{{
     {"textAlign", PropType::Enum, 0, 0, "start|center|end", "\"start\"", "Where the lines stand."},
 }};
 
-constexpr PropSpec kScrollAxis{"axis", PropType::Enum, 0, 0, "y|x|both", "\"y\"",
-                               "The direction the content may be longer than the area."};
-constexpr PropSpec kDirection{"direction", PropType::Enum, 0, 0, "column|row", "\"column\"",
-                              "How the children follow one another."};
+constexpr PropSpec kScrollAxis{
+    "axis", PropType::Enum, 0, 0, "y|x|both", "\"y\"", "The direction the content may be longer than the area."};
+constexpr PropSpec kDirection{
+    "direction", PropType::Enum, 0, 0, "column|row", "\"column\"", "How the children follow one another."};
 
 constexpr std::array<PropSpec, 5> kOverlayProps{{
     {"anchor", PropType::String, 0, 0, "", "",
@@ -83,9 +83,7 @@ std::optional<int> choice_index(std::string_view choices, std::string_view value
     return std::nullopt;
 }
 
-std::vector<std::string> choice_list(std::string_view choices) {
-    return split(choices, '|');
-}
+std::vector<std::string> choice_list(std::string_view choices) { return split(choices, '|'); }
 
 const Json* member(const Json& object, std::string_view key) {
     const auto it = object.find(std::string(key));
@@ -177,11 +175,11 @@ void apply_text(const Props& props, NodeDesc& desc) {
     look.tabular = flag(props, "tabular", false);
     look.wrap = flag(props, "wrap", false);
     constexpr std::array<render::UiTextElide, 3> kElides{render::UiTextElide::None, render::UiTextElide::End,
-                                                          render::UiTextElide::Middle};
+                                                         render::UiTextElide::Middle};
     look.elide = kElides[std::size_t(choice(props, "elide", "none|end|middle", 1))];
     look.maxLines = int(number(props, "maxLines", 0.0f));
     constexpr std::array<render::UiTextAlign, 3> kAligns{render::UiTextAlign::Start, render::UiTextAlign::Center,
-                                                          render::UiTextAlign::End};
+                                                         render::UiTextAlign::End};
     look.align = kAligns[std::size_t(choice(props, "textAlign", "start|center|end", 0))];
 }
 
@@ -222,13 +220,11 @@ std::optional<Problem> check_text(const Json& value, const std::string& name) {
     }
     if (!value.is_object()) return Problem{"'" + name + "' must be a text, got " + value.type_name(), hint};
     if (value.size() > kMaxLanguages || !value.contains("en"))
-        return Problem{"'" + name + "' needs an \"en\" text (and at most " + std::to_string(kMaxLanguages) +
-                           " languages)",
-                       hint};
+        return Problem{
+            "'" + name + "' needs an \"en\" text (and at most " + std::to_string(kMaxLanguages) + " languages)", hint};
     std::size_t bytes = 0;
     for (const auto& item : value.items()) {
-        if (!item.value().is_string())
-            return Problem{"'" + name + "' has a language that is not a text", hint};
+        if (!item.value().is_string()) return Problem{"'" + name + "' has a language that is not a text", hint};
         bytes += item.value().get_ref<const std::string&>().size();
     }
     if (bytes > kMaxTextBytes)

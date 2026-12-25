@@ -206,9 +206,7 @@ TEST_CASE("toolui tree: values are kept as JSON that can always be written") {
     Window w;
     w.build([](Ui& ui) {
         NodeDesc d;
-        d.value = {{"a", std::numeric_limits<double>::infinity()},
-                   {"b", std::string("\xff")},
-                   {"c", {{{{{{1}}}}}}}};
+        d.value = {{"a", std::numeric_limits<double>::infinity()}, {"b", std::string("\xff")}, {"c", {{{{{{1}}}}}}}};
         ui.leaf("v", d);
     });
     CHECK(w.at("v").value["a"].is_null());

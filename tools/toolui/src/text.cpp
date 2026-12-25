@@ -81,7 +81,8 @@ const std::vector<std::string>& Strings::languages() {
 
 Result<void> Strings::add(std::string_view language, const Json& table, std::string_view file) {
     if (language != "en" && language != "es")
-        return make_error("No string table for the language '" + std::string(language) + "' (" + std::string(file) + ").",
+        return make_error("No string table for the language '" + std::string(language) + "' (" + std::string(file) +
+                              ").",
                           "The tools' own tables are \"en\" and \"es\".");
     Result<StringTable> parsed = parse_string_table(table, language, file);
     if (!parsed) return parsed.error();

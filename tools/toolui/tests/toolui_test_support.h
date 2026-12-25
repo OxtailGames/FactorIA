@@ -60,5 +60,5 @@ inline std::string describe(const fa::Rect& r) {
 
 }  // namespace toolui_test
 
-#define CHECK_RECT(rect, x, y, w, h) \
+#define CHECK_RECT(rect, x, y, w, h)                                                                                   \
     CHECK_MESSAGE(toolui_test::same_rect((rect), (x), (y), (w), (h)), "got " << toolui_test::describe(rect))

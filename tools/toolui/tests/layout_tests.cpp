@@ -372,6 +372,20 @@ TEST_CASE("toolui layout: an overlay whose anchor is not there is hidden and sai
     CHECK_FALSE(w.at("o/t").visible());
     REQUIRE(w.ui.errors().size() == 1);
     CHECK(w.first_error().find("'nothing'") != std::string::npos);
+    // Nor to what has no place yet: itself, or an overlay declared after it.
+    for (const char* anchor : {"first", "second"}) {
+        w.build([&](Ui& ui) {
+            Overlay where;
+            where.anchor = anchor;
+            ui.overlay("first", where, sized(10, 10));
+            ui.close();
+            ui.overlay("second", {}, sized(10, 10));
+            ui.close();
+        });
+        CHECK_FALSE(w.at("first").shown);
+        CHECK(w.at("second").shown);
+        CHECK(w.ui.errors().size() == 1);
+    }
 }
 
 TEST_CASE("toolui layout: what 5,000 nodes cost") {

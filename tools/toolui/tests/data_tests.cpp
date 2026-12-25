@@ -77,8 +77,7 @@ TEST_CASE("toolui data: a wrong node is one error node in its place, with a poin
         {R"({"kind": "text", "id": "bad", "children": []})", "/children/1/children", "no children"},
         {R"({"kind": "text", "id": "bad", "props": {"text": 4}})", "/children/1/props/text", "a text"},
         {R"({"kind": "text", "id": "bad", "props": {"text": {"es": "x"}}})", "/children/1/props/text", "\"en\""},
-        {R"({"kind": "text", "id": "bad", "props": {"maxLines": 1.5}})", "/children/1/props/maxLines",
-         "whole number"},
+        {R"({"kind": "text", "id": "bad", "props": {"maxLines": 1.5}})", "/children/1/props/maxLines", "whole number"},
         {R"({"kind": "text", "id": "bad", "name": []})", "/children/1/name", "a text"},
         {R"({"kind": "text", "id": "bad", "prop": {}})", "/children/1/prop", "props"},
         {R"({"id": "bad"})", "/children/1/kind", "kind"},
@@ -168,9 +167,8 @@ TEST_CASE("toolui data: an added kind is validated and built like the others") {
     CHECK(w.first_error() == "");
     CHECK(w.at("c").role == Role::Button);
     CHECK(w.at("c").value == 3);
-    w.build([&](Ui& ui) {
-        build_from_data(ui, tree(R"({"kind": "chip", "id": "c", "props": {"count": 99}})"), kinds);
-    });
+    w.build(
+        [&](Ui& ui) { build_from_data(ui, tree(R"({"kind": "chip", "id": "c", "props": {"count": 99}})"), kinds); });
     CHECK(w.at("c").role == Role::Alert);
 }
 

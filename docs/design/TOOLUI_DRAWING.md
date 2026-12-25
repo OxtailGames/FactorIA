@@ -4,7 +4,8 @@
 `render::UiPainter` and depends on `fa_core`, `fa_platform` and `fa_render` only: no ImGui, no World, nothing of the
 editor. Players never link it (the root `CMakeLists.txt` fails the configure when one does).
 
-It holds three things, and none of them is a widget:
+What a window is made of (the tree, layout, texts) is in [TOOLUI.md](TOOLUI.md). The drawing side holds three things,
+and none of them is a widget:
 
 | Header | What |
 |--------|------|

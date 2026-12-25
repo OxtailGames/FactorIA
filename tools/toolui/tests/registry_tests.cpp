@@ -35,12 +35,13 @@ TEST_CASE("toolui registry: id, role, name, value, rect and state, in a stable o
     w.ui.set_focus("test/panel/close");
     w.build(declare);
     const Json all = registry_json(w.ui);
-    CHECK(all.dump() ==
-          R"([{"id":"test","role":"window","name":"test","rect":[0,0,800,600],"enabled":true,"shown":true,"focused":false},)"
-          R"({"id":"test/panel","role":"group","name":"Something here could not be shown","rect":[0,0,800,40],"enabled":true,"shown":true,"focused":false},)"
-          R"({"id":"test/panel/close","role":"button","name":"Close","rect":[0,0,60,20],"enabled":true,"shown":true,"focused":true},)"
-          R"({"id":"test/panel/volume","role":"slider","name":"Volume","value":0.3,"rect":[0,20,60,20],"enabled":false,)"
-          R"("reason":"No sound device.","shown":true,"focused":false}])");
+    CHECK(
+        all.dump() ==
+        R"([{"id":"test","role":"window","name":"test","rect":[0,0,800,600],"enabled":true,"shown":true,"focused":false},)"
+        R"({"id":"test/panel","role":"group","name":"Something here could not be shown","rect":[0,0,800,40],"enabled":true,"shown":true,"focused":false},)"
+        R"({"id":"test/panel/close","role":"button","name":"Close","rect":[0,0,60,20],"enabled":true,"shown":true,"focused":true},)"
+        R"({"id":"test/panel/volume","role":"slider","name":"Volume","value":0.3,"rect":[0,20,60,20],"enabled":false,)"
+        R"("reason":"No sound device.","shown":true,"focused":false}])");
     CHECK(registry_find(w.ui, "test/panel/close") == all[2]);
     CHECK(registry_find(w.ui, "test/panel/none").is_null());
     CHECK(registry_find(w.ui, "button", "Close") == Json::array({all[2]}));
