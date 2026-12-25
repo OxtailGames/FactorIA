@@ -13,6 +13,7 @@
 #include "fa/runtime/internal/scene_diff.h"
 #include "fa/runtime/project.h"
 #include "fa/runtime/test_files.h"
+#include "fa/scene/world_canvas.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/state_hash.h"
 #include "fa/scene/ui_rect.h"
@@ -1199,8 +1200,12 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                     if (!why.empty())
                         throw CommandError("invalid_argument", "'" + id + "' cannot be clicked: " + why + ".",
                                            "ui.state lists the widgets you can click.");
-                    box = !I.world.active_in_hierarchy(e) ? std::nullopt
-                                                          : ui_screen_rect(I.world, e, design, I.measure());
+                    if (canvas_of(I.world, e) != kNullEntity) {  // a WorldCanvas: through the camera
+                        if (const std::optional<Vec2> at = I.ui.click_aim(I.world, e, design, I.measure()).point)
+                            box = Rect{at->x, at->y, 0.0f, 0.0f};
+                    } else {
+                        box = ui_screen_rect(I.world, e, design, I.measure());
+                    }
                 } else {
                     box = !I.world.active_in_hierarchy(e) ? std::nullopt
                                                           : ui_screen_rect(I.world, e, design, I.measure());

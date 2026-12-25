@@ -132,6 +132,9 @@ A scene without fields or keyboards pays nothing for any of this.
 
 ## Layout checks
 
+The `overlap` and `offscreen` findings of `ui.check_layout` are measured on the surface a widget is on: the screen, or
+the pixels of its canvas. `game.click` (in a test and as a command) clicks a canvas widget through the camera.
+
 `ui.check_layout` and `factoria validate` (`project.validate`) check the interface of a scene with an `XROrigin`, as the
 player sees it from where the scene starts. The limits are rules of thumb, not standards of a device:
 

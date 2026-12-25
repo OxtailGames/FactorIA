@@ -39,6 +39,7 @@
 #include "fa/render/renderer.h"
 #include "fa/render/text_measure.h"
 #include "fa/render/text_reveal.h"
+#include "fa/scene/world_canvas.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/floating_origin.h"
 #include "fa/scene/camera_query.h"
@@ -2704,7 +2705,7 @@ NATIVE(
     SETUP;
     ENTITY(e, 0);
     UiSystem* U = I->host->ui();
-    if (!U || !ui_is_interactable(W, e)) return JS_NULL;
+    if (!U || (!ui_is_interactable(W, e) && canvas_of(W, e) == kNullEntity)) return JS_NULL;
     const UiClickAim aim = U->click_aim(W, e, I->host->design_size(), script_measure(I, "game.click()"));
     if (!aim.point) return JS_NULL;
     JSValue a = JS_NewArray(ctx);

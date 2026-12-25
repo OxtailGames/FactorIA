@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/ui/ui.h"
 #include "fa/ui/xr_layout.h"
 #include "xr_interaction_room.h"
 
@@ -55,6 +56,23 @@ TEST_CASE("xr layout: small text and targets, a canvas in the eyes or overhead, 
     room.world().get<XROrigin>(room.find("player"))->uiDistance = 1.5f;
     room.world().get<Text>(room.find("score"))->fontSize = 40.0f;
     CHECK(findings(room) == std::vector<std::string>{"xrDistance close", "xrOutOfView overhead"});
+}
+
+TEST_CASE("xr layout: the widgets of a canvas are measured on their canvas, and are clicked through the camera") {
+    // Both are at the same pixels, one on a canvas wider than the screen and one on a second canvas.
+    const std::string wide =
+        R"({"id":"wide","components":{"Transform":{"position":[0,1.4,-1.5]},"WorldCanvas":{"size":[2,0.4]}},)"
+        R"("children":[{"id":"ok","components":{"Button":{"anchor":[1,0.5],"pivot":[1,0.5],"size":[200,90],)"
+        R"("text":"Right","fontSize":32}}}]})";
+    Room room(wide + "," +
+              canvas("other", "[0,1.1,-1]",
+                     R"({"Button":{"anchor":[0.5,0.5],"size":[200,90],"text":"Other","fontSize":32}})"));
+    const Json r = room.call("ui.check_layout", Json{{"current", true}, {"pseudo", false}});
+    CHECK(r.at("issues").empty());
+
+    room.call("game.click", Json{{"id", "ok"}});
+    CHECK(room.world().get<Button>(room.find("ok"))->pressed == false);
+    CHECK(room.engine.ui()->focused() == room.find("ok"));
 }
 
 TEST_CASE("xr layout: a scene without a headset player gets none of it") {

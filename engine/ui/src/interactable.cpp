@@ -6,6 +6,7 @@
 
 #include "fa/core/log.h"
 #include "fa/scene/camera_query.h"
+#include "fa/scene/world_canvas.h"
 #include "ui_internal.h"
 
 namespace fa {
@@ -325,6 +326,16 @@ std::optional<std::array<Vec2, 4>> UiSystem::interactable_quad(const World& w, E
 
 UiClickAim UiSystem::click_aim(const World& w, Entity e, Vec2 design, const VisualMeasure& measure) const {
     UiClickAim out;
+    // A widget of a WorldCanvas has its rectangle in the canvas's pixels: the click goes where the main view shows it.
+    if (const Entity canvas = canvas_of(w, e); canvas != kNullEntity && project_) {
+        const std::optional<Rect> area = ui_rect(w, e, design);
+        const std::optional<Vec3> at =
+            area ? canvas_world_point(w, canvas, {area->x + area->w / 2, area->y + area->h / 2}) : std::nullopt;
+        if (at) {
+            out.point = project_(*at, nullptr);
+            return out;
+        }
+    }
     if (!ui_detail::is_custom(w, e)) return out;
     if (!w.active_in_hierarchy(e)) {
         out.problem = "it or one of its parents is inactive (active = false), so it is not drawn and takes no clicks";

@@ -25,9 +25,7 @@ std::string number(float v) {
     return s;
 }
 
-float rounded(float v) {
-    return std::round(v * 100.0f) / 100.0f;
-}
+float rounded(float v) { return std::round(v * 100.0f) / 100.0f; }
 
 float degrees_of(float size, float distance) {
     return 2.0f * det::atan2(size * 0.5f, std::max(distance, 0.01f)) * kRadToDeg;

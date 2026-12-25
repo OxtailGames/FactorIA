@@ -9,6 +9,7 @@
 #include "engine_impl.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/scene/world_canvas.h"
 #include "fa/ui/ui.h"
 #include "fa/ui/xr_layout.h"
 
@@ -290,7 +291,10 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                                                "Click the button that opens it first, or add {\"frames\": n} so a "
                                                "script has time to show it.");
                         const Rect box = clip ? ui_intersect(*r, *clip) : *r;
-                        I.input.on_mouse_move({box.x + box.w / 2, box.y + box.h / 2});
+                        Vec2 at{box.x + box.w / 2, box.y + box.h / 2};
+                        if (canvas_of(I.world, e) != kNullEntity)  // its rectangle is in the canvas's pixels
+                            at = I.ui.click_aim(I.world, e, screen, I.measure()).point.value_or(at);
+                        I.input.on_mouse_move(at);
                         I.input.on_mouse_button(MouseButton::Left, true);
                         engine.step(1);
                         I.input.on_mouse_button(MouseButton::Left, false);
@@ -409,9 +413,17 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                         if (size.x > screen.x - 8.0f || size.y > screen.y - 8.0f)
                             add_issue(scene, "tooltip", id, "", c);
                     }
+                    // The widgets of a WorldCanvas live on its own picture, not on the screen.
+                    auto surface_of = [&](const Item& it) {
+                        const Entity e = I.world.find_by_id(it.id);
+                        return e != kNullEntity ? canvas_of(I.world, e) : kNullEntity;
+                    };
                     for (const Item& it : items) {
-                        if (it.rect.x < -0.5f || it.rect.y < -0.5f || it.rect.x + it.rect.w > screen.x + 0.5f ||
-                            it.rect.y + it.rect.h > screen.y + 0.5f)
+                        const Entity canvas = surface_of(it);
+                        const Vec2 area =
+                            canvas != kNullEntity ? canvas_pixels(*I.world.get<WorldCanvas>(canvas)) : screen;
+                        if (it.rect.x < -0.5f || it.rect.y < -0.5f || it.rect.x + it.rect.w > area.x + 0.5f ||
+                            it.rect.y + it.rect.h > area.y + 0.5f)
                             add_issue(scene, "offscreen", it.id, "", c);
                     }
                     for (std::size_t i = 0; i < items.size(); ++i)
@@ -420,6 +432,7 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                             if (!(p.x < q.x + q.w - 0.5f && q.x < p.x + p.w - 0.5f && p.y < q.y + q.h - 0.5f &&
                                   q.y < p.y + p.h - 0.5f))
                                 continue;
+                            if (surface_of(items[i]) != surface_of(items[j])) continue;
                             const Entity ea = I.world.find_by_id(items[i].id), eb = I.world.find_by_id(items[j].id);
                             if (ea != kNullEntity && eb != kNullEntity &&
                                 (is_ancestor(I.world, ea, eb) || is_ancestor(I.world, eb, ea)))

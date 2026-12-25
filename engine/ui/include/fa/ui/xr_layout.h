@@ -23,7 +23,7 @@ struct XrUiFinding {
 inline constexpr float kXrMinTextDegrees = 1.0f;
 inline constexpr float kXrMinPokeCentimetres = 2.0f;
 inline constexpr float kXrMinRayDegrees = 1.5f;
-inline constexpr float kXrReachMetres = 0.7f;    // nearer than this a finger pokes, further a ray points
+inline constexpr float kXrReachMetres = 0.7f;     // nearer than this a finger pokes, further a ray points
 inline constexpr float kXrNearestMetres = 0.35f;  // nearer than this the eyes do not focus comfortably
 
 // Nothing without an XROrigin in the scene. The world must be laid out (UiSystem::layout) with the same `design`, the
