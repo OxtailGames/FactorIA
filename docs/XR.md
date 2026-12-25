@@ -112,14 +112,15 @@ shows, not only for the turn of the head. `"xr": {"depthLayer"}` in `factoria.js
 runtime has `XR_KHR_composition_layer_depth`:
 
 - `"auto"` (the default) sends it when the frame draws a depth anyway: for an effect that reads it (ambient occlusion,
-  fog, temporal antialiasing and the others of "One pass or two"), deferred shading and the like. It adds one pass over
-  each eye and no geometry pass.
+  fog, temporal antialiasing and the others of "One pass or two"), deferred shading and the like. It adds two
+  full-screen passes for each eye and no geometry pass.
 - `"prepass"` draws the depth of the opaque meshes before each eye when nothing else does, with MSAA too: the meshes are
   drawn once more, and the eyes take two passes.
 - `"off"` sends none.
 
 What that depth does not hold (translucent materials, sprites, particles, text, the sky, the panel, a custom material
-that keeps out of the depth prepass) is sent as the far clip plane. `xr.info` `depthLayer` says `sent` and, when no depth
+that keeps out of the depth prepass) writes none: those pixels carry the depth of the opaque mesh behind them, or of the
+far clip plane where there is none. `xr.info` `depthLayer` says `sent` and, when no depth
 reaches the headset, `why`; `render.supports` `xrDepthLayer` says whether the backend can. Without the extension in the
 runtime nothing is made or drawn for it.
 
@@ -426,6 +427,8 @@ when a program opens them.
 | `performanceProblem` | what of `refreshRate`, `cpuLevel` and `gpuLevel` the headset did not take, and why |
 | `foveation` | with a session or `xr.simulate`: `setting`, `method` (`shadingRate` or `none`), `level` 0 to 3, `eyeTracked`, `why` |
 | `tested` | that the engine has only met its simulated runtime: not yet verified on a headset |
+| `uiLayer` | with an `XROrigin`: `setting`, `drawn` (where the last picture put the panel) and `why` it is not a layer: see "The panel" |
+| `depthLayer` | `setting`, `sent`, and `why` no depth reaches the headset: see "Depth" |
 | `images` | while a session draws into the headset: `api`, `gpu`, `format`, `width`, `height` of each eye's image and their `count` |
 | `problem` | `message` and `hint`: why a runtime that is installed cannot be used |
 

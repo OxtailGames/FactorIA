@@ -40,15 +40,18 @@ bool Renderer::Impl::plan_panel_layer(DrawContext& hud, const HudFacts& facts, c
 
     if (!panelImage.color.id || panelImage.w != width || panelImage.h != height) {
         destroy_target(gpu.device(), panelImage);
+        const bool failedBefore = panelFailedW == width && panelFailedH == height;
         TargetDesc d;
         d.label = "eye-panel";
         d.width = width;
         d.height = height;
         d.colorFormat = gpu::PixelFormat::Rgba8;
         d.depthFormat = kSceneDepthFormat;
-        panelImage = make_target(gpu.device(), d);
-        if (!panelImage.valid(gpu.device())) {
+        if (!failedBefore) panelImage = make_target(gpu.device(), d);
+        if (failedBefore || !panelImage.valid(gpu.device())) {
             destroy_target(gpu.device(), panelImage);
+            panelFailedW = width;
+            panelFailedH = height;
             panelWhy = "the image of the panel could not be made (see the gpu lines of the log)";
             return false;
         }
@@ -88,9 +91,12 @@ bool Renderer::Impl::plan_eye_depth(int eye, ResourceId prepass, float nearP, fl
         d.height = physH;
         d.colorFormat = gpu::PixelFormat::R32F;
         d.storage = gpu.device().features().compute;  // capture_eye_depth reads it back
-        t = make_target(gpu.device(), d);
-        if (!t.valid(gpu.device())) {
+        const bool failedBefore = eyeDepthFailedW == physW && eyeDepthFailedH == physH;
+        if (!failedBefore) t = make_target(gpu.device(), d);
+        if (failedBefore || !t.valid(gpu.device())) {
             destroy_target(gpu.device(), t);
+            eyeDepthFailedW = physW;
+            eyeDepthFailedH = physH;
             depthWhy = "the image of the depth could not be made (see the gpu lines of the log)";
             return false;
         }

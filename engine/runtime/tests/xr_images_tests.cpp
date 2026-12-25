@@ -304,21 +304,6 @@ TEST_CASE("xr images: a headset on another GPU is an error that names both and h
 
 // ---- Vulkan -----------------------------------------------------------------------------------------------------
 
-namespace {
-
-// True when the engine draws with Vulkan; a MESSAGE otherwise.
-bool vulkan_engine(Engine& e) {
-    gpu::Device* device = e.renderer() ? RendererTestAccess::device(*e.renderer()) : nullptr;
-    if (device && device->backend() == gpu::Backend::Vulkan) return true;
-    const char* required = std::getenv("FA_VULKAN_REQUIRE");  // the Linux CI job, which has lavapipe
-    if (gpu_backend_available(GpuBackend::Vulkan))
-        REQUIRE_MESSAGE(!(required && std::string(required) == "1"), "FA_VULKAN_REQUIRE=1 but Vulkan did not start");
-    MESSAGE("no Vulkan renderer here: the headset's Vulkan images are skipped");
-    return false;
-}
-
-}  // namespace
-
 TEST_CASE("xr images: Vulkan makes its instance and device through the runtime when the game starts with a headset") {
     Game game("auto");
     const fa_xr_fake::Control& runtime = simulated("XR_KHR_vulkan_enable2");

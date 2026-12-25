@@ -267,6 +267,38 @@ TEST_CASE("xr layers: the depth and the panel go up together, in order, and a lo
     CHECK(std::string(runtime.violations()) == "");
 }
 
+TEST_CASE("xr layers: a headset that stopped taking images has the panel back in the eyes, and xr.info says why") {
+    PanelGame game;
+    const fa_xr_fake::Control& runtime = simulated();
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    frames(e, 8);
+    CHECK(call(e, "xr.info").at("uiLayer").value("drawn", "") == "layer");
+    runtime.fail("xrAcquireSwapchainImage", openxr::XR_ERROR_RUNTIME_FAILURE, 0, 1000);
+    frames(e, 8);
+    const Json info = call(e, "xr.info").at("uiLayer");
+    CHECK(info.value("drawn", "") == "eyes");
+    CHECK_MESSAGE(info.value("why", "").find("no more images") != std::string::npos, info.dump());
+    CHECK(std::string(runtime.violations()) == "");
+}
+
+TEST_CASE("xr layers: Vulkan sends the panel too") {
+    PanelGame game;
+    const fa_xr_fake::Control& runtime = simulated("XR_KHR_vulkan_enable2");
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::Vulkan, "vulkan"));
+    if (!vulkan_engine(e) || !connect(e, runtime, owner)) return;
+    frames(e, 8);
+    CHECK(runtime.calls("xrCreateSwapchain") == 3);  // two eyes and the panel
+    CHECK(runtime.calls("quadLayer") > 0);
+    CHECK(call(e, "xr.info").at("uiLayer").value("drawn", "") == "layer");
+    const std::vector<fa_xr_fake::LayerInfo> sent = layers(runtime);
+    REQUIRE(sent.size() == 2);
+    CHECK(sent[1].type == openxr::XR_TYPE_COMPOSITION_LAYER_QUAD);
+    CHECK(std::string(runtime.violations()) == "");
+}
+
 TEST_CASE("xr layers: a bent picture is a cylinder where the runtime has them, its axis in front of it") {
     const Mat4 place = Mat4::translate({0, 1.5f, -2}) * Mat4::scale({1.0f, 0.5f, 1.0f});
     openxr::XrSwapchainSubImage image{};

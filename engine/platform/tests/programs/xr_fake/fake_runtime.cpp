@@ -25,7 +25,7 @@
 #include "fake_input_state.h"
 
 #if defined(_WIN32)
-union _LARGE_INTEGER;  // what xrConvertWin32PerformanceCounterToTimeKHR takes; never read here
+union _LARGE_INTEGER;  // what xrConvertWin32PerformanceCounterToTimeKHR takes
 using ClockReading = _LARGE_INTEGER;
 #define FA_XR_FAKE_EXPORT extern "C" __declspec(dllexport)
 #else
@@ -1262,11 +1262,30 @@ XrResult FA_XRAPI_CALL fakeReleaseSwapchainImage(XrSwapchain swapchain, const Xr
     return XR_SUCCESS;
 }
 
-// xrConvertTimespecTimeToTimeKHR and xrConvertWin32PerformanceCounterToTimeKHR: the clock given is not read.
+// Whether `clock` was just read from the clock its extension names: CLOCK_MONOTONIC, or the performance counter (of
+// which only that it runs is looked at).
+bool clock_is_now(const ClockReading* clock) {
+#if defined(_WIN32)
+    std::int64_t count = 0;
+    std::memcpy(&count, static_cast<const void*>(clock), sizeof count);
+    return count > 0;
+#else
+    timespec now{};
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return false;
+    const auto apart = static_cast<std::int64_t>(now.tv_sec) - static_cast<std::int64_t>(clock->tv_sec);
+    return apart >= 0 && apart <= 10;
+#endif
+}
+
+// xrConvertTimespecTimeToTimeKHR and xrConvertWin32PerformanceCounterToTimeKHR.
 XrResult FA_XRAPI_CALL fakeConvertTime(XrInstance instance, const ClockReading* clock, XrTime* out) {
     FA_XR_ENTER("xrConvertTime");
     if (!find(to_id(instance), Kind::Instance, "xrConvertTime")) return XR_ERROR_HANDLE_INVALID;
     if (!clock || !out) return XR_ERROR_VALIDATION_FAILURE;
+    if (!clock_is_now(clock)) {
+        violation("convert_time_clock");
+        return XR_ERROR_TIME_INVALID;
+    }
     *out = g.predicted - static_cast<XrTime>(option("poseAgeUs", 25000)) * 1000;
     return XR_SUCCESS;
 }

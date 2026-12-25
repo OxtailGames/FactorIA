@@ -183,14 +183,15 @@ public:
         return {openxr::XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME,
                 openxr::XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME};
     }
-    std::string panel_block() const override { return quads_.refused(); }
+    std::string panel_block() const override { return stopped_.empty() ? quads_.refused() : stopped_; }
     std::string depth_block() const override {
+        if (!stopped_.empty()) return stopped_;
         if (!runtime_ || !runtime_->has(openxr::XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME))
             return "the headset's runtime has no XR_KHR_composition_layer_depth";
         if (depthFormat_ == 0) return "the headset's runtime offers no 32-bit float depth image";
         return depthRefused_;
     }
-    bool depth_sent() const override { return depthSent_ && submitted_ != 0; }
+    bool depth_sent() const override { return depthSent_ && submitted_ != 0 && failures_ == 0; }
 
     std::unique_lock<std::mutex> queue_lock() override {
         gpu::Device* dev = api_ == XrApi::Vulkan ? device() : nullptr;
@@ -385,7 +386,7 @@ public:
         if (stale_ || width != width_ || height != height_) {
             if (Result<void> r = make_swapchains(width, height); !r) {
                 failures_ = kFailureLimit;
-                log(LogLevel::Error, "xr", "the headset gets no more images: " + r.error().to_string());
+                stop(r.error().to_string());
                 return;
             }
             stale_ = false;
@@ -464,6 +465,7 @@ public:
         format_ = {};
         submitted_ = 0;
         failures_ = 0;
+        stopped_.clear();
         stale_ = false;
         depthFormat_ = 0;
         depthRefused_.clear();
@@ -733,8 +735,12 @@ private:
         if (failures_ == 0) log(LogLevel::Warn, "xr", "a frame did not reach the headset: " + why);
         ++failures_;
         stale_ = true;
-        if (failures_ == kFailureLimit)
-            log(LogLevel::Error, "xr", "the headset gets no more images until XR is started again: " + why);
+        if (failures_ == kFailureLimit) stop(why);
+    }
+
+    void stop(const std::string& why) {
+        stopped_ = "the headset gets no more images until XR is started again: " + why;
+        log(LogLevel::Error, "xr", stopped_);
     }
 
     // The layers of a frame, the lowest first: the two eyes, then what goes over them.
@@ -778,6 +784,7 @@ private:
     std::uint64_t submitted_ = 0;  // the eye pictures the images hold (EyePictures::serial)
     bool stale_ = false;           // the swapchains are remade before the next images
     int failures_ = 0;             // frames in a row whose images could not be had
+    std::string stopped_;          // why no frame reaches the headset any more, after kFailureLimit of them
 
     std::array<openxr::XrCompositionLayerProjectionView, 2> projectionViews_{};
     openxr::XrCompositionLayerProjection projection_{};

@@ -1151,11 +1151,13 @@ struct Renderer::Impl {
     // The layers of a headset (renderer_xr_layers.cpp): this frame's, and the picture of the screen-space items.
     std::vector<render::XrQuad> xrQuads;
     Target panelImage;
+    int panelFailedW = 0, panelFailedH = 0;  // the size that could not be made: not asked for again every frame
     // The depth of each eye for a runtime (renderer_xr_layers.cpp): window depth, copied inside the frame's graph from
     // the prepass of the eye's job, a transient the two eyes share.
     std::array<Target, 2> eyeDepth;
-    bool eyeDepthDrawn = false;               // both hold the last stereo frame's
-    float eyeDepthNear = 0, eyeDepthFar = 0;  // the planes, in metres
+    int eyeDepthFailedW = 0, eyeDepthFailedH = 0;  // as panelFailedW
+    bool eyeDepthDrawn = false;                    // both hold the last stereo frame's
+    float eyeDepthNear = 0, eyeDepthFar = 0;       // the planes, in metres
     std::string depthWhy;
     ResourceId jobPrepass;  // the prepass image of the camera job planned last (invalid: it draws none)
     // One full-screen pass of xr_depth.glsl reading `from` (fromW x fromH) into a picture of toW x toH.

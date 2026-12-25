@@ -193,9 +193,51 @@ TEST_CASE("xr depth: nothing is made where it is off, the runtime has no extensi
         const Json info = depth_info(e);
         CHECK_FALSE(info.value("sent", true));
         CHECK_MESSAGE(info.value("why", "").find(one.why) != std::string::npos, info.dump());
-        CHECK(call(e, "xr.info").value("stereoPasses", "") == "onePass");
+        const bool onePass = e.renderer()->supports("singlePassStereo");
+        CHECK(call(e, "xr.info").value("stereoPasses", "") == (onePass ? "onePass" : "twoPass"));
         CHECK(std::string(runtime.violations()) == "");
     }
+}
+
+TEST_CASE("xr depth: a headset that stopped taking images takes no depth either, and xr.info says why") {
+    Game game("auto", R"("Transform":{},"XROrigin":{})", R"(,"depthLayer":"prepass")");
+    const fa_xr_fake::Control& runtime = with_depth();
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    frames(e, 8);
+    CHECK(depth_info(e).value("sent", false));
+
+    runtime.fail("xrAcquireSwapchainImage", openxr::XR_ERROR_RUNTIME_FAILURE, 0, 1000);
+    frames(e, 8);
+    const Json stopped = depth_info(e);
+    CHECK_FALSE(stopped.value("sent", true));
+    CHECK_MESSAGE(stopped.value("why", "").find("no more images") != std::string::npos, stopped.dump());
+    CHECK_FALSE(pass_drawn(e, "eye-depth:0"));  // nothing is drawn for it any more
+
+    runtime.fail("xrAcquireSwapchainImage", 0, 0, 0);
+    call(e, "xr.stop");
+    frames(e, 10);
+    call(e, "xr.start");
+    frames(e, 8);
+    CHECK(depth_info(e).value("sent", false));
+    CHECK(std::string(runtime.violations()) == "");
+}
+
+TEST_CASE("xr depth: Vulkan sends the depth of each eye too") {
+    Game game("auto", R"("Transform":{},"XROrigin":{})", R"(,"depthLayer":"prepass")");
+    const fa_xr_fake::Control& runtime = with_depth("XR_KHR_vulkan_enable2");
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::Vulkan, "vulkan"));
+    if (!vulkan_engine(e) || !connect(e, runtime, owner)) return;
+    frames(e, 8);
+    CHECK(depth_info(e).value("sent", false));
+    CHECK(runtime.calls("xrCreateSwapchain") == 4);
+    fa_xr_fake::DepthInfo left, right;
+    CHECK(runtime.depth(0, &left));
+    CHECK(runtime.depth(1, &right));
+    CHECK(left.image != right.image);
+    CHECK(std::string(runtime.violations()) == "");
 }
 
 TEST_CASE("xr depth: a refused depth swapchain leaves the pictures without it") {

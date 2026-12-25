@@ -226,6 +226,7 @@ void Renderer::Impl::free_stereo_images() {
     destroy_target(gpu.device(), mirrorImage);
     destroy_target(gpu.device(), panelImage);
     for (Target& t : eyeDepth) destroy_target(gpu.device(), t);
+    panelFailedW = panelFailedH = eyeDepthFailedW = eyeDepthFailedH = 0;
     eyeDepthDrawn = false;
     xrQuads.clear();
     eyesDrawn = false;
@@ -274,6 +275,7 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     stereoExposure = {};
     eyeDepthDrawn = false;
     depthWhy.clear();
+    xrQuads.clear();  // before the eyes are planned: what is planned with them may add its own
     bool depth = images && stereoView->depth != render::EyeDepth::None;
     for (int i = 0; i < 2; ++i) {
         graph.set_resource_suffix(i == 0 ? "" : "~1");  // the second eye declares the same names
@@ -309,7 +311,6 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     // The screen-space items: made ready once, drawn over the window's picture and on the panel in front of each eye
     // (or into a picture of their own, a layer of the headset's runtime: renderer_xr_layers.cpp).
     hudJob = nullptr;
-    xrQuads.clear();
     panelDrawn = Renderer::PanelDrawn::None;
     panelWhy.clear();
     std::vector<ResourceId> reads;

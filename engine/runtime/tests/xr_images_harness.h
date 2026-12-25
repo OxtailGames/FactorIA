@@ -212,6 +212,17 @@ struct Counted {
     return out;
 }
 
+// True when the engine draws with Vulkan; a MESSAGE otherwise.
+[[maybe_unused]] bool vulkan_engine(Engine& e) {
+    gpu::Device* device = e.renderer() ? RendererTestAccess::device(*e.renderer()) : nullptr;
+    if (device && device->backend() == gpu::Backend::Vulkan) return true;
+    const char* required = std::getenv("FA_VULKAN_REQUIRE");  // the Linux CI job, which has lavapipe
+    if (gpu_backend_available(GpuBackend::Vulkan))
+        REQUIRE_MESSAGE(!(required && std::string(required) == "1"), "FA_VULKAN_REQUIRE=1 but Vulkan did not start");
+    MESSAGE("no Vulkan renderer here: the headset's Vulkan images are skipped");
+    return false;
+}
+
 }  // namespace
 
 #define XR_GAME(engine, game, config)                                                                                  \
