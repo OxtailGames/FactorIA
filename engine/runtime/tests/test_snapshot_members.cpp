@@ -129,7 +129,7 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
           "rewind resimulating"},
          {"left: the player's picture settings and what measures them",
           "heldScale playerScale dynRes injectedFrameMs injectedGpuMs drawCount tickDrawCount dynSource "
-          "gpuFrameScratch "
+          "gpuFrameScratch xrGpuTimed xrTargetMs "
           "dynSettle dynFreezeS gpuMissFrames appliedProjectDynRes appliedProjectScreen appliedProjectLowRes latency "
           "appliedProjectLatency latencyProfileCache frameGenProfileCache frameGeneration appliedProjectFrameGen "
           "rayTracing appliedProjectRayTracing pathTracer appliedProjectPathTracer injectedRefreshHz "
