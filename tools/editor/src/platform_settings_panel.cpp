@@ -84,10 +84,11 @@ void field_problems(const SettingsProblems& problems, const std::string& pointer
 
 bool text_row(Form& form, const char* label, const std::string& tooltip, const char* id, std::string& value,
               const char* hint, const SettingsProblems& problems, const std::string& pointer,
-              ImGuiInputTextFlags flags = 0) {
+              ImGuiInputTextFlags flags = 0, Editor* secretOf = nullptr) {  // secretOf: a password field's editor
     form.row(label, tooltip);
     ImGui::SetNextItemWidth(-FLT_MIN);
     const bool changed = ImGui::InputTextWithHint(id, hint, &value, flags);
+    if (secretOf) secretOf->secret_item();
     tip(tooltip);
     field_problems(problems, pointer);
     return changed;
@@ -684,9 +685,11 @@ void android_this_computer(Editor& ed, PlatformSettings& ps) {
     ImGui::BeginDisabled(!ps.rememberPasswords);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
     ImGui::InputTextWithHint("##kspw", "keystore password", &m.androidKeystorePassword, ImGuiInputTextFlags_Password);
+    ed.secret_item();
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
     ImGui::InputTextWithHint("##keypw", "key password (optional)", &m.androidKeyPassword, ImGuiInputTextFlags_Password);
+    ed.secret_item();
     ImGui::EndDisabled();
     for (const std::string& w : m.warnings) wrapped(kWarn, w);
 }
@@ -771,9 +774,9 @@ void keystore_popup(Editor& ed) {
         text_row(form, "Password",
                  "At least 6 characters. It protects the keystore and the key (one password for both). Write it down: "
                  "nobody can recover it.",
-                 "##kpw", f.password, "", {}, "", ImGuiInputTextFlags_Password);
+                 "##kpw", f.password, "", {}, "", ImGuiInputTextFlags_Password, &ed);
         text_row(form, "Repeat password", "The same password again.", "##kpw2", f.repeat, "", {}, "",
-                 ImGuiInputTextFlags_Password);
+                 ImGuiInputTextFlags_Password, &ed);
         text_row(form, "Your name or studio", "The name of the certificate (CN). Anyone can see it in the signed app.",
                  "##kname", f.name, "Jane Doe or My Studio", {}, "");
         text_row(form, "Organization", "Optional: the O of the certificate.", "##korg", f.organization, "optional", {},

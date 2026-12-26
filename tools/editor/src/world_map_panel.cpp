@@ -683,6 +683,7 @@ void Editor::draw_world_map_panel() {
             }
         }
         at_track("wm:create");
+        agent_replaces(W.newOverwrite);
         ImGui::SetItemTooltip(
             "worldmap.create: writes the document and a blank 16-bit elevation picture, then opens it.");
         ImGui::TreePop();

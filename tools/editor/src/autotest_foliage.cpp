@@ -125,10 +125,7 @@ void Editor::at_section_F3(AtScript& at) {
         dirty_ = false;
     });
     step(4, [this] { pendingFocus_ = "Foliage tool"; });
-    step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Foliage tool");
-        at_check(w != nullptr, "the Foliage tool window exists");
-    });
+    step(3, [this] { at_check(at_panel_rect("Foliage tool").has_value(), "the Foliage tool panel is on screen"); });
     step(2, [this, count] {
         at_check(at_visible("foliage:mode:add") && at_visible("foliage:mode:remove") && at_visible("foliage:scatter") &&
                      at_visible("foliage:clear"),

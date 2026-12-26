@@ -330,6 +330,28 @@ struct CommandInterceptor {
     std::function<void(std::string_view name, const Json& args, CommandResult& result, double ms)> after;
 };
 
+// Sees the outermost calls this thread makes into any registry while a CommandWatchScope lives: how a host learns what
+// something it ran (a click of its own UI, say) did, without wrapping every place that calls a command. Calls a handler
+// makes are part of the call that reached it and are not reported.
+struct CommandWatch {
+    // Before the call; a failed CommandResult refuses it (nothing runs, `after` is not called). May be empty.
+    std::function<std::optional<CommandResult>(std::string_view name, const Json& args)> before;
+    // After the call, whatever its outcome. May be empty.
+    std::function<void(std::string_view name, const Json& args, const CommandResult& result)> after;
+};
+
+// Installs `watch` (which must outlive the scope) on this thread; the one before comes back when the scope ends.
+class CommandWatchScope {
+public:
+    explicit CommandWatchScope(const CommandWatch& watch);
+    ~CommandWatchScope();
+    CommandWatchScope(const CommandWatchScope&) = delete;
+    CommandWatchScope& operator=(const CommandWatchScope&) = delete;
+
+private:
+    const CommandWatch* previous_;
+};
+
 class CommandRegistry {
 public:
     // Replaces an existing command with the same name (the name is then recorded for take_replaced_commands()).
@@ -408,6 +430,7 @@ public:
     bool has_interceptor() const { return interceptor_ != nullptr; }
 
 private:
+    CommandResult call_intercepted(std::string_view name, const Json& args) const;
     CommandResult call_inner(std::string_view name, const Json& args) const;
 
     // info.inputSchema compiled on the command's first call (a compiled schema costs memory, and a game calls a handful of

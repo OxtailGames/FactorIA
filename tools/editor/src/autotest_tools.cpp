@@ -197,12 +197,15 @@ void Editor::at_build_tools_script() {
     };
     // The visible middle of a window, wherever this display put it: where the wheel goes to scroll that window. A widget
     // below the fold of a small display (the macOS runner's 1024x642) needs it before a click.
-    auto window_middle = [](const char* window) {
-        const ImGuiWindow* w = ImGui::FindWindowByName(window);
+    auto window_middle = [this](const char* window) {
+        std::optional<Rect> w = at_panel_rect(window);
+        if (!w)  // not a panel of the dock: a window of its own
+            if (const ImGuiWindow* loose = ImGui::FindWindowByName(window))
+                w = Rect{loose->Pos.x, loose->Pos.y, loose->Size.x, loose->Size.y};
         if (!w) return Vec2{500, 300};
         const ImVec2 d = ImGui::GetIO().DisplaySize;
-        const float top = std::max(w->Pos.y, 0.0f), bottom = std::min(w->Pos.y + w->Size.y, d.y - 24.0f);
-        return Vec2{std::clamp(w->Pos.x + w->Size.x * 0.5f, 0.0f, d.x), (top + bottom) * 0.5f};
+        const float top = std::max(w->y, 0.0f), bottom = std::min(w->y + w->h, d.y - 24.0f);
+        return Vec2{std::clamp(w->x + w->w * 0.5f, 0.0f, d.x), (top + bottom) * 0.5f};
     };
     // Scroll the window `window` until `name` is shown: the way to try first is down (a form's buttons are at its end).
     // `window` is copied: the steps run later, after the code that built the script returned (a `const char*` into a local
@@ -607,6 +610,8 @@ void Editor::at_build_tools_script() {
     at_section_DR(at);
     section("FR");
     at_section_FR(at);
+    section("AU");
+    at_section_AU(at);
     section("J3");
     at_section_J3(at);
     section("WC");

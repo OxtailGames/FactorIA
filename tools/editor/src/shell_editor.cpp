@@ -329,7 +329,7 @@ void Editor::declare_status_bar() {
         const std::string& shown =
             play_ != PlayState::Edit && !world().scene_path().empty() ? world().scene_path() : scenePath_;
         text("scene", barText_.scene(shown, scenePath_, has_unsaved_scene()), 1.0f);
-        if (wide >= 760.0f) text("fps", barText_.fps(fps_));
+        if (wide >= 760.0f) text("fps", barText_.fps(float(fps_)));
         if (wide >= 900.0f) text("entities", barText_.entities(world().entity_count()));
         toolui::ButtonProps errors;
         errors.name = barText_.errors(scriptErrors_);
@@ -452,7 +452,8 @@ void Editor::draw_timebar_window() {
 }
 
 void Editor::at_track_node(const std::string& name, const std::string& nodeId) {
-    if (!autotest_ || !shell_) return;
+    if (!at_recording() || !shell_) return;
+    agent_record_node(name, nodeId);
     const toolui::Node* node = shell_->ui().find(nodeId);
     if (!node) return;
     const float x = node->rect.x + node->rect.w * 0.5f, y = node->rect.y + node->rect.h * 0.5f;
@@ -496,6 +497,7 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
         case SAPP_EVENTTYPE_MOUSE_DOWN: return InputEvent::down(e.mouse_x, e.mouse_y, time, button, mods);
         case SAPP_EVENTTYPE_MOUSE_UP: return InputEvent::up(e.mouse_x, e.mouse_y, time, button, mods);
         case SAPP_EVENTTYPE_MOUSE_LEAVE: return InputEvent::leave(time);
+        case SAPP_EVENTTYPE_TOUCHES_CANCELLED: return InputEvent::cancel(time);
         case SAPP_EVENTTYPE_MOUSE_SCROLL:
             return InputEvent::wheel(e.mouse_x, e.mouse_y, -e.scroll_x, -e.scroll_y, false, time, mods);
         case SAPP_EVENTTYPE_KEY_DOWN:

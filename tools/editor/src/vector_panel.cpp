@@ -10,6 +10,7 @@
 
 #include "editor_internal.h"
 #include "inspector_model.h"
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "imgui_internal.h"
 #include "ui_backend.h"
@@ -398,6 +399,8 @@ void Editor::draw_vector_toolbar(VectorModel& m) {
             }
         }
         at_track("vec:new:create");
+        if (agent_listening())  // fs.write replaces a file that is there
+            agent_replaces(fs::exists(projectDir_ + "/assets/" + u.newDocName + ".svg"));
         ImGui::EndPopup();
     }
     if (!m.is_open()) return;

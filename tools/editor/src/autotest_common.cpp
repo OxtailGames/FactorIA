@@ -16,13 +16,6 @@ namespace fa::editor::at_support {
 
 namespace stdfs = std::filesystem;
 
-// Where a panel is now: its ImGui window is where the frame put it.
-ImGuiWindow* panel_window(const char* name) { return ImGui::FindWindowByName(name); }
-float panel_width(const char* name) {
-    const ImGuiWindow* w = panel_window(name);
-    return w ? w->Size.x : 0.0f;
-}
-
 // The value at a JSON pointer of a file the test parsed, or null when the file is not an object or does not say it. (A const Json's
 // operator[] on a key that is missing is undefined: the checks of a file that may lack a section go through here.)
 Json json_at(const Json& file, const char* pointer) {

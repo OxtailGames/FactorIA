@@ -256,7 +256,7 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
                     if (marks.solid.count(idx))
                         dl->AddRectFilled(ImVec2(b.x - k - 1, b.y - k - 1), ImVec2(b.x - 1, b.y - 1),
                                           IM_COL32(255, 110, 100, 255));
-                    if (autotest_) {
+                    if (at_recording()) {
                         ImVec2 mid((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
                         at_track_at("tilemap:palette:" + std::to_string(idx), Vec2{mid.x, mid.y});
                     }
@@ -374,7 +374,7 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
             t.tile = number | tile_flags(t.tile);
             index = number;
         }
-        at_track("tilemap:tile");
+        at_track_number("tilemap:tile");
         ImGui::SetItemTooltip(
             "Index of the tile in the tileset (0 = the first, row by row). With a readable tileset image the palette "
             "above picks it.");
@@ -472,7 +472,7 @@ void Editor::draw_tilemap_logic_palette(const Tilemap& tm) {
     ImGui::SetNextItemWidth(120);
     ImGui::InputInt("number", &t.logicValue);
     t.logicValue = std::clamp(t.logicValue, 0, 65535);
-    at_track("tilemap:logicnumber");
+    at_track_number("tilemap:logicnumber");
 }
 
 }  // namespace fa::editor

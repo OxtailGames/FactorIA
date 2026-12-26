@@ -165,6 +165,8 @@ public:
     std::shared_ptr<std::promise<CommandResult>> take_current() { return std::move(current_); }
     // Inside `run`: the tag the caller gave (the chat id of the run that made the call; "" for any other caller).
     const std::string& current_tag() const { return currentTag_; }
+    // Inside `run`: turns true when the caller gives the job up, also after take_current().
+    std::shared_ptr<std::atomic<bool>> current_abandoned() const { return currentAbandoned_; }
     void close();  // fails pending and future calls (editor shutting down / project switch)
     void reopen();
     std::size_t size();  // jobs waiting (a test and the autotest look at it)
@@ -183,6 +185,7 @@ private:
     std::deque<Job> jobs_;
     std::shared_ptr<std::promise<CommandResult>> current_;
     std::string currentTag_;
+    std::shared_ptr<std::atomic<bool>> currentAbandoned_;
     bool closed_ = false;
 };
 
@@ -403,8 +406,12 @@ public:
     // Returns true when it pushed a new snapshot entry (false: coalesced into the last one, or not in edit mode).
     bool begin_edit(const std::string& key);
     void mark_dirty() {
-        dirty_ = true;
+        note_scene_edit();
         note_cells_edit();
+    }
+    void note_scene_edit() {
+        dirty_ = true;
+        ++sceneEdits_;
     }
     // Tells the cells (cell_edit.h) which loaded cell an edit may have changed: the cells of the selected entities (and `extraId`, an
     // entity a command names), so the dirty check hashes those first and the others one per frame. With nothing to name it checks
@@ -1967,6 +1974,7 @@ public:
     bool gfxUp_ = false;
     bool uiUp_ = false;
     bool dirty_ = false;
+    std::uint64_t sceneEdits_ = 0;  // grows with every edit of the open scene (note_scene_edit)
     PlayState play_ = PlayState::Edit;
     struct PlayRun {
         bool active = false;
@@ -2924,12 +2932,30 @@ public:
         atWidgetEnabled_;  // false when the widget was submitted disabled (at_track's `enabled`)
     std::map<std::string, bool>
         atWidgetShown_;  // false when the widget was submitted but is scrolled out of its window
+    // Both record a panel's widget by name, for the autotest and for editor.ui.* while a call is in flight.
     void at_track(const std::string& name, bool enabled = true);
+    void at_track_number(const std::string& name, bool enabled = true);  // of a group that takes a typed number
+    // Starts a measure of a still window (sections AU and FR): after half a second to settle, `seconds` pass on a clock;
+    // the script goes on once no work on another thread is left, and atFramesDrawn_ - still->frames are the frames of
+    // those seconds.
+    struct AtStill {
+        std::uint64_t frames = 0;
+        std::atomic<bool> held{false};
+        std::thread timer;
+        ~AtStill() {
+            if (timer.joinable()) timer.join();
+        }
+    };
+    void at_hold(const std::shared_ptr<AtStill>& still, double seconds);
     void at_track_at(const std::string& name, Vec2 centre,
                      bool enabled = true);    // a point inside the last item (a part of it)
     Vec2 at_widget(const std::string& name);  // centre of a widget drawn in the last frames (fails the test otherwise)
-    bool at_visible(const std::string& name) const;  // was the widget submitted in the last frame?
-    bool at_enabled(const std::string& name) const;  // ... and not disabled (a button that cannot be pressed yet)?
+    // Where the dock put a panel, by the name of its window: what a section asks instead of ImGui's windows. Nothing:
+    // it is closed, behind another tab or out of sight.
+    std::optional<Rect> at_panel_rect(std::string_view window) const;
+    float at_panel_width(std::string_view window) const;  // 0: not on screen
+    bool at_visible(const std::string& name) const;       // was the widget submitted in the last frame?
+    bool at_enabled(const std::string& name) const;       // ... and not disabled (a button that cannot be pressed yet)?
     bool
     at_shown(const std::string& name) const;  // ... and not scrolled out of its window (a click would land elsewhere)?
     // Second half of the autotest (autotest_tools.cpp builds it, autotest_<group>.cpp hold the sections): a script of steps, one per frame, each followed by a wait.
@@ -2964,6 +2990,7 @@ public:
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
     void at_section_DR(AtScript& at);  // autotest_draw_on_demand.cpp: drawing only when needed
     void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
+    void at_section_AU(AtScript& at);  // autotest_agent.cpp: an agent through editor.ui.* alone
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);
@@ -3051,6 +3078,25 @@ public:
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);
     bool capture_window(Image& img);
+    // editor.ui.* (agent_ui_host.cpp): the calls of agents about the interface.
+    struct AgentSide;
+    std::shared_ptr<AgentSide> agent_;
+    void agent_install();  // registers the commands on the engine that was just opened
+    bool agent_listening() const;
+    bool at_recording() const { return autotest_ || agent_listening(); }  // the panels' widgets are being noted
+    bool agent_wants_scroll(const std::string& name) const;
+    void agent_record_number();  // what was just recorded takes a typed number (a group, which ImGui does not say of)
+    // What at_track() just recorded writes over a file when `replaces`: the person's alone then.
+    void agent_replaces(bool replaces);
+    std::optional<CapabilitySet> agent_acting() const;  // the caller's set while its press is being fed
+    void agent_build_ui();  // build_ui() as that caller: held to its set, noted as its run's
+    void agent_reap();      // answers the calls given up
+    void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown);  // logical units
+    void agent_record_node(const std::string& name, const std::string& nodeId);
+    void secret_item();  // after a password field: neither lists nor pictures show what it holds
+    std::optional<CommandResult> agent_run(const std::string& name, const Json& args);
+    void agent_after_frame();
+    void agent_abort(const std::string& why);
     void inject_key(int type, int keyCode);
     void inject_char(unsigned codepoint);  // a typed character (sapp CHAR event): what an InputText receives
     Vec2 atMouse_{};
@@ -3059,6 +3105,7 @@ public:
     size_t atUndoBeforeAi_ = 0;
     bool atWaitAi_ = false;
     bool atOnDemand_ = false;  // the autotest draws every turn, except in its section about drawing on demand
+    bool atWatch_ = false;     // the next project the autotest opens watches its files, as a window a person opens does
     std::vector<ai::ProviderStatus> atSavedStatus_;
     std::string atQFake_, atQArgv_;  // section Q: the fake Claude Code and the file it records its argv and stdin in
     std::optional<ai::AiConfig>

@@ -355,6 +355,7 @@ Result<IconImport> import_icon_file(const std::string& projectDir, const std::st
             out.relPath = "assets/" + name;           // the very same file is already there
             return out;
         }
+        fa::fs::note_write(target);
         stdfs::copy_file(src, target, stdfs::copy_options::none, ec);
         if (ec)
             return make_error("Cannot copy '" + picked + "' into the project: " + ec.message(),
@@ -552,6 +553,7 @@ std::string add_to_gitignore(const std::string& projectDir, const std::string& r
     }
     if (!text.empty() && text.back() != '\n') text += '\n';
     text += "# Android signing key (never commit it)\n/" + rel + "\n";
+    fa::fs::note_write(ignore);
     std::ofstream out(ignore, std::ios::binary);
     out << text;
     return out ? "Added /" + rel + " to .gitignore." : std::string();

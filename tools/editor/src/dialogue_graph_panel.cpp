@@ -373,7 +373,7 @@ void Editor::draw_dialogue_graph(ImVec2 size) {
         const float round = 5.0f * g.zoom;
         dl->AddRectFilled(a, b, col.box, round);
         dl->AddRectFilled(a, ImVec2(b.x, a.y + titleH), col.title, round, ImDrawFlags_RoundCornersTop);
-        if (autotest_) at_track_at("dlg:box:" + node.name, Vec2{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f});
+        if (at_recording()) at_track_at("dlg:box:" + node.name, Vec2{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f});
         dl->PushClipRect(a, b, true);
         const bool isStart = i == g.startNode;
         if (text) {

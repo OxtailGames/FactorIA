@@ -147,10 +147,7 @@ void Editor::at_section_SB(AtScript& at) {
         dirty_ = false;
     });
     step(4, [this] { pendingFocus_ = "Soft body tool"; });
-    step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Soft body tool");
-        at_check(w != nullptr, "the Soft body tool window exists");
-    });
+    step(3, [this] { at_check(at_panel_rect("Soft body tool").has_value(), "the Soft body tool panel is on screen"); });
     step(3, [this] {
         at_check(soft_tool_active(), "the tool is on: the panel is open and a SoftBody2D is selected");
         at_check(at_visible("softbody:edit") && at_visible("softbody:delete"), "the panel has its toggle and button");

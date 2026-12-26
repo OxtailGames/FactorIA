@@ -289,15 +289,15 @@ void Editor::at_section_U2(AtScript& at) {
     // ---- Check: a track on an entity that does not exist. The panel is narrower than its toolbar: Check and Delete still show.
     step(2, [this] { shell_->test_size("timeline", ImVec2(420, 560)); });
     wait_until([this] {
-        ImGuiWindow* w = panel_window("Timeline");
-        return w && w->Size.x < 430 && at_visible("tl:check");
+        const std::optional<Rect> w = at_panel_rect("Timeline");
+        return w && w->w < 430 && at_visible("tl:check");
     });
     step(3, [this] {
-        ImGuiWindow* w = panel_window("Timeline");
+        const std::optional<Rect> w = at_panel_rect("Timeline");
         for (const char* name : {"tl:check", "tl:delete", "tl:add", "tl:addtrack"}) {
             const Vec2 p = at_widget(name);
-            at_check(w && p.x > w->Pos.x && p.x < w->Pos.x + w->Size.x && p.y > w->Pos.y && p.y < w->Pos.y + w->Size.y,
-                     std::string("in a narrow panel the toolbar wraps: ") + name + " is inside the window");
+            at_check(w && p.x > w->x && p.x < w->x + w->w && p.y > w->y && p.y < w->y + w->h,
+                     std::string("in a narrow panel the toolbar wraps: ") + name + " is inside the panel");
         }
     });
     step(3, [this] {
@@ -321,8 +321,8 @@ void Editor::at_section_U2(AtScript& at) {
     // The issue list of a 420 px panel may sit below its visible part: widen the panel again before the click on an issue.
     step(3, [this] { shell_->test_size("timeline", ImVec2(980, 560)); });
     wait_until([this] {
-        ImGuiWindow* w = panel_window("Timeline");
-        return w && w->Size.x > 900 && at_visible("tl:issue:0");
+        const std::optional<Rect> w = at_panel_rect("Timeline");
+        return w && w->w > 900 && at_visible("tl:issue:0");
     });
     step(3, [this] {
         bool named = false;

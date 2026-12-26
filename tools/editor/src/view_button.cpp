@@ -188,7 +188,7 @@ void Editor::declare_view_header() {
 
 // The autotest's handles of the row and, while it is open, of the View button's list.
 void Editor::track_view_header() {
-    if (!autotest_ || !shell_ || shell_->stage()) return;
+    if (!at_recording() || !shell_ || shell_->stage()) return;
     const char* const names[] = {"viewport:camera", "viewport:camera-place", "viewport:camera-menu"};
     for (std::size_t i = 0; i < 3; ++i)
         if (!viewIds_[i].empty()) at_track_node(names[i], viewIds_[i]);

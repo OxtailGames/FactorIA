@@ -1087,7 +1087,7 @@ void Editor::draw_image_frames(ImageModel& m) {
     if (ImGui::InputInt("ms##fdur", &ms, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue) &&
         ms != m.frame_duration(m.frame()))
         image_edited(m.set_frame_duration(m.frame(), ms));
-    at_track("img:frame:duration");
+    at_track_number("img:frame:duration");
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("How long this frame shows, in milliseconds (image.frame.set). Press Enter to apply.");
     ImGui::EndDisabled();

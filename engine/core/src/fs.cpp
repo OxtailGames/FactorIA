@@ -21,6 +21,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
+#include <utility>
 
 #ifdef _WIN32
 #include <process.h>
@@ -672,6 +673,7 @@ std::uintmax_t remove_tree_on_disk(const stdfs::path& dir, std::error_code& ec);
 
 std::uintmax_t remove_tree(const stdfs::path& dir, std::error_code& ec) {
     const std::uintmax_t removed = remove_tree_on_disk(dir, ec);
+    if (removed) note_write(dir);
     if (const std::string name = ec ? std::string() : overlay_name(dir); !name.empty())
         if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->removed_below(name);
     return removed;
@@ -873,6 +875,16 @@ void ReadStream::unregister() {
     registered_.clear();
 }
 
+namespace {
+thread_local std::vector<stdfs::path>* t_writeLog = nullptr;
+}  // namespace
+
+WriteLog::WriteLog(std::vector<stdfs::path>& into) : previous_(std::exchange(t_writeLog, &into)) {}
+WriteLog::~WriteLog() { t_writeLog = previous_; }
+void note_write(const stdfs::path& file) {
+    if (t_writeLog) t_writeLog->push_back(file);
+}
+
 void replace_file(const stdfs::path& from, const stdfs::path& to, std::error_code& ec) {
     auto attempt = [&] {
         ec = open_conflict(from, Change::Replace);
@@ -889,6 +901,7 @@ void replace_file(const stdfs::path& from, const stdfs::path& to, std::error_cod
         retry_pause(i);
         attempt();
     }
+    if (!ec) note_write(to);
 }
 
 bool remove_file(const stdfs::path& file, std::error_code& ec) {
@@ -907,6 +920,7 @@ bool remove_file(const stdfs::path& file, std::error_code& ec) {
     if (const std::string name = ec ? std::string() : overlay_name(file); !name.empty())
         if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire); o && o->removed(name))
             removed = true;
+    if (removed) note_write(file);
     return removed;
 }
 

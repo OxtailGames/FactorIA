@@ -690,7 +690,9 @@ void Editor::anim3d_bone_list() {
     lines.reserve(rows.size() + chains.size() * 2);
     int scrollTo = -1;  // the line the autotest waits for
     auto add_bone = [&](int i, int depth) {
-        if (autotest_ && atScrollTo_ == "a3:bone:" + rows[std::size_t(i)].name) scrollTo = int(lines.size());
+        if (at_recording() && (atScrollTo_ == "a3:bone:" + rows[std::size_t(i)].name ||
+                               agent_wants_scroll("a3:bone:" + rows[std::size_t(i)].name)))
+            scrollTo = int(lines.size());
         lines.push_back({i, u.boneFilter.empty() ? std::min(depth, 16) : 0, nullptr});  // a long chain stays in view
     };
     for (int i = 0; i < int(rows.size()); ++i) {
@@ -1221,7 +1223,7 @@ void Editor::anim3d_viewport() {
             if (tails[i].ok) dl->AddLine(S(heads[i]), S(tails[i]), col, picked ? 3.0f : 1.8f);
             dl->AddCircleFilled(S(heads[i]), picked ? 5.0f : 3.2f, col);
             ++u.bonesDrawn;
-            if (autotest_)
+            if (at_recording())
                 at_track_at("a3:joint:" + rows[i].name, Vec2{p0.x + float(heads[i].x), p0.y + float(heads[i].y)});
         }
     }
@@ -1242,7 +1244,7 @@ void Editor::anim3d_viewport() {
                     dl->AddPolyline(line.data(), int(line.size()), axis_color(a, hot), ImDrawFlags_None,
                                     hot ? 3.4f : 2.0f);
                 ++u.handlesDrawn;
-                if (autotest_ &&
+                if (at_recording() &&
                     !pts.empty()) {  // the point of the ring farthest from the other two: a click there picks this ring
                     std::size_t bestK = 0;
                     double bestD = -1;
@@ -1272,7 +1274,7 @@ void Editor::anim3d_viewport() {
                     dl->AddLine(S(headS), S(arrowTip[std::size_t(a)]), axis_color(a, hot), hot ? 3.4f : 2.0f);
                     dl->AddCircleFilled(S(arrowTip[std::size_t(a)]), hot ? 6.0f : 4.5f, axis_color(a, hot));
                     ++u.handlesDrawn;
-                    if (autotest_)
+                    if (at_recording())
                         at_track_at(
                             std::string("a3:arrow:") + "xyz" [a], Vec2 {
                                 p0.x + float(arrowTip[std::size_t(a)].x), p0.y + float(arrowTip[std::size_t(a)].y)
@@ -1296,7 +1298,8 @@ void Editor::anim3d_viewport() {
                     dl->AddCircle(S(targetS), hot ? 11.0f : 9.0f, IM_COL32(255, 200, 70, 255), 20, 2.6f);
                     dl->AddCircleFilled(S(targetS), 3.0f, IM_COL32(255, 200, 70, 255));
                     ++u.handlesDrawn;
-                    if (autotest_) at_track_at("a3:ik:target", Vec2{p0.x + float(targetS.x), p0.y + float(targetS.y)});
+                    if (at_recording())
+                        at_track_at("a3:ik:target", Vec2{p0.x + float(targetS.x), p0.y + float(targetS.y)});
                 }
                 if (poleS.ok) {
                     const bool hot = u.drag == D::IkPole || over.kind == HandleHit::Pole;
@@ -1305,7 +1308,7 @@ void Editor::anim3d_viewport() {
                     dl->AddQuadFilled(ImVec2(c.x, c.y - rr), ImVec2(c.x + rr, c.y), ImVec2(c.x, c.y + rr),
                                       ImVec2(c.x - rr, c.y), IM_COL32(190, 140, 255, 230));
                     ++u.handlesDrawn;
-                    if (autotest_) at_track_at("a3:ik:pole", Vec2{c.x, c.y});
+                    if (at_recording()) at_track_at("a3:ik:pole", Vec2{c.x, c.y});
                 }
             } else if (lookOk && lookS.ok) {
                 const bool hot = u.drag == D::LookTarget || over.kind == HandleHit::Look;
@@ -1316,7 +1319,7 @@ void Editor::anim3d_viewport() {
                 dl->AddLine(ImVec2(c.x, c.y - rr - 3), ImVec2(c.x, c.y + rr + 3), IM_COL32(255, 200, 70, 255), 1.6f);
                 if (headS.ok) dl->AddLine(S(headS), c, IM_COL32(255, 200, 70, 120), 1.2f);
                 ++u.handlesDrawn;
-                if (autotest_) at_track_at("a3:ik:look", Vec2{c.x, c.y});
+                if (at_recording()) at_track_at("a3:ik:look", Vec2{c.x, c.y});
             }
             if (dragging) {
                 dl->AddText(ImVec2(p0.x + 8, p0.y + float(h) - 20), IM_COL32(255, 230, 160, 255),
@@ -2432,6 +2435,7 @@ void Editor::anim3d_inspector() {
                 }
             }
             at_track("a3:generate", problem.empty() && !u.generateOut.empty());
+            agent_replaces(u.replaceOutput);
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip(
@@ -2483,6 +2487,7 @@ void Editor::anim3d_inspector() {
                 }
             }
             at_track("a3:retarget", !u.retargetTo.empty() && !u.retargetOut.empty());
+            agent_replaces(u.replaceOutput);
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("anim3d.retarget: carries the clip over to the rig by bone role, keeping the feet "

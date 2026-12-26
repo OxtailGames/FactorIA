@@ -1,15 +1,11 @@
 // Autotest section FR: the editor's frame used as a person does, with injected clicks and keys: the Panels button, the
 // View button over the scene, the field at the bottom and the interface settings (shell_editor.cpp, frame_toolbar.cpp,
 // view_button.cpp, quick_field.cpp).
-#include <atomic>
-#include <chrono>
 #include <memory>
 #include <string>
-#include <thread>
 
 #include "autotest_common.h"
 #include "editor_internal.h"
-#include "fa/core/jobs.h"
 #include "fa/platform/app.h"
 #include "sokol_app.h"
 
@@ -24,6 +20,10 @@ void Editor::at_section_FR(AtScript& at) {
             inject_key(SAPP_EVENTTYPE_KEY_DOWN, code);
             inject_key(SAPP_EVENTTYPE_KEY_UP, code);
             atMods_ = 0;
+            // ...and the modifier's own release, as a keyboard sends it: what the toolkit takes afterwards never
+            // reaches the panels' side, which would go on believing it is held, and drawing.
+            if (mods == SAPP_MODIFIER_SUPER) inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
+            if (mods == SAPP_MODIFIER_CTRL) inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_CONTROL);
         });
     };
     auto type = [this, &step](const std::string& text) {
@@ -141,43 +141,55 @@ void Editor::at_section_FR(AtScript& at) {
     press(SAPP_KEYCODE_ESCAPE, 0);
     step(6, [this] { at_check(!showInterface_, "Escape closes the interface settings"); });
 
-    // With the field and the menus closed the window has next to nothing to draw (the same bound as section DR: the wake
-    // that ends the wait and what is still settling; that the field itself asks for no frame is a test of its own).
-    struct Still {
-        std::uint64_t frames = 0;
-        std::atomic<bool> held{false};
-        std::thread timer;
-        ~Still() {
-            if (timer.joinable()) timer.join();
-        }
-    };
-    auto still = std::make_shared<Still>();
-    const auto hold = [this, still](double seconds) {
-        if (still->timer.joinable()) still->timer.join();
-        still->frames = atFramesDrawn_;
-        still->held = false;
-        still->timer = std::thread([s = still.get(), seconds] {  // `still` joins it before it goes
-            std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
-            s->held = true;
-            app_wake("autotest");
-        });
-        atWaitUntil_ = [this, still] {  // and for the work on other threads, which draws while it runs
-            const jobs::Info pool = jobs::info();
-            return still->held.load() && !running_job() && pool.pending == 0 && pool.mainTasksQueued == 0;
-        };
-    };
-    step(1, [this, hold] {
-        atOnDemand_ = true;
-        hold(6.0);  // the notices of the steps above leave
+    // A window with nothing going on draws nothing. The run keeps the file watcher off so that its steps do not depend
+    // on a thread; a window a person opens has it on (looking at the files then takes no frame), so the project is
+    // opened again with it for this measure.
+    auto still = std::make_shared<AtStill>();
+    step(2, [this] {
+        reload_scene_from_disk();  // what the section edited is dropped: unsaved work would be asked about first
+        atWatch_ = true;
+        open_project(projectDir_);
     });
-    step(1, [hold] { hold(2.0); });
-    step(1, [this, still] {
-        atOnDemand_ = false;
-        if (!app_draws_on_demand()) return;
+    step(4, [this, still] {
+        at_check(engine_ && engine_->file_watcher()[0] != '\0', "the project is open again and watches its files");
+        atOnDemand_ = true;
+        at_hold(still, 11.0);  // the notices leave, and the caret of a field stops blinking 10 s after the last input
+    });
+    step(1, [this, still] { at_hold(still, 2.0); });
+    step(8, [this, still] {
         const std::uint64_t drawn = atFramesDrawn_ - still->frames;
-        FA_INFO("autotest", "field and menus closed, 2 s: {} frames", drawn);
-        at_check(drawn <= 10, "the window draws next to nothing once the field and the menus are closed (" +
-                                  std::to_string(drawn) + " frames in 2 s)");
+        atOnDemand_ = false;  // a run without draw on demand has nothing to measure
+        atWatch_ = false;
+        if (app_draws_on_demand()) {
+            FA_INFO("autotest", "a settled window, 2 s: {} frames", drawn);
+            at_check(drawn <= 2, "a settled window draws nothing (" + std::to_string(drawn) + " frames in 2 s)");
+        }
+        open_project(projectDir_);
+    });
+
+    // The theme and the scale are the person's: they are written to the person's own file (the autotest's folder) and
+    // a change of project keeps them.
+    step(4, [this] {
+        interface_.theme = ThemeChoice::Light;
+        interface_.scale = 1.25;
+        apply_interface();
+    });
+    step(2, [this] {
+        const std::filesystem::path file = person_settings_file();
+        const Result<std::string> text = fs::read_text(fs::path_to_utf8(file));
+        const Json saved = text.ok() ? parse_json_lenient(*text) : Json();
+        at_check(file.filename() == kPersonSettingsFile && file.parent_path().filename() == "autotest-user",
+                 "the person's interface settings go to the autotest's own user folder");
+        at_check(at_support::json_at(saved, "/theme") == "light" && at_support::json_at(saved, "/uiScale") == 1.25,
+                 "...with the theme and the scale just chosen");
+        drop_shell();  // what a change of project does with the frame
+    });
+    step(6, [this] {
+        at_check(shell_ && interface_.theme == ThemeChoice::Light && interface_.scale == 1.25,
+                 "a change of project keeps the theme and the scale");
+        interface_.theme = ThemeChoice::Dark;
+        interface_.scale = 1.0;
+        apply_interface();
     });
 }
 

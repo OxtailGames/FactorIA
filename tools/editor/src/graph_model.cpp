@@ -367,6 +367,7 @@ GraphEditOutcome GraphModel::create(const std::string& rel, const std::string& k
     }
     std::error_code rm;
     stdfs::remove(tmp, rm);
+    if (!link) fs::note_write(file);
     std::string strayNote;  // said on every way out from here: the file stays until it is removed by hand
     if (rm && stdfs::exists(tmp, ec)) {
         // a file open elsewhere (a virus scanner on Windows): the retry is real at the next create(), which removes

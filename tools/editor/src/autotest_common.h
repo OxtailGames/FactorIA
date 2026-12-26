@@ -49,8 +49,6 @@ struct AtScript {
 namespace at_support {
 
 // Sections U (layout), E2 and E4: where a panel is now. Floating panels have no dock node; a docked one names its node.
-ImGuiWindow* panel_window(const char* name);
-float panel_width(const char* name);
 
 // The value at a JSON pointer of a file the test parsed, or null when the file is not an object or does not say it.
 Json json_at(const Json& file, const char* pointer);

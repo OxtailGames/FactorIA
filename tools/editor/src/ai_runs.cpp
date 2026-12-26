@@ -450,6 +450,12 @@ std::string FolderLocks::holder(const std::string& folder) const {
     return it == held_.end() ? std::string() : it->second.run;
 }
 
+std::optional<FolderLockHit> FolderLocks::held_by_other(const std::string& run) const {
+    for (const auto& [folderKey, hold] : held_)
+        if (hold.run != run) return FolderLockHit{hold.folder, hold.run};
+    return std::nullopt;
+}
+
 std::string folder_lock_message(const std::string& holderTitle, const std::string& folder, const std::string& command) {
     return "Chat \"" + (holderTitle.empty() ? std::string("New chat") : holderTitle) + "\" is writing in " +
            lock_folder_label(folder) + " and holds its lock, so " + command + " was not run: nothing was changed.";

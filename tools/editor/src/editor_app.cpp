@@ -162,6 +162,7 @@ CommandResult MainThreadQueue::call(const std::string& name, const Json& args, c
     const std::atomic<bool>* request = command_cancel_flag();
     auto fail = [&](const char* why) {
         abandoned->store(true);  // the main thread skips the job if it has not started it
+        app_wake("command");     // and drops at once one that answers over several frames
         CommandResult r;
         r.ok = false;
         r.error = Json::object({{"code", "unavailable"},
@@ -207,6 +208,7 @@ int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const
             continue;  // its run was stopped while it waited: nobody wants the answer
         current_ = j.promise;
         currentTag_ = j.tag;
+        currentAbandoned_ = j.abandoned;
         std::optional<CommandResult> r;
         {
             CommandContextScope context(
@@ -216,6 +218,7 @@ int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const
         const bool taken = !current_;
         current_.reset();
         currentTag_.clear();
+        currentAbandoned_.reset();
         if (!taken) j.promise->set_value(r ? std::move(*r) : CommandResult{});
         ++ran;
         if (taken) break;  // a sliced command owns the simulation until it finishes: the others wait their turn
@@ -857,7 +860,7 @@ bool Editor::boot(const std::string& dirIn) {
         cfg.hotReloadAssets = true;  // but materials, snippets and textures edited on disk show right away
         cfg.audioDevice = !autotest_;
         cfg.audioIdleCloseSeconds = 5.0;  // the device is open while something sounds or plays, not while editing
-        if (autotest_) cfg.fileWatcher = false;  // the look inside the frame: a run's steps do not depend on a thread
+        if (autotest_) cfg.fileWatcher = atWatch_;  // off: a run's steps do not depend on a thread (at_hold)
         if (!autotest_) {  // playing in the editor is playing: the player's real date (the autotest keeps the fixed one)
             const CalendarDate today = local_calendar_date();
             cfg.date = today.iso_datetime();
@@ -1207,6 +1210,7 @@ void Editor::install_command_overrides() {
         info.inputSchema = Json::parse(R"({"type":"object","properties":{}})");
         reg.add(info, [this](const Json&) -> Json { return frameRecord_.to_json(); });
     }
+    agent_install();  // editor.ui.*
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1287,6 +1291,16 @@ void Editor::on_event(const sapp_event* e) {
             }
             break;
         }
+        case SAPP_EVENTTYPE_TOUCHES_CANCELLED:  // a press given up halfway: the game's button is let go of too
+            for (int b = 0; b < 3; ++b) {
+                if (!vpMouseCaptured_[b]) continue;
+                engine_->input().on_mouse_button(b == 0   ? MouseButton::Left
+                                                 : b == 1 ? MouseButton::Right
+                                                          : MouseButton::Middle,
+                                                 false);
+                vpMouseCaptured_[b] = false;
+            }
+            break;
         case SAPP_EVENTTYPE_MOUSE_SCROLL:
             if (gameActive && forPanels && vpHovered_) engine_->input().on_mouse_wheel(e->scroll_y);
             break;
@@ -1303,6 +1317,7 @@ void Editor::drop_sliced_job() {
     slicedJob_ = nullptr;
     slicedTests_ = false;
     if (const std::function<void()> abort = std::exchange(slicedAbort_, nullptr)) abort();
+    agent_abort("the editor closed the project");
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1324,6 +1339,8 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         ai_give_back_locks(locks, gone);
         promise.set_value(std::move(gone));
     };
+
+    if (agent_ && name.starts_with("editor.ui.")) return agent_run(name, args);
 
     // limits.folderLocks: a command of an AI run (the queue tags it with the chat) that writes where another live run holds the folder
     // is refused before it runs. The person's own actions have no tag and never take or hit a lock.
@@ -1749,6 +1766,7 @@ void Editor::on_frame(double dt) {
     if (!playAfterOpen_.empty()) poll_play_after_open();
     dpi_ = sapp_dpi_scale() * float(interface_.scale);
     if (autotest_) autotest_pre_frame();
+    agent_reap();  // a stopped run types nothing more
     ai_settings_changed_elsewhere();
     if (engine_) {
         // The Win32 message loop only runs between frames: a long AI command inside this frame makes Windows treat the
@@ -1826,7 +1844,7 @@ void Editor::on_frame(double dt) {
     ++uiFrame_;
     free_retired_textures();
     const bool overView = vpHovered_;
-    build_ui();
+    agent_build_ui();
     if (vpHovered_ != overView) scenePicture_.touch();  // what a tool shows under the pointer comes or goes
     if (shell_ && ui::painter()) {
         std::string error;
@@ -1863,6 +1881,7 @@ void Editor::on_frame(double dt) {
     // After the commit, before this callback returns: window screenshots read the frame just drawn (ui::read_backbuffer).
     bool wantShot = false;
     if (autotest_) autotest_post_frame(wantShot);
+    agent_after_frame();
     if (probe_) probe_->end_frame(frameRecord_);
     if (probe_ && probe_->input() && shell_) feed_probe_input(*probe_->input());
 }
@@ -2187,7 +2206,7 @@ void Editor::settle_clean_state() {
     redo_.clear();
     lastEditKey_.clear();
     lastEditKind_ = UndoEntry::Kind::Snapshot;
-    dirty_ = true;
+    note_scene_edit();
     note_cells_edit();
 }
 
@@ -2481,7 +2500,7 @@ bool Editor::begin_edit(const std::string& key) {
     lastEditTime_ = time_;
     lastEditKey_ = key;
     lastEditKind_ = UndoEntry::Kind::Snapshot;
-    dirty_ = true;
+    note_scene_edit();
     note_cells_edit();
     if (coalesce) return false;
     undo_.push_back(UndoEntry::snapshot(snapshot_state()));  // the stack drops the oldest beyond its caps
@@ -2497,7 +2516,7 @@ bool Editor::push_command_entry(const std::string& key, std::vector<UndoCommand>
     lastEditTime_ = time_;
     lastEditKey_ = key;
     lastEditKind_ = UndoEntry::Kind::Command;
-    dirty_ = true;
+    note_scene_edit();
     note_cells_edit();
     std::set<std::string> terrainIds;  // a terrain edit: its history may have let go of the steps of the oldest entries
     for (const UndoCommand& c : inverse)
@@ -2670,7 +2689,7 @@ void Editor::step_history(bool forward) {
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
         const bool ok = run_undo_commands(forward ? entry.forward : entry.inverse, forward);
         if (ok) to.push_back(std::move(entry));
-        dirty_ = true;
+        note_scene_edit();
         cells_.note_edit(world());
         return;
     }
@@ -2679,7 +2698,7 @@ void Editor::step_history(bool forward) {
     restore_scene(s.data);
     if (play_ == PlayState::Edit && engine_)
         engine_->update_tile_rules();  // the restored maps' output layers are dressed in this frame
-    dirty_ = true;
+    note_scene_edit();
     cells_.note_edit(world());
     lastEditKey_.clear();
 }
@@ -2813,7 +2832,7 @@ void Editor::build_ui() {
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
         track_view_header();
         at_track_node("ask:field", "editor/status/ask");
-        if (autotest_ && showInterface_)
+        if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
                 at_track_node("settings:names", std::string(node->id));
         for (const char* what : {"panels", "export", "more"})

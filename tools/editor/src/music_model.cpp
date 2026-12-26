@@ -343,6 +343,7 @@ bool MusicModel::write_blob(const MusicBlob& blob) {
         return false;
     }
     std::error_code ec;
+    fa::fs::note_write(*abs);
     if (!blob) {
         stdfs::remove(*abs, ec);
         return true;

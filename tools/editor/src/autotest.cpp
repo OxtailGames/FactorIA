@@ -146,7 +146,7 @@ static bool centre_shown(Vec2 c) {
 }
 
 void Editor::at_track(const std::string& name, bool enabled) {
-    if (!autotest_) return;
+    if (!at_recording()) return;
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     const Vec2 centre{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
     atWidgets_[name] = centre;
@@ -155,17 +155,47 @@ void Editor::at_track(const std::string& name, bool enabled) {
     atWidgetShown_[name] = centre_shown(centre);  // false when a scrolling area (or a collapsed section) hides it
     // The script waits for this widget (at_widget): scroll its window (and the windows around it) until it is in view, as a
     // person on a small screen would.
-    if (!atWidgetShown_[name] && name == atScrollTo_)
+    if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name)))
         ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleCenterX | ImGuiScrollFlags_KeepVisibleCenterY);
+    agent_record(name, Vec2{a.x, a.y}, Vec2{b.x, b.y}, enabled, atWidgetShown_[name]);
+}
+
+namespace {
+constexpr int kSettleMs = 500;  // what woke the loop last has drawn its frames by then
+}
+
+void Editor::at_hold(const std::shared_ptr<AtStill>& still, double seconds) {
+    if (still->timer.joinable()) still->timer.join();
+    still->frames = atFramesDrawn_;
+    still->held = false;
+    const auto from = std::chrono::steady_clock::now() + std::chrono::milliseconds(kSettleMs);
+    still->timer = std::thread([s = still.get(), seconds] {  // `still` joins it before it goes
+        std::this_thread::sleep_for(std::chrono::milliseconds(kSettleMs) + std::chrono::duration<double>(seconds));
+        s->held = true;
+        app_wake("autotest");
+    });
+    atWaitCount_ = 0;
+    atWaitUntil_ = [this, still, from] {  // and for the work on other threads, which draws while it runs
+        if (std::chrono::steady_clock::now() < from) still->frames = atFramesDrawn_;  // the last wake's frames
+        const jobs::Info pool = jobs::info();
+        return still->held.load() && !running_job() && pool.pending == 0 && pool.mainTasksQueued == 0;
+    };
+}
+
+void Editor::at_track_number(const std::string& name, bool enabled) {
+    at_track(name, enabled);
+    agent_record_number();
 }
 
 void Editor::at_track_at(const std::string& name, Vec2 centre, bool enabled) {
-    if (!autotest_) return;
+    if (!at_recording()) return;
     atWidgets_[name] = centre;
     atWidgetFrame_[name] = uiFrame_;
     atWidgetEnabled_[name] = enabled;
     atWidgetShown_[name] = centre_shown(centre);
-    if (!atWidgetShown_[name] && name == atScrollTo_) {
+    agent_record(name, Vec2{centre.x - 4, centre.y - 4}, Vec2{centre.x + 4, centre.y + 4}, enabled,
+                 atWidgetShown_[name]);
+    if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name))) {
         // The point may sit in a child window (the tile palette) of a scrolled panel: every window up the chain scrolls, as
         // keyboard navigation does, not only the innermost one.
         const ImRect target(centre.x - 1, centre.y - 1, centre.x + 1, centre.y + 1);
@@ -188,6 +218,17 @@ bool Editor::at_shown(const std::string& name) const {
 bool Editor::at_visible(const std::string& name) const {
     auto it = atWidgetFrame_.find(name);
     return it != atWidgetFrame_.end() && it->second + 1 >= uiFrame_;
+}
+
+std::optional<Rect> Editor::at_panel_rect(std::string_view window) const {
+    const std::size_t i = shell_window_index(window);
+    if (!shell_ || i >= kShellPanels) return std::nullopt;
+    return shell_->panel_rect(shell_panels()[i].id);
+}
+
+float Editor::at_panel_width(std::string_view window) const {
+    const std::optional<Rect> at = at_panel_rect(window);
+    return at ? at->w : 0.0f;
 }
 
 Vec2 Editor::at_widget(const std::string& name) {

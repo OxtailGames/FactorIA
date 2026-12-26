@@ -249,6 +249,7 @@ void Editor::draw_music_toolbar(MusicModel& m) {
     ImGui::BeginDisabled(!editable || !m.valid());
     if (ImGui::Button("Save + bake")) music_save();
     at_track("mus:save");
+    agent_replaces(u.overwriteBaked);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Bakes the song next to its file (music.render: the mix and, when the song declares layers, "

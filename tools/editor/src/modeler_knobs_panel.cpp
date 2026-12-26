@@ -346,12 +346,12 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
             ImGui::SetNextItemWidth(110);
             ImGui::InputInt("count##variants", &u.variantsCount);
             u.variantsCount = std::clamp(u.variantsCount, 1, kModelVariantsMax);
-            at_track("mod:variants:count", canEdit);
+            at_track_number("mod:variants:count", canEdit);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many variants (1 to %d).", kModelVariantsMax);
             ImGui::SetNextItemWidth(110);
             ImGui::InputInt("seed##variants", &u.variantsSeed);
             u.variantsSeed = std::max(u.variantsSeed, 0);
-            at_track("mod:variants:seed", canEdit);
+            at_track_number("mod:variants:seed", canEdit);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("The same document and seed always draw the same variants.");
             ImGui::TextDisabled("Knobs that vary:");
             std::vector<std::string> vary;
@@ -389,6 +389,7 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
                 if (ImGui::Button("Make variants")) modeler_start_variants(m, vary);
                 ImGui::EndDisabled();
                 at_track("mod:variants:run", can);
+                agent_replaces(u.variantsOverwrite);
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip(
                         "Runs model.variants on the document as it is on disk (every edit is already written), then "

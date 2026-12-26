@@ -111,10 +111,7 @@ void Editor::at_section_L1(AtScript& at) {
         dirty_ = false;
         m->undo0 = undo_depth();
     });
-    wait_until([this, live_brushes] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Level");
-        return w && w->Active && level_.doc && live_brushes() == 0;
-    });
+    wait_until([this, live_brushes] { return at_panel_rect("Level") && level_.doc && live_brushes() == 0; });
     step(1, [this, panel_brushes, file_brushes] {
         at_check(panel_brushes() == 0, "the panel holds the empty document");
         at_check(file_brushes() == 0, "the file holds no brush");
@@ -153,8 +150,7 @@ void Editor::at_section_L1(AtScript& at) {
     step(1, [this, m, panel_brushes, file_brushes] {
         at_check(panel_brushes() == 1 && file_brushes() == 1, "Redo puts the box back in the panel and the file");
         at_check(undo_depth() == m->undo0 + 1 && redo_depth() == 0, "...as one undo step again");
-        ImGuiWindow* w = ImGui::FindWindowByName("Level");
-        at_check(w != nullptr && w->Active, "the Level window is still drawn");
+        at_check(at_panel_rect("Level").has_value(), "the Level panel is still drawn");
     });
 
     // ---- the panel's other edits are ONE step each; a command that fails is no step; kit_fit is an edit of the scene only with apply "scene"
@@ -264,10 +260,8 @@ void Editor::at_section_L2(AtScript& at) {
         redo_.clear();
         m->undo0 = undo_depth();
     });
-    wait_until([this, live_synced] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Level");
-        return w && w->Active && level_.doc && live_synced() && level_tool_active();
-    });
+    wait_until(
+        [this, live_synced] { return at_panel_rect("Level") && level_.doc && live_synced() && level_tool_active(); });
 
     // ---- Esc takes a gesture back: nothing is written
     step(1, [this, down, file_doc] {
@@ -661,10 +655,7 @@ void Editor::at_section_L5(AtScript& at) {
         dirty_ = false;
         m->undo0 = undo_depth();
     });
-    wait_until([this, built] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Level");
-        return w && w->Active && level_.doc && built();
-    });
+    wait_until([this, built] { return at_panel_rect("Level") && level_.doc && built(); });
 
     // ---- the body: the guide entity gives it, the capsule fits under the 3 m ceiling
     step(1, [this, fit_at] {

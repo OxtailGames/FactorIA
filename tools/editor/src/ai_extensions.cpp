@@ -309,7 +309,7 @@ void Editor::draw_ai_savers_view(const ai::AiConfig& cfg) {
     ImGui::SetNextItemWidth(em * 6.0f);
     if (ImGui::InputInt("steps##retrosteps", &x.savers.retrospectiveSteps, 0, 0))
         x.savers.retrospectiveSteps = std::max(1, x.savers.retrospectiveSteps);
-    at_track("aiset:saver:retrospective:steps");
+    at_track_number("aiset:saver:retrospective:steps");
     ImGui::SetItemTooltip("Run the retrospective after a run of this many model calls ...");
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();

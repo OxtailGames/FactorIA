@@ -65,6 +65,7 @@ private:
     std::string id_, previous_;
     std::uint64_t reset_ = 0;
     bool wantFocus_ = false;
+    bool left_ = false;  // leave() asked for the keyboard to go elsewhere in the frame before
 };
 
 }  // namespace fa::editor

@@ -587,6 +587,12 @@ void prepare_backbuffer_readback(bool showWindow) {
 #endif
 }
 
+void allow_backbuffer_readback() {
+#if defined(__APPLE__)
+    metal_allow_readback();
+#endif
+}
+
 void note_window_swapchain(const fa::GfxSwapchain& swapchain) { g_native = render::native_window_handles(swapchain); }
 
 bool read_backbuffer(int w, int h, std::uint8_t* out) {

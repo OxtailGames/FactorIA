@@ -99,6 +99,8 @@ public:
     void enlarge(std::string_view id, float minHeight);
     // Its rectangle is on screen (it is open and in front).
     bool shown(std::string_view id) const;
+    // Where a panel in front was put, logical units; nothing when it is not on screen.
+    std::optional<Rect> panel_rect(std::string_view id) const;
     // The editor's autotest: the ImGui window of a panel takes this size instead of the dock's (never more than the
     // dock's), to check what it draws when it is small. {0, 0}, or closing the panel, gives the dock's back.
     void test_size(std::string_view id, ImVec2 size);

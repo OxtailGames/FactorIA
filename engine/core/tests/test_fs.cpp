@@ -656,3 +656,22 @@ TEST_CASE("fs: read_range answers the bytes asked for and no more than the file 
     REQUIRE(fs::write_text("data/cache.bin", "abc").ok());
     CHECK(text(fs::read_range("data/cache.bin", 1, 8)) == "bc");
 }
+
+TEST_CASE("fs: a write log collects what its thread writes and removes") {
+    TempProject project;
+    std::vector<stdfs::path> log;
+    REQUIRE(fs::write_text("before.txt", "x").ok());
+    {
+        const fs::WriteLog logging(log);
+        REQUIRE(fs::write_text("sub/a.txt", "a").ok());
+        fs::note_write(project.dir / "by-hand.bin");
+        std::error_code ec;
+        CHECK(fs::remove_file(project.dir / "before.txt", ec));
+        CHECK_FALSE(fs::remove_file(project.dir / "never-there.txt", ec));
+        std::thread([] { CHECK(fs::write_text("other-thread.txt", "x").ok()); }).join();
+    }
+    REQUIRE(fs::write_text("after.txt", "x").ok());
+    std::vector<std::string> names;
+    for (const stdfs::path& p : log) names.push_back(p.filename().string());
+    CHECK(names == std::vector<std::string>{"a.txt", "by-hand.bin", "before.txt"});
+}

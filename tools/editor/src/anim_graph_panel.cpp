@@ -250,7 +250,7 @@ std::string AnimGraphPanel::blocked() const {
 
 void AnimGraphPanel::mark_scene(const Json& restoreArgs) {
     for (const Json& e : get(restoreArgs, "entities")) {
-        ed_.dirty_ = true;
+        ed_.note_scene_edit();
         ed_.note_cells_edit(text(e, "entity"));
     }
 }
@@ -869,7 +869,7 @@ void AnimGraphPanel::draw_edges(ImDrawList& dl) {
         const float part = t * float(pts.size() - 1) - float(seg);
         const ImVec2 mid(pts[seg].x + (pts[seg + 1].x - pts[seg].x) * part,
                          pts[seg].y + (pts[seg + 1].y - pts[seg].y) * part);
-        if (ed_.autotest_)
+        if (ed_.at_recording())
             ed_.at_track_at(e.index < 0 ? "ag:edge:entry" : "ag:edge:" + std::to_string(e.index), Vec2{mid.x, mid.y});
         if (z >= 0.55f && !e.label.empty()) {
             ImFont* font = ImGui::GetFont();
@@ -950,7 +950,7 @@ void AnimGraphPanel::draw_nodes(ImDrawList& dl) {
             const float h = std::max(3.0f, 5.0f * z);
             dl.AddRectFilled(ImVec2(a.x, b.y + 2), ImVec2(b.x, b.y + 2 + h), IM_COL32(0, 0, 0, 120));
             dl.AddRectFilled(ImVec2(a.x, b.y + 2), ImVec2(a.x + (b.x - a.x) * fade, b.y + 2 + h), kActive);
-            if (ed_.autotest_) ed_.at_track_at("ag:fade", Vec2{(a.x + b.x) * 0.5f, b.y + 2 + h * 0.5f});
+            if (ed_.at_recording()) ed_.at_track_at("ag:fade", Vec2{(a.x + b.x) * 0.5f, b.y + 2 + h * 0.5f});
         }
         if (const auto it = marks_.find(n.name); n.is_state() && it != marks_.end()) {
             const Mark& mark = it->second;
@@ -961,15 +961,16 @@ void AnimGraphPanel::draw_nodes(ImDrawList& dl) {
             const ImVec2 ts = font->CalcTextSizeA(r * 1.5f, FLT_MAX, 0.0f, count.c_str());
             dl.AddText(font, r * 1.5f, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), IM_COL32(20, 20, 20, 255),
                        count.c_str());
-            if (ed_.autotest_) ed_.at_track_at("ag:mark:" + n.name, Vec2{c.x, c.y});
+            if (ed_.at_recording()) ed_.at_track_at("ag:mark:" + n.name, Vec2{c.x, c.y});
         }
         const bool port = n.kind != AnimNodeKind::Exit && (hoverNode_ == n.name || (sel && selected_.size() == 1));
         if (port) {
             const ImVec2 c(b.x, a.y + n.h * z * 0.5f);
             dl.AddCircleFilled(c, std::max(4.0f, 6.0f * z), kSelected);
-            if (ed_.autotest_) ed_.at_track_at("ag:port:" + n.name, Vec2{c.x, c.y});
+            if (ed_.at_recording()) ed_.at_track_at("ag:port:" + n.name, Vec2{c.x, c.y});
         }
-        if (ed_.autotest_) ed_.at_track_at("ag:node:" + n.name, Vec2{a.x + (b.x - a.x) * 0.4f, (a.y + b.y) * 0.5f});
+        if (ed_.at_recording())
+            ed_.at_track_at("ag:node:" + n.name, Vec2{a.x + (b.x - a.x) * 0.4f, (a.y + b.y) * 0.5f});
     }
 }
 
@@ -1823,7 +1824,7 @@ void AnimGraphPanel::draw_blend(const std::string& name, const Json& def) {
                                                   : std::format("{} {:.0f}%", text(points[i], "clip"), weight * 100.0f);
         dl.AddText(ImVec2(s.x + 6 * scale_, s.y - ImGui::GetFontSize() - 2), ImGui::GetColorU32(ImGuiCol_Text),
                    label.c_str());
-        if (ed_.autotest_) ed_.at_track_at("ag:blend:point" + std::to_string(i), Vec2{s.x, s.y});
+        if (ed_.at_recording()) ed_.at_track_at("ag:blend:point" + std::to_string(i), Vec2{s.x, s.y});
     }
     const ImVec2 ps = screen(probe);
     const float r = 6.0f * scale_;
