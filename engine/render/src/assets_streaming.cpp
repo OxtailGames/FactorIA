@@ -199,6 +199,12 @@ void AssetStreaming::update_derives() {
         Derive& d = derives_[i];
         if (i >= kMaxDerives) break;
         if (d.ticket == 0) {
+            // One job at a time writes a file: that of the picture before, let go by forget(), could end after this one.
+            if (std::any_of(derives_.begin(), derives_.end(),
+                            [&](const Derive& o) { return &o != &d && o.ticket != 0 && o.file == d.file; })) {
+                ++i;
+                continue;
+            }
             IoRead read = [path = d.path]() -> Result<IoFile> {
                 IoFile out;
                 out.path = path;
@@ -217,6 +223,10 @@ void AssetStreaming::update_derives() {
                 options.srgb = srgb;
                 options.source = note;
                 const auto bytes = encode_ktx2_rgba(mip_chain(std::move(*image), srgb), options);
+                if (derived_note(path, srgb) != note) {  // update_derives() asks again, of the new picture
+                    r.error = "the picture changed while its levels were made";
+                    return r;
+                }
                 const fs::UnflushedWrites unflushed;  // it is made again when it is lost
                 const Result<void> written =
                     bytes ? fs::write_bytes(file, bytes->data(), bytes->size()) : Result<void>(bytes.error());
@@ -235,8 +245,17 @@ void AssetStreaming::update_derives() {
             continue;
         }
         const IoResult r = io_.take(d.ticket);
+        if (d.asset) {
+            std::string now = derived_note(d.path, d.srgb);
+            if (now != d.note && fs::exists(d.path)) {
+                d.note = std::move(now);
+                d.ticket = 0;  // the picture changed: again, of the new one
+                continue;
+            }
+        }
         const Derive done = std::move(d);
         derives_.erase(derives_.begin() + std::ptrdiff_t(i));
+        if (!done.asset) continue;  // forgotten while its job ran
         if (!r.ok) {
             FA_WARN("render", "texture '{}' stays whole: the file with its mip levels could not be made: {}. {}",
                     done.path, r.error, r.hint);
@@ -250,11 +269,9 @@ void AssetStreaming::update_derives() {
 }
 
 void AssetStreaming::forget(TextureAsset& t) {
-    std::erase_if(derives_, [&](const Derive& d) {
-        if (d.asset != &t) return false;
-        if (d.ticket != 0) io_.cancel(d.ticket);
-        return true;
-    });
+    std::erase_if(derives_, [&](const Derive& d) { return d.asset == &t && d.ticket == 0; });
+    for (Derive& d : derives_)  // its job may be writing the file: it stays until it ends, for nobody
+        if (d.asset == &t) d.asset = nullptr;
     const auto it = entries_.find(&t);
     if (it == entries_.end()) return;
     cancel(*it->second);

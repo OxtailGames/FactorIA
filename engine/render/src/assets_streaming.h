@@ -82,7 +82,7 @@ private:
 
     // A file with levels being made (ticket 0: waiting its turn).
     struct Derive {
-        TextureAsset* asset = nullptr;
+        TextureAsset* asset = nullptr;  // null: forgotten while its job runs
         std::string path, file, note;
         IoQueue::Ticket ticket = 0;
         bool srgb = false, pinned = false;
