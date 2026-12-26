@@ -75,6 +75,9 @@ public:
     // 1 = every vblank, 2 = every other one. `modalLoop`: the window is being moved or resized (Windows' modal loop
     // draws from a timer): no vsync wait then, as sokol_app did, so the drag does not stutter on some drivers.
     PresentResult present(int interval, bool modalLoop);
+    // In place of a present: blocks until the next vertical blank of the window's display (the compositor's next
+    // frame, or a few milliseconds, when the window is on no display).
+    void wait_for_vblank();
 
     // The kind of pixels the buffers hold (fa_sapp_set_swapchain_kind): 0 = B8G8R8A8_UNORM, 1 = R16G16B16A16_FLOAT
     // (scRGB), 2 = R10G10B10A2_UNORM (HDR10, never with MSAA). set_kind returns the kind in effect (the old one when it

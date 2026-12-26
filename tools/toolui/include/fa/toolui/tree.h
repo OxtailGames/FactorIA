@@ -342,6 +342,9 @@ public:
     // keep() of `id` and of every id under it that has something remembered now: for what leaves the screen and comes
     // back as it was.
     void keep_within(std::string_view id);
+    // What `id` and every id under it remember is dropped, as if they had never been declared, kept or not; nothing
+    // declared in this build is touched. For what has a newer copy somewhere else.
+    void forget_within(std::string_view id);
     bool has_state(std::string_view id) const { return retained_.find(id) != retained_.end(); }
     void set_forget_after(int after) { forgetAfter_ = after < 1 ? 1 : after; }
     std::size_t retained() const { return retained_.size(); }
@@ -370,6 +373,9 @@ public:
     // ---- Input (input.cpp) ----------------------------------------------------------------------------------------------
     // Routes one event on the nodes of the last build. Not between begin() and end().
     InputResult feed(const InputEvent& event);
+    // A key pressed in another window of the same program (tool_windows.h): only the shortcuts that belong to no panel,
+    // and nothing while a modal is up here. True: one was pressed.
+    bool press_shortcut(const InputEvent& event);
     void set_input_settings(const InputSettings& settings);
     const InputSettings& input_settings() const;
     // What happened to a node since the last build (read it while declaring the window), and how it is now.
@@ -534,6 +540,7 @@ private:
     void place_error(std::string_view key, const std::string& message);
     void lay_out();  // layout.cpp
     // drag.cpp: around a build and at the end of a press.
+    void forget_pointer();
     void drag_begin();
     void drag_picture();
     void drag_end();

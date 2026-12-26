@@ -27,12 +27,16 @@ struct DockProps {
     Text reason;
     bool shown = true;
     Layout layout;
+    std::uint32_t window = 0;  // of the layout: whose tree this is (0: the main one)
+    bool canFloat = false;     // the host opens windows: the menu of a tab offers one of its own
 };
 
 struct DockResult : WidgetResult {
     // A close was asked for and the panel's canClose refused: the host asks the person, and if they say so calls
     // layout.close(panels, panel, file, true).
     std::optional<PanelTab> refused;
+    // "Open in its own window" was chosen: the host says where and calls layout.float_panel().
+    std::optional<PanelTab> floatAsked;
     std::string focusedPanel, focusedFile;  // the panel the keyboard is in or on the tab of, "": none
     // The work this build did that one with nothing changed does not: runs of solve_dock() and keys of tabs made.
     int solves = 0, keys = 0;

@@ -170,6 +170,7 @@ struct InputEvent {
     static InputEvent up(float x, float y, double time = 0.0, PointerButton button = PointerButton::Primary,
                          std::uint8_t modifiers = 0);
     static InputEvent leave(double time = 0.0);
+    static InputEvent cancel(double time = 0.0);  // EventType::PointerCancel
     static InputEvent wheel(float x, float y, float dx, float dy, bool precise = false, double time = 0.0,
                             std::uint8_t modifiers = 0);
     // `magnification` as the platform gives it for one step: 0.05 is five percent more. It goes to what takes the wheel.

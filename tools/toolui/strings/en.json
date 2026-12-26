@@ -31,6 +31,9 @@
       "splitRight": "Split to the right",
       "splitDown": "Split below",
       "nextGroup": "Move to the next group",
+      "float": "Open in its own window",
+      "noMoreWindows": "There are {max} windows at most, the main one included: move a panel back to it first",
+      "join": "Move to the main window",
       "more": { "one": "{count} more panel", "other": "{count} more panels" }
     },
     "lists": {
