@@ -97,6 +97,6 @@ app's loop:
 
 `fa_toolui_windows` (built with the module's tests, not one of them) opens a main window and two others by itself,
 prints the frames each draws while still and while all move and the memory they take, closes and reopens them and ends.
-`--stay` leaves it open to drag tabs, type with an input method and move windows between monitors by hand;
+`--stay` leaves it open to drag tabs, type with an input method in one of the other windows and move them between monitors by hand;
 `--shots <folder>` writes a picture of each other window (Metal). The module's tests drive the same host with windows
 made of nothing (`tools/toolui/tests/tool_windows_tests.cpp`).
