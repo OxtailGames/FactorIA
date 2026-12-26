@@ -13,6 +13,7 @@ does, you can also type in the Console (`scene.set_component {...}`) or call ove
 The reference is split by topic (every heading keeps its name, so `docs.read editor --heading <name>` finds it on its page):
 
 - [The window](editor/EDITOR_WINDOW.md): The toolbar, the status line, moving and closing panels, the layout file and Play in the whole window.
+- [Viewport camera](editor/EDITOR_CAMERA.md): The free camera of the viewport (pan, zoom, orbit, fly) and `game.screenshot` view.
 - [The AI Assistant and feedback](editor/EDITOR_ASSISTANT.md): The AI Assistant panel and the Sharing feedback window.
 - [Updates, export, setup, platform settings and project trust](editor/EDITOR_SETUP.md): Updates, exporting, Play on Phone, Devices, setting up the computer, platform settings, the program icon, scene files rebuilt on disk and project trust (the code a project may run).
 - [Profiler, level generator, review and play sessions](editor/EDITOR_REVIEW.md): The audio and profiler views, the level generator, the review window, play sessions and the time bar that takes a running game back.

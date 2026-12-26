@@ -300,6 +300,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"splines", "Splines: the Spline component, SplineFollower (trains, platforms, patrols) and spline.* commands.",
          aud({kGameAi})},
         {"editor", "The FactorIA editor: panels, shortcuts, play mode, autotest.", aud({kUser, kEngineDev})},
+        {"editor-window", "Editor pages: the toolbar, moving and closing panels, the layout file and Play in the whole window.",
+         aud({kUser, kEngineDev})},
         {"editor-camera", "Editor pages: the viewport's free camera (pan, zoom, orbit, fly) and game.screenshot view.",
          aud({kGameAi, kUser, kEngineDev})},
         {"editor-assistant", "Editor pages: the AI Assistant panel and the Sharing feedback window.",
