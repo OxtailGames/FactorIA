@@ -22,7 +22,9 @@ struct FileChange {
 };
 
 struct WatchOptions {
-    std::filesystem::path root;  // every file below it (links to folders are not entered); empty: only `files`
+    // Every file below it; empty: only `files`. A link to a folder is entered at the first level only (the tree is then
+    // polled), one further down is not.
+    std::filesystem::path root;
     // Folders directly under `root` that are not looked at, besides the ones whose name starts with a dot.
     std::vector<std::string> skipTop;
     // Single files anywhere else (user settings, the installed program). They are polled every `filePollSeconds`.
@@ -37,8 +39,9 @@ struct WatchOptions {
     bool forcePoll = false;      // no system notifications (tests; also the fallback)
     double quietSeconds = 0.1;   // a batch ends when nothing more changed for this long
     double maxSeconds = 1.0;     // and at the latest this long after its first change
-    double pollSeconds = 0.25;   // the poll of the whole tree where there are no notifications
+    double pollSeconds = 0.25;   // the poll of the whole tree where there are no notifications, at its fastest
     double filePollSeconds = 0.25;
+    double retrySeconds = 5.0;  // without notifications they are asked for again this often
 };
 
 class FileWatcher {

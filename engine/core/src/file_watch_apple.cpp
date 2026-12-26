@@ -114,6 +114,7 @@ private:
                         (f & kFSEventStreamEventFlagMustScanSubDirs) != 0 ||
                         ((f & kFSEventStreamEventFlagItemIsDir) != 0 &&
                          (f & (kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRenamed)) != 0);
+                    d.renamed = (f & kFSEventStreamEventFlagItemRenamed) != 0;
                 }
                 dirty_.push_back(std::move(d));
             }
@@ -133,14 +134,24 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Notifier> make_notifier(const std::filesystem::path& root, const std::vector<std::string>&) {
+std::unique_ptr<Notifier> make_notifier(const std::filesystem::path& root, const std::vector<std::string>&,
+                                        const std::atomic<bool>&, std::string& why) {
     std::error_code ec;
     const std::filesystem::path real = std::filesystem::canonical(root, ec);
-    if (ec) return nullptr;
+    if (ec) {
+        why = "its real path cannot be read: " + ec.message();
+        return nullptr;
+    }
     struct statfs disk{};
-    if (statfs(real.c_str(), &disk) != 0 || !(disk.f_flags & MNT_LOCAL)) return nullptr;  // a network drive
+    if (statfs(real.c_str(), &disk) != 0 || !(disk.f_flags & MNT_LOCAL)) {
+        why = "it is on a network drive, where another machine's changes are not told";
+        return nullptr;
+    }
     auto n = std::make_unique<FsEvents>(fs::path_to_utf8(real));
-    if (!n->open()) return nullptr;
+    if (!n->open()) {
+        why = "FSEvents did not start";
+        return nullptr;
+    }
     return n;
 }
 
@@ -149,7 +160,9 @@ std::unique_ptr<Notifier> make_notifier(const std::filesystem::path& root, const
 #else
 
 namespace fa::watch {
-std::unique_ptr<Notifier> make_notifier(const std::filesystem::path&, const std::vector<std::string>&) {
+std::unique_ptr<Notifier> make_notifier(const std::filesystem::path&, const std::vector<std::string>&,
+                                        const std::atomic<bool>&, std::string& why) {
+    why = "this system has no file notifications";
     return nullptr;
 }
 }  // namespace fa::watch

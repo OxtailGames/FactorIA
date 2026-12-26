@@ -85,13 +85,14 @@ private:
             std::memcpy(&action, bytes + at + offsetof(FILE_NOTIFY_INFORMATION, Action), sizeof(DWORD));
             std::memcpy(&length, bytes + at + offsetof(FILE_NOTIFY_INFORMATION, FileNameLength), sizeof(DWORD));
             if (at + header + length > got) break;
-            std::wstring name(length / sizeof(wchar_t), L'\0');
-            std::memcpy(name.data(), bytes + at + header, name.size() * sizeof(wchar_t));
+            std::wstring wide(length / sizeof(wchar_t), L'\0');
+            std::memcpy(wide.data(), bytes + at + header, wide.size() * sizeof(wchar_t));
             Dirty d;
-            d.path = fs::path_to_utf8(std::filesystem::path(name));
+            d.path = fs::path_to_utf8(std::filesystem::path(wide));
             // A folder that appears (created, or renamed into place) is scanned whole; one that only says its content
             // changed is not.
             if (action == FILE_ACTION_ADDED || action == FILE_ACTION_RENAMED_NEW_NAME) d.recursive = true;
+            d.renamed = action == FILE_ACTION_RENAMED_OLD_NAME || action == FILE_ACTION_RENAMED_NEW_NAME;
             out.push_back(std::move(d));
             if (next == 0) break;
             at += next;
@@ -119,10 +120,17 @@ bool network_drive(const std::filesystem::path& root) {
 
 }  // namespace
 
-std::unique_ptr<Notifier> make_notifier(const std::filesystem::path& root, const std::vector<std::string>&) {
-    if (network_drive(root)) return nullptr;
+std::unique_ptr<Notifier> make_notifier(const std::filesystem::path& root, const std::vector<std::string>&,
+                                        const std::atomic<bool>&, std::string& why) {
+    if (network_drive(root)) {
+        why = "it is on a network drive, where another machine's changes are not told";
+        return nullptr;
+    }
     auto n = std::make_unique<DirectoryChanges>();
-    if (!n->open(root)) return nullptr;
+    if (!n->open(root)) {
+        why = "Windows refused to watch it (error " + std::to_string(GetLastError()) + ")";
+        return nullptr;
+    }
     return n;
 }
 

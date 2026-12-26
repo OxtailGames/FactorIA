@@ -9,6 +9,7 @@
 #include <sys/vfs.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
@@ -27,18 +28,27 @@ constexpr std::uint32_t kMask = IN_CREATE | IN_DELETE | IN_MODIFY | IN_CLOSE_WRI
 
 class Inotify final : public Notifier {
 public:
-    Inotify(std::filesystem::path root, std::vector<std::string> skipTop)
-        : root_(std::move(root)), skipTop_(std::move(skipTop)) {}
+    Inotify(std::filesystem::path root, std::vector<std::string> skipTop, const std::atomic<bool>& stop)
+        : root_(std::move(root)), skipTop_(std::move(skipTop)), halt_(stop) {}
 
     ~Inotify() override {
         if (fd_ >= 0) close(fd_);
         if (stop_ >= 0) close(stop_);
     }
 
-    bool open() {
+    bool open(std::string& why) {
         fd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (fd_ < 0) {
+            why = errno == EMFILE ? "the system's limit of watchers is reached: raise fs.inotify.max_user_instances"
+                                  : std::string("inotify: ") + std::strerror(errno);
+            return false;
+        }
         stop_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-        return fd_ >= 0 && stop_ >= 0 && watch_tree("");
+        if (stop_ >= 0 && watch_tree("")) return true;
+        if (!halt_.load())
+            why = errno == ENOSPC ? "the system's limit of watched folders is reached: raise fs.inotify.max_user_watches"
+                                  : std::string("inotify: ") + std::strerror(errno);
+        return false;
     }
 
     bool wait(double seconds, std::vector<Dirty>& out) override {
@@ -78,6 +88,7 @@ private:
 
     // Watches `rel` and every folder below it. False: the system's watch limit, or the root is not there.
     bool watch_tree(const std::string& rel) {
+        if (halt_.load()) return false;
         const int wd = inotify_add_watch(fd_, host(rel).c_str(), kMask);
         if (wd < 0) return !rel.empty() && (errno == ENOENT || errno == ENOTDIR || errno == EACCES);
         folders_[wd] = rel;
@@ -115,7 +126,8 @@ private:
         if (dir.empty() && folder && skipped_folder(name, skipTop_)) return true;
         if (folder && (event.mask & IN_MOVED_FROM)) forget(rel);
         if (folder && (event.mask & (IN_CREATE | IN_MOVED_TO)) && !watch_tree(rel)) return false;
-        out.push_back({rel, folder && (event.mask & (IN_CREATE | IN_MOVED_TO)) != 0});
+        out.push_back({rel, folder && (event.mask & (IN_CREATE | IN_MOVED_TO)) != 0,
+                       (event.mask & (IN_MOVED_FROM | IN_MOVED_TO)) != 0});
         return true;
     }
 
@@ -134,6 +146,7 @@ private:
 
     std::filesystem::path root_;
     std::vector<std::string> skipTop_;
+    const std::atomic<bool>& halt_;       // the watcher is going away
     std::map<int, std::string> folders_;  // watch descriptor -> folder
     int fd_ = -1;
     int stop_ = -1;
@@ -157,10 +170,21 @@ bool network_drive(const std::filesystem::path& root) {
 
 }  // namespace
 
-std::unique_ptr<Notifier> make_notifier(const std::filesystem::path& root, const std::vector<std::string>& skipTop) {
-    if (network_drive(root)) return nullptr;
-    auto n = std::make_unique<Inotify>(root, skipTop);
-    if (!n->open()) return nullptr;
+std::unique_ptr<Notifier> make_notifier(const std::filesystem::path& root, const std::vector<std::string>& skipTop,
+                                        const std::atomic<bool>& stop, std::string& why) {
+    // The real folder: a watch does not follow a link (IN_DONT_FOLLOW), and a project may be opened through one.
+    std::error_code ec;
+    const std::filesystem::path real = std::filesystem::canonical(root, ec);
+    if (ec) {
+        why = "its real path cannot be read: " + ec.message();
+        return nullptr;
+    }
+    if (network_drive(real)) {
+        why = "it is on a network drive, where another machine's changes are not told";
+        return nullptr;
+    }
+    auto n = std::make_unique<Inotify>(real, skipTop, stop);
+    if (!n->open(why)) return nullptr;
     return n;
 }
 

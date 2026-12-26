@@ -1,9 +1,12 @@
 // fa::FileWatcher: what changed on disk, told once per batch, with the system's notifications and with the plain poll.
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -12,6 +15,8 @@
 
 #include "fa/core/file_watch.h"
 #include "fa/core/fs.h"
+
+#include "../src/file_watch_native.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -56,8 +61,75 @@ void check_seen(FileWatcher& w, const std::map<std::string, bool>& want) {
     }
 }
 
-// The first scan happens on the watcher's thread: a file written before it would be part of it and never reported.
-void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(300)); }
+// The first scan and the notifications start on the watcher's thread: a file written before them would be part of the
+// scan and never reported. Waits for the backend (10 s: far above what a system takes), then scans here.
+void ready(FileWatcher& w, const char* backend) {
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::string(w.backend()) != backend && std::chrono::steady_clock::now() < limit)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK(std::string(w.backend()) == backend);
+    w.flush();
+}
+
+const char* system_backend() {
+#if defined(__APPLE__)
+    return "fsevents";
+#elif defined(_WIN32)
+    return "windows";
+#else
+    return "inotify";
+#endif
+}
+
+// Windows refuses to rename a folder while something lists it (the poll does, now and then).
+void rename_when_free(const stdfs::path& from, const stdfs::path& to) {
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    std::error_code ec;
+    for (stdfs::rename(from, to, ec); ec && std::chrono::steady_clock::now() < limit; stdfs::rename(from, to, ec))
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(!ec);
+}
+
+// Says what a test gives it.
+class GivenNotices final : public watch::Notifier {
+public:
+    struct Box {
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::vector<watch::Dirty> dirty;
+        bool interrupted = false;
+        void give(std::vector<watch::Dirty> batch) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                dirty = std::move(batch);
+            }
+            changed.notify_all();
+        }
+    };
+    explicit GivenNotices(std::shared_ptr<Box> box) : box_(std::move(box)) {}
+    bool wait(double seconds, std::vector<watch::Dirty>& out) override {
+        std::unique_lock<std::mutex> lock(box_->mutex);
+        const auto told = [this] { return box_->interrupted || !box_->dirty.empty(); };
+        if (seconds < 0.0)
+            box_->changed.wait(lock, told);
+        else
+            box_->changed.wait_for(lock, std::chrono::duration<double>(seconds), told);
+        out.insert(out.end(), box_->dirty.begin(), box_->dirty.end());
+        box_->dirty.clear();
+        return true;
+    }
+    void interrupt() override {
+        {
+            std::lock_guard<std::mutex> lock(box_->mutex);
+            box_->interrupted = true;
+        }
+        box_->changed.notify_all();
+    }
+    const char* name() const override { return "given"; }
+
+private:
+    std::shared_ptr<Box> box_;
+};
 
 void exercise(bool poll) {
     Tree t;
@@ -76,16 +148,9 @@ void exercise(bool poll) {
     o.pollSeconds = 0.05;
     o.wake = [&] { ++wakes; };
     auto w = FileWatcher::start(o);
-    settle();
+    ready(*w, poll ? "poll" : system_backend());
     CHECK_FALSE(w->pending());  // what was there is not a change
     CHECK(wakes.load() == 0);
-    if (poll) CHECK(std::string(w->backend()) == "poll");
-#if defined(__APPLE__)
-    if (!poll) CHECK(std::string(w->backend()) == "fsevents");
-#endif
-#if defined(_WIN32)
-    if (!poll) CHECK(std::string(w->backend()) == "windows");
-#endif
 
     // Create, in a folder that did not exist.
     t.write("assets/new/b.png", "png");
@@ -105,14 +170,19 @@ void exercise(bool poll) {
     // Rename of a file.
     stdfs::rename(t.at("scripts/c.js"), t.at("scripts/d.js"));
     check_seen(*w, {{"scripts/c.js", false}, {"scripts/d.js", true}});
+    // A rename of the case alone tells both spellings.
+    t.write("scripts/Case.js", "1");
+    check_seen(*w, {{"scripts/Case.js", true}});
+    stdfs::rename(t.at("scripts/Case.js"), t.at("scripts/case.js"));
+    check_seen(*w, {{"scripts/Case.js", false}, {"scripts/case.js", true}});
     // A folder moved in from outside, with its subfolder.
-    stdfs::rename(elsewhere.at("moved"), t.at("assets/moved"));
+    rename_when_free(elsewhere.at("moved"), t.at("assets/moved"));
     check_seen(*w, {{"assets/moved/one.txt", true}, {"assets/moved/sub/two.txt", true}});
     // What appears below it afterwards is seen too (the new folders are watched).
     t.write("assets/moved/sub/three.txt", "3");
     check_seen(*w, {{"assets/moved/sub/three.txt", true}});
     // A folder renamed, then a folder removed.
-    stdfs::rename(t.at("scenes/old"), t.at("scenes/renamed"));
+    rename_when_free(t.at("scenes/old"), t.at("scenes/renamed"));
     check_seen(*w, {{"scenes/old/deep/x.scene.json", false}, {"scenes/renamed/deep/x.scene.json", true}});
     stdfs::remove_all(t.at("scenes/renamed"));
     check_seen(*w, {{"scenes/renamed/deep/x.scene.json", false}});
@@ -121,7 +191,6 @@ void exercise(bool poll) {
     const int before = wakes.load();
     t.write("build/more.txt", "1");
     t.write(".git/index", "1");
-    settle();
     w->flush();
     CHECK_FALSE(w->pending());
     CHECK(wakes.load() == before);
@@ -141,7 +210,7 @@ TEST_CASE("file watcher: 10,000 files at once arrive, each once, in few batches"
     o.root = t.dir;
     o.wake = [&] { ++wakes; };
     auto w = FileWatcher::start(o);
-    settle();
+    ready(*w, system_backend());
     stdfs::create_directories(t.at("assets/many"));
     constexpr int kFiles = 10000;
     for (int i = 0; i < kFiles; ++i) std::ofstream(t.dir / "assets" / "many" / (std::to_string(i) + ".txt")) << "x";
@@ -205,7 +274,7 @@ TEST_CASE("file watcher: single files outside a tree, and a missing root") {
     o.files = {t.at("settings.json"), t.at("later.json")};
     o.filePollSeconds = 0.05;
     auto w = FileWatcher::start(o);
-    settle();
+    w->flush();
     CHECK_FALSE(w->pending());
     t.write("later.json", "{}");
     const std::string later = fs::path_to_utf8(t.at("later.json"));
@@ -215,8 +284,70 @@ TEST_CASE("file watcher: single files outside a tree, and a missing root") {
     none.root = t.at("not-there");
     none.pollSeconds = 0.05;
     auto n = FileWatcher::start(none);
-    settle();
+    n->flush();
     CHECK(std::string(n->backend()) == "poll");
     t.write("not-there/x.txt", "1");  // the folder appears
     check_seen(*n, {{"x.txt", true}});
+}
+
+TEST_CASE("file watcher: a folder named by every notice of a batch is listed once") {
+    Tree t;
+    constexpr int kFiles = 10000;
+    stdfs::create_directories(t.at("assets/many"));
+    for (int i = 0; i < kFiles; ++i) std::ofstream(t.dir / "assets" / "many" / (std::to_string(i) + ".txt")) << "x";
+    auto box = std::make_shared<GivenNotices::Box>();
+    WatchOptions o;
+    o.root = t.dir;
+    auto w = watch::start_with(o, std::make_unique<GivenNotices>(box));
+    w->flush();
+    t.write("assets/many/new.txt", "1");
+    const std::size_t before = watch::folder_scans(*w);
+    // What Windows says when every file of a folder is written: the folder once per file, and the files.
+    std::vector<watch::Dirty> batch;
+    for (int i = 0; i < kFiles; ++i) {
+        batch.push_back({"assets/many", false});
+        batch.push_back({"assets/many/" + std::to_string(i) + ".txt", false});
+    }
+    box->give(std::move(batch));
+    check_seen(*w, {{"assets/many/new.txt", true}});
+    CHECK(watch::folder_scans(*w) == before + 1);
+
+    // A walk of the whole tree covers everything else the batch names.
+    t.write("assets/many/other.txt", "1");
+    const std::size_t again = watch::folder_scans(*w);
+    box->give({{"assets/many", false}, {"", true}, {"assets", true}, {"assets/many/1.txt", false}});
+    check_seen(*w, {{"assets/many/other.txt", true}});
+    CHECK(watch::folder_scans(*w) == again + 3);  // "", assets, assets/many
+}
+
+TEST_CASE("file watcher: a root deleted and made again is watched again") {
+    Tree t;
+    t.write("project/a.txt", "1");
+    WatchOptions o;
+    o.root = t.at("project");
+    o.pollSeconds = 0.05;
+    o.retrySeconds = 0.05;
+    auto w = FileWatcher::start(o);
+    ready(*w, system_backend());
+    std::error_code ec;
+    stdfs::remove_all(o.root, ec);
+    check_seen(*w, {{"a.txt", false}});
+    // Windows keeps a deleted folder's name until the last handle to it (the watcher's) is closed.
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (stdfs::create_directories(o.root, ec); ec && std::chrono::steady_clock::now() < limit;
+         stdfs::create_directories(o.root, ec))
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    REQUIRE(!ec);
+    t.write("project/b.txt", "1");
+    check_seen(*w, {{"b.txt", true}});
+    ready(*w, system_backend());
+    t.write("project/c.txt", "1");
+    check_seen(*w, {{"c.txt", true}});
+}
+
+TEST_CASE("file watcher: a polled tree is walked less often the longer a walk takes") {
+    CHECK(watch::poll_interval(0.25, 0.0) == doctest::Approx(0.25));
+    CHECK(watch::poll_interval(0.25, 0.1) == doctest::Approx(2.0));
+    CHECK(watch::poll_interval(0.25, 30.0) == doctest::Approx(10.0));
+    CHECK(watch::poll_interval(30.0, 1.0) == doctest::Approx(30.0));  // a slower base is kept
 }
