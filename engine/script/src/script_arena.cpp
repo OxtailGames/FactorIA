@@ -62,6 +62,10 @@ struct FreeLinks {
 };
 }  // namespace
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324)  // padded because of alignas: that is the point
+#endif
 // At the start of the arena, so it is part of every image.
 struct alignas(16) ScriptArena::Control {
     std::uint8_t* top = nullptr;    // end of the last block of the chunk being filled; from here on it is unused
@@ -73,6 +77,9 @@ struct alignas(16) ScriptArena::Control {
     std::uint32_t slMap[kFlCount] = {};
     Block* heads[kFlCount][kSlCount] = {};
 };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 ScriptArena::Control& ScriptArena::control() const { return *reinterpret_cast<Control*>(chunks_.front().base); }
 

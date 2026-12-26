@@ -276,15 +276,18 @@ def main():
             data[at] ^= 0x55
             return bytes(data)
 
-        # The files are stored in path order: the first block is ".player-hash" (only game.integrity() reads it), then the
-        # game's own files. A byte flipped in .player-hash does not stop the game (a script that asks game.integrity() is told
+        # The files are stored in path order: ".factoria-data-hash" (a few bytes, only a network session reads it), then
+        # ".player-hash" (only game.integrity() reads it), then the game's own files. A byte flipped in .player-hash does not stop the game (a script that asks game.integrity() is told
         # the executable cannot be checked, or, where the system checks it, nothing changes); a byte flipped in the first block
         # that the start does read does. The offset of that block is found by halving: it is the first offset at which the
         # start (3 frames) stops.
-        with open(pack, "wb") as f:
-            f.write(flipped(60))
-        code, out, state = play(exe, "flipped-player-hash")
-        damaged = integrity_of(out)
+        for at in (90, 120, 150, 60):  # .player-hash is at one of them, however long the file before it is
+            with open(pack, "wb") as f:
+                f.write(flipped(at))
+            code, out, state = play(exe, "flipped-player-hash")
+            damaged = integrity_of(out)
+            if HOST == "macos" or code != 0 or damaged is None or not damaged["executable"]["ok"]:
+                break
         if check(code == 0 and damaged is not None, "flipped-player-hash: the game starts and reports game.integrity() (exit %s)" % code, out):
             check(damaged["pack"]["signatureVerified"], "flipped-player-hash: its pack's signature still verified")
             if HOST == "macos":

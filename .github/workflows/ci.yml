@@ -213,6 +213,22 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./scripts/ci-perf-warnings.sh build/linux-release
 
+      # Where the peak memory of an example goes, for whoever renews a baseline of tools/cli/tests/perf: the peak counts the
+      # pages of the program itself (RssFile) as well as what the game allocates (RssAnon). Never fails the job.
+      - name: Memory of one example (linux, informative)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          cat /sys/kernel/mm/transparent_hugepage/enabled
+          for arena in 1 0; do
+            FA_SCRIPT_ARENA=$arena timeout 120 build/linux-release/tools/cli/factoria call --no-graphics \
+              --project examples/neon-swarm perf.measure '{"frames":300}' > /dev/null 2>&1 &
+            last=""
+            while sleep 0.05; pid=$(pgrep -n -x factoria) && now=$(grep -E '^(VmHWM|RssAnon|RssFile|RssShmem)' "/proc/$pid/status")
+            do last="$now"; done
+            echo "neon-swarm, script arena $arena: $(echo "$last" | tr -s '\t \n' ' ')"
+          done
+
       # The hashes of the replays, in the log of every job: FA_PHYSICS_REPLAY_HASH (committed in
       # engine/physics/tests/test_determinism.cpp) and the FA_DET_HASH lines of the particles, the feel effects (committed in
       # engine/scene/tests/test_det_replay.cpp) and of the scripts' Math, 2D and 3D physics and nav (tools/cli/tests/determinism_expected.txt,
@@ -512,7 +528,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 200  # a cold-ccache build: cancelled at 90 in 0.81.0
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"

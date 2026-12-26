@@ -18,6 +18,7 @@
 #include "fa/runtime/replication.h"
 #include "fa/scene/networked.h"
 #include "net_call.h"
+#include "script_arena_env.h"
 
 using namespace fa;
 using namespace fa::net;
@@ -485,6 +486,7 @@ bool has(Node& n, const std::string& id) { return n.eval("world.find('" + id + "
 }  // namespace
 
 TEST_CASE("net scripts: a script cannot take the game back while a session runs, and can again after leaving") {
+    ScriptArenaOn arena;  // a sanitizer build leaves the heap that can be copied off
     Rig rig;
     rig.server->eval("game.snapshot('before')");  // asked inside the game: carried out at the end of the frame
     rig.step();

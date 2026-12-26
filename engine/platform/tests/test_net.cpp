@@ -74,6 +74,8 @@ struct World {
         seed[0] = 7;
         identity = NetIdentity::from_seed(seed);
     }
+    // The transports say goodbye as they go, and by then what a test's filter looks at (its locals) is gone.
+    ~World() { net.set_intercept({}); }
     void listen(const UdpConfig& config = {}) {
         std::vector<std::unique_ptr<DatagramSocket>> sockets;
         sockets.push_back(net.open(serverAt));

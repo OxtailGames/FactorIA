@@ -127,12 +127,17 @@ function(fa_embed_files target ns header_name)
     set(out_cpp ${out_dir}/${header_name}.cpp)
     set(out_h   ${out_dir}/${header_name}.h)
     file(MAKE_DIRECTORY ${out_dir})
+    # The list goes through a file: Windows refuses a command line over 32,767 characters, and the docs and templates of
+    # fa_tooling passed that. CONFIGURE writes it only when it changes, so a file added or removed runs the step again.
+    set(out_list ${out_dir}/${header_name}.files.cmake)
+    set(list_text "set(FILES [==[${ARG_FILES}]==])\n")
+    file(CONFIGURE OUTPUT ${out_list} CONTENT "@list_text@" @ONLY)
     add_custom_command(
         OUTPUT ${out_cpp} ${out_h}
         COMMAND ${CMAKE_COMMAND} -DNS=${ns} -DOUT_CPP=${out_cpp} -DOUT_H=${out_h}
-                -DBASE=${ARG_BASE} "-DFILES=${ARG_FILES}"
+                -DBASE=${ARG_BASE} -DLIST=${out_list}
                 -P ${FA_ROOT}/cmake/EmbedFiles.cmake
-        DEPENDS ${ARG_FILES} ${FA_ROOT}/cmake/EmbedFiles.cmake
+        DEPENDS ${ARG_FILES} ${out_list} ${FA_ROOT}/cmake/EmbedFiles.cmake
         COMMENT "Embedding ${header_name}"
         VERBATIM)
     # A custom command whose output is a source of <target> becomes a step of <target>: Ninja then orders it after
