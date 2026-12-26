@@ -673,9 +673,8 @@ bool DockLayout::activate(std::string_view panel, std::string_view file) {
     }
     group->tabs[std::size_t(at)].stamp = ++stamp_;
     const std::uint32_t here = window_of(panel, file);
-    std::erase_if(maximized_, [&](const PanelTab& one) {
-        return !one.is(panel, file) && window_of(one.panel, one.file) == here;
-    });
+    std::erase_if(maximized_,
+                  [&](const PanelTab& one) { return !one.is(panel, file) && window_of(one.panel, one.file) == here; });
     serial_.bump();  // the stamp says which tab of a joined group is in front
     return true;
 }

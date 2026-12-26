@@ -47,8 +47,8 @@ DesktopRect tool_window_place(const DesktopRect& saved, std::string_view monitor
         top = std::min<long long>(top, m.work.y);
         right = std::max(right, static_cast<long long>(m.work.x) + m.work.width);
         bottom = std::max(bottom, static_cast<long long>(m.work.y) + m.work.height);
-        mostUnits = std::min(mostUnits,
-                             kMaxSavedPixels * std::max(m.unitsPerLogical, 0.5f) / std::clamp(m.scale, 0.5f, 8.0f));
+        mostUnits =
+            std::min(mostUnits, kMaxSavedPixels * std::max(m.unitsPerLogical, 0.5f) / std::clamp(m.scale, 0.5f, 8.0f));
     }
     const long long most = static_cast<long long>(mostUnits);
     DesktopRect kept = saved;

@@ -62,9 +62,7 @@ std::string body_key(std::string_view panel, std::string_view file) {
 }
 
 // A panel of this window is alone over it.
-bool alone_here(const DockLayout& layout, std::uint32_t window) {
-    return layout.maximized(window).has_value();
-}
+bool alone_here(const DockLayout& layout, std::uint32_t window) { return layout.maximized(window).has_value(); }
 
 // The panel `step` places from this one in its group, round both ends; only the ones the registry knows.
 std::optional<PanelTab> neighbour(const DockLayout& layout, const PanelRegistry& panels, std::string_view panel,
@@ -135,8 +133,8 @@ void solve(DockState& state, const DockLayout& layout, const PanelRegistry& pane
            const std::string& tabScope, const std::string& panelScope, std::uint32_t window, DockResult& out) {
     const DockMetrics& old = state.metrics;
     if (state.layoutSerial == layout.serial() && state.panelsSerial == panels.serial() && state.window == window &&
-        old.width == m.width &&
-        old.height == m.height && old.scale == m.scale && old.handle == m.handle && old.strip == m.strip)
+        old.width == m.width && old.height == m.height && old.scale == m.scale && old.handle == m.handle &&
+        old.strip == m.strip)
         return;
     state.layoutSerial = layout.serial();
     state.panelsSerial = panels.serial();
