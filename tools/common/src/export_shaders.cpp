@@ -6,6 +6,8 @@
 #include <algorithm>
 
 #include "export_internal.h"
+#include "fa/render/rt_custom.h"
+#include "fa/runtime/project.h"
 #include "fa/tooling/shaders.h"
 #include "fa/tooling/validate.h"
 
@@ -23,6 +25,9 @@ Result<void> convert_shaders(ExportAssets& ea) {
     ShaderCompileOptions options;
     options.setup = ea.setup;
     options.dialects = *dialects;
+    // With ray tracing on in the project, each material's surface() also travels as the compute shader of a ray hit.
+    const auto settings = load_project(generic(ea.project.dir));
+    const bool rays = settings.ok() && settings->rayTracing.enabled;
     for (const std::string& path : materials) {
         auto compiled = compile_material(ea.project.dir.string(), path, options);
         if (!compiled.ok())
@@ -53,6 +58,41 @@ Result<void> convert_shaders(ExportAssets& ea) {
             std::string e;
             if (!write_file(source, twin.dump(), &e)) return err("export: " + e);
             ea.replace("", shipped, source);
+        }
+        // A project with ray tracing also ships the compute shader that runs each material's surface() where a ray hits
+        // it ("<material>.<dialect>.rt.shader"), for the dialects whose players trace rays.
+        if (rays && rt_surface_supported(compiled->material)) {
+            ShaderCompileOptions rt = options;
+            rt.rtSurface = true;
+            std::erase_if(rt.dialects, [](const std::string& d) {
+                return !d.starts_with("metal_") && d != kShaderDialectVulkan;
+            });
+            if (!rt.dialects.empty()) {
+                auto hit = compile_material(ea.project.dir.string(), path, rt);
+                if (!hit.ok())
+                    return err("export: the ray-hit shader of " + path + " cannot be compiled: " + hit.error().message,
+                               hit.error().hint);
+                std::string why;
+                if (!hit->ok) {  // the surface() uses what a hit does not have: its constants, and the player says why
+                    for (const ShaderIssue& e : hit->errors) why += (why.empty() ? "" : "\n") + e.to_string();
+                    ea.report.warnings.push_back("the surface() of " + path +
+                                                 " cannot run at a ray hit, so reflections and per-pixel GI show its "
+                                                 "constants: " +
+                                                 why);
+                }
+                for (const std::string& slang : rt.dialects) {
+                    const Json twin = hit->ok ? hit->twins.at(slang)
+                                              : Json::object({{"format", kShaderTwinFormat},
+                                                              {"slang", slang},
+                                                              {"rtSurface", 0},
+                                                              {"reason", why}});
+                    const std::string shipped = path + "." + slang + render::kRtCustomDialectSuffix + ".shader";
+                    const stdfs::path source = ea.cacheDir / "shaders" / shipped;
+                    std::string e;
+                    if (!write_file(source, twin.dump(), &e)) return err("export: " + e);
+                    ea.replace("", shipped, source);
+                }
+            }
         }
         std::erase(ea.files, compiled->material.shader);  // `materials` is a copy
         ea.project.staged.erase(compiled->material.shader);
