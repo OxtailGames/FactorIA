@@ -574,6 +574,7 @@ private:
     void text_event(const InputEvent& event, InputResult& out);
     void set_event(const InputEvent& event, InputResult& out);
     void release(bool cancelled);
+    void finger_held();  // asks for the context menu under a finger that has been still for long enough
     void retarget_input(std::string_view id);
     void deliver(const InputEvent& event, FieldInput::Kind kind);
     NodeIndex focused_node() const;

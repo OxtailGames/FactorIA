@@ -234,7 +234,8 @@ the id before the node is declared. After an action the window is built once mor
   that of the nearest node above it with `drag` (a row's is its list's, which stays when the row scrolls out).
   `Response::modifiers` says which were held at the click. Dragging data to another part of the window is in
   [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop".
-- The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key and Shift+F10.
+- The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key, Shift+F10 and a finger held
+  still for half a second (`InputSettings::longPressSeconds`); its release then presses nothing.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
   to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`. Shift turns it sideways. `precise` distances
   (a trackpad) keep their fractions.
@@ -296,7 +297,8 @@ composition has to be cancelled.
 
 A `foreign` node is a rectangle another owner draws (the game view, a panel of another toolkit). `feed()` answers
 `{used, host, owner, left}`: `host` with `owner` says the event is for it, `left` that the pointer has just left one.
-There is one keyboard owner, `keyboard_owner()`: the focused foreign node, else the interface. While a foreign owner has
+A foreign node that is off gets no pointer and no key (only the
+release of a key). There is one keyboard owner, `keyboard_owner()`: the focused foreign node, else the interface. While a foreign owner has
 the keyboard only the shortcuts with `Mod` stay (not the editing ones when the owner has `text`). `used` false means the
 host may act on the event too: a press on the empty window, or a key that nothing claimed (the focused node still sees
 it).

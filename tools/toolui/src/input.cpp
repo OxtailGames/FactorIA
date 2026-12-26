@@ -248,7 +248,7 @@ void Ui::begin_input() {
     io.pending.clear();
     io.again = false;
     io.dirty.store(false);
-    io.wakeAt = std::numeric_limits<double>::infinity();
+    io.wakeAt = io.holdAt;  // infinity unless a finger is held still
     io.animating = false;
     io.stringsGeneration = strings_.generation();
     io.frame = frame_;
@@ -456,7 +456,30 @@ void Ui::release(bool cancelled) {
     io.panArea.clear();
     io.barArea.clear();
     pressed_.clear();
+    io.holdAt = std::numeric_limits<double>::infinity();
     io.again = true;
+}
+
+void Ui::finger_held() {
+    InputState& io = *io_;
+    if (!io.captured || io.now < io.holdAt) return;
+    io.holdAt = std::numeric_limits<double>::infinity();
+    const Node* held = io.capture.empty() ? nullptr : find(io.capture);
+    if (!held || !held->enabled) return;
+    for (NodeIndex c = NodeIndex(held - nodes_.data()); c != kNoNode;
+         c = nodes_[c].overlay ? kNoNode : nodes_[c].parent) {
+        if (!nodes_[c].input.context) continue;
+        // As the right button: the release then presses nothing.
+        Response& asked = io.pending[std::string(nodes_[c].id)];
+        asked.context = true;
+        asked.modifiers = io.pressModifiers;
+        note(nodes_[c], "context");
+        io.captureContext = true;
+        io.lastClick.clear();
+        pressed_.clear();
+        io.again = true;
+        return;
+    }
 }
 
 // What was done to `id` and to what it holds was done to another object (edit_retarget()).
@@ -560,7 +583,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         }
     }
     const std::string id = target == kNoNode ? std::string() : std::string(nodes_[target].id);
-    const bool foreign = target != kNoNode && nodes_[target].input.foreign;
+    const bool foreign = target != kNoNode && nodes_[target].input.foreign && nodes_[target].enabled;
     // The window itself is nothing: a press on it is left to whoever is below.
     const bool ours = blocked || target != kNoNode || (hit != kNoNode && hit != 0);
 
@@ -653,6 +676,10 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         pressed_ = id;
         io.again = true;
         const Node& n = nodes_[target];
+        if (io.touch && event.button == PointerButton::Primary && !io.captureContext && !io.panDrag) {
+            io.holdAt = io.now + io.settings.longPressSeconds;
+            io.wakeAt = std::min(io.wakeAt, io.holdAt);
+        }
         if (io.captureContext) {
             for (NodeIndex c = target; c != kNoNode; c = nodes_[c].overlay ? kNoNode : nodes_[c].parent) {
                 if (!nodes_[c].input.context) continue;
@@ -711,6 +738,8 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             return;
         }
         const Node* n = io.capture.empty() ? nullptr : find(io.capture);
+        if (distance(p, io.pressAt) > io.settings.dragThreshold * scale)
+            io.holdAt = std::numeric_limits<double>::infinity();
         if (!io.dragging && !io.panning && distance(p, io.pressAt) > io.settings.dragThreshold * scale) {
             if (n && n->enabled && n->input.dragUp && !n->input.drag && io.button == PointerButton::Primary &&
                 !io.captureContext) {
@@ -768,6 +797,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         return;
     }
     out.used = io.pressUsed;
+    finger_held();  // held long enough, though no frame said so before it was lifted
     if (io.captureForeign) {
         out.host = true;
         out.owner = io.capture;
@@ -880,7 +910,7 @@ void Ui::wheel_event(const InputEvent& event, InputResult& out) {
         return;
     }
     const NodeIndex target = target_of(hit);
-    if (target != kNoNode && nodes_[target].input.foreign) {
+    if (target != kNoNode && nodes_[target].input.foreign && nodes_[target].enabled) {
         out.used = out.host = true;
         out.owner = nodes_[target].id;
         return;
@@ -1130,7 +1160,7 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
     InputState& io = *io_;
     const NodeIndex f = focused_node();
     const Node* n = f == kNoNode ? nullptr : &nodes_[f];
-    const bool foreign = n && n->input.foreign;
+    const bool foreign = n && n->input.foreign && n->enabled;
     if (event.type == EventType::KeyUp && event.key == UiKey::Space && io.spaceHeld) {
         io.spaceHeld = false;
         const std::string to = std::exchange(io.spaceFor, {});
@@ -1148,7 +1178,7 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
         }
     }
     if (event.type == EventType::KeyUp) {
-        if (foreign) {
+        if (n && n->input.foreign) {  // off since the press, or not: the owner hears the release of what it got
             if (event.key == UiKey::Escape && std::exchange(io.escapeTaken, false)) {
                 out.used = true;
                 return;
@@ -1294,7 +1324,7 @@ void Ui::text_event(const InputEvent& event, InputResult& out) {
     InputState& io = *io_;
     const NodeIndex f = focused_node();
     const Node* n = f == kNoNode ? nullptr : &nodes_[f];
-    if (n && n->input.foreign) {
+    if (n && n->input.foreign && n->enabled) {
         out.used = out.host = true;
         out.owner = focus_;
         return;
@@ -1332,7 +1362,7 @@ void Ui::text_event(const InputEvent& event, InputResult& out) {
 void Ui::set_event(const InputEvent& event, InputResult& out) {
     NodeIndex target = target_at(event.x, event.y);
     if (target == kNoNode) return;
-    if (nodes_[target].input.foreign) {
+    if (nodes_[target].input.foreign && nodes_[target].enabled) {
         out.used = out.host = true;
         out.owner = nodes_[target].id;
         return;
@@ -1388,7 +1418,9 @@ Response Ui::response(NodeIndex node) const { return node < count_ ? response(no
 
 std::string Ui::keyboard_owner() const {
     const auto it = retained_.find(focus_);
-    return it != retained_.end() && it->second.foreign && !focus_blocked() ? focus_ : std::string();
+    if (it == retained_.end() || !it->second.foreign || focus_blocked()) return {};
+    const Node* n = find(focus_);
+    return !n || n->enabled ? focus_ : std::string();
 }
 
 bool Ui::focus_visible() const { return io_->focusVisible && !focus_.empty(); }

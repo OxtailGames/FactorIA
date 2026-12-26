@@ -333,6 +333,7 @@ struct InputSettings {
     bool mac = false;
 #endif
     double doubleClickSeconds = 0.5;
+    double longPressSeconds = 0.5;  // a finger held still this long asks for the context menu
     float clickSlop = 4.0f;      // logical units a double click may move
     float dragThreshold = 4.0f;  // logical units before a press becomes a drag
     float wheelStep = 40.0f;     // logical units of one notch of the wheel
