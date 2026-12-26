@@ -142,6 +142,15 @@ public:
     std::uint32_t texture_table_index(gpu::View view) override {
         return view.id < slots ? view.id : gpu::kNoBindlessIndex;
     }
+    std::string refusedLabel;  // buffers whose label starts with it are not made: no memory for them
+    int refusals = 0;
+    gpu::Buffer make_buffer(const gpu::BufferDesc& d) override {
+        if (!refusedLabel.empty() && d.label && std::string_view(d.label).starts_with(refusedLabel)) {
+            ++refusals;
+            return {};
+        }
+        return gpu::RecordingDevice::make_buffer(d);
+    }
 };
 
 struct Rig {
@@ -1055,6 +1064,33 @@ TEST_CASE("rt surfaces: off by default; turning it off frees the geometry") {
     CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 0);
     CHECK(rig.scene.stats().surfaceBytes == 0);
     CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt surfaces: without memory for a buffer the flat kernels run, and it is not asked for every frame") {
+    for (const char* label : {"rt surface geometry", "rt surface records"}) {
+        CAPTURE(std::string(label));
+        Rig rig(true, false, true);
+        REQUIRE(rig.scene.configure(rig.dev, true, 100));
+        rig.scene.set_surfaces(true);
+        rig.table->refusedLabel = label;
+        const std::vector<render::MeshItem> items{rig.item(rig.mesh("a"), {0, 0, 0}, 1)};
+        CHECK(rig.scene.surfaces().readable());
+        rig.frame(items);
+        CHECK_FALSE(rig.scene.surfaces().readable());
+        CHECK(rig.scene.surfaces().over_budget());
+        CHECK(rig.scene.frame_instances().size() == 1);  // the structures are there: the flat kernels trace them
+        rig.frame(items);
+        rig.frame(items);
+        CHECK(rig.table->refusals == 1);
+        // Off and on again asks once more.
+        rig.table->refusedLabel.clear();
+        rig.scene.set_surfaces(false);
+        rig.scene.set_surfaces(true);
+        rig.frame(items);
+        CHECK(rig.scene.surfaces().readable());
+        INFO(joined(rig.dev->errors()));
+        CHECK(rig.dev->errors().empty());
+    }
 }
 
 TEST_CASE("rt surfaces: one copy of a mesh for all its instances, kept while it is traced and freed when it is not") {

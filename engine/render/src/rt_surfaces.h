@@ -83,8 +83,8 @@ public:
     void set_budget_for_test(std::uint64_t bytes) { budget_ = bytes; }
 
     // ---- what a kernel that reads surfaces binds (rt_surface.hlsli / .msli) ------------------------------------------
-    // Can a kernel read them: on, and the device has the texture table.
-    bool readable() const { return device_ && device_->texture_table_supported(); }
+    // Can a kernel read them: on, the device has the texture table, and the buffers could be made.
+    bool readable() const { return device_ && !noMemory_ && device_->texture_table_supported(); }
     // The last record() could not give every part its geometry (the budget, or no buffer): some hits are flat and some
     // cutouts cannot be alpha tested.
     bool over_budget() const { return overBudget_; }
@@ -127,6 +127,7 @@ private:
     void drop_regions();
     bool make_geometry(std::uint64_t words);
     bool ensure_records(std::uint32_t count);
+    void no_memory(std::uint64_t bytes);
     gpu::View buffer_view(gpu::Buffer buffer, int stride, const char* label);
 
     gpu::Device* device_ = nullptr;
@@ -143,6 +144,7 @@ private:
     gpu::View geometryView_{}, recordsView_{};  // destroyed with their buffer
     std::array<gpu::Sampler, 4> samplers_{};
     bool overBudget_ = false;
+    bool noMemory_ = false;  // a buffer was refused: flat until the surfaces are switched off and on again
     bool warnedBudget_ = false, warnedBuffer_ = false, warnedTable_ = false;
 };
 

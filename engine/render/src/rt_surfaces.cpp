@@ -224,6 +224,19 @@ void RtSurfaces::drop_regions() {
     words_.reset(capacity_);
 }
 
+void RtSurfaces::no_memory(std::uint64_t bytes) {
+    noMemory_ = true;
+    overBudget_ = true;
+    if (warnedBuffer_) return;
+    warnedBuffer_ = true;
+    FA_WARN(
+        "render",
+        "Ray tracing scene: the {} KiB buffer of what a ray hit reads could not be made; hits are shaded with flat "
+        "colours. Hint: free graphics memory (smaller textures, fewer meshes), then switch `rayTracing.surfaces` to "
+        "`flat` and back to `full`.",
+        (bytes + 1023) >> 10);
+}
+
 bool RtSurfaces::make_geometry(std::uint64_t words) {
     if (geometryView_.id) device_->destroy_view(geometryView_);
     geometryView_ = {};
@@ -241,13 +254,7 @@ bool RtSurfaces::make_geometry(std::uint64_t words) {
     else {
         if (geometry_.id) device_->destroy_buffer(geometry_);
         geometry_ = {};
-        if (!warnedBuffer_) {
-            warnedBuffer_ = true;
-            FA_WARN("render",
-                    "Ray tracing scene: the {} MiB buffer of the geometry a ray hit reads could not be made; hits are "
-                    "shaded with flat colours.",
-                    (words * 4) >> 20);
-        }
+        no_memory(words * 4);
     }
     drop_regions();
     return capacity_ != 0;
@@ -271,6 +278,7 @@ bool RtSurfaces::ensure_records(std::uint32_t count) {
     if (device_->state(records_) != gpu::ResourceState::Valid) {
         if (records_.id) device_->destroy_buffer(records_);
         records_ = {};
+        no_memory(std::uint64_t(bd.size));
         return false;
     }
     recordsCapacity_ = capacity;
@@ -287,24 +295,21 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
         if (!named.contains(id)) gone.push_back(id);
     std::sort(gone.begin(), gone.end());
     for (std::uint32_t id : gone) forget_blas(id);
-    if (sources.empty()) return;
-    if (!ensure_records(std::uint32_t(sources.size()))) {
-        overBudget_ = true;
-        return;
-    }
+    if (sources.empty() || noMemory_) return;  // not asked again every frame: the flat kernels run (readable())
+    if (!ensure_records(std::uint32_t(sources.size()))) return;
     const std::uint64_t range = device_->limits().maxStorageBufferRange;
     const std::uint64_t most = (range ? std::min(range, budget_) : budget_) / 4;
     const std::uint64_t need = words_needed(sources);
     if (!geometry_.id || (need > capacity_ && capacity_ < most)) {
         std::uint64_t words = kMinGeometryBytes / 4;
         while (words < need + need / 4 && words < most) words *= 2;
-        make_geometry(std::min(words, most));
+        if (!make_geometry(std::min(words, most))) return;
     }
     std::vector<Copy> copies;
-    overBudget_ = geometry_.id == 0;
-    bool fit = geometry_.id != 0;
+    overBudget_ = false;
+    bool fit = true;
     for (const Source& s : sources) fit = fit && acquire(s, copies);
-    if (!fit && geometry_.id) {
+    if (!fit) {
         // The free room is in pieces too small: start over.
         if (need <= capacity_) {
             drop_regions();
@@ -442,6 +447,7 @@ void RtSurfaces::release() {
     recordsView_ = {};
     samplers_ = {};
     overBudget_ = false;
+    noMemory_ = false;
     capacity_ = 0;
     recordsCapacity_ = 0;
     drop_regions();

@@ -170,7 +170,11 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
                     inside = !inside;
                 }
             }
+#ifdef FA_RT_SURFACES
             origin = s.position + (dot(next, s.geomNormal) >= 0.0 ? s.geomNormal : -s.geomNormal) * off;
+#else
+            origin = s.position + next * off;
+#endif
             dir = next;
             continue;
         }

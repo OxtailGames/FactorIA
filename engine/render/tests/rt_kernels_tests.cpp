@@ -22,7 +22,17 @@ TEST_CASE("rt kernels: every kernel has DXIL, SPIR-V with ray query and MSL") {
     REQUIRE(!all_rt_kernels().empty());
     for (const RtKernel& k : all_rt_kernels()) {
         CAPTURE(std::string(k.name));
-        REQUIRE(k.dxil.size() > 64);
+        // A `_full` twin is the source of its flat kernel with the function renamed by a macro.
+        const std::string name(k.name);
+        std::string written = name;
+        if (name.ends_with("_full")) {
+            written = name.substr(0, name.size() - 5);
+            CHECK(k.msl.find("#define " + written + " " + name) != std::string::npos);
+        }
+        CHECK(k.msl.find("kernel void " + written + "(") != std::string::npos);
+        // The blobs of DXC come from CI: a kernel still without them fails here and the rest are looked at.
+        CHECK(k.dxil.size() > 64);
+        if (k.dxil.size() <= 64) continue;
         CHECK(std::memcmp(k.dxil.data(), "DXBC", 4) ==
               0);  // the container DXC wraps DXIL in (with the signature the driver checks)
         const std::string dxilText(reinterpret_cast<const char*>(k.dxil.data()), k.dxil.size());
@@ -47,7 +57,6 @@ TEST_CASE("rt kernels: every kernel has DXIL, SPIR-V with ray query and MSL") {
         const bool traces = !spec || spec->usesTlas;
         CHECK(rayQuery == traces);
 
-        CHECK(k.msl.find("kernel void " + std::string(k.name)) != std::string::npos);
         CHECK((k.msl.find("intersection_query") != std::string::npos) == traces);
         CHECK(k.msl.back() == '\n');
         CHECK(!k.dxcVersion.empty());

@@ -136,7 +136,10 @@ Each kernel that traces has a twin `<name>_full`, the same source compiled with 
 `rt_shadow_local`, `rt_reflect`, `rt_refract`, `rt_gi`, `rt_gi_pixel`, `rt_pathtrace`). `RtEffect` (and `RtGiProbes`) run
 the twin when `RtScene::surfaces().readable()`, with the records, the two buffers and the texture table bound; a backend
 whose driver refuses the twin keeps the flat kernel and says so once. So `surfaces: flat` costs exactly what the kernels
-cost before, and a flat kernel declares none of the new bindings. `rt_bake` (the GPU lightmap bake) has no twin.
+cost before, and a flat kernel declares none of the new bindings. (The deltas of
+normals and tangents of morphed meshes stay in memory under either setting while the scene is traced, up to 24 bytes per vertex
+and target, so that switching to `full` reloads nothing.) When a buffer of the surfaces cannot be made, `readable()` is false from
+then on and the flat kernels run, until the surfaces are switched off and on. `rt_bake` (the GPU lightmap bake) has no twin.
 
 - **One query site.** Apple's GPU compiler service fails on a kernel with a second `intersection_query` of other parameters,
   so each MSL kernel keeps its one: the alpha test is a loop over the candidates of that query (`RT_ALPHA_PROCEED`).

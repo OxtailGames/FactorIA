@@ -210,7 +210,7 @@ std::uint32_t RtScene::skinned_blas(MeshEntry& entry, const MeshAsset& mesh, std
     if (b.state != State::Failed) {
         b.triangles.vertexBuffer = b.positions;
         b.triangles.vertexOffset = 0;
-        b.triangles.vertexStride = b.outStride * sizeof(float);
+        b.triangles.vertexStride = b.outStride * std::uint32_t(sizeof(float));
         b.triangles.vertexCount = b.vertexCount;
         b.triangles.vertexFormat = gpu::VertexFormat::Float3;
         b.triangles.indexBuffer = sm.ib;
