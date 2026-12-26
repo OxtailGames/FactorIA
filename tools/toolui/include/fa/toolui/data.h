@@ -37,6 +37,9 @@ enum class PropType : std::uint8_t {
     MenuItems,
     Numbers,  // a list of 2 to 4 numbers or null (a mixed one), each within min and max
     Tabs,     // Options of tabs: id, name, icon, tooltip, closable, unsaved
+    Color,    // "#RGB", "#RGBA", "#RRGGBB" or "#RRGGBBAA"
+    Gradient,  // as fa::Gradient reads it: [[t, colour], ...]
+    Series,    // of a plot: a list of {"name", "values": [numbers]}
 };
 std::string_view prop_type_name(PropType type);
 

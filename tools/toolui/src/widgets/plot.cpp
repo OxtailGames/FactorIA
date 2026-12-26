@@ -430,4 +430,64 @@ PlotResult plot(Ui& ui, std::string_view key, const PlotProps& props) {
     return out;
 }
 
+namespace {
+
+// The series of a tree from data, read once for each value of them.
+struct DataPlot {
+    DataSeen seen;
+    std::uint64_t revision = 0;
+    std::vector<std::vector<float>> values;
+    std::vector<Text> names;
+    std::optional<PlotRange> selection;
+};
+
+void declare_plot(DataNode& node) {
+    DataPlot& held = node.ui.state_while_declared<DataPlot>(node.ui.child_id(node.key));
+    if (node.changed(held.seen, "series")) {
+        held.values.clear();
+        held.names.clear();
+        ++held.revision;
+        const auto it = node.props.find("series");
+        if (it != node.props.end() && it->is_array()) {
+            for (const Json& entry : *it) {
+                held.names.push_back(widget::text_value(entry, "name"));
+                std::vector<float>& values = held.values.emplace_back();
+                for (const Json& v : entry.at("values"))
+                    values.push_back(float(std::clamp(v.get<double>(), -1e30, 1e30)));
+                node.ui.note_work(values.size());
+            }
+        }
+    }
+    std::vector<PlotSeries> series;
+    for (std::size_t i = 0; i < held.values.size(); ++i) series.push_back({held.names[i], held.values[i]});
+    PlotProps props;
+    widget::common_from_data(props, node);
+    props.name = node.name;
+    props.series = series;
+    props.revision = held.revision;
+    constexpr std::array<PlotKind, 3> kKinds{PlotKind::Line, PlotKind::Bars, PlotKind::Stacked};
+    props.kind = kKinds[std::size_t(widget::choice_prop(node.props, "style", "line|bars|stacked", 0))];
+    props.unit = widget::text_prop(node.props, "unit");
+    const float none = std::numeric_limits<float>::quiet_NaN();
+    props.min = float(widget::number_prop(node.props, "min", none));
+    props.max = float(widget::number_prop(node.props, "max", none));
+    props.budget = float(widget::number_prop(node.props, "budget", none));
+    props.selection = held.selection;
+    held.selection = plot(node.ui, node.key, props).selection;
+}
+
+}  // namespace
+
+void register_plot_kinds(KindTable& table) {
+    table.add(widget::widget_kind(
+        "plot", Role::Group, false,
+        {{"series", PropType::Series, 0, 0, "", "", "What it draws: a list of {\"name\", \"values\": [numbers]}."},
+         {"style", PropType::Enum, 0, 0, "line|bars|stacked", "\"line\"", "Lines, stacked bars or stacked areas."},
+         {"unit", PropType::String, 0, 0, "", "", "Written after the values."},
+         {"min", PropType::Number, -1e30, 1e30, "", "", "The bottom of the axis; 0 or the smallest value."},
+         {"max", PropType::Number, -1e30, 1e30, "", "", "The top of the axis; the largest value."},
+         {"budget", PropType::Number, -1e30, 1e30, "", "", "A line across at this value."}},
+        "A plot of samples, with the value under the cursor and a selected range.", declare_plot));
+}
+
 }  // namespace fa::toolui

@@ -1,5 +1,8 @@
 // The tree from data: the property tables of the kinds of the core, their validation and the build (docs/design/TOOLUI.md,
 // "A tree from data").
+#include "fa/scene/curve.h"
+#include "fa/toolui/widgets/pickers.h"
+#include "fa/toolui/widgets/plot.h"
 #include "fa/toolui/data.h"
 
 #include <algorithm>
@@ -17,6 +20,7 @@ namespace fa::toolui {
 namespace {
 
 constexpr double kMaxSize = 100000.0;  // logical units
+constexpr std::size_t kMaxDataSamples = 20000;  // of a series of a plot
 constexpr std::size_t kMaxLanguages = 32;
 
 constexpr std::array<PropSpec, 14> kCommonProps{{
@@ -288,6 +292,30 @@ std::optional<Problem> check_choices(const Json& value, const std::string& name,
     return std::nullopt;
 }
 
+// The series of a plot in a tree from data.
+std::optional<Problem> check_series(const Json& value, const std::string& name) {
+    const std::string hint = "Write [{\"name\": \"CPU\", \"values\": [1.5, 2]}].";
+    if (!value.is_array() || value.size() > kMaxPlotSeries)
+        return Problem{"'" + name + "' must be a list of at most " + std::to_string(kMaxPlotSeries) + " series", hint};
+    for (const Json& item : value) {
+        const Json* values = item.is_object() ? member(item, "values") : nullptr;
+        if (!values || !values->is_array() || values->size() > kMaxDataSamples)
+            return Problem{"a series of '" + name + "' must have \"values\", a list of at most " +
+                               std::to_string(kMaxDataSamples) + " numbers",
+                           hint};
+        for (const auto& field : item.items()) {
+            if (field.key() == "name") {
+                if (auto problem = check_text(field.value(), "name")) return problem;
+            } else if (field.key() != "values") {
+                return Problem{"a series of '" + name + "' has no key '" + clipped(field.key(), 64) + "'", hint};
+            }
+        }
+        for (const Json& v : *values)
+            if (!v.is_number()) return Problem{"a value of '" + name + "' is not a number", hint};
+    }
+    return std::nullopt;
+}
+
 constexpr std::size_t kMaxDataMenuItems = 2000;
 constexpr int kMaxDataMenuDepth = 8;
 
@@ -421,6 +449,20 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
             }
             break;
         }
+        case PropType::Color: {
+            if (!value.is_string()) return wrong_type("a colour such as \"#FF8800\"");
+            const std::string& written = value.get_ref<const std::string&>();
+            if (!color_from_hex(written))
+                return Problem{"'" + name + "' is '" + clipped(written, 64) + "', which is not a colour",
+                               "Write it in hex: #RGB, #RGBA, #RRGGBB or #RRGGBBAA."};
+            break;
+        }
+        case PropType::Gradient: {
+            const Result<Gradient> gradient = Gradient::parse(value, name);
+            if (!gradient.ok()) return Problem{gradient.error().message, gradient.error().hint};
+            break;
+        }
+        case PropType::Series: return check_series(value, name);
         case PropType::Number:
         case PropType::Integer: {
             if (!value.is_number()) return wrong_type("a number");
@@ -469,7 +511,8 @@ struct Builder {
     // As check_value. A list may be long: in a tree with a revision it is gone through only when that changes.
     std::optional<Problem> check(const PropSpec& property, const Json& value, const std::string& key) {
         if (property.type != PropType::Choices && property.type != PropType::Options &&
-            property.type != PropType::Rows && property.type != PropType::MenuItems)
+            property.type != PropType::Rows && property.type != PropType::MenuItems &&
+            property.type != PropType::Series)
             return check_value(property, value);
         CheckedLists::One* held = nullptr;
         if (revision != 0) {
@@ -631,9 +674,9 @@ struct Builder {
 }  // namespace
 
 std::string_view prop_type_name(PropType type) {
-    constexpr std::array<std::string_view, 15> kNames{"bool", "number",   "integer",   "string",  "text",
-                                                      "enum", "space",    "choices",   "options", "rows",
-                                                      "icon", "shortcut", "menuItems", "numbers", "tabs"};
+    constexpr std::array<std::string_view, 18> kNames{"bool",   "number",   "integer",  "string",    "text",    "enum",
+                                                      "space",  "choices",  "options",  "rows",      "icon",    "shortcut",
+                                                      "menuItems", "numbers", "tabs", "color",     "gradient", "series"};
     return kNames[std::size_t(type)];
 }
 

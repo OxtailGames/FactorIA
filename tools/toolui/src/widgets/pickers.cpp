@@ -798,4 +798,53 @@ NodeDesc pad_desc(const Text& name, float height) {
 
 }  // namespace widget
 
+namespace {
+
+void declare_color_field(DataNode& node) {
+    ColorFieldProps props;
+    widget::common_from_data(props, node);
+    props.name = node.name;
+    props.alpha = widget::bool_prop(node.props, "alpha", true);
+    props.hdr = widget::bool_prop(node.props, "hdr", false);
+    const std::optional<HexColor> given = color_from_hex(widget::text_prop(node.props, "value"));
+    const std::string hex = color_to_hex(given ? given->color : Color::white(), true);
+    std::string& kept = widget::data_value(node.ui, node.ui.child_id(node.key), hex);
+    const std::optional<HexColor> now = color_from_hex(kept);
+    props.value = now ? now->color : Color::white();
+    const ColorFieldResult result = color_field(node.ui, node.key, props);
+    // As typed while nothing changes it: a value over 1 does not fit in hex.
+    if (result.changed) kept = color_to_hex(result.value, true);
+}
+
+void declare_gradient_editor(DataNode& node) {
+    GradientEditorProps props;
+    widget::common_from_data(props, node);
+    props.name = node.name;
+    Gradient given{{{0.0f, Color{0.0f, 0.0f, 0.0f, 1.0f}}, {1.0f, Color::white()}}};
+    const auto it = node.props.find("value");
+    if (it != node.props.end()) {
+        const Result<Gradient> parsed = Gradient::parse(*it, "value");
+        if (parsed.ok()) given = parsed.value();
+    }
+    Gradient& kept = widget::data_value(node.ui, node.ui.child_id(node.key), given);
+    props.value = kept;
+    const GradientEditorResult result = gradient_editor(node.ui, node.key, props);
+    if (result.changed) kept = result.value;
+}
+
+}  // namespace
+
+void register_pickers_kinds(KindTable& table) {
+    table.add(widget::widget_kind(
+        "colorField", Role::ComboBox, false,
+        {{"value", PropType::Color, 0, 0, "", "\"#FFFFFF\"", "The colour, in hex."},
+         {"alpha", PropType::Bool, 0, 0, "", "true", "false: it has no transparency."},
+         {"hdr", PropType::Bool, 0, 0, "", "false", "Brighter than white, in stops."}},
+        "A colour, with a picker that opens under it.", declare_color_field));
+    table.add(widget::widget_kind(
+        "gradientEditor", Role::Group, false,
+        {{"value", PropType::Gradient, 0, 0, "", "black to white", "The keys, [[t, colour], ...], t from 0 to 1."}},
+        "The stops of colour and of alpha of a gradient.", declare_gradient_editor));
+}
+
 }  // namespace fa::toolui
