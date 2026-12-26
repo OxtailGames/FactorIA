@@ -19,6 +19,7 @@ struct TypeInfo;
 enum class XrSpace : std::int32_t { Floor, Stage, Local };
 // How the uiDistance panel reaches a headset.
 enum class XrUiLayer : std::int32_t { Auto, Off };
+enum class XrBackground : std::int32_t { Scene, Passthrough };
 
 // See the doc strings in xr_origin.cpp (they are the documentation AIs read).
 struct XROrigin {
@@ -31,6 +32,10 @@ struct XROrigin {
     float uiDistance = 0.0f;
     XrUiLayer uiLayer = XrUiLayer::Auto;
     bool screenEffects = false;
+    XrBackground background = XrBackground::Scene;
+    bool realOcclusion = true;
+    bool realOcclusionHands = true;
+    bool lightEstimation = false;
 };
 
 enum class XrTrack : std::int32_t { LeftHand, RightHand, Gaze };

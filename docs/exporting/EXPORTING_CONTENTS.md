@@ -83,7 +83,7 @@ key must never end up in the assets of an APK.
 Textures are the one thing an export changes instead of copying (import settings `compression` and `atlas` in
 `assets.json`; [ASSETS.md](../assets/ASSETS_IMPORT.md#textures) has the details):
 
-- **Android and iOS exports** compress every PNG to a GPU-ready KTX2 file (UASTC, Basis Universal): the export ships
+- **Android, iOS and visionOS exports** compress every PNG to a GPU-ready KTX2 file (UASTC, Basis Universal): the export ships
   `assets/hero.png.ktx2` in place of `assets/hero.png`, and the game, which keeps asking for `assets/hero.png`, loads the
   twin and uploads it to ASTC, ETC2 or BC7 depending on the device, falling back to RGBA8 when needed. Video memory
   for textures drops to a quarter. **Desktop exports** ship PNGs (set `"compression": "uastc"` in

@@ -54,7 +54,7 @@ struct Control {
     void (*reset)();
     // "headset" (1: connected), "auto" (1: the session states follow the calls on their own), "apiMinor" (0 or 1),
     // "rejectApi11", "runtimeApiMajor", "negotiate" (the XrResult of the negotiation), "interfaceVersion",
-    // "stage" (1: has a STAGE space), "additive" (1: only the additive blend mode), "mono" (1: no stereo view),
+    // "stage" (1: has a STAGE space), "additive" (1: only the additive blend mode), "alpha" (1: alpha blending too), "mono" (1: no stereo view),
     // "loaderInit" (1: xrGetInstanceProcAddr gives xrInitializeLoaderKHR, as an Android runtime does),
     // "tracked" (0: poses valid but not tracked), "badPose" (1: poses that are not numbers), "eyeWidth" and
     // "eyeHeight" (1440 x 1600: the recommended image of an eye; the largest is twice it), "vulkanMinMinor".

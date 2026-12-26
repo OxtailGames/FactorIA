@@ -103,7 +103,7 @@ Entity best(const Frame& frame, const std::vector<Entity>& all, Entity grabber, 
                 if (score < reachScore) reach = e, reachScore = score;
             }
         }
-        if (g.distance > 0.0f && (what ? what->farGrab : true) && !climbs(world, e)) {
+        if (hand.far && g.distance > 0.0f && (what ? what->farGrab : true) && !climbs(world, e)) {
             const Vec3 to = centre - hand.rayOrigin;
             const float d = length(to), r = radius_of(world, e);
             if (d > g.distance + r || d < 1e-4f || d > uiLimit) continue;

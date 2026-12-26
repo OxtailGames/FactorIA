@@ -565,6 +565,8 @@ Image RecordingDevice::import_image(const ImageImport& in) {
     const bool depth = pixel_format_caps(in.format).depth;
     info.usage.colorAttachment = !depth;
     info.usage.depthStencilAttachment = depth;
+    info.type = in.layers > 1 ? ImageType::Array : ImageType::Tex2d;
+    info.slices = in.layers;
     info.width = in.width;
     info.height = in.height;
     info.format = in.format;

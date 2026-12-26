@@ -58,6 +58,7 @@ public:
 };
 
 // One per renderer: it may serve one session after another.
+// In a browser there is no OpenXR runtime to serve, so it is null.
 std::shared_ptr<XrGraphics> make_xr_graphics(XrApi api);
 
 }  // namespace fa::render

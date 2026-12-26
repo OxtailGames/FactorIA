@@ -383,31 +383,31 @@ vec2 fa_xm_origin(int k) {
     return vec2(fa_ct_a.z, y);
 }
 
-vec3 fa_xm_texel(vec2 size, vec2 origin, vec2 p) {
+vec4 fa_xm_texel(vec2 size, vec2 origin, vec2 p) {
     vec2 q = clamp(p, vec2(0.0), size - 1.0);
-    return texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), ivec2(origin + q), 0).rgb;
+    return texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), ivec2(origin + q), 0);
 }
 
 // Level k at uv (0..1 over the camera's rectangle in image rows), bilinear.
-vec3 fa_xm_level(int k, vec2 uv) {
+vec4 fa_xm_level(int k, vec2 uv) {
     vec2 size = fa_xm_size(k);
     vec2 origin = fa_xm_origin(k);
     vec2 p = uv * size - 0.5;
     vec2 f = fract(p);
     vec2 b = floor(p);
-    vec3 a0 = fa_xm_texel(size, origin, b);
-    vec3 a1 = fa_xm_texel(size, origin, b + vec2(1.0, 0.0));
-    vec3 a2 = fa_xm_texel(size, origin, b + vec2(0.0, 1.0));
-    vec3 a3 = fa_xm_texel(size, origin, b + vec2(1.0, 1.0));
+    vec4 a0 = fa_xm_texel(size, origin, b);
+    vec4 a1 = fa_xm_texel(size, origin, b + vec2(1.0, 0.0));
+    vec4 a2 = fa_xm_texel(size, origin, b + vec2(0.0, 1.0));
+    vec4 a3 = fa_xm_texel(size, origin, b + vec2(1.0, 1.0));
     return mix(mix(a0, a1, f.x), mix(a2, a3, f.x), f.y);
 }
 
 // The atlas at uv, `lod` levels down (a fraction blends the two levels around it).
-vec3 fa_xm_sample(vec2 uv, float lod) {
+vec4 fa_xm_sample(vec2 uv, float lod) {
     float top = max(fa_tr_b.w - 1.0, 0.0);
     float l = clamp(lod, 0.0, top);
     int k0 = int(floor(l));
-    vec3 c = fa_xm_level(k0, uv);
+    vec4 c = fa_xm_level(k0, uv);
     float fr = l - float(k0);
     if (fr > 0.001 && float(k0) < top) { c = mix(c, fa_xm_level(k0 + 1, uv), fr); }
     return c;
@@ -418,6 +418,8 @@ vec3 fa_xm_sample(vec2 uv, float lod) {
 // top let through (FaLayers.base_scale), `tr` the transmission (already times 1 - metallic). When no atlas is bound (fa_tr_a.w = 2)
 // `blend` gets the share of the picture behind the draw lets through, for the caller to turn into a plain alpha blend (the glass keeps
 // its reflections and darkens what is behind; no refraction). With fa_tr_a.w = 3 the atlas's level 0 holds the ray traced translucency (see below).
+// With fa_tr_a.w = 1.25 the eye of a headset sees the real world (M124): the atlas's alpha says where the scene is behind, and `blend` gets the
+// share that goes through to the real world, so the glass covers it no more than a plain blend does.
 vec3 fa_transmitted(in Surface s, vec3 n, vec3 v, float roughness, vec3 f0, float f90, float keep, float tr, inout float blend) {
     float ndv = max(dot(n, v), 1e-4);
     vec2 ab = fa_env_brdf(roughness, ndv);
@@ -476,6 +478,10 @@ vec3 fa_transmitted(in Surface s, vec3 n, vec3 v, float roughness, vec3 f0, floa
         }
     }
     float lod = clamp(roughness, 0.0, 1.0) * clamp(2.0 * s.ior - 2.0, 0.0, 1.0) * max(fa_tr_b.w - 1.0, 0.0);
-    return through * fa_xm_sample(clamp(uv, vec2(0.0), vec2(1.0)), lod);
+    vec4 seen = fa_xm_sample(clamp(uv, vec2(0.0), vec2(1.0)), lod);
+    if (fa_tr_a.w > 1.1 && fa_tr_a.w < 1.5) {
+        blend = clamp(dot(through, vec3(1.0 / 3.0)) * (1.0 - clamp(seen.a, 0.0, 1.0)), 0.0, 0.98);
+    }
+    return through * seen.rgb;
 }
 @end

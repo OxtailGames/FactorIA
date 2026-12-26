@@ -1,8 +1,8 @@
-// Private to fa_render: the GLSL source text of the built-in shaders that the generated headers keep compressed.
+// Private to fa_render: the source text of the built-in shaders that the generated headers keep compressed.
 //
 // tools/shaders/compile_shaders.sh runs sokol-shdc and then tools/shaders/shader_pack over every generated header
-// (docs/design/ARCHITECTURE_RENDERING.md, "Embedded shader text"). The GLSL ES 3.00 sources (and the desktop GL ones) are
-// spirv-cross output, 1.4 MB of repeating text in the web and Android players, so the header holds each one as a zstd frame
+// (docs/design/ARCHITECTURE_RENDERING.md, "Embedded shader text"). The GLSL, HLSL and MSL sources are spirv-cross
+// output, megabytes of repeating text, so the header holds each one as a zstd frame
 // (fa/core/compress.h, the engine's own codec) and the generated `<name>_shader_desc()` asks for the text here. The text is
 // decoded the first time a shader is made and kept for the life of the process: the sg_shader_desc the header caches keeps a
 // pointer to it, and a later sg_make_shader (a lost context, another device) reads the same bytes. What the GPU driver

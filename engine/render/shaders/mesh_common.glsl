@@ -787,6 +787,7 @@ void main() {
 // surface() to know what to discard); the main fragment shader includes fa_fs_head, fa_fs_light (the lights, the shadow and
 // the sky), the snippet and fa_fs_rest, so the snippet's light(), ambient() and lighting() see the lights.
 @block fa_fs_head
+float fa_water_see = 0.0;  // Water over the real world (water3d.glsl): the share of it that shows through this fragment
 layout(binding=0) uniform texture2D fa_tex;             // base color
 layout(binding=1) uniform texture2D fa_shadow_tex;
 layout(binding=2) uniform texture2D fa_normal_tex;      // tangent-space normal map
@@ -1962,6 +1963,7 @@ void main() {
 #endif
         }
     }
+    fa_tr_blend = max(fa_tr_blend, min(fa_water_see, 0.98));
     if (fa_tr_blend > 0.0) {
         // A plain blend where the picture behind is not available: the surface covers it by 1 - the share that passes through.
         result /= 1.0 - fa_tr_blend;
