@@ -52,7 +52,7 @@ passes are fragment shaders, on every backend.
 | Field | Default | Meaning |
 |---|---|---|
 | `ssgiEnabled` | `false` | switches the effect on |
-| `ssgiQuality` | `medium` | slices x steps of the search: `low` 1 x 8, `medium` 2 x 8, `high` 3 x 10 at half the resolution of the camera's rectangle; `ultra` 3 x 12 at full resolution. Phones, the web and GLES3 stop at `medium` |
+| `ssgiQuality` | `medium` | slices x steps of the search: `low` 1 x 8, `medium` 2 x 7, `high` 3 x 8 at half the resolution of the camera's rectangle; `ultra` 2 x 9 at full resolution. Phones, the web and GLES3 stop at `medium` |
 | `ssgiIntensity` | `1` | 0..4: the strength of the bounce; 1 is the physical value, 0 draws nothing (no pass, no prepass) |
 | `ssgiRadius` | `2` | world units: how far from a point the surfaces that light it are searched (0.01..50) |
 | `ssgiThickness` | `0.5` | world units a surface seen on the screen is taken to be thick (0.01..10) |
@@ -63,7 +63,8 @@ Graphics presets turn it off on `low` and cap `ssgiQuality` at `low` on `medium`
 ### What it computes
 
 - **The search.** For every pixel of an opaque mesh, a few directions on the screen are marched through the depth of the prepass (the
-  horizon search of GTAO with a mask of covered sectors). It gives the light that arrives from the surfaces found within the radius,
+  horizon search of GTAO with a mask of covered sectors), far steps through copies of the depth and the colour at half and a quarter of
+  the resolution. It gives the light that arrives from the surfaces found within the radius,
   `E`, and the share `c` of the cosine-weighted hemisphere they cover. The colour of a surface is read from this frame's opaque
   picture (the main pass is split: opaque meshes and sky, the effect, then the rest), so emissive and lit surfaces count, and
   transparent surfaces, particles and the HUD neither give nor take light. One sample is capped at 32 (a firefly guard). A surface
@@ -83,21 +84,22 @@ Graphics presets turn it off on `low` and cap `ssgiQuality` at `low` on `medium`
 
 ### Cost and limits of `ssgi`
 
-Per camera, counted by `render.frame_graph` and timed by `render.stats` (`<camera>/ssgi-trace`, `ssgi-temporal`, `ssgi-blur-h`,
-`ssgi-blur-v`, `ssgi-upsample`, after a `game-opaque` pass), with the `prepass`, the `gbuffer` pass and the velocity image the
+Per camera, counted by `render.frame_graph` and timed by `render.stats` (`<camera>/ssgi-levels-1`, `ssgi-levels-2`, `ssgi-trace`,
+`ssgi-temporal`, `ssgi-blur-h`, `ssgi-blur-v`, `ssgi-upsample`, after a `game-opaque` pass), with the `prepass`, the `gbuffer` pass and the velocity image the
 effect asks for. A camera without it declares no pass, makes no image and builds no shader, and its frame is the same bytes.
 
 | Camera rectangle 1280x720 | History (kept) | Temporary (RGBA16F) |
 |---|---|---|
-| `low`, `medium`, `high` (640x360) | 7.4 MB | 3 x 1.8 MB and one of 7.4 MB |
-| `ultra` (1280x720) | 29.5 MB | 4 x 7.4 MB |
+| `low`, `medium`, `high` (640x360) | 7.4 MB | 3 x 1.8 MB, one of 7.4 MB and 4.6 MB of smaller copies |
+| `ultra` (1280x720) | 29.5 MB | 4 x 7.4 MB and 4.6 MB of smaller copies |
 
 Plus the G-buffer (two RGBA8 images, 7.4 MB) and the velocity image (3.7 MB), shared with whatever else asks for them. All
 histories together take at most 384 MB; a camera that does not fit renders without the effect and the log says so.
 
-It is the most expensive of the screen-space effects. Measured on an Apple M5 at 1920x1080 (Metal, a small scene, the frame with the
-effect minus the frame without it, prepass included): `low` 7 ms, `medium` 9 ms, `high` 12 ms, `ultra` 38 ms; `ssaoEnabled` alone
-measured 4.6 ms the same way. Use `ultra` for stills and fast desktop GPUs.
+Measured on an Apple M5 at 1920x1080 (Metal, a small scene, the frame with the effect minus the frame without it): `low` 3.3 ms,
+`medium` 4.4 ms, `high` 5.8 ms, `ultra` 16 ms; `ssaoEnabled` alone measured 3.5 to 4.7 ms the same way. About 0.8 ms of each is drawing
+the opaque meshes again for the prepass, the G-buffer and the velocity image, which every effect that asks for those images shares.
+`ultra` costs about three times `high`: use it for stills and fast desktop GPUs.
 
 - **Only the screen.** What is off screen, hidden behind something or behind the camera gives no light, so the bounce changes as the
   view turns. A wall seen at a steep angle is sampled coarsely: far contributions come out somewhat weaker than the geometry says

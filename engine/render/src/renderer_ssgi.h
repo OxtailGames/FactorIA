@@ -3,12 +3,13 @@
 // reads the prepass of its camera (depth and normals), the thin G-buffer (albedo, metalness) and the velocity image. The passes of one camera,
 // all full-screen triangles (shaders/ssgi.glsl):
 //
+//   ssgi-levels-1/-2 depth, normal and colour at half and at a quarter of the camera's resolution, for the far steps of the march
 //   ssgi-trace       the march over the depth image, at half the camera's resolution (full for the ultra quality)
 //   ssgi-temporal    accumulation over frames into the camera's history
 //   ssgi-blur-h/-v   edge-aware blur
 //   ssgi-upsample    the change of the picture, at the camera's resolution
 //
-// and two draws inside the main pass (draw_apply) that add and subtract it. A frame without the effect declares no pass, makes no image and
+// and one draw inside the main pass (draw_apply) that adds it (two on an 8-bit target: one adds, one subtracts). A frame without the effect declares no pass, makes no image and
 // builds no shader. Each camera (and each eye of a headset) keeps its own history; a capture that renders outside the game's frames reads it
 // and leaves it alone.
 #pragma once
@@ -71,7 +72,7 @@ struct SsgiApply {
 
 class Ssgi {
 public:
-    enum class Prog { Trace, Temporal, Blur, Upsample, ApplyAdd, ApplySubtract, Count };
+    enum class Prog { Levels, Trace, Temporal, Blur, Upsample, ApplyAdd, ApplySubtract, Count };
 
     Ssgi() = default;
     Ssgi(const Ssgi&) = delete;
@@ -82,7 +83,7 @@ public:
     // first pass is declared and only then: the caller declares there the pass that draws what the trace reads.
     int add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, const SsgiSettings& s, const SsgiFrame& f,
                    int* drawCalls, const std::string& job, SsgiApply* out, const std::function<void()>& before);
-    // Inside the main pass, over the camera's viewport: adds the positive part of the change and subtracts the negative one.
+    // Inside the main pass, over the camera's viewport: adds the change (on an 8-bit target its positive part, then subtracts the rest).
     void draw_apply(gpu::CommandList& list, Gpu& gpu, const SsgiApply& apply, gpu::View delta, float glFlip,
                     const TargetFormat& format, int* drawCalls);
 
@@ -120,7 +121,7 @@ private:
     void destroy(Slot& slot);
 
     gpu::Device* device_ = nullptr;
-    gpu::Shader shaders_[5]{};
+    gpu::Shader shaders_[6]{};
     std::vector<PipelineEntry> pipelines_;
     std::map<std::uint64_t, std::shared_ptr<Slot>> slots_;
     int state_ = 0;  // 0 = shaders not made yet, 1 = ready, -1 = failed (logged)

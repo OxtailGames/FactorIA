@@ -37,34 +37,45 @@ constexpr float kMaxHistory = 32.0f;  // frames
 constexpr float kDepthTolerance = 0.05f;  // of the depth: how far a history texel may be from where the surface was
 constexpr float kPlaneTolerance = 0.02f;  // of the depth: the blur and the upsample
 constexpr int kPhases = 8;                // the noise pattern repeats after this many frames
+// From how many pixels away the march reads the half and the quarter level (a march at half resolution starts at the half one).
+constexpr float kHalfReach[2] = {0.0f, 32.0f};
+constexpr float kFullReach[2] = {12.0f, 48.0f};
 constexpr std::uint64_t kBudgetBytes = 384ull << 20;  // every camera's history together
 constexpr gpu::PixelFormat kFormat = gpu::PixelFormat::Rgba16F;
 
 struct QualityInfo {
     int scale, slices, steps;
 };
-// Low: half resolution, 1 slice x 8 steps. Medium: 2 x 8. High: 3 x 10. Ultra: full resolution, 3 x 12.
+// Low: half resolution, 1 slice x 8 steps. Medium: 2 x 7. High: 3 x 8. Ultra: full resolution, 2 x 9.
 QualityInfo quality_info(int quality) {
     switch (std::clamp(quality, 0, 3)) {
         case 0: return {2, 1, 8};
-        case 1: return {2, 2, 8};
-        case 2: return {2, 3, 10};
-        default: return {1, 3, 12};
+        case 1: return {2, 2, 7};
+        case 2: return {2, 3, 8};
+        default: return {1, 2, 9};
     }
 }
 
-// One full-screen triangle into `pd` with the textures at their slots of ssgi.glsl and the fragment uniform block.
+// One full-screen triangle into `pd` with the textures at their slots of ssgi.glsl and the fragment uniform block. The temporal pass also
+// takes its linear sampler; the upsample its vertex stage's sampler and uniform block (`sky`).
 void draw(gpu::CommandList& list, Gpu& gpu, gpu::Pipeline pipe, const PassDesc& pd,
-          std::initializer_list<std::pair<int, gpu::View>> views, int ub, const void* data, std::size_t size) {
+          std::initializer_list<std::pair<int, gpu::View>> views, int ub, const void* data, std::size_t size,
+          bool linear = false, const ssgi_ssgi_upsample_vs_params_t* sky = nullptr) {
     list.begin_pass(pd);
     list.set_pipeline(pipe);
     gpu::Bindings b;
     b.vertexBuffers[0] = gpu.fullscreen_triangle();
     for (const auto& v : views) b.views[v.first] = v.second;
     b.samplers[SMP_ssgi_smp] = gpu.sampler(SamplerKind::Nearest);
+    if (linear) b.samplers[SMP_ssgi_smp_lin] = gpu.sampler(SamplerKind::LinearClamp);
+    if (sky) b.samplers[SMP_ssgi_smp_vs] = gpu.sampler(SamplerKind::Nearest);
     list.set_bindings(b);
-    const ssgi_ssgi_vs_params_t vs{{gpu.is_gl() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
-    list.set_uniforms(UB_ssgi_ssgi_vs_params, gpu::Range{&vs, sizeof(vs)});
+    if (sky) {
+        list.set_uniforms(UB_ssgi_ssgi_upsample_vs_params, gpu::Range{sky, sizeof(*sky)});
+    } else {
+        const ssgi_ssgi_vs_params_t vs{{gpu.is_gl() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}};
+        list.set_uniforms(UB_ssgi_ssgi_vs_params, gpu::Range{&vs, sizeof(vs)});
+    }
     list.set_uniforms(ub, gpu::Range{data, size});
     list.draw(0, 3, 1);
     list.end_pass();
@@ -111,11 +122,12 @@ bool Ssgi::ready(Gpu& gpu) {
     const gpu::PixelFormatCaps caps = dev.pixel_format_caps(kFormat);
     bool ok = caps.render && caps.blend;
     if (ok) {
-        shaders_[0] = make_shader(dev, gpu::generated_shader_desc(dev, ssgi_trace_shader_desc), "ssgi_trace");
-        shaders_[1] = make_shader(dev, gpu::generated_shader_desc(dev, ssgi_temporal_shader_desc), "ssgi_temporal");
-        shaders_[2] = make_shader(dev, gpu::generated_shader_desc(dev, ssgi_blur_shader_desc), "ssgi_blur");
-        shaders_[3] = make_shader(dev, gpu::generated_shader_desc(dev, ssgi_upsample_shader_desc), "ssgi_upsample");
-        shaders_[4] = make_shader(dev, gpu::generated_shader_desc(dev, ssgi_apply_shader_desc), "ssgi_apply");
+        const std::pair<const sg_shader_desc* (*)(sg_backend), const char*> kShaders[6] = {
+            {ssgi_levels_shader_desc, "ssgi_levels"},     {ssgi_trace_shader_desc, "ssgi_trace"},
+            {ssgi_temporal_shader_desc, "ssgi_temporal"}, {ssgi_blur_shader_desc, "ssgi_blur"},
+            {ssgi_upsample_shader_desc, "ssgi_upsample"}, {ssgi_apply_shader_desc, "ssgi_apply"}};
+        for (int i = 0; i < 6; ++i)
+            shaders_[i] = make_shader(dev, gpu::generated_shader_desc(dev, kShaders[i].first), kShaders[i].second);
         for (gpu::Shader sh : shaders_) ok = ok && dev.state(sh) == gpu::ResourceState::Valid;
     }
     if (!ok) {
@@ -138,10 +150,10 @@ gpu::Pipeline Ssgi::pipeline(Prog prog, const TargetFormat& format) {
     for (const PipelineEntry& e : pipelines_)
         if (e.prog == prog && e.format == format) return e.pipeline;
     if (state_ <= 0 || !device_) return {};
-    static constexpr const char* kLabels[] = {"ssgi-trace",    "ssgi-temporal",  "ssgi-blur",
+    static constexpr const char* kLabels[] = {"ssgi-levels",   "ssgi-trace",     "ssgi-temporal",      "ssgi-blur",
                                               "ssgi-upsample", "ssgi-apply-add", "ssgi-apply-subtract"};
     const bool apply = prog == Prog::ApplyAdd || prog == Prog::ApplySubtract;
-    const gpu::Shader shader = shaders_[apply ? 4 : int(prog)];
+    const gpu::Shader shader = shaders_[apply ? 5 : int(prog)];
     gpu::Pipeline p;
     if (apply) {
         gpu::PipelineDesc d{};
@@ -312,6 +324,12 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
     const ResourceId tmpRes = transient("ssgi-tmp", w, h);
     const ResourceId blurRes = transient("ssgi-blurred", w, h);
     const ResourceId deltaRes = transient("ssgi-delta", fullW, fullH);
+    // Depth and colour at half and at a quarter of the camera's resolution.
+    const int levelW[2] = {(fullW + 1) / 2, (fullW + 3) / 4}, levelH[2] = {(fullH + 1) / 2, (fullH + 3) / 4};
+    const ResourceId depthRes[2] = {transient("ssgi-depth-2", levelW[0], levelH[0]),
+                                    transient("ssgi-depth-4", levelW[1], levelH[1])};
+    const ResourceId colourRes[2] = {transient("ssgi-colour-2", levelW[0], levelH[0]),
+                                     transient("ssgi-colour-4", levelW[1], levelH[1])};
 
     // The accumulated colour and meta: the camera's history (a game frame), transients for a capture that leaves it alone.
     const int readIdx = history ? slot->last : -1;
@@ -354,7 +372,41 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
     const float rect[4] = {float(originX), float(originY), float(f.picW), float(f.picH)};
     const float sizes[4] = {float(w), float(h), float(fullW), float(fullH)};
 
-    // 1. trace
+    // 1. the levels: level 1 from the prepass and the picture, level 2 from level 1
+    for (int level = 0; level < 2; ++level) {
+        ssgi_ssgi_levels_params_t u{};
+        set_camera(u.cam, nullptr, f.camera, gl);
+        u.sz[0] = float(levelW[level]);
+        u.sz[1] = float(levelH[level]);
+        u.sz[2] = float(level == 0 ? fullW : levelW[0]);
+        u.sz[3] = float(level == 0 ? fullH : levelH[0]);
+        if (level == 0) {
+            std::copy(rect, rect + 4, u.rect);
+        } else {
+            u.rect[2] = float(levelW[0]);
+            u.rect[3] = float(levelH[0]);
+        }
+        const ResourceId depthOut = depthRes[level], colourOut = colourRes[level];
+        const char* name = level == 0 ? "ssgi-levels-1" : "ssgi-levels-2";
+        const std::vector<ResourceId> reads = level == 0 ? std::vector<ResourceId>{pre.res, f.game}
+                                                         : std::vector<ResourceId>{depthRes[0], colourRes[0]};
+        add(name, reads, {depthOut, colourOut}, [=](const PassContext& c) {
+            const Target* depthIn = level == 0 ? pre.target(c) : tt->get(c.handle(depthRes[0]));
+            const Target* colourIn = level == 0 ? nullptr : tt->get(c.handle(colourRes[0]));
+            const Target* out0 = tt->get(c.handle(depthOut));
+            const Target* out1 = tt->get(c.handle(colourOut));
+            if (!depthIn || (level != 0 && !colourIn) || !out0 || !out1) return;
+            PassDesc pd = into(*out0, name);
+            pd.color1 = out1->colorAtt;
+            pd.format.color1 = out1->format.color;
+            draw(pass_list(c, *g), *g, self->pipeline(Prog::Levels, pd.format), pd,
+                 {{VIEW_ssgi_pre_tex, depthIn->texView},
+                  {VIEW_ssgi_scene_tex, level == 0 ? scene : colourIn->texView}},
+                 UB_ssgi_ssgi_levels_params, &u, sizeof(u));
+            ++*drawCalls;
+        });
+    }
+    // 2. trace
     {
         ssgi_ssgi_trace_params_t u{};
         set_camera(u.cam, u.lean, f.camera, gl);
@@ -367,18 +419,33 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
         u.q[1] = float(frames % kPhases);
         u.q[2] = kMaxLight;
         std::copy(rect, rect + 4, u.rect);
-        add("ssgi-trace", {pre.res, f.game}, {traceRes}, [=](const PassContext& c) {
-            const Target* t = tt->get(c.handle(traceRes));
-            const Target* pt = pre.target(c);
-            if (!t || !pt) return;
-            const PassDesc pd = into(*t, "ssgi-trace");
-            draw(pass_list(c, *g), *g, self->pipeline(Prog::Trace, pd.format), pd,
-                 {{VIEW_ssgi_pre_tex, pt->texView}, {VIEW_ssgi_scene_tex, scene}}, UB_ssgi_ssgi_trace_params, &u,
-                 sizeof(u));
-            ++*drawCalls;
-        });
+        for (int i = 0; i < 2; ++i) {
+            u.levels[i * 2] = float(levelW[i]);
+            u.levels[i * 2 + 1] = float(levelH[i]);
+            u.reach[i] = q.scale > 1 ? kHalfReach[i] : kFullReach[i];
+        }
+        add("ssgi-trace", {pre.res, f.game, depthRes[0], depthRes[1], colourRes[0], colourRes[1]}, {traceRes},
+            [=](const PassContext& c) {
+                const Target* t = tt->get(c.handle(traceRes));
+                const Target* pt = pre.target(c);
+                const Target* half = tt->get(c.handle(depthRes[0]));
+                const Target* halfc = tt->get(c.handle(colourRes[0]));
+                const Target* quart = tt->get(c.handle(depthRes[1]));
+                const Target* quartc = tt->get(c.handle(colourRes[1]));
+                if (!t || !pt || !half || !halfc || !quart || !quartc) return;
+                const PassDesc pd = into(*t, "ssgi-trace");
+                draw(pass_list(c, *g), *g, self->pipeline(Prog::Trace, pd.format), pd,
+                     {{VIEW_ssgi_pre_tex, pt->texView},
+                      {VIEW_ssgi_scene_tex, scene},
+                      {VIEW_ssgi_half_tex, half->texView},
+                      {VIEW_ssgi_halfc_tex, halfc->texView},
+                      {VIEW_ssgi_quart_tex, quart->texView},
+                      {VIEW_ssgi_quartc_tex, quartc->texView}},
+                     UB_ssgi_ssgi_trace_params, &u, sizeof(u));
+                ++*drawCalls;
+            });
     }
-    // 2. temporal
+    // 3. temporal
     {
         ssgi_ssgi_temporal_params_t u{};
         set_camera(u.cam, u.lean, f.camera, gl);
@@ -391,12 +458,13 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
         u.m[0] = vel.valid() ? 1.0f : 0.0f;
         const Mat4 toPrev = history ? slot->view * f.view.inverse() : Mat4{};
         std::copy(toPrev.m, toPrev.m + 16, u.to_prev);
-        std::vector<ResourceId> reads{traceRes, pre.res};
+        const bool halfRes = q.scale > 1;
+        std::vector<ResourceId> reads{traceRes, halfRes ? depthRes[0] : pre.res};
         if (vel.valid()) reads.push_back(vel.res);
         if (readIdx >= 0) reads.insert(reads.end(), {histRes, histMetaRes});
         add("ssgi-temporal", std::move(reads), {accRes, metaRes}, [=](const PassContext& c) {
             const Target* cur = tt->get(c.handle(traceRes));
-            const Target* pt = pre.target(c);
+            const Target* pt = halfRes ? tt->get(c.handle(depthRes[0])) : pre.target(c);
             const Target* vt = vel.valid() ? vel.target(c) : nullptr;
             const Target* out0 = keep ? &slot->color[writeIdx] : tt->get(c.handle(accRes));
             const Target* out1 = keep ? &slot->meta[writeIdx] : tt->get(c.handle(metaRes));
@@ -411,11 +479,11 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
                   {VIEW_ssgi_vel_tex, vt ? vt->texView : none},
                   {VIEW_ssgi_hist_tex, readIdx >= 0 ? slot->color[readIdx].texView : none},
                   {VIEW_ssgi_histmeta_tex, readIdx >= 0 ? slot->meta[readIdx].texView : none}},
-                 UB_ssgi_ssgi_temporal_params, &u, sizeof(u));
+                 UB_ssgi_ssgi_temporal_params, &u, sizeof(u), true);
             ++*drawCalls;
         });
     }
-    // 3. the blur: accumulated -> tmp -> blurred
+    // 4. the blur: accumulated -> tmp -> blurred
     for (int pass = 0; pass < 2; ++pass) {
         ssgi_ssgi_blur_params_t u{};
         set_camera(u.cam, u.lean, f.camera, gl);
@@ -439,7 +507,7 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
             ++*drawCalls;
         });
     }
-    // 4. the upsample into the change of the picture
+    // 5. the upsample into the change of the picture
     {
         ssgi_ssgi_upsample_params_t u{};
         set_camera(u.cam, u.lean, f.camera, gl);
@@ -468,10 +536,12 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
                 const bool sky = ambient->sky && ambient->atlas.id != 0;
                 v.amb[3] = sky ? 1.0f : 0.0f;
                 v.p[3] = ambient->occluded ? 1.0f : 0.0f;
-                v.sky[0] = ambient->skyTileX;
-                v.sky[1] = ambient->skyTileY;
-                v.sky[2] = std::max(ambient->atlasSize, 1.0f);
-                v.sky[3] = ambient->rgba8 ? 1.0f : 0.0f;
+                ssgi_ssgi_upsample_vs_params_t k{};
+                k.flip[0] = gl ? 1.0f : 0.0f;
+                k.sky[0] = ambient->skyTileX;
+                k.sky[1] = ambient->skyTileY;
+                k.sky[2] = std::max(ambient->atlasSize, 1.0f);
+                k.sky[3] = ambient->rgba8 ? 1.0f : 0.0f;
                 v.flash[0] = ambient->flash;
                 std::copy(ambient->fog, ambient->fog + 4, v.fog);
                 const PassDesc pd = into(*t, "ssgi-upsample");
@@ -483,7 +553,7 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
                       {VIEW_ssgi_mat_tex, mm->texView},
                       {VIEW_ssgi_scene_tex, scene},
                       {VIEW_ssgi_sky_tex, sky ? ambient->atlas : src->texView}},
-                     UB_ssgi_ssgi_upsample_params, &v, sizeof(v));
+                     UB_ssgi_ssgi_upsample_params, &v, sizeof(v), false, &k);
                 ++*drawCalls;
             });
     }
@@ -519,8 +589,10 @@ void Ssgi::draw_apply(gpu::CommandList& list, Gpu& gpu, const SsgiApply& apply, 
     b.vertexBuffers[0] = gpu.fullscreen_triangle();
     b.views[VIEW_ssgi_cur_tex] = delta;
     b.samplers[SMP_ssgi_smp] = gpu.sampler(SamplerKind::Nearest);
-    for (int i = 0; i < 2; ++i) {
-        u.sz[2] = i == 0 ? 1.0f : -1.0f;
+    // A float target takes the signed change in one draw; a normalised one cannot blend a negative source.
+    const bool isSigned = format.color == gpu::PixelFormat::Rgba16F || format.color == gpu::PixelFormat::Rgba32F;
+    for (int i = 0; i < (isSigned ? 1 : 2); ++i) {
+        u.sz[2] = isSigned ? 0.0f : (i == 0 ? 1.0f : -1.0f);
         list.set_pipeline(pipeline(i == 0 ? Prog::ApplyAdd : Prog::ApplySubtract, format));
         list.set_bindings(b);
         list.set_uniforms(UB_ssgi_ssgi_vs_params, gpu::Range{&vs, sizeof(vs)});

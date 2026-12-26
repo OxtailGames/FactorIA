@@ -279,6 +279,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &ssao_blur_shader_desc,
     &ssgi_apply_shader_desc,
     &ssgi_blur_shader_desc,
+    &ssgi_levels_shader_desc,
     &ssgi_temporal_shader_desc,
     &ssgi_trace_shader_desc,
     &ssgi_upsample_shader_desc,

@@ -1,6 +1,9 @@
 // FactorIA screen-space global illumination (PostProcess.ssgiEnabled): one diffuse bounce of light taken from what the camera shows. Fragment
-// passes only, so it runs on every backend (GLES3 and WebGL2 included). Five programs, in this order (renderer_ssgi.cpp declares the passes):
+// passes only, so it runs on every backend (GLES3 and WebGL2 included). Six programs, in this order (renderer_ssgi.cpp declares the passes):
 //
+//   levels    the depth image (depth, normal, drawn) and the lit colour at half and at a quarter of the camera's resolution: texel t of a
+//             level is texel 2t of the level before. The march reads near the pixel in the finer images and far away in the coarser ones,
+//             so that it stays in the texture cache.
 //   trace     per texel (half resolution, full for the ultra quality): slices through the view vector, a march both ways on the screen, and a
 //             32 sector mask of the cosine-weighted hemisphere of each slice that the found surfaces cover (the sectors are spaced by the
 //             cosine integral of GTAO, so each is the same share of the light). rgb = E, the light that arrives from those surfaces (as a
@@ -13,7 +16,7 @@
 //             picture already holds that light in the directions the surfaces cover), occlusion the material's (the lit shader weighs the
 //             indirect light by it) and fog what the scene's fog left of the surface's light at the pixel. With the ambient occlusion on,
 //             the A * c term is its job and left out.
-//   apply     adds the positive part of delta and subtracts the negative one (two draws with blending).
+//   apply     adds delta with blending: one draw on a float target, on an 8-bit one the positive part added and the negative one subtracted.
 //
 // View space, the `cam` and `lean` uniforms and the orientation convention (every program works in top-down picture coordinates; only a texture
 // fetch flips on OpenGL) are those of shaders/ssao.glsl. A texel t of the reduced images stands for the pixel q * t of the camera, not for the
@@ -25,12 +28,18 @@
 @image_sample_type cur_tex unfilterable_float
 @image_sample_type meta_tex unfilterable_float
 @image_sample_type vel_tex unfilterable_float
-@image_sample_type hist_tex unfilterable_float
+@image_sample_type hist_tex float
+@image_sample_type half_tex unfilterable_float
+@image_sample_type halfc_tex unfilterable_float
+@image_sample_type quart_tex unfilterable_float
+@image_sample_type quartc_tex unfilterable_float
 @image_sample_type histmeta_tex unfilterable_float
 @image_sample_type alb_tex unfilterable_float
 @image_sample_type mat_tex unfilterable_float
 @image_sample_type sky_tex unfilterable_float
 @sampler_type smp nonfiltering
+@sampler_type smp_vs nonfiltering
+@sampler_type smp_lin filtering
 
 @include light_data.glsl
 
@@ -45,6 +54,33 @@ void main() {
     float v_top_down = 0.5 - pos.y * 0.5;
     float v_bottom_up = 0.5 + pos.y * 0.5;
     uv = vec2(pos.x * 0.5 + 0.5, mix(v_top_down, v_bottom_up, flip.x));
+}
+@end
+
+// The upsample's vertex stage also reads the sky's spherical harmonics out of the probe atlas, once, for every pixel.
+@vs vs_upsample
+layout(binding=0) uniform ssgi_upsample_vs_params {
+    vec4 flip;      // as in vs
+    vec4 sky;       // xy = the sky's tile in the probe atlas, z = size of the atlas, w = 1 when the atlas is RGBA8
+};
+layout(binding=9) uniform texture2D sky_tex;
+layout(binding=1) uniform sampler smp_vs;
+layout(location=0) in vec2 pos;
+layout(location=0) out vec2 uv;
+layout(location=1) flat out vec3 sh[9];
+void main() {
+    gl_Position = vec4(pos, 0.0, 1.0);
+    float v_top_down = 0.5 - pos.y * 0.5;
+    float v_bottom_up = 0.5 + pos.y * 0.5;
+    uv = vec2(pos.x * 0.5 + 0.5, mix(v_top_down, v_bottom_up, flip.x));
+    for (int k = 0; k < 9; k++) {
+        vec2 px = sky.xy + vec2(float(k) + 0.5, 128.0 + 2.5);
+        vec3 v = textureLod(sampler2D(sky_tex, smp_vs), px / sky.z, 0.0).rgb;
+        if (sky.w > 0.5) {
+            v = (v * 255.0 - 128.0) * (4.0 / 127.0);
+        }
+        sh[k] = v;
+    }
 }
 @end
 
@@ -77,9 +113,35 @@ float ssgi_plane_weight(vec3 Pc, vec3 nc, vec3 Pn, float sigma) {
 }
 @end
 
+@fs fs_levels
+layout(binding=0) uniform texture2D pre_tex;    // the depth image of the level before
+layout(binding=1) uniform texture2D scene_tex;  // and its colour
+layout(binding=0) uniform sampler smp;
+layout(binding=1) uniform ssgi_levels_params {
+    vec4 cam;       // see ssao.glsl
+    vec4 sz;        // xy = size of this level, zw = size of the depth image before
+    vec4 rect;      // xy = where the camera's rectangle starts in the colour image before, zw = the size of that image
+};
+in vec2 uv;
+layout(location=0) out vec4 frag_depth;
+layout(location=1) out vec4 frag_colour;
+@include_block ssgi_common
+
+void main() {
+    vec2 texel = floor(ssgi_tex(uv, cam) * sz.xy);
+    vec2 src = min(texel * 2.0, sz.zw - 1.0);
+    frag_depth = textureLod(sampler2D(pre_tex, smp), ssgi_tex((src + 0.5) / sz.zw, cam), 0.0);
+    frag_colour = textureLod(sampler2D(scene_tex, smp), ssgi_tex((rect.xy + src + 0.5) / rect.zw, cam), 0.0);
+}
+@end
+
 @fs fs_trace
 layout(binding=0) uniform texture2D pre_tex;
 layout(binding=1) uniform texture2D scene_tex;
+layout(binding=10) uniform texture2D half_tex;
+layout(binding=11) uniform texture2D halfc_tex;
+layout(binding=12) uniform texture2D quart_tex;
+layout(binding=13) uniform texture2D quartc_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform ssgi_trace_params {
     vec4 cam;       // see ssao.glsl
@@ -88,10 +150,33 @@ layout(binding=1) uniform ssgi_trace_params {
     vec4 sz;        // xy = size of this image, zw = size of the prepass image
     vec4 q;         // x = prepass pixels per texel (1 or 2), y = frame phase (0..7), z = the most a sample of light may be
     vec4 rect;      // xy = the camera's rectangle in the picture (pixels, from the top left), zw = size of the picture
+    vec4 levels;    // xy = size of the half level, zw = size of the quarter level
+    vec4 reach;     // x, y = from how many pixels away the march reads the half level and the quarter level
 };
 in vec2 uv;
 out vec4 frag_color;
 @include_block ssgi_common
+
+// The depth image at prepass pixel `at` of level 0 (the prepass), 1 or 2; `at` must be a pixel the level holds (a multiple of 2 or 4).
+vec4 ssgi_depth_at(int level, vec2 at) {
+    if (level == 0) {
+        return textureLod(sampler2D(pre_tex, smp), ssgi_tex((at + 0.5) / sz.zw, cam), 0.0);
+    }
+    if (level == 1) {
+        return textureLod(sampler2D(half_tex, smp), ssgi_tex((at * 0.5 + 0.5) / levels.xy, cam), 0.0);
+    }
+    return textureLod(sampler2D(quart_tex, smp), ssgi_tex((at * 0.25 + 0.5) / levels.zw, cam), 0.0);
+}
+
+vec3 ssgi_colour_at(int level, vec2 at) {
+    if (level == 0) {
+        return textureLod(sampler2D(scene_tex, smp), ssgi_tex((rect.xy + at + 0.5) / rect.zw, cam), 0.0).rgb;
+    }
+    if (level == 1) {
+        return textureLod(sampler2D(halfc_tex, smp), ssgi_tex((at * 0.5 + 0.5) / levels.xy, cam), 0.0).rgb;
+    }
+    return textureLod(sampler2D(quartc_tex, smp), ssgi_tex((at * 0.25 + 0.5) / levels.zw, cam), 0.0).rgb;
+}
 
 int ssgi_bayer(vec2 pixel) {
     int x = int(mod(pixel.x, 4.0));
@@ -106,11 +191,19 @@ float ssgi_bits(uint v) {
     return float((((v + (v >> 4u)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24u);
 }
 
-// The cosine-weighted measure of a slice between the view vector and the angle t, the projected normal at angle g: the integral of
-// cos(a - g) * |sin a| from 0 to t.
-float ssgi_cdf(float t, float g) {
-    float v = -0.25 * cos(2.0 * t - g) + 0.5 * t * sin(g) + 0.25 * cos(g);
+// The cosine-weighted measure of a slice between the view vector and the angle t, the projected normal at angle g (sg and cg its sine
+// and cosine): the integral of cos(a - g) * |sin a| from 0 to t.
+float ssgi_cdf(float t, float g, float sg, float cg) {
+    float v = 0.25 * (cg - cos(2.0 * t - g)) + 0.5 * t * sg;
     return t < 0.0 ? -v : v;
+}
+
+// acos within 0.0001 radians, without the library's cost (the march takes two for every sample).
+float ssgi_acos(float x) {
+    float y = abs(x);
+    float p = ((-0.0187293 * y + 0.0742610) * y - 0.2121144) * y + 1.5707288;
+    p *= sqrt(max(1.0 - y, 0.0));
+    return x < 0.0 ? SSGI_PI - p : p;
 }
 
 void main() {
@@ -119,7 +212,8 @@ void main() {
     vec2 psz = sz.zw;
     vec2 pix = min(texel * q.x, psz - 1.0);
     vec2 puv = (pix + 0.5) / psz;
-    vec4 c = textureLod(sampler2D(pre_tex, smp), ssgi_tex(puv, cam), 0.0);
+    int finest = q.x > 1.5 ? 1 : 0;  // the level that holds one texel per texel of this image
+    vec4 c = ssgi_depth_at(finest, pix);
     if (c.a < 0.5) {
         return;
     }
@@ -160,8 +254,9 @@ void main() {
         vec3 pn = n - axis * dot(n, axis);
         float pn_len = length(pn);
         float g = (dot(T, pn) < 0.0 ? -1.0 : 1.0) * acos(clamp(dot(pn, V) / max(pn_len, 0.00001), 0.0, 1.0));
-        float first = ssgi_cdf(g - SSGI_PI * 0.5, g);
-        float total = ssgi_cdf(g + SSGI_PI * 0.5, g) - first;
+        float sg = sin(g), cg = cos(g);
+        float first = ssgi_cdf(g - SSGI_PI * 0.5, g, sg, cg);
+        float total = ssgi_cdf(g + SSGI_PI * 0.5, g, sg, cg) - first;
         // Where the direction goes on the screen (the derivative of the projection of P + t * T at t = 0), in pixels.
         vec2 dv = cam.z > 0.5 ? T.xy / cam.xy : (T.xy / d + P.xy * T.z / (d * d)) / cam.xy;
         vec2 dir = vec2(dv.x * psz.x, -dv.y * psz.y);
@@ -180,15 +275,22 @@ void main() {
                 break;
             }
             float t = (float(j) + noise_step) / float(steps);
-            float r = max(t * sqrt(t) * rpx, 1.0 + float(j));  // denser near the texel
+            float r = max(t * sqrt(t) * rpx, q.x * (1.0 + float(j)));  // denser near the texel
+            int level = r >= reach.y ? 2 : (r >= reach.x ? 1 : finest);
+            float stride = level == 0 ? 1.0 : (level == 1 ? 2.0 : 4.0);
             for (int k = 0; k < 2; k++) {
                 float side = k == 0 ? 1.0 : -1.0;
                 vec2 at = floor(pix + 0.5 + dir * (side * r));
-                if (at.x < 0.0 || at.y < 0.0 || at.x >= psz.x || at.y >= psz.y || (at.x == pix.x && at.y == pix.y)) {
+                if (at.x < 0.0 || at.y < 0.0 || at.x >= psz.x || at.y >= psz.y) {
+                    continue;
+                }
+                // The nearest pixel the level holds.
+                at = min(floor(at / stride + 0.5), floor((psz - 1.0) / stride)) * stride;
+                if (at.x == pix.x && at.y == pix.y) {
                     continue;
                 }
                 vec2 suv = (at + 0.5) / psz;
-                vec4 s = textureLod(sampler2D(pre_tex, smp), ssgi_tex(suv, cam), 0.0);
+                vec4 s = ssgi_depth_at(level, at);
                 if (s.a < 0.5) {
                     last[k].w = 100.0;
                     continue;
@@ -225,8 +327,8 @@ void main() {
                     last[k].w = 100.0;
                     continue;
                 }
-                float a0 = side * acos(clamp(dot(delta / dist, V), -1.0, 1.0));
-                float a1 = side * acos(clamp(dot(back / back_len, V), -1.0, 1.0));
+                float a0 = side * ssgi_acos(clamp(dot(delta / dist, V), -1.0, 1.0));
+                float a1 = side * ssgi_acos(clamp(dot(back / back_len, V), -1.0, 1.0));
                 float lo = min(a0, a1), hi = max(a0, a1);
                 if (joined) {
                     lo = min(lo, last[k].w);
@@ -236,8 +338,8 @@ void main() {
                 last_n[k] = sn;
                 lo = clamp(lo, g - SSGI_PI * 0.5, g + SSGI_PI * 0.5);
                 hi = clamp(hi, g - SSGI_PI * 0.5, g + SSGI_PI * 0.5);
-                int b0 = int(clamp((ssgi_cdf(lo, g) - first) / total * 32.0 + noise_sector, 0.0, 32.0));
-                int b1 = int(clamp((ssgi_cdf(hi, g) - first) / total * 32.0 + noise_sector, 0.0, 32.0));
+                int b0 = int(clamp((ssgi_cdf(lo, g, sg, cg) - first) / total * 32.0 + noise_sector, 0.0, 32.0));
+                int b1 = int(clamp((ssgi_cdf(hi, g, sg, cg) - first) / total * 32.0 + noise_sector, 0.0, 32.0));
                 int count = b1 - b0;
                 if (count <= 0) {
                     continue;
@@ -248,8 +350,7 @@ void main() {
                 // A surface seen from behind covers the light of what is farther and gives none of its own.
                 if (fresh != 0u && dot(sn, delta) < 0.0) {
                     float share = ssgi_bits(fresh) / 32.0;
-                    vec2 cuv = (rect.xy + at + 0.5) / rect.zw;
-                    vec3 L = textureLod(sampler2D(scene_tex, smp), ssgi_tex(cuv, cam), 0.0).rgb;
+                    vec3 L = ssgi_colour_at(level, at);
                     slice_light += clamp(L, vec3(0.0), vec3(q.z)) * share;
                     slice_cover += share;
                 }
@@ -273,6 +374,7 @@ layout(binding=4) uniform texture2D vel_tex;
 layout(binding=5) uniform texture2D hist_tex;
 layout(binding=6) uniform texture2D histmeta_tex;
 layout(binding=0) uniform sampler smp;
+layout(binding=2) uniform sampler smp_lin;
 layout(binding=1) uniform ssgi_temporal_params {
     vec4 cam;       // see ssao.glsl
     vec4 lean;
@@ -295,7 +397,8 @@ void main() {
     vec2 psz = sz.zw;
     vec2 pix = min(texel * p.x, psz - 1.0);
     vec2 puv = (pix + 0.5) / psz;
-    vec4 c = textureLod(sampler2D(pre_tex, smp), ssgi_tex(puv, cam), 0.0);
+    // pre_tex is the depth image of this image's resolution (the half level, or the prepass): texel t is prepass pixel q * t.
+    vec4 c = textureLod(sampler2D(pre_tex, smp), ssgi_tex((texel + 0.5) / sz.xy, cam), 0.0);
     if (c.a < 0.5) {
         return;
     }
@@ -324,15 +427,14 @@ void main() {
     vec4 m1 = vec4(0.0);
     vec4 m2 = vec4(0.0);
     float count = 0.0;
-    vec3 before = vec3(0.0);  // the history's average over the same texels
-    for (int j = -2; j <= 2; j++) {
-        for (int i = -2; i <= 2; i++) {
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
             vec2 t = texel + vec2(float(i), float(j));
             if (t.x < 0.0 || t.y < 0.0 || t.x >= sz.x || t.y >= sz.y) {
                 continue;
             }
             vec2 nuv = (min(t * p.x, psz - 1.0) + 0.5) / psz;
-            vec4 pn = textureLod(sampler2D(pre_tex, smp), ssgi_tex(nuv, cam), 0.0);
+            vec4 pn = textureLod(sampler2D(pre_tex, smp), ssgi_tex((t + 0.5) / sz.xy, cam), 0.0);
             if (pn.a < 0.5 || ssgi_plane_weight(P, n, ssgi_view_pos(nuv, pn.r, cam, lean), c.r * 0.02 * p.x) < 0.5) {
                 continue;
             }
@@ -340,8 +442,6 @@ void main() {
             m1 += v;
             m2 += v * v;
             count += 1.0;
-            vec2 was = clamp(t + motion, vec2(0.0), sz.xy - 1.0);
-            before += textureLod(sampler2D(hist_tex, smp), ssgi_tex((floor(was + 0.5) + 0.5) / sz.xy, cam), 0.0).rgb;
         }
     }
     vec4 mean = m1 / max(count, 1.0);
@@ -370,7 +470,7 @@ void main() {
                         continue;
                     }
                     float w = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
-                    sum += textureLod(sampler2D(hist_tex, smp), tuv, 0.0) * w;
+                    sum += textureLod(sampler2D(hist_tex, smp_lin), tuv, 0.0) * w;
                     slen += hm.a * w;
                     wsum += w;
                 }
@@ -381,7 +481,14 @@ void main() {
                 len = min(floor(slen / wsum + 0.5) + 1.0, p.y);
                 // The light around changed (a lamp that arrived): a short history again. The clamp alone lets a sparse light in
                 // over many frames.
-                float was_light = dot(before / max(count, 1.0), vec3(0.3333));
+                // The history around the same place: four bilinear reads, each the corner between four texels.
+                vec3 before = vec3(0.0);
+                for (int k = 0; k < 4; k++) {
+                    vec2 corner = vec2(float(k & 1), float(k >> 1)) - 0.5;
+                    vec2 was = clamp(texel + motion + corner, vec2(0.0), sz.xy - 1.0);
+                    before += textureLod(sampler2D(hist_tex, smp_lin), ssgi_tex((was + 0.5) / sz.xy, cam), 0.0).rgb;
+                }
+                float was_light = dot(before * 0.25, vec3(0.3333));
                 float is_light = dot(mean.rgb, vec3(0.3333));
                 if (abs(was_light - is_light) > 0.5 * max(was_light, is_light) + 0.01) {
                     len = min(len, 4.0);
@@ -453,7 +560,6 @@ layout(binding=0) uniform texture2D pre_tex;
 layout(binding=7) uniform texture2D alb_tex;
 layout(binding=8) uniform texture2D mat_tex;
 layout(binding=1) uniform texture2D scene_tex;
-layout(binding=9) uniform texture2D sky_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform ssgi_upsample_params {
     vec4 cam;       // see ssao.glsl
@@ -462,14 +568,14 @@ layout(binding=1) uniform ssgi_upsample_params {
     vec4 p;         // x = prepass pixels per texel, y = intensity, z = tolerance off the plane, w = 1 when the ambient occlusion darkens
     vec4 rect;      // xy = the camera's rectangle in the picture, zw = size of the picture
     vec4 amb;       // rgb = the constant ambient light, w = 1: the sky's spherical harmonics replace it
-    vec4 sky;       // xy = the sky's tile in the probe atlas, z = size of the atlas, w = 1 when the atlas is RGBA8
     vec4 flash;     // x = the gain of a lightning flash on the ambient light
     vec4 to_world0; // rows of the rotation from view space to the world
     vec4 to_world1;
     vec4 to_world2;
     vec4 fog;       // the scene's fog of the lit shader: x = density (0: none), y, z = start and end, w = 1 for the linear fog
 };
-in vec2 uv;
+layout(location=0) in vec2 uv;
+layout(location=1) flat in vec3 sh[9];
 out vec4 frag_color;
 @include_block ssgi_common
 @include_block fa_sh
@@ -492,12 +598,7 @@ vec3 ssgi_ambient(vec3 n) {
     if (amb.w > 0.5) {
         vec3 c[9];
         for (int k = 0; k < 9; k++) {
-            vec2 px = sky.xy + vec2(float(k) + 0.5, 128.0 + 2.5);
-            vec3 v = textureLod(sampler2D(sky_tex, smp), px / sky.z, 0.0).rgb;
-            if (sky.w > 0.5) {
-                v = (v * 255.0 - 128.0) * (4.0 / 127.0);
-            }
-            c[k] = v;
+            c[k] = sh[k];
         }
         a = fa_sh_eval(c, n);
     }
@@ -527,8 +628,9 @@ void main() {
     vec2 f = qp - i0;
     vec4 sum = vec4(0.0);
     float wsum = 0.0;
-    for (int j = 0; j < 2; j++) {
-        for (int i = 0; i < 2; i++) {
+    int around = p.x > 1.5 ? 2 : 1;                  // at full resolution the texel under the pixel is the pixel's own
+    for (int j = 0; j < around; j++) {
+        for (int i = 0; i < around; i++) {
             vec2 t = clamp(i0 + vec2(float(i), float(j)), vec2(0.0), sz.xy - 1.0);
             float wb = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
             vec2 tuv = ssgi_tex((t + 0.5) / sz.xy, cam);
@@ -564,7 +666,7 @@ layout(binding=2) uniform texture2D cur_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform ssgi_apply_params {
     vec4 cam;       // see ssao.glsl
-    vec4 sz;        // xy = size of the delta image, z = 1 for the positive part, -1 for the negative one
+    vec4 sz;        // xy = size of the delta image, z = 1 for the positive part, -1 for the negative one, 0 for both (a float target)
 };
 in vec2 uv;
 out vec4 frag_color;
@@ -573,12 +675,13 @@ out vec4 frag_color;
 void main() {
     vec2 pix = floor(ssgi_tex(uv, cam) * sz.xy);
     vec3 d = textureLod(sampler2D(cur_tex, smp), ssgi_tex((pix + 0.5) / sz.xy, cam), 0.0).rgb;
-    frag_color = vec4(max(d * sz.z, vec3(0.0)), 0.0);
+    frag_color = vec4(sz.z == 0.0 ? d : max(d * sz.z, vec3(0.0)), 0.0);
 }
 @end
 
+@program levels vs fs_levels
 @program trace vs fs_trace
 @program temporal vs fs_temporal
 @program blur vs fs_blur
-@program upsample vs fs_upsample
+@program upsample vs_upsample fs_upsample
 @program apply vs fs_apply
