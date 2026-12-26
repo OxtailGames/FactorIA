@@ -106,31 +106,73 @@ const VsmJobLight* find_light(const VsmJob& job, std::uint32_t number) {
 
 // The pages of the lights that the blended receivers (pairs of world minimum and maximum) and the volumetric fog read,
 // most important light first, appended to `out`.
-void receiver_light_pages(const VsmJob& job, const CameraInfo& camera, std::span<const Vec3> boxes, float fogReach,
-                          std::vector<ShadowPageKey>& out) {
+void receiver_light_pages(const VsmJob& job, const CameraInfo& camera, const DepthRays& rays,
+                          std::span<const Vec3> boxes, float fogReach, std::vector<ShadowPageKey>& out) {
     constexpr int kPerLight = 96;  // pages of one light's blended receivers
     constexpr int kFogMip = 4;     // what the fog reads: 2 x 2 pages a face
     const Vec3 fwd = normalize(camera.forward);
     for (const VsmJobLight& l : job.lights) {
+        // Only what the light reaches and the camera sees reads its pages: a box is cut to the light's range and to the box
+        // around the camera's pyramid as far as that range goes.
+        const Vec3 at = l.faces[0].position;
+        const float range = l.faces[0].farPlane;
+        const float reach = std::max(dot(at - camera.position, fwd) + range, 0.0f);
+        Vec3 seenLo = rays.at[0], seenHi = rays.at[0];
+        for (int i = 0; i < 4; ++i)
+            for (const float d : {0.0f, reach}) {
+                const Vec3 p = rays.at[i] + rays.step[i] * d;
+                seenLo = {std::min(seenLo.x, p.x), std::min(seenLo.y, p.y), std::min(seenLo.z, p.z)};
+                seenHi = {std::max(seenHi.x, p.x), std::max(seenHi.y, p.y), std::max(seenHi.z, p.z)};
+            }
+        seenLo = {std::max(seenLo.x, at.x - range), std::max(seenLo.y, at.y - range), std::max(seenLo.z, at.z - range)};
+        seenHi = {std::min(seenHi.x, at.x + range), std::min(seenHi.y, at.y + range), std::min(seenHi.z, at.z + range)};
         int asked = 0;
         for (std::size_t i = 0; i + 1 < boxes.size() && asked < kPerLight; i += 2) {
-            const Vec3 lo = boxes[i], hi = boxes[i + 1];
-            // The level of the part of the box nearest to the camera.
-            const Vec3 near_{std::clamp(camera.position.x, lo.x, hi.x), std::clamp(camera.position.y, lo.y, hi.y),
-                             std::clamp(camera.position.z, lo.z, hi.z)};
-            const float depth = std::max(dot(near_ - camera.position, fwd), 0.0f);
-            const float footprint = job.footprint * depth + job.footprintBase;
+            const Vec3 lo{std::max(boxes[i].x, seenLo.x), std::max(boxes[i].y, seenLo.y),
+                          std::max(boxes[i].z, seenLo.z)};
+            const Vec3 hi{std::min(boxes[i + 1].x, seenHi.x), std::min(boxes[i + 1].y, seenHi.y),
+                          std::min(boxes[i + 1].z, seenHi.z)};
+            if (lo.x > hi.x || lo.y > hi.y || lo.z > hi.z) continue;
+            // The levels its pixels read: from the part of the box nearest to the camera, far from the light, to the part
+            // farthest from the camera, near the light.
+            const Vec3 nearest{std::clamp(camera.position.x, lo.x, hi.x), std::clamp(camera.position.y, lo.y, hi.y),
+                               std::clamp(camera.position.z, lo.z, hi.z)};
+            const Vec3 farthest{fwd.x > 0.0f ? hi.x : lo.x, fwd.y > 0.0f ? hi.y : lo.y, fwd.z > 0.0f ? hi.z : lo.z};
+            const auto footprint_of = [&](Vec3 p) {
+                return job.footprint * std::max(dot(p - camera.position, fwd), 0.0f) + job.footprintBase;
+            };
+            const float away = length((lo + hi) * 0.5f - at);
+            const float close = length(
+                Vec3{std::clamp(at.x, lo.x, hi.x), std::clamp(at.y, lo.y, hi.y), std::clamp(at.z, lo.z, hi.z)} - at);
+            std::array<FaceRect, 6> rects{};
+            unsigned under = 0;
+            int count = 0;
+            for (int f = 0; f < l.faceCount; ++f) {
+                if (!(l.inView & (1u << f)) || !face_box_rect(l.faces[std::size_t(f)], lo, hi, rects[std::size_t(f)]))
+                    continue;
+                under |= 1u << f;
+                ++count;
+            }
             for (int f = 0; f < l.faceCount && asked < kPerLight; ++f) {
-                const LightFace& face = l.faces[std::size_t(f)];
-                FaceRect r;
-                if (!(l.inView & (1u << f)) || !face_box_rect(face, lo, hi, r)) continue;
-                const float away = length((lo + hi) * 0.5f - face.position);
-                const int mip = light_page_mip(footprint, away, face.tanHalf, l.bias, l.finestCap);
-                const int n = face_pages(mip);
-                const auto page = [n](float uv) { return std::clamp(int(std::floor(uv * float(n))), 0, n - 1); };
-                for (int y = page(r.v0); y <= page(r.v1) && asked < kPerLight; ++y)
-                    for (int x = page(r.u0); x <= page(r.u1) && asked < kPerLight; ++x, ++asked)
-                        out.push_back({l.number, std::uint8_t(mip), std::uint8_t(f), x, y, job.viewId});
+                if (!(under & (1u << f))) continue;
+                const FaceRect& r = rects[std::size_t(f)];
+                const float tanHalf = l.faces[std::size_t(f)].tanHalf;
+                const int fine = light_page_mip(footprint_of(nearest), away, tanHalf, l.bias, l.finestCap);
+                const int coarse =
+                    light_page_mip(footprint_of(farthest), std::max(close, 1.0f), tanHalf, l.bias, l.finestCap);
+                // Coarse first, and a finer level only if the whole of what is under the box fits in this face's share:
+                // no part of it is left with the coarsest level alone while another has pages to spare.
+                int share = std::max(kPerLight / count, 6);
+                for (int mip = std::max(coarse, fine); mip >= fine && asked < kPerLight; --mip) {
+                    const int n = face_pages(mip);
+                    const auto page = [n](float uv) { return std::clamp(int(std::floor(uv * float(n))), 0, n - 1); };
+                    const int under_box = (page(r.u1) - page(r.u0) + 1) * (page(r.v1) - page(r.v0) + 1);
+                    if (under_box > share) break;
+                    share -= under_box;
+                    for (int y = page(r.v0); y <= page(r.v1) && asked < kPerLight; ++y)
+                        for (int x = page(r.u0); x <= page(r.u1) && asked < kPerLight; ++x, ++asked)
+                            out.push_back({l.number, std::uint8_t(mip), std::uint8_t(f), x, y, job.viewId});
+                }
             }
         }
         if (!(fogReach > 0.0f) || !l.fog) continue;
@@ -621,7 +663,7 @@ void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span
         if (other.id != view.id && other.lastUsed != frame && other.lastUsed + 1 >= frame)
             reserve += other.coarsePages + int(other.asked.size());
     int room = s.pool.size() - s.pool.asked_in(frame) - reserve;
-    receiver_light_pages(job, camera, boxes, fogReach, keys);
+    receiver_light_pages(job, camera, rays, boxes, fogReach, keys);
     for (const ShadowPageKey& k : keys) {
         if (room <= 0) break;
         if (asked_already(s, k, frame)) continue;

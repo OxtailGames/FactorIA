@@ -80,6 +80,14 @@ int differing(const Image& a, const Image& b, float t = 0.04f, int y0 = 0, int y
     return n;
 }
 void set_casts(World& w, Entity lamp, bool on) { w.get<Light>(lamp)->castShadows = on; }
+Entity add_sun(World& w, Vec3 rotation) {
+    Entity e = make(w, "sun", {0, 10, 0});
+    w.get<Transform>(e)->rotation = rotation;
+    auto& l = w.add<Light>(e);
+    l.type = LightType::Directional;
+    l.castShadows = true;
+    return e;
+}
 
 }  // namespace
 
@@ -167,8 +175,8 @@ TEST_CASE("virtual shadows of lights: more lights have a shadow than the atlas h
     if (!supported(g)) return;
     Room r;
     for (int i = 0; i < 24; ++i)
-        add_local(r.w, LightType::Point, {float(i % 6) * 2.0f - 5.0f, 2.5f, float(i / 6) * 2.0f - 3.0f}, {0, 0, 0},
-                  6, 0.6f);
+        add_local(r.w, LightType::Point, {float(i % 6) * 2.0f - 5.0f, 2.5f, float(i / 6) * 2.0f - 3.0f}, {0, 0, 0}, 6,
+                  0.6f);
     const Image paged = settle(g, r.w);
     CHECK(g.renderer.stats().shadowPagesResident >= 24);
     CHECK(g.renderer.stats().shadowPagesMissing == 0);
@@ -215,4 +223,93 @@ TEST_CASE("virtual shadows of lights: the debug view paints the level each pixel
     const Image debug = settle(g, r.w);
     g.renderer.set_debug_view(DebugView::None);
     CHECK(differing(plain, debug, 0.1f, 60, 180) > 3000);
+}
+
+TEST_CASE("virtual shadows of lights: glass with nothing opaque behind it takes their shadows, and the fog too") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    World w;
+    const Entity cam = make(w, "cam", {0, 4, 9});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60;
+    w.get<Transform>(cam)->rotation = {-30, 0, 0};
+    w.settings().ambientLight = Color{0.12f, 0.12f, 0.14f, 1};
+    const Entity glass = add_mesh(w, "plane", {0, -0.5f, -30}, Color{0.8f, 0.8f, 0.8f, 0.7f}, {120, 1, 120});
+    // The casters are above the picture: no opaque pixel asks for a page.
+    for (int i = 0; i < 4; ++i)
+        add_mesh(w, "cube", {float(i) * 1.8f - 2.7f, 6.0f, -8.0f - float(i % 2) * 2.0f}, Color::hex(0xd8d8d8),
+                 {1.4f, 0.2f, 1.4f});
+    // A few pixels far from every shadow: a camera that draws nothing opaque has no depth image, and so no fog.
+    add_mesh(w, "cube", {0, 1, -120}, Color::hex(0x808080), {3, 3, 3});
+    const Entity lamp = add_local(w, LightType::Spot, {0, 10, -9}, {-90, 0, 0}, 30, 1.5f);
+    w.get<Light>(lamp)->spotAngle = 90;
+    w.get<Light>(lamp)->volumetric = 3.0f;
+    for (int round = 0; round < 3; ++round) {  // the glass, both, the fog alone
+        CAPTURE(round);
+        if (round == 2) w.destroy(glass);
+        w.settings().volumetricFog = round > 0;
+        w.settings().volumetricDensity = 0.08f;
+        w.settings().shadowMethod = ShadowMethod::Virtual;
+        const Image paged = fresh(g, w);
+        CHECK(g.renderer.stats().shadowPagesResident > 0);
+        CHECK(g.renderer.stats().shadowPagesMissing == 0);
+        w.settings().shadowMethod = ShadowMethod::Cascades;
+        const Image atlas = fresh(g, w);
+        set_casts(w, lamp, false);
+        const Image unshadowed = fresh(g, w);
+        set_casts(w, lamp, true);
+        const int shadow = differing(atlas, unshadowed);
+        MESSAGE("pixels that differ from the atlas: " << differing(paged, atlas, 0.08f) << " of " << shadow);
+        CHECK(shadow > 500);  // there are shadows to compare
+        CHECK(differing(paged, atlas, 0.08f) < shadow / 5);
+    }
+}
+
+TEST_CASE("virtual shadows of lights: with too few pages they get coarser, stay put and come out the same twice") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Room r;
+    r.w.settings().shadowPageBudget = 192;
+    add_sun(r.w, {-55, -30, 0});
+    for (int i = 0; i < 16; ++i)
+        add_local(r.w, LightType::Point, {float(i % 4) * 3.0f - 4.5f, 2.5f, float(i / 4) * 2.5f - 4.0f}, {0, 0, 0}, 6,
+                  0.6f);
+    const auto run = [&] {
+        fresh(g, r.w);
+        for (int i = 0; i < 90; ++i) g.draw(r.w);
+        int drawn = 0;
+        for (int i = 0; i < 20; ++i) {
+            g.draw(r.w);
+            drawn += g.renderer.stats().shadowPagesDrawn;
+        }
+        CHECK(drawn == 0);  // no flapping between two levels
+        return g.draw(r.w);
+    };
+    const Image first = run();
+    const RenderStats a = g.renderer.stats();
+    CHECK(a.shadowPagesResident <= 192);
+    CHECK(a.shadowPagesBias > 0.0f);
+    const Image second = run();
+    CHECK(g.renderer.stats().shadowPagesBias == a.shadowPagesBias);
+    CHECK(differing(first, second, 0.04f) <= 60);
+    MESSAGE("resident " << a.shadowPagesResident << ", asked " << a.shadowPagesAsked << ", missing "
+                        << a.shadowPagesMissing << ", bias " << a.shadowPagesBias);
+}
+
+TEST_CASE("virtual shadows of lights: a GPU that cannot use pages keeps the atlas for them") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Room r(ShadowMethod::Cascades);
+    add_local(r.w, LightType::Point, {0.5f, 3.2f, 0.5f}, {0, 0, 0}, 12);
+    add_local(r.w, LightType::Spot, {-2, 5, 3}, {-70, -20, 0}, 14);
+    const Image atlas = g.render(r.w);
+    r.w.settings().shadowMethod = ShadowMethod::Virtual;
+    const int was = RendererTestAccess::set_virtual_shadows_support(g.renderer, -1);
+    const Image fallback = g.render(r.w);
+    RendererTestAccess::set_virtual_shadows_support(g.renderer, was);
+    CHECK(differing(atlas, fallback, 0.0f) == 0);
+    CHECK(g.renderer.stats().shadowPagesResident == 0);
 }

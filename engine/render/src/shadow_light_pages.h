@@ -15,9 +15,9 @@
 
 namespace fa::render {
 
-inline constexpr int kShadowFacePages = 32;       // pages per side of a face at mip 0
-inline constexpr int kShadowFaceMips = 6;         // 32, 16, 8, 4, 2, 1 pages a side
-inline constexpr int kShadowFaceEntries = 1365;   // pages of a face's whole pyramid
+inline constexpr int kShadowFacePages = 32;        // pages per side of a face at mip 0
+inline constexpr int kShadowFaceMips = 6;          // 32, 16, 8, 4, 2, 1 pages a side
+inline constexpr int kShadowFaceEntries = 1365;    // pages of a face's whole pyramid
 inline constexpr int kShadowLightMarkWords = 256;  // one bit per page of six pyramids (8190 bits)
 inline constexpr int kShadowPagedLights = 256;     // lights with pages per camera, most important first
 inline constexpr int kShadowLightsPerPixel = 8;    // lights of a pixel that ask for finer pages than the coarsest
@@ -65,7 +65,8 @@ struct FaceMask {
     bool touches(int mip, int x, int y) const;
 };
 // Marks dirty the resident pages of one light (and view) that the masks of its faces touch. Returns how many turned dirty.
-int dirty_light_pages(ShadowPagePool& pool, std::uint32_t light, std::uint32_t view, const std::array<FaceMask, 6>& masks);
+int dirty_light_pages(ShadowPagePool& pool, std::uint32_t light, std::uint32_t view,
+                      const std::array<FaceMask, 6>& masks);
 
 // The matrix a rectangle of a face's pages is drawn with (local position -> clip space), its guard included, with the depth of
 // the atlas tiles (perspective, near..far of the face).

@@ -3153,7 +3153,10 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
         stats.shadowPagesAsked = vsm->asked;
         stats.shadowPagesDrawn = vsm->drawn;
         stats.shadowPagesMissing = vsm->missing;
+        // The most detail any of them gave up: the sun or a light.
         stats.shadowPagesBias = vsm->demand.bias;
+        for (const render::VsmLight& l : vsm->lights)
+            if (l.lastUsed == vsm->frame) stats.shadowPagesBias = std::max(stats.shadowPagesBias, l.demand.bias);
     }
 }
 

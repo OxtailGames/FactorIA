@@ -4,10 +4,12 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
 #include "shadow_light_pages.h"
+#include "shadow_pages.h"
 
 using namespace fa;
 using namespace fa::render;
@@ -53,7 +55,7 @@ TEST_CASE("shadow light pages: the level follows the size of a texel on screen")
     CHECK(light_page_mip(2.0f * texel, 1.0f, 1.0f, 0, 0) == 1);
     CHECK(light_page_mip(3.9f * texel, 1.0f, 1.0f, 0, 0) == 1);
     CHECK(light_page_mip(4.0f * texel, 1.0f, 1.0f, 0, 0) == 2);
-    CHECK(light_page_mip(texel, 8.0f, 1.0f, 0, 0) == 0);  // never finer than the face has
+    CHECK(light_page_mip(texel, 8.0f, 1.0f, 0, 0) == 0);            // never finer than the face has
     CHECK(light_page_mip(8.0f * texel, 1.0f, 1.0f, 1.0f, 0) == 4);  // a bias of one level
     CHECK(light_page_mip(1000.0f, 1.0f, 1.0f, 0, 0) == 5);
     CHECK(light_page_mip(texel, 1.0f, 1.0f, 0, 2) == 2);
@@ -91,8 +93,9 @@ TEST_CASE("shadow light pages: a rectangle of pages is drawn over its own part o
                 CHECK(hi.y / hi.w == doctest::Approx(1.0f));
                 // The stored depth is the atlas tiles': far (w - near) / (w (far - near)).
                 const float stored = zeroToOne ? lo.z / lo.w : 0.5f * (lo.z / lo.w) + 0.5f;
-                CHECK(stored == doctest::Approx(f.farPlane * (depth - f.nearPlane) /
-                                                (depth * (f.farPlane - f.nearPlane))).epsilon(1e-4));
+                CHECK(stored ==
+                      doctest::Approx(f.farPlane * (depth - f.nearPlane) / (depth * (f.farPlane - f.nearPlane)))
+                          .epsilon(1e-4));
             }
         }
     }
@@ -222,9 +225,9 @@ TEST_CASE("shadow light pages: the table of a face holds the drawn page of each 
     CHECK(pack_face_table(pages, table) == 3);
     REQUIRE(table.size() == 4 + 24);  // 16 + 4 + 1 entries, whole texels
     const float* t = table.data() + 4;
-    CHECK(t[1 * 4 + 2] == 30.0f);                        // its own page
-    CHECK(t[0] == 50.0f);                                // nothing finer than the whole face
-    CHECK(t[3 * 4 + 3] == 40.0f);                        // under the level 4 page of (1, 1)
+    CHECK(t[1 * 4 + 2] == 30.0f);  // its own page
+    CHECK(t[0] == 50.0f);          // nothing finer than the whole face
+    CHECK(t[3 * 4 + 3] == 40.0f);  // under the level 4 page of (1, 1)
     CHECK(t[face_level_offset(3, 4) + 3] == 40.0f);
     CHECK(t[face_level_offset(3, 4) + 1] == 50.0f);
     CHECK(t[face_level_offset(3, 5)] == 50.0f);
@@ -260,8 +263,8 @@ TEST_CASE("shadow light pages: the mark words name the pages of a light") {
 TEST_CASE("shadow light pages: a full pool leaves out the least important, and it is deterministic") {
     // Sun coarse, the lights' coarsest pages, then by rank with the coarser levels first.
     std::vector<std::pair<ShadowPageKey, int>> asked = {
-        {light_key(3, 0, 0, 0), 2}, {light_key(2, 0, 0, 0), 1}, {light_key(2, 3, 0, 0), 1},
-        {light_key(3, 5, 0, 0), 2}, {ShadowPageKey{0, 2, 0, 0, 0, 0}, 0}, {light_key(2, 5, 0, 0), 1},
+        {light_key(3, 0, 0, 0), 2},          {light_key(2, 0, 0, 0), 1},           {light_key(2, 3, 0, 0), 1},
+        {light_key(3, 5, 0, 0), 2},          {ShadowPageKey{0, 2, 0, 0, 0, 0}, 0}, {light_key(2, 5, 0, 0), 1},
         {ShadowPageKey{0, 9, 0, 0, 0, 0}, 0}};
     std::sort(asked.begin(), asked.end(),
               [](const auto& a, const auto& b) { return request_before(a.first, a.second, b.first, b.second, 9); });
@@ -297,4 +300,17 @@ TEST_CASE("shadow light pages: coarsest pages are drawn before finer ones") {
     build_page_rects(pool, 1, 1, rects, 0, 10);
     REQUIRE(rects.slots.size() == 1);
     CHECK(rects.slots[0] == coarse);
+}
+
+TEST_CASE(
+    "shadow light pages: the budget step takes detail from the least important light and never its coarsest pages") {
+    // The sun, a lamp that only has its coarsest pages (nothing to give up) and two more.
+    std::array<PageDemand, 4> d{PageDemand{40, 1e30f, 0.0f, 0}, PageDemand{6, 0.1f, 0.0f, 6},
+                                PageDemand{40, 0.5f, 0.0f, 6}, PageDemand{40, 4.0f, 0.0f, 6}};
+    int cooldown = 0;
+    CHECK(step_page_bias(d, 100, cooldown));
+    CHECK(d[0].bias == 0.0f);
+    CHECK(d[1].bias == 0.0f);
+    CHECK(d[2].bias == kShadowPageBiasStep);
+    CHECK(d[3].bias == 0.0f);
 }
