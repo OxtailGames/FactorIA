@@ -87,7 +87,10 @@ std::string row_id(std::string_view prefix, std::string_view key) {
 View::View(Ui& ui, std::string_view key, ViewSpec spec, const ListModel* model, ListResult& out)
     : ui_(ui), key_(key), spec_(std::move(spec)), model_(model), out_(out), id_(ui.child_id(key)),
       viewId_(id_ + "/view"), bodyId_(viewId_ + "/rows"), barId_(viewId_ + "/bar"), mem_(ui.state<ViewState>(id_)),
-      selection_(spec_.selection ? spec_.selection : &mem_.own) {}
+      selection_(spec_.selection ? spec_.selection : &mem_.own) {
+    // A rename of a row of another object is given up.
+    if (ui_.edit_retarget(id_) && !mem_.renaming.empty()) cancel_rename();
+}
 
 float View::line_height() const { return ui_.theme().size(Size::Control); }
 float View::body_width() const { return ui_.theme().size(Size::Field); }

@@ -223,7 +223,8 @@ struct State {
     std::shared_ptr<CanvasItems> items;
 
     Gesture gesture = Gesture::None;
-    Vec2 pressAt;  // logical units from the node's top left
+    std::string target;  // Ui::edit_target() when the gesture began
+    Vec2 pressAt;        // logical units from the node's top left
     std::uint64_t selectionVersion = 1;
     std::vector<std::uint8_t> picked;          // one per item: it is selected
     std::shared_ptr<const Index> pickedIndex;  // the index and the selection `picked` was made for
@@ -317,6 +318,9 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     CanvasViewResult result;
     const std::string id = ui.child_id(key);
     State& state = ui.state<State>(id);
+    // Another object: a gesture on the one before is cancelled.
+    const bool retargeted = ui.edit_retarget(id);
+    if (state.gesture == Gesture::None) state.target.assign(ui.edit_target());
     const Response response = ui.response(id);
     CanvasView& view = props.view ? *props.view : state.view;
     Selection& selection = props.selection ? *props.selection : state.selection;
@@ -593,7 +597,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     const Vec2 dragged = (state.pressAt + response.dragTotal) * scale;
 
     if (state.gesture == Gesture::Tool && props.tool) {
-        const bool cancelled = response.dragCancelled;
+        const bool cancelled = response.dragCancelled || retargeted;
         // Over: the drag ended, or it was never one and the button is up.
         const bool ended =
             !cancelled && (response.dragEnded || (!response.pressed && !response.dragging && !response.dragStarted));
@@ -695,6 +699,8 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         select_only(state.narrow);
         state.narrow.clear();
     }
+
+    if (result.move) result.move->target = state.target;
 
     // ---- Drops ----------------------------------------------------------------------------------------------------
     if (props.accept) {

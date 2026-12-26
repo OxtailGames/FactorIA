@@ -459,6 +459,27 @@ void Ui::release(bool cancelled) {
     io.again = true;
 }
 
+// What was done to `id` and to what it holds was done to another object (edit_retarget()).
+void Ui::retarget_input(std::string_view id) {
+    InputState& io = *io_;
+    const auto within = [id](std::string_view other) {
+        return other.starts_with(id) && (other.size() == id.size() || other[id.size()] == '/');
+    };
+    std::vector<std::string> open;
+    for (const auto& [key, edit] : io.edits)
+        if (within(key)) open.push_back(key);
+    for (const std::string& key : open) edit_cancel(key);
+    if (io.captured && within(io.capture)) {
+        release(true);
+        io.captured = true;  // the button is still down: its release is used up
+    }
+    // Nothing of it is told, the end of that drag included: the widget drops what it kept of it (edit_retarget()).
+    std::erase_if(io.current, [&](const auto& held) { return within(held.first); });
+    std::erase_if(io.pending, [&](const auto& held) { return within(held.first); });
+    if (within(focus_)) end_composition();
+    io.again = true;
+}
+
 // A press closes what is open beside it, the top-most first, until one that it lands in or under.
 std::vector<NodeIndex> Ui::closed_by_press(NodeIndex hit) const {
     std::vector<NodeIndex> open;

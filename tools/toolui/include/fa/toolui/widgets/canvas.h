@@ -374,6 +374,7 @@ struct CanvasMove {
         keys;  // at `started`, `ended` and `cancelled`; empty in the reports between: the same ones
     double dx = 0.0, dy = 0.0;
     bool started = false, ended = false, cancelled = false;
+    std::string target{};  // Ui::edit_target() when it began
 };
 struct CanvasContext {
     std::string key;  // the item, "" the empty canvas

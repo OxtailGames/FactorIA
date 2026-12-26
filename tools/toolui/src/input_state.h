@@ -30,6 +30,7 @@ inline constexpr double kBlinkStops = 10.0;  // after this long without input th
 struct OpenEdit {
     Json before, last;
     bool secret = false;  // kept here too: the node may be gone when the edit ends
+    std::string target;   // Ui::edit_target() when it began
 };
 
 // What is dragged, and the nodes that take drops (fa/toolui/drag.h).

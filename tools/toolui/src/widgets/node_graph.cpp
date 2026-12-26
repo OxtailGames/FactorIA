@@ -1032,7 +1032,7 @@ struct GraphState {
 };
 
 // The new places a move of the canvas means: of the nodes and groups it named, and of what the groups hold.
-GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& move) {
+GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& move, bool foreign) {
     const Graph& graph = *canvas.graph;
     const auto group_of = [&](std::string_view key) -> std::optional<std::uint32_t> {
         for (std::size_t i = 0; i < graph.groups.size(); ++i)
@@ -1066,9 +1066,17 @@ GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& 
     out.started = move.started;
     out.ended = move.ended;
     out.cancelled = move.cancelled;
+    out.target = move.target;
     out.nodes.reserve(state.origin.size());
     for (Origin& o : state.origin) {
         const CanvasPoint to = move.cancelled ? o.at : CanvasPoint{o.at.x + move.dx, o.at.y + move.dy};
+        if (foreign) {  // cancelled because another graph is shown, which is not asked
+            if (o.group)
+                out.groups.emplace_back(o.key.substr(kGroupKey.size()), to);
+            else
+                out.nodes.emplace_back(o.key, to);
+            continue;
+        }
         if (o.group) {
             if (o.index >= graph.groups.size() ||
                 std::string_view(o.key).substr(kGroupKey.size()) != graph.groups[o.index].key) {
@@ -1353,7 +1361,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
         else if (k.starts_with(kGroupKey))
             result.removeGroups.push_back(k.substr(kGroupKey.size()));
     }
-    if (on.move) result.move = moved(state, graph, *on.move);
+    if (on.move) result.move = moved(state, graph, *on.move, on.move->target != ui.edit_target());
     if (!selection.keys.empty()) graph.selected.reset();
     if (on.context) {
         result.context = on.context;
