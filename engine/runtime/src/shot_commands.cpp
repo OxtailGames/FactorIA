@@ -1367,7 +1367,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "temporalAA is the effect row of the same name, and xr, the headsets of xr.info, planned until the engine "
          "draws "
          "into one) or effect "
-         "(one per PostProcess effect: ssao, ssr, fog, sunShafts, underwater, exposure, "
+         "(one per PostProcess effect: ssao, ssgi, ssr, fog, sunShafts, underwater, exposure, "
          "depthOfField, motionBlur, radialBlur, lensDistortion, chromaticAberration, bloom, tonemap, colorGrading, "
          "vignette, sharpen, outline, pixelate, posterize, filmGrain, palette, colorFilter, temporalAA); "
          "`backends` says on which backends "

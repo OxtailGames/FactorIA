@@ -80,6 +80,7 @@
 #include "occlusion.h"
 #include "render_scene.h"
 #include "renderer_ssao.h"
+#include "renderer_ssgi.h"
 #include "font_set.h"
 #include "frame_graph.h"
 #include "gi2d.h"
@@ -245,6 +246,7 @@ struct Renderer::Impl {
     WaterFx
         waterFx;  // the copy of the picture and the shaders of Water2D, DistortionZone2D and fa_scene_color (water2d.h)
     Ssao ssao;    // PostProcess.ssao*: the ambient occlusion passes of each camera (renderer_ssao.h)
+    Ssgi ssgi;    // PostProcess.ssgi*: the bounced light of each camera and its history (renderer_ssgi.h)
     SceneFx
         sceneFx;  // depth of field and motion blur (renderer_dof.h): its shaders, pipelines and the autofocus of each camera
     TaaFx taa;  // temporal antialiasing (renderer_taa.h): its shaders, pipelines and the history of each camera
@@ -1573,7 +1575,11 @@ struct Renderer::Impl {
     void draw_group(DrawContext& ctx, const std::vector<QuadBatch>& batches, const Mat4& vp, bool depthTest,
                     const Px& base, int flatMode = 0, const TargetFormat* format = nullptr,
                     const FogFxPlan* fog = nullptr, int passW = 0, int passH = 0);
-    void main_pass(DrawContext& ctx, const PassContext& pc);
+    // phase 0: the whole pass. With screen-space global illumination it runs twice: 1 draws the sky and the opaque meshes (what the
+    // effect reads) and ends; 2 goes on from what that stored.
+    void main_pass(DrawContext& ctx, const PassContext& pc, int phase);
+    void fill_ssgi_ambient(DrawContext& ctx);  // ctx.ssgiAmbient, once the sky's bake is known
+    SsgiFrame ssgi_frame(const DrawContext& ctx, const JobPlan& plan, ResourceId game);
     void hud_pass(DrawContext& ctx, const Target& into, const char* label);
     // Declares the job's passes in `graph` (plan_job).
     void build_graph(DrawContext& ctx);

@@ -455,6 +455,10 @@ struct Renderer::Impl::DrawContext {
     MaterialAsset* skyPlannedMat = nullptr;
     // build_graph: the occlusion image the main pass applies after the opaque meshes (valid when the "ssao-*" passes were declared).
     SsaoApply ssaoApply;
+    // build_graph: what the bounced light changes in the picture (valid when the "ssgi-*" passes were declared) and the scene's
+    // ambient light its upsample reads, filled by the first half of the main pass.
+    SsgiApply ssgiApply;
+    SsgiAmbient ssgiAmbient;
     // light_pass
     int litMode = 0;
     gpu::View shadowRowsTex{};
@@ -6708,7 +6712,56 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
 // lineFirst, screenProj, ctx.shadowTgt.texView (doShadows) and lightTarget.texView (litMode 1), the game target images.
 // Writes: the game target (gameTarget.colorAtt / resolveAtt / depthAtt); stats (drawCalls, triangles, meshes, meshBatches, materials,
 // materialFallbacks).
-void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
+// The scene's ambient light as the lit shader reads it (fa_ambient, the sky's spherical harmonics), for the bounced light's upsample: it
+// takes out the share the surfaces around a pixel cover. Probes, RealtimeGI and lightmaps light some pixels otherwise (the doc page says so).
+void Renderer::Impl::fill_ssgi_ambient(DrawContext& ctx) {
+    SsgiAmbient& a = ctx.ssgiAmbient;
+    a = SsgiAmbient{};
+    for (int i = 0; i < 3; ++i) a.color[i] = ctx.fuScene.fa_ambient[i];
+    a.flash = 1.0f + kWeatherFlashGain * std::clamp(ctx.fr.weather[2], 0.0f, 1.0f);
+    a.fog[0] = ctx.fuScene.fa_fog[3];  // the scene's own fog, as the lit shader of an opaque mesh mixes it in
+    a.fog[1] = ctx.fuScene.fa_retro_b[0];
+    a.fog[2] = ctx.fuScene.fa_retro_b[1];
+    a.fog[3] = ctx.fuScene.fa_retro[3];
+    const ProbeSystem& ps = probes;
+    a.sky = ps.atlas.valid() && ctx.envActive && ps.skyPlaced && ps.skyWrittenFrame != 0;
+    if (a.sky) {
+        a.atlas = ps.atlas.tex;
+        a.atlasSize = float(ps.atlas.size);
+        a.skyTileX = float(ps.skyTile.x);
+        a.skyTileY = float(ps.skyTile.y);
+        a.rgba8 = ps.gpu.rgba8();
+    }
+    // The ray traced occlusion is drawn only when its kernel ran this frame.
+    a.occluded = postfx3d_on() && ctx.ssaoApply.valid && !ctx.ssaoApply.view &&
+                 (!ctx.rtAo.on || (ctx.rtAo.img && ctx.rtAo.img->ran));
+}
+
+SsgiFrame Renderer::Impl::ssgi_frame(const DrawContext& ctx, const JobPlan& plan, ResourceId game) {
+    const Frame& fr = ctx.fr;
+    SsgiFrame f;
+    f.camera = ssao_camera(fr.cam);
+    f.view = fr.cam.view;
+    f.prepass = ctx.postPlan.prepass;
+    f.velocity = ctx.postPlan.velocity;
+    f.albedo = ctx.postPlan.gbufferAlbedo;
+    f.material = ctx.postPlan.gbufferMaterial;
+    f.game = game;
+    f.scene = gameTarget.texView;
+    f.rect = ctx.postPlan.rect;
+    f.picW = physW;
+    f.picH = physH;
+    f.camKey = history_key(fr, plan.eye);
+    f.serial = postSerial;
+    f.sceneKey = std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
+    f.originShifts = originShifts;
+    f.prevValid = ctx.postPlan.prevValid;
+    f.keep = framePost;
+    f.ambient = &ctx.ssgiAmbient;
+    return f;
+}
+
+void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phase) {
     Frame& fr = ctx.fr;
     const JobPlan& plan = ctx.plan;
     const bool z01 = ctx.z01, msaa = ctx.msaa, hudAfterBloom = ctx.hudAfterBloom;
@@ -6737,6 +6790,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         ctx.fuScene.fa_env_sky[3] = 0.0f;
         ctx.fuBlend.fa_env_sky[3] = 0.0f;
     }
+    const bool opaqueOnly = phase == 1,
+               goesOn = phase == 2;  // the two halves around the bounced light (renderer_ssgi.h)
+    if (opaqueOnly) fill_ssgi_ambient(ctx);
     // Both eyes in one pass (M124): the first eye's job draws the two side by side into stereoWide, the second takes its half.
     const bool shared = plan.eye >= 0 && one_pass_frame();
     if (shared && plan.eye == 1) {
@@ -6786,6 +6842,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         for (WaterDraw& d : ctx.waterDraws) d.params[kWaterRowReflect][1] = ctx.waterRt.view.id ? 1.0f : 0.0f;
         PassDesc mp = shared ? pass_into(stereoWide, "eyes")
                              : pass_into(gameTarget, plan.view      ? "view"
+                                                     : opaqueOnly   ? "game-opaque"
                                                      : fr.wantWorld ? "game"
                                                                     : "game-hud");
         mp.colorLoad = clearByLoad ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
@@ -6827,6 +6884,15 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         mp.depthLoad = gpu::LoadAction::Clear;
         mp.clearDepth = 1.0f;
         mp.stencilLoad = gpu::LoadAction::Clear;
+        if (opaqueOnly) {  // the second half goes on from this one
+            mp.colorStore = gpu::StoreAction::Store;
+            mp.depthStore = gpu::StoreAction::Store;
+            mp.stencilStore = gpu::StoreAction::Store;
+        } else if (goesOn) {
+            mp.colorLoad = gpu::LoadAction::Load;
+            mp.depthLoad = gpu::LoadAction::Load;
+            mp.stencilLoad = gpu::LoadAction::Load;
+        }
         gpu::CommandList& cl = gpu.commands();
         ctx.shadingRate = foveation_view(cl, plan.eye, shared, shared ? stereoWide.w : gameTarget.w,
                                          shared ? stereoWide.h : gameTarget.h);
@@ -6836,11 +6902,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         if (partial) apply_view(cl, camPx);
 
         // clear of a camera that shares the target with others
-        if (clearByQuad) draw_group(ctx, gClear.batches, Mat4::ortho(0, 1, 1, 0, -1.0f, 1.0f, z01), false, camPx);
+        if (clearByQuad && !goesOn)
+            draw_group(ctx, gClear.batches, Mat4::ortho(0, 1, 1, 0, -1.0f, 1.0f, z01), false, camPx);
 
         // sky. Not for a studio camera (Camera.lighting = studio paints its clearColor). The editor's Viewport has no
         // camera of its own: it shows what the scene's cameras draw, so it draws the sky exactly when the game does.
-        if (fr.wantWorld && fr.cam.perspective && fr.cam.clear && !fr.cam.studio && !fr.cam.noSky) {
+        if (!goesOn && fr.wantWorld && fr.cam.perspective && fr.cam.clear && !fr.cam.studio && !fr.cam.noSky) {
             // SceneSettings.skyMaterial draws the sky through its own program (same vertex stage, same uniform blocks,
             // plus the material's block and textures); anything wrong with it keeps the gradient. The meshes'
             // reflections and ambient light follow the sky that is drawn here when it is a material (plan_env bakes
@@ -7122,7 +7189,11 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
             }
         };
         if (shared) apply_view(cl, widePx);
-        if (mesh3d_on()) draw_meshes(opaqueBatches, opaque, false);
+        if (!goesOn && mesh3d_on()) draw_meshes(opaqueBatches, opaque, false);
+        if (opaqueOnly) {
+            cl.end_pass();
+            return;
+        }
 
         // The effects that work on the opaque picture (the sky and the opaque meshes) and nothing else: the ambient occlusion and the
         // camera's fog, as full-screen draws over the camera's rectangle, reading the prepass. What is drawn after them (blended meshes,
@@ -7156,6 +7227,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         }
         if (preT && preT->texView.id) {
             if (partial) apply_view(cl, camPx);
+            // The bounced light first: the ambient occlusion and the fog then darken and cover it with everything else.
+            if (ctx.ssgiApply.valid && !pathTraceDrawn) {
+                if (const Target* delta = transient_targets().get(pc.handle(ctx.ssgiApply.delta)))
+                    ssgi.draw_apply(cl, gpu, ctx.ssgiApply, delta->texView, gpu.is_gl() ? 1.0f : 0.0f, mp.format,
+                                    &stats.drawCalls);
+            }
             if (postfx3d_on() && ctx.ssaoApply.valid && !pathTraceDrawn &&
                 (!ctx.rtAo.on || (ctx.rtAo.img && ctx.rtAo.img->ran))) {
                 // The ray traced occlusion is applied only when its kernel ran this frame (it has a TLAS); the SSAO's image is a transient.
@@ -8099,6 +8176,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     ctx.rtAo.img = nullptr;
     ctx.rtAo.on = false;
     ctx.ssaoApply = SsaoApply{};
+    ctx.ssgiApply = SsgiApply{};
     // The apply is the screen-space occlusion's: a GPU that cannot draw it (no RGBA16F targets that blend, or its shaders failed) keeps neither.
     if (raytracing_on() && ctx.rtAo.want && ctx.doMainPass && ctx.postPlan.prepass.valid() && rtScene.active() &&
         !Ssao::apply_available(gpu)) {
@@ -8421,10 +8499,27 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (ctx.physMainOn) reads.push_back(skyLutRes);
         if (!ctx.clearByLoad) reads.push_back(game);  // LOAD: a second camera or the HUD job continues the picture
         reads.insert(reads.end(), shown.begin(), shown.end());
+        // Screen-space global illumination (renderer_ssgi.h) reads this frame's opaque picture: the main pass is split around its
+        // passes. A job that does not run it keeps the one pass it had.
+        int mainPhase = 0;
+        if (postfx3d_on() && !plan.view && fr.wantWorld && ctx.doPrepass && ctx.postPlan.ssgi.enabled &&
+            !(ctx.pathTrace.res.valid() && (ctx.pathTrace.expected || ctx.pathTrace.retry))) {
+            SsgiFrame sf = ssgi_frame(ctx, plan, game);
+            ssgi.add_passes(graph, transient_targets(), gpu, ctx.postPlan.ssgi, sf, &stats.drawCalls, plan.name,
+                            &ctx.ssgiApply, [&] {
+                                add("game-opaque", reads, {game},
+                                    [this, &ctx](const PassContext& c) { main_pass(ctx, c, 1); });
+                                mainPhase = 2;
+                            });
+            if (ctx.ssgiApply.valid) {
+                reads.push_back(ctx.ssgiApply.delta);
+                if (ctx.clearByLoad) reads.push_back(game);  // the second half loads what the first stored
+            }
+        }
         add(plan.view      ? "view"
             : fr.wantWorld ? "game"
                            : "game-hud",
-            std::move(reads), {game}, [this, &ctx](const PassContext& c) { main_pass(ctx, c); });
+            std::move(reads), {game}, [this, &ctx, mainPhase](const PassContext& c) { main_pass(ctx, c, mainPhase); });
         const bool probed = forceVelocity && (!probeCameraOnly || probeCamera == fr.cam.entity.bits());
         if (probed && velRes.valid())
             add(
@@ -8842,6 +8937,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // the scene colour, after the sun shafts (and the custom passes "after:ssr", which are in it) and before the depth of field. The camera's
     // history lives in the TaaFx: a camera that is not planned a frame loses it.
     if (framePost) taa.sweep(postSerial);
+    if (framePost) ssgi.sweep(postSerial);
     for (DrawContext* c : postCams) {
         if (!postfx3d_on() || !c->postPlan.taa.on) continue;
         const BloomTarget taaDst =

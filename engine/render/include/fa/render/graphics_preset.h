@@ -51,6 +51,8 @@ struct QualityLimits {
     bool temporalAA = true;
     bool ssao = true;
     SsaoQuality ssaoQuality = SsaoQuality::Ultra;  // the most directions and steps of the ambient occlusion
+    bool ssgi = true;                              // the screen-space global illumination
+    SsgiQuality ssgiQuality = SsgiQuality::Ultra;  // its most slices and steps (ultra alone traces at full resolution)
     bool ssr =
         true;  // also the screen-space walk of the 3D water's mirror (Water.reflection): off, its mirror is the probes and the sky
     int ssrSteps =

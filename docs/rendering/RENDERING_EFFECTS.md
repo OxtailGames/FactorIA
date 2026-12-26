@@ -42,6 +42,86 @@ The cost does not double from one level to the next: "horizon steps per output p
 sides), divided by 4 where the search is at half size; the blur and the apply pass cost one full-screen read at every level. The prepass is
 shared with the outline, the depth of field and the motion blur of the same camera.
 
+## Screen-space global illumination (`ssgi`)
+
+`PostProcess.ssgiEnabled` gives one diffuse bounce of light taken from what the camera shows: a red wall tints the floor beside it,
+a lit floor lights the ceiling, an emissive sign lights the wall around it, with nothing placed or baked. It is near-field detail on
+top of whatever else lights the scene (ambient light, probes, RealtimeGI, lightmaps). It needs no compute and no ray tracing: the
+passes are fragment shaders, on every backend.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `ssgiEnabled` | `false` | switches the effect on |
+| `ssgiQuality` | `medium` | slices x steps of the search: `low` 1 x 8, `medium` 2 x 7, `high` 3 x 8 at half the resolution of the camera's rectangle; `ultra` 2 x 9 at full resolution. Phones, the web and GLES3 stop at `medium` |
+| `ssgiIntensity` | `1` | 0..4: the strength of the bounce; 1 is the physical value, 0 draws nothing (no pass, no prepass) |
+| `ssgiRadius` | `2` | world units: how far from a point the surfaces that light it are searched (0.01..50) |
+| `ssgiThickness` | `0.5` | world units a surface seen on the screen is taken to be thick (0.01..10) |
+
+Graphics presets turn it off on `low` and cap `ssgiQuality` at `low` on `medium` and at `high` on `high`
+(`graphics.quality`: knobs `ssgi`, `ssgiQuality`).
+
+### What it computes
+
+- **The search.** For every pixel of an opaque mesh, a few directions on the screen are marched through the depth of the prepass (the
+  horizon search of GTAO with a mask of covered sectors), far steps through copies of the depth and the colour at half and a quarter of
+  the resolution. It gives the light that arrives from the surfaces found within the radius,
+  `E`, and the share `c` of the cosine-weighted hemisphere they cover. The colour of a surface is read from this frame's opaque
+  picture (the main pass is split: opaque meshes and sky, the effect, then the rest), so emissive and lit surfaces count, and
+  transparent surfaces, particles and the HUD neither give nor take light. One sample is capped at 32 (a firefly guard). A surface
+  seen from behind covers what is farther and gives nothing; the sky and a direction with no hit give nothing.
+- **No light counted twice.** The picture already holds the ambient light `A` of every direction, so the bounce replaces that share
+  instead of adding to it: `colour + fog * occlusion * albedo * (1 - metalness) * intensity * (E - A * c)`, never below zero. `A` is
+  the scene's ambient light for the pixel's normal (flat colour or the spherical harmonics of the sky), as the lit shader computes it,
+  and `occlusion` is the material's (its occlusion map), which weighs the ambient light of the picture and so the whole change. `fog` is
+  what the scene's own fog left of the surface at that pixel (a camera's `PostProcess.fog*` and the volumetric fog are drawn later and
+  dim the change with the rest of the picture). With `ssaoEnabled` on the same camera the darkening is the ambient occlusion's job and
+  the `A * c` term is left out.
+- **Over frames.** The result is accumulated over up to 32 frames (reprojected with the motion vectors, rejected by depth and normal,
+  clamped to what the current frame shows around it, restarted short when the light around changes), smoothed along the surfaces and
+  upsampled with the same weights. The noise is a fixed pattern of the pixel and the frame number: the same frames give the same
+  picture on every run. A cut, a resize, a scene load or a floating-origin shift starts over; a step of the dynamic resolution
+  carries the history over to the new size. Each camera and each eye of a headset has its own history.
+
+### Cost and limits of `ssgi`
+
+Per camera, counted by `render.frame_graph` and timed by `render.stats` (`<camera>/ssgi-levels-1`, `ssgi-levels-2`, `ssgi-trace`,
+`ssgi-temporal`, `ssgi-blur-h`, `ssgi-blur-v`, `ssgi-upsample`, after a `game-opaque` pass), with the `prepass`, the `gbuffer` pass and the velocity image the
+effect asks for. A camera without it declares no pass, makes no image and builds no shader, and its frame is the same bytes.
+
+| Camera rectangle 1280x720 | History (kept) | Temporary (RGBA16F) |
+|---|---|---|
+| `low`, `medium`, `high` (640x360) | 7.4 MB | 3 x 1.8 MB, one of 7.4 MB and 4.6 MB of smaller copies |
+| `ultra` (1280x720) | 29.5 MB | 4 x 7.4 MB and 4.6 MB of smaller copies |
+
+Plus the G-buffer (two RGBA8 images, 7.4 MB) and the velocity image (3.7 MB), shared with whatever else asks for them. All
+histories together take at most 384 MB; a camera that does not fit renders without the effect and the log says so.
+
+Measured on an Apple M5 at 1920x1080 (Metal, a small scene, the frame with the effect minus the frame without it): `low` 3.3 ms,
+`medium` 4.4 ms, `high` 5.8 ms, `ultra` 16 ms; `ssaoEnabled` alone measured 3.5 to 4.7 ms the same way. About 0.8 ms of each is drawing
+the opaque meshes again for the prepass, the G-buffer and the velocity image, which every effect that asks for those images shares.
+`ultra` costs about three times `high`: use it for stills and fast desktop GPUs.
+
+- **Only the screen.** What is off screen, hidden behind something or behind the camera gives no light, so the bounce changes as the
+  view turns. A wall seen at a steep angle is sampled coarsely: far contributions come out somewhat weaker than the geometry says
+  (about 0.7 to 0.95 of the analytic value in the tests).
+- **`A` is the scene's ambient.** On pixels lit by light probes, RealtimeGI or a lightmap (or by the ambient blend of a reflection
+  probe) the pass does not know what lit them and uses the scene's ambient light: it takes away too much or too little there.
+- **Receivers and givers.** Unlit surfaces give light and receive none. So do the surfaces the G-buffer holds nothing for (meshes
+  placed by the GPU, a full-shader material with no prepass program, outline hulls). Scene fog is part of the colour it reads.
+- **Where it does not run.** 2D cameras, render textures, `CameraView` and `camera.capture`, a frame drawn by the path tracer, and a
+  GPU without RGBA16F targets that blend (the log says so once). One-pass stereo draws two passes while the effect is on.
+
+### Which global illumination
+
+| | Light from | Cost | Use it for |
+|---|---|---|---|
+| `ssgi` | what is on the screen, within the radius | some full-screen passes | contact colour and emissive light on detail and moving things |
+| RealtimeGI (probe grid) | the whole scene around the grid, on screen or not | probe updates, any GPU | the base indirect light of a level with moving lights |
+| Baked probes and lightmaps | the whole static scene | almost free at run time | static levels, small devices |
+| Ray tracing | the whole scene | a ray tracing GPU | the best quality |
+
+They combine: `ssgi` adds the small-scale bounce that a probe grid is too coarse for.
+
 ## Screen-space reflections (`ssr`)
 
 `PostProcess.ssrEnabled` makes opaque 3D surfaces mirror what the camera shows: the floor under a lamp shows the lamp, a wet street

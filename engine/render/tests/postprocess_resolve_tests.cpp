@@ -739,29 +739,12 @@ TEST_CASE("features: what the engine does not draw yet is false and says planned
     std::string why;
     CHECK(supported(full, "linearColor", &why));  // M71-B1: drawn on every GPU
     // The effects the renderer draws (M71-B4, C1, C2, C3b, D1, D2, D3a, D3b) answer true on a GPU that can; the others are planned.
-    const std::string_view drawn[] = {"ssao",
-                                      "exposure",
-                                      "bloom",
-                                      "tonemap",
-                                      "colorFilter",
-                                      "lensDistortion",
-                                      "chromaticAberration",
-                                      "colorGrading",
-                                      "vignette",
-                                      "sharpen",
-                                      "outline",
-                                      "pixelate",
-                                      "posterize",
-                                      "filmGrain",
-                                      "palette",
-                                      "depthOfField",
-                                      "motionBlur",
-                                      "radialBlur",
-                                      "ssr",
-                                      "fog",
-                                      "sunShafts",
-                                      "underwater",
-                                      "temporalAA"};
+    const std::string_view drawn[] = {"ssao",         "ssgi",        "exposure",       "bloom",
+                                      "tonemap",      "colorFilter", "lensDistortion", "chromaticAberration",
+                                      "colorGrading", "vignette",    "sharpen",        "outline",
+                                      "pixelate",     "posterize",   "filmGrain",      "palette",
+                                      "depthOfField", "motionBlur",  "radialBlur",     "ssr",
+                                      "fog",          "sunShafts",   "underwater",     "temporalAA"};
     for (const std::string_view e : kPostEffectOrder) {
         CAPTURE(e);
         if (std::find(std::begin(drawn), std::end(drawn), e) != std::end(drawn)) {
@@ -779,6 +762,12 @@ TEST_CASE("features: what the engine does not draw yet is false and says planned
                     supported(gpu_env(FeatureBackend::Gles3, false, false, true), std::string(e).c_str(), &why));
                 CHECK(why.find("RGBA16F") != std::string::npos);
                 CHECK_FALSE(supported(gpu_env(FeatureBackend::Gles3, true, true, false), std::string(e).c_str(), &why));
+                CHECK(why.find("depth") != std::string::npos);
+                CHECK(why.find("planned") == std::string::npos);
+            } else if (e == "ssgi") {  // M126.1: float targets for its images, the prepass for the depth
+                CHECK_FALSE(supported(gpu_env(FeatureBackend::Gles3, false, false, true), "ssgi", &why));
+                CHECK(why.find("RGBA16F") != std::string::npos);
+                CHECK_FALSE(supported(gpu_env(FeatureBackend::Gles3, true, true, false), "ssgi", &why));
                 CHECK(why.find("depth") != std::string::npos);
                 CHECK(why.find("planned") == std::string::npos);
             } else if (e == "ssao") {  // M71-D1: float targets for its images, the prepass for the depth

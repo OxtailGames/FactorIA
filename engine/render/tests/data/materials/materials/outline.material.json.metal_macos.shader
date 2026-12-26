@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
-  "engine": "0.79.0",
-  "template": "8ef0c9b84a80a3c45c2eea84d80df314fb3286aea029b930b5622517b65a0915",
+  "engine": "0.81.0",
+  "template": "57a2d99b35cb1b3e8ec6c594900ee5c288d1d730f37c047a411a4998514006ae",
   "slang": "metal_macos",
   "params": [
     "outlineColor",

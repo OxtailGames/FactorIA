@@ -426,7 +426,7 @@ struct RenderStats {
 };
 
 // Whether a pass of the frame graph belongs to the post-processing: its name (`<job>/<pass>` or the part after the last '/') is
-// `post`, or starts with `bloom-`, `exposure-`, `ssao`, `dof`, `ssr`, `motion`, `fog`, `shafts`, `radial` or `taa`. The `prepass`
+// `post`, or starts with `bloom-`, `exposure-`, `ssao`, `ssgi`, `dof`, `ssr`, `motion`, `fog`, `shafts`, `radial` or `taa`. The `prepass`
 // and `sprite-coverage` passes are not counted: they also serve the 3D picture, and they feed the effects that need them.
 bool is_post_pass(std::string_view passName);
 

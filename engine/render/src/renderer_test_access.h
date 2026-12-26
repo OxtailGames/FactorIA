@@ -34,6 +34,7 @@ class RtDenoiser;
 class WaterRenderer;
 class ShellsRenderer;
 class OceanFft;
+class Ssgi;
 
 // The targets the frame graph's transients are made of (target_pool.h's TargetPoolStats).
 struct TransientPoolStats {
@@ -109,6 +110,8 @@ struct RendererTestAccess {
     static render::TransientPoolStats transient_stats(Renderer& r);
     static render::ShadowRowsStats shadow_rows_stats(Renderer& r);
     static int post_history_images(Renderer& r);
+    // M126.1: the screen-space global illumination (renderer_ssgi.h: its histories); null before init.
+    static render::Ssgi* ssgi(Renderer& r);
     // M75.4b: the rebases the renderer followed, whether it is registered as an origin observer of `world`, and the
     // rebases its 2D GI fields followed.
     static std::uint64_t origin_shifts(Renderer& r);
