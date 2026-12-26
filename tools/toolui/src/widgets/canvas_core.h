@@ -52,7 +52,7 @@ private:
 };
 
 // Makes `have` hold what `want` holds, allocating only for what differs. True: it held something else.
-bool match_keys(std::set<std::string, std::less<>>& have, const std::set<std::string, std::less<>>& want);
+bool match_keys(KeySet& have, const KeySet& want);
 
 }  // namespace canvasui
 

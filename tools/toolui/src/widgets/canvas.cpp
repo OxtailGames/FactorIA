@@ -238,7 +238,7 @@ struct State {
     double dx = 0.0, dy = 0.0;         // as last reported
     std::vector<double> snapX, snapY;  // the edges and middles of the items around, sorted
     std::optional<double> guideX, guideY;
-    std::set<std::string, std::less<>> before;  // selected when the box began, to add to or to put back
+    KeySet before;  // selected when the box began, to add to or to put back
     bool toggles = false;
     CanvasPoint boxFrom, boxTo;
     std::vector<std::uint32_t> boxed;  // what the box holds, rising: only what enters or leaves it is named
@@ -340,7 +340,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     canvas_sanitize(view, props.axes, props.limits);
 
     bool rebuilt = false;
-    std::optional<std::set<std::string, std::less<>>> wasSelected;  // before a box began again on other items
+    std::optional<KeySet> wasSelected;  // before a box began again on other items
     const auto refresh = [&] {
         if (state.index && state.index->fits(model)) {
             if (model) ui.note_work(reread(*state.index));
@@ -438,7 +438,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 if (!selection.keys.erase(k)) selection.keys.insert(k);
                 result.changed = true;
             } else if (shift && props.multiple) {
-                if (selection.keys.insert(k).second) result.changed = true;
+                if (selection.keys.insert(k)) result.changed = true;
             } else if (!selection.contains(k)) {
                 select_only(k);
             } else if (selection.keys.size() > 1) {
@@ -490,7 +490,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             if (const auto to = next_item(index(), from, point, seen, wayX, wayY, yUp)) {
                 const std::string& k = index().keys[*to];
                 if (shift && props.multiple) {
-                    if (selection.keys.insert(k).second) result.changed = true;
+                    if (selection.keys.insert(k)) result.changed = true;
                 } else {
                     select_only(k);
                 }
@@ -512,7 +512,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             case UiKey::A:
                 if (mod && props.multiple) {
                     for (const std::string& k : index().keys)
-                        if (selection.keys.insert(k).second) result.changed = true;
+                        if (selection.keys.insert(k)) result.changed = true;
                 }
                 break;
             case UiKey::Escape:
@@ -669,7 +669,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 const std::string& k = index().keys[i];
                 const bool was = state.before.contains(k);
                 if (state.toggles ? was != inside : was || inside) {
-                    if (selection.keys.insert(k).second) changed = true;
+                    if (selection.keys.insert(k)) changed = true;
                 } else if (selection.keys.erase(k)) {
                     changed = true;
                 }
@@ -686,11 +686,11 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             }
             state.boxed = state.scratch;
         }
-        if (response.dragCancelled && selection.keys != state.before) {
+        if (response.dragCancelled && !(selection.keys == state.before)) {
             selection.keys = state.before;
             changed = true;
         }
-        if (wasSelected) changed = selection.keys != *wasSelected;
+        if (wasSelected) changed = !(selection.keys == *wasSelected);
         if (changed) result.changed = true;
         if (over || (!response.dragging && !response.dragStarted)) state.gesture = Gesture::None;
     }

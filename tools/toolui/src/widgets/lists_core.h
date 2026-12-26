@@ -20,6 +20,7 @@ inline constexpr int kMostCuts = 3;                 // builds in a row cut by a 
 inline constexpr std::size_t kMaxRowName = 1024;    // bytes of a row's text that are shown
 inline constexpr std::size_t kMaxRowKey = 100;      // a longer key is hashed in the row's id
 inline constexpr std::size_t kMaxFind = 128;        // bytes typed to find a row
+inline constexpr std::size_t kManyRows = 4096;      // a range of this many is held as a list, not as a set
 inline constexpr std::size_t kMaxSuggested = 1000;  // rows a "did you mean" is looked for in
 inline constexpr double kFindSeconds = 1.0;         // after this long, typing starts a new search
 inline constexpr double kOpenSeconds = 0.6;         // a closed node held over opens

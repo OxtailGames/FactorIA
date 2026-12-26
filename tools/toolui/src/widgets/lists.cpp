@@ -24,6 +24,44 @@ std::optional<std::size_t> VectorModel::index_of(std::string_view key) const {
     return it->second;
 }
 
+bool KeySet::Rows::holds(std::string_view key) const {
+    if (index.empty() && !keys.empty()) {
+        index.reserve(keys.size());
+        for (const std::string& k : keys) index.insert(k);
+    }
+    return index.find(key) != index.end();
+}
+
+bool KeySet::insert(const std::string& key) {
+    if (contains(key)) return false;
+    if (rows_) {
+        const auto it = removed_.find(key);
+        if (it != removed_.end()) {
+            removed_.erase(it);
+            return true;
+        }
+    }
+    set_.insert(key);
+    return true;
+}
+
+std::size_t KeySet::erase(std::string_view key) {
+    const auto it = set_.find(key);
+    if (it != set_.end()) {
+        set_.erase(it);
+        return 1;
+    }
+    if (!rows_ || !rows_->holds(key)) return 0;
+    return removed_.emplace(key).second ? 1 : 0;
+}
+
+bool KeySet::operator==(const KeySet& other) const {
+    if (size() != other.size()) return false;
+    if (rows_ == other.rows_ && set_ == other.set_ && removed_ == other.removed_) return true;
+    if (whole() && other.whole() && rows_->keys == other.rows_->keys) return true;
+    return std::all_of(begin(), end(), [&](const std::string& key) { return other.contains(key); });
+}
+
 namespace lists {
 
 namespace {
@@ -212,6 +250,10 @@ std::optional<std::size_t> View::find_row(std::string_view key) const {
 }
 
 std::vector<std::string> View::selected_in_order() const {
+    const KeySet& keys = selection_->keys;
+    if (model_ && keys.whole() && keys.rows()->model == model_ && keys.rows()->revision == model_->revision() &&
+        keys.rows()->count == count_)
+        return keys.rows()->keys;  // already in the order shown
     std::vector<std::pair<std::size_t, const std::string*>> at;
     if (model_) {
         at.reserve(selection_->keys.size());
@@ -236,10 +278,29 @@ void View::select_only(const std::string& key) {
 
 void View::select_range(std::size_t from, std::size_t to, bool add) {
     Selection& s = *selection_;
-    std::set<std::string, std::less<>> keys;
-    if (add) keys = s.keys;
-    for (std::size_t i = std::min(from, to); i <= std::max(from, to) && i < count_; ++i) keys.insert(model_->key(i));
-    if (keys != s.keys) {
+    const std::size_t first = std::min(from, to), end = std::min(std::max(from, to) + 1, count_);
+    if (first >= end) return;
+    KeySet keys;
+    if (end - first < kManyRows) {
+        if (add) keys = s.keys;
+        for (std::size_t i = first; i < end; ++i) keys.insert(model_->key(i));
+    } else {
+        auto rows = std::make_shared<KeySet::Rows>();
+        rows->model = model_;
+        rows->revision = model_->revision();
+        rows->count = count_;
+        rows->first = first;
+        rows->keys.reserve(end - first);
+        for (std::size_t i = first; i < end; ++i) rows->keys.push_back(model_->key(i));
+        KeySet::Set others;
+        if (add)
+            for (const std::string& key : s.keys) {
+                const auto i = model_->index_of(key);
+                if (!i || *i < first || *i >= end) others.insert(key);
+            }
+        keys = KeySet(std::move(rows), std::move(others));
+    }
+    if (!(keys == s.keys)) {
         s.keys = std::move(keys);
         out_.changed = true;
     }
@@ -496,7 +557,7 @@ void View::set_from(const Json& value) {
     } else {
         return;
     }
-    std::set<std::string, std::less<>> present;
+    KeySet::Set present;
     std::string first;
     for (const std::string& key : keys) {
         if (!model_->index_of(key)) continue;
@@ -504,7 +565,7 @@ void View::set_from(const Json& value) {
         present.insert(key);
         if (!spec_.multiple) break;
     }
-    if (present != selection_->keys) {
+    if (const KeySet given(present); !(given == selection_->keys)) {
         selection_->keys = std::move(present);
         out_.changed = true;
     }
@@ -607,7 +668,12 @@ RowInfo View::row_desc(std::size_t row, NodeDesc& desc) const {
     info.row = row;
     info.key = model_->key(row);
     info.text = model_->text(row);
-    info.selected = selection_->contains(info.key);
+    // A row of the range held is selected without looking its key up.
+    const KeySet& keys = selection_->keys;
+    const KeySet::Rows* range = keys.whole() ? keys.rows() : nullptr;
+    info.selected = (range && range->model == model_ && range->revision == model_->revision() &&
+                     range->count == count_ && row >= range->first && row - range->first < range->keys.size()) ||
+                    keys.contains(info.key);
     info.cursor = info.key == selection_->cursor;
     desc.kind = "row";
     desc.role = spec_.rowRole;
@@ -1050,8 +1116,10 @@ void declare_list(DataNode& node) {
     widget::common_from_data(props, node);
     const auto chosen = [&] {
         if (!props.multiple) return held.selection.keys.empty() ? Json("") : Json(*held.selection.keys.begin());
+        std::vector<std::string> keys(held.selection.keys.begin(), held.selection.keys.end());
+        std::sort(keys.begin(), keys.end());  // the same whatever the set holds them as
         Json out = Json::array();
-        for (const std::string& key : held.selection.keys) out.push_back(key);
+        for (const std::string& key : keys) out.push_back(key);
         return out;
     };
     const Json before = chosen();

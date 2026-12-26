@@ -1011,7 +1011,7 @@ private:
     std::uint64_t seen_ = 0, revision_ = 0, seenMoves_ = 0, moves_ = 0;
     std::size_t nodeCount_ = 0, linkCount_ = 0, groupCount_ = 0;  // what the model had when it was read
     std::vector<std::uint32_t> movedItems_;                       // of the last move
-    mutable std::set<std::string, std::less<>> shownKeys_;        // the selection the minimap was drawn with
+    mutable KeySet shownKeys_;                                    // the selection the minimap was drawn with
     mutable std::vector<std::uint8_t> selectedNode_;              // by node
     mutable std::uint64_t selections_ = 0, selectedRead_ = ~std::uint64_t(0), selectedOf_ = 0;
 };

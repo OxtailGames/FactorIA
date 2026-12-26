@@ -481,7 +481,15 @@ void BoxIndex::build(std::span<const CanvasRect> rects) {
     }
 }
 
-bool match_keys(std::set<std::string, std::less<>>& have, const std::set<std::string, std::less<>>& want) {
+bool match_keys(KeySet& held, const KeySet& asked) {
+    // With a range in either there is nothing to merge: the copy shares it.
+    if (!held.plain() || !asked.plain()) {
+        if (held == asked) return false;
+        held = asked;
+        return true;
+    }
+    KeySet::Set& have = *held.plain();
+    const KeySet::Set& want = *asked.plain();
     bool changed = false;
     auto a = have.begin();
     auto b = want.begin();
