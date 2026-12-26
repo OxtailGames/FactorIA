@@ -44,6 +44,7 @@
 #include "appearance_impl.h"
 #include "frame_loop.h"
 #include "sokol_window.h"
+#include "app_keys.h"
 #include "sokol_gfx.h"
 #include "sokol_glue.h"
 
@@ -100,6 +101,7 @@ struct AppState {
     std::string deviceBackend;            // the backend that claimed the window ("" when none did)
     bool presenterRefusalLogged = false;  // app_gfx_environment() while a device has the window: said once
     bool vsyncRefusalLogged = false;      // app_set_vsync() while a device has the window: said once
+    bool keepPicture = false;             // app_keep_window_picture(), for the frame that runs
 };
 AppState g;
 
@@ -152,6 +154,12 @@ Key map_key(sapp_keycode k) {
         default: return Key::Unknown;
     }
 }
+
+}  // namespace
+
+Key key_from_sapp(int keycode) { return map_key(static_cast<sapp_keycode>(keycode)); }
+
+namespace {
 
 // Event position -> design coords. sokol_app reports mouse and touch positions in framebuffer pixels on every platform
 // (it already multiplies by sapp_dpi_scale() where the system gives points: macOS, iOS, the web), so they go to
@@ -284,11 +292,12 @@ void run_frame(double dt) {
     // (valid()).
     if (d3d11::Presenter* live = d3d11::window_presenter_live()) live->resize(sapp_width(), sapp_height());
 #endif
+    g.keepPicture = false;
     if (g.desc.frame) g.desc.frame(dt);
 #if defined(FA_D3D11_PRESENTER)
     // Asked again: the frame may have made it (its first app_gfx_environment()) or released it (a D3D12 or Vulkan
     // renderer claimed the window).
-    if (d3d11::Presenter* presenter = d3d11::window_presenter()) {
+    if (d3d11::Presenter* presenter = d3d11::window_presenter(); presenter && !g.keepPicture) {
         const int interval = g.vsync ? std::max(1, sapp_query_desc().swap_interval) : 0;
         presenter->present(interval, d3d11::in_modal_move_size_loop());
     }
@@ -810,6 +819,7 @@ bool app_read_window_back_buffer(int width, int height, std::uint8_t* rgba) {
 int app_framebuffer_width() { return sapp_isvalid() ? sapp_width() : g.fbW; }
 int app_framebuffer_height() { return sapp_isvalid() ? sapp_height() : g.fbH; }
 float app_dpi_scale() { return sapp_isvalid() ? sapp_dpi_scale() : 1.0f; }
+void app_keep_window_picture() { g.keepPicture = true; }
 void app_request_quit() {
 #if defined(__ANDROID__)
     // sokol_app never reads a quit request on Android: finish the activity instead (once; the call only posts to
