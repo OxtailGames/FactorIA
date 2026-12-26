@@ -8,6 +8,9 @@
 #include <format>
 #include <string>
 
+// Before EGL: on Linux its headers may bring those of X11, which make `None` and other names macros.
+#include "fa/platform/app.h"
+
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #if defined(__ANDROID__)
@@ -15,8 +18,6 @@
 #else
 #include <GL/gl.h>
 #endif
-
-#include "fa/platform/app.h"
 #include "sokol_gfx.h"
 
 #ifndef EGL_PLATFORM_SURFACELESS_MESA
