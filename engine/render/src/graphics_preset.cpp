@@ -31,6 +31,7 @@ namespace {
 //   shadowCascades        1       2       3       4
 //   shadowAtlasSize       1024    2048    4096    8192
 //   shadowTileSize        512     1024    2048    4096
+//   shadowPageBudget      324     576     900     3600
 //   softShadows           off     off     on      on
 //   localShadows          off     on      on      on
 //   contactShadows        off     off     on      on
@@ -80,6 +81,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.motionBlurSamples = 4;
             q.shadowCascades = 1;
             q.shadowAtlasSize = 1024;
+            q.shadowPageBudget = 324;
             q.shadowTileSize = 512;
             q.softShadows = false;
             q.localShadows = false;
@@ -130,6 +132,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.motionBlurSamples = 8;
             q.shadowCascades = 2;
             q.shadowAtlasSize = 2048;
+            q.shadowPageBudget = 576;
             q.shadowTileSize = 1024;
             q.softShadows = false;
             q.localShadows = true;
@@ -179,6 +182,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.motionBlurSamples = 16;
             q.shadowCascades = 3;
             q.shadowAtlasSize = 4096;
+            q.shadowPageBudget = 900;
             q.shadowTileSize = 2048;
             q.softShadows = true;
             q.localShadows = true;
@@ -304,6 +308,7 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_INT(shadowCascades),
         FA_KNOB_INT(shadowAtlasSize),
         FA_KNOB_INT(shadowTileSize),
+        FA_KNOB_INT(shadowPageBudget),
         FA_KNOB_BOOL(softShadows),
         FA_KNOB_BOOL(localShadows),
         FA_KNOB_BOOL(contactShadows),

@@ -66,6 +66,7 @@ struct QualityLimits {
     int shadowCascades = 4;      // cascades of the directional light's map (1..4)
     int shadowAtlasSize = 8192;  // texels per side of the shadow atlas
     int shadowTileSize = 4096;   // texels per side of one shadow map a light asks for with Light.shadowResolution
+    int shadowPageBudget = 3600;  // physical pages of the virtual shadow maps (SceneSettings.shadowPageBudget)
     bool softShadows = true;     // false: a PCSS light (Light.shadowFilter pcss) is drawn with the plain PCF filter
     bool localShadows = true;    // shadows of point and spot lights
     bool contactShadows = true;  // the screen-space contact shadows
