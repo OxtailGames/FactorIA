@@ -728,7 +728,7 @@ void Editor::at_section_U(AtScript& at) {
         step(2, [this] { resetLayout_ = true; });
         step(4, [this, group] {
             at_check(showViewport_ && showHierarchy_ && showInspector_ && !showConsole_ && !showAudio_ &&
-                         group("hierarchy") != group("project"),
+                         !showProject_,  // closed again: it is in no group at all
                      "Reset layout gives the layout of a first start back");
             showConsole_ = showProject_ = showAi_ = showFeedback_ = true;  // what the next sections start from
         });

@@ -154,6 +154,8 @@ A widget takes a `Text`, and **a bare string does not compile**:
 - `"file.open"_k`: a key of the string tables. `Text("x"_k, {{"name", n}, {"count", 2}})` fills `{name}` and picks the
   plural form (`fa::I18n`'s format).
 - `literal_text(s)`: data (a name, a number, a path), shown as it is.
+- `Text::kept(s)`: the same for data a host keeps while it does not change: its copies share the string, so handing it
+  to a widget at every build asks the heap for nothing.
 - `Text::localized({{"en", ...}, {"es", ...}})`: what a project's own window gives.
 
 The toolkit's tables are `tools/toolui/strings/en.json` and `es.json`, embedded in the library; `Strings::add` puts a
@@ -419,6 +421,10 @@ its popups draw above. ImGui's DockSpace is not used.
   splitter or of a column's edge, the bar of a text field, the hand of a link, forbidden over what refuses a drop), and
   nothing over a rectangle the host draws. The editor takes it through the router, which answers nothing while ImGui
   holds a button, and leaves the choice to ImGui then.
+- **Unchanged frames.** What the toolbar, the status line and the play bar say is kept (`bar_text.h`) and made again
+  when it changes, the switches of the layout file are compared as plain values, and `Shell` makes its ids once: a test
+  counts that this asks the heap for nothing. The toolkit's own widgets still allocate at every build (their ids, the
+  lookup of a key's text, the values they publish).
 - **Other windows of the system.** The editor opens none: the dock lives in the main window. `Shell` is the dock's
   only host, so that is where a panel in a window of its own would be attached.
 - **Dragging between the two.** `panel_payload` and `drag_from_payload` translate what is dragged

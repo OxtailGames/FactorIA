@@ -180,12 +180,7 @@ bool Editor::has_unsaved_scene() { return dirty() || has_unsaved_terrain(); }
 bool Editor::has_unsaved_dialogue() { return dialogue_.model.is_open() && dialogue_.model.dirty(); }
 
 bool Editor::has_unsaved_terrain() {
-    if (!engine_) return false;
-    for (Entity e : world().terrain().entities()) {
-        const std::shared_ptr<TerrainHeights> h = world().terrain().find(e);
-        if (h && h->any_unsaved()) return true;
-    }
-    return false;
+    return engine_ && world().terrain().any_unsaved();  // asked at every build of the frame: no list is made
 }
 
 void Editor::forget_unsaved_terrain() {

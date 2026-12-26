@@ -70,6 +70,7 @@
 #include "ai_asset_approval.h"
 #include "ai_memory_model.h"
 #include "cell_edit.h"
+#include "bar_text.h"
 #include "frame_policy.h"
 #include "frame_probe.h"
 #include "ai_chat.h"
@@ -545,6 +546,8 @@ public:
     // The frame (shell.h, shell_editor.cpp): the toolbar, the dock with the panels and the status line. Made with the
     // first frame of an open project, dropped when it closes.
     std::unique_ptr<Shell> shell_;
+    BarText barText_;                               // what the frame's bars say, made again when it changes
+    std::optional<ShellPrefs> savedPrefs_;          // the switches the layout store was last given
     std::array<bool*, kShellPanels> panel_flags();  // the show* flags, in the order of shell_panels()
     void build_shell();
     void save_shell();
@@ -1878,6 +1881,7 @@ public:
                                 bool fresh = false);
     // What the Play button says while the assistant works: which chats.
     std::string ai_editing_note();
+    std::size_t ai_note_signature();     // changes when ai_editing_note() would say something else
     int ai_last_revertable_run() const;  // index of the active chat's newest Run item not reverted, or -1
     void ai_revert_request(const std::string& chatId,
                            int item);  // opens the confirm dialog for a Run (Revert) or Revert (Undo revert) item

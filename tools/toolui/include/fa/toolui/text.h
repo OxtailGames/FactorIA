@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,18 +51,22 @@ public:
 
     // Text shown as it is in every language: a name, a number, a path, what a project's window gives.
     static Text literal(std::string text);
+    // A literal made once and handed to a widget at every build: its copies share the string, so they ask the heap for
+    // nothing. What a host keeps while what it says does not change.
+    static Text kept(std::string text);
     // {"en": "...", "es": "..."}: the text of a project's window in each language; "en" stands in for a missing one.
     static Text localized(Json byLanguage);
 
     bool empty() const { return kind_ == Kind::None; }
     Kind kind() const { return kind_; }
-    const std::string& value() const { return value_; }  // the key or the literal
-    const Json& extra() const { return extra_; }         // the arguments of a key, or the texts by language
-    std::size_t source_bytes() const;                    // what it holds: the text limit counts it
+    const std::string& value() const { return kept_ ? *kept_ : value_; }  // the key or the literal
+    const Json& extra() const { return extra_; }  // the arguments of a key, or the texts by language
+    std::size_t source_bytes() const;             // what it holds: the text limit counts it
 
 private:
     Kind kind_ = Kind::None;
     std::string value_;
+    std::shared_ptr<const std::string> kept_;  // instead of value_ (kept)
     Json extra_;
 };
 

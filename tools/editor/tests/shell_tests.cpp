@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "alloc_count.h"
+#include "bar_text.h"
 #include "fa/core/fs.h"
 #include "fa/toolui/registry.h"
 #include "frame_router.h"
@@ -430,4 +432,72 @@ TEST_CASE("the editor's panels: what was open in the ImGui editor is taken over 
     const std::string kept((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     CHECK(kept == ini);
     stdfs::remove_all(dir);
+}
+
+TEST_CASE("the editor's frame: an unchanged frame of its own code asks the heap for nothing") {
+    using fa::editor::testing::allocations;
+    const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_allocations";
+    stdfs::create_directories(dir);
+    fa::editor::Shell shell(dir / "layout.json", dir / "missing.ini", {});
+    std::array<bool, fa::editor::kShellPanels> open{};
+    open[0] = open[1] = open[2] = true;
+    std::array<bool*, fa::editor::kShellPanels> flags{};
+    for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &open[i];
+
+    // What the frame's code does around the toolkit's widgets (shell_editor.cpp): the dock, the labels and the buttons
+    // are declared between begin() and end(), and are not counted here.
+    fa::editor::BarText bar;
+    const std::string scene = "scenes/a_level_with_a_long_name.scene.json";
+    const fa::editor::ShellPrefs prefs{.drawOnDemand = true, .aiInputHeight = 80.0, .rewindSeconds = 30.0};
+    fa::editor::ShellPrefs saved = prefs;
+    double now = 0.0;
+    std::size_t asked = 0, texts = 0;
+    const auto frame = [&] {
+        const std::size_t before = allocations();
+        shell.sync(flags);
+        shell.begin(1200, 800, 1.0f, 20.0f);
+        asked += allocations() - before;
+        shell.declare_dock();
+        const std::size_t after = allocations();
+        shell.end(flags);
+        shell.store().tick(now);
+        (void)shell.store().take_error();
+        const bool changed = saved != prefs;
+        const std::array<toolui::Text, 8> said{
+            bar.title("A project of long name", scene, true),
+            bar.scene(scene, scene, true),
+            bar.fps(60.0f),
+            bar.entities(100000),
+            bar.errors(3),
+            bar.view(1920, 1080, 1.0f),
+            bar.report_hint(),
+            bar.note(7, [] { return std::string("An AI run is editing the scene"); })};
+        texts = said.size();
+        asked += allocations() - after;
+        CHECK_FALSE(changed);
+        now += 10.0;  // the layout file has long been written
+    };
+    for (int i = 0; i < 6; ++i) frame();
+    (void)shell.store().flush();
+    for (int i = 0; i < 3; ++i) frame();
+    asked = 0;
+    frame();
+    CHECK(texts == 8);
+    CHECK(asked == 0);
+
+    // Each text is made again when what it says changes, and only then.
+    const std::size_t before = allocations();
+    CHECK(bar.fps(30.0f).value() == "30 FPS");
+    CHECK(allocations() > before);
+    CHECK(bar.title("P", "scenes/main.scene.json", false).value() == "P  /  main.scene");
+    CHECK(bar.title("P", "scenes/main.scene.json", true).value() == "P  /  main.scene *");
+    CHECK(bar.scene("a.json", "b.json", true).value() == "a.json  (editing b.json *)");
+    CHECK(bar.scene("a.json", "a.json", false).value() == "a.json");
+    CHECK(bar.errors(1).value() == "1 script error");
+    CHECK(bar.errors(0).value() == "0 script errors");
+    CHECK(bar.view(800, 600, 0.5f).value() == "800x600  50%");
+    CHECK(bar.note(8, [] { return std::string("another"); }).value() == "another");
+
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
 }

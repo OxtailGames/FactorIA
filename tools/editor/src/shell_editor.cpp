@@ -80,6 +80,7 @@ void Editor::build_shell() {
     }
     const std::filesystem::path file =
         userFolder.empty() ? std::filesystem::path() : toolui::layout_file(userFolder, fs::path_from_utf8(projectDir_));
+    savedPrefs_.reset();  // the new store is written what the switches say
     shell_ = std::make_unique<Shell>(file, fs::path_from_utf8(oldIniPath_),
                                      [this](std::size_t panel) { panel_closed(panel); });
     const std::array<bool*, kShellPanels> flags = panel_flags();
@@ -108,15 +109,23 @@ void Editor::build_shell() {
 // change of it (the store says when to come back).
 void Editor::save_shell() {
     toolui::LayoutStore& store = shell_->store();
-    const Json now{
-        {"drawOnDemand", drawOnDemand_},
-        {"playFullWindow", playFullWindow_},
-        {"aiInputHeight", std::round(aiInputH_)},
-        {"viewportView", debug_view_name(viewportView_)},
-        {"rewind",
-         {{"keep", timebarPrefs_.keep}, {"seconds", timebarPrefs_.seconds}, {"memoryMB", timebarPrefs_.memoryMB}}}};
-    for (const auto& [key, value] : now.items())
-        if (!store.settings().contains(key) || store.settings()[key] != value) store.set_setting(key, value);
+    const ShellPrefs now{.drawOnDemand = drawOnDemand_,
+                         .playFullWindow = playFullWindow_,
+                         .keepRewind = timebarPrefs_.keep,
+                         .aiInputHeight = std::round(double(aiInputH_)),
+                         .rewindSeconds = timebarPrefs_.seconds,
+                         .rewindMB = timebarPrefs_.memoryMB,
+                         .viewportView = int(viewportView_)};
+    if (savedPrefs_ != now) {  // the file's Json is made only when a switch changed
+        savedPrefs_ = now;
+        store.set_setting("drawOnDemand", drawOnDemand_);
+        store.set_setting("playFullWindow", playFullWindow_);
+        store.set_setting("aiInputHeight", now.aiInputHeight);
+        store.set_setting("viewportView", debug_view_name(viewportView_));
+        store.set_setting("rewind", Json{{"keep", timebarPrefs_.keep},
+                                         {"seconds", timebarPrefs_.seconds},
+                                         {"memoryMB", timebarPrefs_.memoryMB}});
+    }
     if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
     if (const std::string error = store.take_error(); !error.empty()) FA_WARN("editor", "{}", error);
 }
@@ -126,6 +135,18 @@ void Editor::drop_shell() {
     save_shell();
     if (const Result<void> wrote = shell_->store().flush(); !wrote) FA_WARN("editor", "{}", wrote.error().message);
     shell_.reset();
+}
+
+std::size_t Editor::ai_note_signature() {
+    std::size_t at = 0;
+    const std::hash<std::string> hash;
+    for (const auto& r : aiRuns_) {
+        if (!r->active()) continue;
+        const AiChat* chat = chat_.find(r->chatId);
+        at = at * 1000003u + hash(r->chatId);
+        at = at * 1000003u + (chat ? hash(chat->title) : 0u);
+    }
+    return at;
 }
 
 void Editor::validate_now() {
@@ -167,9 +188,8 @@ void Editor::declare_toolbar() {
     row.layout.align = toolui::Align::Center;
     ui.open("toolbar", row);
 
-    const std::string level = fs::path_to_utf8(fs::path_from_utf8(scenePath_).stem());
     toolui::LabelProps title;
-    title.text = literal_text(projectName_ + "  /  " + level + (has_unsaved_scene() ? " *" : ""));
+    title.text = barText_.title(projectName_, scenePath_, has_unsaved_scene());
     title.bold = true;
     title.layout.shrink = 1.0f;
     toolui::label(ui, "project", title);
@@ -239,7 +259,7 @@ void Editor::declare_toolbar() {
         run.icon = toolui::Icon::Play;
         run.tooltip = "editor.playTip"_k;
         run.enabled = have && !aiEditing;
-        if (aiEditing) run.reason = literal_text(ai_editing_note());
+        if (aiEditing) run.reason = barText_.note(ai_note_signature(), [this] { return ai_editing_note(); });
         if (toolui::button(ui, "play", run).clicked) play();
     }
     if (!editing) {
@@ -263,9 +283,9 @@ void Editor::declare_status_bar() {
     row.layout.paddingX = toolui::Space::X8;
     row.layout.align = toolui::Align::Center;
     ui.open("status", row);
-    auto text = [&ui](const char* key, std::string value, float shrink = 0.0f) {
+    auto text = [&ui](const char* key, const toolui::Text& value, float shrink = 0.0f) {
         toolui::LabelProps props;
-        props.text = literal_text(std::move(value));
+        props.text = value;
         props.dim = true;
         props.font = toolui::FontStep::Small;
         props.layout.shrink = shrink;
@@ -273,17 +293,14 @@ void Editor::declare_status_bar() {
     };
     if (engine_) {
         scriptErrors_ = int(engine_->scripts().errors().size());  // read where they are: no command, no timer
-        const std::string shown = command_scene_path();           // while the game runs, the scene it is in
-        const char* const mark = has_unsaved_scene() ? " *" : "";
-        text("scene", shown == scenePath_ ? shown + mark : shown + "  (editing " + scenePath_ + mark + ")", 1.0f);
-        char buf[64];
-        std::snprintf(buf, sizeof buf, "%.0f FPS", fps_);
-        text("fps", buf);
-        std::snprintf(buf, sizeof buf, "%zu entities", world().entity_count());
-        text("entities", buf);
-        std::snprintf(buf, sizeof buf, "%d script error%s", scriptErrors_, scriptErrors_ == 1 ? "" : "s");
+        // While the game runs, the scene it is in (command_scene_path, without its copy).
+        const std::string& shown =
+            play_ != PlayState::Edit && !world().scene_path().empty() ? world().scene_path() : scenePath_;
+        text("scene", barText_.scene(shown, scenePath_, has_unsaved_scene()), 1.0f);
+        text("fps", barText_.fps(fps_));
+        text("entities", barText_.entities(world().entity_count()));
         toolui::ButtonProps errors;
-        errors.name = literal_text(buf);
+        errors.name = barText_.errors(scriptErrors_);
         errors.tooltip = "editor.scriptTip"_k;
         errors.layout.height = 20.0f;
         if (toolui::button(ui, "errors", errors).clicked) {
@@ -292,13 +309,12 @@ void Editor::declare_status_bar() {
             focus_window("Console");
             wake_in(0.0, "panels");  // a closed Console is opened by the next frame
         }
-        if (play_ != PlayState::Edit) text("mode", play_ == PlayState::Playing ? "Playing" : "Paused");
+        if (play_ != PlayState::Edit)
+            text("mode", play_ == PlayState::Playing ? barText_.playing() : barText_.paused());
         if (Renderer* r = engine_->renderer(); r && r->target_width() > 0) {
-            std::snprintf(buf, sizeof buf, "%dx%d  %.0f%%", int(r->target_width()), int(r->target_height()),
-                          vpScale_ * 100.0f);
-            text("view", buf);
+            text("view", barText_.view(int(r->target_width()), int(r->target_height()), vpScale_));
         }
-        if (play_ == PlayState::Playing) text("hint", "F9 marks a problem", 1.0f);
+        if (play_ == PlayState::Playing) text("hint", barText_.report_hint(), 1.0f);
     }
     ui.close();
 }
@@ -349,8 +365,7 @@ void Editor::declare_play_overlay() {
     scriptErrors_ = engine_ ? int(engine_->scripts().errors().size()) : 0;
     if (scriptErrors_ > 0) {
         toolui::LabelProps errors;
-        errors.text =
-            literal_text(std::to_string(scriptErrors_) + (scriptErrors_ == 1 ? " script error" : " script errors"));
+        errors.text = barText_.errors(scriptErrors_);
         errors.dim = true;
         errors.font = toolui::FontStep::Small;
         toolui::label(ui, "errors", errors);

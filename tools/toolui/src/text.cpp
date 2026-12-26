@@ -24,6 +24,13 @@ Text Text::literal(std::string text) {
     return out;
 }
 
+Text Text::kept(std::string text) {
+    Text out;
+    out.kind_ = Kind::Literal;
+    out.kept_ = std::make_shared<const std::string>(std::move(text));
+    return out;
+}
+
 Text Text::localized(Json byLanguage) {
     Text out;
     out.kind_ = Kind::Localized;
@@ -32,7 +39,7 @@ Text Text::localized(Json byLanguage) {
 }
 
 std::size_t Text::source_bytes() const {
-    std::size_t bytes = value_.size();
+    std::size_t bytes = value().size();
     if (extra_.is_object())
         for (const auto& item : extra_.items())
             if (item.value().is_string()) bytes += item.value().get_ref<const std::string&>().size();

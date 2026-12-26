@@ -97,6 +97,7 @@ std::size_t shell_window_index(std::string_view window) {
 Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::path& imguiIni,
              std::function<void(std::size_t)> onClose)
     : theme_(toolui::Theme::graphite()), ui_(kWindow, strings_) {
+    for (std::size_t i = 0; i < kShellPanels; ++i) bodyIds_[i] = body_id(i);
     ui_.set_font(render::UiFont::system(SystemFontRole::Interface));
     ui_.set_mono_font(render::UiFont::system(SystemFontRole::Monospace));
     toolui::InputSettings input = ui_.input_settings();
@@ -223,7 +224,7 @@ void Shell::declare_stage() {
 void Shell::end(std::span<bool* const> flags) {
     ui_.end();
     if (keysToView_) {
-        const std::string id = stage_ ? std::string(kStage) : body_id(0);
+        const std::string id = stage_ ? std::string(kStage) : bodyIds_[0];
         if (const toolui::Node* view = ui_.find(id); view && view->shown) {
             ui_.set_focus(id);
             keysToView_ = false;
@@ -238,7 +239,7 @@ void Shell::end(std::span<bool* const> flags) {
         if (stage_) {
             if (i == 0) body = ui_.find(kStage);
         } else if (layout().contains(shell_panels()[i].id)) {
-            body = ui_.find(body_id(i));
+            body = ui_.find(bodyIds_[i]);
         }
         at.front = body != nullptr && body->shown;
         if (!at.front) continue;
@@ -290,7 +291,7 @@ bool Shell::begin_panel(std::string_view id, const char* title, ImGuiWindowFlags
 
 void Shell::after_panels() {
     ImGuiContext& g = *ImGui::GetCurrentContext();
-    const std::string nav = g.NavWindow ? g.NavWindow->RootWindow->Name : "";
+    const std::string_view nav = g.NavWindow ? g.NavWindow->RootWindow->Name : "";
     const std::size_t i = shell_window_index(nav);
     if (stage_) {
         // Keys must not reach a panel that is out of sight.

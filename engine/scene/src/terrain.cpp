@@ -1073,6 +1073,12 @@ std::vector<Entity> TerrainStore::entities() const {
     return out;
 }
 
+bool TerrainStore::any_unsaved() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::any_of(entries_.begin(), entries_.end(),
+                       [](const auto& kv) { return kv.second.heights && kv.second.heights->any_unsaved(); });
+}
+
 void TerrainStore::adopt(Entity e, const std::string& key, std::shared_ptr<TerrainHeights> heights) {
     std::lock_guard<std::mutex> lock(mutex_);
     Entry entry;
