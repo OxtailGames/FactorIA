@@ -163,7 +163,7 @@ struct InputEvent {
     bool focused = true;           // of WindowFocus
     Json value;                    // of SetValue
 
-    static InputEvent move(float x, float y, double time = 0.0);
+    static InputEvent move(float x, float y, double time = 0.0, std::uint8_t modifiers = 0);
     static InputEvent down(float x, float y, double time = 0.0, PointerButton button = PointerButton::Primary,
                            std::uint8_t modifiers = 0);
     static InputEvent up(float x, float y, double time = 0.0, PointerButton button = PointerButton::Primary,
@@ -229,7 +229,10 @@ struct Interaction {
     // A drag that starts here is the nearest ancestor's with `drag` (a row of a list: the list's, which stays declared
     // when the row scrolls out).
     bool dragUp = false;
-    Shortcut shortcut;  // presses the node from the keyboard
+    Shortcut shortcut;    // presses the node from the keyboard
+    bool escape = false;  // takes Escape itself while the keyboard is on it (typing a number)
+    bool hollow = false;  // the pointer goes through it, and not through what it holds
+    bool spins = false;   // painted another way as time passes: frames are asked for while some of it can be seen
 };
 
 // One key or piece of text that reached a node, in the order it arrived. Press: a press of the main button on a node
@@ -254,6 +257,7 @@ struct Response {
     bool context = false;        // its context menu was asked for
     std::uint8_t modifiers = 0;  // mods:: bits held at the press of the last click, context menu or start of a drag
     bool middle = false;         // the middle button (closing a tab)
+    std::uint8_t held = 0;       // of a drag: mods:: bits held at its last movement
     bool dismissed = false;      // Escape or a press outside: stop declaring it
     bool dragStarted = false, dragging = false, dragEnded = false, dragCancelled = false;
     Vec2 dragTotal;  // logical units from where the press began

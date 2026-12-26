@@ -6,9 +6,11 @@
 #include <utility>
 
 #include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/feedback.h"
 #include "fa/toolui/widgets/fields.h"
 #include "fa/toolui/widgets/layout.h"
 #include "fa/toolui/widgets/menus.h"
+#include "fa/toolui/widgets/tabs.h"
 
 namespace toolui_gallery {
 
@@ -285,6 +287,188 @@ void widgets_page(Ui& ui) {
     areas(ui);
     ui.close();
     ui.close();
+}
+
+// ---- Numbers, tabs and feedback ----------------------------------------------------------------------------------------
+
+namespace {
+
+void numbers_grid(Ui& ui) {
+    ui.open("grid", column_of());
+    ui.open("head", row_of());
+    caption(ui, "name", "", kRowName);
+    for (int i = 0; i < kColumns; ++i) caption(ui, kColumnKeys[i], i == kError ? "" : kColumnNames[i], kCell);
+    ui.close();
+    for (const bool mixed : {false, true}) {
+        states(ui, mixed ? "numberMixed" : "number", mixed ? "Mixed" : "Number", [&, mixed](const Cell& c) {
+            number_field(ui, "w",
+                         {.name = literal_text("Height"),
+                          .value = c.column == kLong ? 1234567.875 : 12.5,
+                          .mixed = mixed,
+                          .unit = "m",
+                          .enabled = c.enabled(),
+                          .reason = c.reason(),
+                          .layout = {.width = kCell}});
+        });
+        states(
+            ui, mixed ? "sliderMixed" : "slider", mixed ? "Mixed" : "Slider",
+            [&, mixed](const Cell& c) {
+                slider(ui, "w",
+                       {.name = literal_text("Volume"),
+                        .value = c.column == kLong ? 100000.0 : 35.0,
+                        .mixed = mixed,
+                        .max = c.column == kLong ? 100000.0 : 100.0,
+                        .unit = "%",
+                        .enabled = c.enabled(),
+                        .reason = c.reason(),
+                        .layout = {.width = kCell}});
+            },
+            "/track");
+    }
+    states(ui, "progress", "Progress", [&](const Cell& c) {
+        progress(ui, "w",
+                 {.name = literal_text("Importing"),
+                  .value = c.column == kLong ? 1.0f : 0.45f,
+                  .enabled = c.enabled(),
+                  .reason = c.reason(),
+                  .layout = {.width = kCell}});
+    });
+    states(ui, "busy", "Busy", [&](const Cell& c) {
+        busy(ui, "w",
+             {.name = c.name("Compiling"),
+              .showName = true,
+              .enabled = c.enabled(),
+              .reason = c.reason(),
+              .layout = {.width = kCell}});
+    });
+    ui.close();
+}
+
+void vectors(Ui& ui) {
+    ui.open("vectors", column_of(340, Space::X8));
+    caption(ui, "title", "Vectors: rest, hover, keyboard, linked, mixed, off, two, four");
+    for (const std::string key : {"rest", "hover", "focused", "linked", "mixed", "off", "two", "four"}) {
+        if (key == "hover") ui.set_preview(ui.child_id(key) + "/x", preview::kHot);
+        if (key == "focused") ui.set_preview(ui.child_id(key) + "/y", preview::kFocused);
+        vector_field(ui, key,
+                     {.name = literal_text("Position"),
+                      .values = {1.5, -20.0, 1000.25, 1.0},
+                      .count = key == "two"    ? 2
+                               : key == "four" ? 4
+                                               : 3,
+                      .mixed = std::uint8_t(key == "mixed" ? 0b101 : 0),
+                      .linkable = key == "linked" || key == "rest",
+                      .linked = key == "linked",
+                      .enabled = key != "off",
+                      .reason = key == "off" ? literal_text("Locked") : Text(),
+                      .layout = {.width = 340.0f}});
+    }
+    ui.close();
+}
+
+std::vector<TabItem> three_tabs() {
+    return {{.key = "a", .name = literal_text("Scene"), .icon = Icon::Scene},
+            {.key = "b", .name = literal_text("player.js"), .closable = true, .unsaved = true},
+            {.key = "c", .name = literal_text("Game"), .closable = true}};
+}
+
+void tab_rows(Ui& ui) {
+    ui.open("tabs", column_of(420, Space::X8));
+    caption(ui, "title", "Tabs: chosen and unsaved, hover and keyboard, off, too many, long, one dragged");
+    const std::vector<TabItem> three = three_tabs();
+    tabs(ui, "rest", {.name = literal_text("Open"), .tabs = three, .value = "a"});
+    ui.set_preview(ui.child_id("hover") + "/strip/tab:b", preview::kHot);
+    ui.set_preview(ui.child_id("hover") + "/strip/tab:c", preview::kFocused);
+    tabs(ui, "hover", {.name = literal_text("Open"), .tabs = three, .value = "a"});
+    tabs(ui, "off",
+         {.name = literal_text("Open"),
+          .tabs = three,
+          .value = "a",
+          .enabled = false,
+          .reason = literal_text("Not while the game runs")});
+    std::vector<TabItem> many;
+    for (int i = 1; i <= 12; ++i)
+        many.push_back({.key = std::to_string(i), .name = literal_text("Level " + std::to_string(i))});
+    tabs(ui, "many", {.name = literal_text("Levels"), .tabs = many, .value = "7"});
+    const std::vector<TabItem> lengthy{{.key = "a", .name = literal_text(kTooLong), .closable = true, .unsaved = true},
+                                       {.key = "b", .name = literal_text(kTooLong), .icon = Icon::Script}};
+    tabs(ui, "long", {.name = literal_text("Files"), .tabs = lengthy, .value = "a"});
+    tabs(ui, "drag", {.name = literal_text("Order"), .tabs = three, .value = "a", .reorderable = true});
+
+    caption(ui, "badges", "Badges");
+    ui.open("tones", row_of());
+    badge(ui, "count", {.text = literal_text("3")});
+    badge(ui, "new", {.text = literal_text("New")});
+    badge(ui, "ok", {.text = literal_text("Built"), .tone = Tone::Success});
+    badge(ui, "warn", {.text = literal_text("2 warnings"), .tone = Tone::Warning});
+    badge(ui, "error", {.text = literal_text("1 error"), .tone = Tone::Error});
+    ui.close();
+    badge(ui, "offBadge", {.text = literal_text("Off"), .enabled = false, .reason = literal_text("Not built")});
+    badge(ui, "longBadge", {.text = literal_text(kTooLong), .layout = {.maxWidth = 160.0f}});
+    ui.close();
+}
+
+void others(Ui& ui, std::uint32_t view) {
+    ui.open("others", column_of(360, Space::X8));
+    caption(ui, "title", "Progress: nothing done, a part, all");
+    progress(ui, "none", {.name = literal_text("None")});
+    progress(ui, "part", {.name = literal_text("Part"), .value = 0.62f});
+    progress(ui, "all", {.name = literal_text("All"), .value = 1.0f, .showPercent = false});
+    busy(ui, "alone", {.name = literal_text("Working")});
+    caption(ui, "pictures", "Pictures: pixel art, none yet");
+    ui.open("shown", row_of());
+    picture(ui, "art",
+            {.name = literal_text("Grass"),
+             .view = view,
+             .size = {16.0f, 16.0f},
+             .nearest = true,
+             .layout = {.width = 64.0f, .height = 64.0f}});
+    picture(ui, "missing", {.name = literal_text("Missing"), .size = {64.0f, 64.0f}});
+    ui.close();
+    caption(ui, "empty", "Empty state");
+    empty_state(ui, "nothing",
+                {.name = literal_text("No sounds yet"),
+                 .hint = literal_text("Drop a .wav or .ogg file here, or make a sound from a recipe."),
+                 .icon = Icon::Sound,
+                 .action = literal_text("New sound"),
+                 .actionIcon = Icon::Add});
+    ui.close();
+}
+
+}  // namespace
+
+void controls_page(Ui& ui, std::uint32_t picture) {
+    NodeDesc page = column_of(kAuto, Space::X12);
+    page.layout.paddingX = page.layout.paddingY = Space::X12;
+    ui.open("page", page);
+    numbers_grid(ui);
+    separator(ui, "line");
+    ui.open("below", row_of(Space::X16));
+    vectors(ui);
+    tab_rows(ui);
+    others(ui, picture);
+    ui.close();
+    ui.close();
+    toasts(ui, "toasts", [&] {
+        toast(ui, "deleted",
+              {.text = literal_text("Deleted 3 entities"), .action = literal_text("Undo"), .seconds = 0.0});
+        toast(ui, "built", {.text = literal_text("The game was exported"), .tone = Tone::Success, .seconds = 0.0});
+        toast(ui, "failed",
+              {.text = literal_text("The export failed: the Android SDK was not found. Set its folder and try again."),
+               .tone = Tone::Error,
+               .seconds = 0.0});
+    });
+}
+
+void controls_act(Ui& ui) {
+    const Node* from = ui.find("controls/page/below/tabs/drag/strip/tab:a");
+    const Node* to = ui.find("controls/page/below/tabs/drag/strip/tab:c");
+    if (!from || !to) return;
+    const float y = from->rect.y + from->rect.h * 0.5f;
+    const float x = from->rect.x + from->rect.w * 0.5f;
+    ui.feed(InputEvent::move(x, y));
+    ui.feed(InputEvent::down(x, y));
+    ui.feed(InputEvent::move(to->rect.x + 4.0f, y));
 }
 
 // ---- What opens over the window ----------------------------------------------------------------------------------------

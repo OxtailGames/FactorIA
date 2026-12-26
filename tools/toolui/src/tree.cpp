@@ -133,13 +133,20 @@ void Ui::end() {
     lay_out();
     building_ = false;
 
-    for (std::size_t i = 0; i < count_; ++i) entries_[i]->lastRect = nodes_[i].rect;
+    bool resized = false;  // a node whose size decides what is declared has another one
+    for (std::size_t i = 0; i < count_; ++i) {
+        const Rect& now = nodes_[i].rect;
+        Rect& last = entries_[i]->lastRect;
+        resized = resized || (nodes_[i].decor.measured && (now.w != last.w || now.h != last.h));
+        last = now;
+    }
     // A text that is told whole when cut takes the pointer, before it is asked where the pointer is.
     for (std::size_t i = 0; i < count_; ++i) {
         Node& n = nodes_[i];
         if (n.decor.tip && n.textLayout && n.textLayout->elided()) n.input.hover = true;
     }
     end_input();  // where the keyboard and the pointer are now that everything has a place
+    if (resized) invalidate();
     drag_end();
     place_carets();
     // Where the text of a node is, for one that asked (Decor::located) or whose text was cut (a tooltip says it whole).

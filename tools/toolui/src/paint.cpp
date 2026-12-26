@@ -6,6 +6,7 @@
 #include <string>
 
 #include "fa/render/text_layout.h"
+#include "input_state.h"
 
 namespace fa::toolui {
 
@@ -217,11 +218,72 @@ struct Painter {
                 popup(node);
                 break;
             case Skin::Popup: popup(node); break;
+            case Skin::Slider: slider(node, own); break;
+            case Skin::Tabs:
+                list.rect({node.rect.x, node.rect.y + node.rect.h - line(), node.rect.w, line()},
+                          color(ColorRole::Line));
+                break;
+            case Skin::Tab: tab(node, own); break;
+            case Skin::Progress: {
+                const Radii round(node.rect.h * 0.5f);
+                list.rounded_rect(node.rect, round, color(ColorRole::LineStrong));
+                const float filled = std::floor(std::clamp(node.decor.fraction, 0.0f, 1.0f) * node.rect.w);
+                if (filled > 0.0f)
+                    list.rounded_rect({node.rect.x, node.rect.y, filled, node.rect.h}, round, color(ColorRole::Text));
+                break;
+            }
+            case Skin::Busy: busy(node); break;
+            case Skin::Badge:
+                list.rounded_rect(node.rect, Radii(node.rect.h * 0.5f), color(ColorRole::Raised));
+                list.border(node.rect, Radii(node.rect.h * 0.5f), color(ColorRole::LineStrong), line());
+                break;
             case Skin::Choice: choice(node, own); break;
+            case Skin::Emblem:   // only its icon, larger
+            case Skin::Checked:  // painted with its picture
             case Skin::Plain:
             case Skin::Link:
             case Skin::Ghost: break;
         }
+    }
+
+    void slider(const Node& node, const Node& own) {
+        const float knob = pixels(theme.size(Size::Box));
+        const float bar = pixels(theme.size(Size::Bar) * 0.5f);
+        const Rect track{node.rect.x, node.rect.y + std::floor((node.rect.h - bar) * 0.5f), node.rect.w, bar};
+        list.rounded_rect(track, Radii(bar * 0.5f), color(ColorRole::LineStrong));
+        if (node.decor.fraction < 0.0f) return;
+        const float room = std::max(0.0f, node.rect.w - knob);
+        const float x = track.x + std::floor(std::min(node.decor.fraction, 1.0f) * room);
+        list.rounded_rect({track.x, track.y, x - track.x + knob * 0.5f, bar}, Radii(bar * 0.5f),
+                          color(own.enabled ? ColorRole::TextDim : ColorRole::TextOff));
+        const float grown = own.enabled && (own.hot || own.pressed) ? pixels(1.0f) : 0.0f;
+        list.circle({x + knob * 0.5f, node.rect.y + node.rect.h * 0.5f}, knob * 0.5f - pixels(1.0f) + grown,
+                    color(own.enabled ? ColorRole::Text : ColorRole::TextOff));
+    }
+
+    void tab(const Node& node, const Node& own) {
+        if (own.enabled && (own.hot || own.pressed) && !own.selected)
+            list.rounded_rect(node.rect, radii(Radius::Small),
+                              color(own.pressed ? ColorRole::Pressed : ColorRole::Hover));
+        const float bar = pixels(2.0f);
+        if (own.selected)
+            list.rect({node.rect.x, node.rect.y + node.rect.h - bar, node.rect.w, bar},
+                      color(own.enabled ? ColorRole::Selected : ColorRole::LineStrong));
+        if (node.decor.lit) list.rect({node.rect.x, node.rect.y, bar, node.rect.h}, color(ColorRole::Focus));
+        if (node.decor.fraction >= 1.0f)
+            list.rect({node.rect.x + node.rect.w - bar, node.rect.y, bar, node.rect.h}, color(ColorRole::Focus));
+    }
+
+    // Three quarters of a ring, a turn every 0.9 seconds in steps of the frames it asks for.
+    void busy(const Node& node) {
+        constexpr float kTurn = 6.2831853f;
+        const double step = std::floor(ui.now() * kSpinSteps);
+        const float from =
+            ui.input_settings().reduceMotion ? 0.0f : kTurn * float(std::fmod(step / (kSpinSteps * 0.9), 1.0));
+        const float width = pixels(2.0f);
+        const float radius = std::min(node.rect.w, node.rect.h) * 0.5f - width;
+        const Vec2 centre{node.rect.x + node.rect.w * 0.5f, node.rect.y + node.rect.h * 0.5f};
+        list.arc(centre, radius, from, from + kTurn * 0.75f, color(ColorRole::TextDim), width);
     }
 
     // A row or a tile of a list. Amber while it is selected; the cursor of the list that has the keyboard is outlined.
@@ -260,6 +322,9 @@ struct Painter {
                                                                              : Vec2{node.rect.w, node.rect.h};
         const float fit = std::min(node.rect.w / size.x, node.rect.h / size.y);
         const Rect in = centred(node.rect, std::floor(size.x * fit), std::floor(size.y * fit));
+        if (decor.skin == Skin::Checked)
+            list.checkerboard(in, pixels(theme.size(Size::Grip)), color(ColorRole::CheckerA),
+                              color(ColorRole::CheckerB));
         list.image(decor.picture, in, decor.uv0, decor.uv1, Color::white(), decor.nearest);
     }
 
@@ -393,7 +458,7 @@ struct Painter {
         shape(n, own);
         if (n.decor.picture != 0 && n.rect.w > 0.0f && n.rect.h > 0.0f) picture(n);
         if (n.decor.icon) {
-            const float size = pixels(theme.iconSize);
+            const float size = pixels(n.decor.skin == Skin::Emblem ? theme.iconSize * 2.0f : theme.iconSize);
             icons.draw(list, *n.decor.icon, centred(n.rect, size, size), int(size), color(ink(n, own)));
         }
         text(n, own);
