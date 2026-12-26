@@ -35,6 +35,7 @@ enum class PropType : std::uint8_t {
     // The items of a menu: a list of "-" (a line) or {"id", "label", "shortcut", "icon", "enabled", "reason", "checked",
     // "tooltip", "items"}.
     MenuItems,
+    Numbers,  // a list of 2 to 4 numbers or null (a mixed one), each within min and max
 };
 std::string_view prop_type_name(PropType type);
 

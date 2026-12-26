@@ -655,6 +655,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             Response& r = io.pending[io.capture];
             r.dragDelta = r.dragDelta + (p - io.lastAt) * (1.0f / scale);
             r.dragTotal = (p - io.pressAt) * (1.0f / scale);
+            r.held = event.modifiers;
             io.again = true;
         }
         if (io.panning) {
@@ -1081,7 +1082,7 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
             release(true);
             io.captured = true;  // the button is still down: its release is used up
             out.used = true;
-        } else if (n && n->enabled && editing(focus_)) {
+        } else if (n && n->enabled && (n->input.escape || editing(focus_))) {
             deliver(event, FieldInput::Kind::Key);
             out.used = true;
         } else if (!event.repeat && dismiss_top()) {  // held down, it closes one thing

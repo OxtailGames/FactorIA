@@ -405,6 +405,20 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
             if (!shortcut.ok()) return Problem{shortcut.error().message, shortcut.error().hint};
             break;
         }
+        case PropType::Numbers: {
+            if (!value.is_array() || value.size() < 2 || value.size() > 4)
+                return wrong_type("a list of 2 to 4 numbers");
+            for (const Json& item : value) {
+                if (item.is_null()) continue;
+                if (!item.is_number()) return wrong_type("a list of 2 to 4 numbers");
+                const double v = item.get<double>();
+                if (!std::isfinite(v) || v < spec.min || v > spec.max)
+                    return Problem{"a number of '" + name + "' is " + plain_number(v) + "; each must be from " +
+                                       plain_number(spec.min) + " to " + plain_number(spec.max),
+                                   std::string(spec.doc)};
+            }
+            break;
+        }
         case PropType::Number:
         case PropType::Integer: {
             if (!value.is_number()) return wrong_type("a number");
@@ -615,9 +629,9 @@ struct Builder {
 }  // namespace
 
 std::string_view prop_type_name(PropType type) {
-    constexpr std::array<std::string_view, 13> kNames{"bool", "number",   "integer",  "string",  "text",
-                                                      "enum", "space",    "choices",  "options", "rows",
-                                                      "icon", "shortcut", "menuItems"};
+    constexpr std::array<std::string_view, 14> kNames{"bool", "number",   "integer",   "string",  "text",
+                                                      "enum", "space",    "choices",   "options", "rows",
+                                                      "icon", "shortcut", "menuItems", "numbers"};
     return kNames[std::size_t(type)];
 }
 

@@ -103,11 +103,12 @@ std::string shortcut_label(const Shortcut& shortcut, bool mac) {
     return out;
 }
 
-InputEvent InputEvent::move(float x, float y, double time) {
+InputEvent InputEvent::move(float x, float y, double time, std::uint8_t modifiers) {
     InputEvent e;
     e.x = x;
     e.y = y;
     e.time = time;
+    e.modifiers = modifiers;
     return e;
 }
 

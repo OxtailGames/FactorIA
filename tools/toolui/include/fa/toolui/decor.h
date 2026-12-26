@@ -41,6 +41,7 @@ enum class Skin : std::uint8_t {
     Popup,      // the panel of what opens over the window (a menu, a list, a tooltip): its shadow and a line
     Choice,     // a row of a menu or of a list that opened: filled while the pointer or the keyboard is on it
     Dialog,     // a Popup with the window dimmed behind it
+    Slider,     // the track of a slider, filled up to `fraction`, with its knob
 };
 
 // The states a preview shows (Ui::set_preview).
@@ -52,12 +53,13 @@ struct Decor {
     Skin skin = Skin::Plain;
     std::optional<Icon> icon;  // drawn in the middle of the node, iconSize wide
     ColorRole ink = ColorRole::Text;
-    bool ring = false;     // draws the focus ring of the widget it belongs to
-    bool located = false;  // the next build can ask where the text was (Ui::last_text)
-    bool error = false;    // a field whose value is refused
-    bool lit = false;      // a Choice the keyboard is on while the focus is elsewhere, or whose submenu is open
-    bool tip = false;      // the pointer can rest on it, for its tooltip, when its text was cut
-    bool cursor = false;   // of a Row: where the keyboard is inside its list
+    bool ring = false;       // draws the focus ring of the widget it belongs to
+    bool located = false;    // the next build can ask where the text was (Ui::last_text)
+    bool error = false;      // a field whose value is refused
+    float fraction = -1.0f;  // of a Slider or a progress bar, 0 to 1; negative: none to show (a mixed value)
+    bool lit = false;        // a Choice the keyboard is on while the focus is elsewhere, or whose submenu is open
+    bool tip = false;        // the pointer can rest on it, for its tooltip, when its text was cut
+    bool cursor = false;     // of a Row: where the keyboard is inside its list
     // A picture drawn over the node's rect, kept in its shape: the view of a texture (0: none) and its part.
     std::uint32_t picture = 0;
     Vec2 pictureSize;  // of the picture in its own pixels, for its shape; zero: the node's

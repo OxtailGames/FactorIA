@@ -217,11 +217,27 @@ struct Painter {
                 popup(node);
                 break;
             case Skin::Popup: popup(node); break;
+            case Skin::Slider: slider(node, own); break;
             case Skin::Choice: choice(node, own); break;
             case Skin::Plain:
             case Skin::Link:
             case Skin::Ghost: break;
         }
+    }
+
+    void slider(const Node& node, const Node& own) {
+        const float knob = pixels(theme.size(Size::Box));
+        const float bar = pixels(theme.size(Size::Bar) * 0.5f);
+        const Rect track{node.rect.x, node.rect.y + std::floor((node.rect.h - bar) * 0.5f), node.rect.w, bar};
+        list.rounded_rect(track, Radii(bar * 0.5f), color(ColorRole::LineStrong));
+        if (node.decor.fraction < 0.0f) return;
+        const float room = std::max(0.0f, node.rect.w - knob);
+        const float x = track.x + std::floor(std::min(node.decor.fraction, 1.0f) * room);
+        list.rounded_rect({track.x, track.y, x - track.x + knob * 0.5f, bar}, Radii(bar * 0.5f),
+                          color(own.enabled ? ColorRole::TextDim : ColorRole::TextOff));
+        const float grown = own.enabled && (own.hot || own.pressed) ? pixels(1.0f) : 0.0f;
+        list.circle({x + knob * 0.5f, node.rect.y + node.rect.h * 0.5f}, knob * 0.5f - pixels(1.0f) + grown,
+                    color(own.enabled ? ColorRole::Text : ColorRole::TextOff));
     }
 
     // A row or a tile of a list. Amber while it is selected; the cursor of the list that has the keyboard is outlined.

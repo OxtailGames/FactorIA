@@ -10,6 +10,8 @@
     "none": "None",
     "missing": "Missing: {value}",
     "mixed": "Mixed",
+    "notNumber": "Not a number",
+    "link": "Link values",
     "search": "Search",
     "noResults": "No results",
     "recent": "Recent",

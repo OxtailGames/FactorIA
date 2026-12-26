@@ -11,7 +11,7 @@ to one never edits another:
 | Family | Widgets |
 |--------|---------|
 | `basic` | label, heading, separator, button, checkbox, switch, radio group, segmented control |
-| `fields` | text field of one line |
+| `fields` | text field of one line, number field, slider, vector field |
 | `layout` | form row, section, scroll area, splitter |
 | `lists` | list, tree, table, grid of pictures ("Views of many rows", "Drag and drop") |
 | `menus` | menu, menu button, context menu, drop-down, search box, dialog, popover, sheet, tooltip ([what opens over the window](TOOLUI_OVERLAYS.md)) |
@@ -87,6 +87,7 @@ A widget that changes a value of what is being edited reports the edit (`take_ed
 | toggle button, checkbox, switch, radio group, segmented | one whole step (`begin`, `commit`) |
 | text field | `begin` at the first character, `change`, then `commit` (Enter, leaving, the registry) or `cancel` (Escape, or its own undo back to the text it began with) |
 | text field, its clear button | one whole step to `""` |
+| number field, slider, vector field | a drag is `begin` at its first change, `change`, then `commit` or `cancel` (Escape); a value typed, set or stepped with a key is one whole step. A vector field's value is the list, under its own id |
 | section, scroll area, splitter, width of the name column | none: that is how a window is arranged, not what it edits |
 
 A change replaces the change before it while the host has not read it (`take_edits()`). What a password field
@@ -149,6 +150,28 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
 - `search` adds a magnifier and, when there is text, a button that clears it.
 - `password` shows dots, is neither copied nor cut, and the registry never gives its value (`secret` says so).
 - `maxLength` in code points; 0 is 4,096. What does not fit is cut between whole characters, never inside an emoji.
+
+**number_field**, **slider** and **vector_field** hold `double`s. The caller keeps the value and gives it at every build.
+
+- A drag sideways changes the number, Shift ten times finer, Escape gives it up. With a `step` the drag keeps to its
+  grid; the limits hold whatever is done. A drag that ends where it began is no edit.
+- A click, Enter or Space turns a number field into a text field. It takes arithmetic (`12*3`, `(1+2)/4`, with a
+  point for decimals) and its own `unit`. Enter or leaving keeps it, clamped to the limits; Escape drops it, and does
+  not close the dialog or menu around it. A text that is not a number stays, with a message under it, and is dropped on
+  leaving. `evaluate_number` and `format_number` (`fa/toolui/number_text.h`) read and write them.
+- With the keyboard on it, arrows move by `step` (without one, a hundredth of the range, or 0.1; 1 with no decimals),
+  Shift by a tenth of that, Page Up and Down by ten, Home and End to the limits.
+- `decimals` digits are shown; negative: up to three, more for a finer step or a short range.
+- `mixed` (several objects with different values) shows a dash and `null` in the registry: nothing drags or steps it,
+  and what is typed is for all of them.
+- The slider's number is a number field beside the track, and the whole is one stop of the keyboard. A press on the
+  track goes there, a drag from the knob moves it from where it is, and a double click brings `reset` back. Mixed, it
+  has no knob until a press or a typed value gives one.
+- The vector field has 2 to 4 numbers with X, Y, Z, W before them. `linkable` adds a button; while `linked`, a change
+  of one scales the others by the same factor (one at 0 takes those at 0 with it, and mixed ones stay). `edited` says
+  which components were given a value, so that of a multiple selection only those are written.
+- The registry's `set` takes a number (also as text, for a number field) or the vector's list, where `null` leaves a
+  component as it is.
 
 ## Layout widgets
 
@@ -357,6 +380,50 @@ A field of one line, called by its "name".
 | `search` | bool | `false` | A magnifier and a button that clears it. |
 | `password` | bool | `false` | Dots; neither copied nor listed or written out. |
 | `maxLength` | integer | `0` | The most characters; 0 is 4096. |
+
+### `numberField`
+
+A number that is dragged or typed, called by its "name".
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `value` | number | `0` | What it holds. |
+| `mixed` | bool | `false` | A dash: the selected objects differ. |
+| `min` | number | none | The least it takes. |
+| `max` | number | none | The most it takes. |
+| `step` | number | `0` | The grid of a drag and what an arrow moves by. |
+| `decimals` | integer | `-1` | Digits after the point; -1: 3, or more for a finer step or range. |
+| `unit` | string | none | Written after the number: "px", "s". |
+
+### `slider`
+
+A number between two ends, on a track with the number beside it.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `value` | number | none | What it holds; the least when not given. |
+| `mixed` | bool | `false` | A dash: the selected objects differ. |
+| `min` | number | `0` | The left end of the track. |
+| `max` | number | `1` | The right end of the track. |
+| `step` | number | `0` | The grid of a drag and what an arrow moves by. |
+| `decimals` | integer | `-1` | Digits after the point; -1: 3, or more for a finer step or range. |
+| `unit` | string | none | Written after the number: "px", "s". |
+| `reset` | number | none | What a double click on the track brings back. |
+
+### `vectorField`
+
+Two to four numbers in a row.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `value` | numbers | `[0, 0, 0]` | Two to four numbers; null is a mixed one. |
+| `min` | number | none | The least it takes. |
+| `max` | number | none | The most it takes. |
+| `step` | number | `0` | The grid of a drag and what an arrow moves by. |
+| `decimals` | integer | `-1` | Digits after the point; -1: 3, or more for a finer step or range. |
+| `unit` | string | none | Written after the number: "px", "s". |
+| `linkable` | bool | `false` | A button that keeps the proportion between them. |
+| `linked` | bool | `false` | That button is on. |
 
 ### `formRow`
 
