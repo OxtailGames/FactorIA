@@ -313,3 +313,31 @@ TEST_CASE("virtual shadows of lights: a GPU that cannot use pages keeps the atla
     CHECK(differing(atlas, fallback, 0.0f) == 0);
     CHECK(g.renderer.stats().shadowPagesResident == 0);
 }
+
+TEST_CASE("virtual shadows of lights: a surface does not shadow itself, at the edges of a cube's faces neither") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    // A floor and a wall alone: any shadow is a seam between faces or pages, or too small a bias.
+    World w;
+    const Entity cam = make(w, "cam", {0, 4, 9});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60;
+    w.get<Transform>(cam)->rotation = {-20, 0, 0};
+    w.settings().ambientLight = Color{0.05f, 0.05f, 0.06f, 1};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    add_mesh(w, "plane", {0, 0, 0}, Color::hex(0xc8c8c8), {16, 1, 16});
+    add_mesh(w, "cube", {0, 3, -7}, Color::hex(0xc8c8c8), {16, 6, 0.4f});
+    const Entity lamp = add_local(w, LightType::Point, {0.5f, 2.0f, -3.0f}, {0, 0, 0}, 14);
+    for (const ShadowFilter filter : {ShadowFilter::Hard, ShadowFilter::Pcf, ShadowFilter::Pcss}) {
+        CAPTURE(int(filter));
+        w.get<Light>(lamp)->shadowFilter = filter;
+        set_casts(w, lamp, true);
+        const Image paged = fresh(g, w);
+        CHECK(g.renderer.stats().shadowPagesResident > 0);
+        set_casts(w, lamp, false);
+        const Image plain = fresh(g, w);
+        CHECK(differing(paged, plain, 0.08f) == 0);
+    }
+}

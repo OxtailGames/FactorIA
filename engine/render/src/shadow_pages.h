@@ -136,9 +136,11 @@ struct PageDemand {
     float importance = 0;  // higher = keeps its sharpness longer
     float bias = 0;        // levels coarser than the pixel asks for (grown here when the pool is short)
     int floor = 0;  // pages no bias takes away (the coarsest ones): with no more than these it is not made coarser
+    bool stepped = false;  // scratch of step_page_bias
 };
-// The deterministic budget step: over the budget, the least important demand (ties: the first) that can still grow gets coarser by
-// kShadowPageBiasStep; under 40 % of it, the most important one with a bias gets sharper again. `cooldown` counts the calls to
+// The deterministic budget step: over the budget, the demands that can still grow get coarser by kShadowPageBiasStep, the least
+// important first (ties: the first), until the predicted total fits; under 40 % of it, those with a bias get sharper again, the
+// most important first, while the predicted total stays under it. None moves twice in one call. `cooldown` counts the calls to
 // wait after a change (the marks that show its effect arrive late). Returns true when a bias changed.
 bool step_page_bias(std::span<PageDemand> demands, int budget, int& cooldown);
 

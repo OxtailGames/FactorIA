@@ -239,27 +239,40 @@ bool step_page_bias(std::span<PageDemand> demands, int budget, int& cooldown) {
         return false;
     }
     std::int64_t total = 0;
-    for (const PageDemand& d : demands) total += d.asked;
-    PageDemand* pick = nullptr;
+    for (PageDemand& d : demands) {
+        total += d.asked;
+        d.stepped = false;
+    }
+    bool changed = false;
     if (total > budget) {
-        for (PageDemand& d : demands)
-            if (d.asked > d.floor && d.bias < kShadowPageBiasMax && (!pick || d.importance < pick->importance))
-                pick = &d;
-        if (!pick) return false;
-        pick->bias += kShadowPageBiasStep;
-        cooldown = 3;
-        return true;
+        // Least important first, as many as it takes to fit: one a call would need seconds with a hundred lights. A step
+        // is taken to halve what a demand asks beyond its floor (half a level coarser is half the pages of an area).
+        while (total > budget) {
+            PageDemand* pick = nullptr;
+            for (PageDemand& d : demands)
+                if (!d.stepped && d.asked > d.floor && d.bias < kShadowPageBiasMax &&
+                    (!pick || d.importance < pick->importance))
+                    pick = &d;
+            if (!pick) break;
+            pick->bias += kShadowPageBiasStep;
+            pick->stepped = changed = true;
+            total -= (pick->asked - pick->floor) - (pick->asked - pick->floor) / 2;
+        }
+        if (changed) cooldown = 3;
+        return changed;
     }
     // Half a level sharper asks for twice the pages at most, so under 40 % of the budget it fits again.
-    if (total * 5 < std::int64_t(budget) * 2) {
+    while (total * 5 < std::int64_t(budget) * 2) {
+        PageDemand* pick = nullptr;
         for (PageDemand& d : demands)
-            if (d.bias > 0.0f && (!pick || d.importance > pick->importance)) pick = &d;
-        if (!pick) return false;
+            if (!d.stepped && d.bias > 0.0f && (!pick || d.importance > pick->importance)) pick = &d;
+        if (!pick || (changed && (total + pick->asked) * 5 >= std::int64_t(budget) * 2)) break;
+        total += pick->asked;
         pick->bias = std::max(0.0f, pick->bias - kShadowPageBiasStep);
-        cooldown = 8;
-        return true;
+        pick->stepped = changed = true;
     }
-    return false;
+    if (changed) cooldown = 8;
+    return changed;
 }
 
 // ---- dirty rectangles ----
