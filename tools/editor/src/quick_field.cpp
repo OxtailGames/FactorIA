@@ -63,10 +63,16 @@ void QuickField::leave(toolui::Ui& ui) {
         data_->search.stop_index();
     }
     ui.set_focus(previous_);
+    left_ = true;
     ui.invalidate();
 }
 
-void QuickField::escape(toolui::Ui& ui) { leave(ui); }
+void QuickField::escape(toolui::Ui& ui) {
+    // What had the keyboard may be gone (a dialog that closed since): then nothing has it, not this field again.
+    const toolui::Node* back = ui.find(previous_);
+    if (!back || !back->shown) previous_.clear();
+    leave(ui);
+}
 
 void QuickField::use(const QuickFieldHost& host) {
     if (data_) return;
@@ -179,6 +185,8 @@ void QuickField::rebuild(const std::string& query) {
 QuickPick QuickField::declare(toolui::Ui& ui, const QuickFieldHost& host, const toolui::Layout& layout) {
     QuickPick pick;
     id_ = ui.child_id("ask");
+    if (std::exchange(left_, false) && ui.focus() == id_ && !wantFocus_)
+        ui.set_focus({});  // see escape(): it was refused
     if (ui.focus() != id_ && !wantFocus_) previous_ = ui.focus();
     const bool active = wantFocus_ || ui.focus() == id_;
     if (active) use(host);

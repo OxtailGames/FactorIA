@@ -64,6 +64,7 @@ struct Window {
     std::vector<std::string> names{"Player", "Enemy", "Lamp\nline two"};
     std::uint64_t sceneKey = 1;
     double time = 0.0;
+    bool elsewhereGone = false;
     static constexpr float kWidth = 1024.0f, kHeight = 642.0f;
 
     explicit Window(const char* name) : dir(fresh_folder(name)), shell(dir / "layout.json", dir / "missing.ini", {}) {
@@ -100,7 +101,7 @@ struct Window {
         ui.open("space", space);
         toolui::ButtonProps other;
         other.name = toolui::literal_text("Elsewhere");
-        toolui::button(ui, "elsewhere", other);
+        if (!elsewhereGone) toolui::button(ui, "elsewhere", other);
         ui.close();
         toolui::NodeDesc row;
         row.kind = "status";
@@ -364,6 +365,30 @@ TEST_CASE("the editor's field: a click opens it, an action that is off can be ch
     REQUIRE(window.picks.size() == 1);
     CHECK(window.picks[0].kind == QuickPick::Kind::Action);
     CHECK(window.picks[0].value == "edit/undo");
+}
+
+TEST_CASE("the editor's field: Escape and a pick let the keyboard go when what had it is gone") {
+    Window window("fa_quick_field_gone");
+    toolui::Ui& ui = window.shell.ui();
+    for (const bool pick : {false, true}) {
+        window.elsewhereGone = false;
+        window.settle();
+        ui.set_focus("editor/space/elsewhere");
+        window.settle();
+        window.open();
+        CHECK(window.field.focused(ui));
+        window.elsewhereGone = true;
+        window.settle();
+        if (pick) {
+            window.type("undo");
+            window.press(UiKey::Enter);
+            CHECK(window.picks.size() == 1);
+        } else {
+            window.field.escape(ui);
+            window.settle();
+        }
+        CHECK_FALSE(window.field.focused(ui));
+    }
 }
 
 TEST_CASE("the editor's field: once closed it asks for no frame") {
