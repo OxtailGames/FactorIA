@@ -25,9 +25,7 @@ inline constexpr std::uint32_t kRtCustomMaxSlots = 32;
 inline constexpr std::uint32_t kRtCustomArgWords = 4;
 // Where the limit ranks a material that had a pass in the last plan: a newcomer takes its place only when it is nearer
 // than this, so two materials at about the same distance do not swap (and flicker) while the camera moves.
-constexpr float rt_custom_rank(float distance, bool hadPass) {
-    return hadPass ? distance * 0.8f - 0.5f : distance;
-}
+constexpr float rt_custom_rank(float distance, bool hadPass) { return hadPass ? distance * 0.8f - 0.5f : distance; }
 // The first word of the list and of the arguments of a buffer for `capacity` pixels.
 constexpr std::uint64_t rt_custom_list_at(std::uint64_t capacity) {
     return capacity * (1 + std::uint64_t(kRtCustomRecordWords));

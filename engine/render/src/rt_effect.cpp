@@ -515,7 +515,8 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     pass.execute = [this, gpuPtr, scene, drawCalls, shader, out, prepass, albedo, material, aux, srcImage, auxImage,
                     usesRecords, usesGbuffer, usesHit, usesTlas, usesAux, usesLocal, usesLights, usesAtlas,
                     usesSurfaces, usesSceneLight, sceneLight, needsSampler, params, hit, local, lights, giTail,
-                    atlasView, prepare, key, customShader, materials, cameraPos, name = pass.name](const PassContext& c) {
+                    atlasView, prepare, key, customShader, materials, cameraPos,
+                    name = pass.name](const PassContext& c) {
         out->ran = false;
         gpu::CommandList* list = c.commands();
         if (!list) return;
@@ -638,8 +639,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
                 list->set_uniforms(RtEffectBindings::kUniformSceneLight, gpu::Range{&lit.params, sizeof lit.params});
             if (band) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{band, sizeof *band});
             if (band && band->phase == 1)
-                list->dispatch_indirect(materials->hit_buffer(),
-                                        std::size_t(rt_custom_args_offset(band->capacity, 0)));
+                list->dispatch_indirect(materials->hit_buffer(), std::size_t(rt_custom_args_offset(band->capacity, 0)));
             else if (band && band->phase == 2)
                 list->dispatch(1, 1, 1);
             else

@@ -2028,7 +2028,8 @@ void RecordingCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
         auto& s = *device_.state_;
         const auto* e = s.buffers.live(args.id);
         if (!e || !e->info.usage.indirect)
-            fail(cmd, "the buffer of the counts was not made with usage.indirect", "make it with BufferUsage::indirect");
+            fail(cmd, "the buffer of the counts was not made with usage.indirect",
+                 "make it with BufferUsage::indirect");
         else if (offset % 4 != 0 || e->info.size < 12 || offset > e->info.size - 12)
             fail(cmd, "offset " + std::to_string(offset) + " holds no three group counts",
                  "a multiple of 4 with 12 bytes inside the buffer");

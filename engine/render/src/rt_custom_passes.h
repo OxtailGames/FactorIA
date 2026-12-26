@@ -51,7 +51,7 @@ private:
     struct Twin {
         int generation = -1;
         bool ok = false;
-        bool broken = false;  // it has a surface() that cannot run here
+        bool broken = false;   // it has a surface() that cannot run here
         bool pending = false;  // its compile is still running
         MaterialProgram program{};
     };

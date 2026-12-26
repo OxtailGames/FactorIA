@@ -1330,10 +1330,11 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     }
     if (auto m = exp.find("rayTracingShaders"); m != exp.end() && !m->is_null()) {
         const std::vector<std::string> modes{"auto", "on", "off"};
-        const std::string hint = "Write \"auto\" (the default: when the game can turn ray tracing on), \"on\" or \"off\".";
+        const std::string hint =
+            "Write \"auto\" (the default: when the game can turn ray tracing on), \"on\" or \"off\".";
         if (!m->is_string())
-            r.error("/export/rayTracingShaders",
-                    "expected \"auto\", \"on\" or \"off\", got " + describe_json_value(*m), hint);
+            r.error("/export/rayTracingShaders", "expected \"auto\", \"on\" or \"off\", got " + describe_json_value(*m),
+                    hint);
         else if (const std::string v = m->get<std::string>(); std::find(modes.begin(), modes.end(), v) == modes.end())
             r.error("/export/rayTracingShaders", "unknown value '" + v + "'", did_you_mean(v, modes) + " " + hint);
         else

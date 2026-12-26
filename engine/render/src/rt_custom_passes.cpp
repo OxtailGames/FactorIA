@@ -183,7 +183,7 @@ gpu::View RtCustomMaterials::hits(Gpu& gpu, std::uint64_t bytes) {
     bd.size = std::size_t(bytes);
     bd.usage.storageBuffer = true;
     bd.usage.indirect = true;  // the group counts the kernel writes
-    bd.usage.copyDst = true;  // no initial data: the kernel writes it before anything reads it
+    bd.usage.copyDst = true;   // no initial data: the kernel writes it before anything reads it
     bd.label = "rt custom material hits";
     hits_ = device.make_buffer(bd);
     if (device.state(hits_) == gpu::ResourceState::Valid) {
