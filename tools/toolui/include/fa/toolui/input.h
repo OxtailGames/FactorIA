@@ -230,6 +230,8 @@ struct Interaction {
     bool dragUp = false;
     Shortcut shortcut;    // presses the node from the keyboard
     bool escape = false;  // takes Escape itself while the keyboard is on it (typing a number)
+    bool hollow = false;  // the pointer goes through it, and not through what it holds
+    bool spins = false;   // painted another way as time passes: frames are asked for while some of it can be seen
 };
 
 // One key or piece of text that reached a node, in the order it arrived.

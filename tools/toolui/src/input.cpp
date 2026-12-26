@@ -69,7 +69,7 @@ int code_points(const std::string& text) {
 NodeIndex Ui::top_at(Vec2 point) const {
     for (std::size_t k = paint_.size(); k-- > 0;) {
         const Node& n = nodes_[paint_[k]];
-        if (under(n, point) && !n.input.passThrough) return paint_[k];
+        if (under(n, point) && !n.input.passThrough && !n.input.hollow) return paint_[k];
     }
     return kNoNode;
 }
@@ -334,9 +334,12 @@ void Ui::end_input() {
         move_hot(id);
     }
 
-    io.hasLive = false;
-    for (const NodeIndex i : paint_)
+    io.hasLive = io.spinning = false;
+    for (const NodeIndex i : paint_) {
         if (nodes_[i].input.live) io.hasLive = true;
+        if (nodes_[i].input.spins && !io.settings.reduceMotion && nodes_[i].visible()) io.spinning = true;
+    }
+    io.spinDrawn = std::floor(io.now * kSpinSteps);
     io.caretDrawn = caret_visible();
 }
 

@@ -16,7 +16,7 @@ to one never edits another:
 | `lists` | list, tree, table, grid of pictures ("Views of many rows", "Drag and drop") |
 | `menus` | menu, menu button, context menu, drop-down, search box, dialog, popover, sheet, tooltip ([what opens over the window](TOOLUI_OVERLAYS.md)) |
 | `tabs` | tabs ("Tabs") |
-| `feedback` | none yet |
+| `feedback` | progress, busy, badge, empty state, toast, picture ("Feedback") |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
 
@@ -189,6 +189,22 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
 - Only the tabs that fit are declared. The rest are in the menu at the end ("3 more"), and the chosen one is always on
   screen. A tab is never narrower than about half the name column: a long name is cut, and hovering shows it.
 - A row of tabs takes the width it is given, never that of its tabs.
+
+## Feedback
+
+`fa/toolui/widgets/feedback.h`.
+
+- **progress**: a bar for the part done, 0 to 1, with its percentage, rounded down.
+- **busy**: an arc that turns, for work with no end in sight. While some of it can be seen it asks for 30 pictures a
+  second, without a build; out of sight, hidden or with reduced motion it asks for nothing.
+- **badge**: a word or a count in a pill. `success`, `warning` and `error` have their own icon.
+- **empty_state**: what is missing, what to do about it and the button that does it (`clicked`), in the middle of the
+  room it is given.
+- **toast**, inside **toasts** (the stack at the bottom right): a message with an optional action. It is dismissed after
+  `seconds` (6; 0: never), or by its close button or its action; `dismissed` says so once, and the host takes it off its
+  list. The time stops while the pointer or the keyboard is on it. A dialog covers the stack.
+- **picture**: the view of a texture, kept in its shape over squares that show its transparency. With no view yet an
+  icon stands for it. Its `name` is what is read in its place.
 
 ## Layout widgets
 
@@ -451,6 +467,69 @@ A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, 
 | `tabs` | tabs | none | The tabs: an id each, or {"id", "name", "icon", "tooltip", "closable", "unsaved"}. |
 | `value` | string | none | The id of the chosen one; the first when not given. |
 | `reorderable` | bool | `false` | A drag or Shift and the arrows move them. |
+
+### `progress`
+
+How far along something is.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `value` | number | `0` | The part done, 0 to 1. |
+| `showPercent` | bool | `true` | The percentage after the bar. |
+
+### `busy`
+
+Under way with no end in sight: an arc that turns while it can be seen.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `showName` | bool | `false` | Its name beside it. |
+
+### `badge`
+
+A short word or a count in a pill.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `text` | text | none | A few words or a count; the name if not given. |
+| `tone` | enum: `neutral`, `success`, `warning`, `error` | `"neutral"` | What it is about: each but neutral has its icon. |
+| `icon` | icon | none | In place of the tone's. |
+
+### `emptyState`
+
+Where there is nothing to show yet; the button tells "choose" with "action".
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `hint` | text | none | What to do about it. |
+| `icon` | icon | none | Above its name. |
+| `action` | text | none | The button; none when not given. |
+| `actionIcon` | icon | none | Of the button. |
+
+### `toast`
+
+A message that leaves by itself; it tells "choose" with "action" or "dismiss". In a toasts.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `text` | text | none | What happened; the name if not given. |
+| `tone` | enum: `neutral`, `success`, `warning`, `error` | `"neutral"` | What it is about: each but neutral has its icon. |
+| `action` | text | none | A button such as Undo. |
+| `seconds` | number | `6` | How long it stays; 0: until it is closed. |
+
+### `toasts`
+
+The stack of toasts at the bottom right of the window.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+
+### `picture`
+
+The place of a picture; a tree from data has no texture to give it.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
 
 ### `formRow`
 

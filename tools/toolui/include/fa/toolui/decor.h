@@ -44,6 +44,11 @@ enum class Skin : std::uint8_t {
     Slider,     // the track of a slider, filled up to `fraction`, with its knob
     Tabs,       // the line under a row of tabs
     Tab,        // one of them: underlined while selected; `lit` and `fraction` 1 mark where a dragged one would go
+    Progress,   // a bar filled up to `fraction`
+    Busy,       // an arc that turns
+    Badge,      // a pill
+    Emblem,     // an icon twice the size
+    Checked,    // squares behind a picture with transparency
 };
 
 // The states a preview shows (Ui::set_preview).
