@@ -109,7 +109,6 @@
       "sample": "Muestra {index}",
       "range": "Muestras {from} a {to}",
       "top": "Máximo: {value}",
-      "value": "{name}: {value}",
       "budget": "Presupuesto: {value}"
     }
   }

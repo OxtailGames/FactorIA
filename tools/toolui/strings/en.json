@@ -109,7 +109,6 @@
       "sample": "Sample {index}",
       "range": "Samples {from} to {to}",
       "top": "Top: {value}",
-      "value": "{name}: {value}",
       "budget": "Budget: {value}"
     }
   }
