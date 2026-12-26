@@ -329,7 +329,7 @@ void Editor::declare_status_bar() {
         const std::string& shown =
             play_ != PlayState::Edit && !world().scene_path().empty() ? world().scene_path() : scenePath_;
         text("scene", barText_.scene(shown, scenePath_, has_unsaved_scene()), 1.0f);
-        if (wide >= 760.0f) text("fps", barText_.fps(fps_));
+        if (wide >= 760.0f) text("fps", barText_.fps(float(fps_)));
         if (wide >= 900.0f) text("entities", barText_.entities(world().entity_count()));
         toolui::ButtonProps errors;
         errors.name = barText_.errors(scriptErrors_);
