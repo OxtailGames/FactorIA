@@ -223,7 +223,7 @@ struct State {
     std::shared_ptr<CanvasItems> items;
 
     Gesture gesture = Gesture::None;
-    Vec2 pressAt;                     // logical units from the node's top left
+    Vec2 pressAt;  // logical units from the node's top left
     std::uint64_t selectionVersion = 1;
     std::string narrow;               // a press on one of several selected: released without a drag, only it stays
     std::vector<std::string> moving;  // the keys of the drag

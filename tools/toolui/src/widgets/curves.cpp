@@ -39,8 +39,8 @@ constexpr int kMostSamples = 256;      // of one segment
 constexpr std::size_t kMostHandles = 64;
 constexpr float kNearCurve = 8.0f;  // a double click this near a curve adds a key on it
 constexpr float kSnapPixels = 16.0f;
-constexpr double kClipMargin = 16.0;      // pixels past what is seen at which the curves are cut
-constexpr double kFrameError = 0.6e-3;    // a time this near a frame is that frame: three decimals round it off
+constexpr double kClipMargin = 16.0;    // pixels past what is seen at which the curves are cut
+constexpr double kFrameError = 0.6e-3;  // a time this near a frame is that frame: three decimals round it off
 
 double clean_slope(double v) { return canvas_clean(v); }
 
@@ -466,7 +466,8 @@ public:
         picked_.clear();
         bits_.assign(items.size(), 0);
         for (const std::string& k : selection->keys)
-            if (const auto it = byName.find(k); it != byName.end()) picked_.push_back(it->second), bits_[it->second] = 1;
+            if (const auto it = byName.find(k); it != byName.end())
+                picked_.push_back(it->second), bits_[it->second] = 1;
         pickedSelection_ = selectionVersion_;
         pickedRead_ = revision_;
         stale_ = false;
@@ -1209,8 +1210,8 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
             number.min = line.minTime;
             number.max = line.maxTime;
         }
-        number.enabled = props.enabled && s.editable > 0 && !(what == Field::Time && s.count > 1) &&
-                         (!slope || s.sloped[way]);
+        number.enabled =
+            props.enabled && s.editable > 0 && !(what == Field::Time && s.count > 1) && (!slope || s.sloped[way]);
         if (!number.enabled)
             number.reason = !props.enabled            ? props.reason
                             : s.count == 0            ? Text("toolui.curves.none"_k)
