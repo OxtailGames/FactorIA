@@ -269,8 +269,7 @@ bool RtGiProbes::add_pass(FrameGraph& graph, Gpu& gpu, const RtGiRequest& req, s
         list->set_pipeline(pip);
         if (full) list->use_texture_table(scene->surfaces().texture_views());
         list->set_bindings(b);
-        if (full)
-            list->set_uniforms(RtEffectBindings::kUniformSceneLight, gpu::Range{&lit.params, sizeof lit.params});
+        if (full) list->set_uniforms(RtEffectBindings::kUniformSceneLight, gpu::Range{&lit.params, sizeof lit.params});
         for (const RtGiDispatch& d : dispatches) {
             list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&d.params, sizeof d.params});
             list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&hit, sizeof hit});

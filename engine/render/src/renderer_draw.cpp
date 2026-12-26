@@ -992,9 +992,8 @@ static void note_custom_post_cut(Assets& assets, const PostStack& stack) {
 // or 1; pick_rt_sun), the scene's ambient and sky colours and the shadow rays' limits. Fills req.hit and, with a sun, req.lightDir.
 // What the `_full` kernels read at a hit besides (rt_scene_light.h): the grid of lights, the light atlas, the sky's entry of the probe
 // atlas, the camera's fog and, with `probeTail`, the realtime GI grids. The grid's buffers are asked for when the pass runs.
-static std::function<void(RtSceneLightFrame&)> rt_scene_light_of(Renderer::Impl& r,
-                                                                 const Renderer::Impl::DrawContext& ctx,
-                                                                 bool probeTail) {
+static std::function<void(RtSceneLightFrame&)>
+rt_scene_light_of(Renderer::Impl& r, const Renderer::Impl::DrawContext& ctx, bool probeTail) {
     RtSceneLightParams p{};
     p.cfg[0] = std::uint32_t(std::clamp(r.rtSettings.lightRays, render::kRtMinLightRays, render::kRtMaxLightRays));
     p.cfg[2] = rt_effect_seed(r.frameSerial);
@@ -2571,8 +2570,8 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                     return std::uint32_t(r.x) | (std::uint32_t(r.y) << 16);
                 };
                 if (!u.cookie.empty())
-                    if (const LightAtlasRect* cr = lightAtlas.rect(
-                            u.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, u.cookie)) {
+                    if (const LightAtlasRect* cr =
+                            lightAtlas.rect(u.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, u.cookie)) {
                         g.cookie = origin(*cr);
                         g.flags |= render::kGridLightCookie;
                     }

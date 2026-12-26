@@ -34,6 +34,7 @@
 #include "rt_denoise.h"
 #include "rt_effect.h"
 #include "rt_scene.h"
+#include "rt_scene_light.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -2735,4 +2736,38 @@ TEST_CASE("rt pathtrace: the settings parse with a pointer to the wrong key, cla
     CHECK(wrongType.error().message.find("/render/pathTracer/enabled") != std::string::npos);
     auto notObject = parse_path_tracer_settings(Json::parse("3"), "/render/pathTracer", base);
     REQUIRE_FALSE(notObject.ok());
+}
+
+TEST_CASE("rt scene light: both kernel languages declare the constants of a hit's lighting with the C++ names") {
+    const std::vector<std::string> expected(std::begin(fa::render::kRtSceneLightParamNames),
+                                            std::end(fa::render::kRtSceneLightParamNames));
+    for (const char* file :
+         {"engine/render/shaders/rt/rt_scene_light.hlsli", "engine/render/shaders/rt/rt_scene_light.msli"}) {
+        CAPTURE(file);
+        const std::string source = read_repo_file(file);
+        REQUIRE_FALSE(source.empty());
+        std::vector<std::string> fields = struct_fields(source, "RtSceneLightParams");
+        fields.erase(std::remove(fields.begin(), fields.end(), "RtGridParams"), fields.end());  // the type of `grid`
+        for (std::string& f : fields) f = f.substr(0, f.find('['));
+        CHECK(fields == expected);
+    }
+}
+
+TEST_CASE("rt scene light: without rayTracing a lit scene traces nothing, whatever lightRays says") {
+    Rig r;
+    render::RayTracingSettings s;
+    s.lightRays = 4;  // surfaces stay full, and enabled stays false
+    r.renderer.set_ray_tracing(s);
+    World w;
+    make_scene(w);
+    for (int i = 0; i < 3; ++i) {
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(r.errors().empty());
+        CHECK(r.compute_passes().empty());
+        CHECK(r.count(gpu::CommandKind::Dispatch) == 0);
+    }
+    CHECK(r.effects().empty());
+    CHECK(r.effects().image_count() == 0);
+    CHECK(r.effects().kernel_count() == 0);
 }

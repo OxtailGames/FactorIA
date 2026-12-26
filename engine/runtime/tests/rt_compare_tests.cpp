@@ -148,12 +148,11 @@ Json entity(const std::string& name, const Json& components) {
 }
 
 Json floor_of(double roughness, double metalness) {
-    return entity("floor", {{"Transform", {{"scale", {14, 1, 14}}}},
-                            {"MeshRenderer",
-                             {{"mesh", "plane"},
-                              {"color", {0.8, 0.8, 0.8, 1}},
-                              {"roughness", roughness},
-                              {"metallic", metalness}}}});
+    return entity(
+        "floor",
+        {{"Transform", {{"scale", {14, 1, 14}}}},
+         {"MeshRenderer",
+          {{"mesh", "plane"}, {"color", {0.8, 0.8, 0.8, 1}}, {"roughness", roughness}, {"metallic", metalness}}}});
 }
 
 Json light(const Json& transform, const Json& fields) {
@@ -175,8 +174,8 @@ bool draw_both(const std::string& name, const Json& entities, const Json& settin
         e.shutdown();
         return false;
     }
-    Json setting = {{"enabled", true},       {"shadows", "off"},      {"ao", false},
-                    {"reflections", false},  {"translucency", false}, {"gi", "off"}};
+    Json setting = {{"enabled", true},      {"shadows", "off"},      {"ao", false},
+                    {"reflections", false}, {"translucency", false}, {"gi", "off"}};
     setting.update(effects);
     const CommandResult set = e.commands().call("render.ray_tracing", setting);
     REQUIRE_MESSAGE(set.ok, set.error.dump());
@@ -214,8 +213,7 @@ TEST_CASE("rt compare: each type of light, a cookie, a profile and the fog are t
     const std::vector<Case> cases{
         {"point", light(up, {{"type", "point"}, {"intensity", 3.0}, {"range", 8.0}, {"color", colour}}), {}, 3, 5},
         {"spot",
-         light(down,
-               {{"type", "spot"}, {"intensity", 5.0}, {"range", 8.0}, {"spotAngle", 40.0}, {"color", colour}}),
+         light(down, {{"type", "spot"}, {"intensity", 5.0}, {"range", 8.0}, {"spotAngle", 40.0}, {"color", colour}}),
          {},
          3,
          5},
@@ -229,34 +227,36 @@ TEST_CASE("rt compare: each type of light, a cookie, a profile and the fog are t
          3,
          6},
         {"pointcookie",
-         light(up,
-               {{"type", "point"}, {"intensity", 3.0}, {"range", 8.0}, {"cookie", "assets/checker.png"}}),
+         light(up, {{"type", "point"}, {"intensity", 3.0}, {"range", 8.0}, {"cookie", "assets/checker.png"}}),
          {},
          3,
          6},
-        {"ies", light(down, {{"type", "point"}, {"intensity", 4.0}, {"range", 8.0}, {"ies", "assets/lamp.ies"}}), {},
-         3, 5},
+        {"ies",
+         light(down, {{"type", "point"}, {"intensity", 4.0}, {"range", 8.0}, {"ies", "assets/lamp.ies"}}),
+         {},
+         3,
+         5},
         {"area",
          light(down, {{"type", "area"}, {"size", {2.0, 1.0}}, {"intensity", 2.0}, {"range", 9.0}, {"color", colour}}),
          {},
          6,
          8},
         {"suncookie",
-         light({{"rotation", {-55, 30, 0}}}, {{"type", "directional"},
-                                              {"intensity", 1.0},
-                                              {"size", {3.0, 3.0}},
-                                              {"cookie", "assets/checker.png"}}),
+         light({{"rotation", {-55, 30, 0}}},
+               {{"type", "directional"}, {"intensity", 1.0}, {"size", {3.0, 3.0}}, {"cookie", "assets/checker.png"}}),
          {},
          3,
          6},
-        {"fog", light(up, {{"type", "point"}, {"intensity", 4.0}, {"range", 9.0}, {"color", colour}}),
+        {"fog",
+         light(up, {{"type", "point"}, {"intensity", 4.0}, {"range", 9.0}, {"color", colour}}),
          {{"PostProcess",
            {{"fogEnabled", true},
             {"fogColor", {0.4, 0.5, 0.7, 1}},
             {"fogDensity", 0.12},
             {"fogHeightDensity", 0.1},
             {"fogHeightFalloff", 0.8}}}},
-         3, 5},
+         3,
+         5},
     };
     const Region floor{"floor", 0.15f, 0.35f, 0.85f, 0.95f, 0, 0};
     for (const Case& c : cases) {
@@ -306,9 +306,8 @@ TEST_CASE("rt compare: a red emissive panel off screen tints a white wall seen i
     if (!draw_both("mirrorflat", scene({1, 0, 0, 1}), Json::object(), camera, flat, plain, plainTraced, 60)) return;
     const std::array<double, 3> off = average(dark, wall), on = average(red, wall), traced = average(redTraced, wall);
     MESSAGE("the wall in the mirror (red, green): panel off " << off[0] << " " << off[1] << ", on " << on[0] << " "
-                                                               << on[1] << ", flat surfaces "
-                                                               << average(plain, wall)[0] << ", path tracer "
-                                                               << traced[0] << " " << traced[1]);
+                                                              << on[1] << ", flat surfaces " << average(plain, wall)[0]
+                                                              << ", path tracer " << traced[0] << " " << traced[1]);
     CHECK(off[0] < 1.0);
     CHECK(on[0] > 3.0);
     CHECK(on[1] < 1.0);
@@ -318,7 +317,8 @@ TEST_CASE("rt compare: a red emissive panel off screen tints a white wall seen i
     CHECK(average(plain, wall)[0] < 1.0);
 }
 
-TEST_CASE("rt compare: the sky lights a floor the same by raster and by path tracer, environment map and physical sky") {
+TEST_CASE(
+    "rt compare: the sky lights a floor the same by raster and by path tracer, environment map and physical sky") {
     // A 64x32 environment: red on one quarter of the horizon's circle, dim blue elsewhere, black under the horizon.
     const auto write_environment = [](const rt_compare::Project& project) {
         std::ofstream out(project.dir / "assets" / "env.hdr", std::ios::binary | std::ios::trunc);

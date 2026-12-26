@@ -95,7 +95,8 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
             g.axisV = normalize(m.transform_dir(Vec3{0, 1, 0}));
             // The tiles of the light atlas, asked for and placed as collect_lights does (only the hits of the full kernels
             // read them).
-            if (rtSettings.surfaces == render::RtSurfaceDetail::Full && l.type != LightType::Area) {
+            if (rtSettings.enabled && rtSettings.surfaces == render::RtSurfaceDetail::Full &&
+                l.type != LightType::Area) {
                 GridAtlasUse use;
                 use.light = in.lights.size();
                 use.cube = l.type == LightType::Point;
@@ -105,7 +106,8 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
             }
             if (l.type == LightType::Directional) {
                 g.type = render::GridLightType::Directional;
-                g.halfWidth = 1.0f / std::max(l.size.x, 0.001f);  // the cookie's scale: the size of one tile is Light.size
+                g.halfWidth =
+                    1.0f / std::max(l.size.x, 0.001f);  // the cookie's scale: the size of one tile is Light.size
                 g.halfHeight = 1.0f / std::max(l.size.y, 0.001f);
             } else if (l.type == LightType::Spot) {
                 g.type = render::GridLightType::Spot;

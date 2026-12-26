@@ -184,7 +184,7 @@ struct RtEffectBindings {
     // the probe atlas, and their constants.
     static constexpr int kViewGrid = 8, kViewLightAtlas = 12, kViewProbes = 13;
     static constexpr int kUniformSceneLight = 3;  // b3 / binding 22 / buffer(5)
-    static constexpr int kUniformParams = 0;  // set_uniforms(0, RtEffectParams)
+    static constexpr int kUniformParams = 0;      // set_uniforms(0, RtEffectParams)
     static constexpr int kUniformHit =
         1;  // set_uniforms(1, RtHitParams): the kernels that use rt_hit.hlsli (RtEffectKernelSpec::usesHit)
     static constexpr int kUniformLights =

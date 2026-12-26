@@ -834,7 +834,7 @@ void RtScene::record(gpu::CommandList& list) {
 }
 
 void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
-    if (glows.empty()) return;
+    if (glows.empty() || items_.empty()) return;
     std::vector<std::pair<std::uint64_t, std::uint32_t>> keys;
     keys.reserve(glows.size());
     for (const render::GridGlow& g : glows) keys.emplace_back(g.entity, g.part);

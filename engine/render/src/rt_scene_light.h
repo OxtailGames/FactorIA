@@ -15,21 +15,22 @@ namespace fa::render {
 // The constants block at uniform slot RtEffectBindings::kUniformSceneLight: the same struct in the shaders between
 // `// BEGIN RtSceneLightParams` and `// END RtSceneLightParams` (a test compares the field names).
 struct RtSceneLightParams {
-    RtGridParams grid;       // of the buffers bound with it (LightGridScene::params)
-    std::uint32_t cfg[4];    // x: shadow rays per hit, y: kRtScene* flags, z: the noise seed, w: the sun's grid index + 1
-    float sky[4];            // xy: the sky's tile in the probe atlas, z: its size in texels, w: the lightning's gain
-    float camera[4];         // xyz: the camera's position
-    float forward[4];        // xyz: the camera's forward axis
-    float fog[4];            // rgb: the fog's colour, w: its density
-    float fogHeight[4];      // x: start, y: heightDensity, z: heightBase, w: heightFalloff
-    float fogLinear[4];      // x: start, y: end (linear fog)
-    std::uint32_t gi[4];     // x: the realtime GI grids below (0: the next bounce is the ambient light)
+    RtGridParams grid;     // of the buffers bound with it (LightGridScene::params)
+    std::uint32_t cfg[4];  // x: shadow rays per hit, y: kRtScene* flags, z: the noise seed, w: the sun's grid index + 1
+    float sky[4];          // xy: the sky's tile in the probe atlas, z: its size in texels, w: the lightning's gain
+    float camera[4];       // xyz: the camera's position
+    float forward[4];      // xyz: the camera's forward axis
+    float fog[4];          // rgb: the fog's colour, w: its density
+    float fogHeight[4];    // x: start, y: heightDensity, z: heightBase, w: heightFalloff
+    float fogLinear[4];    // x: start, y: end (linear fog)
+    std::uint32_t gi[4];   // x: the realtime GI grids below (0: the next bounce is the ambient light)
     float grid0[4][4], grid1[4][4], grid2[4][4], grid3[4][4];  // RtGiPixelTail's rows
 };
 static_assert(sizeof(RtSceneLightParams) == 28 * 16,
               "RtSceneLightParams is 28 float4 (rt_scene_light.msli and .hlsli say the same)");
-inline constexpr std::string_view kRtSceneLightParamNames[] = {
-    "grid", "cfg", "sky", "camera", "forward", "fog", "fogHeight", "fogLinear", "gi", "grid0", "grid1", "grid2", "grid3"};
+inline constexpr std::string_view kRtSceneLightParamNames[] = {"grid",  "cfg",       "sky",       "camera", "forward",
+                                                               "fog",   "fogHeight", "fogLinear", "gi",     "grid0",
+                                                               "grid1", "grid2",     "grid3"};
 
 inline constexpr std::uint32_t kRtSceneSkyTile = 1u << 0, kRtSceneAtlasRgba8 = 1u << 1, kRtSceneLightAtlas = 1u << 2,
                                kRtSceneFog = 1u << 3, kRtSceneFogLinear = 1u << 4, kRtSceneFogOrtho = 1u << 5,

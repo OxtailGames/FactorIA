@@ -79,6 +79,9 @@ struct RtSurface {
     float t;      // the distance from the ray's origin
     uint record;  // the instance's index in g_records
     bool front;   // the hardware's front-face flag of the hit triangle (the realtime GI probes count the back faces they see)
+#ifdef FA_RT_SCENE_LIGHT
+    float area;  // of the hit triangle, in the world
+#endif
 };
 
 // The closest committed triangle of `mask` along the ray: its distance, the instance's custom index (the record) and the triangle.
@@ -140,6 +143,11 @@ float rt_sun_visibility(float3 p, float3 ng, float rayLength, float width) {
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
 }
 
+#ifdef FA_RT_SCENE_LIGHT
+static const uint kRtFlagGridEmitter = 1u << 10;  // the light grid samples this surface's emission
+#include "rt_scene_light.hlsli"
+#endif
+
 // The shading normal a ray may use: a smooth or mapped normal near a silhouette can face away from the viewer `v` or reflect
 // it into the surface; it is turned until the reflection leaves the geometric surface `ng`.
 float3 rt_shading_normal(float3 n, float3 ng, float3 v) {
@@ -182,6 +190,9 @@ bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, ui
     s.emissive = f.emissive;
     s.occlusion = saturate(f.occlusion);
     s.unlit = f.unlit;
+#ifdef FA_RT_SCENE_LIGHT
+    s.area = f.area;
+#endif
 #else
     const RtInstanceRecord r = g_records[rec0];
     s.position = origin + dir * t0;
@@ -233,7 +244,27 @@ float3 rt_environment(float3 d, float rough) {
     return lerp(e, 0.5 * (g_hit.sky.xyz + g_hit.horizon.xyz) * 0.8, blur * 0.6);
 }
 
-float3 rt_miss_color(float3 dir) { return rt_environment(dir, 0.0); }
+// What a ray sees of the sky toward `d`: the sky's entry of the probe atlas where a `_full` kernel has one, else the gradient.
+float3 rt_sky(float3 d, float rough) {
+#ifdef FA_RT_SCENE_LIGHT
+    if ((g_scene.cfg.y & kRtSceneSkyTile) != 0u) return rt_scene_sky(d, rough);
+#endif
+    return rt_environment(d, rough);
+}
+
+// The ambient light of a hit: the flat colour; in a `_full` kernel the sky's light where it has an entry, and the realtime GI
+// probes where the kernel reads them.
+float3 rt_hit_ambient(float3 p, float3 n) {
+#ifdef FA_RT_SCENE_LIGHT
+    float3 ambient = g_hit.ambient.xyz;
+    if ((g_scene.cfg.y & kRtSceneSkyTile) != 0u) ambient = rt_scene_sky_ambient(n);
+    return g_scene.gi.x != 0u ? rt_scene_probes(p, n, ambient) : ambient;
+#else
+    return g_hit.ambient.xyz;
+#endif
+}
+
+float3 rt_miss_color(float3 dir) { return rt_sky(dir, 0.0); }
 
 // Karis' analytic environment BRDF: scale and bias of F0 (mesh_common.glsl fa_env_brdf).
 float2 rt_env_brdf(float rough, float ndv) {
@@ -253,9 +284,9 @@ float3 rt_shade_hit(RtSurface s, float3 toViewer, RtRayCone cone) {
     const float3 diffuseColor = s.albedo * (1.0 - s.metalness);
     const float3 f0 = lerp(float3(0.04, 0.04, 0.04), s.albedo, s.metalness);
     const float ndv = max(dot(n, v), 1.0e-4);
-    float3 color = g_hit.ambient.xyz * diffuseColor * s.occlusion;
+    float3 color = rt_hit_ambient(s.position, n) * diffuseColor * s.occlusion;
     const float2 ab = rt_env_brdf(roughness, ndv);
-    color += rt_environment(reflect(-v, n), roughness) * (f0 * ab.x + ab.y) * s.occlusion;
+    color += rt_sky(reflect(-v, n), roughness) * (f0 * ab.x + ab.y) * s.occlusion;
     const float3 l = g_hit.sunDir.xyz;
     const float ndl = dot(n, l);
     if (ndl > 0.0 && dot(s.geomNormal, l) > 0.0 && max(g_hit.sunColor.x, max(g_hit.sunColor.y, g_hit.sunColor.z)) > 0.0) {
@@ -269,9 +300,26 @@ float3 rt_shade_hit(RtSurface s, float3 toViewer, RtRayCone cone) {
             const float d = a2 / (kRtHitPi * dd * dd);
             const float vis = 0.5 / (ndl * sqrt(ndv * ndv * (1.0 - a2) + a2) + ndv * sqrt(ndl * ndl * (1.0 - a2) + a2));
             const float3 f = f0 + (1.0 - f0) * pow(1.0 - vdh, 5.0);
-            color += (diffuseColor + d * vis * f) * g_hit.sunColor.xyz * ndl;
+            float3 sun = g_hit.sunColor.xyz;
+#ifdef FA_RT_SCENE_LIGHT
+            if (g_scene.cfg.w != 0u) sun *= rt_scene_directional_cookie(g_gridLights[g_scene.cfg.w - 1u], s.position);
+#endif
+            color += (diffuseColor + d * vis * f) * sun * ndl;
         }
     }
+#ifdef FA_RT_SCENE_LIGHT
+    RtShadeInput shade;
+    shade.position = s.position;
+    shade.normal = n;
+    shade.geomNormal = s.geomNormal;
+    shade.view = v;
+    shade.diffuse = diffuseColor;
+    shade.f0 = f0;
+    shade.roughness = roughness;
+    shade.ndv = ndv;
+    uint state = rt_scene_pcg(asuint(s.position.x) ^ rt_scene_pcg(asuint(s.position.y) ^ rt_scene_pcg(asuint(s.position.z) ^ g_scene.cfg.z)));
+    color += rt_scene_direct(shade, s.t, cone.width + cone.spread * s.t, state);
+#endif
     return color + s.emissive;
 }
 
