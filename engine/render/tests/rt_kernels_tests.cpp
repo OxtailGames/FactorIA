@@ -22,11 +22,11 @@ TEST_CASE("rt kernels: every kernel has DXIL, SPIR-V with ray query and MSL") {
     REQUIRE(!all_rt_kernels().empty());
     for (const RtKernel& k : all_rt_kernels()) {
         CAPTURE(std::string(k.name));
-        // A `_full` twin is the source of its flat kernel with the function renamed by a macro.
+        // A `_full` or `_custom` twin is the source of its flat kernel with the function renamed by a macro.
         const std::string name(k.name);
         std::string written = name;
-        if (name.ends_with("_full")) {
-            written = name.substr(0, name.size() - 5);
+        if (name.ends_with("_full") || name.ends_with("_custom")) {
+            written = name.substr(0, name.rfind('_'));
             CHECK(k.msl.find("#define " + written + " " + name) != std::string::npos);
         }
         CHECK(k.msl.find("kernel void " + written + "(") != std::string::npos);
