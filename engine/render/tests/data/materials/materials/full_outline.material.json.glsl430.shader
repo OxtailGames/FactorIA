@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.81.0",
-  "template": "c3a278ebe8a37adcf04410815e72eb01a36e9d96daa16fe011d88f595d7064e8",
+  "template": "1ce227c59cecbcee0bdd843b990aaaf3a17d2df9d29da633736e1b2b48699910",
   "slang": "glsl430",
   "params": [
     "bodyColor",
@@ -35,7 +35,7 @@
   "programs": {
     "mesh": {
       "vs": "#version 430\n\nuniform vec4 fa_mesh_vs_params[21];\nlayout(location = 7) in vec4 fa_inst_m2;\nlayout(location = 0) in vec3 fa_position;\nlayout(location = 5) in vec4 fa_inst_m0;\nlayout(location = 6) in vec4 fa_inst_m1;\nlayout(location = 8) in vec4 fa_inst_m3;\nlayout(location = 1) in vec3 fa_normal;\nlayout(location = 2) in vec2 fa_texcoord0;\nlayout(location = 3) in vec4 fa_tangent;\nlayout(location = 4) in vec4 fa_color;\nvec3 fa_inst_tint;\nmat4 fa_model;\n\nvec3 fa_decode_tint(float enc)\n{\n    if (enc < 0.5)\n    {\n        return vec3(1.0);\n    }\n    int _41 = 16777215 - clamp(int(enc), 0, 16777215);\n    return vec3(float((_41 >> 16) & 255), float((_41 >> 8) & 255), float(_41 & 255)) * vec3(0.0039215688593685626983642578125);\n}\n\nvoid fa_inst_begin()\n{\n    float param = fa_inst_m2.w;\n    fa_inst_tint = fa_decode_tint(param);\n}\n\nvec3 fa_world_position(vec3 p)\n{\n    return (fa_model * vec4(p, 1.0)).xyz;\n}\n\nvoid fa_user_main()\n{\n    vec3 param = fa_position;\n    gl_Position = mat4(fa_mesh_vs_params[0], fa_mesh_vs_params[1], fa_mesh_vs_params[2], fa_mesh_vs_params[3]) * vec4(fa_world_position(param), 1.0);\n}\n\nvoid main()\n{\n    fa_inst_tint = vec3(1.0);\n    fa_inst_begin();\n    fa_model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0));\n    fa_user_main();\n}\n\n",
-      "fs": "#version 430\n\nuniform vec4 fa_material[3];\nlayout(location = 0) out vec4 fa_frag_color;\n\nvoid fa_inst_load()\n{\n}\n\nvoid fa_user_main()\n{\n    fa_frag_color = vec4(fa_material[0].xyz, 1.0);\n}\n\nvoid main()\n{\n    fa_inst_load();\n    fa_user_main();\n}\n\n",
+      "fs": "#version 430\n\nuniform vec4 fa_material[3];\nlayout(location = 0) out vec4 fa_frag_color;\nfloat fa_shadow_rmax;\nfloat fa_shadow_want;\nint fa_vsm_level;\nfloat fa_vsm_fresh;\n\nvoid fa_inst_load()\n{\n}\n\nvoid fa_user_main()\n{\n    fa_frag_color = vec4(fa_material[0].xyz, 1.0);\n}\n\nvoid main()\n{\n    fa_shadow_rmax = 16.0;\n    fa_shadow_want = 0.0;\n    fa_vsm_level = -1;\n    fa_vsm_fresh = 0.0;\n    fa_inst_load();\n    fa_user_main();\n}\n\n",
       "reflection": {
         "vertex_func": {
           "entry_point": "main"
@@ -120,7 +120,7 @@
             "stage": "fragment",
             "size": 48,
             "struct_name": "fa_material",
-            "inst_name": "_16",
+            "inst_name": "_26",
             "glsl_uniforms": [
               {
                 "type": "vec4",
@@ -246,7 +246,7 @@
             "stage": "fragment",
             "size": 48,
             "struct_name": "fa_material",
-            "inst_name": "_16",
+            "inst_name": "_26",
             "glsl_uniforms": [
               {
                 "type": "vec4",
@@ -294,7 +294,7 @@
     },
     "pass1": {
       "vs": "#version 430\n\nuniform vec4 fa_material_vs[3];\nuniform vec4 fa_mesh_vs_params[21];\nlayout(location = 7) in vec4 fa_inst_m2;\nlayout(location = 0) in vec3 fa_position;\nlayout(location = 1) in vec3 fa_normal;\nlayout(location = 5) in vec4 fa_inst_m0;\nlayout(location = 6) in vec4 fa_inst_m1;\nlayout(location = 8) in vec4 fa_inst_m3;\nlayout(location = 2) in vec2 fa_texcoord0;\nlayout(location = 3) in vec4 fa_tangent;\nlayout(location = 4) in vec4 fa_color;\nvec3 fa_inst_tint;\nmat4 fa_model;\n\nvec3 fa_decode_tint(float enc)\n{\n    if (enc < 0.5)\n    {\n        return vec3(1.0);\n    }\n    int _41 = 16777215 - clamp(int(enc), 0, 16777215);\n    return vec3(float((_41 >> 16) & 255), float((_41 >> 8) & 255), float(_41 & 255)) * vec3(0.0039215688593685626983642578125);\n}\n\nvoid fa_inst_begin()\n{\n    float param = fa_inst_m2.w;\n    fa_inst_tint = fa_decode_tint(param);\n}\n\nvec3 fa_world_position(vec3 p)\n{\n    return (fa_model * vec4(p, 1.0)).xyz;\n}\n\nvoid fa_user_main()\n{\n    vec3 param = fa_position + (normalize(fa_normal) * fa_material_vs[2].x);\n    gl_Position = mat4(fa_mesh_vs_params[0], fa_mesh_vs_params[1], fa_mesh_vs_params[2], fa_mesh_vs_params[3]) * vec4(fa_world_position(param), 1.0);\n}\n\nvoid main()\n{\n    fa_inst_tint = vec3(1.0);\n    fa_inst_begin();\n    fa_model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0));\n    fa_user_main();\n}\n\n",
-      "fs": "#version 430\n\nuniform vec4 fa_material[3];\nlayout(location = 0) out vec4 fa_frag_color;\n\nvoid fa_inst_load()\n{\n}\n\nvoid fa_user_main()\n{\n    fa_frag_color = vec4(fa_material[1].xyz, 1.0);\n}\n\nvoid main()\n{\n    fa_inst_load();\n    fa_user_main();\n}\n\n",
+      "fs": "#version 430\n\nuniform vec4 fa_material[3];\nlayout(location = 0) out vec4 fa_frag_color;\nfloat fa_shadow_rmax;\nfloat fa_shadow_want;\nint fa_vsm_level;\nfloat fa_vsm_fresh;\n\nvoid fa_inst_load()\n{\n}\n\nvoid fa_user_main()\n{\n    fa_frag_color = vec4(fa_material[1].xyz, 1.0);\n}\n\nvoid main()\n{\n    fa_shadow_rmax = 16.0;\n    fa_shadow_want = 0.0;\n    fa_vsm_level = -1;\n    fa_vsm_fresh = 0.0;\n    fa_inst_load();\n    fa_user_main();\n}\n\n",
       "reflection": {
         "vertex_func": {
           "entry_point": "main"
@@ -394,7 +394,7 @@
             "stage": "fragment",
             "size": 48,
             "struct_name": "fa_material",
-            "inst_name": "_16",
+            "inst_name": "_26",
             "glsl_uniforms": [
               {
                 "type": "vec4",
@@ -535,7 +535,7 @@
             "stage": "fragment",
             "size": 48,
             "struct_name": "fa_material",
-            "inst_name": "_16",
+            "inst_name": "_26",
             "glsl_uniforms": [
               {
                 "type": "vec4",
