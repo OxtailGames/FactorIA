@@ -32,6 +32,7 @@ struct Index {
     std::weak_ptr<const void> life;
     std::uint64_t revision = 0, moves = 0;
     std::size_t count = 0;
+    bool badKeys = false;  // an item has no key, or the key of one before it
 
     bool fits(const CanvasModel* m) const {
         return m == model &&
@@ -60,7 +61,8 @@ std::shared_ptr<Index> read(const CanvasModel* model) {
         const CanvasRect r = canvas_clean(model->rect(i));
         index->rects.push_back(r);
         index->keys.push_back(model->key(i));
-        index->byKey.emplace(index->keys.back(), std::uint32_t(i));
+        if (!index->byKey.emplace(index->keys.back(), std::uint32_t(i)).second || index->keys.back().empty())
+            index->badKeys = true;
         const float least = model->min_size(i);
         if (std::isfinite(least)) index->maxMinSize = std::max(index->maxMinSize, std::clamp(least, 0.0f, 4096.0f));
         index->bounds = index->bounds ? index->bounds->united(r) : r;
@@ -236,6 +238,7 @@ struct State {
     CanvasPoint boxFrom, boxTo;
     std::vector<std::uint32_t> boxed;  // what the box holds, rising: only what enters or leaves it is named
 
+    CanvasTextMemory texts;
     std::shared_ptr<const Canvas> picture;
     std::uint64_t stamp = 0;
     std::vector<std::uint32_t> visible, scratch;
@@ -342,6 +345,10 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                  "the canvas has " + std::to_string(model->count()) + " items and shows the first " +
                      std::to_string(kMaxCanvasItems),
                  "Give it a model of what is being looked at.");
+    if (state.index->badKeys)
+        ui.error(std::string(key) + "-keys",
+                 "an item of the canvas has no key, or the key of another one: what is done to one is done to both",
+                 "Give every item its own key.");
 
     // Kept while the host's model changes under it: asked for again after anything that may change it.
     const auto index = [&]() -> const Index& { return *state.index; };
@@ -730,17 +737,21 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     stamp.add(state.guideY ? *state.guideY : 0.5).add(std::uint64_t(state.guideY ? 1 : 0));
 
     const bool always = (props.underlay || props.overlay) && props.drawRevision == 0;
-    if (!state.picture || always || state.stamp != stamp.value()) {
+    if (!state.picture || always || state.texts.behind || state.stamp != stamp.value()) {
         auto picture = std::make_shared<Canvas>();
         picture->width = size.x;
         picture->height = size.y;
+        state.texts.begin_frame();
         if (size.x > 0.0f && size.y > 0.0f) {
-            CanvasPainter painter(ui, *picture, t, size, float(view.zoomX));
+            CanvasPainter painter(ui, *picture, t, size, float(view.zoomX), &state.texts);
             if (props.grid) painter.grid(true, true, props.gridUnit);
             if (props.underlay) props.underlay(painter);
             // A callback that changed the model: what was found no longer names these items.
             if (model && index().fits(model)) {
-                for (const std::uint32_t i : state.visible) model->draw(i, painter, item_state(i));
+                for (const std::uint32_t i : state.visible) {
+                    state.texts.draws(std::uint64_t(i) + 1);
+                    model->draw(i, painter, item_state(i));
+                }
             } else if (model) {
                 ui.invalidate();
             }
@@ -758,11 +769,13 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 const float y = t.to_px(CanvasPoint{0.0, *state.guideY}).y;
                 painter.px_line({0.0f, y}, {size.x, y}, guide, 1.0f / scale);
             }
+            state.texts.draws(~std::uint64_t(0));
             if (props.overlay) props.overlay(painter);
             if (props.rulers) canvasui::draw_rulers(painter, true, true);
         }
         state.picture = std::move(picture);
         state.stamp = stamp.value();
+        if (state.texts.behind) ui.invalidate();  // the rest have their turn in the next frames
     }
 
     // ---- The node -------------------------------------------------------------------------------------------------

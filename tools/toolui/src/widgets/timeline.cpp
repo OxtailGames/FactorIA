@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 #include "canvas_core.h"
@@ -595,6 +594,25 @@ public:
     bool selected = false;  // a press of the tool changed the selection
 
 private:
+    // Takes the clips of `gone` (rising) out, and says again where the others are.
+    static void leave_out(Data& d, const std::vector<std::uint32_t>& gone) {
+        d.doubled = true;
+        d.byKey.clear();
+        std::size_t kept = 0, next = 0, t = 0;
+        for (std::size_t i = 0; i < d.clips.size(); ++i) {
+            while (t + 1 < d.first.size() && d.first[t + 1] <= i) d.first[++t] -= std::uint32_t(next);
+            if (next < gone.size() && gone[next] == i) {
+                ++next;
+                continue;
+            }
+            if (kept != i) d.clips[kept] = std::move(d.clips[i]);
+            ++kept;
+        }
+        while (t + 1 < d.first.size()) d.first[++t] -= std::uint32_t(next);
+        d.clips.resize(kept);
+        for (std::uint32_t i = 0; i < d.clips.size(); ++i) d.byKey.emplace(d.clips[i].clip.key, i);
+    }
+
     static std::shared_ptr<const Data> read(const TimelineModel* m) {
         auto d = std::make_shared<Data>();
         d->first.push_back(0);
@@ -603,7 +621,10 @@ private:
         const std::size_t tracks = std::min(m->track_count(), kMaxTimelineTracks);
         if (m->track_count() > tracks) d->over = m->track_count();
         d->tracks.reserve(tracks);
-        std::unordered_set<std::string> keys;
+        std::size_t all = 0;
+        for (std::size_t t = 0; t < tracks && all < kMaxTimelineClips; ++t)
+            all += std::min(m->clip_count(t), kMaxTimelineClips);
+        d->clips.reserve(std::min(all, kMaxTimelineClips));
         for (std::size_t t = 0; t < tracks; ++t) {
             d->tracks.push_back(m->track(t));
             const std::size_t from = d->clips.size();
@@ -614,7 +635,7 @@ private:
                     break;
                 }
                 TimelineClip c = m->clip(t, k);
-                if (c.key.empty() || !keys.insert(c.key).second) {
+                if (c.key.empty()) {
                     d->doubled = true;
                     continue;
                 }
@@ -623,15 +644,19 @@ private:
                 d->last = std::max(d->last, c.start + c.length);
                 d->clips.push_back({std::move(c), std::uint32_t(t)});
             }
-            std::stable_sort(d->clips.begin() + std::ptrdiff_t(from), d->clips.end(),
-                             [](const Clip& a, const Clip& b) { return a.clip.start < b.clip.start; });
+            const auto earlier = [](const Clip& a, const Clip& b) { return a.clip.start < b.clip.start; };
+            const auto mine = d->clips.begin() + std::ptrdiff_t(from);
+            if (!std::is_sorted(mine, d->clips.end(), earlier)) std::stable_sort(mine, d->clips.end(), earlier);
             d->first.push_back(std::uint32_t(d->clips.size()));
         }
-        d->edges.reserve(d->clips.size() * 2);
         d->byKey.reserve(d->clips.size());
+        std::vector<std::uint32_t> twice;  // whose key another clip has
+        for (std::uint32_t i = 0; i < d->clips.size(); ++i)
+            if (!d->byKey.emplace(d->clips[i].clip.key, i).second) twice.push_back(i);
+        if (!twice.empty()) leave_out(*d, twice);
+        d->edges.reserve(d->clips.size() * 2);
         for (std::uint32_t i = 0; i < d->clips.size(); ++i) {
             const TimelineClip& c = d->clips[i].clip;
-            d->byKey.emplace(c.key, i);
             d->edges.emplace_back(c.start, i);
             if (c.length > 0.0) d->edges.emplace_back(c.start + c.length, i);
         }
@@ -659,7 +684,6 @@ struct TimelineState {
     std::shared_ptr<TimelineCanvas> canvas;
     CanvasView view;
     Selection selection;
-    bool viewed = false;
 };
 
 }  // namespace
@@ -672,7 +696,10 @@ TimelineViewResult timeline_view(Ui& ui, std::string_view key, const TimelineVie
     TimelineCanvas& timeline = *state.canvas;
     CanvasView& view = props.view ? *props.view : state.view;
     Selection& selection = props.selection ? *props.selection : state.selection;
-    if (!props.view && !std::exchange(state.viewed, true)) view.request = CanvasRequest::Fit;
+    // A view nobody has touched shows the whole timeline: as made it would hide the first track under the ruler and
+    // give a second one pixel.
+    if (view.x == 0.0 && view.y == 0.0 && view.zoomX == 1.0 && view.zoomY == 1.0 && view.request == CanvasRequest::None)
+        view.request = CanvasRequest::Fit;
     const Rect last = ui.last_rect(id);
 
     timeline.ui = &ui;

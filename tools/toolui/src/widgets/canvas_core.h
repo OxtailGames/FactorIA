@@ -9,11 +9,14 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "fa/toolui/widgets/canvas.h"
 
-namespace fa::toolui::canvasui {
+namespace fa::toolui {
+
+namespace canvasui {
 
 inline constexpr double kWheelZoom = 1.15;     // per notch
 inline constexpr double kPreciseZoom = 0.005;  // per logical unit of a trackpad with Mod
@@ -49,6 +52,31 @@ private:
 
 // Makes `have` hold what `want` holds, allocating only for what differs. True: it held something else.
 bool match_keys(std::set<std::string, std::less<>>& have, const std::set<std::string, std::less<>>& want);
+
+}  // namespace canvasui
+
+// Every text of a canvas that zooms has another size at every frame, and laying one out is what costs. So the layouts
+// are kept, and of those that would have to be made again only kTextsPerFrame are in one frame; the others are drawn with
+// the one they had, and take their turn in the next frames.
+struct CanvasTextMemory {
+    struct Entry {
+        std::string text;
+        float size = 0.0f, width = 0.0f;  // of the text and of the box it was laid out in
+        std::shared_ptr<const render::UiTextLayout> layout;
+    };
+    std::unordered_map<std::uint64_t, Entry> last;  // by who wrote it, the how-many-th of its texts, and the look
+    std::uint64_t owner = 0, ordinal = 0;           // the item being drawn (1 more than its index), 0 and max around
+    std::shared_ptr<const render::UiTextLayout> face;  // a text of the font the others were laid out with
+    std::size_t turn = 0, stale = 0;  // whose turn it is among those that are behind; how many this frame found
+    bool behind = false;              // something was drawn with a layout that is not its own
+
+    void begin_frame();
+    void draws(std::uint64_t who) { owner = who, ordinal = 0; }
+};
+
+namespace canvasui {
+
+constexpr std::size_t kTextsPerFrame = 64;
 
 // How a view is moved by the pointer and the keyboard.
 struct Navigation {
@@ -93,4 +121,5 @@ private:
     std::uint64_t value_ = 0xcbf29ce484222325ull;
 };
 
-}  // namespace fa::toolui::canvasui
+}  // namespace canvasui
+}  // namespace fa::toolui

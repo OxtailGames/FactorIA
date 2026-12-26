@@ -16,6 +16,7 @@ constexpr std::size_t kGroup = 16;       // of the index
 constexpr std::size_t kMaxOps = 200000;  // of one picture
 constexpr double kMaxLines = 2000.0;     // of a grid or a ruler, each way
 constexpr float kSmallestText = 5.5f;    // pixels per em; smaller, a text is not drawn
+constexpr std::size_t kMaxTexts = 8192;  // that a canvas remembers
 
 double zoom_clean(double v, double lo, double hi) {
     lo = std::isfinite(lo) ? std::clamp(lo, kMinZoom, kMaxZoom) : kMinZoom;
@@ -197,9 +198,27 @@ std::string canvas_tick_label(double value, double step) {
 
 // ---- Painter ---------------------------------------------------------------------------------------------------------
 
-CanvasPainter::CanvasPainter(Ui& ui, Canvas& out, const CanvasTransform& transform, Vec2 sizePx, float zoom)
-    : ui_(ui), out_(out), transform_(transform), size_(sizePx), scale_(clean_scale(ui.scale())), zoom_(zoom) {
+void CanvasTextMemory::begin_frame() {
+    turn = turn + canvasui::kTextsPerFrame < stale ? turn + canvasui::kTextsPerFrame : 0;
+    stale = 0;
+    behind = false;
+    draws(0);
+    if (last.size() > kMaxTexts) last.clear();
+}
+
+CanvasPainter::CanvasPainter(Ui& ui, Canvas& out, const CanvasTransform& transform, Vec2 sizePx, float zoom,
+                             CanvasTextMemory* memory)
+    : memory_(memory), ui_(ui), out_(out), transform_(transform), size_(sizePx), scale_(clean_scale(ui.scale())),
+      zoom_(zoom) {
     visible_ = transform_.to_canvas(Rect{0.0f, 0.0f, size_.x, size_.y});
+    if (!memory_) return;
+    render::UiTextStyle style;
+    style.font = ui_.font();
+    auto face = ui_.shape("M", style, {});
+    if (face != memory_->face) {
+        memory_->last.clear();
+        memory_->face = std::move(face);
+    }
 }
 
 const Theme& CanvasPainter::theme() const { return ui_.theme(); }
@@ -270,8 +289,8 @@ void CanvasPainter::px_dot(Vec2 center, float radius, Color color) {
     out_.ops.push_back(op);
 }
 
-std::shared_ptr<const render::UiTextLayout> CanvasPainter::shaped(std::string_view utf8,
-                                                                  const CanvasTextLook& look) const {
+std::shared_ptr<const render::UiTextLayout> CanvasPainter::shaped(std::string_view utf8, const CanvasTextLook& look,
+                                                                  float* shift) const {
     const float grown = look.scales ? zoom_ : 1.0f;
     render::UiTextStyle style;
     style.font = ui_.font();
@@ -285,7 +304,26 @@ std::shared_ptr<const render::UiTextLayout> CanvasPainter::shaped(std::string_vi
         box.elide = render::UiTextElide::End;
         box.align = look.align;
     }
-    return ui_.shape(utf8, style, box);
+    if (!memory_) return ui_.shape(utf8, style, box);
+    canvasui::Stamp key;
+    key.add(memory_->owner).add(memory_->ordinal++).add(std::uint64_t(look.font));
+    key.add(std::uint64_t((look.bold ? 1 : 0) | (look.tabular ? 2 : 0))).add(std::uint64_t(look.align));
+    CanvasTextMemory::Entry& was = memory_->last[key.value()];
+    const bool same = was.layout && was.text == utf8;
+    if (same && was.size == style.size && was.width == box.width) return was.layout;
+    if (same) {
+        const std::size_t turn = memory_->stale++;
+        if (turn < memory_->turn || turn - memory_->turn >= canvasui::kTextsPerFrame) {
+            memory_->behind = true;
+            const float to = look.align == render::UiTextAlign::End      ? 1.0f
+                             : look.align == render::UiTextAlign::Center ? 0.5f
+                                                                         : 0.0f;
+            if (shift) *shift = (box.width - was.width) * to;
+            return was.layout;
+        }
+    }
+    was = {std::string(utf8), style.size, box.width, ui_.shape(utf8, style, box)};
+    return was.layout;
 }
 
 Vec2 CanvasPainter::measure(std::string_view utf8, const CanvasTextLook& look) {
@@ -295,11 +333,12 @@ Vec2 CanvasPainter::measure(std::string_view utf8, const CanvasTextLook& look) {
 
 Vec2 CanvasPainter::px_text(Vec2 at, std::string_view utf8, const CanvasTextLook& look, const Rect& clip) {
     if (!room()) return {0.0f, 0.0f};
-    auto layout = shaped(utf8, look);
+    float shift = 0.0f;
+    auto layout = shaped(utf8, look, &shift);
     if (!layout) return {0.0f, 0.0f};
     const Vec2 size{layout->width(), layout->height()};
     CanvasText run;
-    run.at = {std::round(at.x), std::round(at.y)};
+    run.at = {std::round(at.x + shift), std::round(at.y)};
     run.color = ui_.theme().color(look.color);
     run.clip = clip;
     run.layout = std::move(layout);

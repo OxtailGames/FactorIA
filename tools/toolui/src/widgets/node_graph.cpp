@@ -7,6 +7,7 @@
 #include <cmath>
 #include <numeric>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "canvas_core.h"
@@ -27,6 +28,7 @@ constexpr double kBodyZoom = 0.6;     // below it the widgets of a node are not 
 constexpr float kMapWidth = 160.0f, kMapHeight = 110.0f, kMapMargin = 8.0f;
 constexpr std::size_t kMaxTargets = 4096;  // that the keyboard cycles through
 constexpr std::size_t kMapBoxes = 1000;    // past it the minimap shows cells, not nodes
+constexpr float kFarZoom = 0.3f;           // under it a node is drawn as one box and a link as a straight line
 constexpr std::string_view kGroupKey = "group:";
 
 // ---- Geometry --------------------------------------------------------------------------------------------------------
@@ -86,7 +88,20 @@ struct Wire {
 };
 
 // A copy of the host's graph: nothing that draws, hits or lists holds on to the host's model.
+// What of the model is not shown, and why: told at every build.
+struct LeftOut {
+    std::size_t nodes = 0, links = 0, groups = 0;  // what the model has, when that is more than is shown
+    bool sockets = false;                          // a node has more than are shown
+    bool keys = false;                             // a node, group or socket with no key, or with another one's
+    std::size_t loose = 0;                         // links to a node or a socket that is not there
+    std::string firstLoose;
+};
+
+constexpr std::uint32_t kNotShown = ~std::uint32_t(0);
+
 struct Graph {
+    LeftOut left;
+    std::vector<std::uint32_t> nodeOf, groupOf;  // where a node or a group of the model is here, or kNotShown
     std::vector<GraphNode> nodes;
     std::vector<GraphGroup> groups;
     std::vector<CanvasRect> rects;                              // of the nodes
@@ -151,45 +166,77 @@ struct Graph {
     }
 };
 
-void cap(std::vector<GraphSocket>& sockets) {
-    if (sockets.size() > kMaxGraphSockets) sockets.resize(kMaxGraphSockets);
+// Leaves out the sockets past the limit, and those with no key or with the key of one before them.
+void clean(std::vector<GraphSocket>& sockets, LeftOut& left) {
+    if (sockets.size() > kMaxGraphSockets) sockets.resize(kMaxGraphSockets), left.sockets = true;
+    std::size_t kept = 0;
+    for (std::size_t k = 0; k < sockets.size(); ++k) {
+        bool bad = sockets[k].key.empty();
+        for (std::size_t j = 0; j < kept && !bad; ++j) bad = sockets[j].key == sockets[k].key;
+        if (bad) continue;
+        if (kept != k) sockets[kept] = std::move(sockets[k]);
+        ++kept;
+    }
+    if (kept != sockets.size()) sockets.resize(kept), left.keys = true;
 }
 
 std::shared_ptr<Graph> read(const GraphModel& model) {
     auto graph = std::make_shared<Graph>();
     const std::size_t nodes = std::min(model.node_count(), kMaxGraphNodes);
-    graph->nodes.reserve(nodes);
+    if (model.node_count() > nodes) graph->left.nodes = model.node_count();
+    graph->nodes.reserve(nodes);  // byKey keeps views into it
     graph->rects.reserve(nodes);
+    graph->byKey.reserve(nodes);
+    graph->nodeOf.assign(nodes, kNotShown);
     for (std::size_t i = 0; i < nodes; ++i) {
         GraphNode n = model.node(i);
-        cap(n.inputs);
-        cap(n.outputs);
+        if (n.key.empty() || graph->byKey.contains(n.key)) {
+            graph->left.keys = true;
+            continue;
+        }
+        clean(n.inputs, graph->left);
+        clean(n.outputs, graph->left);
         n.at = {canvas_clean(n.at.x), canvas_clean(n.at.y)};
         n.width = node_width(n);
         n.body = body_height(n);
         graph->rects.push_back({n.at.x, n.at.y, n.width, graph_node_height(n)});
+        const auto here = std::uint32_t(graph->nodes.size());
         graph->nodes.push_back(std::move(n));
+        graph->byKey.emplace(graph->nodes.back().key, here);
+        graph->nodeOf[i] = here;
     }
-    graph->byKey.reserve(nodes);
-    for (std::size_t i = 0; i < graph->nodes.size(); ++i) graph->byKey.emplace(graph->nodes[i].key, std::uint32_t(i));
     const std::size_t groups = std::min(model.group_count(), kMaxGraphNodes);
+    if (model.group_count() > groups) graph->left.groups = model.group_count();
     graph->groups.reserve(groups);
+    graph->groupOf.assign(groups, kNotShown);
+    std::unordered_set<std::string_view> named;  // views into groups
     for (std::size_t i = 0; i < groups; ++i) {
         GraphGroup g = model.group(i);
+        if (g.key.empty() || named.contains(g.key)) {
+            graph->left.keys = true;
+            continue;
+        }
         g.rect = canvas_clean(g.rect);
+        graph->groupOf[i] = std::uint32_t(graph->groups.size());
         graph->groups.push_back(std::move(g));
+        named.insert(graph->groups.back().key);
     }
 
     const std::size_t links = std::min(model.link_count(), kMaxGraphLinks);
+    if (model.link_count() > links) graph->left.links = model.link_count();
     graph->wiresOf.resize(graph->nodes.size());
     std::vector<CanvasRect> boxes;
     for (std::size_t i = 0; i < links; ++i) {
         const GraphLink link = model.link(i);
         const auto from = graph->node(link.fromNode), to = graph->node(link.toNode);
-        if (!from || !to) continue;
-        const auto out = graph->socket_of(*from, true, link.fromSocket);
-        const auto in = graph->socket_of(*to, false, link.toSocket);
-        if (!out || !in) continue;
+        const auto out = from ? graph->socket_of(*from, true, link.fromSocket) : std::nullopt;
+        const auto in = to ? graph->socket_of(*to, false, link.toSocket) : std::nullopt;
+        if (!out || !in) {
+            if (graph->left.loose++ == 0)
+                graph->left.firstLoose =
+                    link.fromNode + "." + link.fromSocket + " to " + link.toNode + "." + link.toSocket;
+            continue;
+        }
         const auto w = std::uint32_t(graph->wires.size());
         graph->wires.push_back({*from, *out, *to, *in});
         graph->wiresOf[*from].push_back(w);
@@ -206,19 +253,20 @@ std::shared_ptr<Graph> read(const GraphModel& model) {
 // Reads again where the nodes and groups that moved are, and puts them there. Appends what is another one, as items of
 // the canvas (groups first); returns how many places were read.
 std::size_t replace(const GraphModel& model, std::uint64_t since, Graph& graph, std::vector<std::uint32_t>& items) {
-    std::vector<std::uint32_t> nodes, groups;
+    std::vector<std::uint32_t> nodes, groups;  // as the model counts them
     if (!model.moved_since(since, nodes, groups)) {
-        nodes.resize(graph.nodes.size());
-        groups.resize(graph.groups.size());
+        nodes.resize(graph.nodeOf.size());
+        groups.resize(graph.groupOf.size());
         std::iota(nodes.begin(), nodes.end(), 0u);
         std::iota(groups.begin(), groups.end(), 0u);
     }
     const auto first = std::uint32_t(graph.groups.size());
     std::vector<std::uint32_t> wires;
     std::vector<std::uint8_t> listed(graph.wires.size(), 0);
-    for (const std::uint32_t i : nodes) {
-        if (i >= graph.nodes.size()) continue;
-        const CanvasPoint at = model.node_at(i);
+    for (const std::uint32_t theirs : nodes) {
+        if (theirs >= graph.nodeOf.size() || graph.nodeOf[theirs] == kNotShown) continue;
+        const std::uint32_t i = graph.nodeOf[theirs];
+        const CanvasPoint at = model.node_at(theirs);
         const CanvasPoint to{canvas_clean(at.x), canvas_clean(at.y)};
         CanvasPoint& was = graph.nodes[i].at;
         if (to.x == was.x && to.y == was.y) continue;
@@ -231,9 +279,10 @@ std::size_t replace(const GraphModel& model, std::uint64_t since, Graph& graph, 
             if (!listed[w]) listed[w] = 1, wires.push_back(w);
     }
     for (const std::uint32_t w : wires) graph.wireBoxes.set(w, hull(graph.curve(graph.wires[w])));
-    for (const std::uint32_t g : groups) {
-        if (g >= graph.groups.size()) continue;
-        const CanvasRect r = canvas_clean(model.group_rect(g));
+    for (const std::uint32_t theirs : groups) {
+        if (theirs >= graph.groupOf.size() || graph.groupOf[theirs] == kNotShown) continue;
+        const std::uint32_t g = graph.groupOf[theirs];
+        const CanvasRect r = canvas_clean(model.group_rect(theirs));
         if (r == graph.groups[g].rect) continue;
         graph.groups[g].rect = r;
         items.push_back(g);
@@ -489,6 +538,14 @@ public:
         }
         const auto index = std::uint32_t(i - graph->groups.size());
         const GraphNode& n = graph->nodes[index];
+        // Far out, where no text is read and a socket is less than a pixel: a node is one box, whatever it holds.
+        if (zoom < kFarZoom) {
+            painter.box(r, painter.color(state.selected ? ColorRole::SelectedLine
+                                         : state.hot    ? ColorRole::LineStrong
+                                                        : ColorRole::Line));
+            if (state.cursor) painter.border(r, painter.color(ColorRole::Focus), 0.0f, theme.focusWidth);
+            return;
+        }
         painter.box(r, painter.color(ColorRole::Raised), radius);
         if (state.selected) painter.box({r.x, r.y, r.w, kGraphHeader}, painter.color(ColorRole::Selected), radius);
         painter.line({r.x, r.y + kGraphHeader}, {r.right(), r.y + kGraphHeader}, painter.color(ColorRole::Line));
@@ -556,9 +613,11 @@ public:
         for (const std::uint32_t w : seen) {
             if (hidden == w || chosen == w) continue;
             const Curve c = graph->curve(graph->wires[w]);
-            painter.curve(c.a, c.b, c.c, c.d,
-                          hot == w ? painter.color(ColorRole::Text) : painter.color(ColorRole::TextDim, 0.7f),
-                          hot == w ? 2.0f : 1.5f);
+            const Color color = hot == w ? painter.color(ColorRole::Text) : painter.color(ColorRole::TextDim, 0.7f);
+            if (zoom < kFarZoom && hot != w)
+                painter.line(c.a, c.d, color);
+            else
+                painter.curve(c.a, c.b, c.c, c.d, color, hot == w ? 2.0f : 1.5f);
         }
         if (chosen && chosen != hidden) {
             const Curve c = graph->curve(graph->wires[*chosen]);
@@ -1017,6 +1076,35 @@ GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& 
     return out;
 }
 
+// What the widget could not show, at every build that shows the graph.
+void report(Ui& ui, std::string_view key, const LeftOut& left) {
+    const std::string name(key);
+    const auto over = [&](const char* what, std::size_t have, std::size_t shown) {
+        if (have)
+            ui.error(name + "-" + what,
+                     "the graph has " + std::to_string(have) + " " + what + " and shows the first " +
+                         std::to_string(shown),
+                     "Give it a model of what is being looked at.");
+    };
+    over("nodes", left.nodes, kMaxGraphNodes);
+    over("links", left.links, kMaxGraphLinks);
+    over("groups", left.groups, kMaxGraphNodes);
+    if (left.sockets)
+        ui.error(name + "-sockets",
+                 "a node of the graph has more than " + std::to_string(kMaxGraphSockets) +
+                     " inputs or outputs and shows the first of them",
+                 "Split it into more nodes.");
+    if (left.keys)
+        ui.error(name + "-keys",
+                 "a node, a group or a socket of the graph has no key, or the key of another one, and is left out",
+                 "Give every node and group its own key, and every input and output of a node its own.");
+    if (left.loose)
+        ui.error(name + "-ends",
+                 std::to_string(left.loose) + " links of the graph name a node or a socket that is not there, the first " +
+                     left.firstLoose,
+                 "Take those links out, or add what they name.");
+}
+
 }  // namespace
 
 double graph_node_height(const GraphNode& node) {
@@ -1168,6 +1256,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     graph.enabled = props.enabled;
     canvas_sanitize(view, CanvasAxes::Locked, CanvasLimits{});
     ui.note_work(graph.sync(props.model));
+    report(ui, key, graph.graph->left);
 
     // What the pointer is over: a socket, or a link with no node on it.
     const Response response = ui.response(id);

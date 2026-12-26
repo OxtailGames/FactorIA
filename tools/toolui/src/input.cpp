@@ -1160,7 +1160,8 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
         return;
     }
     // Space over a canvas (or with the keyboard on one) is held to pan with the main button: nothing else is pressed.
-    if (key == UiKey::Space && held == 0 && !typing) {
+    // With the keyboard on another control, the key is that control's, wherever the mouse rests.
+    if (key == UiKey::Space && held == 0 && !typing && !(io.focusVisible && n && !n->input.pan)) {
         if (!event.repeat) {
             io.spaceHeld = true;
             io.spaceFor.clear();

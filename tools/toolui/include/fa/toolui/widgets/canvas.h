@@ -125,9 +125,14 @@ struct CanvasTextLook {
 
 // Adds to the picture of a node. What is given to it is drawn in the order given. Positions are canvas units (`px_`
 // ones: pixels of the node), lengths of lines, corners and text are logical units of the window.
+struct CanvasTextMemory;  // the layouts a canvas keeps from one frame to the next
+
 class CanvasPainter {
 public:
-    CanvasPainter(Ui& ui, Canvas& out, const CanvasTransform& transform, Vec2 sizePx, float zoom);
+    // With a `memory`, a zoom lays out again only so many texts in a frame; the others keep for a few frames the
+    // layout they had.
+    CanvasPainter(Ui& ui, Canvas& out, const CanvasTransform& transform, Vec2 sizePx, float zoom,
+                  CanvasTextMemory* memory = nullptr);
 
     const CanvasTransform& transform() const { return transform_; }
     const Theme& theme() const;
@@ -161,7 +166,10 @@ public:
 
 private:
     bool room() const;
-    std::shared_ptr<const render::UiTextLayout> shaped(std::string_view utf8, const CanvasTextLook& look) const;
+    // `shift`: how far to the right an aligned layout of another width goes.
+    std::shared_ptr<const render::UiTextLayout> shaped(std::string_view utf8, const CanvasTextLook& look,
+                                                       float* shift = nullptr) const;
+    CanvasTextMemory* memory_ = nullptr;
     Ui& ui_;
     Canvas& out_;
     CanvasTransform transform_;

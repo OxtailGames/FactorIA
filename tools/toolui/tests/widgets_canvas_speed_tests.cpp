@@ -5,6 +5,7 @@
 #include <cmath>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "fa/core/perf.h"
@@ -20,6 +21,9 @@ using toolui_test::Stage;
 namespace {
 
 constexpr int kFrames = 200;
+
+// The zoom goes in and out by 7 % a frame, to 3.7 times what it was: every size of text on the way is another one.
+double zoomed(double zoom, int frame) { return zoom * std::pow(1.07, std::abs((frame + 20) % 40 - 20) - 10); }
 
 struct Meter {
     Stage& s;
@@ -57,8 +61,15 @@ struct Meter {
         s.ui.feed(InputEvent::down(from.x, from.y));
         s.frame();
         frames(what, [&](int i) { s.ui.feed(InputEvent::move(from.x + dx * float(i), from.y + dy * float(i))); });
-        s.ui.feed(InputEvent::up(from.x + dx * kFrames, from.y + dy * kFrames));
-        s.frame();
+        double worst = 0.0;
+        for (int i = 0; i < 2; ++i) {  // the release, and where what the host did at it is seen
+            const double released = fa::thread_cpu_seconds();
+            if (i == 0) s.ui.feed(InputEvent::up(from.x + dx * kFrames, from.y + dy * kFrames));
+            s.frame();
+            painted();
+            worst = std::max(worst, (fa::thread_cpu_seconds() - released) * 1000.0);
+        }
+        MESSAGE(what << ": the release, the longer of its two frames " << worst << " ms");
     }
 };
 
@@ -73,6 +84,11 @@ void canvas_cost(const std::string& what, int columns, int rows, double zoom) {
     view.zoomX = view.zoomY = zoom;
     Selection selection;
     std::size_t visible = 0;
+    // A host that puts the items where each report of a move says.
+    bool applying = false;
+    std::unordered_map<std::string, std::size_t> at;
+    for (std::size_t i = 0; i < model.items.size(); ++i) at.emplace(model.items[i].key, i);
+    std::vector<std::pair<std::size_t, CanvasRect>> origin;
     const double start = fa::thread_cpu_seconds();
     Stage s([&](Ui& ui) {
         CanvasViewProps props;
@@ -82,7 +98,18 @@ void canvas_cost(const std::string& what, int columns, int rows, double zoom) {
         props.selection = &selection;
         props.layout.width = 760;
         props.layout.height = 560;
-        visible = canvas_view(ui, "x", props).visible;
+        const CanvasViewResult result = canvas_view(ui, "x", props);
+        visible = result.visible;
+        if (!applying || !result.move) return;
+        if (result.move->started) {
+            origin.clear();
+            for (const std::string& key : result.move->keys)
+                origin.emplace_back(at.at(key), model.items[at.at(key)].rect);
+        }
+        for (const auto& [i, was] : origin) {
+            model.items[i].rect = {was.x + result.move->dx, was.y + result.move->dy, was.w, was.h};
+            model.moved(i);
+        }
     });
     s.frame();
     Meter meter(s);
@@ -91,7 +118,7 @@ void canvas_cost(const std::string& what, int columns, int rows, double zoom) {
                  << " items on screen");
     meter.frames(what + ", panning", [&](int i) { view.x = (i % 50) * 3.0; });
     view.x = view.y = 0.0;
-    meter.frames(what + ", zooming", [&](int i) { view.zoomX = view.zoomY = zoom * std::pow(1.015, i % 50); });
+    meter.frames(what + ", zooming", [&](int i) { view.zoomX = view.zoomY = zoomed(zoom, i); });
     view.zoomX = view.zoomY = zoom;
     s.frame();
     const Rect r = s.at("x").rect;
@@ -103,6 +130,83 @@ void canvas_cost(const std::string& what, int columns, int rows, double zoom) {
     view.x = view.y = 0.0;
     s.frame();
     meter.drag(what + ", everything selected and dragged", {r.x + first.x, r.y + first.y}, 1.0f, 0.5f);
+    applying = true;
+    view = {};
+    view.zoomX = view.zoomY = zoom;
+    s.frame();
+    const Vec2 moved = canvas_transform(view, {r.w, r.h}, s.scale)
+                           .to_px(CanvasPoint{model.items[0].rect.x + 20.0, model.items[0].rect.y + 10.0});
+    meter.drag(what + ", everything dragged, the host applying", {r.x + moved.x, r.y + moved.y}, 0.5f, 0.3f);
+    CHECK(s.ui.errors().empty());
+}
+
+void graph_cost(int count, double zoom) {
+    VectorGraphModel model;
+    const int columns = count > 1000 ? 100 : 40;
+    for (int i = 0; i < count; ++i) {
+        GraphNode n;
+        n.key = "n" + std::to_string(i);
+        n.title = "Node " + std::to_string(i);
+        n.at = {(i % columns) * 200.0 + 20.0, (i / columns) * 110.0 + 20.0};
+        n.inputs = {{"in", "In", ""}, {"speed", "Speed", ""}};
+        n.outputs = {{"out", "Out", "", true}};
+        model.nodes.push_back(std::move(n));
+        if (i) model.links.push_back({"n" + std::to_string(i - 1), "out", "n" + std::to_string(i), "in"});
+    }
+    CanvasView view;
+    view.zoomX = view.zoomY = zoom;
+    Selection selection;
+    std::size_t visible = 0;
+    bool applying = false;
+    std::unordered_map<std::string, std::size_t> at;
+    for (std::size_t i = 0; i < model.nodes.size(); ++i) at.emplace(model.nodes[i].key, i);
+    const std::string what = std::to_string(count) + " nodes, zoom " + (zoom == 1.0 ? "1" : "0.1");
+    const double start = fa::thread_cpu_seconds();
+    Stage s([&](Ui& ui) {
+        GraphViewProps props;
+        props.name = literal_text("Graph");
+        props.model = &model;
+        props.view = &view;
+        props.selection = &selection;
+        props.layout.width = 760;
+        props.layout.height = 560;
+        const GraphViewResult result = node_graph(ui, "x", props);
+        visible = result.visible;
+        if (!applying || !result.move) return;
+        for (const auto& [key, to] : result.move->nodes) {
+            const std::size_t i = at.at(key);
+            model.nodes[i].at = to;
+            model.moved_node(i);
+        }
+    });
+    s.frame();
+    Meter meter(s);
+    meter.painted();
+    MESSAGE(what << ": first builds " << (fa::thread_cpu_seconds() - start) * 1000.0 << " ms, " << visible
+                 << " nodes on screen");
+    meter.frames(what + ", panning", [&](int i) { view.x = (i % 50) * 3.0; });
+    view.x = view.y = 0.0;
+    meter.frames(what + ", zooming", [&](int i) { view.zoomX = view.zoomY = zoomed(zoom, i); });
+    view.zoomX = view.zoomY = zoom;
+    s.frame();
+    const Rect r = s.at("x").rect;
+    const auto title = [&] {
+        const Vec2 p = canvas_transform(view, {r.w, r.h}, s.scale)
+                           .to_px(CanvasPoint{model.nodes[0].at.x + 40.0, model.nodes[0].at.y + 8.0});
+        return Vec2{r.x + p.x, r.y + p.y};
+    };
+    meter.drag(what + ", one node dragged", title(), 1.0f, 0.5f);
+    s.ui.set_focus("test/x");
+    s.press(UiKey::A, s.mod());
+    view.x = view.y = 0.0;
+    view.zoomX = view.zoomY = zoom;
+    s.frame();
+    meter.drag(what + ", everything selected and dragged", title(), 1.0f, 0.5f);
+    applying = true;
+    view.x = view.y = 0.0;
+    view.zoomX = view.zoomY = zoom;
+    s.frame();
+    meter.drag(what + ", everything dragged, the host applying", title(), 0.5f, 0.3f);
     CHECK(s.ui.errors().empty());
 }
 
@@ -113,55 +217,8 @@ TEST_CASE("canvas, node graph and timeline: what large ones cost") {
     canvas_cost("5,000 canvas items, all on screen", 100, 50, 0.07);
     canvas_cost("5,000 canvas items, zoom 0.45", 100, 50, 0.45);
 
-    for (const double zoom : {1.0, 0.1}) {
-        VectorGraphModel model;
-        for (int i = 0; i < 1000; ++i) {
-            GraphNode n;
-            n.key = "n" + std::to_string(i);
-            n.title = "Node " + std::to_string(i);
-            n.at = {(i % 40) * 200.0 + 20.0, (i / 40) * 110.0 + 20.0};
-            n.inputs = {{"in", "In", ""}, {"speed", "Speed", ""}};
-            n.outputs = {{"out", "Out", "", true}};
-            model.nodes.push_back(std::move(n));
-            if (i) model.links.push_back({"n" + std::to_string(i - 1), "out", "n" + std::to_string(i), "in"});
-        }
-        CanvasView view;
-        view.zoomX = view.zoomY = zoom;
-        Selection selection;
-        std::size_t visible = 0;
-        const std::string what = zoom == 1.0 ? "1,000 nodes, zoom 1" : "1,000 nodes, zoom 0.1";
-        const double start = fa::thread_cpu_seconds();
-        Stage s([&](Ui& ui) {
-            GraphViewProps props;
-            props.name = literal_text("Graph");
-            props.model = &model;
-            props.view = &view;
-            props.selection = &selection;
-            props.layout.width = 760;
-            props.layout.height = 560;
-            visible = node_graph(ui, "x", props).visible;
-        });
-        s.frame();
-        Meter meter(s);
-        meter.painted();
-        MESSAGE(what << ": first builds " << (fa::thread_cpu_seconds() - start) * 1000.0 << " ms, " << visible
-                     << " nodes on screen");
-        meter.frames(what + ", panning", [&](int i) { view.x = (i % 50) * 3.0; });
-        view.x = view.y = 0.0;
-        meter.frames(what + ", zooming", [&](int i) { view.zoomX = view.zoomY = zoom * std::pow(1.015, i % 50); });
-        view.zoomX = view.zoomY = zoom;
-        s.frame();
-        const Rect r = s.at("x").rect;
-        const Vec2 title = canvas_transform(view, {r.w, r.h}, s.scale).to_px(CanvasPoint{60.0, 28.0});
-        meter.drag(what + ", one node dragged", {r.x + title.x, r.y + title.y}, 1.0f, 0.5f);
-        s.ui.set_focus("test/x");
-        s.press(UiKey::A, s.mod());
-        view.x = view.y = 0.0;
-        view.zoomX = view.zoomY = zoom;
-        s.frame();
-        meter.drag(what + ", everything selected and dragged", {r.x + title.x, r.y + title.y}, 1.0f, 0.5f);
-        CHECK(s.ui.errors().empty());
-    }
+    for (const int count : {1000, 20000})
+        for (const double zoom : {1.0, 0.1}) graph_cost(count, zoom);
 
     VectorTimelineModel model;
     model.seconds = 200.0;
@@ -175,6 +232,7 @@ TEST_CASE("canvas, node graph and timeline: what large ones cost") {
         CanvasView view{-3.0, -24.0, zoom, 1.0};
         Selection selection;
         std::size_t visible = 0;
+        bool applying = false;
         const std::string what =
             zoom == 50.0 ? "200 tracks and 20,000 clips, 50 a second" : "200 tracks and 20,000 clips, 3 a second";
         const double start = fa::thread_cpu_seconds();
@@ -187,7 +245,15 @@ TEST_CASE("canvas, node graph and timeline: what large ones cost") {
             props.fps = 30.0;
             props.layout.width = 760;
             props.layout.height = 560;
-            visible = timeline_view(ui, "x", props).visible;
+            const TimelineViewResult result = timeline_view(ui, "x", props);
+            visible = result.visible;
+            if (!applying || !result.move) return;
+            // A host that puts the clips where the move says, at its release.
+            std::unordered_map<std::string_view, TimelineClip*> clips;
+            for (VectorTimelineModel::Track& track : model.tracks)
+                for (auto& clip : track.clips) clips.emplace(clip.key, &clip);
+            for (const std::string& key : result.move->keys) clips.at(key)->start += result.move->seconds;
+            model.changed();
         });
         s.frame();
         Meter meter(s);
@@ -196,7 +262,7 @@ TEST_CASE("canvas, node graph and timeline: what large ones cost") {
                      << " clips on screen");
         meter.frames(what + ", scrolling", [&](int i) { view.y = -24.0 + (i % 50) * 40.0; });
         view.y = -24.0;
-        meter.frames(what + ", zooming", [&](int i) { view.zoomX = zoom * std::pow(1.015, i % 50); });
+        meter.frames(what + ", zooming", [&](int i) { view.zoomX = zoomed(zoom, i); });
         view = {-3.0, -24.0, zoom, 1.0};
         s.frame();
         const Rect r = s.at("x").rect;
@@ -207,6 +273,10 @@ TEST_CASE("canvas, node graph and timeline: what large ones cost") {
         view = {-3.0, -24.0, zoom, 1.0};
         s.frame();
         meter.drag(what + ", everything selected and dragged", {r.x + clip.x, r.y + clip.y}, 1.0f, 0.3f);
+        applying = true;
+        view = {-3.0, -24.0, zoom, 1.0};
+        s.frame();
+        meter.drag(what + ", everything dragged, the host applying", {r.x + clip.x, r.y + clip.y}, 0.5f, 0.0f);
         CHECK(s.ui.errors().empty());
     }
 }

@@ -518,3 +518,72 @@ TEST_CASE("canvas: rulers, y upwards and a disabled canvas") {
     CHECK(board.keys() == "");
     CHECK(s.ui.tooltip_of(NodeIndex(s.ui.find("test/board") - &s.ui.node(0))) == "Nothing is open");
 }
+
+TEST_CASE("canvas: a model that says which rects moved has only those read") {
+    Board board(grid_model(100, 50));
+    Stage& s = board.start();
+    const auto work = [&] {
+        const std::uint64_t before = s.ui.work();
+        s.frame();
+        return s.ui.work() - before;
+    };
+    const std::uint64_t unchanged = work();
+    board.model.items[0].rect = {20, 232, 60, 26};
+    board.model.moved(0);
+    CHECK(work() == unchanged + 1);
+    // It is found where it is now.
+    board.click(board.middle_of("i0-0"));
+    CHECK(board.keys() == "i0-0");
+    // A reader too far behind reads everything, and no more than that.
+    for (int k = 0; k < 2; ++k)
+        for (std::size_t i = 0; i < board.model.items.size(); ++i) board.model.moved(i);
+    CHECK(work() == unchanged + 5000);
+}
+
+TEST_CASE("canvas: a box that shrinks gives up what it no longer touches") {
+    Board board(grid_model(3, 3));
+    board.start();
+    board.hold(board.px(5, 5), board.px(250, 90));
+    CHECK(board.keys() == "i0-0 i0-1 i1-0 i1-1 i2-0 i2-1");
+    board.feed(InputEvent::move(board.px(50, 40).x, board.px(50, 40).y));
+    board.stage->frame();
+    CHECK(board.keys() == "i0-0");
+    board.release(board.px(50, 40));
+    CHECK(board.keys() == "i0-0");
+}
+
+TEST_CASE("canvas: items with no key or one key are said") {
+    VectorCanvasModel model = grid_model(2, 1);
+    model.items[1].key = model.items[0].key;
+    Board board(model);
+    Stage& s = board.start();
+    REQUIRE(s.ui.errors().size() == 1);
+    CHECK(s.ui.errors()[0].path == "test/board-keys");
+    CHECK_FALSE(s.ui.errors()[0].hint.empty());
+    board.model.items[1].key.clear();
+    board.model.changed();
+    s.frame();
+    CHECK(s.ui.errors().size() == 1);
+    board.model.items[1].key = "other";
+    board.model.changed();
+    s.frame();
+    CHECK(s.ui.errors().empty());
+}
+
+TEST_CASE("canvas: a zoom lays texts out again a few at a time, and then asks for nothing") {
+    Board board(grid_model(30, 30, 34.0, 22.0));
+    for (auto& item : board.model.items) item.rect.w = 30.0, item.rect.h = 20.0;
+    board.model.changed();
+    board.props.layout.width = 600;
+    board.props.layout.height = 400;
+    Stage& s = board.start();
+    CHECK(board.last.visible > 200);
+    CHECK(still(s));
+    board.view.zoomX = board.view.zoomY = 1.1;
+    s.frame();
+    int more = 0;
+    while (s.ui.next_frame(s.ui.now(), {s.width, s.height, s.scale}).build && more < 100) s.frame(), ++more;
+    CHECK(more >= 2);
+    CHECK(more < 20);
+    CHECK(still(s));
+}

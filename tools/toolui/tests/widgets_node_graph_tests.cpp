@@ -284,6 +284,7 @@ TEST_CASE("node graph: a graph that changes in the middle of a drag") {
     board.hold(board.socket("a", true, 0), board.socket("b", false, 1));
     const Vec2 over = board.socket("b", false, 1);
     board.model.nodes.erase(board.model.nodes.begin());
+    board.model.links.clear();  // its links go with it: one that names nobody is said
     board.model.changed();
     board.stage->frame();
     board.release(over);
@@ -460,5 +461,68 @@ TEST_CASE("node graph: a hostile graph is drawn without harm") {
     s.frame();
     board.pull({100, 100}, {200, 200});
     CHECK(still(s));
-    CHECK(graph_auto_layout(g).size() == 3);
+    // The repeated key and the node with none are left out, of the layout too.
+    CHECK(graph_auto_layout(g).size() == 1);
+}
+
+TEST_CASE("node graph: what is left out is said, with where and what to do") {
+    VectorGraphModel g = three();
+    Board board(g);
+    Stage& s = board.start();
+    CHECK(s.ui.errors().empty());
+    const auto said = [&](std::size_t count, const char* about) {
+        s.frame();
+        std::size_t found = 0;
+        for (const UiError& e : s.ui.errors()) {
+            CHECK(e.path.rfind("test/graph-", 0) == 0);
+            CHECK_FALSE(e.hint.empty());
+            found += e.message.find(about) != std::string::npos ? 1 : 0;
+        }
+        return found == count && s.ui.errors().size() == count;
+    };
+    // The same model again, one change further: a new one would count its revisions from the start.
+    const auto reset = [&] {
+        const VectorGraphModel plain = three();
+        board.model.nodes = plain.nodes;
+        board.model.links = plain.links;
+        board.model.groups = plain.groups;
+    };
+    board.model.links.push_back({"a", "nothing", "b", "x"});
+    board.model.changed();
+    CHECK(said(1, "not there"));
+    CHECK(said(1, "not there"));  // at every build, for as long as it is so
+    reset();
+    board.model.nodes.push_back(node("a", 0, 0, {}, {}));
+    board.model.changed();
+    CHECK(said(1, "key"));
+    reset();
+    board.model.nodes[2].inputs = {{"s", "S", ""}, {"s", "S", ""}};
+    board.model.links.pop_back();
+    board.model.changed();
+    CHECK(said(1, "key"));
+    reset();
+    board.model.nodes[2].inputs.assign(kMaxGraphSockets + 1, {"", "", ""});
+    for (std::size_t i = 0; i < board.model.nodes[2].inputs.size(); ++i)
+        board.model.nodes[2].inputs[i].key = "s" + std::to_string(i);
+    board.model.links.pop_back();
+    board.model.changed();
+    CHECK(said(1, "inputs or outputs"));
+    reset();
+    board.model.groups.assign(kMaxGraphNodes + 1, {"", "", {0, 0, 10, 10}});
+    for (std::size_t i = 0; i < board.model.groups.size(); ++i) board.model.groups[i].key = "g" + std::to_string(i);
+    board.model.changed();
+    CHECK(said(1, "groups"));
+    reset();
+    const GraphLink one = board.model.links[0];  // assign() may not be given one of its own elements
+    board.model.links.assign(kMaxGraphLinks + 1, one);
+    board.model.changed();
+    CHECK(said(1, "links"));
+    reset();
+    for (std::size_t i = board.model.nodes.size(); i <= kMaxGraphNodes; ++i)
+        board.model.nodes.push_back(node("m" + std::to_string(i), double(i % 100) * 200, double(i / 100) * 100, {}, {}));
+    board.model.changed();
+    CHECK(said(1, "nodes"));
+    reset();
+    board.model.changed();
+    CHECK(said(0, ""));
 }
