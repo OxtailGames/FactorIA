@@ -436,3 +436,35 @@ TEST_CASE("dialog: only the button Enter presses stands out, and no key is left 
     CHECK(t.stage.at("dialogs/danger/buttons/ok").decor.skin != Skin::Primary);
     CHECK(t.stage.at("dialogs/danger/buttons/cancel").decor.skin != Skin::Primary);
 }
+
+TEST_CASE("dialog: a press beside it closes nothing under it") {
+    Dialogs dialogs;
+    bool closed = false;
+    Stage stage([&](Ui& ui) {
+        ButtonProps open;
+        open.name = literal_text("Open");
+        button(ui, "open", open);
+        PopoverProps props;
+        props.name = literal_text("Under");
+        props.anchor = "test/open";
+        const auto content = [&] {
+            ButtonProps more;
+            more.name = literal_text("More");
+            button(ui, "more", more);
+        };
+        if (popover(ui, "under", props, content).closed) closed = true;
+        dialogs.declare(ui);
+    });
+    stage.frame();
+    dialogs.confirm("ask", literal_text("Ask?"), {}, literal_text("Yes"), [](bool) {});
+    stage.ui.invalidate();
+    stage.frame();
+    stage.frame();
+    REQUIRE(stage.has("dialogs/ask"));
+    stage.ui.feed(InputEvent::down(700.0f, 500.0f));
+    stage.ui.feed(InputEvent::up(700.0f, 500.0f));
+    stage.frame();
+    stage.frame();
+    CHECK_FALSE(closed);
+    CHECK(stage.has("dialogs/ask"));
+}
