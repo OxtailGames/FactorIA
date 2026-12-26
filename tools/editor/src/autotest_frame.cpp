@@ -162,8 +162,7 @@ void Editor::at_section_FR(AtScript& at) {
         atWatch_ = false;
         if (app_draws_on_demand()) {
             FA_INFO("autotest", "a settled window, 2 s: {} frames", drawn);
-            at_check(drawn <= 2, "a settled window draws nothing (" + std::to_string(drawn) +
-                                     " frames in 2 s)");
+            at_check(drawn <= 2, "a settled window draws nothing (" + std::to_string(drawn) + " frames in 2 s)");
         }
         open_project(projectDir_);
     });

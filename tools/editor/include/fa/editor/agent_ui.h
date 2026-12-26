@@ -86,8 +86,8 @@ public:
 
 // Who may use a control, by the name a panel records it by, or a node's id (agent_ui_person.cpp).
 struct AgentAccess {
-    bool classified = false;       // some rule covers the name
-    const char* person = nullptr;  // why it is the person's alone; null: an agent's too
+    bool classified = false;             // some rule covers the name
+    const char* person = nullptr;        // why it is the person's alone; null: an agent's too
     Capability need = Capability::Read;  // a capability the caller needs for it beyond those of the command
 };
 // A name no rule covers is the person's.

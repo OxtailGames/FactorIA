@@ -3082,7 +3082,7 @@ public:
     bool agent_wants_scroll(const std::string& name) const;
     void agent_record_number();  // what was just recorded takes a typed number (a group, which ImGui does not say of)
     std::optional<CapabilitySet> agent_acting() const;  // the caller's set while its press is being fed
-    void agent_reap();                                   // answers the calls given up
+    void agent_reap();                                  // answers the calls given up
     void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown);  // logical units
     void agent_record_node(const std::string& name, const std::string& nodeId);
     void secret_item();  // after a password field: neither lists nor pictures show what it holds

@@ -60,8 +60,7 @@ struct FakeHost final : AgentHost {
         widgets.clear();
         for (const Legacy& l : panels) {
             const bool shown = l.shown || (scrollingWorks && scrollTo == l.name);
-            widgets[l.name] = PanelWidget{l.panel,   l.rect, l.item, 1,
-                                          l.enabled, shown,  frames, l.field || l.number};
+            widgets[l.name] = PanelWidget{l.panel, l.rect, l.item, 1, l.enabled, shown, frames, l.field || l.number};
         }
     }
 
@@ -591,9 +590,9 @@ TEST_CASE("editor.ui.list: a list of 100,000 rows answers from what is on screen
 }
 
 TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
-    for (const char* name : {"insp:add", "insp:delete-component", "tree:delete me", "toolbar:panels", "a3:delete",
-                             "mod:paint:remove", "aiset:project:replace-cancel", "send:cancel", "ai:input",
-                             "menu:save", "img:layer:remove"}) {
+    for (const char* name :
+         {"insp:add", "insp:delete-component", "tree:delete me", "toolbar:panels", "a3:delete", "mod:paint:remove",
+          "aiset:project:replace-cancel", "send:cancel", "ai:input", "menu:save", "img:layer:remove"}) {
         CAPTURE(name);
         CHECK_FALSE(agent_access(name).person);
     }

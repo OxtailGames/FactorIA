@@ -19,7 +19,8 @@ struct Rule {
     Capability need = Capability::Read;  // beyond what editor.ui.press itself takes
 };
 
-constexpr const char* kTrust = "trusting a project is the person's: project.trust_status tells an agent where it stands";
+constexpr const char* kTrust =
+    "trusting a project is the person's: project.trust_status tells an agent where it stands";
 constexpr const char* kAiSetup =
     "what an AI may do, and with what, is set up by the person (the files of ai.json and factoria.json an agent may "
     "write are its own commands' business)";
@@ -30,9 +31,9 @@ constexpr const char* kSpend = "it sends a paid request to a provider: an agent 
 constexpr const char* kSharing = "sending reports out is the person's decision: feedback.list reads them";
 constexpr const char* kInstall = "installing and updating programs is the person's decision";
 constexpr const char* kKeys = "signing keys are the person's alone";
-constexpr const char* kDialog =
-    "it opens a system dialog, which stops the editor until somebody answers it: set the field, or use the command that "
-    "takes the path";
+constexpr const char* kDialog = "it opens a system dialog, which stops the editor until somebody answers it: set the "
+                                "field, or use the command that "
+                                "takes the path";
 constexpr const char* kProgram = "it runs a program or opens another application on this machine";
 constexpr const char* kDelete = "it deletes for good";
 constexpr const char* kDiscard =
@@ -334,18 +335,17 @@ constexpr const char* kUnclassified =
 
 // A safe rule with a '*' does not reach a name that says one of these there: such a control is named in full.
 constexpr std::array<std::string_view, 24> kDanger = {
-    "delete",   "remove",  "overwrite", "replace",  "confirm", "publish", "upload", "discard",
-    "consent",  "approve", "trust",     "password", "install", "forget",  "revert", "send",
-    "keystore", "secret",  "token",     "purchase", "buy",     "signin",  "regenerate",
-    "reload"};
+    "delete",   "remove",  "overwrite", "replace",  "confirm", "publish", "upload",     "discard",
+    "consent",  "approve", "trust",     "password", "install", "forget",  "revert",     "send",
+    "keystore", "secret",  "token",     "purchase", "buy",     "signin",  "regenerate", "reload"};
 
 bool says_danger(std::string_view part) {
     std::size_t from = 0;
     while (from <= part.size()) {
         const std::size_t end = std::min(part.find_first_of(":-_.", from), part.size());
         const std::string_view word = part.substr(from, end - from);
-        if (word == "sign" || std::any_of(kDanger.begin(), kDanger.end(),
-                                          [&](std::string_view d) { return word.starts_with(d); }))
+        if (word == "sign" ||
+            std::any_of(kDanger.begin(), kDanger.end(), [&](std::string_view d) { return word.starts_with(d); }))
             return true;
         from = end + 1;
     }

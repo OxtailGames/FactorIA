@@ -756,9 +756,10 @@ bool AgentUi::advance_action(Job& job) {
         if (!access.person && secret && job.kind != Job::Kind::Press) access.person = "a secret is typed by the person";
         std::string code;
         if (const std::string why = refusal(job, access, code); !why.empty()) {
-            fail(job, code, head + why,
-                 "Ask the person to do it (docs/editor/EDITOR_AGENT_INTERFACE.md says what is theirs and which commands "
-                 "do the same).");
+            fail(
+                job, code, head + why,
+                "Ask the person to do it (docs/editor/EDITOR_AGENT_INTERFACE.md says what is theirs and which commands "
+                "do the same).");
             return true;
         }
         if (locked(job)) return true;
