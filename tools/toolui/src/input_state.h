@@ -7,6 +7,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -77,10 +78,10 @@ struct InputState {
     std::string capture;     // the node that is held, "" when the press was on nothing
     PointerButton button = PointerButton::Primary;
     bool captureForeign = false, captureContext = false, dragging = false, panning = false, touch = false;
-    std::uint8_t pressModifiers = 0;
-    Vec2 pressAt, lastAt;  // pixels
-    std::string panArea;   // the scroll area a finger would move
-    std::string barArea;   // the scroll area whose bar is held
+    std::uint8_t pressModifiers = 0, dragHeld = 0;  // held at the press; at the drag's last movement
+    Vec2 pressAt, lastAt;                           // pixels
+    std::string panArea;                            // the scroll area a finger would move
+    std::string barArea;                            // the scroll area whose bar is held
     bool barVertical = true;
     float barGrab = 0.0f;  // pixels from the start of the thumb to the pointer
     double hotSince = 0.0;
@@ -94,8 +95,11 @@ struct InputState {
     double pressTime = 0.0;
     Vec2 pressPoint;
     std::string foreignHover;
+    bool panDrag = false;  // the capture moves the view of a node that is panned (Interaction::pan)
 
     // ---- The keyboard -----------------------------------------------------------------------------------------------
+    bool spaceHeld = false;
+    std::string spaceFor;  // the panned node Space is held over, "" once it has been used to pan
     bool windowFocused = true;
     bool focusVisible = false;
     bool codeFocus = false;            // set_focus() was called in the build in progress
@@ -111,9 +115,10 @@ struct InputState {
     std::unordered_map<std::string, Response> current;  // what the build in progress reads
     // ---- Drag and drop, views of many rows --------------------------------------------------------------------------
     DragState drag;
-    std::map<std::string, std::string, std::less<>> reveals;  // view id -> the key to show
-    std::vector<VirtualRows> virtualRows;                     // of the last build
-    std::vector<std::pair<std::string, Vec2>> expectedSizes;  // of the build in progress
+    std::map<std::string, std::string, std::less<>> reveals;                      // view id -> the key to show
+    std::vector<VirtualRows> virtualRows;                                         // of the last build
+    std::vector<std::pair<std::string, std::shared_ptr<const NodeItems>>> items;  // of the last build, by node id
+    std::vector<std::pair<std::string, Vec2>> expectedSizes;                      // of the build in progress
 
     std::map<std::string, OpenEdit, std::less<>> edits;  // open ones; sorted, so their order is always the same
     std::vector<Edit> editQueue;

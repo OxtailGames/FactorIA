@@ -14,6 +14,7 @@ opens no window and reads no clock.
 - [Docked panels](TOOLUI_DOCK.md): tabs, splitters, dragging a panel elsewhere and the layout file.
 - [Drawing, theme and icons](TOOLUI_DRAWING.md): the shapes, texts and icons a node is painted with, and the theme.
 - [Texts of several lines](TOOLUI_TEXT.md): the code editor and the text area, their editing core and their limits.
+- [Canvas, node graph and timeline](TOOLUI_CANVAS.md): the surfaces that pan and zoom, and what is built on them.
 - [Baseline numbers of the editor's window](TOOLUI_BASELINE.md): what the window costs (start, idle processor time,
   memory, size), how it is measured, and the numbers before and after draw on demand.
 
@@ -105,7 +106,8 @@ Past the node or text limit, one error says so and the rest is dropped.
 
 ## Layout
 
-Rows and columns, scroll areas and overlays; there are no free positions. A `Layout` holds:
+Rows and columns, scroll areas and overlays; the one free position is a node placed over a canvas
+([TOOLUI_CANVAS.md](TOOLUI_CANVAS.md), "Placed nodes"). A `Layout` holds:
 
 - `width`, `height`, `minWidth`, `minHeight`, `maxWidth`, `maxHeight` in **logical units** (`kAuto`: not set). A
   minimum wins over a maximum.

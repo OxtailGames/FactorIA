@@ -63,6 +63,14 @@
       "changing": "El texto no ha dejado de cambiar: no se ha cambiado nada",
       "stopped": "Esta búsqueda cuesta demasiado: no se ha cambiado nada",
       "tooMany": "Demasiadas coincidencias: no se ha cambiado nada"
+    },
+    "graph": {
+      "sameNode": "Un nodo no se puede unir consigo mismo",
+      "twoOutputs": "Una salida alimenta una entrada, no otra salida",
+      "twoInputs": "A una entrada la alimenta una salida, no otra entrada",
+      "types": "{from} no puede alimentar {to}",
+      "linked": "Ya están unidos",
+      "noTarget": "Nada se puede unir con esto"
     }
   }
 }

@@ -23,12 +23,16 @@ namespace fa::toolui {
 // ---- Models ----------------------------------------------------------------------------------------------------------
 
 // Every model is one: between two builds a view asks its model whether it has a row (registry_scroll_to), and this is how
-// it knows that the model is still there. Copying a model makes another one.
+// it knows that the model is still there. Copying a model makes another one, and so does assigning over one: what it had
+// is gone, whatever its revision says.
 class ModelLife {
 public:
     ModelLife() = default;
     ModelLife(const ModelLife&) {}
-    ModelLife& operator=(const ModelLife&) { return *this; }
+    ModelLife& operator=(const ModelLife&) {
+        token_ = std::make_shared<char>(char(0));
+        return *this;
+    }
     std::weak_ptr<const void> watch() const { return token_; }
 
 private:

@@ -143,6 +143,13 @@ InputEvent InputEvent::wheel(float x, float y, float dx, float dy, bool precise,
     return e;
 }
 
+InputEvent InputEvent::pinch(float x, float y, float magnification, double time) {
+    InputEvent e = move(x, y, time);
+    e.type = EventType::Pinch;
+    e.dy = magnification;
+    return e;
+}
+
 InputEvent InputEvent::key_down(UiKey key, std::uint8_t modifiers, double time, bool repeat) {
     InputEvent e;
     e.type = EventType::KeyDown;
