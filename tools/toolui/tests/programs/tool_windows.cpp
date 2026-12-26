@@ -329,7 +329,12 @@ struct Demo {
                 if (!windows->panes().empty()) return stop(1, "a window stayed open");
                 std::printf("five more times: footprint %+.1f MB since the first of them\n",
                             (double(footprint()) - double(firstCycle)) / (1024.0 * 1024.0));
-                return stop(0, "done");
+                windows->float_out("console", "", 0);
+                return next();
+            case 9:
+                // The program closes with another window open: it must end all the same.
+                if (held < 1.0 || !shown("console")) return;
+                return stop(0, "done, closing with a window open");
             default: return;
         }
     }
@@ -356,6 +361,7 @@ struct Demo {
         }
         painter.reset();
         Renderer::close_context();
+        std::printf("closed down\n");
     }
 };
 
