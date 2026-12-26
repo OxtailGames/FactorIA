@@ -1778,7 +1778,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                "samplesPerFrame":{"type":"integer","description":"Paths per pixel each frame adds to the accumulation, clamped to 1..64. Default 1."},
                "maxSamples":{"type":"integer","description":"The accumulation stops (the picture is kept) after this many samples per pixel; 0 = never. Default 0."},
                "fireflyClamp":{"type":"number","description":"Clamps the radiance of one path to this value (0 = off): fewer white dots for a little lost energy. Default 0."},
-               "lights":{"type":"boolean","description":"Direct light from the point and spot lights (up to 8 of the frame); the sun is always sampled. Default true."},
+               "lights":{"type":"boolean","description":"Sample the scene's lights and emissive surfaces from each point (with rayTracing.surfaces \"flat\": up to 8 point and spot lights). Off, a bounce still finds an emissive surface; the sun is always sampled. Default true."},
                "seed":{"type":"integer","description":"Changes the noise pattern; the same seed gives the same picture on a device. Default 0."}}})"),
                     false, "game"},
                    [&I](const Json& a) {

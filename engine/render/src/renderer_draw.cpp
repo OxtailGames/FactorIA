@@ -1017,14 +1017,8 @@ rt_scene_light_of(Renderer::Impl& r, const Renderer::Impl::DrawContext& ctx, boo
         p.cfg[1] |= kRtSceneFog;
     if (fog.fa_fog_c[3] > 0.5f) p.cfg[1] |= kRtSceneFogOrtho;
     const ProbeSystem& ps = r.probes;
-    if (ps.atlas.valid() && ctx.envActive && ps.skyPlaced && ps.skyWrittenFrame != 0) {
-        p.sky[0] = float(ps.skyTile.x);
-        p.sky[1] = float(ps.skyTile.y);
-        p.sky[2] = float(ps.skyTile.resolution);
-        p.sky[3] = 1.0f + kWeatherFlashGain * std::clamp(ctx.fr.weather[2], 0.0f, 1.0f);
-        p.cfg[1] |= kRtSceneSkyTile;
-        if (ps.gpu.rgba8()) p.cfg[1] |= kRtSceneAtlasRgba8;
-    }
+    const bool envActive = ctx.envActive;
+    const float skyGain = 1.0f + kWeatherFlashGain * std::clamp(ctx.fr.weather[2], 0.0f, 1.0f);
     if (probeTail) {
         const GiSystem& gis = ps.gi;
         const int giCount = std::min(int(gis.records.size() / std::size_t(kGiRecordFloats)), kRtGiPixelMaxGrids);
@@ -1043,7 +1037,7 @@ rt_scene_light_of(Renderer::Impl& r, const Renderer::Impl::DrawContext& ctx, boo
     const std::uint32_t sunId = haveSun ? std::uint32_t(sun->id) : 0;
     const gpu::View lightAtlas = ctx.lightAtlasView;
     Renderer::Impl* impl = &r;
-    return [impl, p, lightAtlas, haveSun, sunId](RtSceneLightFrame& frame) {
+    return [impl, p, lightAtlas, haveSun, sunId, envActive, skyGain](RtSceneLightFrame& frame) {
         frame.params = p;
         const render::LightGridScene& grid = impl->lightGrid;
         frame.params.grid = grid.params();
@@ -1063,11 +1057,20 @@ rt_scene_light_of(Renderer::Impl& r, const Renderer::Impl::DrawContext& ctx, boo
             frame.lightAtlas = lightAtlas;
             frame.params.cfg[1] |= kRtSceneLightAtlas;
         }
-        if (impl->probes.atlas.valid()) {
-            frame.probes = impl->probes.atlas.tex;
-        } else {
-            frame.params.cfg[1] &= ~kRtSceneSkyTile;
+        const ProbeSystem& probes = impl->probes;
+        if (!probes.atlas.valid()) {
             frame.params.gi[0] = 0;
+            return;
+        }
+        frame.probes = probes.atlas.tex;
+        // The sky's entry is read now, not when the frame is planned: its first write is an earlier pass of this frame.
+        if (envActive && probes.skyPlaced && probes.skyWrittenFrame != 0) {
+            frame.params.sky[0] = float(probes.skyTile.x);
+            frame.params.sky[1] = float(probes.skyTile.y);
+            frame.params.sky[2] = float(probes.skyTile.resolution);
+            frame.params.sky[3] = skyGain;
+            frame.params.cfg[1] |= kRtSceneSkyTile;
+            if (probes.gpu.rgba8()) frame.params.cfg[1] |= kRtSceneAtlasRgba8;
         }
     };
 }
@@ -8451,22 +8454,26 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.drawCalls = &stats.drawCalls;
         const render::PathTracerSettings cfg = ptSettings;
         const bool lightsUsed = cfg.lights && req.lights.count[0] > 0;
-        std::uint64_t settingsHash = path_trace_settings_hash(cfg, req.hit, req.lights);
-        // The full kernel also reads the grid's lights and the fog: what changes them starts the image again.
-        if (rtSettings.surfaces == render::RtSurfaceDetail::Full) {
-            RtSceneLightFrame lit{};
-            req.sceneLight(lit);
-            settingsHash = path_trace_scene_light_hash(settingsHash, lit.params, lightGrid.fills(), probes.skyKey);
-        }
+        const std::uint64_t settingsHash = path_trace_settings_hash(cfg, req.hit, req.lights);
         PathTraceJobState* job =
             &ptState.jobs[plan.name];  // std::map: the node stays until rt_begin_frame purges it or clears the state
         job->lastFrame = frameSerial;
         render::PathTracerStatus* status = &ptState.status;
         RtScene* scene = &rtScene;
-        req.prepare = [cfg, lightsUsed, settingsHash, job, status, scene](RtEffectParams& params,
-                                                                          const RtEffectImage& image) {
+        // The full kernel also reads the grid's lights, the sky's entry and the fog: what changes them starts the image
+        // again. Read when the pass runs, as the kernel's own values are.
+        std::function<void(RtSceneLightFrame&)> sceneLight;
+        if (rtSettings.surfaces == render::RtSurfaceDetail::Full) sceneLight = req.sceneLight;
+        req.prepare = [this, cfg, lightsUsed, settingsHash, sceneLight, job, status,
+                       scene](RtEffectParams& params, const RtEffectImage& image) {
+            std::uint64_t hash = settingsHash;
+            if (sceneLight) {
+                RtSceneLightFrame lit{};
+                sceneLight(lit);
+                hash = path_trace_scene_light_hash(hash, lit.params, lightGrid.fills(), probes.skyKey);
+            }
             const PathTraceStep step = path_trace_step(*job, cfg, path_trace_camera_hash(params), scene->content_hash(),
-                                                       settingsHash, image.serial, image.width, image.height);
+                                                       hash, image.serial, image.width, image.height);
             path_trace_fill_params(params, cfg, step, lightsUsed);
             status->active = true;
             status->samples = job->samples;

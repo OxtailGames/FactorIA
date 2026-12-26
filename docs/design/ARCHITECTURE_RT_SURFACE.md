@@ -214,12 +214,17 @@ The forest was made again for this run, so its numbers compare only within this 
 | reflections | 26.3 to 32.2 | 19.2 to 20.0 |
 | translucency | 12.7 to 13.0 | 5.6 to 5.5 |
 | GI per pixel | 17.8 to 24.7 | 15.9 to 17.8 |
-| path tracer | 23.8 to 59.9 | 29.7 to 39.3 |
+| path tracer | 23.8 to 72.9 | 29.7 to 47.0 |
 
-The effects that shade no hit cost what they did. In the crate scene the path tracer's difference is its lights: with
-`pathTracer.lights` off it is 23.3 to 24.8, and without the emissive panel 25.2 to 49.9, so the point, spot and area lights
+The effects that shade no hit cost what they did. The path tracer's row was measured later than the others, on the same scenes
+(raster alone read 11.7 in the crate scene then). In the crate scene its difference is mostly its lights: with
+`pathTracer.lights` off it is 23.3 to 27.6, and without the emissive panel 25.2 to 54.4, so the point, spot and area lights
 (four candidates weighed at every vertex) are most of it and the emitter's own ray the rest. The forest has no light besides
-the sun and still went from 29.7 to 39.3; the cause was not investigated.
+the sun and still went from 29.7 to 47.0; the cause was not investigated.
+
+Part of the path tracer's cost is deliberate on Metal: `pt_emitters` is not inlined. Inlined, Apple's compiler made a kernel
+whose pictures differed from run to run and were several times noisier, also in a scene with no light at all (the furnace
+case catches it). Measured in turns on a busier machine, the crate scene took 71 ms inlined and 84 ms with the call.
 
 ## The probe kernel
 

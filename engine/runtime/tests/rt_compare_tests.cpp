@@ -273,6 +273,42 @@ TEST_CASE("rt compare: each type of light, a cookie, a profile and the fog are t
     }
 }
 
+TEST_CASE("rt compare: an emissive surface lights a floor the same when the path tracer samples it as when only "
+          "bounces find it") {
+    // With lights off the path tracer finds the panel by its bounces alone; with them on it also samples it from the light
+    // grid and weights the two, so an emitter counted twice (or lost) shows as another average.
+    rt_compare::Project project("emitterweights", 160, 90);
+    write_scene(
+        project,
+        Json::array({floor_of(1.0, 0.0),
+                     entity("panel", {{"Transform", {{"position", {0.5, 2.8, 0.0}}, {"scale", {2.0, 0.1, 1.5}}}},
+                                      {"MeshRenderer",
+                                       {{"mesh", "cube"},
+                                        {"color", {0, 0, 0, 1}},
+                                        {"emissive", {1.0, 0.8, 0.6, 1}},
+                                        {"emissiveStrength", 3.0}}}})}),
+        Json::object(), Json::object());
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(project.config(), nullptr, &err), err);
+    if (!e.ray_tracing_status().value("supported", false)) {
+        MESSAGE("skipped: this machine's device cannot trace rays");
+        e.shutdown();
+        return;
+    }
+    Image sampled, found;
+    REQUIRE_MESSAGE(rt_compare::reference(e, 256, 0, project.dir / "sampled.png", sampled, err), err);
+    REQUIRE_MESSAGE(e.set_path_tracer(Json::object({{"lights", false}}), "rt_compare").empty(), "lights off");
+    REQUIRE_MESSAGE(rt_compare::reference(e, 256, 0, project.dir / "found.png", found, err), err);
+    e.shutdown();
+    const Region floor{"floor", 0.15f, 0.45f, 0.85f, 0.95f, 0, 0};
+    const std::array<double, 3> a = average(sampled, floor), b = average(found, floor);
+    MESSAGE("the floor under the panel (red, green, blue): sampled " << a[0] << " " << a[1] << " " << a[2] << ", found "
+                                                                     << b[0] << " " << b[1] << " " << b[2]);
+    CHECK(a[0] > 30.0);
+    for (std::size_t c = 0; c < 3; ++c) CHECK(a[c] == doctest::Approx(b[c]).epsilon(0.05));
+}
+
 TEST_CASE("rt compare: a red emissive panel off screen tints a white wall seen in a mirror") {
     // The camera looks at a mirror that fills the view; the white wall it shows stands behind the camera and its only light
     // is the emissive panel beside it, outside what the mirror shows of the measured region. By path tracer the panel is

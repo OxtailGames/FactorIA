@@ -161,7 +161,9 @@ float3 pt_emitter_term(RtShadeInput s, float3 q, float3 ln, bool twoSided) {
 // The light of the grid's emitters at a path vertex: one point of one emitter, resampled among 4 of the grid's picks by the
 // light it would give unshadowed, then a ray toward it that must find that surface first (its own textured emission is what
 // counts). With `mis`, weighted against the bounce finding the same point (the two weights of a point add to 1).
-float3 pt_emitters(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
+// Never inlined: inlined into the kernel, Apple's GPU compiler made a pipeline whose pictures differed from run to run and were
+// several times noisier, even in a scene where this returns at once (the path tracer case of furnace_render_tests.cpp).
+__attribute__((noinline)) float3 pt_emitters(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
                    float pSpec, bool mis, float off, RtRayCone cone, thread uint& rng) {
     const RtGridParams grid = res.scene->grid;
     if (grid.lightCount == 0u || grid.triangleCount == 0u) return float3(0.0, 0.0, 0.0);
