@@ -382,6 +382,9 @@ TEST_CASE("shadow pages: the table holds the drawn pages of the window, the mark
             }
         CHECK(entries == expected);
     }
+    // A page coarser than the coarsest level in use is left over from a longer distance: nothing reads it.
+    write_page_table(pool, w, texels.data(), 0, 2);
+    CHECK(std::all_of(texels.begin(), texels.end(), [](float e) { return e == 0.0f; }));
     // The header gives the shader the window's corner relative to the origin, in float range.
     std::vector<float> head(std::size_t(kShadowSunLevels) * 4, -1.0f);
     page_window_header(b, origin, w, head.data());

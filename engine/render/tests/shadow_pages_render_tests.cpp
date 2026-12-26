@@ -687,15 +687,16 @@ TEST_CASE("virtual shadows: glass with nothing opaque behind it takes the shadow
     w.settings().shadowMethod = ShadowMethod::Virtual;
     w.settings().shadowCascades = 4;
     w.settings().shadowDistance = 400;  // the coarsest level is then metres a texel
-    add_mesh(w, "plane", {0, -0.5f, -30}, Color{0.8f, 0.8f, 0.8f, 0.7f}, {120, 1, 120});
+    const Entity glass = add_mesh(w, "plane", {0, -0.5f, -30}, Color{0.8f, 0.8f, 0.8f, 0.7f}, {120, 1, 120});
     // The casters are above the picture: no opaque pixel asks for a page.
     for (int i = 0; i < 5; ++i)
         add_mesh(w, "cube", {float(i) * 2.5f - 5.0f, 12.0f, -float(i) * 2.5f}, Color::hex(0xd8d8d8),
                  {2.4f, 0.2f, 2.4f});
     const Entity sun = add_sun(w, {-75, -20, 0});
-    for (const bool fog : {false, true}) {
-        CAPTURE(fog);
-        w.settings().volumetricFog = fog;
+    for (int round = 0; round < 3; ++round) {  // the glass, both, the fog alone
+        CAPTURE(round);
+        if (round == 2) w.destroy(glass);
+        w.settings().volumetricFog = round > 0;
         w.settings().volumetricDensity = 0.08f;
         w.settings().shadowMethod = ShadowMethod::Virtual;
         const Image paged = settle(g, w);

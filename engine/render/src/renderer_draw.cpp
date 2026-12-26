@@ -571,7 +571,7 @@ long long append_page_table(const render::VsmState& state, const render::VsmJob&
     const std::size_t base = std::size_t(tex.height) * render::kLightTextureWidth;
     tex.texels.resize((base + std::size_t(render::kShadowPageTableTexels)) * 4);
     float* table = tex.texels.data() + base * 4;
-    render::write_page_table(state.pool, job.windows, table, job.viewId);
+    render::write_page_table(state.pool, job.windows, table, job.viewId, job.coarsest);
     if (debug)  // the pages drawn by this picture stand out
         for (std::size_t i = 0; i < std::size_t(render::kShadowPageTableTexels) * 4; ++i)
             if (table[i] > 0.0f) {
@@ -2910,7 +2910,8 @@ bool Renderer::Impl::vsm_wanted(DrawContext& ctx) {
 }
 
 void Renderer::Impl::vsm_receiver_pages(DrawContext& ctx) {
-    std::vector<Vec3> boxes;  // world minimum and maximum of each blended mesh that receives
+    std::vector<Vec3>& boxes = vsm->receiverBoxes;
+    boxes.clear();
     for (const MeshItem& mi : ctx.blended) {
         if (!mi.mr->receiveShadows || mi.mr->unlit) continue;
         Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};

@@ -345,7 +345,8 @@ VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& viewName, std::uint64
 
 void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span<const Vec3> boxes, float fogReach,
                    float fogPixel, bool pcss, float blend, std::uint64_t frame) {
-    std::vector<LightBox> lit;
+    std::vector<LightBox>& lit = s.receiverLit;
+    lit.clear();
     for (std::size_t i = 0; i + 1 < boxes.size(); i += 2) {
         LightBox box;
         if (light_box(job.basis, job.origin, boxes[i], boxes[i + 1], box)) lit.push_back(box);
@@ -368,7 +369,8 @@ void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span
         rays.at[i] = p[0] - rays.step[i] * d[0];
     }
     const VsmView& view = s.views[std::size_t(job.view)];
-    std::vector<ShadowPageKey> keys;
+    std::vector<ShadowPageKey>& keys = s.receiverKeys;
+    keys.clear();
     // The view depth where a pixel reads the level `lod` (the inverse of the choice of fa_shadow_sun).
     const auto depth_of = [&](float lod) {
         return std::max(0.0f, (std::exp2(lod - job.bias) / 1024.0f - job.footprintBase) / job.footprint);
@@ -393,7 +395,7 @@ void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span
         const LightBox all{-1e30, -1e30, -1e30, 1e30, 1e30, 1e30};
         const float reach = std::min(fogReach, job.distance);
         int level = page_level(fogPixel * reach * 0.5f, 0.0f, job.coarsest);
-        std::vector<ShadowPageKey> fog;
+        std::vector<ShadowPageKey>& fog = s.fogKeys;
         for (;; ++level) {
             fog.clear();
             if (level >= job.coarsest) break;  // the coarsest pages are asked for over the whole range
@@ -406,9 +408,11 @@ void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span
     }
     std::sort(keys.begin(), keys.end(), page_order);
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    // The cameras still to come keep room for what their own pixels asked for too, not only for the coarsest pages.
     int reserve = 0;
     for (const VsmView& other : s.views)
-        if (other.id != view.id && other.lastUsed != frame && other.lastUsed + 1 >= frame) reserve += other.coarsePages;
+        if (other.id != view.id && other.lastUsed != frame && other.lastUsed + 1 >= frame)
+            reserve += other.coarsePages + int(other.asked.size());
     int room = s.pool.size() - s.pool.asked_in(frame) - reserve;
     for (const ShadowPageKey& k : keys) {
         if (room <= 0) break;

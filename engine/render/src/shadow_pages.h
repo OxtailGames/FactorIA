@@ -234,8 +234,10 @@ inline constexpr int kShadowPageTableTexels = kShadowPageTableRows * 1024;
 // What the shader needs to find a position's page, into `out` (kShadowSunLevels * 4 floats): per level (u, v of the window's
 // lower corner relative to the origin's own light coordinates, wrapped x, wrapped y of that corner). `origin`: World::origin().
 void page_window_header(const ClipmapBasis& basis, const DVec3& origin, const PageWindows& windows, float* out);
-// `texels` holds kShadowPageTableTexels * 4 floats. Only the pages of `view` are in it.
-void write_page_table(const ShadowPagePool& pool, const PageWindows& windows, float* texels, std::uint32_t view = 0);
+// `texels` holds kShadowPageTableTexels * 4 floats. Only the pages of `view` are in it,
+// and none coarser than `coarsest`: those may be left over from a longer shadowDistance and nobody draws them again.
+void write_page_table(const ShadowPagePool& pool, const PageWindows& windows, float* texels, std::uint32_t view = 0,
+                      int coarsest = kShadowSunLevels - 1);
 
 // The pages the marks of a view ask for (bit level * 4096 + wy * 64 + wx, the toroidal slot), appended to `out`.
 void decode_page_marks(std::span<const std::uint32_t> marks, const PageWindows& windows,

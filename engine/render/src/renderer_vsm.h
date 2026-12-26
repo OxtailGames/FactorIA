@@ -132,6 +132,10 @@ struct VsmState {
     std::size_t jobsUsed = 0;
     std::vector<ShadowPageKey> wanted;
     std::vector<LightBox> changed;
+    // For vsm_receivers, kept: world minimum and maximum of each blended mesh that receives, their light boxes, the pages.
+    std::vector<Vec3> receiverBoxes;
+    std::vector<LightBox> receiverLit;
+    std::vector<ShadowPageKey> receiverKeys, fogKeys;
     std::vector<std::uint32_t> words;
     std::vector<std::uint8_t> bytes;
     Target atlas, scratch;

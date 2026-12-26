@@ -571,13 +571,14 @@ void page_window_header(const ClipmapBasis& basis, const DVec3& origin, const Pa
     }
 }
 
-void write_page_table(const ShadowPagePool& pool, const PageWindows& windows, float* texels, std::uint32_t view) {
+void write_page_table(const ShadowPagePool& pool, const PageWindows& windows, float* texels, std::uint32_t view,
+                      int coarsest) {
     std::fill(texels, texels + std::size_t(kShadowPageTableTexels) * 4, 0.0f);
     const std::vector<ShadowPage>& pages = pool.pages();
     for (int s = 0; s < pool.size(); ++s) {
         const ShadowPage& p = pages[std::size_t(s)];
         if (!p.used || !p.drawn || p.key.light != 0 || p.key.view != view || p.key.level >= kShadowSunLevels) continue;
-        if (!windows[p.key.level].holds(p.key.x, p.key.y)) continue;
+        if (int(p.key.level) > coarsest || !windows[p.key.level].holds(p.key.x, p.key.y)) continue;
         const std::size_t row = std::size_t(p.key.level) * 1024 * 4;
         texels[row + std::size_t(wrap_page(p.key.y) * kShadowPageGrid + wrap_page(p.key.x))] =
             float(s + 1 + p.key.level * kShadowPageEntryLevel);
