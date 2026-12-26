@@ -57,11 +57,13 @@ Curve curve_of(CanvasPoint from, CanvasPoint to) {
 
 CanvasRect hull(const Curve& c) { return CanvasRect::between(c.a, c.d).united(CanvasRect::between(c.b, c.c)); }
 
-double distance(const Curve& c, CanvasPoint p) {
+// `straight`: from its start to its end, as it is drawn far away.
+double distance(const Curve& c, CanvasPoint p, bool straight) {
     double best = 4.0 * kCanvasLimit * kCanvasLimit;
     CanvasPoint from = c.a;
-    for (int i = 1; i <= 32; ++i) {
-        const double t = double(i) / 32.0, u = 1.0 - t;
+    const int steps = straight ? 1 : 32;
+    for (int i = 1; i <= steps; ++i) {
+        const double t = double(i) / double(steps), u = 1.0 - t;
         const double w0 = u * u * u, w1 = 3.0 * u * u * t, w2 = 3.0 * u * t * t, w3 = t * t * t;
         const CanvasPoint to{w0 * c.a.x + w1 * c.b.x + w2 * c.c.x + w3 * c.d.x,
                              w0 * c.a.y + w1 * c.b.y + w2 * c.c.y + w3 * c.d.y};
@@ -353,20 +355,30 @@ public:
 
     // Reads what of the model is another one; returns how many nodes, links and places that was.
     std::size_t sync(const GraphModel* model) {
-        const bool same = model == source && (!model || (!life_.expired() && model->revision() == seen_));
+        const bool same =
+            model == source &&
+            (!model || (!life_.expired() && model->revision() == seen_ && model->node_count() == nodeCount_ &&
+                        model->link_count() == linkCount_ && model->group_count() == groupCount_));
         source = model;
         if (same) {
             if (!model || model->moves() == seenMoves_) return 0;
             const std::uint64_t since = std::exchange(seenMoves_, model->moves());
-            movedItems_.clear();
-            const std::size_t looked = replace(*model, since, *graph, movedItems_);
-            if (!movedItems_.empty()) ++moves_;
+            std::vector<std::uint32_t> moved;
+            const std::size_t looked = replace(*model, since, *graph, moved);
+            // The last list stays until there is another one: the canvas may not have read it yet.
+            if (!moved.empty()) {
+                movedItems_ = std::move(moved);
+                ++moves_;
+            }
             return looked;
         }
         if (model) {
             life_ = model->watch();
             seen_ = model->revision();
             seenMoves_ = model->moves();
+            nodeCount_ = model->node_count();
+            linkCount_ = model->link_count();
+            groupCount_ = model->group_count();
             graph = read(*model);
         } else {
             graph = std::make_shared<Graph>();
@@ -427,7 +439,8 @@ public:
         std::vector<std::uint32_t> near_;
         graph->wireBoxes.query({p.x - reach, p.y - reach, 2.0 * reach, 2.0 * reach}, near_);
         for (std::size_t n = near_.size(); n-- > 0;)
-            if (distance(graph->curve(graph->wires[near_[n]]), p) <= reach) return near_[n];
+            if (distance(graph->curve(graph->wires[near_[n]]), p, view->zoomX < double(kFarZoom)) <= reach)
+                return near_[n];
         return std::nullopt;
     }
 
@@ -996,9 +1009,10 @@ private:
 
     std::weak_ptr<const void> life_;
     std::uint64_t seen_ = 0, revision_ = 0, seenMoves_ = 0, moves_ = 0;
-    std::vector<std::uint32_t> movedItems_;                 // of the last move
-    mutable std::set<std::string, std::less<>> shownKeys_;  // the selection the minimap was drawn with
-    mutable std::vector<std::uint8_t> selectedNode_;        // by node
+    std::size_t nodeCount_ = 0, linkCount_ = 0, groupCount_ = 0;  // what the model had when it was read
+    std::vector<std::uint32_t> movedItems_;                       // of the last move
+    mutable std::set<std::string, std::less<>> shownKeys_;        // the selection the minimap was drawn with
+    mutable std::vector<std::uint8_t> selectedNode_;              // by node
     mutable std::uint64_t selections_ = 0, selectedRead_ = ~std::uint64_t(0), selectedOf_ = 0;
 };
 

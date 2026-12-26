@@ -575,3 +575,31 @@ TEST_CASE("node graph: a field half typed in a body that goes away is committed,
         CHECK(values["b"].empty());
     }
 }
+
+TEST_CASE("node graph: another graph put in the place of one is read whole, whatever its revision") {
+    Board board(three());
+    Stage& s = board.start();
+    board.model.nodes[2].at = {500, 200};
+    board.model.moved_node(2);
+    s.frame();
+    // Fewer nodes, and the same revision and moves as a model that was just made.
+    VectorGraphModel other;
+    other.nodes.push_back(board.model.nodes[1]);
+    other.nodes[0].key = "alone";
+    board.model = other;
+    s.frame();
+    CHECK(board.last.visible == 1);
+    board.click(board.px({board.model.nodes[0].at.x + 10, board.model.nodes[0].at.y + 10}));
+    CHECK(board.selection.contains("alone"));
+}
+
+TEST_CASE("node graph: far away a link is pressed where its straight line is drawn") {
+    Board board(three());
+    board.model.nodes[1].at = {board.model.nodes[0].at.x + 1000, board.model.nodes[0].at.y + 1200};
+    board.model.links.resize(1);
+    board.view.zoomX = board.view.zoomY = 0.2;
+    board.start();
+    const CanvasPoint from = graph_socket_at(board.of("a"), true, 0), to = graph_socket_at(board.of("b"), false, 0);
+    board.click(board.px({from.x + (to.x - from.x) * 0.2, from.y + (to.y - from.y) * 0.2}));
+    CHECK(board.last.selectedLink.has_value());
+}

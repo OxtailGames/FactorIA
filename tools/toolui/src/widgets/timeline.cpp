@@ -684,6 +684,7 @@ struct TimelineState {
     std::shared_ptr<TimelineCanvas> canvas;
     CanvasView view;
     Selection selection;
+    std::optional<CanvasView> onNothing;  // the view of a timeline with no length: shown whole when it gets one
 };
 
 }  // namespace
@@ -696,10 +697,6 @@ TimelineViewResult timeline_view(Ui& ui, std::string_view key, const TimelineVie
     TimelineCanvas& timeline = *state.canvas;
     CanvasView& view = props.view ? *props.view : state.view;
     Selection& selection = props.selection ? *props.selection : state.selection;
-    // A view nobody has touched shows the whole timeline: as made it would hide the first track under the ruler and
-    // give a second one pixel.
-    if (view.x == 0.0 && view.y == 0.0 && view.zoomX == 1.0 && view.zoomY == 1.0 && view.request == CanvasRequest::None)
-        view.request = CanvasRequest::Fit;
     const Rect last = ui.last_rect(id);
 
     timeline.ui = &ui;
@@ -717,6 +714,14 @@ TimelineViewResult timeline_view(Ui& ui, std::string_view key, const TimelineVie
     timeline.enabled = props.enabled;
     timeline.selected = false;
     if (timeline.sync(props.model)) ui.note_work(timeline.data->clips.size());
+    // A view nobody has touched shows the whole timeline: as made it would hide the first track under the ruler and
+    // give a second one pixel. One with no length yet (its clips are being loaded) is shown whole again when it has it.
+    const bool nothing = !(std::max(timeline.data->duration, timeline.data->last) > 0.0);
+    const bool made = view.x == 0.0 && view.y == 0.0 && view.zoomX == 1.0 && view.zoomY == 1.0;
+    const bool waited = state.onNothing && state.onNothing->x == view.x && state.onNothing->zoomX == view.zoomX;
+    if (view.request == CanvasRequest::None && (made || (waited && !nothing))) view.request = CanvasRequest::Fit;
+    const bool fits = nothing && view.request == CanvasRequest::Fit;
+    if (!nothing) state.onNothing.reset();
     // Told at every build that shows them.
     if (const Data& data = *timeline.data; data.over || data.doubled || data.cut) {
         const std::string name(key);
@@ -799,6 +804,7 @@ TimelineViewResult timeline_view(Ui& ui, std::string_view key, const TimelineVie
     };
 
     const CanvasViewResult on = canvas_view(ui, key, canvas);
+    if (fits && view.request == CanvasRequest::None) state.onNothing = view;
     static_cast<WidgetResult&>(result) =
         WidgetResult{on.clicked, on.changed || timeline.selected, false, false, on.hovered, on.focused, on.node};
     result.viewChanged = on.viewChanged;

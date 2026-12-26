@@ -636,3 +636,20 @@ TEST_CASE("canvas: Space is the control's that has the keyboard, wherever the mo
     CHECK(view.x == doctest::Approx(-80));
     CHECK(presses == 2);
 }
+
+TEST_CASE("canvas: a box over items that change says what it holds once, not at every build") {
+    Board board(grid_model(3, 3));
+    Stage& s = board.start();
+    board.hold(board.px(5, 5), board.px(150, 90));
+    CHECK(board.keys() == "i0-0 i0-1 i1-0 i1-1");
+    board.model.changed();
+    s.frame();
+    CHECK(board.keys() == "i0-0 i0-1 i1-0 i1-1");
+    CHECK_FALSE(board.last.changed);
+    for (auto& item : board.model.items) item.rect.x += 1000.0;
+    board.model.changed();
+    s.frame();
+    CHECK(board.keys().empty());
+    CHECK(board.last.changed);
+    board.release(board.px(150, 90));
+}

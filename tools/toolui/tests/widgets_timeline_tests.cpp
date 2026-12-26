@@ -457,3 +457,24 @@ TEST_CASE("timeline: the host is asked about a track only when the drag comes to
     CHECK(model.asked > second);
     board.release(board.px(4.0, 1));
 }
+
+TEST_CASE("timeline: one that was empty is shown whole when its clips arrive, unless its view was moved") {
+    for (const bool moved : {false, true}) {
+        CAPTURE(moved);
+        VectorTimelineModel full = small_model();
+        VectorTimelineModel empty;
+        empty.seconds = 0.0;
+        Board board(empty);
+        board.view = CanvasView{};
+        Stage& s = board.start();
+        s.frame();
+        if (moved) board.view.zoomX *= 0.5;
+        s.frame();
+        const double was = board.view.zoomX;
+        board.model = full;
+        s.frame();
+        s.frame();
+        CHECK((board.view.zoomX == was) == moved);
+        if (!moved) CHECK(board.view.zoomX * full.duration() <= 640.0);
+    }
+}

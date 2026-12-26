@@ -324,6 +324,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     canvas_sanitize(view, props.axes, props.limits);
 
     bool rebuilt = false;
+    std::optional<std::set<std::string, std::less<>>> wasSelected;  // before a box began again on other items
     const auto refresh = [&] {
         if (state.index && state.index->fits(model)) {
             if (model) ui.note_work(reread(*state.index));
@@ -335,6 +336,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         if (state.gesture == Gesture::Move) mark_moving(state);
         // Other items: what the box holds is told anew, from what was selected when it began.
         if (state.gesture == Gesture::Box) {
+            if (!wasSelected) wasSelected = selection.keys;
             selection.keys = state.before;
             state.boxed.clear();
         }
@@ -638,6 +640,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             state.gesture = Gesture::None;
         }
     } else if (state.gesture == Gesture::Box) {
+        bool changed = false;
         if (going && !response.dragCancelled) {
             state.boxTo = t.to_canvas(dragged);
             state.scratch.clear();
@@ -649,9 +652,9 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 const std::string& k = index().keys[i];
                 const bool was = state.before.contains(k);
                 if (state.toggles ? was != inside : was || inside) {
-                    if (selection.keys.insert(k).second) result.changed = true;
+                    if (selection.keys.insert(k).second) changed = true;
                 } else if (selection.keys.erase(k)) {
-                    result.changed = true;
+                    changed = true;
                 }
             };
             auto had = state.boxed.cbegin();
@@ -668,8 +671,10 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         }
         if (response.dragCancelled && selection.keys != state.before) {
             selection.keys = state.before;
-            result.changed = true;
+            changed = true;
         }
+        if (wasSelected) changed = selection.keys != *wasSelected;
+        if (changed) result.changed = true;
         if (over || (!response.dragging && !response.dragStarted)) state.gesture = Gesture::None;
     }
     if (state.gesture == Gesture::None) state.guideX = state.guideY = std::nullopt;
