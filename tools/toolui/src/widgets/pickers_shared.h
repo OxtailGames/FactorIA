@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "fa/scene/curve.h"
 #include "fa/toolui/canvas.h"
 #include "widgets/widget.h"
 
@@ -44,8 +45,14 @@ std::shared_ptr<const Canvas> picture(Ui& ui, const std::string& id, const std::
 
 // A colour of the host with no NaN and no infinity (0 in their place): with one, no value ever equals itself.
 Color finite_color(const Color& color);
-// A colour as an edit reports it, [r, g, b, a] as they are (over 1: brighter than white), or in hex or by name.
+// A colour in a form the engine reads back as it was: [r, g, b, a], or {"r": ..} when a channel is over 1 (the engine takes
+// an array with one as 0 to 255).
+Json color_json(const Color& color);
+Json gradient_json(const Gradient& gradient);
+// A colour in any form of the engine: color_json's, 0 to 255, hex or a name.
 bool color_of(const Json& value, Color& out);
+// The colour as a host that keeps 8 bits a channel gives it back.
+Color in_bytes(const Color& color);
 // Puts a colour somebody chose among the last used ones.
 void remember_color(Ui& ui, const Color& color);
 

@@ -25,10 +25,12 @@ Three widgets of the [tools' own interface](TOOLUI.md): a colour field with its 
 Everything done while the picker is open is **one edit** of the field: `changed` as it happens, `committed` when the
 picker closes, and Escape closes it with `cancelled` and the value it opened with. A value set from the registry with
 the picker closed is an edit of its own. If the host gives another value while the picker is open (an undo, another
-selection), the edit in course is cancelled and that value is the one Escape goes back to.
+selection), the edit in course is cancelled and that value is the one Escape goes back to; the `cancel` carries it, so a
+host that applies what it is told does not put the old one over it.
 
-The edits carry the colour exactly, as `[r, g, b, a]` (4 decimals; over 1 is brighter than white), not in hex. A value
-set from the registry is read in either form; the engine's own readers take a channel over 1 in an array as 0 to 255.
+The edits carry the colour exactly, not in hex: `[r, g, b, a]` (4 decimals), or `{"r": 2, "g": 1, "b": 1, "a": 1}` when a
+channel is over 1 (brighter than white), because the engine reads an array with one as 0 to 255. The registry and a tree
+from data take either form, and hex.
 In the hex field, Escape first puts back what was typed, and with nothing typed closes the picker.
 
 Keys in the square and the bars: the arrows step (Shift: a tenth of the step), Home and End go to the ends.
@@ -81,7 +83,7 @@ A colour, with a picker that opens under it.
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
-| `value` | color | `"#FFFFFF"` | The colour, in hex. |
+| `value` | color | `"#FFFFFF"` | The colour, in hex or as an edit reports it. |
 | `alpha` | bool | `true` | false: it has no transparency. |
 | `hdr` | bool | `false` | Brighter than white, in stops. |
 

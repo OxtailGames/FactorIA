@@ -12,6 +12,7 @@
 #include <unordered_set>
 
 #include "clip.h"
+#include "widgets/pickers_shared.h"
 #include "fa/core/strings.h"
 #include "fa/toolui/menu_model.h"
 
@@ -450,6 +451,7 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
             break;
         }
         case PropType::Color: {
+            if (Color read; !value.is_string() && widget::color_of(value, read)) break;  // as an edit reports it
             if (!value.is_string()) return wrong_type("a colour such as \"#FF8800\"");
             const std::string& written = value.get_ref<const std::string&>();
             if (!color_from_hex(written))

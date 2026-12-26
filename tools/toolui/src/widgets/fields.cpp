@@ -353,7 +353,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     root.input.passRedo = !history.can_redo();
     root.input.text = root.input.focus = root.input.click = root.input.drag = root.input.set = true;
     root.input.hover = true;
-    root.input.escape = props.holdsEscape || state.editing;  // typed: Escape first puts the text back
+    root.input.escape = props.holdsEscape || (state.editing && edit.text != state.before);  // Escape first puts it back
     root.layout.gap = Space::X2;
     widget::apply_common(root, props);
     out.node = ui.open(key, root);

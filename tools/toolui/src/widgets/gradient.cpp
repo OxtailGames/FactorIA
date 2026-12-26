@@ -4,7 +4,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <optional>
 #include <utility>
 #include <vector>
 
@@ -54,6 +53,16 @@ bool same(const Gradient& a, const Gradient& b) {
     if (a.keys.size() != b.keys.size()) return false;
     for (std::size_t i = 0; i < a.keys.size(); ++i)
         if (std::abs(a.keys[i].t - b.keys[i].t) > 2e-4f || !same(a.keys[i].color, b.keys[i].color, 2e-4f)) return false;
+    return true;
+}
+
+// Whether `held` is `made` as a host that keeps 8 bits a channel gives it back.
+bool same_in_bytes(const Gradient& held, const Gradient& made) {
+    if (held.keys.size() != made.keys.size()) return false;
+    for (std::size_t i = 0; i < held.keys.size(); ++i)
+        if (std::abs(held.keys[i].t - made.keys[i].t) > 2e-4f ||
+            !same(held.keys[i].color, widget::in_bytes(made.keys[i].color), 2e-4f))
+            return false;
     return true;
 }
 
@@ -123,24 +132,6 @@ Gradient finite(Gradient gradient) {
     return gradient;
 }
 
-// The gradient an edit of this editor reports, or written by hand: its colours as they are, over 1 too (the engine's
-// reader takes those as 0 to 255).
-std::optional<Gradient> given_gradient(const Json& value) {
-    const Result<Gradient> all = Gradient::parse(value, "gradient");
-    if (!all.ok()) return std::nullopt;
-    Gradient out;
-    for (const Json& k : value) {
-        const Result<Gradient> one = Gradient::parse(Json::array({k}), "gradient");
-        if (!one.ok() || one.value().keys.empty()) return std::nullopt;
-        GradientKey key = one.value().keys.front();
-        if (!widget::color_of(k[1], key.color)) key.color = one.value().keys.front().color;
-        out.keys.push_back(key);
-    }
-    std::stable_sort(out.keys.begin(), out.keys.end(),
-                     [](const GradientKey& a, const GradientKey& b) { return a.t < b.t; });
-    return out;
-}
-
 bool over_white(const Color& c) { return std::max({c.r, c.g, c.b}) > 1.0f; }
 
 std::size_t most_keys(const Gradient& given) {
@@ -193,7 +184,7 @@ struct Editor {
         s.editing = true;
         s.start = s.made;
         s.startTracks = s.tracks;
-        ui.edit_begin(id, s.start.to_json());
+        ui.edit_begin(id, widget::gradient_json(s.start));
     }
     // The tracks changed: makes the gradient of them. False (and nothing changed) when it would take too many keys.
     bool take(const std::array<Stops, 2>& was) {
@@ -212,12 +203,12 @@ struct Editor {
             s.editing = true;
             s.start = s.made;
             s.startTracks = was;
-            ui.edit_begin(id, s.start.to_json());
+            ui.edit_begin(id, widget::gradient_json(s.start));
         }
         s.made = std::move(next);
         s.refused = 0;
         out.changed = true;
-        ui.edit_change(id, s.made.to_json());
+        ui.edit_change(id, widget::gradient_json(s.made));
         return true;
     }
     void refuse(int what) {
@@ -233,7 +224,7 @@ struct Editor {
             ui.edit_cancel(id);
         } else {
             out.committed = true;
-            ui.edit_commit(id, s.made.to_json());
+            ui.edit_commit(id, widget::gradient_json(s.made));
         }
     }
     void cancel() {
@@ -435,26 +426,27 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
     GradientEditorResult out;
     const std::string id = ui.child_id(key);
     State& s = ui.state_while_declared<State>(id);
-    const Gradient value = finite(props.value);
-    if (!s.known || !same(value, s.made)) {
+    const bool held = s.known && (same(props.value, s.made) || same_in_bytes(props.value, s.made));
+    if (Gradient value = held ? Gradient{} : finite(props.value); !held && (!s.known || !same(value, s.made))) {
         s.known = true;
-        s.made = value;
-        s.tracks = derive(value);
+        s.made = std::move(value);
+        s.tracks = derive(s.made);
         s.dragging = false;
         s.picked = false;
         s.refused = 0;
         if (s.editing) {  // the host took another value in the middle of an edit: the edit is its
             s.editing = false;
-            ui.edit_cancel(id);
+            ui.edit_cancel(id, widget::gradient_json(s.made));
         }
     }
     Editor e{ui, s, id, out};
     const Response response = ui.response(id);
     if (response.setValue && props.enabled && !s.editing) {
-        const std::optional<Gradient> given = given_gradient(*response.setValue);
-        if (given && !same(*given, s.made)) {
-            ui.edit_set(id, s.made.to_json(), given->to_json());
-            s.made = *given;
+        const Result<Gradient> read = Gradient::parse(*response.setValue, "gradient");
+        const Gradient given = read.ok() ? finite(read.value()) : s.made;
+        if (!same(given, s.made)) {
+            ui.edit_set(id, widget::gradient_json(s.made), widget::gradient_json(given));
+            s.made = given;
             s.tracks = derive(s.made);
             out.changed = out.committed = true;
         }
@@ -464,7 +456,7 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
     root.kind = "gradientEditor";
     root.role = Role::Group;
     root.name = props.name;
-    root.value = s.made.to_json();
+    root.value = widget::gradient_json(s.made);
     widget::apply_common(root, props);
     root.input.set = true;
     root.layout.direction = Direction::Column;
@@ -553,12 +545,12 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
             color.layout.minWidth = 0.0f;
             const ColorFieldResult picked = color_field(ui, "color", color);
             if (picked.changed && !picked.cancelled) {
-                s.picked = true;
                 const std::array<Stops, 2> was = s.tracks;
                 Color& to = s.tracks[kColors][std::size_t(s.chosen[kColors])].value;
                 to = picked.value.with_alpha(to.a);
                 s.chosenColor = picked.value;
                 e.take(was);
+                s.picked = s.editing;  // too little to tell: there is no edit for the picker to end
             }
             // Only the edit that is the picker's: a press on a row has ended it and may have begun its own. Closed with
             // nothing new left of it (a colour chosen and chosen back), it ends all the same.

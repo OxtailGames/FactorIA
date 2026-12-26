@@ -14,6 +14,9 @@ using namespace toolui_test;
 namespace {
 
 // A colour field whose value the host keeps.
+// A colour brighter than white as an edit carries it.
+Json bright(double red, double green, double blue) { return Json{{"r", red}, {"g", green}, {"b", blue}, {"a", 1.0}}; }
+
 struct Tint {
     Color value{1.0f, 0.5f, 0.0f, 1.0f};
     ColorFieldProps props;
@@ -532,8 +535,8 @@ TEST_CASE("toolui: the edits of a colour carry it exactly, over 1 too, and are r
     edits(t.stage.ui);
     set_value(t.stage, "tint", Json("#102030"));
     const std::string told = edits(t.stage.ui);
-    CHECK(told.find("begin [4.0,0.5,0.0125,1.0]") == 0);
-    set_value(t.stage, "tint", Json::parse("[4.0, 0.5, 0.0125, 1.0]"));  // the undo of the host
+    CHECK(told.find("begin " + bright(4.0, 0.5, 0.0125).dump()) == 0);
+    set_value(t.stage, "tint", bright(4.0, 0.5, 0.0125));  // the undo of the host
     CHECK(t.value.r == doctest::Approx(first.r).epsilon(1e-4));
     CHECK(t.value.g == doctest::Approx(first.g).epsilon(1e-4));
     CHECK(t.value.b == doctest::Approx(first.b).epsilon(1e-4));
@@ -551,7 +554,7 @@ TEST_CASE("toolui: the edits of a colour carry it exactly, over 1 too, and are r
     set.type = EventType::SetValue;
     set.x = middle(w, "c").x;
     set.y = middle(w, "c").y;
-    set.value = Json::parse("[2.0, 0.5, 0.5, 1.0]");
+    set.value = bright(2.0, 0.5, 0.5);
     w.ui.feed(set);
     build();
     build();
@@ -560,7 +563,7 @@ TEST_CASE("toolui: the edits of a colour carry it exactly, over 1 too, and are r
     set.value = "#000000";
     w.ui.feed(set);
     build();
-    CHECK(edits(w.ui).find("begin [2.0,0.5,0.5,1.0]") == 0);
+    CHECK(edits(w.ui).find("begin " + bright(2.0, 0.5, 0.5).dump()) == 0);
 }
 
 TEST_CASE("toolui: Tab reaches the fields of the chosen stop of either row") {
@@ -661,12 +664,55 @@ TEST_CASE("toolui: another value of the host with the picker open is the one Esc
     t.value = {0.0f, 1.0f, 0.0f, 1.0f};  // another selection
     t.stage.frame();
     t.stage.frame();
-    CHECK(edits(t.stage.ui).find("cancel") == 0);
+    // It carries the new value: a host that applies what an edit says does not put the old one over it.
+    CHECK(edits(t.stage.ui) == "cancel [0.0,1.0,0.0,1.0]\n");
     CHECK(t.last.open);
     t.escape();
     CHECK(color_to_hex(t.value, false) == "#00ff00");
     CHECK(t.cancels == 0);
     CHECK(edits(t.stage.ui).empty());
+}
+
+TEST_CASE("toolui: a gradient changed by the host in the middle of an edit is not put back by it") {
+    Ramp r;
+    r.stage.click_on("ramp/stop/color");
+    r.stage.frame();
+    r.stage.focus("ramp/stop/color-picker/square");
+    r.press(UiKey::Left);
+    edits(r.stage.ui);
+    r.value = Gradient{{{0.0f, Color{0.0f, 0.0f, 1.0f, 1.0f}}, {1.0f, Color{0.0f, 1.0f, 0.0f, 1.0f}}}};
+    r.stage.frame();
+    const std::string told = edits(r.stage.ui);
+    CHECK(told.find("cancel [[0.0,[0.0,0.0,1.0,1.0]],[1.0,[0.0,1.0,0.0,1.0]]]") != std::string::npos);
+}
+
+TEST_CASE("toolui: a host that keeps a colour in 8 bits does not end the edit in course") {
+    Tint t;
+    t.open();
+    edits(t.stage.ui);
+    for (const float x : {0.31f, 0.47f, 0.583f}) {
+        t.press_at("square", x, 0.437f);
+        REQUIRE(parse_color(color_to_hex(t.value, true), t.value));
+        t.stage.frame();
+    }
+    CHECK(edits(t.stage.ui).find("cancel") == std::string::npos);
+    CHECK(t.last.open);
+}
+
+TEST_CASE("toolui: what the edit of a colour from data says can be written in its tree") {
+    for (const Json& value : {Json("#102030"), Json::parse("[0.1, 0.2, 0.3, 1.0]"), bright(2.0, 0.5, 0.5)}) {
+        Json tree = Json::parse(R"({"id": "c", "kind": "colorField", "name": "C", "props": {"hdr": true}})");
+        tree["props"]["value"] = value;
+        Window w;
+        w.build([&](Ui& ui) { build_from_data(ui, tree); });
+        CHECK(w.ui.errors().empty());
+        CHECK(w.at("c").value == (value.is_object() ? "#ff8080" : value.is_string() ? "#102030" : "#1a334d"));
+    }
+    Window w;
+    w.build([](Ui& ui) {
+        build_from_data(ui, Json::parse(R"({"id": "c", "kind": "colorField", "name": "C", "props": {"value": 3}})"));
+    });
+    CHECK(w.ui.errors().size() == 1);
 }
 
 TEST_CASE("toolui: a stop brighter than white keeps it, and hdr lets the others be") {
@@ -695,8 +741,10 @@ TEST_CASE("toolui: a stop brighter than white keeps it, and hdr lets the others 
         CHECK(value.keys[0].color.r < 3.0f);
         edits(stage.ui);
         press_outside(stage);
-        set_value(stage, "ramp", Json::parse("[[0, [3, 0, 0, 1]], [1, [0, 0, 1, 1]]]"));
+        set_value(stage, "ramp", Json::parse(R"([[0, {"r": 3, "g": 0, "b": 0, "a": 1}], [1, [0, 0, 1, 1]]])"));
         CHECK(value.keys[0].color.r == 3.0f);
+        set_value(stage, "ramp", Json::parse("[[0, [255, 0, 0, 255]], [1, [0, 0, 1, 1]]]"));  // as the engine reads it
+        CHECK(value.keys[0].color.r == 1.0f);
     }
 }
 

@@ -476,7 +476,9 @@ public:
     void edit_begin(std::string_view id, const Json& before);
     void edit_change(std::string_view id, const Json& value);
     void edit_commit(std::string_view id, const Json& value);
-    void edit_cancel(std::string_view id);
+    void edit_cancel(std::string_view id);  // carries the value before the edit, for the host to put back
+    // The host itself took another value in the middle of the edit: it carries `now`, so nothing goes back over it.
+    void edit_cancel(std::string_view id, const Json& now);
     void edit_set(std::string_view id, const Json& before, const Json& value);  // one step: begin and commit
     bool editing(std::string_view id) const;
     // Enter in a field: the event "submit" of a node from data (it is no step of an edit).

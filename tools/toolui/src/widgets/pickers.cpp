@@ -56,7 +56,7 @@ bool other_color(const Color& a, const Color& b) {
            std::abs(a.a - b.a) > 1e-5f;
 }
 
-// What the registry shows; the edits carry the exact colour (to_json), which 8 bits would not.
+// What the registry shows; the edits carry the exact colour (color_json), which 8 bits would not.
 Json color_value(const Color& c) { return Json(color_to_hex(c, c.a < 1.0f)); }
 
 struct Recent {
@@ -599,9 +599,9 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
     const auto change = [&](const Color& to) {
         out.changed = true;
         if (!props.reportsEdits) return;
-        if (!s.editing) ui.edit_begin(id, to_json(s.opened));
+        if (!s.editing) ui.edit_begin(id, widget::color_json(s.opened));
         s.editing = true;
-        ui.edit_change(id, to_json(to));
+        ui.edit_change(id, widget::color_json(to));
     };
     const auto close = [&](bool escaped) {
         s.open = s.dropping = s.hexError = false;
@@ -616,7 +616,7 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
         } else if (other) {
             out.committed = true;
             widget::remember_color(ui, s.made);
-            if (s.editing) ui.edit_commit(id, to_json(s.made));
+            if (s.editing) ui.edit_commit(id, widget::color_json(s.made));
         } else if (s.editing) {
             ui.edit_cancel(id);
         }
@@ -625,12 +625,12 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
 
     // Whether the host holds something else than it was last given. Asked before a dismissed picker closes, which
     // chooses what was done in it: a press outside may have brought both, and an Escape changes what was given.
-    const bool other = !s.seeded || !near_color(value, s.made);
+    const bool other = !s.seeded || !(near_color(value, s.made) || near_color(value, widget::in_bytes(s.made)));
     if (s.open && popup.dismissed) close(popup.escaped);
     if (other) {
         p.reseed(value);
         if (s.open) {  // another value while open (an undo, another selection): the edit was of the one before
-            if (s.editing) ui.edit_cancel(id);
+            if (s.editing) ui.edit_cancel(id, widget::color_json(value));
             s.editing = s.hexError = false;
             s.opened = value;
             s.drop.reset();
@@ -659,7 +659,7 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
         } else if (other_color(was, s.made)) {
             out.changed = out.committed = true;
             widget::remember_color(ui, s.made);
-            if (props.reportsEdits) ui.edit_set(id, to_json(was), to_json(s.made));
+            if (props.reportsEdits) ui.edit_set(id, widget::color_json(was), widget::color_json(s.made));
         }
     }
     if (s.drop && s.drop->done) {
@@ -755,16 +755,29 @@ Color finite_color(const Color& color) {
     return {finite_or_0(color.r), finite_or_0(color.g), finite_or_0(color.b), finite_or_0(color.a)};
 }
 
+Json color_json(const Color& color) {
+    const Json channels = to_json(color);
+    if (std::max({color.r, color.g, color.b, color.a}) <= 1.0f) return channels;
+    return Json{{"r", channels[0]}, {"g", channels[1]}, {"b", channels[2]}, {"a", channels[3]}};
+}
+
+Json gradient_json(const Gradient& gradient) {
+    Json out = Json::array();
+    for (const GradientKey& k : gradient.keys) out.push_back(Json::array({to_json(k.t), color_json(k.color)}));
+    return out;
+}
+
 bool color_of(const Json& value, Color& out) {
-    if (value.is_string()) return parse_color(value.get_ref<const std::string&>(), out);
-    if (!value.is_array() || value.size() < 3 || value.size() > 4) return false;
-    std::array<float, 4> channels{0.0f, 0.0f, 0.0f, 1.0f};
-    for (std::size_t i = 0; i < value.size(); ++i) {
-        if (!value[i].is_number()) return false;
-        channels[i] = float(std::clamp(value[i].get<double>(), 0.0, 1.0e6));
-    }
-    out = finite_color({channels[0], channels[1], channels[2], channels[3]});
+    Color read;
+    if (!json_to(value, read, nullptr)) return false;
+    const auto channel = [](float v) { return std::clamp(finite_or_0(v), 0.0f, 1.0e6f); };
+    out = {channel(read.r), channel(read.g), channel(read.b), channel(read.a)};
     return true;
+}
+
+Color in_bytes(const Color& color) {
+    const auto channel = [](float v) { return std::round(v * 255.0f) / 255.0f; };
+    return {channel(color.r), channel(color.g), channel(color.b), channel(color.a)};
 }
 
 void remember_color(Ui& ui, const Color& color) {
@@ -847,8 +860,9 @@ void declare_color_field(DataNode& node) {
     props.name = node.name;
     props.alpha = widget::bool_prop(node.props, "alpha", true);
     props.hdr = widget::bool_prop(node.props, "hdr", false);
-    const std::optional<HexColor> given = color_from_hex(widget::text_prop(node.props, "value"));
-    Color& kept = widget::data_value(node.ui, node.ui.child_id(node.key), given ? given->color : Color::white());
+    Color given = Color::white();
+    if (const auto it = node.props.find("value"); it != node.props.end()) widget::color_of(*it, given);
+    Color& kept = widget::data_value(node.ui, node.ui.child_id(node.key), given);
     props.value = kept;
     const ColorFieldResult result = color_field(node.ui, node.key, props);
     if (result.changed) kept = result.value;
@@ -874,11 +888,12 @@ void declare_gradient_editor(DataNode& node) {
 }  // namespace
 
 void register_pickers_kinds(KindTable& table) {
-    table.add(widget::widget_kind("colorField", Role::ComboBox, false,
-                                  {{"value", PropType::Color, 0, 0, "", "\"#FFFFFF\"", "The colour, in hex."},
-                                   {"alpha", PropType::Bool, 0, 0, "", "true", "false: it has no transparency."},
-                                   {"hdr", PropType::Bool, 0, 0, "", "false", "Brighter than white, in stops."}},
-                                  "A colour, with a picker that opens under it.", declare_color_field));
+    table.add(widget::widget_kind(
+        "colorField", Role::ComboBox, false,
+        {{"value", PropType::Color, 0, 0, "", "\"#FFFFFF\"", "The colour, in hex or as an edit reports it."},
+         {"alpha", PropType::Bool, 0, 0, "", "true", "false: it has no transparency."},
+         {"hdr", PropType::Bool, 0, 0, "", "false", "Brighter than white, in stops."}},
+        "A colour, with a picker that opens under it.", declare_color_field));
     table.add(widget::widget_kind(
         "gradientEditor", Role::Group, false,
         {{"value", PropType::Gradient, 0, 0, "", "black to white", "The keys, [[t, colour], ...], t from 0 to 1."},
