@@ -23,7 +23,7 @@ if (system) store.keep_windows();  // before load(): else the windows of the fil
 (void)store.load();
 
 ToolWindowsHooks hooks;
-hooks.setup = [&](Ui& ui) { ui.set_font(&font); };
+hooks.setup = [&](Ui& ui) { ui.set_font(font); };
 hooks.declare = [&](Ui& ui, std::uint32_t window) {
     DockProps props;
     props.window = window;
