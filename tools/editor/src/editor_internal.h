@@ -74,6 +74,7 @@
 #include "frame_policy.h"
 #include "frame_toolbar.h"
 #include "interface_settings.h"
+#include "quick_field.h"
 #include "frame_probe.h"
 #include "ai_chat.h"
 #include "ai_runs.h"
@@ -562,6 +563,16 @@ public:
     void apply_interface();
     void declare_interface_dialog();
     void open_interface_settings() { showInterface_ = true, wake_in(0.0, "panels"); }
+    // ---- The field at the bottom (quick_field_editor.cpp)
+    std::vector<toolui::menus::Item> quick_actions();
+    std::vector<QuickFixed> quick_fixed();
+    QuickFieldHost quick_host();
+    void quick_pick(const QuickPick& pick);
+    std::optional<QuickField> quick_;
+    QuickPick quickPick_;        // made while the frame is declared, done once it is
+    bool aiFocusInput_ = false;  // the AI Assistant's message box takes the keyboard
+    // What a double click on a file of the Project panel does. False: nothing opens a file of its kind.
+    bool open_project_file(const std::string& path, const std::string& type);
     // The row over the scene and the View button's list (view_button.cpp).
     void declare_view_header();
     void track_view_header();

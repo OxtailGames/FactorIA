@@ -404,6 +404,47 @@ void Editor::draw_sheet_preview(const std::string& path, const assets::Sheet& sh
     ImGui::EndChild();
 }
 
+bool Editor::open_project_file(const std::string& path, const std::string& type) {
+    const auto ends = [&path](std::string_view end) { return ends_with(path, end); };
+    if (type == "scene") {
+        if (has_unsaved_scene())
+            pendingScene_ = path;  // the "Unsaved changes" dialog asks first
+        else
+            open_scene(path);
+    } else if (ends(".image.json")) {
+        open_image_document(path);
+    } else if (ends(".svg")) {
+        open_vector_document(path);
+    } else if (ends(".song.json")) {
+        open_music_document(path);
+    } else if (ends(".sfx.json") || ends(".audio.json") || ends(".wav") || ends(".ogg")) {
+        open_sound_document(path);
+    } else if (type == "vfx") {
+        open_particle_document(path);
+    } else if (ends(".material.json") && graph_file_has_graph(projectDir_, path)) {
+        open_graph_document(path);
+    } else if (ends(".timeline.json")) {
+        open_timeline_document(path);
+    } else if (ends(".voxel.json")) {
+        open_voxel_document(path);
+    } else if (ends(".level.json")) {
+        open_level_document(path);
+    } else if (ends(".table.json")) {
+        open_table_document(path);
+    } else if (ends_with(to_lower(path), ".dialogue")) {
+        open_dialogue_document(path);
+    } else if (ends(".model.json")) {
+        open_model_document(path);
+    } else if (ends(".anim.json") && anim3d_file_is_3d(projectDir_, path)) {
+        open_anim3d_clip(path);
+    } else if (ends(".animgraph.json")) {
+        open_anim_graph(path, "");
+    } else {
+        return false;
+    }
+    return true;
+}
+
 void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningHit* hit) {
     ProjectBrowser& pb = projBrowser_;
     ImGui::PushID(f.path.c_str());
@@ -423,44 +464,7 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningH
         ImGui::TextDisabled("%s", f.type.c_str());
         ImGui::EndDragDropSource();
     }
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && f.type == "scene") {
-        if (has_unsaved_scene())
-            pendingScene_ = f.path;  // the "Unsaved changes" dialog asks first
-        else
-            open_scene(f.path);
-    }
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".image.json"))
-        open_image_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".svg"))
-        open_vector_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
-        (ends_with(f.path, ".sfx.json") || ends_with(f.path, ".audio.json") || ends_with(f.path, ".wav") ||
-         ends_with(f.path, ".ogg")))
-        open_sound_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".song.json"))
-        open_music_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && f.type == "vfx")
-        open_particle_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".material.json") &&
-        graph_file_has_graph(projectDir_, f.path))
-        open_graph_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".timeline.json"))
-        open_timeline_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".voxel.json"))
-        open_voxel_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".level.json"))
-        open_level_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".table.json"))
-        open_table_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(to_lower(f.path), ".dialogue"))
-        open_dialogue_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".model.json"))
-        open_model_document(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".anim.json") &&
-        anim3d_file_is_3d(projectDir_, f.path))
-        open_anim3d_clip(f.path);
-    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".animgraph.json"))
-        open_anim_graph(f.path, "");
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) open_project_file(f.path, f.type);
     const AssetRecipeStatus* recipe = recipe_of_file(pb.listing, f.path);
     if (hovered && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
         std::string made;

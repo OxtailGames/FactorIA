@@ -35,6 +35,7 @@ struct ListState {
     std::string query;
     std::string active;  // the key of the row that Enter chooses
     bool moved = false;  // the user chose it, by the arrows or the pointer, since the query changed
+    std::uint64_t reset = 0;  // SearchBoxProps::reset
     Vec2 pointer{-1.0f, -1.0f};
     std::uint64_t atOpen = 0;  // Ui::pointer_stirred() when it opened
     std::vector<Seen> seen;    // the first `shown` are those of the last build
@@ -745,6 +746,13 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     ListState& state = ui.state_while_declared<ListState>(id);
     const Response typedIn = ui.response(id);
     const bool inl = props.inlineResults;
+    const bool reset = state.reset != props.reset;
+    if (reset) {
+        state.reset = props.reset;
+        state.query.clear();
+        state.active.clear();
+        state.open = false;
+    }
     const bool dismissed = !inl && state.open && ui.response(popup).dismissed;
     const std::span<const SearchEntry> entries = props.entries;
     const std::span<const std::string> recent =
@@ -834,8 +842,9 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     field.layout = props.layout;
     const TextFieldResult typed = text_field(ui, key, field);
     static_cast<WidgetResult&>(out) = typed;
-    const bool changedQuery = out.chosen.empty() && typed.value != state.query;
-    if (out.chosen.empty()) state.query = typed.value;
+    // A field just emptied still says what it held until it takes the new value.
+    const bool changedQuery = !reset && out.chosen.empty() && typed.value != state.query;
+    if (!reset && out.chosen.empty()) state.query = typed.value;
 
     bool asked = typedIn.clicked();
     for (const FieldInput& input : typedIn.input)

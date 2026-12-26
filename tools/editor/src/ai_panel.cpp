@@ -2160,6 +2160,10 @@ void Editor::draw_ai_panel() {
 
     // Input.
     ImGui::BeginDisabled(isRunTab);
+    if (aiFocusInput_ && !isRunTab) {
+        ImGui::SetKeyboardFocusHere();  // asked from the field at the bottom: Enter here sends it
+        aiFocusInput_ = false;
+    }
     bool submit =
         ImGui::InputTextMultiline("##ai_input", &chat.input, ImVec2(-FLT_MIN, inputH),
                                   ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CtrlEnterForNewLine |

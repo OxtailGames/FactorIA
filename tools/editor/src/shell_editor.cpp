@@ -95,6 +95,7 @@ void Editor::build_shell() {
     for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
     apply_interface();
     shell_->set_view_header([this] { declare_view_header(); });
+    quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
         playFullWindow_ = s["playFullWindow"].get<bool>();
@@ -151,6 +152,9 @@ void Editor::drop_shell() {
     toolbar_ = {};
     viewItems_.clear();  // its words and actions are the dropped frame's
     viewItemsKey_ = 0;
+    quick_.reset();
+    quickPick_ = {};
+    aiFocusInput_ = false;
     interface_ = {};  // the next project says its own
     showInterface_ = false;
 }
@@ -271,7 +275,7 @@ void Editor::declare_status_bar() {
     toolui::NodeDesc row;
     row.kind = "status";
     row.layout.direction = toolui::Direction::Row;
-    row.layout.height = 24.0f;
+    row.layout.height = 30.0f;
     row.layout.shrink = 0.0f;
     row.layout.gap = toolui::Space::X16;
     row.layout.paddingX = toolui::Space::X8;
@@ -285,14 +289,22 @@ void Editor::declare_status_bar() {
         props.layout.shrink = shrink;
         toolui::label(ui, key, props);
     };
+    auto room = [&ui](const char* key) {
+        toolui::NodeDesc space;
+        space.layout.grow = 1.0f;
+        ui.open(key, space);
+        ui.close();
+    };
+    // The field has the middle; in a narrow window what counts least makes way for it.
+    const float wide = float(sapp_width()) / (dpi_ > 0 ? dpi_ : 1.0f);
     if (engine_) {
         scriptErrors_ = int(engine_->scripts().errors().size());  // read where they are: no command, no timer
         // While the game runs, the scene it is in (command_scene_path, without its copy).
         const std::string& shown =
             play_ != PlayState::Edit && !world().scene_path().empty() ? world().scene_path() : scenePath_;
         text("scene", barText_.scene(shown, scenePath_, has_unsaved_scene()), 1.0f);
-        text("fps", barText_.fps(fps_));
-        text("entities", barText_.entities(world().entity_count()));
+        if (wide >= 760.0f) text("fps", barText_.fps(fps_));
+        if (wide >= 900.0f) text("entities", barText_.entities(world().entity_count()));
         toolui::ButtonProps errors;
         errors.name = barText_.errors(scriptErrors_);
         errors.tooltip = "editor.scriptTip"_k;
@@ -303,12 +315,22 @@ void Editor::declare_status_bar() {
             focus_window("Console");
             wake_in(0.0, "panels");  // a closed Console is opened by the next frame
         }
+    }
+    room("before");
+    if (quick_) {
+        toolui::Layout field;
+        field.width = 440.0f;
+        field.minWidth = 200.0f;
+        quickPick_ = quick_->declare(ui, quick_host(), field);
+    }
+    room("after");
+    if (engine_) {
         if (play_ != PlayState::Edit)
             text("mode", play_ == PlayState::Playing ? barText_.playing() : barText_.paused());
-        if (Renderer* r = engine_->renderer(); r && r->target_width() > 0) {
+        if (Renderer* r = engine_->renderer(); r && r->target_width() > 0 && wide >= 900.0f) {
             text("view", barText_.view(int(r->target_width()), int(r->target_height()), vpScale_));
         }
-        if (play_ == PlayState::Playing) text("hint", barText_.report_hint(), 1.0f);
+        if (play_ == PlayState::Playing && wide >= 1200.0f) text("hint", barText_.report_hint(), 1.0f);
     }
     ui.close();
 }
@@ -480,6 +502,23 @@ bool Editor::route_event(const sapp_event& e) {
     if (!event) {
         ui::handle_event(&e);  // pasted text, dropped files, a resize: ImGui's side as before
         return true;
+    }
+    // Cmd/Ctrl+K: the field at the bottom, from wherever the keyboard is. Escape there gives it back.
+    if (e.type == SAPP_EVENTTYPE_KEY_DOWN && quick_ && !full_play()) {
+        const auto mods = e.modifiers & (SAPP_MODIFIER_SHIFT | SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT |
+                                         SAPP_MODIFIER_SUPER);
+        if (e.key_code == SAPP_KEYCODE_K && mods == (menu::kApple ? SAPP_MODIFIER_SUPER : SAPP_MODIFIER_CTRL) &&
+            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            ImGui::ClearActiveID();
+            quick_->focus();
+            wake_in(0.0, "ask");
+            return false;
+        }
+        if (e.key_code == SAPP_KEYCODE_ESCAPE && mods == 0 && quick_->focused(shell_->ui())) {
+            quick_->escape(shell_->ui());
+            wake_in(0.0, "ask");
+            return false;
+        }
     }
     PanelSide side;
     side.popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);

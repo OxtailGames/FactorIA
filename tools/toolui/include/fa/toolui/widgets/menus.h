@@ -161,6 +161,7 @@ struct SearchBoxProps {
     bool ranked = false;
     bool choosesDisabled = false;  // a row that is off can be chosen too: the host says why
     int visibleRows = 0;         // rows in sight at most, 0: 12
+    std::uint64_t reset = 0;     // another number empties what is typed and closes the results
 };
 struct SearchBoxResult : WidgetResult {
     std::string query;   // what is typed in it

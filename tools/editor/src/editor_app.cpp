@@ -2803,11 +2803,13 @@ void Editor::build_ui() {
         declare_interface_dialog();
         shell_->end(flags);
         stageShown_ = full;
+        quick_pick(std::exchange(quickPick_, {}));
         if (full != full_play())
             wake_in(0.0, "panels");  // Play or Stop was pressed: the next frame has the other shape
         for (const char* mode : {"select", "move", "rotate", "scale"})
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
         track_view_header();
+        at_track_node("ask:field", "editor/status/ask");
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
         for (const char* what : {"play", "pause", "stop"})

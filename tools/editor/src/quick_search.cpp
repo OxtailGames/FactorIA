@@ -102,15 +102,7 @@ void QuickSearch::change_file(const std::string& path, bool exists) {
         files_.at.emplace(path, files_.list.size());
         files_.list.push_back(quick_file(path));
     } else {
-        if (found == files_.at.end()) {
-            // A folder that went takes its files.
-            const std::string under = path + "/";
-            std::vector<std::string> gone;
-            for (const QuickFile& file : files_.list)
-                if (file.path.starts_with(under)) gone.push_back(file.path);
-            for (const std::string& each : gone) change_file(each, false);
-            return;
-        }
+        if (found == files_.at.end()) return;  // the watcher tells of each file, also of a folder's
         const std::size_t at = found->second;
         files_.at.erase(found);
         if (at + 1 != files_.list.size()) {
