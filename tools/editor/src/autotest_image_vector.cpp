@@ -495,8 +495,16 @@ void Editor::at_section_L3(AtScript& at) {
             image_.brush.color = Color{1, 0, 0, 1};
             image_.zoom = 16.0f;  // pixel-art zoom: the grid threshold is passed
         });
-        wait_until(
-            [this] { return at_visible("img:canvas") && at_visible("img:palette:1") && at_visible("img:frame:add"); });
+        // The panel alone over the dock, at the 1100x720 a canvas is worked at (the one-line toolbar is checked against it),
+        // whatever panels the sections before left beside the scene.
+        step(2, [this] {
+            shell_->layout().maximize("image");
+            shell_->test_size("image", fit_work_area(ImVec2(1100, 720)));
+        });
+        wait_until([this] {
+            return shell_->layout().maximized() && at_visible("img:canvas") && at_visible("img:palette:1") &&
+                   at_visible("img:frame:add");
+        });
         step(3, [this, current] {
             at_check(current(), "the pixel-art document is open");
             at_check(image_.gridDrawn, "at a high zoom the pixel grid is drawn");
@@ -665,7 +673,11 @@ void Editor::at_section_L3(AtScript& at) {
                 at_check(img->width >= 16 && img->height >= 16, "...at least the document's size");
             }
         });
-        step(2, [this] { showImage_ = false; });
+        step(2, [this] {
+            shell_->test_size("image", ImVec2());
+            shell_->layout().restore();
+            showImage_ = false;
+        });
     }
 }
 
@@ -871,6 +883,14 @@ void Editor::at_section_J2(AtScript& at) {
             return vector_.model && vector_.model->is_layer() && at_visible("vec:canvas") &&
                    at_visible("vec:tool:Ellipse");
         });
+        // A drag lands on whole pixels, so the canvas needs its room for the two radii to come out equal (a <circle>).
+        step(2, [this] {
+            shell_->layout().maximize("vector");
+            shell_->test_size("vector", fit_work_area(ImVec2(1120, 740)));
+        });
+        step(4, [] {});
+        wait_until([this] { return shell_->layout().maximized() && at_visible("vec:fit"); });
+        click_widget("vec:fit");
         step(3, [this, docPath] {
             VectorModel& m = *vector_.model;
             at_check(m.valid() && m.path() == docPath && m.layer_path() == "1",
@@ -888,9 +908,17 @@ void Editor::at_section_J2(AtScript& at) {
                      "...and it is in the image document's JSON, next to the rectangle with its id");
             at_check(undo_depth() == js->undo + 1, "...as one undo step");
         });
-        // the Image panel reads the document again on its own (every 20 frames)
+        // the Image panel reads the document again on its own (every 20 frames) once it is the tab in front
+        step(2, [this] {
+            shell_->layout().restore();
+            shell_->layout().activate("image");
+        });
         wait_until([this] { return image_.model && image_.model->json().dump().find("<circle") != std::string::npos; });
-        step(2, [this] { at_check(true, "the Image panel read the document again and has the new shape"); });
+        step(2, [this] {
+            at_check(true, "the Image panel read the document again and has the new shape");
+            shell_->layout().activate("vector");
+        });
+        wait_until([this] { return at_visible("vec:save"); });
         step(2, [this] { undo(); });
         step(4, [this, js, docPath, read_text] {
             at_check(vector_.model->scene().items.size() == 1, "Undo took the ellipse out of the layer");
@@ -913,6 +941,8 @@ void Editor::at_section_J2(AtScript& at) {
         step(2, [this] {
             FA_INFO("autotest", "vector panel: scene read {:.2f} ms, last picture {:.2f} ms",
                     vector_.model->last_scene_ms(), vector_.model->last_raster_ms());
+            shell_->test_size("vector", ImVec2());
+            shell_->layout().restore();
             showVector_ = false;
             showImage_ = false;
         });

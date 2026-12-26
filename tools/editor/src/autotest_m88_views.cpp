@@ -5,7 +5,6 @@
 // picture back. Pictures are compared over the viewport's rectangle, as a mean difference per channel (0..255).
 #include <algorithm>
 #include <cstdlib>
-#include <cstring>
 #include <memory>
 
 #include "autotest_common.h"
@@ -107,8 +106,8 @@ void Editor::at_section_V2(AtScript& at) {
         at_check(viewport_view_shown() == DebugView::Overdraw, "...and the viewport shows it while editing");
         at_check(engine_->renderer() && engine_->renderer()->debug_view() == DebugView::None,
                  "...but the renderer keeps no debug view between frames: only the editor's own frame draws it");
-        const char* ini = ImGui::SaveIniSettingsToMemory();
-        at_check(ini && std::strstr(ini, "ViewportView=overdraw"), "...and the layout file records the choice");
+        at_check(shell_->store().settings().value("viewportView", std::string()) == "overdraw",
+                 "...and the layout file records the choice");
     });
     capture_into(&Vs::over, vs, "captured the window with the overdraw view");
     snap("editor_viewport_view.png");

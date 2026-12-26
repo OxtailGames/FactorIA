@@ -1,8 +1,10 @@
 // Autotest section U2: the Timeline panel (docs/EDITOR.md, "Timeline panel"). Editor::at_section_U2(AtScript&) adds its steps to the
 // script, called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <utility>
 
 #include "autotest_common.h"
 #include "editor_internal.h"
@@ -77,10 +79,16 @@ void Editor::at_section_U2(AtScript& at) {
         u->undo = undo_depth();
     });
     wait_until([this] { return at_visible("tl:new"); });
-    // The panel starts docked next to Console, which on a small display (the macOS CI window is 1024x642) is too low for the rows and
-    // the strip below them: float it and give it the room a user would.
-    step(2, [this] { shell_->layout().maximize("timeline"); });
-    wait_until([this] { return at_visible("tl:new") && shell_->layout().maximized().has_value(); });
+    // The panel starts in the row under the scene, which on a small display (the macOS CI window is 1024x642) is too low for the
+    // rows and the strip below them: the row grows as a user would drag it, and the scene stays in sight above.
+    auto rowWas = std::make_shared<std::pair<std::uint32_t, float>>(0u, 0.0f);
+    step(2, [this, rowWas] {
+        if (const toolui::DockNode* group = shell_->layout().group_of("timeline")) {
+            *rowWas = {group->id, group->size};
+            shell_->layout().set_sizes({{group->id, 560.0f}});
+        }
+    });
+    wait_until([this] { return at_visible("tl:new"); });
     step(2, [this] {
         at_check(at_visible("tl:open"), "the Timeline panel has its file list and the New button");
         at_check(timeline_.doc == nullptr, "no timeline is open yet");
@@ -396,13 +404,13 @@ void Editor::at_section_U2(AtScript& at) {
         [this] { return timeline_.audio.running && !timeline_.audio.musicFile.empty() && timeline_.musicStarts >= 2; });
     step(3, [this] {
         at_check(timeline_.playing, "...and Play goes on, starting the music again");
-        if (ImGuiWindow* w = panel_window("Timeline")) ImGui::SetWindowCollapsed(w, true);
+        shell_->layout().activate("console");  // another tab of the row comes to the front
     });
     wait_until([this] { return !timeline_.playing && !timeline_.audio.running; });
     step(3, [this] {
         at_check(timeline_.audio.musicFile.empty() && !timeline_.preview,
-                 "a collapsed Timeline panel stops the preview and its music");
-        if (ImGuiWindow* w = panel_window("Timeline")) ImGui::SetWindowCollapsed(w, false);
+                 "a Timeline panel behind another tab stops the preview and its music");
+        shell_->layout().activate("timeline");
         timeline_unpose();
     });
     wait_until([this] { return at_visible("tl:play"); });
@@ -418,7 +426,8 @@ void Editor::at_section_U2(AtScript& at) {
         open_project(projectDir_);
     });
     wait_until([this] { return engine_ && pendingOpen_.empty() && !pendingWelcome_ && atReopenIn_ == 0; });
-    step(4, [this, ortho] {
+    step(4, [this, ortho, rowWas] {
+        if (rowWas->first) shell_->layout().set_sizes({{rowWas->first, rowWas->second}});
         at_check(!timeline_.posed && timeline_.saved.empty() && timeline_.path.empty() && timeline_.doc == nullptr,
                  "opening a project starts the Timeline panel over (nothing of the old world is kept)");
         at_check(!timeline_.preview && !timeline_.playing && !timeline_.audio.running, "...with no preview running");

@@ -389,7 +389,9 @@ void Editor::at_build_tools_script() {
             exportChecked_ = -100;
             atMods_ = 0;
             toasts_.clear();
-            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{900, 884});
+            // Over the Console, not the frame's status line: a pointer that comes back from the frame's own parts is new to the
+            // panels, and they take its first move as no move (no hover until the next one after keys were used).
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{900, 860});
             focus_window("Console");  // the tab in front where the Console is docked: the same in every section
         });
         step(2, [this, id, project_file, projectJson] {
