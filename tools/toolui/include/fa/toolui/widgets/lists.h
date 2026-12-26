@@ -1,4 +1,4 @@
-// Lists, trees, tables and grids of pictures (docs/design/TOOLUI_WIDGETS.md, "Lists, trees and tables"). Each shows a
+// Lists, trees, tables and grids of pictures (docs/design/TOOLUI_WIDGETS.md, "Views of many rows"). Each shows a
 // model it does not copy: it asks for the rows it needs, so 100,000 rows cost what the ones on screen cost. A row is
 // known by its key, never by its place: what is selected, open, being renamed or dragged stays when the model is
 // filtered, sorted or read again.
