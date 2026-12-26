@@ -176,12 +176,13 @@ the top of `rt_custom.hlsli`; what `surface()` may use is in docs/SHADERS.md ("`
   compiled when a pass first needs it (kept until the material reloads; in a window on a job, the hits showing the constants until it is
   ready, `Renderer::set_shader_compile_wait`) and shipped by an export of a project with `rayTracing` on. A
   snippet that cannot compile as one gets a single warning with its file and line, and the material keeps its constants.
-- **Cost.** Without `rayTracing` there is no buffer, pass or shader, and the export ships no `.rt` twin. With no custom material in the
-  scene the `_full` kernel runs as before. With one, each effect runs twice (trace, light) plus one dispatch per material
-  over the band's pixels, which returns at once for the ids that are not its own.
-  Measured on an Apple M5 at 1920x1080 with a mirror over about 40% of the view (wall time of a headless frame): 9.8 ms
-  with no custom material, 14 ms with one in the scene that no ray meets, 17.6 ms when about half of the mirror's rays
-  meet one.
+- **Cost.** Without `rayTracing` there is no buffer, pass or shader. With no custom material in the scene the `_full` kernel runs as
+  before. With one, each effect runs the `_custom` kernel over the image, then the material passes and the light of the records over the
+  listed pixels only, plus one group a band that empties the list. The `_custom` kernel is chosen by what the TLAS holds, seen or not: a
+  mirror may show what is behind the camera. Measured on an Apple M5 at 1920x1080 with a mirror over about 40% of the view (wall time of a
+  headless frame): 6.66 ms with no custom material, 7.20 ms with one in the scene that no ray meets, and about 2.4 ms more than with the
+  pass turned off when about half of the mirror's rays meet one. Most of the unmet cost is the `_custom` kernel itself (about 0.14 ms is
+  the group and the empty indirect passes of the bands).
 - **Limits.** Reflections (water's too) and per-pixel GI only: the path tracer, refraction and the GI probes light custom materials with
   their constants, and shadows and AO test the cutout as before. The vertex displacement is not in the hits, a custom `light()` does not
   run there, and Direct3D 12 does not load custom shaders.
