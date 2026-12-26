@@ -2351,6 +2351,8 @@ jobs:
       actions: write  # "Delete this ref's older ccaches"
     env:
       FA_FUZZ_SECONDS: '60'
+      # One per core: one after another, the targets no longer fitted in the job's time limit after a cold build (0.81).
+      FA_FUZZ_JOBS: '4'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
