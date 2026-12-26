@@ -10,8 +10,28 @@
 #include "fa/runtime/project.h"
 #include "fa/tooling/shaders.h"
 #include "fa/tooling/validate.h"
+#include "util.h"
 
 namespace fa::export_detail {
+
+namespace {
+
+// Why the exported game may trace rays, "" when nothing that ships can turn ray tracing on. With the project's setting off,
+// only the command render.ray_tracing turns it on (a graphics preset just caps it), so a script, scene, UI screen or data
+// file that names it counts, and so does a native plugin, which cannot be read. In doubt the answer is yes: the twins are
+// small text, and a game that turns ray tracing on without them shows its materials' constants.
+std::string ray_tracing_reason(const ExportAssets& ea, bool enabled) {
+    if (enabled) return "factoria.json render.rayTracing.enabled is true";
+    if (!ea.project.plugins.empty()) return "a native plugin can turn ray tracing on";
+    for (const std::string& f : ea.files) {
+        if (!f.ends_with(".js") && !f.ends_with(".mjs") && !f.ends_with(".json")) continue;
+        const auto text = read_file(ea.project.dir / fs::path_from_utf8(f));
+        if (text && text->find("ray_tracing") != std::string::npos) return f + " names ray_tracing";
+    }
+    return {};
+}
+
+}  // namespace
 
 Result<void> convert_shaders(ExportAssets& ea) {
     std::vector<std::string> materials;
@@ -25,9 +45,16 @@ Result<void> convert_shaders(ExportAssets& ea) {
     ShaderCompileOptions options;
     options.setup = ea.setup;
     options.dialects = *dialects;
-    // With ray tracing on in the project, each material's surface() also travels as the compute shader of a ray hit.
-    const auto settings = load_project(generic(ea.project.dir));
-    const bool rays = settings.ok() && settings->rayTracing.enabled;
+    // Where the exported game may trace rays, each material's surface() also travels as the compute shader of a ray hit.
+    const std::string& shipRays = ea.project.settings.rayTracingShaders;
+    std::string raysBecause;
+    if (shipRays == "on") {
+        raysBecause = "export.rayTracingShaders is \"on\"";
+    } else if (shipRays != "off") {
+        const auto settings = load_project(generic(ea.project.dir));
+        raysBecause = ray_tracing_reason(ea, settings.ok() && settings->rayTracing.enabled);
+    }
+    const bool rays = !raysBecause.empty();
     for (const std::string& path : materials) {
         auto compiled = compile_material(ea.project.dir.string(), path, options);
         if (!compiled.ok())
@@ -88,8 +115,12 @@ Result<void> convert_shaders(ExportAssets& ea) {
                     const std::string shipped = path + "." + slang + render::kRtCustomDialectSuffix + ".shader";
                     const stdfs::path source = ea.cacheDir / "shaders" / shipped;
                     std::string e;
-                    if (!write_file(source, twin.dump(), &e)) return err("export: " + e);
+                    const std::string text = twin.dump();
+                    if (!write_file(source, text, &e)) return err("export: " + e);
                     ea.replace("", shipped, source);
+                    ++ea.report.rayShaderFiles;
+                    ea.report.rayShaderBytes += text.size();
+                    ea.report.rayShadersBecause = raysBecause;
                 }
             }
         }

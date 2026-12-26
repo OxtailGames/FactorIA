@@ -518,14 +518,41 @@ TEST_CASE("real sokol-shdc: a project with ray tracing also ships each material'
         return out;
     };
 
-    // Ray tracing off (the default): the export of before.
+    // Ray tracing off (the default) and nothing that could turn it on: the export of before.
     auto off = export_project(o);
     REQUIRE_MESSAGE(off.ok(), (off.ok() ? "" : off.error().to_string()));
     CHECK(rt_twins().empty());
+    CHECK(off->rayShaderFiles == 0);
+    CHECK_FALSE(off->to_json().contains("rayShaders"));
 
     const stdfs::path file = stdfs::path(f.proj) / "factoria.json";
     auto project = parse_json(testing::read_all(file));
     REQUIRE(project.ok());
+    const auto export_with = [&](const Json& settings) {
+        testing::write_all(file, settings.dump(2));
+        auto r = export_project(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        return std::move(*r);
+    };
+
+    // Off in factoria.json, but a settings menu that ships can turn it on.
+    testing::write_all(stdfs::path(f.proj) / "scripts/options.js",
+                       "export const rays = (on) => fa.call(\"render.ray_tracing\", { enabled: on });\n");
+    const ExportReport menu = export_with(*project);
+    CHECK(rt_twins().size() == 2);
+    CHECK(menu.rayShaderFiles == 2);
+    CHECK(menu.rayShaderBytes > 1000);
+    CHECK(menu.rayShadersBecause == "scripts/options.js names ray_tracing");
+    CHECK(menu.to_json()["rayShaders"]["files"] == 2);
+    // The project can leave them out, or ask for them when nothing names ray tracing.
+    Json never = *project;
+    never["export"]["rayTracingShaders"] = "off";
+    CHECK(export_with(never).rayShaderFiles == 0);
+    CHECK(rt_twins().empty());
+    stdfs::remove(stdfs::path(f.proj) / "scripts/options.js");
+    Json always = *project;
+    always["export"]["rayTracingShaders"] = "on";
+    CHECK(export_with(always).rayShaderFiles == 2);
     (*project)["render"]["rayTracing"]["enabled"] = true;
     testing::write_all(file, project->dump(2));
     auto r = export_project(o);

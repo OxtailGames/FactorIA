@@ -1150,7 +1150,13 @@ Result<Json> Assets::read_material_twin(const std::string& materialPath, const s
 }
 
 Result<Json> Assets::rt_material_twin(const std::string& materialPath) {
-    return read_material_twin(materialPath, backend_dialect(gpu_.device().info()) + kRtCustomDialectSuffix);
+    auto twin = read_material_twin(materialPath, backend_dialect(gpu_.device().info()) + kRtCustomDialectSuffix);
+    // In an exported game the file is missing when the export could not tell that the game turns ray tracing on.
+    if (!twin.ok() && !shaderCompiler_)
+        return make_error(twin.error().message,
+                          "Export the game again with \"export\": {\"rayTracingShaders\": \"on\"} in factoria.json (or "
+                          "run it with `factoria run`, which compiles the shaders itself).");
+    return twin;
 }
 
 void Assets::build_material(MaterialAsset& m) {

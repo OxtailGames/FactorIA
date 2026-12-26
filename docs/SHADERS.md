@@ -525,7 +525,7 @@ many materials of a scene may have one. Only `mesh` materials: a `full` shader a
 | `lighting: "custom"` | `light()` and `ambient()` do not run: the hit is lit by the engine's standard lighting. Decals and the weather's wet and snowy look are not applied |
 | screen things: `gl_FragCoord`, scene colour and depth, other fragment built-ins | **not there**: the material gets one warning with its file and line and keeps its constants in hits |
 
-The path tracer, the refraction through glass, the GI probes and Direct3D 12 show custom materials with their constants. A rays' alpha test
+The path tracer, the refraction through glass, the GI probes and Direct3D 12 show custom materials with their constants. A ray's alpha test
 of a cutout reads the material's first texture, as before; shadows and ambient occlusion do not run `surface()`. `game.render_stats`
 counts `rtCustomMaterials`, `rtCustomMaterialsDropped` (over the limit) and `rtCustomMaterialsFailed` (cannot run there).
 
@@ -565,6 +565,11 @@ Every error says where, what is wrong and how to fix it.
 - **`factoria export`** compiles the platform's dialects and ships them next to the material as
   `materials/<name>.material.json.<dialect>.shader`; the `.glsl` snippet is not shipped and the game contains no compiler.
   A material that does not compile stops the export with the same errors. See [EXPORTING.md](EXPORTING.md).
+  For [ray hits](#surface-at-a-ray-hit) each `mesh` material also ships as `<name>.material.json.<dialect>.rt.shader`
+  (Metal and Vulkan) when `render.rayTracing.enabled` is true, or when something that ships can turn ray tracing on: a
+  `.js` or `.json` file that names `ray_tracing` (a settings menu, a scene, a UI screen) or a native plugin.
+  `"export": {"rayTracingShaders": "on"}` in factoria.json ships them regardless, `"off"` never (a game that traces rays
+  then shows those materials' constants at hits). The export's report gives their number and size (`rayShaders`).
 
 ## Worked examples
 
