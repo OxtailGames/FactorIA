@@ -86,15 +86,15 @@ void read_person_settings(const std::filesystem::path& file, InterfaceSettings& 
 }
 
 Result<void> write_person_settings(const std::filesystem::path& file, const InterfaceSettings& settings,
-                                   const InterfaceSettings* was) {
+                                   const InterfaceSettings* before) {
     const std::string path = fs::path_to_utf8(file);
     Json json = Json::object();
     std::error_code ec;
     if (std::filesystem::exists(file, ec))
         if (const Result<std::string> text = fs::read_text(path); text.ok())
             if (Json was = parse_json_lenient(*text); was.is_object()) json = std::move(was);
-    if (!was || was->theme != settings.theme) json["theme"] = theme_choice_name(settings.theme);
-    if (!was || was->scale != settings.scale) json["uiScale"] = settings.scale;
+    if (!before || before->theme != settings.theme) json["theme"] = theme_choice_name(settings.theme);
+    if (!before || before->scale != settings.scale) json["uiScale"] = settings.scale;
     std::filesystem::create_directories(file.parent_path(), ec);
     return fs::write_text(path, json.dump(2) + "\n");
 }
