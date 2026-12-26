@@ -1,0 +1,297 @@
+// The editor's frame: who gets an event while the tools' toolkit and the ImGui panels share the window
+// (frame_router.h), and the registry of panels with its first layout and the panels kept from before (shell.h).
+#include <doctest.h>
+
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "fa/core/fs.h"
+#include "fa/toolui/registry.h"
+#include "frame_router.h"
+#include "shell.h"
+
+namespace stdfs = std::filesystem;
+namespace toolui = fa::toolui;
+using fa::editor::FrameRouter;
+using fa::editor::PanelSide;
+using fa::editor::Routed;
+using toolui::InputEvent;
+using toolui::PointerButton;
+using toolui::UiKey;
+
+namespace {
+
+// A window of 800 x 600: a toolbar of the toolkit's (a button and a text field), a panel of ImGui's under it, and a
+// menu of the toolkit's that opens over the panel.
+struct FrameWindow {
+    toolui::Strings strings;
+    toolui::Ui ui{"editor", strings};
+    toolui::Theme theme = toolui::Theme::graphite();
+    FrameRouter router;
+    bool menu = false;
+
+    static toolui::NodeDesc control(toolui::Role role, const char* name, float width, float height) {
+        toolui::NodeDesc desc;
+        desc.role = role;
+        desc.name = toolui::literal_text(name);
+        desc.layout.width = width;
+        desc.layout.height = height;
+        desc.input.focus = true;
+        return desc;
+    }
+
+    void build() {
+        ui.begin({800, 600, 1.0f}, theme);
+        toolui::NodeDesc bar;
+        bar.layout.direction = toolui::Direction::Row;
+        bar.layout.height = 40.0f;
+        ui.open("bar", bar);
+        toolui::NodeDesc play = control(toolui::Role::Button, "Play", 100, 40);
+        play.kind = "button";
+        play.input.click = true;
+        ui.open("play", play);
+        ui.close();
+        toolui::NodeDesc field = control(toolui::Role::TextField, "Name", 200, 40);
+        field.kind = "field";
+        field.value = "";
+        field.input.text = field.input.drag = field.input.set = true;
+        ui.open("name", field);
+        ui.close();
+        ui.close();
+        toolui::NodeDesc panel = control(toolui::Role::None, "Inspector", 800, 500);
+        panel.kind = "panelArea";
+        panel.input.foreign = true;
+        ui.open("panel", panel);
+        ui.close();
+        if (menu) {
+            toolui::NodeDesc popup;
+            popup.kind = "menu";
+            popup.layout.width = 200.0f;
+            popup.layout.height = 100.0f;
+            toolui::Overlay where;
+            where.rect = fa::Rect{100.0f, 100.0f, 200.0f, 1.0f};
+            popup.overlay = where;
+            popup.input.dismiss = toolui::Dismiss::Swallow;
+            ui.open("menu", popup);
+            toolui::NodeDesc item = control(toolui::Role::Button, "Item", 200, 30);
+            item.kind = "button";
+            item.input.click = true;
+            ui.open("item", item);
+            ui.close();
+            ui.close();
+        }
+        ui.end();
+    }
+
+    fa::Vec2 middle(const char* id) {
+        const toolui::Node* node = ui.find(std::string("editor/") + id);
+        REQUIRE_MESSAGE(node != nullptr, "no node " << id);
+        return {node->rect.x + node->rect.w * 0.5f, node->rect.y + node->rect.h * 0.5f};
+    }
+    Routed move(fa::Vec2 at, const PanelSide& side = {}) {
+        return router.route(ui, InputEvent::move(at.x, at.y), side);
+    }
+    Routed down(fa::Vec2 at, const PanelSide& side = {}) {
+        return router.route(ui, InputEvent::down(at.x, at.y), side);
+    }
+    Routed up(fa::Vec2 at, const PanelSide& side = {}) {
+        return router.route(ui, InputEvent::up(at.x, at.y), side);
+    }
+    Routed key(UiKey k, std::uint8_t modifiers = 0, const PanelSide& side = {}) {
+        return router.route(ui, InputEvent::key_down(k, modifiers), side);
+    }
+    bool clicked(const char* id) {
+        const bool out = ui.response(std::string("editor/") + id).clicks > 0;
+        build();
+        return out;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("the frame's router: a press over an ImGui popup is ImGui's, and a menu of the toolkit's is not") {
+    FrameWindow w;
+    w.build();
+    const fa::Vec2 play = w.middle("bar/play");
+    PanelSide popup;
+    popup.popupOpen = true;
+    // An ImGui popup is open: the click that closes it presses nothing of the toolbar's.
+    CHECK(w.move(play, popup).toPanels);
+    CHECK(w.down(play, popup).toPanels);
+    CHECK(w.router.panels_hold());
+    CHECK(w.up(play, popup).toPanels);
+    CHECK_FALSE(w.router.panels_hold());
+    CHECK_FALSE(w.clicked("bar/play"));
+    // Without it the same click is the toolkit's, and ImGui is told the pointer left.
+    const Routed over = w.move(play);
+    CHECK_FALSE(over.toPanels);
+    CHECK(over.leavePanels);
+    CHECK_FALSE(w.down(play).toPanels);
+    CHECK_FALSE(w.up(play).toPanels);
+    CHECK(w.clicked("bar/play"));
+}
+
+TEST_CASE("the frame's router: a toolkit menu over an old panel takes the pointer") {
+    FrameWindow w;
+    w.menu = true;
+    w.build();
+    w.build();  // the overlay is placed against what the build before measured
+    const fa::Vec2 item = w.middle("menu/item");
+    // ImGui has a window there (the panel under the menu): the menu is drawn above it, so the menu has the pointer.
+    PanelSide under;
+    under.over = true;
+    CHECK(w.move(item, under).leavePanels);
+    CHECK_FALSE(w.down(item, under).toPanels);
+    CHECK_FALSE(w.up(item, under).toPanels);
+    CHECK(w.clicked("menu/item"));
+    // The wheel over the menu does not scroll the panel under it.
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::wheel(item.x, item.y, 0, 1), under).toPanels);
+}
+
+TEST_CASE("the frame's router: a drag stays with the side it started on") {
+    FrameWindow w;
+    w.build();
+    const fa::Vec2 panel = w.middle("panel"), play = w.middle("bar/play");
+    w.move(panel);
+    CHECK(w.down(panel).toPanels);
+    // Out of the panel, over the toolbar, with the button held: still ImGui's, and nothing of the toolbar reacts.
+    CHECK(w.move(play).toPanels);
+    CHECK_FALSE(w.ui.response("editor/bar/play").hovered);
+    CHECK(w.up(play).toPanels);
+    CHECK_FALSE(w.clicked("bar/play"));
+    // And the other way: a press on the toolbar that is let go over the panel.
+    w.move(play);
+    CHECK_FALSE(w.down(play).toPanels);
+    CHECK_FALSE(w.move(panel).toPanels);
+    CHECK_FALSE(w.up(panel).toPanels);
+    CHECK_FALSE(w.clicked("bar/play"));
+    // A release that never comes (the window lost the focus) leaves nothing held.
+    CHECK(w.down(panel).toPanels);
+    w.router.route(w.ui, InputEvent::window_focus(false), {});
+    CHECK_FALSE(w.router.panels_hold());
+}
+
+TEST_CASE("the frame's router: the keyboard moves between an ImGui text field and the toolkit's") {
+    FrameWindow w;
+    w.build();
+    const fa::Vec2 name = w.middle("bar/name"), panel = w.middle("panel");
+    PanelSide typing;
+    typing.textActive = true;
+    // Being typed in ImGui: every key is its own.
+    CHECK(w.key(UiKey::A, 0, typing).toPanels);
+    // A press on the toolkit's field: the ImGui field lets go.
+    w.move(name, typing);
+    const Routed press = w.down(name, typing);
+    CHECK_FALSE(press.toPanels);
+    CHECK(press.dropPanelFocus);
+    w.up(name, typing);
+    w.build();
+    CHECK_FALSE(w.key(UiKey::A).toPanels);
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::typed("a"), {}).toPanels);
+    // A release of a key always reaches ImGui, so none stays down there.
+    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::A), {}).toPanels);
+    // Back to the panel: its rectangle has the keyboard again, and keys and text go to ImGui.
+    w.move(panel);
+    CHECK(w.down(panel).toPanels);
+    w.up(panel);
+    w.build();
+    CHECK(w.key(UiKey::A).toPanels);
+    CHECK(w.router.route(w.ui, InputEvent::typed("a"), {}).toPanels);
+}
+
+TEST_CASE("the frame's router: the editor's shortcuts reach it past a focused button, not past a text field") {
+    FrameWindow w;
+    w.build();
+    const fa::Vec2 play = w.middle("bar/play"), name = w.middle("bar/name");
+#ifdef __APPLE__
+    const std::uint8_t mod = toolui::mods::kSuper;
+#else
+    const std::uint8_t mod = toolui::mods::kCtrl;
+#endif
+    w.move(play);
+    w.down(play);
+    w.up(play);
+    w.build();
+    CHECK(w.key(UiKey::S, mod).toPanels);  // Cmd or Ctrl+S saves
+    CHECK(w.key(UiKey::Z, mod).toPanels);
+    w.move(name);
+    w.down(name);
+    w.up(name);
+    w.build();
+    CHECK_FALSE(w.key(UiKey::A, mod).toPanels);  // select all, in the field
+    CHECK(w.key(UiKey::S, mod).toPanels);        // the field has no use for it
+}
+
+TEST_CASE("the editor's panels: the first start shows the scene and the right column") {
+    const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_first";
+    stdfs::remove_all(dir);
+    stdfs::create_directories(dir);
+    std::vector<std::size_t> closed;
+    fa::editor::Shell shell(dir / "layout.json", dir / "missing.ini",
+                            [&closed](std::size_t i) { closed.push_back(i); });
+    CHECK(shell.panels().all().size() == fa::editor::kShellPanels);
+    for (std::size_t i = 0; i < fa::editor::kShellPanels; ++i)
+        CHECK_MESSAGE(shell.layout().contains(fa::editor::shell_panels()[i].id) == (i <= 2),
+                      fa::editor::shell_panels()[i].id);
+
+    // What the code switches and what the dock shows are one.
+    std::array<bool, fa::editor::kShellPanels> on{};
+    std::array<bool*, fa::editor::kShellPanels> flags{};
+    for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+    on[0] = on[1] = on[2] = true;
+    shell.sync(flags);
+    const std::size_t console = fa::editor::shell_panel_index("console");
+    on[console] = true;
+    shell.sync(flags);
+    CHECK(shell.layout().contains("console"));
+    CHECK(shell.show_window("Console"));
+    on[console] = false;
+    shell.sync(flags);
+    CHECK_FALSE(shell.layout().contains("console"));
+    CHECK_FALSE(shell.show_window("Console"));  // showing is not opening
+    CHECK_FALSE(shell.layout().contains("console"));
+    // A panel the dock closed clears its flag; the scene never closes.
+    CHECK(shell.layout().close(shell.panels(), "hierarchy") == toolui::DockClose::Closed);
+    on[0] = false;
+    shell.sync(flags);
+    CHECK_FALSE(on[1]);
+    CHECK(on[0]);
+    CHECK(shell.layout().contains("viewport"));
+    stdfs::remove_all(dir);
+}
+
+TEST_CASE("the editor's panels: what was open in the ImGui editor is taken over once, and its file is left alone") {
+    const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_migration";
+    stdfs::remove_all(dir);
+    stdfs::create_directories(dir);
+    const std::size_t console = fa::editor::shell_panel_index("console");
+    const std::size_t vehicle = fa::editor::shell_panel_index("vehicle");
+    REQUIRE(vehicle == fa::editor::kShellPanels - 1);  // the last bit of the old mask
+    const unsigned long long mask = 1ull | (1ull << console) | (1ull << vehicle);
+    const std::string ini = "[FactorIAEditor][Panels]\nOpen=" + std::to_string(mask) + "\nDrawOnDemand=0\n";
+    {
+        std::ofstream out(dir / "old.ini", std::ios::binary);
+        out << ini;
+    }
+    {
+        fa::editor::Shell shell(dir / "layout.json", dir / "old.ini", {});
+        CHECK(shell.layout().contains("viewport"));
+        CHECK(shell.layout().contains("console"));
+        CHECK(shell.layout().contains("vehicle"));
+        CHECK_FALSE(shell.layout().contains("hierarchy"));
+        CHECK(shell.store().settings().value("drawOnDemand", true) == false);
+        CHECK(shell.layout().close(shell.panels(), "vehicle") == toolui::DockClose::Closed);
+        CHECK(shell.store().flush());
+    }
+    // The second start reads the layout file, not the ImGui one.
+    fa::editor::Shell again(dir / "layout.json", dir / "old.ini", {});
+    CHECK(again.layout().contains("console"));
+    CHECK_FALSE(again.layout().contains("vehicle"));
+    std::ifstream in(dir / "old.ini", std::ios::binary);
+    const std::string kept((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(kept == ini);
+    stdfs::remove_all(dir);
+}
