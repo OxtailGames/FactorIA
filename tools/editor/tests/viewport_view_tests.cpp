@@ -135,15 +135,12 @@ TEST_CASE("viewport view: a scope on a started renderer sets the view and gives 
 
 TEST_CASE("viewport view: View > Viewport view lists the renderer's views as radio items and a click chooses one") {
     Editor ed{EditorOptions{}};
-    auto find_submenu = [](const menu::MainMenu& m) -> const menu::Item* {
-        for (const menu::Item& top : m.items)
-            if (top.label == "View")
-                for (const menu::Item& i : top.children)
-                    if (i.label == "Viewport view") return &i;
+    const auto find_submenu = [&ed]() -> const menu::Item* {
+        for (const menu::Item& i : ed.view_items())
+            if (i.label == "Viewport view") return &i;
         return nullptr;
     };
-    const menu::MainMenu bar = ed.build_main_menu(false);
-    const menu::Item* sub = find_submenu(bar);
+    const menu::Item* sub = find_submenu();
     REQUIRE(sub);
     CHECK(sub->is_menu());
     CHECK(sub->atName == "menu:viewport-view");
@@ -165,8 +162,7 @@ TEST_CASE("viewport view: View > Viewport view lists the renderer's views as rad
     REQUIRE(overdraw);
     overdraw->action();
     CHECK(ed.viewportView_ == DebugView::Overdraw);
-    const menu::MainMenu after = ed.build_main_menu(false);
-    const menu::Item* sub2 = find_submenu(after);
+    const menu::Item* sub2 = find_submenu();
     REQUIRE(sub2);
     int checked2 = 0;
     for (const menu::Item& item : sub2->children)

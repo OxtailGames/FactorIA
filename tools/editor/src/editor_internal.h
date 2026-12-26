@@ -496,7 +496,6 @@ public:
     void view_camera_follow_scene();
     // True: the camera has the mouse. `over`: the mouse is on the picture even while a text field has the focus.
     bool view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over);
-    void view_camera_bar();
     void view_camera_set_free(bool on);
     void view_camera_begin_gesture(Renderer& r);
     void view_camera_preset(CameraPreset preset);
@@ -562,6 +561,18 @@ public:
     bool showInterface_ = false;    // the dialog of those settings is open
     void apply_interface();
     void declare_interface_dialog();
+    void open_interface_settings() { showInterface_ = true, wake_in(0.0, "panels"); }
+    // The row over the scene and the View button's list (view_button.cpp).
+    void declare_view_header();
+    void track_view_header();
+    const std::vector<toolui::menus::Item>& view_items();
+    bool view_scene_is_flat();  // scene_is_2d(), asked again only when the world changed
+    void at_track_menu(const std::vector<toolui::menus::Item>& items);
+    std::vector<toolui::menus::Item> viewItems_;
+    std::uint64_t viewItemsKey_ = 0;
+    std::array<std::uint64_t, 3> flatKey_{};
+    bool flat_ = true;
+    std::array<std::string, 3> viewIds_;  // the nodes of the row's camera, place and View buttons
     void open_panel(std::string_view id);  // opens it or brings it to the front
     // Play takes the whole window (the Play menu's switch): the scene and, over it, Pause and Stop.
     bool full_play() const { return shell_ && playFullWindow_ && play_ != PlayState::Edit; }

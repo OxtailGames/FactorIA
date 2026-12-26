@@ -94,6 +94,7 @@ void Editor::build_shell() {
     interface_ = read_interface_settings(s, wrong);
     for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
     apply_interface();
+    shell_->set_view_header([this] { declare_view_header(); });
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
         playFullWindow_ = s["playFullWindow"].get<bool>();
@@ -148,6 +149,8 @@ void Editor::drop_shell() {
     if (const Result<void> wrote = shell_->store().flush(); !wrote) FA_WARN("editor", "{}", wrote.error().message);
     shell_.reset();
     toolbar_ = {};
+    viewItems_.clear();  // its words and actions are the dropped frame's
+    viewItemsKey_ = 0;
     interface_ = {};  // the next project says its own
     showInterface_ = false;
 }

@@ -2742,6 +2742,7 @@ void Editor::build_ui() {
         // the key, and handling it here too would act twice.
         const bool ctrl = io.KeyCtrl && !nativeMenu_;
         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) save_focused_document();
+        if (ctrl && shell_ && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) open_interface_settings();
         if (ctrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)) undo();
         if ((ctrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) ||
             (ctrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)))
@@ -2806,6 +2807,7 @@ void Editor::build_ui() {
             wake_in(0.0, "panels");  // Play or Stop was pressed: the next frame has the other shape
         for (const char* mode : {"select", "move", "rotate", "scale"})
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
+        track_view_header();
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
         for (const char* what : {"play", "pause", "stop"})

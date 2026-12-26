@@ -373,7 +373,6 @@ void Editor::draw_viewport() {
         return;
     }
     const float tw = float(r->target_width()), th = float(r->target_height());
-    if (!stage) view_camera_bar();  // a row above the picture: on it, it would hide the game's HUD
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float scale = std::max(0.01f, std::min(avail.x / tw, avail.y / th));
     vpScale_ = scale;  // the status line says it
