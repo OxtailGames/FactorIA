@@ -689,9 +689,9 @@ Json KindTable::describe() const {
     return out;
 }
 
-bool DataNode::changed(DataSeen& seen, std::string_view name) const {
+bool DataNode::changed(DataSeen& seen, std::string_view prop) const {
     static const Json kNone;
-    const Json* found = member(props, name);
+    const Json* found = member(props, prop);
     const Json& value = found ? *found : kNone;
     const std::uint64_t texts = ui.strings().generation();
     bool same = seen.made && seen.texts == texts && seen.revision == revision;

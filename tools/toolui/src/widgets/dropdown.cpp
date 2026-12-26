@@ -315,8 +315,9 @@ std::vector<DropOption> options_from(const Json& list) {
 void declare_drop_down(DataNode& node) {
     DataOptions& held = node.ui.state_while_declared<DataOptions>(node.ui.child_id(node.key));
     if (node.changed(held.seen, "choices")) {
+        static const Json kNone = Json::array();
         const auto list = node.props.find("choices");
-        held.options = options_from(list != node.props.end() ? *list : Json::array());
+        held.options = options_from(list != node.props.end() ? *list : kNone);
         ++held.revision;
         node.ui.note_work(held.options.size());
     }

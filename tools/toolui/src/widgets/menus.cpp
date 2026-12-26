@@ -529,8 +529,8 @@ bool menu_heading_to(Vec2 from, Vec2 to, const Rect& submenu) {
 namespace {
 
 // popup_menu over items that whoever calls keeps: they are not copied.
-MenuResult popup_of(Ui& ui, std::string_view key, const std::vector<Item>& items, const Text& name, const Overlay& where,
-                    bool keyboard) {
+MenuResult popup_of(Ui& ui, std::string_view key, const std::vector<Item>& items, const Text& name,
+                    const Overlay& where, bool keyboard) {
     MenuResult out;
     const std::string root = ui.child_id(key);
     MenuState& state = ui.state_while_declared<MenuState>(root);

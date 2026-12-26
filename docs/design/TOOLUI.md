@@ -160,6 +160,12 @@ the tables. `generation()` changes with the language, so a window knows it has t
 
 `build_from_data(ui, tree)` declares the same nodes from JSON; the registry and the layout cannot tell them apart.
 
+A tree that is kept from one build to the next is given with a revision, `build_from_data(ui, tree, kinds, revision)`:
+a number that is another one whenever the content of the tree is. Its long lists (the options of a choice, the items of
+a menu) are then checked and read once, and not looked into until the number changes, so a build does not cost more for
+a longer list. Without one (0, the default, for a tree made on the spot) they are checked and compared at every build. A
+kind of one's own with a long list asks `DataNode::changed` before it reads it.
+
 ```json
 {"kind": "column", "id": "panel", "name": "Models", "props": {"gap": 8, "padding": 12}, "children": [
   {"kind": "text", "id": "title", "props": {"text": {"en": "Models", "es": "Modelos"}, "font": "title"}},

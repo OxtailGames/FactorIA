@@ -68,10 +68,10 @@ struct DataNode {
     std::size_t children = 0;
     std::function<void(std::size_t)> child;  // declares child i in the node that is open
     std::uint64_t revision = 0;              // of the tree (build_from_data); 0: it may differ at every build
-    // Whether what was made from the property `name` is to be made again: its value or the language of the window is
+    // Whether what was made from the property `prop` is to be made again: its value or the language of the window is
     // not what `seen` was last given. In a tree with a revision nothing is looked into until the revision changes; in
     // one without, the value is compared. A kind with a long list asks this before it reads it.
-    bool changed(DataSeen& seen, std::string_view name) const;
+    bool changed(DataSeen& seen, std::string_view prop) const;
     void all_children() const {
         for (std::size_t i = 0; i < children && !ui.full(); ++i) child(i);
     }
