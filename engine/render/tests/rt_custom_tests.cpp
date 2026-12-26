@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "fa/render/rt_custom.h"
+#include "gpu/recording_device.h"
 
 using namespace fa;
 using namespace fa::render;
@@ -35,4 +36,42 @@ TEST_CASE("rt custom: the parts of the hit buffer do not overlap") {
         CHECK(rows % 8 == 0);
         CHECK(rt_custom_hit_bytes(std::uint64_t(width) * rows) <= kRtCustomBandBytes + 4096);
     }
+}
+
+TEST_CASE("rt custom materials: an indirect dispatch takes its counts from a buffer made for it") {
+    gpu::RecordingDevice dev;
+    gpu::ShaderDesc shader;
+    shader.computeFunc.source = "cs";
+    shader.label = "indirect";
+    gpu::PipelineDesc desc;
+    desc.compute = true;
+    desc.shader = dev.make_shader(shader);
+    desc.label = "indirect";
+    const gpu::Pipeline pipeline = dev.make_pipeline(desc);
+    const auto buffer = [&](bool indirect) {
+        gpu::BufferDesc b;
+        b.size = 32;
+        b.usage.storageBuffer = true;
+        b.usage.indirect = indirect;
+        b.label = "counts";
+        return dev.make_buffer(b);
+    };
+    const gpu::Buffer counts = buffer(true), plain = buffer(false);
+    REQUIRE(dev.errors().empty());
+    const auto errors_of = [&](gpu::Buffer args, std::size_t offset) {
+        const std::size_t before = dev.errors().size();
+        gpu::CommandList& list = dev.begin_commands("indirect");
+        list.begin_compute_pass("indirect");
+        list.set_pipeline(pipeline);
+        list.dispatch_indirect(args, offset);
+        list.end_pass();
+        dev.submit(list);
+        dev.commit();
+        return dev.errors().size() - before;
+    };
+    CHECK(errors_of(counts, 0) == 0);
+    CHECK(errors_of(counts, 20) == 0);
+    CHECK(errors_of(counts, 24) == 1);  // two counts left
+    CHECK(errors_of(counts, 2) == 1);
+    CHECK(errors_of(plain, 0) == 1);
 }

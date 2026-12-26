@@ -174,7 +174,8 @@ the top of `rt_custom.hlsli`; what `surface()` may use is in docs/SHADERS.md ("`
   `{slot + 1, first row}`, then the material's param rows and, with `instanceParams`, its instance rows.
 - **The compute shader** (`shaders_generate_rt.cpp`): the twin `<material>.<dialect>.rt`, built from the same snippet as the mesh shader,
   compiled when a pass first needs it (kept until the material reloads; in a window on a job, the hits showing the constants until it is
-  ready, `Renderer::set_shader_compile_wait`) and shipped by an export of a project with `rayTracing` on. A
+  ready, `Renderer::set_shader_compile_wait`; a screenshot waits for it) and shipped by an export of a project that can turn ray tracing on
+  (`export.rayTracingShaders`: "auto" looks at the settings, the presets, the scripts, the data files and the plugins). A
   snippet that cannot compile as one gets a single warning with its file and line, and the material keeps its constants.
 - **Cost.** Without `rayTracing` there is no buffer, pass or shader. With no custom material in the scene the `_full` kernel runs as
   before. With one, each effect runs the `_custom` kernel over the image, then the material passes and the light of the records over the

@@ -119,11 +119,12 @@ void RtCustomMaterials::plan(std::vector<RtCustomUse>& uses, std::vector<float>&
         return std::tie(rank[a], groups[a].material->path) < std::tie(rank[b], groups[b].material->path);
     });
     had_.clear();
+    int waiting = 0;  // materials still compiling: each holds its place, so what ends first does not decide the passes
     std::unordered_map<std::size_t, std::uint32_t> rowsOf;  // by the hash of the overrides, within one group
     for (const std::size_t i : order) {
         const Group& g = groups[i];
         MaterialAsset& m = *g.material;
-        if (int(slots_.size()) >= maxPasses) {
+        if (int(slots_.size()) + waiting >= maxPasses) {
             // Known to have no pass to give: not counted as left out by the limit.
             const auto known = twins_.find(m.path);
             if (known == twins_.end() || known->second.generation != m.generation || known->second.ok) ++dropped_;
@@ -132,6 +133,10 @@ void RtCustomMaterials::plan(std::vector<RtCustomUse>& uses, std::vector<float>&
         const Twin& twin = twin_of(m, assets, gpu);
         if (!twin.ok) {
             failed_ += twin.broken ? 1 : 0;
+            if (twin.pending) {
+                ++waiting;
+                had_.insert({&m, g.textures});
+            }
             continue;
         }
         const int slot = int(slots_.size());

@@ -1300,6 +1300,9 @@ void SokolCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
     if (accelSkip_ || (tableWanted_ && !tableBound_)) return;  // as dispatch(), which says why
     // sokol_gfx has no indirect dispatch: encoded on its open compute encoder, after its pipeline and bindings.
     const auto it = device_.pipelineGroups_.find(pipelineId_);
+    if (sg_query_pipeline_state(sg_pipeline{pipelineId_}) != SG_RESOURCESTATE_VALID ||
+        sg_query_buffer_state(sg_buffer{args.id}) != SG_RESOURCESTATE_VALID)
+        return;  // sg_dispatch leaves these out too
     if (it != device_.pipelineGroups_.end()) metal_dispatch_indirect(args, offset, it->second.data());
 #else
     (void)args;

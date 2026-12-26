@@ -1011,6 +1011,7 @@ public:
     // them before the frame goes on, so pictures are whole (tests, headless runs); false, what the runtime sets for a
     // window, compiles them on a job and shows the materials' constants until then.
     void set_shader_compile_wait(bool wait);
+    bool shader_compile_wait() const;
     void clear_asset_cache();
     // GeometryCache: true (the default) makes a frame wait for the cache frame it shows, so pictures are exact (tests,
     // screenshots, capture, the editor). False, what the runtime sets for a game in a window, never waits: it shows the last

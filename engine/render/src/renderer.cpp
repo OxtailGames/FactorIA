@@ -1138,6 +1138,7 @@ std::string Renderer::shader_dialect() const {
 void Renderer::set_shader_compile_wait(bool wait) {
     if (impl_ && impl_->assets) impl_->assets->set_shader_compile_wait(wait);
 }
+bool Renderer::shader_compile_wait() const { return !impl_ || !impl_->assets || impl_->assets->shader_compile_wait(); }
 void Renderer::set_geometry_cache_wait(bool wait) {
     if (impl_ && impl_->assets) impl_->assets->set_geometry_cache_wait(wait);
 }

@@ -254,8 +254,12 @@ TEST_CASE("real sokol-shdc: rt custom materials: a surface() checker seen in a m
     set_floor(engine, "materials/checker.material.json");
     run(engine, "render.ray_tracing", {{"enabled", false}});
     const Image editedDirect = direct_view();
+    // As in a window, whose frames compile on a job: a picture that is asked for waits for the shader all the same.
+    engine.renderer()->set_shader_compile_wait(false);
     run(engine, "render.ray_tracing", {{"enabled", true}, {"reflections", true}, {"maxCustomMaterials", 8}});
     CHECK(compare(shot(engine), editedDirect).agreement > 0.9f);
+    CHECK_FALSE(engine.renderer()->shader_compile_wait());
+    engine.renderer()->set_shader_compile_wait(true);
 
     // A surface() that cannot run at a hit: its constants there, one warning with the author's file and line.
     run(engine, "render.ray_tracing", {{"maxCustomMaterials", 0}});

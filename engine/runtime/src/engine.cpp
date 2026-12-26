@@ -2867,6 +2867,13 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         bool before;
         ~CacheWaitGuard() { r.set_geometry_cache_wait(before); }
     } caches{*I.renderer, I.renderer->geometry_cache_wait()};
+    // The same for the shaders a frame makes on demand: a picture drawn here waits for them.
+    struct ShaderWaitGuard {
+        Renderer& r;
+        bool before;
+        ~ShaderWaitGuard() { r.set_shader_compile_wait(before); }
+    } shaders{*I.renderer, I.renderer->shader_compile_wait()};
+    if (!I.inFrame) I.renderer->set_shader_compile_wait(true);
     const bool cachesBehind = !I.inFrame && I.renderer->geometry_caches_behind();
     I.renderer->set_geometry_cache_wait(true);
     if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame

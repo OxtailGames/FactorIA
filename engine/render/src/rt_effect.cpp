@@ -598,12 +598,12 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         const std::uint32_t width = std::uint32_t(out->width), height = std::uint32_t(out->height);
         const std::uint32_t bandRows = rt_custom_band_rows(width, height);
         gpu::View customRows{}, customHits{};
-        if (customShader.id) {
+        if (customShader.id && gpuPtr->device().features().dispatchIndirect) {
             customRows = scene->custom_rows_view();
             if (customRows.id)
                 customHits = materials->hits(*gpuPtr, rt_custom_hit_bytes(std::uint64_t(width) * bandRows));
         }
-        const bool runsCustom = customHits.id != 0 && gpuPtr->device().features().dispatchIndirect;
+        const bool runsCustom = customHits.id != 0;
         const gpu::Pipeline pip = gpuPtr->compute_pipeline(runsCustom ? customShader : shader);
         if (gpuPtr->device().state(pip) != gpu::ResourceState::Valid) {
             note_failure(key, "the graphics driver refused the compute pipeline of the kernel " + name);

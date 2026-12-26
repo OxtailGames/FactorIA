@@ -1773,6 +1773,7 @@ public:
     // Whether rt_material_twin compiles before it returns (the default: headless runs and tests show the whole picture)
     // or on a job (a window: no frame waits for a shader compiler).
     void set_shader_compile_wait(bool wait) { shaderWait_ = wait; }
+    bool shader_compile_wait() const { return shaderWait_; }
     // The bytes of twin data the materials hold for their morph variants between draws (a few words per material: the twin text itself is
     // read again by morph_program, never kept). The tests of "no twin text stays in memory" read it.
     std::size_t morph_twin_bytes() const;
