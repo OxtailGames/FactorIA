@@ -339,7 +339,7 @@ void Editor::draw_modeler_new_tree(ModelerModel&) {
     ImGui::SetNextItemWidth(90);
     ImGui::InputInt("seed##mod_tree", &u.treeSeed, 0, 0);
     u.treeSeed = std::max(u.treeSeed, 0);
-    at_track("mod:tree:seed", canEdit);
+    at_track_number("mod:tree:seed", canEdit);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Picks the shapes: the same seed grows the same tree, another seed another one.");
     same_line_if_fits(ImGui::CalcTextSize("Dice").x + ImGui::GetStyle().FramePadding.x * 2);

@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/toolui/registry.h"
 
@@ -123,18 +126,33 @@ std::string shown_text(const std::string& text) {
     return valid_utf8(text.substr(0, end));
 }
 
-bool sends_a_message(std::string_view name) { return name == "ai:input" || name == "ask:field"; }
+// Fields whose Enter hands what they hold to an assistant.
+bool sends_a_message(std::string_view name) {
+    return name == "ai:input" || name == "ask:field" || name.starts_with("editor/status/ask");
+}
 
-// Why a node of the toolkit is only the person's, nullptr: anybody's. `alias`: the older name it answers to, or "".
-const char* person_for_node(const toolui::Node& node, std::string_view alias) {
-    if (!alias.empty())
-        if (const char* person = agent_needs_person(alias)) return person;
-    if (const char* person = agent_needs_person(node.id)) return person;
-    // The row of the bottom field that hands what was typed to the assistant.
-    if (node.id.find("/ask.results/") != std::string::npos && node.id.ends_with("o:ask"))
-        return "a message to an AI is sent by the person";
-    if (node.decor.skin == toolui::Skin::Danger) return "it destroys something";
-    return nullptr;
+bool pressable(toolui::Role role) {
+    using enum toolui::Role;
+    return role == Button || role == MenuItem || role == Link || role == Canvas;
+}
+
+AgentAccess node_access(const toolui::Node& node, std::string_view alias) {
+    return agent_node_access(node.id, alias, pressable(node.role), node.decor.skin == toolui::Skin::Danger);
+}
+
+// A node, or an item a node shows, by its id.
+AgentAccess id_access(const toolui::Ui& ui, const std::string& id, std::string_view alias) {
+    if (const toolui::Node* node = ui.find(id)) return node_access(*node, alias);
+    const Json item = toolui::registry_find(ui, id);
+    const std::string role = item.is_object() ? text_of(item, "role") : std::string();
+    return agent_node_access(id, alias, role == "button" || role == "menuItem" || role == "link", false);
+}
+
+bool is_png(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    char head[8] = {};
+    constexpr char kSignature[8] = {'\x89', 'P', 'N', 'G', '\r', '\n', '\x1a', '\n'};
+    return in.read(head, sizeof head) && std::equal(std::begin(head), std::end(head), std::begin(kSignature));
 }
 
 }  // namespace
@@ -156,6 +174,13 @@ struct AgentUi::Job {
     std::u32string chars;
     double deadline = 0.0, timeout = 0.0;  // seconds
     std::string path;                      // of the picture, resolved while the caller's set was in force
+    CapabilitySet caps;                    // the caller's
+    std::string run;                       // and its run, for the folder locks
+    std::function<bool()> cancelled;
+    bool down = false;       // the pointer was pressed and not yet released
+    std::size_t typed = 0;   // characters of `chars` already fed
+    bool cleared = false;    // the field was emptied
+    std::string dialogThen;  // the dialog open when the field was given the keyboard
 };
 
 struct AgentUi::Target {
@@ -242,17 +267,31 @@ Json AgentUi::invoke(const std::string& command, const Json& args) {
         job->kind = Job::Kind::Screenshot;
         if (!text_of(args, "panel").empty() && !text_of(args, "id").empty())
             throw bad("give \"panel\" or \"id\", not both", "Without either the whole window is taken.");
-        if (const std::string path = text_of(args, "path"); !path.empty())
-            job->path = resolve_caller_write_path(path, command);
+        if (const std::string path = text_of(args, "path"); !path.empty()) {
+            if (!lower(path).ends_with(".png")) throw bad("\"path\" must end in .png", "A PNG picture is written.");
+            (void)resolve_caller_write_path(path, command);  // writeProject
+            // Inside the project whatever else the caller may write.
+            const auto resolved = fs::resolve_for_write(path, fs::WriteRoot::Project, false);
+            if (!resolved) throw bad(resolved.error().message, resolved.error().hint);
+            std::error_code ec;
+            if (std::filesystem::exists(*resolved, ec) && !is_png(*resolved))
+                throw bad("\"path\" names a file that is not a PNG picture", "Give a name that is free.");
+            job->path = fs::path_to_utf8(*resolved);
+            if (const std::string held = host_.locked_for(host_.calling_run(), job->path); !held.empty())
+                throw CommandError("folder_locked", command + ": " + held, "Write it in another folder.");
+        }
     }
+    job->caps = caller_capabilities();
+    job->run = host_.calling_run();
     pending_ = std::move(job);
     return nullptr;
 }
 
-void AgentUi::launch(Reply reply, double now) {
+void AgentUi::launch(Reply reply, double now, std::function<bool()> cancelled) {
     if (!pending_) return;
     std::unique_ptr<Job> job = std::move(pending_);
     job->reply = std::move(reply);
+    job->cancelled = std::move(cancelled);
     job->born = job->seen = host_.frame();
     job->deadline = now + job->timeout;
     const bool acts = job->kind == Job::Kind::Press || job->kind == Job::Kind::Type || job->kind == Job::Kind::Set;
@@ -262,7 +301,33 @@ void AgentUi::launch(Reply reply, double now) {
         others_.push_back(std::move(job));
 }
 
+std::optional<CapabilitySet> AgentUi::acting_capabilities() const {
+    if (actions_.empty() || actions_.front()->done || actions_.front()->stage == 0) return std::nullopt;
+    return actions_.front()->caps;
+}
+
+void AgentUi::release(Job& job) {
+    if (!job.down) return;
+    job.down = false;
+    CommandCapabilityScope held(job.caps);
+    host_.pointer(AgentPointer::Up, job.at, job.secondary);
+}
+
+void AgentUi::reap() {
+    auto give_up = [&](Job& job) {
+        if (job.done || !job.cancelled || !job.cancelled()) return;
+        release(job);  // what was pressed is released
+        fail(job, "cancelled", job.command + ": the call was given up: nothing more of it was done", "");
+    };
+    for (const auto& job : actions_) give_up(*job);
+    for (const auto& job : others_) give_up(*job);
+    const auto answered = [](const std::unique_ptr<Job>& job) { return job->done; };
+    std::erase_if(actions_, answered);
+    std::erase_if(others_, answered);
+}
+
 void AgentUi::step(double now) {
+    reap();
     const std::uint64_t frame = host_.frame();
     for (std::size_t i = 0; i < others_.size();) {
         Job& job = *others_[i];
@@ -279,14 +344,16 @@ void AgentUi::step(double now) {
         Job& job = *actions_.front();
         if (frame > job.seen) {
             job.seen = frame;
+            CommandCapabilityScope held(job.caps);  // what an input does at once is held to the caller's set
             advance(job, now);
         }
-        if (job.done) actions_.pop_front();
+        if (job.done) release(job), actions_.pop_front();
     }
 }
 
 void AgentUi::abort(const std::string& why) {
     auto answer = [&](Job& job) {
+        release(job);
         if (!job.done) fail(job, "unavailable", job.command + " did not finish: " + why, "Repeat the call.");
     };
     for (auto& job : actions_) answer(*job);
@@ -426,9 +493,12 @@ Json AgentUi::list(const Json& args) const {
             const std::string_view older =
                 alias == aliasOf.end() ? std::string_view() : std::string_view(alias->second);
             if (!older.empty()) entry["alias"] = std::string(older);
-            if (const char* person = person_for_node(*row.node, older)) entry["needsPerson"] = person;
+            if (const AgentAccess access = node_access(*row.node, older); access.person)
+                entry["needsPerson"] = access.person;
         } else if (!row.item.empty()) {
             entry = toolui::registry_find(*ui, row.item);
+            if (const AgentAccess access = id_access(*ui, row.item, {}); access.person)
+                entry["needsPerson"] = access.person;
         } else {
             const auto& [legacy, widget] = *row.widget;
             entry = Json::object({{"id", legacy},
@@ -443,7 +513,11 @@ Json AgentUi::list(const Json& args) const {
             if (!host_.secret_widget(widget))
                 if (const std::optional<std::string> text = host_.keyboard_text(widget))
                     entry["value"] = shown_text(*text);
-            if (const char* person = agent_needs_person(legacy)) entry["needsPerson"] = person;
+            if (host_.secret_widget(widget))
+                entry["needsPerson"] = "a secret is typed by the person";
+            else if (const AgentAccess access = agent_access(legacy); access.person)
+                entry["needsPerson"] = access.person;
+            if (widget.takesText) entry["takesText"] = true;
         }
         out.push_back(std::move(entry));
     }
@@ -508,6 +582,133 @@ std::optional<bool> AgentUi::aim(Job& job, Vec2& at, const Target& target) {
     return true;
 }
 
+std::string AgentUi::refusal(const Job& job, const AgentAccess& access, std::string& code) const {
+    if (access.person) {
+        code = "needs_person";
+        return std::string("only the person at the editor does this: ") + access.person;
+    }
+    if (access.need != Capability::Read && !job.caps.has(access.need)) {
+        code = "capability_denied";
+        return std::string("it needs the capability '") + capability_name(access.need) +
+               "', which this caller is not granted: the person presses it";
+    }
+    return {};
+}
+
+AgentAccess AgentUi::access_of(const Target& target, const std::string& id) const {
+    if (target.widget) return agent_access(target.name);
+    std::string_view alias = id == target.nodeId ? std::string_view() : std::string_view(id);
+    if (alias.empty())
+        for (const auto& [legacy, node] : host_.node_aliases())
+            if (node == id) alias = legacy;
+    return id_access(*host_.window_ui(), target.nodeId, alias);
+}
+
+bool AgentUi::locked(Job& job) {
+    const std::string held = host_.locked_for(job.run, {});
+    if (held.empty()) return false;
+    fail(job, "folder_locked", job.command + ": " + held,
+         "Use the command that writes where you mean to (it is held to the folder, not the whole editor), or wait.");
+    return true;
+}
+
+// The press goes where the pointer is, not to a name: what is there is judged too.
+bool AgentUi::allowed_under(Job& job, const Target& target) {
+    const std::string head = job.command + ", '" + target.name.substr(0, 256) + "': ";
+    std::string code, there, why;
+    auto judge = [&](const std::string& name, const AgentAccess& access) {
+        if (!why.empty()) return;
+        why = refusal(job, access, code);
+        if (!why.empty()) there = name;
+    };
+    toolui::Ui* ui = host_.window_ui();
+    if (!target.widget) {
+        std::map<std::string_view, std::string_view> aliasOf;
+        for (const auto& [legacy, node] : host_.node_aliases()) aliasOf.emplace(node, legacy);
+        auto alias_of = [&](std::string_view node) {
+            const auto it = aliasOf.find(node);
+            return it == aliasOf.end() ? std::string_view() : it->second;
+        };
+        const toolui::NodeIndex hit = ui->target_at(job.at.x, job.at.y);
+        if (hit != toolui::kNoNode) {
+            const toolui::Node& node = ui->node(hit);
+            if (const toolui::NodeItems* held = ui->items(node.id))
+                if (const std::string item = held->at(job.at); !item.empty() && item != target.nodeId)
+                    judge(item, id_access(*ui, item, {}));
+            // Up to the target, or to what does not take a press.
+            for (toolui::NodeIndex i = hit; i != toolui::kNoNode; i = ui->node(i).parent) {
+                const toolui::Node& on = ui->node(i);
+                if (on.id == target.nodeId) break;
+                if (on.input.click) judge(std::string(on.id), node_access(on, alias_of(on.id)));
+            }
+        }
+    } else {
+        const PanelWidget& widget = *target.widget;
+        if (const std::string other = host_.other_under(widget); !other.empty()) {
+            code = "blocked";
+            why = "another control is at its middle and would take the press";
+            there = other;
+        }
+        const float area = widget.rect.w * widget.rect.h;
+        for (const auto& [name, at] : host_.panel_widgets()) {
+            if (&at == &widget || at.frame != host_.frame() || at.window != widget.window) continue;
+            const Rect& r = at.rect;
+            if (job.at.x < r.x || job.at.y < r.y || job.at.x >= r.x + r.w || job.at.y >= r.y + r.h) continue;
+            if (r.w * r.h <= area) judge(name, agent_access(name));
+        }
+    }
+    if (why.empty()) return true;
+    fail(job, code, head + "at its middle is '" + there.substr(0, 256) + "': " + why,
+         "Ask the person, or use the command that does what you mean.");
+    return false;
+}
+
+// One step of typing a frame, each after checking that the field still has the keyboard: what is typed lands nowhere
+// else. True: it answered.
+bool AgentUi::type_step(Job& job, const Target* target) {
+    if (!host_.input_drained()) {
+        if (++job.tries < kDrainFrames) return false;
+        fail(job, "failed", job.command + ": the window does not take its input", "Repeat the call.");
+        return true;
+    }
+    job.tries = 0;
+    const bool toClear = flag_of(job.args, "clear") && !job.cleared;
+    if (!toClear && job.typed >= job.chars.size()) {
+        host_.scroll_to("");
+        Json result = Json::object({{"ok", true}, {"id", text_of(job.args, "id")}});
+        if (Json open = dialog(); !open.is_null()) result["dialog"] = std::move(open);
+        finish(job, std::move(result));
+        return true;
+    }
+    toolui::Ui* ui = host_.window_ui();
+    const bool focus =
+        target && (target->widget ? host_.has_keyboard(*target->widget) : ui && ui->focus() == target->nodeId);
+    if (!focus || dialog().dump() != job.dialogThen) {
+        fail(job, "blocked",
+             job.command + ": " + (focus ? "a dialog opened or closed" : "the field lost the keyboard") + " after " +
+                 (job.cleared ? "it was emptied and " : "") + std::to_string(job.typed) + " of " +
+                 std::to_string(job.chars.size()) + " characters",
+             "Look at it with editor.ui.list before going on.");
+        return true;
+    }
+    if (locked(job)) return true;
+    if (toClear) {
+        if (job.stage == 10) {
+            host_.key(AgentKey::SelectAll);
+            job.stage = 11;
+        } else {
+            host_.key(AgentKey::Backspace);
+            job.cleared = true;
+        }
+    } else if (job.chars[job.typed] == U'\n') {
+        host_.key(AgentKey::Enter);
+        ++job.typed;
+    } else {
+        while (job.typed < job.chars.size() && job.chars[job.typed] != U'\n') host_.character(job.chars[job.typed++]);
+    }
+    return false;
+}
+
 bool AgentUi::advance(Job& job, double now) {
     switch (job.kind) {
         case Job::Kind::List: finish(job, list(job.args)); return true;
@@ -550,16 +751,17 @@ bool AgentUi::advance_action(Job& job) {
             return true;
         }
         const toolui::Node* node = !target->widget && ui ? ui->find(target->nodeId) : nullptr;
-        const char* person = agent_needs_person(id);
-        if (!person && !target->nodeId.empty()) person = agent_needs_person(target->nodeId);
-        if (!person && node) person = person_for_node(*node, {});
+        AgentAccess access = access_of(*target, id);
         const bool secret = target->widget ? host_.secret_widget(*target->widget) : node && node->secret;
-        if (!person && secret && job.kind != Job::Kind::Press) person = "a secret is typed by the person";
-        if (person) {
-            fail(job, "needs_person", head + "only the person at the editor does this: " + person,
-                 "Ask the person to do it (docs/editor/EDITOR_AGENT_INTERFACE.md lists what is theirs).");
+        if (!access.person && secret && job.kind != Job::Kind::Press) access.person = "a secret is typed by the person";
+        std::string code;
+        if (const std::string why = refusal(job, access, code); !why.empty()) {
+            fail(job, code, head + why,
+                 "Ask the person to do it (docs/editor/EDITOR_AGENT_INTERFACE.md says what is theirs and which commands "
+                 "do the same).");
             return true;
         }
+        if (locked(job)) return true;
         const bool enter = job.chars.find(U'\n') != std::u32string::npos;
         if (enter && !dialog().is_null()) {
             fail(job, "needs_person", head + "Enter would answer the open dialog",
@@ -571,7 +773,7 @@ bool AgentUi::advance_action(Job& job) {
                  "Leave \"\\n\" out.");
             return true;
         }
-    } else if (!target && job.stage < 3) {
+    } else if (!target && job.stage < 3 && !job.down) {
         fail(job, "not_found", head + "it left the screen before it could be pressed", "Repeat the call.");
         return true;
     }
@@ -595,6 +797,11 @@ bool AgentUi::advance_action(Job& job) {
             fail(job, "blocked", head + "the dialog '" + modal + "' is open", "Answer it or close it first.");
             return true;
         }
+        if (sends_a_message(target->nodeId)) {
+            fail(job, "invalid_argument", head + "it is typed into, not set", "Use editor.ui.type.");
+            return true;
+        }
+        if (locked(job)) return true;
         const Result<toolui::InputResult> set = toolui::registry_set(*ui, target->nodeId, job.args["value"]);
         if (!set) {
             if (job.tries++ < kFindFrames && toolui::registry_scroll_to(*ui, target->nodeId)) return false;
@@ -609,20 +816,23 @@ bool AgentUi::advance_action(Job& job) {
         if (!target) return false;
         return target->widget ? host_.has_keyboard(*target->widget) : ui && ui->focus() == target->nodeId;
     };
+    auto start_typing = [&] {
+        job.stage = 10;
+        job.tries = 0;
+        job.dialogThen = dialog().dump();
+        return false;
+    };
     switch (job.stage) {
         case 0:
             if (job.kind == Job::Kind::Type) {
-                if (!target->widget) {
-                    const toolui::Node* node = ui->find(target->nodeId);
-                    if (!node || !node->input.text) {
-                        fail(job, "invalid_argument", head + "it takes no text", "Type into a text field.");
-                        return true;
-                    }
+                const toolui::Node* node = target->widget || !ui ? nullptr : ui->find(target->nodeId);
+                if (target->widget ? !target->widget->takesText : !node || !node->input.text) {
+                    fail(job, "invalid_argument", head + "it takes no text",
+                         "Type into a field (\"takesText\" or the action \"type\" in the list). A widget of several "
+                         "numbers takes none: the command that sets what it edits does.");
+                    return true;
                 }
-                if (focused()) {
-                    job.stage = 10;
-                    return false;
-                }
+                if (focused()) return start_typing();
             }
             [[fallthrough]];
         case 1:
@@ -639,11 +849,15 @@ bool AgentUi::advance_action(Job& job) {
             job.stage = 2;
             [[fallthrough]];
         case 2:
+            // Right before the press: what is under the pointer now, and whether somebody took a folder meanwhile.
+            if (locked(job) || !allowed_under(job, *target)) return true;
             host_.pointer(AgentPointer::Down, job.at, job.secondary);
+            job.down = true;
             job.stage = 3;
             return false;
         case 3:
             host_.pointer(AgentPointer::Up, job.at, job.secondary);
+            job.down = false;
             if (++job.clicks < job.times) {
                 job.stage = 2;
                 return false;
@@ -656,10 +870,7 @@ bool AgentUi::advance_action(Job& job) {
                 finish(job, done_result());
                 return true;
             }
-            if (focused()) {
-                job.stage = 10;
-                return false;
-            }
+            if (focused()) return start_typing();
             if (++job.tries < kFocusFrames) return false;
             // A number that is dragged takes the keyboard on a double click.
             if (target && target->widget && job.times == 1) {
@@ -669,27 +880,11 @@ bool AgentUi::advance_action(Job& job) {
                 job.stage = 2;
                 return false;
             }
-            fail(job, "blocked", head + "it did not take the keyboard", "Is it a text or a number field?");
+            fail(job, "blocked", head + "it did not take the keyboard", "Look at it with editor.ui.list.");
             return true;
         case 10:
-            if (flag_of(job.args, "clear")) {
-                host_.key(AgentKey::SelectAll);
-                host_.key(AgentKey::Backspace);
-            }
-            job.stage = 11;
-            return false;
-        case 11:
-            for (const char32_t c : job.chars) {
-                if (c == U'\n')
-                    host_.key(AgentKey::Enter);
-                else
-                    host_.character(c);
-            }
-            job.stage = 12;
-            job.tries = 0;
-            return false;
-        default:
-            if (!host_.input_drained() && ++job.tries < kDrainFrames) return false;
+        case 11: return type_step(job, target ? &*target : nullptr);
+        default:  // a value was set
             finish(job, done_result());
             return true;
     }
@@ -798,6 +993,10 @@ bool AgentUi::advance_screenshot(Job& job) {
     }
     Json result = Json::object({{"width", picture.width}, {"height", picture.height}});
     if (!job.path.empty()) {
+        if (const std::string held = host_.locked_for(job.run, job.path); !held.empty()) {
+            fail(job, "folder_locked", job.command + ": " + held, "Write it in another folder.");
+            return true;
+        }
         if (const Result<void> saved = save_png(picture, job.path); !saved) {
             fail(job, "failed", job.command + ": " + saved.error().message, saved.error().hint);
             return true;
@@ -820,6 +1019,11 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
         info.summary = summary;
         info.description = description;
         info.inputSchema = Json::parse(schema);
+        // A picture writes a file when given a path: not read only, though reading is all it takes without one.
+        if (info.name == "editor.ui.screenshot") {
+            info.capabilities = CapabilitySet{Capability::Read};
+            info.capabilitiesDeclared = true;
+        }
         registry.add(info, [ui, command = std::string(name)](const Json& args) -> Json {
             if (!ui)
                 throw CommandError("unavailable", command + " works on an open editor window: there is none here.",
@@ -842,9 +1046,10 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
             "cursor":{"type":"string","description":"nextCursor of the answer before."}}})");
     add("editor.ui.press", false, "Press a button, tab, row or box of the editor, as a person's click.",
         "Sends real pointer events to the widget and returns {ok, id, dialog?} once they are taken. It scrolls to what "
-        "is out of sight, and refuses with the reason what is off, covered, behind a dialog or absent. It never "
-        "answers a question about a permission, money, sending, installing, deleting or discarding (needsPerson, "
-        "docs/editor/EDITOR_AGENT_INTERFACE.md). Example: editor.ui.press {\"id\":\"toolbar:panels\"}.",
+        "is out of sight, and refuses with the reason what is off, covered, behind a dialog or absent. It presses only "
+        "what is classified as an agent's: what grants, spends, sends, installs, deletes for good, discards or "
+        "overwrites is the person's (needsPerson), and so is a control nobody classified. Refused while another chat "
+        "holds a folder lock. Example: editor.ui.press {\"id\":\"toolbar:panels\"}.",
         R"({"type":"object","required":["id"],"properties":{
             "id":{"type":"string","description":"The id editor.ui.list gives."},
             "button":{"type":"string","enum":["primary","menu"],"description":"\"menu\": the context menu."},
@@ -874,9 +1079,10 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
             "value":{"description":"With state \"value\": what it must hold."},
             "dialog":{"type":"boolean","description":"Instead of id: until a dialog is (true) or is not (false) open."},
             "timeoutMs":{"type":"number","description":"Default 5000, up to 60000."}}})");
-    add("editor.ui.screenshot", true, "A picture of the editor's window, of one panel or of one widget.",
-        "At the window's logical size, secret fields painted over. Returns the image, or with \"path\" writes a PNG "
-        "in the project (needs writeProject). Example: editor.ui.screenshot {\"panel\":\"inspector\"}.",
+    add("editor.ui.screenshot", false, "A picture of the editor's window, of one panel or of one widget.",
+        "At the window's logical size, secret fields painted over. Returns the image, or with \"path\" writes a .png "
+        "inside the project (needs writeProject; held to the folder locks, never over a file that is not a PNG). "
+        "Example: editor.ui.screenshot {\"panel\":\"inspector\"}.",
         R"({"type":"object","properties":{
             "panel":{"type":"string","description":"A panel's id, as in the list."},
             "id":{"type":"string","description":"Or one widget."},
@@ -888,8 +1094,7 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
                                             {"editor.ui.press", act},
                                             {"editor.ui.type", act},
                                             {"editor.ui.set", act},
-                                            {"editor.ui.wait", look},
-                                            {"editor.ui.screenshot", look}});
+                                            {"editor.ui.wait", look}});
 }
 
 }  // namespace fa::editor

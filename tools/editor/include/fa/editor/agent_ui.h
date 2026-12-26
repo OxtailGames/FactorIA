@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/image.h"
 #include "fa/core/math.h"
@@ -34,6 +35,8 @@ struct PanelWidget {
     bool enabled = true;
     bool shown = false;  // its centre can be clicked: not scrolled out of its window
     std::uint64_t frame = 0;
+    bool takesText = false;  // text or a number can be typed into it: editor.ui.type touches nothing else
+    bool ownRect = false;    // the rectangle is its item's own, not one drawn inside another
 };
 
 enum class AgentPointer : std::uint8_t { Move, Down, Up };
@@ -57,6 +60,13 @@ public:
     virtual std::string panel_window_at(Vec2 at) const = 0;  // the panel's window over a point of the toolkit, ""
     virtual std::string covering(const PanelWidget& widget, Vec2 at) const = 0;  // what covers it there, ""
     virtual void scroll_to(const std::string& name) = 0;  // the next builds scroll it into view; "" stops
+    // After the pointer moved to `widget` and a frame was built: something else of the panels that is under it there
+    // and would take the press, "" for nothing.
+    virtual std::string other_under(const PanelWidget&) const { return {}; }
+    // Folder locks: the run (chat) of the call being made now ("" outside one), and why `run` may not write `file` (""
+    // for `file`: anything in the project) while another run holds a folder. "" when it may.
+    virtual std::string calling_run() const { return {}; }
+    virtual std::string locked_for(const std::string& /*run*/, const std::string& /*file*/) const { return {}; }
     virtual bool has_keyboard(const PanelWidget& widget) const = 0;
     // What a panel's text field holds while it has the keyboard: the only time the panel tells. Nothing otherwise, and
     // nothing of a password field.
@@ -74,10 +84,18 @@ public:
     virtual bool capture(Image& out) = 0;  // the frame just drawn
 };
 
-// Why a press on this widget (a name a panel records, or a node's id) is the person's alone; null when it is not.
-const char* agent_needs_person(std::string_view name);
-// The same table for tests: every pattern of it (a trailing '*' stands for any rest).
-std::vector<std::string> agent_needs_person_patterns();
+// Who may use a control, by the name a panel records it by, or a node's id (agent_ui_person.cpp).
+struct AgentAccess {
+    bool classified = false;       // some rule covers the name
+    const char* person = nullptr;  // why it is the person's alone; null: an agent's too
+    Capability need = Capability::Read;  // a capability the caller needs for it beyond those of the command
+};
+// A name no rule covers is the person's.
+AgentAccess agent_access(std::string_view name);
+// For a node of the toolkit or an item of one: `alias` is the older name it answers to ("" without), `pressable` a button,
+// menu item or link (those are the person's unless a rule says otherwise; fields, rows, tabs and the like are not) and
+// `danger` the look of what destroys.
+AgentAccess agent_node_access(std::string_view id, std::string_view alias, bool pressable, bool danger);
 
 class AgentUi {
 public:
@@ -89,7 +107,12 @@ public:
     // pending(). A command called any other way is refused with "unavailable".
     void accept(bool on);
     bool pending() const;
-    void launch(Reply reply, double now);
+    // `cancelled` (may be empty) turns true when the caller gave the call up (Stop): nothing more of it is fed.
+    void launch(Reply reply, double now, std::function<bool()> cancelled = {});
+    void reap();  // answers the calls given up, without waiting for a frame
+    // While a press, type or set is being fed: what its caller may do. The panels are built under it, so a command a
+    // click runs is held to the caller's set.
+    std::optional<CapabilitySet> acting_capabilities() const;
     // The handler of every editor.ui command.
     Json invoke(const std::string& command, const Json& args);
 
@@ -109,6 +132,13 @@ private:
     bool advance_wait(Job& job, double now);
     bool advance_screenshot(Job& job);
     std::optional<bool> aim(Job& job, Vec2& at, const Target& target);
+    // Why the caller may not use it now ("" when it may). The code of the refusal goes into `code`.
+    std::string refusal(const Job& job, const AgentAccess& access, std::string& code) const;
+    AgentAccess access_of(const Target& target, const std::string& id) const;
+    bool allowed_under(Job& job, const Target& target);  // what the press would land on
+    bool locked(Job& job);                               // another run holds a folder: answered
+    bool type_step(Job& job, const Target* target);
+    void release(Job& job);  // the button of the pointer goes up if this call left it down
     Json dialog() const;
     void finish(Job& job, Json result);
     void fail(Job& job, const std::string& code, const std::string& message, const std::string& hint);

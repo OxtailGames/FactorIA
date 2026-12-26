@@ -406,7 +406,7 @@ void Editor::draw_level_gen_panel() {
         ImGui::SetNextItemWidth(seedsCountW);
         if (ImGui::InputInt("seeds##seedscount", &review_.seedsCount))
             review_.seedsCount = std::clamp(review_.seedsCount, kReviewSeedsMin, kReviewSeedsMax);
-        at_track("levelgen:seeds-count");
+        at_track_number("levelgen:seeds-count");
         ImGui::SetItemTooltip("How many levels the sheet shows (%d to %d)", kReviewSeedsMin, kReviewSeedsMax);
     }
     if (regenerate) levelGen_.start(o, call);

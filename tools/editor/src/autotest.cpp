@@ -160,6 +160,11 @@ void Editor::at_track(const std::string& name, bool enabled) {
     agent_record(name, Vec2{a.x, a.y}, Vec2{b.x, b.y}, enabled, atWidgetShown_[name]);
 }
 
+void Editor::at_track_number(const std::string& name, bool enabled) {
+    at_track(name, enabled);
+    agent_record_number();
+}
+
 void Editor::at_track_at(const std::string& name, Vec2 centre, bool enabled) {
     if (!at_recording()) return;
     atWidgets_[name] = centre;

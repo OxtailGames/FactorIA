@@ -178,7 +178,7 @@ void Editor::draw_browser_action_popup() {
         if (f.loop) {
             ImGui::InputInt("Fewest loop frames", &f.minLoopFrames);
             f.minLoopFrames = std::clamp(f.minLoopFrames, 1, 256);
-            at_track("proj:act:minloop");
+            at_track_number("proj:act:minloop");
             ImGui::SetItemTooltip("The loop the search picks has at least this many frames.");
         }
         static const char* kBg[] = {"None (keep the picture)", "Auto (measure from the borders)", "A colour"};
@@ -220,11 +220,11 @@ void Editor::draw_browser_action_popup() {
         ImGui::SetItemTooltip("The new speed of every clip. 0 keeps the sheet's own.");
         ImGui::InputInt("Columns", &f.columns);
         f.columns = std::clamp(f.columns, 0, 1024);
-        at_track("proj:act:columns");
+        at_track_number("proj:act:columns");
         ImGui::SetItemTooltip("Only for a picture with no sheet entry: frames per row. 0 uses the sheet entry.");
         ImGui::InputInt("Rows", &f.rows);
         f.rows = std::clamp(f.rows, 0, 1024);
-        at_track("proj:act:rows");
+        at_track_number("proj:act:rows");
         ImGui::SetItemTooltip("Only for a picture with no sheet entry: number of rows. 0 uses the sheet entry.");
         ImGui::InputTextWithHint("Save as", "<name>_fixed.png", &f.out);
         at_track("proj:act:out");
@@ -239,7 +239,7 @@ void Editor::draw_browser_action_popup() {
         RetopoForm& f = a.retopo;
         ImGui::InputInt("Faces", &f.faces, 100, 1000);
         f.faces = std::clamp(f.faces, 4, 200000);
-        at_track("proj:act:faces");
+        at_track_number("proj:act:faces");
         ImGui::SetItemTooltip("Faces wanted, about: 2000 suits a prop, 8000 to 20000 a character.");
         static const char* kSym[] = {"none", "x", "y", "z"};
         static const char* kSymLabel[] = {"None", "Across X", "Across Y", "Across Z"};
@@ -285,11 +285,11 @@ void Editor::draw_browser_action_popup() {
         TraceForm& f = a.trace;
         ImGui::InputInt("Colours", &f.colours);
         f.colours = std::clamp(f.colours, 1, 64);
-        at_track("proj:act:colours");
+        at_track_number("proj:act:colours");
         ImGui::SetItemTooltip("How many colours the SVG keeps (1 to 64). A picture with fewer keeps its own.");
         ImGui::InputInt("Smallest region (px)", &f.minArea);
         f.minArea = std::clamp(f.minArea, 0, 100000);
-        at_track("proj:act:minarea");
+        at_track_number("proj:act:minarea");
         ImGui::SetItemTooltip(
             "Regions of fewer pixels than this are merged into their neighbour. For pixel art use 1.");
         ImGui::SameLine();

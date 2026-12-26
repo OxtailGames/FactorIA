@@ -162,6 +162,7 @@ CommandResult MainThreadQueue::call(const std::string& name, const Json& args, c
     const std::atomic<bool>* request = command_cancel_flag();
     auto fail = [&](const char* why) {
         abandoned->store(true);  // the main thread skips the job if it has not started it
+        app_wake("command");     // and drops at once one that answers over several frames
         CommandResult r;
         r.ok = false;
         r.error = Json::object({{"code", "unavailable"},
@@ -207,6 +208,7 @@ int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const
             continue;  // its run was stopped while it waited: nobody wants the answer
         current_ = j.promise;
         currentTag_ = j.tag;
+        currentAbandoned_ = j.abandoned;
         std::optional<CommandResult> r;
         {
             CommandContextScope context(
@@ -216,6 +218,7 @@ int MainThreadQueue::pump(const std::function<std::optional<CommandResult>(const
         const bool taken = !current_;
         current_.reset();
         currentTag_.clear();
+        currentAbandoned_.reset();
         if (!taken) j.promise->set_value(r ? std::move(*r) : CommandResult{});
         ++ran;
         if (taken) break;  // a sliced command owns the simulation until it finishes: the others wait their turn
@@ -1753,6 +1756,7 @@ void Editor::on_frame(double dt) {
     if (!playAfterOpen_.empty()) poll_play_after_open();
     dpi_ = sapp_dpi_scale() * float(interface_.scale);
     if (autotest_) autotest_pre_frame();
+    agent_reap();  // a stopped run types nothing more
     ai_settings_changed_elsewhere();
     if (engine_) {
         // The Win32 message loop only runs between frames: a long AI command inside this frame makes Windows treat the
@@ -1830,7 +1834,12 @@ void Editor::on_frame(double dt) {
     ++uiFrame_;
     free_retired_textures();
     const bool overView = vpHovered_;
-    build_ui();
+    {
+        // While an agent's press is being fed, what the panels run is held to that agent's capabilities.
+        std::optional<CommandCapabilityScope> held;
+        if (const std::optional<CapabilitySet> caps = agent_acting()) held.emplace(*caps);
+        build_ui();
+    }
     if (vpHovered_ != overView) scenePicture_.touch();  // what a tool shows under the pointer comes or goes
     if (shell_ && ui::painter()) {
         std::string error;

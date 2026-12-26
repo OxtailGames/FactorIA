@@ -165,6 +165,8 @@ public:
     std::shared_ptr<std::promise<CommandResult>> take_current() { return std::move(current_); }
     // Inside `run`: the tag the caller gave (the chat id of the run that made the call; "" for any other caller).
     const std::string& current_tag() const { return currentTag_; }
+    // Inside `run`: turns true when the caller gives the job up, also after take_current().
+    std::shared_ptr<std::atomic<bool>> current_abandoned() const { return currentAbandoned_; }
     void close();  // fails pending and future calls (editor shutting down / project switch)
     void reopen();
     std::size_t size();  // jobs waiting (a test and the autotest look at it)
@@ -183,6 +185,7 @@ private:
     std::deque<Job> jobs_;
     std::shared_ptr<std::promise<CommandResult>> current_;
     std::string currentTag_;
+    std::shared_ptr<std::atomic<bool>> currentAbandoned_;
     bool closed_ = false;
 };
 
@@ -2926,6 +2929,7 @@ public:
         atWidgetShown_;  // false when the widget was submitted but is scrolled out of its window
     // Both record a panel's widget by name, for the autotest and for editor.ui.* while a call is in flight.
     void at_track(const std::string& name, bool enabled = true);
+    void at_track_number(const std::string& name, bool enabled = true);  // of a group that takes a typed number
     void at_track_at(const std::string& name, Vec2 centre,
                      bool enabled = true);    // a point inside the last item (a part of it)
     Vec2 at_widget(const std::string& name);  // centre of a widget drawn in the last frames (fails the test otherwise)
@@ -3064,6 +3068,9 @@ public:
     bool agent_listening() const;
     bool at_recording() const { return autotest_ || agent_listening(); }  // the panels' widgets are being noted
     bool agent_wants_scroll(const std::string& name) const;
+    void agent_record_number();  // what was just recorded takes a typed number (a group, which ImGui does not say of)
+    std::optional<CapabilitySet> agent_acting() const;  // the caller's set while its press is being fed
+    void agent_reap();                                   // answers the calls given up
     void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown);  // logical units
     void agent_record_node(const std::string& name, const std::string& nodeId);
     void secret_item();  // after a password field: neither lists nor pictures show what it holds

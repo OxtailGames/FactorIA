@@ -260,6 +260,7 @@ public:
     bool release(const std::string& run, const std::string& folder);
     std::vector<std::string> held(const std::string& run) const;  // sorted
     std::string holder(const std::string& folder) const;          // "" = free
+    std::optional<FolderLockHit> held_by_other(const std::string& run) const;  // any folder another run holds
     void clear() { held_.clear(); }
 
 private:

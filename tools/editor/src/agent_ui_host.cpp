@@ -46,6 +46,7 @@ struct Editor::AgentSide final : AgentHost {
     };
     std::vector<Secret> secrets;
     std::string scrollTo;
+    std::string lastRecorded;
     AgentUi jobs;  // last: it answers nothing while it goes
 
     toolui::Ui* window_ui() override { return ed.shell_ ? &ed.shell_->ui() : nullptr; }
@@ -100,11 +101,30 @@ struct Editor::AgentSide final : AgentHost {
         return window_label(hovered->RootWindow);
     }
     void scroll_to(const std::string& name) override { scrollTo = name; }
+    std::string other_under(const PanelWidget& widget) const override {
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        // Only where the record is of an item itself; a rectangle drawn inside a canvas names no item of its own.
+        if (widget.item == 0 || !widget.ownRect || g.HoveredId == 0 || g.HoveredId == widget.item) return {};
+        return "a widget that records no name";
+    }
+    std::string calling_run() const override { return ed.queue_.current_tag(); }
+    std::string locked_for(const std::string& run, const std::string& file) const override {
+        std::optional<FolderLockHit> hit;
+        if (file.empty()) {
+            hit = ed.aiLocks_.held_by_other(run);
+        } else {
+            const std::string folder = lock_folder_of(project_relative(file, ed.projectDir_));
+            const std::string holder = ed.aiLocks_.holder(folder);
+            if (!holder.empty() && holder != run) hit = FolderLockHit{folder, holder};
+        }
+        if (!hit) return {};
+        const AiChat* chat = ed.chat_.find(hit->holder);
+        return folder_lock_message(chat ? chat->title : std::string(), hit->folder, "editor.ui");
+    }
     bool has_keyboard(const PanelWidget& widget) const override {
         const ImGuiContext& g = *ImGui::GetCurrentContext();
-        if (g.ActiveId == 0 || !ImGui::GetInputTextState(g.ActiveId)) return false;
-        if (widget.item != 0) return g.ActiveId == widget.item;
-        return g.ActiveIdWindow && g.ActiveIdWindow->RootWindow->ID == widget.window;
+        // A group (a field with step buttons) takes the id of what is active inside it, so no other field passes for it.
+        return widget.item != 0 && g.ActiveId == widget.item && ImGui::GetInputTextState(g.ActiveId);
     }
 
     std::optional<std::string> keyboard_text(const PanelWidget& widget) const override {
@@ -161,6 +181,7 @@ struct Editor::AgentSide final : AgentHost {
     void record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown) {
         const ImGuiContext& g = *ImGui::GetCurrentContext();
         const ImGuiWindow* window = g.CurrentWindow;
+        lastRecorded = name;
         PanelWidget& out = widgets[name];
         const float s = ed.dpi_;
         out.rect = {min.x * s, min.y * s, (max.x - min.x) * s, (max.y - min.y) * s};
@@ -173,6 +194,9 @@ struct Editor::AgentSide final : AgentHost {
         out.enabled = enabled;
         out.shown = shown;
         out.frame = ed.uiFrame_;
+        const ImRect& last = g.LastItemData.Rect;
+        out.ownRect = last.Min.x == min.x && last.Min.y == min.y && last.Max.x == max.x && last.Max.y == max.y;
+        out.takesText = out.ownRect && (g.LastItemData.ItemFlags & ImGuiItemFlags_Inputable) != 0;
     }
 };
 
@@ -187,6 +211,20 @@ bool Editor::agent_wants_scroll(const std::string& name) const { return agent_ &
 
 void Editor::agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown) {
     if (agent_listening()) agent_->record(name, min, max, enabled, shown);
+}
+
+void Editor::agent_record_number() {
+    if (!agent_listening()) return;
+    for (auto& [name, widget] : agent_->widgets)
+        if (name == agent_->lastRecorded && widget.frame == uiFrame_) widget.takesText = true;
+}
+
+std::optional<CapabilitySet> Editor::agent_acting() const {
+    return agent_ ? agent_->jobs.acting_capabilities() : std::nullopt;
+}
+
+void Editor::agent_reap() {
+    if (agent_) agent_->jobs.reap();
 }
 
 void Editor::agent_record_node(const std::string& name, const std::string& nodeId) {
@@ -206,13 +244,14 @@ void Editor::secret_item() {
 
 // An editor.ui.* call from the queue: what it answers comes after later frames, so the queue's promise is kept.
 std::optional<CommandResult> Editor::agent_run(const std::string& name, const Json& args) {
+    const std::shared_ptr<std::atomic<bool>> abandoned = queue_.current_abandoned();
     agent_->jobs.accept(true);
     CommandResult r = engine_->commands().call(name, args);
     agent_->jobs.accept(false);
     if (!r.ok || !agent_->jobs.pending()) return r;
     agent_->jobs.launch(
         [promise = queue_.take_current()](CommandResult result) { promise->set_value(std::move(result)); },
-        seconds_now());
+        seconds_now(), [abandoned] { return abandoned && abandoned->load(); });
     return std::nullopt;
 }
 

@@ -5,6 +5,8 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <random>
+#include <regex>
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
@@ -27,6 +29,7 @@ struct Legacy {
     bool enabled = true, shown = true, field = false, secret = false;
     std::string text = {};
     std::string panel = "inspector";
+    bool number = false;  // takes a typed number without being a text field
 };
 
 struct FakeHost final : AgentHost {
@@ -43,8 +46,11 @@ struct FakeHost final : AgentHost {
     std::uint32_t keyboard = 0;  // the item that has it, 0: none
     bool selected = false;
     std::vector<std::string> pressed;  // the panels' widgets, in order
-    int secondaryPresses = 0, prepared = 0;
+    int secondaryPresses = 0, prepared = 0, downs = 0, ups = 0;
     Vec2 at{};
+    std::string lockHolder, lockedFolder, run = "chat-a", otherUnder;
+    std::function<void(AgentPointer)> onPointer;  // what a press sets going in the window
+    std::function<void()> onKey;
 
     void next_frame() {
         ++frames;
@@ -54,7 +60,8 @@ struct FakeHost final : AgentHost {
         widgets.clear();
         for (const Legacy& l : panels) {
             const bool shown = l.shown || (scrollingWorks && scrollTo == l.name);
-            widgets[l.name] = PanelWidget{l.panel, l.rect, l.item, 1, l.enabled, shown, frames};
+            widgets[l.name] = PanelWidget{l.panel,   l.rect, l.item, 1,
+                                          l.enabled, shown,  frames, l.field || l.number};
         }
     }
 
@@ -78,6 +85,13 @@ struct FakeHost final : AgentHost {
     std::string panel_window_at(Vec2) const override { return windowAt; }
     std::string covering(const PanelWidget&, Vec2) const override { return coveredBy; }
     void scroll_to(const std::string& name) override { scrollTo = name; }
+    std::string other_under(const PanelWidget&) const override { return otherUnder; }
+    std::string calling_run() const override { return run; }
+    std::string locked_for(const std::string& caller, const std::string& file) const override {
+        if (lockHolder.empty() || caller == lockHolder) return {};
+        if (!file.empty() && file.find("/" + lockedFolder + "/") == std::string::npos) return {};
+        return "Chat \"" + lockHolder + "\" is writing in " + lockedFolder + "/ and holds its lock";
+    }
     bool has_keyboard(const PanelWidget& w) const override { return keyboard != 0 && keyboard == w.item; }
 
     std::optional<std::string> keyboard_text(const PanelWidget& w) const override {
@@ -88,12 +102,15 @@ struct FakeHost final : AgentHost {
 
     void pointer(AgentPointer type, Vec2 to, bool secondary) override {
         at = to;
+        if (onPointer) onPointer(type);
         const auto button = secondary ? toolui::PointerButton::Secondary : toolui::PointerButton::Primary;
         if (type == AgentPointer::Move) {
             ui.feed(toolui::InputEvent::move(to.x, to.y));
         } else if (type == AgentPointer::Down) {
+            ++downs;
             ui.feed(toolui::InputEvent::down(to.x, to.y, 0.0, button));
         } else {
+            ++ups;
             ui.feed(toolui::InputEvent::up(to.x, to.y, 0.0, button));
             keyboard = 0;
             for (const Legacy& l : panels)
@@ -110,6 +127,7 @@ struct FakeHost final : AgentHost {
         return nullptr;
     }
     void key(AgentKey which) override {
+        if (onKey) onKey();
         if (Legacy* l = typing()) {
             if (which == AgentKey::SelectAll) selected = true;
             if (which == AgentKey::Backspace && selected) l->text.clear();
@@ -344,6 +362,7 @@ TEST_CASE("editor.ui: what only a person does is refused") {
                                         {.key = "cancel", .name = toolui::literal_text("Cancel"), .cancel = true}}});
         if (!r.chosen.empty()) chosen = r.chosen, open = false;
     };
+    e.host.aliases["toolbar:open"] = "editor/open";
     e.host.panels = {{.name = "trust:record", .rect = {400, 40, 50, 20}},
                      {.name = "aiset:project:replace-ok", .rect = {400, 70, 50, 20}},
                      {.name = "aiset:project:replace-cancel", .rect = {400, 100, 50, 20}}};
@@ -375,30 +394,6 @@ TEST_CASE("editor.ui: what only a person does is refused") {
     CHECK(chosen == "cancel");
 }
 
-TEST_CASE("editor.ui: every name that needs a person is a widget of the editor") {
-    std::string sources;
-    for (const auto& entry :
-         std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "tools/editor/src")) {
-        if (entry.path().extension() != ".cpp" || entry.path().filename() == "agent_ui_person.cpp") continue;
-        const std::u8string path = entry.path().generic_u8string();
-        const Result<std::string> text = fs::read_text(std::string(path.begin(), path.end()));
-        REQUIRE(text);
-        sources += text.value();
-    }
-    for (const std::string& pattern : agent_needs_person_patterns()) {
-        // A name the code builds from parts ("aiset:" + what) is there as its stem.
-        std::string stem = pattern.ends_with('*') ? pattern.substr(0, pattern.size() - 1) : pattern;
-        const bool whole = sources.find('"' + stem + '"') != std::string::npos;
-        const bool part = sources.find('"' + stem) != std::string::npos;
-        CHECK_MESSAGE((pattern.ends_with('*') ? part : whole), "no widget is named " << pattern);
-    }
-    CHECK(agent_needs_person("trust:record"));
-    CHECK(agent_needs_person("ai:roles:save"));
-    CHECK_FALSE(agent_needs_person("ai:roles:close"));
-    CHECK_FALSE(agent_needs_person("aiset:project:replace-cancel"));
-    CHECK_FALSE(agent_needs_person("insp:add"));
-}
-
 TEST_CASE("editor.ui.type: the field takes the keyboard and then the characters") {
     Editor_ e;
     std::string value = "old";
@@ -411,6 +406,7 @@ TEST_CASE("editor.ui.type: the field takes the keyboard and then the characters"
         toolui::text_field(ui, "pw", {.name = toolui::literal_text("Password"), .password = true});
         toolui::button(ui, "go", {.name = toolui::literal_text("Go")});
     };
+    e.host.aliases["toolbar:go"] = "editor/go";
     e.host.panels = {{.name = "insp:name", .rect = {400, 40, 100, 20}, .item = 3, .field = true, .text = "was"},
                      {.name = "aiset:key:x", .rect = {400, 70, 100, 20}, .item = 4, .field = true, .secret = true},
                      {.name = "ai:input", .rect = {400, 100, 100, 20}, .item = 5, .field = true},
@@ -446,7 +442,10 @@ TEST_CASE("editor.ui.type: the field takes the keyboard and then the characters"
     CHECK(has(e.refused("editor.ui.type", {{"id", "insp:name"}, {"text", "\n"}}), "answer the open dialog"));
     e.host.dialogName.clear();
     CHECK(has(e.refused("editor.ui.type", {{"id", "editor/go"}, {"text", "a"}}), "takes no text"));
-    CHECK(has(e.refused("editor.ui.type", {{"id", "insp:button"}, {"text", "a"}}), "did not take the keyboard"));
+    // What takes no text is not touched: no click at all.
+    const std::size_t before = e.host.pressed.size();
+    CHECK(has(e.refused("editor.ui.type", {{"id", "insp:button"}, {"text", "a"}}), "takes no text"));
+    CHECK(e.host.pressed.size() == before);
     CHECK(has(e.refused("editor.ui.type", {{"id", "insp:name"}, {"text", "a\tb"}}), "control character"));
     CHECK(has(e.refused("editor.ui.type", {{"id", "insp:name"}, {"text", std::string(5000, 'a')}}), "4096"));
     CHECK(has(e.refused("editor.ui.type", {{"id", "insp:name"}, {"text", ""}}), "nothing to type"));
@@ -589,4 +588,234 @@ TEST_CASE("editor.ui.list: a list of 100,000 rows answers from what is on screen
     CHECK(answer["total"].get<int>() > 5);
     MESSAGE("editor.ui.list over 100,000 rows: " << best << " ms");
     CHECK(best < 50.0);  // the budget is 2 ms (a Release build); this is a safety net for a loaded Debug one
+}
+
+TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
+    for (const char* name : {"insp:add", "insp:delete-component", "tree:delete me", "toolbar:panels", "a3:delete",
+                             "mod:paint:remove", "aiset:project:replace-cancel", "send:cancel", "ai:input",
+                             "menu:save", "img:layer:remove"}) {
+        CAPTURE(name);
+        CHECK_FALSE(agent_access(name).person);
+    }
+    // Nobody classified them, or a safe stem with a word that says what it does.
+    for (const char* name : {"brandnew:thing", "menu:brandnew", "toolbar:delete", "anim:upload", "gr:overwrite-all"}) {
+        CAPTURE(name);
+        CHECK(agent_access(name).person);
+        CHECK_FALSE(agent_access(name).classified);
+    }
+    for (const char* name :
+         {"share:settings:mode", "ai:lock:release:scenes", "ai:roles:save", "trust:record", "setup:install",
+          "update:now", "platform:keystore-choose", "platform:choose:icon", "export:android", "project:open",
+          "proj:delete-confirm", "gr:conflict:overwrite", "snd:family", "textmenu:Paste", "menu:check-updates",
+          "img:provider:key", "recipe:regenerate"}) {
+        CAPTURE(name);
+        CHECK(agent_access(name).person);
+        CHECK(agent_access(name).classified);
+    }
+    CHECK(agent_access("menu:draw-on-demand").need == Capability::WriteAnywhere);
+    CHECK(agent_node_access("editor/status/ask.results/ask", {}, false, false).person);
+    CHECK(agent_node_access("editor/status/ask.results/a:editor.quit", {}, false, false).person);
+    CHECK_FALSE(agent_node_access("editor/status/ask.results/o:scenes/main", {}, false, false).person);
+    CHECK(agent_node_access("editor/popup/thing", {}, true, false).person);  // a button nobody classified
+    CHECK_FALSE(agent_node_access("editor/popup/field", {}, false, false).person);
+    CHECK(agent_node_access("editor/toolbar/x", {}, true, true).person);  // painted as dangerous
+}
+
+TEST_CASE("editor.ui: every name a panel records is classified") {
+    // The names written in the sources; one built from parts is there by its stem. A new one goes into
+    // tools/editor/src/agent_ui_person.cpp, as an agent's or as the person's.
+    const std::regex call(R"re(\b(at_track(_at|_number|_menu)?|at_track_node)\(\s*"([^"]*)"\s*(\+)?)re");
+    const std::regex menu(R"re("((menu|viewport):[^"]*)")re");
+    int seen = 0;
+    for (const auto& entry :
+         std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "tools/editor/src")) {
+        const std::string file = entry.path().filename().string();
+        if (entry.path().extension() != ".cpp" || file.starts_with("autotest") || file == "agent_ui_person.cpp")
+            continue;
+        const std::u8string path = entry.path().generic_u8string();
+        const Result<std::string> text = fs::read_text(std::string(path.begin(), path.end()));
+        REQUIRE(text);
+        const std::string& source = text.value();
+        std::vector<std::string> names;
+        for (std::sregex_iterator it(source.begin(), source.end(), call), end; it != end; ++it)
+            names.push_back((*it)[3].str() + ((*it)[4].matched ? "x" : ""));
+        for (std::sregex_iterator it(source.begin(), source.end(), menu), end; it != end; ++it) {
+            std::string name = (*it)[1].str();
+            if (name.ends_with(':')) name += "x";
+            names.push_back(name);
+        }
+        for (const std::string& name : names) {
+            if (name.find(':') == std::string::npos) continue;  // "" and the like: not a whole name
+            ++seen;
+            CHECK_MESSAGE(agent_access(name).classified,
+                          file << ": \"" << name << "\" is not classified for agents: add it to the table of "
+                               << "tools/editor/src/agent_ui_person.cpp (an agent's, or why it is the person's)");
+        }
+    }
+    CHECK(seen > 800);
+}
+
+TEST_CASE("editor.ui.press: refused by the classification, the capabilities and what is under the pointer") {
+    Editor_ e;
+    bool fired = false;
+    e.host.declare = [&](toolui::Ui& ui) {
+        if (toolui::button(ui, "fresh", {.name = toolui::literal_text("Fresh")}).clicked) fired = true;
+    };
+    e.host.panels = {{.name = "brandnew:thing", .rect = {400, 40, 50, 20}},
+                     {.name = "menu:draw-on-demand", .rect = {400, 70, 50, 20}},
+                     {.name = "insp:row", .rect = {400, 100, 200, 30}},
+                     {.name = "trust:inside", .rect = {490, 105, 20, 20}},
+                     {.name = "insp:add", .rect = {400, 140, 50, 20}}};
+    e.host.next_frame();
+
+    CHECK(has(e.refused("editor.ui.press", {{"id", "brandnew:thing"}}), "nobody has classified"));
+    CHECK(has(e.refused("editor.ui.press", {{"id", "editor/fresh"}}), "needs_person"));
+    CHECK(has(e.refused("editor.ui.press", {{"id", "insp:row"}}), "at its middle is 'trust:inside'"));
+    e.host.otherUnder = "a widget that records no name";
+    CHECK(has(e.refused("editor.ui.press", {{"id", "insp:add"}}), "would take the press"));
+    e.host.otherUnder.clear();
+    CHECK(e.host.downs == 0);
+    CHECK_FALSE(fired);
+    {
+        CommandCapabilityScope role(CapabilitySet::all().without(Capability::WriteAnywhere));
+        CHECK(has(e.refused("editor.ui.press", {{"id", "menu:draw-on-demand"}}), "writeAnywhere"));
+    }
+    CHECK(e.host.downs == 0);
+    e.ok("editor.ui.press", {{"id", "menu:draw-on-demand"}});
+
+    // What the press sets going runs under the caller's set, at once and in the panels' next build.
+    std::optional<CapabilitySet> at, building;
+    e.host.onPointer = [&](AgentPointer type) {
+        if (type != AgentPointer::Down) return;
+        at = caller_capabilities();
+        building = e.agent.acting_capabilities();
+    };
+    {
+        CommandCapabilityScope role(CapabilitySet::all().without(Capability::Publish));
+        e.ok("editor.ui.press", {{"id", "insp:add"}});
+    }
+    REQUIRE(at);
+    REQUIRE(building);
+    CHECK_FALSE(at->has(Capability::Publish));
+    CHECK_FALSE(building->has(Capability::Publish));
+    CHECK_FALSE(e.agent.acting_capabilities());
+    CHECK(caller_capabilities().has(Capability::Publish));
+}
+
+TEST_CASE("editor.ui: another chat's folder lock holds the clicks back") {
+    Editor_ e;
+    bool on = false;
+    e.host.declare = [&](toolui::Ui& ui) {
+        on = toolui::checkbox(
+                 ui, "grid",
+                 {.name = toolui::literal_text("Grid"), .value = on ? toolui::CheckState::On : toolui::CheckState::Off})
+                 .checked;
+    };
+    e.host.panels = {{.name = "insp:add", .rect = {400, 40, 50, 20}},
+                     {.name = "insp:name", .rect = {400, 70, 100, 20}, .item = 3, .field = true}};
+    e.host.next_frame();
+    e.host.lockHolder = e.host.run;  // the caller's own do not count
+    e.ok("editor.ui.press", {{"id", "insp:add"}});
+
+    e.host.lockHolder = "chat-b";
+    e.host.lockedFolder = "scenes";
+    const int downs = e.host.downs;
+    for (const std::string& why : {e.refused("editor.ui.press", {{"id", "insp:add"}}),
+                                   e.refused("editor.ui.type", {{"id", "insp:name"}, {"text", "a"}}),
+                                   e.refused("editor.ui.set", {{"id", "editor/grid"}, {"value", true}})}) {
+        CHECK(has(why, "folder_locked"));
+        CHECK(has(why, "chat-b"));
+        CHECK(has(why, "scenes/"));
+        CHECK(has(why, "command"));
+    }
+    CHECK(e.host.downs == downs);
+    CHECK_FALSE(on);
+
+    // Taken while the pointer was on its way: the press is not made.
+    e.host.lockHolder.clear();
+    e.host.onPointer = [&](AgentPointer type) {
+        if (type == AgentPointer::Move) e.host.lockHolder = "chat-b";
+    };
+    CHECK(has(e.refused("editor.ui.press", {{"id", "insp:add"}}), "folder_locked"));
+    CHECK(e.host.downs == downs);
+}
+
+TEST_CASE("editor.ui: a call given up feeds nothing more") {
+    Editor_ e;
+    e.host.panels = {{.name = "insp:name", .rect = {400, 70, 100, 20}, .item = 3, .field = true, .text = "was"}};
+    e.host.next_frame();
+    bool gone = false;
+    std::optional<CommandResult> first, second, waiting;
+    auto send = [&](std::optional<CommandResult>& answer, const char* name, const Json& args) {
+        e.agent.accept(true);
+        e.commands.call(name, args);
+        e.agent.accept(false);
+        e.agent.launch([&answer](CommandResult r) { answer = std::move(r); }, 0.0, [&gone] { return gone; });
+    };
+    send(first, "editor.ui.type", {{"id", "insp:name"}, {"text", " more"}});
+    send(second, "editor.ui.press", {{"id", "insp:name"}});
+    send(waiting, "editor.ui.wait", {{"dialog", true}});
+    e.host.onPointer = [&](AgentPointer type) {
+        if (type == AgentPointer::Down) gone = true;
+    };
+    for (int i = 0; i < 10 && !first; ++i) {
+        e.host.next_frame();
+        e.agent.step(0.1 * i);
+    }
+    e.agent.reap();
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(waiting);
+    CHECK(first->error.value("code", "") == "cancelled");
+    CHECK(second->error.value("code", "") == "cancelled");
+    CHECK(waiting->error.value("code", "") == "cancelled");
+    CHECK(e.host.ups == e.host.downs);
+    CHECK(e.host.downs == 1);
+    CHECK(e.host.panels[0].text == "was");
+    CHECK_FALSE(e.agent.listening());
+}
+
+TEST_CASE("editor.ui.type: stops when the field is left behind") {
+    Editor_ e;
+    e.host.panels = {{.name = "insp:name", .rect = {400, 70, 100, 20}, .item = 3, .field = true, .text = "was"}};
+    e.host.next_frame();
+    e.host.onKey = [&] { e.host.keyboard = 0; };  // the field lets go at the first key
+    CHECK(has(e.refused("editor.ui.type", {{"id", "insp:name"}, {"text", "abc"}, {"clear", true}}),
+              "lost the keyboard after 0 of 3"));
+    CHECK(e.host.panels[0].text == "was");
+    int keys = 0;
+    e.host.onKey = [&] {
+        if (++keys == 2) e.host.dialogName = "Sure?";
+    };
+    CHECK(has(e.refused("editor.ui.type", {{"id", "insp:name"}, {"text", "abc"}, {"clear", true}}),
+              "a dialog opened or closed after it was emptied and 0 of 3"));
+}
+
+TEST_CASE("editor.ui.screenshot: the file it writes") {
+    Editor_ e;
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() / ("fa_agent_ui_" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(dir / "locked");
+    const std::filesystem::path before = fs::project_root();
+    fs::set_project_root(dir);
+    REQUIRE(fs::write_text("notes.png", "not a picture"));
+    CHECK_FALSE(e.commands.info("editor.ui.screenshot")->readOnly);
+    CHECK(has(e.refused("editor.ui.screenshot", {{"path", "shot.jpg"}}), "end in .png"));
+    CHECK(has(e.refused("editor.ui.screenshot", {{"path", "../shot.png"}}), "path_outside_root"));
+    CHECK(has(e.refused("editor.ui.screenshot", {{"path", "notes.png"}}), "not a PNG"));
+    e.host.lockHolder = "chat-b";
+    e.host.lockedFolder = "locked";
+    CHECK(has(e.refused("editor.ui.screenshot", {{"path", "locked/shot.png"}}), "folder_locked"));
+    CHECK_FALSE(std::filesystem::exists(dir / "locked/shot.png"));
+    e.ok("editor.ui.screenshot", {{"path", "shot.png"}});
+    e.ok("editor.ui.screenshot", {{"path", "shot.png"}});  // a picture is written over
+    CHECK(std::filesystem::exists(dir / "shot.png"));
+    {
+        CommandCapabilityScope reader(CapabilitySet{Capability::Read});
+        CHECK_FALSE(e.call("editor.ui.screenshot", {{"path", "other.png"}}).ok);
+        CHECK(e.call("editor.ui.screenshot", Json::object()).ok);
+    }
+    fs::set_project_root(before);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
 }

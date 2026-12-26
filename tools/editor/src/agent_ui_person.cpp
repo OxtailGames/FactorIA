@@ -1,10 +1,9 @@
-// What an agent never presses (docs/editor/EDITOR_AGENT_INTERFACE.md, "What only a person presses"): the buttons that answer a
-// question about a permission, about money, about installing or sending something, or about deleting or discarding
-// work. Names are the ones the panels record; a button the toolkit paints as dangerous is one as well, whatever its
-// name (agent_ui.cpp).
-#include <string>
-#include <string_view>
-#include <vector>
+// Which controls of the editor an agent may use through editor.ui.*, and which are the person's (docs/editor/
+// EDITOR_AGENT_INTERFACE.md, "What only a person presses"). The table lists what is SAFE as much as what is not: a
+// control nobody classified is the person's. So a new widget is added here before an agent can press it, and
+// agent_ui_tests.cpp fails for a registered name that no rule covers.
+#include <algorithm>
+#include <array>
 
 #include "fa/editor/agent_ui.h"
 
@@ -12,92 +11,400 @@ namespace fa::editor {
 
 namespace {
 
-struct Person {
-    std::string_view pattern;  // a trailing '*' stands for any rest
-    const char* reason;
+// `pattern`: a whole name; or with one '*' (any rest in that place); or ending in "**" when what follows is a name out of
+// the project (a file, an entity, a component), which no word of it can make dangerous.
+struct Rule {
+    std::string_view pattern;
+    const char* person;                  // why it is the person's alone; null: an agent's too
+    Capability need = Capability::Read;  // beyond what editor.ui.press itself takes
 };
 
-constexpr const char* kTrust = "it decides what this project may do on this computer";
-constexpr const char* kSpend = "it lets an AI or a provider spend money";
-constexpr const char* kAiRules = "the AI settings decide what the AIs may do and spend";
-constexpr const char* kSend = "it decides what leaves this computer";
-constexpr const char* kInstall = "it installs or replaces a program";
-constexpr const char* kKey = "it creates a signing key";
-constexpr const char* kDelete = "it confirms deleting something";
-constexpr const char* kDiscard = "it confirms throwing away unsaved work";
-constexpr const char* kReplace = "it confirms replacing files";
+constexpr const char* kTrust = "trusting a project is the person's: project.trust_status tells an agent where it stands";
+constexpr const char* kAiSetup =
+    "what an AI may do, and with what, is set up by the person (the files of ai.json and factoria.json an agent may "
+    "write are its own commands' business)";
+constexpr const char* kApprove = "the person approves what an AI does";
+constexpr const char* kMessage = "a message to an AI is sent by the person";
+constexpr const char* kRevert = "taking a run back is the person's: checkpoint.diff shows what it changed";
+constexpr const char* kSpend = "it sends a paid request to a provider: an agent calls the command that does it";
+constexpr const char* kSharing = "sending reports out is the person's decision: feedback.list reads them";
+constexpr const char* kInstall = "installing and updating programs is the person's decision";
+constexpr const char* kKeys = "signing keys are the person's alone";
+constexpr const char* kDialog =
+    "it opens a system dialog, which stops the editor until somebody answers it: set the field, or use the command that "
+    "takes the path";
+constexpr const char* kProgram = "it runs a program or opens another application on this machine";
+constexpr const char* kDelete = "it deletes for good";
+constexpr const char* kDiscard =
+    "it throws work away or reloads over what is not saved: save it, or ask the person which to keep";
+constexpr const char* kReplace =
+    "it replaces or overwrites files: use the command that writes them, which checks the folder locks";
+constexpr const char* kExport = "publishing and exporting are the person's: project.export does it with its capability";
+constexpr const char* kOtherProject = "which project is open is the person's choice";
+constexpr const char* kMemory = "the AI's memory is changed with ai.memory, ai.memory_set and ai.memory_delete";
 
-constexpr Person kPeople[] = {
-    {"trust:record", kTrust},
-    {"trust:version", kTrust},
-    {"trust:folder", kTrust},
-    {"trust:forget", kTrust},
-    {"ai:approve:yes", kSpend},
-    {"ai:approve:all", kSpend},
-    {"ai:review:start", kSpend},
-    {"ai:review:send", kSpend},
-    {"img:provider:go", kSpend},
-    {"aiset:*", kAiRules},
-    {"ai:roles:*", kAiRules},
-    {"share:consent:always", kSend},
-    {"share:consent:ask", kSend},
-    {"share:consent:never", kSend},
-    {"share:settings:signin", kSend},
-    {"share:settings:signout", kSend},
-    {"share:settings:sendnow", kSend},
-    {"share:settings:resetid", kSend},
-    {"send:ok", kSend},
-    {"setup:install:*", kInstall},
-    {"setup:license-check", kInstall},
-    {"setup:license-accept", kInstall},
-    {"update:install", kInstall},
-    {"update:restart", kInstall},
-    {"platform:keystore-create-confirm", kKey},
+constexpr Capability kAnywhere = Capability::WriteAnywhere;  // a setting of the user, or a folder outside the project
+
+constexpr Rule kRules[] = {
+    // The toolkit's frame (node ids). Buttons and menu items of the toolkit that no rule covers are the person's.
+    {"editor/toolbar/**", nullptr},
+    {"editor/playbar/**", nullptr},
+    {"editor/status/**", nullptr},
+    {"editor/interface**", nullptr, kAnywhere},
+
+    // The menus' items, one by one: a new one is nobody's until it is here.
+    {"menu:ai", nullptr},
+    {"menu:ai-memory", nullptr},
+    {"menu:ai-roles", nullptr},
+    {"menu:ai-settings", nullptr},
+    {"menu:animate-fx", nullptr},
+    {"menu:colliders", nullptr},
+    {"menu:copy", nullptr},
+    {"menu:cut", nullptr},
+    {"menu:duplicate", nullptr},
+    {"menu:edit", nullptr},
+    {"menu:export", nullptr},
+    {"menu:feedback-settings", nullptr},
+    {"menu:file", nullptr},
+    {"menu:interface-settings", nullptr},
+    {"menu:joints", nullptr},
+    {"menu:navmesh", nullptr},
+    {"menu:overlay", nullptr},
+    {"menu:paste", nullptr},
+    {"menu:platform-settings", nullptr},
+    {"menu:play", nullptr},
+    {"menu:play-from-here", nullptr},
+    {"menu:play-full", nullptr},
+    {"menu:play-phone", nullptr},
+    {"menu:play-sessions", nullptr},
+    {"menu:play-step", nullptr},
+    {"menu:play-step-back", nullptr},
+    {"menu:probes", nullptr},
+    {"menu:project-trust", nullptr},
+    {"menu:revert-ai", nullptr},
+    {"menu:review", nullptr},
+    {"menu:save", nullptr},
+    {"menu:screenshot", nullptr},
+    {"menu:setup", nullptr},
+    {"menu:undo", nullptr},
+    {"menu:validate", nullptr},
+    {"menu:version", nullptr},
+    {"menu:viewport-view", nullptr},
+    {"menu:viewport-view:*", nullptr},
+    {"menu:draw-on-demand", nullptr, kAnywhere},
+    {"menu:play-keep-past", nullptr, kAnywhere},
+    {"menu:update-check-at-start", nullptr, kAnywhere},
+    {"menu:check-updates", kInstall},
+    {"menu:play-auto", "it starts a separate process: use play.auto"},
+    {"viewport:**", nullptr},
+
+    // The AI panel and its windows: the person's, but for reading and writing (not sending) in the message box.
+    {"ai:*", kAiSetup},
+    {"ai:approve*", kApprove},
+    {"ai:revert*", kRevert},
+    {"ai:undo-revert", kRevert},
+    {"ai:lock:release:**", "only the person releases another chat's folder"},
+    {"ai:detached", nullptr},
+    {"ai:input", nullptr},
+    {"ai:input:grip", nullptr},
+    {"ai:jump", nullptr},
+    {"ai:message", nullptr},
+    {"ai:status", nullptr},
+    {"ai:stuck", nullptr},
+    {"aiset:*", kAiSetup},
+    {"aiset:close", nullptr},
+    {"aiset:tab:*", nullptr},
+    {"aiset:ext:browse", kDialog},
+    {"trust:*", kTrust},
+    {"mem:*", kMemory},
+    {"mem:delete:confirm:**", kMemory},
+    {"mem:group:**", nullptr},
+    {"mem:row:**", nullptr},
+    {"mem:refresh", nullptr},
+    {"mem:search", nullptr},
+
+    // Money, the network, the machine.
+    {"img:provider:*", kSpend},
+    {"share:*", kSharing},
+    {"share:consent:**", kSharing},
+    {"share:settings:**", kSharing},
+    {"send:*", kSharing},
+    {"send:ok", kSharing},
+    {"setup:*", kInstall},
+    {"setup:log", nullptr},
+    {"setup:open-general", nullptr},
+    {"update:*", kInstall},
+    {"update:disknotnow", nullptr},
+    {"update:notnow", nullptr},
+    {"devices:*", kProgram},
+    {"phone:*", nullptr},
+    {"phone:open", kProgram},
+    {"phone:start", kProgram},
+    {"toast:screenshot-reveal", kProgram},
+    {"playsessions:*", nullptr},
+    {"playsessions:run", "it starts a separate process: use play.auto"},
+    {"recipe:notice", nullptr},
+    {"recipe:notnow", nullptr},
+    {"recipe:regenerate", kSpend},
+    {"autoplay:report", nullptr},
+
+    // Export, platforms and projects.
+    {"export:*", kExport},
+    {"export:android-format", nullptr},
+    {"export:settings", nullptr},
+    {"export:settings:**", nullptr},
+    {"export:web-single-file", nullptr},
+    {"export:windows-format", nullptr},
+    {"platform:*", nullptr},
+    {"platform:choose:**", kDialog},
+    {"platform:close-discard", kDiscard},
+    {"platform:disk-reload", kDiscard},
+    {"platform:keystore-*", kKeys},
+    {"platform:remember", kKeys},
+    {"platform:revert", kDiscard},
+    {"platform:toolchain-refresh", kProgram},
+    {"project:*", kOtherProject},
+    {"project:delete", kDelete},
     {"project:delete-confirm", kDelete},
+    {"project:tab-*", nullptr},
+    {"examples:*", nullptr, kAnywhere},
+
+    // The browser of the project's files.
+    {"proj:*", nullptr},
+    {"proj:act:overwrite", kReplace},
+    {"proj:act:replace", kReplace},
+    {"proj:ctx:delete", nullptr},  // asks first
+    {"proj:ctx:regenerate", kSpend},
+    {"proj:ctx:reveal", kProgram},
     {"proj:delete-confirm", kDelete},
-    {"feedback:delete:ok", kDelete},
-    {"mem:delete:confirm:*", kDelete},
-    {"mem:tidy:apply", kDelete},
-    {"wm:confirm:yes", kDelete},
-    {"mod:paint:remove_yes", kDelete},
-    {"tbl:removecol:confirm", kDelete},
-    {"timebar:forget:*", kDelete},
-    {"timebar:menu-forget:*", kDelete},
-    {"vehicle:discard:yes", kDiscard},
+    {"proj:file:**", nullptr},
+    {"proj:folder:**", nullptr},
+    {"proj:regenerate", kSpend},
+
+    // The panels that edit: an agent's. What deletes there can be undone; what overwrites or discards is named.
+    {"a3:*", nullptr},
+    {"a3:delete", nullptr},
+    {"a3:event:remove", nullptr},
+    {"a3:genreplace", kReplace},
+    {"a3:marker:remove", nullptr},
+    {"add:*", nullptr},
+    {"ag:*", nullptr},
+    {"ag:blend:remove*", nullptr},
+    {"ag:layer:remove:*", nullptr},
+    {"ag:many:delete", nullptr},
+    {"ag:param:remove:*", nullptr},
+    {"ag:reload", kDiscard},
+    {"ag:state:delete", nullptr},
+    {"ag:trans:delete", nullptr},
+    {"anim:*", nullptr},
+    {"anim:event:delete", nullptr},
+    {"anim:gen:overwrite", kReplace},
+    {"anim:menu:delete", nullptr},
+    {"art:*", nullptr},
+    {"art:fix:**", "it rewrites the art: art.lint says what is wrong, the asset's own commands fix it"},
+    {"ask:field", nullptr},
+    {"bone:*", nullptr},
+    {"bone:rig:overwrite", kReplace},
+    {"canvas:*", nullptr},
+    {"cells:*", nullptr},
     {"cells:ask_discard", kDiscard},
+    {"cmp:*", nullptr},
+    {"dlg:*", nullptr},
     {"dlg:ask:discard", kDiscard},
     {"dlg:ask:reload", kDiscard},
+    {"dlg:conflict:keep", kReplace},
+    {"dlg:conflict:reload", kDiscard},
+    {"dlg:file:**", nullptr},
     {"dlg:graph:reset", kDiscard},
-    {"switch:discard", kDiscard},
-    {"platform:close-discard", kDiscard},
-    {"gr:discard", kDiscard},
-    {"gr:conflict:reload", kDiscard},
+    {"dlg:reload", kDiscard},
+    {"dressup:*", nullptr},
+    {"dressup:overwrite", kReplace},
+    {"feedback:*", nullptr},
+    {"feedback:delete", nullptr},  // asks first
+    {"feedback:delete:ok", kDelete},
+    {"feedback:row:**", nullptr},
+    {"feedback:send", kSharing},
+    {"feedback:share:**", kSharing},
+    {"foliage:*", nullptr},
+    {"gfx:*", nullptr},
+    {"gfx:revert", kDiscard},
+    {"gizmo:*", nullptr},
+    {"gr:*", nullptr},
     {"gr:conflict:overwrite", kReplace},
+    {"gr:conflict:reload", kDiscard},
+    {"gr:delete", nullptr},
+    {"gr:discard", kDiscard},
+    {"gr:file:**", nullptr},
     {"gr:force", kReplace},
-    {"levelgen:replace", kReplace},
+    {"gr:reload", kDiscard},
+    {"img:*", nullptr},
+    {"img:*:remove", nullptr},
+    {"img:frame:delete", nullptr},
+    {"img:layer:remove", nullptr},
+    {"img:palette:remove", nullptr},
+    {"img:reload", kDiscard},
+    {"insp:**", nullptr},
     {"insp:prefab:apply-yes", kReplace},
+    {"joint:*", nullptr},
+    {"jointdraw:*", nullptr},
+    {"levelgen:*", nullptr},
+    {"levelgen:replace", kReplace},
+    {"levelgen:replace-cancel", nullptr},
+    {"lm:*", nullptr},
+    {"md:*", nullptr},
+    {"mod:*", nullptr},
+    {"mod:knob:remove:*", nullptr},
+    {"mod:outline:remove_hole", nullptr},
+    {"mod:overwrite", kReplace},
+    {"mod:paint:remove", nullptr},
+    {"mod:paint:remove_yes", kDelete},
+    {"mod:reload", kDiscard},
+    {"mod:remove", nullptr},
+    {"mod:variants:overwrite", kReplace},
+    {"mus:*", nullptr},
+    {"mus:bus_remove:*", nullptr},
+    {"mus:layer_remove:*", nullptr},
+    {"mus:overwrite", kReplace},
+    {"mus:reload", kDiscard},
+    {"mus:remove_drum_pattern", nullptr},
+    {"mus:remove_lane", nullptr},
+    {"mus:remove_pattern", nullptr},
+    {"mus:sec_remove:*", nullptr},
+    {"mus:send:*", nullptr},  // a bus's send level
+    {"mus:track_remove:*", nullptr},
+    {"play:*", nullptr},
+    {"postfx:*", nullptr},
+    {"postfx:custom:remove:*", nullptr},
+    {"profiler:*", nullptr},
+    {"pt:*", nullptr},
+    {"pt:*:remove", nullptr},
+    {"pt:part_remove", nullptr},
+    {"pt:reload", nullptr},  // the panel keeps what was there to undo
+    {"review:*", nullptr},
     {"review:confirm", kReplace},
-    {"ai:revert:confirm", kReplace},
-    {"ai:revert:confirm-all", kReplace},
+    {"review:confirm-moves", kReplace},
+    {"scenepaint:*", nullptr},
+    {"settings:names", nullptr, kAnywhere},
+    {"sheet:*", nullptr},
+    {"snd:*", nullptr},
+    {"snd:*:remove", nullptr},
+    {"snd:family", kReplace},
+    {"snd:overwrite", kReplace},
+    {"snd:reload", kDiscard},
+    {"softbody:*", nullptr},
+    {"softbody:delete", nullptr},
+    {"spline:*", nullptr},
+    {"spline:delete", nullptr},
+    {"sset:*", nullptr},
+    {"switch:*", nullptr},
+    {"switch:discard", kDiscard},
+    {"tbl:*", nullptr},
+    {"tbl:csv:export", "it writes over the file named: use the table's export command"},
+    {"tbl:remove", nullptr},
+    {"tbl:removecol:confirm", kDelete},
+    {"terrain:*", nullptr},
+    {"textmenu:*", nullptr},
+    {"textmenu:Paste", "the clipboard is the person's"},
+    {"tilemap:*", nullptr},
+    {"timebar:*", nullptr},
+    {"timebar:forget**", kDelete},
+    {"timebar:menu-forget**", kDelete},
+    {"tl:*", nullptr},
+    {"tl:ctx:remove", nullptr},
+    {"tl:delete", nullptr},
+    {"tod:*", nullptr},
+    {"toolbar:*", nullptr},
+    {"tree:**", nullptr},
+    {"vec:*", nullptr},
+    {"vec:node:delete", nullptr},
+    {"vec:reload", kDiscard},
+    {"vehicle:*", nullptr},
+    {"vehicle:discard**", kDiscard},
+    {"wall:*", nullptr},
+    {"wm:*", nullptr},
+    {"wm:confirm:yes", kReplace},
 };
+
+constexpr const char* kUnclassified =
+    "nobody has classified this control for agents (tools/editor/src/agent_ui_person.cpp lists what they may use)";
+
+// A safe rule with a '*' does not reach a name that says one of these there: such a control is named in full.
+constexpr std::array<std::string_view, 24> kDanger = {
+    "delete",   "remove",  "overwrite", "replace",  "confirm", "publish", "upload", "discard",
+    "consent",  "approve", "trust",     "password", "install", "forget",  "revert", "send",
+    "keystore", "secret",  "token",     "purchase", "buy",     "signin",  "regenerate",
+    "reload"};
+
+bool says_danger(std::string_view part) {
+    std::size_t from = 0;
+    while (from <= part.size()) {
+        const std::size_t end = std::min(part.find_first_of(":-_.", from), part.size());
+        const std::string_view word = part.substr(from, end - from);
+        if (word == "sign" || std::any_of(kDanger.begin(), kDanger.end(),
+                                          [&](std::string_view d) { return word.starts_with(d); }))
+            return true;
+        from = end + 1;
+    }
+    return false;
+}
+
+bool way_out(std::string_view name) {
+    return name.ends_with(":cancel") || name.ends_with("-cancel") || name.ends_with(":close");
+}
 
 }  // namespace
 
-const char* agent_needs_person(std::string_view name) {
-    // The way out of a question is never the person's alone.
-    const bool wayOut = name.ends_with(":cancel") || name.ends_with("-cancel") || name.ends_with(":close");
-    for (const Person& p : kPeople) {
-        const bool any = p.pattern.ends_with('*');
-        const std::string_view stem = any ? p.pattern.substr(0, p.pattern.size() - 1) : p.pattern;
-        if ((any ? name.starts_with(stem) : name == stem) && !(any && wayOut)) return p.reason;
+AgentAccess agent_access(std::string_view name) {
+    const Rule* best = nullptr;
+    std::size_t literal = 0;
+    std::string_view rest;  // what a single '*' stands for
+    bool wildcard = false, data = false;
+    for (const Rule& rule : kRules) {
+        const std::size_t star = rule.pattern.find('*');
+        if (star == std::string_view::npos) {
+            if (name != rule.pattern) continue;
+            return {true, rule.person, rule.need};
+        }
+        const bool anything = rule.pattern.substr(star) == "**";
+        const std::string_view head = rule.pattern.substr(0, star);
+        const std::string_view tail = anything ? std::string_view() : rule.pattern.substr(star + 1);
+        if (name.size() < head.size() + tail.size() || !name.starts_with(head) || !name.ends_with(tail)) continue;
+        if (best && head.size() + tail.size() <= literal) continue;
+        best = &rule;
+        literal = head.size() + tail.size();
+        rest = name.substr(head.size(), name.size() - head.size() - tail.size());
+        wildcard = true;
+        data = anything;
     }
-    return nullptr;
+    if (!best) return {false, kUnclassified, Capability::Read};
+    if (wildcard && !data) {
+        if (way_out(name)) return {true, nullptr, Capability::Read};  // closing a question is anybody's
+        if (!best->person && says_danger(rest)) return {false, kUnclassified, Capability::Read};
+    }
+    return {true, best->person, best->need};
 }
 
-std::vector<std::string> agent_needs_person_patterns() {
-    std::vector<std::string> out;
-    for (const Person& p : kPeople) out.emplace_back(p.pattern);
-    return out;
+AgentAccess agent_node_access(std::string_view id, std::string_view alias, bool pressable, bool danger) {
+    if (danger) return {true, "it destroys something", Capability::Read};
+    // A row of the bottom field's list: what it does is in its key.
+    constexpr std::string_view kResults = "/ask.results/";
+    if (const std::size_t at = id.find(kResults); at != std::string_view::npos) {
+        const std::string_view key = id.substr(at + kResults.size());
+        if (key.starts_with("p:") || key.starts_with("o:") || key.starts_with("f:")) return {true, nullptr};
+        if (key == "ask") return {true, kMessage};
+        return {true, "this row runs a command of the menus: press the menu's own item (\"menu:...\")"};
+    }
+    if (id.ends_with("/cancel") || id.ends_with("/close")) return {true, nullptr};  // the way out
+    const AgentAccess own = agent_access(id);
+    const AgentAccess older = alias.empty() ? AgentAccess{false, nullptr} : agent_access(alias);
+    if (own.classified || older.classified) {
+        AgentAccess out{true, nullptr, Capability::Read};
+        if (older.classified) out.person = older.person, out.need = older.need;
+        if (own.classified && !out.person) out.person = own.person;
+        if (own.classified && out.need == Capability::Read) out.need = own.need;
+        return out;
+    }
+    return {false, pressable ? kUnclassified : nullptr, Capability::Read};
 }
 
 }  // namespace fa::editor
