@@ -14,7 +14,7 @@
 
 | Setting | Values | Default | What it does |
 |---|---|---|---|
-| `compression` | `auto`, `none`, `uastc`, `etc1s` | `auto` | GPU compression `factoria export` applies. `auto` is `uastc` in Android and iOS exports and `none` in desktop exports. |
+| `compression` | `auto`, `none`, `uastc`, `etc1s` | `auto` | GPU compression `factoria export` applies. `auto` is `uastc` in Android, iOS and visionOS exports and `none` in desktop exports. |
 | `atlas` | a group name, or `""` | `""` | `factoria export` packs every texture of the same group into one image. |
 
 Both are import settings, so they follow the usual order: the texture's own `import`, then `defaults.texture`, then the

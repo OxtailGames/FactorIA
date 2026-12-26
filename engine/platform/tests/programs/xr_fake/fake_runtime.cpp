@@ -42,7 +42,18 @@ constexpr XrTime kStartTime = 1'000'000'000;
 constexpr float kEyeHeight = 1.6f;
 constexpr std::uint32_t kImages = 3;
 
-enum class Kind { Instance, Session, Space, Swapchain, ActionSet, Action, HandTracker };
+enum class Kind {
+    Instance,
+    Session,
+    Space,
+    Swapchain,
+    ActionSet,
+    Action,
+    HandTracker,
+    PlaneDetector,
+    DepthProvider,
+    DepthSwapchain
+};
 
 struct Object {
     Kind kind = Kind::Instance;
@@ -70,6 +81,13 @@ struct Scheduled {
 
 struct Failure {
     int result = 0, skip = 0, count = 0;
+};
+
+// A spatial anchor's space, by its handle.
+struct FakeAnchor {
+    XrPosef pose{};
+    std::string uuid;  // its 16 bytes
+    bool locatable = false, storable = false;
 };
 
 struct State {
@@ -107,6 +125,10 @@ struct State {
     void* vulkanPhysicalDevice = nullptr;
     PFN_fa_vkVoidFunction vulkanLoader = nullptr;  // vkGetInstanceProcAddr of the instance made through the runtime
     int frames = 0;                                // xrWaitFrame calls of this session
+
+    std::map<std::uint64_t, FakeAnchor> anchors;
+    std::map<std::string, XrPosef> savedAnchors;
+    std::map<std::uint64_t, std::string> anchorQueries;
 
     // What the test reads.
     std::string violations, history, applicationName;
@@ -183,6 +205,9 @@ bool typed(XrStructureType type, XrStructureType wanted, const char* what) {
 }
 
 XrResult lost_result() { return g.instanceLost ? XR_ERROR_INSTANCE_LOST : XR_ERROR_SESSION_LOST; }
+
+#include "fake_planes.inl"
+#include "fake_depth.inl"
 
 // ---------------------------------------------------------------------------
 // Events and session states
@@ -290,6 +315,7 @@ XrFlags64 pose_flags() {
     return flags;
 }
 
+#include "fake_anchors.inl"
 #include "fake_input.inl"
 
 // The two-call idiom.
@@ -371,6 +397,54 @@ XrResult FA_XRAPI_CALL fakeSetPerformanceLevel(XrSession session, XrPerfSettings
     if (!find(to_id(session), Kind::Session, "xrPerfSettingsSetPerformanceLevelEXT")) return XR_ERROR_HANDLE_INVALID;
     g.history +=
         "level " + std::to_string(static_cast<int>(domain)) + " " + std::to_string(static_cast<int>(level)) + "\n";
+    return XR_SUCCESS;
+}
+
+// XR_FB_passthrough: one set of cameras and one layer. The history says what became of them.
+XrResult FA_XRAPI_CALL fakeCreatePassthrough(XrSession session, const XrPassthroughCreateInfoFB* info,
+                                             XrPassthroughFB* out) {
+    FA_XR_ENTER("xrCreatePassthroughFB");
+    if (!find(to_id(session), Kind::Session, "xrCreatePassthroughFB") || !out) return XR_ERROR_HANDLE_INVALID;
+    typed(info->type, XR_TYPE_PASSTHROUGH_CREATE_INFO_FB, "XrPassthroughCreateInfoFB");
+    *out = reinterpret_cast<XrPassthroughFB>(static_cast<std::uintptr_t>(0x51));
+    g.history += "passthrough created\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeDestroyPassthrough(XrPassthroughFB) {
+    FA_XR_ENTER("xrDestroyPassthroughFB");
+    g.history += "passthrough destroyed\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeStartPassthrough(XrPassthroughFB) {
+    FA_XR_ENTER("xrPassthroughStartFB");
+    g.history += "passthrough started\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakePausePassthrough(XrPassthroughFB) {
+    FA_XR_ENTER("xrPassthroughPauseFB");
+    g.history += "passthrough paused\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeCreatePassthroughLayer(XrSession session, const XrPassthroughLayerCreateInfoFB* info,
+                                                  XrPassthroughLayerFB* out) {
+    FA_XR_ENTER("xrCreatePassthroughLayerFB");
+    if (!find(to_id(session), Kind::Session, "xrCreatePassthroughLayerFB") || !out) return XR_ERROR_HANDLE_INVALID;
+    typed(info->type, XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB, "XrPassthroughLayerCreateInfoFB");
+    *out = reinterpret_cast<XrPassthroughLayerFB>(static_cast<std::uintptr_t>(0x52));
+    g.history += "passthrough layer created\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeDestroyPassthroughLayer(XrPassthroughLayerFB) {
+    FA_XR_ENTER("xrDestroyPassthroughLayerFB");
+    g.history += "passthrough layer destroyed\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakePausePassthroughLayer(XrPassthroughLayerFB) {
+    FA_XR_ENTER("xrPassthroughLayerPauseFB");
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeResumePassthroughLayer(XrPassthroughLayerFB) {
+    FA_XR_ENTER("xrPassthroughLayerResumeFB");
     return XR_SUCCESS;
 }
 
@@ -515,6 +589,7 @@ XrResult FA_XRAPI_CALL fakeEnumerateEnvironmentBlendModes(XrInstance instance, X
     if (!system_ok(instance, system, "xrEnumerateEnvironmentBlendModes")) return XR_ERROR_SYSTEM_INVALID;
     std::vector<XrEnvironmentBlendMode> modes{XR_ENVIRONMENT_BLEND_MODE_ADDITIVE};
     if (option("additive", 0) == 0) modes.insert(modes.begin(), XR_ENVIRONMENT_BLEND_MODE_OPAQUE);
+    if (option("alpha", 0) != 0) modes.push_back(XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND);
     return enumerate(modes, capacity, count, out);
 }
 
@@ -857,6 +932,7 @@ XrResult FA_XRAPI_CALL fakeDestroySpace(XrSpace space) {
     FA_XR_ENTER("xrDestroySpace");
     if (!find(to_id(space), Kind::Space, "xrDestroySpace")) return XR_ERROR_HANDLE_INVALID;
     g.objects.erase(to_id(space));
+    g.anchors.erase(to_id(space));
     return XR_SUCCESS;
 }
 
@@ -871,6 +947,10 @@ XrResult FA_XRAPI_CALL fakeLocateSpace(XrSpace space, XrSpace base, XrTime time,
         return XR_ERROR_TIME_INVALID;
     }
     if (g.lost) return lost_result();
+    if (const auto anchor = g.anchors.find(to_id(space)); anchor != g.anchors.end()) {
+        locate_anchor(anchor->second, *out);
+        return XR_SUCCESS;
+    }
     if (what->action != 0) {
         locate_action_space(*what, *out);
         return XR_SUCCESS;
@@ -1070,7 +1150,12 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
     g.frameBegun = false;
     if (info->displayTime != g.predicted) violation("end_frame_wrong_time");
     const int blend = static_cast<int>(info->environmentBlendMode);
-    if (blend != (option("additive", 0) != 0 ? 2 : 1)) violation("end_frame_blend_mode");
+    // What the engine asks for, or for a frame that shows the real world a mode of the headset that sees through.
+    const bool sees = (blend == 2) || (blend == 3 && option("alpha", 0) != 0);
+    if (blend != (option("additive", 0) != 0 ? 2 : 1) && !sees) violation("end_frame_blend_mode");
+    if (sees) ++g.calls["seeThroughFrame" + std::to_string(blend)];
+    if (info->layerCount > 0 && info->layers[0]->type == XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB)
+        ++g.calls["passthroughUnder"];
     g.shown[0] = g.shown[1] = 0;
     g.layerPoses.reset();
     g.layers.clear();
@@ -1111,6 +1196,7 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
         const auto& layer = *reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]);
         const XrResult r = check_projection(layer);
         if (r != XR_SUCCESS) return r;
+        if ((layer.layerFlags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT) != 0) ++g.calls["alphaLayer"];
         g.layerPoses = std::array<XrPosef, 2>{layer.views[0].pose, layer.views[1].pose};
         for (std::uint32_t v = 0; v < layer.viewCount && v < 2; ++v) {
             const auto it = g.objects.find(to_id(layer.views[v].subImage.swapchain));
@@ -1389,6 +1475,46 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
     const char* vulkan2 = XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME;
     const char* gl = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
     const char* gles = XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME;
+    const char* planes = XR_EXT_PLANE_DETECTION_EXTENSION_NAME;
+    if (give(planes, "xrCreatePlaneDetectorEXT", &fakeCreatePlaneDetector) ||
+        give(planes, "xrDestroyPlaneDetectorEXT", &fakeDestroyPlaneDetector) ||
+        give(planes, "xrBeginPlaneDetectionEXT", &fakeBeginPlaneDetection) ||
+        give(planes, "xrGetPlaneDetectionStateEXT", &fakeGetPlaneDetectionState) ||
+        give(planes, "xrGetPlaneDetectionsEXT", &fakeGetPlaneDetections) ||
+        give(planes, "xrGetPlanePolygonBufferEXT", &fakeGetPlanePolygonBuffer))
+        return XR_SUCCESS;
+    const char* depth = XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME;
+    if (give(depth, "xrCreateEnvironmentDepthProviderMETA", &fakeCreateDepthProvider) ||
+        give(depth, "xrDestroyEnvironmentDepthProviderMETA", &fakeDestroyDepthProvider) ||
+        give(depth, "xrStartEnvironmentDepthProviderMETA", &fakeStartDepth) ||
+        give(depth, "xrStopEnvironmentDepthProviderMETA", &fakeStopDepth) ||
+        give(depth, "xrCreateEnvironmentDepthSwapchainMETA", &fakeCreateDepthSwapchain) ||
+        give(depth, "xrDestroyEnvironmentDepthSwapchainMETA", &fakeDestroyDepthSwapchain) ||
+        give(depth, "xrGetEnvironmentDepthSwapchainStateMETA", &fakeGetDepthSwapchainState) ||
+        give(depth, "xrEnumerateEnvironmentDepthSwapchainImagesMETA", &fakeEnumerateDepthImages) ||
+        give(depth, "xrAcquireEnvironmentDepthImageMETA", &fakeAcquireDepthImage) ||
+        give(depth, "xrSetEnvironmentDepthHandRemovalMETA", &fakeSetDepthHandRemoval))
+        return XR_SUCCESS;
+    const char* entity = XR_FB_SPATIAL_ENTITY_EXTENSION_NAME;
+    const char* storage = XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME;
+    const char* query = XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME;
+    if (give(entity, "xrCreateSpatialAnchorFB", &fakeCreateSpatialAnchor) ||
+        give(entity, "xrGetSpaceComponentStatusFB", &fakeGetSpaceComponentStatus) ||
+        give(entity, "xrSetSpaceComponentStatusFB", &fakeSetSpaceComponentStatus) ||
+        give(storage, "xrSaveSpaceFB", &fakeSaveSpace) || give(storage, "xrEraseSpaceFB", &fakeEraseSpace) ||
+        give(query, "xrQuerySpacesFB", &fakeQuerySpaces) ||
+        give(query, "xrRetrieveSpaceQueryResultsFB", &fakeRetrieveSpaceQueryResults))
+        return XR_SUCCESS;
+    const char* real = XR_FB_PASSTHROUGH_EXTENSION_NAME;
+    if (give(real, "xrCreatePassthroughFB", &fakeCreatePassthrough) ||
+        give(real, "xrDestroyPassthroughFB", &fakeDestroyPassthrough) ||
+        give(real, "xrPassthroughStartFB", &fakeStartPassthrough) ||
+        give(real, "xrPassthroughPauseFB", &fakePausePassthrough) ||
+        give(real, "xrCreatePassthroughLayerFB", &fakeCreatePassthroughLayer) ||
+        give(real, "xrDestroyPassthroughLayerFB", &fakeDestroyPassthroughLayer) ||
+        give(real, "xrPassthroughLayerPauseFB", &fakePausePassthroughLayer) ||
+        give(real, "xrPassthroughLayerResumeFB", &fakeResumePassthroughLayer))
+        return XR_SUCCESS;
     if (give(d3d11, kD3d11Requirements, &fakeGetD3DRequirements<kD3d11Requirements>) ||
         give(d3d12, kD3d12Requirements, &fakeGetD3DRequirements<kD3d12Requirements>) ||
         give(gl, kGlRequirements, &fakeGetVersionRequirements<kGlRequirements>) ||

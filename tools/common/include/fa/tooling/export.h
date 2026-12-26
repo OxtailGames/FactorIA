@@ -76,7 +76,7 @@ inline constexpr const char* kExportMarkerFile = ".factoria-export";
 struct ExportOptions {
     std::string projectDir;  // folder containing factoria.json
     std::string
-        platform;  // linux | windows | macos | android | ios | web | playable ("" = the platform running factoria).
+        platform;  // linux | windows | macos | android | ios | visionos | web | playable ("" = the running one).
                    // playable = one html page for ad networks: built like web with singleFile forced
     // ---- platform playable only (every other platform refuses them: docs/exporting/EXPORTING_PLAYABLE.md) ----
     std::string
@@ -304,7 +304,7 @@ Result<ExportReport> export_project(const ExportOptions& options);
 // either absent, empty or written by an earlier export). An error is the one
 // export_project would return. The editor's Export window shows it for each platform before an export.
 struct ExportPlan {
-    std::string platform;   // normalized: linux | windows | macos | android | ios | web | playable
+    std::string platform;   // normalized: linux | windows | macos | android | ios | visionos | web | playable
     std::string outputDir;  // absolute folder the export replaces: <out>/<game-slug>-<platform>
     std::string mode;       // android/ios: "prebuilt" or "source"; web: where the player comes from ("explicit",
                             // "package", "installed" or "build"); empty for desktop exports

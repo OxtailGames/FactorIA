@@ -13,3 +13,5 @@ engine/render/tests/shader_text_index.h
 engine/render/src/ltc_tables.h
 # Written by tools/shaders/compile_rt_shaders.sh (DXC output as byte arrays).
 engine/render/src/shaders/rt/*.rt.h
+# Objective-C headers (Objective-C is not formatted)
+engine/platform/include/fa/platform/visionos_shell.h

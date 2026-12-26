@@ -290,7 +290,8 @@ Command make_export_command() {
     c.flags = {
         {"project", "DIR", "Project folder (alternative to the positional argument)."},
         {"platform", "P",
-         "linux, windows, macos, android, ios, web or playable (default: this machine). web writes <out>/<slug>-web/ "
+         "linux, windows, macos, android, ios, visionos, web or playable (default: this machine). web writes "
+         "<out>/<slug>-web/ "
          "(index.html, the web player, game.pak) and <out>/<slug>-web.zip, the file to upload to itch.io as an HTML5 "
          "game. playable writes a playable ad for an ad network to <out>/<slug>-playable/: one html page with the game "
          "and the ad wrapper (a zip for --network google or tiktok); see --network and "
@@ -377,8 +378,8 @@ Command make_export_command() {
         {"no-install-button", "",
          "playable: no small Install button after the first touch (the end card keeps its own)."},
         {"engine-root", "DIR",
-         "Android/iOS: compile the engine from this source checkout (\"source\" mode; default: $FACTORIA_ENGINE_DIR, "
-         "else the prebuilt players, else the build-time source root)."},
+         "Android/iOS/visionOS: compile the engine from this source checkout (\"source\" mode; default: "
+         "$FACTORIA_ENGINE_DIR, else the prebuilt players (visionOS has none), else the build-time source root)."},
         {"mobile-dir", "DIR",
          "Android/iOS: the prebuilt players (\"prebuilt\" mode; default: the mobile/ folder next to factoria)."},
         {"player", "PATH",
@@ -401,8 +402,8 @@ Command make_export_command() {
         if (!platform.empty()) {
             std::string norm = normalize_export_platform(platform);
             if (norm.empty()) {
-                const std::vector<std::string> platforms = {"linux", "windows", "macos",   "android",
-                                                            "ios",   "web",     "playable"};
+                const std::vector<std::string> platforms = {"linux", "windows", "macos",    "android",
+                                                            "ios",   "web",     "playable", "visionos"};
                 throw UsageError("Unknown platform '" + platform + "'.", fa::did_you_mean(platform, platforms));
             }
             platform = norm;

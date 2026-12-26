@@ -119,6 +119,10 @@ std::string unavailable(Kind kind, id<MTLDevice> device, bool* spatialOk, bool* 
         *spatialOk = sc != nil && [sc supportsDevice:device];
         *temporalOk = tc != nil && [tc supportsDevice:device];
         if ((kind == Kind::Spatial && *spatialOk) || (kind == Kind::Temporal && *temporalOk)) return {};
+#if TARGET_OS_VISION
+        if (kind == Kind::Temporal)
+            return "visionOS has no MetalFX temporal scaler: use the engine's own temporal upscaler, or the MetalFX spatial one";
+#endif
         return std::format("the GPU \"{}\" does not support the {} MetalFX scaler (it needs an Apple silicon GPU, a recent AMD GPU or an "
                            "Intel Mac with a supported GPU): use the engine's own spatial or temporal upscaler",
                            std::string([[device name] UTF8String]), kind == Kind::Spatial ? "spatial" : "temporal");
@@ -305,7 +309,9 @@ bool Scaler::configure(gpu::Device& gpuDevice, const Desc& desc, std::string* er
                                                                                   : MTLFXSpatialScalerColorProcessingModeHDR;
                 impl_->spatial = [d newSpatialScalerWithDevice:device];
                 made = impl_->spatial != nil;
-            } else {
+            }
+#if !TARGET_OS_VISION  // visionOS has no temporal scaler: unavailable() has said so
+            else {
                 MTLFXTemporalScalerDescriptor* d = [[NSClassFromString(@"MTLFXTemporalScalerDescriptor") alloc] init];
                 d.colorTextureFormat = color->mtl;
                 d.depthTextureFormat = depth->mtl;
@@ -332,6 +338,7 @@ bool Scaler::configure(gpu::Device& gpuDevice, const Desc& desc, std::string* er
                 impl_->temporal = [d newTemporalScalerWithDevice:device];
                 made = impl_->temporal != nil;
             }
+#endif
         }
     }
     if (!made)
@@ -405,7 +412,9 @@ bool Scaler::encode(gpu::Device& gpuDevice, const Frame& frame, std::string* err
                                                        error)
                                      : nil;
                 if (!colorTex || !outputTex) return false;
-            } else {
+            }
+#if !TARGET_OS_VISION
+            else {
                 id<MTLFXTemporalScaler> t = im.temporal;
                 colorTex = checked_texture(gpuDevice, frame.color, "color", d.inputWidth, d.inputHeight, color, [t colorTextureUsage],
                                            "cannot be sampled", error);
@@ -431,6 +440,7 @@ bool Scaler::encode(gpu::Device& gpuDevice, const Frame& frame, std::string* err
                     if (!reactiveTex) return false;
                 }
             }
+#endif
         }
         // The split: the sokol passes so far (they wrote `color`, `depth` and `motion`) are submitted; the buffer made below goes on
         // the queue behind them, and the sokol buffer of the passes after this call goes behind it. The order is made explicit on the
@@ -479,7 +489,9 @@ bool Scaler::encode(gpu::Device& gpuDevice, const Frame& frame, std::string* err
                 // a resized target's) until the next frame replaces them.
                 s.colorTexture = nil;
                 s.outputTexture = nil;
-            } else {
+            }
+#if !TARGET_OS_VISION
+            else {
                 id<MTLFXTemporalScaler> t = im.temporal;
                 t.colorTexture = colorTex;
                 t.depthTexture = depthTex;
@@ -511,6 +523,7 @@ bool Scaler::encode(gpu::Device& gpuDevice, const Frame& frame, std::string* err
                 t.motionTexture = nil;
                 t.outputTexture = nil;
             }
+#endif
             if (!im.status) im.status = std::make_shared<CommandStatus>();
             std::shared_ptr<CommandStatus> status = im.status;
             const bool forcedFailure = im.hooks.failBuffers;  // tests: the buffer ends as a failed one does

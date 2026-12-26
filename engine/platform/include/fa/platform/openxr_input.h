@@ -90,10 +90,6 @@ enum XrHandTrackingDataSourceEXT : std::int32_t {
 inline constexpr XrFlags64 XR_SPACE_VELOCITY_LINEAR_VALID_BIT = 1;
 inline constexpr XrFlags64 XR_SPACE_VELOCITY_ANGULAR_VALID_BIT = 2;
 
-struct XrVector2f {
-    float x, y;
-};
-
 struct XrActionSetCreateInfo {
     XrStructureType type;
     const void* next;

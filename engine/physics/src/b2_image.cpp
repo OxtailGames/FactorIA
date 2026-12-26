@@ -22,11 +22,14 @@ extern "C" {
 #include "contact.h"
 #include "core.h"
 #include "island.h"
-#include "joint.h"
 #include "sensor.h"
 #include "shape.h"
 #include "solver_set.h"
 #include "world.h"
+
+// b2_joint_sizes.c: joint.h is not a header MSVC reads as C++, so b2Joint and b2JointSim are incomplete here.
+int fa_b2_joint_size(void);
+int fa_b2_joint_sim_size(void);
 }
 #if defined(_MSC_VER)
 #pragma warning(pop)
@@ -36,8 +39,18 @@ namespace fa::detail {
 namespace {
 
 template <class T>
+std::size_t size_of() {
+    if constexpr (std::is_same_v<T, b2Joint>)
+        return static_cast<std::size_t>(fa_b2_joint_size());
+    else if constexpr (std::is_same_v<T, b2JointSim>)
+        return static_cast<std::size_t>(fa_b2_joint_sim_size());
+    else
+        return sizeof(T);
+}
+
+template <class T>
 int bytes_of(int count) {
-    return static_cast<int>(static_cast<std::size_t>(count) * sizeof(T));
+    return static_cast<int>(static_cast<std::size_t>(count) * size_of<T>());
 }
 
 struct Writer {
@@ -52,7 +65,7 @@ struct Writer {
     // count items of a buffer (b2...Array, a bit set, a hash set, a plain pointer)
     template <class T>
     void items(T*& data, int count) {
-        raw(data, static_cast<std::size_t>(count) * sizeof(T));
+        raw(data, static_cast<std::size_t>(count) * size_of<T>());
     }
 };
 
@@ -67,7 +80,7 @@ struct Reader {
     }
     template <class T>
     void items(T*& data, int count) {
-        raw(data, static_cast<std::size_t>(count) * sizeof(T));
+        raw(data, static_cast<std::size_t>(count) * size_of<T>());
     }
 };
 
@@ -79,7 +92,9 @@ void array(IO& io, A& a, const A& live) {
         const int savedCapacity = a.capacity;
         a.data = live.data;
         a.capacity = live.capacity;
-        if (a.capacity < a.count) {
+        // A sensor of the image whose place holds none now has no buffers: Box2D gives every sensor its own from the start
+        // and sorts them without a look at the pointer (qsort of nothing, undefined with a null one).
+        if (a.capacity < a.count || (a.data == nullptr && savedCapacity > 0)) {
             b2Free(a.data, bytes_of<T>(a.capacity));
             a.data = static_cast<T*>(b2Alloc(bytes_of<T>(savedCapacity)));
             a.capacity = savedCapacity;
@@ -143,7 +158,7 @@ void owners(IO& io, A& a, const A& live, Each each, Drop drop) {
 
 template <class A>
 void destroy(A& a) {
-    b2Free(a.data, static_cast<int>(static_cast<std::size_t>(a.capacity) * sizeof(*a.data)));
+    b2Free(a.data, bytes_of<std::remove_reference_t<decltype(*a.data)>>(a.capacity));
 }
 
 // b2TreeNode is declared in dynamic_tree.c only: its size is what the public byte count of a live tree says.
@@ -220,16 +235,18 @@ void walk(IO& io, b2World& w, const b2World& live) {
         [&io](b2SolverSet& s, const b2SolverSet& old) {
             // A set that was free in the image must be free again, buffers included: Box2D makes a new sleeping set by
             // zeroing the slot, so a buffer left in it would be lost (solver_set.c, b2TrySleepIsland).
-            if (IO::loading && s.setIndex == B2_NULL_INDEX) {
-                b2SolverSet gone = old;
-                destroy(gone.bodySims);
-                destroy(gone.bodyStates);
-                destroy(gone.jointSims);
-                destroy(gone.contactSims);
-                destroy(gone.islandSims);
-                s = b2SolverSet{};
-                s.setIndex = B2_NULL_INDEX;
-                return;
+            if constexpr (IO::loading) {
+                if (s.setIndex == B2_NULL_INDEX) {
+                    b2SolverSet gone = old;
+                    destroy(gone.bodySims);
+                    destroy(gone.bodyStates);
+                    destroy(gone.jointSims);
+                    destroy(gone.contactSims);
+                    destroy(gone.islandSims);
+                    s = b2SolverSet{};
+                    s.setIndex = B2_NULL_INDEX;
+                    return;
+                }
             }
             array(io, s.bodySims, old.bodySims);
             array(io, s.bodyStates, old.bodyStates);

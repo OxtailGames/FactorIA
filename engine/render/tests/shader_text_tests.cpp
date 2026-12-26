@@ -1,7 +1,7 @@
-// The GLSL text of the built-in shaders (M78): the generated headers keep the OpenGL dialects as zstd frames and
+// The text of the built-in shaders (M78): the generated headers keep the OpenGL, Direct3D and Metal dialects as zstd frames and
 // engine/render/src/shader_text.h decodes them on first use (tools/shaders/shader_pack). This file sees every packed header at once
 // (shader_text_index.h, written by tools/shaders/compile_shaders.sh: it defines FA_SHADER_TEXT_CHECK, so the frames and their tables
-// are there on any backend, and SOKOL_GLES3 and SOKOL_GLCORE, so the shader_desc functions of the two OpenGL dialects exist). It needs no GPU.
+// are there on any backend, and the backends' macros, so the shader_desc functions of every packed dialect exist). It needs no GPU.
 #include <doctest.h>
 
 #include <atomic>
@@ -36,6 +36,37 @@ const Texts* find_texts(const std::string& label) {
     return nullptr;
 }
 
+// The dialects the headers pack, the backends that ask for each one, and how sokol-shdc starts every text of it.
+struct Dialect {
+    const char* name;
+    std::vector<sg_backend> backends;
+    std::vector<std::string> starts;
+};
+
+const std::vector<Dialect>& dialects() {
+    static const std::vector<Dialect> all = {
+        {"glsl300es", {SG_BACKEND_GLES3}, {"#version 300 es"}},
+        {"glsl430", {SG_BACKEND_GLCORE}, {"#version 430"}},
+        {"hlsl5", {SG_BACKEND_D3D11}, {}},
+        {"metal",
+         {SG_BACKEND_METAL_MACOS, SG_BACKEND_METAL_IOS, SG_BACKEND_METAL_SIMULATOR},
+         {"#include <metal_stdlib>", "#pragma clang diagnostic"}},
+    };
+    return all;
+}
+
+bool is_of(const Texts& texts, const Dialect& d) {
+    const std::string label = texts.label;
+    return label.substr(label.rfind('.') + 1) == d.name;
+}
+
+bool starts_as(const char* text, const Dialect& d) {
+    if (d.starts.empty()) return text[0] != '\0' && std::strstr(text, "#version") == nullptr;
+    for (const std::string& start : d.starts)
+        if (std::strncmp(text, start.c_str(), start.size()) == 0) return true;
+    return false;
+}
+
 }  // namespace
 
 // Declared in glsl_source.h: the tests that read a shader's GLSL ES text (highp checks) get it from the frames.
@@ -60,7 +91,8 @@ TEST_CASE("shader text: every packed text decodes to the bytes sokol-shdc wrote 
     // Every dialect of every packed header is listed, and no two entries share a label.
     std::set<std::string> labels;
     for (const Texts* t : kShaderTexts) CHECK(labels.insert(t->label).second);
-    for (const char* label : {"mesh.glsl300es", "mesh.glsl430", "blit.glsl300es", "hiz.glsl430"})
+    for (const char* label :
+         {"mesh.glsl300es", "mesh.glsl430", "mesh.hlsl5", "mesh.metal", "blit.glsl300es", "hiz.glsl430"})
         CHECK(find_texts(label));
     std::size_t texts = 0;
     for (const Texts* t : kShaderTexts) {
@@ -82,12 +114,14 @@ TEST_CASE("shader text: every packed text decodes to the bytes sokol-shdc wrote 
             ++texts;
         }
         CHECK(next == t->pack->textSize);
-        // It is GLSL of the dialect its name says.
-        const bool es = std::string(t->label).find("glsl300es") != std::string::npos;
-        CHECK(std::strncmp(all, es ? "#version 300 es" : "#version 430", es ? 15 : 12) == 0);
+        // It is of the dialect its name says.
+        bool known = false;
+        for (const Dialect& d : dialects())
+            if (is_of(*t, d)) known = starts_as(all, d);
+        CHECK(known);
     }
     CHECK(texts > 100);
-    // A floor far under what is there (35 headers, 69 packs): the sweep over the headers must not shrink to nothing unnoticed.
+    // A floor far under what is there (more than 35 headers, up to four packs each): the sweep over the headers must not shrink to nothing unnoticed.
     CHECK(std::size(kShaderTexts) > 20);
 }
 
@@ -225,35 +259,51 @@ TEST_CASE("shader text: a pack whose textSize is wrong gives an empty string, no
     CHECK(fa::shader_text::decoded({good.frame, 3, good.textSize}) == nullptr);  // a frame cut short
 }
 
-TEST_CASE("shader text: what every OpenGL shader_desc hands to the driver is one of the recorded texts") {
+TEST_CASE("shader text: what every shader_desc hands to the driver is one of the recorded texts") {
     REQUIRE(std::size(kShaderDescs) > 0);
     std::set<std::string> seen;
     for (auto desc_fn : kShaderDescs) {
-        for (sg_backend backend : {SG_BACKEND_GLES3, SG_BACKEND_GLCORE}) {
-            const sg_shader_desc* desc = desc_fn(backend);
-            if (!desc) continue;  // a program of the desktop dialects only (hiz)
-            REQUIRE(desc->label != nullptr);
-            CAPTURE(desc->label);
-            const bool es = backend == SG_BACKEND_GLES3;
-            for (const char* source : {desc->vertex_func.source, desc->fragment_func.source}) {
-                if (!source) continue;
-                REQUIRE(source[0] == '#');
-                CHECK(std::strncmp(source, es ? "#version 300 es" : "#version 430", es ? 15 : 12) == 0);
-                // Its hash is the one of a recorded text of the dialect, and no other text hashes the same.
-                const std::size_t size = std::strlen(source) + 1;
-                bool known = false;
-                for (const Texts* t : kShaderTexts) {
-                    if (std::string(t->label).find(es ? "glsl300es" : "glsl430") == std::string::npos) continue;
-                    for (std::size_t i = 0; i < t->count; ++i)
-                        known = known || (t->entries[i].size == size &&
-                                          t->entries[i].hash == fa::shader_text::fnv1a64(source, size));
+        for (const Dialect& dialect : dialects()) {
+            for (const sg_backend backend : dialect.backends) {
+                const sg_shader_desc* desc = desc_fn(backend);
+                if (!desc) continue;  // a program of the desktop dialects only (hiz)
+                REQUIRE(desc->label != nullptr);
+                CAPTURE(desc->label);
+                CAPTURE(dialect.name);
+                for (const char* source :
+                     {desc->vertex_func.source, desc->fragment_func.source, desc->compute_func.source}) {
+                    if (!source) continue;
+                    CHECK(starts_as(source, dialect));
+                    // Its hash is the one of a recorded text of the dialect, and no other text hashes the same.
+                    const std::size_t size = std::strlen(source) + 1;
+                    const std::uint64_t hash = fa::shader_text::fnv1a64(source, size);
+                    bool known = false;
+                    for (const Texts* t : kShaderTexts) {
+                        if (!is_of(*t, dialect)) continue;
+                        for (std::size_t i = 0; i < t->count; ++i)
+                            known = known || (t->entries[i].size == size && t->entries[i].hash == hash);
+                    }
+                    CHECK(known);
+                    seen.insert(std::string(dialect.name) + ":" + source);
                 }
-                CHECK(known);
-                seen.insert(std::string(es ? "es:" : "gl:") + source);
             }
         }
     }
-    CHECK(seen.size() > 60);
+    CHECK(seen.size() > 120);
+}
+
+TEST_CASE("shader text: one Metal description answers for macOS, iOS and the simulator when it says the same for all") {
+    std::size_t programs = 0;
+    for (auto desc_fn : kShaderDescs) {
+        const sg_shader_desc* macos = desc_fn(SG_BACKEND_METAL_MACOS);
+        const sg_shader_desc* ios = desc_fn(SG_BACKEND_METAL_IOS);
+        const sg_shader_desc* simulator = desc_fn(SG_BACKEND_METAL_SIMULATOR);
+        // A program for one Metal platform has it for the others: an iPhone never finds a hole the Mac did not show.
+        CHECK((macos == nullptr) == (ios == nullptr));
+        CHECK((macos == nullptr) == (simulator == nullptr));
+        programs += macos != nullptr && macos == ios && macos == simulator;
+    }
+    CHECK(programs > 50);
 }
 
 TEST_CASE("shader text: the readers of the highp tests find their text") {

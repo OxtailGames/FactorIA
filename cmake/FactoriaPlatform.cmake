@@ -1,11 +1,17 @@
 # Detects the target platform and picks the sokol graphics backend.
 #   FA_PLATFORM      windows | macos | ios | android | linux | web
+#   FA_VISIONOS      ON for visionOS (-DCMAKE_SYSTEM_NAME=visionOS), which builds as "ios" (UIKit, Metal, the same
+#                    files and settings) plus the `_visionos` sources (docs/EXPORTING.md, "Apple Vision Pro")
 #   FA_DESKTOP       ON for windows/macos/linux
 #   FA_SOKOL_BACKEND SOKOL_D3D11 | SOKOL_METAL | SOKOL_GLCORE | SOKOL_GLES3 | SOKOL_WGPU
 # Override the backend with -DFA_GFX_BACKEND=GLCORE (etc.) for debugging.
 
+set(FA_VISIONOS OFF)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(FA_PLATFORM ios)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "visionOS")
+    set(FA_PLATFORM ios)
+    set(FA_VISIONOS ON)
 elseif(APPLE)
     set(FA_PLATFORM macos)
 elseif(ANDROID)
@@ -55,4 +61,4 @@ if(FA_PLATFORM STREQUAL "windows")
     endif()
 endif()
 
-message(STATUS "FactorIA: platform=${FA_PLATFORM} gfx=${FA_SOKOL_BACKEND} desktop=${FA_DESKTOP}")
+message(STATUS "FactorIA: platform=${FA_PLATFORM} visionos=${FA_VISIONOS} gfx=${FA_SOKOL_BACKEND} desktop=${FA_DESKTOP}")

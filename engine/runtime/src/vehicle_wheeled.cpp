@@ -198,7 +198,7 @@ void vehicle_read_inputs(const Input& input, Vehicle& v) {
     if (!v.inputActions.is_object() || v.inputActions.empty()) return;
     int player = -1;
     if (const auto it = v.inputActions.find("player"); it != v.inputActions.end() && it->is_number())
-        player = static_cast<int>(clamp(it->get<double>(), 0.0, static_cast<double>(kMaxPlayers - 1)));
+        player = static_cast<int>(std::clamp(it->get<double>(), 0.0, static_cast<double>(kMaxPlayers - 1)));
     const auto action = [&](const char* key) -> const std::string* {
         const auto it = v.inputActions.find(key);
         return it != v.inputActions.end() && it->is_string() ? it->get_ptr<const std::string*>() : nullptr;

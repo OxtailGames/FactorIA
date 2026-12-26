@@ -6,10 +6,12 @@
 //   .ico / RT_ICON (Windows) make_ico_bmp, icon_bmp_entry               uncompressed 32-bit BMP entries with an AND mask
 //   Android                  write_android_icons                        mipmap PNGs, adaptive icon XML, background colour
 //   iOS                      write_ios_app_icon                         Assets.xcassets/AppIcon.appiconset, opaque 1024
+//   visionOS                 write_visionos_app_icon                    Assets.xcassets/AppIcon.solidimagestack, layers
 //   Linux                    write_png_icon                             one PNG
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -91,6 +93,12 @@ Result<void> write_android_icons(const std::string& resDir, const Image& icon, c
 // "universal" 1024x1024 icon (Xcode 14+ derives the other sizes). The App Store rejects icons with transparency, so
 // the icon is composed over `background` and the PNG is written WITHOUT an alpha channel.
 Result<void> write_ios_app_icon(const std::string& xcassetsDir, const Image& icon, Color background);
+
+// ---- visionOS -------------------------------------------------------------------------------------------------------
+
+// Writes <xcassetsDir>/Contents.json and AppIcon.solidimagestack, the layered icon of visionOS: a back layer of
+// `background` and a front layer with `icon` (its transparency kept), both 1024x1024. The system cuts them round.
+Result<void> write_visionos_app_icon(const std::filesystem::path& xcassetsDir, const Image& icon, Color background);
 
 // ---- Linux ----------------------------------------------------------------------------------------------------------
 
