@@ -22,8 +22,7 @@ struct FakeWindow;
 
 struct FakeDesktop {
     std::vector<FakeWindow*> windows;  // the ones that are open
-    std::vector<ToolMonitor> monitors{
-        {"left", {0, 0, 2560, 1440}, {0, 25, 2560, 1415}, 1.0f, 1.0f, true}};
+    std::vector<ToolMonitor> monitors{{"left", {0, 0, 2560, 1440}, {0, 25, 2560, 1415}, 1.0f, 1.0f, true}};
     ToolWindowState main;
     std::optional<Vec2> pointer;
     std::optional<const ToolWindow*> under;

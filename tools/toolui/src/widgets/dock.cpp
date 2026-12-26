@@ -16,10 +16,10 @@ namespace fa::toolui {
 
 namespace {
 
-constexpr float kStep = 8.0f;       // what an arrow moves a splitter by, logical units
-constexpr float kDotSize = 6.0f;    // the mark of unsaved work
-constexpr float kDockEdge = 16.0f;  // from the edge of the dock: a drop there takes the whole side
-constexpr float kSideZone = 0.25f;  // of a group's width or height: a drop there splits it
+constexpr float kStep = 8.0f;                  // what an arrow moves a splitter by, logical units
+constexpr float kDotSize = 6.0f;               // the mark of unsaved work
+constexpr float kDockEdge = 16.0f;             // from the edge of the dock: a drop there takes the whole side
+constexpr float kSideZone = 0.25f;             // of a group's width or height: a drop there splits it
 constexpr std::string_view kDrag = "dockTab";  // fa/toolui/tool_windows.h: kDockDrag
 
 // A panel declared by the last build.

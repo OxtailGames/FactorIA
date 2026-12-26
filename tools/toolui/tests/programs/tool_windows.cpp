@@ -49,9 +49,7 @@ std::uint64_t footprint() {
     return 0;
 }
 
-double seconds() {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
+double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 PanelDef panel_of(const char* id, DockPlace place, bool open) {
     PanelDef def;

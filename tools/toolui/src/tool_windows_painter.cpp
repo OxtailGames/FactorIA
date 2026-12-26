@@ -33,8 +33,7 @@ std::size_t ToolWindowsPainter::surface_bytes(const ToolWindows& windows) const 
     return out;
 }
 
-bool ToolWindowsPainter::draw(ToolWindows& windows, double now, const Theme& theme, bool mainDrew,
-                              std::string* error) {
+bool ToolWindowsPainter::draw(ToolWindows& windows, double now, const Theme& theme, bool mainDrew, std::string* error) {
     drawn_.clear();
     const std::vector<ToolPane*> due = windows.build_due(now, theme);
     std::erase_if(surfaces_, [&](const std::unique_ptr<Surface>& s) { return windows.pane(s->id) == nullptr; });

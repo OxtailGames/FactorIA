@@ -26,8 +26,8 @@ bool can_be_held(const DesktopRect& window, const ToolMonitor& monitor) {
     const long long right = std::min(static_cast<long long>(window.x) + window.width,
                                      static_cast<long long>(monitor.work.x) + monitor.work.width);
     const long long top = std::max(static_cast<long long>(window.y) - title, static_cast<long long>(monitor.work.y));
-    const long long bottom = std::min(static_cast<long long>(window.y),
-                                      static_cast<long long>(monitor.work.y) + monitor.work.height);
+    const long long bottom =
+        std::min(static_cast<long long>(window.y), static_cast<long long>(monitor.work.y) + monitor.work.height);
     return right - left >= units(kHoldWidth, u) && bottom - top >= units(kHoldHeight, u);
 }
 

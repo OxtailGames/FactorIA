@@ -278,8 +278,7 @@ public:
         }
         if (wanted != textWanted_) {
             textWanted_ = wanted;
-            ImmAssociateContextEx(hwnd_, nullptr,
-                                  wanted ? static_cast<DWORD>(IACE_DEFAULT) : static_cast<DWORD>(0));
+            ImmAssociateContextEx(hwnd_, nullptr, wanted ? static_cast<DWORD>(IACE_DEFAULT) : static_cast<DWORD>(0));
         }
         if (!wanted) return;
         const LONG x = to_long(caret.x), y = to_long(caret.y);
@@ -383,9 +382,9 @@ public:
             }
             case WM_GETMINMAXINFO: {
                 const UINT dpi = window_dpi(hwnd_);
-                const RECT r = framed({0, 0, MulDiv(minWidth_, static_cast<int>(dpi), 96),
-                                       MulDiv(minHeight_, static_cast<int>(dpi), 96)},
-                                      WS_OVERLAPPEDWINDOW, 0, dpi);
+                const RECT r = framed(
+                    {0, 0, MulDiv(minWidth_, static_cast<int>(dpi), 96), MulDiv(minHeight_, static_cast<int>(dpi), 96)},
+                    WS_OVERLAPPEDWINDOW, 0, dpi);
                 auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
                 info->ptMinTrackSize.x = r.right - r.left;
                 info->ptMinTrackSize.y = r.bottom - r.top;
@@ -449,20 +448,16 @@ public:
                 return true;
             }
             case WM_KEYDOWN:
-            case WM_SYSKEYDOWN:
-                key(true, wparam, lparam);
-                return message == WM_KEYDOWN;  // Alt+F4 stays the system's
+            case WM_SYSKEYDOWN: key(true, wparam, lparam); return message == WM_KEYDOWN;  // Alt+F4 stays the system's
             case WM_KEYUP:
-            case WM_SYSKEYUP:
-                key(false, wparam, lparam);
-                return message == WM_KEYUP;
+            case WM_SYSKEYUP: key(false, wparam, lparam); return message == WM_KEYUP;
             case WM_SYSCOMMAND:
                 // Alt or F10 alone would open a menu the window does not have and take the next key.
                 return (wparam & 0xfff0) == SC_KEYMENU;
             case WM_CHAR: typed(static_cast<wchar_t>(wparam)); return true;
             case WM_IME_SETCONTEXT:  // the field draws the composition at its caret
-                result = DefWindowProcW(hwnd_, message, wparam,
-                                        lparam & ~static_cast<LPARAM>(ISC_SHOWUICOMPOSITIONWINDOW));
+                result =
+                    DefWindowProcW(hwnd_, message, wparam, lparam & ~static_cast<LPARAM>(ISC_SHOWUICOMPOSITIONWINDOW));
                 return true;
             case WM_IME_STARTCOMPOSITION: composing_ = true; return true;
             case WM_IME_COMPOSITION: composition(lparam); return true;
@@ -558,8 +553,8 @@ private:
         if (bytes <= 0 || bytes > kMaxCompositionBytes) return {};
         std::wstring out(static_cast<std::size_t>(bytes) / sizeof(wchar_t), L'\0');
         if (out.empty()) return out;
-        const LONG got = ImmGetCompositionStringW(himc, which, out.data(),
-                                                  static_cast<DWORD>(out.size() * sizeof(wchar_t)));
+        const LONG got =
+            ImmGetCompositionStringW(himc, which, out.data(), static_cast<DWORD>(out.size() * sizeof(wchar_t)));
         out.resize(got > 0 ? std::min(out.size(), static_cast<std::size_t>(got) / sizeof(wchar_t)) : 0);
         return out;
     }
@@ -582,8 +577,8 @@ private:
             ToolEvent event;
             event.type = ToolEvent::Type::Composition;
             event.text = narrow(text.data(), static_cast<int>(text.size()));
-            event.caret = ime_text::utf16_range_to_cp(units16, static_cast<std::size_t>(std::max<LONG>(0, cursor)), 0)
-                              .start;
+            event.caret =
+                ime_text::utf16_range_to_cp(units16, static_cast<std::size_t>(std::max<LONG>(0, cursor)), 0).start;
             composing_ = !text.empty();
             push(std::move(event));
         }
@@ -620,8 +615,7 @@ private:
                 buffers_ = 1;
                 hr = factory->CreateSwapChainForHwnd(device, hwnd_, &desc, nullptr, nullptr, &swapchain_);
             }
-            if (SUCCEEDED(hr))
-                factory->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_PRINT_SCREEN);
+            if (SUCCEEDED(hr)) factory->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_PRINT_SCREEN);
         }
         release(factory);
         release(adapter);

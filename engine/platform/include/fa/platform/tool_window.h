@@ -79,8 +79,8 @@ struct ToolEvent {
 };
 
 struct ToolWindowDesc {
-    std::string title;  // UTF-8
-    DesktopRect rect;   // of the content; empty: the system chooses
+    std::string title;                    // UTF-8
+    DesktopRect rect;                     // of the content; empty: the system chooses
     int minWidth = 240, minHeight = 160;  // of the content, logical units
     bool aboveMain = false;               // stays in front of the app's window
     bool focus = true;                    // takes the keyboard when it appears

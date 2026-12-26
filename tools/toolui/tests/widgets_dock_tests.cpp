@@ -498,7 +498,8 @@ TEST_CASE("dock widget: every panel is listed with its state and pressed by name
     CHECK(dock_panel_entries(panels).size() == 8);
 }
 
-TEST_CASE("dock widget: a window of the layout shows its own tree, takes a tab dragged from another and offers the way") {
+TEST_CASE(
+    "dock widget: a window of the layout shows its own tree, takes a tab dragged from another and offers the way") {
     Docked main;
     REQUIRE(main.layout.open(main.panels, "console"));
     REQUIRE(main.layout.open(main.panels, "profiler"));

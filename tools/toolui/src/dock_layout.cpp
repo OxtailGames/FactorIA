@@ -558,9 +558,8 @@ bool DockLayout::place_window(std::uint32_t id, const DockWindow& placement) {
     for (DockWindow& window : windows_) {
         if (window.id != id) continue;
         const int width = std::max(placement.width, 0), height = std::max(placement.height, 0);
-        const float scale = std::isfinite(placement.scale) && placement.scale > 0.0f
-                                ? std::clamp(placement.scale, 0.25f, 8.0f)
-                                : 1.0f;
+        const float scale =
+            std::isfinite(placement.scale) && placement.scale > 0.0f ? std::clamp(placement.scale, 0.25f, 8.0f) : 1.0f;
         if (window.monitor == placement.monitor && window.x == placement.x && window.y == placement.y &&
             window.width == width && window.height == height && std::fabs(window.scale - scale) <= 1e-3f)
             return false;

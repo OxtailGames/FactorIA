@@ -49,8 +49,8 @@ struct ToolPane {
     std::uint32_t id = 0;  // DockWindow::id
     std::unique_ptr<ToolWindow> window;
     std::unique_ptr<Ui> ui;
-    DrawSize size;       // of the last build
-    DockWindow placed;   // where the system's window was last put or said to be (its root is not used)
+    DrawSize size;      // of the last build
+    DockWindow placed;  // where the system's window was last put or said to be (its root is not used)
     std::string title;
     std::uint64_t cancels = 0;  // TextInputState::cancels, as told to the window
     bool build = false;         // due: describe it again

@@ -13,10 +13,10 @@ namespace fa::toolui {
 
 namespace {
 
-constexpr double kRetryMissed = 0.1;           // seconds before a window that had no surface is tried again
-constexpr double kHiddenAnimation = 1.0 / 60;  // while the app's window is hidden and another one moves
+constexpr double kRetryMissed = 0.1;                  // seconds before a window that had no surface is tried again
+constexpr double kHiddenAnimation = 1.0 / 60;         // while the app's window is hidden and another one moves
 constexpr int kLeastWidth = 360, kLeastHeight = 320;  // logical: of a window a panel is put in
-constexpr float kNowhere = -1e6f;                      // where a window sees the pointer that is over another one
+constexpr float kNowhere = -1e6f;                     // where a window sees the pointer that is over another one
 
 std::uint64_t mix(std::uint64_t h, std::uint64_t value) { return (h ^ value) * 1099511628211ull; }
 
@@ -38,9 +38,8 @@ std::uint64_t tree_stamp(const DockNode& node, std::uint64_t h = 146959810393466
 
 const PanelTab* first_front(const DockNode& node) {
     if (node.kind == DockNode::Kind::Group)
-        return node.tabs.empty()
-                   ? nullptr
-                   : &node.tabs[std::size_t(std::clamp(node.active, 0, int(node.tabs.size()) - 1))];
+        return node.tabs.empty() ? nullptr
+                                 : &node.tabs[std::size_t(std::clamp(node.active, 0, int(node.tabs.size()) - 1))];
     for (const DockNode& child : node.children)
         if (const PanelTab* found = first_front(child)) return found;
     return nullptr;
@@ -307,10 +306,10 @@ InputEvent ToolWindows::route_drag(std::uint32_t source, const InputEvent& event
     if (to) {
         if (visiting_ != over) end_visit();
         const ToolWindowState state = state_of(*over);
-        const float x = (pointer->x - float(state.rect.x)) * float(state.framebufferWidth) /
-                        float(std::max(state.rect.width, 1));
-        const float y = (pointer->y - float(state.rect.y)) * float(state.framebufferHeight) /
-                        float(std::max(state.rect.height, 1));
+        const float x =
+            (pointer->x - float(state.rect.x)) * float(state.framebufferWidth) / float(std::max(state.rect.width, 1));
+        const float y =
+            (pointer->y - float(state.rect.y)) * float(state.framebufferHeight) / float(std::max(state.rect.height, 1));
         to->drag_external(*drag, x, y);
         visiting_ = over;
     } else {
@@ -427,8 +426,7 @@ void ToolWindows::request_frames(double now, FrameRequest& request) {
     for (const std::unique_ptr<ToolPane>& p : panes_) {
         const ToolWindowState state = p->window->state();
         if (!can_show(state)) continue;
-        const FrameNeed need =
-            p->ui->next_frame(now, {state.framebufferWidth, state.framebufferHeight, state.scale});
+        const FrameNeed need = p->ui->next_frame(now, {state.framebufferWidth, state.framebufferHeight, state.scale});
         p->build = p->build || need.build;
         p->draw = p->draw || need.draw || p->build;
         if (p->draw && !p->missed) {
