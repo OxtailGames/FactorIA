@@ -374,6 +374,8 @@ struct Engine::Impl {
         refreshDisplayH = 0;                // the display the estimate measures (a move to another one starts it again)
     void track_display_refresh(double dt);  // once per frame, before dynamic_resolution_tick
     bool renderStale = false;               // OnDemand: simulated since the last draw
+    bool keepPicture = false;               // Engine::keep_picture
+    bool skipDraw = false;                  // this paused frame keeps the picture (render())
     double lastRenderDt = 0.0;
     std::uint64_t renderedFrame = 0;  // frame index at the last draw
     std::uint64_t frame = 0;

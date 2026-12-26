@@ -492,7 +492,7 @@ void Editor::draw_main_menu() {
     const menu::MainMenu m = build_main_menu(nativeMenu_ != nullptr);
     if (nativeMenu_) {
         nativeMenu_->update(m, ImGui::GetIO().WantTextInput);
-        nativeMenu_->drain();  // what the user picked in the system menu since the last frame
+        if (nativeMenu_->drain() > 0) scenePicture_.touch();  // what the user picked in the system menu
         return;
     }
     if (full_play()) return;  // the game has the whole window

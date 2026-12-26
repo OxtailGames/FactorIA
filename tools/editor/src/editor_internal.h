@@ -2028,6 +2028,10 @@ public:
     bool files_due(double& at, std::uint64_t& seen, double seconds);
     std::uint64_t files_revision() const;  // the engine's, and it also moves when the focus returns
     bool animating_ = false;
+    ScenePicture scenePicture_;  // when the edit view draws the scene again (frame_policy.h)
+    std::unordered_set<std::uint64_t> tilemapHiddenBits_;  // the layers this frame's viewport hides
+    // What the scene's picture depends on, as it is now.
+    SceneKey scene_key() const;
     WakeList wakes_;  // on time_'s clock
     bool focused_ = true;
     std::uint64_t focusReturns_ = 0;

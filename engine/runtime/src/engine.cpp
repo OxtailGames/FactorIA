@@ -995,8 +995,9 @@ void Engine::Impl::render(double dt) {
     ProfSystemScope prof(ProfSystem::Render);
     dt *= scripts.time_scale();
     update_visuals(*renderer, world);
-    // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for.
-    if (resimulating || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
+    // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for, or one
+    // whose caller keeps the picture it has (Engine::keep_picture).
+    if (resimulating || skipDraw || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
         renderStale = true;
         lastRenderDt = dt;
         return;
@@ -2615,7 +2616,9 @@ void Engine::frame(double dt) {
             I.xrPlay->idle(I.input.take_haptics());  // the headset keeps getting frames
             I.xr_after_runtime();
         }
+        I.skipDraw = I.keepPicture && I.drawCount > 0 && !I.xrPlay && !I.levelGeometry.building();
         I.render(0.0);
+        I.skipDraw = false;
         if (I.xrPlay) {
             I.xrPlay->frame_end({});  // idle() took what the game asked the controllers for
             I.xr_after_runtime();
@@ -2691,6 +2694,8 @@ void Engine::redraw(int frames) {
     for (int i = 0; i < frames; ++i) I.draw(I.lastRenderDt);
 }
 bool Engine::render_pending() const { return impl_->renderStale; }
+void Engine::keep_picture(bool keep) { impl_->keepPicture = keep; }
+std::uint64_t Engine::draw_count() const { return impl_->drawCount; }
 
 void Engine::set_scene_path(std::string_view path) {
     impl_->currentScene = std::string(path);

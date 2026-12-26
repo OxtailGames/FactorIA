@@ -784,6 +784,36 @@ void Editor::at_section_U(AtScript& at) {
             playFullWindow_ = false;
         });
         step(4, [] {});
+
+        // The viewport keeps its picture: a pointer over a panel draws no scene, a change of the world does.
+        auto over_hierarchy = [this](float down) {
+            const ImGuiWindow* window = ImGui::FindWindowByName("Hierarchy");
+            const float dpi = dpi_ > 0 ? dpi_ : 1.0f;
+            at_check(window != nullptr, "the Hierarchy panel is there to move the pointer over");
+            if (window)
+                inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE,
+                             Vec2{(window->Pos.x + window->Size.x * 0.5f) / dpi, (window->Pos.y + down) / dpi});
+        };
+        step(2, [over_hierarchy] { over_hierarchy(60.0f); });
+        wait_until([] {
+            const jobs::Info pool = jobs::info();
+            return pool.pending == 0 && pool.mainTasksQueued == 0;
+        });
+        auto draws = std::make_shared<std::uint64_t>(0);
+        step(8, [this, draws] { *draws = engine_->draw_count(); });
+        for (int i = 0; i < 6; ++i) step(2, [over_hierarchy, i] { over_hierarchy(70.0f + 14.0f * float(i)); });
+        auto added = std::make_shared<Entity>(kNullEntity);
+        step(4, [this, draws, added] {
+            at_check(engine_->draw_count() == *draws,
+                     "a pointer over a panel draws no scene (" + std::to_string(engine_->draw_count() - *draws) +
+                         " draws)");
+            *added = world().create();
+        });
+        step(4, [this, draws, added] {
+            at_check(engine_->draw_count() > *draws, "a change of the world draws it again");
+            world().destroy(*added);
+        });
+        step(4, [] {});
     }
 }
 

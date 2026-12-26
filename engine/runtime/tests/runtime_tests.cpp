@@ -1329,6 +1329,32 @@ TEST_CASE("engine: OnDemand simulates every frame but does not draw until asked"
     CHECK(e.state()["renderedFrame"].get<int>() == 29);
 }
 
+TEST_CASE("engine: keep_picture: a paused frame keeps the target's picture until one is asked for") {
+    TempProject p("keep_picture");
+    EngineConfig cfg = headless_cfg(p);
+    cfg.editorMode = true;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg, nullptr, &err), err);
+    if (!e.renderer()) return;  // no GPU here
+    e.set_paused(true);
+    e.keep_picture(true);
+    e.frame(1.0 / 60.0);  // the first picture is drawn all the same
+    const std::uint64_t first = e.draw_count();
+    CHECK(first > 0);
+    CHECK_FALSE(e.render_pending());
+    e.frame(1.0 / 60.0);
+    e.frame(1.0 / 60.0);
+    CHECK(e.draw_count() == first);
+    CHECK(e.render_pending());
+    e.render_now();
+    CHECK(e.draw_count() == first + 1);
+    CHECK_FALSE(e.render_pending());
+    e.keep_picture(false);
+    e.frame(1.0 / 60.0);
+    CHECK(e.draw_count() == first + 2);
+}
+
 TEST_CASE("engine: load_scene_json replaces the world but keeps the current scene path") {
     TempProject p("load_scene_json");
     Engine e;

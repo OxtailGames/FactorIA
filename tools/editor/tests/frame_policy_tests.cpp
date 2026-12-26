@@ -325,3 +325,44 @@ TEST_CASE("frame policy: without a file watcher the editor asks for the frame th
     CHECK(std::string(ed.wakes_.next().second) == "files");
     CHECK(ed.wakes_.next().first == doctest::Approx(1.0));
 }
+
+TEST_CASE("frame policy: the scene's picture is kept until something can have changed it") {
+    ScenePicture picture;
+    SceneKey key;
+    for (int i = 0; i < 3; ++i) {  // a new view draws its first frames
+        CHECK(picture.wants(key, false));
+        picture.drawn(key);
+    }
+    CHECK_FALSE(picture.wants(key, false));
+    CHECK(picture.wants(key, true));  // the game, a preview, a held button
+    CHECK_FALSE(picture.wants(key, false));
+
+    SceneKey edited = key;
+    edited.world = 1;
+    CHECK(picture.wants(edited, false));
+    picture.drawn(edited);
+    CHECK_FALSE(picture.wants(edited, false));
+
+    SceneKey captured = edited;
+    captured.draws = 7;  // something else drew into the target
+    CHECK(picture.wants(captured, false));
+    picture.drawn(edited);
+
+    SceneKey moved = edited;
+    moved.camera[0] = 2.0;
+    CHECK(picture.wants(moved, false));
+    picture.drawn(moved);
+
+    picture.touch();  // a click: the panels act after the scene of its frame was drawn
+    for (int i = 0; i < 3; ++i) CHECK(picture.wants(moved, false));
+    CHECK_FALSE(picture.wants(moved, false));
+}
+
+TEST_CASE("frame policy: a caret or a message does not draw the scene, a wake or a panel's timer does") {
+    CHECK(wake_draws_scene(FrameCause::Wake, "jobs"));
+    CHECK(wake_draws_scene(FrameCause::Deadline, "preview"));
+    CHECK_FALSE(wake_draws_scene(FrameCause::Deadline, "caret"));
+    CHECK_FALSE(wake_draws_scene(FrameCause::Deadline, "toast"));
+    CHECK_FALSE(wake_draws_scene(FrameCause::Settle, "input"));
+    CHECK_FALSE(wake_draws_scene(FrameCause::Animate, "interface"));
+}

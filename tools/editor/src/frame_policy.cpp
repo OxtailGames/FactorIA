@@ -26,6 +26,12 @@ FrameRequest frame_request(const EditorActivity& a) {
     return r;
 }
 
+bool wake_draws_scene(FrameCause cause, const char* owner) {
+    if (cause == FrameCause::Wake) return true;
+    if (cause != FrameCause::Deadline) return false;
+    return !owner || (std::strcmp(owner, "caret") != 0 && std::strcmp(owner, "toast") != 0);
+}
+
 double caret_change_in(double anim, double idleSeconds) {
     constexpr double kShown = 0.8, kPeriod = 1.2, kPast = 0.002;  // a hair later, so the frame sees the change
     if (anim <= 0.0) return kShown - anim + kPast;

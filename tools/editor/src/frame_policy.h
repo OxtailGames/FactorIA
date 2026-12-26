@@ -2,6 +2,7 @@
 // When the editor needs another frame: the answer it gives the platform loop (AppDesc::needs_frame, fa/platform/frame_pacer.h). The
 // events and the wakes are the platform's business; here is what the editor knows: what waits, what moves, what has a deadline. Pure
 // logic, tested headless; Editor::frame_activity fills it.
+#include <array>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -52,6 +53,41 @@ struct FilesDue {
 };
 inline constexpr double kFilesFloorSeconds = 0.2;
 FilesDue files_look(double age, bool changed, bool watched, double seconds);
+
+// The picture of the scene in the edit view is a texture the editor keeps: a frame draws the world again only when the
+// picture can have changed, so a pointer over a panel, a caret or a message does not pay for the scene. What the picture
+// depends on and can be compared:
+struct SceneKey {
+    std::uint64_t world = 0, entities = 0, generation = 0, files = 0;
+    std::uint64_t draws = 0;          // Engine::draw_count: a capture draws into the same target
+    std::uint64_t hidden = 0;         // the layers the Tilemap tool hides
+    int width = 0, height = 0;        // of the game's target
+    int view = 0;                     // the viewport's debug view
+    std::array<double, 12> camera{};  // the free camera (all zero: the game's camera, which is part of the world)
+    bool operator==(const SceneKey&) const = default;
+};
+class ScenePicture {
+public:
+    // Something that may change the picture without showing in the key: input that reaches the view or that a panel acts
+    // on, a command, a job's result. The next frames draw, since the panels act after the scene of a frame was drawn.
+    void touch() { left_ = kTouchedFrames; }
+    // True: this frame draws the world. `moving`: whatever the key says (a preview, a held button, the game).
+    bool wants(const SceneKey& key, bool moving) {
+        if (!moving && left_ == 0 && key == last_) return false;
+        if (left_ > 0) --left_;
+        return true;
+    }
+    // The world was drawn: `key` as it is after the draw.
+    void drawn(const SceneKey& key) { last_ = key; }
+
+private:
+    static constexpr int kTouchedFrames = 3;
+    SceneKey last_;
+    int left_ = kTouchedFrames;
+};
+// Whether a frame that ran for this cause draws the world: a wake from another thread or a panel's timer may bring or
+// pose something, a caret or a message going away does not.
+bool wake_draws_scene(FrameCause cause, const char* owner);
 
 // The two steps of a frame. `dt` is the loop's own, `real` the wall time since the frame before (< 0: there was none).
 // The editor's clock (its timers: messages, retries, looks at files) takes all the time that passed, however long it

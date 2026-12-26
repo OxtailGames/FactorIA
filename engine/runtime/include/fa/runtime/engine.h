@@ -394,8 +394,15 @@ public:
     // picture has none of its lines, and lines queued since the last draw are gone. For measuring (the GPU timers answer a few
     // frames late, render.frame_graph's profileFrames).
     void redraw(int frames = 1);
-    // True when frames were simulated since the last draw (always false in RenderMode::Always).
+    // True when the world was not drawn since a frame could have changed it (RenderMode::OnDemand, or keep_picture).
     bool render_pending() const;
+    // For an editor that shows the game's target as a picture (EngineConfig::editorMode): while on, frame() of a paused
+    // engine does not draw, so the target keeps the last picture and render_pending() is true; render_now() and a
+    // screenshot draw the current state. It draws all the same with an XR session, before the first picture, and while a
+    // LevelGeometry still has columns to build. No effect on a running game.
+    void keep_picture(bool keep);
+    // Times the world was drawn: by frame(), render_now(), redraw() and captures.
+    std::uint64_t draw_count() const;
 
     // Screenshot of the game target (PNG). Works headless and windowed.
     bool screenshot(std::string_view path, std::string* error) override { return screenshot_scaled(path, 1.0, error); }

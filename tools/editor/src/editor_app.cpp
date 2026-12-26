@@ -1227,6 +1227,10 @@ void Editor::on_event(const sapp_event* e) {
         typedAt_ = std::chrono::steady_clock::now();
     }
     if (!uiUp_) return;
+    // A pointer that only passes over the panels leaves the scene's picture as it is.
+    const bool passing = e->type == SAPP_EVENTTYPE_MOUSE_MOVE || e->type == SAPP_EVENTTYPE_MOUSE_ENTER ||
+                         e->type == SAPP_EVENTTYPE_MOUSE_LEAVE || e->type == SAPP_EVENTTYPE_MOUSE_SCROLL;
+    if (!passing || vpHovered_) scenePicture_.touch();
     const bool forPanels = route_event(*e);
     if (!engine_) return;
     ImGuiIO& io = ImGui::GetIO();
@@ -1669,11 +1673,37 @@ void Editor::note_motion() {
     if (showAudio_ && !engine_->audio().active_voices().empty()) keep_previewing();  // a sound plays in the editor
 }
 
+SceneKey Editor::scene_key() const {
+    SceneKey k;
+    if (!engine_) return k;
+    const World& w = engine_->world();
+    k.world = w.revision();
+    k.entities = w.entity_count();
+    k.generation = w.scene_generation();
+    k.files = files_revision();
+    k.draws = engine_->draw_count();
+    for (const std::uint64_t bit : tilemapHiddenBits_) k.hidden += (bit + 1) * 0x9E3779B97F4A7C15ull;  // in any order
+    if (const Renderer* r = engine_->renderer()) {
+        k.width = r->target_width();
+        k.height = r->target_height();
+    }
+    k.view = int(viewport_view_effective(viewportView_, play_ == PlayState::Edit));
+    if (play_ == PlayState::Edit && viewCam_.free) {
+        const ViewCamera v = viewCam_.camera.view();
+        const double flags = (v.orthographic ? 1 : 0) + (viewCam_.hud ? 2 : 0) + 4.0 * double(viewCam_.cut);
+        k.camera = {v.position.x, v.position.y, v.position.z, v.rotation.x, v.rotation.y,  v.rotation.z,
+                    v.rotation.w, v.fov,        v.halfHeight, v.nearPlane,  v.farPlane, flags + 8.0};
+    }
+    return k;
+}
+
 void Editor::on_frame(double dt) {
     if (probe_) probe_->begin_frame();
-    frameRecord_.note(app_frame_cause());
+    const AppFrameCause cause = app_frame_cause();
+    frameRecord_.note(cause);
     const FrameStep step = next_frame_step(dt);
-    animating_ = false;
+    const bool movedBefore = std::exchange(animating_, false);  // something moved by itself in the last frame
+    if (wake_draws_scene(cause.cause, cause.owner)) scenePicture_.touch();
     if (echoAt_ >= 0.0 && time_ >= echoAt_) echoAt_ = -1.0;
     // Everything the UI thread does in a frame (the panels, the share tick, the commands it runs for the AI and MCP) waits at most
     // 0.3 s for a feedback lock another program holds; the caller shows "busy, try again" and the next tick retries.
@@ -1722,9 +1752,12 @@ void Editor::on_frame(double dt) {
                 slicedAbort_ = nullptr;
                 slicedTests_ = false;
             }
-        } else {
-            queue_.pump([this](const std::string& name, const Json& args) { return run_queued(name, args); }, 10.0);
+        } else if (queue_.pump([this](const std::string& name, const Json& args) { return run_queued(name, args); },
+                               10.0) > 0) {
+            scenePicture_.touch();
         }
+        // Imports, bakes and streaming end on a frame.
+        if (const jobs::Info pool = jobs::info(); pool.pending > 0 || pool.mainTasksQueued > 0) scenePicture_.touch();
         const bool slicing = bool(slicedJob_);
         sync_scene_path();
         timebar_host();
@@ -1758,9 +1791,16 @@ void Editor::on_frame(double dt) {
             const ViewportViewScope viewScope(engine_->renderer(),
                                               viewport_view_effective(viewportView_, play_ == PlayState::Edit));
             // The layers the Tilemap tool hides (its eye toggle): this frame's viewport only, never Play or a capture.
-            const TilemapHideScope hideScope(engine_->renderer(),
-                                             tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit));
+            tilemapHiddenBits_ = tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit);
+            const TilemapHideScope hideScope(engine_->renderer(), tilemapHiddenBits_);
+            // The viewport keeps its picture while nothing it shows can have changed (frame_policy.h, ScenePicture).
+            const bool moving = play_ != PlayState::Edit || movedBefore || showProfiler_ || any_input_held() ||
+                                fxPreview_.kind != FxPreview::Kind::None;
+            const bool draws = scenePicture_.wants(scene_key(), moving);
+            engine_->keep_picture(!draws);
             engine_->frame(dt);
+            engine_->keep_picture(false);
+            if (draws) scenePicture_.drawn(scene_key());
             sync_scene_path();  // a command of the next frame must not see the scene from before a change this one made
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);
         }
@@ -1775,7 +1815,9 @@ void Editor::on_frame(double dt) {
     ui::new_frame(fbW, fbH, step.ui, dpi_);
     ++uiFrame_;
     free_retired_textures();
+    const bool overView = vpHovered_;
     build_ui();
+    if (vpHovered_ != overView) scenePicture_.touch();  // what a tool shows under the pointer comes or goes
     if (shell_ && ui::painter()) {
         std::string error;
         ui::flush([this, &error](std::span<const render::UiDrawList> lists) -> const render::UiFrame& {
