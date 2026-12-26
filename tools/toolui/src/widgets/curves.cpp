@@ -158,6 +158,16 @@ public:
         const Color color =
             state.selected ? painter.color(ColorRole::Selected) : ink(painter, line, state.off ? 0.5f : 1.0f);
         const float r = (state.selected || state.hot ? 5.0f : 4.0f) * unit;
+        // Where the keys of a curve are closer than their marks, one mark stands for those it would cover.
+        if (line.dense && state.selected && !state.hot && !state.cursor) {
+            const float cell = 5.0f * unit;
+            const float x = std::floor(at.x / cell), y = std::floor(at.y / cell);
+            if (x >= 0.0f && y >= 0.0f && x < float(markCols_) && y < float(markRows_)) {
+                const std::size_t c = std::size_t(y) * markCols_ + std::size_t(x);
+                if (marks_[c]) return;
+                marks_[c] = true;
+            }
+        }
         switch (item.point.segment) {
             case CurveSegment::Linear: {
                 const std::array<Vec2, 5> diamond{Vec2{at.x, at.y - r}, Vec2{at.x + r, at.y}, Vec2{at.x, at.y + r},
@@ -409,6 +419,10 @@ public:
     }
 
     void underlay(CanvasPainter& painter) {
+        const float cell = 5.0f * painter.scale();
+        markCols_ = std::size_t(std::ceil(std::max(0.0f, size.x) / cell));
+        markRows_ = std::size_t(std::ceil(std::max(0.0f, size.y) / cell));
+        marks_.assign(markCols_ * markRows_, false);
         const CanvasTransform& t = painter.transform();
         const CanvasRect seen = painter.visible();
         for (Line& line : lines) {
@@ -1110,6 +1124,8 @@ private:
     std::vector<std::uint32_t> scratch_, picked_, sorted_, steps_;
     std::vector<std::size_t> breaks_;  // where each piece of path_ begins
     std::vector<std::uint8_t> bits_;   // by item: is selected
+    mutable std::vector<bool> marks_;  // of this picture: the cells a selected mark of a dense curve is in
+    std::size_t markCols_ = 0, markRows_ = 0;
     std::uint64_t selectionVersion_ = 0, pickedSelection_ = 0, pickedRead_ = 0, summedKeys_ = 0;
     bool stale_ = true, summed_ = false, gone_ = false;
     Summary summary_;

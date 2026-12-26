@@ -151,6 +151,7 @@ the typing began, whatever is selected when it is committed.
 
 - **The picture**: every stretch wider than two pixels is evaluated and drawn; only the keys of one column of two pixels
   are reduced to their first, least, most and last value. Lines are cut to what is seen before they become pixels.
+  Where the keys of a curve are too close to be marked, only the selected ones are, one mark for those it would cover.
 
 ## What it costs
 

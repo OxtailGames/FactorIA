@@ -225,6 +225,9 @@ struct State {
     Gesture gesture = Gesture::None;
     Vec2 pressAt;  // logical units from the node's top left
     std::uint64_t selectionVersion = 1;
+    std::vector<std::uint8_t> picked;          // one per item: it is selected
+    std::shared_ptr<const Index> pickedIndex;  // the index and the selection `picked` was made for
+    std::uint64_t pickedVersion = 0;
     std::string narrow;               // a press on one of several selected: released without a drag, only it stays
     std::vector<std::string> moving;  // the keys of the drag
     std::vector<std::uint32_t> movingItems;  // where they are in the index, rising
@@ -719,7 +722,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     const auto item_state = [&](std::uint32_t i) {
         const std::string& k = index().keys[i];
         CanvasItemState s;
-        s.selected = selection.contains(k);
+        s.selected = i < state.picked.size() && state.picked[i] != 0;
         s.hot = hot && *hot == i;
         s.cursor = ring && selection.cursor == k;
         s.moving = state.gesture == Gesture::Move && i < state.movingBit.size() && state.movingBit[i] != 0;
@@ -734,6 +737,14 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         if (!items.selection) items.selection = std::make_shared<Selection>();
         if (canvasui::match_keys(items.selection->keys, selection.keys)) ++state.selectionVersion;
         if (props.tool) props.tool->selection_is(state.selectionVersion);
+        // Looked up when one of the two changes, not for every item of every build.
+        if (state.pickedIndex != state.index || state.pickedVersion != state.selectionVersion) {
+            state.picked.assign(index().count, 0);
+            for (const std::string& k : items.selection->keys)
+                if (const auto i = index().find(k)) state.picked[*i] = 1;
+            state.pickedIndex = state.index;
+            state.pickedVersion = state.selectionVersion;
+        }
     }
 
     Stamp stamp;

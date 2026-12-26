@@ -1135,3 +1135,22 @@ TEST_CASE("curves: the host draws the strip, Delete asks to remove and a seconda
     CHECK(b.removed[0].id == 2);
     CHECK(b.model.curves[0].keys.size() == 2);
 }
+
+TEST_CASE("curves: selected keys closer than their marks share them") {
+    Bench b;
+    std::vector<std::pair<double, double>> at;
+    for (int k = 0; k < 5000; ++k) at.emplace_back(double(k) * 0.01, std::sin(double(k) * 0.002));
+    b.model.add_curve("a", at, CurveSegment::Bezier);
+    Stage& s = b.start();
+    s.ui.set_focus("test/c/view");
+    s.press(UiKey::A, s.mod());
+    s.frame();
+    REQUIRE(b.selection.keys.size() == 5000);
+    const Canvas& picture = *s.at("c/view").canvas;
+    const Color selected = s.ui.theme().color(ColorRole::Selected);
+    const auto marks = std::count_if(picture.ops.begin(), picture.ops.end(), [&](const CanvasOp& op) {
+        return op.kind == CanvasOp::Kind::Dot && op.color == selected;
+    });
+    CHECK(marks > 50);  // the curve is still seen as selected along its length
+    CHECK(marks < 1000);
+}
