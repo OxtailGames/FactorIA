@@ -173,6 +173,9 @@ is at the top of `rt_custom.hlsli`; what `surface()` may use is in docs/SHADERS.
 - **Cost.** Without `rayTracing` there is no buffer, pass or shader, and the export ships no `.rt` twin. With no custom material in the
   scene the `_full` kernel runs as before. With one, each effect runs twice (trace, light) plus one dispatch per material
   over the band's pixels, which returns at once for the ids that are not its own.
+  Measured on an Apple M5 at 1920x1080 with a mirror over about 40% of the view (wall time of a headless frame): 9.8 ms
+  with no custom material, 14 ms with one in the scene that no ray meets, 17.6 ms when about half of the mirror's rays
+  meet one.
 - **Limits.** Reflections (water's too) and per-pixel GI only: the path tracer, refraction and the GI probes light custom materials with
   their constants, and shadows and AO test the cutout as before. The vertex displacement is not in the hits, a custom `light()` does not
   run there, and Direct3D 12 does not load custom shaders.
