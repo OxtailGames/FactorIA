@@ -362,7 +362,11 @@ void Editor::draw_viewport() {
                       int(tr->target_width()), int(tr->target_height()), lastScale * 100.0f);
     if (vpFocusNext_) ImGui::SetNextWindowFocus();
     vpFocusNext_ = false;
+    // Play in the whole window: the game on black, with nothing of the editor's on it.
+    const bool stage = shell_ && shell_->stage();
+    if (stage) ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32_BLACK);
     const bool open = begin_panel("viewport", title, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (stage) ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     if (!open) {
         vpHovered_ = vpFocused_ = false;
@@ -378,7 +382,7 @@ void Editor::draw_viewport() {
         return;
     }
     const float tw = float(r->target_width()), th = float(r->target_height());
-    view_camera_bar();  // a row above the picture: on it, it would hide the game's HUD
+    if (!stage) view_camera_bar();  // a row above the picture: on it, it would hide the game's HUD
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float scale = std::max(0.01f, std::min(avail.x / tw, avail.y / th));
     lastScale = scale;
@@ -401,6 +405,10 @@ void Editor::draw_viewport() {
     vpImageSize_ = sz;
     const bool hovered = ImGui::IsItemHovered();
     vpHovered_ = hovered;
+    if (stage) {
+        ImGui::End();
+        return;
+    }
     // The free camera first: while it has the mouse, the menu, the tools and the selection do not.
     const bool cameraOwns = view_camera_input(*r, imgMin, sz, hovered,
                                               ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem));

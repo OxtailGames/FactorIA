@@ -161,6 +161,7 @@ void Shell::sync(std::span<bool* const> flags) {
 
 void Shell::begin(int width, int height, float scale, float top) {
     frame_ = toolui::DrawSize{width, height, scale > 0.0f ? scale : 1.0f};
+    stage_ = false;
     ui_.begin(frame_, theme_);
     if (top > 0.0f) {
         toolui::NodeDesc bar;
@@ -198,12 +199,29 @@ void Shell::declare_dock() {
     }
 }
 
+void Shell::declare_stage() {
+    stage_ = true;
+    toolui::NodeDesc area;
+    area.kind = "panelArea";
+    area.name = toolui::Text(shell_panels()[0].key);
+    area.layout.grow = 1.0f;
+    area.input.foreign = true;
+    area.input.focus = true;
+    ui_.open("stage", area);
+    ui_.close();
+}
+
 void Shell::end(std::span<bool* const> flags) {
     ui_.end();
     const float scale = frame_.scale;
     for (std::size_t i = 0; i < kShellPanels; ++i) {
         Placed& at = placed_[i];
-        const toolui::Node* body = layout().contains(shell_panels()[i].id) ? ui_.find(body_id(i)) : nullptr;
+        const toolui::Node* body = nullptr;
+        if (stage_) {
+            if (i == 0) body = ui_.find(kStage);
+        } else if (layout().contains(shell_panels()[i].id)) {
+            body = ui_.find(body_id(i));
+        }
         at.front = body != nullptr && body->shown;
         if (!at.front) continue;
         at.pos = ImVec2(body->rect.x / scale, body->rect.y / scale);
@@ -242,7 +260,11 @@ void Shell::after_panels() {
     ImGuiContext& g = *ImGui::GetCurrentContext();
     const std::string nav = g.NavWindow ? g.NavWindow->RootWindow->Name : "";
     const std::size_t i = shell_window_index(nav);
-    if (i < kShellPanels && !placed_[i].front && layout().contains(shell_panels()[i].id)) {
+    if (stage_) {
+        // Keys must not reach a panel that is out of sight.
+        if (i > 0 && i < kShellPanels && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+            ImGui::SetWindowFocus(shell_panels()[0].window);
+    } else if (i < kShellPanels && !placed_[i].front && layout().contains(shell_panels()[i].id)) {
         if (nav != navWindow_) {
             layout().activate(shell_panels()[i].id);  // the code asked for this window: its tab comes forward
         } else {

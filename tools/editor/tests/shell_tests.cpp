@@ -263,6 +263,39 @@ TEST_CASE("the editor's panels: the first start shows the scene and the right co
     stdfs::remove_all(dir);
 }
 
+TEST_CASE("the editor's panels: Play gives the scene the whole window and the layout stays") {
+    const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_stage";
+    stdfs::remove_all(dir);
+    stdfs::create_directories(dir);
+    fa::editor::Shell shell(dir / "layout.json", dir / "missing.ini", {});
+    std::array<bool, fa::editor::kShellPanels> on{};
+    std::array<bool*, fa::editor::kShellPanels> flags{};
+    for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+    on[0] = on[1] = on[2] = true;
+    shell.sync(flags);
+
+    shell.begin(800, 600, 2.0f, 0.0f);
+    shell.declare_stage();
+    shell.end(flags);
+    CHECK(shell.stage());
+    const toolui::Node* stage = shell.ui().find(fa::editor::Shell::kStage);
+    REQUIRE(stage);
+    CHECK(stage->input.foreign);
+    CHECK(stage->rect.w == 800.0f);
+    CHECK(stage->rect.h == 600.0f);
+    CHECK(shell.shown("viewport"));
+    CHECK_FALSE(shell.shown("hierarchy"));
+    CHECK_FALSE(shell.shown("inspector"));
+    // What was open stays open: only nothing but the scene is on screen.
+    CHECK(on[1]);
+    CHECK(on[2]);
+    CHECK(shell.layout().contains("hierarchy"));
+    shell.begin(800, 600, 2.0f, 0.0f);
+    shell.end(flags);
+    CHECK_FALSE(shell.stage());
+    stdfs::remove_all(dir);
+}
+
 TEST_CASE("the editor's panels: what was open in the ImGui editor is taken over once, and its file is left alone") {
     const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_migration";
     stdfs::remove_all(dir);

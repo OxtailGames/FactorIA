@@ -551,6 +551,9 @@ public:
     void drop_shell();  // writes the layout file and lets go of the frame (before the painter goes)
     void panel_closed(std::size_t panel);
     void declare_toolbar();
+    // Play takes the whole window (the Play menu's switch): the scene and, over it, Pause and Stop.
+    bool full_play() const { return shell_ && playFullWindow_ && play_ != PlayState::Edit; }
+    void declare_play_overlay();
     void validate_now();     // File > Validate Project
     void take_screenshot();  // File > Save Screenshot
     void declare_status_bar();
@@ -1995,6 +1998,9 @@ public:
     // Draw only when needed (frame_policy.h; View menu, kept in the layout file). The platform loop asks needs_frame before
     // each turn; a panel that moves by itself says so while it is built (keep_animating, for that frame only), and one
     // that wants a frame later asks for it (wake_in: the time is kept until it comes, see WakeList).
+    bool playFullWindow_ = true;                 // the Play menu's switch, kept in the layout file
+    bool stageShown_ = false;                    // the last frame was Play in the whole window
+    float menuTop_ = 0.0f;                       // what the ImGui menu bar takes, as it was last seen
     bool drawOnDemand_ = true;
     FrameRequest needs_frame();
     const char* running_job();     // the work on another thread the editor follows now (null = none)

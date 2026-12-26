@@ -2717,14 +2717,26 @@ void Editor::build_ui() {
             resetLayout_ = false;
         }
         shell_->sync(flags);
+        const bool full = full_play();
         // Below the menu bar of the window, which is ImGui's (macOS draws its own above the window).
-        shell_->begin(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, ImGui::GetMainViewport()->WorkPos.y);
-        declare_toolbar();
-        shell_->declare_dock();
-        declare_status_bar();
+        if (!full) menuTop_ = std::max(menuTop_, ImGui::GetMainViewport()->WorkPos.y);
+        shell_->begin(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, full ? 0.0f : menuTop_);
+        if (full) {
+            shell_->declare_stage();
+            declare_play_overlay();
+            if (!stageShown_) shell_->ui().set_focus(Shell::kStage);  // the keys are the game's
+        } else {
+            declare_toolbar();
+            shell_->declare_dock();
+            declare_status_bar();
+        }
         shell_->end(flags);
+        stageShown_ = full;
+        if (full != full_play()) wake_in(0.0, "panels");  // Play or Stop was pressed: the next frame has the other shape
         for (const char* mode : {"select", "move", "rotate", "scale"})
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
+        for (const char* what : {"play", "pause", "stop"})
+            at_track_node(std::string("play:") + what, std::string("editor/playbar/") + what);
         for (std::size_t i = 0; i < kShellPanels; ++i) before[i] = *flags[i];
         draw_timebar_window();
     }

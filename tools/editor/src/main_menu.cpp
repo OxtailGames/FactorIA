@@ -368,6 +368,13 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                  "Step back (F8)", [this] { timebar_step_back(); }, have && play_ != PlayState::Edit),
              "menu:play-step-back",
              "Pauses the game and shows it one fixed step earlier (the bar next to Stop drags further back)."));
+    menu::Item fullPlay =
+        with(menu::action("Play takes the whole window", [this] { playFullWindow_ = !playFullWindow_; }),
+             "menu:play-full",
+             "On: while the game plays it fills the window, with Pause and Stop over it (F5 stops, F6 pauses).\n"
+             "Off: it plays in the Scene panel and the other panels stay.");
+    fullPlay.checked = playFullWindow_;
+    playMenu.push_back(std::move(fullPlay));
     menu::Item keepPast =
         with(menu::action("Keep the past while playing", [this] { timebar_toggle_keep(); }), "menu:play-keep-past",
              "While the game plays here, what happened stays reachable: the bar next to Stop takes the "
@@ -488,6 +495,7 @@ void Editor::draw_main_menu() {
         nativeMenu_->drain();  // what the user picked in the system menu since the last frame
         return;
     }
+    if (full_play()) return;  // the game has the whole window
     menu::draw_imgui_bar(m, [this](const std::string& name, bool enabled) { at_track(name, enabled); });
 }
 

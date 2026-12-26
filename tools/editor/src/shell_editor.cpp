@@ -89,6 +89,8 @@ void Editor::build_shell() {
     // The switches the layout file keeps.
     const Json& s = shell_->store().settings();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
+    if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
+        playFullWindow_ = s["playFullWindow"].get<bool>();
     if (s.contains("aiInputHeight") && s["aiInputHeight"].is_number())
         aiInputH_ = float(std::clamp(s["aiInputHeight"].get<double>(), 0.0, 4096.0));
     if (s.contains("viewportView") && s["viewportView"].is_string())
@@ -108,6 +110,7 @@ void Editor::build_shell() {
 void Editor::save_shell() {
     toolui::LayoutStore& store = shell_->store();
     const Json now{{"drawOnDemand", drawOnDemand_},
+                   {"playFullWindow", playFullWindow_},
                    {"aiInputHeight", std::round(aiInputH_)},
                    {"viewportView", debug_view_name(viewportView_)},
                    {"rewind",
@@ -300,19 +303,91 @@ void Editor::declare_status_bar() {
     ui.close();
 }
 
+void Editor::declare_play_overlay() {
+    toolui::Ui& ui = shell_->ui();
+    const float scale = dpi_ > 0 ? dpi_ : 1.0f;
+    toolui::NodeDesc bar;
+    bar.kind = "playbar";
+    bar.layout.direction = toolui::Direction::Row;
+    bar.layout.gap = toolui::Space::X4;
+    bar.layout.paddingX = bar.layout.paddingY = toolui::Space::X4;
+    bar.layout.align = toolui::Align::Center;
+    bar.decor.skin = toolui::Skin::Popup;
+    toolui::Overlay where;
+    where.rect = Rect{float(sapp_width()) * 0.5f, 8.0f * scale, 0.0f, 0.0f};
+    where.align = toolui::Align::Center;
+    bar.overlay = where;
+    ui.open("playbar", bar);
+
+    // A button pressed here hands the keyboard back to the game: Space must not press it again.
+    bool used = false;
+    toolui::ButtonProps run;
+    if (play_ == PlayState::Playing) {
+        run.name = "editor.pause"_k;
+        run.icon = toolui::Icon::Pause;
+        run.tooltip = "editor.pauseTip"_k;
+        if (toolui::button(ui, "pause", run).clicked) {
+            pause();
+            used = true;
+        }
+    } else {
+        run.name = "editor.play"_k;
+        run.icon = toolui::Icon::Play;
+        run.tooltip = "editor.playTip"_k;
+        run.style = toolui::ButtonStyle::Primary;
+        if (toolui::button(ui, "play", run).clicked) {
+            play();
+            used = true;
+        }
+    }
+    toolui::ButtonProps end;
+    end.name = "editor.stop"_k;
+    end.icon = toolui::Icon::Stop;
+    end.tooltip = "editor.stopTip"_k;
+    if (toolui::button(ui, "stop", end).clicked) stop();
+    // The Console is out of sight: say that there is something in it.
+    scriptErrors_ = engine_ ? int(engine_->scripts().errors().size()) : 0;
+    if (scriptErrors_ > 0) {
+        toolui::LabelProps errors;
+        errors.text = literal_text(std::to_string(scriptErrors_) +
+                                   (scriptErrors_ == 1 ? " script error" : " script errors"));
+        errors.dim = true;
+        errors.font = toolui::FontStep::Small;
+        toolui::label(ui, "errors", errors);
+    }
+    ui.close();
+    if (used) ui.set_focus(Shell::kStage);
+}
+
 void Editor::draw_timebar_window() {
     if (play_ == PlayState::Edit) return;
-    const toolui::Node* area = shell_->ui().find("editor/toolbar/timebar");
-    if (!area || area->rect.w < 1.0f) return;
-    ImGui::SetNextWindowPos(ImVec2(area->rect.x / dpi_, area->rect.y / dpi_));
-    ImGui::SetNextWindowSize(ImVec2(area->rect.w / dpi_, area->rect.h / dpi_));
+    ImVec2 pos, size;
+    if (shell_->stage()) {
+        // In the whole window the past is offered while the game is paused, under Pause and Stop.
+        if (play_ != PlayState::Paused) return;
+        const toolui::Node* bar = shell_->ui().find("editor/playbar");
+        if (!bar) return;
+        const float window = float(sapp_width()) / dpi_;
+        size = ImVec2(std::clamp(window - 24.0f, 1.0f, 760.0f), ImGui::GetFrameHeight() + 8.0f);
+        pos = ImVec2(std::floor((window - size.x) * 0.5f), std::floor((bar->rect.y + bar->rect.h) / dpi_ + 6.0f));
+    } else {
+        const toolui::Node* area = shell_->ui().find("editor/toolbar/timebar");
+        if (!area || area->rect.w < 1.0f) return;
+        pos = ImVec2(area->rect.x / dpi_, area->rect.y / dpi_);
+        size = ImVec2(area->rect.w / dpi_, area->rect.h / dpi_);
+    }
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(size);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 2));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
-    ImGui::Begin("##timebar", nullptr,
+    // Over the scene it is another window: one made to stay behind would be behind the scene.
+    const ImGuiWindowFlags over = shell_->stage() ? 0
+                                                  : ImGuiWindowFlags_NoBackground |
+                                                        ImGuiWindowFlags_NoBringToFrontOnFocus;
+    ImGui::Begin(shell_->stage() ? "##timebarOver" : "##timebar", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
-                     ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | over);
     timebarRestW_ = 0.0f;
     draw_timebar();
     ImGui::End();

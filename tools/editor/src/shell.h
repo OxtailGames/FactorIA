@@ -70,6 +70,11 @@ public:
     // what the ImGui menu bar takes at the top of the window, logical units.
     void begin(int width, int height, float scale, float top);
     void declare_dock();
+    // Instead of the rows and the dock: the scene alone takes the whole window (Play). The layout is not touched, so
+    // what was open comes back with the next declare_dock().
+    void declare_stage();
+    bool stage() const { return stage_; }
+    static constexpr const char* kStage = "editor/stage";  // the id of its node
     void end(std::span<bool* const> flags);
 
     // The ImGui window of a panel, where the dock put it: what each panel's ImGui::Begin was. False: it is behind
@@ -112,6 +117,7 @@ private:
     std::array<Placed, kShellPanels> placed_{};
     std::array<ImVec2, kShellPanels> sized_{};  // test_size()
     std::array<bool, kShellPanels> synced_{};
+    bool stage_ = false;    // the last build was declare_stage()'s
     std::string dockFocus_;  // the panel the dock said has the keyboard, in the last build
     std::string navWindow_;  // the ImGui window that had it after the last frame
 };

@@ -734,6 +734,56 @@ void Editor::at_section_U(AtScript& at) {
             showConsole_ = showProject_ = showAi_ = showFeedback_ = true;  // what the next sections start from
         });
         step(4, [] {});
+
+        // Play in the whole window: the scene and Pause and Stop, nothing else; Stop gives the panels back.
+        auto wait_until = [this, &step](std::function<bool()> cond) {
+            step(1, [this, cond] {
+                atWaitCount_ = 0;
+                atWaitUntil_ = cond;
+            });
+        };
+        auto click_widget = [this, &step](const std::string& name) {
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name)); });
+            step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name)); });
+        };
+        step(2, [this] {
+            playFullWindow_ = true;  // the autotest's setup turns it off
+            atLayoutWidth_ = vpImageSize_.x * vpImageSize_.y;
+            inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_F5);
+        });
+        step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_F5); });
+        wait_until([this] { return shell_->stage() && at_visible("play:stop"); });
+        step(4, [this] {
+            at_check(play_state() == PlayState::Playing && shell_->shown("viewport") && !shell_->shown("hierarchy") &&
+                         !shell_->shown("console"),
+                     "while the game plays it has the window: the scene and no other panel");
+            at_check(at_visible("play:pause") && at_visible("play:stop") && !at_visible("toolbar:gizmo:move"),
+                     "...with Pause and Stop over it and no toolbar");
+            atPendingShots_.push_back(atOutDir_ + "/editor_play_full.png");
+            at_check(vpImageSize_.x * vpImageSize_.y > atLayoutWidth_ * 1.2f, "...and the picture is bigger");
+            at_check(showHierarchy_ && showConsole_, "the open panels stay open behind it");
+        });
+        click_widget("play:pause");
+        wait_until([this] { return play_state() == PlayState::Paused && at_visible("play:play"); });
+        step(4, [this] {
+            at_check(at_visible("toolbar:timebar-moments") || at_visible("toolbar:timebar"),
+                     "paused, the time bar is under Pause and Stop");
+            atPendingShots_.push_back(atOutDir_ + "/editor_play_paused.png");
+        });
+        click_widget("play:play");
+        wait_until([this] { return play_state() == PlayState::Playing && at_visible("play:pause"); });
+        step(2, [this] {
+            at_check(shell_->ui().focus() == Shell::kStage, "the keyboard goes back to the game after a button");
+        });
+        click_widget("play:stop");
+        wait_until([this] { return !shell_->stage() && at_visible("toolbar:gizmo:move"); });
+        step(4, [this] {
+            at_check(play_state() == PlayState::Edit && shell_->shown("hierarchy") && showConsole_ && showFeedback_,
+                     "Stop gives the frame and its panels back");
+            playFullWindow_ = false;
+        });
+        step(4, [] {});
     }
 }
 
