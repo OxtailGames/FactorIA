@@ -94,3 +94,14 @@ drawn as a dot), a ruler with markers and the playhead. `x` is seconds; `y` scro
 
 A build looks at what is on screen. Reading a model is linear (the timeline and the graph sort and index it) and happens
 when its `revision()` changes. A still canvas asks for no frame.
+
+CPU of a frame (built and painted, 760 by 560, Release, an Apple M5), median while the view moves, from
+`widgets_canvas_speed_tests.cpp`:
+
+| What | On screen | A frame |
+| --- | --- | --- |
+| 5,000 canvas items | 80 / all of them | 0.08 ms / 0.9 ms |
+| 1,000 nodes | 20 / 975 | 0.12 ms / 0.8 ms |
+| Timeline, 200 tracks and 20,000 clips | 161 / 2,300 clips | 0.16 ms / 1.3 ms |
+
+The first builds of each take under 7 ms.
