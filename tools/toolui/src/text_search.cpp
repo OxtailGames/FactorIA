@@ -700,6 +700,7 @@ TextScan& TextScan::operator=(TextScan&&) noexcept = default;
 void TextScan::restart(std::size_t from) {
     state_->from = from;
     state_->started = false;
+    state_->run.found.reset();
 }
 
 bool TextScan::step(const TextBuffer& buffer, std::uint64_t& steps) {

@@ -78,8 +78,9 @@ public:
 
     // Looks again, from `from`: what it has copied of the text is kept.
     void restart(std::size_t from);
-    // Reads on, taking what it does off `steps`, the bytes it has to copy of the text among it. True when there is nothing more to do: match() has the answer. A buffer
-    // that changed since the last call is read again from the start.
+    // Reads on, taking what it does off `steps`, the bytes it has to copy of the text among it. True when there is
+    // nothing more to do: match() has the answer. A buffer that changed since the last call is read again from the
+    // start.
     bool step(const TextBuffer& buffer, std::uint64_t& steps);
     const std::optional<TextMatch>& match() const;
 
