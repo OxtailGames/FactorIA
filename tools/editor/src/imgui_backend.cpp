@@ -64,8 +64,8 @@ constexpr std::uint64_t kNearestBit = std::uint64_t(1) << 32;
 // ---- the input method (fa/platform/ime.h, the tool's client). sokol_app's events bring the keys and the plain characters;
 // what the method composes and commits comes into an Input of the backend's own and is handed to ImGui from there.
 struct ImeWake final : InputObserver {  // a key the method took reaches nobody else: a frame has to hear of it
-    void observe_text(std::uint32_t) override { app_note_event(); }
-    void observe_composition() override { app_note_event(); }
+    void observe_text(std::uint32_t) override { app_note_event("ime"); }
+    void observe_composition() override { app_note_event("ime"); }
 };
 ImeWake g_imeWake;
 std::unique_ptr<Input> g_ime;

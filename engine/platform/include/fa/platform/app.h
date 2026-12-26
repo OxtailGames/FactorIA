@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -137,11 +138,26 @@ void app_set_cursor(AppCursor cursor);
 
 // ---- Draw on demand (AppDesc::needs_frame) --------------------------------------------------------------------------
 // Any thread: something is waiting for a frame. A sleeping loop runs one at once; wakes that come before it are folded
-// into one. Without a window, or with a game's AppDesc, it does nothing that matters.
-void app_wake();
+// into one. Without a window, or with a game's AppDesc, it does nothing that matters. `owner` (a static string) names
+// who woke the loop, for app_frame_cause() and app_wake_counts().
+void app_wake(const char* owner = "app");
 // Main thread, for a host that replaces sokol_app's event callback (the editor): an input or window event arrived, so
 // frames run again. The platform's own callback calls it.
-void app_note_event();
+void app_note_event(const char* owner = "input");
+// An event that only changes the picture once (the window's focus, the system's appearance, a pointer that crosses):
+// two frames, not the time frames go on after input. `settled`: nothing the input before it started is waited for (the
+// pointer left, the window lost the focus).
+void app_note_glance(const char* owner, bool settled = false);
+// For the same host: what app_note_event() / app_note_glance() an event of sokol_app's (`sappEventType`) is.
+void app_note_window_event(int sappEventType);
+// Why the current (or last) frame ran. FrameCause::None without draw on demand.
+struct AppFrameCause {
+    FrameCause cause = FrameCause::None;
+    const char* owner = "";
+};
+AppFrameCause app_frame_cause();
+// Calls of app_wake() since the app started, per owner (a wake that was folded into one already pending counts too).
+std::map<std::string, std::uint64_t> app_wake_counts();
 // The window's loop sleeps when nothing is wanted: needs_frame is set and the platform can skip a frame.
 bool app_draws_on_demand();
 // Turns of the loop that ran no frame since the app started (it slept, or waited for a hidden window's next frame).

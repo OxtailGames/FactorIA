@@ -258,7 +258,7 @@ void on_init() {
     android_end_attach();  // from here on a destroyed activity runs the game's end on this thread (activity_end_android.cpp)
 #endif
     if (g.desc.init) g.desc.init();
-    if (g.desc.watch_appearance) fa_sapp_watch_appearance([] { app_note_event(); });
+    if (g.desc.watch_appearance) fa_sapp_watch_appearance([] { app_note_glance("appearance"); });
     frame_loop::start(g.desc.needs_frame, g.desc.pacing);
 }
 
@@ -312,7 +312,7 @@ void watch_appearance() {
         g.lookedAt = now;
     }
     if (!changed) return;
-    app_note_event();
+    app_note_glance("appearance");
     emit(AppEvent::Type::AppearanceChanged);
 }
 
@@ -417,7 +417,7 @@ void on_cleanup() {
 }
 
 void on_event(const sapp_event* e) {
-    app_note_event();  // draw on demand: frames run again
+    app_note_window_event(e->type);  // draw on demand: frames run again
     Input* in = g.desc.input;
     switch (e->type) {
         case SAPP_EVENTTYPE_KEY_DOWN:

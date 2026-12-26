@@ -176,6 +176,28 @@ TEST_CASE("file watcher: a baseline reports what differs from it, and flush() lo
     CHECK(changes[0].path == "scripts/c.js");
 }
 
+TEST_CASE("file watcher: a baseline of some folders says nothing about the rest") {
+    Tree t;
+    t.write("factoria.json", "{}");
+    t.write("docs/a.md", "1");
+    t.write("scripts/b.js", "1");
+    WatchOptions o;
+    o.root = t.dir;
+    o.forcePoll = true;
+    o.pollSeconds = 3600;
+    o.filePollSeconds = 3600;
+    o.baseline = std::map<std::string, std::int64_t>{};
+    o.baselineFolders = {"scripts"};
+    auto w = FileWatcher::start(o);
+    check_seen(*w, {{"scripts/b.js", true}});
+    t.write("docs/a.md", "22");  // remembered by the first look: a change of it is one
+    stdfs::last_write_time(t.at("docs/a.md"), stdfs::file_time_type::clock::now() + std::chrono::seconds(30));
+    w->flush();
+    const std::vector<FileChange> changes = w->take();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].path == "docs/a.md");
+}
+
 TEST_CASE("file watcher: single files outside a tree, and a missing root") {
     Tree t;
     t.write("settings.json", "{}");

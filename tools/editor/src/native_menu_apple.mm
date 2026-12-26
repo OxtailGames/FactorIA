@@ -195,7 +195,7 @@ public:
 
     // ---- called by the Cocoa side ----
     void enqueue(const std::shared_ptr<Node>& node) {
-        app_note_event();  // a click in the system's menu bar is no window event: the next frame runs it
+        app_note_event("menu");  // a click in the system's menu bar is no window event: the next frame runs it
         std::lock_guard<std::mutex> lock(mu_);
         queue_.push_back(node);
     }

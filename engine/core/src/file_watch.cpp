@@ -70,8 +70,7 @@ struct Snapshot {
 class Watcher final : public FileWatcher {
 public:
     explicit Watcher(WatchOptions options) : o_(std::move(options)) {
-        if (o_.baseline) snapshot_.files = std::move(*o_.baseline);
-        report_ = o_.baseline.has_value();
+        if (o_.baseline) snapshot_.files = *o_.baseline;
     }
 
     ~Watcher() override {
@@ -116,19 +115,24 @@ public:
 
 private:
     // ---------------------------------------------------------------------------------------- scanning (scanMutex_ held)
-    // The very first scan without a baseline only remembers what is there.
+    // The first scan remembers what is there; with a baseline it also reports what differs from it.
     void start_scan_locked() {
         if (started_) return;
         started_ = true;
         std::map<std::string, std::int64_t> found;
-        if (!report_) {
-            scan_all(found);
-            poll_files(found, true);
-            report_ = true;
-        } else {
-            // The files of `files` have no baseline of their own: the first look remembers them.
-            poll_files(found, true);
+        poll_files(found, true);  // the files of `files` have no baseline: the first look remembers them
+        scan_all(found);
+        if (!o_.baseline) return;
+        if (!o_.baselineFolders.empty()) {
+            for (auto it = found.begin(); it != found.end();) {
+                const std::string top = it->first.substr(0, it->first.find('/'));
+                const bool known = top.size() < it->first.size() &&
+                                   std::find(o_.baselineFolders.begin(), o_.baselineFolders.end(), top) !=
+                                       o_.baselineFolders.end();
+                it = known ? std::next(it) : found.erase(it);
+            }
         }
+        publish(found);
     }
 
     stdfs::path host(const std::string& rel) const {
@@ -307,9 +311,6 @@ private:
         {
             std::lock_guard<std::mutex> lock(scanMutex_);
             start_scan_locked();
-            std::map<std::string, std::int64_t> found;
-            if (o_.baseline) scan_all(found);  // what changed since the caller looked
-            publish(found);
         }
         std::vector<watch::Dirty> dirty;
         Clock::time_point first{}, last{}, polled = Clock::now();
@@ -380,11 +381,10 @@ private:
 
     WatchOptions o_;
     std::thread thread_;
-    std::mutex scanMutex_;  // snapshot_, outside_, started_, report_
+    std::mutex scanMutex_;  // snapshot_, outside_, started_
     Snapshot snapshot_;
     std::map<std::string, std::int64_t> outside_;
     bool started_ = false;
-    bool report_ = false;
     std::mutex outMutex_;  // changes_
     std::map<std::string, std::int64_t> changes_;
     std::atomic<bool> pending_{false};

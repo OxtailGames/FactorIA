@@ -277,6 +277,13 @@ public:
     // applied first and later ones run at once, but nothing mixes any more: only shutdown() is expected after it.
     // Does nothing without a real device.
     void close_device();
+    // Before init(true, ...), for a tool that is mostly silent (the editor): the device is not opened by init() but by the
+    // first sound, and closed again after `idleSeconds` without one (0, the default: opened by init and kept, as a game
+    // does). Opening and closing run on a thread of their own, so play() does not wait for the system; the sound waits and
+    // starts at its beginning once the device runs. No effect on the web.
+    void set_on_demand(double idleSeconds);
+    // On demand: true opens the device now and keeps it open through silences (Play); false lets the silence close it.
+    void hold_device(bool hold);
 
     // Preload (optional; play() loads on demand). Returns false + logs a
     // helpful error if the file is missing or unsupported. When the file is missing but `<clipPath>.qoa` exists (the

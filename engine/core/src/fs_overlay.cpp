@@ -144,6 +144,8 @@ void overlay_clear() {
     store.total = 0;
 }
 
+bool overlay_active() { return detail::g_overlay.load(std::memory_order_acquire) != nullptr; }
+
 std::vector<OverlayFile> overlay_files() {
     MemoryOverlay& store = overlay_store();
     std::lock_guard<std::mutex> lock(store.mutex);

@@ -22,6 +22,7 @@
 #include "fa/runtime/internal/rewind.h"
 #include "fa/runtime/internal/world_streamer.h"
 #include "fa/audio/visemes.h"
+#include "fa/core/file_watch.h"
 #include "fa/core/i18n.h"
 #include "fa/core/jobs.h"
 #include "fa/platform/net/hub.h"
@@ -495,6 +496,8 @@ struct Engine::Impl {
     std::map<std::string, std::int64_t> watched;
     bool watchSeeded = false;
     double watchTimer = 0.0;
+    std::unique_ptr<FileWatcher> watcher;  // EngineConfig::fileWatcher; null: poll_hot_reload looks itself
+    std::uint64_t filesRevision = 0;       // Engine::files_revision
     std::int64_t projectMtime = -1;  // factoria.json mtime when I.project was last read
 
     // Lifecycle helpers
@@ -594,6 +597,10 @@ struct Engine::Impl {
     VisualMeasure
     measure() const;  // text sizes from the renderer, else from the CPU measurer (same fonts, same numbers)
     void poll_hot_reload(bool force = false);
+    void start_file_watcher();    // after the first poll_hot_reload, whose snapshot it goes on from
+    void apply_watched_changes();  // what the watcher found since the last call
+    // Reloads what changed: `changed` sorted, `removedTables` the *.table.json files that went away.
+    void apply_hot_reload(const std::vector<std::string>& changed, std::vector<std::string> removedTables);
     // The caches that hold the asset at `path` read it again: visemes, moods, the mesh surfaces rays are cast against,
     // songs, the renderer's textures, models, materials, shaders and fonts, and the audio's clips. False when `path` is
     // none of those (a script, a scene, a table...). The file watcher and the live link call it.

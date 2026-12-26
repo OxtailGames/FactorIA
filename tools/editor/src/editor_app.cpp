@@ -340,7 +340,7 @@ int Editor::run() {
     sapp_desc s = to_sapp_desc(d);
     s.event_cb = [](const sapp_event* e) {
         if (!g_editor || (g_editor->autotest_active() && autotest_ignores(e))) return;
-        app_note_event();  // the editor takes the events itself: the loop still has to know about them
+        app_note_window_event(e->type);  // the editor takes the events itself: the loop still has to know about them
         g_editor->on_event(e);
     };
     // Copy and paste: the ImGui backend (imgui_backend.cpp) pastes on sokol_app's CLIPBOARD_PASTED event (it swallows
@@ -829,6 +829,8 @@ bool Editor::boot(const std::string& dirIn) {
         cfg.hotReload = false;       // the editor reloads scenes and scripts itself
         cfg.hotReloadAssets = true;  // but materials, snippets and textures edited on disk show right away
         cfg.audioDevice = !autotest_;
+        cfg.audioIdleCloseSeconds = 5.0;  // the device is open while something sounds or plays, not while editing
+        if (autotest_) cfg.fileWatcher = false;  // the look inside the frame: a run's steps do not depend on a thread
         if (!autotest_) {  // playing in the editor is playing: the player's real date (the autotest keeps the fixed one)
             const CalendarDate today = local_calendar_date();
             cfg.date = today.iso_datetime();

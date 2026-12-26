@@ -29,6 +29,9 @@ struct WatchOptions {
     // What the caller knows already (relative path -> time). The first scan reports what differs from it; unset: the
     // first scan reports nothing.
     std::optional<std::map<std::string, std::int64_t>> baseline;
+    // With a baseline that lists only some folders directly under `root`: their names. What is elsewhere is remembered
+    // by the first scan and not reported. Empty: the baseline speaks for the whole tree.
+    std::vector<std::string> baselineFolders;
     std::function<void()> wake;  // any thread, after a batch of changes is ready for take()
     bool forcePoll = false;      // no system notifications (tests; also the fallback)
     double quietSeconds = 0.1;   // a batch ends when nothing more changed for this long

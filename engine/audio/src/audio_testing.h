@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -19,6 +20,9 @@ struct AudioTestAccess {
     // Runs the mixer as a device that the test drives: commands are staged and committed as with a real device, and
     // nothing mixes until render() is called (from any one thread at a time, as a device would).
     static void use_manual_device(Audio& audio, int rate);
+    // What an on-demand device (Audio::set_on_demand) opens and closes instead of the system's, on its own thread. `open`
+    // sets the rate and the channels and returns false when there is no device; the test calls render() for its callback.
+    static void use_device_backend(Audio& audio, std::function<bool(int&, int&)> open, std::function<void()> close);
     // The device callback.
     static void render(Audio& audio, float* out, int frames, int channels);
     // The mutex every API call holds; the callback must never need it.
