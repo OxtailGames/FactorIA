@@ -61,6 +61,7 @@ struct NumberFieldProps {
     Text reason;
     bool shown = true;
     Layout layout;  // as wide as a text field unless a width is given
+    bool reportsEdits = true;  // false: a part of a bigger widget, which reports the edit: take_edits() is silent
 };
 struct NumberFieldResult : WidgetResult {
     double value = 0.0;

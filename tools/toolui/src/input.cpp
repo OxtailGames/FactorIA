@@ -1038,7 +1038,8 @@ bool Ui::dismiss_top(NodeIndex above) {
         if (top == kNoNode || n.order > nodes_[top].order) top = i;
     }
     if (top == kNoNode) return false;
-    io_->pending[std::string(nodes_[top].id)].dismissed = true;
+    Response& closed = io_->pending[std::string(nodes_[top].id)];
+    closed.dismissed = closed.escaped = true;
     note(nodes_[top], "dismiss");
     io_->again = true;
     return true;

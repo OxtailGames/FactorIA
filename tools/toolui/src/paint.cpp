@@ -23,6 +23,7 @@ struct Painter {
     const Theme& theme;
     std::span<const Node> nodes;
     float scale;
+    std::vector<Vec2> moved = {};  // the points of a line of a canvas, where it is
 
     Color color(ColorRole role) const { return theme.color(role); }
     float pixels(float logical) const { return float(px(logical, scale)); }
@@ -386,9 +387,14 @@ struct Painter {
 
     void canvas(const Node& node, const Node& own) {
         if (!node.canvas) return;
-        const Canvas& c = *node.canvas;
         const Vec2 at{node.rect.x, node.rect.y};
         list.push_clip(node.rect);
+        if (node.canvas->below) picture_of(*node.canvas->below, at, own);
+        picture_of(*node.canvas, at, own);
+        list.pop_clip();
+    }
+
+    void picture_of(const Canvas& c, Vec2 at, const Node& own) {
         const auto box = [&](const CanvasBox& b) {
             const Rect r{at.x + b.rect.x, at.y + b.rect.y, b.rect.w, b.rect.h};
             if (b.radius > 0.0f)
@@ -396,7 +402,16 @@ struct Painter {
             else
                 list.rect(r, b.color);
         };
+        for (const CanvasChecker& k : c.checkers)
+            list.checkerboard({at.x + k.rect.x, at.y + k.rect.y, k.rect.w, k.rect.h}, k.cell, k.a, k.b);
         for (const CanvasBox& b : c.under) box(b);
+        for (const CanvasQuad& q : c.quads)
+            list.shade({at + q.at[0], at + q.at[1], at + q.at[2], at + q.at[3]}, q.color);
+        for (const CanvasLine& l : c.lines) {
+            moved.clear();
+            for (const Vec2 p : l.points) moved.push_back(at + p);
+            list.polyline(moved, l.color, l.width);
+        }
         for (const CanvasText& t : c.texts) {
             if (!t.layout) continue;
             const bool clipped = t.clip.w > 0.0f;
@@ -410,7 +425,6 @@ struct Painter {
         for (const CanvasBox& b : c.over) box(b);
         if (own.enabled && own.focused && ui.caret_visible())
             for (const CanvasBox& b : c.carets) box(b);
-        list.pop_clip();
     }
 
     // The ring of the widget a part belongs to, drawn while the keyboard is on it.

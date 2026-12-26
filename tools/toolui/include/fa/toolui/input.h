@@ -259,6 +259,7 @@ struct Response {
     bool middle = false;         // the middle button (closing a tab)
     std::uint8_t held = 0;       // of a drag: mods:: bits held at its last movement
     bool dismissed = false;      // Escape or a press outside: stop declaring it
+    bool escaped = false;        // of a dismissed one: it was Escape (what it did may be given up)
     bool dragStarted = false, dragging = false, dragEnded = false, dragCancelled = false;
     Vec2 dragTotal;  // logical units from where the press began
     Vec2 dragDelta;  // logical units since the last build

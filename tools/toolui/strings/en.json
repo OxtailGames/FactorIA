@@ -63,6 +63,54 @@
       "changing": "The text kept changing: nothing was changed",
       "stopped": "This search costs too much: nothing was changed",
       "tooMany": "Too many matches: nothing was changed"
+    },
+    "color": {
+      "color": "Colour",
+      "square": "Saturation and value",
+      "hue": "Hue",
+      "hueShort": "H",
+      "sliders": "Sliders",
+      "rgb": "RGB",
+      "hsv": "HSV",
+      "red": "R",
+      "green": "G",
+      "blue": "B",
+      "saturation": "S",
+      "value": "V",
+      "alpha": "A",
+      "intensity": "Intensity (stops)",
+      "hex": "Hex",
+      "badHex": "Write 3, 4, 6 or 8 hexadecimal digits",
+      "srgb": "sRGB, as the screen shows it: {r}, {g}, {b}",
+      "linear": "Linear, as light adds up: {r}, {g}, {b}",
+      "previous": "Before",
+      "dropper": "Pick from picture",
+      "waiting": "Waiting for the colour",
+      "picking": "Press where the colour is",
+      "palette": "Palette"
+    },
+    "gradient": {
+      "gradient": "Gradient",
+      "colorStops": "Colour stops",
+      "alphaStops": "Alpha stops",
+      "add": "Add stop",
+      "remove": "Remove stop",
+      "space": "Space evenly",
+      "position": "Position",
+      "opacity": "Alpha",
+      "stopColor": "Colour of the stop",
+      "full": "A gradient holds {count} stops at most",
+      "last": "The last stop stays",
+      "stop": "Stop {index} of {count}"
+    },
+    "plot": {
+      "plot": "Plot",
+      "empty": "No data",
+      "sample": "Sample {index}",
+      "range": "Samples {from} to {to}",
+      "top": "Top: {value}",
+      "value": "{name}: {value}",
+      "budget": "Budget: {value}"
     }
   }
 }

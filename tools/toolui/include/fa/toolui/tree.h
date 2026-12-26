@@ -263,6 +263,7 @@ public:
     const Strings& strings() const { return strings_; }
     const Theme& theme() const { return theme_; }  // of the build
     float scale() const { return scale_; }
+    const DrawSize& frame_size() const { return frame_; }  // of the build, pixels
     std::uint64_t builds() const { return build_; }
     bool building() const { return building_; }
 

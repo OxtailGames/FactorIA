@@ -124,6 +124,7 @@ struct ChoiceProps {
     Text reason;
     bool shown = true;
     Layout layout;
+    bool reportsEdits = true;  // false: a choice is no edit of the document (the view of a picker): take_edits() is silent
 };
 struct ChoiceResult : WidgetResult {
     std::string value;
