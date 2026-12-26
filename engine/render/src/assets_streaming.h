@@ -37,6 +37,8 @@ public:
     // Loads only the tail of the texture `path` into `t`. False, with `t` untouched, when the texture is not one that
     // streams (no file with its levels, too small, "streaming": "never", a file that cannot be read): load it whole.
     bool load(TextureAsset& t, const std::string& path);
+    // `t` was uploaded with every level: it streams from here on, when its file allows it.
+    void adopt_whole(TextureAsset& t, const std::string& path);
     void forget(TextureAsset& t);  // its image goes
     // `uvPerPixel`: how much of the texture's uv one pixel of the screen covers where it is drawn finest (<= 0: unknown,
     // so every level).
@@ -62,6 +64,8 @@ private:
                                                  const std::string& name);
     // Streams `t` from `file`, whose note must be `note` (empty: any). `whole`: `t` already holds every level, else its
     // image is replaced by the tail. False, with `t` untouched, when the file is not one to stream from.
+    // The file `path` streams from ("" none yet) and the note it must carry.
+    std::string levels_file(const std::string& path, std::string& note);
     bool attach(TextureAsset& t, const std::string& path, const std::string& file, const std::string& note, int priority,
                 bool whole);
     void update_derives();

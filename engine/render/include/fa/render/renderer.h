@@ -1069,7 +1069,12 @@ public:
     // Main thread: uploads a finished item of background_work into the caches and returns the GPU bytes it uploaded (0 for
     // a font, and when the asset was loaded on first use meanwhile: the prepared copy is dropped). A failed item is left
     // to the load on first use, which reports it as it always does.
-    std::uint64_t adopt_background(std::string_view path, BackgroundKind kind, IoResult& result);
+    // `fullTexture`: a texture that streams its mip levels arrives with all of them (assets.preload's fullTextures).
+    std::uint64_t adopt_background(std::string_view path, BackgroundKind kind, IoResult& result,
+                                   bool fullTexture = false);
+    // Asks for every level of a texture that is in the cache already; they arrive over the next frames. Nothing to do
+    // for one that does not stream.
+    void request_full_texture(std::string_view path);
 
     // GPU time of drawing the world. While the profiler is on (fa/core/profiler.h; docs/PERFORMANCE.md) every drawn frame is
     // timed with a timer query where the backend has them (D3D11, desktop OpenGL); the answers arrive a few frames late and

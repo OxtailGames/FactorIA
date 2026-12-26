@@ -99,19 +99,29 @@ Result<TranscodedTexture> AssetStreaming::read_levels(const Ktx2Reader& read, co
     return transcode_ktx2_as(slice->data(), slice->size(), format, limits, name);
 }
 
-bool AssetStreaming::load(TextureAsset& t, const std::string& path) {
+std::string AssetStreaming::levels_file(const std::string& path, std::string& note) {
     std::string file = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
+    if (usable_texture_twin(file)) return file;
+    if (!assets_.shaderCompiler_ || !derivable(path)) return {};
+    file = derived_file(path);
+    if (!fs::exists(file)) return {};
+    note = derived_note(path, assets_.gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8);
+    return file;
+}
+
+bool AssetStreaming::load(TextureAsset& t, const std::string& path) {
     std::string note;
-    if (!usable_texture_twin(file)) {
-        if (!assets_.shaderCompiler_ || !derivable(path)) return false;
-        file = derived_file(path);
-        if (!fs::exists(file)) return false;
-        const bool linear = assets_.gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
-        note = derived_note(path, linear);
-    }
+    const std::string file = levels_file(path, note);
     int priority = 0;
-    if (!import_settings(path, priority)) return false;
-    return attach(t, path, file, note, priority, false);
+    return !file.empty() && import_settings(path, priority) && attach(t, path, file, note, priority, false);
+}
+
+void AssetStreaming::adopt_whole(TextureAsset& t, const std::string& path) {
+    if (t.stream || t.placeholder || t.atlas) return;
+    std::string note;
+    const std::string file = levels_file(path, note);
+    int priority = 0;
+    if (!file.empty() && import_settings(path, priority)) attach(t, path, file, note, priority, true);
 }
 
 bool AssetStreaming::attach(TextureAsset& t, const std::string& path, const std::string& file, const std::string& note,

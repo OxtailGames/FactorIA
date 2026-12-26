@@ -37,6 +37,9 @@ struct PerfSample {
     double triangles = -1;  // triangles of the main pass
     double lights = -1;     // lights sent to the shader
     double textureMB = -1;  // texture memory (GPU, plus the CPU copies kept for decals)
+    // With texture streaming: what the streamed textures would take with every level that was asked for, the most of the
+    // run. Never written to a baseline; capped by the budget maxTextureWantedMB. -1 = no streaming.
+    double textureWantedMB = -1;
     // Reported, never gated and never written to a baseline: the decoded audio (clips, streaming buffers, music) and the music
     // alone, max over the run. -1 = not recorded.
     double audioDecodedMB = -1;
@@ -103,10 +106,11 @@ PerfVerdict perf_compare(const PerfSample& measured, const PerfSample& baseline,
                          bool strictTime);
 
 // Absolute caps, whatever the runner: the "budgets" object of a budget file or the `budgets` argument of perf.check.
-// {maxTriangles, maxLights, maxTextureMB, maxDrawCalls, maxEntities, maxStartupMs}; a key left out is not checked. A unknown key or a
+// {maxTriangles, maxLights, maxTextureMB, maxTextureWantedMB, maxDrawCalls, maxEntities, maxStartupMs}; a key left out is
+// not checked. A unknown key or a
 // bad value goes to `problems` with a "did you mean".
 struct PerfBudgets {
-    double maxTriangles = -1, maxLights = -1, maxTextureMB = -1, maxDrawCalls = -1, maxEntities = -1;  // -1 = no cap
+    double maxTriangles = -1, maxLights = -1, maxTextureMB = -1, maxTextureWantedMB = -1, maxDrawCalls = -1, maxEntities = -1;  // -1 = no cap
     // The `perf.startup` budget: the most CPU milliseconds the game may take from reading its files to its first frame
     // (PerfSample::startupMs). A time: over it only warns outside CI, and fails in CI after two re-measures.
     double maxStartupMs = -1;

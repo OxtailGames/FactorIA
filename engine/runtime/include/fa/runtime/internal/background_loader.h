@@ -177,6 +177,12 @@ private:
         std::shared_ptr<const Json> root;  // Kind::CellLoad: the scene file, parsed by the scan
         bool cancelled = false;
         bool finished() const { return cancelled || !error.empty() || (scanned && nextTake >= units.size()); }
+        // assets.preload's fullTextures: streamed textures arrive with every mip level.
+        bool full_textures() const {
+            if (kind != Kind::Assets || !props || !props->is_object()) return false;
+            const auto it = props->find("fullTextures");
+            return it != props->end() && it->is_boolean() && it->get<bool>();
+        }
     };
     void submit_scan(Job& job);
     void submit_units(Job& job, Renderer* renderer);

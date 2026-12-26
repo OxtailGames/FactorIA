@@ -1895,7 +1895,9 @@ public:
     // Background loading (Renderer::adopt_background): puts a prepared asset in the cache with its GPU upload, unless it is
     // there already (loaded on first use meanwhile: the prepared one is dropped). `files`: the project files its read and
     // decode used, reported on first use. Returns the GPU bytes uploaded (0 when dropped).
-    std::uint64_t adopt_texture(PreparedTexture& p, std::vector<std::string> files);
+    std::uint64_t adopt_texture(PreparedTexture& p, std::vector<std::string> files, bool full = false);
+    // Every level of the cached texture `path`, when it streams (Renderer::request_full_texture).
+    void want_loaded_texture(const std::string& path);
     std::uint64_t adopt_mesh(const std::string& key, PreparedMesh& p, std::vector<std::string> files);
     bool has_texture(const std::string& key) const { return textures_.count(key) > 0; }
     bool has_data_texture(const std::string& key) const;  // data_texture(key) has nothing left to read

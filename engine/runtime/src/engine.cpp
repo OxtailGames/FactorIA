@@ -3724,6 +3724,16 @@ Json Engine::render_stats_now() {
     Json j = I.renderer->stats(false).to_json();
     j.erase("cpuMs");  // wall-clock: not for scripts that must stay reproducible
     j["textureMB"] = std::round(double(I.renderer->texture_bytes()) / (1024.0 * 1024.0) * 100.0) / 100.0;
+    if (const render::TextureStreamingStats ts = I.renderer->texture_streaming_stats(); ts.enabled) {
+        const auto mb = [](std::uint64_t bytes) { return std::round(double(bytes) / (1024.0 * 1024.0) * 100.0) / 100.0; };
+        j["textureStreaming"] = Json::object({{"textures", ts.textures},
+                                              {"residentMB", mb(ts.residentBytes)},
+                                              {"wantedMB", mb(ts.wantedBytes)},
+                                              {"budgetMB", mb(ts.budgetBytes)},
+                                              {"swaps", ts.swaps},
+                                              {"pending", ts.pending},
+                                              {"failed", ts.failed}});
+    }
     const double drawnScale =
         I.renderer
             ->render_scale();  // window.renderScale x the upscaler's quality (apply_render_scale); low-resolution rendering: what its size amounts to

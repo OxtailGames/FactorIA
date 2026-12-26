@@ -4091,10 +4091,20 @@
 
   const assets = {
     // Reads the files ahead of time, a few per frame: returns a handle { progress, done, promise, ... } like scene.preload.
-    preload(paths) {
+    // options.fullTextures: streamed textures arrive with every mip level.
+    preload(paths, options) {
       if (!Array.isArray(paths) || paths.length === 0 || paths.some((p) => typeof p !== "string" || p === ""))
         throw new Error(`assets.preload(paths) expects a non-empty array of project paths such as ["assets/hero.glb", "assets/theme.ogg"], got ${inspect(paths)}`);
-      return preloadStart(1, paths, `assets.preload([${paths.length} files])`);
+      if (options !== undefined && options !== null) {
+        if (typeof options !== "object" || Array.isArray(options)) throw new Error(`assets.preload(paths, options): \`options\` must be an object such as {fullTextures: true}, got ${inspect(options)}`);
+        for (const k of Object.keys(options)) {
+          if (k === "fullTextures") continue;
+          const sug = closest(k, ["fullTextures"]);
+          throw new Error(`assets.preload: \`options.${k}\` is not an option.${sug ? ` Did you mean \`${sug}\`?` : ""} Allowed: fullTextures.`);
+        }
+        if (options.fullTextures !== undefined && typeof options.fullTextures !== "boolean") throw new Error(`assets.preload: \`options.fullTextures\` must be true or false, got ${inspect(options.fullTextures)}`);
+      }
+      return preloadStart(1, paths, `assets.preload([${paths.length} files])`, options && options.fullTextures ? { fullTextures: true } : undefined);
     },
     // Pixel size { width, height } of the texture file at `path` (project-relative), as the renderer and entity.bounds() see it.
     // 32 x 32 (the missing-texture checker) when the file is missing or unreadable.

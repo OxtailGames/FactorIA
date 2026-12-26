@@ -1706,7 +1706,7 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
     return p;
 }
 
-std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string> files) {
+std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string> files, bool full) {
     const bool srgbScene = gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
     // Data needs an image of its own only where a colour texture is made as sRGB (data_texture borrows it elsewhere).
     auto& cache = p.data && srgbScene ? dataTextures_ : textures_;
@@ -1714,7 +1714,7 @@ std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string>
     auto t = std::make_unique<TextureAsset>();
     t->path = p.key;
     // With texture streaming only the smallest levels go up now, read from the file: the prepared pixels are dropped.
-    if (streaming_ && !p.data && streaming_->load(*t, p.key)) {
+    if (streaming_ && !p.data && !full && streaming_->load(*t, p.key)) {
         t->untraced = std::move(files);
         const std::uint64_t uploaded = t->bytes;
         textures_[p.key] = std::move(t);
@@ -1738,8 +1738,17 @@ std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string>
     t->untraced = std::move(files);
     const std::uint64_t bytes = t->bytes;
     TextureAsset& added = *(cache[p.key] = std::move(t));
-    if (streaming_ && !p.data && !ktx2) streaming_->derive(added, p.key);
+    if (streaming_ && !p.data) {
+        // Uploaded whole because the preload asked for every level: it streams from here on, like the others.
+        if (full) streaming_->adopt_whole(added, p.key);
+        streaming_->derive(added, p.key);
+    }
     return bytes;
+}
+
+void Assets::want_loaded_texture(const std::string& path) {
+    const auto it = textures_.find(path);
+    if (it != textures_.end()) want_texture(it->second.get(), 0.0f);
 }
 
 std::uint64_t Assets::adopt_mesh(const std::string& key, PreparedMesh& p, std::vector<std::string> files) {

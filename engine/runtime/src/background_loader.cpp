@@ -515,6 +515,8 @@ void BackgroundLoader::take_scan(Job& job, Renderer* renderer, Audio* audio) {
             u.kind = UnitKind::Render;
             u.renderKind = rk;
             u.trivial = renderer->background_cached(path, rk);
+            if (u.trivial && rk == Renderer::BackgroundKind::Texture && job.full_textures())
+                renderer->request_full_texture(path);
         } else if (audio && is_sound(ext)) {
             u.kind = UnitKind::Sound;
             u.trivial = audio->clip_loaded(path);
@@ -575,7 +577,7 @@ void BackgroundLoader::run_unit(Job& job, Renderer* renderer, Audio* audio, std:
     if (r.ok && u.kind == UnitKind::Render && renderer) {
         // The upload may look up textures the model names: reads ahead, so they enter the load order on first use.
         const LoadTrace::ReadingFor reading(traceOwner_, job.tag);
-        const std::uint64_t up = renderer->adopt_background(u.path, u.renderKind, r);
+        const std::uint64_t up = renderer->adopt_background(u.path, u.renderKind, r, job.full_textures());
         job.uploaded += up;
         uploaded += up;
         adopted = renderer->background_cached(u.path, u.renderKind);

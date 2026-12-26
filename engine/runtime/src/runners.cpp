@@ -859,6 +859,7 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     std::vector<double> cpuMs;  // CPU time of each frame (process CPU, not wall clock): report["perf"]
     int maxDrawCalls = 0, maxEntities = 0, maxTriangles = 0, maxLights = 0;
     std::uint64_t maxTextureBytes = 0, maxMusicBytes = 0, maxAudioBytes = 0;
+    std::int64_t maxTextureWantedBytes = -1;  // -1: no texture streaming
     int samples = 0;
     auto sample_render = [&] {  // the numbers perf.measure / perf.check budget: the max over the run
         maxMusicBytes = std::max<std::uint64_t>(maxMusicBytes, I.audio.music_bytes());
@@ -874,6 +875,8 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
         maxTriangles = std::max(maxTriangles, rs.triangles);
         maxLights = std::max(maxLights, rs.lights + rs.lights2d);  // 3D and Light2D lights of one frame
         maxTextureBytes = std::max(maxTextureBytes, r->texture_bytes());
+        if (const render::TextureStreamingStats ts = r->texture_streaming_stats(); ts.enabled)
+            maxTextureWantedBytes = std::max(maxTextureWantedBytes, std::int64_t(ts.wantedBytes));
     };
     // Profiler (options.profile): measure the frames after the warm-up into report["profile"]; the setting is put back at the end.
     struct ProfilerGuard {
@@ -1024,6 +1027,8 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
         perf["triangles"] = maxTriangles;
         perf["lights"] = maxLights;
         perf["textureMB"] = std::round(double(maxTextureBytes) / (1024.0 * 1024.0) * 100.0) / 100.0;
+        if (maxTextureWantedBytes >= 0)
+            perf["textureWantedMB"] = std::round(double(maxTextureWantedBytes) / (1024.0 * 1024.0) * 100.0) / 100.0;
         {  // reported, never gated: the decoded audio (clips and music) and the music alone, max over the run
             const auto decodedNow = std::uint64_t(I.audio.stats().value("decodedBytes", 0LL));
             const std::uint64_t audioBytes = std::max({maxAudioBytes, maxMusicBytes, decodedNow});

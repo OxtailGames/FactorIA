@@ -76,6 +76,10 @@ endif()
 # whole-module run: they have the ctest entry render_vulkan_raytracing below (lavapipe compiles and runs their kernels on
 # the CPU, so a second run there is time spent twice).
 fa_add_tests(render LABELS gpu ARGS --fa-files-exclude=vulkan_raytracing_tests.cpp)
+# The allocation counter of the audio tests (the streaming tests count the allocations of a frame).
+if(TARGET fa_test_render)
+    target_sources(fa_test_render PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../audio/tests/alloc_counter.cpp)
+endif()
 # Under ASan + UBSan this test is one of the two heaviest of the suite (llvmpipe, many threads): PROCESSORS 2 makes `ctest
 # --parallel 4` give it two of the four slots, so at most two of the three heaviest run at once (the CI runner died
 # with four heavy tests at once; scripts/ctest_shard.py).

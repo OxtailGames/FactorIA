@@ -19,6 +19,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
 #include "fa/core/strings.h"
+#include "fa/render/texture_streaming_settings.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/components.h"
 #include "fa/scene/gltf_mesh.h"
@@ -742,9 +743,14 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
 
     // The project's budgets (factoria.json "budgets", checked when the project loads), read leniently here.
     Json budgets = Json::object();
+    render::TextureStreamingSettings streaming;
     if (auto text = tooling_detail::read_file(stdfs::path(fs::path_from_utf8(projectDir)) / "factoria.json")) {
         const Json j = Json::parse(*text, nullptr, false);
         if (j.is_object() && j.contains("budgets") && j["budgets"].is_object()) budgets = j["budgets"];
+        if (j.is_object() && j.contains("textureStreaming")) {
+            auto parsed = render::parse_texture_streaming_settings(j["textureStreaming"], "/textureStreaming");
+            if (parsed) streaming = *parsed;
+        }
     }
     // export.meshes of factoria.json, read leniently like the budgets (project.validate reports a wrong value).
     MeshExportSettings meshSettings;
@@ -990,11 +996,19 @@ Json run_report(const CommandRegistry& registry, const std::string& projectDir, 
                     f.fix = std::string(
                                 "Apply the fixes of the largest files listed here, starting with the first row of ") +
                             (tex ? "`textures`" : "`meshes`") + ", until the total is under the budget.";
+                    if (tex && !streaming.enabled)
+                        f.fix += " Texture streaming (factoria.json textureStreaming: {\"enabled\": true}) keeps only "
+                                 "the mip levels on screen in memory.";
                     findings.add(p, std::move(f), {0, used - std::uint64_t(limit * double(kMiB))});
                 }
             }
         }
         row["budgets"] = limits2;
+        // With texture streaming, the memory the streamed textures are kept within (textureMB counts every level).
+        if (streaming.enabled)
+            row["streamingBudgetMB"] = p == "web" ? streaming.webBudgetMB
+                                       : p == "android" || p == "ios" ? streaming.mobileBudgetMB
+                                                                      : streaming.budgetMB;
         platformsJson[p] = row;
     }
 
@@ -1126,7 +1140,9 @@ void register_optimize_report_command(CommandRegistry& registry, const std::stri
         "per "
         "platform), else the engine's defaults and the model budgets of model.check; `deviceBudgets` is the table of "
         "device "
-        "classes. With `scene` it also estimates the GPU memory of that scene (its textures, meshes, environment map, "
+        "classes. With factoria.json textureStreaming on, each platform also has `streamingBudgetMB`: the streamed "
+        "textures are kept within it, whatever `textureMB` (every level of every texture) adds up to. With `scene` it "
+        "also estimates the GPU memory of that scene (its textures, meshes, environment map, "
         "lightmaps, shadow atlas and render targets) per platform and says which device classes it fits; `measure` "
         "runs "
         "perf.measure on it and puts the measured texture memory beside the estimate. Every number is an ESTIMATE (the "

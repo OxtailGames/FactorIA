@@ -3118,14 +3118,21 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
     return w;
 }
 
-std::uint64_t Renderer::adopt_background(std::string_view pathIn, BackgroundKind kind, IoResult& result) {
+void Renderer::request_full_texture(std::string_view path) {
+    if (!impl_ || !impl_->assets) return;
+    const assets::PackedTexture packed = assets::packed_texture(std::string(path));
+    if (packed.atlas.empty()) impl_->assets->want_loaded_texture(std::string(path));
+}
+
+std::uint64_t Renderer::adopt_background(std::string_view pathIn, BackgroundKind kind, IoResult& result,
+                                         bool fullTexture) {
     if (!impl_ || !impl_->assets || !result.ok || !result.value) return 0;
     const std::string path(pathIn);
     switch (kind) {
         case BackgroundKind::Texture:
         case BackgroundKind::DataTexture:
             return impl_->assets->adopt_texture(*std::static_pointer_cast<PreparedTexture>(result.value),
-                                                std::move(result.files));
+                                                std::move(result.files), fullTexture);
         case BackgroundKind::Model:
             return impl_->assets->adopt_mesh(path, *std::static_pointer_cast<PreparedMesh>(result.value),
                                              std::move(result.files));

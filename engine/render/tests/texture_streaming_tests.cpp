@@ -5,6 +5,8 @@
 #include <chrono>
 #include <thread>
 
+#include "../../audio/tests/alloc_counter.h"
+
 #include "fa/core/jobs.h"
 #include "fa/core/ktx2_file.h"
 #include "gpu/recording_device.h"
@@ -272,11 +274,14 @@ TEST_CASE("texture streaming: the tail is loaded first, the rest when it is seen
     CHECK(t->bytes == chain_bytes(64));
     CHECK(assets.streaming_stats().textures == 1);
     const std::uint32_t tailView = t->gpu_view().id;
+    const std::uint64_t tailSerial = t->streamSerial;
+    CHECK(tailSerial != 0);
 
     // Half a texel a pixel more than level 0 has: every level.
     REQUIRE(run_until(assets, t, 1.0f / 256.0f, [&] { return t->stream->resident == 0; }));
     CHECK(t->bytes == chain_bytes(256));
     CHECK(t->gpu_view().id != tailView);
+    CHECK(t->streamSerial == tailSerial);  // the picture is the same: what is made from the file (2D shadows) stays
     CHECK(assets.streaming_stats().swaps == 1);
     CHECK(assets.streaming_stats().residentBytes == chain_bytes(256));
     CHECK(assets.streamed_texture("assets/stream_a.png") == t);
@@ -407,4 +412,132 @@ TEST_CASE("texture streaming: a development run makes the levels of a picture in
     REQUIRE(run_until(assets, nullptr, 0, [&] { return t->stream != nullptr; }));
     CHECK(t->stream->info.width == 512);
     CHECK(rec.dev->errors().empty());
+}
+
+TEST_CASE("texture streaming: a preload of full textures brings every level, and the budget still holds them") {
+    Gfx& g = gfx();
+    if (!g.ok) return;
+    RecordedGpu rec;
+    REQUIRE_MESSAGE(rec.ok, rec.error);
+    const std::vector<std::uint8_t> bytes = write_texture(g.projectDir, "stream_full", 256);
+    const auto prepared = [&] {
+        auto p = decode_texture_file("assets/stream_full.png", "assets/stream_full.png.ktx2", bytes.data(), bytes.size(),
+                                     gpu::PixelFormat::Rgba8);
+        REQUIRE(p.ok());
+        return std::move(*p);
+    };
+    Assets assets(rec.gpu);
+    assets.set_texture_streaming(on(), 8 << 20);
+    {
+        PreparedTexture p = prepared();
+        assets.adopt_texture(p, {}, true);
+    }
+    TextureAsset* t = assets.streamed_texture("assets/stream_full.png");
+    REQUIRE(t);
+    REQUIRE(t->stream != nullptr);
+    CHECK(t->bytes == chain_bytes(256));
+    CHECK(assets.streaming_stats().residentBytes == chain_bytes(256));
+    // Not drawn: it loses levels like any other, and a later request brings them back.
+    REQUIRE(run_until(assets, nullptr, 0, [&] { return t->bytes == chain_bytes(64); }));
+    assets.want_loaded_texture("assets/stream_full.png");
+    CHECK(run_until(assets, nullptr, 0, [&] { return t->bytes == chain_bytes(256); }));
+    CHECK(rec.dev->errors().empty());
+}
+
+TEST_CASE("texture streaming: 5000 textures that do not change allocate nothing and cost little") {
+    std::vector<StreamEntry> entries(5000);
+    TextureStreamer s;
+    s.set_budget(1ull << 40);
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        entries[i] = entry("", 256);
+        entries[i].key = "assets/t" + std::to_string(i) + ".png";
+        s.add(entries[i]);
+    }
+    const auto frame = [&] {
+        for (StreamEntry& e : entries) s.want(e, 0);
+        s.begin_frame();
+        return s.next(0, ~0ull);
+    };
+    frame();
+    settle(s);
+    for (int i = 0; i < kStreamRetireFrames + 2; ++i) frame();
+    REQUIRE(s.stats().pending == 0);
+
+    using Clock = std::chrono::steady_clock;
+    const int rounds = 200;
+    const auto average = [&](auto&& body) {
+        const auto from = Clock::now();
+        for (int i = 0; i < rounds; ++i) body();
+        return std::chrono::duration<double, std::milli>(Clock::now() - from).count() / rounds;
+    };
+    bool changed = false;
+    std::size_t allocations = 0;
+    double seen = 0.0, unseen = 0.0;
+    {
+        audio_test::AllocCounter::Scope scope;
+        seen = average([&] { changed = frame() != nullptr || changed; });
+        allocations = scope.count();
+    }
+    {
+        // Nothing drawn: after the wait they are all at the tail, and a frame looks at none of them.
+        for (std::uint32_t i = 0; i < kStreamDropFrames * 2; ++i) {
+            s.begin_frame();
+            settle(s);
+        }
+        audio_test::AllocCounter::Scope scope;
+        unseen = average([&] {
+            s.begin_frame();
+            changed = s.next(0, ~0ull) != nullptr || changed;
+        });
+        allocations += scope.count();
+    }
+    MESSAGE("5000 textures, ms a frame: all seen " << seen << ", none seen " << unseen);
+    CHECK_FALSE(changed);
+    if (audio_test::AllocCounter::available) CHECK(allocations == 0);
+    CHECK(seen < 5.0);  // about 0.1 ms in an optimized build: far from it, so that a loaded machine passes
+    CHECK(unseen < 0.5);
+}
+
+TEST_CASE("texture streaming: with what is seen resident, the picture is the whole texture's") {
+    Gfx& g = gfx();
+    if (!g.ok) return;
+    write_texture(g.projectDir, "stream_picture", 256);
+    g.renderer.set_texture_streaming(TextureStreamingSettings{}, 0.0);
+    g.renderer.clear_asset_cache();
+    World w;
+    make(w, "cam");
+    w.add<Camera>(w.find("cam"));
+    const Entity e = make(w, "sprite");
+    Sprite& sprite = w.add<Sprite>(e);
+    sprite.texture = "assets/stream_picture.png";
+    sprite.pixelArt = false;
+    sprite.size = {160, 160};
+    const Image whole = g.render(w);
+
+    g.renderer.set_texture_streaming(on(), 64.0);
+    g.renderer.clear_asset_cache();
+    g.render(w);  // the tail, and the want of this frame
+    CHECK(g.renderer.texture_streaming_stats().textures == 1);
+    Image streamed;
+    for (int i = 0; i < 20; ++i) streamed = g.render(w);
+    CHECK(g.renderer.texture_streaming_stats().pending == 0);
+    // 160 of 256 pixels: level 0 is what a pixel can show.
+    CHECK(g.renderer.texture_streaming_stats().residentBytes == chain_bytes(256));
+    const ImageDiff same = diff_images(whole, streamed, 1.0f / 255.0f);
+    CHECK(same.meanError < 0.0005);
+
+    // Seen small: only the levels it can show, and nearly the same picture as with all of them.
+    sprite.size = {48, 48};
+    g.renderer.set_texture_streaming(TextureStreamingSettings{}, 0.0);
+    g.renderer.clear_asset_cache();
+    const Image wholeSmall = g.render(w);
+    g.renderer.set_texture_streaming(on(), 64.0);
+    g.renderer.clear_asset_cache();
+    for (int i = 0; i < 20; ++i) streamed = g.render(w);
+    CHECK(g.renderer.texture_streaming_stats().residentBytes < chain_bytes(256));
+    const ImageDiff close = diff_images(wholeSmall, streamed, 4.0f / 255.0f);
+    CHECK(close.meanError < 0.01);
+
+    g.renderer.set_texture_streaming(TextureStreamingSettings{}, 0.0);
+    g.renderer.clear_asset_cache();
 }
