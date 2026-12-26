@@ -206,9 +206,9 @@ std::uint64_t Ssgi::history_bytes() const {
     return sum;
 }
 
-std::shared_ptr<Ssgi::Slot> Ssgi::slot_for(std::uint64_t key, int w, int h, int fullW, int fullH, bool keep,
-                                           const std::string& job) {
-    if (refused_.count({key, w, h}) != 0) return nullptr;  // the GPU said no before: not asked every frame
+std::shared_ptr<Ssgi::Slot> Ssgi::slot_for(std::uint64_t key, std::uint64_t sceneKey, int w, int h, int fullW,
+                                           int fullH, bool keep, const std::string& job) {
+    if (refused_.count({sceneKey, key, w, h}) != 0) return nullptr;  // the GPU said no before: not asked every frame
     std::shared_ptr<Slot> slot;
     if (const auto it = slots_.find(key); it != slots_.end()) slot = it->second;
     const bool same = slot && slot->w == w && slot->h == h && slot->fullW == fullW && slot->fullH == fullH;
@@ -245,7 +245,7 @@ std::shared_ptr<Ssgi::Slot> Ssgi::slot_for(std::uint64_t key, int w, int h, int 
         ok = side_valid(*slot, i);
     }
     if (!ok) {
-        if (fitsBudget) refused_.insert({key, w, h});
+        if (fitsBudget) refused_.insert({sceneKey, key, w, h});
         destroy(*slot);
         slots_.erase(key);
         if (!warned_) {
@@ -327,7 +327,7 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
     const QualityInfo q = quality_info(light ? std::min(s.quality, 1) : s.quality);
     const int w = (fullW + q.scale - 1) / q.scale, h = (fullH + q.scale - 1) / q.scale;
 
-    const std::shared_ptr<Slot> slot = slot_for(f.camKey, w, h, fullW, fullH, f.keep, job);
+    const std::shared_ptr<Slot> slot = slot_for(f.camKey, f.sceneKey, w, h, fullW, fullH, f.keep, job);
     if (!slot) return 0;
     if (before) before();
     // The history is of use when it is the frame before's (the last frame's own for a capture) and nothing changed what the images mean.

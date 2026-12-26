@@ -33,7 +33,8 @@ struct Own {
     Renderer r;
     bool ok = false;
     std::string error;
-    explicit Own(Gfx& gx, int samples = 1) : g(gx) {
+    explicit Own(Gfx& gx, int samples = 1, const char* sceneFormat = nullptr) : g(gx) {
+        EnvGuard hook("FA_SCENE_FORMAT", sceneFormat);  // read while this renderer starts
         RendererDesc d;
         d.designWidth = 320;
         d.designHeight = 180;
@@ -275,6 +276,24 @@ TEST_CASE(
     CHECK(std::abs(quarter.g - share * open.g) <= 1.0);
     CHECK(std::abs((quarter.r - quarter.g) - share * (open.r - open.g)) <= 1.5);
     CHECK(shut.most <= 1);  // no ambient light on the surface: nothing to take, and no indirect light to add
+}
+
+TEST_CASE("ssgi: a target of 8 bits, which cannot blend a negative light, gets the same change in two draws") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    auto change = [&](const char* format) {
+        Own own(g, 1, format);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        Corner c;
+        return change_of(own, c);
+    };
+    const Change exact = change(nullptr), stepped = change("rgba8");
+    INFO("red " << exact.r << " / " << stepped.r << ", green " << exact.g << " / " << stepped.g);
+    CHECK(stepped.r > 20.0);  // what is added
+    CHECK(stepped.g < -6.0);  // what is taken
+    CHECK(std::abs(stepped.r - exact.r) <= 2.0);
+    CHECK(std::abs(stepped.g - exact.g) <= 2.0);
 }
 
 TEST_CASE("ssgi: the scene's fog dims what it adds and takes") {
@@ -642,6 +661,11 @@ TEST_CASE("ssgi: history images the GPU refuses are not asked for again every fr
     own.r.set_render_scale(1.0f, 1.0f);  // the refused size again, after a step: still remembered
     own.draw(s.w, 3);
     CHECK(ssgi->attempts() == 2);
+    Corner other;  // another scene asks again: the memory may be there now
+    other.ssgi();
+    other.w.set_scene_path("scenes/other.scene.json");
+    own.draw(other.w, 3);
+    CHECK(ssgi->attempts() == 3);
     ssgi->set_refuse(false);
     own.r.set_render_scale(0.5f, 0.5f);  // the targets are made anew: the refusals are forgotten
     own.r.set_render_scale(1.0f, 1.0f);

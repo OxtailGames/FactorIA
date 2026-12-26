@@ -126,8 +126,8 @@ private:
 
     bool ready(Gpu& gpu);
     gpu::Pipeline pipeline(Prog prog, const TargetFormat& format);
-    std::shared_ptr<Slot> slot_for(std::uint64_t key, int w, int h, int fullW, int fullH, bool keep,
-                                   const std::string& job);
+    std::shared_ptr<Slot> slot_for(std::uint64_t key, std::uint64_t sceneKey, int w, int h, int fullW, int fullH,
+                                   bool keep, const std::string& job);
     bool side_valid(const Slot& slot, int side) const;
     void destroy_side(Slot& slot, int side);
     void destroy(Slot& slot);
@@ -136,7 +136,9 @@ private:
     gpu::Shader shaders_[6]{};
     std::vector<PipelineEntry> pipelines_;
     std::map<std::uint64_t, std::shared_ptr<Slot>> slots_;
-    std::set<std::tuple<std::uint64_t, int, int>> refused_;  // camera and size of the histories the GPU would not make
+    // Scene, camera and size: another scene asks again, the GPU may have the memory by then.
+    std::set<std::tuple<std::uint64_t, std::uint64_t, int, int>>
+        refused_;  // the scene, camera and size of the histories the GPU would not make
     bool refuse_ = false;
     int attempts_ = 0;
     int state_ = 0;  // 0 = shaders not made yet, 1 = ready, -1 = failed (logged)

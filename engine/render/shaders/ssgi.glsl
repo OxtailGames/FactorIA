@@ -481,7 +481,8 @@ void main() {
                 vec4 hist = clamp(sum / wsum, mean - reach, mean + reach);
                 len = min(floor(slen / wsum + 0.5) + 1.0, p.y);
                 // The light around changed (a lamp that arrived): a short history again. The clamp alone lets a sparse light in
-                // over many frames.
+                // over many frames. Only where all nine texels are of this surface: the history's reads do not choose, so at an
+                // edge they would take the light of what is beside it for a change.
                 // The history around the same place: four bilinear reads, each the corner between four texels.
                 vec3 before = vec3(0.0);
                 for (int k = 0; k < 4; k++) {
@@ -491,7 +492,7 @@ void main() {
                 }
                 float was_light = dot(before * 0.25, vec3(0.3333));
                 float is_light = dot(mean.rgb, vec3(0.3333));
-                if (abs(was_light - is_light) > 0.5 * max(was_light, is_light) + 0.01) {
+                if (count > 8.5 && abs(was_light - is_light) > 0.5 * max(was_light, is_light) + 0.01) {
                     len = min(len, 4.0);
                 }
                 result = mix(hist, cur, 1.0 / len);
