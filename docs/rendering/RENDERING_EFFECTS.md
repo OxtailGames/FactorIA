@@ -79,8 +79,8 @@ Graphics presets turn it off on `low` and cap `ssgiQuality` at `low` on `medium`
 - **Over frames.** The result is accumulated over up to 32 frames (reprojected with the motion vectors, rejected by depth and normal,
   clamped to what the current frame shows around it, restarted short when the light around changes), smoothed along the surfaces and
   upsampled with the same weights. The noise is a fixed pattern of the pixel and the frame number: the same frames give the same
-  picture on every run. A cut, a resize, a scene load or a floating-origin shift starts over; each camera and each eye of a headset
-  has its own history.
+  picture on every run. A cut, a resize, a scene load or a floating-origin shift starts over; a step of the dynamic resolution
+  carries the history over to the new size. Each camera and each eye of a headset has its own history.
 
 ### Cost and limits of `ssgi`
 

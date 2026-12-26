@@ -382,7 +382,8 @@ layout(binding=1) uniform ssgi_temporal_params {
     vec4 plean;
     vec4 sz;        // xy = size of this image, zw = size of the prepass image
     vec4 p;         // x = prepass pixels per texel, y = the longest history, z = depth tolerance (fraction), w = 1 with a history
-    vec4 m;         // x = 1 with a velocity image
+    vec4 m;         // x = 1 with a velocity image, y = prepass pixels per texel of the history
+    vec4 hsz;       // xy = size of the history's images, zw = size of the prepass image they were made from
     mat4 to_prev;   // this camera's view space to the view space of the camera that made the history
 };
 in vec2 uv;
@@ -421,7 +422,6 @@ void main() {
             prev = puv + vel;
         }
     }
-    vec2 motion = (prev - puv) * psz / p.x;  // texels of this image
 
     // What the current frame shows of the same surface around this texel: the history must lie within it.
     vec4 m1 = vec4(0.0);
@@ -452,7 +452,8 @@ void main() {
 
     if (p.w > 0.5) {
         if (prev.x >= 0.0 && prev.x <= 1.0 && prev.y >= 0.0 && prev.y <= 1.0 && (pcam.z > 0.5 || zexp > 0.0)) {
-            vec2 h = (prev * psz - 0.5) / p.x;
+            // Where that is in the history, in its texels: its size may be the one before a step of the dynamic resolution.
+            vec2 h = (prev * hsz.zw - 0.5) / m.y;
             vec2 i0 = floor(h);
             vec2 f = h - i0;
             vec4 sum = vec4(0.0);
@@ -461,10 +462,10 @@ void main() {
             for (int j = 0; j < 2; j++) {
                 for (int i = 0; i < 2; i++) {
                     vec2 t = i0 + vec2(float(i), float(j));
-                    if (t.x < 0.0 || t.y < 0.0 || t.x >= sz.x || t.y >= sz.y) {
+                    if (t.x < 0.0 || t.y < 0.0 || t.x >= hsz.x || t.y >= hsz.y) {
                         continue;
                     }
-                    vec2 tuv = ssgi_tex((t + 0.5) / sz.xy, cam);
+                    vec2 tuv = ssgi_tex((t + 0.5) / hsz.xy, cam);
                     vec4 hm = textureLod(sampler2D(histmeta_tex, smp), tuv, 0.0);
                     if (hm.a < 0.5 || abs(hm.r - zexp) > p.z * abs(zexp) + 0.02 || dot(ssgi_oct_decode(hm.gb), np) < 0.8) {
                         continue;
@@ -485,8 +486,8 @@ void main() {
                 vec3 before = vec3(0.0);
                 for (int k = 0; k < 4; k++) {
                     vec2 corner = vec2(float(k & 1), float(k >> 1)) - 0.5;
-                    vec2 was = clamp(texel + motion + corner, vec2(0.0), sz.xy - 1.0);
-                    before += textureLod(sampler2D(hist_tex, smp_lin), ssgi_tex((was + 0.5) / sz.xy, cam), 0.0).rgb;
+                    vec2 was = clamp(h + corner, vec2(0.0), hsz.xy - 1.0);
+                    before += textureLod(sampler2D(hist_tex, smp_lin), ssgi_tex((was + 0.5) / hsz.xy, cam), 0.0).rgb;
                 }
                 float was_light = dot(before * 0.25, vec3(0.3333));
                 float is_light = dot(mean.rgb, vec3(0.3333));

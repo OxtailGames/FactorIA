@@ -19,7 +19,9 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "frame_graph.h"
@@ -91,20 +93,27 @@ public:
     void sweep(std::uint64_t serial);
     // Destroys the shaders, the pipelines and the histories; call while the graphics context is open.
     void release();
-    // Forgets the histories and that an image could not be made (the game target was resized or recreated).
-    void forget_targets();
+    // Forgets the histories and the images the GPU refused (the game target was resized or recreated). With `stepOnly` (a step of the
+    // dynamic resolution) the histories stay: they are read by uv, so the next frame carries them over to the new size.
+    void forget_targets(bool stepOnly = false);
 
     // How many times a history could not be used (a cut, a new size or scene, an origin shift, a gap): for tests.
     int resets() const { return resets_; }
     std::size_t histories() const { return slots_.size(); }
     // The memory the histories take now.
     std::uint64_t history_bytes() const;
+    // For tests: the GPU refuses every new history image; how many images of a history were asked of it since the renderer was made.
+    void set_refuse(bool refuse) { refuse_ = refuse; }
+    int attempts() const { return attempts_; }
 
 private:
     struct Slot {
         int w = 0, h = 0, fullW = 0, fullH = 0;
-        Target color[2], meta[2];
+        Target color[2], meta[2];  // a side keeps the size it was made at until it is written again
         int last = -1;
+        int lastFullW = 0, lastFullH = 0,
+            lastScale = 1;      // of side `last`: the prepass it was made from, and its pixels per texel
+        bool resample = false;  // the next size is a step of the dynamic resolution: keep the history
         std::uint64_t serial = 0, planned = 0, sceneKey = 0, originShifts = 0, frames = 0;
         Mat4 view;
         SsaoCamera camera;
@@ -117,13 +126,19 @@ private:
 
     bool ready(Gpu& gpu);
     gpu::Pipeline pipeline(Prog prog, const TargetFormat& format);
-    std::shared_ptr<Slot> slot_for(std::uint64_t key, int w, int h, int fullW, int fullH, const std::string& job);
+    std::shared_ptr<Slot> slot_for(std::uint64_t key, int w, int h, int fullW, int fullH, bool keep,
+                                   const std::string& job);
+    bool side_valid(const Slot& slot, int side) const;
+    void destroy_side(Slot& slot, int side);
     void destroy(Slot& slot);
 
     gpu::Device* device_ = nullptr;
     gpu::Shader shaders_[6]{};
     std::vector<PipelineEntry> pipelines_;
     std::map<std::uint64_t, std::shared_ptr<Slot>> slots_;
+    std::set<std::tuple<std::uint64_t, int, int>> refused_;  // camera and size of the histories the GPU would not make
+    bool refuse_ = false;
+    int attempts_ = 0;
     int state_ = 0;  // 0 = shaders not made yet, 1 = ready, -1 = failed (logged)
     bool warned_ = false;
     int resets_ = 0;

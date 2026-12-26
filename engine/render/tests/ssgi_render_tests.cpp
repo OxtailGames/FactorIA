@@ -255,7 +255,8 @@ TEST_CASE("ssgi: the floor next to a red wall takes its colour, by what the geom
     }
 }
 
-TEST_CASE("ssgi: the material's occlusion weighs what it adds and takes, so it never takes more ambient than the pixel has") {
+TEST_CASE(
+    "ssgi: the material's occlusion weighs what it adds and takes, so it never takes more ambient than the pixel has") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     if (!supported(g)) return;
@@ -567,6 +568,84 @@ TEST_CASE("ssgi: each camera of a split screen has its own light and history") {
     CHECK(ssgi->resets() > resets);
     s.w.remove<PostProcess>(right);
     own.draw(s.w, 3);
+    CHECK(ssgi->histories() == 1);
+}
+
+TEST_CASE("ssgi: a step of the dynamic resolution carries the history over to the new size") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Corner s(0.0f);
+    s.emissive_wall(Color{0, 0, 0, 1});
+    // A small bright source: one frame finds it with a few of its samples, so a new history is noisy.
+    const Entity lamp = add_mesh(s.w, "cube", {0.0f, 0.4f, 0.8f}, {0.4f, 0.4f, 0.4f}, Color{0, 0, 0, 1}, false);
+    s.w.get<MeshRenderer>(lamp)->emissive = Color{12.0f, 12.0f, 12.0f, 1.0f};
+    s.ssgi(SsgiQuality::Low);
+    const auto difference = [](const Image& a, const Image& b) {
+        double sum = 0.0;
+        REQUIRE((a.width == b.width && a.height == b.height));
+        for (int y = 0; y < a.height; ++y)
+            for (int x = 0; x < a.width; ++x)
+                sum += std::abs(c8(a.pixel(x, y).r) - c8(b.pixel(x, y).r)) +
+                       std::abs(c8(a.pixel(x, y).g) - c8(b.pixel(x, y).g));
+        return sum;
+    };
+    Image converged, fresh;
+    {
+        Own ref(g);
+        REQUIRE_MESSAGE(ref.ok, ref.error);
+        ref.r.set_render_scale(0.75f, 1.0f);
+        fresh = ref.draw(s.w);
+        converged = ref.draw(s.w, 32);
+    }
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    own.r.set_render_scale(1.0f, 1.0f);
+    own.draw(s.w, 32);
+    render::Ssgi* ssgi = RendererTestAccess::ssgi(own.r);
+    const int resets = ssgi->resets();
+    own.r.set_render_scale(0.75f, 1.0f);  // the base stays: a step
+    const Image stepped = own.draw(s.w);
+    CHECK(ssgi->resets() == resets);
+    MESSAGE("difference from 32 frames at the new size: a new history ", difference(fresh, converged),
+            ", the carried one ", difference(stepped, converged));
+    CHECK(difference(stepped, converged) < 0.5 * difference(fresh, converged));
+    own.draw(s.w);  // both sides of the history are at the new size now: half of 240x135, two images of 8 bytes, twice
+    CHECK(ssgi->history_bytes() == std::uint64_t(120) * 68 * 32);
+    CHECK(ssgi->resets() == resets);
+    own.r.set_render_scale(1.0f, 1.0f);
+    own.draw(s.w);
+    CHECK(ssgi->resets() == resets);
+    own.r.set_render_scale(0.5f, 0.5f);  // another base: the player's own setting, a new history
+    own.draw(s.w);
+    CHECK(ssgi->history_bytes() == std::uint64_t(80) * 45 * 32);
+}
+
+TEST_CASE("ssgi: history images the GPU refuses are not asked for again every frame") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Corner s;
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    own.r.set_render_scale(1.0f, 1.0f);
+    const Image off = own.draw(s.w, 2);
+    s.ssgi();
+    render::Ssgi* ssgi = RendererTestAccess::ssgi(own.r);
+    ssgi->set_refuse(true);
+    CHECK(max_diff(off, own.draw(s.w, 6)) == 0);
+    CHECK(ssgi->attempts() == 1);
+    CHECK(ssgi->histories() == 0);
+    own.r.set_render_scale(0.75f, 1.0f);  // another size is asked for, once
+    own.draw(s.w, 6);
+    CHECK(ssgi->attempts() == 2);
+    own.r.set_render_scale(1.0f, 1.0f);  // the refused size again, after a step: still remembered
+    own.draw(s.w, 3);
+    CHECK(ssgi->attempts() == 2);
+    ssgi->set_refuse(false);
+    own.r.set_render_scale(0.5f, 0.5f);  // the targets are made anew: the refusals are forgotten
+    own.r.set_render_scale(1.0f, 1.0f);
+    CHECK(max_diff(off, own.draw(s.w, 32)) > 8);
     CHECK(ssgi->histories() == 1);
 }
 

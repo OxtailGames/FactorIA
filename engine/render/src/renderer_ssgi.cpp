@@ -183,46 +183,69 @@ gpu::Pipeline Ssgi::pipeline(Prog prog, const TargetFormat& format) {
     return p;
 }
 
+bool Ssgi::side_valid(const Slot& slot, int side) const {
+    return slot.color[side].valid(*device_) && slot.meta[side].valid(*device_);
+}
+
+void Ssgi::destroy_side(Slot& slot, int side) {
+    destroy_target(*device_, slot.color[side]);
+    destroy_target(*device_, slot.meta[side]);
+}
+
 void Ssgi::destroy(Slot& slot) {
     if (!device_) return;
-    for (Target& t : slot.color) destroy_target(*device_, t);
-    for (Target& t : slot.meta) destroy_target(*device_, t);
+    for (int i = 0; i < 2; ++i) destroy_side(slot, i);
     slot.last = -1;
 }
 
 std::uint64_t Ssgi::history_bytes() const {
     std::uint64_t sum = 0;
-    for (const auto& e : slots_) sum += std::uint64_t(e.second->w) * std::uint64_t(e.second->h) * 32u;
+    // A side is a colour and a meta image of 8 bytes a texel.
+    for (const auto& e : slots_)
+        for (const Target& t : e.second->color) sum += std::uint64_t(t.w) * std::uint64_t(t.h) * 16u;
     return sum;
 }
 
-std::shared_ptr<Ssgi::Slot> Ssgi::slot_for(std::uint64_t key, int w, int h, int fullW, int fullH,
+std::shared_ptr<Ssgi::Slot> Ssgi::slot_for(std::uint64_t key, int w, int h, int fullW, int fullH, bool keep,
                                            const std::string& job) {
+    if (refused_.count({key, w, h}) != 0) return nullptr;  // the GPU said no before: not asked every frame
     std::shared_ptr<Slot> slot;
     if (const auto it = slots_.find(key); it != slots_.end()) slot = it->second;
-    if (slot && slot->w == w && slot->h == h && slot->fullW == fullW && slot->fullH == fullH &&
-        slot->color[0].valid(*device_) && slot->meta[1].valid(*device_))
-        return slot;
+    const bool same = slot && slot->w == w && slot->h == h && slot->fullW == fullW && slot->fullH == fullH;
+    const auto fits = [&](int i) { return side_valid(*slot, i) && slot->color[i].w == w && slot->color[i].h == h; };
+    if (same && fits(0) && fits(1)) return slot;
+    // The history of another size is carried over after a step of the dynamic resolution (and stays until written again).
+    const bool carry = slot && slot->last >= 0 && side_valid(*slot, slot->last) && (same || slot->resample);
+    if (carry && !keep) return slot;  // a capture only reads
+
     std::uint64_t used = 0;
     for (const auto& e : slots_)
         if (e.second != slot) used += std::uint64_t(e.second->w) * std::uint64_t(e.second->h) * 32u;
-    if (slot) ++resets_;  // the camera's size changed
-    if (!slot) slot = std::make_shared<Slot>();
-    destroy(*slot);
     // Two sides, each a colour and a meta image of 8 bytes a texel; sizes are at most the device's largest texture.
     bool ok = used + std::uint64_t(w) * std::uint64_t(h) * 32u <= kBudgetBytes;
+    const bool fitsBudget = ok;
+    if (slot && !carry) {
+        ++resets_;  // the camera's size changed
+        destroy(*slot);
+    }
+    if (!slot) slot = std::make_shared<Slot>();
+    const int read = carry ? slot->last : -1;
     for (int i = 0; i < 2 && ok; ++i) {
+        if (i == read || fits(i)) continue;
+        destroy_side(*slot, i);
+        ++attempts_;
         TargetDesc d;
         d.label = "ssgi-history";
         d.width = w;
         d.height = h;
         d.colorFormat = kFormat;
-        slot->color[i] = make_target(*device_, d);
+        if (!refuse_) slot->color[i] = make_target(*device_, d);
         d.label = "ssgi-history-meta";
-        slot->meta[i] = make_target(*device_, d);
-        ok = slot->color[i].valid(*device_) && slot->meta[i].valid(*device_);
+        if (!refuse_) slot->meta[i] = make_target(*device_, d);
+        ok = side_valid(*slot, i);
     }
     if (!ok) {
+        if (fitsBudget) refused_.insert({key, w, h});
         destroy(*slot);
         slots_.erase(key);
         if (!warned_) {
@@ -240,8 +263,10 @@ std::shared_ptr<Ssgi::Slot> Ssgi::slot_for(std::uint64_t key, int w, int h, int 
     slot->h = h;
     slot->fullW = fullW;
     slot->fullH = fullH;
-    slot->last = -1;
-    slot->frames = 0;
+    if (!carry) {
+        slot->last = -1;
+        slot->frames = 0;
+    }
     slots_[key] = slot;
     return slot;
 }
@@ -257,9 +282,14 @@ void Ssgi::sweep(std::uint64_t serial) {
     }
 }
 
-void Ssgi::forget_targets() {
+void Ssgi::forget_targets(bool stepOnly) {
+    if (stepOnly) {
+        for (auto& e : slots_) e.second->resample = true;
+        return;
+    }
     for (auto& e : slots_) destroy(*e.second);
     slots_.clear();
+    refused_.clear();
     warned_ = false;
 }
 
@@ -297,7 +327,7 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
     const QualityInfo q = quality_info(light ? std::min(s.quality, 1) : s.quality);
     const int w = (fullW + q.scale - 1) / q.scale, h = (fullH + q.scale - 1) / q.scale;
 
-    const std::shared_ptr<Slot> slot = slot_for(f.camKey, w, h, fullW, fullH, job);
+    const std::shared_ptr<Slot> slot = slot_for(f.camKey, w, h, fullW, fullH, f.keep, job);
     if (!slot) return 0;
     if (before) before();
     // The history is of use when it is the frame before's (the last frame's own for a capture) and nothing changed what the images mean.
@@ -388,8 +418,8 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
         }
         const ResourceId depthOut = depthRes[level], colourOut = colourRes[level];
         const char* name = level == 0 ? "ssgi-levels-1" : "ssgi-levels-2";
-        const std::vector<ResourceId> reads = level == 0 ? std::vector<ResourceId>{pre.res, f.game}
-                                                         : std::vector<ResourceId>{depthRes[0], colourRes[0]};
+        const std::vector<ResourceId> reads =
+            level == 0 ? std::vector<ResourceId>{pre.res, f.game} : std::vector<ResourceId>{depthRes[0], colourRes[0]};
         add(name, reads, {depthOut, colourOut}, [=](const PassContext& c) {
             const Target* depthIn = level == 0 ? pre.target(c) : tt->get(c.handle(depthRes[0]));
             const Target* colourIn = level == 0 ? nullptr : tt->get(c.handle(colourRes[0]));
@@ -400,8 +430,7 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
             pd.color1 = out1->colorAtt;
             pd.format.color1 = out1->format.color;
             draw(pass_list(c, *g), *g, self->pipeline(Prog::Levels, pd.format), pd,
-                 {{VIEW_ssgi_pre_tex, depthIn->texView},
-                  {VIEW_ssgi_scene_tex, level == 0 ? scene : colourIn->texView}},
+                 {{VIEW_ssgi_pre_tex, depthIn->texView}, {VIEW_ssgi_scene_tex, level == 0 ? scene : colourIn->texView}},
                  UB_ssgi_ssgi_levels_params, &u, sizeof(u));
             ++*drawCalls;
         });
@@ -456,6 +485,12 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
         u.p[2] = kDepthTolerance;
         u.p[3] = history ? 1.0f : 0.0f;
         u.m[0] = vel.valid() ? 1.0f : 0.0f;
+        // The history's images may be of the size before a step of the dynamic resolution.
+        u.m[1] = history ? float(slot->lastScale) : float(q.scale);
+        u.hsz[0] = history ? float(slot->color[readIdx].w) : float(w);
+        u.hsz[1] = history ? float(slot->color[readIdx].h) : float(h);
+        u.hsz[2] = history ? float(slot->lastFullW) : float(fullW);
+        u.hsz[3] = history ? float(slot->lastFullH) : float(fullH);
         const Mat4 toPrev = history ? slot->view * f.view.inverse() : Mat4{};
         std::copy(toPrev.m, toPrev.m + 16, u.to_prev);
         const bool halfRes = q.scale > 1;
@@ -559,6 +594,10 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
     }
     if (f.keep) {
         slot->last = writeIdx;
+        slot->lastFullW = fullW;
+        slot->lastFullH = fullH;
+        slot->lastScale = q.scale;
+        slot->resample = false;
         slot->serial = f.serial;
         slot->sceneKey = f.sceneKey;
         slot->originShifts = f.originShifts;
