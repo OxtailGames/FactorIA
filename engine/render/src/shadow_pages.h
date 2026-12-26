@@ -204,12 +204,14 @@ inline constexpr int kShadowPageTableRows = 1 + kShadowSunLevels;
 inline constexpr int kShadowPageTableTexels = kShadowPageTableRows * 1024;
 // `texels` holds kShadowPageTableTexels * 4 floats. `camera`: absolute metres; `origin`: World::origin(). The header of level L is
 // (u, v of the window's lower corner relative to the origin's own light coordinates, wrapped x, wrapped y of that corner).
-void write_page_table(const ShadowPagePool& pool, const ClipmapBasis& basis, const DVec3& origin, const PageWindows& windows,
-                      float* texels);
+void write_page_table(const ShadowPagePool& pool, const ClipmapBasis& basis, const DVec3& origin,
+                      const PageWindows& windows, float* texels);
 
 // The pages the marks of a view ask for (bit level * 4096 + wy * 64 + wx, the toroidal slot), appended to `out`.
-void decode_page_marks(std::span<const std::uint32_t> marks, const PageWindows& windows, std::vector<ShadowPageKey>& out);
+void decode_page_marks(std::span<const std::uint32_t> marks, const PageWindows& windows,
+                       std::vector<ShadowPageKey>& out);
 // The pages of `level` that cover the square of `radius` metres around the camera (absolute), appended to `out`.
-void range_pages(const ClipmapBasis& basis, const DVec3& camera, int level, float radius, std::vector<ShadowPageKey>& out);
+void range_pages(const ClipmapBasis& basis, const DVec3& camera, int level, float radius,
+                 std::vector<ShadowPageKey>& out);
 
 }  // namespace fa::render

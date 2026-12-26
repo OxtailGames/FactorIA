@@ -187,3 +187,29 @@ CPU: `engine/render/src/local_shadows.{h,cpp}` (no GPU; `tests/local_shadows_tes
   same template); the v flip is the `isGl` branch of `local_sample_matrix` (the matrix of both conventions is checked on the CPU in
   `local_shadows_tests.cpp`; the renderer goldens run the backend of the host: Metal on a Mac, D3D11 or llvmpipe on CI).
 
+
+## Virtual shadow maps (M127)
+
+`SceneSettings.shadowMethod "virtual"`, the sun only; point and spot lights keep their tiles. User page:
+`docs/rendering/RENDERING_VIRTUAL_SHADOWS.md`. Code: `engine/render/src/shadow_pages.{h,cpp}` (no GPU: levels, keys, the
+toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shadow_pages_tests.cpp`), `renderer_vsm.{h,cpp}`
+(the passes), `shaders/vsm.glsl` and `fa_vsm_sun` in `shaders/shadow_common.glsl`; `tests/shadow_pages_render_tests.cpp`.
+
+- **Grid.** 12 levels of 64 x 64 pages of 128 texels; a page of level L is `0.125 * 2^L` m wide. The grid is fixed in absolute
+  light space (origin + local, in double) from an anchor that moves only when the light turns, so camera steps and
+  floating-origin shifts keep the pages. The window of a level wraps (toroidal).
+- **Frame.** `vsm_plan` (before the draws) takes the marks that have arrived, asks the pool for those pages plus the coarsest
+  level around the camera, and `vsm_casters` compares every caster's box and signature with the last frame's (mesh, matrix,
+  material generation, parameters, skin palettes, morph weights, terrain contents); what changed dirties the pages under its old
+  and new box. Dirty pages of a level are merged into rectangles of at most 7 x 7, drawn into a 1824 x 1824 scratch target and
+  copied with their 4-texel borders into the slots of one R32F atlas, which takes the shadow atlas's slot (view 1). After the
+  depth prepass a compute pass marks one bit per page that a visible pixel needs; the buffer is read back without waiting
+  (headless and exact pictures wait).
+- **Table.** 13 rows of 1024 texels appended to the light data texture: the levels' windows and the parameters, then one row a
+  level. `fa_shadows.fa_shadow_lcfg.y` is 1 + its first texel (0 = cascades). A page that is not drawn yet is not in the
+  table, so the lookup goes to the next coarser one.
+- **Exact pictures.** `Renderer::complete_shadow_pages` waits for the marks and says how many asked pages are missing;
+  `game.screenshot` and `camera.capture` draw again (at most 4 rounds). Probe captures take cascades: a face must not depend on
+  what was asked for before it.
+- **Limits.** 8 cameras, 196 pages a normal frame, an atlas of at most 512 MB; past them the job takes cascades and warns once.
+  The table travels with the light data texture, which is uploaded whole.

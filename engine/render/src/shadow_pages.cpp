@@ -8,9 +8,7 @@ namespace {
 constexpr double kPageIndexMax = 1073741824.0;  // 2^30
 constexpr double kDepthStep = 16.0;             // metres
 
-double along(const DVec3& p, Vec3 axis) {
-    return p.x * double(axis.x) + p.y * double(axis.y) + p.z * double(axis.z);
-}
+double along(const DVec3& p, Vec3 axis) { return p.x * double(axis.x) + p.y * double(axis.y) + p.z * double(axis.z); }
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
     h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
     return h * 0x100000001b3ull;
@@ -393,9 +391,9 @@ void CasterTracker::add(std::uint64_t id, std::uint64_t signature, const LightBo
     if (inserted) c.fresh = true;
     if (c.seen == frame_) {  // two casters with one id: one shadow that is both
         c.next = mix(c.next, signature);
-        c.nextBox = LightBox{std::min(c.nextBox.x0, box.x0), std::min(c.nextBox.y0, box.y0),
-                             std::min(c.nextBox.z0, box.z0), std::max(c.nextBox.x1, box.x1),
-                             std::max(c.nextBox.y1, box.y1), std::max(c.nextBox.z1, box.z1)};
+        c.nextBox =
+            LightBox{std::min(c.nextBox.x0, box.x0), std::min(c.nextBox.y0, box.y0), std::min(c.nextBox.z0, box.z0),
+                     std::max(c.nextBox.x1, box.x1), std::max(c.nextBox.y1, box.y1), std::max(c.nextBox.z1, box.z1)};
         c.always = c.always || always;
         return;
     }

@@ -438,7 +438,8 @@ private:
 // run of a batch gets its `extra`.
 // The values of one item's instance for its material's "instance" params (mat.instanceVec4 vec4s), appended to `data`:
 // what pack_instance_extras writes per instance.
-void append_instance_extra(std::vector<float>& data, const MeshItem& item, MaterialAsset& mat, InstanceParamCache* cache);
+void append_instance_extra(std::vector<float>& data, const MeshItem& item, MaterialAsset& mat,
+                           InstanceParamCache* cache);
 void pack_instance_extras(const std::vector<MeshItem>& items, std::vector<MeshBatch>& batches,
                           std::vector<float>& mainData, std::vector<float>& shadowData,
                           InstanceParamCache* cache = nullptr, std::vector<ShadowRun>* runs = nullptr);

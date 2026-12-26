@@ -279,7 +279,7 @@ struct RenderStats {
     int triangles =
         0;  // triangles of the main pass draw calls, per pass drawn: a part a full-shader material draws in 3 passes counts 3 times
     int shadowCasters =
-        0;          // MeshRenderer entities drawn into the shadow map (castShadows, inside the shadow light's volume)
+        0;  // MeshRenderer entities drawn into the shadow map (castShadows, inside the shadow light's volume)
     // Virtual shadow maps (SceneSettings.shadowMethod "virtual"), all zero without them: the pages that hold a picture, the
     // ones this frame's cameras asked for, the ones it drew and the ones asked for that are not drawn yet; the levels the
     // budget has pushed the shadows coarser by.

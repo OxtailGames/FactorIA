@@ -925,7 +925,8 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
     free_retired_shadow_targets();  // the frame before has run its graph
     lightAtlas.free_retired(gpu.device());
     free_retired_decal_atlases();
-    sharedGame = sharedLight = sharedShadow = sharedShadowPages = sharedEnv = sharedSkyLut = sharedCookie = ResourceId{};
+    sharedGame = sharedLight = sharedShadow = sharedShadowPages = sharedEnv = sharedSkyLut = sharedCookie =
+        ResourceId{};
     gi2d.begin_frame(!countPost);
 }
 
@@ -1439,7 +1440,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // A camera that cannot make the prepass keeps the cascades.
     // A frame without shadows or without cascades takes no mask (the lit pass ignores it), so it asks for no rays either.
     const bool wantRtShadow = rtView && draws && !fr.cam.studio && ctx.rtCollected && ctx.haveShadowCaster &&
-                              ctx.doShadows && (ctx.cascades > 0 || ctx.vsm) && rtSettings.shadows != render::RtShadows::Off;
+                              ctx.doShadows && (ctx.cascades > 0 || ctx.vsm) &&
+                              rtSettings.shadows != render::RtShadows::Off;
     if (wantRtShadow) ctx.postPlan.needsDepth = true;
     // Ray traced shadows of point, spot and area lights (M79-P2a-3) read the prepass too. They need no sun: the lights the maps were planned for (shadow_bounds)
     // are the candidates, and a frame whose shadows are off (no map placed: nothing receives) traces none.
@@ -4105,8 +4107,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
                        records.empty() ? nullptr : &records, haveDecals ? &decalPack : nullptr,
                        giCount > 0 ? gis.records.data() : nullptr, giCount, haveCover ? fr.cover : nullptr);
     ctx.localShadowBase = tex.shadowBase;
-    ctx.pageTableBase =
-        ctx.vsm ? append_page_table(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages, tex) : -1;
+    ctx.pageTableBase = ctx.vsm ? append_page_table(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages, tex) : -1;
     ctx.lightView = gpu.write_light_image(tex.height, tex.texels.data()).view;
     ctx.fuScene.fa_counts[1] = tex.uniforms.decalBase;
     mesh_fa_mesh_fs_params_t& fu = ctx.fuScene;
@@ -5438,7 +5439,7 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
     MaterialInputs inputs{};
     if (mat && (mat->programs[kProgShadow].shader.id || mat->programs[kProgShadowSkin].shader.id))
         material_inputs(rep, mat, inputs);
-    if (mat && mat->full && mat->shadow == FullShadow::None) return;  // casts no shadow
+    if (mat && mat->full && mat->shadow == FullShadow::None) return;        // casts no shadow
     const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, rep);  // mesh_buffer_draw.h
     if (mbu.skip) return;
     for (auto& p : rep.mesh->parts) {
@@ -5447,8 +5448,7 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         const int slot = skinned ? kProgShadowSkin : kProgShadow;
         const MaterialProgram* prog = pd.mat ? &pd.mat->programs[slot] : nullptr;
         if (prog && !prog->shader.id) prog = nullptr;
-        if (mbu.active && !prog)
-            continue;  // the engine's shadow program cannot place what the buffers place
+        if (mbu.active && !prog) continue;  // the engine's shadow program cannot place what the buffers place
         // Morph targets (M108.1): the shadow of the shape the main pass draws: the material's own shadow program's variant, or
         // the engine's (a material without a shadow program of its own is cast by the engine's).
         int morphBase = part_morph_base(ctx, rep, p);
@@ -5461,17 +5461,15 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         }
         const bool morphed = morphBase >= 0;
         // The wind (M111.2b): the plant's shadow moves with the plant; its wind program needs the part's channel.
-        const int windLvl = prog || mbu.active ? 0
-                                               : wind_level(quality.vegetationQuality, rep, p,
-                                                            pd.mat != nullptr, skinned, morphed);
+        const int windLvl =
+            prog || mbu.active ? 0 : wind_level(quality.vegetationQuality, rep, p, pd.mat != nullptr, skinned, morphed);
         const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
         u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
         // A light's view never mirrors. The engine's shadow program culls nothing and does not ask which side it
         // draws; a material's own may (gl_FrontFacing).
         const render::Gpu::MirroredDraw winding(gpu, prog && rep.mirrored);
-        cl.set_pipeline(
-            prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
-                 : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
+        cl.set_pipeline(prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
+                             : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
         gpu::Bindings b;
         b.vertexBuffers[0] = p.vb;
         b.vertexBuffers[1] = inst;
@@ -5489,13 +5487,11 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
         if (mbu.active) apply_mesh_base_model(cl, *prog, rep.model);
         if (declares(prog, UB_mesh_fa_mesh_vs_params)) apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, u);
         if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin))
-            apply_uniforms(cl, UB_mesh_fa_skin,
-                           pack_skin_morph(ctx, skinned ? rep.anim : nullptr, p, morphBase));
+            apply_uniforms(cl, UB_mesh_fa_skin, pack_skin_morph(ctx, skinned ? rep.anim : nullptr, p, morphBase));
         if (prog) {
             if (prog->has_ub(UB_mesh_fa_mesh_fs_params)) {
                 mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
-                fu.fa_env_horizon[3] =
-                    0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
+                fu.fa_env_horizon[3] = 0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fu);
             }
             if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -5531,8 +5527,7 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     // The counting views (M88: overdraw, cost, uvDensity) draw an image of their own (plan_debug_view), never the prepass.
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
                            debugView != DebugView::Occlusion && debugView != DebugView::ShadowPages &&
-                           !is_counting_view(debugView) &&
-                           (debugView != DebugView::MotionVectors || ctx.collectPrev);
+                           !is_counting_view(debugView) && (debugView != DebugView::MotionVectors || ctx.collectPrev);
     // An eye whose depth a headset's runtime was promised (xr.depthLayer "prepass").
     const bool eyeDepthAsked = ctx.plan.eye >= 0 && stereoView && stereoView->depth == render::EyeDepth::Prepass;
     if (!(ctx.plan.gi || ctx.hiz || ctx.vsm || pp.needsDepth || pp.needsNormals ||

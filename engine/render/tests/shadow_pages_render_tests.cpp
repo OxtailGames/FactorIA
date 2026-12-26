@@ -59,7 +59,8 @@ struct Yard {
         add_mesh(w, "plane", {0, -0.5f, -30}, Color::hex(0xb8b8b8), {120, 1, 120});
         cube = add_mesh(w, "cube", {-2.5f, 0.5f, 0}, Color::hex(0xd8d8d8), {1.5f, 2, 1.5f});
         for (int i = 1; i < 4; ++i)
-            add_mesh(w, "cube", {(i % 2 ? 2.5f : -2.5f), 0.5f, -7.0f * float(i)}, Color::hex(0xd8c8b8), {1.5f, 2, 1.5f});
+            add_mesh(w, "cube", {(i % 2 ? 2.5f : -2.5f), 0.5f, -7.0f * float(i)}, Color::hex(0xd8c8b8),
+                     {1.5f, 2, 1.5f});
         sun = add_sun(w, {-40, -35, 0});
     }
 };

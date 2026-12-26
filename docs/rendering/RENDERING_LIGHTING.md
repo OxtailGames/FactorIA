@@ -114,6 +114,7 @@ invisible next to the 2 % the fit itself has.
 | `shadowCascadeSplit`, `shadowCascadeBlend` | 0..1; 0..0.5 | 0.5, 0.1 | drawn (M73.2a) |
 | `shadowDistance` | metres, 0..100000 | 0 (the engine's own fit) | drawn (M73.2a) |
 | `shadowAtlasSize` | 512..8192 texels per side, the most the atlas may have | 4096 | drawn (M73.2a) |
+| `shadowMethod`, `shadowPageBudget`, `shadowPageBias` | `cascades`, `virtual`; 64..3600 pages; -2..4 | `cascades`, 900, 0 | drawn (see [Virtual shadow maps](RENDERING_VIRTUAL_SHADOWS.md)) |
 | `contactShadows` | bool | false | drawn (M73.2c): the master switch of the lights' `contactShadowLength`, see "Contact shadows" (needs a GPU that can sample the depth) |
 | `environmentMap`, `environmentIntensity`, `environmentRotation` | an equirectangular `.hdr` or `.exr` file; 0..100; degrees | none, 1, 0 | drawn (M73-P3a-2, see "The environment map") |
 | `environmentBackground` | bool: draw the map as the background too | true | M73-P3a-2 |
@@ -254,7 +255,8 @@ A value outside its range, or a name that is not one of the listed words, is ref
 
 ## Cascaded shadows of the sun (M73.2a)
 
-The first directional light with `castShadows` is the sun. Its shadow is cut into `SceneSettings.shadowCascades` (1..4) cascades along
+The first directional light with `castShadows` is the sun. With the default `shadowMethod` `"cascades"` (for `"virtual"` see
+[Virtual shadow maps](RENDERING_VIRTUAL_SHADOWS.md)) its shadow is cut into `SceneSettings.shadowCascades` (1..4) cascades along
 the camera's view: the first one covers the stretch nearest the camera, with the finest texels, the last one reaches
 `shadowDistance` (the light's, else the scene's, else what the shadow casters need). `shadowCascadeSplit` sets where the cuts fall
 (0 evenly, 1 logarithmic: a lot of detail near the camera) and `shadowCascadeBlend` the part of a cascade over which it fades into the

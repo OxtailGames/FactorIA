@@ -409,7 +409,8 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
     };
     bool completed =
         false;  // texture streaming: the first picture says which textures, then it is drawn with them whole
-    int pageRounds = 0;  // virtual shadow maps: drawn again until the pages its pixels ask for are there (at most 4 times)
+    int pageRounds =
+        0;  // virtual shadow maps: drawn again until the pages its pixels ask for are there (at most 4 times)
     for (int frame = 0; frame < frames; ++frame) {
         ++vsmFrame;
         ramps.begin_frame();

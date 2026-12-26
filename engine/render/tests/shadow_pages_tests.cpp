@@ -54,7 +54,8 @@ TEST_CASE("shadow pages: levels, pages and the toroidal slot") {
     }
 
     CHECK(coarsest_page_level(1.0f) == 2);
-    CHECK(coarsest_page_level(200.0f) == 10);  // 128 m pages: 200 m around the camera are 4 pages and the one straddling
+    CHECK(coarsest_page_level(200.0f) ==
+          10);  // 128 m pages: 200 m around the camera are 4 pages and the one straddling
     CHECK(coarsest_page_level(1e30f) == kShadowSunLevels - 1);
     CHECK(coarsest_page_level(kInf) == kShadowSunLevels - 1);
     const float texel0 = float(page_texel_metres(0));
@@ -268,7 +269,7 @@ TEST_CASE("shadow pages: a changed box dirties the pages it touches, guard borde
     pool.reset(512);
     for (int y = -4; y < 4; ++y)
         for (int x = -4; x < 4; ++x) resident(pool, key_at(3, x, y), 1);  // 1 m pages
-    const int coarse = resident(pool, key_at(9, 0, 0), 1);             // a 64 m page
+    const int coarse = resident(pool, key_at(9, 0, 0), 1);                // a 64 m page
     const LightBox inside[] = {box(0.4, 0.4, 0.6, 0.6)};
     CHECK(dirty_pages(pool, 0, inside) == 2);  // its own 1 m page and the 64 m one
     CHECK(pool.pages()[std::size_t(pool.find(key_at(3, 0, 0)))].dirty);
@@ -328,10 +329,10 @@ TEST_CASE("shadow pages: only what changed is a changed box") {
         t.end(changed);
         return changed.size();
     };
-    CHECK(frame(1, box(0, 0, 1, 1), true, false) == 2);  // both new
-    CHECK(frame(1, box(0, 0, 1, 1), true, false) == 0);  // still
-    CHECK(frame(1, box(0.5, 0, 1.5, 1), true, false) == 2);  // moved: where it was and where it is
-    CHECK(frame(2, box(0.5, 0, 1.5, 1), true, false) == 1);  // another material: the same place
+    CHECK(frame(1, box(0, 0, 1, 1), true, false) == 2);       // both new
+    CHECK(frame(1, box(0, 0, 1, 1), true, false) == 0);       // still
+    CHECK(frame(1, box(0.5, 0, 1.5, 1), true, false) == 2);   // moved: where it was and where it is
+    CHECK(frame(2, box(0.5, 0, 1.5, 1), true, false) == 1);   // another material: the same place
     CHECK(frame(2, box(0.5, 0, 1.5, 1), false, false) == 1);  // gone
     CHECK(changed[0].x0 == 5.0);
     CHECK(t.size() == 1);
@@ -357,8 +358,8 @@ TEST_CASE("shadow pages: the table holds the drawn pages of the window, the mark
     pool.reset(16);
     const ShadowPageKey here = key_at(3, w[3].x + 32, w[3].y + 5);
     const int slot = resident(pool, here, 1);
-    pool.request(key_at(3, w[3].x + 33, w[3].y + 5), 1);      // asked, not drawn
-    resident(pool, key_at(3, w[3].x + 200, w[3].y), 1);       // drawn, outside the window
+    pool.request(key_at(3, w[3].x + 33, w[3].y + 5), 1);  // asked, not drawn
+    resident(pool, key_at(3, w[3].x + 200, w[3].y), 1);   // drawn, outside the window
     std::vector<float> texels(std::size_t(kShadowPageTableTexels) * 4, -1.0f);
     write_page_table(pool, b, origin, w, texels.data());
     const std::size_t row = 4 * 1024 * 4;  // row 1 + level 3

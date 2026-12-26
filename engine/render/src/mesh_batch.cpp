@@ -246,7 +246,8 @@ const float* InstanceParamCache::get(Entity entity, const MeshRenderer& mr, Mate
     return e.floats.data();
 }
 
-void append_instance_extra(std::vector<float>& data, const MeshItem& mi, MaterialAsset& mat, InstanceParamCache* cache) {
+void append_instance_extra(std::vector<float>& data, const MeshItem& mi, MaterialAsset& mat,
+                           InstanceParamCache* cache) {
     const std::size_t floats = std::size_t(mat.instanceVec4) * 4;
     // A node of a terrain, a card of an impostor or a layer of a Shells: its own vec4.
     if (mi.terrain || mi.impostor || mi.shell) {

@@ -139,10 +139,9 @@ bool vsm_shaders(VsmState& s, Gpu& gpu, std::string& why) {
             out = make_shader(device, desc, name);
             return out.id && device.state(out) == gpu::ResourceState::Valid;
         };
-        const bool ok =
-            make(gpu::generated_shader_desc(device, vsm_clear_shader_desc), "vsm_clear", s.clearShader) &&
-            make(gpu::generated_shader_desc(device, vsm_mark_shader_desc), "vsm_mark", s.markShader) &&
-            make(gpu::generated_shader_desc(device, vsm_copy_shader_desc), "vsm_copy", s.copyShader);
+        const bool ok = make(gpu::generated_shader_desc(device, vsm_clear_shader_desc), "vsm_clear", s.clearShader) &&
+                        make(gpu::generated_shader_desc(device, vsm_mark_shader_desc), "vsm_mark", s.markShader) &&
+                        make(gpu::generated_shader_desc(device, vsm_copy_shader_desc), "vsm_copy", s.copyShader);
         s.shaderState = ok ? 1 : -1;
         if (ok) {
             gpu::PipelineDesc d;
@@ -165,7 +164,8 @@ bool vsm_shaders(VsmState& s, Gpu& gpu, std::string& why) {
                 s.shaderState = -1;
         }
     }
-    if (s.shaderState < 0) why = "this graphics driver refused the programs of the shadow pages (see the log lines above)";
+    if (s.shaderState < 0)
+        why = "this graphics driver refused the programs of the shadow pages (see the log lines above)";
     return s.shaderState > 0;
 }
 
@@ -227,8 +227,7 @@ VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& viewName, std::uint64
     int perRow = 1;
     while (perRow * perRow < budget) ++perRow;
     perRow = std::min(perRow, limit / kShadowPageSlot);
-    const int rows =
-        perRow > 0 ? std::min((budget + perRow - 1) / perRow, (limit - localH) / kShadowPageSlot) : 0;
+    const int rows = perRow > 0 ? std::min((budget + perRow - 1) / perRow, (limit - localH) / kShadowPageSlot) : 0;
     const int slots = std::min(budget, perRow * std::max(rows, 0));
     const int width = std::max(perRow * kShadowPageSlot, localW), height = rows * kShadowPageSlot + localH;
     if (localW > limit || slots < kShadowPageBudgetMin) {
@@ -366,9 +365,9 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
             // What moves by itself: the wind of the plants, a geometry animation, a vertex shader of its own, a cut-out
             // whose picture something draws into.
             const bool windy = wind && mi.mesh && mi.mesh->hasWind && !mi.material && !mi.anim && !mi.lm.mesh;
-            const bool shaded = mi.material && mi.material->ok &&
-                                (mi.material->programs[kProgShadow].shader.id ||
-                                 mi.material->programs[kProgShadowSkin].shader.id);
+            const bool shaded =
+                mi.material && mi.material->ok &&
+                (mi.material->programs[kProgShadow].shader.id || mi.material->programs[kProgShadowSkin].shader.id);
             job.kinds[i] = windy || mi.geoAnim || shaded || (mi.tex && mi.tex->live) ? 2 : 1;
         }
     });
@@ -422,8 +421,7 @@ void vsm_gather(VsmJob& job, const std::vector<MeshItem>& opaque, const std::vec
                 MaterialAsset* mat = items[group.rep].material;
                 for (std::size_t i = group.rep; i < end; ++i) {
                     const MeshItem& mi = items[i];
-                    if (!mi.casts || mi.vsmBox < 0 || !vsm_touches(rect, job.extents[std::size_t(mi.vsmBox)]))
-                        continue;
+                    if (!mi.casts || mi.vsmBox < 0 || !vsm_touches(rect, job.extents[std::size_t(mi.vsmBox)])) continue;
                     job.mats.push_back(mi.model);
                     job.refs.push_back({list, i});
                     if (mat && mat->ok && mat->instanceVec4 > 0) append_instance_extra(job.extra, mi, *mat, cache);
@@ -456,8 +454,8 @@ void vsm_gather(VsmJob& job, const std::vector<MeshItem>& opaque, const std::vec
                     const float srcX = float(rect.sx + px * kShadowPageTexels);
                     const float srcY = isGl ? float(job.scratch.h - rect.sy - rect.texels_h() + py * kShadowPageTexels)
                                             : float(rect.sy + rect.texels_h() - 1 - py * kShadowPageTexels);
-                    const float quad[8] = {x, y, float(kShadowPageSlot), float(kShadowPageSlot),
-                                           srcX, srcY, isGl ? 1.0f : -1.0f, 0};
+                    const float quad[8] = {x,    y,    float(kShadowPageSlot), float(kShadowPageSlot),
+                                           srcX, srcY, isGl ? 1.0f : -1.0f,    0};
                     job.quads.insert(job.quads.end(), quad, quad + 8);
                 }
         }
