@@ -330,6 +330,9 @@ if(FA_BUILD_TESTS)
     set_tests_properties(perf_regression_detected PROPERTIES LABELS "gpu;perf" TIMEOUT 300
         PASS_REGULAR_EXPRESSION "perf_budget_exceeded")
     set_property(TEST perf_regression_detected APPEND PROPERTY ENVIRONMENT "FACTORIA_PERF_RUNNER=regression-test")  # APPEND: keeps the Windows-rules variable
+    # The scene of the ray tracing comparison (engine/runtime/tests/rt_compare_tests.cpp).
+    add_test(NAME fixture_rt_compare_validate
+        COMMAND factoria validate ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/rt_compare WORKING_DIRECTORY ${FA_ROOT})
     # The finished project of docs/MAKE_BY_HAND.md. Tutorial and fixture are one thing: when one changes, change the other
     # (the `cli` test "docs/MAKE_BY_HAND.md: every file it gives is the tested fixture's" fails when they differ).
     set(fx ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/gem-grab)

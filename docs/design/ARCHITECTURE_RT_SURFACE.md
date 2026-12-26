@@ -132,3 +132,14 @@ The floor of `|n . d|` keeps a ray that grazes the triangle from reading the sma
 `tests/rt_surface_probe_harness.h` runs it against a CPU ray caster that shares no code with it, over six panels:
 non-uniformly scaled, mirrored, seen from behind, textured, nearest-filtered and skinned. Metal runs it in the `render`
 tests of a Mac, Vulkan in `render_vulkan_raytracing` and D3D12 (WARP) in `render_d3d12_raytracing`.
+
+## The comparison scene
+
+`tools/cli/tests/fixtures/rt_compare` is the scene the traced effects are held against the path tracer on: textures, an
+alpha-clipped fence, glass, metal, a skinned mesh, a sun, a point, a spot and an area light, an emissive panel and fog.
+`engine/runtime/tests/rt_compare.h` draws it both ways and measures each region of the picture: the difference of the region's
+average colour, which the noise of the path tracer averages out of, and the average difference per pixel. Each region has its
+own tolerances, set from what was measured; `rt_compare_tests.cpp` also checks that two seeds of the reference agree and that a
+light taken out of the scene is seen. The tolerances of the textured regions are wide because the path tracer and the effects
+shade a hit with the material's flat colour: what teaches them `load_surface` narrows those numbers. On a device that cannot
+trace rays the pictures are skipped. The scene is also the baseline for what ray tracing costs (no budget file yet).
