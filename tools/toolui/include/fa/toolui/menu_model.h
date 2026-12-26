@@ -75,14 +75,18 @@ const Item* find_by_at_name(const std::vector<Item>& items, const std::string& a
 // Every autotest name in the tree, in order (lazy menus are not opened).
 std::vector<std::string> at_names(const std::vector<Item>& items);
 
+// The keys of the first `most` of a list of siblings, unique among them (two of one name get "name", "name#2"): what the
+// ids of a menu, what it says was chosen and the keys of actions() are written with.
+std::vector<std::string> sibling_keys(std::span<const Item> items, std::size_t most);
 // One action of a menu tree, for a list of every command (the search field).
 struct ActionRef {
     const Item* item = nullptr;
-    std::string key;   // the stable keys from the top, joined with "/" (a "/" or "%" in a key is written %2F, %25)
+    std::string key;   // the sibling keys from the top, joined with "/" (a "/" or "%" in a key is written %2F, %25)
     std::string path;  // the labels of the menus it is under, joined with " > "; "" at the top
+    bool enabled = true;  // false: it, or a menu above it, is off
+    std::string reason;   // why, of the top-most one that is off
 };
-// Every Action of the tree, in order; an action of a menu that is off is listed (ask the item). Lazy menus are not
-// opened. The pointers are into `items`.
+// Every Action of the tree, in order, those that are off too. Lazy menus are not opened. The pointers are into `items`.
 std::vector<ActionRef> actions(std::span<const Item> items);
 // A key as it is written in an id ("/" and "%" as %2F and %25).
 std::string escaped_key(std::string_view key);

@@ -215,6 +215,97 @@ TEST_CASE("drop-down: a press on a row of a searched list, groups, and an owner 
     CHECK(d.stage.ui.errors().empty());
 }
 
+TEST_CASE("drop-down: a mouse that rests where the list opens takes nothing from the keyboard") {
+    for (const int count : {3, 50}) {
+        CAPTURE(count);
+        DropStage d(numbered(count), "k0");
+        d.stage.click_on("quality");
+        d.stage.frame();
+        d.stage.frame();
+        const Vec2 at = middle(d.stage, d.row("k2"));
+        d.stage.press(UiKey::Escape);
+        d.stage.frame();
+        REQUIRE_FALSE(d.open());
+        d.stage.ui.feed(InputEvent::move(at.x, at.y));
+        d.stage.frame();
+        d.stage.focus("quality");
+        d.stage.press(UiKey::Enter);
+        d.stage.frame();
+        d.stage.frame();
+        REQUIRE(d.open());
+        d.stage.press(UiKey::Enter);  // chooses what it opened on, not what the mouse lies on
+        d.stage.frame();
+        CHECK(d.value == "k0");
+        CHECK_FALSE(d.open());
+    }
+}
+
+TEST_CASE("search: what is typed to search is no edit") {
+    DropStage d(numbered(50), "k0");
+    d.stage.click_on("quality");
+    d.stage.frame();
+    d.stage.frame();
+    REQUIRE(d.open());
+    edits(d.stage.ui);
+    d.stage.type("option 4");
+    d.stage.frame();
+    CHECK(edits(d.stage.ui) == "");
+    d.stage.press(UiKey::Enter);
+    d.stage.frame();
+    CHECK(edits(d.stage.ui) == "begin \"k0\"\ncommit \"k4\"\n");
+
+    std::vector<SearchEntry> entries(1);
+    entries[0].key = "save";
+    entries[0].name = literal_text("Save");
+    Stage stage([&](Ui& ui) {
+        SearchBoxProps props;
+        props.name = literal_text("Find");
+        props.entries = entries;
+        search_box(ui, "find", props);
+    });
+    stage.focus("find");
+    stage.type("sa");
+    stage.frame();
+    REQUIRE(stage.has("find.results"));
+    stage.press(UiKey::Enter);
+    stage.frame();
+    stage.ui.set_focus("");
+    stage.frame();
+    CHECK(edits(stage.ui) == "");
+}
+
+TEST_CASE("search: an action under a menu that is off is off, and two of one name are two") {
+    menus::Item off = menus::submenu("Build", {menus::action("Game", [] {})});
+    off.enabled = false;
+    off.reason = "Save first.";
+    const std::vector<menus::Item> menu{off, menus::action("Same", [] {}), menus::action("Same", [] {})};
+    const std::vector<SearchEntry> entries = menu_search_entries(menu, false);
+    REQUIRE(entries.size() == 3);
+    CHECK_FALSE(entries[0].enabled);
+    CHECK(Strings().resolve(entries[0].reason) == "Save first.");
+    CHECK(entries[1].key == "Same");
+    CHECK(entries[2].key == "Same#2");
+    std::string chosen;
+    Stage stage([&](Ui& ui) {
+        SearchBoxProps props;
+        props.name = literal_text("Find");
+        props.entries = entries;
+        const SearchBoxResult r = search_box(ui, "find", props);
+        if (!r.chosen.empty()) chosen = r.chosen;
+    });
+    stage.focus("find");
+    stage.press(UiKey::Down);
+    stage.frame();
+    CHECK(stage.has("find.results/rows/o:Same"));
+    CHECK(stage.has("find.results/rows/o:Same#2"));
+    CHECK(stage.ui.errors().empty());
+    stage.type("game");
+    stage.frame();
+    stage.press(UiKey::Enter);
+    stage.frame();
+    CHECK(chosen == "");
+}
+
 TEST_CASE("drop-down: from data it is the one from code") {
     const char* data = R"json({"kind": "dropDown", "id": "q", "name": "Q",
         "props": {"choices": ["low", {"id": "high", "name": "High"}], "value": "high"}})json";

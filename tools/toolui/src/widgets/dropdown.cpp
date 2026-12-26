@@ -20,6 +20,13 @@ struct Row {
     std::string heading;
 };
 
+// A row of the last build: what a click or the pointer can have been on.
+struct Seen {
+    std::string id;  // of its node
+    std::string key;
+    int item = -1;
+};
+
 // The list that was last shown: what the keyboard and the pointer move over.
 struct ListState {
     bool open = false;
@@ -27,8 +34,67 @@ struct ListState {
     std::string query;
     std::string active;  // the key of the row that Enter chooses
     Vec2 pointer{-1.0f, -1.0f};
+    std::uint64_t atOpen = 0;  // Ui::pointer_stirred() when it opened
+    std::vector<Seen> seen;    // the first `shown` are those of the last build
+    std::size_t shown = 0;
     widget::TypeAhead typed;
 };
+
+// What was worked out from the options or the entries, kept until they, the texts or the query change. So a build of a
+// list that nothing happened to costs the rows in sight, however many there are.
+struct ListCache {
+    std::uint64_t revision = 0;  // 0: nothing is kept
+    std::uint64_t texts = 0;     // Strings::generation()
+    std::size_t count = 0;
+
+    bool sought = false;  // `at` and `value` hold
+    std::string value;
+    int at = -1;  // the option of `value`
+
+    bool looked = false, icons = false;  // some of them has an icon
+
+    bool hasRows = false, allowNone = false;
+    std::string query;
+    std::vector<std::string> recent;
+    std::vector<Row> rows;
+    int activeRow = -1;
+};
+
+ListCache& cache_of(Ui& ui, const std::string& id, std::uint64_t revision, std::size_t count) {
+    ListCache& cache = ui.state_while_declared<ListCache>(id);
+    const std::uint64_t texts = ui.strings().generation();
+    if (revision == 0 || cache.revision != revision || cache.count != count || cache.texts != texts) {
+        cache = ListCache{};
+        cache.revision = revision;
+        cache.count = count;
+        cache.texts = texts;
+    }
+    return cache;
+}
+
+// The row whose key is `wanted`, -1: none. `key_of` gives the key of the item of a row.
+template <class KeyOf>
+int find_row(Ui& ui, ListCache& cache, std::string_view wanted, const KeyOf& key_of) {
+    const std::vector<Row>& rows = cache.rows;
+    const auto is = [&](int i) { return rows[std::size_t(i)].item >= 0 && key_of(rows[std::size_t(i)].item) == wanted; };
+    if (cache.activeRow >= 0 && cache.activeRow < int(rows.size()) && is(cache.activeRow)) return cache.activeRow;
+    cache.activeRow = -1;
+    for (int i = 0; i < int(rows.size()) && cache.activeRow < 0; ++i) {
+        ui.note_work(1);
+        if (is(i)) cache.activeRow = i;
+    }
+    return cache.activeRow;
+}
+
+// Keeps the id of a row just declared, for the next build.
+void see(Ui& ui, ListState& state, NodeIndex node, int item, std::string_view key) {
+    if (state.shown == state.seen.size()) state.seen.emplace_back();
+    Seen& seen = state.seen[state.shown++];
+    seen.id = ui.node(node).id;
+    seen.key = key;
+    seen.item = item;
+    ui.note_work(1);
+}
 
 float row_height(const Ui& ui) { return ui.theme().size(Size::Control); }
 
@@ -153,28 +219,34 @@ int step_rows(const Response& field, int from, std::size_t rows, int page, const
     return at;
 }
 
-// Where the pointer is, when it has moved since the last build.
-bool pointer_moved(const Ui& ui, const std::string& popup, ListState& state) {
+// Whether the pointer has moved since the last build, over an open list and with no key after it: only then does the
+// row under it take the lead, so that a mouse that rests there takes nothing from the keyboard.
+bool pointer_leads(const Ui& ui, const std::string& popup, ListState& state) {
     const Response over = ui.response(popup);
     const Rect rect = ui.last_rect(popup);
     const Vec2 at{rect.x + over.pointer.x * ui.scale(), rect.y + over.pointer.y * ui.scale()};
     const bool moved = std::abs(at.x - state.pointer.x) + std::abs(at.y - state.pointer.y) > 0.5f;
     state.pointer = at;
-    return moved;
+    return moved && ui.pointer_stirred() != 0 && ui.pointer_stirred() != state.atOpen;
 }
 
 // ---- The drop-down ----------------------------------------------------------------------------------------------------
 
-int option_of(std::span<const DropOption> options, std::string_view value) {
+int option_of(Ui& ui, std::span<const DropOption> options, std::string_view value) {
     for (std::size_t i = 0; i < options.size(); ++i)
-        if (options[i].key == value) return int(i);
+        if (options[i].key == value) {
+            ui.note_work(i + 1);
+            return int(i);
+        }
+    ui.note_work(options.size());
     return -1;
 }
 
 // The rows of the list: "None", the options by group, or what answers the query, the best first.
-std::vector<Row> option_rows(const Ui& ui, const DropDownProps& props, const std::string& query) {
+std::vector<Row> option_rows(Ui& ui, const DropDownProps& props, const std::string& query) {
     const Strings& strings = ui.strings();
     const std::span<const DropOption> options = props.options;
+    ui.note_work(options.size());
     std::vector<Row> rows;
     rows.reserve(options.size() + 1);
     if (query.empty()) {
@@ -330,8 +402,8 @@ std::vector<SearchEntry> menu_search_entries(std::span<const menus::Item> items,
         const Shortcut keys = menus::menu_shortcut(written);
         entry.shortcut = keys.empty() ? written : shortcut_label(keys, mac);
         entry.icon = item.icon;
-        entry.enabled = item.is_enabled();
-        entry.reason = literal_text(item.reason);
+        entry.enabled = action.enabled;
+        entry.reason = literal_text(action.reason);
         out.push_back(std::move(entry));
     }
     return out;
@@ -345,6 +417,7 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
     const Response response = ui.response(id);
     ListState& state = ui.state_while_declared<ListState>(id);
     const std::span<const DropOption> options = props.options;
+    ListCache& cache = cache_of(ui, id, props.revision, options.size());
     const bool searching = options.size() >= kSearchOptions;
     const int none = int(options.size());  // the row "None"
     const bool usable = props.enabled && props.shown;
@@ -360,10 +433,24 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
     const auto selectable = [&](const Row& row) {
         return row.item == none || (row.item >= 0 && options[std::size_t(row.item)].enabled);
     };
-    const auto row_of = [&](const std::vector<Row>& rows, const std::string& wanted) {
-        for (std::size_t i = 0; i < rows.size(); ++i)
-            if (rows[i].item >= 0 && key_of(rows[i].item) == wanted) return int(i);
-        return -1;
+    // The option of a value, looked up once for as long as neither changes.
+    const auto at_of = [&](const std::string& wanted) {
+        if (!cache.sought || cache.value != wanted) {
+            cache.sought = true;
+            cache.value = wanted;
+            cache.at = option_of(ui, options, wanted);
+        }
+        return cache.at;
+    };
+    const auto rows_for = [&](const std::string& query) -> const std::vector<Row>& {
+        if (!cache.hasRows || cache.query != query || cache.allowNone != props.allowNone) {
+            cache.hasRows = true;
+            cache.query = query;
+            cache.allowNone = props.allowNone;
+            cache.rows = option_rows(ui, props, query);
+            cache.activeRow = -1;
+        }
+        return cache.rows;
     };
 
     bool opening = false;
@@ -380,8 +467,8 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
         } else if (input.modifiers == 0) {  // the next value, without opening
             const int step = input.key == UiKey::Down ? 1 : -1;
             const int first = props.allowNone ? -1 : 0;
-            int at = value.empty() && props.allowNone ? -1 : option_of(options, value);
-            if (!value.empty() && option_of(options, value) < 0) at = -2;
+            int at = value.empty() && props.allowNone ? -1 : at_of(value);
+            if (!value.empty() && at_of(value) < 0) at = -2;
             if (props.mixed) at = -2;
             int next = at == -2 ? (step > 0 ? first : int(options.size()) - 1) : at + step;
             while (next >= 0 && next < int(options.size()) && !options[std::size_t(next)].enabled) next += step;
@@ -391,13 +478,14 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
     }
     if (response.setValue && response.setValue->is_string()) {
         const std::string to = response.setValue->get<std::string>();
-        const int at = option_of(options, to);
+        const int at = option_of(ui, options, to);
         if (to.empty() ? props.allowNone : at >= 0 && options[std::size_t(at)].enabled) choose(to);
     }
     if (opening && usable) {
         state = ListState{};
         state.open = true;
         state.active = value;
+        state.atOpen = ui.pointer_stirred();
     }
     if (!usable) state.open = false;
 
@@ -407,35 +495,37 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
             ui.set_focus(id);
         } else {
             // What was on the screen: a press or the pointer on one of its rows.
-            const std::vector<Row> rows = option_rows(ui, props, state.query);
-            const bool moved = pointer_moved(ui, popup, state);
+            const bool leads = pointer_leads(ui, popup, state);
             std::string typed;
-            for (const Row& row : rows) {
-                if (row.item < 0) continue;
-                const std::string at = key_of(row.item);
-                const std::string rowId = area + "/" + menus::escaped_key(row_key(at));
-                const Response over = ui.response(rowId);
-                if (over.clicked() && selectable(row)) {
-                    choose(at);
+            for (std::size_t i = 0; i < state.shown; ++i) {
+                const Seen& row = state.seen[i];
+                ui.note_work(1);
+                if (row.item > none || (row.item < none && options[std::size_t(row.item)].key != row.key)) continue;
+                const bool can = row.item == none || options[std::size_t(row.item)].enabled;
+                const Response over = ui.response(row.id);
+                if (over.clicked() && can) {
+                    choose(row.key);
                     state.open = false;
                     ui.set_focus(id);
                     break;
                 }
-                if (over.hovered && moved && selectable(row)) {
-                    state.active = at;
-                    if (!searching) ui.set_focus(rowId);
+                if (over.hovered && leads && can) {
+                    state.active = row.key;
+                    if (!searching) ui.set_focus(row.id);
                 }
                 if (!searching)
                     for (const FieldInput& input : over.input)
                         if (input.kind != FieldInput::Kind::Key) typed += input.text;
-                if (!searching && over.focused) state.active = at;
+                if (!searching && over.focused) state.active = row.key;
             }
             if (!typed.empty() && state.open) {
+                const std::vector<Row>& rows = rows_for(state.query);
                 bool again = false;
                 const std::string_view wanted = state.typed.add(typed, ui.now(), again);
-                const int from = std::max(0, row_of(rows, state.active)) + (again ? 1 : 0);
+                const int from = std::max(0, find_row(ui, cache, state.active, key_of)) + (again ? 1 : 0);
                 for (std::size_t n = 0; n < rows.size(); ++n) {
                     const Row& row = rows[(std::size_t(from) + n) % rows.size()];
+                    ui.note_work(1);
                     if (!selectable(row) || row.item >= none) continue;
                     if (!fold_for_search(ui.strings().resolve(options[std::size_t(row.item)].name)).starts_with(wanted))
                         continue;
@@ -448,7 +538,7 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
     }
 
     // ---- The closed box -----------------------------------------------------------------------------------------------
-    const int at = option_of(options, value);
+    const int at = at_of(value);
     Text shown;
     ColorRole ink = ColorRole::Text;
     if (props.mixed && !out.changed) {
@@ -514,14 +604,15 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
         search.placeholder = "toolui.search"_k;
         search.value = state.query;
         search.search = true;
+        search.reportsEdits = false;  // what is searched for changes nothing
         const TextFieldResult typed = text_field(ui, "search", search);
         changedQuery = typed.value != state.query;
         state.query = typed.value;
         submitted = typed.submitted;
         if (opening) ui.set_focus(field);
     }
-    const std::vector<Row> rows = option_rows(ui, props, state.query);
-    int active = row_of(rows, state.active);
+    const std::vector<Row>& rows = rows_for(state.query);
+    int active = find_row(ui, cache, state.active, key_of);
     const auto can = [&](std::size_t i) { return selectable(rows[i]); };
     if (active < 0 || changedQuery) {
         active = -1;
@@ -538,9 +629,15 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
         }
     }
     if (active >= 0) state.active = key_of(rows[std::size_t(active)].item);
+    cache.activeRow = active;
 
-    bool icons = false;
-    for (const DropOption& option : options) icons = icons || option.icon.has_value();
+    if (!cache.looked) {
+        cache.looked = true;
+        ui.note_work(options.size());
+        for (const DropOption& option : options) cache.icons = cache.icons || option.icon.has_value();
+    }
+    const bool icons = cache.icons;
+    state.shown = 0;
     declare_rows(ui, popup, rows.size(), !searching, [&](std::size_t i) {
         const Row& row = rows[i];
         if (row.item < 0) {
@@ -555,7 +652,7 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
         if (option) desc.tooltip = option->tooltip;
         if (chosen) desc.value = true;
         desc.input.focus = !searching;
-        ui.open(row_key(rowKey), desc);
+        see(ui, state, ui.open(row_key(rowKey), desc), row.item, rowKey);
         widget::icon_cell(ui, "mark", chosen ? std::optional<Icon>(Icon::Check) : std::nullopt);
         if (icons) widget::icon_cell(ui, "icon", option ? option->icon : std::nullopt);
         widget::text_cell(ui, "name", desc.name, option ? ColorRole::Text : ColorRole::TextDim, 1.0f);
@@ -589,7 +686,9 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
         props.recent ? std::span<const std::string>(*props.recent) : std::span<const std::string>();
     const bool usable = props.enabled && props.shown;
 
-    const auto rows_for = [&](const std::string& query) {
+    ListCache& cache = cache_of(ui, id, props.revision, entries.size());
+    const auto rows_of = [&](const std::string& query) {
+        ui.note_work(entries.size());
         const std::vector<std::size_t> order = search_order(ui.strings(), entries, query, recent);
         std::vector<Row> rows;
         rows.reserve(order.size() + 8);
@@ -605,6 +704,18 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
         }
         return rows;
     };
+    // The answer is worked out when the query, the entries or what was used last change.
+    const auto rows_for = [&](const std::string& query) -> const std::vector<Row>& {
+        if (!cache.hasRows || cache.query != query || !std::ranges::equal(cache.recent, recent)) {
+            cache.hasRows = true;
+            cache.query = query;
+            cache.recent.assign(recent.begin(), recent.end());
+            cache.rows = rows_of(query);
+            cache.activeRow = -1;
+        }
+        return cache.rows;
+    };
+    const auto key_of = [&](int entry) -> const std::string& { return entries[std::size_t(entry)].key; };
     const auto choose = [&](std::size_t entry) {
         out.chosen = entries[entry].key;
         state.open = false;
@@ -614,17 +725,19 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
 
     // A press or the pointer on a row of what was on the screen.
     if (state.open && !dismissed) {
-        const bool moved = pointer_moved(ui, popup, state);
-        for (const Row& row : rows_for(state.query)) {
-            if (row.item < 0 || !entries[std::size_t(row.item)].enabled) continue;
-            const std::string& at = entries[std::size_t(row.item)].key;
-            const Response over = ui.response(area + "/" + menus::escaped_key(row_key(at)));
+        const bool leads = pointer_leads(ui, popup, state);
+        for (std::size_t i = 0; i < state.shown; ++i) {
+            const Seen& row = state.seen[i];
+            ui.note_work(1);
+            if (std::size_t(row.item) >= entries.size() || key_of(row.item) != row.key) continue;
+            if (!entries[std::size_t(row.item)].enabled) continue;
+            const Response over = ui.response(row.id);
             if (over.clicked()) {
                 choose(std::size_t(row.item));
                 ui.set_focus(id);
                 break;
             }
-            if (over.hovered && moved) state.active = at;
+            if (over.hovered && leads) state.active = key_of(int(row.item));
         }
     }
 
@@ -633,6 +746,7 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     field.placeholder = props.placeholder.empty() ? Text("toolui.search"_k) : props.placeholder;
     field.value = state.query;
     field.search = true;
+    field.reportsEdits = false;
     field.tooltip = props.tooltip;
     field.enabled = props.enabled;
     field.reason = props.reason;
@@ -649,18 +763,18 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     const bool wasOpen = state.open;
     if (dismissed) state.open = false;
     if (out.chosen.empty() && (asked || (changedQuery && !state.query.empty()))) state.open = true;
+    if (state.open && !wasOpen) state.atOpen = ui.pointer_stirred();
     if (changedQuery && state.query.empty() && !asked) state.open = false;
     // The keyboard left, and not for a press on the results.
     const Response over = state.open ? ui.response(popup) : Response{};
     if (!usable || (!typedIn.focused && !typedIn.pressed && !ui.pointer_down() && !over.hovered)) state.open = false;
 
-    std::vector<Row> rows;
+    static const std::vector<Row> kNoRows;
+    const std::vector<Row>& rows = state.open ? rows_for(state.query) : kNoRows;
     int active = -1;
     if (state.open) {
-        rows = rows_for(state.query);
         const auto can = [&](std::size_t i) { return rows[i].item >= 0 && entries[std::size_t(rows[i].item)].enabled; };
-        for (std::size_t i = 0; i < rows.size(); ++i)
-            if (rows[i].item >= 0 && entries[std::size_t(rows[i].item)].key == state.active) active = int(i);
+        active = find_row(ui, cache, state.active, key_of);
         if (active < 0 || changedQuery) {
             active = -1;
             for (std::size_t i = 0; i < rows.size() && active < 0; ++i)
@@ -675,7 +789,8 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
                 reveal_row(ui, area, std::size_t(active), rows.size());
             }
         }
-        state.active = active >= 0 ? entries[std::size_t(rows[std::size_t(active)].item)].key : std::string();
+        state.active = active >= 0 ? key_of(rows[std::size_t(active)].item) : std::string();
+        cache.activeRow = active;
     }
     if (typed.submitted && state.open && active >= 0) choose(std::size_t(rows[std::size_t(active)].item));
     if (!out.chosen.empty()) {
@@ -701,8 +816,13 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     panel.input.motion = panel.input.hover = true;
     panel.layout.minWidth = ui.theme().size(Size::Field) * 2.0f;
     ui.open(std::string(key) + ".results", panel);
-    bool icons = false;
-    for (const SearchEntry& entry : entries) icons = icons || entry.icon.has_value();
+    if (!cache.looked) {
+        cache.looked = true;
+        ui.note_work(entries.size());
+        for (const SearchEntry& entry : entries) cache.icons = cache.icons || entry.icon.has_value();
+    }
+    const bool icons = cache.icons;
+    state.shown = 0;
     declare_rows(ui, popup, rows.size(), false, [&](std::size_t i) {
         const Row& row = rows[i];
         if (row.item < 0) {
@@ -712,7 +832,7 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
         const SearchEntry& entry = entries[std::size_t(row.item)];
         NodeDesc desc = option_row(ui, entry.name, entry.enabled, entry.reason, int(i) == active);
         desc.tooltip = entry.detail;
-        ui.open(row_key(entry.key), desc);
+        see(ui, state, ui.open(row_key(entry.key), desc), row.item, entry.key);
         if (icons) widget::icon_cell(ui, "icon", entry.icon);
         widget::text_cell(ui, "name", entry.name, ColorRole::Text, 1.0f);
         if (!entry.shortcut.empty()) widget::text_cell(ui, "keys", literal_text(entry.shortcut), ColorRole::TextDim);

@@ -253,6 +253,76 @@ TEST_CASE("menus: on the way to a submenu the items crossed do not close it") {
     CHECK_FALSE(m.stage.has("bar/file.menu/sub:recent"));
 }
 
+TEST_CASE("menus: a mouse that rests takes nothing from the keyboard") {
+    MenuStage m;
+    const auto later = [&] {
+        m.stage.ui.next_frame(m.stage.ui.now() + 1.0, {800, 600, 1.0f});
+        m.stage.frame();
+        m.stage.frame();
+    };
+    m.open_by_keys();
+    m.hover(m.item("recent"));
+    later();
+    REQUIRE(m.stage.has("bar/file.menu/sub:recent"));
+    // Left closes the submenu with the pointer on the item that opens it: it stays closed.
+    m.stage.press(UiKey::Right);
+    m.stage.frame();
+    CHECK(m.focus() == m.sub("alpha"));
+    m.stage.press(UiKey::Left);
+    later();
+    CHECK_FALSE(m.stage.has("bar/file.menu/sub:recent"));
+    CHECK(m.focus() == m.item("recent"));
+
+    // With the pointer on another item, Right opens the submenu and it stays.
+    m.hover(m.item("tools"));
+    CHECK(m.focus() == m.item("tools"));
+    m.stage.press(UiKey::Up);
+    REQUIRE(m.focus() == m.item("recent"));
+    m.stage.press(UiKey::Right);
+    later();
+    CHECK(m.stage.has("bar/file.menu/sub:recent"));
+    CHECK(m.focus() == m.sub("alpha"));
+
+    // Opened by the keys over a resting mouse, the first item has the keyboard.
+    m.stage.press(UiKey::Escape);
+    m.stage.press(UiKey::Escape);
+    m.stage.frame();
+    REQUIRE_FALSE(m.open());
+    m.open_by_keys();
+    later();
+    CHECK(m.focus() == m.item("open"));
+    CHECK_FALSE(m.stage.has("bar/file.menu/sub:recent"));
+}
+
+TEST_CASE("menus: a typed letter brings an item of a long submenu into view, and moves no other list") {
+    std::vector<menus::Item> many, root;
+    for (int i = 0; i < 60; ++i) many.push_back(menus::action("Item " + std::to_string(i), [] {}));
+    many.push_back(menus::action("Zulu", [] {}));
+    root.push_back(menus::submenu("Many", many));
+    for (int i = 0; i < 60; ++i) root.push_back(menus::action("Other " + std::to_string(i), [] {}));
+    Stage stage([&](Ui& ui) {
+        PopupMenuProps props;
+        props.items = root;
+        props.where.rect = Rect{10.0f, 10.0f, 0.0f, 0.0f};
+        props.keyboard = true;
+        popup_menu(ui, "m", props);
+    });
+    stage.width = 500;
+    stage.height = 200;
+    stage.frame();
+    stage.frame();
+    stage.press(UiKey::Right);
+    stage.frame();
+    stage.type("z");
+    stage.frame();
+    const Node& list = stage.at("m/sub:Many/list");
+    const Node& last = stage.at("m/sub:Many/list/Zulu");
+    CHECK(stage.ui.focus() == "test/m/sub:Many/list/Zulu");
+    CHECK(last.rect.y >= list.rect.y - 0.5f);
+    CHECK(last.rect.y + last.rect.h <= list.rect.y + list.rect.h + 0.5f);
+    CHECK(stage.ui.scroll_offset("test/m/list").y == 0.0f);
+}
+
 TEST_CASE("menus: it closes when what owns it goes or is off") {
     MenuStage m;
     m.open_by_keys();

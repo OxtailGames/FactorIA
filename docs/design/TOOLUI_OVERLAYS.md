@@ -28,7 +28,9 @@ context_menu(ui, "rowMenu", {.target = ui.child_id("row"), .name = "row.menu"_k,
 - **The keyboard:** Up, Down, Home and End move; typing goes to the item that starts so (accents and case do not count);
   Right or Enter opens a submenu; Left or Escape leaves it; Escape closes the menu.
 - **The pointer:** a submenu opens when the pointer rests on its item. On the way from that item to the submenu the
-  items crossed do not close it (`menu_heading_to`). A press outside closes the menu and is used up.
+  items crossed do not close it (`menu_heading_to`). A press outside closes the menu and is used up. The item under
+  the pointer takes the lead only from a movement of the pointer until the next key, so a mouse that rests over a menu
+  takes nothing from the keyboard (also in the lists of the drop-down and the search box).
 - A menu flips and slides to stay in the window, and scrolls when it is taller than it.
 - A menu closes when what opened it is no longer declared, or is off or hidden.
 - Limits: 2,000 items in a menu and submenus 8 deep.
@@ -49,7 +51,11 @@ if (quality.changed) value = quality.value;
 - Under 10 options: the keys move the focus along the list and typing finds an option. From 10 on the list has a search
   field, which keeps the focus while Up, Down, Page Up and Page Down move the highlight and Enter chooses.
 - Options of one `group` stand under its name; while something is searched the groups give way to the best answers.
-- Only the rows that can be seen are declared, so 5,000 options cost what 12 do.
+- Only the rows that can be seen are declared. The options are read whole when the list is first worked out and when
+  what is typed, `revision` or the language changes: give `revision` another number when the options change, and a build
+  of an open list costs the rows in sight, with 50 options or 5,000. With `revision` 0 (the default) they are read
+  again at every build: for a handful of them.
+- What is typed in the search field of the list is no edit.
 - A change is one edit of the box's id (`Ui::take_edits`), for Undo.
 
 ## The search box
@@ -64,6 +70,9 @@ A search field with the results under it as you type, or with Down or a press on
 `search_order` is the ranking, a pure function: the name is what was typed, starts with it, has its words at the start
 of words, has them anywhere, has its letters in order, or the words are in the detail (`search_rank`); among equals the
 one used last comes first, and the entries of one section stay together. With nothing typed the recent ones are on top.
+The answer is kept until the query, `recent`, `revision` or the language changes: give `revision` as in the drop-down
+when there are many entries. What is typed in it is no edit. In `menu_search_entries` an action under a menu that is off
+is off too, with that menu's reason.
 
 ## Tooltips
 

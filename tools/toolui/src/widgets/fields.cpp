@@ -101,7 +101,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     text_edit::State& edit = state.edit;
     edit.oneWord = props.password;
     // The Ui ended the edit while the field was away: what it held then is the caller's to say now.
-    if (state.editing && !ui.editing(id)) state.editing = state.active = false;
+    if (state.editing && props.reportsEdits && !ui.editing(id)) state.editing = state.active = false;
     if (!state.active || (!state.editing && props.value != state.seen)) {
         std::string fresh = text_edit::sanitize(props.value, true);
         if (fresh != edit.text) history.clear();
@@ -125,14 +125,14 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
         if (!state.editing) {
             state.editing = true;
             state.before = was;
-            ui.edit_begin(id, was);
+            if (props.reportsEdits) ui.edit_begin(id, was);
         }
-        ui.edit_change(id, edit.text);
+        if (props.reportsEdits) ui.edit_change(id, edit.text);
     };
     const auto commit = [&] {
         if (!state.editing) return;
         state.editing = false;
-        ui.edit_commit(id, edit.text);
+        if (props.reportsEdits) ui.edit_commit(id, edit.text);
         if (edit.text != state.before) out.committed = true;
         state.before = edit.text;
     };
@@ -239,7 +239,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
                 // Back to where the typing began: there is no step for the host.
                 if (state.editing && edit.text == state.before) {
                     state.editing = false;
-                    ui.edit_cancel(id);
+                    if (props.reportsEdits) ui.edit_cancel(id);
                     out.cancelled = true;
                 }
                 continue;
@@ -259,7 +259,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
                     text_edit::select_all(edit);
                     history.record(was, edit, TextHistory::Kind::Replace);
                     history.end_run();
-                    ui.edit_cancel(id);
+                    if (props.reportsEdits) ui.edit_cancel(id);
                     out.changed = out.cancelled = true;
                 }
                 continue;
@@ -289,7 +289,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
 
     if (clear.clicked() && !edit.text.empty()) {
         commit();
-        ui.edit_set(id, edit.text, "");
+        if (props.reportsEdits) ui.edit_set(id, edit.text, "");
         const text_edit::State was = edit;
         edit.text.clear();
         edit.caret = edit.anchor = 0;

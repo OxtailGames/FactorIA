@@ -1,6 +1,10 @@
 #include "fa/toolui/menu_model.h"
 
+#include <algorithm>
 #include <cctype>
+#include <unordered_set>
+
+#include "fa/toolui/tree.h"
 
 namespace fa::toolui::menus {
 
@@ -17,14 +21,17 @@ void collect_at_names(const std::vector<Item>& items, std::vector<std::string>& 
 }
 
 void collect_actions(std::span<const Item> items, const std::string& key, const std::string& path,
-                     std::vector<ActionRef>& out, int depth) {
-    for (const Item& i : items) {
+                     const Item* off, std::vector<ActionRef>& out, int depth) {
+    const std::vector<std::string> keys = sibling_keys(items, items.size());
+    for (std::size_t n = 0; n < items.size(); ++n) {
+        const Item& i = items[n];
         if (i.is_separator()) continue;
-        const std::string id = key + escaped_key(i.stable_key());
+        const std::string id = key + escaped_key(keys[n]);
+        const Item* by = off ? off : i.is_enabled() ? nullptr : &i;
         if (!i.is_menu()) {
-            out.push_back({&i, id, path});
+            out.push_back({&i, id, path, by == nullptr, by ? by->reason : i.reason});
         } else if (depth < kMaxWalkDepth) {
-            collect_actions(i.children, id + "/", path.empty() ? i.label : path + " > " + i.label, out, depth + 1);
+            collect_actions(i.children, id + "/", path.empty() ? i.label : path + " > " + i.label, by, out, depth + 1);
         }
     }
 }
@@ -112,9 +119,25 @@ std::vector<std::string> at_names(const std::vector<Item>& items) {
     return out;
 }
 
+std::vector<std::string> sibling_keys(std::span<const Item> items, std::size_t most) {
+    std::vector<std::string> keys;
+    const std::size_t count = std::min(items.size(), most);
+    keys.reserve(count);
+    std::unordered_set<std::string> taken;
+    for (std::size_t i = 0; i < count; ++i) {
+        std::string key(items[i].is_separator() ? std::string_view("-") : std::string_view(items[i].stable_key()));
+        if (key.empty()) key = "item";
+        if (key.size() > kMaxKeyBytes - 8) key.resize(kMaxKeyBytes - 8);
+        const std::string base = key;
+        for (int n = 2; !taken.insert(key).second; ++n) key = base + "#" + std::to_string(n);
+        keys.push_back(std::move(key));
+    }
+    return keys;
+}
+
 std::vector<ActionRef> actions(std::span<const Item> items) {
     std::vector<ActionRef> out;
-    collect_actions(items, {}, {}, out, 0);
+    collect_actions(items, {}, {}, nullptr, out, 0);
     return out;
 }
 

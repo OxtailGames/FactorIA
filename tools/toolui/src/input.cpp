@@ -143,6 +143,8 @@ NodeIndex Ui::node_at(float x, float y) const { return building_ ? kNoNode : top
 
 bool Ui::pointer_down() const { return io_->captured; }
 
+std::uint64_t Ui::pointer_stirred() const { return io_->stirred; }
+
 void Ui::end_gesture() { io_->lastClick.clear(); }
 
 // ---- Keeping track ----------------------------------------------------------------------------------------------------
@@ -380,11 +382,14 @@ InputResult Ui::feed(const InputEvent& event) {
         case EventType::PointerLeave:
         case EventType::PointerCancel: pointer_event(event, out); break;
         case EventType::Wheel: wheel_event(event, out); break;
-        case EventType::KeyDown:
+        case EventType::KeyDown: io.stirred = 0; [[fallthrough]];
         case EventType::KeyUp: key_event(event, out); break;
         case EventType::Text:
         case EventType::Composition:
-        case EventType::CompositionCommit: text_event(event, out); break;
+        case EventType::CompositionCommit:
+            io.stirred = 0;
+            text_event(event, out);
+            break;
         case EventType::SetValue: set_event(event, out); break;
         case EventType::WindowFocus:
             if (!event.focused) {
@@ -465,6 +470,8 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
     }
     if (!std::isfinite(event.x) || !std::isfinite(event.y)) return;
     const Vec2 p{finite_or(event.x, 0.0f), finite_or(event.y, 0.0f)};
+    if (event.type == EventType::PointerMove && (!io.pointerKnown || p.x != io.pointer.x || p.y != io.pointer.y))
+        io.stirred = ++io.moves;
     io.pointerKnown = true;
     io.pointer = p;
 

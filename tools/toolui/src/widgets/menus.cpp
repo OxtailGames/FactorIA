@@ -29,6 +29,7 @@ struct MenuState {
     std::vector<std::shared_ptr<const std::vector<Item>>> built;
     widget::TypeAhead typed;
     Vec2 pointer{-1.0f, -1.0f};  // of the last build, pixels
+    std::uint64_t atOpen = 0;    // Ui::pointer_stirred() when it opened
     double aimedAt = -1.0e9;
     std::string before;  // where the keyboard was when it opened
     bool started = false;
@@ -52,26 +53,10 @@ struct Level {
     }
 };
 
-std::vector<std::string> item_keys(const std::vector<Item>& items) {
-    std::vector<std::string> keys;
-    const std::size_t count = std::min(items.size(), kMaxMenuItems);
-    keys.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        std::string key(items[i].is_separator() ? "-" : items[i].stable_key());
-        if (key.empty()) key = "item";
-        if (key.size() > kMaxKeyBytes - 8) key.resize(kMaxKeyBytes - 8);
-        const std::string base = key;
-        for (int n = 2; std::find(keys.begin(), keys.end(), key) != keys.end(); ++n)
-            key = base + "#" + std::to_string(n);
-        keys.push_back(std::move(key));
-    }
-    return keys;
-}
-
 // The panels that are open now, the top one first. What no longer holds (its item went, or is off) is closed.
 std::vector<Level> levels_of(const std::vector<Item>& root, const std::string& panel, MenuState& state) {
     std::vector<Level> levels;
-    levels.push_back({&root, item_keys(root), panel});
+    levels.push_back({&root, menus::sibling_keys(root, kMaxMenuItems), panel});
     for (std::size_t d = 0; d < state.open.size(); ++d) {
         const Level& up = levels.back();
         const int at = up.find(state.open[d]);
@@ -85,7 +70,7 @@ std::vector<Level> levels_of(const std::vector<Item>& root, const std::string& p
                                                      : nullptr);
         const std::vector<Item>* items = state.built[d] ? state.built[d].get() : &item->children;
         std::string below = up.panel + "/sub:" + menus::escaped_key(state.open[d]);
-        levels.push_back({items, item_keys(*items), std::move(below)});
+        levels.push_back({items, menus::sibling_keys(*items, kMaxMenuItems), std::move(below)});
     }
     return levels;
 }
@@ -139,6 +124,8 @@ void act(Ui& ui, const PopupMenuProps& props, const std::string& root, MenuState
     const bool moved = std::abs(pointer.x - state.pointer.x) + std::abs(pointer.y - state.pointer.y) > 0.5f;
     const Vec2 from = state.pointer;
     state.pointer = pointer;
+    // The pointer rules only once it has moved over the open menu, and until the next key.
+    const bool pointing = ui.pointer_stirred() != 0 && ui.pointer_stirred() != state.atOpen;
 
     const auto opener = [&](std::size_t d) {  // the item that opened the panel at depth d
         const int at = levels[d - 1].find(state.open[d - 1]);
@@ -239,7 +226,7 @@ void act(Ui& ui, const PopupMenuProps& props, const std::string& root, MenuState
             state.cut(d);
             return;
         }
-        if (hovered < 0) continue;
+        if (hovered < 0 || !pointing) continue;
 
         const std::size_t i = std::size_t(hovered);
         const Item& item = (*level.items)[i];
@@ -524,6 +511,7 @@ MenuResult popup_menu(Ui& ui, std::string_view key, const PopupMenuProps& props)
     if (!state.started) {
         state.started = true;
         state.before = ui.focus();
+        state.atOpen = ui.pointer_stirred();
         if (props.keyboard) {
             const std::vector<Level> levels = levels_of(props.items, root, state);
             const int first = first_item(levels[0], false);
@@ -544,7 +532,8 @@ MenuResult popup_menu(Ui& ui, std::string_view key, const PopupMenuProps& props)
     const std::vector<Level> levels = levels_of(props.items, root, state);
     declare_level(ui, levels, 0, key, props.where, props.name, state);
     if (!outcome.focus.empty()) ui.set_focus(outcome.focus);
-    if (!outcome.reveal.empty()) widget::reveal(ui, root + "/list", outcome.reveal);
+    if (!outcome.reveal.empty())  // in the list of its own panel
+        widget::reveal(ui, std::string_view(outcome.reveal).substr(0, outcome.reveal.rfind('/')), outcome.reveal);
     const Response response = ui.response(root);
     out.open = true;
     out.hovered = response.hovered;
