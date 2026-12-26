@@ -65,7 +65,8 @@ struct InputState {
 
     // ---- The pointer ------------------------------------------------------------------------------------------------
     bool pointerKnown = false;
-    Vec2 pointer;  // pixels
+    Vec2 pointer;                          // pixels
+    std::uint64_t moves = 0, stirred = 0;  // movements so far, and the last one no key came after
     bool captured = false;
     bool pressUsed = false;  // what the press that began the capture answered: its moves and its release say the same
     std::string capture;     // the node that is held, "" when the press was on nothing

@@ -331,6 +331,13 @@ public:
     NodeIndex target_at(float x, float y) const;
     NodeIndex node_at(float x, float y) const;  // the top-most node painted there, whether it acts or not
     bool pointer_down() const;                  // a button is held
+    // The number of the last movement of the pointer, 0 once a key or a text came after it: a list follows the pointer
+    // only after a movement made since it opened, so that a mouse that rests on it takes nothing from the keyboard.
+    std::uint64_t pointer_stirred() const;
+    // How many rows, options and entries the lists have read, in all builds: what a widget over a long list reads it
+    // adds here (note_work), so that a test can count what it costs.
+    void note_work(std::size_t rows) { work_ += rows; }
+    std::uint64_t work() const { return work_; }
     // The dialog that keeps a node out of reach: the top-most modal the node is neither inside of nor drawn above.
     // kNoNode: none, or a build is in progress.
     NodeIndex blocking_modal(NodeIndex node) const;
@@ -409,6 +416,8 @@ public:
     void note_submit(std::string_view id, const Json& value);
     // For a widget that reports edits before it declares its node: NodeDesc::secret, ahead of it.
     void set_secret(std::string_view id, bool secret) { touch(id).secret = secret; }
+    // Something was chosen in a list or a menu that a node from data opened: its event "choose".
+    void note_choice(std::string_view id, const Json& value);
     std::vector<Edit> take_edits();
     // What the nodes of a tree from data did, in the order it happened.
     std::vector<UiEvent> take_events();
@@ -446,6 +455,7 @@ private:
         std::uint32_t children = 0;  // declared, for the ids of broken ones
     };
 
+    std::uint64_t work_ = 0;
     Entry& touch(std::string_view id);
     template <class T>
     T& slot(std::string_view id, bool whileDeclared) {

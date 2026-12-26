@@ -15,7 +15,7 @@ enum class Skin : std::uint8_t {
     Plain,      // only its text and its icon
     Panel,      // a filled panel
     Button,     // a button
-    Primary,    // the Play button
+    Primary,    // the Play button, and a dialog's default one
     Danger,     // a destructive button
     Toggle,     // a button that stays on: amber while selected
     Field,      // the box of a text field
@@ -38,6 +38,9 @@ enum class Skin : std::uint8_t {
     DropMark,   // the line between two rows where what is dragged would go
     DropFrame,  // the outline of what it would go into
     Picture,    // the box of what is dragged, beside the pointer
+    Popup,      // the panel of what opens over the window (a menu, a list, a tooltip): its shadow and a line
+    Choice,     // a row of a menu or of a list that opened: filled while the pointer or the keyboard is on it
+    Dialog,     // a Popup with the window dimmed behind it
 };
 
 // The states a preview shows (Ui::set_preview).
@@ -52,6 +55,7 @@ struct Decor {
     bool ring = false;     // draws the focus ring of the widget it belongs to
     bool located = false;  // the next build can ask where the text was (Ui::last_text)
     bool error = false;    // a field whose value is refused
+    bool lit = false;      // a Choice the keyboard is on while the focus is elsewhere, or whose submenu is open
     bool tip = false;      // the pointer can rest on it, for its tooltip, when its text was cut
     bool cursor = false;   // of a Row: where the keyboard is inside its list
     // A picture drawn over the node's rect, kept in its shape: the view of a texture (0: none) and its part.

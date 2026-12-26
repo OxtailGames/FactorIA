@@ -14,7 +14,8 @@ to one never edits another:
 | `fields` | text field of one line |
 | `layout` | form row, section, scroll area, splitter |
 | `lists` | list, tree, table, grid of pictures ("Views of many rows", "Drag and drop") |
-| `menus`, `tabs`, `feedback` | none yet |
+| `menus` | menu, menu button, context menu, drop-down, search box, dialog, popover, sheet, tooltip ([what opens over the window](TOOLUI_OVERLAYS.md)) |
+| `tabs`, `feedback` | none yet |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
 
@@ -115,8 +116,9 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
   double click selects, `Mod+A` all, `Mod+C` copies the selection (all of it when nothing is selected). `link`:
   underlined, as wide as its text in a column, pressed by a click, Enter or Space.
 - **heading** and **separator**: the title of a part and a thin line (`vertical` in a row).
-- **button**: an icon and its name. `Primary` is the one that stands out and is for Play alone; `Toggle` stays on (`on`,
-  the result's `on`), in the accent colour; `Danger` destroys something, so the caller asks first or keeps a backup.
+- **button**: an icon and its name. `Primary` is the one that stands out and is for Play and for the button Enter
+  presses in a dialog; `Toggle` stays on (`on`, the result's `on`), in the accent colour; `Danger` destroys something,
+  so the caller asks first or keeps a backup.
   `compactable` with an icon leaves only the icon while `ui.set_button_names(false)`; the name is then its tooltip and
   stays in the registry. `shortcut` presses it (`parse_shortcut`).
 - **checkbox**: `Off`, `On` or `Mixed`; a press turns a mixed one on. In the registry and in edits its value is `true`,
@@ -404,3 +406,23 @@ A list of rows of text, called by its "name".
 | `value` | string | none | The id of the selected row. |
 | `multiple` | bool | `false` | Shift and Cmd/Ctrl select more than one. |
 | `placeholder` | text | none | Shown while there are no rows. |
+
+### `menuButton`
+
+A button that opens a menu; choosing tells "choose" with the ids from the top one, "file/export".
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `items` | menuItems | none | What the menu holds: items with an id and a label, "-" for a line, "items" for a submenu. |
+| `icon` | icon | none | An icon before the name. |
+
+### `dropDown`
+
+A box with the chosen option that opens the list of them; from 10 options on the list is searched in.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `choices` | options | none | The options, 5,000 at most: an id, or an id with a name, a group, an icon, a tooltip or a reason it is off. |
+| `value` | string | `""` | The id of the chosen one. |
+| `mixed` | bool | `false` | The things edited have different values. |
+| `allowNone` | bool | `false` | "None" is one of the choices. |

@@ -10,6 +10,7 @@ opens no window and reads no clock.
 ## Pages
 
 - [Widgets](TOOLUI_WIDGETS.md): the simple widgets, what each one reports, and how to write one.
+- [What opens over the window](TOOLUI_OVERLAYS.md): menus, drop-downs, tooltips and dialogs.
 - [Drawing, theme and icons](TOOLUI_DRAWING.md): the shapes, texts and icons a node is painted with, and the theme.
 - [Baseline numbers of the editor's window](TOOLUI_BASELINE.md): what the window costs (start, idle processor time,
   memory, size), how it is measured, and the numbers before and after draw on demand.
@@ -244,12 +245,14 @@ have it; without a mark, on the first of the dialog. When that first one is of a
 keyboard from the field before it. The same happens when the focused node is no longer declared. `focus_visible()`
 and `Node::focusVisible` are true when the keyboard put it there: that is when the ring is drawn. Under a modal with nothing
 focusable the focused node behind it stays where it is, for later, and gets nothing: no keys, no text, no caret, and it
-does not own the keyboard. `set_focus` to a node behind a modal is ignored, and during a build so is one to a node that
-the build does not declare.
+does not own the keyboard. `set_focus` to a node behind a modal moves nothing: asked during a build it is where the
+keyboard goes back to when the modal closes, and otherwise it is ignored, as is one to a node that the build does not
+declare. Under a modal every key counts as used (`InputResult::used`), so a host runs no shortcut of its own behind it.
 
 A key is taken, in this order, by: an input method that is composing (but for Tab, which leaves the field); a foreign
 owner (below); Tab (a `tabs` node keeps it); Escape (cancels a drag, else goes to the focused node if it has an edit
-open, else closes the top-most `dismiss` node, else goes to the focused node); the menu key; Enter or Space on a focused
+open, else closes the top-most `dismiss` node, once per press: held down it closes no more, else goes to the focused
+node); the menu key; Enter or Space on a focused
 `click` node (held down they press once); an `arrows` node; the arrows of a group; a text node; the shortcuts; the
 focused node.
 

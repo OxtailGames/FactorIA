@@ -28,8 +28,12 @@ enum class PropType : std::uint8_t {
     // The options of a radio group or a segmented control: a list of "id" or {"id", "name", "icon", "enabled",
     // "reason"}.
     Choices,
+    Options,   // of a drop-down: as Choices, up to 5,000 of them, each with a "group" if it likes
     Icon,      // the name of an icon
     Shortcut,  // as parse_shortcut reads it: "Mod+S"
+    // The items of a menu: a list of "-" (a line) or {"id", "label", "shortcut", "icon", "enabled", "reason", "checked",
+    // "tooltip", "items"}.
+    MenuItems,
 };
 std::string_view prop_type_name(PropType type);
 

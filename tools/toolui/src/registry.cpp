@@ -46,9 +46,13 @@ Result<const Node*> usable(const Ui& ui, std::string_view id) {
 // A point of the node where the pointer would act on it and on nothing else.
 Result<Vec2> reach(const Ui& ui, const Node& node, bool throughParts = false) {
     const NodeIndex index = NodeIndex(&node - ui.nodes().data());
-    if (const NodeIndex dialog = ui.blocking_modal(index); dialog != kNoNode)
-        return cannot(ui, node.id, "the dialog '" + std::string(ui.node(dialog).id) + "' is open",
-                      "Answer it or close it first: only what is in it can be used.");
+    if (const NodeIndex over = ui.blocking_modal(index); over != kNoNode) {
+        const Role role = ui.node(over).role;
+        const std::string what = role == Role::Dialog ? "the dialog " : role == Role::Menu ? "the menu " : "";
+        return cannot(ui, node.id, what + "'" + std::string(ui.node(over).id) + "' is open",
+                      role == Role::Dialog ? "Answer it or close it first: only what is in it can be used."
+                                           : "Choose from it or close it first (Escape, or a press outside it).");
+    }
     if (!node.enabled)
         return cannot(ui, node.id, "it is off" + (node.reason.empty() ? std::string() : ": " + node.reason),
                       "Do first what turns it on.");
@@ -196,6 +200,30 @@ Json registry_json(const Ui& ui) {
     Json out = Json::array();
     for (const Node& node : ui.nodes())
         if (node.role != Role::None) out.push_back(registry_node(node));
+    return out;
+}
+
+Json registry_dialog(const Ui& ui) {
+    const Node* top = nullptr;
+    for (const Node& node : ui.nodes())
+        if (node.role == Role::Dialog && node.input.modal && node.shown && node.order != kNotPainted &&
+            (!top || node.order > top->order))
+            top = &node;
+    if (!top) return Json(nullptr);
+    Json buttons = Json::array();
+    const std::string bar = std::string(top->id) + "/buttons/";
+    for (const Node& node : ui.nodes())
+        if (node.role == Role::Button && node.id.starts_with(bar)) {
+            Json button = Json::object();
+            button["id"] = std::string(node.id);
+            button["name"] = node.name;
+            button["enabled"] = node.enabled;
+            buttons.push_back(std::move(button));
+        }
+    Json out = Json::object();
+    out["id"] = std::string(top->id);
+    out["name"] = top->name;
+    out["buttons"] = std::move(buttons);
     return out;
 }
 

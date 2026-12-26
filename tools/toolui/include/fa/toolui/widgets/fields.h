@@ -26,6 +26,7 @@ struct TextFieldProps {
     Text reason;
     bool shown = true;
     Layout layout;
+    bool reportsEdits = true;  // false: what is typed in it is no edit (a search): take_edits() hears nothing
 };
 struct TextFieldResult : WidgetResult {
     std::string value;       // what it holds after this build's input

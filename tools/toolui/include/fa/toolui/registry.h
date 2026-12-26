@@ -23,6 +23,10 @@ Json registry_find(const Ui& ui, std::string_view id);
 // Every node with this role ("button") and name; an empty list for a role no node has.
 Json registry_find(const Ui& ui, std::string_view role, std::string_view name);
 
+// The dialog that waits for an answer, the top-most one: {"id", "name", "buttons": [{"id", "name", "enabled"}]}, or null.
+// What an agent is told when something else cannot be done meanwhile.
+Json registry_dialog(const Ui& ui);
+
 // ---- Actions ----
 // Each one feeds the events a person would cause, on the nodes of the last build, so a node that is covered, off, hidden
 // or behind a dialog cannot be acted on: the error says what is in the way. Build the window again after each.

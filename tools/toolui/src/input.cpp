@@ -143,6 +143,8 @@ NodeIndex Ui::node_at(float x, float y) const { return building_ ? kNoNode : top
 
 bool Ui::pointer_down() const { return io_->captured; }
 
+std::uint64_t Ui::pointer_stirred() const { return io_->stirred; }
+
 void Ui::end_gesture() { io_->lastClick.clear(); }
 
 // ---- Keeping track ----------------------------------------------------------------------------------------------------
@@ -259,7 +261,12 @@ void Ui::end_input() {
         const Node* n = find(to.empty() ? focus_ : to);
         const bool inReach = n && n->shown && allowed(NodeIndex(n - nodes_.data()), over);
         // A dialog keeps the keyboard it has: taking it away would only have it taken again.
-        if (to.empty() ? over == kNoNode || !inReach : inReach) move_focus(to, io.focusVisible);
+        if (to.empty() ? over == kNoNode || !inReach : inReach) {
+            move_focus(to, io.focusVisible);
+        } else if (!to.empty() && n && n->shown) {  // behind a dialog: where the keyboard goes back to when it closes
+            std::erase(io.history, to);
+            io.history.push_back(to);
+        }
     }
 
     // An edit whose node is gone would leave the host's Undo step open.
@@ -290,10 +297,12 @@ void Ui::end_input() {
         if (!n || !n->shown) {
             end_composition();
             focus_.clear();
-            while (!io.history.empty() && focus_.empty()) {
-                const Node* back = find(io.history.back());
-                if (back && can_focus(NodeIndex(back - nodes_.data()), modal)) focus_ = io.history.back();
-                io.history.pop_back();
+            for (std::size_t k = io.history.size(); k-- > 0 && focus_.empty();) {
+                const Node* back = find(io.history[k]);
+                // What is behind a dialog is kept: the keyboard goes back to it when the dialog closes.
+                if (back && !allowed(NodeIndex(back - nodes_.data()), modal)) continue;
+                if (back && can_focus(NodeIndex(back - nodes_.data()), modal)) focus_ = io.history[k];
+                io.history.erase(io.history.begin() + std::ptrdiff_t(k));
             }
             if (!focus_.empty()) io.pending[focus_].focusGained = true;
             io.caretRect = {};
@@ -373,11 +382,19 @@ InputResult Ui::feed(const InputEvent& event) {
         case EventType::PointerLeave:
         case EventType::PointerCancel: pointer_event(event, out); break;
         case EventType::Wheel: wheel_event(event, out); break;
-        case EventType::KeyDown:
-        case EventType::KeyUp: key_event(event, out); break;
+        case EventType::KeyDown: io.stirred = 0; [[fallthrough]];
+        case EventType::KeyUp: {
+            const bool held = top_modal() != kNoNode;  // before the key closes it
+            key_event(event, out);
+            out.used = out.used || held;  // under a modal nothing is left for the host
+            break;
+        }
         case EventType::Text:
         case EventType::Composition:
-        case EventType::CompositionCommit: text_event(event, out); break;
+        case EventType::CompositionCommit:
+            io.stirred = 0;
+            text_event(event, out);
+            break;
         case EventType::SetValue: set_event(event, out); break;
         case EventType::WindowFocus:
             if (!event.focused) {
@@ -414,10 +431,11 @@ void Ui::release(bool cancelled) {
 // A press closes what is open beside it, the top-most first, until one that it lands in or under.
 std::vector<NodeIndex> Ui::closed_by_press(NodeIndex hit) const {
     std::vector<NodeIndex> open;
+    const NodeIndex modal = top_modal();  // behind it a press closes nothing
     for (std::size_t i = 0; i < count_; ++i) {
         const Node& n = nodes_[i];
         if ((n.input.dismiss == Dismiss::Outside || n.input.dismiss == Dismiss::Swallow) && n.shown &&
-            n.order != kNotPainted)
+            n.order != kNotPainted && allowed(NodeIndex(i), modal))
             open.push_back(NodeIndex(i));
     }
     std::sort(open.begin(), open.end(), [&](NodeIndex a, NodeIndex b) { return nodes_[a].order > nodes_[b].order; });
@@ -425,6 +443,17 @@ std::vector<NodeIndex> Ui::closed_by_press(NodeIndex hit) const {
         return hit != kNoNode && ((hit >= d && hit < nodes_[d].metrics.end) || nodes_[hit].order > nodes_[d].order);
     });
     open.erase(kept, open.end());
+    // A press on the anchor of one that lets presses through is the anchor's: the button that opened it closes it.
+    std::erase_if(open, [&](NodeIndex d) {
+        const Node& n = nodes_[d];
+        if (hit == kNoNode || n.input.dismiss != Dismiss::Outside || !n.overlay || n.overlay->anchor.empty())
+            return false;
+        const Node* anchor = find(n.overlay->anchor);
+        if (!anchor) anchor = find(std::string(nodes_[0].id) + "/" + n.overlay->anchor);
+        if (!anchor) return false;
+        const NodeIndex a = NodeIndex(anchor - nodes_.data());
+        return a != 0 && hit >= a && hit < anchor->metrics.end;
+    });
     return open;
 }
 
@@ -459,6 +488,8 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
     }
     if (!std::isfinite(event.x) || !std::isfinite(event.y)) return;
     const Vec2 p{finite_or(event.x, 0.0f), finite_or(event.y, 0.0f)};
+    if (event.type == EventType::PointerMove && (!io.pointerKnown || p.x != io.pointer.x || p.y != io.pointer.y))
+        io.stirred = ++io.moves;
     io.pointerKnown = true;
     io.pointer = p;
 
@@ -962,6 +993,8 @@ bool Ui::run_shortcut(const InputEvent& event, NodeIndex focused) {
         }
     }
     if (best == kNoNode) return false;
+    // Enter held down does not answer one dialog after another, as it does not press a button again and again.
+    if (event.repeat && event.key == UiKey::Enter && event.modifiers == 0) return true;
     ++io_->pending[std::string(nodes_[best].id)].clicks;
     note(nodes_[best], "press");
     io_->again = true;
@@ -1051,7 +1084,7 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
         } else if (n && n->enabled && editing(focus_)) {
             deliver(event, FieldInput::Kind::Key);
             out.used = true;
-        } else if (dismiss_top()) {
+        } else if (!event.repeat && dismiss_top()) {  // held down, it closes one thing
             out.used = true;
         } else if (n && n->enabled) {
             deliver(event, FieldInput::Kind::Key);

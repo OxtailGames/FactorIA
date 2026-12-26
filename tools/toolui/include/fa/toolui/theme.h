@@ -31,7 +31,7 @@ enum class ColorRole : std::uint8_t {
     Selected,      // amber, and the only amber: the selected row or item
     SelectedLine,  // amber: the mark of the selected tab or item
     OnSelected,    // text on Selected
-    Play,          // the Play button, the only one that stands out
+    Play,          // what stands out: the Play button, and the button that Enter presses in a dialog
     OnPlay,        // text on Play
     Danger,        // destructive actions and errors
     Ok,            // success
