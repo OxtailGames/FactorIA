@@ -32,28 +32,39 @@ void gather_glows(Assets& assets, const std::vector<MeshItem>& items, const Vec3
         for (std::size_t i = 0; i < mi.mesh->parts.size(); ++i) {
             const SubMesh& part = mi.mesh->parts[i];
             if (mi.anim && part.skinVb.id) continue;
+            // `map` is what the emission texture gives the triangles of `geometry`.
+            auto add = [&](const Color& map, const render::EmitterGeometry* geometry) {
+                const Vec3 radiance{(own.r + part.emissiveFactor.r * map.r) * strength,
+                                    (own.g + part.emissiveFactor.g * map.g) * strength,
+                                    (own.b + part.emissiveFactor.b * map.b) * strength};
+                if (!(std::max({radiance.x, radiance.y, radiance.z}) > 0.0f)) return;
+                if (!geometry || geometry->triangles.empty()) return;
+                const float distance = length(mi.model.transform_point((part.bmin + part.bmax) * 0.5f) - camera);
+                render::GridGlow g;
+                g.entity = mi.entity.bits();
+                g.part = std::uint32_t(i);
+                g.twoSided = part.doubleSided || (mi.material && mi.material->doubleSided);
+                g.radiance = radiance;
+                g.distance = std::isfinite(distance) ? distance : 1e30f;
+                g.geometry = geometry;
+                g.model = mi.model;
+                out.push_back(g);
+            };
+            // A voxel chunk's emission texture is the whole palette of its volume: what glows is told triangle by triangle.
+            if (const std::vector<render::VoxelGlow>* glows = assets.voxel_glows(*mi.mesh, i)) {
+                for (const render::VoxelGlow& glow : *glows) add(to_scene(glow.emission, linear), glow.geometry.get());
+                continue;
+            }
             Color map{1.0f, 1.0f, 1.0f, 1.0f};
             if (part.emissiveTex) {
                 const float* a = part.emissiveTex->average;
                 map = to_scene(Color{a[0], a[1], a[2], 1.0f}, linear);
             }
-            const Vec3 radiance{(own.r + part.emissiveFactor.r * map.r) * strength,
-                                (own.g + part.emissiveFactor.g * map.g) * strength,
-                                (own.b + part.emissiveFactor.b * map.b) * strength};
-            if (!(std::max({radiance.x, radiance.y, radiance.z}) > 0.0f)) continue;
-            // Asked for only now: a mesh made at run time gets its triangles when one of its parts glows.
-            const render::EmitterGeometry* geometry = assets.emitter_of(*mi.mesh, i);
-            if (!geometry || geometry->triangles.empty()) continue;
-            const float distance = length(mi.model.transform_point((part.bmin + part.bmax) * 0.5f) - camera);
-            render::GridGlow g;
-            g.entity = mi.entity.bits();
-            g.part = std::uint32_t(i);
-            g.twoSided = part.doubleSided || (mi.material && mi.material->doubleSided);
-            g.radiance = radiance;
-            g.distance = std::isfinite(distance) ? distance : 1e30f;
-            g.geometry = geometry;
-            g.model = mi.model;
-            out.push_back(g);
+            // The triangles are asked for only when the part glows: a mesh made at run time gets them then.
+            const float brightest =
+                std::max({own.r + part.emissiveFactor.r * map.r, own.g + part.emissiveFactor.g * map.g,
+                          own.b + part.emissiveFactor.b * map.b});
+            if (brightest > 0.0f) add(map, assets.emitter_of(*mi.mesh, i));
         }
     }
 }

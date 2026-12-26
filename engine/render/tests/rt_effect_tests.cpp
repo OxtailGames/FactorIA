@@ -701,6 +701,115 @@ TEST_CASE("rt effect: a mesh made at run time gets the triangles of the grid onl
     CHECK(r.errors().empty());
 }
 
+namespace {
+
+// Separated cubes of one voxel, one per palette entry 1..entries; those in `glowing` have an emissive material.
+std::string write_glow_voxels(const std::string& name, int entries, const std::vector<int>& glowing) {
+    const std::string file = fs::path_to_utf8(gfx().projectDir / fs::path_from_utf8(name));
+    VoxelDoc doc = *make_voxel_doc({8, 8, 8});
+    doc.frames.clear();
+    doc.frames.push_back(VoxelFrame{});
+    doc.grids.clear();
+    VoxelGrid cells(8, 8, 8);
+    for (int i = 0; i < entries; ++i)
+        cells.set(1 + 2 * (i % 3), 1 + 2 * (i / 3 % 2), 1 + 2 * (i / 6), std::uint8_t(i + 1));
+    doc.grids.push_back(cells);
+    for (int i = 1; i <= entries; ++i) doc.palette[std::size_t(i)] = VoxelColor{0, std::uint8_t(20 * i), 0, 255};
+    doc.palette[1] = VoxelColor{255, 0, 0, 255};
+    doc.palette[2] = VoxelColor{0, 255, 0, 255};
+    for (int i : glowing) doc.materials[std::size_t(i)].emissive = 1.0f;
+    REQUIRE(fs::write_text(file, voxel_doc_to_json(doc).dump(2)).ok());
+    clear_voxel_doc_cache();
+    return file;
+}
+
+// The colours of the emissive lights of the grid.
+std::vector<Vec3> grid_glow_colours(const render::LightGridScene& grid) {
+    std::vector<Vec3> out;
+    for (const render::RtGridLight& l : grid.grid.lights())
+        if (l.colorType[3] == float(render::GridLightType::Emitter))
+            out.push_back({l.colorType[0], l.colorType[1], l.colorType[2]});
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("rt effect: a voxel volume lights the grid only with the triangles of its materials that glow") {
+    auto lit_by = [](const std::string& file, Rig& r, World& w) {
+        make_scene(w, true, false);
+        Entity block = make(w, "block", {0, 1, 2});
+        w.add<VoxelVolume>(block).document = file;
+        voxel_volume_ensure_built(*w.get<VoxelVolume>(block));
+        r.rays(render::RtShadows::Hard);
+        for (int i = 0; i < 3; ++i) r.frame(w);
+        CHECK(r.errors().empty());
+        return RendererTestAccess::light_grid(r.renderer);
+    };
+    SUBCASE("no material glows") {
+        Rig r;
+        World w;
+        render::LightGridScene* grid = lit_by(write_glow_voxels("grid_dull.voxel.json", 3, {}), r, w);
+        CHECK(r.renderer.stats().lightGridEmitters == 0);
+        CHECK(grid->grid.triangles().empty());
+    }
+    SUBCASE("one of three glows: its triangles, in its colour") {
+        Rig r;
+        World w;
+        render::LightGridScene* grid = lit_by(write_glow_voxels("grid_one.voxel.json", 3, {2}), r, w);
+        CHECK(r.renderer.stats().lightGridEmitters == 1);
+        CHECK(grid->grid.triangles().size() == 12);
+        const std::vector<Vec3> colours = grid_glow_colours(*grid);
+        REQUIRE(colours.size() == 1);
+        CHECK(colours[0].x == 0.0f);
+        CHECK(colours[0].y == doctest::Approx(1.0f));
+        CHECK(colours[0].z == 0.0f);
+    }
+    SUBCASE("each glowing colour is a light of its own, and past eight the dimmest become one") {
+        Rig r;
+        World w;
+        render::LightGridScene* grid =
+            lit_by(write_glow_voxels("grid_many.voxel.json", 10, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}), r, w);
+        CHECK(r.renderer.stats().lightGridEmitters == 8);
+        CHECK(grid->grid.triangles().size() == 10 * 12);
+        // Red is one of the dimmest: it is only in the light the dimmest ones make together.
+        int reddish = 0;
+        for (const Vec3& c : grid_glow_colours(*grid)) reddish += c.x > 0.0f ? 1 : 0;
+        CHECK(reddish == 1);
+    }
+}
+
+TEST_CASE("rt effect: a run time mesh drawn as subsets by MeshRenderer.materials glows like the whole") {
+    Rig r;
+    World w;
+    make_scene(w, true, false);
+    MeshInput in;
+    in.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    in.indices = {0, 1, 2, 2, 1, 3};
+    MeshSubmesh a, b;
+    a.material.name = "a";
+    a.count = 3;
+    b.material.name = "b";
+    b.start = 3;
+    b.count = 3;
+    in.submeshes = {a, b};
+    const auto mesh = w.meshes().create(in);
+    REQUIRE_MESSAGE(mesh.ok(), (mesh.ok() ? "" : mesh.error().message));
+    Entity glow = make(w, "glow", {-2, 1, 0});
+    auto& mr = w.add<MeshRenderer>(glow);
+    mr.mesh = mesh.value();
+    mr.emissive = Color{1.0f, 1.0f, 1.0f, 1.0f};
+    // Part "a" takes a material that cannot load: it is not traced, and the subset of "b" alone is, with its own triangle.
+    mr.materials = Json{{"a", "no_such.material.json"}};
+    r.rays(render::RtShadows::Hard);
+    for (int i = 0; i < 3; ++i) r.frame(w);
+    CHECK(r.errors().empty());
+    CHECK(r.renderer.stats().lightGridEmitters == 1);
+    const render::LightGridScene& grid = *RendererTestAccess::light_grid(r.renderer);
+    REQUIRE(grid.grid.triangles().size() == 1);
+    CHECK(grid.grid.triangles()[0].v0Area[0] == doctest::Approx(-2.0f));
+    CHECK(grid.grid.triangles()[0].v0Area[1] == doctest::Approx(2.0f));  // part "a" starts at y = 1
+}
+
 TEST_CASE("rt effect: turning the setting off frees the kernel and the image, and ray tracing off frees all") {
     Rig r;
     r.rays(render::RtShadows::Hard);

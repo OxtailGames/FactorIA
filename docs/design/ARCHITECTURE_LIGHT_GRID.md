@@ -53,16 +53,23 @@ lights are not in it: a caller treats them one by one.
 A mesh part that glows is a light of type `Emitter`: at most 64 triangles, picked at even steps of
 cumulative area (each stands for the area of its steps), placed with the instance's transform. Its radiance is what the lit
 shader emits, `MeshRenderer.emissive` plus the glTF `emissiveFactor`, times `emissiveStrength`, the factor times the
-AVERAGE of the emissive texture (its smallest mip). It reaches as far as `sqrt(luminance * area * 256 / pi)` past its own
+AVERAGE of the emissive texture (its smallest mip; a picture without mips, or a KTX2 file of one level, is averaged when
+it is loaded). It reaches as far as `sqrt(luminance * area * 256 / pi)` past its own
 size. The triangles of a part are picked only while ray tracing is on: a model file's when it is loaded, those of a mesh
 made at run time (`mesh.create`, a voxel chunk) the first time it glows after each change.
+
+A chunk of a voxel volume is told triangle by triangle instead: its emission texture is the whole palette, so what glows
+is what the palette entries its triangles read give off (the colour times the material's `emissive`; a smooth triangle
+takes the mean of its three corners). Its triangles are grouped by that colour, each group a light of its own (at most 8
+per part: past it the dimmest become one, of their mean by area), and a chunk with no glowing entry adds nothing.
 
 What the grid does not see, so it lights nothing through it:
 
 - meshes outside the ray tracing scene (water, terrain, shells, crowds, geometry caches, impostors, materials that draw
   from buffers) and parts a skeleton deforms; morph targets are taken in their base shape;
 - what a custom material's shader emits on its own;
-- the texture of a KTX2 file transcoded on load, or of an atlas, counts as white.
+- a texture an export packed into an atlas, and a float (HDR or EXR) image, count as white. So does a KTX2 file of one
+  level too large for `importLimits` to be read back a second time.
 
 Cookies and IES profiles are not in the structs: a light in the grid has its plain shape.
 
@@ -95,9 +102,10 @@ renderer's grid files at `-O2`:
 
 ## Limits
 
-16,384 point, spot, area and emissive lights (past that the ones nearest to the camera stay), 1,024 emissive parts and
-16,384 of their triangles (the nearest stay), and 64 directional lights (those with the lowest entity ids stay: they have
-no distance). A light with a NaN or infinite value, a range of 0 or less, or a position past 1e7 units is refused.
+16,384 point, spot, area and emissive lights (past that the ones nearest to the camera stay), 1,024 emissive parts (each
+colour of a voxel chunk is one) and 16,384 of their triangles (the nearest stay), and 64 directional lights (those with the
+lowest entity ids stay: they have no distance). A light with a NaN or infinite value, a range of 0 or less, or a position
+past 1e7 units is refused.
 `game.render_stats` counts what was left out (`lightGridOverCap`, `lightGridRefused`).
 
 ## Using it from a kernel

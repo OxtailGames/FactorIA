@@ -1,6 +1,7 @@
 #include "light_grid_scene.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -12,10 +13,10 @@
 namespace fa::render {
 namespace {
 
-// A total order whatever the floats hold: who it is and where it stands.
+// A total order whatever the floats hold: who it is, its triangles and where they stand. The pieces of a voxel volume share
+// the entity and the matrix, and the draw lists bring them in an order that follows the camera.
 auto identity(const GridGlow& g) {
-    return std::tuple(g.entity, g.part, std::bit_cast<std::uint32_t>(g.model.m[12]),
-                      std::bit_cast<std::uint32_t>(g.model.m[13]), std::bit_cast<std::uint32_t>(g.model.m[14]));
+    return std::tuple(g.entity, g.part, g.geometry->serial, std::bit_cast<std::array<std::uint32_t, 16>>(g.model.m));
 }
 
 float order_distance(const GridGlow& g) {
@@ -110,6 +111,9 @@ void LightGridScene::release() {
     live_ = false;
     for (Stream& s : streams_) destroy(s);
     grid.clear();
+    // Assigned from new ones, which gives the memory back.
+    input = LightGridInput();
+    placed_ = std::vector<GridTriangle>();
     dirty_ = true;
     stagedFrame_ = ~std::uint64_t(0);
     published_ = {};

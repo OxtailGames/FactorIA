@@ -404,8 +404,9 @@ struct TextureAsset {
     gpu::View view{};
     int width = 0, height = 0;  // pixels of the original file: what regions, sprite sizes and scripts work with
     bool placeholder = false;   // magenta/black checker standing in for a missing/broken file
-    // The average colour as the file stores it (the 1x1 level of the mip chain; white without one): what an emissive map
-    // counts for in the grid of lights (light_grid.h).
+    // The average colour as the file stores it (the 1x1 end of its mips, made for this when the picture has none; white for
+    // data, float images and pictures packed into an atlas): what an emissive map counts for in the grid of lights
+    // (light_grid.h).
     float average[3] = {1.0f, 1.0f, 1.0f};
     // A picture something draws into every frame (a camera's render target or view, a compute image): its contents change
     // under the same view id, so a copy of it made once is stale (the 2D light cookie atlas copies it every frame).
@@ -465,6 +466,8 @@ struct TranscodedTexture {
     int width = 0, height = 0;
     gpu::PixelFormat format = gpu::PixelFormat::Rgba8;
     std::vector<std::vector<std::uint8_t>> levels;  // every mip level, largest first
+    // The last of them as RGBA8, for the picture's average colour. Empty when it is not within importLimits next to the levels.
+    Image smallest;
 };
 // Picks the best format this GPU samples: ASTC 4x4 (mobile GPUs), BC7 (desktop), ETC2 RGBA8 (every GLES3 device), else
 // RGBA8. `allowCompressed` false goes straight to RGBA8. The environment variable FA_TEXTURE_FORMAT (astc, bc7, etc2 or
@@ -523,6 +526,16 @@ struct GeoAnim {
     Vec3 lo, hi;  // the box, in the entity's space, of the two frames of `now`
 };
 
+// The triangles of one glowing colour of a voxel chunk's part, as the grid of lights takes them.
+struct VoxelGlow {
+    Color emission;  // as the volume's emission texture stores it
+    std::shared_ptr<const EmitterGeometry> geometry;
+};
+struct VoxelGlows {
+    std::uint64_t palette = 0;  // the VoxelSet::paletteSerial they were made from
+    std::vector<VoxelGlow> groups;
+};
+
 struct SubMesh {
     gpu::Buffer vb{};
     gpu::Buffer skinVb{};   // SkinVertex per vertex when the part belongs to a skinned glTF node; else id 0
@@ -562,6 +575,8 @@ struct SubMesh {
     // The triangles that stand for the part when it glows and a ray traced effect lights with it (light_grid.h). Made only
     // while ray tracing is on (Assets::set_accel_input loads the meshes again).
     std::shared_ptr<const EmitterGeometry> emitter;
+    // The same for a part of a voxel chunk, which glows by the materials of its volume (Assets::voxel_glows).
+    std::shared_ptr<const VoxelGlows> voxelGlows;
     float normalScale = 1.0f;
     float occlusionStrength = 1.0f;
     // The glTF material layers (KHR_materials_clearcoat, _sheen, _anisotropy, _specular, _ior; M73.6). `layersPacked`: what the
@@ -611,6 +626,9 @@ struct MeshAsset {
     // Counts the times the vertices or the buffers of the parts were replaced in place (a procedural mesh updated, a mesh loaded again): the
     // acceleration structures of the ray tracing scene (rt_scene.h) built from an older count are built again.
     std::uint64_t geometryVersion = 0;
+    // A mesh_subset(): the mesh it was cut from and which of its parts these are; null otherwise.
+    MeshAsset* origin = nullptr;
+    std::vector<int> originParts;
     std::vector<std::string> untraced;  // as TextureAsset::untraced (its parts' textures are reported after it)
     // The morph target names of the model (M108.1): the union of its parts' MorphData::names, first seen first; empty without targets.
     // What the weights of a MorphWeights whose names are empty follow (renderer_draw.cpp, upload_skin_palettes).
@@ -1796,6 +1814,10 @@ public:
     // made at run time has them made here, on the first ask after each change, so one that never glows costs nothing. Null
     // without set_accel_input(true) and for a mesh with no data to make them from.
     const EmitterGeometry* emitter_of(MeshAsset& mesh, std::size_t part);
+    // What glows of a part of a voxel chunk's mesh: one entry per colour its volume's materials make emissive among the
+    // triangles of the part (empty: nothing does). Made on the first ask after the mesh or the materials change. Null for a
+    // mesh that is not a chunk's.
+    const std::vector<VoxelGlow>* voxel_glows(MeshAsset& mesh, std::size_t part);
     // Called with a mesh asset just before its buffers are destroyed (the asset goes, is loaded again, or a procedural mesh leaves the
     // store): the ray tracing scene frees the BLASes it built from them. Main thread; empty = none.
     void set_mesh_release_hook(std::function<void(const MeshAsset*)> hook) { meshRelease_ = std::move(hook); }
@@ -1955,6 +1977,7 @@ private:
         std::unique_ptr<TextureAsset> palTex, mrTex,
             emTex;  // base colour (alpha = opacity), g = roughness b = metalness, emission
         std::unordered_map<std::uint64_t, VoxelMeshEntry> meshes;  // chunk << 8 | level << 1 | blended
+        std::uint64_t paletteSerial = 0;                           // grows when the palette or the materials change
         std::uint64_t seen = 0;
         const void* owner = nullptr;  // the world that touched it last (an address, only compared)
     };

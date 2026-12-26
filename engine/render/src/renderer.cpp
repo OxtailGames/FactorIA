@@ -1918,6 +1918,9 @@ bool RendererTestAccess::adopt_mesh(Renderer& r, const std::string& key, render:
 const render::MeshAsset* RendererTestAccess::find_mesh(Renderer& r, const std::string& key) {
     return r.impl_ && r.impl_->assets ? r.impl_->assets->find_mesh(key) : nullptr;
 }
+const float* RendererTestAccess::texture_average(Renderer& r, const std::string& path) {
+    return r.impl_ && r.impl_->assets ? r.impl_->assets->texture(path)->average : nullptr;
+}
 const render::MeshAsset* RendererTestAccess::find_procedural(Renderer& r, const std::string& id) {
     return r.impl_ && r.impl_->assets ? r.impl_->assets->find_procedural(id) : nullptr;
 }

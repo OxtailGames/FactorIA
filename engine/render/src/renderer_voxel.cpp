@@ -3,10 +3,13 @@
 // culled, sorted, batched and drawn by the one pipeline of MeshRenderer (so every backend draws them), each chunk at the matrix of the entity.
 #include "renderer_voxel.h"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <map>
 
 #include "fa/core/log.h"
 #include "fa/scene/voxel_volume.h"
@@ -24,6 +27,104 @@ std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
 
 std::uint64_t entry_key(std::uint32_t chunk, int level, bool blended) {
     return (std::uint64_t(chunk) << 8) | (std::uint64_t(level) << 1) | (blended ? 1u : 0u);
+}
+
+// What a palette entry gives off, as its texel of the emission texture: the colour times the material's emissive.
+std::array<std::uint8_t, 3> emission_texel(const VoxelColor& c, const VoxelMaterial& m) {
+    auto channel = [&](std::uint8_t v) {
+        const float x = float(v) / 255.0f * m.emissive;
+        return std::uint8_t(std::lround(std::fmin(std::fmax(x, 0.0f), 1.0f) * 255.0f));
+    };
+    return {channel(c.r), channel(c.g), channel(c.b)};
+}
+
+// Colours of one part of a chunk that the grid keeps apart; past it the dimmest ones become one, of their average.
+constexpr std::size_t kVoxelGlowColours = 8;
+
+// The glowing triangles of part `part` of a chunk, grouped by colour: a triangle's is the mean of what the palette entries its
+// three corners read give off (a blocky face reads one entry, a smooth triangle up to three).
+std::vector<VoxelGlow> voxel_glow_groups(const MeshData& data, std::size_t part, const VoxelPalette& palette,
+                                         const std::array<VoxelMaterial, 256>& materials) {
+    std::vector<VoxelGlow> out;
+    std::array<std::array<std::uint8_t, 3>, 256> emission{};
+    bool any = false;
+    for (std::size_t i = 0; i < 256; ++i) {
+        emission[i] = emission_texel(palette[i], materials[i]);
+        any = any || emission[i] != std::array<std::uint8_t, 3>{};
+    }
+    const std::size_t vertices = data.positions.size() / 3;
+    if (!any || part >= data.submeshes.size() || data.uvs.size() < vertices * 2) return out;
+
+    struct Colour {
+        std::vector<std::uint32_t> indices;
+        float area = 0.0f;
+    };
+    std::map<std::uint32_t, Colour> colours;  // 0xRRGGBB
+    auto entry = [&](std::uint32_t vertex) {
+        auto texel = [](float t) {
+            return std::size_t(std::clamp(t * float(kVoxelPaletteTexels), 0.0f, float(kVoxelPaletteTexels - 1)));
+        };
+        return texel(data.uvs[vertex * 2 + 1]) * std::size_t(kVoxelPaletteTexels) + texel(data.uvs[vertex * 2]);
+    };
+    auto corner = [&](std::uint32_t vertex) {
+        const float* p = &data.positions[std::size_t(vertex) * 3];
+        return Vec3{p[0], p[1], p[2]};
+    };
+    const MeshSubmesh& sm = data.submeshes[part];
+    const std::size_t end = std::min(std::size_t(sm.start) + std::size_t(sm.count), data.indices.size());
+    for (std::size_t t = sm.start; t + 3 <= end; t += 3) {
+        const std::uint32_t* tri = &data.indices[t];
+        if (tri[0] >= vertices || tri[1] >= vertices || tri[2] >= vertices) continue;
+        std::array<int, 3> sum{};
+        for (int k = 0; k < 3; ++k) {
+            const std::array<std::uint8_t, 3>& e = emission[entry(tri[k])];
+            for (std::size_t c = 0; c < 3; ++c) sum[c] += e[c];
+        }
+        std::uint32_t key = 0;
+        for (std::size_t c = 0; c < 3; ++c) key = key << 8 | std::uint32_t((sum[c] + 1) / 3);
+        if (key == 0) continue;
+        Colour& colour = colours[key];
+        colour.indices.insert(colour.indices.end(), tri, tri + 3);
+        const Vec3 a = corner(tri[0]);
+        colour.area += 0.5f * length(cross(corner(tri[1]) - a, corner(tri[2]) - a));
+    }
+
+    auto rgb = [](std::uint32_t key) {
+        return Color{float(key >> 16 & 255u) / 255.0f, float(key >> 8 & 255u) / 255.0f, float(key & 255u) / 255.0f,
+                     1.0f};
+    };
+    auto add = [&](const Color& colour, const std::vector<std::uint32_t>& indices) {
+        VoxelGlow glow{colour,
+                       std::make_shared<const EmitterGeometry>(make_emitter_geometry(
+                           data.positions.data(), 3 * sizeof(float), vertices, indices.data(), indices.size()))};
+        out.push_back(std::move(glow));
+    };
+    std::vector<std::pair<float, std::uint32_t>> order;  // (power, colour), strongest first
+    for (const auto& [key, colour] : colours) {
+        const Color c = rgb(key);
+        order.emplace_back(colour.area * (0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b), key);
+    }
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
+    const std::size_t kept = order.size() > kVoxelGlowColours ? kVoxelGlowColours - 1 : order.size();
+    for (std::size_t i = 0; i < kept; ++i) add(rgb(order[i].second), colours[order[i].second].indices);
+    if (kept < order.size()) {
+        std::vector<std::uint32_t> indices;
+        Color mean{0.0f, 0.0f, 0.0f, 1.0f};
+        float area = 0.0f;
+        for (std::size_t i = kept; i < order.size(); ++i) {
+            const Colour& colour = colours[order[i].second];
+            const Color c = rgb(order[i].second);
+            indices.insert(indices.end(), colour.indices.begin(), colour.indices.end());
+            mean.r += c.r * colour.area;
+            mean.g += c.g * colour.area;
+            mean.b += c.b * colour.area;
+            area += colour.area;
+        }
+        if (area > 0.0f) add(Color{mean.r / area, mean.g / area, mean.b / area, 1.0f}, indices);
+    }
+    return out;
 }
 
 }  // namespace
@@ -84,6 +185,7 @@ void Assets::voxel_look(std::uint64_t volume, const VoxelPalette& palette,
         return;
     set.palette = palette;
     set.materials = materials;
+    ++set.paletteSerial;
     // The three 16 x 16 pictures a palette index is read from at texel (index % 16, index / 16): base colour with the opacity in alpha,
     // roughness in g and metalness in b (the glTF layout), and the colour times its emissive. No mips and a nearest filter at the
     // renderer's end: the texel is read at its centre, so no neighbour bleeds into it.
@@ -106,10 +208,8 @@ void Assets::voxel_look(std::uint64_t volume, const VoxelPalette& palette,
         r[0] = 255;
         r[1] = byte(m.roughness);
         r[2] = byte(m.metalness);
-        std::uint8_t* e = &em.rgba[i * 4];
-        e[0] = byte(float(c.r) / 255.0f * m.emissive);
-        e[1] = byte(float(c.g) / 255.0f * m.emissive);
-        e[2] = byte(float(c.b) / 255.0f * m.emissive);
+        const std::array<std::uint8_t, 3> e = emission_texel(c, m);
+        std::copy(e.begin(), e.end(), &em.rgba[i * 4]);
     }
     const std::string label = std::format("voxel:{}", volume);
     auto make = [&](std::unique_ptr<TextureAsset>& t, const Image& img, const char* what) {
@@ -123,6 +223,29 @@ void Assets::voxel_look(std::uint64_t volume, const VoxelPalette& palette,
     make(set.palTex, base, ":palette");
     make(set.mrTex, mr, ":material");
     make(set.emTex, em, ":emissive");
+}
+
+const std::vector<VoxelGlow>* Assets::voxel_glows(MeshAsset& mesh, std::size_t part) {
+    if (part >= mesh.parts.size() || !is_voxel_name(mesh.key)) return nullptr;
+    std::uint64_t volume = 0;
+    std::from_chars(mesh.key.data() + 6, mesh.key.data() + mesh.key.size(), volume);
+    const auto found = voxelSets_.find(volume);
+    if (found == voxelSets_.end()) return nullptr;
+    const VoxelSet& set = found->second;
+    SubMesh& sm = mesh.parts[part];
+    if (sm.voxelGlows && sm.voxelGlows->palette == set.paletteSerial) return &sm.voxelGlows->groups;
+    const MeshData* data = nullptr;
+    for (const auto& [key, entry] : set.meshes)
+        if (entry.pm.asset.get() == &mesh) {
+            data = entry.uploaded.get();
+            break;
+        }
+    if (!data) return nullptr;
+    auto made = std::make_shared<VoxelGlows>();
+    made->palette = set.paletteSerial;
+    made->groups = voxel_glow_groups(*data, part, set.palette, set.materials);
+    sm.voxelGlows = std::move(made);
+    return &sm.voxelGlows->groups;
 }
 
 void Assets::voxel_put(std::uint64_t volume, std::uint32_t chunk, int level, bool blended,

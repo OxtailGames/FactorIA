@@ -590,6 +590,8 @@ TEST_CASE("light grid: a frame whose input did not change fills nothing, and the
     frame({100, 0, 0});
     CHECK(scene.fills() == 4);
     scene.release();
+    CHECK(scene.input.lights.capacity() == 0);  // given back, not only emptied
+    CHECK(scene.input.glows.capacity() == 0);
     frame({100, 0, 0});
     CHECK(scene.fills() == 5);
 
@@ -621,6 +623,35 @@ TEST_CASE("light grid: a frame whose input did not change fills nothing, and the
     CHECK(scene.left_out() == 300 - fit);
     CHECK(scene.grid.stats().emitters == fit);
     CHECK(scene.grid.triangles().size() == kLightGridMaxTriangles);
+}
+
+TEST_CASE("light grid: glows of one entity and place, told apart by their triangles, may come in any order") {
+    // The pieces of a voxel volume, the translucent ones sorted by their distance from the camera.
+    float positions[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const std::uint32_t indices[3] = {0, 1, 2};
+    const EmitterGeometry one = make_emitter_geometry(positions, 3 * sizeof(float), 3, indices, 3);
+    positions[0] = -1.0f;
+    const EmitterGeometry other = make_emitter_geometry(positions, 3 * sizeof(float), 3, indices, 3);
+    RecordingRig rig;
+    LightGridScene scene;
+    const auto frame = [&](const EmitterGeometry& first, const EmitterGeometry& second) {
+        scene.input.glows.clear();
+        for (const EmitterGeometry* geometry : {&first, &second}) {
+            GridGlow g;
+            g.entity = 7;
+            g.radiance = {1, 1, 1};
+            g.geometry = geometry;
+            scene.input.glows.push_back(g);
+        }
+        scene.submit({}, {});
+        CHECK(rig.record(scene));
+    };
+    frame(one, other);
+    CHECK(rig.grid_commands() > 0);
+    frame(other, one);
+    CHECK(scene.fills() == 1);
+    CHECK(rig.grid_commands() == 0);
+    scene.release();
 }
 
 TEST_CASE("light grid: the structs of the HLSL and the MSL are the ones the C++ writes") {
