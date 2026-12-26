@@ -53,24 +53,27 @@ Click it, or press Ctrl+K (Cmd+K), and type. It finds, in one list with a headin
   its panel, or shows it in the Project panel when no panel edits it.
 
 The last row is **Ask the AI Assistant**: it opens that panel with your text in its box, and nothing is sent until you
-press Enter there. Escape empties the field and gives the keyboard back to whoever had it. Each kind shows its 8 best
-matches. Large projects are searched a part at a time, so typing does not stall, and nothing is kept in memory until you
-use the field.
+press Enter there. Escape empties the field and gives the keyboard back to whoever had it, also a text box of a panel,
+with its text and its caret. Each kind shows its 8 best matches. Large projects are searched a part at a time, so typing
+does not stall. While the scene changes (a game that runs), the objects found are those of its last whole reading, and it
+is read again at most twice a second; choosing one that is gone says so. Nothing is read before you use the field.
 
 ## Interface settings
 
 **File > Interface Settings...** (Ctrl+, or Cmd+,): the theme (dark, light or as the system), the scale (75 % to 200 %),
-names beside icons, reduce motion, whether Play takes the whole window and draw only when needed. They apply at once and
-are kept in the layout file; a value out of range there is replaced by the default, with a line in the log. The light
-theme colours the toolbar, the tabs, the menus and the fields of the frame; the panels that are not redrawn yet stay dark.
+names beside icons, reduce motion, whether Play takes the whole window and draw only when needed. They apply at once.
+The theme and the scale are yours, the same in every project: they are kept in `editor_interface.json` in your FactorIA
+folder (`~/.factoria`; on Windows `%APPDATA%\factoria`). The others are kept in the project's layout file. A wrong value
+in either is replaced by the default, with a line in the log. The light theme colours the toolbar, the tabs, the menus
+and the fields of the frame; the panels that are not redrawn yet stay dark.
 
 ## The layout file
 
 Each project has its own layout, in `~/.factoria/layouts/<a name made from the project's folder>.json`: where the panels
-are, their sizes, which are open, the interface settings, the switches View button > Draw only when needed, View button >
-Viewport view and Play > Play takes the whole window, the height of the AI Assistant's message box and how much of a running game the time bar keeps. It is
-written a moment after a change and when the editor closes or another project opens. A damaged file is renamed to
-`.damaged` and the first start's layout is used.
+are, their sizes, which are open, the interface settings but the theme and the scale, the switches View button > Draw
+only when needed, View button > Viewport view and Play > Play takes the whole window, the height of the AI Assistant's
+message box and how much of a running game the time bar keeps. It is written a moment after a change and when the editor
+closes or another project opens. A damaged file is renamed to `.damaged` and the first start's layout is used.
 
 The first time, the editor takes over from the file earlier versions wrote (`~/.factoria/editor_layout2.ini`) which
 panels were open and those switches, not where the panels were; that file is left as it was. What the floating windows and

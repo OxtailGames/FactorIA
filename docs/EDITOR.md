@@ -141,7 +141,8 @@ its own:
 - Shortcuts are the Mac's: Cmd+S saves the scene, Cmd+Z undoes, Cmd+Shift+Z redoes (Ctrl+S, Ctrl+Z and Ctrl+Y on the
   other systems). They work with the menus closed, and while a text box (the AI message, a name in the Inspector) has the
   keyboard they go to the box instead, so Cmd+Z undoes your typing and not the scene.
-- **Cmd+K** (Ctrl+K) goes to the field at the bottom, from wherever the keyboard is, and **Cmd+,** (Ctrl+,) opens the
+- **Cmd+K** (Ctrl+K) goes to the field at the bottom, from wherever the keyboard is (Escape gives the keyboard back,
+  also to a panel's text box), and **Cmd+,** (Ctrl+,) opens the
   interface settings ([The window](editor/EDITOR_WINDOW.md#the-field-at-the-bottom)).
 - **Copy, Cut and Paste of entities have no key shown in the system menu**: binding Cmd+C there would take the key from
   the Animation panel and the other panels that use it. The keys work all the same while the Hierarchy or the Viewport has

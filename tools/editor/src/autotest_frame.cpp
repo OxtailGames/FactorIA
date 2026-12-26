@@ -1,11 +1,15 @@
 // Autotest section FR: the editor's frame used as a person does, with injected clicks and keys: the Panels button, the
 // View button over the scene, the field at the bottom and the interface settings (shell_editor.cpp, frame_toolbar.cpp,
 // view_button.cpp, quick_field.cpp).
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "fa/platform/app.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -135,6 +139,41 @@ void Editor::at_section_FR(AtScript& at) {
     step(6, [this] { at_check(interface_.buttonNames, "...and shows them again"); });
     press(SAPP_KEYCODE_ESCAPE, 0);
     step(6, [this] { at_check(!showInterface_, "Escape closes the interface settings"); });
+
+    // With the field and the menus closed the window has nothing to draw: only the frame of the wake that ends a wait.
+    struct Still {
+        std::uint64_t frames = 0;
+        std::atomic<bool> held{false};
+        std::thread timer;
+        ~Still() {
+            if (timer.joinable()) timer.join();
+        }
+    };
+    auto still = std::make_shared<Still>();
+    const auto hold = [this, still](double seconds) {
+        if (still->timer.joinable()) still->timer.join();
+        still->frames = atFramesDrawn_;
+        still->held = false;
+        still->timer = std::thread([s = still.get(), seconds] {  // `still` joins it before it goes
+            std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+            s->held = true;
+            app_wake("autotest");
+        });
+        atWaitUntil_ = [still] { return still->held.load(); };
+    };
+    step(1, [this, hold] {
+        atOnDemand_ = true;
+        hold(6.0);  // the notices of the steps above leave
+    });
+    step(1, [hold] { hold(2.0); });
+    step(1, [this, still] {
+        atOnDemand_ = false;
+        if (!app_draws_on_demand()) return;
+        const std::uint64_t drawn = atFramesDrawn_ - still->frames;
+        FA_INFO("autotest", "field and menus closed, 2 s: {} frames", drawn);
+        at_check(drawn <= 2, "the window draws nothing once the field and the menus are closed (" +
+                                 std::to_string(drawn) + " frames in 2 s)");
+    });
 }
 
 }  // namespace fa::editor

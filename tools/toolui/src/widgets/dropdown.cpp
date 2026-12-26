@@ -33,9 +33,9 @@ struct ListState {
     bool open = false;
     bool refocus = false;  // the keyboard goes back to the box
     std::string query;
-    std::string active;       // the key of the row that Enter chooses
-    bool moved = false;       // the user chose it, by the arrows or the pointer, since the query changed
-    std::uint64_t reset = 0;  // SearchBoxProps::reset
+    std::string active;        // the key of the row that Enter chooses
+    bool moved = false;        // the user chose it, by the arrows or the pointer, since the query changed
+    std::uint64_t reset = 0;   // SearchBoxProps::reset
     std::uint64_t listed = 0;  // the SearchBoxProps::revision whose list was last shown
     Vec2 pointer{-1.0f, -1.0f};
     std::uint64_t atOpen = 0;  // Ui::pointer_stirred() when it opened

@@ -208,8 +208,7 @@ TEST_CASE("the editor's field: 100,000 names are indexed and searched in slices,
     // A file that goes is no longer found, one that comes is; what is not part of the project is not listed.
     search.change_file("assets/sprites/sprite4999.png", false);
     finish(search, name_of);
-    for (const QuickHit& hit : search.hits())
-        CHECK(search.file(hit).path != "assets/sprites/sprite4999.png");
+    for (const QuickHit& hit : search.hits()) CHECK(search.file(hit).path != "assets/sprites/sprite4999.png");
     search.change_file("assets/fresh_needle.png", true);
     search.change_file("build/needle.o", true);
     search.change_file("assets/.needle", true);
@@ -367,6 +366,24 @@ TEST_CASE("the editor's field: a click opens it, an action that is off can be ch
     CHECK(window.picks[0].value == "edit/undo");
 }
 
+TEST_CASE("the editor's field: once closed it asks for no frame") {
+    Window window("fa_quick_field_still");
+    window.shell.ui().set_focus("editor/space/elsewhere");
+    window.settle();
+    window.open();
+    window.type("player");
+    REQUIRE(window.row("Player"));
+    toolui::Ui& ui = window.shell.ui();
+    window.field.escape(ui);
+    window.settle();
+    CHECK_FALSE(window.row("Player"));
+    // Long after: nothing to build or draw, and no time to wake up at.
+    const toolui::FrameNeed need = ui.next_frame(ui.now() + 100.0, {int(Window::kWidth), int(Window::kHeight), 1.0f});
+    CHECK_FALSE(need.build);
+    CHECK_FALSE(need.draw);
+    CHECK(need.wakeIn < 0.0);
+}
+
 TEST_CASE("the editor's field: what finds nothing is asked of the AI Assistant") {
     Window window("fa_quick_field_ask");
     window.open();
@@ -445,4 +462,3 @@ TEST_CASE("the editor's theme and scale are the person's: one file for every pro
     std::error_code ec;
     stdfs::remove_all(dir, ec);
 }
-

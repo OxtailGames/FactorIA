@@ -118,9 +118,9 @@ void Editor::build_shell() {
 std::filesystem::path Editor::person_settings_file() const {
     // The autotest never touches the user's files.
     if (autotest_)
-        return projectDir_.empty() ? std::filesystem::path()
-                                   : fs::path_from_utf8(projectDir_) / ".factoria" / "autotest-user" /
-                                         kPersonSettingsFile;
+        return projectDir_.empty()
+                   ? std::filesystem::path()
+                   : fs::path_from_utf8(projectDir_) / ".factoria" / "autotest-user" / kPersonSettingsFile;
     return fs::path_from_utf8(user_config_dir()) / kPersonSettingsFile;
 }
 

@@ -563,7 +563,7 @@ public:
     std::filesystem::path person_settings_file() const;
     void read_person_interface(std::vector<std::string>& warnings);
     std::pair<ThemeChoice, double> savedPerson_{InterfaceSettings{}.theme, InterfaceSettings{}.scale};
-    bool showInterface_ = false;   // the dialog of those settings is open
+    bool showInterface_ = false;  // the dialog of those settings is open
     void apply_interface();
     void declare_interface_dialog();
     void open_interface_settings() { showInterface_ = true, wake_in(0.0, "panels"); }

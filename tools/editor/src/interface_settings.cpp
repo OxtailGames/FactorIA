@@ -23,8 +23,7 @@ const char* theme_choice_name(ThemeChoice theme) {
 
 namespace {
 
-void wrong_value(std::vector<std::string>& warnings, const std::string& where, const Json& value,
-                 const char* wanted) {
+void wrong_value(std::vector<std::string>& warnings, const std::string& where, const Json& value, const char* wanted) {
     std::string shown = value.dump(-1, ' ', false, Json::error_handler_t::replace);
     if (shown.size() > 60) shown = shown.substr(0, 57) + "...";
     warnings.push_back(where + ": " + shown + " is not " + wanted + "; the default is used");
