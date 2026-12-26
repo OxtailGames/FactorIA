@@ -390,8 +390,8 @@ private:
     std::uint32_t cap_ = 0;
     bool collected_ = false;
     std::uint32_t lastTraceable_ =
-        0;  // items_.size() of the last collect(), kept while the next frame has not collected yet
-    int customPasses_ = 0;            // the material passes of the last collect()
+        0;                  // items_.size() of the last collect(), kept while the next frame has not collected yet
+    int customPasses_ = 0;  // the material passes of the last collect()
     std::vector<float> customValues_;  // and the values they read
     gpu::Buffer customRows_{};
     gpu::View customRowsView_{};

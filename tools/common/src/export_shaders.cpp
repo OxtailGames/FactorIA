@@ -64,9 +64,8 @@ Result<void> convert_shaders(ExportAssets& ea) {
         if (rays && rt_surface_supported(compiled->material)) {
             ShaderCompileOptions rt = options;
             rt.rtSurface = true;
-            std::erase_if(rt.dialects, [](const std::string& d) {
-                return !d.starts_with("metal_") && d != kShaderDialectVulkan;
-            });
+            std::erase_if(rt.dialects,
+                          [](const std::string& d) { return !d.starts_with("metal_") && d != kShaderDialectVulkan; });
             if (!rt.dialects.empty()) {
                 auto hit = compile_material(ea.project.dir.string(), path, rt);
                 if (!hit.ok())
@@ -81,11 +80,11 @@ Result<void> convert_shaders(ExportAssets& ea) {
                                                  why);
                 }
                 for (const std::string& slang : rt.dialects) {
-                    const Json twin = hit->ok ? hit->twins.at(slang)
-                                              : Json::object({{"format", kShaderTwinFormat},
-                                                              {"slang", slang},
-                                                              {"rtSurface", 0},
-                                                              {"reason", why}});
+                    const Json twin =
+                        hit->ok
+                            ? hit->twins.at(slang)
+                            : Json::object(
+                                  {{"format", kShaderTwinFormat}, {"slang", slang}, {"rtSurface", 0}, {"reason", why}});
                     const std::string shipped = path + "." + slang + render::kRtCustomDialectSuffix + ".shader";
                     const stdfs::path source = ea.cacheDir / "shaders" / shipped;
                     std::string e;

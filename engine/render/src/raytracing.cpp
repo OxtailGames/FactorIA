@@ -72,7 +72,7 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
             "probes, perPixel), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances (1 to 1048576), lightRays "
             "(1 to 4), maxCustomMaterials (0 to 32).");
     static const std::vector<std::string> keys = {
-        "enabled", "shadows",      "ao",           "reflections", "translucency",      "gi",
+        "enabled",  "shadows",      "ao",           "reflections", "translucency",      "gi",
         "surfaces", "raysPerPixel", "maxInstances", "lightRays",   "maxCustomMaterials"};
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())

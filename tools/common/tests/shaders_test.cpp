@@ -4025,15 +4025,14 @@ TEST_CASE("real sokol-shdc: the ray-hit shader of a material compiles surface() 
     options.rtSurface = true;
 
     // Every form of texture read, a screen derivative and a discard: what a hit answers with its cone and its alpha.
-    p.write("shaders/gem.surface.glsl",
-            "void surface(in SurfaceInput i, inout Surface s) {\n"
-            "    vec3 g = texture(sampler2D(glow, glow_smp), i.uv).rgb;\n"
-            "    g += texture(sampler2D(glow, glow_smp), i.uv * 2.0, -1.0).rgb;\n"
-            "    float w = fwidth(i.uv.x) + dFdx(i.uv.y) + dFdy(i.uv.y);\n"
-            "    if (g.r + w > 100.0) discard;\n"
-            "    s.albedo = tint.rgb * g;\n"
-            "    s.emission += g * pulse * fa_time.x;\n"
-            "}\n");
+    p.write("shaders/gem.surface.glsl", "void surface(in SurfaceInput i, inout Surface s) {\n"
+                                        "    vec3 g = texture(sampler2D(glow, glow_smp), i.uv).rgb;\n"
+                                        "    g += texture(sampler2D(glow, glow_smp), i.uv * 2.0, -1.0).rgb;\n"
+                                        "    float w = fwidth(i.uv.x) + dFdx(i.uv.y) + dFdy(i.uv.y);\n"
+                                        "    if (g.r + w > 100.0) discard;\n"
+                                        "    s.albedo = tint.rgb * g;\n"
+                                        "    s.emission += g * pulse * fa_time.x;\n"
+                                        "}\n");
     auto gem = compile_material(p.str(), "materials/gem.material.json", options);
     REQUIRE(gem.ok());
     for (const ShaderIssue& e : gem->errors) MESSAGE(e.to_string());
@@ -4071,11 +4070,10 @@ TEST_CASE("real sokol-shdc: the ray-hit shader names the user's own line, for a 
     CHECK(bad->errors[0].file == "shaders/bad.surface.glsl");
     CHECK(bad->errors[0].line == 7);
 
-    p.write("shaders/gem.surface.glsl",
-            "void surface(in SurfaceInput i, inout Surface s) {\n"
-            "    s.albedo = tint.rgb;\n"
-            "    s.albedo.r = gl_FragCoord.x * 0.001;\n"
-            "}\n");
+    p.write("shaders/gem.surface.glsl", "void surface(in SurfaceInput i, inout Surface s) {\n"
+                                        "    s.albedo = tint.rgb;\n"
+                                        "    s.albedo.r = gl_FragCoord.x * 0.001;\n"
+                                        "}\n");
     auto screen = compile_material(p.str(), "materials/gem.material.json", options);
     REQUIRE(screen.ok());
     REQUIRE_FALSE(screen->ok);

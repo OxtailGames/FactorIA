@@ -59,10 +59,8 @@ std::string rename_texture_calls(const std::string& src) {
 }
 
 const char* swizzle(int offset, int components) {
-    static const char* kAll[4][4] = {{".x", ".y", ".z", ".w"},
-                                     {".xy", ".yz", ".zw", ""},
-                                     {".xyz", ".yzw", "", ""},
-                                     {"", "", "", ""}};
+    static const char* kAll[4][4] = {
+        {".x", ".y", ".z", ".w"}, {".xy", ".yz", ".zw", ""}, {".xyz", ".yzw", "", ""}, {"", "", "", ""}};
     return kAll[components - 1][offset];
 }
 
@@ -209,8 +207,8 @@ GeneratedShader generate_rt_surface_shader(const MaterialDef& material, std::str
     }
     const InstanceLayout layout = instance_layout(material.params);
     for (const InstanceSlot& s : layout.slots) {
-        decls += (s.components == 1 ? std::string("float") : "vec" + std::to_string(s.components)) + " " + s.name +
-                 ";\n";
+        decls +=
+            (s.components == 1 ? std::string("float") : "vec" + std::to_string(s.components)) + " " + s.name + ";\n";
         load += "    " + s.name + " = fa_rt_rows.data[fa_p + " + std::to_string(blockRows + s.vec4) + "].v" +
                 swizzle(s.offset, s.components) + ";\n";
     }

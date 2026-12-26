@@ -530,8 +530,8 @@ TEST_CASE("real sokol-shdc: a project with ray tracing also ships each material'
     testing::write_all(file, project->dump(2));
     auto r = export_project(o);
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
-    CHECK(rt_twins() == std::vector<std::string>{"gem.material.json.spirv_vk.rt.shader",
-                                                 "screen.material.json.spirv_vk.rt.shader"});
+    CHECK(rt_twins() ==
+          std::vector<std::string>{"gem.material.json.spirv_vk.rt.shader", "screen.material.json.spirv_vk.rt.shader"});
 
     auto gem = parse_json(testing::read_all(game / "materials/gem.material.json.spirv_vk.rt.shader"));
     REQUIRE(gem.ok());

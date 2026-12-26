@@ -649,8 +649,8 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
                 RtCustomBand band{row, std::min(bandRows, height - row), 0, 0};
                 band.capacity = width * band.rowCount;
                 run_kernel(&band, int(band.rowCount));
-                const int passes = materials->dispatch(*gpuPtr, *list, customHits, customRows, band.capacity,
-                                                       name + "-materials");
+                const int passes =
+                    materials->dispatch(*gpuPtr, *list, customHits, customRows, band.capacity, name + "-materials");
                 if (drawCalls) *drawCalls += passes;
                 band.phase = 1;
                 run_kernel(&band, int(band.rowCount));

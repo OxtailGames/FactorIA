@@ -1223,7 +1223,8 @@ Result<std::map<std::string, Json>> build_twins(const stdfs::path& work, const s
             Json reflection = prog;
             reflection.erase("name");
             if (spirv) normalize_spirv_numbers(reflection);
-            if (rtSurface || material.kind == "compute") {  // one compute function ("cs") instead of a vertex and a fragment one
+            if (rtSurface ||
+                material.kind == "compute") {  // one compute function ("cs") instead of a vertex and a fragment one
                 const Json cf = prog.value("compute_func", Json::object());
                 reflection["compute_func"] = func_reflection(cf);
                 const std::string csText = spirv ? read_spirv_base64(work, cf.value("path", std::string()))
@@ -1364,8 +1365,7 @@ Result<ShaderCompileResult> compile_material(const std::string& projectDir, cons
         res.generated = generate_rt_surface_shader(res.material, snippet);
         if (!res.generated.hasSurface) {  // nothing to run at a hit: the constants are all there is
             for (const std::string& slang : res.dialects)
-                res.twins[slang] =
-                    Json::object({{"format", kShaderTwinFormat}, {"slang", slang}, {"rtSurface", 0}});
+                res.twins[slang] = Json::object({{"format", kShaderTwinFormat}, {"slang", slang}, {"rtSurface", 0}});
             res.ok = true;
             return res;
         }

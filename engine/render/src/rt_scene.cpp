@@ -192,8 +192,8 @@ void RtScene::release() {
     // source view of a skinned mesh. A scene that never built anything (ray tracing turned on and off before a frame, a device
     // that failed to make its objects) has nothing to wait for.
     bool anyAlive = tlas_.id || !blas_.empty() || !graveyard_.empty() || recordsBuffer_.id || scratch_.id ||
-                    sizeBuffer_.id || paletteBuffer_.id || paletteView_.id || readTicket_.valid() || surfaces_.alive() ||
-                    customRows_.id;
+                    sizeBuffer_.id || paletteBuffer_.id || paletteView_.id || readTicket_.valid() ||
+                    surfaces_.alive() || customRows_.id;
     for (const auto& [mesh, e] : meshes_) anyAlive = anyAlive || !e.sources.empty();
     if (device_ && anyAlive) {
         // The frames in flight may still trace the TLAS and the BLASes: wait for the GPU once (turning ray tracing off, a new device, the
@@ -836,9 +836,9 @@ void RtScene::write_custom_rows(gpu::CommandList& list, const std::vector<const 
         if (device_->state(customRows_) == gpu::ResourceState::Valid) customRowsView_ = device_->make_view(vd);
         if (!customRowsView_.id || device_->state(customRowsView_) != gpu::ResourceState::Valid) {
             release_custom_rows();
-            warn_once(warnedBuffers_, "a buffer of the scene could not be made",
-                      std::format("the rows of the custom materials ({} bytes): their hits keep the constants.",
-                                  bd.size));
+            warn_once(
+                warnedBuffers_, "a buffer of the scene could not be made",
+                std::format("the rows of the custom materials ({} bytes): their hits keep the constants.", bd.size));
             return;
         }
         customRowsCapacity_ = capacity;
