@@ -443,16 +443,39 @@ void View::type_to_find(const std::string& text) {
     bool same = mem_.find.size() % one == 0;
     for (std::size_t i = one; same && i < mem_.find.size(); i += one)
         same = mem_.find.compare(i, one, mem_.find, 0, one) == 0;
-    const std::string needle = same ? mem_.find.substr(0, one) : mem_.find;
+    std::string needle = same ? mem_.find.substr(0, one) : mem_.find;
     const auto cursor = cursor_index();
     const std::size_t start = cursor ? *cursor + (same ? 1 : 0) : 0;
-    for (std::size_t k = 0; k < count_; ++k) {
-        const std::size_t i = (start + k) % count_;
-        if (starts_with(model_->text(i), needle)) {
+    // A longer name of the same search goes on where it was: what does not start with the shorter does not with it.
+    const bool on = !mem_.seek.empty() && start == mem_.seekFrom && starts_with(needle, mem_.seek);
+    if (!on) mem_.sought = 0;
+    mem_.seek = std::move(needle);
+    mem_.seekFrom = start;
+    mem_.seekCursor = selection_->cursor;
+    mem_.seekStamp = {count_, model_->revision()};
+    seek_more();
+}
+
+void View::seek_more() {
+    if (mem_.seek.empty() || sought_) return;
+    sought_ = true;
+    if (!model_ || count_ == 0 || selection_->cursor != mem_.seekCursor) {  // the user went elsewhere
+        mem_.seek.clear();
+        return;
+    }
+    if (const Stamp now{count_, model_->revision()}; !(now == mem_.seekStamp)) {
+        mem_.seekStamp = now;
+        mem_.sought = 0;
+    }
+    for (std::size_t n = 0; n < kFindRows && mem_.sought < count_; ++n, ++mem_.sought) {
+        const std::size_t i = (mem_.seekFrom + mem_.sought) % count_;
+        if (starts_with(model_->text(i), mem_.seek)) {
+            mem_.seek.clear();
             move(i, 0);
             return;
         }
     }
+    if (mem_.sought >= count_) mem_.seek.clear();
 }
 
 void View::begin_rename(std::size_t row) {
@@ -853,7 +876,7 @@ void View::declare() {
     mem_.rows.clear();
     std::size_t first = 0, end = 0;
     if (count_ == 0) {
-        if (!spec_.placeholder.empty()) {
+        if (!spec_.placeholder.empty() && settled()) {
             NodeDesc hint;
             hint.kind = "text";
             hint.role = Role::Text;
@@ -872,7 +895,7 @@ void View::declare() {
         mem_.rows.reserve(to - from);
         // Until a callback changes the model (or a drop's check did): the places of its rows are not these any more.
         for (std::size_t i = from; i < to && !ui_.full() && !changed(); ++i) {
-            if (capped_ && row_lost(i)) continue;
+            if ((capped_ || stale()) && row_lost(i)) continue;
             const std::string key = model_->key(i);
             const std::string nodeKey = row_node_key(key);
             mem_.rows.push_back({key, row_id(bodyId_, key)});
@@ -978,12 +1001,13 @@ void View::run() {
             }
     }
     keyboard(own);
+    seek_more();
     if (refresh()) measure();
     if (!mem_.renaming.empty() && (!model_ || !model_->index_of(mem_.renaming))) cancel_rename();  // its row went away
     if (std::optional<std::string> asked = ui_.take_reveal(id_)) mem_.reveal = std::move(asked);
     if (mem_.reveal && measured_) {
         const std::optional<std::size_t> i = find_row(*mem_.reveal);
-        mem_.reveal.reset();
+        if (i || settled()) mem_.reveal.reset();
         if (i) {
             show(*i);
             scrolled_ = true;  // asked for: a rename does not hold the view
@@ -1035,6 +1059,8 @@ void View::run() {
         end_rename();
     }
     out_.focused = out_.focused || (!mem_.renaming.empty());
+    out_.settled = settled() && mem_.seek.empty();
+    if (!out_.settled) ui_.invalidate();
 }
 
 }  // namespace lists

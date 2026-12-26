@@ -590,16 +590,20 @@ TEST_CASE("tree: a hundred thousand nodes, three deep") {
     }
     Selection selection;
     std::size_t declared = 0;
+    bool settled = false;
     Stage s([&](Ui& ui) {
-        declared = tree(ui, "t",
-                        {.name = literal_text("Many"),
-                         .model = &f,
-                         .selection = &selection,
-                         .startOpen = true,
-                         .layout = toolui_test::sized(240, 240)})
-                       .declared;
+        const ListResult r = tree(ui, "t",
+                                  {.name = literal_text("Many"),
+                                   .model = &f,
+                                   .selection = &selection,
+                                   .startOpen = true,
+                                   .layout = toolui_test::sized(240, 240)});
+        declared = r.declared;
+        settled = r.settled;
     });
     s.frame();
+    CHECK(declared > 0);  // the first rows are shown while the rest are read
+    while (!settled) s.frame();
     s.frame();
     CHECK(declared <= 13);
     CHECK(s.ui.nodes().size() < 80);
@@ -911,17 +915,20 @@ TEST_CASE("table: 100,000 rows declare only the ones seen, sorted too") {
     state.sort = "b";
     Selection selection;
     std::size_t declared = 0;
+    bool settled = false;
     Stage s([&](Ui& ui) {
-        declared = table(ui, "t",
-                         {.name = literal_text("Big"),
-                          .model = &model,
-                          .columns = {{"a", literal_text("A"), 100}, {"b", literal_text("B"), 100}},
-                          .state = &state,
-                          .selection = &selection,
-                          .layout = toolui_test::sized(240, 240)})
-                       .declared;
+        const TableResult r = table(ui, "t",
+                                    {.name = literal_text("Big"),
+                                     .model = &model,
+                                     .columns = {{"a", literal_text("A"), 100}, {"b", literal_text("B"), 100}},
+                                     .state = &state,
+                                     .selection = &selection,
+                                     .layout = toolui_test::sized(240, 240)});
+        declared = r.declared;
+        settled = r.settled;
     });
     s.frame();
+    while (!settled) s.frame();  // the order comes after several builds
     s.frame();
     CHECK(s.ui.errors().empty());
     CHECK(declared <= 13);
@@ -1546,12 +1553,15 @@ void check_still(Stage& s, double from) {
 // and the builds while it goes down a page.
 std::pair<Work, Work> work_of(const std::function<ListResult(Ui&)>& declare, const std::size_t& asked) {
     std::size_t declared = 0, first = 0;
+    bool settled = false;
     Stage s([&](Ui& ui) {
         const ListResult r = declare(ui);
         declared = r.declared;
         first = r.first;
+        settled = r.settled;
     });
     s.frame();
+    while (!settled) s.frame();  // the sort of a large table takes several builds
     s.focus("x");
     s.frame();
     const auto build = [&] {

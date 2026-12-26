@@ -284,6 +284,9 @@ struct ListResult : WidgetResult {
     std::optional<Rename> renamed;         // a new name was typed: the model is the caller's to change
     std::optional<Drop> dropped;           // let go over it, and accepted
     std::size_t first = 0, declared = 0;   // the rows this build declared
+    // false while a slow operation on many rows goes on over several builds: the sort of a table (the old order is
+    // shown), the reading of a tree (the old rows, or the first ones) or the search for a typed name.
+    bool settled = true;
 };
 
 // ---- List ------------------------------------------------------------------------------------------------------------

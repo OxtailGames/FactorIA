@@ -2,6 +2,7 @@
 // keyboard, renaming in place, and drag and drop (fa/toolui/widgets/lists.h).
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,11 +22,35 @@ inline constexpr std::size_t kMaxRowName = 1024;    // bytes of a row's text tha
 inline constexpr std::size_t kMaxRowKey = 100;      // a longer key is hashed in the row's id
 inline constexpr std::size_t kMaxFind = 128;        // bytes typed to find a row
 inline constexpr std::size_t kManyRows = 4096;      // a range of this many is held as a list, not as a set
+inline constexpr std::size_t kSyncRows = 8192;      // sorted at once; more are sorted a part per build
+inline constexpr std::size_t kSyncNodes = 8192;     // of a tree, read in a build whatever the clock says
+inline constexpr std::size_t kFindRows = 20000;     // looked at in a build for the row that was typed
+inline constexpr std::chrono::microseconds kSliceTime{1500};  // of a slow operation, in a build
 inline constexpr std::size_t kMaxSuggested = 1000;  // rows a "did you mean" is looked for in
 inline constexpr double kFindSeconds = 1.0;         // after this long, typing starts a new search
 inline constexpr double kOpenSeconds = 0.6;         // a closed node held over opens
 inline constexpr float kEdgeSpeed = 480.0f;         // logical units a second while a drag is at an edge
 inline constexpr float kMaxRowHeight = 4096.0f;     // of a mixed row
+
+// The part of a slow one-shot operation that one build does: `atLeast` units of work, then more until about kSliceTime
+// has gone. The result is the same however it is cut.
+class Slice {
+public:
+    explicit Slice(std::size_t atLeast = 0) : atLeast_(atLeast), from_(std::chrono::steady_clock::now()) {}
+    static Slice whole() { return Slice(static_cast<std::size_t>(-1)); }  // to the end
+    bool more(std::size_t units = 1) {  // false: go on in the next build
+        done_ += units;
+        if (over_ || done_ < atLeast_ || done_ - checked_ < 256) return !over_;
+        checked_ = done_;
+        over_ = std::chrono::steady_clock::now() - from_ >= kSliceTime;
+        return !over_;
+    }
+
+private:
+    std::size_t atLeast_, done_ = 0, checked_ = 0;
+    std::chrono::steady_clock::time_point from_;
+    bool over_ = false;
+};
 
 // The key of the node of a row, and the id it gets under `prefix`.
 std::string row_node_key(std::string_view key);
@@ -54,6 +79,10 @@ struct ViewState {
     std::size_t cursorRow = 0;   // where the cursor was, for when its row goes away
     std::string find;
     double findAt = -1.0e9;
+    // The search for what was typed, while it takes more than a build: rows [0, sought) from seekFrom are not it.
+    std::string seek, seekCursor;
+    std::size_t seekFrom = 0, sought = 0;
+    Stamp seekStamp;
     std::string renaming, renameColumn, renameText;
     bool renameNew = false;
     Stamp renameStamp;        // of the model when the row being renamed was last declared
@@ -112,6 +141,8 @@ protected:
     virtual bool key_input(const FieldInput&) { return false; }
     virtual void row_input(std::size_t /*row*/, const Declared&) {}
     virtual bool refresh() { return false; }  // the model is another after the input
+    virtual bool settled() const { return true; }  // false: rows or their order are still being made
+    virtual bool stale() const { return false; }   // rows of before are shown: some may be gone (row_lost)
     virtual void declare_row(std::size_t row, const std::string& nodeKey);
     // The row being renamed, its field alone: for a build that a change of the model cut before it. Nothing is asked of
     // the model, whose rows may be in other places.
@@ -193,6 +224,7 @@ private:
     void start_drag();
     void keyboard(const Response& own);
     void type_to_find(const std::string& text);
+    void seek_more();
     void key(const FieldInput& input);
     void set_from(const Json& value);
     void drop_target();
@@ -207,6 +239,7 @@ private:
     std::size_t count_ = 0, lines_ = 0, cols_ = 1;
     bool mixed_ = false, fieldSeen_ = false;
     bool scrolled_ = false;  // the user moved the rows in this build
+    bool sought_ = false;    // this build has looked for the typed row
     bool capped_ = false, partial_ = false;
     float lineGap_ = 0.0f;
     Stamp stamp_;  // of the last measure
