@@ -603,7 +603,7 @@ void register_perf_commands(CommandRegistry& registry, const std::string& projec
         "the maximum are not gated; the message names the slowest frames. An entry with \"provisional\": "
         "true enforces only the counters. Texture memory fails past +10% and 1 MB. Example: {} or "
         "{\"file\":\"perf.json\"}." FA_COMMAND_DETAILS "The file's \"budgets\" object ({maxTriangles, maxLights, "
-                                                       "maxTextureMB, maxTextureWantedMB, maxDrawCalls, maxEntities, "
+        "maxTextureMB, maxTextureWantedMB, maxDrawCalls, maxEntities, "
         "maxStartupMs}) or the `budgets` argument sets absolute caps that fail whatever the baseline says, "
         "also on a runner with no baseline. maxStartupMs is the `perf.startup` budget: the most CPU "
         "milliseconds the game may take from reading its files to its first frame (startupMs of the sample); "

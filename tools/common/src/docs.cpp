@@ -259,6 +259,8 @@ const std::vector<DocManifestEntry>& manifest() {
          "Alembic (.abc) files imported as an animated model or a .fageo geometry cache, and the .fageo format.",
          aud({kGameAi, kUser})},
         {"assets-import", "Import settings, importing files and the asset checks.", aud({kGameAi, kUser})},
+        {"assets-streaming", "Texture streaming by mip level: the memory budget, what streams, preload and limits.",
+         aud({kGameAi, kUser, kEngineDev})},
         {"assets-exr",
          "OpenEXR pictures: what is read and written, HDRI and textures, .exr screenshots and baked pages.",
          aud({kGameAi, kUser})},
