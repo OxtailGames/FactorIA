@@ -27,8 +27,9 @@ constexpr std::uint32_t kLightGridListCapacity = 32;  // the length of a cell's 
 constexpr std::uint32_t kLightGridMaxLights = 16384;  // point, spot, area and emitters; the nearest to the camera stay
 constexpr std::uint32_t kLightGridMaxDirectional = 64;
 constexpr std::uint32_t kLightGridMaxEmitters = 1024;
-constexpr std::uint32_t kLightGridMaxTriangles = 16384;      // of all emitters together
-constexpr std::uint32_t kLightGridTrianglesPerEmitter = 64;  // of one part of one mesh
+constexpr std::uint32_t kLightGridMaxTriangles = 65536;  // of all emitters together
+// Of one part of one mesh: every primitive mesh fits (the capsule's 1024 triangles are the most of them).
+constexpr std::uint32_t kLightGridTrianglesPerEmitter = 1024;
 // Above this many local lights each takes the next level up: looser lists, about a third of the cells.
 constexpr std::uint32_t kLightGridFineLights = 8192;
 
@@ -44,7 +45,7 @@ struct RtGridLight {
     float posRange[4];    // xyz position (renderer space), w Light.range
     float colorType[4];   // rgb colour * intensity in linear light (an emitter: its radiance), w GridLightType
     float dirCos[4];      // xyz direction the light faces, w cos of the outer angle
-    float axisU[4];       // area: xyz u axis, w half width
+    float axisU[4];       // area: xyz u axis, w half width; emitter: w its area (world units^2)
     float axisV[4];       // area: xyz v axis, w half height
     float cosInner;       // spot: cos of Light.innerAngle (2 = the default fade)
     float extent;         // the radius around posRange the range is measured from (area and emitters)
@@ -65,7 +66,7 @@ struct RtGridTriangle {
 
 struct RtGridCell {
     std::int32_t x, y, z;
-    std::uint32_t level;
+    std::uint32_t level;  // bits 0-7 the level; bits 8 and up how many of the cell's lights are emitters
     std::uint32_t first;  // into the entries
     std::uint32_t count;  // the list: the first `count` entries, the lights that contribute most
     std::uint32_t total;  // every light that reaches the cell (0: an empty slot); pick() chooses among all of them
@@ -85,7 +86,9 @@ struct RtGridParams {
     std::uint32_t directionalCount;  // lights [0, directionalCount) are the directional ones
     std::uint32_t globalFirst, globalCount, globalTotal;
     float globalWeight;
-    std::uint32_t lightCount, triangleCount, pad0, pad1;
+    std::uint32_t lightCount, triangleCount;
+    std::uint32_t globalEmitters;  // how many of the global list's lights are emitters
+    std::uint32_t pad1;
 };
 
 static_assert(sizeof(RtGridLight) == 112 && sizeof(RtGridTriangle) == 48);
@@ -114,11 +117,13 @@ struct GridTriangle {
     float factor = 1;
 };
 
-// The triangles of one part of a mesh that stand for it as a light, in the mesh's own space: the part's triangles when they are
-// few, else kLightGridTrianglesPerEmitter of them picked at even steps of cumulative area, each standing for its step(s).
+// The triangles of one part of a mesh that stand for it as a light, in the mesh's own space: all of the part's triangles when
+// they are kLightGridTrianglesPerEmitter or fewer, else that many picked at even steps of cumulative area, each standing for
+// its step(s). The renderer gives the grid only whole ones: a path tracer cannot weigh a picked few against the rays it finds.
 struct EmitterGeometry {
     std::vector<GridTriangle> triangles;
     std::uint64_t serial = 0;  // its own for each one make_emitter_geometry fills: tells that a part changed
+    bool whole = false;        // `triangles` are all of the part's (not a picked few)
 };
 // `vertices`: `stride` bytes per vertex, each starting with three floats x, y, z. Triangles with a bad index, a non-finite
 // corner or no area are left out.
@@ -155,8 +160,10 @@ public:
     // The input of the next build(). Order does not matter: the grid sorts by id.
     void begin();
     void add(const GridLight& light);
-    // An emissive mesh part: `radiance` in linear light. Triangles with a non-finite corner are left out.
-    void add_emitter(std::uint64_t id, const Vec3& radiance, bool twoSided, std::span<const GridTriangle> triangles);
+    // An emissive mesh part: `radiance` in linear light. Triangles with a non-finite corner are left out. Returns which input
+    // light it is (light_order()), -1 when nothing was added.
+    std::int32_t add_emitter(std::uint64_t id, const Vec3& radiance, bool twoSided,
+                             std::span<const GridTriangle> triangles);
     // Builds from the input. `origin` is the floating origin (World::origin), `camera` decides only what stays when a cap is
     // reached. False: what the grid would hold is what the last build made and nothing was done.
     bool build(const DVec3& origin, const Vec3& camera);
@@ -175,6 +182,8 @@ public:
     std::span<const RtGridCell> table() const { return table_; }
     std::span<const RtGridEntry> entries() const { return entries_; }
     const LightGridStats& stats() const { return stats_; }
+    // For each of lights(): which input light it is, counting what add() and add_emitter() took since begin().
+    std::span<const std::uint32_t> light_order() const { return order_; }
 
 private:
     struct Source {

@@ -47,7 +47,8 @@ at random by what it would give there, and its result is scaled so that the aver
 `lightRays` means less noise and more rays. In the denoised effects the noise averages out; a **sharp mirror is not denoised** and can
 shimmer where many lights overlap. A light with `castShadows` off is not shadowed. At most 8 directional lights are taken.
 
-A light's cookie and IES profile are read at a hit as the raster reads them, also for a light the camera does not see.
+A light's cookie and IES profile are read at a hit as the raster reads them, also for a light the camera does not see. When a scene
+has more of them than the light atlas holds, those of lights on screen come first.
 
 ## Sky and fog
 
@@ -63,8 +64,9 @@ along their rays. It is one colour: there are no light shafts in the fog of a ra
 ## In the path tracer
 
 With `surfaces` `full` the path tracer takes at every vertex of a path the sun, the lights of the grid as above, and one point of one
-**emissive surface**, with a ray towards it. A bounce can find the same emissive surface by itself; the two are weighted against each
-other (multiple importance sampling), so nothing counts twice. With a sky picture a path that leaves the scene sees only it, and the
+**emissive surface** of the grid, with a ray towards it. A bounce can find the same emissive surface by itself; the two are weighted
+against each other (multiple importance sampling), so nothing counts twice. An emissive surface the grid does not hold (see "Limits of
+a hit") is found by bouncing alone: the same light, with more noise. With a sky picture a path that leaves the scene sees only it, and the
 ambient colour is not added. `render.pathTracer.lights` `false` turns off the grid's lights and the sampling of emitters; a path still
 finds an emissive surface by hitting it.
 
@@ -75,9 +77,11 @@ finds an emissive surface by hitting it.
 - **A custom material's shader never runs.** Decals, particles, terrain and impostor cards are not traced ("Which objects are traced"
   in [RAY_TRACING.md](RAY_TRACING.md)).
 - **Emissive surfaces** light other surfaces only in the path tracer and through global illumination: a reflection's hit does not sample
-  them, it gets their light from the `RealtimeGI` probes if the scene has some. The probes catch a small bright surface poorly. The grid
-  chooses among emitters by their average colour, keeps at most 1024 of them and 64 triangles of each part, and gives each a reach by its
-  brightness and size, so a little of the far light is lost.
+  them, it gets their light from the `RealtimeGI` probes if the scene has some. The probes catch a small bright surface poorly.
+- **The emitters the path tracer aims at** are the grid's: at most 1024 emissive parts and 65,536 of their triangles, the nearest to
+  the camera, each of at most 1024 triangles and not deformed by a skeleton or morph targets. The grid chooses among them by their
+  average colour and gives each a reach by its brightness and size. Every other emissive surface, and a point past the reach of one, is
+  lit when a path finds it by bouncing.
 - The sun's shadow at a hit is hard, and contact shadows and light shafts do not exist there.
 - An area light is integrated by random points of its surface; the raster uses an approximation, so the two are close, not equal.
 

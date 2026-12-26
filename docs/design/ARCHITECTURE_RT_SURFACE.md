@@ -168,12 +168,17 @@ The `_full` kernels that shade hits (`rt_reflect`, `rt_refract`, `rt_gi`, `rt_gi
   (no sampler), and one constants block (`RtSceneLightParams`: the grid's numbers, the sky's tile, the camera's fog, up to four
   realtime GI grids). `rt_scene_light_of` (`renderer_draw.cpp`) fills it for the camera; `renderer_light_grid.cpp` asks the atlas for
   the cookie and IES tiles of the grid's lights, only while rays shade full surfaces.
-- **Lights** (`rt_scene_direct`): with at most `lightRays` lights on the point, one shadow ray each; else each ray resamples one among
+- **Lights** (`rt_scene_direct`): the emitters are not lights here (a cell tells how many of its entries are emitters). With
+  at most `lightRays` lights on the point, one shadow ray each; else each ray resamples one among
   four picks of the grid and the directional lights by what it gives unshadowed, and divides by that probability. The formulas are the
   raster's (`light_loop.glsl`). The random state is a hash of the hit's position and the frame, so it needs no pixel.
 - **Emitters** (`pt_emitters`, path tracer only): one point of one emitter, resampled the same way, then a ray that must find that
   surface first, whose own emission is what counts. A bounce that finds an emitter the grid holds weighs what it sees with the power
-  heuristic against that (`kRtFlagGridEmitter` on the instance record, `RtScene::mark_grid_emitters`).
+  heuristic against that. The instance record holds which grid lights the instance is (`kRtFlagGridEmitter`, the run in
+  `emissive.w` and `attenuation.w`, set by `RtScene::mark_grid_emitters`), and both sides weigh with one function,
+  `pt_emitter_pdf`: the chance that the picks at THAT vertex give that point, from the pick probabilities of the vertex's cells
+  and the emitter's area. It is 0 for a back face of a one-sided emitter and where no cell of the vertex holds one of the
+  instance's lights (past its reach); then only the bounce counts.
 - **The next bounce** (`rt_hit_ambient`): the GI grids by their coverage, else the sky's spherical harmonics, else the flat ambient.
   The GI kernels pass no grids here and add their own on top. Baked lightmaps and baked probes are not read at a hit.
 - **Fog** (`rt_scene_fog_transmit`): the raster's distance and height fog over a segment, with the distances along the whole path, so
@@ -202,29 +207,30 @@ fixture below; the forest is its ground and 220 trees of three crossed alpha-cli
 A flat hit traces two more rays to find its normal and passes through cutouts; a full one reads buffers and textures and tests each cutout it
 crosses. With a fence in view, flat shadows also draw the cascade maps beside the rays, which full ones do not.
 
-`surfaces: full` before and after "The light at a hit", same machine and method, both builds measured in turns on a busy machine.
-The forest was made again for this run, so its numbers compare only within this table.
+`surfaces: full` before and after "The light at a hit", same machine and method, both builds measured in turns while other
+builds ran (load averages from 4 to 23). The forest was made again for this run, so its numbers compare only within this table.
+The path tracer's row is the median of five runs with 360 frames. Single runs of the crate scene spread by several
+milliseconds, so a difference of that size there says little.
 
 | effect (before to after) | crate scene | forest |
 |---|---|---|
-| raster alone | 12.3 to 12.6 | 4.8 to 4.9 |
-| shadows hard | 12.4 to 12.6 | 6.4 to 6.4 |
-| shadows soft | 17.5 to 17.7 | 10.1 to 10.0 |
-| ambient occlusion | 14.0 to 14.0 | 10.6 to 10.5 |
-| reflections | 26.3 to 32.2 | 19.2 to 20.0 |
-| translucency | 12.7 to 13.0 | 5.6 to 5.5 |
-| GI per pixel | 17.8 to 24.7 | 15.9 to 17.8 |
-| path tracer | 23.8 to 72.9 | 29.7 to 47.0 |
+| raster alone | 11.3 to 10.2 | 5.3 to 5.2 |
+| shadows hard | 10.5 to 10.6 | 6.5 to 6.6 |
+| shadows soft | 13.0 to 17.5 | 10.2 to 10.1 |
+| ambient occlusion | 13.7 to 13.8 | 10.8 to 10.8 |
+| reflections | 27.0 to 30.9 | 20.3 to 19.5 |
+| translucency | 13.0 to 13.6 | 4.8 to 4.9 |
+| GI per pixel | 19.1 to 23.8 | 17.3 to 18.1 |
+| path tracer | 24.9 to 52.5 | 30.1 to 35.3 |
 
-The effects that shade no hit cost what they did. The path tracer's row was measured later than the others, on the same scenes
-(raster alone read 11.7 in the crate scene then). In the crate scene its difference is mostly its lights: with
-`pathTracer.lights` off it is 23.3 to 27.6, and without the emissive panel 25.2 to 54.4, so the point, spot and area lights
-(four candidates weighed at every vertex) are most of it and the emitter's own ray the rest. The forest has no light besides
-the sun and still went from 29.7 to 47.0; the cause was not investigated.
+In the crate scene the path tracer's difference is mostly its lights: a vertex now traces a shadow ray to the sun, one to the
+point, spot and area lights and one to the emissive panel. One ray per vertex, chosen among the three by what each would
+give, was measured and dropped: the same mean, the same time (51.7 against 51.2 ms) and more noise (mean squared error at
+16 samples 73 against 67). The forest has no light besides the sun, and there the block of the grid's lights is not entered.
 
 Part of the path tracer's cost is deliberate on Metal: `pt_emitters` is not inlined. Inlined, Apple's compiler made a kernel
-whose pictures differed from run to run and were several times noisier, also in a scene with no light at all (the furnace
-case catches it). Measured in turns on a busier machine, the crate scene took 71 ms inlined and 84 ms with the call.
+whose pictures differed from run to run, also in a scene with no emitter: in the furnace case of the path tracer, 16 runs gave
+16 pictures with a spread of 0.25 to 0.48 (the case allows 0.4), and not inlined they gave one picture, spread 0.125.
 
 ## The probe kernel
 

@@ -2530,13 +2530,14 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             lightAtlas.request(pa.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, pa.cookie);
         if (!pa.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, pa.ies);
     }
-    // The cookies and profiles of the grid's lights, on screen or not: a ray hit is lit by them too.
+    // The cookies and profiles of the grid's lights, on screen or not: a ray hit is lit by them too. They take what the
+    // lights on screen leave of the atlas.
     const bool gridTiles = ctx.rtCollected && !gridAtlas.empty();
     if (gridTiles)
         for (const GridAtlasUse& u : gridAtlas) {
             if (!u.cookie.empty())
-                lightAtlas.request(u.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, u.cookie);
-            if (!u.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, u.ies);
+                lightAtlas.request(u.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, u.cookie, false);
+            if (!u.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, u.ies, false);
         }
     lightAtlas.end_requests();
     if (!pendingAtlas.empty() || gridTiles) {

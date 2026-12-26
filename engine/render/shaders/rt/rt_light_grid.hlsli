@@ -66,7 +66,7 @@ struct RtGridParams {
     float globalWeight;
     uint lightCount;
     uint triangleCount;
-    uint pad0;
+    uint globalEmitters;
     uint pad1;
 };
 // END RtGridParams
@@ -77,6 +77,7 @@ struct RtGridFound {
     uint count;
     uint total;
     float weight;
+    uint emitters;  // how many of the total are emitters
 };
 
 struct RtGridPick {
@@ -100,6 +101,7 @@ uint rt_light_grid_cells(RtGridParams params, StructuredBuffer<RtGridCell> table
         found[k].count = 0;
         found[k].total = 0;
         found[k].weight = 0.0;
+        found[k].emitters = 0;
     }
     uint n = 0;
     // A NaN or infinite point is in no cell (by the bits: a compiler may assume there are none).
@@ -112,11 +114,12 @@ uint rt_light_grid_cells(RtGridParams params, StructuredBuffer<RtGridCell> table
         for (uint i = 0; i < params.maxProbe; ++i, s = (s + 1) & params.tableMask) {
             const RtGridCell cell = table[s];
             if (cell.total == 0) break;
-            if (cell.x == c.x && cell.y == c.y && cell.z == c.z && cell.level == level) {
+            if (cell.x == c.x && cell.y == c.y && cell.z == c.z && (cell.level & 0xffu) == level) {
                 found[n].first = cell.first;
                 found[n].count = cell.count;
                 found[n].total = cell.total;
                 found[n].weight = cell.weight;
+                found[n].emitters = cell.level >> 8;
                 ++n;
                 break;
             }
@@ -127,19 +130,19 @@ uint rt_light_grid_cells(RtGridParams params, StructuredBuffer<RtGridCell> table
         found[n].count = params.globalCount;
         found[n].total = params.globalTotal;
         found[n].weight = params.globalWeight;
+        found[n].emitters = params.globalEmitters;
         ++n;
     }
     return n;
 }
 
-// One light of the point, chosen by `u` in [0, 1): a cell by its weight, then a light of the cell by its own.
-RtGridPick rt_light_grid_pick(RtGridParams params, StructuredBuffer<RtGridCell> table,
-                              StructuredBuffer<RtGridEntry> entries, float3 p, float u) {
+// One light of a point whose cells are `found[0..n)` (rt_light_grid_cells), chosen by `u` in [0, 1): a cell by its weight,
+// then a light of the cell by its own.
+RtGridPick rt_light_grid_pick_found(StructuredBuffer<RtGridEntry> entries, RtGridFound found[RT_LIGHT_GRID_FOUND], uint n,
+                                    float u) {
     RtGridPick result;
     result.light = -1;
     result.pdf = 0.0;
-    RtGridFound found[RT_LIGHT_GRID_FOUND];
-    const uint n = rt_light_grid_cells(params, table, p, found);
     if (n == 0) return result;
     float best = 0.0;
     for (uint a = 0; a < n; ++a) best = max(best, found[a].weight);
@@ -173,6 +176,33 @@ RtGridPick rt_light_grid_pick(RtGridParams params, StructuredBuffer<RtGridCell> 
     result.light = int(entries[lo].light);
     result.pdf = share / total * (entries[lo].cdf - prev);
     return result;
+}
+
+// The same at `p`.
+RtGridPick rt_light_grid_pick(RtGridParams params, StructuredBuffer<RtGridCell> table,
+                              StructuredBuffer<RtGridEntry> entries, float3 p, float u) {
+    RtGridFound found[RT_LIGHT_GRID_FOUND];
+    const uint n = rt_light_grid_cells(params, table, p, found);
+    return rt_light_grid_pick_found(entries, found, n, u);
+}
+
+// The probability with which the pick above gives `light` (not a directional one) at the point of `found`; 0 when none of its
+// cells holds it. A light is in one cell of a point at most.
+float rt_light_grid_pdf(StructuredBuffer<RtGridEntry> entries, RtGridFound found[RT_LIGHT_GRID_FOUND], uint n, uint light) {
+    float best = 0.0;
+    for (uint a = 0; a < n; ++a) best = max(best, found[a].weight);
+    const float least = best * (1.0 / 64.0);
+    float total = 0.0;
+    for (uint b = 0; b < n; ++b) total += max(found[b].weight, least);
+    for (uint c = 0; c < n; ++c) {
+        float prev = 0.0;
+        for (uint i = found[c].first; i < found[c].first + found[c].total; ++i) {
+            const RtGridEntry e = entries[i];
+            if (e.light == light) return max(found[c].weight, least) / total * (e.cdf - prev);
+            prev = e.cdf;
+        }
+    }
+    return 0.0;
 }
 
 #endif

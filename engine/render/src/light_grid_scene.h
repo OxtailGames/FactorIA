@@ -17,8 +17,10 @@ struct GridGlow {
     std::uint64_t entity = 0;
     std::uint32_t part = 0;  // of the mesh
     bool twoSided = false;
-    Vec3 radiance{0, 0, 0};  // linear
-    float distance = 0;      // of its centre to the camera: which stay when there are more than the grid takes
+    Vec3 radiance{0, 0, 0};      // linear
+    float distance = 0;          // of its centre to the camera: which stay when there are more than the grid takes
+    const void* mesh = nullptr;  // the mesh it is of: with entity, part and model, the instance a ray hits
+    std::int32_t light = -1;     // set by submit(): which of the grid's lights it became (-1: none)
     const EmitterGeometry* geometry = nullptr;
     Mat4 model;  // to renderer space
 };
@@ -81,6 +83,8 @@ private:
     bool warned_ = false;
     RtGridParams published_{};
     std::vector<GridTriangle> placed_;
+    std::vector<std::int32_t> glowLights_;  // of the last fill, in the order of the glows
+    std::vector<std::int32_t> gridOf_;      // fill's work: input light -> grid light
     std::uint64_t inputHash_ = 0;
     bool filled_ = false;  // inputHash_ is that of what the grid holds
     std::uint32_t leftOut_ = 0;

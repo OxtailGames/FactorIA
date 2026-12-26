@@ -31,14 +31,16 @@ void gather_glows(Assets& assets, const std::vector<MeshItem>& items, const Vec3
         const Color own = to_scene(mr.emissive, linear);
         for (std::size_t i = 0; i < mi.mesh->parts.size(); ++i) {
             const SubMesh& part = mi.mesh->parts[i];
-            if (mi.anim && part.skinVb.id) continue;
+            // A part that deforms (skin or morph targets) is not a light: the triangles of the grid are the base shape's.
+            if ((mi.anim && part.skinVb.id) || (mi.morph && part.morph && part.morphTargets > 0)) continue;
             // `map` is what the emission texture gives the triangles of `geometry`.
             auto add = [&](const Color& map, const render::EmitterGeometry* geometry) {
                 const Vec3 radiance{(own.r + part.emissiveFactor.r * map.r) * strength,
                                     (own.g + part.emissiveFactor.g * map.g) * strength,
                                     (own.b + part.emissiveFactor.b * map.b) * strength};
                 if (!(std::max({radiance.x, radiance.y, radiance.z}) > 0.0f)) return;
-                if (!geometry || geometry->triangles.empty()) return;
+                // Only with all its triangles: the path tracer weighs each point of it against the rays that find it.
+                if (!geometry || geometry->triangles.empty() || !geometry->whole) return;
                 const float distance = length(mi.model.transform_point((part.bmin + part.bmax) * 0.5f) - camera);
                 render::GridGlow g;
                 g.entity = mi.entity.bits();
@@ -48,10 +50,15 @@ void gather_glows(Assets& assets, const std::vector<MeshItem>& items, const Vec3
                 g.distance = std::isfinite(distance) ? distance : 1e30f;
                 g.geometry = geometry;
                 g.model = mi.model;
+                g.mesh = mi.mesh;
                 out.push_back(g);
             };
             // A voxel chunk's emission texture is the whole palette of its volume: what glows is told triangle by triangle.
             if (const std::vector<render::VoxelGlow>* glows = assets.voxel_glows(*mi.mesh, i)) {
+                // All of its colours or none: a surface that is a light in part cannot be told apart at a hit.
+                if (!std::all_of(glows->begin(), glows->end(),
+                                 [](const render::VoxelGlow& g) { return g.geometry && g.geometry->whole; }))
+                    continue;
                 for (const render::VoxelGlow& glow : *glows) add(to_scene(glow.emission, linear), glow.geometry.get());
                 continue;
             }

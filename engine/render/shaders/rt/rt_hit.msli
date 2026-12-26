@@ -72,7 +72,8 @@ struct RtSurface {
     uint record;
     bool front;  // the hardware's front-face flag of the hit triangle (the realtime GI probes count the back faces they see)
 #ifdef FA_RT_SCENE_LIGHT
-    float area;  // of the hit triangle, in the world
+    float area;      // of the hit triangle, in the world
+    bool faceFront;  // the ray came from the side the triangle's winding faces (a mirrored instance counted)
 #endif
 };
 
@@ -175,6 +176,7 @@ bool rt_trace_surface_mask(instance_acceleration_structure tlas, FA_RT_RES_T res
     s.unlit = f.unlit;
 #ifdef FA_RT_SCENE_LIGHT
     s.area = f.area;
+    s.faceFront = f.front;
 #endif
 #else
     const device RtInstanceRecord& r = res[rec0];
@@ -234,6 +236,9 @@ float3 rt_scene_probes(constant RtSceneLightParams& sc, texture2d<float, access:
 float3 rt_scene_directional_cookie(constant RtSceneLightParams& sc, texture2d<float, access::read> atlas, RtGridLight light, float3 p);
 float3 rt_scene_direct(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s, float hitT,
                        float width, thread uint& state);
+float3 rt_scene_direct_found(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
+                             float hitT, float width, const thread RtGridFound (&found)[RT_LIGHT_GRID_FOUND], uint cells,
+                             thread uint& state);
 float rt_scene_fog_distance(constant RtSceneLightParams& sc, float3 p);
 float rt_scene_fog_transmit(constant RtSceneLightParams& sc, float3 p0, float3 p1, float d0, float d1);
 float3 rt_scene_fogged(constant RtSceneLightParams& sc, float3 color, float3 p0, float3 p1, float d0, float d1);

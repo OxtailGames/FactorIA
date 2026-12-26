@@ -16,8 +16,8 @@
 //
 // Two halves. The CPU half (layout_light_atlas, assemble_light_atlas, the bake_* functions) is free of any GPU call,
 // deterministic (the layout depends only on the SET of tiles, sorted by kind and path, never on the order they were
-// asked for) and tested without a window. LightAtlas wraps it with the keys the lights asked for, the baked tiles, the
-// GPU image and its retire.
+// asked for; when they do not all fit, also on which of them lights on screen use) and tested without a window.
+// LightAtlas wraps it with the keys the lights asked for, the baked tiles, the GPU image and its retire.
 #pragma once
 
 #include <cstddef>
@@ -74,8 +74,9 @@ inline constexpr LightAtlasRect ltc_matrix_rect() { return {0, 0, kLtcTile, kLtc
 inline constexpr LightAtlasRect ltc_brdf_rect() { return {kLtcTile, 0, kLtcTile, kLtcTile}; }
 
 // The layout of a set of tiles: the LTC block first, then shelves (rows) of tiles, the tallest first, ties by kind and
-// path. Duplicate keys count once; the same set gives the same layout in any order.
-LightAtlasLayout layout_light_atlas(std::vector<LightAtlasKey> keys);
+// path. Duplicate keys count once; the same set gives the same layout in any order. When not all of them fit, those of
+// `first` are placed before the others, in the order given (keys of `first` that are not in `keys` count for nothing).
+LightAtlasLayout layout_light_atlas(std::vector<LightAtlasKey> keys, const std::vector<LightAtlasKey>& first = {});
 
 // float <-> IEEE binary16 with signs (the LTC matrix has negative entries): round to nearest even, saturating,
 // subnormals kept.
@@ -134,7 +135,11 @@ public:
         if (!needLtc_) dirty_ = true;
         needLtc_ = true;
     }
-    void request(LightAtlasKind kind, const std::string& path);
+    // `onScreen` false: only the rays see the light; when the tiles do not all fit, those of lights on screen come first.
+    void request(LightAtlasKind kind, const std::string& path, bool onScreen = true);
+    // The layout sync makes of what has been asked for, the tiles of lights on screen first (the latest first).
+    LightAtlasLayout lay_out();
+    bool stale() const { return dirty_; }  // something was asked for that the last layout does not answer
     // Ends one collection of the lights of a view: a key nobody asked for in the last kKeyIdleTicks collections (one
     // collect_lights call per view: several per frame with several cameras or probe captures, so not a frame count) is
     // forgotten (its tile is not baked again and the next sync lays the atlas out without it), so a project that went
@@ -171,7 +176,9 @@ private:
         gpu::View view;
     };
     std::set<LightAtlasKey> keys_;
-    std::map<LightAtlasKey, std::uint64_t> lastUse_;  // the tick_ of the last request of each key
+    std::map<LightAtlasKey, std::uint64_t> lastUse_;     // the tick_ of the last request of each key
+    std::map<LightAtlasKey, std::uint64_t> lastScreen_;  // and of its last request by a light on screen
+    std::set<LightAtlasKey> laidOnScreen_, leftOut_;     // of the last lay_out: who had that place, who did not fit
     std::uint64_t tick_ = 0;
     std::map<LightAtlasKey, std::vector<std::uint16_t>> tiles_;
     LightAtlasLayout layout_;

@@ -221,7 +221,7 @@ These are stated in docs/RAY_TRACING.md too, because they are the first thing a 
 - **Area lights are points** in the flat kernel, at their centre, and only the 8 strongest point and spot lights of the frame are sampled
   (`rt_pathtrace_full`: the grid's lights, areas as surfaces). A point or spot light has no radius; `lights` off removes them all.
 - **The ambient acts as a dome**: the ambient colour is added to every escaped ray, so it lights every direction equally and is not occluded by
-  the scene's geometry in the sense a probe lighting would be.
+  the scene's geometry in the sense a probe lighting would be (with `surfaces: full` and a sky picture the ray sees only the sky).
 - **8-bit PNG output**, tonemapped (see above).
 - **The raster glass is drawn again over the picture** (see "From the image to the screen"); with `translucency` on, the P3b image is also read by
   the raster glass shader, which is not what the path tracer shows.

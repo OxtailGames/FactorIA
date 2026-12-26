@@ -80,7 +80,8 @@ struct RtSurface {
     uint record;  // the instance's index in g_records
     bool front;   // the hardware's front-face flag of the hit triangle (the realtime GI probes count the back faces they see)
 #ifdef FA_RT_SCENE_LIGHT
-    float area;  // of the hit triangle, in the world
+    float area;      // of the hit triangle, in the world
+    bool faceFront;  // the ray came from the side the triangle's winding faces (a mirrored instance counted)
 #endif
 };
 
@@ -192,6 +193,7 @@ bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, ui
     s.unlit = f.unlit;
 #ifdef FA_RT_SCENE_LIGHT
     s.area = f.area;
+    s.faceFront = f.front;
 #endif
 #else
     const RtInstanceRecord r = g_records[rec0];

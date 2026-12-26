@@ -403,15 +403,15 @@ TEST_CASE("light grid: the order of the input does not matter and only a change 
 }
 
 TEST_CASE("light grid: the triangles that stand for an emissive mesh") {
-    // A flat 20 x 20 quad patch: 800 triangles of 0.125 each, 100 in all.
+    // A flat 40 x 40 quad patch: 3200 triangles of 0.03125 each, 100 in all, more than one emitter keeps.
     std::vector<float> pos;
     std::vector<std::uint32_t> idx;
-    for (int y = 0; y <= 20; ++y)
-        for (int x = 0; x <= 20; ++x) pos.insert(pos.end(), {float(x) * 0.5f, float(y) * 0.5f, 0.0f, 99.0f});
-    for (std::uint32_t y = 0; y < 20; ++y)
-        for (std::uint32_t x = 0; x < 20; ++x) {
-            const std::uint32_t a = y * 21 + x;
-            idx.insert(idx.end(), {a, a + 1, a + 22, a, a + 22, a + 21});
+    for (int y = 0; y <= 40; ++y)
+        for (int x = 0; x <= 40; ++x) pos.insert(pos.end(), {float(x) * 0.25f, float(y) * 0.25f, 0.0f, 99.0f});
+    for (std::uint32_t y = 0; y < 40; ++y)
+        for (std::uint32_t x = 0; x < 40; ++x) {
+            const std::uint32_t a = y * 41 + x;
+            idx.insert(idx.end(), {a, a + 1, a + 42, a, a + 42, a + 41});
         }
     idx.insert(idx.end(), {0, 0, 1, 0, 1, 100000});  // no area, and an index past the end
     const EmitterGeometry big = make_emitter_geometry(pos.data(), 16, pos.size() / 4, idx.data(), idx.size());
@@ -422,6 +422,8 @@ TEST_CASE("light grid: the triangles that stand for an emissive mesh") {
     const EmitterGeometry small = make_emitter_geometry(pos.data(), 16, pos.size() / 4, idx.data(), 6);
     REQUIRE(small.triangles.size() == 2);
     CHECK(small.triangles[0].factor == 1.0f);
+    CHECK(small.whole);
+    CHECK_FALSE(big.whole);  // the path tracer does not sample an emitter it cannot reach every point of
 
     LightGrid g;
     g.begin();
@@ -671,7 +673,7 @@ TEST_CASE("light grid: the structs of the HLSL and the MSL are the ones the C++ 
         {"RtGridParams",
          {"float4 anchor", "uint levelMask", "uint tableMask", "uint maxProbe", "uint directionalCount",
           "uint globalFirst", "uint globalCount", "uint globalTotal", "float globalWeight", "uint lightCount",
-          "uint triangleCount", "uint pad0", "uint pad1"}}};
+          "uint triangleCount", "uint globalEmitters", "uint pad1"}}};
     for (const auto& [name, fields] : structs) {
         CAPTURE(name);
         CHECK(shader_fields(hlsl, name) == fields);
@@ -727,6 +729,9 @@ kernel void grid_test(constant RtGridParams& params [[buffer(0)]], device const 
     uint listed = 0, sum = 0;
     for (uint c = 0; c < n; ++c)
         for (uint k = 0; k < found[c].count; ++k) sum += (entries[found[c].first + k].light + 1) * ++listed;
+    // The probability asked for the light picked is the pick's own (a bit of `listed` says when it is not).
+    if (picked.light >= 0 && !(abs(rt_light_grid_pdf(entries, found, n, uint(picked.light)) - picked.pdf) <= 1.0e-3f * picked.pdf))
+        listed |= 0x80000000u;
     answers[i] = uint4(as_type<uint>(picked.light), as_type<uint>(picked.pdf), listed, sum);
 }
 )";

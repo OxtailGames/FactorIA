@@ -135,7 +135,9 @@ public:
     void begin_graph() { collected_ = false; }
     void collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
                  bool linear);
-    // Flags the records of the items that glow and are lights of the grid (kRtFlagGridEmitter); after collect(), before record().
+    // Writes into the records of the items that glow which lights of the grid they are (emissive w: the first + 1,
+    // attenuation w: how many; kRtFlagGridEmitter). An item left as 0 is never taken as a light of the grid by a ray, so what
+    // the grid cannot sample whole is only found by the path. After collect() and the grid's submit(), before record().
     void mark_grid_emitters(const std::vector<render::GridGlow>& glows);
     // Whether collect() ran since begin_frame().
     bool collected() const { return collected_; }

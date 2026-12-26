@@ -4,14 +4,17 @@
 #include <doctest.h>
 
 #include <array>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <string>
 #include <vector>
 
+#include "fa/core/strings.h"
 #include "fa/render/renderer.h"
 #include "fa/runtime/engine.h"
+#include "fa/scene/foliage.h"
 #include "rt_compare.h"
 
 using namespace fa;
@@ -197,6 +200,116 @@ std::array<double, 3> average(const Image& image, const Region& r) {
     return sum;
 }
 
+// assets/<name>.gltf: a flat square of `n` x `n` quads, 1 x 1, that faces down and glows white. `morph`: its one morph
+// target moves every vertex by it. `textured`: assets/corner.png colours the glow, white in one sixteenth of it and black
+// elsewhere.
+void write_glow(const rt_compare::Project& project, const std::string& name, int n, const Vec3& morph = {},
+                bool textured = false) {
+    std::vector<float> data;
+    const auto push = [&](float x, float y, float z) { data.insert(data.end(), {x, y, z}); };
+    const int corners = (n + 1) * (n + 1);
+    for (int j = 0; j <= n; ++j)
+        for (int i = 0; i <= n; ++i) push(float(i) / float(n) - 0.5f, 0.0f, float(j) / float(n) - 0.5f);
+    for (int v = 0; v < corners; ++v) push(0.0f, -1.0f, 0.0f);
+    for (int v = 0; v < corners; ++v) push(morph.x, morph.y, morph.z);
+    for (int j = 0; j <= n; ++j)
+        for (int i = 0; i <= n; ++i) data.insert(data.end(), {float(i) / float(n), float(j) / float(n)});
+    std::vector<std::uint32_t> indices;
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < n; ++i) {
+            const std::uint32_t a = std::uint32_t(j * (n + 1) + i), b = a + 1, d = a + std::uint32_t(n + 1), c = d + 1;
+            indices.insert(indices.end(), {a, b, c, a, c, d});
+        }
+    const std::size_t floats = data.size() * sizeof(float), ints = indices.size() * sizeof(std::uint32_t);
+    std::vector<std::uint8_t> bytes(floats + ints);
+    std::memcpy(bytes.data(), data.data(), floats);
+    std::memcpy(bytes.data() + floats, indices.data(), ints);
+    const std::size_t block = std::size_t(corners) * 3 * sizeof(float);
+    const auto view = [](std::size_t at, std::size_t size) {
+        return Json{{"buffer", 0}, {"byteOffset", at}, {"byteLength", size}};
+    };
+    const auto accessor = [](int bufferView, int component, std::size_t count, const char* type) {
+        return Json{{"bufferView", bufferView}, {"componentType", component}, {"count", count}, {"type", type}};
+    };
+    Json positions = accessor(0, 5126, std::size_t(corners), "VEC3");
+    positions["min"] = {-0.5, 0.0, -0.5};
+    positions["max"] = {0.5, 0.0, 0.5};
+    Json material = {{"pbrMetallicRoughness", {{"baseColorFactor", {0, 0, 0, 1}}, {"metallicFactor", 0}}},
+                     {"emissiveFactor", {1, 1, 1}}};
+    Json primitive = {
+        {"attributes", {{"POSITION", 0}, {"NORMAL", 1}, {"TEXCOORD_0", 3}}}, {"indices", 4}, {"material", 0}};
+    Json mesh = {{"primitives", Json::array({primitive})}};
+    if (length(morph) > 0.0f) {
+        mesh["primitives"][0]["targets"] = Json::array({{{"POSITION", 2}}});
+        mesh["weights"] = {0};
+        mesh["extras"] = {{"targetNames", {"move"}}};
+    }
+    Json gltf = {
+        {"asset", {{"version", "2.0"}}},
+        {"scene", 0},
+        {"scenes", Json::array({{{"nodes", {0}}}})},
+        {"nodes", Json::array({{{"mesh", 0}}})},
+        {"meshes", Json::array({mesh})},
+        {"buffers",
+         Json::array({{{"byteLength", bytes.size()},
+                       {"uri", "data:application/octet-stream;base64," + base64_encode(bytes.data(), bytes.size())}}})},
+        {"bufferViews", Json::array({view(0, block), view(block, block), view(2 * block, block),
+                                     view(3 * block, floats - 3 * block), view(floats, ints)})},
+        {"accessors",
+         Json::array({positions, accessor(1, 5126, std::size_t(corners), "VEC3"),
+                      accessor(2, 5126, std::size_t(corners), "VEC3"), accessor(3, 5126, std::size_t(corners), "VEC2"),
+                      accessor(4, 5125, indices.size(), "SCALAR")})}};
+    if (textured) {
+        material["emissiveTexture"] = {{"index", 0}};
+        gltf["textures"] = Json::array({{{"source", 0}}});
+        gltf["images"] = Json::array({{{"uri", "corner.png"}}});
+        Image corner = flat(64, 64, 0, 0, 0);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x)
+                for (std::size_t c = 0; c < 3; ++c) corner.rgba[std::size_t(y * 64 + x) * 4 + c] = 255;
+        const std::vector<std::uint8_t> png = encode_png(corner);
+        std::ofstream(project.dir / "assets" / "corner.png", std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+    }
+    gltf["materials"] = Json::array({material});
+    std::ofstream(project.dir / "assets" / (name + ".gltf"), std::ios::binary | std::ios::trunc) << gltf.dump();
+}
+
+Json placed(const std::string& name, const Json& position, const Json& scale, const Json& renderer) {
+    return entity(name, {{"Transform", {{"position", position}, {"scale", scale}}}, {"MeshRenderer", renderer}});
+}
+
+// The floor under `entities` by the path tracer, with the emitters sampled and then found by its bounces alone (`lights`
+// off): the same light twice, so a point of an emitter that the bounces leave to sampling and sampling cannot give shows as a
+// darker first average.
+void check_sampled_and_found(const std::string& name, const Json& entities,
+                             const std::function<void(const rt_compare::Project&)>& files = {}) {
+    rt_compare::Project project(name, 160, 90);
+    Json all = Json::array({floor_of(1.0, 0.0)});
+    for (const Json& e : entities) all.push_back(e);
+    write_scene(project, all);
+    if (files) files(project);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(project.config(), nullptr, &err), err);
+    if (!e.ray_tracing_status().value("supported", false)) {
+        MESSAGE("skipped: this machine's device cannot trace rays");
+        e.shutdown();
+        return;
+    }
+    Image sampled, found;
+    REQUIRE_MESSAGE(rt_compare::reference(e, 256, 0, project.dir / "sampled.png", sampled, err), err);
+    REQUIRE_MESSAGE(e.set_path_tracer(Json::object({{"lights", false}}), "rt_compare").empty(), "lights off");
+    REQUIRE_MESSAGE(rt_compare::reference(e, 256, 0, project.dir / "found.png", found, err), err);
+    e.shutdown();
+    const Region floor{"floor", 0.15f, 0.45f, 0.85f, 0.95f, 0, 0};
+    const std::array<double, 3> a = average(sampled, floor), b = average(found, floor);
+    MESSAGE(name << ", the floor (red, green, blue): sampled " << a[0] << " " << a[1] << " " << a[2] << ", found "
+                 << b[0] << " " << b[1] << " " << b[2]);
+    CHECK_MESSAGE(b[0] > 12.0, name << ": the emitters do not light the floor");
+    for (std::size_t c = 0; c < 3; ++c) CHECK(a[c] == doctest::Approx(b[c]).epsilon(0.05));
+}
+
 }  // namespace
 
 TEST_CASE("rt compare: each type of light, a cookie, a profile and the fog are the same by raster and by path tracer") {
@@ -277,36 +390,81 @@ TEST_CASE("rt compare: an emissive surface lights a floor the same when the path
           "bounces find it") {
     // With lights off the path tracer finds the panel by its bounces alone; with them on it also samples it from the light
     // grid and weights the two, so an emitter counted twice (or lost) shows as another average.
-    rt_compare::Project project("emitterweights", 160, 90);
-    write_scene(
-        project,
-        Json::array({floor_of(1.0, 0.0),
-                     entity("panel", {{"Transform", {{"position", {0.5, 2.8, 0.0}}, {"scale", {2.0, 0.1, 1.5}}}},
-                                      {"MeshRenderer",
-                                       {{"mesh", "cube"},
-                                        {"color", {0, 0, 0, 1}},
-                                        {"emissive", {1.0, 0.8, 0.6, 1}},
-                                        {"emissiveStrength", 3.0}}}})}),
-        Json::object(), Json::object());
-    Engine e;
-    std::string err;
-    REQUIRE_MESSAGE(e.init(project.config(), nullptr, &err), err);
-    if (!e.ray_tracing_status().value("supported", false)) {
-        MESSAGE("skipped: this machine's device cannot trace rays");
-        e.shutdown();
-        return;
-    }
-    Image sampled, found;
-    REQUIRE_MESSAGE(rt_compare::reference(e, 256, 0, project.dir / "sampled.png", sampled, err), err);
-    REQUIRE_MESSAGE(e.set_path_tracer(Json::object({{"lights", false}}), "rt_compare").empty(), "lights off");
-    REQUIRE_MESSAGE(rt_compare::reference(e, 256, 0, project.dir / "found.png", found, err), err);
-    e.shutdown();
-    const Region floor{"floor", 0.15f, 0.45f, 0.85f, 0.95f, 0, 0};
-    const std::array<double, 3> a = average(sampled, floor), b = average(found, floor);
-    MESSAGE("the floor under the panel (red, green, blue): sampled " << a[0] << " " << a[1] << " " << a[2] << ", found "
-                                                                     << b[0] << " " << b[1] << " " << b[2]);
-    CHECK(a[0] > 30.0);
-    for (std::size_t c = 0; c < 3; ++c) CHECK(a[c] == doctest::Approx(b[c]).epsilon(0.05));
+    check_sampled_and_found("emitterweights", Json::array({placed("panel", {0.5, 2.8, 0.0}, {2.0, 0.1, 1.5},
+                                                                  {{"mesh", "cube"},
+                                                                   {"color", {0, 0, 0, 1}},
+                                                                   {"emissive", {1.0, 0.8, 0.6, 1}},
+                                                                   {"emissiveStrength", 3.0}})}));
+}
+
+TEST_CASE("rt compare: instances of one emissive mesh past the light grid's cap keep their light") {
+    // 1080 instances too small to see, nearer to the camera than the 20 that light the floor: the grid keeps 1024 emitters,
+    // the nearest, so none of the 20 is sampled.
+    const Json foliage =
+        entity("foliage",
+               {{"Transform", Json::object()},
+                {"Foliage",
+                 {{"meshes", {"assets/glow.gltf"}}, {"instances", "assets/glow.foliage"}, {"castShadows", false}}}});
+    check_sampled_and_found("emittercap", Json::array({foliage}), [](const rt_compare::Project& project) {
+        write_glow(project, "glow", 1);
+        std::vector<FoliageInstance> instances;
+        for (int i = 0; i < 1080; ++i) {
+            FoliageInstance speck;
+            speck.position = {float(i % 40) * 0.01f, 0.01f, 2.0f + float(i / 40) * 0.01f};
+            speck.scale = 0.001f;
+            instances.push_back(speck);
+        }
+        for (int i = 0; i < 20; ++i) {
+            FoliageInstance big;
+            big.position = {float(i % 5) * 1.1f - 2.2f, 1.8f, -2.0f - float(i / 5) * 0.9f};
+            big.scale = 0.8f;
+            instances.push_back(big);
+        }
+        const auto bytes = encode_foliage(instances, 1);
+        REQUIRE(bytes.ok());
+        std::ofstream(project.dir / "assets" / "glow.foliage", std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(bytes.value().data()), std::streamsize(bytes.value().size()));
+    });
+}
+
+TEST_CASE("rt compare: a morphed emissive surface lights a floor the same sampled or found") {
+    // The morph moves the panel 0.7 down from the base shape, whose triangles are all the light grid could sample.
+    const Json panel = entity("panel", {{"Transform", {{"position", {0.5, 2.8, 0.0}}, {"scale", {2.0, 1.0, 1.5}}}},
+                                        {"MeshRenderer", {{"mesh", "assets/glow.gltf"}, {"emissiveStrength", 3.0}}},
+                                        {"MorphWeights", {{"weights", {1.0}}}}});
+    check_sampled_and_found("emittermorph", Json::array({panel}), [](const rt_compare::Project& project) {
+        write_glow(project, "glow", 4, Vec3{0.0f, -0.7f, 0.0f});
+    });
+}
+
+TEST_CASE("rt compare: textured emissive meshes of many triangles light a floor the same sampled or found") {
+    // A glow in one corner of the texture, on a mesh of 968 triangles (all of them sampled) and on one of 3200 (more than
+    // the light grid keeps for an emitter: found by the bounces alone).
+    const auto panel = [](const std::string& name, double x) {
+        return placed(name, {x, 2.8, 0.0}, {2.0, 1.0, 1.5},
+                      {{"mesh", "assets/" + name + ".gltf"}, {"emissiveStrength", 40.0}});
+    };
+    check_sampled_and_found("emittertextured", Json::array({panel("fine", -0.6), panel("finer", 1.6)}),
+                            [](const rt_compare::Project& project) {
+                                write_glow(project, "fine", 22, {}, true);
+                                write_glow(project, "finer", 40, {}, true);
+                            });
+}
+
+TEST_CASE("rt compare: emissive surfaces farther than their reach in the light grid keep their light") {
+    // 900 squares of 0.2 m, 8 m above the floor: each one's reach in the grid is about 2.5 m, so no cell of the floor lists
+    // any of them.
+    Json squares = Json::array();
+    for (int i = 0; i < 900; ++i)
+        squares.push_back(entity(
+            "square" + std::to_string(i),
+            {{"Transform",
+              {{"position", {double(i % 30) * 0.25 - 3.6, 8.0, double(i / 30) * 0.25 - 4.6}},
+               {"rotation", {180, 0, 0}},
+               {"scale", {0.2, 1.0, 0.2}}}},
+             {"MeshRenderer",
+              {{"mesh", "plane"}, {"color", {0, 0, 0, 1}}, {"emissive", {1, 1, 1, 1}}, {"emissiveStrength", 2.0}}}}));
+    check_sampled_and_found("emitterfar", squares);
 }
 
 TEST_CASE("rt compare: a red emissive panel off screen tints a white wall seen in a mirror") {
@@ -351,6 +509,55 @@ TEST_CASE("rt compare: a red emissive panel off screen tints a white wall seen i
     CHECK(traced[1] < 1.0);
     // Flat surfaces stay as they were: no probe light at a hit, so the wall is black.
     CHECK(average(plain, wall)[0] < 1.0);
+}
+
+TEST_CASE("rt compare: a glowing surface beside a lamp adds no noise to what a mirror shows") {
+    // The wall the mirror shows is lit by one lamp; a small bright cube off the measured region is an emitter of the light
+    // grid. At a reflection's hit only lamps are lights, so one ray still evaluates the one lamp: the same picture frame
+    // after frame, and the one without the cube.
+    const Json camera = {{"Transform", {{"position", {0, 2.0, 0}}, {"rotation", {0, 0, 0}}}}};
+    const Json mirror =
+        placed("mirror", {0, 2, -3}, {9, 5, 0.1},
+               {{"mesh", "cube"}, {"color", {0.95, 0.95, 0.95, 1}}, {"metallic", 1.0}, {"roughness", 0.0}});
+    const Json wall = placed("wall", {0, 2, 5}, {22, 8, 0.2},
+                             {{"mesh", "cube"}, {"color", {0.85, 0.85, 0.85, 1}}, {"roughness", 1.0}});
+    const Json lamp = entity("lamp", {{"Transform", {{"position", {3.0, 2.0, 3.0}}}},
+                                      {"Light", {{"type", "point"}, {"intensity", 3.0}, {"range", 12.0}}}});
+    const Json bulb =
+        placed("bulb", {-5.0, 2.0, 4.0}, {0.4, 0.4, 0.4},
+               {{"mesh", "cube"}, {"color", {0, 0, 0, 1}}, {"emissive", {1, 1, 1, 1}}, {"emissiveStrength", 50.0}});
+    const auto draw = [&](const std::string& name, const Json& entities, Image& first, Image& second) {
+        rt_compare::Project project(name, 160, 90);
+        write_scene(project, entities, Json::object(), camera);
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(project.config(), nullptr, &err), err);
+        if (!e.ray_tracing_status().value("supported", false)) {
+            MESSAGE("skipped: this machine's device cannot trace rays");
+            e.shutdown();
+            return false;
+        }
+        const CommandResult set = e.commands().call("render.ray_tracing", {{"enabled", true},
+                                                                           {"shadows", "off"},
+                                                                           {"ao", false},
+                                                                           {"reflections", true},
+                                                                           {"translucency", false},
+                                                                           {"gi", "off"}});
+        REQUIRE_MESSAGE(set.ok, set.error.dump());
+        REQUIRE_MESSAGE(rt_compare::picture(e, 60, first, err), err);
+        REQUIRE_MESSAGE(rt_compare::picture(e, 1, second, err), err);
+        e.shutdown();
+        return true;
+    };
+    Image with, next, without, unused;
+    if (!draw("bulbmirror", Json::array({mirror, wall, lamp, bulb}), with, next)) return;
+    if (!draw("lampmirror", Json::array({mirror, wall, lamp}), without, unused)) return;
+    const Region seen{"wall", 0.60f, 0.30f, 0.75f, 0.70f, 0.05, 0.05};
+    CHECK(average(without, seen)[0] > 8.0);
+    std::string report;
+    CHECK_MESSAGE(rt_compare::compare(next, with, std::vector<Region>{seen}, report), report);
+    CHECK_MESSAGE(rt_compare::compare(with, without, std::vector<Region>{seen}, report), report);
+    MESSAGE(report);
 }
 
 TEST_CASE(

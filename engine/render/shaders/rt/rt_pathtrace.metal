@@ -158,24 +158,52 @@ float3 pt_emitter_term(RtShadeInput s, float3 q, float3 ln, bool twoSided) {
     return (s.diffuse / kRtHitPi + d * vis * f) * (ndl * cosl / d2);
 }
 
+// The solid angle density light sampling has for a point of an emitter instance, seen from a vertex whose cells are
+// `found[0..cells)`: the instance is the grid's lights [first, first + count), `cosl` is taken on the side its winding faces,
+// `known` is a light of it whose pick probability `knownPdf` is at hand. 0 when light sampling cannot give that point from
+// that vertex: a one-sided back face, or a light of the instance that no cell of the vertex holds. pt_emitters and the bounce
+// both weigh with this one function, so their two weights add to 1 everywhere, whatever the picks do.
+float pt_emitter_pdf(FA_RT_RES_T res, const thread RtGridFound (&found)[RT_LIGHT_GRID_FOUND], uint cells, float3 to, float cosl,
+                     uint first, uint count, uint known, float knownPdf) {
+    const float d2 = dot(to, to);
+    if (count == 0u || first + count > res.scene->grid.lightCount) return 0.0;  // no grid to read (its upload failed)
+    if ((res.lights[first].flags & 4u) != 0u) cosl = abs(cosl);
+    if (!(d2 > 1.0e-8) || !(cosl > 1.0e-4)) return 0.0;
+    float picked = 0.0;
+    float area = 0.0;
+    for (uint light = first; light < first + count; ++light) {
+        const float p = light == known ? knownPdf : rt_light_grid_pdf(res.entries, found, cells, light);
+        if (!(p > 0.0)) return 0.0;
+        picked += p;
+        area += res.lights[light].axisU.w;
+    }
+    return area > 0.0 ? picked / area * d2 / cosl : 0.0;
+}
+
 // The light of the grid's emitters at a path vertex: one point of one emitter, resampled among 4 of the grid's picks by the
-// light it would give unshadowed, then a ray toward it that must find that surface first (its own textured emission is what
-// counts). With `mis`, weighted against the bounce finding the same point (the two weights of a point add to 1).
-// Never inlined: inlined into the kernel, Apple's GPU compiler made a pipeline whose pictures differed from run to run and were
-// several times noisier, even in a scene where this returns at once (the path tracer case of furnace_render_tests.cpp).
-__attribute__((noinline)) float3 pt_emitters(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
-                   float pSpec, bool mis, float off, RtRayCone cone, thread uint& rng) {
+// light it would give unshadowed, then a ray toward it that must find that instance there first (its own textured emission is
+// what counts). With `mis`, weighted against the bounce finding the same point.
+// Never inlined: inlined into the kernel, Apple's GPU compiler makes a pipeline whose pictures differ from run to run. Measured
+// on the path tracer case of furnace_render_tests.cpp (a scene where this returns at once), 8 runs with and 8 without
+// MTL_SHADER_VALIDATION=1: inlined, 16 different pictures, spread 0.25 to 0.48 (the case allows 0.4); not inlined, the same
+// picture 16 times, spread 0.125.
+__attribute__((noinline)) float3 pt_emitters(instance_acceleration_structure tlas, FA_RT_RES_T res, RtShadeInput s,
+                   const thread RtGridFound (&found)[RT_LIGHT_GRID_FOUND], uint cells, float pSpec, bool mis, float off,
+                   float travelled, RtRayCone cone, thread uint& rng) {
     const RtGridParams grid = res.scene->grid;
     if (grid.lightCount == 0u || grid.triangleCount == 0u) return float3(0.0, 0.0, 0.0);
+    uint emitters = 0u;
+    for (uint c = 0u; c < cells; ++c) emitters += found[c].emitters;
+    if (emitters == 0u) return float3(0.0, 0.0, 0.0);
     float3 chosen = float3(0.0, 0.0, 0.0);
     float3 chosenTerm = float3(0.0, 0.0, 0.0);
     float chosenTarget = 0.0;
-    float chosenArea = 0.0;
-    float chosenFactor = 0.0;
+    float chosenPdf = 0.0;
+    uint chosenLight = 0u;
     float3 chosenNormal = float3(0.0, 1.0, 0.0);
     float weights = 0.0;
     for (uint k = 0u; k < 4u; ++k) {
-        const RtGridPick pick = rt_light_grid_pick(grid, res.cells, res.entries, s.position, rnd(rng));
+        const RtGridPick pick = rt_light_grid_pick_found(res.entries, found, cells, rnd(rng));
         if (pick.light < 0 || !(pick.pdf > 0.0)) continue;
         const RtGridLight light = res.lights[pick.light];
         if (uint(light.colorType.w) != 4u || light.count == 0u) continue;
@@ -206,31 +234,42 @@ __attribute__((noinline)) float3 pt_emitters(instance_acceleration_structure tla
             chosen = q;
             chosenTerm = term;
             chosenTarget = target;
-            chosenArea = 0.5 * twice;
-            chosenFactor = t.v0Area.w / (0.5 * twice);
+            chosenPdf = pick.pdf;
+            chosenLight = uint(pick.light);
             chosenNormal = across / twice;
         }
     }
     if (!(chosenTarget > 0.0)) return float3(0.0, 0.0, 0.0);
     const float3 origin = s.position + s.geomNormal * off;
-    const float3 to = chosen - origin;
-    const float dist = length(to);
+    const float3 toward = chosen - origin;
+    const float dist = length(toward);
     if (!(dist > 1.0e-4)) return float3(0.0, 0.0, 0.0);
-    const float3 l = to / dist;
-    RtSurface seen;
-    if (!rt_trace_surface_mask(tlas, res, hit, origin, l, 0.0, dist * 1.001 + 0.01, kRtMaskSurfaces, cone, seen))
+    // The nearest surface that way, read only when it is the emitter at the point's distance.
+    RtHit h;
+    h.origin = origin;
+    h.dir = toward / dist;
+    bool front;
+    if (!rt_closest_hit_ff(tlas, res, origin, h.dir, 0.0, dist * 1.001 + 0.01, kRtMaskSurfaces, false, cone, h.t, h.record, h.prim,
+                           h.bary, front))
         return float3(0.0, 0.0, 0.0);
-    if (abs(seen.t - dist) > max(0.002 * dist, 0.005)) return float3(0.0, 0.0, 0.0);
+    if (abs(h.t - dist) > max(0.002 * dist, 0.005)) return float3(0.0, 0.0, 0.0);
+    const device RtInstanceRecord& r = res.records[h.record];
+    if (!(r.emissive.w >= 1.0)) return float3(0.0, 0.0, 0.0);
+    const uint first = uint(r.emissive.w) - 1u;
+    const uint count = uint(r.attenuation.w);
+    if (chosenLight < first || chosenLight >= first + count) return float3(0.0, 0.0, 0.0);
     float weight = 1.0;
+    const float3 from = chosen - s.position;
     if (mis) {
-        const float3 from = chosen - s.position;
-        const float d2 = dot(from, from);
-        const float cosl = max(abs(dot(chosenNormal, from)) * rsqrt(d2), 1.0e-4);
-        const float pl = d2 / (cosl * chosenArea);
-        const float pb = pt_bsdf_pdf(s, pSpec, from * rsqrt(d2));
-        weight = pl * pl / (pl * pl + pb * pb);
+        const float pl = pt_emitter_pdf(res, found, cells, from, -dot(chosenNormal, from) * rsqrt(dot(from, from)), first, count,
+                                        chosenLight, chosenPdf);
+        const float pb = pt_bsdf_pdf(s, pSpec, normalize(from));
+        weight = pl > 0.0 ? pl * pl / (pl * pl + pb * pb) : 0.0;
+        if (!(weight > 0.0)) return float3(0.0, 0.0, 0.0);
     }
-    return seen.emissive * chosenTerm * (chosenFactor * weights * 0.25 / chosenTarget * weight);
+    weight *= rt_scene_fog_transmit(*res.scene, s.position, chosen, travelled, travelled + length(from));
+    const RtSurfaceFull f = load_surface(res.records, res.surfaces, res.geometry, res.table, h, cone);
+    return f.emissive * chosenTerm * (weights * 0.25 / chosenTarget * weight);
 }
 #endif
 
@@ -247,6 +286,9 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
 #ifdef FA_RT_SCENE_LIGHT
     float bsdfPdf = 0.0;  // of the direction the path goes in, 0 when only the path finds what it hits (camera, glass)
     float travelled = 0.0;  // the fog distance of the last vertex
+    RtGridFound vertexCells[RT_LIGHT_GRID_FOUND];  // the light grid's cells of the last vertex that took light
+    uint vertexCellCount = 0u;
+    float3 vertexAt = float3(0.0, 0.0, 0.0);
 #endif
     for (uint seg = 0u; seg < kMaxSegments; ++seg) {
         RtSurface s;
@@ -316,8 +358,11 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
         }
 #ifdef FA_RT_SCENE_LIGHT
         float found = 1.0;  // the weight of an emission the bounce found, against pt_emitters sampling it
-        if (bsdfPdf > 0.0 && (r.flags & kRtFlagGridEmitter) != 0u && s.area > 0.0) {
-            const float pl = s.t * s.t / (max(abs(dot(s.geomNormal, dir)), 1.0e-4) * s.area);
+        if (bsdfPdf > 0.0 && (r.flags & kRtFlagGridEmitter) != 0u && r.emissive.w >= 1.0) {
+            const float3 from = s.position - vertexAt;
+            const float cosl = abs(dot(s.geomNormal, from)) * rsqrt(max(dot(from, from), 1.0e-16));
+            const float pl = pt_emitter_pdf(res, vertexCells, vertexCellCount, from, s.faceFront ? cosl : -cosl,
+                                            uint(r.emissive.w) - 1u, uint(r.attenuation.w), 0xffffffffu, 0.0);
             found = bsdfPdf * bsdfPdf / (bsdfPdf * bsdfPdf + pl * pl);
         }
         radiance += throughput * s.emissive * found;
@@ -366,9 +411,20 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
         shade.f0 = f0;
         shade.roughness = roughness;
         shade.ndv = ndv;
-        if ((res.scene->cfg.y & kRtSceneLights) != 0u) {
-            radiance += throughput * rt_scene_direct(tlas, res, hit, shade, s.t, cone.width, rng);
-            radiance += throughput * pt_emitters(tlas, res, hit, shade, pSpec, depth < maxBounces, off, cone, rng);
+        // A scene whose only light is its sun has nothing in the grid: the block is skipped whole (no random number is drawn
+        // in it then, so the picture is the same).
+        const RtGridParams grid = res.scene->grid;
+        const uint sunSlot = res.scene->cfg.w;
+        const uint ownSun = sunSlot > 0u && sunSlot <= grid.directionalCount ? 1u : 0u;
+        const bool inGrid = grid.levelMask != 0u || grid.globalTotal != 0u || grid.directionalCount > ownSun;
+        vertexCellCount = 0u;
+        if ((res.scene->cfg.y & kRtSceneLights) != 0u && inGrid) {
+            vertexAt = s.position;
+            vertexCellCount = rt_light_grid_cells(res.scene->grid, res.cells, vertexAt, vertexCells);
+            radiance += throughput * rt_scene_direct_found(tlas, res, hit, shade, s.t, cone.width, vertexCells, vertexCellCount, rng);
+            if (grid.triangleCount != 0u)
+                radiance += throughput * pt_emitters(tlas, res, shade, vertexCells, vertexCellCount, pSpec, depth < maxBounces, off,
+                                                     travelled, cone, rng);
         }
 #else
         const uint lightCount = useLights ? min(lights.count.x, 8u) : 0u;
@@ -414,7 +470,8 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
             throughput *= diffuseColor / (1.0 - pSpec);
         }
 #ifdef FA_RT_SCENE_LIGHT
-        bsdfPdf = (res.scene->cfg.y & kRtSceneLights) != 0u ? pt_bsdf_pdf(shade, pSpec, normalize(next)) : 0.0;
+        // A direction below the surface itself (a mapped normal) is one light sampling never takes: the path alone finds it.
+        bsdfPdf = (res.scene->cfg.y & kRtSceneLights) != 0u && dot(ng, next) > 0.0 ? pt_bsdf_pdf(shade, pSpec, normalize(next)) : 0.0;
 #endif
         if (depth >= 3u) {
             const float p = clamp(max(throughput.x, max(throughput.y, throughput.z)), 0.05, 0.95);

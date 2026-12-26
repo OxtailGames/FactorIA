@@ -8,6 +8,7 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <tuple>
 
 #include "color_space.h"
 #include "fa/core/log.h"
@@ -835,13 +836,46 @@ void RtScene::record(gpu::CommandList& list) {
 
 void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
     if (glows.empty() || items_.empty()) return;
-    std::vector<std::pair<std::uint64_t, std::uint32_t>> keys;
-    keys.reserve(glows.size());
-    for (const render::GridGlow& g : glows) keys.emplace_back(g.entity, g.part);
-    std::sort(keys.begin(), keys.end());
-    for (Item& it : items_)
-        if (std::binary_search(keys.begin(), keys.end(), std::make_pair(it.entity, it.part)))
-            it.record.flags |= kRtFlagGridEmitter;
+    // The glows by the instance they are of: what a ray that hits it can be told by.
+    using Key = std::tuple<std::uint64_t, std::uint32_t, const void*, std::array<std::uint32_t, 12>>;
+    struct Glow {
+        Key key;
+        std::int32_t light;
+        std::uint64_t serial;
+    };
+    const auto key_of = [](std::uint64_t entity, std::uint32_t part, const void* mesh, const float* rows) {
+        std::array<std::uint32_t, 12> bits{};
+        std::memcpy(bits.data(), rows, sizeof bits);
+        return Key{entity, part, mesh, bits};
+    };
+    std::vector<Glow> marks;
+    marks.reserve(glows.size());
+    for (const render::GridGlow& g : glows) {
+        float rows[12];
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) rows[r * 4 + c] = g.model.at(c, r);
+        marks.push_back({key_of(g.entity, g.part, g.mesh, rows), g.light, g.geometry->serial});
+    }
+    std::sort(marks.begin(), marks.end(),
+              [](const Glow& a, const Glow& b) { return a.key < b.key || (a.key == b.key && a.light < b.light); });
+    for (Item& it : items_) {
+        // Deformed instances are not the shape the grid holds, and a ray adds nothing at a surface it bends through.
+        if (it.skinned || (it.record.flags & kRtFlagRefractive) != 0u) continue;
+        const Key key = key_of(it.entity, it.part, it.mesh, it.instance.transform);
+        const auto from =
+            std::lower_bound(marks.begin(), marks.end(), key, [](const Glow& g, const Key& k) { return g.key < k; });
+        auto to = from;
+        // Its lights have to be a run of the grid, each of other triangles (one left out, or one surface twice: not marked).
+        bool whole = true;
+        for (; to != marks.end() && to->key == key; ++to) {
+            whole = whole && to->light >= 0 && to->light == from->light + std::int32_t(to - from);
+            for (auto other = from; other != to; ++other) whole = whole && other->serial != to->serial;
+        }
+        if (to == from || !whole) continue;
+        it.record.flags |= kRtFlagGridEmitter;
+        it.record.emissive[3] = float(from->light + 1);
+        it.record.attenuation[3] = float(to - from);
+    }
 }
 
 void RtScene::record_frame(gpu::CommandList& list) {

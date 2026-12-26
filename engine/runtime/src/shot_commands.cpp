@@ -1822,11 +1822,10 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "D3D12, Vulkan or "
          "Metal with graphics.backend (renderer.supports(\"raytracing\") says whether this device can). The same "
          "camera, scene, `seed` "
-         "and samples give the same picture on a device. The path tracer has no textures, hard sun shadows and treats "
-         "area lights as "
-         "points (docs/design/ARCHITECTURE_RT_PATHTRACER.md, \"Limits\"). `timeMs` is the wall time of the render and "
-         "is not part of "
-         "the picture.",
+         "and samples give the same picture on a device. The path tracer runs no custom material and its sun shadow is "
+         "hard; with rayTracing.surfaces `flat` it also has no textures and treats area lights as points "
+         "(docs/design/ARCHITECTURE_RT_PATHTRACER.md, \"Limits\"). `timeMs` is the wall time of the render and is not "
+         "part of the picture.",
          parse_schema(R"({"type":"object","properties":{
                "path":{"type":"string","x-fa-path":"write","description":"Output PNG (or .exr, see format), inside the project (needs the writeProject capability; absolute paths need writeAnywhere). Omitted: a temporary PNG under .factoria/screenshots/."},
                "format":{"type":"string","enum":["png","exr"],"description":"png = the picture as shown, 8 bits. exr = OpenEXR half floats of the path-traced light before exposure, tone mapping, grading and the interface; needs `path` ending in .exr and a linear colour space. Default: what the extension of `path` says, else png."},

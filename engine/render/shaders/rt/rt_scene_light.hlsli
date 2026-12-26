@@ -332,19 +332,25 @@ float rt_scene_visible(RtShadeInput s, RtLightSample light, float hitT, float wi
 
 // The light of the grid's lights and the directional ones besides the sun at a hit. With no more lights on the point than
 // shadow rays, every one is taken; else each ray takes one, chosen by what it would give there (resampled among 4 of the grid's
-// picks and the directional ones), which averages to the sum of all of them.
-float3 rt_scene_direct(RtShadeInput s, float hitT, float width, inout uint state) {
+// picks and the directional ones), which averages to the sum of all of them. The grid's emitters are not lights here (a
+// surface's glow reaches a hit through the path tracer alone): neither counted nor evaluated. `found[0..cells)`: the cells of
+// the hit (rt_light_grid_cells).
+float3 rt_scene_direct_found(RtShadeInput s, float hitT, float width, RtGridFound found[RT_LIGHT_GRID_FOUND], uint cells,
+                             inout uint state) {
     const uint directional = min(g_scene.grid.directionalCount, 8u);
     const uint sun = g_scene.cfg.w;  // the sun's index + 1: it has its own term
     const uint others = directional - ((sun > 0u && sun <= directional) ? 1u : 0u);
-    RtGridFound found[RT_LIGHT_GRID_FOUND];
-    const uint cells = rt_light_grid_cells(g_scene.grid, g_gridCells, s.position, found);
     uint total = 0u;
-    for (uint c = 0u; c < cells; ++c) total += found[c].total;
-    if (total == 0u && others == 0u) return float3(0.0, 0.0, 0.0);
+    uint emitters = 0u;
+    for (uint c = 0u; c < cells; ++c) {
+        total += found[c].total;
+        emitters += found[c].emitters;
+    }
+    const uint lamps = total - min(emitters, total);
+    if (lamps == 0u && others == 0u) return float3(0.0, 0.0, 0.0);
     const uint rays = clamp(g_scene.cfg.x, 1u, 4u);
     float3 sum = float3(0.0, 0.0, 0.0);
-    if (total + others <= rays) {
+    if (lamps + others <= rays) {
         for (uint d = 0u; d < directional + total; ++d) {
             uint index = d;
             if (d < directional) {
@@ -357,6 +363,7 @@ float3 rt_scene_direct(RtShadeInput s, float hitT, float width, inout uint state
                     ++c;
                 }
                 index = g_gridEntries[found[c].first + k].light;
+                if (uint(g_gridLights[index].colorType.w) == 4u) continue;  // before its random numbers are drawn
             }
             const float u1 = rt_scene_random(state);
             const float u2 = rt_scene_random(state);
@@ -377,8 +384,8 @@ float3 rt_scene_direct(RtShadeInput s, float hitT, float width, inout uint state
             uint index;
             float share;
             if (k < 4u) {
-                if (total == 0u) continue;
-                const RtGridPick pick = rt_light_grid_pick(g_scene.grid, g_gridCells, g_gridEntries, s.position, rt_scene_random(state));
+                if (lamps == 0u) continue;
+                const RtGridPick pick = rt_light_grid_pick_found(g_gridEntries, found, cells, rt_scene_random(state));
                 if (pick.light < 0 || !(pick.pdf > 0.0)) continue;
                 index = uint(pick.light);
                 share = 0.25 / pick.pdf;
@@ -402,6 +409,12 @@ float3 rt_scene_direct(RtShadeInput s, float hitT, float width, inout uint state
         if (chosenTarget > 0.0) sum += chosen.value * (weights / chosenTarget * rt_scene_visible(s, chosen, hitT, width));
     }
     return sum / float(rays);
+}
+
+float3 rt_scene_direct(RtShadeInput s, float hitT, float width, inout uint state) {
+    RtGridFound found[RT_LIGHT_GRID_FOUND];
+    const uint cells = rt_light_grid_cells(g_scene.grid, g_gridCells, s.position, found);
+    return rt_scene_direct_found(s, hitT, width, found, cells, state);
 }
 
 // ---- the fog ---------------------------------------------------------------------------------------------------------------------------
