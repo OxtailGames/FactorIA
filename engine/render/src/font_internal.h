@@ -18,8 +18,8 @@ namespace fa::render {
 // One font file, parsed twice: stb_truetype rasterizes its glyphs and measures its lines, HarfBuzz maps characters to
 // glyphs and positions them (kerning, ligatures, Arabic joining...). Both use the same glyph indices.
 struct FontFace {
-    std::string key;                       // "builtin", "builtin:pixel" or the project path
-    std::vector<unsigned char> ownedData;  // for project fonts
+    std::string key;                           // "builtin", "builtin:pixel" or the project path
+    std::vector<unsigned char> ownedData;      // for project fonts
     std::shared_ptr<const MappedFile> mapped;  // instead of ownedData: a system font's file
     const unsigned char* data = nullptr;
     std::size_t size = 0;
@@ -82,7 +82,8 @@ std::unique_ptr<FontFace> load_font_face_from_memory(std::vector<unsigned char> 
 FontCheck check_font_bytes(const unsigned char* data, std::size_t size, int offset);
 
 // The same over a mapped file, which the face holds: nothing of the file is copied to the heap.
-std::unique_ptr<FontFace> load_font_face_mapped(std::shared_ptr<const MappedFile> file, const std::string& key, int face);
+std::unique_ptr<FontFace> load_font_face_mapped(std::shared_ptr<const MappedFile> file, const std::string& key,
+                                                int face);
 
 // What check_cff_table found in a 'CFF ' table (font_check_cff.cpp): `problem` is set when stb_truetype's CFF reader would leave the
 // table or assert on it; else `unsafeGlyphs` (one entry per glyph of 'maxp', like FontCheck::unsafeGlyphs) lists the glyphs it has no

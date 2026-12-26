@@ -8,6 +8,7 @@
 //   width, height, dpiScale  the window's framebuffer and its scale
 //   causes            frames since the start by why they ran, "<cause>:<who>" (FrameRecord)
 //   wakes             calls of app_wake() since the start, by who called
+//   input             with FA_EDITOR_PROBE_INPUT, the latency of the events it gave itself (InputProbe::results)
 #pragma once
 
 #include <chrono>
@@ -18,6 +19,7 @@
 
 #include "fa/core/json.h"
 #include "fa/platform/app.h"
+#include "input_probe.h"
 
 namespace fa::editor {
 
@@ -38,6 +40,10 @@ public:
 
     void begin_frame();
     void end_frame(const FrameRecord& record);
+    // Writes the file now, however soon after the last time.
+    void write(const FrameRecord& record);
+    // Null without FA_EDITOR_PROBE_INPUT.
+    InputProbe* input() { return input_.get(); }
 
 private:
     std::string path_;
@@ -45,6 +51,7 @@ private:
     std::int64_t frames_ = 0;
     std::int64_t firstFrameUnixMs_ = 0;
     double frameMsTotal_ = 0.0;
+    std::unique_ptr<InputProbe> input_;
 };
 
 }  // namespace fa::editor

@@ -28,8 +28,8 @@ const toolui::Text& BarText::scene(std::string_view shown, std::string_view edit
         scene_.b = edited;
         scene_.flag = unsaved;
         const char* const mark = unsaved ? " *" : "";
-        scene_.text = toolui::Text::kept(shown == edited ? scene_.a + mark
-                                                         : scene_.a + "  (editing " + scene_.b + mark + ")");
+        scene_.text =
+            toolui::Text::kept(shown == edited ? scene_.a + mark : scene_.a + "  (editing " + scene_.b + mark + ")");
     }
     return scene_.text;
 }

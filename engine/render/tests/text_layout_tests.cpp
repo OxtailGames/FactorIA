@@ -414,7 +414,8 @@ TEST_CASE("text layout: fonts from bytes, files and collections") {
 
 TEST_CASE("ui font: a candidate's files are opened at the first use of a face, not before") {
     namespace fs = std::filesystem;
-    const fs::path kalam = fs::path(FA_RENDER_DATA_DIR) / ".." / ".." / "assets" / "fonts" / "extra" / "Kalam-Regular.ttf";
+    const fs::path kalam =
+        fs::path(FA_RENDER_DATA_DIR) / ".." / ".." / "assets" / "fonts" / "extra" / "Kalam-Regular.ttf";
     const fs::path dir = fa::fs::make_temp_dir("uifont").value();
     const fs::path regular = dir / "regular.ttf", bold = dir / "bold.ttf";
     fs::copy_file(kalam, regular);

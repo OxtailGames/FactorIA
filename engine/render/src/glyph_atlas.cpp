@@ -203,9 +203,9 @@ const UiGlyphAtlas::Glyph* UiGlyphAtlas::glyph(const UiGlyph& g, float size, int
         if (options_.keepPixels) {
             Page& page = pages_[std::size_t(made.page)];
             for (int row = 0; row < made.cellHeight; ++row)
-                std::memcpy(&page.rgba[(std::size_t(made.y + row) * std::size_t(options_.pageSize) +
-                                        std::size_t(made.x)) * 4],
-                            &made.cell[std::size_t(row) * cellRow], cellRow);
+                std::memcpy(
+                    &page.rgba[(std::size_t(made.y + row) * std::size_t(options_.pageSize) + std::size_t(made.x)) * 4],
+                    &made.cell[std::size_t(row) * cellRow], cellRow);
         }
         unwritten_.push_back(key);
         ++rasterized_;

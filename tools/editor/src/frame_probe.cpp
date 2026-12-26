@@ -42,10 +42,14 @@ std::unique_ptr<FrameProbe> FrameProbe::from_env() {
     if (!file || !*file) return nullptr;
     auto probe = std::make_unique<FrameProbe>();
     probe->path_ = file;
+    probe->input_ = InputProbe::from_env();
     return probe;
 }
 
-void FrameProbe::begin_frame() { started_ = std::chrono::steady_clock::now(); }
+void FrameProbe::begin_frame() {
+    started_ = std::chrono::steady_clock::now();
+    if (input_) input_->frame_begins();
+}
 
 void FrameProbe::end_frame(const FrameRecord& record) {
     const auto now = std::chrono::steady_clock::now();
@@ -53,8 +57,13 @@ void FrameProbe::end_frame(const FrameRecord& record) {
     ++frames_;
     const bool first = frames_ == 1;
     if (first) firstFrameUnixMs_ = unix_ms();
+    if (input_) input_->frame_ends();
     if (!first && now - lastWrite_ < std::chrono::milliseconds(400)) return;
-    lastWrite_ = now;
+    write(record);
+}
+
+void FrameProbe::write(const FrameRecord& record) {
+    lastWrite_ = std::chrono::steady_clock::now();
     Json out = Json::object();
     out["firstFrameUnixMs"] = firstFrameUnixMs_;
     out["writtenUnixMs"] = unix_ms();
@@ -65,6 +74,7 @@ void FrameProbe::end_frame(const FrameRecord& record) {
     out["width"] = app_framebuffer_width();
     out["height"] = app_framebuffer_height();
     out["dpiScale"] = std::round(double(app_dpi_scale()) * 100.0) / 100.0;
+    if (input_) out["input"] = input_->results();
     // A measurement that cannot be written is the script's to report (it finds no file).
     (void)fs::write_text(path_, out.dump());
 }

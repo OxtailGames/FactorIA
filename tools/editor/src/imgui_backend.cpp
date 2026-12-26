@@ -371,7 +371,6 @@ void setup(const char* iniFile) {
                        ImGuiBackendFlags_HasMouseCursors;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;  // no docking: the frame places the panels (shell.h)
     io.ConfigWindowsMoveFromTitleBarOnly = true;
-    io.ConfigDockingTransparentPayload = true;
     io.ConfigDragClickToInputText = true;  // the Inspector: a click on a number types a value, a drag changes it
     ImFontConfig cfg;
     cfg.FontDataOwnedByAtlas = false;

@@ -275,7 +275,8 @@ void IconAtlas::queue(Cell cell) {
         const std::size_t row = std::size_t(cell.width) * 4;
         for (int y = 0; y < cell.height; ++y)
             std::copy_n(cell.rgba.begin() + std::ptrdiff_t(std::size_t(y) * row), row,
-                        page_.begin() + std::ptrdiff_t((std::size_t(cell.y + y) * kPageSize + std::size_t(cell.x)) * 4));
+                        page_.begin() +
+                            std::ptrdiff_t((std::size_t(cell.y + y) * kPageSize + std::size_t(cell.x)) * 4));
     }
     pending_.push_back(std::move(cell));
 }

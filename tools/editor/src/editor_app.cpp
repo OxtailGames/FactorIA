@@ -334,6 +334,7 @@ int Editor::run() {
     d.vsync = !autotest_;
     d.highDpi = true;
     probe_ = FrameProbe::from_env();
+    if (probe_ && probe_->input()) wake_in(probe_->input()->start_after(), "probe");
     d.init = [this] { on_init(); };
     d.frame = [this](double dt) { on_frame(dt); };
     d.needs_frame = [this] { return needs_frame(); };
@@ -1837,7 +1838,12 @@ void Editor::on_frame(double dt) {
     }
 
     // The window pass: the editor's UI (ImGui, its own GPU client) draws into it; the game's picture is a texture in the UI.
+    const auto acquireStart = std::chrono::steady_clock::now();
     const GfxSwapchain swapchain = app_gfx_swapchain();
+    if (probe_ && probe_->input()) {
+        const auto waited = std::chrono::steady_clock::now() - acquireStart;
+        probe_->input()->waited(std::chrono::duration<double, std::milli>(waited).count());
+    }
     ui::note_window_swapchain(swapchain);
     // The toolkit paints no background of its own: the window is cleared to it.
     const Color background =
@@ -1852,6 +1858,20 @@ void Editor::on_frame(double dt) {
     bool wantShot = false;
     if (autotest_) autotest_post_frame(wantShot);
     if (probe_) probe_->end_frame(frameRecord_);
+    if (probe_ && probe_->input() && shell_) feed_probe_input(*probe_->input());
+}
+
+// FA_EDITOR_PROBE_INPUT: the next of its events, handled as one of the window's and drawn by a frame of its own.
+void Editor::feed_probe_input(InputProbe& input) {
+    sapp_event ev{};
+    if (input.next(shell_->ui(), ev)) {
+        input.event_begins();
+        on_event(&ev);
+        input.event_ends();
+        app_note_event("input");
+    } else if (input.take_finished()) {
+        probe_->write(frameRecord_);
+    }
 }
 
 // ------------------------------------------------------------------------------------------

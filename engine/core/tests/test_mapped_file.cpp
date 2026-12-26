@@ -15,7 +15,9 @@ TEST_CASE("mapped file: a whole file read only, shared by everyone who holds its
     const stdfs::path dir = fa::fs::make_temp_dir("mapped").value();
     const stdfs::path file = dir / stdfs::path(u8"fuente-ñ.bin");
     const std::string text(100000, 'x');
-    { std::ofstream(file, std::ios::binary) << text; }
+    {
+        std::ofstream(file, std::ios::binary) << text;
+    }
 
     auto first = fa::MappedFile::open(file, text.size());
     if (first) {  // else this platform maps nothing and the caller reads
@@ -32,7 +34,9 @@ TEST_CASE("mapped file: a whole file read only, shared by everyone who holds its
     CHECK(fa::MappedFile::open(file, text.size() - 1) == nullptr);  // larger than the caller takes
     CHECK(fa::MappedFile::open(dir / "missing", 100) == nullptr);
     CHECK(fa::MappedFile::open(dir, 100) == nullptr);
-    { std::ofstream(dir / "empty", std::ios::binary); }
+    {
+        std::ofstream(dir / "empty", std::ios::binary);
+    }
     CHECK(fa::MappedFile::open(dir / "empty", 100) == nullptr);
 
     std::error_code ec;

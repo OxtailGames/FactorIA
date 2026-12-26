@@ -85,8 +85,8 @@ private:
     };
     struct Page {
         std::vector<std::uint8_t> rgba;  // only with keepPixels
-        std::vector<Shelf> shelves;  // top to bottom
-        int used = 0;                // rows taken by shelves
+        std::vector<Shelf> shelves;      // top to bottom
+        int used = 0;                    // rows taken by shelves
         UiTexture texture;
     };
     struct Glyph {

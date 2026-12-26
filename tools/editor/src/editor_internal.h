@@ -286,6 +286,7 @@ public:
     void on_frame(double dt);
     void on_cleanup();
     void on_event(const sapp_event* e);
+    void feed_probe_input(InputProbe& input);
     int run();
 
     // ---------------------------------------------------------------- project / scene
