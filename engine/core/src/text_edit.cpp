@@ -21,12 +21,15 @@ bool is_extender(char32_t c) {
 }
 bool is_regional(char32_t c) { return c >= 0x1F1E6 && c <= 0x1F1FF; }
 
+// Whether `b` belongs to the cluster of `a`, the character before it (two regional indicators apart: they pair up).
+bool glued(char32_t a, char32_t b) {
+    return (a == U'\r' && b == U'\n') || is_extender(b) || a == 0x200D;  // a joiner glues the next character on
+}
+
 // True when a caret may stand before code point `i` (0 and n always).
 bool is_boundary(const U& u, std::size_t i) {
     if (i == 0 || i >= u.size()) return true;
-    if (u[i - 1] == U'\r' && u[i] == U'\n') return false;
-    if (is_extender(u[i])) return false;
-    if (u[i - 1] == 0x200D) return false;  // a joiner glues the next character on
+    if (glued(u[i - 1], u[i])) return false;
     if (is_regional(u[i]) && is_regional(u[i - 1])) {
         std::size_t run = 0;
         for (std::size_t k = i; k > 0 && is_regional(u[k - 1]); --k) ++run;
@@ -78,6 +81,43 @@ std::size_t word_right(const U& u, std::size_t i) {
 
 std::size_t clampi(std::int32_t v, std::size_t n) {
     return std::size_t(std::clamp<std::int64_t>(v, 0, std::int64_t(n)));
+}
+
+// ---- The same rules on UTF-8 bytes: only the characters around a place are decoded ------------------------------------
+
+bool continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+// The start of the character that holds byte `at` (at < size), as reading from the start would cut it.
+std::size_t char_start(std::string_view text, std::size_t at) {
+    for (std::size_t back = 0; back <= 3 && back <= at; ++back) {
+        const std::size_t from = at - back;
+        if (continuation(text[from])) continue;
+        std::size_t end = from;
+        utf8_next(text, end);
+        return end > at ? from : at;
+    }
+    return at;  // a continuation byte that no character owns is one by itself
+}
+std::size_t char_end(std::string_view text, std::size_t at) {
+    utf8_next(text, at);
+    return at;
+}
+char32_t char_at(std::string_view text, std::size_t at) { return utf8_next(text, at); }
+
+bool is_boundary(std::string_view text, std::size_t i) {
+    if (i == 0 || i >= text.size()) return true;
+    const std::size_t before = char_start(text, i - 1);
+    const char32_t a = char_at(text, before), b = char_at(text, i);
+    if (glued(a, b)) return false;
+    if (is_regional(a) && is_regional(b)) {
+        std::size_t run = 1;
+        for (std::size_t k = before; k > 0; ++run) {
+            k = char_start(text, k - 1);
+            if (!is_regional(char_at(text, k))) break;
+        }
+        return run % 2 == 0;
+    }
+    return true;
 }
 
 // Runs `f(u, caret, anchor)` on the decoded text and writes everything back; true when the text changed.
@@ -257,5 +297,69 @@ void set_caret(State& s, std::int32_t index, bool extend) {
     s.caret = snap_to_boundary(s.text, index);
     if (!extend) s.anchor = s.caret;
 }
+
+std::size_t grapheme_start(std::string_view text, std::size_t at) {
+    if (at >= text.size()) return text.size();
+    std::size_t i = char_start(text, at);
+    while (i > 0 && !is_boundary(text, i)) i = char_start(text, i - 1);
+    return i;
+}
+
+std::size_t next_grapheme(std::string_view text, std::size_t at) {
+    if (at >= text.size()) return text.size();
+    std::size_t i = char_end(text, char_start(text, at));
+    while (i < text.size() && !is_boundary(text, i)) i = char_end(text, i);
+    return i;
+}
+
+std::size_t prev_grapheme(std::string_view text, std::size_t at) {
+    at = std::min(at, text.size());
+    if (at == 0) return 0;
+    std::size_t i = char_start(text, at - 1);
+    while (i > 0 && !is_boundary(text, i)) i = char_start(text, i - 1);
+    return i;
+}
+
+std::size_t prev_word(std::string_view text, std::size_t at) {
+    std::size_t i = std::min(at, text.size());
+    while (i > 0) {
+        const std::size_t p = char_start(text, i - 1);
+        if (cls(char_at(text, p)) != Cls::Space) break;
+        i = p;
+    }
+    if (i == 0) return 0;
+    const Cls c = cls(char_at(text, char_start(text, i - 1)));
+    while (i > 0) {
+        const std::size_t p = char_start(text, i - 1);
+        if (cls(char_at(text, p)) != c) break;
+        i = p;
+    }
+    return i;
+}
+
+std::size_t next_word(std::string_view text, std::size_t at) {
+    std::size_t i = at >= text.size() ? text.size() : char_start(text, at);
+    while (i < text.size() && cls(char_at(text, i)) == Cls::Space) i = char_end(text, i);
+    if (i >= text.size()) return text.size();
+    const Cls c = cls(char_at(text, i));
+    while (i < text.size() && cls(char_at(text, i)) == c) i = char_end(text, i);
+    return i;
+}
+
+std::pair<std::size_t, std::size_t> word_range(std::string_view text, std::size_t at) {
+    if (text.empty()) return {0, 0};
+    const std::size_t i = char_start(text, std::min(at, text.size() - 1));
+    const Cls c = cls(char_at(text, i));
+    std::size_t a = i, b = char_end(text, i);
+    while (a > 0) {
+        const std::size_t p = char_start(text, a - 1);
+        if (cls(char_at(text, p)) != c) break;
+        a = p;
+    }
+    while (b < text.size() && cls(char_at(text, b)) == c) b = char_end(text, b);
+    return {a, b};
+}
+
+bool is_word_character(char32_t c) { return cls(c) == Cls::Word; }
 
 }  // namespace fa::text_edit

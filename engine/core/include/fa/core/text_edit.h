@@ -1,6 +1,7 @@
-// The editing model of a single-line TextField as pure functions over (UTF-8 text, caret, anchor): no World, no Input, no
-// clipboard (the caller moves the selection in and out). Positions are CODE POINT indices into the text; the selection is
-// the range between `anchor` and `caret` (equal = none), so a drag or Shift+arrow moves only `caret`.
+// The editing model of a text: the rules of where a caret stops and what a word is (also on bytes, for editors of
+// several lines), and a single-line TextField as pure functions over (UTF-8 text, caret, anchor): no World, no Input, no
+// clipboard (the caller moves the selection in and out). The positions of State are CODE POINT indices into the text; the
+// selection is the range between `anchor` and `caret` (equal = none), so a drag or Shift+arrow moves only `caret`.
 //
 // Graphemes: a caret never stops inside a cluster made of a base character and combining marks (U+0300..036F and the other
 // combining blocks), variation selectors, emoji skin tones, tag characters, zero width joiner sequences (family and flag
@@ -8,9 +9,11 @@
 // covered: Hangul jamo sequences, Indic conjuncts and other extended grapheme rules (they move one code point at a time).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace fa::text_edit {
 
@@ -62,5 +65,17 @@ void select_all(State& s);
 void select_word_at(State& s, std::int32_t index);
 // Puts the caret at `index` (a click, or a drag when `extend`: the anchor stays).
 void set_caret(State& s, std::int32_t index, bool extend);
+
+// The same grapheme and word rules for an editor that keeps its text as bytes, any bytes (an ill formed sequence is one
+// character, as utf8_next reads it). Positions are BYTE offsets; only the characters around a place are decoded, so the
+// cost does not grow with the text.
+std::size_t grapheme_start(std::string_view text, std::size_t at);  // the boundary at or before `at`
+std::size_t next_grapheme(std::string_view text, std::size_t at);   // the boundary after `at`
+std::size_t prev_grapheme(std::string_view text, std::size_t at);   // the boundary before `at`
+std::size_t next_word(std::string_view text, std::size_t at);       // past the spaces, then past one run
+std::size_t prev_word(std::string_view text, std::size_t at);
+// The run of letters and digits, of punctuation or of spaces that byte `at` is in (at the end: the last one).
+std::pair<std::size_t, std::size_t> word_range(std::string_view text, std::size_t at);
+bool is_word_character(char32_t c);  // a letter, a digit or "_"
 
 }  // namespace fa::text_edit

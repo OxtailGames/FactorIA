@@ -337,6 +337,11 @@ void Ui::end_input() {
     io.hasLive = false;
     for (const NodeIndex i : paint_)
         if (nodes_[i].input.live) io.hasLive = true;
+    // A picture made for another size than the node got: it is made again.
+    for (std::size_t i = 0; i < count_; ++i) {
+        const Node& n = nodes_[i];
+        if (n.canvas && n.shown && (n.canvas->width != n.rect.w || n.canvas->height != n.rect.h)) io.again = true;
+    }
     io.caretDrawn = caret_visible();
 }
 
@@ -600,6 +605,22 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             io.pending[id].modifiers = event.modifiers;
             io.doublePress = true;
             note(n, "doubleClick");
+        }
+        if (event.button == PointerButton::Primary && !io.captureContext && n.input.presses) {
+            const bool again = io.pressNode == id && io.now - io.pressTime <= io.settings.doubleClickSeconds &&
+                               distance(p, io.pressPoint) <= io.settings.clickSlop * scale;
+            io.pressCount = again ? io.pressCount % 3 + 1 : 1;
+            io.pressNode = id;
+            io.pressTime = io.now;
+            io.pressPoint = p;
+            const Rect r = last_rect(id);
+            FieldInput press;
+            press.kind = FieldInput::Kind::Press;
+            press.modifiers = event.modifiers;
+            press.presses = io.pressCount;
+            press.at = (p - Vec2{r.x, r.y}) * (1.0f / scale);
+            std::vector<FieldInput>& into = io.pending[id].input;
+            if (into.size() < kMaxFieldInputs) into.push_back(std::move(press));
         }
         return;
     }

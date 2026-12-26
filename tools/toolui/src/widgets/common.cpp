@@ -73,6 +73,7 @@ const KindTable& KindTable::standard() {
         register_menus_kinds(out);
         register_tabs_kinds(out);
         register_feedback_kinds(out);
+        register_text_kinds(out);
         return out;
     }();
     return kStandard;

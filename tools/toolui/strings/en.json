@@ -23,6 +23,27 @@
     "error": {
       "title": "Something here could not be shown",
       "count": { "one": "{count} problem", "other": "{count} problems" }
+    },
+    "text": {
+      "find": "Find",
+      "replaceWith": "Replace with",
+      "next": "Next",
+      "previous": "Previous",
+      "replaceOne": "Replace",
+      "replaceAll": "Replace all",
+      "close": "Close",
+      "matchCase": "Match case",
+      "matchCaseShort": "Aa",
+      "wholeWord": "Whole words only",
+      "wholeWordShort": "Word",
+      "regex": "Regular expression",
+      "regexShort": ".*",
+      "goToLine": "Line number",
+      "notFound": "Not found",
+      "replaced": { "one": "{count} replaced", "other": "{count} replaced" },
+      "changing": "The text kept changing: nothing was changed",
+      "stopped": "This search costs too much: nothing was changed",
+      "tooMany": "Too many matches: nothing was changed"
     }
   }
 }

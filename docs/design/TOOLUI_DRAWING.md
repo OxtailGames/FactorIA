@@ -61,6 +61,8 @@ A widget names a role or a step, never a colour or a number.
 - `ColorRole`: surfaces (`surface`, `sunken`, `raised`, `hover`, `pressed`), lines (`line`, `lineStrong`), text
   (`text`, `textDim`, `textOff`), `selected`, `selectedLine` and `onSelected`, `play` and `onPlay`, `danger`, `ok`,
   `focus`, `shadow`, `checkerA` and `checkerB`.
+- `Theme::syntax`: the colours of code (`keyword`, `string`, `number`, `comment`, `type`, `function`, `punctuation`;
+  plain code is `text`). None is amber, and `theme_problems` asks 3:1 of each on `sunken`.
 - Scales, in logical units (`px(value, scale)` gives whole pixels): fonts 11, 12, 13, 16, 22 (`FontStep`), spacing
   2, 4, 6, 8, 12, 16, 24 (`Space`), radii 0, 3, 5, 8 (`Radius`); `focusWidth`, `iconSize`, `shadowBlur`. `lineWidth` is
   in pixels of the device.
@@ -80,6 +82,7 @@ what the platform reports through `set_system_dark`. `generation()` grows when a
   "base": "dark",
   "name": "Midnight",
   "colors": { "surface": "#101418", "focus": "#d0e0ff" },
+  "syntax": { "keyword": "#c49bd8", "comment": "#8a8e96" },
   "fonts": { "body": 13 },
   "spaces": { "x8": 10 },
   "radii": { "medium": 6 },

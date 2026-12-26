@@ -23,6 +23,27 @@
     "error": {
       "title": "Aquí hay algo que no se ha podido mostrar",
       "count": { "one": "{count} problema", "other": "{count} problemas" }
+    },
+    "text": {
+      "find": "Buscar",
+      "replaceWith": "Sustituir por",
+      "next": "Siguiente",
+      "previous": "Anterior",
+      "replaceOne": "Sustituir",
+      "replaceAll": "Sustituir todo",
+      "close": "Cerrar",
+      "matchCase": "Distinguir mayúsculas",
+      "matchCaseShort": "Aa",
+      "wholeWord": "Solo palabras enteras",
+      "wholeWordShort": "Palabra",
+      "regex": "Expresión regular",
+      "regexShort": ".*",
+      "goToLine": "Número de línea",
+      "notFound": "No se encuentra",
+      "replaced": { "one": "{count} sustituida", "other": "{count} sustituidas" },
+      "changing": "El texto no ha dejado de cambiar: no se ha cambiado nada",
+      "stopped": "Esta búsqueda cuesta demasiado: no se ha cambiado nada",
+      "tooMany": "Demasiadas coincidencias: no se ha cambiado nada"
     }
   }
 }

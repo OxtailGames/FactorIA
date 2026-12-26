@@ -62,10 +62,15 @@ inline constexpr std::size_t kColorRoles = std::size_t(ColorRole::Count);
 std::string_view role_name(ColorRole role);
 std::optional<ColorRole> role_from_name(std::string_view name);
 
+// The colours of code, in the order of SyntaxRole without the plain one (which is Text): "keyword", "string", "number",
+// "comment", "type", "function", "punctuation". None is amber.
+inline constexpr std::size_t kSyntaxColors = 7;
+
 struct Theme {
     std::string name;
     bool dark = true;
     std::array<Color, kColorRoles> colors{};
+    std::array<Color, kSyntaxColors> syntax{};
     std::array<float, std::size_t(FontStep::Count)> fonts{11, 12, 13, 16, 22};
     std::array<float, std::size_t(Space::Count)> spaces{2, 4, 6, 8, 12, 16, 24};
     std::array<float, std::size_t(Radius::Count)> radii{0, 3, 5, 8};
@@ -96,7 +101,7 @@ float contrast_ratio(const Color& a, const Color& b);
 std::vector<std::string> theme_problems(const Theme& theme);
 
 // A theme written as JSON: {"base": "dark"|"light", "name", "colors": {"surface": "#rrggbb" or "#rrggbbaa", ...},
-// "fonts": {"small".."display"}, "spaces": {"x2".."x24"}, "radii": {"none".."large"}, "sizes": {"control", "box",
+// "syntax": {"keyword".."punctuation"}, "fonts": {"small".."display"}, "spaces": {"x2".."x24"}, "radii": {"none".."large"}, "sizes": {"control", "box",
 // "switch", "bar", "grip", "name", "field"}, "lineWidth", "focusWidth", "iconSize", "shadowBlur"}. Everything is optional and comes from the built-in theme of `base` (dark). An unknown key or
 // a bad value is an error that names its JSON pointer and what to write; nothing is half read.
 Result<Theme> theme_from_json(const Json& json);

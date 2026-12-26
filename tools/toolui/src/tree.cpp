@@ -228,6 +228,7 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     n.input = desc.input;
     n.fromData = desc.fromData || declaringData_;
     n.decor = desc.decor;
+    n.canvas = desc.canvas;
     strings_.resolve_into(desc.tooltip, n.tooltip);
     n.selected = desc.selected;
     n.enabled = desc.enabled;

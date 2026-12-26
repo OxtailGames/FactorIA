@@ -17,6 +17,8 @@ constexpr std::array<std::string_view, kColorRoles> kRoleNames = {
     "onPlay",  "danger",  "ok",      "focus",    "shadow",       "checkerA",   "checkerB"};
 static_assert(!kRoleNames.back().empty(), "one name per colour role");
 
+constexpr std::array<std::string_view, kSyntaxColors> kSyntaxNames = {"keyword", "string",   "number",     "comment",
+                                                                      "type",    "function", "punctuation"};
 constexpr std::array<std::string_view, 5> kFontKeys = {"small", "body", "strong", "title", "display"};
 constexpr std::array<std::string_view, 7> kSpaceKeys = {"x2", "x4", "x6", "x8", "x12", "x16", "x24"};
 constexpr std::array<std::string_view, 4> kRadiusKeys = {"none", "small", "medium", "large"};
@@ -27,11 +29,13 @@ struct Rgb {
     float a = 1.0f;
 };
 
-Theme built_in(const char* name, bool dark, const std::array<Rgb, kColorRoles>& colors) {
+Theme built_in(const char* name, bool dark, const std::array<Rgb, kColorRoles>& colors,
+               const std::array<std::uint32_t, kSyntaxColors>& syntax) {
     Theme t;
     t.name = name;
     t.dark = dark;
     for (std::size_t i = 0; i < kColorRoles; ++i) t.colors[i] = Color::hex(colors[i].rgb, colors[i].a);
+    for (std::size_t i = 0; i < kSyntaxColors; ++i) t.syntax[i] = Color::hex(syntax[i], 1.0f);
     return t;
 }
 
@@ -162,7 +166,9 @@ Theme Theme::graphite() {
                       {0xcfd3d9},         // focus
                       {0x000000, 0.45f},  // shadow
                       {0x2a2b2e},         // checkerA
-                      {0x222326}}});      // checkerB
+                      {0x222326}}},       // checkerB
+                    // In the order of the syntax colours.
+                    {0xc49bd8, 0x8fc39a, 0xd99a8f, 0x8a8e96, 0x7fc1c9, 0x8fb4e8, 0xb4b7bd});
 }
 
 Theme Theme::light() {
@@ -187,7 +193,8 @@ Theme Theme::light() {
                       {0x3a3d43},         // focus
                       {0x000000, 0.18f},  // shadow
                       {0xffffff},         // checkerA
-                      {0xe2e3e6}}});      // checkerB
+                      {0xe2e3e6}}},       // checkerB
+                    {0x7a2f9e, 0x1f6b2c, 0x9c3d2c, 0x61666f, 0x0f6570, 0x2456a6, 0x4a4d55});
 }
 
 int px(float logical, float scale) {
@@ -224,15 +231,23 @@ std::vector<std::string> theme_problems(const Theme& theme) {
     }
     need(OnSelected, Selected, 4.5f);
     need(OnPlay, Play, 4.5f);
+    // Code is read on the well of its field.
+    const Color well = over(theme.color(Sunken), theme.color(Surface));
+    for (std::size_t i = 0; i < kSyntaxColors; ++i) {
+        const float have = contrast_ratio(over(theme.syntax[i], well), well);
+        if (have < 3.0f)
+            out.push_back("syntax " + std::string(kSyntaxNames[i]) + " on sunken has contrast " + one_decimal(have) +
+                          ":1 and needs 3.0:1");
+    }
     return out;
 }
 
 Result<Theme> theme_from_json(const Json& json) {
     if (!json.is_object())
         return make_error("the theme is not an object", "write {\"base\": \"dark\", \"colors\": {}}");
-    constexpr std::array<std::string_view, 11> kKeys = {"base",       "name",     "colors",    "fonts",
-                                                        "spaces",     "sizes",    "radii",     "lineWidth",
-                                                        "focusWidth", "iconSize", "shadowBlur"};
+    constexpr std::array<std::string_view, 12> kKeys = {"base",      "name",       "colors",   "syntax",
+                                                        "fonts",     "spaces",     "sizes",    "radii",
+                                                        "lineWidth", "focusWidth", "iconSize", "shadowBlur"};
     for (const auto& [key, value] : json.items())
         if (std::find(kKeys.begin(), kKeys.end(), std::string_view(key)) == kKeys.end())
             return unknown_key("", key, kKeys);
@@ -257,6 +272,16 @@ Result<Theme> theme_from_json(const Json& json) {
             if (!value.is_string() ||
                 !parse_color(value.get_ref<const std::string&>(), theme.colors[std::size_t(*role)]))
                 return make_error("/colors/" + key + ": not a colour", "write \"#rrggbb\" or \"#rrggbbaa\"");
+        }
+    }
+    if (const auto it = json.find("syntax"); it != json.end()) {
+        if (!it->is_object()) return make_error("/syntax: expected an object", "write {\"keyword\": \"#c49bd8\"}");
+        for (const auto& [key, value] : it->items()) {
+            const auto found = std::find(kSyntaxNames.begin(), kSyntaxNames.end(), std::string_view(key));
+            if (found == kSyntaxNames.end()) return unknown_key("/syntax", key, kSyntaxNames);
+            if (!value.is_string() || !parse_color(value.get_ref<const std::string&>(),
+                                                   theme.syntax[std::size_t(found - kSyntaxNames.begin())]))
+                return make_error("/syntax/" + key + ": not a colour", "write \"#rrggbb\" or \"#rrggbbaa\"");
         }
     }
     if (const auto it = json.find("fonts"); it != json.end()) {
@@ -293,6 +318,9 @@ Json theme_to_json(const Theme& theme) {
     Json colors = Json::object();
     for (std::size_t i = 0; i < kColorRoles; ++i) colors[std::string(kRoleNames[i])] = color_text(theme.colors[i]);
     out["colors"] = std::move(colors);
+    Json syntax = Json::object();
+    for (std::size_t i = 0; i < kSyntaxColors; ++i) syntax[std::string(kSyntaxNames[i])] = color_text(theme.syntax[i]);
+    out["syntax"] = std::move(syntax);
     const auto scale = [](const auto& keys, const auto& values) {
         Json o = Json::object();
         for (std::size_t i = 0; i < keys.size(); ++i) o[std::string(keys[i])] = values[i];

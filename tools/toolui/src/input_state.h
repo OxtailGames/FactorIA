@@ -83,6 +83,11 @@ struct InputState {
     double lastClickTime = 0.0;
     Vec2 lastClickAt;
     bool doublePress = false;
+    // The presses in a row on a node that asks for them.
+    std::string pressNode;
+    int pressCount = 0;
+    double pressTime = 0.0;
+    Vec2 pressPoint;
     std::string foreignHover;
 
     // ---- The keyboard -----------------------------------------------------------------------------------------------

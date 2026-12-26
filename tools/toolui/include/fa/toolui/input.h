@@ -220,6 +220,7 @@ struct Interaction {
     bool motion = false;         // needs a build on every move of the pointer over it
     bool passThrough = false;    // the pointer goes through it and all it holds (a tooltip)
     bool live = false;           // its picture changes every frame (a running game view)
+    bool presses = false;        // gets every press of the main button as it happens (FieldInput::Kind::Press)
     bool modal = false;          // keeps the pointer and the keyboard in while it is shown
     bool shortcutScope = false;  // the shortcuts inside it work while the focus is inside it
     Dismiss dismiss = Dismiss::None;
@@ -231,14 +232,17 @@ struct Interaction {
     Shortcut shortcut;  // presses the node from the keyboard
 };
 
-// One key or piece of text that reached a node, in the order it arrived.
+// One key or piece of text that reached a node, in the order it arrived. Press: a press of the main button on a node
+// that asks for it (Interaction::presses).
 struct FieldInput {
-    enum class Kind : std::uint8_t { Key, Text, Commit };
+    enum class Kind : std::uint8_t { Key, Text, Commit, Press };
     Kind kind = Kind::Key;
     UiKey key = UiKey::None;
     std::uint8_t modifiers = 0;
     bool repeat = false;
     std::string text;
+    int presses = 0;  // of a Press: 1, 2 (a double one), 3, in the same place and close together
+    Vec2 at;          // of a Press: logical units from the node's top left, where it was on screen
 };
 
 // What happened to a node since the last build, and how it is now.
