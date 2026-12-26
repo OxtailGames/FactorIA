@@ -350,7 +350,7 @@ void Editor::at_section_I2(AtScript& at) {
                 aiConfig_ = ai::default_config();
                 aiConfig_.assets["image"] = ai::AssetRoute{"fake", "", ""};
             }
-            image_.providerChecked = ~std::uint64_t(0);
+            image_.providerAt = -100.0;
             showImage_ = true;
             ImageModel& m = *image_.model;
             image_.layersBefore = int(m.layer_rows().size());
@@ -439,7 +439,7 @@ void Editor::at_section_I2(AtScript& at) {
             std::lock_guard<std::mutex> lock(aiMu_);
             if (atSavedConfig_) aiConfig_ = std::move(*atSavedConfig_);
             atSavedConfig_.reset();
-            image_.providerChecked = ~std::uint64_t(0);
+            image_.providerAt = -100.0;
             showImage_ = false;
         });
     }

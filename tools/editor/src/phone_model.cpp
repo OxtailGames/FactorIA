@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "fa/core/log.h"
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -23,6 +24,7 @@ bool PhoneSession::stop() {
 }
 
 void PhoneSession::run(bool wasStart, ServeWebOptions options) {
+    const AppWakeOnExit wake("phone");
     Done done;
     done.wasStart = wasStart;
     if (wasStart) {

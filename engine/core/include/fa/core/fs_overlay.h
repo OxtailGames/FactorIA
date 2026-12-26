@@ -24,6 +24,8 @@ Result<void> overlay_put(std::string_view path, std::vector<std::uint8_t> bytes)
 Result<void> overlay_remove(std::string_view path);
 // Forgets everything: readers see what is below again.
 void overlay_clear();
+// True while a file (or a removal) is held in memory over the disk: the disk alone does not say what the project is then.
+bool overlay_active();
 
 struct OverlayFile {
     std::string path;

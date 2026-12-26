@@ -47,6 +47,7 @@
 #include "dressup_ui.h"
 #include "editor_camera_ui.h"
 #include "fa/core/fs.h"
+#include "fa/core/file_watch.h"
 #include "fa/core/image.h"
 #include "fa/core/log.h"
 #include "fa/core/process.h"
@@ -185,6 +186,9 @@ struct Toast {
     std::string text;
     int level = 0;  // 0 info, 1 warn, 2 error
     double expires = 0;
+    double seconds =
+        0;  // how long it stays, counted from the first frame that shows it (a long operation may come first)
+    bool shown = false;
     std::string actionLabel;       // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
@@ -1951,7 +1955,6 @@ public:
     std::uint64_t skippedTurns_ = 0;  // app_skipped_turns() at the last frame
     std::uint64_t uiFrame_ = 0;
     int scriptErrors_ = 0;
-    double scriptErrorsPolled_ = -10;
     std::string iniPath_;
     bool resetLayout_ = false;
     bool layoutBuilt_ = false;
@@ -1981,18 +1984,46 @@ public:
     // game is not playing (Renderer::set_fx_clock); the world clock, the scene and the undo history are not touched.
     bool animateFx_ = true;
     // Draw only when needed (frame_policy.h; View menu, kept in the layout file). The platform loop asks needs_frame before
-    // each turn; a panel that moves by itself says so while it is built (keep_animating, wake_in), for that frame only.
+    // each turn; a panel that moves by itself says so while it is built (keep_animating, for that frame only), and one
+    // that wants a frame later asks for it (wake_in: the time is kept until it comes, see WakeList).
     bool drawOnDemand_ = true;
     FrameRequest needs_frame();
+    const char* running_job();     // the work on another thread the editor follows now (null = none)
     bool draws_on_demand() const;  // the switch (in the autotest: only its own section)
     void keep_animating() { animating_ = true; }
-    void wake_in(double seconds) { wakeIn_ = wakeIn_ < 0.0 || seconds < wakeIn_ ? seconds : wakeIn_; }
+    void wake_in(double seconds, const char* owner = "panel") {
+        if (seconds >= 0.0) wakes_.ask(owner, time_ + seconds);
+    }
+    void cancel_wake(const char* owner) { wakes_.cancel(owner); }
+    // What only shows something moving (marching ants, a clip or particle preview) does so while the window has the
+    // focus and shows.
+    double clock_now() const;  // time_ (the last frame's start) plus the real time since
+    bool in_view() const;
+    int logSink_ = 0;  // wakes the loop for a line another thread logs (the Console shows it)
+    void keep_previewing() {
+        if (in_view()) animating_ = true;
+    }
+    void preview_in(double seconds) {
+        if (in_view()) wake_in(seconds, "preview");
+    }
+    // A panel that shows files asks this before it looks at them: true when the project's watcher saw a change or the
+    // window got the focus back since its last look, or `seconds` passed and a frame runs anyway. Without a watcher (the
+    // autotest) a frame is asked for every `seconds`. `at`: Editor::time_ of the last look (-100: now), `seen`: the
+    // revision it saw then.
+    bool files_due(double& at, std::uint64_t& seen, double seconds);
+    std::uint64_t files_revision() const;  // the engine's, and it also moves when the focus returns
     bool animating_ = false;
-    double wakeIn_ = -1.0;
+    WakeList wakes_;  // on time_'s clock
+    bool focused_ = true;
+    std::uint64_t focusReturns_ = 0;
+    std::uint64_t echoSeen_ = 0;  // files_revision() the last frame saw
+    double echoAt_ = -1.0;        // one more frame then, for what a panel keeps for a second or two (< 0: none)
+    bool jobRan_ = false;         // needs_frame saw a job running last time: one more frame takes its result
+    std::chrono::steady_clock::time_point typedAt_{};  // the last key: the caret stops blinking a while after it
     std::chrono::steady_clock::time_point lastFrameAt_{};
-    double interface_dt(double dt);  // the interface's clock runs in real time across the turns without a frame
-    void note_motion();              // after the engine's frame: what in the picture moves by itself
-    std::uint32_t pathSamples_ = 0;  // the path tracer's samples at the last frame: it goes on while they grow
+    FrameStep next_frame_step(double dt);  // frame_step() with the wall time since the last frame
+    void note_motion();                    // after the engine's frame: what in the picture moves by itself
+    std::uint32_t pathSamples_ = 0;        // the path tracer's samples at the last frame: it goes on while they grow
     DebugView
     viewport_view_shown();  // what the corner label names: the chosen view while editing, else the renderer's own (render.debug_view)
     // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap panel's "Show probes"): the probes of each group as they are now, by entity id
@@ -2175,7 +2206,8 @@ public:
     std::unique_ptr<UpdateWatch> diskWatchOwn_;  // the autotest's watch over a fake program; null = this process's own
     UpdateWatch& disk_watch() { return diskWatchOwn_ ? *diskWatchOwn_ : process_update_watch(); }
     double diskPolled_ = -100;
-    bool diskPollNow_ = false;   // the window just got focus
+    std::unique_ptr<FileWatcher> diskFile_;  // the installed program, so that a new one is seen without a timer
+    bool diskPollNow_ = false;               // the window just got focus
     bool diskSettling_ = false;  // the file changed and was not seen twice alike yet: look again in a second
     FileStamp diskDismissed_;    // the file Not now was said to: the notice stays quiet until the file changes again
     bool diskDismissedSet_ = false;
@@ -2196,7 +2228,8 @@ public:
         int addKind = 0, editKind = 0;
         bool tidyModel = false;
         bool focusEdit = false;
-        double lastCheck = 0.0, highlightUntil = 0.0;
+        double lastCheck = -100.0, highlightUntil = 0.0;
+        std::uint64_t seen = 0;
         std::string openKind;  // a group that must be open this frame (a link jumped into it)
     } aiMemoryUi_;
 
@@ -2271,6 +2304,7 @@ public:
     ExportSettings exportSettings_;
     std::vector<ExportStatus> exportStatus_;  // one per export_targets() entry, refreshed every few seconds while shown
     double exportChecked_ = -100;
+    std::uint64_t exportSeen_ = 0;
     ExportJob exportJob_;
     std::optional<ExportOutcome> exportLast_;  // the last export's report (or error), shown under the buttons
     ProjectExportSettings exportSaved_;  // what factoria.json says now (the Android row's format), read with the rows
@@ -2303,11 +2337,13 @@ public:
     int platformBgMode_ = -1;      // Android adaptive background: -1 = by its value, 0 colour, 1 image
     std::string platformMessage_;  // what the last Save said when it failed
     double platformPolled_ = -10;
+    std::uint64_t platformSeen_ = 0;
     IconChecks iconChecks_;  // the icon files the window shows, checked when they change
     struct IconPreview {
         TextureEntry tex;
         std::int64_t mtime = -2;
         double checkedAt = -1e9;
+        std::uint64_t seen = 0;
     };
     std::map<std::string, IconPreview> iconPreviews_;          // the pictures the window shows (icon_preview)
     bool keystoreOpen_ = false, keystoreOpenRequest_ = false;  // the Create keystore... popup
@@ -2463,6 +2499,7 @@ public:
         std::string error;  // material.info failed (the file is unreadable or invalid)
         std::int64_t mtime = -2;
         double checkedAt = -1e9;
+        std::uint64_t seen = 0;
     };
     std::map<std::string, MaterialInfoEntry> materialInfo_;               // by material path
     const MaterialInfoEntry& material_info_for(const std::string& path);  // material.info of a material, cached
@@ -2517,6 +2554,7 @@ public:
     bool feedbackRecheck_ =
         false;  // read once more next poll: a write right after the read may have kept the same time
     double feedbackPolled_ = -10;
+    std::uint64_t feedbackSeen_ = 0;
     int fbStatus_ = 0, fbCategory_ = 0, fbSeverity_ = 0;
     std::string fbSelected_;
     // The closed entries (fixed, won't fix, duplicate, rejected) live in ENGINE_FEEDBACK.archive.json: the panel reads it too, shows
@@ -2564,6 +2602,7 @@ public:
     void feedback_apply_retrospective();  // every frame: takes the answer of the thread, if there is one
 
     // AI
+    FrameRecord frameRecord_;
     std::unique_ptr<FrameProbe> probe_;  // FA_EDITOR_PROBE (scripts/editor-baseline)
     MainThreadQueue queue_;
     std::mutex aiMu_;
@@ -2729,13 +2768,16 @@ public:
             std::map<std::string, std::string>
                 status;  // by "kind:source:name": why it cannot load ("" = ready), refreshed every second
             double statusAt = -10;
+            std::uint64_t statusSeen = 0;
             Json hooksReport;  // ai::hooks_report as saved + the runs of this process, refreshed every second
             double hooksAt = -10;
+            std::uint64_t hooksSeen = 0;
             std::vector<ai::SkillInfo>
                 skills;  // every skill the Skills list shows (ai::scan_skills of the working copy), refreshed with `status`
             ai::Savers savers;  // the token savers' switches, the working copy (ai.json "savers")
             Json saversReport;  // ai::savers_report: this project's counts and the proposals, refreshed every second
             double saversAt = -10;
+            std::uint64_t saversSeen = 0;
             std::string saversMessage;  // what the last accept / decline did
         } ext;
     } aiSettings_;

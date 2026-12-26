@@ -22,7 +22,8 @@ struct ModelerUi {
     std::unique_ptr<ModelerModel> model;
     std::string openError;  // why the file the user asked for could not be opened
     bool focused = false;
-    std::uint64_t lastPoll = 0;
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
 
     // ---- what is picked
     std::string selected;       // the pointer of the node picked in the tree ("" = none)
@@ -140,7 +141,8 @@ struct ModelerUi {
     // Whether the .glb and the .lod1.glb the compare buttons name exist: looked up when the .glb path changes and every 30 frames
     // after, not on every frame (a file system call each).
     std::string compareButtonsFor;
-    std::uint64_t compareButtonsFrame = 0;
+    double compareButtonsAt = -100.0;  // files_due
+    std::uint64_t compareButtonsSeen = 0;
     bool haveCompareGlb = false, haveCompareLod = false;
     Texture panePic[2];                      // before, after: the pictures of the two panes
     std::uint64_t paneRenders[2] = {0, 0};   // pictures made so far, by pane (the autotest waits for them to change)

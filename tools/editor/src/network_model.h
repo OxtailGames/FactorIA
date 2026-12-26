@@ -110,13 +110,16 @@ private:
 class NetworkFeed {
 public:
     static constexpr double kEvery = 0.5;
-    static constexpr double kTimeout = 15.0;  // then the call is cancelled and asked again
+    static constexpr double kTimeout = 15.0;    // then the call is cancelled and asked again
+    static constexpr double kAnswerPoll = 0.1;  // how soon an answer that is waited for is looked for
 
     // Sends one command without arguments; the call may be done already (this editor's own engine).
     using Ask = std::function<std::shared_ptr<DeviceCall>(const std::string& command)>;
 
     // `seconds` as in NetworkModel::add.
     void tick(double seconds, const Ask& ask, NetworkModel& model);
+    // Seconds from `seconds` until tick() has something to do: the next look for an answer, or the next question.
+    double until_next(double seconds) const;
     // Forgets a call that is waited for (another source is chosen).
     void reset();
     // Why the last reading failed ("" when it did not).

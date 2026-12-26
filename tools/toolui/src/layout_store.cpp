@@ -324,7 +324,7 @@ LayoutLoad LayoutStore::load(const std::filesystem::path& imguiIni) {
         return out;
     }
     layout_.adopt(std::move(data.value().windows), panels_);
-    layout_.fold_windows(panels_);
+    if (!keepWindows_) layout_.fold_windows(panels_);
     named_ = std::move(data.value().named);
     settings_ = std::move(data.value().settings);
     written_ = seen_ = stamp();
@@ -451,7 +451,7 @@ bool LayoutStore::apply(std::string_view name) {
         if (layout.name != name) continue;
         DockLayout next;
         next.adopt(layout.windows, panels_);
-        next.fold_windows(panels_);
+        if (!keepWindows_) next.fold_windows(panels_);
         layout_.replace(panels_, std::move(next));
         return true;
     }

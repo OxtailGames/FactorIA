@@ -10,6 +10,8 @@ widgets are [TOOLUI.md](TOOLUI.md) and [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md).
 | `fa/toolui/layout_store.h` | the layout file |
 | `fa/toolui/widgets/dock.h` | the dock drawn and used |
 
+Groups can also stand in [windows of the system](TOOLUI_WINDOWS.md) of their own.
+
 ```cpp
 PanelRegistry panels;
 PanelDef scene{.id = "viewport", .name = "panel.viewport"_k, .icon = Icon::Image, .place = DockPlace::Centre};
@@ -54,7 +56,8 @@ panel is, so a scroll, a selection or an open section moves with it.
 - **Drag a tab**: a thin frame shows where it would stand. In the middle of a group or on its tabs it joins it (on the
   tabs, at that place); near a side of a group it splits it; at the left, right or bottom edge of the dock it takes the
   whole side. Escape leaves it where it was. A panel shown alone goes back among the others as soon as its tab is taken.
-- **Twice on a tab**: that panel alone over the whole dock, and back. It is not saved.
+- **Twice on a tab**: that panel alone over the whole dock of its window, and back. Each window has its own, and only
+  what happens in that window takes it away. It is not saved.
 - **Close**: the X of the tab, the middle button or Delete. The centre's own panel has none. If the keyboard was in
   what closed (a press on a tab takes it there), it goes to the panel now in front of that group or of one beside it.
 - **Splitters**: dragged, or moved with the arrows, Home and End; twice on one, the two beside it go back to the sizes
@@ -97,6 +100,6 @@ named layouts (`save_as`, `apply`, `remove`; `reset` is the default again) and t
 
 Limits: 256 panels open, 64 groups, 16 levels of splits, 8 windows, a file of 1 MiB, 32 named layouts.
 
-A layout holds a list of windows, each with its monitor, rectangle and scale, so that a group can stand in another
-window of the system. The toolkit opens none yet: `dock()` draws the first, and the groups of others are folded into
-it when a file is loaded.
+A layout holds a list of windows, each with its monitor, rectangle, scale and tree of its own. `dock()` draws the one of
+`DockProps::window`. A host that opens [windows of the system](TOOLUI_WINDOWS.md) calls `keep_windows()` before `load()`;
+without it the groups of the others are folded into the first when a file is loaded or a named layout applied.

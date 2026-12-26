@@ -16,6 +16,8 @@
 
 namespace fa {
 
+const char* LoopWaker::owner() const { return owner_.load(); }
+
 namespace {
 #if !defined(__EMSCRIPTEN__)
 // Whole milliseconds, rounded up (a deadline is never waited short of), for up to a day; < 0: no limit.
@@ -34,7 +36,8 @@ LoopWaker::~LoopWaker() {
     if (event_) CloseHandle(static_cast<HANDLE>(event_));
 }
 
-bool LoopWaker::wake() {
+bool LoopWaker::wake(const char* owner) {
+    if (!pending_.load()) owner_.store(owner);
     if (pending_.exchange(true)) return false;
     if (event_) SetEvent(static_cast<HANDLE>(event_));
     return true;
@@ -56,7 +59,10 @@ void LoopWaker::wait(double seconds, int inputFd) {
 
 LoopWaker::LoopWaker() = default;
 LoopWaker::~LoopWaker() = default;
-bool LoopWaker::wake() { return !pending_.exchange(true); }
+bool LoopWaker::wake(const char* owner) {
+    if (!pending_.load()) owner_.store(owner);
+    return !pending_.exchange(true);
+}
 bool LoopWaker::take() { return pending_.exchange(false); }
 void LoopWaker::wait(double, int) {}
 
@@ -78,7 +84,8 @@ LoopWaker::~LoopWaker() {
         if (fd >= 0) close(fd);
 }
 
-bool LoopWaker::wake() {
+bool LoopWaker::wake(const char* owner) {
+    if (!pending_.load()) owner_.store(owner);
     if (pending_.exchange(true)) return false;
     const char byte = 1;
     // A full pipe already wakes the loop, so a write that does not fit is not an error.
@@ -106,8 +113,8 @@ void LoopWaker::wait(double seconds, int inputFd) {
 #endif
 
 LoopWaker& app_loop_waker() {
-    static LoopWaker waker;
-    return waker;
+    static auto* waker = new LoopWaker();  // never destroyed: a detached thread may wake while the process exits
+    return *waker;
 }
 
 }  // namespace fa

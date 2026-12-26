@@ -1045,6 +1045,18 @@ void Editor::at_section_E4(AtScript& at) {
             at_check(any_entry("FB-0002").value("status", std::string()) == "open",
                      "an entry the developers said nothing about stays open");
         });
+        // ---- a queue that failed is tried again with the file unchanged: the retry reads the entries again
+        wait_until([this, x] { return share_.docStamp == fs::host_modified_time(x->path) && !share_.docRecheck; });
+        step(1, [this] {
+            share_.entryCount = -1;
+            share_.queueRetryAt = time_;
+        });
+        wait_until([this] { return share_.queueRetryAt == 0 && share_.entryCount >= 0; });
+        step(1, [this] {
+            at_check(share_.entryCount > 0,
+                     "a retry that is due reads the entries again although the file is the same (" +
+                         std::to_string(share_.entryCount) + ")");
+        });
         // ---- leave the editor as the other sections expect it
         step(2, [this, x] {
             (void)set_share_mode(share_env(), ShareMode::Never);

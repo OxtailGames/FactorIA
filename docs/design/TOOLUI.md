@@ -13,8 +13,10 @@ opens no window and reads no clock.
 - [What opens over the window](TOOLUI_OVERLAYS.md): menus, drop-downs, tooltips and dialogs.
 - [Docked panels](TOOLUI_DOCK.md): tabs, splitters, dragging a panel elsewhere and the layout file.
 - [Colours, gradients and plots](TOOLUI_PICKERS.md): the colour picker, the gradient editor and the plots.
+- [Windows of the system](TOOLUI_WINDOWS.md): panels in a window of their own, what a host does for it and its limits.
 - [Drawing, theme and icons](TOOLUI_DRAWING.md): the shapes, texts and icons a node is painted with, and the theme.
 - [Texts of several lines](TOOLUI_TEXT.md): the code editor and the text area, their editing core and their limits.
+- [Canvas, node graph and timeline](TOOLUI_CANVAS.md): the surfaces that pan and zoom, and what is built on them.
 - [Baseline numbers of the editor's window](TOOLUI_BASELINE.md): what the window costs (start, idle processor time,
   memory, size), how it is measured, and the numbers before and after draw on demand.
 
@@ -106,7 +108,8 @@ Past the node or text limit, one error says so and the rest is dropped.
 
 ## Layout
 
-Rows and columns, scroll areas and overlays; there are no free positions. A `Layout` holds:
+Rows and columns, scroll areas and overlays; the one free position is a node placed over a canvas
+([TOOLUI_CANVAS.md](TOOLUI_CANVAS.md), "Placed nodes"). A `Layout` holds:
 
 - `width`, `height`, `minWidth`, `minHeight`, `maxWidth`, `maxHeight` in **logical units** (`kAuto`: not set). A
   minimum wins over a maximum.
@@ -300,6 +303,24 @@ it).
 
 A popup or a menu (an overlay with `dismiss`) open over the foreign owner closes first: `Escape` closes the top-most one
 and the host does not get that key, its repeats or its release. With none open `Escape` is the owner's.
+
+### Windows beside sokol_app
+
+`sokol_app` makes one window and runs the loop. More windows ([TOOLUI_WINDOWS.md](TOOLUI_WINDOWS.md)) are made by
+`engine/platform` beside it (`external/` is not edited), so what it does with the system's messages decides how:
+
+- **macOS.** It runs `[NSApp run]`, so AppKit delivers the events of every `NSWindow` to its own views: another window
+  works as in any program. Its application delegate ends the program when the last window closes and its window
+  delegate turns a close of its own window into the quit request, so the others are closed when that one closes. A local
+  monitor hands a key released with Command to the key window, whichever it is. It makes no menu bar, so there is no
+  system shortcut to quit or hide.
+- **Windows.** Its loop takes the messages of the whole thread (`PeekMessageW` with no window) and dispatches them, so a
+  window of another class made on that thread gets its own procedure called. That class must not be `SOKOLAPP`, and its
+  procedure must not post a quit message. Its procedure captures the pointer while a button is held; ours does the
+  same. The modal loop of a move or resize keeps frames coming only for its own window (a timer on it).
+- **X11.** Its loop takes every event of its display with `XNextEvent` and reads it by type, without asking which window
+  it is for: a second window on the same display would be taken for the first, and its close button would quit. Tool
+  windows there need a connection of their own to the X server; there are none yet.
 
 ## Draw on demand
 

@@ -102,6 +102,13 @@ struct UiError {
 };
 
 // What a node is declared with.
+// A node of its own place and size of things: not in the flow of its parent, at `at` pixels from its parent's top left, as
+// large as it asks to be, with every size in it (and in what it holds, overlays apart) times `zoom`. What a canvas holds.
+struct Placed {
+    Vec2 at;
+    float zoom = 1.0f;
+};
+
 struct NodeDesc {
     std::string_view kind = "box";
     Role role = Role::None;
@@ -123,6 +130,7 @@ struct NodeDesc {
     bool fromData = false;  // what happens to it also comes out as Ui::take_events() (build_from_data sets it)
     // What it draws by itself, over its shape. end() asks for one more build when the node got another size than it.
     std::shared_ptr<const Canvas> canvas;
+    std::optional<Placed> placed;
 };
 
 // A node of the last build, in the order of the declarations (a parent before its children).
@@ -158,6 +166,8 @@ struct Node {
     std::shared_ptr<const render::UiTextLayout> textLayout;  // the text at the width it got
     float textShift = 0.0f;                                  // pixels a text with a caret is moved left to show it
     std::shared_ptr<const Canvas> canvas;                    // NodeDesc::canvas
+    std::optional<Vec2> placedAt;                            // NodeDesc::placed
+    float zoom = 1.0f;                                       // what its sizes are multiplied by, on top of the scale
 
     NodeIndex parent = kNoNode, firstChild = kNoNode, nextSibling = kNoNode;
     int depth = 0;
@@ -182,6 +192,27 @@ struct NoRow {
     std::string why, suggestion;
 };
 using RowCheck = std::function<std::optional<NoRow>(std::string_view key)>;
+
+// Something a node shows without being a node (an item of a canvas): what the registry lists and presses.
+struct NodeItem {
+    std::string id;  // the whole id: the node's, "/" and the item's own part
+    Role role = Role::ListItem;
+    std::string name;
+    Rect rect;  // pixels of the framebuffer, where it is or would be: it need not be inside the node
+    bool selected = false, enabled = true;
+    Json value;
+};
+
+// The items of a node, asked for only when somebody wants them (the registry): a build pays nothing for them.
+class NodeItems {
+public:
+    virtual ~NodeItems() = default;
+    // All of them, in the order they are painted.
+    virtual void items(std::vector<NodeItem>& out) const = 0;
+    virtual std::optional<NodeItem> item(std::string_view id) const = 0;
+    // The id of the one a press at this pixel of the framebuffer would act on, "" for none.
+    virtual std::string at(Vec2 point) const = 0;
+};
 
 struct LayoutScratch;  // layout.cpp
 struct InputState;     // input_state.h
@@ -262,7 +293,8 @@ public:
     const std::string& window() const { return window_; }
     const Strings& strings() const { return strings_; }
     const Theme& theme() const { return theme_; }  // of the build
-    float scale() const { return scale_; }
+    // Pixels per logical unit: of the window, and in a build, inside a placed node, times its zoom.
+    float scale() const { return stack_.empty() ? scale_ : scale_ * nodes_[stack_.back().node].zoom; }
     const DrawSize& frame_size() const { return frame_; }  // of the build, pixels
     std::uint64_t builds() const { return build_; }
     bool building() const { return building_; }
@@ -311,6 +343,9 @@ public:
     // keep() of `id` and of every id under it that has something remembered now: for what leaves the screen and comes
     // back as it was.
     void keep_within(std::string_view id);
+    // What `id` and every id under it remember is dropped, as if they had never been declared, kept or not; nothing
+    // declared in this build is touched. For what has a newer copy somewhere else.
+    void forget_within(std::string_view id);
     bool has_state(std::string_view id) const { return retained_.find(id) != retained_.end(); }
     void set_forget_after(int after) { forgetAfter_ = after < 1 ? 1 : after; }
     std::size_t retained() const { return retained_.size(); }
@@ -339,6 +374,9 @@ public:
     // ---- Input (input.cpp) ----------------------------------------------------------------------------------------------
     // Routes one event on the nodes of the last build. Not between begin() and end().
     InputResult feed(const InputEvent& event);
+    // A key pressed in another window of the same program (tool_windows.h): only the shortcuts that belong to no panel,
+    // and nothing while a modal is up here. True: one was pressed.
+    bool press_shortcut(const InputEvent& event);
     void set_input_settings(const InputSettings& settings);
     const InputSettings& input_settings() const;
     // What happened to a node since the last build (read it while declaring the window), and how it is now.
@@ -352,6 +390,8 @@ public:
     NodeIndex target_at(float x, float y) const;
     NodeIndex node_at(float x, float y) const;  // the top-most node painted there, whether it acts or not
     bool pointer_down() const;                  // a button is held
+    // Space is held outside a text field: with the pointer over a node that is panned, the main button pans it.
+    bool space_held() const;
     // The number of the last movement of the pointer, 0 once a key or a text came after it: a list follows the pointer
     // only after a movement made since it opened, so that a mouse that rests on it takes nothing from the keyboard.
     std::uint64_t pointer_stirred() const;
@@ -408,6 +448,12 @@ public:
     // The pointer, pixels of the framebuffer; none while it is outside the window.
     std::optional<Vec2> pointer() const;
 
+    // ---- What a node holds that is not a node (registry.cpp) --------------------------------------------------------------
+    // From the build: the items of the node `id`. The registry lists them after it, as children of it.
+    void set_items(std::string_view id, std::shared_ptr<const NodeItems> items);
+    // Of the last build; null when the node has none.
+    const NodeItems* items(std::string_view id) const;
+
     // ---- When to build and draw (frame.cpp) -------------------------------------------------------------------------------
     // What the window shows has changed: build it again. Any thread; calls the wake-up callback.
     void invalidate();
@@ -461,6 +507,7 @@ private:
         bool keep = false;
         bool fromData = false, foreign = false, secret = false;
         Rect lastRect;
+        float lastZoom = 1.0f;   // Node::zoom
         Vec2 scroll;             // logical
         float textShift = 0.0f;  // of a text with a caret, pixels
         PlacedText placed;
@@ -494,6 +541,7 @@ private:
     void place_error(std::string_view key, const std::string& message);
     void lay_out();  // layout.cpp
     // drag.cpp: around a build and at the end of a press.
+    void forget_pointer();
     void drag_begin();
     void drag_picture();
     void drag_end();
@@ -526,6 +574,7 @@ private:
     bool dismiss_top(NodeIndex above = kNoNode);  // `above`: only an overlay drawn over that node
     NodeIndex top_at(Vec2 point) const;
     NodeIndex target_of(NodeIndex hit) const;
+    NodeIndex pan_area(NodeIndex hit) const;  // the nearest from `hit` up that is panned (Interaction::pan)
     NodeIndex top_modal() const;
     bool allowed(NodeIndex node, NodeIndex modal) const;
     bool can_focus(NodeIndex node, NodeIndex modal) const;

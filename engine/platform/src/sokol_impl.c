@@ -1153,6 +1153,15 @@ bool fa_sapp_input_pending(void) {
 #endif
 }
 
+int fa_sapp_native_key(int native) {
+#if defined(_SAPP_WIN32) || defined(_SAPP_LINUX)
+    return (int)_sapp_translate_key(native);
+#else
+    (void)native;
+    return 0;
+#endif
+}
+
 bool fa_sapp_take_expose(void) {
     bool exposed = false;
 #if defined(_SAPP_LINUX)

@@ -397,3 +397,231 @@ TEST_CASE("dock: more panels than a screen has room for stay within the limits")
     CHECK(layout.tabs().size() == kMaxDockPanels);
     check_invariants(layout, registry, window(1920, 1080));
 }
+
+namespace {
+
+DockWindow at_place(int x, int y) {
+    DockWindow out;
+    out.monitor = "second";
+    out.x = x;
+    out.y = y;
+    out.width = 500;
+    out.height = 400;
+    out.scale = 1.5f;
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("dock windows: a panel goes to a window of its own and comes back, and an empty window is gone") {
+    const PanelRegistry registry = panels();
+    DockLayout layout = DockLayout::standard(registry);
+    REQUIRE(layout.open(registry, "console"));
+    CHECK(layout.float_panel(registry, "viewport", "", at_place(0, 0)) == 0);  // the permanent panel stays
+    CHECK(layout.float_panel(registry, "profiler", "", at_place(0, 0)) == 0);  // not open
+
+    const std::uint64_t before = layout.revision();
+    const std::uint32_t id = layout.float_panel(registry, "console", "", at_place(40, 50));
+    REQUIRE(id != 0);
+    CHECK(layout.revision() != before);
+    CHECK(layout.window_of("console") == id);
+    REQUIRE(layout.window(id));
+    CHECK(layout.window(id)->monitor == "second");
+    CHECK(layout.window(id)->x == 40);
+    CHECK(layout.window(id)->scale == 1.5f);
+    check_invariants(layout, registry, window(1200, 800));
+
+    // Alone in a window already: the same window is placed.
+    CHECK(layout.float_panel(registry, "console", "", at_place(60, 70)) == id);
+    CHECK(layout.window(id)->x == 60);
+    const std::uint64_t placed = layout.revision();
+    CHECK_FALSE(layout.place_window(id, at_place(60, 70)));
+    CHECK(layout.revision() == placed);
+    CHECK_FALSE(layout.place_window(9999, at_place(1, 1)));
+
+    // The window has a dock of its own: a second panel beside the first, then on an edge of the window.
+    REQUIRE(layout.open(registry, "hierarchy"));
+    const std::uint32_t group = layout.group_of("console")->id;
+    REQUIRE(layout.move(registry, "hierarchy", "", {group, DockZone::Right}));
+    CHECK(layout.window_of("hierarchy") == id);
+    REQUIRE(layout.move(registry, "hierarchy", "", {0, DockZone::Bottom, -1, id}));
+    CHECK(layout.window_of("hierarchy") == id);
+    CHECK(layout.window(id)->root.kind == DockNode::Kind::Column);
+    CHECK_FALSE(layout.move(registry, "hierarchy", "", {0, DockZone::Left, -1, 9999}));
+    check_invariants(layout, registry, window(1200, 800));
+
+    // What is alone over one window leaves the other as it was.
+    REQUIRE(layout.maximize("console"));
+    const DockShown there = solve_dock(layout, registry, window(600, 500), id);
+    CHECK(there.kind == DockNode::Kind::Group);
+    const DockShown here = solve_dock(layout, registry, window(1200, 800));
+    CHECK(shown_group(here, "viewport"));
+    CHECK_FALSE(shown_group(here, "console"));
+    layout.restore();
+
+    REQUIRE(layout.join(registry, "console"));
+    CHECK(layout.window_of("console") == 0);
+    CHECK_FALSE(layout.join(registry, "console"));
+    REQUIRE(layout.join(registry, "hierarchy"));
+    CHECK(layout.windows().size() == 1);
+    CHECK_FALSE(layout.window(id));
+    check_invariants(layout, registry, window(1200, 800));
+}
+
+TEST_CASE("dock windows: closing one closes its panels, but not the ones with work that would be lost") {
+    PanelRegistry registry;
+    bool dirty = true;
+    int gone = 0;
+    PanelDef scene = panel("viewport", DockPlace::Centre);
+    scene.permanent = true;
+    REQUIRE(registry.add(scene));
+    PanelDef code = panel("code", DockPlace::Right);
+    code.canClose = [&](const std::string&) { return !dirty; };
+    code.onClose = [&](const std::string&) { ++gone; };
+    REQUIRE(registry.add(code));
+    REQUIRE(registry.add(panel("console", DockPlace::Bottom)));
+    DockLayout layout = DockLayout::standard(registry);
+    REQUIRE(layout.open(registry, "code"));
+    REQUIRE(layout.open(registry, "console"));
+    const std::uint32_t id = layout.float_panel(registry, "code", "", at_place(0, 0));
+    REQUIRE(id != 0);
+    REQUIRE(layout.move(registry, "console", "", {layout.group_of("code")->id, DockZone::Into}));
+    CHECK(layout.unsaved(registry).size() == 1);
+    CHECK(layout.close_window(registry, 0).empty());  // the main window is not closed this way
+    CHECK(layout.contains("console"));
+
+    const std::vector<PanelTab> refused = layout.close_window(registry, id);
+    REQUIRE(refused.size() == 1);
+    CHECK(refused.front().panel == "code");
+    CHECK_FALSE(layout.contains("console"));
+    CHECK(layout.window_of("code") == id);
+
+    // A reset keeps what cannot be closed, now in the main window, and the other window goes.
+    layout.reset(registry);
+    CHECK(layout.windows().size() == 1);
+    CHECK(layout.contains("code"));
+    CHECK(gone == 0);
+
+    dirty = false;
+    REQUIRE(layout.float_panel(registry, "code", "", at_place(0, 0)) != 0);
+    CHECK(layout.unsaved(registry).empty());
+    CHECK(layout.close_window(registry, layout.window_of("code")).empty());
+    CHECK(gone == 1);
+    CHECK(layout.windows().size() == 1);
+}
+
+TEST_CASE("dock windows: a saved layout brings them back, a named one reuses the ones that are open") {
+    const PanelRegistry registry = panels();
+    DockLayout layout = DockLayout::standard(registry);
+    REQUIRE(layout.open(registry, "console"));
+    const std::uint32_t id = layout.float_panel(registry, "console", "", at_place(40, 50));
+    REQUIRE(id != 0);
+    DockLayout other;
+    other.adopt(layout.windows(), registry);
+    CHECK(other == layout);
+    REQUIRE(other.windows().size() == 2);
+    CHECK(other.windows()[1].id != 0);
+    CHECK(other.place_window(other.windows()[1].id, at_place(90, 90)));
+    CHECK_FALSE(other == layout);
+
+    layout.replace(registry, other);
+    REQUIRE(layout.window(id));  // the same number, so its window is moved and not made again
+    CHECK(layout.window(id)->x == 90);
+
+    for (std::size_t i = 0; i < 2 * kMaxDockWindows; ++i) {
+        const std::string file = "f" + std::to_string(i);
+        REQUIRE(layout.open(registry, "table", file));
+        layout.float_panel(registry, "table", file, at_place(0, 0));
+    }
+    CHECK(layout.windows().size() == kMaxDockWindows);
+    check_invariants(layout, registry, window(1200, 800));
+    layout.fold_windows(registry);
+    CHECK(layout.windows().size() == 1);
+    check_invariants(layout, registry, window(1920, 1080));
+}
+
+TEST_CASE("dock windows: random changes across windows lose no panel and leave no empty window") {
+    const PanelRegistry registry = panels();
+    DockLayout layout = DockLayout::standard(registry);
+    std::mt19937 random(7);
+    const auto pick = [&](std::size_t n) { return std::size_t(random() % n); };
+    for (int step = 0; step < 600; ++step) {
+        const PanelDef& def = registry.all()[pick(registry.all().size())];
+        const std::string file = def.perFile ? "f" + std::to_string(pick(5)) : std::string();
+        const std::vector<const PanelTab*> open = layout.tabs();
+        const PanelTab one = *open[pick(open.size())];
+        std::vector<std::uint32_t> groups;
+        const auto list = [&](auto&& self, const DockNode& n) -> void {
+            if (n.kind == DockNode::Kind::Group) groups.push_back(n.id);
+            for (const DockNode& child : n.children) self(self, child);
+        };
+        for (const DockWindow& w : layout.windows()) list(list, w.root);
+        const std::uint32_t some = layout.windows()[pick(layout.windows().size())].id;
+        const Tabs before = tabs_of(layout);
+        const std::size_t what = pick(12);
+        if (what < 3) {
+            layout.open(registry, def.id, file);
+        } else if (what == 3) {
+            layout.close(registry, one.panel, one.file);
+        } else if (what < 7) {
+            layout.move(registry, one.panel, one.file,
+                        {pick(6) == 0 ? 0u : groups[pick(groups.size())], DockZone(pick(5)), int(pick(4)) - 1, some});
+            CHECK(tabs_of(layout) == before);
+        } else if (what < 9) {
+            layout.float_panel(registry, one.panel, one.file, at_place(int(pick(900)), 0));
+            CHECK(tabs_of(layout) == before);
+        } else if (what == 9) {
+            layout.join(registry, one.panel, one.file);
+            CHECK(tabs_of(layout) == before);
+        } else if (what == 10) {
+            CHECK(layout.close_window(registry, some).empty());
+            CHECK((some == 0 || !layout.window(some)));
+        } else if (pick(2) == 0) {
+            layout.maximize(one.panel, one.file);
+        } else {
+            layout.restore(some);
+        }
+        check_invariants(layout, registry, window(int(400 + pick(1500)), int(300 + pick(900))));
+    }
+}
+
+TEST_CASE("dock layout: each window has its own panel alone, and only what happens in it takes it away") {
+    const PanelRegistry registry = dock_test::panels();
+    DockLayout layout = DockLayout::standard(registry);
+    for (const char* panel : {"console", "profiler", "ai"}) REQUIRE(layout.open(registry, panel));
+    const std::uint32_t other = layout.float_panel(registry, "ai", "", {});
+    REQUIRE(other != 0);
+    REQUIRE(layout.move(registry, "profiler", "", {layout.group_of("ai")->id, DockZone::Into}));
+
+    REQUIRE(layout.maximize("console"));
+    REQUIRE(layout.activate("ai"));  // a click on a tab of the other window
+    CHECK(layout.maximized().has_value());
+    REQUIRE(layout.maximize("ai"));
+    REQUIRE(layout.maximized().has_value());
+    CHECK(layout.maximized()->panel == "console");
+    CHECK(layout.maximized(other)->panel == "ai");
+    check_invariants(layout, registry, window(1000, 700));
+
+    REQUIRE(layout.activate("hierarchy"));  // the main one gives its own up, the other keeps its
+    CHECK_FALSE(layout.maximized());
+    REQUIRE(layout.maximized(other).has_value());
+    REQUIRE(layout.maximize("console"));
+    REQUIRE(layout.activate("profiler"));
+    CHECK_FALSE(layout.maximized(other));
+    CHECK(layout.maximized().has_value());
+
+    // Closing, moving or restoring in one window leaves the other's.
+    REQUIRE(layout.maximize("profiler"));
+    layout.restore(other);
+    CHECK(layout.maximized().has_value());
+    REQUIRE(layout.maximize("profiler"));
+    CHECK(layout.close(registry, "profiler") == DockClose::Closed);
+    CHECK_FALSE(layout.maximized(other));
+    CHECK(layout.maximized().has_value());
+    REQUIRE(layout.maximize("ai"));
+    REQUIRE(layout.close(registry, "console") == DockClose::Closed);
+    CHECK(layout.maximized(other).has_value());
+    REQUIRE(layout.join(registry, "ai"));
+    CHECK_FALSE(layout.maximized());
+    CHECK_FALSE(layout.maximized(other));
+}

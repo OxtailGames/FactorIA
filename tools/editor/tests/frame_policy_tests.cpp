@@ -3,37 +3,57 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "doctest.h"
 #include "editor_internal.h"
 #include "fa/platform/loop_waker.h"
+#include "fa/runtime/engine.h"
 #include "frame_policy.h"
 
 using namespace fa;
 using namespace fa::editor;
 
-TEST_CASE("frame policy: an idle editor asks for no frame, only for its next poll") {
+TEST_CASE("frame policy: an idle editor asks for no frame at all") {
     const FrameRequest idle = frame_request({});
     CHECK_FALSE(idle.always);
     CHECK_FALSE(idle.work);
     CHECK_FALSE(idle.animate);
-    CHECK(idle.wakeIn == doctest::Approx(kPollSeconds));
+    CHECK(idle.wakeIn < 0.0);
 }
 
 TEST_CASE("frame policy: what waits runs at once, what moves draws every frame") {
     EditorActivity waiting;
     waiting.waiting = true;
+    waiting.waitingFor = "command";
     CHECK(frame_request(waiting).work);
     CHECK_FALSE(frame_request(waiting).animate);
-    for (bool EditorActivity::* moves :
-         {&EditorActivity::playing, &EditorActivity::held, &EditorActivity::background, &EditorActivity::moving}) {
+    CHECK(std::string(frame_request(waiting).workOwner) == "command");
+    for (bool EditorActivity::* moves : {&EditorActivity::playing, &EditorActivity::held, &EditorActivity::moving}) {
         EditorActivity a;
         a.*moves = true;
         CHECK(frame_request(a).animate);
         CHECK_FALSE(frame_request(a).work);
     }
+}
+
+TEST_CASE("frame policy: work on another thread is drawn 10 times a second and once when it ends") {
+    EditorActivity a;
+    a.job = "export";
+    CHECK_FALSE(frame_request(a).animate);
+    CHECK(frame_request(a).wakeIn == doctest::Approx(0.1));
+    CHECK(std::string(frame_request(a).wakeOwner) == "export");
+    FramePacer pacer;
+    int frames = 0;
+    for (int tick = 0; tick < 600; ++tick)  // ten seconds at the display's 60 Hz
+        frames += pacer.step(tick / 60.0, frame_request(a), false, false).draw ? 1 : 0;
+    CHECK(frames >= 80);
+    CHECK(frames <= 100);
+    a = {};
+    a.jobEnded = true;
+    CHECK(frame_request(a).wakeIn == doctest::Approx(0.0));
 }
 
 TEST_CASE("frame policy: a covered editor keeps the game at its speed") {
@@ -49,29 +69,91 @@ TEST_CASE("frame policy: a covered editor keeps the game at its speed") {
     CHECK(frame_request(a).hiddenSeconds < 0.0);
 }
 
-TEST_CASE("frame policy: the soonest deadline wins") {
+TEST_CASE("frame policy: the soonest deadline wins and names itself") {
     EditorActivity a;
-    a.typing = true;
-    CHECK(frame_request(a).wakeIn == doctest::Approx(kCaretSeconds));
+    a.caretIn = 0.4;
+    CHECK(frame_request(a).wakeIn == doctest::Approx(0.4));
+    CHECK(std::string(frame_request(a).wakeOwner) == "caret");
     a.toastIn = 3.0;
-    CHECK(frame_request(a).wakeIn == doctest::Approx(kCaretSeconds));
+    CHECK(frame_request(a).wakeIn == doctest::Approx(0.4));
     a.toastIn = 0.05;
     CHECK(frame_request(a).wakeIn == doctest::Approx(0.05));
+    CHECK(std::string(frame_request(a).wakeOwner) == "toast");
     a.wakeIn = 0.0;  // now
+    a.wakeOwner = "files";
     CHECK(frame_request(a).wakeIn == doctest::Approx(0.0));
-    a = {};
-    a.toastIn = 60.0;  // later than the next poll
-    CHECK(frame_request(a).wakeIn == doctest::Approx(kPollSeconds));
+    CHECK(std::string(frame_request(a).wakeOwner) == "files");
 }
 
-TEST_CASE("frame policy: ten idle seconds are a handful of frames") {
+TEST_CASE("frame policy: ten idle seconds draw nothing, and every frame has a name") {
     FramePacer pacer;
-    pacer.event(0.0);
-    int frames = 0;
-    for (int tick = 0; tick < 600; ++tick)  // the display's 60 Hz for ten seconds
-        frames += pacer.step(tick / 60.0, frame_request({}), false, false).draw ? 1 : 0;
-    CHECK(frames >= 18);  // two polls a second
-    CHECK(frames <= 70);  // and what follows the one event
+    pacer.event(0.0, "mouse");
+    int frames = 0, late = 0;
+    for (int tick = 0; tick < 600; ++tick) {  // the display's 60 Hz for ten seconds
+        const FramePacer::Step step = pacer.step(tick / 60.0, frame_request({}), false, false);
+        if (!step.draw) continue;
+        ++frames;
+        late += tick > 60 ? 1 : 0;
+        CHECK(std::string(step.owner) == "mouse");
+    }
+    CHECK(frames >= 4);  // what follows the one event
+    CHECK(frames <= 50);
+    CHECK(late == 0);
+    CHECK_FALSE(pacer.step(100.0, frame_request({}), false, false).draw);
+    CHECK(pacer.step(100.0, frame_request({}), false, false).wait < 0.0);  // until an event or a wake
+}
+
+TEST_CASE("frame policy: a toast or a caret wakes the sleeping loop at its time, once") {
+    FramePacer pacer;
+    EditorActivity a;
+    a.toastIn = 2.0;
+    CHECK_FALSE(pacer.step(0.0, frame_request(a), false, false).draw);
+    CHECK(pacer.step(0.0, frame_request(a), false, false).wait == doctest::Approx(2.0));
+    const FramePacer::Step due = pacer.step(2.0, frame_request({}), false, false);
+    CHECK(due.draw);
+    CHECK(due.cause == FrameCause::Deadline);
+    CHECK(std::string(due.owner) == "toast");
+    CHECK_FALSE(pacer.step(2.1, frame_request({}), false, false).draw);
+}
+
+TEST_CASE("frame policy: the caret asks for a frame only when it changes, and rests") {
+    // ImGui shows the caret while anim <= 0 and in the first 0.8 s of each 1.2 s.
+    CHECK(caret_change_in(-0.3, 0.0) == doctest::Approx(1.102));
+    CHECK(caret_change_in(0.0, 0.0) == doctest::Approx(0.802));
+    CHECK(caret_change_in(0.5, 1.0) == doctest::Approx(0.302));
+    CHECK(caret_change_in(1.0, 1.0) == doctest::Approx(0.202));
+    CHECK(caret_change_in(1.3, 1.0) == doctest::Approx(0.702));
+    // Long without a key: it stays shown.
+    CHECK(caret_change_in(0.5, 31.0) < 0.0);
+    CHECK(caret_change_in(1.0, 31.0) == doctest::Approx(0.202));  // back to shown first
+    // At most twice a second over a whole minute, and none after the rest.
+    double anim = -0.3, t = 0.0;
+    int changes = 0;
+    while (t < 120.0) {
+        const double in = caret_change_in(anim, t);
+        if (in < 0.0) break;
+        t += in;
+        anim += in;
+        ++changes;
+    }
+    CHECK(t < 32.0);
+    CHECK(changes <= int(t * 2.0) + 1);
+}
+
+TEST_CASE("frame policy: a panel looks at its files when they changed, not on a timer") {
+    // Watched project: only a change (or a frame that runs anyway, long enough after) makes it look, and it asks for none.
+    CHECK_FALSE(files_look(0.5, false, true, 1.0).due);
+    CHECK(files_look(0.5, false, true, 1.0).wakeIn < 0.0);
+    CHECK(files_look(1.5, false, true, 1.0).due);
+    CHECK(files_look(1.5, false, true, 1.0).wakeIn < 0.0);
+    CHECK(files_look(0.5, true, true, 1.0).due);
+    // A burst of changes: five looks a second at most, and the last change is not lost.
+    CHECK_FALSE(files_look(0.05, true, true, 1.0).due);
+    CHECK(files_look(0.05, true, true, 1.0).wakeIn == doctest::Approx(0.15));
+    // No watcher: it asks for a frame to look again.
+    CHECK(files_look(0.4, false, false, 1.0).wakeIn == doctest::Approx(0.6));
+    CHECK(files_look(1.0, false, false, 1.0).wakeIn == doctest::Approx(1.0));
+    CHECK_FALSE(files_look(-5.0, true, true, 1.0).due);
 }
 
 TEST_CASE("frame policy: a queued command starts in under 20 ms while the editor sleeps") {
@@ -118,5 +200,128 @@ TEST_CASE("frame policy: a queued command starts in under 20 ms while the editor
     app_loop_waker().take();  // leave no wake behind for the next test
     std::sort(ms.begin(), ms.end());
     MESSAGE("queued command, editor asleep: median " << ms[ms.size() / 2] << " ms, slowest " << ms.back() << " ms");
-    CHECK(ms[ms.size() / 2] < 20.0);  // without the wake it would wait for the half-second poll
+    CHECK(ms[ms.size() / 2] < 20.0);  // without the wake it would sleep for good: nothing else draws a still editor
+}
+
+TEST_CASE("frame policy: the editor's clock takes all the time that passed, the animations two seconds at most") {
+    CHECK(frame_step(1.0 / 60, -1.0, true).clock == doctest::Approx(1.0 / 60));  // the first frame
+    CHECK(frame_step(1.0 / 60, 0.01, true).clock == doctest::Approx(0.01));
+    CHECK(frame_step(1.0 / 60, 0.01, true).ui == doctest::Approx(1.0 / 60));
+    CHECK(frame_step(1.0 / 60, 6.0, true).clock == doctest::Approx(6.0));
+    CHECK(frame_step(1.0 / 60, 6.0, true).ui == doctest::Approx(kUiStepCap));
+    CHECK(frame_step(1.0 / 60, 8 * 3600.0, true).clock == doctest::Approx(8 * 3600.0));  // the computer slept
+    CHECK(frame_step(1.0 / 60, 8 * 3600.0, true).ui == doctest::Approx(kUiStepCap));
+    CHECK(frame_step(1.0 / 60, 6.0, false).clock == doctest::Approx(1.0 / 60));  // every refresh: the loop's step
+}
+
+namespace {
+
+// The editor's clock and its timers in the platform's loop, with a time the test gives instead of the wall's.
+struct StillEditor {
+    FramePacer pacer;
+    WakeList wakes;
+    double clock = 0.0, lastFrame = 0.0;
+    FrameRequest request(double now) const {
+        EditorActivity a;
+        if (const auto [at, owner] = wakes.next(); owner) {
+            a.wakeIn = std::max(0.0, at - now);
+            a.wakeOwner = owner;
+        }
+        return frame_request(a);
+    }
+    bool turn(double now, bool woken = false) {
+        if (!pacer.step(now, request(now), woken, false).draw) return false;
+        clock += frame_step(1.0 / 60, now - lastFrame, true).clock;
+        lastFrame = now;
+        wakes.begin_frame(clock);
+        return true;
+    }
+    // Ten turns a second from `from` to `to`; the frames drawn.
+    int run(double from, double to) {
+        int frames = 0;
+        for (int i = int(from * 10); i < int(to * 10); ++i) frames += turn(i / 10.0) ? 1 : 0;
+        return frames;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("frame policy: a message of 6 seconds goes at 6 seconds, with one frame") {
+    StillEditor ed;
+    const double expires = 6.0;
+    EditorActivity a;
+    a.toastIn = expires;
+    ed.pacer.step(0.0, frame_request(a), false, false);
+    int frames = 0;
+    double gone = -1.0;
+    for (int tick = 1; tick <= 1200 && gone < 0.0; ++tick) {
+        const double now = tick / 60.0;
+        a.toastIn = std::max(0.0, expires - now);
+        if (!ed.pacer.step(now, frame_request(a), false, false).draw) continue;
+        ++frames;
+        ed.clock += frame_step(1.0 / 60, now - ed.lastFrame, true).clock;
+        ed.lastFrame = now;
+        if (ed.clock >= expires - 1e-9) gone = now;
+    }
+    CHECK(frames == 1);
+    CHECK(gone == doctest::Approx(6.0).epsilon(0.01));
+}
+
+TEST_CASE("frame policy: a time asked for once is kept while other frames are drawn, and comes once") {
+    StillEditor ed;
+    ed.wakes.ask("retry", 10.0);
+    for (const double at : {1.0, 2.0, 3.0}) CHECK(ed.turn(at, true));  // somebody else's frames
+    CHECK(ed.wakes.next().first == doctest::Approx(10.0));
+    CHECK(ed.run(3.1, 9.0) <= 12);  // what follows a wake, nothing more
+    CHECK(ed.wakes.next().second != nullptr);
+    CHECK(ed.run(9.0, 11.0) >= 1);  // the retry's frame
+    CHECK(ed.clock >= 10.0);
+    CHECK(ed.wakes.next().second == nullptr);
+    ed.run(11.0, 13.0);
+    CHECK(ed.run(13.0, 60.0) == 0);  // a time that passed is not asked for again
+}
+
+TEST_CASE("frame policy: an owner's later frame replaces what it asked, the earliest counts within one") {
+    WakeList w;
+    w.begin_frame(0.0);
+    w.ask("table", 5.0);
+    w.ask("table", 3.0);
+    w.ask("table", 7.0);
+    CHECK(w.next().first == doctest::Approx(3.0));
+    w.begin_frame(1.0);
+    CHECK(w.next().first == doctest::Approx(3.0));  // nobody asked: it stays
+    w.ask("table", 8.0);
+    CHECK(w.next().first == doctest::Approx(8.0));
+    w.ask("search", 4.0);
+    CHECK(std::string(w.next().second) == "search");
+    w.cancel("search");
+    CHECK(std::string(w.next().second) == "table");
+    w.begin_frame(8.0);
+    CHECK(w.next().second == nullptr);
+}
+
+TEST_CASE("frame policy: work with a time limit is looked at until the limit passes") {
+    EditorActivity a;
+    a.job = "device picture";
+    FramePacer pacer;
+    double seen = -1.0;
+    for (int tick = 0; tick < 3600 && seen < 0.0; ++tick) {
+        const double now = tick / 60.0;
+        if (pacer.step(now, frame_request(a), false, false).draw && now >= 15.0) seen = now;
+    }
+    CHECK(seen >= 15.0);
+    CHECK(seen <= 15.2);
+}
+
+TEST_CASE("frame policy: without a file watcher the editor asks for the frame that looks again") {
+    Editor ed{EditorOptions{}};
+    ed.engine_ = std::make_unique<Engine>();
+    REQUIRE(std::string(ed.engine_->file_watcher()).empty());  // no project: nothing watches
+    double at = 0.0;
+    std::uint64_t seen = ed.files_revision();
+    ed.time_ = 0.5;
+    CHECK_FALSE(ed.files_due(at, seen, 1.0));
+    REQUIRE(ed.wakes_.next().second != nullptr);
+    CHECK(std::string(ed.wakes_.next().second) == "files");
+    CHECK(ed.wakes_.next().first == doctest::Approx(1.0));
 }

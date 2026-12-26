@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -448,6 +449,7 @@ bool SetupJob::start(SetupInstallOptions options, SetupContext context) {
     };
     running_ = true;
     thread_ = std::thread([this, o = std::move(options), c = std::move(context)] {
+        const AppWakeOnExit wake("set up");
         SetupOutcome out = run_setup(o, c);
         {
             std::lock_guard<std::mutex> lock(mu_);

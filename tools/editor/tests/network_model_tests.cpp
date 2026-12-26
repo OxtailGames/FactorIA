@@ -150,9 +150,12 @@ TEST_CASE("network feed: asks now and then, waits for a slow game without blocki
     feed.tick(0.1, ask, model);
     CHECK(calls.size() == 2);  // still waited for
     CHECK(model.role().empty());
+    CHECK(feed.until_next(0.1) == doctest::Approx(NetworkFeed::kAnswerPoll));  // the panel asks for this frame
     answer(true);
     feed.tick(0.2, ask, model);
     CHECK(model.role() == "off");
+    CHECK(feed.until_next(0.2) == doctest::Approx(0.3));  // the next question
+    CHECK(feed.until_next(9.0) == doctest::Approx(0.0));
     feed.tick(0.3, ask, model);
     CHECK(calls.size() == 2);  // not before kEvery
     feed.tick(0.6, ask, model);

@@ -171,7 +171,7 @@ CommandResult MainThreadQueue::call(const std::string& name, const Json& args, c
         if (closed_) return fail("editor main thread is not accepting commands");
         jobs_.push_back(Job{name, tag, args, command_context(), promise, abandoned});
     }
-    app_wake();  // an editor asleep between frames runs it now, not at its next heartbeat
+    app_wake("command");  // an editor asleep between frames runs it now
     for (;;) {
         if (fut.wait_for(std::chrono::milliseconds(25)) == std::future_status::ready) return fut.get();
         bool closed;
@@ -340,7 +340,7 @@ int Editor::run() {
     sapp_desc s = to_sapp_desc(d);
     s.event_cb = [](const sapp_event* e) {
         if (!g_editor || (g_editor->autotest_active() && autotest_ignores(e))) return;
-        app_note_event();  // the editor takes the events itself: the loop still has to know about them
+        app_note_window_event(e->type);  // the editor takes the events itself: the loop still has to know about them
         g_editor->on_event(e);
     };
     // Copy and paste: the ImGui backend (imgui_backend.cpp) pastes on sokol_app's CLIPBOARD_PASTED event (it swallows
@@ -356,6 +356,9 @@ void Editor::on_init() {
     // inherit it (fa/tooling/project_trust.h): `factoria editor` dropped it already, the autotest binary drops it here.
     drop_trusted_projects_env();
     set_log_level(LogLevel::Debug);
+    logSink_ = add_log_sink([ui = std::this_thread::get_id()](const LogEntry& e) {
+        if (e.level >= LogLevel::Info && std::this_thread::get_id() != ui) app_wake("log");
+    });
     set_dock_name("FactorIA");  // macOS: not "factoria", the executable's name
     std::string dir = options_.projectDir;
     if (autotest_) {
@@ -602,6 +605,8 @@ void Editor::on_init() {
 
 void Editor::on_cleanup() {
     view_camera_save();
+    remove_log_sink(logSink_);
+    diskFile_.reset();
     atWatchdogStop_ = true;
     if (atWatchdog_.joinable()) atWatchdog_.join();
     set_update_status_extra("editor", nullptr);
@@ -829,6 +834,8 @@ bool Editor::boot(const std::string& dirIn) {
         cfg.hotReload = false;       // the editor reloads scenes and scripts itself
         cfg.hotReloadAssets = true;  // but materials, snippets and textures edited on disk show right away
         cfg.audioDevice = !autotest_;
+        cfg.audioIdleCloseSeconds = 5.0;  // the device is open while something sounds or plays, not while editing
+        if (autotest_) cfg.fileWatcher = false;  // the look inside the frame: a run's steps do not depend on a thread
         if (!autotest_) {  // playing in the editor is playing: the player's real date (the autotest keeps the fixed one)
             const CalendarDate today = local_calendar_date();
             cfg.date = today.iso_datetime();
@@ -1163,6 +1170,23 @@ void Editor::install_command_overrides() {
             return Json::object({{"ok", true}, {"wasPreviewing", was}});
         });
     }
+
+    // Why the window drew: a still editor draws nothing, and this says who woke it when it does.
+    {
+        CommandInfo info;
+        info.name = "editor.frames";
+        info.category = "editor";
+        info.readOnly = true;
+        info.summary = "How many frames the editor's window drew, and why.";
+        info.description =
+            "The editor draws only when something changes. Returns {frames, causes, wakes, last, skippedTurns, "
+            "onDemand, hidden}: `causes` counts the frames since the editor started by \"<cause>:<who>\" (cause: work, "
+            "wake, animate, settle, deadline or always; who: command, watcher, caret, toast, files, mouse, play...), "
+            "`wakes` counts who asked a sleeping window for a frame, `last` is the key of the latest frame. The call "
+            "itself draws one, so compare two answers to see what a still editor does. Example: editor.frames {}.";
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{}})");
+        reg.add(info, [this](const Json&) -> Json { return frameRecord_.to_json(); });
+    }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1178,8 +1202,15 @@ void Editor::on_event(const sapp_event* e) {
         }
         return;
     }
-    if (e->type == SAPP_EVENTTYPE_FOCUSED)
+    if (e->type == SAPP_EVENTTYPE_FOCUSED) {
+        focused_ = true;
+        ++focusReturns_;      // the panels look at their files again (files_due), also where no watcher sees them
         diskPollNow_ = true;  // back to the window: was the program replaced meanwhile?
+    } else if (e->type == SAPP_EVENTTYPE_UNFOCUSED) {
+        focused_ = false;
+    } else if (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR) {
+        typedAt_ = std::chrono::steady_clock::now();
+    }
     if (!uiUp_) return;
     ui::handle_event(e);
     if (!engine_) return;
@@ -1471,6 +1502,38 @@ bool any_input_held() {
 
 bool Editor::draws_on_demand() const { return autotest_ ? atOnDemand_ : drawOnDemand_; }
 
+// Work on another thread wakes the loop when it ends; while it runs, the screen follows its progress 10 times a second.
+const char* Editor::running_job() {
+    const std::pair<bool, const char*> jobs[] = {
+        {exportJob_.running(), "export"},
+        {setupJob_.running(), "set up"},
+        {devices_.deploying(), "deploy"},
+        {devices_.changing_live(), "devices"},
+        {devices_.taking_screenshot(), "device picture"},  // also how its 15 and 60 s limits are seen
+        {phone_.busy(), "phone"},
+        {aiMemory_ && aiMemory_->tidy_running(), "ai memory"},
+        {level_check_running(), "level check"},
+        {updateStage_ == UpdateStage::Installing, "update install"},
+        {autoPlay_.running(), "auto play"},
+        {levelGen_.running(), "level generation"},
+        {keystoreJob_.running(), "keystore"},
+        {setupStatus_.refreshing(), "set up check"},
+        {reviewPickJob_.running(), "review pick"},
+        {reviewSeedsJob_.running(), "review seeds"},
+        {modelerCompareJob_.running(), "model compare"},
+        {modelerVariantsJob_.running(), "model variants"},
+        {modelerTreeJob_.running(), "model tree"},
+        {browserJob_.running(), "project browser"},
+        {voxelBakeJob_.running(), "voxel bake"},
+        {showGraph_ && graph_.preview && graph_.model && graph_.model->is_open() && graph_.preview->busy(),
+         "material preview"},
+        {deviceConsole_.running() > 0, "device console"},
+    };
+    for (const auto& [running, name] : jobs)
+        if (running) return name;
+    return nullptr;
+}
+
 FrameRequest Editor::needs_frame() {
     if (!draws_on_demand()) {
         FrameRequest every;
@@ -1480,37 +1543,87 @@ FrameRequest Editor::needs_frame() {
     EditorActivity a;
     a.waiting = queue_.size() > 0 || bool(slicedJob_) || stepPending_ > 0 || coverPending_ ||
                 ((!pendingOpen_.empty() || pendingWelcome_) && !has_unsaved_work());
+    if (a.waiting) a.waitingFor = queue_.size() > 0 ? "command" : "editor";
+    // The autotest's script advances a step a frame: it asks for them, except while it waits (its section about drawing on
+    // demand counts what a waiting editor draws).
+    if (autotest_ && !atWaitUntil_ && !atWaitAi_) {
+        a.waiting = true;
+        a.waitingFor = "autotest";
+    }
     a.playing = play_ == PlayState::Playing;
     if (uiUp_) {
         a.held = any_input_held();
-        a.typing = ImGui::GetIO().WantTextInput;
     }
-    a.background = exportJob_.running() || setupJob_.running() || devices_.deploying() || devices_.changing_live() ||
-                   phone_.busy() || (aiMemory_ && aiMemory_->tidy_running()) || level_check_running() ||
-                   updateStage_ == UpdateStage::Installing || autoPlay_.running() || levelGen_.running() ||
-                   keystoreJob_.running() || setupStatus_.refreshing() || reviewPickJob_.running() ||
-                   reviewSeedsJob_.running() || modelerCompareJob_.running() || modelerVariantsJob_.running() ||
-                   (graph_.preview && graph_.preview->busy());
+    a.job = running_job();
     const jobs::Info pool = jobs::info();  // imports, bakes, streaming: their results arrive on a frame
-    a.background = a.background || pool.pending > 0 || pool.mainTasksQueued > 0;
-    a.moving = animating_ || fxPreview_.kind != FxPreview::Kind::None;
-    a.wakeIn = wakeIn_;
-    auto sooner = [&](double seconds) { a.wakeIn = a.wakeIn < 0.0 ? seconds : std::min(a.wakeIn, seconds); };
-    if (ai_running()) sooner(0.1);  // a run's text arrives in pieces; its commands wake the loop by themselves
-    if (!playAfterOpen_.empty()) sooner(0.05);
+    if (pool.mainTasksQueued > 0) {
+        a.waiting = true;
+        a.waitingFor = "jobs";
+    }
+    if (pool.pending > 0 && !a.job) a.job = "jobs";
+    a.jobEnded = jobRan_ && !a.job;
+    jobRan_ = a.job != nullptr;
+    a.moving = animating_;
+    if (a.moving) a.movingBy = "panel";
+    if (fxPreview_.kind != FxPreview::Kind::None && in_view()) {
+        a.moving = true;
+        a.movingBy = "preview";
+    }
+    if (uiUp_ && focused_) {
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        if (g.IO.WantTextInput && g.IO.ConfigInputTextCursorBlink && g.ActiveId != 0 &&
+            g.InputTextState.ID == g.ActiveId) {
+            const double idle = std::chrono::duration<double>(std::chrono::steady_clock::now() - typedAt_).count();
+            a.caretIn = caret_change_in(double(g.InputTextState.CursorAnim), idle);
+        }
+    }
+    const double now = clock_now();  // the deadlines count from here
+    if (const auto [at, owner] = wakes_.next(); owner) {
+        a.wakeIn = std::max(0.0, at - now);
+        a.wakeOwner = owner;
+    }
+    auto sooner = [&](double seconds, const char* owner) {
+        if (a.wakeIn >= 0.0 && seconds >= a.wakeIn) return;
+        a.wakeIn = seconds;
+        a.wakeOwner = owner;
+    };
+    if (ai_running()) sooner(0.5, "ai");  // its text and its commands wake the loop; this is the run's clock
+    if (!playAfterOpen_.empty()) sooner(0.05, "play after open");
+    if (echoAt_ >= 0.0) sooner(std::max(0.0, echoAt_ - now), "files");
     for (const Toast& t : toasts_) {
-        const double in = std::max(0.0, t.expires - time_);
+        const double in = std::max(0.0, t.expires - now);
         a.toastIn = a.toastIn < 0.0 ? in : std::min(a.toastIn, in);
     }
     return frame_request(a);
 }
 
-double Editor::interface_dt(double dt) {
+double Editor::clock_now() const {
+    if (lastFrameAt_ == std::chrono::steady_clock::time_point{}) return time_;
+    return time_ + std::chrono::duration<double>(std::chrono::steady_clock::now() - lastFrameAt_).count();
+}
+
+bool Editor::in_view() const { return focused_ && !app_window_hidden(); }
+
+std::uint64_t Editor::files_revision() const {
+    return (engine_ ? engine_->files_revision() : 0) + (focusReturns_ << 40);
+}
+
+bool Editor::files_due(double& at, std::uint64_t& seen, double seconds) {
+    const std::uint64_t revision = files_revision();
+    const FilesDue look =
+        files_look(time_ - at, revision != seen, engine_ && engine_->file_watcher()[0] != '\0', seconds);
+    if (look.wakeIn >= 0.0) wake_in(look.wakeIn, "files");
+    if (!look.due) return false;
+    at = time_;
+    seen = revision;
+    return true;
+}
+
+FrameStep Editor::next_frame_step(double dt) {
     const auto now = std::chrono::steady_clock::now();
     const bool first = lastFrameAt_ == std::chrono::steady_clock::time_point{};
     const double real = std::chrono::duration<double>(now - std::exchange(lastFrameAt_, now)).count();
-    if (first || !draws_on_demand() || !app_draws_on_demand() || real <= dt) return dt;
-    return std::min(real, 2.0);
+    return frame_step(dt, first ? -1.0 : real, draws_on_demand() && app_draws_on_demand());
 }
 
 void Editor::note_motion() {
@@ -1518,7 +1631,7 @@ void Editor::note_motion() {
     if (animateFx_ && play_ == PlayState::Edit && !world().feel().reduce_motion()) {
         const bool windy = !scene_wind_field(world().settings(), 0.0).calm();
         world().each<SpriteFx>([&](Entity, SpriteFx& fx) {
-            if (sprite_fx_moves(fx, windy)) keep_animating();
+            if (sprite_fx_moves(fx, windy)) keep_previewing();
         });
     }
     if (Renderer* r = engine_->renderer()) {  // the path tracer's picture gets better with every frame, up to its limit
@@ -1526,19 +1639,21 @@ void Editor::note_motion() {
         if (path.active && path.samples != pathSamples_) keep_animating();
         pathSamples_ = path.active ? path.samples : 0;
     }
-    if (showAudio_ && !engine_->audio().active_voices().empty()) keep_animating();  // a sound plays in the editor
+    if (showAudio_ && !engine_->audio().active_voices().empty()) keep_previewing();  // a sound plays in the editor
 }
 
 void Editor::on_frame(double dt) {
     if (probe_) probe_->begin_frame();
-    const double uiDt = interface_dt(dt);
+    frameRecord_.note(app_frame_cause());
+    const FrameStep step = next_frame_step(dt);
     animating_ = false;
-    wakeIn_ = -1.0;
+    if (echoAt_ >= 0.0 && time_ >= echoAt_) echoAt_ = -1.0;
     // Everything the UI thread does in a frame (the panels, the share tick, the commands it runs for the AI and MCP) waits at most
     // 0.3 s for a feedback lock another program holds; the caller shows "busy, try again" and the next tick retries.
     const ShareWaitCap uiWait(ui_lock_wait_sec());
     atHeartbeat_.fetch_add(1, std::memory_order_relaxed);  // the autotest's watchdog sees the editor alive
-    time_ += uiDt;
+    time_ += step.clock;
+    wakes_.begin_frame(time_);
     poll_disk_update();
     poll_recipe_sources();
     poll_browser_action();
@@ -1598,6 +1713,8 @@ void Editor::on_frame(double dt) {
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
+        // Play keeps the audio device open through its silences; the edit view opens it for a sound and lets it go.
+        engine_->audio().hold_device(play_ != PlayState::Edit);
         fx_preview_tick(dt);  // an Inspector preview (UiMotion, Text reveal) moves on before this frame is drawn
         if (Renderer* r =
                 engine_->renderer())  // SpriteFx's wave, wobble, glitch, hologram and wind move in the edit view too
@@ -1628,11 +1745,16 @@ void Editor::on_frame(double dt) {
 
     graph_pre_frame();  // the Graph panel's preview compiles and draws here, outside the UI build (a capture commits the GPU frame)
     const int fbW = sapp_width(), fbH = sapp_height();
-    ui::new_frame(fbW, fbH, uiDt, dpi_);
+    ui::new_frame(fbW, fbH, step.ui, dpi_);
     ++uiFrame_;
     free_retired_textures();
     build_ui();
     ui::flush();
+    // Panels keep what they read from files for a second or two: after a change, one more frame once those are old.
+    if (const std::uint64_t revision = files_revision(); revision != echoSeen_) {
+        echoSeen_ = revision;
+        echoAt_ = time_ + 2.1;
+    }
 
     // The window pass: the editor's UI (ImGui, its own GPU client) draws into it; the game's picture is a texture in the UI.
     const GfxSwapchain swapchain = app_gfx_swapchain();
@@ -1646,7 +1768,7 @@ void Editor::on_frame(double dt) {
     // After the commit, before this callback returns: window screenshots read the frame just drawn (ui::read_backbuffer).
     bool wantShot = false;
     if (autotest_) autotest_post_frame(wantShot);
-    if (probe_) probe_->end_frame();
+    if (probe_) probe_->end_frame(frameRecord_);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2461,7 +2583,8 @@ void Editor::set_window_title(const std::string& title) {
 }
 
 void Editor::notify(const std::string& text, int level) {
-    toasts_.push_back(Toast{text, level, time_ + (level >= 2 ? 6.0 : 3.5)});
+    const double seconds = level >= 2 ? 6.0 : 3.5;
+    toasts_.push_back(Toast{text, level, time_ + seconds, seconds});
     if (toasts_.size() > 6) toasts_.erase(toasts_.begin());
     if (level >= 2)
         FA_ERROR("editor", "{}", text);
@@ -2473,7 +2596,7 @@ void Editor::notify(const std::string& text, int level) {
 
 void Editor::notify_action(const std::string& text, const std::string& label, std::function<void()> action,
                            const std::string& id) {
-    Toast t{text, 0, time_ + 8.0};
+    Toast t{text, 0, time_ + 8.0, 8.0};
     t.actionLabel = label;
     t.action = std::move(action);
     t.actionId = id;
@@ -2992,18 +3115,7 @@ void Editor::draw_status_bar() {
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
     if (engine_) {
-        if (time_ - scriptErrorsPolled_ > 0.5) {
-            scriptErrorsPolled_ = time_;
-            CommandResult r = engine_->commands().call("script.errors");
-            if (r.ok) {
-                if (r.result.is_array())
-                    scriptErrors_ = int(r.result.size());
-                else if (r.result.is_object() && r.result.contains("errors") && r.result["errors"].is_array())
-                    scriptErrors_ = int(r.result["errors"].size());
-                else if (r.result.is_object() && r.result.contains("count") && r.result["count"].is_number())
-                    scriptErrors_ = r.result["count"].get<int>();
-            }
-        }
+        scriptErrors_ = int(engine_->scripts().errors().size());  // read where they are: no command, no timer
         ImGui::Text("%s", projectName_.c_str());
         ImGui::SameLine();
         ImGui::TextDisabled("|");

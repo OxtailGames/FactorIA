@@ -31,6 +31,9 @@
       "splitRight": "Split to the right",
       "splitDown": "Split below",
       "nextGroup": "Move to the next group",
+      "float": "Open in its own window",
+      "noMoreWindows": "There are {max} windows at most, the main one included: move a panel back to it first",
+      "join": "Move to the main window",
       "more": { "one": "{count} more panel", "other": "{count} more panels" }
     },
     "lists": {
@@ -111,6 +114,14 @@
       "range": "Samples {from} to {to}",
       "top": "Top: {value}",
       "budget": "Budget: {value}"
+    },
+    "graph": {
+      "sameNode": "A node cannot be linked to itself",
+      "twoOutputs": "An output feeds an input, not another output",
+      "twoInputs": "An input is fed by an output, not by another input",
+      "types": "{from} cannot feed {to}",
+      "linked": "These two are linked already",
+      "noTarget": "Nothing can be linked with this"
     }
   }
 }

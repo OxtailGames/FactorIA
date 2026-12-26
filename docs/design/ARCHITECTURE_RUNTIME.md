@@ -235,6 +235,31 @@ or the tool names another rate (`hiddenSeconds`: the editor's Play mode keeps th
 thread) signals `LoopWaker` once until the loop takes it, so a thousand wakes are one frame. With `needs_frame` empty
 nothing of this runs: `frame_loop::begin_turn` returns at once and a game's loop is as before.
 
+**A still editor draws nothing.** There is no heartbeat: whatever is pending says when it wants its frame, and every
+frame has a named cause (`app_frame_cause()`, "<cause>:<who>"; `app_wake_counts()` for who woke a sleeping loop; the
+editor's command `editor.frames` returns both). The rules of the editor (`tools/editor/src/frame_policy.h`):
+
+- Work on another thread ends in a wake: its body starts with `AppWakeOnExit wake("<who>")`, so it wakes the loop
+  however it ends. While it runs the screen follows its progress 10 times a second.
+- Something due at a time asks for that time (`Editor::wake_in`): a caret when it changes (twice a second at most,
+  none without the window's focus or 30 s after the last key), a toast when it goes away, a debounce when it ends. The
+  time is kept by owner (`WakeList`), whoever draws meanwhile, until it comes or the owner cancels or replaces it.
+- The editor's timers take all the time that passed (`frame_step`), so after the computer slept what is due runs once;
+  only ImGui's step, which moves animations, stops at 2 s.
+- A cache is made again after a change or a time, never after a number of frames: a still editor counts none.
+- A panel that shows files looks at them when `Editor::files_revision()` changed (the engine's `FileWatcher`), at most
+  five times a second (`Editor::files_due`). Without a watcher it asks for a frame at its old interval.
+- A preview asks for frames only while the window has the focus (`Editor::keep_previewing`, `preview_in`); what plays
+  with sound, the game and a held button keep drawing.
+- A log line from another thread and a command queued from one wake the loop; focus, a new appearance and a pointer
+  that only crosses the window give 2 frames (`FramePacer::glance`).
+
+**A new poll, job or timer in a tool has to name its wake**: a missed one looks like a frozen window.
+
+The editor's audio device is opened by the first sound, preview or Play and closed after 5 s of silence outside Play
+(`EngineConfig::audioIdleCloseSeconds`, `Audio::set_on_demand`): the open happens off the main thread, and a sound asked
+for while it opens starts from its beginning. A game keeps its device open as before.
+
 What skipping a frame means per backend (`frame_loop.cpp`, hooks in `sokol_impl*`):
 
 | Window | What a turn without a frame does | What stays on screen | Cost while idle |

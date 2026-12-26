@@ -7,6 +7,7 @@
 
 #include "editor_internal.h"
 #include "trust_prompt_state.h"
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -67,6 +68,7 @@ void Editor::trust_check_start(TrustCheck why) {
     trustCancel_ = false;
     const std::string dir = projectDir_;
     trustThread_ = std::thread([this, dir] {
+        const AppWakeOnExit wake("trust check");
         ProjectTrustStatus st;
         bool failed = false;
         try {

@@ -4,8 +4,7 @@
 #include <cstdlib>
 
 #include "fa/core/fs.h"
-#include "fa/core/json.h"
-#include "fa/platform/app.h"
+#include "fa/platform/frame_pacer.h"
 
 namespace fa::editor {
 
@@ -15,6 +14,28 @@ std::int64_t unix_ms() {
         .count();
 }
 }  // namespace
+
+void FrameRecord::note(const AppFrameCause& cause) {
+    ++frames;
+    last.assign(frame_cause_name(cause.cause));
+    last += ':';
+    last += cause.owner;
+    ++causes[last];
+}
+
+Json FrameRecord::to_json() const {
+    Json by = Json::object();
+    for (const auto& [key, n] : causes) by[key] = n;
+    Json wakes = Json::object();
+    for (const auto& [who, n] : app_wake_counts()) wakes[who] = n;
+    return Json::object({{"frames", frames},
+                         {"last", last},
+                         {"causes", std::move(by)},
+                         {"wakes", std::move(wakes)},
+                         {"skippedTurns", app_skipped_turns()},
+                         {"onDemand", app_draws_on_demand()},
+                         {"hidden", app_window_hidden()}});
+}
 
 std::unique_ptr<FrameProbe> FrameProbe::from_env() {
     const char* file = std::getenv("FA_EDITOR_PROBE");
@@ -26,7 +47,7 @@ std::unique_ptr<FrameProbe> FrameProbe::from_env() {
 
 void FrameProbe::begin_frame() { started_ = std::chrono::steady_clock::now(); }
 
-void FrameProbe::end_frame() {
+void FrameProbe::end_frame(const FrameRecord& record) {
     const auto now = std::chrono::steady_clock::now();
     frameMsTotal_ += std::chrono::duration<double, std::milli>(now - started_).count();
     ++frames_;
@@ -39,9 +60,8 @@ void FrameProbe::end_frame() {
     out["writtenUnixMs"] = unix_ms();
     out["frames"] = frames_;
     out["frameMsTotal"] = std::round(frameMsTotal_ * 1000.0) / 1000.0;
-    out["skippedTurns"] = app_skipped_turns();
-    out["onDemand"] = app_draws_on_demand();
-    out["hidden"] = app_window_hidden();
+    const Json why = record.to_json();
+    for (const char* key : {"causes", "wakes", "skippedTurns", "onDemand", "hidden"}) out[key] = why.at(key);
     out["width"] = app_framebuffer_width();
     out["height"] = app_framebuffer_height();
     out["dpiScale"] = std::round(double(app_dpi_scale()) * 100.0) / 100.0;

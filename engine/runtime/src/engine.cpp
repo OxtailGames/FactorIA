@@ -3,6 +3,9 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 #include "engine_impl.h"
 #include "fa/runtime/xr_interaction.h"
@@ -18,6 +21,7 @@
 #include "fa/core/image_tools.h"
 #include "fa/core/log.h"
 #include "fa/core/perf.h"
+#include "fa/core/fs_overlay.h"
 #include "fa/core/jobs.h"
 #include "fa/core/profiler.h"
 #include "fa/core/screenshot_files.h"
@@ -1000,12 +1004,60 @@ void Engine::Impl::render(double dt) {
     draw(dt, true);  // render() settled the visuals above
 }
 
-void Engine::Impl::poll_hot_reload(bool force) {
-    const bool assetsOnly = !force && !cfg.hotReload;
+namespace {
+// The folders whose files hot reload follows.
+const char* const kWatchedFolders[] = {"scripts", "tools", "scenes", "assets", "locales", "materials", "shaders"};
+// Folders of a project that nothing in the engine reads: build output and packages of other tools.
+const char* const kUnwatchedFolders[] = {"build", "exports", "node_modules"};
+
+bool in_watched_folder(const std::string& path) {
+    const std::string top = path.substr(0, path.find('/'));
+    return top.size() < path.size() &&
+           std::any_of(std::begin(kWatchedFolders), std::end(kWatchedFolders), [&](const char* d) { return top == d; });
+}
+}  // namespace
+
+void Engine::Impl::start_file_watcher() {
+    watcher.reset();
+    if (!cfg.hotReload && !cfg.hotReloadAssets) return;
+    if (!cfg.fileWatcher.value_or(windowed)) return;
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
+    if (fs::pack_mounted() || fs::project_root().empty()) return;
+    WatchOptions o;
+    o.root = fs::project_root();
+    for (const char* d : kUnwatchedFolders) o.skipTop.emplace_back(d);
+    o.baseline = watched;
+    for (const char* d : kWatchedFolders) o.baselineFolders.emplace_back(d);
+    o.wake = [] { app_wake("watcher"); };
+    watcher = FileWatcher::start(std::move(o));
+#endif
+}
+
+void Engine::Impl::apply_watched_changes() {
+    const std::vector<FileChange> changes = watcher->take();
+    if (changes.empty()) return;
+    ++filesRevision;
+    std::vector<std::string> changed, removedTables;
+    for (const FileChange& c : changes) {  // sorted by path
+        if (!in_watched_folder(c.path)) continue;
+        const auto it = watched.find(c.path);
+        if (c.time < 0) {
+            if (it == watched.end()) continue;
+            if (ends_with(c.path, ".table.json")) removedTables.push_back(c.path);
+            watched.erase(it);
+        } else if (it == watched.end() || it->second != c.time) {
+            watched[c.path] = c.time;
+            changed.push_back(c.path);
+        }
+    }
+    apply_hot_reload(changed, std::move(removedTables));
+}
+
+void Engine::Impl::poll_hot_reload() {
+    const bool assetsOnly = !cfg.hotReload;
     if (assetsOnly && !cfg.hotReloadAssets) return;
-    static const char* dirs[] = {"scripts", "tools", "scenes", "assets", "locales", "materials", "shaders"};
     std::map<std::string, std::int64_t> now;
-    for (const char* d : dirs) {
+    for (const char* d : kWatchedFolders) {
         if (!fs::is_directory(d)) continue;
         for (const std::string& f : fs::list(d, true)) now[f] = fs::modified_time(f);
     }
@@ -1024,6 +1076,12 @@ void Engine::Impl::poll_hot_reload(bool force) {
     for (const auto& [path, t] : watched)
         if (now.find(path) == now.end() && ends_with(path, ".table.json")) tableFiles.push_back(path);
     watched = std::move(now);
+    if (!changed.empty() || !tableFiles.empty()) ++filesRevision;
+    apply_hot_reload(changed, std::move(tableFiles));
+}
+
+void Engine::Impl::apply_hot_reload(const std::vector<std::string>& changed, std::vector<std::string> tableFiles) {
+    const bool assetsOnly = !cfg.hotReload;
     for (const std::string& p : changed) {
         if (ends_with(
                 p,
@@ -1630,7 +1688,10 @@ void Engine::Impl::end_of_frame(double dt, bool simulated) {
     world.flush();
     apply_scene_change();
     if (!resimulating) watchTimer += dt;
-    if (watchTimer >= 0.25 && !resimulating && !(netSession && netSession->match_running())) {
+    const bool mayReload = !resimulating && !(netSession && netSession->match_running());
+    if (watcher && !fs::overlay_active()) {
+        if (mayReload && watcher->pending()) apply_watched_changes();
+    } else if (watchTimer >= 0.25 && mayReload) {
         watchTimer = 0.0;
         poll_hot_reload();
     }
@@ -2030,6 +2091,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     ps.pixelsPerMeter = I.project.pixelsPerMeter;
     I.physics.init(ps);
     std::string aerr;
+    I.audio.set_on_demand(config.audioIdleCloseSeconds);
     if (!I.audio.init(I.windowed && config.audioDevice, &aerr)) {
         FA_WARN("audio", "Audio init failed: {}", aerr);
         I.startupProblems.push_back("audio: " + aerr);
@@ -2380,6 +2442,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         return I.lastMoodsEntry->doc;
     };
     I.poll_hot_reload();  // seeds the watch snapshot when hot reload is active
+    I.start_file_watcher();
     if (I.scoreRecording) start_recording(I, false);
     I.startup.mark(StartupTimeline::Mark::InitEnd);
     return true;
@@ -2419,6 +2482,7 @@ void Engine::shutdown() {
     clear_vfx_cache();
     I.rewind.reset();
     I.scripts.shutdown();
+    I.watcher.reset();
     I.appWindow.reset();
     I.audio.shutdown();
     I.physics.shutdown();
@@ -2659,6 +2723,9 @@ void Engine::set_host_rewind(std::optional<ProjectSettings::RewindSettings> sett
 }
 Json Engine::rewind_status() const { return impl_->rewind ? impl_->rewind->list() : Json::object(); }
 bool Engine::paused() const { return impl_->paused; }
+std::uint64_t Engine::files_revision() const { return impl_->filesRevision; }
+const char* Engine::file_watcher() const { return impl_->watcher ? impl_->watcher->backend() : ""; }
+
 void Engine::reload_assets(const std::vector<std::string>& paths) {
     Impl& I = *impl_;
     for (const std::string& path : paths) {

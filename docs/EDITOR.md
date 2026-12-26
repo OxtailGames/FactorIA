@@ -158,6 +158,8 @@ dragging files from the Project panel ([Project panel](editor/EDITOR_PANELS.md#p
 
 The editor draws a frame only when something changes, and sleeps the rest of the time; View > Draw only when needed turns
 that off.
+A window where nothing moves draws no frame at all (`editor.frames` counts them by cause). Its audio device opens at the
+first sound and closes after a few seconds of silence outside Play.
 
 The editor keeps your layout in `~/.factoria/editor_layout2.ini`: where panels sit, their sizes, floating panels, tabs moved to
 another dock, and which panels are open (a panel closed with its X, or one opened from the View menu, stays that way). It is

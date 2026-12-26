@@ -393,6 +393,15 @@ void* fa_sapp_ios_textfield(void) {
 #endif
 }
 
+int fa_sapp_native_key(int native) {
+#if !TARGET_OS_IPHONE
+    return (int)_sapp_translate_key(native);
+#else
+    (void)native;
+    return 0;
+#endif
+}
+
 // A copy of sokol_app's -[_sapp_macos_view keyDown:] with the CHAR events optional (the text may have been delivered already).
 void fa_sapp_macos_key_down(const void* nsevent, bool chars) {
 #if !TARGET_OS_IPHONE

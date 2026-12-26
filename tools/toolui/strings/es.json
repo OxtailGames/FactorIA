@@ -31,6 +31,9 @@
       "splitRight": "Dividir a la derecha",
       "splitDown": "Dividir debajo",
       "nextGroup": "Mover al grupo siguiente",
+      "float": "Abrir en su propia ventana",
+      "noMoreWindows": "Hay {max} ventanas como mucho, contando la principal: lleva antes un panel a ella",
+      "join": "Llevar a la ventana principal",
       "more": { "one": "{count} panel más", "other": "{count} paneles más" }
     },
     "lists": {
@@ -111,6 +114,14 @@
       "range": "Muestras {from} a {to}",
       "top": "Máximo: {value}",
       "budget": "Presupuesto: {value}"
+    },
+    "graph": {
+      "sameNode": "Un nodo no se puede unir consigo mismo",
+      "twoOutputs": "Una salida alimenta una entrada, no otra salida",
+      "twoInputs": "A una entrada la alimenta una salida, no otra entrada",
+      "types": "{from} no puede alimentar {to}",
+      "linked": "Ya están unidos",
+      "noTarget": "Nada se puede unir con esto"
     }
   }
 }

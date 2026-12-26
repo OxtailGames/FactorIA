@@ -60,6 +60,7 @@ struct DialogueUi {
     std::string error;                      // the last problem, shown under the toolbar
     std::string note;           // the last thing that happened (saved, ids written, reloaded), shown in the status line
     double checkedAt = -100.0;  // Editor time of the last look at the file on disk
+    std::uint64_t seen = 0;
     long long stampTime =
         -1;  // modified time and size when the file was last read (a big file is read again only when they change)
     long long stampSize = -1;

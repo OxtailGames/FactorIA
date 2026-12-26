@@ -11,6 +11,7 @@
 
 #include "editor_internal.h"
 #include "fa/core/strings.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/feedback_check.h"
 
 namespace fa::editor {
@@ -151,6 +152,7 @@ void Editor::share_start_flush(bool force, std::uint64_t session) {
     s.flushRunning = true;
     s.flushAt = time_;
     s.flushThread = std::thread([&s, env = share_env(), force, session] {
+        const AppWakeOnExit wake("feedback send");
         FlushOptions o;
         o.force = force;
         o.oneBatch = false;
@@ -175,6 +177,7 @@ void Editor::share_start_verdicts(const std::string& feedbackFile) {
     s.verdictRunning = true;
     s.verdictAt = time_;
     s.verdictThread = std::thread([&s, env = share_env(), feedbackFile] {
+        const AppWakeOnExit wake("feedback verdicts");
         const VerdictResult r = share_sync_verdicts(env, feedbackFile, 15);
         {
             std::lock_guard<std::mutex> lock(s.mu);
@@ -198,12 +201,14 @@ void Editor::share_start_sign_in() {
     s.signInCancel = false;
     s.signInRunning = true;
     s.signInThread = std::thread([&s, env = share_env()] {
+        const AppWakeOnExit wake("sign in");
         auto r = github_sign_in(
             env,
             [&s](const DeviceCode& c) {
                 std::lock_guard<std::mutex> lock(s.mu);
                 s.code = c;
                 s.haveCode = true;
+                app_wake("sign in");
             },
             [&s] { return s.signInCancel.load(); });
         {
@@ -252,15 +257,18 @@ void Editor::share_start_ai_checks() {
     ao.onUserConfigChanged = [this] {
         ai_project_invalidate();
         aiUserFileChanged_ = true;
+        app_wake("ai settings");
     };
     ao.onProjectConfigChanged = [this] {
         ai_project_invalidate();
         aiProjectFileChanged_ = true;
+        app_wake("ai settings");
     };
     ao.providerFactory = aiFactory_;
     ai::register_ai_commands(*reg, ao);
     s.aiRunning = true;
     s.aiThread = std::thread([&s, reg, jobs] {
+        const AppWakeOnExit wake("feedback check");
         for (const ShareUi::AiJob& job : jobs) {
             if (s.sendLive.load() != job.session) break;  // the window was closed: nobody wants the rest
             const CommandResult res =
@@ -406,8 +414,14 @@ void Editor::feedback_share_tick() {
         s.sendFlushWanted = false;
         share_start_flush(true, s.sendFlushSession);
     }
-    if (time_ - s.tickAt < 1.0) return;
-    s.tickAt = time_;
+    // A retry that is due does not wait for the next look at the files: its frame may come sooner than a second after one.
+    const bool retryDue = s.queueRetryAt > 0 && time_ >= s.queueRetryAt;
+    if (!files_due(s.tickAt, s.tickSeen, 1.0) && !retryDue) return;
+    if (retryDue) {
+        s.queueRetryAt = 0;
+        s.tickAt = time_;
+        s.docStamp = INT64_MIN;  // the file did not change: read it again, or there is nothing to queue
+    }
     const ShareKeyCacheScope folderFacts(
         s.folderCache);                   // the per-item stat calls of the outbox are not repeated every second
     const ShareEnv env = ui_share_env();  // a busy lock is waited for 0.3 s at most: the tick tries again in a second
@@ -551,6 +565,14 @@ void Editor::feedback_share_tick() {
         !s.verdictRunning && !s.flushRunning && time_ - s.verdictAt > 1800.0 &&
         fs::exists(engine_->project().feedbackFile))
         share_start_verdicts(file);
+    // What waits for a time of its own (a retry, the outbox's next attempt, the next look for verdicts) needs a frame
+    // now and then; a file that is read once more, one soon.
+    if (s.docRecheck) wake_in(1.0, "feedback");
+    if (s.queueRetryAt > time_)
+        wake_in(s.queueRetryAt - time_, "feedback retry");
+    else
+        cancel_wake("feedback retry");
+    if (haveProject && (s.mode == ShareMode::Always || s.mode == ShareMode::Ask)) wake_in(60.0, "feedback");
 }
 
 // What the consent dialog previews: the next report as the server would receive it, for the entries the Send feedback window would list.
@@ -952,8 +974,7 @@ void Editor::draw_share_settings_window() {
     ShareUi& s = share_;
     if (!s.settingsOpen) return;
     const ShareEnv env = ui_share_env();
-    if (time_ - s.settingsPolled > 1.0) {
-        s.settingsPolled = time_;
+    if (files_due(s.settingsPolled, s.settingsSeen, 1.0)) {
         s.settings = load_share_settings(env);
         s.status = share_status(env, projectDir_);
     }

@@ -250,9 +250,8 @@ void Editor::draw_ai_savers_view(const ai::AiConfig& cfg) {
         ImGui::TextWrapped("%s", text.c_str());
         ImGui::PopStyleColor();
     };
-    if (ImGui::GetTime() - x.saversAt > 1.0) {
+    if (files_due(x.saversAt, x.saversSeen, 1.0)) {
         x.saversReport = ai::savers_report(cfg, engine_->commands(), projectDir_);
-        x.saversAt = ImGui::GetTime();
     }
     ImGui::SeparatorText("Token savers");
     ImGui::TextWrapped("The engine's own savers for the built-in AI (API providers; Claude Code and Codex run their "
@@ -461,7 +460,7 @@ void Editor::draw_ai_extensions_tab(const ai::AiConfig& cfg, bool configReadable
     ctx.projectDir = projectDir_;
     ctx.trustPath = trustPath;
     ctx.dropStaleTrust = false;
-    if (ImGui::GetTime() - x.statusAt > 1.0) {
+    if (files_due(x.statusAt, x.statusSeen, 1.0)) {
         x.status.clear();
         if (!projectDir_.empty() && (x.projectExists || !x.claudeHash.empty())) {
             // A file may have changed on disk since this tab read it (an AI edited it): the trust is for the bytes that were read.
@@ -480,12 +479,10 @@ void Editor::draw_ai_extensions_tab(const ai::AiConfig& cfg, bool configReadable
         ai::SkillsContext sctx;
         sctx.projectDir = projectDir_;
         x.skills = ai::scan_skills(x.user, x.project, sctx);
-        x.statusAt = ImGui::GetTime();
     }
     // The hooks as saved and the runs this editor made, looked up once a second as well (reads the disk).
-    if (ImGui::GetTime() - x.hooksAt > 1.0) {
+    if (files_due(x.hooksAt, x.hooksSeen, 1.0)) {
         x.hooksReport = ai::hooks_report(cfg, ctx, "", 40);
-        x.hooksAt = ImGui::GetTime();
     }
 
     // ------------------------------------------------------------------------------------------------ the list

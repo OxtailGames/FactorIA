@@ -2,28 +2,87 @@
 // When the editor needs another frame: the answer it gives the platform loop (AppDesc::needs_frame, fa/platform/frame_pacer.h). The
 // events and the wakes are the platform's business; here is what the editor knows: what waits, what moves, what has a deadline. Pure
 // logic, tested headless; Editor::frame_activity fills it.
+#include <cstdint>
+#include <utility>
+#include <vector>
+
 #include "fa/platform/frame_pacer.h"
 
 namespace fa::editor {
 
 struct EditorActivity {
-    bool waiting = false;     // work to run now: a queued AI or MCP call, a sliced command, a step, a project to open
-    bool playing = false;     // the game runs (not paused)
-    bool held = false;        // a mouse button or a key is held down
-    bool background = false;  // something runs on another thread and the screen shows how far it is
-    bool moving = false;      // a panel, a preview or the edit view moves by itself
-    bool typing = false;      // a text field has the keyboard: its caret blinks
-    double toastIn = -1.0;    // seconds until a message goes away (< 0: there is none)
-    double wakeIn = -1.0;     // the earliest time something else asked for (< 0: none)
+    bool waiting = false;  // work to run now: a queued AI or MCP call, a sliced command, a step, a project to open
+    bool playing = false;  // the game runs (not paused)
+    bool held = false;     // a mouse button or a key is held down
+    bool moving = false;   // a panel, a preview or the edit view moves by itself
+    // Something runs on another thread and the screen shows how far it is: its name (null: nothing). It wakes the loop
+    // when it ends; until then a frame every kProgressSeconds.
+    const char* job = nullptr;
+    bool jobEnded = false;  // a job was running and none is now: one frame takes what it left
+    double caretIn = -1.0;  // seconds until a text field's caret changes (< 0: no caret blinks)
+    double toastIn = -1.0;  // seconds until a message goes away (< 0: there is none)
+    double wakeIn = -1.0;   // the earliest time something else asked for (< 0: none)
+    // Names for the record of why a frame ran (static strings; null: the app).
+    const char* waitingFor = nullptr;
+    const char* movingBy = nullptr;
+    const char* wakeOwner = nullptr;
 };
 
-// The editor's own polls (files on disk, the script errors, the device log, a worker that finished) look at most this often,
-// so an idle editor draws two frames a second for them and nothing else.
-inline constexpr double kPollSeconds = 0.5;
-inline constexpr double kCaretSeconds = 0.2;
+// Nothing here repeats by itself: an editor where nothing waits, moves or has a deadline draws no frame at all.
+// Progress of work on another thread is drawn at most this often.
+inline constexpr double kProgressSeconds = 0.1;
 // The game running in a covered or minimised window keeps its speed; a loop without the display's wait is held to this.
 inline constexpr double kPlaySeconds = 1.0 / 120.0;
 
 FrameRequest frame_request(const EditorActivity& a);
+
+// Seconds until the text caret of ImGui changes between shown and not shown, given its blink clock `anim` (ImGui draws
+// it while anim <= 0 or in the first 0.8 s of every 1.2 s). < 0: no frame is needed for it, which is what it answers
+// with the caret shown and `idleSeconds` (since the last key) past kCaretRestSeconds: it then stays shown.
+inline constexpr double kCaretRestSeconds = 30.0;
+double caret_change_in(double anim, double idleSeconds);
+
+// Whether a panel that shows files looks at them now (Editor::files_due), `age` seconds after its last look: when a
+// file changed (kFilesFloorSeconds at most often) or `seconds` passed. `wakeIn` >= 0: it wants a frame then, which is
+// how it keeps looking where nothing tells of changes (`watched` false) or how it takes a change that came too soon.
+// A negative age (a look put off into the future) is never due.
+struct FilesDue {
+    bool due = false;
+    double wakeIn = -1.0;
+};
+inline constexpr double kFilesFloorSeconds = 0.2;
+FilesDue files_look(double age, bool changed, bool watched, double seconds);
+
+// The two steps of a frame. `dt` is the loop's own, `real` the wall time since the frame before (< 0: there was none).
+// The editor's clock (its timers: messages, retries, looks at files) takes all the time that passed, however long it
+// drew nothing or the computer slept: whatever is due runs once. ImGui's step (animations, its own clock) takes
+// kUiStepCap at most. Not on demand, both are `dt`.
+inline constexpr double kUiStepCap = 2.0;
+struct FrameStep {
+    double clock = 0.0;
+    double ui = 0.0;
+};
+FrameStep frame_step(double dt, double real, bool onDemand);
+
+// The frames asked for a later time (Editor::wake_in), by owner. A time stays, whoever draws meanwhile, until a frame
+// runs at or after it, or its owner cancels it or asks again in a later frame (within one frame the earliest ask of an
+// owner counts). Owners are static strings; times are of one clock that only goes forward.
+class WakeList {
+public:
+    void begin_frame(double now);  // a frame runs: what is due by `now` is gone
+    void ask(const char* owner, double at);
+    void cancel(const char* owner);
+    // The earliest time and its owner; {-1, nullptr} without one.
+    std::pair<double, const char*> next() const;
+
+private:
+    struct Wake {
+        const char* owner;
+        double at;
+        std::uint64_t frame;
+    };
+    std::vector<Wake> wakes_;
+    std::uint64_t frame_ = 0;
+};
 
 }  // namespace fa::editor

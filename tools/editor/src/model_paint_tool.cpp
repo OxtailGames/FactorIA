@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -116,7 +117,10 @@ void ModelPaintTool::start_job() {
         return out;
     };
     jobKey_ = key;
-    job_ = std::async(inline_ ? std::launch::deferred : std::launch::async, std::move(work));
+    job_ = std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
+        const AppWakeOnExit wake("paint");
+        return work();
+    });
 }
 
 void ModelPaintTool::collect() {

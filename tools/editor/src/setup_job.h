@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "export_job.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/setup.h"
 
 namespace fa::editor {
@@ -143,7 +144,10 @@ public:
         if (running_) return false;
         wait();
         running_ = true;
-        future_ = std::async(std::launch::async, std::forward<F>(fn));
+        future_ = std::async(std::launch::async, [fn = std::forward<F>(fn)]() mutable {
+            const AppWakeOnExit wake("set up");
+            return fn();
+        });
         return true;
     }
     bool running() const { return running_; }

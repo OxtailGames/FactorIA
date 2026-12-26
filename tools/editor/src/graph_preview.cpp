@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "fa/platform/app.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/render/renderer.h"
@@ -588,6 +589,7 @@ void GraphPreview::start(Slot& s, Renderer* renderer) {
     s.message.clear();
     const std::string projectDir = projectDir_;
     auto run = [projectDir, job]() {
+        const AppWakeOnExit wake("material preview");
         // The material file and the snippet it names, then the compile of that material for this backend: the result
         // goes to the content-keyed cache (.factoria/shader-cache), so the renderer finds it when it loads the live
         // copy.

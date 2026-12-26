@@ -37,6 +37,7 @@ struct ShareAutotestNet {
 struct ShareUi {
     // --- polling (once a second, only the files that changed are read again)
     double tickAt = -10;
+    std::uint64_t tickSeen = 0;
     ShareKeyCache folderCache{30.0};  // the folder facts of the outbox items (stat calls), kept between ticks for 30 s
     std::string docFile;              // the feedback file the numbers below are about
     std::int64_t docStamp = INT64_MIN;  // its modification time when they were read
@@ -58,6 +59,7 @@ struct ShareUi {
     bool settingsOpen = false;
     bool settingsFocus = false;
     double settingsPolled = -10;
+    std::uint64_t settingsSeen = 0;
     ShareSettings settings;
     Json status;  // share_status
     std::string settingsMessage;
