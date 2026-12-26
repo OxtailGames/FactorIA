@@ -11,13 +11,14 @@ to one never edits another:
 | Family | Widgets |
 |--------|---------|
 | `basic` | label, heading, separator, button, checkbox, switch, radio group, segmented control |
-| `fields` | text field of one line |
+| `fields` | text field of one line, number field, slider, vector field |
 | `text` | the editor of code and text, the text area of several lines ([TOOLUI_TEXT.md](TOOLUI_TEXT.md)) |
 | `layout` | form row, section, scroll area, splitter |
 | `lists` | list, tree, table, grid of pictures ("Views of many rows", "Drag and drop") |
 | `menus` | menu, menu button, context menu, drop-down, search box, dialog, popover, sheet, tooltip ([what opens over the window](TOOLUI_OVERLAYS.md)) |
 | `dock` | the docked panels ([their page](TOOLUI_DOCK.md)) |
-| `tabs`, `feedback` | none yet |
+| `tabs` | tabs ("Tabs") |
+| `feedback` | progress, busy, badge, empty state, toast, picture ("Feedback") |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
 
@@ -43,7 +44,8 @@ if (visible.changed) entity.visible = visible.checked;
 - **Off has a reason.** `enabled = false` with `reason`: the tooltip says it and so does the registry. A widget that is
   off takes no pointer press, key or text.
 - **The tooltip is text**, not a drawing: `ui.tooltip_of(node)` gives the reason when off, else `tooltip`, else the
-  whole of a text that was cut. It is on the part a pointer finds: every option of a radio group or segmented control
+  whole of a text that was cut (the text of something that takes presses, the name in a tab say, is told by that and
+  takes none of its own). It is on the part a pointer finds: every option of a radio group or segmented control
   (an option's own `tooltip` or `reason` goes first), a section's header and not its content, a form row's name, cut or
   not, a splitter's handle, and a heading or separator that has one. A cut row name with a tooltip says both, the whole
   name first.
@@ -89,7 +91,8 @@ A widget that changes a value of what is being edited reports the edit (`take_ed
 | toggle button, checkbox, switch, radio group, segmented | one whole step (`begin`, `commit`) |
 | text field | `begin` at the first character, `change`, then `commit` (Enter, leaving, the registry) or `cancel` (Escape, or its own undo back to the text it began with) |
 | text field, its clear button | one whole step to `""` |
-| section, scroll area, splitter, width of the name column | none: that is how a window is arranged, not what it edits |
+| number field, slider, vector field | a drag is `begin` at its first change, `change`, then `commit` or `cancel` (Escape); a value typed, set or stepped with a key is one whole step. A vector field's value is the list, under its own id |
+| section, scroll area, splitter, tabs, width of the name column | none: that is how a window is arranged, not what it edits |
 
 A change replaces the change before it while the host has not read it (`take_edits()`). What a password field
 holds is in its edits and events, since the host needs it, and they are marked `secret`: whatever writes them out leaves
@@ -151,6 +154,69 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
 - `search` adds a magnifier and, when there is text, a button that clears it.
 - `password` shows dots, is neither copied nor cut, and the registry never gives its value (`secret` says so).
 - `maxLength` in code points; 0 is 4,096. What does not fit is cut between whole characters, never inside an emoji.
+
+**number_field**, **slider** and **vector_field** hold `double`s. The caller keeps the value and gives it at every build.
+
+- A drag sideways changes the number, Shift ten times finer, Escape gives it up. With a `step` the drag keeps to its
+  grid; the limits hold whatever is done. A drag that ends where it began is no edit.
+- A click, Enter or Space turns a number field into a text field. It takes arithmetic (`12*3`, `(1+2)/4`, with a
+  point for decimals) and its own `unit`. Enter or leaving keeps it, clamped to the limits; Escape drops it, and does
+  not close the dialog or menu around it. A text that is not a number stays, with a message under it, and is dropped on
+  leaving. `evaluate_number` and `format_number` (`fa/toolui/number_text.h`) read and write them.
+- With the keyboard on it, arrows move by `step` (without one, a hundredth of the range, or 0.1; 1 with no decimals),
+  Shift by a tenth of that, Page Up and Down by ten, Home and End to the limits.
+- `decimals` digits are shown; negative: up to three, more for a finer step or a short range.
+- `mixed` (several objects with different values) shows a dash and `null` in the registry: nothing drags or steps it,
+  and what is typed is for all of them.
+- The slider's number is a number field beside the track, and the whole is one stop of the keyboard. It is as wide as
+  the longest number the range and its decimals can write (up to a limit, past which it is cut), so the track does not
+  move under a drag. A press on the track goes there, a drag from the knob moves it from where it is, and a double
+  click brings `reset` back. Mixed, it has no knob until a press or a typed value gives one. A track needs two ends: a
+  limit not given is 0 below and 1 above, or stands clear of the other one.
+- The vector field has 2 to 4 numbers with X, Y, Z, W before them. `linkable` adds a button; while `linked`, a change
+  of one scales the others by the same factor (one at 0 takes those at 0 with it, and mixed ones stay). `edited` says
+  which components were given a value, so that of a multiple selection only those are written.
+- The registry's `set` takes a number (also as text, for a number field) or the vector's list, where `null` leaves a
+  component as it is.
+
+## Tab bars
+
+`fa/toolui/widgets/tabs.h`. The host keeps the list and which one is chosen; the widget says what the user asked for.
+`value` is the chosen key (`changed`: it is another), `closeRequested` the tab to close (ask first if it is `unsaved`),
+and `moved` with `movedTo` the tab to put somewhere else: its index once taken out of the list and put back.
+
+- A press chooses. The row is one stop of the keyboard, on the chosen tab: Left, Right, Home and End choose another, and
+  `set` on the tabs takes a key.
+- A tab that is `closable` has a close button; Delete on it and the middle button ask the same.
+- With `reorderable`, a drag shows a line where the tab would go, and Escape gives it up; Shift with the four keys moves
+  it one place or to an end.
+- `unsaved` is a dot before the name, read as "Unsaved changes".
+- `doubleClicked` is the tab that was pressed twice (to pin it or give it the whole window, as the host likes).
+- With `detachable`, a tab dragged more than half the row's height out of the row is the host's: `draggedOut` names it
+  and `dragSource` is the id to start a `Ui::start_drag` from, in that build.
+- Only the tabs that fit are declared. The rest are in the menu at the end ("3 more"), and the chosen one is always on
+  screen. When more than 50 do not fit, the menu gives way to a search field over them. A tab is never narrower than
+  about half the name column: a long name is cut, and hovering shows it.
+- A row of tabs takes the width it is given, never that of its tabs.
+- A row declared from data keeps the order the user gave it while the data gives the same tabs in the same order. When
+  the chosen one leaves the data, the one now in its place is chosen, or the last, and "choose" says which.
+
+## Feedback
+
+`fa/toolui/widgets/feedback.h`.
+
+- **progress**: a bar for the part done, 0 to 1, with its percentage, rounded down.
+- **busy**: an arc that turns, for work with no end in sight. While some of it can be seen it asks for 30 pictures a
+  second, without a build; out of sight, hidden or with reduced motion it asks for nothing.
+- **badge**: a word or a count in a pill. `success`, `warning` and `error` have their own icon.
+- **empty_state**: what is missing, what to do about it and the button that does it (`clicked`), in the middle of the
+  room it is given.
+- **toast**, inside **toasts** (the stack at the bottom right): a message with an optional action. It is dismissed after
+  `seconds` (6; 0: never), or by its close button or its action; `dismissed` says so once, and the host takes it off its
+  list. The time stops while the pointer or the keyboard is on it, and while it is hidden. A stack shows four at once;
+  the rest wait their turn without their time running. A dialog covers the stack.
+- **picture**: the view of a texture, kept in its shape over squares that show its transparency. With no view yet an
+  icon stands for it. Its `name` is what is read in its place.
 
 ## Several lines
 
@@ -365,6 +431,123 @@ A field of one line, called by its "name".
 | `search` | bool | `false` | A magnifier and a button that clears it. |
 | `password` | bool | `false` | Dots; neither copied nor listed or written out. |
 | `maxLength` | integer | `0` | The most characters; 0 is 4096. |
+
+### `numberField`
+
+A number that is dragged or typed, called by its "name".
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `value` | number | `0` | What it holds. |
+| `mixed` | bool | `false` | A dash: the selected objects differ. |
+| `min` | number | none | The least it takes. |
+| `max` | number | none | The most it takes. |
+| `step` | number | `0` | The grid of a drag and what an arrow moves by. |
+| `decimals` | integer | `-1` | Digits after the point; -1: 3, or more for a finer step or range. |
+| `unit` | string | none | Written after the number: "px", "s". |
+
+### `slider`
+
+A number between two ends, on a track with the number beside it.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `value` | number | none | What it holds; the least when not given. |
+| `mixed` | bool | `false` | A dash: the selected objects differ. |
+| `min` | number | `0` | The left end of the track. |
+| `max` | number | `1` | The right end of the track. |
+| `step` | number | `0` | The grid of a drag and what an arrow moves by. |
+| `decimals` | integer | `-1` | Digits after the point; -1: 3, or more for a finer step or range. |
+| `unit` | string | none | Written after the number: "px", "s". |
+| `reset` | number | none | What a double click on the track brings back. |
+
+### `vectorField`
+
+Two to four numbers in a row.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `value` | numbers | `[0, 0, 0]` | Two to four numbers; null is a mixed one. |
+| `min` | number | none | The least it takes. |
+| `max` | number | none | The most it takes. |
+| `step` | number | `0` | The grid of a drag and what an arrow moves by. |
+| `decimals` | integer | `-1` | Digits after the point; -1: 3, or more for a finer step or range. |
+| `unit` | string | none | Written after the number: "px", "s". |
+| `linkable` | bool | `false` | A button that keeps the proportion between them. |
+| `linked` | bool | `false` | That button is on. |
+
+### `tabs`
+
+A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `tabs` | tabs | none | The tabs: an id each, or {"id", "name", "icon", "tooltip", "closable", "unsaved"}. |
+| `value` | string | none | The id of the chosen one; the first when not given. |
+| `reorderable` | bool | `false` | A drag or Shift and the arrows move them. |
+
+### `progress`
+
+How far along something is.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `value` | number | `0` | The part done, 0 to 1. |
+| `showPercent` | bool | `true` | The percentage after the bar. |
+
+### `busy`
+
+Under way with no end in sight: an arc that turns while it can be seen.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `showName` | bool | `false` | Its name beside it. |
+
+### `badge`
+
+A short word or a count in a pill.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `text` | text | none | A few words or a count; the name if not given. |
+| `tone` | enum: `neutral`, `success`, `warning`, `error` | `"neutral"` | What it is about: each but neutral has its icon. |
+| `icon` | icon | none | In place of the tone's. |
+
+### `emptyState`
+
+Where there is nothing to show yet; the button tells "choose" with "action".
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `hint` | text | none | What to do about it. |
+| `icon` | icon | none | Above its name. |
+| `action` | text | none | The button; none when not given. |
+| `actionIcon` | icon | none | Of the button. |
+
+### `toast`
+
+A message that leaves by itself; it tells "choose" with "action" or "dismiss". In a toasts.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `text` | text | none | What happened; the name if not given. |
+| `tone` | enum: `neutral`, `success`, `warning`, `error` | `"neutral"` | What it is about: each but neutral has its icon. |
+| `action` | text | none | A button such as Undo. |
+| `seconds` | number | `6` | How long it stays; 0: until it is closed. |
+
+### `toasts`
+
+The stack of toasts at the bottom right of the window.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+
+### `picture`
+
+The place of a picture; a tree from data has no texture to give it.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
 
 ### `formRow`
 

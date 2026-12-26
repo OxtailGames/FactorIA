@@ -1,6 +1,8 @@
 // What the families of widgets share inside: the common props and the values a tree from data keeps.
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -8,6 +10,23 @@
 #include "fa/toolui/widgets/common.h"
 
 namespace fa::toolui::widget {
+
+// The key of the node of one of the host's things (a tab, an option): `prefix` (8 bytes at most) and its key. One too
+// long for a node keeps its start and a number made of the whole of it (FNV-1a). In an id it is written as
+// menus::escaped_key writes it.
+inline std::string node_key(std::string_view prefix, std::string_view key) {
+    constexpr std::size_t kMost = kMaxKeyBytes - 8, kStart = kMost - 17;
+    std::string out(prefix);
+    if (key.size() <= kMost) return out += key;
+    std::uint64_t hash = 14695981039346656037ull;
+    for (const char c : key) hash = (hash ^ std::uint8_t(c)) * 1099511628211ull;
+    std::size_t cut = kStart;
+    while (cut > 0 && (std::uint8_t(key[cut]) & 0xC0) == 0x80) --cut;  // not inside a character
+    out += key.substr(0, cut);
+    out += '#';
+    for (int shift = 60; shift >= 0; shift -= 4) out += "0123456789abcdef"[(hash >> shift) & 0xF];
+    return out;
+}
 
 // Moves the scroll node `id` with the arrow, page, Home and End keys it was given.
 void scroll_keys(Ui& ui, const std::string& id, const Response& response);
@@ -83,6 +102,9 @@ int choice_prop(const Props& props, std::string_view key, std::string_view choic
 
 // A text field of `id` declared again starts over: nothing of the last time stays (text, selection, undo steps).
 void forget_text_field(Ui& ui, std::string_view id);
+
+// The kinds of numbers.cpp, which register_fields_kinds() adds.
+void add_number_kinds(KindTable& table);
 
 KindSpec widget_kind(std::string name, Role role, bool container, std::vector<PropSpec> props, std::string doc,
                      void (*declare)(DataNode&));

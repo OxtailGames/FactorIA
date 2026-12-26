@@ -353,6 +353,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     root.input.passRedo = !history.can_redo();
     root.input.text = root.input.focus = root.input.click = root.input.drag = root.input.set = true;
     root.input.hover = true;
+    root.input.escape = props.holdsEscape;
     root.layout.gap = Space::X2;
     widget::apply_common(root, props);
     out.node = ui.open(key, root);
@@ -456,6 +457,7 @@ void register_fields_kinds(KindTable& table) {
          {"password", PropType::Bool, 0, 0, "", "false", "Dots; neither copied nor listed or written out."},
          {"maxLength", PropType::Integer, 0, 100000, "", "0", "The most characters; 0 is 4096."}},
         "A field of one line, called by its \"name\".", declare_text_field));
+    widget::add_number_kinds(table);
 }
 
 }  // namespace fa::toolui
