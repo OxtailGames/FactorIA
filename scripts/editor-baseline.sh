@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Measures the editor's window (Linux, macOS; Windows: editor-baseline.ps1) and writes the numbers as JSON: the time
 # from the start of the program to its first frame, the processor time of an idle editor over 30 s with an empty scene
-# and with an example game open, frames a second and milliseconds a frame in that time, resident memory after a minute
-# and the size of the editor's program. See docs/design/TOOLUI_BASELINE.md.
+# and with an example game open, frames a second and milliseconds a frame in that time (and why those frames ran),
+# resident memory after a minute and the size of the editor's program. See docs/design/TOOLUI_BASELINE.md.
 #
 #   scripts/editor-baseline.sh [--factoria PATH] [--example NAME] [--out FILE]
 #
@@ -132,11 +132,17 @@ def measure(name, path):
         rss = resident_mb(editor.process.pid)  # a minute after the first frame
         frames = state1["frames"] - state0["frames"]
         spent = state1["frameMsTotal"] - state0["frameMsTotal"]
+        def more(key):  # what was counted during the measured time, by who
+            before = state0.get(key, {})
+            return {k: v - before.get(k, 0) for k, v in state1.get(key, {}).items() if v > before.get(k, 0)}
+
         return {
             "name": name,
             "cpuPercent": round((cpu1 - cpu0) / (wall1 - wall0) * 100, 1),
             "framesPerSecond": round(frames / (wall1 - wall0), 1),
             "frameMs": round(spent / frames, 2) if frames else None,
+            "causes": more("causes"),
+            "wakes": more("wakes"),
             "residentMB": rss,
             "onDemand": state1["onDemand"],
             "hidden": state0["hidden"] or state1["hidden"],

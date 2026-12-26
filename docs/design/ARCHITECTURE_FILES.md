@@ -200,6 +200,23 @@ still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full la
   block is then hashed and used from one private copy. It is documented, not closed, on the default path: closing it would
   copy every block that is read.
 
+## Watching files (`core/file_watch.h`)
+
+`FileWatcher` tells that files changed without its caller looking at them: FSEvents (macOS), inotify (Linux),
+ReadDirectoryChangesW (Windows) on a thread of its own, and a poll on that same thread where there is none (web, mobile,
+a network drive, the inotify watch limit, any failure). The caller takes the changes (`take()`: one per path, sorted) and
+`WatchOptions::wake` is called once per batch: a batch ends after 0.1 s of quiet, at the latest after 1 s.
+
+- A notification only says where to look: the watcher compares what it finds with what it knew (`fs::host_modified_time`),
+  so a save by rename, a queue or buffer overflow and a folder moved in all end in the same list of changes. An overflow
+  scans the whole tree again.
+- Folders under the root whose name starts with a dot and those of `skipTop` are not looked at; links to folders are not
+  entered. Single files outside the tree (`files`) are polled.
+- The Windows handle shares deletes and renames, so watching a folder does not stop anyone from removing it.
+- The engine opens one when hot reload is on and it has a window (`EngineConfig::fileWatcher`); a headless engine keeps
+  the look inside a frame, which tests and commands that step frames expect, and a game without hot reload opens none.
+  `Engine::files_revision()` counts the batches, for a panel that shows files.
+
 ## Public-key signatures: certificates, ECDSA, RSA and JWS (`core/pubkey.h`, M150)
 
 The pack signature above is Ed25519 and uses a key the engine itself makes. The signatures other parties make (the App Store's

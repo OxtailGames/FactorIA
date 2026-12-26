@@ -33,6 +33,10 @@ Start to first frame: 440 ms before, 609 ms after (medians of 3, taken an hour a
 two builds of the same day's sources, one with draw on demand, the input method and the appearance watch turned off,
 started in turns, both took 570 to 620 ms, and both held 166 MB after 40 s. Program: 156 MB (128 MB stripped).
 
+Since then the editor has no heartbeat: a settled window with nothing playing draws 0 frames
+(`editor.frames` shows it, and who woke it when it does). The processor time of that editor is not measured yet: run the
+script with the display awake.
+
 ## Windows and Linux
 
 Not measured yet: run the script there and add a table like the one above.
