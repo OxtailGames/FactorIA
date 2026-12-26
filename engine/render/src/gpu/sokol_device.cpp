@@ -1203,6 +1203,8 @@ void SokolCommandList::set_pipeline(Pipeline pipeline) {
     accelSkip_ = false;
     const auto it = device_.pipelineAccel_.find(pipeline.id);
     accelSlots_ = it == device_.pipelineAccel_.end() ? nullptr : &it->second;
+    tableWanted_ = device_.tablePipelines_.count(pipeline.id) != 0;
+    tableBound_ = false;
 #endif
 }
 
@@ -1278,8 +1280,48 @@ void SokolCommandList::dispatch(int x, int y, int z) {
     device_.check_thread("CommandList::dispatch");
 #if defined(SOKOL_METAL)
     if (accelSkip_) return;  // set_bindings refused the acceleration structures and said why
+    if (tableWanted_ && !tableBound_) {
+        FA_ERROR("render",
+                 "gpu: CommandList::dispatch: the pipeline reads the texture table, but use_texture_table has not "
+                 "bound it since set_pipeline; the dispatch is skipped (call it in the compute pass)");
+        return;
+    }
 #endif
     sg_dispatch(x, y, z);
+}
+
+void SokolCommandList::use_texture_table(std::span<const View> views) {
+    device_.check_thread("CommandList::use_texture_table");
+#if defined(SOKOL_METAL)
+    if (tableWanted_ && device_.textureTable_) tableBound_ = device_.textureTable_->bind(views, device_.frames_);
+#else
+    (void)views;  // no other sokol backend has a table
+#endif
+}
+
+bool SokolDevice::texture_table_supported(std::string* why) const {
+#if defined(SOKOL_METAL)
+    if (textureTable_) return true;
+    if (why) {
+        if (!accel_)
+            *why = accelWhy_;
+        else
+            (void)MetalTextureTable::supported(sokol_native_device().device, why);
+    }
+    return false;
+#else
+    return Device::texture_table_supported(why);
+#endif
+}
+
+std::uint32_t SokolDevice::texture_table_index(View view) {
+    check_thread("Device::texture_table_index");
+#if defined(SOKOL_METAL)
+    if (textureTable_) return textureTable_->index(view, frames_);
+#else
+    (void)view;
+#endif
+    return kNoBindlessIndex;
 }
 
 void SokolCommandList::write_buffer(const BufferWrite& write) {
@@ -1442,6 +1484,7 @@ SokolDevice::SokolDevice(bool ownsContext) : ownsContext_(ownsContext), thread_(
     if (info_.backend == Backend::Metal) {
         accel_ = MetalAccel::create(*this, sokol_native_device().device);
         if (accel_) {
+            textureTable_ = MetalTextureTable::create(sokol_native_device().device);
             features_.rayQuery = true;
             features_.accelerationStructure = true;
             const Limits l = accel_->limits();
@@ -1481,6 +1524,7 @@ SokolDevice::~SokolDevice() {
         // rule) must not be cut by a commit, so it is only committed outside one (sg_commit with no buffer is a no-op).
         if (sg_query_pass_state() == SG_PASSSTATE_NONE) native_metal()->split_commit();
         accel_->wait_idle();
+        textureTable_.reset();
         accel_.reset();
     }
 #endif
@@ -1805,9 +1849,23 @@ Shader SokolDevice::make_shader(const ShaderDesc& desc) {
         sg_fail_shader(failed);
         return from_sg(failed);
     }
+    if (desc.usesTextureTable) {
+        std::string why;
+        if (!texture_table_supported(&why)) {
+            FA_ERROR("render",
+                     "gpu: make_shader '{}': it reads the texture table and this device has none: {} (ask "
+                     "texture_table_supported before making the kernel)",
+                     desc.label ? desc.label : "", why);
+            const sg_shader failed = sg_alloc_shader();
+            sg_fail_shader(failed);
+            return from_sg(failed);
+        }
+    }
     const sg_shader_desc d = to_sg(desc);
     const Shader shader = from_sg(sg_make_shader(&d));
 #if defined(SOKOL_METAL)
+    if (desc.usesTextureTable && sg_query_shader_state(to_sg(shader)) == SG_RESOURCESTATE_VALID)
+        tableShaders_.insert(shader.id);
     if (desc.usesRayQuery && sg_query_shader_state(to_sg(shader)) == SG_RESOURCESTATE_VALID) {
         slots.label = desc.label ? desc.label : "";
         shaderAccel_[shader.id] = std::move(slots);
@@ -1825,6 +1883,8 @@ Pipeline SokolDevice::make_pipeline(const PipelineDesc& desc) {
         auto it = shaderAccel_.find(desc.shader.id);
         if (it != shaderAccel_.end() && sg_query_pipeline_state(to_sg(pipeline)) == SG_RESOURCESTATE_VALID)
             pipelineAccel_[pipeline.id] = it->second;
+        if (tableShaders_.count(desc.shader.id) && sg_query_pipeline_state(to_sg(pipeline)) == SG_RESOURCESTATE_VALID)
+            tablePipelines_.insert(pipeline.id);
     }
 #endif
     return pipeline;
@@ -1845,6 +1905,9 @@ void SokolDevice::destroy_image(Image image) {
 
 void SokolDevice::destroy_view(View view) {
     check_thread("Device::destroy_view");
+#if defined(SOKOL_METAL)
+    if (textureTable_) textureTable_->forget_view(view, frames_);
+#endif
     sg_destroy_view(to_sg(view));
 }
 
@@ -1857,6 +1920,7 @@ void SokolDevice::destroy_shader(Shader shader) {
     check_thread("Device::destroy_shader");
 #if defined(SOKOL_METAL)
     shaderAccel_.erase(shader.id);
+    tableShaders_.erase(shader.id);
 #endif
     sg_destroy_shader(to_sg(shader));
 }
@@ -1869,6 +1933,7 @@ void SokolDevice::destroy_pipeline(Pipeline pipeline) {
         if (list_.accelSlots_ == &it->second) list_.accelSlots_ = nullptr;
         pipelineAccel_.erase(it);
     }
+    tablePipelines_.erase(pipeline.id);
 #endif
     sg_destroy_pipeline(to_sg(pipeline));
 }

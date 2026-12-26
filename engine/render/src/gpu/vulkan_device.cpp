@@ -930,6 +930,8 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         e12.runtimeDescriptorArray = VK_TRUE;
         e12.descriptorBindingPartiallyBound = VK_TRUE;
         e12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+        nonUniformSampling_ = q12.shaderSampledImageArrayNonUniformIndexing;
+        e12.shaderSampledImageArrayNonUniformIndexing = q12.shaderSampledImageArrayNonUniformIndexing;
     }
     VkPhysicalDeviceVulkan13Features e13{};
     e13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
@@ -1007,6 +1009,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     e.shaderClipDistance = q.shaderClipDistance;
     e.depthBiasClamp = q.depthBiasClamp;
     e.imageCubeArray = q.imageCubeArray;
+    e.shaderSampledImageArrayDynamicIndexing = q.shaderSampledImageArrayDynamicIndexing;
     e.shaderStorageImageReadWithoutFormat = q.shaderStorageImageReadWithoutFormat;
     e.shaderStorageImageWriteWithoutFormat = q.shaderStorageImageWriteWithoutFormat;
     // the compressed families the device has (an image of a family whose feature is off is invalid usage)
@@ -2025,6 +2028,14 @@ VkFormat VulkanDevice::vk_format(PixelFormat f) const {
 // ---------------------------------------------------------------------------------------------------------------------
 // Bindless
 // ---------------------------------------------------------------------------------------------------------------------
+
+bool VulkanDevice::texture_table_supported(std::string* why) const {
+    if (features_.bindless && nonUniformSampling_) return true;
+    if (why)
+        *why = !features_.bindless ? "this device has no bindless table (Vulkan descriptor indexing)"
+                                   : "the GPU lacks shaderSampledImageArrayNonUniformIndexing";
+    return false;
+}
 
 std::uint32_t VulkanDevice::bindless_index(View view) const {
     std::lock_guard<std::mutex> lock(resMutex_);

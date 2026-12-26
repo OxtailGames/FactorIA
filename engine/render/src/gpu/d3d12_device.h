@@ -587,6 +587,7 @@ public:
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
+    void use_texture_table(std::span<const View> views) override;
     void write_buffer(const BufferWrite& write) override;
     void write_image(const ImageWrite& write) override;
     void copy_buffer_to_buffer(const BufferCopy& copy) override;

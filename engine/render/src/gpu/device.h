@@ -106,6 +106,10 @@ public:
     virtual void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) = 0;
     // Runs the compute pipeline on x * y * z thread groups.
     virtual void dispatch(int x, int y, int z) = 0;
+    // The sampled views the next dispatches read through the texture table (Device::texture_table_index), in a compute
+    // pass after set_pipeline of a ShaderDesc::usesTextureTable pipeline: D3D12 and Vulkan put them in a readable state,
+    // Metal binds the table and makes them resident. Call it even with no views. The default does nothing.
+    virtual void use_texture_table(std::span<const View> views);
 
     // Uploads into a writeTransient buffer / image, seen by the commands recorded after it. Inside or outside a pass.
     virtual void write_buffer(const BufferWrite& write) = 0;
@@ -521,6 +525,15 @@ public:
     // is made and valid until it is destroyed. kNoBindlessIndex when the backend has no table (Features::bindless is
     // false), the table is full, or `view` is not a live sampled view. Never changes for a live view.
     virtual std::uint32_t bindless_index(View view) const;
+    // TEXTURE TABLE (M125: what a ray hit samples). Whether a compute kernel can index any 2D texture by a number on
+    // this device (D3D12 and Vulkan: the bindless table, Vulkan with non-uniform indexing too; Metal: argument buffers
+    // tier 2); false + a sentence for the player in `why`. A kernel that samples through it is not made elsewhere.
+    virtual bool texture_table_supported(std::string* why = nullptr) const;
+    // The number a kernel finds `view` at: the same for as long as the view lives. kNoBindlessIndex when there is no
+    // table, it is full, or `view` is not a live sampled view. A kernel samples it as a 2D colour texture: Metal answers
+    // kNoBindlessIndex for any other kind (cube, array, integer, depth), the other backends do not check, so pass only
+    // views of 2D colour textures. Render thread only.
+    virtual std::uint32_t texture_table_index(View view);
 
     // ---- ray tracing (M79; gpu/accel.h) ------------------------------------------------------------------------------
     // Features::rayQuery and accelerationStructure say whether any of this works; the defaults below are the answer of a

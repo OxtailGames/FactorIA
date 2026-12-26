@@ -763,6 +763,13 @@ struct ShaderTextureSamplerPair {
     const char* glslName = nullptr;
 };
 
+// The global texture table of a compute shader (M125; Device::texture_table_supported): the kernel samples any 2D texture
+// of it by an index it reads from a buffer. D3D12 and Vulkan declare it as an unsized array (register(t0, space1) /
+// set 2 binding 0: the bindless table, in every pipeline layout of a device that has one); Metal as an argument buffer,
+// `constant`/`device` array of one texture2d<float> per slot, at buffer(kMslTextureTableIndex).
+inline constexpr int kMslTextureTableIndex = 24;  // past sokol's buffer slots: 8 uniform blocks and 16 storage buffers
+inline constexpr std::uint32_t kMaxTextureTableSlots = 32768;
+
 // A shader program and its reflection (sg_shader_desc). A render program sets vertexFunc and fragmentFunc, a compute
 // program computeFunc. The reflection is what the backends bind by and what RecordingDevice checks Bindings against.
 // A desc is per backend (a GLSL program is not an MSL one): the generated shader headers give one per backend.
@@ -781,6 +788,9 @@ struct ShaderDesc {
     // OpRayQuery*, DXIL with RayQuery<>, MSL with intersector<>): computeFunc carries it, and these say what it adds.
     bool usesRayQuery = false;  // the kernel traces rays: make_shader needs Features::rayQuery
     ShaderAccelStructure accelStructures[kMaxAccelStructureBindings]{};
+    // M125: the compute kernel indexes the texture table; make_shader needs Device::texture_table_supported, and every
+    // dispatch of its pipelines needs CommandList::use_texture_table after set_pipeline.
+    bool usesTextureTable = false;
 
     bool compute() const { return computeFunc.source != nullptr || computeFunc.bytecode.ptr != nullptr; }
 };

@@ -40,6 +40,7 @@ public:
     void draw(int base, int count, int instances = 1) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
+    void use_texture_table(std::span<const gpu::View> views) override;
     void write_buffer(const gpu::BufferWrite& write) override;
     void write_image(const gpu::ImageWrite& write) override;
     void copy_buffer_to_buffer(const gpu::BufferCopy& copy) override;
@@ -88,6 +89,7 @@ private:
         PopDebugGroup,
         BeginTimedScope,
         EndTimedScope,
+        UseTextureTable,
     };
     struct Call {
         Op op = Op::EndPass;
@@ -110,6 +112,7 @@ private:
     std::vector<gpu::BufferCopy> bufferCopies_;
     std::vector<gpu::BufferImageCopy> imageCopies_;
     std::vector<std::string> labels_;
+    std::vector<std::vector<gpu::View>> tables_;  // use_texture_table's views
     std::vector<unsigned char> bytes_;
 };
 

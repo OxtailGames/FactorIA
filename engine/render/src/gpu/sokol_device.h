@@ -11,9 +11,11 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "gpu/device.h"
 #include "gpu/metal_accel.h"
+#include "gpu/metal_texture_table.h"
 #include "sokol_gfx.h"
 
 namespace fa::render {
@@ -112,6 +114,7 @@ public:
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
+    void use_texture_table(std::span<const View> views) override;
     void write_buffer(const BufferWrite& write) override;
     void write_image(const ImageWrite& write) override;
     void copy_buffer_to_buffer(const BufferCopy& copy) override;
@@ -151,6 +154,9 @@ private:
     // bindings the dispatch needs were refused (a TLAS missing or not built: the dispatch is skipped, the error logged).
     [[maybe_unused]] const MetalAccelSlots* accelSlots_ = nullptr;
     [[maybe_unused]] bool accelSkip_ = false;
+    // M125: the pipeline set now reads the texture table (Metal), and use_texture_table has bound it since.
+    [[maybe_unused]] bool tableWanted_ = false;
+    [[maybe_unused]] bool tableBound_ = false;
     friend class SokolDevice;
 };
 
@@ -224,6 +230,8 @@ public:
     void wait_queue(QueueKind queue, SyncToken token) override;
     void commit() override;
     std::uint64_t frame_index() const override { return frames_; }
+    bool texture_table_supported(std::string* why) const override;
+    std::uint32_t texture_table_index(View view) override;
     bool add_commit_listener(void (*func)(void* user), void* user) override;
     bool remove_commit_listener(void (*func)(void* user), void* user) override;
     void reset_state_cache() override;
@@ -294,6 +302,11 @@ private:
 #if defined(SOKOL_METAL)
     std::unique_ptr<MetalAccel> accel_;  // null when the GPU or the OS cannot trace
     std::string accelWhy_;               // why accel_ is null
+#if defined(SOKOL_METAL)
+    // M125: made with accel_ (whose wait_idle covers its buffers); null on a GPU without argument buffers tier 2.
+    std::unique_ptr<MetalTextureTable> textureTable_;
+    std::unordered_set<std::uint32_t> tableShaders_, tablePipelines_;
+#endif
     // The acceleration structure slots of the ray-query shaders and of the pipelines made from them (SokolCommandList
     // binds by them).
     std::unordered_map<std::uint32_t, MetalAccelSlots> shaderAccel_, pipelineAccel_;

@@ -1319,6 +1319,25 @@ void VulkanCommandList::draw_ex(int base, int count, int instances, int baseVert
     record_draw("draw_ex", base, count, instances, baseVertex, baseInstance);
 }
 
+void VulkanCommandList::use_texture_table(std::span<const View> views) {
+    FA_VK_REQUIRE_OPEN("use_texture_table");
+    // The table's descriptors say SHADER_READ_ONLY_OPTIMAL and transition nothing: every texture a kernel may pick has
+    // to be in that layout.
+    const SubState sampled{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                           VK_ACCESS_2_SHADER_READ_BIT};
+    {
+        std::lock_guard<std::mutex> lock(device_.resMutex_);
+        for (const View view : views) {
+            const VulkanDevice::ViewRecord* v = device_.views_.get(view.id);
+            if (!v || !v->tracked || v->type != ViewType::Texture) continue;
+            const bool flat = v->tracked->layers == 1;
+            require_range(v->tracked, std::uint32_t(v->mip), std::uint32_t(v->mipCount),
+                          flat ? 0u : std::uint32_t(v->slice), flat ? 1u : std::uint32_t(v->sliceCount), sampled);
+        }
+    }
+    flush_barriers();
+}
+
 void VulkanCommandList::dispatch(int x, int y, int z) {
     FA_VK_REQUIRE_OPEN("dispatch");
     const std::uint32_t* most = device_.props_.limits.maxComputeWorkGroupCount;

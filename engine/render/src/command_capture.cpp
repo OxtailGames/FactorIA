@@ -58,6 +58,14 @@ void CommandCapture::set_pipeline(gpu::Pipeline pipeline) {
     calls_.push_back(c);
 }
 
+void CommandCapture::use_texture_table(std::span<const gpu::View> views) {
+    Call c;
+    c.op = Op::UseTextureTable;
+    c.index = std::uint32_t(tables_.size());
+    tables_.emplace_back(views.begin(), views.end());
+    calls_.push_back(c);
+}
+
 void CommandCapture::set_bindings(const gpu::Bindings& bindings) {
     Call c;
     c.op = Op::SetBindings;
@@ -255,6 +263,7 @@ void CommandCapture::replay(gpu::CommandList& list) const {
             case Op::EndPass: list.end_pass(); break;
             case Op::SetPipeline: list.set_pipeline(gpu::Pipeline{c.id}); break;
             case Op::SetBindings: list.set_bindings(bindings_[c.index]); break;
+            case Op::UseTextureTable: list.use_texture_table(tables_[c.index]); break;
             case Op::SetUniforms:
                 list.set_uniforms(c.i[0], gpu::Range{c.size ? bytes_.data() + c.offset : nullptr, c.size});
                 break;
@@ -297,6 +306,7 @@ void CommandCapture::clear() {
     bufferCopies_.clear();
     imageCopies_.clear();
     labels_.clear();
+    tables_.clear();
     bytes_.clear();
 }
 

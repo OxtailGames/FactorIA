@@ -857,6 +857,7 @@ public:
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
+    void use_texture_table(std::span<const View> views) override;
     void write_buffer(const BufferWrite& write) override;
     void write_image(const ImageWrite& write) override;
     void copy_buffer_to_buffer(const BufferCopy& copy) override;
@@ -1175,6 +1176,7 @@ public:
     // The slot of a Texture view in the bindless table (set 2): taken when the view is made, freed once the frames that
     // may read it are done after it is destroyed.
     std::uint32_t bindless_index(View view) const override;
+    bool texture_table_supported(std::string* why) const override;
     std::uint64_t frame_index() const override { return frame_; }
     bool add_commit_listener(void (*func)(void* user), void* user) override;
     bool remove_commit_listener(void (*func)(void* user), void* user) override;
@@ -1641,6 +1643,7 @@ private:
     bool imageView2DOn3DReal_ = true;  // what the device has (imageView2DOn3D_ may be turned off by a test)
     bool anisotropy_ = false;
     bool descriptorIndexing_ = false;
+    bool nonUniformSampling_ = false;  // shaderSampledImageArrayNonUniformIndexing, enabled (M125: the texture table)
     int framesInFlight_ = kInflightFrames;
     VkFormat depthStencilFormat_ = VK_FORMAT_D24_UNORM_S8_UINT;
     bool depthBiasClamp_ = false;
