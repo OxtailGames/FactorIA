@@ -26,7 +26,8 @@ std::string body_id(std::size_t i) { return std::string(kWindow) + "/dock/panel/
 
 const std::array<ShellPanel, kShellPanels>& shell_panels() {
     constexpr DockPlace kRight = DockPlace::Right, kLower = DockPlace::RightLower, kBottom = DockPlace::Bottom,
-                        kBeside = DockPlace::BesideCentre;
+                        kBeside = DockPlace::BesideCentre,
+                        kCentre = DockPlace::Centre;  // the editors of one asset: a tab over the scene, with all its room
     static const std::array<ShellPanel, kShellPanels> panels{{
         {"viewport", "###Viewport", "Scene", "editor.panel.viewport"_k, Icon::Image, DockPlace::Centre, 800, 600},
         {"hierarchy", "Hierarchy", "Hierarchy", "editor.panel.hierarchy"_k, Icon::Entity, kRight, 300, 360},
@@ -39,15 +40,15 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"profiler", "Profiler", "Profiler", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
         {"animation", "Animation", "Animation", "editor.panel.animation"_k, Icon::Step, kBottom, 980, 340},
         {"boneTools", "Bone tools", "Bone tools", "editor.panel.boneTools"_k, Icon::Move, kLower, 360, 520},
-        {"image", "Image", "Image", "editor.panel.image"_k, Icon::Image, kBeside, 720, 600},
-        {"vector", "Vector", "Vector", "editor.panel.vector"_k, Icon::Link, kBeside, 900, 600},
-        {"sound", "Sound", "Sound", "editor.panel.sound"_k, Icon::Sound, kBeside, 640, 600},
-        {"music", "Music", "Music", "editor.panel.music"_k, Icon::Sound, kBeside, 720, 600},
-        {"modeler", "Model", "Model", "editor.panel.modeler"_k, Icon::Model, kBeside, 720, 600},
-        {"particle", "Particles", "Particles", "editor.panel.particle"_k, Icon::Image, kBeside, 520, 600},
+        {"image", "Image", "Image", "editor.panel.image"_k, Icon::Image, kCentre, 720, 600},
+        {"vector", "Vector", "Vector", "editor.panel.vector"_k, Icon::Link, kCentre, 900, 600},
+        {"sound", "Sound", "Sound", "editor.panel.sound"_k, Icon::Sound, kCentre, 640, 600},
+        {"music", "Music", "Music", "editor.panel.music"_k, Icon::Sound, kCentre, 720, 600},
+        {"modeler", "Model", "Model", "editor.panel.modeler"_k, Icon::Model, kCentre, 720, 600},
+        {"particle", "Particles", "Particles", "editor.panel.particle"_k, Icon::Image, kCentre, 520, 600},
         {"levelGen", "Level generator", "Level generator", "editor.panel.levelGen"_k, Icon::Grid, kLower, 360, 520},
         {"postFx", "Post-processing", "Post-processing", "editor.panel.postFx"_k, Icon::Light, kLower, 460, 540},
-        {"graph", "Graph", "Graph", "editor.panel.graph"_k, Icon::Script, kBeside, 720, 600},
+        {"graph", "Graph", "Graph", "editor.panel.graph"_k, Icon::Script, kCentre, 720, 600},
         {"sceneSettings", "Scene settings", "Scene settings", "editor.panel.sceneSettings"_k, Icon::Scene, kLower, 360,
          520},
         {"lightmap", "Lightmap", "Lightmap", "editor.panel.lightmap"_k, Icon::Light, kLower, 360, 520},
@@ -56,7 +57,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"foliageTool", "Foliage tool", "Foliage tool", "editor.panel.foliageTool"_k, Icon::Duplicate, kLower, 340, 460},
         {"graphics", "Graphics", "Graphics", "editor.panel.graphics"_k, Icon::Camera, kLower, 420, 520},
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
-        {"modelCompare", "Model compare", "Model compare", "editor.panel.modelCompare"_k, Icon::Model, kBeside, 640,
+        {"modelCompare", "Model compare", "Model compare", "editor.panel.modelCompare"_k, Icon::Model, kCentre, 640,
          600},
         {"tilemapTool", "Tilemap tool", "Tilemap tool", "editor.panel.tilemapTool"_k, Icon::Grid, kLower, 340, 460},
         {"dialogue", "Dialogue", "Dialogue", "editor.panel.dialogue"_k, Icon::Script, kBottom, 900, 460},
@@ -280,6 +281,8 @@ bool Shell::shown(std::string_view id) const {
 
 const render::UiFrame& Shell::compose(std::span<const render::UiDrawList> imgui, render::UiPainter& painter,
                                       std::string* error) {
+    // Every filled shape is drawn with a texel of the icon page: it has to be there before the list is made.
+    icons_.create(painter, error);
     icons_.begin_frame();
     glyphs_.begin_frame();
     list_.begin(frame_, icons_.white());

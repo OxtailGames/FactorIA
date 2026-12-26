@@ -681,12 +681,18 @@ void Editor::at_section_U(AtScript& at) {
             toolui::DockLayout& layout = shell_->layout();
             layout.move(shell_->panels(), "console", "", {group("inspector"), toolui::DockZone::Bottom, -1});
             layout.move(shell_->panels(), "project", "", {group("hierarchy"), toolui::DockZone::Into, -1});
+            // The column that holds the Hierarchy's group, wherever it is in the tree: its size is its width.
             const std::uint32_t tree = group("hierarchy");
-            for (const toolui::DockNode& column : layout.root().children) {
-                const bool holdsTree = std::any_of(column.children.begin(), column.children.end(),
-                                                   [tree](const toolui::DockNode& n) { return n.id == tree; });
-                if (holdsTree) layout.set_sizes({{column.id, panel_width("Hierarchy") + 200.0f}});
-            }
+            std::function<std::uint32_t(const toolui::DockNode&)> column_of =
+                [&column_of, tree](const toolui::DockNode& n) -> std::uint32_t {
+                for (const toolui::DockNode& child : n.children) {
+                    if (child.id == tree) return n.id;
+                    if (const std::uint32_t found = column_of(child)) return found;
+                }
+                return 0;
+            };
+            if (const std::uint32_t column = column_of(layout.root()))
+                layout.set_sizes({{column, panel_width("Hierarchy") + 200.0f}});
             atLayoutWidth_ = panel_width("Hierarchy");
             showFeedback_ = false;  // a panel closed with its X, and one opened from the View menu
             showAudio_ = true;
@@ -695,10 +701,11 @@ void Editor::at_section_U(AtScript& at) {
             at_check(group("console") != 0 && group("console") != group("project"), "the test moved Console away");
             at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "the test moved Project next to the Hierarchy");
-            at_check(panel_width("Hierarchy") > atLayoutWidth_ + 100,
+            // (Project is the tab in front of that group now: a window behind another tab is not laid out.)
+            at_check(panel_width("Project") > atLayoutWidth_ + 100,
                      "the test made the right column wider (" + std::to_string(atLayoutWidth_) + " -> " +
-                         std::to_string(panel_width("Hierarchy")) + ")");
-            atLayoutWidth_ = panel_width("Hierarchy");
+                         std::to_string(panel_width("Project")) + ")");
+            atLayoutWidth_ = panel_width("Project");
         });
         step(2, [reopen_wait] { reopen_wait(false); });
         auto check_changed_layout = [this, group](const std::string& when) {
@@ -710,8 +717,8 @@ void Editor::at_section_U(AtScript& at) {
                      "Console is still in a group of its own " + when);
             at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "Project is still next to the Hierarchy " + when);
-            at_check(std::fabs(panel_width("Hierarchy") - atLayoutWidth_) < 6,
-                     "the right column keeps its width " + when + " (" + std::to_string(panel_width("Hierarchy")) +
+            at_check(std::fabs(panel_width("Project") - atLayoutWidth_) < 6,
+                     "the right column keeps its width " + when + " (" + std::to_string(panel_width("Project")) +
                          " vs " + std::to_string(atLayoutWidth_) + ")");
         };
         step(2, [check_changed_layout] { check_changed_layout("after the project is opened again"); });
