@@ -417,3 +417,95 @@ TEST_CASE("search: results as you type, the keyboard stays in the field, the las
     CHECK_FALSE(stage.has("find.results"));
     CHECK(stage.ui.errors().empty());
 }
+
+TEST_CASE("drop-down: from data it takes groups and thousands of options, and reads them when they change") {
+    Json choices = Json::array();
+    for (int i = 0; i < 5000; ++i)
+        choices.push_back({{"id", "k" + std::to_string(i)}, {"group", i < 10 ? "First" : "Rest"}});
+    Json data = {{"kind", "dropDown"}, {"id", "q"}, {"name", "Q"}, {"props", {{"choices", choices}, {"value", "k0"}}}};
+    Stage stage([&](Ui& ui) { build_from_data(ui, data); });
+    stage.frame();
+    CHECK(stage.ui.errors().empty());
+    std::uint64_t before = stage.ui.work();
+    stage.frame();
+    CHECK(stage.ui.work() - before <= 2);
+    stage.click_on("q");
+    stage.frame();
+    stage.frame();
+    REQUIRE(stage.has("q.list"));
+    CHECK(stage.at("q.list/rows/group:0/name").text == "First");
+    // What is written changed: the list is made again.
+    data["props"]["choices"][0] = {{"id", "k0"}, {"group", "Changed"}};
+    before = stage.ui.work();
+    stage.frame();
+    CHECK(stage.ui.work() - before >= 5000);
+    CHECK(stage.at("q.list/rows/group:0/name").text == "Changed");
+
+    const auto refused = [](const Json& node) {
+        Window window;
+        window.build([&](Ui& ui) { build_from_data(ui, node); });
+        return window.first_error();
+    };
+    data["props"]["choices"].push_back("one too many");
+    CHECK(refused(data).find("1 to 5000 options") != std::string::npos);
+    // Side by side there is room for few, and no groups.
+    Json radios = {{"kind", "radioGroup"}, {"id", "r"}, {"name", "R"}, {"props", {{"choices", choices}}}};
+    CHECK(refused(radios).find("1 to 256 options") != std::string::npos);
+    radios["props"]["choices"] = Json::array({{{"id", "a"}, {"group", "G"}}});
+    CHECK(refused(radios).find("no key 'group'") != std::string::npos);
+}
+
+TEST_CASE("drop-down: a short list of many groups opens on what is chosen") {
+    std::vector<DropOption> options = numbered(9);
+    for (int i = 0; i < 9; ++i) options[std::size_t(i)].group = literal_text("Group " + std::to_string(i));
+    DropStage d(options, "k8");
+    d.allowNone = true;
+    d.stage.frame();
+    d.stage.click_on("quality");
+    d.stage.frame();
+    d.stage.frame();
+    REQUIRE(d.open());
+    CHECK(d.stage.ui.focus() == "test/" + d.row("k8"));
+    const Rect row = d.stage.at(d.row("k8")).rect, list = d.stage.at("quality.list/rows").rect;
+    CHECK(row.y >= list.y - 0.5f);
+    CHECK(row.y + row.h <= list.y + list.h + 0.5f);
+}
+
+TEST_CASE("search: a press on a heading leaves the keyboard in the field, and long keys stay apart") {
+    const std::string start(150, 'a');
+    std::vector<SearchEntry> entries(2);
+    entries[0].key = start + "/first";
+    entries[0].name = literal_text("First");
+    entries[0].section = literal_text("Files");
+    entries[1].key = start + "/second";
+    entries[1].name = literal_text("Second");
+    entries[1].section = literal_text("Files");
+    std::string chosen;
+    Stage stage([&](Ui& ui) {
+        SearchBoxProps props;
+        props.name = literal_text("Search files");
+        props.entries = entries;
+        const SearchBoxResult r = search_box(ui, "find", props);
+        if (!r.chosen.empty()) chosen = r.chosen;
+    });
+    stage.focus("find");
+    stage.press(UiKey::Down);
+    stage.frame();
+    REQUIRE(stage.has("find.results"));
+    CHECK(stage.ui.errors().empty());
+    stage.click_on("find.results/rows/group:0");
+    stage.frame();
+    CHECK(stage.has("find.results"));
+    CHECK(stage.ui.focus() == "test/find");
+    stage.press(UiKey::Down);
+    stage.press(UiKey::Enter);
+    stage.frame();
+    CHECK(chosen == start + "/second");
+
+    // Two rows of one key are an error of the build, not a crash.
+    entries[1].key = entries[0].key;
+    stage.press(UiKey::Down);
+    stage.frame();
+    REQUIRE(stage.has("find.results"));
+    CHECK_FALSE(stage.ui.errors().empty());
+}

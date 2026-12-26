@@ -106,7 +106,8 @@ void dialog_end(Ui& ui, const DialogProps& props, DialogResult& result) {
     NodeIndex field = kNoNode;
     bool before = false;  // a button or a link is declared before the field
     const std::span<const Node> nodes = ui.nodes();
-    for (std::size_t i = result.node + 1; i < nodes.size() && field == kNoNode; ++i) {
+    const std::size_t from = result.node == kNoNode ? nodes.size() : std::size_t(result.node) + 1;  // a full tree
+    for (std::size_t i = from; i < nodes.size() && field == kNoNode; ++i) {
         const Node& n = nodes[i];
         if (n.kind == "scrollArea" || !n.shown || !n.enabled || !(n.input.focus || n.input.text)) continue;
         if (n.role == Role::Button || n.role == Role::Link)
@@ -133,7 +134,8 @@ void dialog_end(Ui& ui, const DialogProps& props, DialogResult& result) {
         start = other == order.end() ? nullptr : *other;
     }
     if (field == kNoNode) {
-        result.start = start ? ui.child_id(start->key) : std::string(ui.node(result.node).id);
+        result.start = start ? ui.child_id(start->key)
+                             : (result.node == kNoNode ? std::string() : std::string(ui.node(result.node).id));
         ui.set_initial_focus(result.start);
     }
     for (const DialogButton* b : order) {

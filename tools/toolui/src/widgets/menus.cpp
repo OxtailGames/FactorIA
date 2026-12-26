@@ -305,6 +305,16 @@ void declare_level(Ui& ui, const std::vector<Level>& levels, std::size_t depth, 
     list.layout.scroll = ScrollAxis::Y;
     list.layout.minHeight = 0.0f;
     list.input.group = FocusGroup::Vertical;
+    // A panel that opens starts at its top, whatever it was scrolled to the last time.
+    struct Opened {
+        bool before = false;
+    };
+    const std::string listId = ui.child_id("list");
+    Opened& since = ui.state_while_declared<Opened>(listId);
+    if (!since.before) {
+        since.before = true;
+        ui.set_scroll(listId, {});
+    }
     ui.open("list", list);
     bool marks = false, submenus = false;
     for (std::size_t i = 0; i < level.keys.size(); ++i) {

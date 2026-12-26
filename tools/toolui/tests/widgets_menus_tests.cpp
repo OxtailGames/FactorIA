@@ -21,9 +21,9 @@ struct MenuStage {
 
     std::vector<menus::Item> items() {
         const auto say = [this](const char* what) { return [this, what] { log += std::string(what) + ";"; }; };
-        menus::Item open = menus::action("Open...", say("open"));
-        open.key = "open";
-        open.shortcut = "Ctrl+O";
+        menus::Item openItem = menus::action("Open...", say("open"));
+        openItem.key = "open";
+        openItem.shortcut = "Ctrl+O";
         menus::Item save = menus::action("Save", say("save"), false);
         save.key = "save";
         save.reason = "Nothing has changed.";
@@ -35,7 +35,7 @@ struct MenuStage {
         recent.key = "recent";
         menus::Item tools = menus::action("Tools", say("tools"));
         tools.key = "tools";
-        return {open, save, menus::separator(), grid, recent, tools};
+        return {openItem, save, menus::separator(), grid, recent, tools};
     }
 
     void declare(Ui& ui) {
@@ -528,4 +528,32 @@ TEST_CASE("menus: a menu button from data is the one from code, and tells what w
             {"items": [{"id": "a", "labl": "A"}]}})json"));
     });
     CHECK(bad.first_error().find("label") != std::string::npos);
+}
+
+TEST_CASE("menus: a menu opened again starts at its top") {
+    std::vector<menus::Item> items;
+    for (int i = 0; i < 80; ++i) items.push_back(menus::action("Item " + std::to_string(i), [] {}));
+    Stage stage([&](Ui& ui) {
+        MenuButtonProps props;
+        props.name = literal_text("Many");
+        props.items = items;
+        menu_button(ui, "many", props);
+    });
+    const std::string list = "test/many.menu/list";
+    stage.focus("many");
+    stage.press(UiKey::Enter);
+    stage.frame();
+    stage.press(UiKey::End);
+    stage.frame();
+    REQUIRE(stage.ui.scroll_offset(list).y > 0.0f);
+    stage.press(UiKey::Escape);
+    stage.frame();
+    REQUIRE_FALSE(stage.has("many.menu"));
+    stage.press(UiKey::Enter);
+    stage.frame();
+    REQUIRE(stage.has("many.menu"));
+    CHECK(stage.ui.scroll_offset(list).y == 0.0f);
+    const Node* first = stage.ui.find(stage.ui.focus());
+    REQUIRE(first);
+    CHECK(first->rect.y >= stage.at("many.menu/list").rect.y - 0.5f);
 }

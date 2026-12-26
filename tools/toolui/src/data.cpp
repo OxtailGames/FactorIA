@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <unordered_set>
 
 #include "clip.h"
 #include "fa/core/strings.h"
@@ -236,14 +237,18 @@ std::optional<Problem> check_text(const Json& value, const std::string& name) {
     return std::nullopt;
 }
 
-constexpr std::size_t kMaxChoices = 256;
+constexpr std::size_t kMaxChoices = 256;   // side by side or one under the other
+constexpr std::size_t kMaxOptions = 5000;  // of a drop-down, which is searched in
 
-std::optional<Problem> check_choices(const Json& value, const std::string& name) {
+// `listed`: the options of a drop-down, which may be many and stand in groups.
+std::optional<Problem> check_choices(const Json& value, const std::string& name, bool listed) {
     const std::string hint = "Write [\"low\", {\"id\": \"high\", \"name\": \"High\"}].";
-    if (!value.is_array() || value.empty() || value.size() > kMaxChoices)
-        return Problem{"'" + name + "' must be a list of 1 to " + std::to_string(kMaxChoices) + " options", hint};
-    static const std::vector<std::string> kKeys{"id", "name", "icon", "tooltip", "enabled", "reason"};
-    std::vector<std::string> seen;
+    const std::size_t most = listed ? kMaxOptions : kMaxChoices;
+    if (!value.is_array() || value.empty() || value.size() > most)
+        return Problem{"'" + name + "' must be a list of 1 to " + std::to_string(most) + " options", hint};
+    std::vector<std::string> keys{"id", "name", "icon", "tooltip", "enabled", "reason"};
+    if (listed) keys.emplace_back("group");
+    std::unordered_set<std::string_view> seen;  // views into `value`
     for (const Json& item : value) {
         const Json* id = item.is_string() ? &item : item.is_object() ? member(item, "id") : nullptr;
         if (!id || !id->is_string() || id->get_ref<const std::string&>().empty() ||
@@ -252,18 +257,17 @@ std::optional<Problem> check_choices(const Json& value, const std::string& name)
                                " bytes",
                            hint};
         const std::string& key = id->get_ref<const std::string&>();
-        if (std::find(seen.begin(), seen.end(), key) != seen.end())
+        if (!seen.insert(key).second)
             return Problem{"'" + name + "' has two options with the id '" + clipped(key, 64) + "'",
                            "Give each option an id of its own."};
-        seen.push_back(key);
         if (!item.is_object()) continue;
         for (const auto& field : item.items()) {
             const std::string& k = field.key();
-            if (std::find(kKeys.begin(), kKeys.end(), k) == kKeys.end())
+            if (std::find(keys.begin(), keys.end(), k) == keys.end())
                 return Problem{"an option of '" + name + "' has no key '" + clipped(k, 64) + "'. " +
-                                   did_you_mean(clipped(k, 64), kKeys),
+                                   did_you_mean(clipped(k, 64), keys),
                                hint};
-            if (k == "name" || k == "reason" || k == "tooltip") {
+            if (k == "name" || k == "reason" || k == "tooltip" || k == "group") {
                 if (auto problem = check_text(field.value(), k)) return problem;
             } else if (k == "enabled" && !field.value().is_boolean()) {
                 return Problem{"'enabled' of an option of '" + name + "' must be true or false", hint};
@@ -375,7 +379,8 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
                                "Use 0, 2, 4, 6, 8, 12, 16 or 24."};
             break;
         }
-        case PropType::Choices: return check_choices(value, name);
+        case PropType::Choices: return check_choices(value, name, false);
+        case PropType::Options: return check_choices(value, name, true);
         case PropType::MenuItems: {
             std::size_t items = 0;
             return check_menu_items(value, name, 1, items);
@@ -570,8 +575,8 @@ struct Builder {
 }  // namespace
 
 std::string_view prop_type_name(PropType type) {
-    constexpr std::array<std::string_view, 11> kNames{"bool",  "number",  "integer", "string",   "text",     "enum",
-                                                      "space", "choices", "icon",    "shortcut", "menuItems"};
+    constexpr std::array<std::string_view, 12> kNames{"bool",    "number",  "integer", "string", "text",     "enum",
+                                                      "space",   "choices", "options", "icon",   "shortcut", "menuItems"};
     return kNames[std::size_t(type)];
 }
 

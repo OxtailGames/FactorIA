@@ -336,7 +336,7 @@ A box with the chosen option that opens the list of them; from 10 options on the
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
-| `choices` | choices | none | The options: an id, or an id with a name. |
+| `choices` | options | none | The options, 5,000 at most: an id, or an id with a name, a group, an icon, a tooltip or a reason it is off. |
 | `value` | string | `""` | The id of the chosen one. |
 | `mixed` | bool | `false` | The things edited have different values. |
 | `allowNone` | bool | `false` | "None" is one of the choices. |

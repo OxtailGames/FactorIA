@@ -88,6 +88,7 @@ int find_row(Ui& ui, ListCache& cache, std::string_view wanted, const KeyOf& key
 
 // Keeps the id of a row just declared, for the next build.
 void see(Ui& ui, ListState& state, NodeIndex node, int item, std::string_view key) {
+    if (node == kNoNode) return;  // two rows of one key, or a full tree: the error says it
     if (state.shown == state.seen.size()) state.seen.emplace_back();
     Seen& seen = state.seen[state.shown++];
     seen.id = ui.node(node).id;
@@ -192,8 +193,16 @@ NodeDesc option_row(const Ui& ui, const Text& name, bool enabled, const Text& re
     return desc;
 }
 
+// A key longer than a node's may be keeps its start and a number made of the whole of it (FNV-1a).
 std::string row_key(std::string_view key) {
-    std::string out = "o:" + std::string(key.substr(0, kMaxKeyBytes - 8));
+    constexpr std::size_t kMost = kMaxKeyBytes - 8, kStart = kMost - 17;
+    if (key.size() <= kMost) return "o:" + std::string(key);
+    std::uint64_t hash = 14695981039346656037ull;
+    for (const char c : key) hash = (hash ^ std::uint8_t(c)) * 1099511628211ull;
+    std::size_t cut = kStart;
+    while (cut > 0 && (std::uint8_t(key[cut]) & 0xC0) == 0x80) --cut;  // not inside a character
+    std::string out = "o:" + std::string(key.substr(0, cut)) + "#";
+    for (int shift = 60; shift >= 0; shift -= 4) out += "0123456789abcdef"[(hash >> shift) & 0xF];
     return out;
 }
 
@@ -272,30 +281,51 @@ std::vector<Row> option_rows(Ui& ui, const DropDownProps& props, const std::stri
     return rows;
 }
 
-void declare_drop_down(DataNode& node) {
+// The options of a drop-down from data, made again only when what is written changes.
+struct DataOptions {
+    Json from;
     std::vector<DropOption> options;
-    if (const auto list = node.props.find("choices"); list != node.props.end()) {
-        const auto text = [](const Json& v) {
-            return v.is_string() ? literal_text(v.get<std::string>()) : Text::localized(v);
-        };
-        for (const Json& from : *list) {
-            DropOption option;
-            option.key = from.is_string() ? from.get<std::string>() : from.value("id", std::string());
-            option.name = literal_text(option.key);
-            if (from.is_object()) {
-                if (from.contains("name")) option.name = text(from["name"]);
-                if (from.contains("reason")) option.reason = text(from["reason"]);
-                if (from.contains("tooltip")) option.tooltip = text(from["tooltip"]);
-                if (from.contains("icon")) option.icon = icon_from_name(from["icon"].get<std::string>());
-                option.enabled = from.value("enabled", true);
-            }
-            options.push_back(std::move(option));
+    std::uint64_t revision = 0;
+};
+
+std::vector<DropOption> options_from(const Json& list) {
+    std::vector<DropOption> options;
+    const auto text = [](const Json& v) {
+        return v.is_string() ? literal_text(v.get<std::string>()) : Text::localized(v);
+    };
+    for (const Json& from : list) {
+        DropOption option;
+        option.key = from.is_string() ? from.get<std::string>() : from.value("id", std::string());
+        option.name = literal_text(option.key);
+        if (from.is_object()) {
+            if (from.contains("name")) option.name = text(from["name"]);
+            if (from.contains("group")) option.group = text(from["group"]);
+            if (from.contains("reason")) option.reason = text(from["reason"]);
+            if (from.contains("tooltip")) option.tooltip = text(from["tooltip"]);
+            if (from.contains("icon")) option.icon = icon_from_name(from["icon"].get<std::string>());
+            option.enabled = from.value("enabled", true);
         }
+        options.push_back(std::move(option));
+    }
+    return options;
+}
+
+void declare_drop_down(DataNode& node) {
+    DataOptions& held = node.ui.state_while_declared<DataOptions>(node.ui.child_id(node.key));
+    const auto list = node.props.find("choices");
+    const Json none;
+    const Json& written = list != node.props.end() ? *list : none;
+    if (held.revision == 0 || held.from != written) {
+        held.from = written;
+        held.options = options_from(written);
+        ++held.revision;
+        node.ui.note_work(held.options.size());
     }
     DropDownProps props;
     widget::common_from_data(props, node);
     props.name = node.name;
-    props.options = options;
+    props.options = held.options;
+    props.revision = held.revision;
     props.mixed = widget::bool_prop(node.props, "mixed", false);
     props.allowNone = widget::bool_prop(node.props, "allowNone", false);
     std::string& value =
@@ -638,6 +668,11 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
     }
     const bool icons = cache.icons;
     state.shown = 0;
+    // The list opens on what is chosen; a searched one was brought to it above.
+    if (opening && !searching && active >= 0) {
+        ui.set_scroll(area, {});
+        reveal_row(ui, area, std::size_t(active), rows.size());
+    }
     declare_rows(ui, popup, rows.size(), !searching, [&](std::size_t i) {
         const Row& row = rows[i];
         if (row.item < 0) {
@@ -768,6 +803,8 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     // The keyboard left, and not for a press on the results.
     const Response over = state.open ? ui.response(popup) : Response{};
     if (!usable || (!typedIn.focused && !typedIn.pressed && !ui.pointer_down() && !over.hovered)) state.open = false;
+    // A press on a heading or on the room of the results took the keyboard to nothing: it goes back to the field.
+    if (state.open && !typedIn.focused && over.hovered && ui.focus().empty()) ui.set_focus(id);
 
     static const std::vector<Row> kNoRows;
     const std::vector<Row>& rows = state.open ? rows_for(state.query) : kNoRows;
@@ -848,7 +885,8 @@ namespace widget {
 void register_drop_down_kind(KindTable& table) {
     table.add(widget_kind(
         "dropDown", Role::ComboBox, false,
-        {{"choices", PropType::Choices, 0, 0, "", "", "The options: an id, or an id with a name."},
+        {{"choices", PropType::Options, 0, 0, "", "",
+          "The options, 5,000 at most: an id, or an id with a name, a group, an icon, a tooltip or a reason it is off."},
          {"value", PropType::String, 0, 0, "", "\"\"", "The id of the chosen one."},
          {"mixed", PropType::Bool, 0, 0, "", "false", "The things edited have different values."},
          {"allowNone", PropType::Bool, 0, 0, "", "false", "\"None\" is one of the choices."}},
