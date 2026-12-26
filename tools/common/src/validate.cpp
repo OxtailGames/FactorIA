@@ -424,7 +424,7 @@ void check_color_array(Ctx& c, const std::string& file, const std::string& point
                    color_text(bytes, v.size()) +
                    " (0..1), almost black. A colour in 0..1 cannot be brighter than white." + glow,
                "Write every channel in 0..1 ([1, 1, 1, 1]) or every channel in 0..255 ([255, 255, 255, 255]), or use "
-               "\"#rrggbbaa\".");
+               "\"#rrggbbaa\". A colour brighter than white is an object: {\"r\": 2, \"g\": 2, \"b\": 2, \"a\": 1}.");
         return;
     }
     if (over && !small && !mayExceedWhite) {  // [255, 128, 0]

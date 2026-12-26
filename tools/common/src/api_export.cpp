@@ -93,7 +93,8 @@ std::string components_preamble() {
            "In scene JSON a component is `\"Name\": { field: value, ... }` "
            "(omitted fields keep their defaults); in scripts use `entity.get(\"Name\")`. Vectors accept `[x, y]` or "
            "`{x, y}`; "
-           "colors accept `[r, g, b, a]` (0..1) or `\"#rrggbb\"`.\n\n";
+           "colors accept `[r, g, b, a]` (0..1) or `\"#rrggbb\"`; one brighter than white is written "
+           "`{\"r\": 2, \"g\": 1, \"b\": 1, \"a\": 1}`, because an array with a channel over 1 is read as 0..255.\n\n";
 }
 std::string commands_preamble() {
     return "Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots become underscores) and a "

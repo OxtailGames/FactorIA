@@ -755,11 +755,7 @@ Color finite_color(const Color& color) {
     return {finite_or_0(color.r), finite_or_0(color.g), finite_or_0(color.b), finite_or_0(color.a)};
 }
 
-Json color_json(const Color& color) {
-    const Json channels = to_json(color);
-    if (std::max({color.r, color.g, color.b, color.a}) <= 1.0f) return channels;
-    return Json{{"r", channels[0]}, {"g", channels[1]}, {"b", channels[2]}, {"a", channels[3]}};
-}
+Json color_json(const Color& color) { return to_json(color); }
 
 Json gradient_json(const Gradient& gradient) {
     Json out = Json::array();

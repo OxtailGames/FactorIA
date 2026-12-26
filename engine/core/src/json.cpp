@@ -550,7 +550,12 @@ Json to_json(float v) { return round4(double(v)); }
 Json to_json(Vec2 v) { return Json::array({round4(v.x), round4(v.y)}); }
 Json to_json(Vec3 v) { return Json::array({round4(v.x), round4(v.y), round4(v.z)}); }
 Json to_json(Vec4 v) { return Json::array({round4(v.x), round4(v.y), round4(v.z), round4(v.w)}); }
-Json to_json(Color c) { return Json::array({round4(c.r), round4(c.g), round4(c.b), round4(c.a)}); }
+Json to_json(Color c) {
+    const double r = round4(c.r), g = round4(c.g), b = round4(c.b), a = round4(c.a);
+    // An array with a channel over 1 reads back as 0..255: a colour brighter than white takes the form that is read as written.
+    if (r > 1.0 || g > 1.0 || b > 1.0 || a > 1.0) return Json::object({{"r", r}, {"g", g}, {"b", b}, {"a", a}});
+    return Json::array({r, g, b, a});
+}
 Json to_json(const Rect& r) { return Json::array({round4(r.x), round4(r.y), round4(r.w), round4(r.h)}); }
 
 bool parse_color(std::string_view text, Color& out) {
