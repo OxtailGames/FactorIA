@@ -239,7 +239,8 @@ DockShown solve_dock(const DockLayout& layout, const PanelRegistry& panels, cons
 // from where `shown` has it: both stay at their minimum at least, and the part with the centre at its comfortable
 // length (one that is shorter already is not made shorter).
 std::pair<int, int> move_handle(const DockShown& shown, std::size_t before, int delta);
-// What to give DockLayout::set_sizes for that, logical units.
+// What to give DockLayout::set_sizes for that, logical units: the two, and in a window with no room for what the panels
+// ask, every other one at the length it has.
 std::vector<std::pair<std::uint32_t, float>> handle_sizes(const DockShown& shown, std::size_t before,
                                                           std::pair<int, int> lengths, float scale);
 

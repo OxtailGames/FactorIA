@@ -570,6 +570,23 @@ TEST_CASE("dock widget: a splitter held still stays, writes only its side, and E
     d.settle();
     CHECK(width("project") == 300.0f);
     CHECK(width("hierarchy") == 400.0f);
+
+    // There too the splitter goes where the pointer goes, and the other side stays. The centre is at its comfortable
+    // width, so it takes first and gives back after.
+    d.stage.width = 1000;
+    d.settle();
+    const float left = width("project"), right = width("hierarchy");
+    at = middle(d.stage, d.column_splitter(true));
+    d.hold(at, {at.x + 8.0f, at.y}, 40.0);
+    CHECK(width("project") == left);
+    CHECK(width("hierarchy") == right - 8.0f);
+    d.let_go({at.x + 8.0f, at.y}, 40.0);
+    CHECK(width("hierarchy") == right - 8.0f);
+    at = middle(d.stage, d.column_splitter(true));
+    d.hold(at, {at.x - 8.0f, at.y}, 50.0);
+    d.let_go({at.x - 8.0f, at.y}, 50.0);
+    CHECK(width("project") == left);
+    CHECK(width("hierarchy") == right);
 }
 
 TEST_CASE("dock widget: closing hands the keyboard to a neighbour") {

@@ -807,6 +807,10 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         ui.set_focus(tabScope + "/" + focusTab);
         ui.invalidate();  // it may not have been declared yet
     }
+    if (!out.focusedPanel.empty() && !layout.contains(out.focusedPanel, out.focusedFile)) {
+        out.focusedPanel.clear();  // closed in this build: the next one says which has the keyboard
+        out.focusedFile.clear();
+    }
     out.changed = out.committed = layout.revision() != before;
     return out;
 }

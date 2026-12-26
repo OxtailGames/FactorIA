@@ -257,6 +257,15 @@ TEST_CASE("dock: a reset goes on when the question to a panel closes another") {
     layout.reset(registry);
     CHECK(layout == DockLayout::standard(registry));
     CHECK(ended == 1);
+
+    // One that the new layout has too: closed by the question, it does not come back.
+    for (const char* id : {"sheet", "console", "project"}) REQUIRE(layout.open(registry, id));
+    DockLayout wanted = DockLayout::standard(registry);
+    for (const char* id : {"console", "project"}) REQUIRE(wanted.open(registry, id));
+    layout.replace(registry, wanted);
+    CHECK_FALSE(layout.contains("sheet"));
+    CHECK_FALSE(layout.contains("console"));
+    CHECK(layout.contains("project"));
 }
 
 TEST_CASE("dock: a smaller window takes from the sides, then from the centre, then makes tabs; larger returns") {

@@ -633,13 +633,14 @@ bool DockLayout::set_sizes(const std::vector<std::pair<std::uint32_t, float>>& s
 }
 
 void DockLayout::replace(const PanelRegistry& panels, DockLayout next) {
-    std::vector<std::pair<std::string, std::string>> gone;
+    std::vector<std::pair<std::string, std::string>> gone, both;  // both: open now and in `next`
     std::vector<PanelTab> stay, now;
     for (const PanelTab* tab : tabs()) now.push_back(*tab);  // copies: canClose is the host's and may change the layout
     for (PanelTab& tab : now) {
         const PanelDef* def = panels.find(tab.panel);
         if (DockNode* kept = next.mutable_group_of(tab.panel, tab.file)) {
             kept->tabs[std::size_t(tab_index(*kept, tab.panel, tab.file))].stamp = tab.stamp;
+            both.emplace_back(tab.panel, tab.file);
             continue;
         }
         // A panel the registry does not have now is not the business of a reset or of another layout.
@@ -656,6 +657,16 @@ void DockLayout::replace(const PanelRegistry& panels, DockLayout next) {
     // What the host closed while it was asked about is closed already, with its side effects: not put back, not twice.
     std::erase_if(stay, [&](const PanelTab& tab) { return !contains(tab.panel, tab.file); });
     std::erase_if(gone, [&](const auto& one) { return !contains(one.first, one.second); });
+    for (const auto& [panel, file] : both) {
+        const PanelDef* def = panels.find(panel);
+        if (contains(panel, file) || (def && def->permanent)) continue;
+        DockNode* group = next.mutable_group_of(panel, file);
+        const int at = group ? tab_index(*group, panel, file) : -1;
+        if (at < 0) continue;
+        group->tabs.erase(group->tabs.begin() + at);
+        forget_tab(*group, at);
+        next.tidy();
+    }
     for (PanelTab& tab : stay) {
         const PanelDef* def = panels.find(tab.panel);
         next.place(panels, std::move(tab), def ? def->place : DockPlace::Right);
@@ -1051,14 +1062,27 @@ std::vector<std::pair<std::uint32_t, float>> handle_sizes(const DockShown& shown
     const auto write = [&](std::size_t i, double pixels) {
         out.emplace_back(shown.children[i].slot, float(pixels / double(scale)));
     };
+    const bool row = shown.kind == DockNode::Kind::Row;
     if (shown.flex >= 0) {  // the part with the centre takes what the others leave
+        if (shown.squeezed) {
+            // Everyone stands shorter than it asks for, and what is asked for is shared out again at each solve: the
+            // sizes seen are what stays, or the handle would not be where the pointer left it.
+            long long least = 0, whole = 0;
+            for (std::size_t i = 0; i < count; ++i) {
+                least += shown.mins[i];
+                whole += row ? shown.children[i].rect.width : shown.children[i].rect.height;
+            }
+            if (least >= whole) return out;  // under every minimum: nothing to move
+            for (std::size_t i = 0; i < count; ++i)
+                if (i != before && i != after && int(i) != shown.flex)
+                    write(i, row ? shown.children[i].rect.width : shown.children[i].rect.height);
+        }
         if (shown.flex != int(before)) write(before, lengths.first);
         if (shown.flex != int(after)) write(after, lengths.second);
         return out;
     }
     // Without the centre the sizes are shares of the whole: the two divide what both asked for, so the others keep
     // theirs.
-    const bool row = shown.kind == DockNode::Kind::Row;
     const DockRect &a = shown.children[before].rect, &b = shown.children[after].rect;
     const int seen = (row ? a.width : a.height) + (row ? b.width : b.height);
     double unit = seen > 0 ? double(shown.prefs[before] + shown.prefs[after]) / seen : 0.0;
