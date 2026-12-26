@@ -614,8 +614,8 @@ struct Builder {
         if (targets) ui.edit_target(outer);
     }
 
-    void declare(const KindSpec& kindSpec, const Props& given, NodeDesc& desc, std::string_view key, const Json* children,
-                 const std::string& pointer) {
+    void declare(const KindSpec& kindSpec, const Props& given, NodeDesc& desc, std::string_view key,
+                 const Json* children, const std::string& pointer) {
         const KindSpec* spec = &kindSpec;
         if (spec->declare) {
             const std::size_t count = children ? children->size() : 0;

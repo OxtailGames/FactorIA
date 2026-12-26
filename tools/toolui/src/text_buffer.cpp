@@ -208,8 +208,7 @@ bool TextBuffer::replace(std::size_t begin, std::size_t end, std::string_view wi
 
     copied_ += joined.size();
     std::vector<Line> added;
-    split_lines(joined,
-                [&](std::string_view line) { added.push_back({std::string(line), code_points_of(line)}); });
+    split_lines(joined, [&](std::string_view line) { added.push_back({std::string(line), code_points_of(line)}); });
     // Before another line, what ends the joined text is the end of a line, not one more line.
     if (last + 1 < lines_) added.pop_back();
     const TextChange change{first, last - first + 1, added.size()};

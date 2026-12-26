@@ -501,9 +501,10 @@ TEST_CASE("dialog: buttons that do not fit side by side keep their text and go t
     DialogStage t;
     t.stage.width = 320;
     t.stage.frame();
-    t.dialogs.confirm("delete", literal_text("Eliminar los objetos seleccionados"),
-                      literal_text("Esta operación no se puede deshacer desde el historial."),
-                      literal_text("Eliminar definitivamente los objetos"), [](bool) {}, true);
+    t.dialogs.confirm(
+        "delete", literal_text("Eliminar los objetos seleccionados"),
+        literal_text("Esta operación no se puede deshacer desde el historial."),
+        literal_text("Eliminar definitivamente los objetos"), [](bool) {}, true);
     t.show();
     const Rect panel = t.stage.at("dialogs/delete").rect;
     const Rect cancel = t.stage.at("dialogs/delete/buttons/cancel").rect;

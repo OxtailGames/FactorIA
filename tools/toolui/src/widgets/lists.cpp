@@ -235,9 +235,7 @@ void View::show(std::size_t row) {
 
 // ---- The selection ----------------------------------------------------------------------------------------------------
 
-std::optional<std::size_t> View::cursor_index() const {
-    return position_of(selection_->cursor, mem_.cursorRow);
-}
+std::optional<std::size_t> View::cursor_index() const { return position_of(selection_->cursor, mem_.cursorRow); }
 
 std::optional<std::size_t> View::position_of(std::string_view key, std::size_t last) const {
     if (!model_ || key.empty()) return std::nullopt;

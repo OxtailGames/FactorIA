@@ -93,8 +93,8 @@ struct SortJob {
     bool down = false;
     std::vector<std::string> keys;
     std::vector<std::uint32_t> order, spare;
-    std::size_t width = 0;                        // of the runs being merged; 0: the short runs are being sorted
-    std::size_t lo = 0, i = 0, j = 0, out = 0;    // where it is: of the pair from lo, the next of each run
+    std::size_t width = 0;                      // of the runs being merged; 0: the short runs are being sorted
+    std::size_t lo = 0, i = 0, j = 0, out = 0;  // where it is: of the pair from lo, the next of each run
     bool merging = false;
 
     bool less(std::uint32_t a, std::uint32_t b) const {

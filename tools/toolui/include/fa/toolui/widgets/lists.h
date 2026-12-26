@@ -174,7 +174,7 @@ public:
     std::size_t count(std::string_view key) const { return contains(key) ? 1 : 0; }
     std::size_t size() const { return set_.size() + (rows_ ? rows_->keys.size() - removed_.size() : 0); }
     bool empty() const { return size() == 0; }
-    bool insert(const std::string& key);  // false: it was there
+    bool insert(const std::string& key);                                         // false: it was there
     void insert(const const_iterator&, const std::string& key) { insert(key); }  // as a std::set takes it
     std::size_t erase(std::string_view key);
     void clear() {

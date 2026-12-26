@@ -36,10 +36,10 @@ struct TabsState {
     std::vector<TabPlace> places;  // the tabs declared by the last build
     std::vector<SlotIds> slots;    // and the strings of each
     std::string scope;             // what their ids are under
-    std::string selected;            // the chosen one the last build saw
-    int selectedAt = -1;             // and where it was in the list
-    std::string dragging;            // the key of the tab being dragged
-    int dropAt = -1;                 // the index of the list it would go before
+    std::string selected;          // the chosen one the last build saw
+    int selectedAt = -1;           // and where it was in the list
+    std::string dragging;          // the key of the tab being dragged
+    int dropAt = -1;               // the index of the list it would go before
     bool moreOpen = false;
     std::vector<SearchEntry> others;  // of the search field: the tabs that do not fit
     std::uint64_t othersRevision = 1;
@@ -130,7 +130,8 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
         }
         if (r.doubleClicked) out.doubleClicked = shownKey;
         if (r.middle && list[std::size_t(at)].closable) out.closeRequested = shownKey;
-        if (list[std::size_t(at)].closable && ui.response(state.slots[n].close).clicked()) out.closeRequested = shownKey;
+        if (list[std::size_t(at)].closable && ui.response(state.slots[n].close).clicked())
+            out.closeRequested = shownKey;
         if (r.context && props.menu) {
             out.menuAsked = shownKey;
             out.menuTarget = tab;

@@ -1413,8 +1413,8 @@ void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) 
         ++builds;
     }
     if (builds > 2)
-        MESSAGE(std::string(what) << ", 100,000 rows: settled after " << builds << " builds, the longest after the first "
-                                  << worst << " ms");
+        MESSAGE(std::string(what) << ", 100,000 rows: settled after " << builds
+                                  << " builds, the longest after the first " << worst << " ms");
     constexpr int kFrames = 300;
     std::vector<double> frames;
     for (int i = 1; i <= kFrames; ++i) {

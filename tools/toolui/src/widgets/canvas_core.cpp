@@ -13,8 +13,8 @@ namespace {
 
 constexpr double kTiny = 1.0e-9;
 constexpr double kMinZoom = 1.0e-6, kMaxZoom = 1.0e6;
-constexpr std::size_t kGroup = 16;       // of the index
-constexpr double kWorn = 3.0;  // see BoxIndex::refit()
+constexpr std::size_t kGroup = 16;  // of the index
+constexpr double kWorn = 3.0;       // see BoxIndex::refit()
 constexpr std::size_t kRebuildMost = 32768;
 constexpr std::size_t kMaxOps = 200000;  // of one picture
 constexpr double kMaxLines = 2000.0;     // of a grid or a ruler, each way

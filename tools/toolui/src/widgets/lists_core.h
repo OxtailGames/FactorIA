@@ -16,22 +16,22 @@
 
 namespace fa::toolui::lists {
 
-inline constexpr std::size_t kOverscan = 1;         // lines declared past each end of what is seen
-inline constexpr int kMostCuts = 3;                 // builds in a row cut by a change of the model, then no more
-inline constexpr std::size_t kMaxRowName = 1024;    // bytes of a row's text that are shown
-inline constexpr std::size_t kMaxRowKey = 100;      // a longer key is hashed in the row's id
-inline constexpr std::size_t kMaxFind = 128;        // bytes typed to find a row
-inline constexpr std::size_t kManyRows = 4096;      // a range of this many is held as a list, not as a set
-inline constexpr std::size_t kSyncRows = 8192;      // sorted at once; more are sorted a part per build
-inline constexpr std::size_t kSyncNodes = 8192;     // of a tree, read in a build whatever the clock says
-inline constexpr std::size_t kFindRows = 20000;     // looked at in a build for the row that was typed
-inline constexpr int kRestarts = 2;                 // of a sort or a walk whose model changes: then at once
+inline constexpr std::size_t kOverscan = 1;       // lines declared past each end of what is seen
+inline constexpr int kMostCuts = 3;               // builds in a row cut by a change of the model, then no more
+inline constexpr std::size_t kMaxRowName = 1024;  // bytes of a row's text that are shown
+inline constexpr std::size_t kMaxRowKey = 100;    // a longer key is hashed in the row's id
+inline constexpr std::size_t kMaxFind = 128;      // bytes typed to find a row
+inline constexpr std::size_t kManyRows = 4096;    // a range of this many is held as a list, not as a set
+inline constexpr std::size_t kSyncRows = 8192;    // sorted at once; more are sorted a part per build
+inline constexpr std::size_t kSyncNodes = 8192;   // of a tree, read in a build whatever the clock says
+inline constexpr std::size_t kFindRows = 20000;   // looked at in a build for the row that was typed
+inline constexpr int kRestarts = 2;               // of a sort or a walk whose model changes: then at once
 inline constexpr std::chrono::microseconds kSliceTime{1500};  // of a slow operation, in a build
-inline constexpr std::size_t kMaxSuggested = 1000;  // rows a "did you mean" is looked for in
-inline constexpr double kFindSeconds = 1.0;         // after this long, typing starts a new search
-inline constexpr double kOpenSeconds = 0.6;         // a closed node held over opens
-inline constexpr float kEdgeSpeed = 480.0f;         // logical units a second while a drag is at an edge
-inline constexpr float kMaxRowHeight = 4096.0f;     // of a mixed row
+inline constexpr std::size_t kMaxSuggested = 1000;            // rows a "did you mean" is looked for in
+inline constexpr double kFindSeconds = 1.0;                   // after this long, typing starts a new search
+inline constexpr double kOpenSeconds = 0.6;                   // a closed node held over opens
+inline constexpr float kEdgeSpeed = 480.0f;                   // logical units a second while a drag is at an edge
+inline constexpr float kMaxRowHeight = 4096.0f;               // of a mixed row
 
 // The part of a slow one-shot operation that one build does: `atLeast` units of work, then more until about kSliceTime
 // has gone. The result is the same however it is cut.
@@ -39,7 +39,7 @@ class Slice {
 public:
     explicit Slice(std::size_t atLeast = 0) : atLeast_(atLeast), from_(std::chrono::steady_clock::now()) {}
     static Slice whole() { return Slice(static_cast<std::size_t>(-1)); }  // to the end
-    bool more(std::size_t units = 1) {  // false: go on in the next build
+    bool more(std::size_t units = 1) {                                    // false: go on in the next build
         done_ += units;
         if (over_ || done_ < atLeast_ || done_ - checked_ < 256) return !over_;
         checked_ = done_;
@@ -143,7 +143,7 @@ protected:
     virtual void read_input() {}                            // its own input, before the shared one
     virtual bool key_input(const FieldInput&) { return false; }
     virtual void row_input(std::size_t /*row*/, const Declared&) {}
-    virtual bool refresh() { return false; }  // the model is another after the input
+    virtual bool refresh() { return false; }       // the model is another after the input
     virtual bool settled() const { return true; }  // false: rows or their order are still being made
     virtual bool stale() const { return false; }   // rows of before are shown: some may be gone (row_lost)
     virtual void declare_row(std::size_t row, const std::string& nodeKey);
