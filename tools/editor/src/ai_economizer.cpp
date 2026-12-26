@@ -7,6 +7,7 @@
 
 #include "editor_internal.h"
 #include "fa/core/strings.h"
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -49,6 +50,7 @@ void Editor::ai_plugin_start(const ai::AiConfig& cfg, const ai::PluginInstallReq
     req.dryRun = !install;
     req.configPath = aiSettings_.path;
     aiPluginThread_ = std::thread([job, cfg, req, install, python = aiPluginPython_] {
+        const AppWakeOnExit wake("ai plugin");
         ai::PluginInstallHooks hooks;
         hooks.cancel = &job->cancel;
         hooks.pythonCommands = python;

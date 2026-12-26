@@ -169,7 +169,7 @@ column, and the game log has the same lines.
 ### Hot reload
 
 While the game runs with hot reload on (`factoria run`, the editor's Play), a `*.table.json` that changes on disk, appears
-or goes away is read again within a quarter of a second, and the game event `data.reloaded` `{table, path}` goes to the
+or goes away is read again as soon as the save has settled (a fraction of a second), and the game event `data.reloaded` `{table, path}` goes to the
 scripts (`world.on("data.reloaded", (e) => ...)`), so a shop can redraw its list. A version with an error keeps the old
 rows, logs the problems (file, pointer, row, column) and sends no event; the fixed file is read as soon as it is saved.
 Without hot reload a command also reads the file again when its time or size changed. It looks at a table file when the

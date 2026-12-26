@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 #include "setup_job.h"
 
 namespace fa::editor {
@@ -76,6 +77,7 @@ void ExamplesBrowser::start_list(const SetupContext& ctx) {
     c.progress = nullptr;
     ListJob* raw = job.get();  // the job outlives its thread: it is joined before it is dropped (poll, shutdown)
     raw->thread = std::thread([raw, c = std::move(c)] {
+        const AppWakeOnExit wake("examples");
         Result<ExamplesList> r = list_examples(c);
         raw->result = std::move(r);
         raw->done.store(true, std::memory_order_release);
@@ -209,6 +211,7 @@ bool ExamplesBrowser::create(const SetupContext& ctx, const std::string& example
         raw->percent = percent ? *percent : -1;
     };
     raw->thread = std::thread([raw, c = std::move(c), example, targetDir, options] {
+        const AppWakeOnExit wake("examples");
         raw->result = create_example_project(c, example, targetDir, options);
         raw->done.store(true, std::memory_order_release);
     });

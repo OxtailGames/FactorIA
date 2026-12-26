@@ -199,8 +199,7 @@ void Editor::dialogue_take_disk() {
 // hide a change); a big one only when its time or size changed.
 void Editor::dialogue_poll() {
     DialogueUi& u = dialogue_;
-    if (!u.model.is_open() || time_ - u.checkedAt < 0.5) return;
-    u.checkedAt = time_;
+    if (!u.model.is_open() || !files_due(u.checkedAt, u.seen, 0.5)) return;
     const std::string& path = u.model.path();
     const long long size = fs::file_size(path);
     if (size < 0) {
@@ -427,6 +426,7 @@ void Editor::draw_dialogue_panel() {
     if (m.is_open()) {
         dialogue_poll();
         m.tick();
+        if (m.stale()) wake_in(0.0, "dialogue parse");  // the pause before a parse is counted in frames
     }
     draw_dialogue_toolbar();
     if (!u.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", u.error.c_str());

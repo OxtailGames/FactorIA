@@ -11,6 +11,7 @@
 
 #include "editor_internal.h"
 #include "fa/ai/assets.h"
+#include "fa/platform/app.h"
 #include "image_ui.h"
 
 namespace fa::editor {
@@ -92,6 +93,7 @@ void Editor::image_provider_estimate(ImageModel& m) {
     const bool inpaint = u.providerInpaint;
     ImageProviderEstimate* raw = est.get();
     est->thread = std::thread([raw, env, args, inpaint] {
+        const AppWakeOnExit wake("image estimate");
         try {
             const ai::ImageEditPlan plan = ai::plan_image_edit(env, inpaint, args);
             raw->text = estimate_sentence(plan.cost, plan.provider.name);
@@ -143,6 +145,7 @@ void Editor::image_provider_start(ImageModel& m) {
     // "Make it" in a popup that showed the estimate is the user's yes (no second question); the limits still hold. The cost check takes
     // the cross-process lock of the day total, so it runs on this thread and not on the UI thread.
     job->thread = std::thread([shared = job->shared, env, inpaint, args] {
+        const AppWakeOnExit wake("image edit");
         try {
             const ai::AssetRunScope run(
                 kImagePanelRun);  // the panel's own run (spending total), not the process's shared one
@@ -300,6 +303,7 @@ void Editor::draw_image_provider(ImageModel& m) {
         ImGui::TextDisabled("%s", std::format("{}{} ({} s)...", u.job->inpaint ? "Inpainting" : "Generating", layer,
                                               int(ImGui::GetTime() - u.job->startedAt))
                                       .c_str());
+        wake_in(1.0, "image edit");  // the seconds it has taken
         ImGui::SameLine();
         if (ImGui::SmallButton("Cancel")) u.job->shared->cancel = true;
         at_track("img:provider:cancel");

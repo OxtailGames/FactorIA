@@ -14,6 +14,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/core/private_file.h"
+#include "fa/platform/app.h"
 #include "fa/runtime/project.h"
 #include "fa/tooling/export.h"
 
@@ -559,7 +560,10 @@ std::string add_to_gitignore(const std::string& projectDir, const std::string& r
 bool KeystoreJob::start(KeystoreRequest request) {
     if (running()) return false;
     wait();
-    future_ = std::async(std::launch::async, [r = std::move(request)] { return create_keystore(r); });
+    future_ = std::async(std::launch::async, [r = std::move(request)] {
+        const AppWakeOnExit wake("keystore");
+        return create_keystore(r);
+    });
     return true;
 }
 

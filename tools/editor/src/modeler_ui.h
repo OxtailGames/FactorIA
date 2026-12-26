@@ -22,7 +22,8 @@ struct ModelerUi {
     std::unique_ptr<ModelerModel> model;
     std::string openError;  // why the file the user asked for could not be opened
     bool focused = false;
-    std::uint64_t lastPoll = 0;
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
 
     // ---- what is picked
     std::string selected;       // the pointer of the node picked in the tree ("" = none)

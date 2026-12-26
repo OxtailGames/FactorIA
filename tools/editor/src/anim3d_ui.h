@@ -20,7 +20,8 @@ enum class Bone3DTool { Rotate, Ik };
 struct Anim3DUi {
     bool mode3d = false;  // the panel shows 3D clips instead of the Animator's 2D ones
     std::unique_ptr<Anim3DModel> model;
-    std::uint64_t lastPoll = 0;  // uiFrame_ of the last look at the file on disk
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
     std::string openError;
     std::string lastRig;     // the rig that posed the last clip (a clip that names none is posed with it)
     bool floatNext = false;  // the next frame lifts the panel out of its dock and gives it room

@@ -5,6 +5,7 @@
 #include <system_error>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/asset_import.h"
 #include "fa/tooling/review.h"
 
@@ -189,6 +190,7 @@ void ReviewLoader::run() {
         working_ = false;
         if (stopping_) return;
         done_.push_back(std::move(result));
+        app_wake("review");
     }
 }
 

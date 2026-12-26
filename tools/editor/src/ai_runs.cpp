@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <utility>
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -36,6 +37,7 @@ bool agent_process_gone(long long pid, bool treeEmpty, double idleSeconds, bool 
 void AiRun::note_event(const ai::AgentEvent& ev, long long nowMs) {
     using T = ai::AgentEvent::Type;
     const std::string what = ai::describe_agent_event(ev);
+    const AppWakeOnExit wake("ai");  // after the lock is released: the frame reads what this leaves
     std::lock_guard<std::mutex> lock(mu);
     pending.push_back(ev);
     lastActivityMs = nowMs;
@@ -54,6 +56,7 @@ void AiRun::note_event(const ai::AgentEvent& ev, long long nowMs) {
 }
 
 void AiRun::delegate_started(const ai::AiRunInfo& info, long long nowMs) {
+    const AppWakeOnExit wake("ai");
     std::lock_guard<std::mutex> lock(mu);
     AiDelegate d;
     d.info = info;
@@ -76,6 +79,7 @@ void AiRun::delegate_process(const ai::AiRunInfo& info, long long pid) {
 
 void AiRun::delegate_ended(const ai::AiRunInfo& info, bool ok, const std::string& report, const std::string& error,
                            long long nowMs) {
+    const AppWakeOnExit wake("ai");
     std::lock_guard<std::mutex> lock(mu);
     for (AiDelegate& d : delegates) {
         if (d.info.id != info.id) continue;
@@ -95,6 +99,7 @@ void AiRun::process_started(long long pid, const std::string& procRole) {
 }
 
 void AiRun::turn_ended(ai::SessionResult r) {
+    const AppWakeOnExit wake("ai");
     {
         std::lock_guard<std::mutex> lock(mu);
         result = std::move(r);

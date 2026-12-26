@@ -6,14 +6,30 @@
 //   skippedTurns      turns of the window's loop that ran no frame (draw on demand)
 //   onDemand, hidden  draw on demand is on; the window is minimised or covered
 //   width, height, dpiScale  the window's framebuffer and its scale
+//   causes            frames since the start by why they ran, "<cause>:<who>" (FrameRecord)
+//   wakes             calls of app_wake() since the start, by who called
 #pragma once
 
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 
+#include "fa/core/json.h"
+#include "fa/platform/app.h"
+
 namespace fa::editor {
+
+// Why the editor's frames ran (app_frame_cause()), counted since it started: what editor.frames and the probe report.
+struct FrameRecord {
+    std::uint64_t frames = 0;
+    std::map<std::string, std::uint64_t> causes;  // "<cause>:<who>", as "deadline:caret" or "wake:command"
+    std::string last;                             // the key of the latest frame
+    void note(const AppFrameCause& cause);
+    // {frames, last, causes, wakes, skippedTurns, onDemand, hidden}
+    Json to_json() const;
+};
 
 class FrameProbe {
 public:
@@ -21,7 +37,7 @@ public:
     static std::unique_ptr<FrameProbe> from_env();
 
     void begin_frame();
-    void end_frame();
+    void end_frame(const FrameRecord& record);
 
 private:
     std::string path_;

@@ -192,7 +192,8 @@ struct ImageUi {
           toolbarLimit =
               0;           // last frame's right edge of the toolbar's widest item and of the panel (autotest: it fits)
     bool focused = false;  // the panel's window had the keyboard last frame (Ctrl+S saves the image)
-    std::uint64_t lastPoll = 0;  // uiFrame_ of the last look at the files on disk
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
     double antsPhase = 0;
 };
 

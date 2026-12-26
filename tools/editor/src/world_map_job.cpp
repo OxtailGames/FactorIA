@@ -6,6 +6,7 @@
 #include <format>
 #include <new>
 
+#include "fa/platform/app.h"
 #include "fa/scene/terrain.h"
 #include "world_map_model.h"
 
@@ -225,6 +226,7 @@ void WorldMapJob::run() {
             else
                 ++staleDropped_;  // finished, but a newer change made it obsolete: never applied
             lock.unlock();
+            app_wake("world map");
         }
         if (banded && !interrupted) {
             lock.lock();
@@ -237,6 +239,7 @@ void WorldMapJob::run() {
         lock.lock();
         finishedGen_ = plan->gen;
         cv_.notify_all();
+        app_wake("world map");
     }
 }
 
@@ -493,6 +496,7 @@ void WorldMapOverlayJob::run() {
         }
         finishedSerial_ = mine;
         cv_.notify_all();
+        app_wake("world map");
     }
 }
 

@@ -33,6 +33,20 @@ Start to first frame: 440 ms before, 609 ms after (medians of 3, taken an hour a
 two builds of the same day's sources, one with draw on demand, the input method and the appearance watch turned off,
 started in turns, both took 570 to 620 ms, and both held 166 MB after 40 s. Program: 156 MB (128 MB stripped).
 
+### Without the heartbeat (2026-12-26)
+
+The editor no longer draws to look around: what is pending asks for its own frame (`editor.frames`, and `causes` in the
+script's output, say who). Same machine and window, measured with a Debug `-O1` build, so only the idle numbers compare:
+
+| Idle, 30 s | empty | example |
+|---|---|---|
+| Processor (% of one CPU) | 0.4 | 0.0 |
+| Frames a second | 1.4 | 0.0 |
+| Resident memory after a minute | 158 MB | 164 MB |
+
+The 43 frames of the empty scene were not the editor's own: 36 followed pointer events and 3 focus events (the Mac was in
+use), and 4 the panels' look at their files after the focus came back.
+
 ## Windows and Linux
 
 Not measured yet: run the script there and add a table like the one above.

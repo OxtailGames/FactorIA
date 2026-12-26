@@ -214,7 +214,7 @@ void Editor::draw_voxel_panel() {
         return;
     }
     // The file may change behind our back (the Console, an AI): look a few times a second, never in the middle of a stroke.
-    if (time_ - u.lastPollAt >= kVoxelPollSeconds && !u.stroke.active()) voxel_reload(false);
+    if (!u.stroke.active() && files_due(u.lastPollAt, u.seen, kVoxelPollSeconds)) voxel_reload(false);
     if (!u.doc) {
         ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1), "%s", u.error.c_str());
         ImGui::End();

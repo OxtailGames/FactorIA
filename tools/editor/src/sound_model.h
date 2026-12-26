@@ -150,8 +150,9 @@ public:
     void set_debounce_ticks(int n) { debounce_ = n; }
     // Renders what is wanted, blocking, until nothing is pending (tests, and the autotest's "wait for the render").
     void settle();
-    bool busy() const;      // a render is running or about to start
-    void request_render();  // after a change: the next tick (after the debounce) starts it
+    bool busy() const;                                 // a render is running or about to start
+    bool rendering() const { return running_.valid; }  // on its thread right now
+    void request_render();                             // after a change: the next tick (after the debounce) starts it
     SoundRenderPtr
     current() const;  // what the main view shows (the last finished render of this sound; null before the first)
     bool current_is_fresh() const;  // it was rendered from the file as it is now

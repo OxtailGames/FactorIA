@@ -166,6 +166,8 @@ void Editor::draw_project_panel() {
         if (!pb.meaningStarted && ImGui::GetTime() >= pb.meaningStart) {
             pb.meaningStarted = true;
             pb.meaningJob.start(projectDir_, meaningQuery, q.type);
+        } else if (!pb.meaningStarted) {
+            wake_in(pb.meaningStart - ImGui::GetTime(), "search");  // the pause after the last key
         }
         if (pb.meaningJob.ready()) {
             MeaningResult got = pb.meaningJob.take();
@@ -364,6 +366,7 @@ void Editor::draw_sheet_preview(const std::string& path, const assets::Sheet& sh
     const SheetPreviewFrame fr =
         sheet_preview_frame(sheet, sheetPreviewChoice_, time_ - sheetPreviewStart_, tex->w, tex->h);
     sheetPreviewFrame_ = fr.frame;
+    if (fr.steps > 1 && !fr.ended) preview_in(1.0 / 30.0);
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     const float s = std::min(side / std::max(1.0f, fr.rect.w), side / std::max(1.0f, fr.rect.h));
     const ImVec2 sz(fr.rect.w * s, fr.rect.h * s);
@@ -655,8 +658,7 @@ void Editor::poll_recipe_sources() {
         pb = ProjectBrowser{};
         pb.project = projectDir_;
     }
-    if (time_ - pb.inputsPolled < 1.0) return;
-    pb.inputsPolled = time_;
+    if (!files_due(pb.inputsPolled, pb.inputsSeen, 1.0)) return;
     if (pb.inputsStamp.empty() && !pb.recipesLoaded) {
         pb.listing.recipes = asset_recipe_statuses(projectDir_);
         pb.inputsStamp = recipe_inputs_stamp(projectDir_, pb.listing);

@@ -4,6 +4,7 @@
 #include <format>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/play_auto.h"  // factoria_executable
 
 namespace fa::editor {
@@ -92,6 +93,7 @@ bool ChildCommandJob::start(const std::filesystem::path& projectDir, const std::
     po.timeoutSeconds = timeoutSeconds;
     running_ = true;
     thread_ = std::thread([this, po = std::move(po), command]() mutable {
+        const AppWakeOnExit wake("child command");
         ChildCommandOutcome out;
         auto run = run_process(po);
         if (!run.ok()) {

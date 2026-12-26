@@ -114,7 +114,7 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
           "timelineHost dialogueHost dataFilesChanged dataProbe lipSyncHooks faceHooks removalObservers vfxHost "
           "designToWindow sceneChangeAllow sceneChangeDone"},
          {"left: watching the files on disk, whose time does not go back",
-          "dataGeneration endedFrames watched watchSeeded watchTimer projectMtime"},
+          "dataGeneration endedFrames watched watchSeeded watchTimer projectMtime watcher filesRevision"},
          {"left: outside the game (a purchase or a sent message happened) or the player's choice",
           "platform websocketClient validatorTime i18n"},
          {"left: the machines at the other end do not go back, so play.restore is refused while a session runs",
@@ -272,7 +272,7 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
           "redo step stepMarked stepShots"},
          {"left: the mixer, the device and the queue of commands to it",
           "VoiceTap mixer apiMu depth batchSeq curBatch cmdSeq staged stagedDroppable stagedLossy stagedPlays "
-          "stagedKeys "
+          "stagedKeys demand held "
           "pendingEnds commandsDropped settingsDropped voicesStolen voicesRejected commandsCoalesced dropWarned "
           "keepWarned resyncVoices resyncBuses resyncMusic rejectWarned inited device autoAdvance manual web "
           "streamLogged streamService deviceRate deviceChannels carry lastPeak stamp tapUse paused svc"},

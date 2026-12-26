@@ -8,6 +8,7 @@
 #include <future>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -80,8 +81,10 @@ void ModelerCompare::start() {
         done.set_value(load(dir, before, after, false));
         running_.future = done.get_future();
     } else {
-        running_.future =
-            std::async(std::launch::async, [dir, before, after] { return load(dir, before, after, true); });
+        running_.future = std::async(std::launch::async, [dir, before, after] {
+            const AppWakeOnExit wake("model compare");
+            return load(dir, before, after, true);
+        });
     }
 }
 
