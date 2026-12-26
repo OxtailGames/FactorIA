@@ -192,6 +192,10 @@ public:
     void restore(std::uint32_t window = 0);
     std::optional<PanelTab> maximized(std::uint32_t window = 0) const;
 
+    // Told by the dock of each window as it shows a panel that remembers things. True when the last one to show it was
+    // another window: what this one remembers of it is then old. Not saved.
+    bool shown_in(std::string_view panel, std::string_view file, std::uint32_t window);
+
     // Another number after every change that a file would keep, so a store sees that there is something to write.
     std::uint64_t revision() const { return revision_; }
     // Another number after anything that changes what is shown, what is not saved included (DockSerial).
@@ -214,6 +218,11 @@ private:
     std::vector<DockWindow> windows_;
     std::uint32_t nextWindow_ = 1;
     std::vector<PanelTab> maximized_;  // at most one of each window
+    struct Shown {
+        std::string panel, file;
+        std::uint32_t window = 0;
+    };
+    std::vector<Shown> shownIn_;  // shown_in()
     std::uint32_t nextId_ = 1;
     std::uint64_t stamp_ = 0;
     std::uint64_t revision_ = 1;

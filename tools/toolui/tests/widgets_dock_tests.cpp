@@ -439,6 +439,33 @@ TEST_CASE("dock widget: a panel out of sight keeps what it remembers, unless it 
     }
 }
 
+TEST_CASE("dock widget: what a panel remembers does not travel to another window, nor come back stale") {
+    Docked main;
+    int inMain = 0, inOther = 0;  // the builds each window has counted
+    main.inside = [&](Ui& ui, const PanelTab& tab) {
+        if (tab.panel == "console") inMain = ++ui.state<int>(ui.child_id("count"));
+    };
+    REQUIRE(main.layout.open(main.panels, "console"));
+    for (int i = 0; i < 3; ++i) main.stage.frame();
+    REQUIRE(inMain > 2);
+    const std::uint32_t id = main.layout.float_panel(main.panels, "console", "", {});
+    REQUIRE(id != 0);
+    main.settle();
+
+    Stage other([&](Ui& ui) {
+        DockProps props;
+        props.window = id;
+        props.body = [&](const PanelTab&) { inOther = ++ui.state<int>(ui.child_id("count")); };
+        dock(ui, "dock", main.layout, main.panels, props);
+    });
+    other.frame();
+    CHECK(inOther == 1);
+    REQUIRE(main.layout.join(main.panels, "console"));
+    inMain = 0;
+    main.stage.frame();
+    CHECK(inMain == 1);
+}
+
 TEST_CASE("dock widget: tabs that do not fit are in a menu, and cost the same however many there are") {
     std::size_t nodes[2] = {};
     for (int round = 0; round < 2; ++round) {

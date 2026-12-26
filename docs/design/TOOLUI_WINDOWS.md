@@ -54,6 +54,9 @@ app's loop:
   desktop. Dragged onto another window of the program it is shown where it would stand there, and let go it joins that
   window; a window left with no tab closes. "Join the main window" of the menu does the same from the keyboard. Escape
   gives a drag up. The centre's own panel stays in the main window. A layout holds 8 windows, the main one included.
+- **What a panel remembers** in the `Ui` (how far it is scrolled, what is unfolded, where the text cursor is) does
+  not travel: moved to another window it starts there as new, and coming back it does not find what it left behind.
+  What the panel's own code holds goes with it.
 - **A window has a tree of its own**: splits and groups like the main one, with the same moves.
 - **Its close button** closes its panels. One with unsaved work (`canClose`) stays, the window comes to the front and
   `hooks.refused` gets the names, for the host to ask.

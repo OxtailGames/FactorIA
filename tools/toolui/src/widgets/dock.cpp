@@ -326,7 +326,11 @@ struct Declare {
                 body.layout.scroll = ScrollAxis::Y;
                 body.layout.paddingX = body.layout.paddingY = Space::X8;
             }
-            if (front->keepsState) state.bodies.push_back(ids.body);
+            if (front->keepsState) {
+                // Shown by another window since this one had it: what is remembered here is old.
+                if (layout.shown_in(copy.panel, copy.file, props.window)) ui.forget_within(ids.body);
+                state.bodies.push_back(ids.body);
+            }
             ui.open_rooted(panelScope, ids.key, body);
             if (props.body) props.body(copy);
             ui.close();

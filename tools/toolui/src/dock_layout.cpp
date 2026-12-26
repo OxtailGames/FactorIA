@@ -524,6 +524,13 @@ std::uint32_t DockLayout::window_of(std::string_view panel, std::string_view fil
     return 0;
 }
 
+bool DockLayout::shown_in(std::string_view panel, std::string_view file, std::uint32_t window) {
+    for (Shown& s : shownIn_)
+        if (s.panel == panel && s.file == file) return std::exchange(s.window, window) != window;
+    shownIn_.push_back({std::string(panel), std::string(file), window});
+    return false;
+}
+
 std::uint32_t DockLayout::float_panel(const PanelRegistry& panels, std::string_view panel, std::string_view file,
                                       const DockWindow& placement) {
     const std::string id(panel), name(file);  // the arguments may point into the layout

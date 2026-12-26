@@ -310,6 +310,9 @@ public:
     // keep() of `id` and of every id under it that has something remembered now: for what leaves the screen and comes
     // back as it was.
     void keep_within(std::string_view id);
+    // What `id` and every id under it remember is dropped, as if they had never been declared, kept or not; nothing
+    // declared in this build is touched. For what has a newer copy somewhere else.
+    void forget_within(std::string_view id);
     bool has_state(std::string_view id) const { return retained_.find(id) != retained_.end(); }
     void set_forget_after(int after) { forgetAfter_ = after < 1 ? 1 : after; }
     std::size_t retained() const { return retained_.size(); }
