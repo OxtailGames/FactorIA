@@ -31,7 +31,8 @@
 
 namespace fa {
 class Clipboard;
-}
+enum class AppCursor;  // fa/platform/app.h
+}  // namespace fa
 
 namespace fa::toolui {
 
@@ -390,6 +391,10 @@ public:
     NodeIndex target_at(float x, float y) const;
     NodeIndex node_at(float x, float y) const;  // the top-most node painted there, whether it acts or not
     bool pointer_down() const;                  // a button is held
+    // The shape the pointer should have: the arrows of a splitter or a column's edge, the bar of a text field, the hand
+    // of a link, forbidden over a place that refuses what is dragged, else the arrow. Nothing when the pointer is not
+    // the toolkit's: it left, it is on nothing that acts, or it is on a rectangle the host draws.
+    std::optional<AppCursor> cursor() const;
     // Space is held outside a text field: with the pointer over a node that is panned, the main button pans it.
     bool space_held() const;
     // The number of the last movement of the pointer, 0 once a key or a text came after it: a list follows the pointer

@@ -6,7 +6,9 @@
 // it with a Ui and a PanelSide of its own.
 
 #include <bitset>
+#include <optional>
 
+#include "fa/platform/app.h"
 #include "fa/toolui/tree.h"
 
 namespace fa::editor {
@@ -30,6 +32,9 @@ public:
 
     // A button that went down on the ImGui side is still held: everything goes there until it is let go.
     bool panels_hold() const { return held_ != 0; }
+
+    // The toolkit's shape for the pointer, nothing while it is ImGui's to choose.
+    std::optional<AppCursor> cursor(const toolui::Ui& ui) const { return held_ ? std::nullopt : ui.cursor(); }
 
 private:
     unsigned held_ = 0;  // bits of toolui::PointerButton

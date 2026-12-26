@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 
 #include "fa/platform/app.h"
@@ -18,7 +19,8 @@ namespace fa::editor::ui {
 void setup(const char* iniFile);
 // Frees the painter and with it every picture made by make_texture(): destroy the panels' pictures first.
 void shutdown();
-void new_frame(int fbWidth, int fbHeight, double dt, float dpiScale);
+// `cursor`: the pointer's shape when it is not ImGui's to choose (it is on something of the toolkit's).
+void new_frame(int fbWidth, int fbHeight, double dt, float dpiScale, std::optional<fa::AppCursor> cursor = {});
 // Puts ImGui's lists together with the other things a frame draws; what it returns is uploaded and drawn.
 using Compose = std::function<const render::UiFrame&(std::span<const render::UiDrawList>)>;
 void flush(const Compose& compose = {});  // outside any pass, after building the UI: the textures, vertices and indices

@@ -415,6 +415,10 @@ its popups draw above. ImGui's DockSpace is not used.
   has faded (persistence 0.5: 8); a custom post effect that reads its last frame 120. Auto exposure adapts only while
   time passes, and none passes in the edit view, so it asks for nothing there. No count passes 7200 frames. Textures
   load and shaders compile where they are first needed, so neither leaves frames owed.
+- **The pointer's shape.** `Ui::cursor()` says what it should be over the toolkit's own things (the arrows of a
+  splitter or of a column's edge, the bar of a text field, the hand of a link, forbidden over what refuses a drop), and
+  nothing over a rectangle the host draws. The editor takes it through the router, which answers nothing while ImGui
+  holds a button, and leaves the choice to ImGui then.
 - **Other windows of the system.** The editor opens none: the dock lives in the main window. `Shell` is the dock's
   only host, so that is where a panel in a window of its own would be attached.
 - **Dragging between the two.** `panel_payload` and `drag_from_payload` translate what is dragged

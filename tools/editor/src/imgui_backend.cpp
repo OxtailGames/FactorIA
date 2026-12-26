@@ -328,7 +328,12 @@ void add_mouse_pos(ImGuiIO& io, float x, float y, ImGuiMouseSource source) {
     io.AddMousePosEvent(x, y);
 }
 
-void apply_mouse_cursor() {
+// app_set_cursor and sapp_set_mouse_cursor reach the system only when the shape changes.
+void apply_mouse_cursor(std::optional<fa::AppCursor> own) {
+    if (own) {
+        app_set_cursor(*own);
+        return;
+    }
     sapp_mouse_cursor cursor = sapp_get_mouse_cursor();
     switch (ImGui::GetMouseCursor()) {
         case ImGuiMouseCursor_Arrow: cursor = SAPP_MOUSECURSOR_ARROW; break;
@@ -415,7 +420,7 @@ void shutdown() {
     g_painter.reset();
 }
 
-void new_frame(int w, int h, double dt, float dpi) {
+void new_frame(int w, int h, double dt, float dpi, std::optional<fa::AppCursor> cursor) {
     const float scale = dpi > 0.0f ? dpi : 1.0f;
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(float(w) / scale, float(h) / scale);
@@ -423,7 +428,7 @@ void new_frame(int w, int h, double dt, float dpi) {
     io.DeltaTime = dt > 0 ? float(dt) : 1.0f / 60.0f;
     if (io.WantTextInput && !sapp_keyboard_shown()) sapp_show_keyboard(true);
     if (!io.WantTextInput && sapp_keyboard_shown()) sapp_show_keyboard(false);
-    apply_mouse_cursor();
+    apply_mouse_cursor(cursor);
     drain_ime();
     ImGui::NewFrame();
 }

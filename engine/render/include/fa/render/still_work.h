@@ -17,9 +17,7 @@ struct StillWork {
     int exposure = 0;      // automatic exposure (only a frame drawn with time passing adapts)
     int history = 0;       // CRT persistence, LCD ghosting, a custom post effect that reads its last frame
 
-    int frames() const {
-        return std::max({antialiasing, probes, gi, gi2d, pathTracer, rayTracing, exposure, history});
-    }
+    int frames() const { return std::max({antialiasing, probes, gi, gi2d, pathTracer, rayTracing, exposure, history}); }
 };
 
 // The end of any count: two minutes at 60 frames a second. Only very large GI grids come near it.

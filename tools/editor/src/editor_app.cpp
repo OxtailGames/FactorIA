@@ -1815,7 +1815,7 @@ void Editor::on_frame(double dt) {
 
     graph_pre_frame();  // the Graph panel's preview compiles and draws here, outside the UI build (a capture commits the GPU frame)
     const int fbW = sapp_width(), fbH = sapp_height();
-    ui::new_frame(fbW, fbH, step.ui, dpi_);
+    ui::new_frame(fbW, fbH, step.ui, dpi_, shell_ ? shell_->router().cursor(shell_->ui()) : std::nullopt);
     ++uiFrame_;
     free_retired_textures();
     const bool overView = vpHovered_;

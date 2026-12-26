@@ -8,6 +8,10 @@
 #include <vector>
 
 #include "dock_test_support.h"
+#include "fa/platform/app.h"
+#include "fa/toolui/drag.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/fields.h"
 #include "fa/toolui/widgets/dock.h"
 #include "widgets_test_support.h"
 
@@ -815,4 +819,53 @@ TEST_CASE("dock widget: a panel shown alone goes back among the others when its 
     d.drag("console", to);
     CHECK_FALSE(d.layout.maximized());
     CHECK(d.group("console") == d.group("hierarchy"));
+}
+
+TEST_CASE("dock widget: the pointer's shape says what is under it") {
+    Docked d;
+    d.inside = [](Ui& ui, const PanelTab& tab) {
+        if (tab.panel != "hierarchy") return;
+        TextFieldProps field;
+        field.name = literal_text("Filter");
+        text_field(ui, "filter", field);
+        LabelProps link;
+        link.text = literal_text("Open the guide");
+        link.link = true;
+        label(ui, "guide", link);
+        LabelProps source;
+        source.text = literal_text("Drag me");
+        source.selectable = true;  // it is dragged over (to select), so it can start a drag
+        if (ui.response(ui.child_id("source")).dragStarted) ui.start_drag(ui.child_id("source"), {.kind = "thing"});
+        label(ui, "source", source);
+        LabelProps wall;
+        wall.text = literal_text("Not here");
+        wall.link = true;
+        label(ui, "wall", wall);
+        if (ui.drop_target(ui.child_id("wall")).data) ui.drop_verdict(drop_refuse(literal_text("Nothing goes here")));
+    };
+    d.settle();
+    const auto over = [&](Vec2 at) {
+        d.stage.ui.feed(InputEvent::move(at.x, at.y));
+        d.stage.frame();
+        return d.stage.ui.cursor();
+    };
+    const std::string splitter = d.column_splitter(false);
+    REQUIRE_FALSE(splitter.empty());
+    const Vec2 handle = middle(d.stage, splitter);
+    CHECK(over(handle) == AppCursor::ColumnResize);
+    // Held, it keeps its shape away from the handle.
+    d.hold(handle, {handle.x + 200, handle.y + 100}, 10.0);
+    CHECK(d.stage.ui.cursor() == AppCursor::ColumnResize);
+    d.let_go({handle.x + 200, handle.y + 100}, 10.0);
+    CHECK(over(middle(d.stage, Docked::tab("hierarchy"))) == AppCursor::Arrow);
+    CHECK(over(middle(d.stage, Docked::body("hierarchy") + "/filter")) == AppCursor::Text);
+    CHECK(over(middle(d.stage, Docked::body("hierarchy") + "/guide")) == AppCursor::Pointer);
+    d.stage.ui.feed(InputEvent::leave(20.0));
+    CHECK_FALSE(d.stage.ui.cursor());
+    // Something dragged over a place that refuses it.
+    const Vec2 from = middle(d.stage, Docked::body("hierarchy") + "/source");
+    d.hold(from, middle(d.stage, Docked::body("hierarchy") + "/wall"), 30.0);
+    d.stage.frame();
+    CHECK(d.stage.ui.cursor() == AppCursor::NotAllowed);
+    d.let_go(middle(d.stage, Docked::body("hierarchy") + "/wall"), 30.0);
 }

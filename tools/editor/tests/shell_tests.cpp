@@ -159,10 +159,16 @@ TEST_CASE("the frame's router: a drag stays with the side it started on") {
     FrameWindow w;
     w.build();
     const fa::Vec2 panel = w.middle("panel"), play = w.middle("bar/play");
+    // The pointer's shape is ImGui's over its panel and while it holds a button, the toolkit's over the toolbar.
+    w.move(panel);
+    CHECK_FALSE(w.router.cursor(w.ui));
+    w.move(play);
+    CHECK(w.router.cursor(w.ui) == fa::AppCursor::Arrow);
     w.move(panel);
     CHECK(w.down(panel).toPanels);
     // Out of the panel, over the toolbar, with the button held: still ImGui's, and nothing of the toolbar reacts.
     CHECK(w.move(play).toPanels);
+    CHECK_FALSE(w.router.cursor(w.ui));
     CHECK_FALSE(w.ui.response("editor/bar/play").hovered);
     CHECK(w.up(play).toPanels);
     CHECK_FALSE(w.clicked("bar/play"));

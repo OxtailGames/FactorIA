@@ -154,6 +154,29 @@ NodeIndex Ui::node_at(float x, float y) const { return building_ ? kNoNode : top
 
 bool Ui::pointer_down() const { return io_->captured; }
 
+std::optional<AppCursor> Ui::cursor() const {
+    const InputState& io = *io_;
+    if (building_ || !io.pointerKnown) return std::nullopt;
+    if (io.drag.active) return io.drag.refused ? AppCursor::NotAllowed : AppCursor::Arrow;
+    const Node* held = nullptr;
+    if (io.captured) {
+        // What is held keeps its shape wherever the pointer goes.
+        if (io.captureForeign || io.capture.empty()) return std::nullopt;
+        held = find(io.capture);
+    } else if (const NodeIndex at = target_at(io.pointer.x, io.pointer.y); at != kNoNode && at != 0) {
+        held = &nodes_[at];
+    }
+    if (!held || held->input.foreign) return std::nullopt;
+    if (!held->enabled) return AppCursor::Arrow;
+    switch (held->role) {
+        // A handle is thin across the way it moves.
+        case Role::Splitter: return held->rect.w < held->rect.h ? AppCursor::ColumnResize : AppCursor::RowResize;
+        case Role::TextField: return AppCursor::Text;
+        case Role::Link: return AppCursor::Pointer;
+        default: return AppCursor::Arrow;
+    }
+}
+
 std::uint64_t Ui::pointer_stirred() const { return io_->stirred; }
 
 void Ui::end_gesture() { io_->lastClick.clear(); }
