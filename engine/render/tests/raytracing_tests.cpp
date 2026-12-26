@@ -710,6 +710,23 @@ TEST_CASE("renderer.supports: D3D12, Vulkan and Metal say which package brings r
     }
 }
 
+TEST_CASE("renderer.supports: raytracingTextures needs ray tracing and a texture table, and says which is missing") {
+    std::string why;
+    FeatureEnv no = env_of(FeatureBackend::Headless, Backend::Vulkan, false, false, "no ray queries here");
+    no.textureTable = true;
+    CHECK_FALSE(supported(no, "raytracingTextures", &why));
+    CHECK(why == "no ray queries here");
+    FeatureEnv flat = env_of(FeatureBackend::Headless, Backend::Vulkan, true);
+    flat.textureTableWhy = "no descriptor indexing";
+    why.clear();
+    CHECK_FALSE(supported(flat, "raytracingTextures", &why));
+    CHECK(why == "no descriptor indexing");
+    flat.textureTable = true;
+    why.clear();
+    CHECK(supported(flat, "raytracingTextures", &why));
+    CHECK(why.empty());
+}
+
 TEST_CASE("renderer.supports: a RecordingDevice answers by what it was made with, and the report lists D3D12 and "
           "Vulkan for both rows") {
     {

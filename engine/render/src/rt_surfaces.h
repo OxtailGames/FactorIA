@@ -118,7 +118,7 @@ private:
     gpu::Buffer records_{};
     std::uint32_t recordsCapacity_ = 0;
     std::vector<gpu::View> views_;
-    bool warnedBudget_ = false, warnedBuffer_ = false;
+    bool warnedBudget_ = false, warnedBuffer_ = false, warnedTable_ = false;
 };
 
 }  // namespace fa::render

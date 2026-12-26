@@ -109,6 +109,7 @@ Two rows of `render.supports` (the same answer as `Renderer::supports("raytracin
 |---|---|---|
 | `raytracing` | the device has **ray queries** and **acceleration structures** (Direct3D 12 with DXR 1.1, Vulkan with `VK_KHR_ray_query`, Metal on a GPU with ray tracing) and the engine's backend builds them | names the backend and what is missing: what the GPU, the driver or the OS lacks |
 | `raytracingPipeline` | the GPU also has ray tracing **pipelines** and shader binding tables. **Reported only**: the engine traces with inline ray queries in compute shaders and never uses pipelines, so a GPU without them still traces | the same reason, or "no ray tracing pipelines" on a GPU with ray queries only |
+| `raytracingTextures` | a ray tracing kernel can also sample **any texture by number** (a texture table: bindless descriptors on Direct3D 12 and Vulkan, argument buffers tier 2 on Metal). Without it, what a ray hits has the flat colour and factors of its material | the reason of `raytracing`, or what the texture table misses |
 
 Ask before you turn an effect on, and draw without it when the answer is false:
 

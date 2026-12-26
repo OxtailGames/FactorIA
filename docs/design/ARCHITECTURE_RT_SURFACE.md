@@ -86,6 +86,11 @@ The textures and factors are the ones the mesh draw uses: the renderer's overrid
 error material, and no texture slot at all on a device without the texture table. A custom material is opaque to a hit
 except with `alphaMode` "clip", which is tested against half: what its shader does is not known here.
 
+A texture that gets no number (the table is full) leaves its factor alone, with one warning; a device without the table
+(no descriptor indexing, or a runtime that refuses it) warns once when something turns the surfaces on, and
+`render.supports` answers false for `raytracingTextures`. No frame fails for it. The probe comparison replaces a texture's
+image while a frame that samples it has just been submitted: that frame keeps the old picture and the next has the new.
+
 ## load_surface
 
 `shaders/rt/rt_surface.hlsli` and its twin `rt_surface.msli` put the above together. A kernel traces with

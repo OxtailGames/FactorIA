@@ -30,12 +30,13 @@ namespace fa::test::surface_probe {
 
 inline constexpr int kWidth = 128, kHeight = 96;
 inline constexpr float kCameraZ = 8.0f;
-inline constexpr float kHalfX = 0.525f, kHalfY = 0.39375f;  // the half extent of the image one unit in front of the camera
+inline constexpr float kHalfX = 0.525f,
+                       kHalfY = 0.39375f;  // the half extent of the image one unit in front of the camera
 inline constexpr float kConeWidth = 0.02f, kConeSpread = 0.014f;
 inline constexpr int kPanels = 6;
 enum Panel { kTurned, kMirrored, kBack, kTextured, kNearest, kSkinned };
-inline constexpr int kMips = 6;          // of the 32 x 32 base colour texture, one colour per level
-inline constexpr int kChecker = 8;       // texels a side of the nearest-filtered texture
+inline constexpr int kMips = 6;           // of the 32 x 32 base colour texture, one colour per level
+inline constexpr int kChecker = 8;        // texels a side of the nearest-filtered texture
 inline constexpr float kSkinLift = 0.4f;  // how far the second joint moves the top vertices of the skinned panel
 inline constexpr std::array<std::uint8_t, 4> kNormalTexel{178, 128, 219, 255};
 inline constexpr std::array<std::uint8_t, 4> kMetalRoughTexel{0, 128, 64, 255};
@@ -47,9 +48,7 @@ inline std::array<std::uint8_t, 4> mip_texel(int level) {
             std::uint8_t(255 - 25 * level)};
 }
 
-inline float srgb_to_linear(float c) {
-    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
+inline float srgb_to_linear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 
 inline std::vector<render::MeshVertex> quad_vertices() {
     const float corner[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
@@ -118,8 +117,8 @@ inline gpu::ShaderDesc probe_desc(const rt_kernels::RtKernel& k, gpu::Backend ba
         b.binding.mslIndex = std::uint8_t(msl);
         b.binding.spirvBinding = std::uint8_t(vk);
     };
-    buffer(0, 0, 11, 1, true);   // the output, u0
-    buffer(1, 2, 8, 4, false);   // the instance records, t2
+    buffer(0, 0, 11, 1, true);    // the output, u0
+    buffer(1, 2, 8, 4, false);    // the instance records, t2
     buffer(2, 6, 12, 10, false);  // the geometry, t6
     buffer(3, 7, 13, 11, false);  // the surface records, t7
     if (backend != Backend::Metal) {
@@ -225,6 +224,8 @@ struct Scene {
         return textures.back().get();
     }
 
+    render::TextureAsset* base = nullptr;  // the textured panel's base colour
+
     void build() {
         {
             gpu::PipelineDesc pd;
@@ -238,7 +239,7 @@ struct Scene {
         }
         animator.palette = {Mat4::identity(), Mat4::translate({0, kSkinLift, 0})};
 
-        render::TextureAsset* base = texture(32, kMips, [](int level, int, int) { return mip_texel(level); });
+        base = texture(32, kMips, [](int level, int, int) { return mip_texel(level); });
         const auto flat = [this](std::array<std::uint8_t, 4> t) {
             return texture(4, 1, [t](int, int, int) { return t; });
         };
@@ -289,8 +290,9 @@ struct Scene {
         const rt_kernels::RtKernel* kernel = rt_kernels::find_rt_kernel("rt_surface_probe");
         REQUIRE(kernel != nullptr);
         if (dev.backend() != gpu::Backend::Metal) {
-            REQUIRE_MESSAGE((dev.backend() == gpu::Backend::Vulkan ? !kernel->spirv.empty() : !kernel->dxil.empty()),
-                            "rt_surface_probe.rt.h has no DXIL and SPIR-V yet: commit the CI artifact rt-shader-headers");
+            REQUIRE_MESSAGE(
+                (dev.backend() == gpu::Backend::Vulkan ? !kernel->spirv.empty() : !kernel->dxil.empty()),
+                "rt_surface_probe.rt.h has no DXIL and SPIR-V yet: commit the CI artifact rt-shader-headers");
         }
         shader = dev.make_shader(probe_desc(*kernel, dev.backend()));
         REQUIRE(dev.state(shader) == gpu::ResourceState::Valid);
@@ -328,57 +330,96 @@ struct Scene {
         return dev.make_view(vd);
     }
 
-    // One frame of the ray tracing scene per attribute, as the renderer drives it (the records are written every frame),
-    // with the kernel dispatched after it; 4 floats per pixel each.
+    // One frame of the ray tracing scene as the renderer drives it (the records are written every frame), with the
+    // kernel dispatched after it: `attribute` of every pixel goes into `into`. Submitted, not waited for.
+    void frame(int attribute, gpu::View into) {
+        rt.begin_frame(true, [this] { dev.commit(); });
+        rt.collect(items, {}, {0, 0, kCameraZ}, true);
+        gpu::CommandList& list = dev.begin_commands("probe");
+        rt.record(list);
+        REQUIRE(rt.instance_count() == kPanels);
+        REQUIRE(rt.tlas().valid());
+        const render::RtSurfaces& surfaces = rt.surfaces();
+        REQUIRE(surfaces.geometry_buffer().id != 0);
+        REQUIRE(surfaces.records_buffer().id != 0);
+        CHECK(surfaces.texture_views().size() >= 6);
+        const gpu::View recordsView = storage_view(rt.records_buffer());
+        const gpu::View geometryView = storage_view(surfaces.geometry_buffer());
+        const gpu::View surfaceView = storage_view(surfaces.records_buffer());
+        const Params p{{0, 0, kCameraZ, kConeWidth},
+                       {kHalfX, 0, 0, kConeSpread},
+                       {0, kHalfY, 0, 0},
+                       {0, 0, -1, 0},
+                       {float(kWidth), float(kHeight), float(attribute), 255.0f},
+                       {1, 0, 0, 0}};  // every geometry opaque: the alpha-tested panel is hit too
+        list.begin_compute_pass("probe");
+        list.set_pipeline(pipeline);
+        gpu::Bindings b;
+        b.views[0] = into;
+        b.views[1] = recordsView;
+        b.views[2] = geometryView;
+        b.views[3] = surfaceView;
+        for (std::size_t i = 0; i < samplers.size(); ++i) b.samplers[i] = samplers[i];
+        b.accelStructures[0] = rt.tlas();
+        list.set_bindings(b);
+        list.set_uniforms(0, gpu::Range{&p, sizeof p});
+        list.use_texture_table(surfaces.texture_views());
+        list.dispatch((kWidth + 7) / 8, (kHeight + 7) / 8, 1);
+        list.end_pass();
+        dev.submit(list);
+        dev.commit();
+        dev.destroy_view(recordsView);
+        dev.destroy_view(geometryView);
+        dev.destroy_view(surfaceView);
+    }
+
+    std::vector<float> read(gpu::Buffer b) {
+        std::vector<std::uint8_t> raw;
+        const auto result = dev.read_buffer(b, 0, std::size_t(kWidth) * kHeight * 4 * sizeof(float), raw);
+        REQUIRE_MESSAGE(result, (result ? "" : result.error().message));
+        std::vector<float> values(raw.size() / sizeof(float));
+        std::memcpy(values.data(), raw.data(), raw.size());
+        return values;
+    }
+
+    // 4 floats per pixel for each attribute.
     std::vector<std::vector<float>> run(int attributes) {
         std::vector<std::vector<float>> results;
         for (int attribute = 0; attribute < attributes; ++attribute) {
-            rt.begin_frame(true, [this] { dev.commit(); });
-            rt.collect(items, {}, {0, 0, kCameraZ}, true);
-            gpu::CommandList& list = dev.begin_commands("probe");
-            rt.record(list);
-            REQUIRE(rt.instance_count() == kPanels);
-            REQUIRE(rt.tlas().valid());
-            const render::RtSurfaces& surfaces = rt.surfaces();
-            REQUIRE(surfaces.geometry_buffer().id != 0);
-            REQUIRE(surfaces.records_buffer().id != 0);
-            CHECK(surfaces.texture_views().size() >= 6);
-            const gpu::View recordsView = storage_view(rt.records_buffer());
-            const gpu::View geometryView = storage_view(surfaces.geometry_buffer());
-            const gpu::View surfaceView = storage_view(surfaces.records_buffer());
-            const Params p{{0, 0, kCameraZ, kConeWidth},
-                           {kHalfX, 0, 0, kConeSpread},
-                           {0, kHalfY, 0, 0},
-                           {0, 0, -1, 0},
-                           {float(kWidth), float(kHeight), float(attribute), 255.0f},
-                           {1, 0, 0, 0}};  // every geometry opaque: the alpha-tested panel is hit too
-            list.begin_compute_pass("probe");
-            list.set_pipeline(pipeline);
-            gpu::Bindings b;
-            b.views[0] = outView;
-            b.views[1] = recordsView;
-            b.views[2] = geometryView;
-            b.views[3] = surfaceView;
-            for (std::size_t i = 0; i < samplers.size(); ++i) b.samplers[i] = samplers[i];
-            b.accelStructures[0] = rt.tlas();
-            list.set_bindings(b);
-            list.set_uniforms(0, gpu::Range{&p, sizeof p});
-            list.use_texture_table(surfaces.texture_views());
-            list.dispatch((kWidth + 7) / 8, (kHeight + 7) / 8, 1);
-            list.end_pass();
-            dev.submit(list);
-            dev.commit();
-            std::vector<std::uint8_t> raw;
-            const auto read = dev.read_buffer(out, 0, std::size_t(kWidth) * kHeight * 4 * sizeof(float), raw);
-            REQUIRE_MESSAGE(read, (read ? "" : read.error().message));
-            std::vector<float> values(raw.size() / sizeof(float));
-            std::memcpy(values.data(), raw.data(), raw.size());
-            results.push_back(std::move(values));
-            dev.destroy_view(recordsView);
-            dev.destroy_view(geometryView);
-            dev.destroy_view(surfaceView);
+            frame(attribute, outView);
+            results.push_back(read(out));
         }
         return results;
+    }
+
+    // A hot reload with a frame in flight: the base colour texture gets a new image (white) the way
+    // Assets::load_texture replaces one, right after a frame that samples the old one was submitted. Returns the albedo
+    // of that frame and of the next one.
+    std::array<std::vector<float>, 2> reload_base_texture() {
+        gpu::BufferDesc od;
+        od.size = std::size_t(kWidth) * kHeight * 4 * sizeof(float);
+        od.usage.storageBuffer = true;
+        od.usage.copySrc = true;
+        od.label = "probe out after the reload";
+        const gpu::Buffer second = dev.make_buffer(od);
+        const gpu::View secondView = storage_view(second);
+        const std::uint32_t before = dev.texture_table_index(base->view);
+        frame(7, outView);
+        dev.destroy_view(base->view);
+        dev.destroy_image(base->image);
+        render::TextureAsset* white =
+            texture(4, 1, [](int, int, int) { return std::array<std::uint8_t, 4>{255, 255, 255, 255}; });
+        base->view = white->view;
+        base->image = white->image;
+        base->width = base->height = 4;
+        textures.pop_back();  // `base` owns them now
+        frame(7, secondView);
+        // The old slot may still be read by the first frame: the new image has another.
+        CHECK(dev.texture_table_index(base->view) != before);
+        const std::array<std::vector<float>, 2> albedo{read(out), read(second)};
+        dev.destroy_view(secondView);
+        dev.destroy_buffer(second);
+        return albedo;
     }
 
     void release() {
@@ -505,7 +546,8 @@ inline bool shade(const Triangle& tri, Vec3 dir, float t, float u, float v, Attr
     const float uvArea = std::fabs(e1[0] * e2[1] - e1[1] * e2[0]);
     const float worldArea = length(cross(tri.world[1] - tri.world[0], tri.world[2] - tri.world[0]));
     const float width = kConeWidth + kConeSpread * t;
-    const float lod = 0.5f * std::log2(uvArea / worldArea) + std::log2(width / std::max(std::fabs(dot(face, dir)), 0.0625f));
+    const float lod =
+        0.5f * std::log2(uvArea / worldArea) + std::log2(width / std::max(std::fabs(dot(face, dir)), 0.0625f));
 
     float albedo[3] = {color[0], color[1], color[2]}, alpha = color[3];
     float roughness = 0.8f, metalness = 0.5f, occlusion = 1.0f, cutoff = 0.0f;
@@ -516,17 +558,16 @@ inline bool shade(const Triangle& tri, Vec3 dir, float t, float u, float v, Attr
         const float blend = level - float(low);
         float texel[4];
         for (int c = 0; c < 4; ++c)
-            texel[c] = (float(mip_texel(low)[std::size_t(c)]) * (1 - blend) +
-                        float(mip_texel(high)[std::size_t(c)]) * blend) /
-                       255.0f;
+            texel[c] =
+                (float(mip_texel(low)[std::size_t(c)]) * (1 - blend) + float(mip_texel(high)[std::size_t(c)]) * blend) /
+                255.0f;
         for (int c = 0; c < 3; ++c) albedo[c] *= srgb_to_linear(texel[c]);
         alpha *= texel[3];
         roughness *= float(kMetalRoughTexel[1]) / 255.0f;
         metalness *= float(kMetalRoughTexel[2]) / 255.0f;
         occlusion = 1.0f + 0.75f * (float(kOcclusionTexel[0]) / 255.0f - 1.0f);
         cutoff = 0.3f;
-        for (int c = 0; c < 3; ++c)
-            emissive[c] = 2.0f * srgb_to_linear(float(kEmissiveTexel[std::size_t(c)]) / 255.0f);
+        for (int c = 0; c < 3; ++c) emissive[c] = 2.0f * srgb_to_linear(float(kEmissiveTexel[std::size_t(c)]) / 255.0f);
     }
     if (nearestTexture) {
         const float x = (uv[0] - std::floor(uv[0])) * kChecker, y = (uv[1] - std::floor(uv[1])) * kChecker;
@@ -566,10 +607,18 @@ inline void check(gpu::Device& dev) {
     scene.build();
     const std::vector<std::vector<float>> got = scene.run(kAttributes);
     const std::vector<Triangle> tris = triangles();
-    const std::array<const char*, kAttributes> names{"record, primitive, t, front", "position", "face normal",
-                                                     "normal", "tangent", "uv", "vertex colour", "albedo and alpha",
-                                                     "roughness, metalness, occlusion", "emissive and cutoff",
-                                                     "mip level and barycentrics", "bitangent"};
+    const std::array<const char*, kAttributes> names{"record, primitive, t, front",
+                                                     "position",
+                                                     "face normal",
+                                                     "normal",
+                                                     "tangent",
+                                                     "uv",
+                                                     "vertex colour",
+                                                     "albedo and alpha",
+                                                     "roughness, metalness, occlusion",
+                                                     "emissive and cutoff",
+                                                     "mip level and barycentrics",
+                                                     "bitangent"};
     // Absolute tolerances: the interpolation of 32-bit floats, and for what a sampler filtered its 8 bits of weight.
     const std::array<float, kAttributes> tolerance{2e-3f, 2e-3f, 2e-3f, 5e-3f, 2e-3f, 2e-3f,
                                                    2e-3f, 8e-3f, 4e-3f, 8e-3f, 8e-3f, 2e-3f};
@@ -606,8 +655,8 @@ inline void check(gpu::Device& dev) {
                     first[std::size_t(i)] = "pixel (" + std::to_string(x) + ", " + std::to_string(y) + ") panel " +
                                             std::to_string(shrunk < 0 ? -1 : tris[std::size_t(shrunk)].panel) + ":";
                     for (int c = 0; c < 4; ++c)
-                        first[std::size_t(i)] += " " + std::to_string(g[c]) + "/" +
-                                                 std::to_string(want[std::size_t(i)][std::size_t(c)]);
+                        first[std::size_t(i)] +=
+                            " " + std::to_string(g[c]) + "/" + std::to_string(want[std::size_t(i)][std::size_t(c)]);
                 }
             }
         }
@@ -621,6 +670,22 @@ inline void check(gpu::Device& dev) {
         CHECK(seen[std::size_t(p)] > 300);
     }
     CHECK(misses > 1000);
+    // Attribute 7 across a hot reload: the frame in flight reads the old image, the next one the new (white: the albedo
+    // of the textured panel is then its vertex colour), and nothing else changes.
+    const std::array<std::vector<float>, 2> reloaded = scene.reload_base_texture();
+    int kept = 0, replaced = 0, texturedPixels = 0;
+    for (std::size_t at = 0; at < got[0].size(); at += 4) {
+        const bool textured = got[0][at] == float(kTextured);
+        texturedPixels += textured ? 1 : 0;
+        for (int c = 0; c < 4; ++c) {
+            kept += std::fabs(reloaded[0][at + std::size_t(c)] - got[7][at + std::size_t(c)]) > 1e-5f ? 1 : 0;
+            const float want = textured ? got[6][at + std::size_t(c)] : got[7][at + std::size_t(c)];
+            replaced += std::fabs(reloaded[1][at + std::size_t(c)] - want) > 2e-3f ? 1 : 0;
+        }
+    }
+    CHECK(texturedPixels > 300);
+    CHECK(kept == 0);
+    CHECK(replaced == 0);
     scene.release();
 }
 

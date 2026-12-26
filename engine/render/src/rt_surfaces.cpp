@@ -68,6 +68,12 @@ void RtSurfaces::configure(gpu::Device* device, bool on) {
     if (wanted == device_) return;
     release();
     device_ = wanted;
+    std::string why;
+    if (device_ && !device_->texture_table_supported(&why))
+        FA_WARN("render",
+                "A ray hit has the flat colour of its material, no textures: {}. Hint: `render.supports` "
+                "raytracingTextures says whether this device can.",
+                why);
 }
 
 RtSurfaceRecord RtSurfaces::describe(const MeshItem& mi, const SubMesh& part, bool linear) {
@@ -98,7 +104,16 @@ RtSurfaceRecord RtSurfaces::describe(const MeshItem& mi, const SubMesh& part, bo
         if (!texture) return 0;
         const gpu::View view = texture->gpu_view();
         const std::uint32_t index = view.id ? device_->texture_table_index(view) : gpu::kNoBindlessIndex;
-        if (index == gpu::kNoBindlessIndex) return 0;  // no image, or the table is full: the factor alone
+        if (index == gpu::kNoBindlessIndex) {  // no image, or the table is full: the factor alone
+            if (view.id && !warnedTable_) {
+                warnedTable_ = true;
+                FA_WARN("render",
+                        "The texture table has no slot for more textures ({} slots): a ray hit shows the rest with "
+                        "their factors alone. Hint: use fewer distinct textures, or texture atlases.",
+                        gpu::kMaxTextureTableSlots);
+            }
+            return 0;
+        }
         views_.push_back(view);
         r.texInfo |= std::uint32_t(texture->tex_fix(linear, colour)) << shift;
         return index + 1;
