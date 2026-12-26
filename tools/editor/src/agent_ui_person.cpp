@@ -251,7 +251,7 @@ constexpr Rule kRules[] = {
     {"img:layer:remove", nullptr},
     {"img:palette:remove", nullptr},
     {"img:reload", kDiscard},
-    {"insp:ctx:apply", kReplace},     // writes the prefab's file at once, which insp:prefab:apply asks about first
+    {"insp:ctx:apply", kReplace},  // writes the prefab's file at once, which insp:prefab:apply asks about first
     {"insp:hdrctx:apply", kReplace},
     {"insp:**", nullptr},
     {"insp:prefab:apply-yes", kReplace},

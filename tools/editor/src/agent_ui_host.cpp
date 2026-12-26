@@ -146,6 +146,12 @@ struct Editor::AgentSide final : AgentHost {
                                                                    : SAPP_EVENTTYPE_MOUSE_UP;
         ed.inject_mouse(event, Vec2{at.x / ed.dpi_, at.y / ed.dpi_}, secondary ? 1 : 0);
     }
+    void type_modifier(bool on) override {
+        // To ImGui at once (a press's own modifiers reach it after the press), and on the events that follow, which
+        // would let go of it otherwise.
+        ImGui::GetIO().AddKeyEvent(menu::kApple ? ImGuiMod_Super : ImGuiMod_Ctrl, on);
+        ed.atMods_ = !on ? 0u : menu::kApple ? std::uint32_t(SAPP_MODIFIER_SUPER) : std::uint32_t(SAPP_MODIFIER_CTRL);
+    }
     void key(AgentKey which) override {
         const std::uint32_t held = ed.atMods_;
         const int code = which == AgentKey::Enter       ? SAPP_KEYCODE_ENTER
@@ -209,7 +215,7 @@ struct Editor::AgentSide final : AgentHost {
 
 void agent_cancel_imgui_press(bool secondary) {
     ImGuiIO& io = ImGui::GetIO();
-    ImGui::ClearActiveID();  // a button clicks on a release only while it is the active one
+    ImGui::ClearActiveID();                   // a button clicks on a release only while it is the active one
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);  // a menu's item clicks on a release over it
     io.AddMouseButtonEvent(secondary ? 1 : 0, false);
 }

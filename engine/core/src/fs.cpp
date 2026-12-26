@@ -880,9 +880,7 @@ thread_local std::vector<stdfs::path>* t_writeLog = nullptr;
 }  // namespace
 
 WriteLog::WriteLog(std::vector<stdfs::path>& into) : previous_(std::exchange(t_writeLog, &into)) {}
-WriteLog::~WriteLog() {
-    t_writeLog = previous_;
-}
+WriteLog::~WriteLog() { t_writeLog = previous_; }
 void note_write(const stdfs::path& file) {
     if (t_writeLog) t_writeLog->push_back(file);
 }

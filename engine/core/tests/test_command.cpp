@@ -1209,7 +1209,9 @@ TEST_CASE("command: a watch sees the outermost calls of its thread, and may refu
         const CommandResult r = reg.call("math.add", {{"a", 1}});
         CHECK_FALSE(r.ok);
         CHECK(r.error.value("code", "") == "folder_locked");
-        std::thread([&reg] { CHECK(reg.call("math.add", {{"a", 1}}).ok); }).join();  // another thread's calls are its own
+        std::thread([&reg] {
+            CHECK(reg.call("math.add", {{"a", 1}}).ok);
+        }).join();  // another thread's calls are its own
     }
     CHECK(reg.call("math.add", {{"a", 1}}).ok);
     CHECK(seen == std::vector<std::string>{"test.outer", "test.fail failed"});

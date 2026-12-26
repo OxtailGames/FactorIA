@@ -30,17 +30,20 @@ A click is not a way round the permission system:
 
 - While another chat or run holds a folder lock (`limits.folderLocks`), `press`, `type` and `set` are refused
   (`folder_locked`, with the folder and who holds it): the editor cannot know what a control will write. Checked when
-  the call starts and again right before the click or the text is fed. Write with the command for that folder instead.
+  the call starts, again before the pointer goes down or the text is fed, and again before it is released, which is
+  what clicks. Write with the command for that folder instead.
 - A role that lacks a capability a control needs is refused (`capability_denied`): a setting of the user needs
   `writeAnywhere`.
 - What the click sets going is run with the caller's capabilities: the frames that take the input and build the panels
   run under them, so a command a panel runs there is refused what the role is refused.
+- What those frames write is the run's: the commands the panels run are held to the folder locks and noted, and the
+  files they save and their changes of the open scene go to that run's change list. Revert of that chat undoes them;
+  Revert of another chat whose run overlapped does not.
+- A call given up or cancelled between the press and the release cancels the press: nothing is clicked.
 
-Not covered: work a panel starts and finishes later (a later frame, a background job), and files a panel writes itself
-without a command, are not checked against the capabilities. A click's changes show in the run's change list and
-Revert like any other change made in the project while the run is on, with two exceptions: a change of the open scene
-made only by clicks while another chat's run overlapped, and a caller with no chat behind it (no run, no checkpoint).
-The user's own settings are not project files and are in neither.
+Not covered: work a panel starts and finishes later (a later frame, a background job) is checked against neither the
+capabilities nor the locks, and shows in a run's changes only as any change made in the project while it is on. A
+caller with no chat behind it has no run and no checkpoint. The user's own settings are not project files.
 
 ```
 editor.ui.list {"panel":"toolbar"}
@@ -57,6 +60,9 @@ rebuilt on it (most of them) give role `legacy`: the id is the name of the widge
 tell no value, except a text field while it has the keyboard, and take no `set`: press them, or type into the ones
 listed with `takesText`. A widget of several numbers in one row, or a number with step buttons that is not listed so,
 takes no `type`: use the command that sets the value.
+
+`type` clicks a panel's widget with Ctrl (Command on a Mac) held: a slider or a dragged number opens for typing with
+the value it had, and takes the one typed at Enter (`"3.5\n"`).
 
 Only what is drawn is listed. A closed panel, a tab behind another and a folded section have nothing to list: open
 them first (the Panels button, `toolbar:panels`, finds a panel by name). The long lists of the toolkit give the rows
@@ -92,13 +98,15 @@ The person's controls are listed with `needsPerson` and its reason, and a call o
 
 - Project trust, and everything that approves, grants or configures what the AIs may do: the AI settings and roles,
   releasing a lock, approving an asset.
-- Money: paying a review, an image provider's generation.
+- Money: paying a review or a retrospective, an image provider's generation.
 - What leaves the computer: publishing and uploading an export, the consent and settings of feedback sharing, sending
   a report.
 - Keys, passwords and sign-in.
 - Installing and updating, and running a program on the computer.
 - Whatever opens a file or folder dialog of the system (it would stop the editor until somebody closed it).
-- Deleting for good, discarding unsaved work, replacing or overwriting a file.
+- Deleting for good, discarding unsaved work, replacing or overwriting a file. That includes a save or run button
+  while the panel is set to write over one (an overwrite box ticked, a CSV import that replaces the table).
+- Making or opening another project.
 - Resetting the arrangement of the panels.
 - Every button the toolkit paints as dangerous, and the confirm button of a dialog that nobody classified.
 - Sending a message to an AI: Enter in the assistant's box or in the field at the bottom, and the row that asks it.

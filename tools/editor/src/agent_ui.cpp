@@ -191,6 +191,7 @@ struct AgentUi::Job {
     bool draining = false;   // that press was cancelled: the window is still taking that in, under the caller's set
     std::size_t typed = 0;   // characters of `chars` already fed
     bool cleared = false;    // the field was emptied
+    bool modifier = false;   // the key that makes the click type into a slider is held (AgentHost::type_modifier)
     std::string dialogThen;  // the dialog open when the field was given the keyboard
 };
 
@@ -319,12 +320,11 @@ std::optional<CapabilitySet> AgentUi::acting_capabilities() const {
     return job.caps;
 }
 
-std::string AgentUi::acting_run() const {
-    return acting_capabilities() ? actions_.front()->run : std::string();
-}
+std::string AgentUi::acting_run() const { return acting_capabilities() ? actions_.front()->run : std::string(); }
 
 // A press left half done is cancelled: letting the button go over the widget would be the click.
 void AgentUi::release(Job& job) {
+    if (std::exchange(job.modifier, false)) host_.type_modifier(false);
     if (!job.down) return;
     job.down = false;
     job.draining = true;
@@ -869,6 +869,13 @@ bool AgentUi::advance_action(Job& job) {
                 if (!*aimed) return false;
                 job.at = at;
                 host_.pointer(AgentPointer::Move, job.at, job.secondary);
+                // A click with that key held types into a slider or a dragged number; without it the click would give
+                // it another value first. A frame ahead of the press, so that the press is taken with the key down, and
+                // after the move: ImGui takes a move that follows a key one frame late.
+                if (job.kind == Job::Kind::Type && target->widget) {
+                    job.modifier = true;
+                    host_.type_modifier(true);
+                }
                 job.stage = 2;
                 return false;
             }
@@ -895,6 +902,7 @@ bool AgentUi::advance_action(Job& job) {
             }
             host_.pointer(AgentPointer::Up, job.at, job.secondary);
             job.down = false;
+            if (std::exchange(job.modifier, false)) host_.type_modifier(false);
             if (++job.clicks < job.times) {
                 job.stage = 2;
                 return false;

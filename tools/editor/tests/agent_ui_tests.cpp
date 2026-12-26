@@ -48,6 +48,8 @@ struct FakeHost final : AgentHost {
     bool selected = false;
     std::vector<std::string> pressed;  // the panels' widgets, in order
     int secondaryPresses = 0, prepared = 0, downs = 0, ups = 0, cancels = 0;
+    bool modifier = false;  // held for a click that types into a slider
+    int modifiedDowns = 0;
     Vec2 at{};
     std::string lockHolder, lockedFolder, run = "chat-a", otherUnder;
     std::function<void(AgentPointer)> onPointer;  // what a press sets going in the window
@@ -101,6 +103,7 @@ struct FakeHost final : AgentHost {
         return std::nullopt;
     }
 
+    void type_modifier(bool on) override { modifier = on; }
     void pointer(AgentPointer type, Vec2 to, bool secondary) override {
         at = to;
         if (onPointer) onPointer(type);
@@ -114,6 +117,7 @@ struct FakeHost final : AgentHost {
             ui.feed(toolui::InputEvent::move(to.x, to.y));
         } else if (type == AgentPointer::Down) {
             ++downs;
+            if (modifier) ++modifiedDowns;
             ui.feed(toolui::InputEvent::down(to.x, to.y, 0.0, button));
         } else {
             ++ups;
@@ -428,7 +432,10 @@ TEST_CASE("editor.ui.type: the field takes the keyboard and then the characters"
     CHECK(submitted == 1);
     CHECK(e.ok("editor.ui.list", {{"id", "editor/name"}})["items"][0].value("value", "") == "h\u00e9ros");
 
+    CHECK_EQ(f.host.modifiedDowns, 0);  // a toolkit field is clicked as a person clicks it
     e.ok("editor.ui.type", {{"id", "insp:name"}, {"text", " more"}});
+    CHECK_GT(f.host.modifiedDowns, 0);  // a panel's is clicked with the key that opens a slider for typing
+    CHECK_FALSE(f.host.modifier);       // and let go of
     CHECK(e.host.panels[0].text == "was more");
     e.ok("editor.ui.type", {{"id", "insp:name"}, {"text", "new\n"}, {"clear", true}});
     CHECK(e.host.panels[0].text == "new<enter>");
@@ -609,12 +616,31 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
         CHECK(agent_access(name).person);
         CHECK_FALSE(agent_access(name).classified);
     }
-    for (const char* name :
-         {"share:settings:mode", "ai:lock:release:scenes", "ai:roles:save", "trust:record", "setup:install",
-          "update:now", "platform:keystore-choose", "platform:choose:icon", "export:android", "project:open",
-          "proj:delete-confirm", "gr:conflict:overwrite", "snd:family", "textmenu:Paste", "menu:check-updates",
-          "img:provider:key", "recipe:regenerate", "insp:ctx:apply", "insp:hdrctx:apply", "feedback:retrospective",
-          "examples:create", "tbl:force", "anim:gen:overwrite", "dressup:overwrite", "a3:genreplace"}) {
+    for (const char* name : {"share:settings:mode",
+                             "ai:lock:release:scenes",
+                             "ai:roles:save",
+                             "trust:record",
+                             "setup:install",
+                             "update:now",
+                             "platform:keystore-choose",
+                             "platform:choose:icon",
+                             "export:android",
+                             "project:open",
+                             "proj:delete-confirm",
+                             "gr:conflict:overwrite",
+                             "snd:family",
+                             "textmenu:Paste",
+                             "menu:check-updates",
+                             "img:provider:key",
+                             "recipe:regenerate",
+                             "insp:ctx:apply",
+                             "insp:hdrctx:apply",
+                             "feedback:retrospective",
+                             "examples:create",
+                             "tbl:force",
+                             "anim:gen:overwrite",
+                             "dressup:overwrite",
+                             "a3:genreplace"}) {
         CAPTURE(name);
         CHECK(agent_access(name).person);
         CHECK(agent_access(name).classified);
@@ -652,7 +678,8 @@ TEST_CASE("editor.ui: every rule of the person's names a widget of the editor") 
         // A name the code builds from parts ("aiset:" + what) is there as its stem.
         const std::string stem(pattern.substr(0, pattern.find('*')));
         const bool wild = stem.size() != pattern.size();
-        CHECK_MESSAGE(sources.find('"' + stem + (wild ? "" : "\"")) != std::string::npos, "no widget is named " << pattern);
+        CHECK_MESSAGE(sources.find('"' + stem + (wild ? "" : "\"")) != std::string::npos,
+                      "no widget is named " << pattern);
     }
 }
 

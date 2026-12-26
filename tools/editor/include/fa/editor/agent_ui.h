@@ -75,6 +75,8 @@ public:
     virtual std::optional<std::string> keyboard_text(const PanelWidget& widget) const = 0;
     // Input, as the window's own events.
     virtual void pointer(AgentPointer type, Vec2 at, bool secondary) = 0;
+    // Held: the key with which a click types into a slider or a dragged number (Ctrl; Command on a Mac).
+    virtual void type_modifier(bool /*on*/) {}
     virtual void key(AgentKey key) = 0;
     virtual void character(char32_t codepoint) = 0;
     virtual bool input_drained() const = 0;  // everything sent has been taken

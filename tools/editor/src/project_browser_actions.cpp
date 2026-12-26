@@ -359,7 +359,8 @@ void Editor::draw_browser_action_popup() {
         start_browser_action(false);
     at_track("proj:act:run", !blocked);
     // A file of the project that the run writes over: the person ticked the box, or the command does so by itself.
-    bool replaces = act == BrowserAction::Retopologise ? a.retopo.overwrite : a.trace.overwrite && act == BrowserAction::TraceToVector;
+    bool replaces = act == BrowserAction::Retopologise ? a.retopo.overwrite
+                                                       : a.trace.overwrite && act == BrowserAction::TraceToVector;
     if (act == BrowserAction::SheetFromVideo || act == BrowserAction::FixSheet) {
         const bool video = act == BrowserAction::SheetFromVideo;
         std::string out = video ? a.video.out : a.fix.out;

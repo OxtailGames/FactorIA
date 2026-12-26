@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <filesystem>
 #include <memory>
@@ -102,7 +103,7 @@ void Editor::at_section_AU(AtScript& at) {
     // What a press writes belongs to the run that pressed, also while another chat's run overlaps it: the chat that
     // clicked gets the new entity and the saved scene in its Revert list, the other one nothing. Stand-in runs.
     struct Two {
-        std::string a, b, sceneRel, before;
+        std::string a, b, sceneRel, before, project;
     };
     auto two = std::make_shared<Two>();
     auto scene_file = [this, two] { return fs::path_from_utf8(projectDir_ + "/" + two->sceneRel); };
@@ -111,6 +112,9 @@ void Editor::at_section_AU(AtScript& at) {
         two->sceneRel = project_relative(scenePath_, projectDir_);
         const auto before = fs::read_text(fs::path_to_utf8(scene_file()));
         two->before = before.ok() ? before.value() : std::string();
+        const auto project = fs::read_text(projectDir_ + "/factoria.json");
+        two->project = project.ok() ? project.value() : std::string();
+        showGraphics_ = true;
         for (std::string* id : {&two->a, &two->b}) {
             *id = chat_.add(static_cast<i64>(std::time(nullptr))).id;
             auto run = std::make_unique<AiRun>(*id);
@@ -129,15 +133,18 @@ void Editor::at_section_AU(AtScript& at) {
     });
     call("editor.ui.press", fixed({{"id", "tree:add"}}));
     answered("editor.ui.press adds an entity, as chat A");
-    call("editor.ui.press", fixed({{"id", "toolbar:save"}}));
-    answered("editor.ui.press saves the scene, as chat A");
+    call("editor.ui.press", fixed({{"id", "gfx:dynEnabled"}}));
+    answered("editor.ui.press changes a graphics setting, as chat A");
+    call("editor.ui.press", fixed({{"id", "gfx:save"}}));
+    answered("editor.ui.press saves it, which the panel writes itself, as chat A");
     step(4, [this, two, agent] {
         agent->chat.clear();
         const AiRun* a = ai_run_of(two->a);
         const AiRun* b = ai_run_of(two->b);
         at_check(a && a->sceneEdited && b && !b->sceneEdited, "the edit of the scene is chat A's alone");
         at_check(aiTouch_.touched(two->a).contains(two->sceneRel) && aiTouch_.touched(two->b).empty(),
-                 "...and so is the scene file the press wrote");
+                 "...and so is the scene's file");
+        at_check(aiTouch_.touched(two->a).contains("factoria.json"), "...and the file the panel wrote");
         at_check(aiLocks_.holder(lock_folder_of(two->sceneRel)) == two->a, "...whose folder A's run holds now");
     });
     step(2, [this, two, scene_file] {
@@ -163,9 +170,28 @@ void Editor::at_section_AU(AtScript& at) {
         chat_.erase(two->a);
         chat_.erase(two->b);
         aiLocks_.clear();
-        at_check(fs::write_text(fs::path_to_utf8(scene_file()), two->before).ok(), "the scene file is put back");
+        at_check(fs::write_text(fs::path_to_utf8(scene_file()), two->before).ok() &&
+                     fs::write_text(projectDir_ + "/factoria.json", two->project).ok(),
+                 "the scene file and factoria.json are put back");
+        showGraphics_ = false;
+        graphics_settings_reload();
         reload_scene_from_disk();
     });
+    // Typing into a slider holds the key with which ImGui opens it for typing: the press gives it no value of its own.
+    step(4, [this] {
+        const CommandResult r = engine_->commands().call(
+            "scene.spawn",
+            Json::object({{"name", "AU day"}, {"components", Json::object({{"TimeOfDay", Json::object()}})}}));
+        at_check(r.ok, "an entity with a TimeOfDay for Scene Settings" + (r.ok ? "" : ": " + r.error.dump()));
+        showSceneSettings_ = true;
+    });
+    call("editor.ui.type", fixed({{"id", "tod:speed"}, {"text", "3.5\n"}}));
+    answered("editor.ui.type fills a slider");
+    step(2, [this] {
+        at_check(std::abs(todUi_.speed - 3.5f) < 0.001f, "...with what was typed: " + std::to_string(todUi_.speed));
+        showSceneSettings_ = false;
+    });
+
     // An agent that waits costs no frame. The run keeps the file watcher off so that its steps do not depend on a
     // thread; a window a person opens has it on (looking at the files then takes no frame), so the project is opened
     // again with it: measured with nothing asking, then while an agent waits.
@@ -180,17 +206,39 @@ void Editor::at_section_AU(AtScript& at) {
         atOnDemand_ = true;
         at_hold(still, 6.0);  // the notices of the steps above leave
     });
-    step(1, [this, still] { at_hold(still, 2.0); });
-    auto idle = [this, still](const std::string& who) {
-        const std::uint64_t drawn = atFramesDrawn_ - still->frames;
+    // Counted by the editor itself (editor.frames): as the 2 s start, once what woke the loop has drawn its frames,
+    // and as they end. The one frame in between that is not counted is the one the measure wakes to run in.
+    auto before = std::make_shared<Json>();
+    auto counted = [this] {
+        const CommandResult r = engine_->commands().call("editor.frames", Json::object());
+        return r.ok ? r.result : Json::object();
+    };
+    auto hold = [this, still, before, counted] {
+        at_hold(still, 2.0);
+        *before = counted();
+        atWaitUntil_ = [this, still, before, counted, held = std::move(atWaitUntil_)] {
+            const bool done = held();
+            if (still->frames == atFramesDrawn_) *before = counted();  // at_hold moved its start to this frame
+            return done;
+        };
+    };
+    step(1, hold);
+    auto idle = [this, before, counted](const std::string& who) {
         if (!app_draws_on_demand()) return;
+        const Json after = counted();
+        const std::int64_t drawn =
+            after.value("frames", std::int64_t(0)) - before->value("frames", std::int64_t(0)) - 1;
+        const std::string causes =
+            before->value("causes", Json::object()).dump() + " -> " + after.value("causes", Json::object()).dump();
         FA_INFO("autotest", "a still window, 2 s, {}: {} frames", who, drawn);
-        at_check(drawn <= 2, "a still window draws nothing, " + who + " (" + std::to_string(drawn) + " frames in 2 s)");
+        at_check(drawn == 0 && after.value("last", std::string()) == "wake:autotest",
+                 "a still window draws nothing, " + who + " (" + std::to_string(drawn) + " frames in 2 s: " + causes +
+                     ")");
     };
     step(1, [idle] { idle("nobody asking"); });
     start("editor.ui.wait", fixed({{"id", "nothing-by-this-name"}, {"timeoutMs", 8000}}));
     step(1, [this, still] { at_hold(still, 1.0); });  // the call itself arrives
-    step(1, [this, still] { at_hold(still, 2.0); });
+    step(1, hold);
     step(1, [idle] { idle("an agent waiting"); });
     finish();
     step(1, [this, agent] {

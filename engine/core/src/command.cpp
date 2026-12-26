@@ -98,9 +98,7 @@ std::atomic<int> g_caller_floor{static_cast<int>(CommandCaller::User)};  // Comm
 }  // namespace
 
 CommandWatchScope::CommandWatchScope(const CommandWatch& watch) : previous_(std::exchange(t_watch, &watch)) {}
-CommandWatchScope::~CommandWatchScope() {
-    t_watch = previous_;
-}
+CommandWatchScope::~CommandWatchScope() { t_watch = previous_; }
 
 CommandProgressScope::CommandProgressScope(CommandProgressSink sink) : previous_(std::move(t_progress_sink)) {
     t_progress_sink = std::move(sink);
