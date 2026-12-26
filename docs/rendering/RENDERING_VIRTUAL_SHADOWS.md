@@ -78,3 +78,7 @@ both methods, so their shadows do not change. `shadowFilter`, `shadowSoftness`, 
 The memory is one R32F image of the budget's size (with the lamps' tiles below the pages), a 1824 x 1824 target the pages
 are drawn in before they are copied into it, and about 190 KB of page table per camera, uploaded only when it changes. A
 renderer that has drawn no pages for 120 frames frees them.
+
+On the graphics card a lit pixel pays more to read a page than to read a cascade. Measured on an Apple M5 at 1920 x 1080
+with 5,000 cubes and 8 shadowed spot lights: about 1.3 to 1.6 ms more a frame than with four 2048 cascades, in a still
+picture and walking alike. What pages save is drawing the casters into the sun's map, which a still picture never does.
