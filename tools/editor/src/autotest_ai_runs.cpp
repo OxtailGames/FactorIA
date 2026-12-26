@@ -702,9 +702,9 @@ void Editor::at_section_U(AtScript& at) {
             at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "the test moved Project next to the Hierarchy");
             // (Project is the tab in front of that group now: a window behind another tab is not laid out.)
-            at_check(at_panel_width("Project") > atLayoutWidth_ + 100, "the test made the right column wider (" +
-                                                                        std::to_string(atLayoutWidth_) + " -> " +
-                                                                        std::to_string(at_panel_width("Project")) + ")");
+            at_check(at_panel_width("Project") > atLayoutWidth_ + 100,
+                     "the test made the right column wider (" + std::to_string(atLayoutWidth_) + " -> " +
+                         std::to_string(at_panel_width("Project")) + ")");
             atLayoutWidth_ = at_panel_width("Project");
         });
         step(2, [reopen_wait] { reopen_wait(false); });

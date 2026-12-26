@@ -190,7 +190,8 @@ std::optional<double> AgentUi::next_deadline() const {
 
 Json AgentUi::invoke(const std::string& command, const Json& args) {
     if (!accepting_)
-        throw CommandError("unavailable", command + " answers after the editor's next frames: it cannot be called here.",
+        throw CommandError("unavailable",
+                           command + " answers after the editor's next frames: it cannot be called here.",
                            "Call it from an AI chat of the editor, or from an MCP client attached to one.");
     auto job = std::make_unique<Job>();
     job->command = command;
@@ -422,7 +423,8 @@ Json AgentUi::list(const Json& args) const {
         if (row.node) {
             entry = toolui::registry_node(*row.node);
             const auto alias = aliasOf.find(row.node->id);
-            const std::string_view older = alias == aliasOf.end() ? std::string_view() : std::string_view(alias->second);
+            const std::string_view older =
+                alias == aliasOf.end() ? std::string_view() : std::string_view(alias->second);
             if (!older.empty()) entry["alias"] = std::string(older);
             if (const char* person = person_for_node(*row.node, older)) entry["needsPerson"] = person;
         } else if (!row.item.empty()) {
@@ -555,7 +557,7 @@ bool AgentUi::advance_action(Job& job) {
         if (!person && secret && job.kind != Job::Kind::Press) person = "a secret is typed by the person";
         if (person) {
             fail(job, "needs_person", head + "only the person at the editor does this: " + person,
-                 "Ask the person to do it (docs/editor/AGENT_INTERFACE.md lists what is theirs).");
+                 "Ask the person to do it (docs/editor/EDITOR_AGENT_INTERFACE.md lists what is theirs).");
             return true;
         }
         const bool enter = job.chars.find(U'\n') != std::u32string::npos;
@@ -714,7 +716,8 @@ bool AgentUi::advance_wait(Job& job, double now) {
             shown = target->widget->shown;
             enabled = target->widget->enabled;
             if (!host_.secret_widget(*target->widget))
-                if (const std::optional<std::string> text = host_.keyboard_text(*target->widget)) value = shown_text(*text);
+                if (const std::optional<std::string> text = host_.keyboard_text(*target->widget))
+                    value = shown_text(*text);
             if (state == "value" && value.is_null()) {
                 fail(job, "invalid_argument",
                      job.command + ", '" + id.substr(0, 256) + "': this panel's widget tells no value now",
@@ -802,8 +805,7 @@ bool AgentUi::advance_screenshot(Job& job) {
         result["path"] = job.path;
     } else {
         const std::vector<std::uint8_t> png = encode_png(picture);
-        result["$image"] =
-            Json::object({{"mimeType", "image/png"}, {"base64", base64_encode(png.data(), png.size())}});
+        result["$image"] = Json::object({{"mimeType", "image/png"}, {"base64", base64_encode(png.data(), png.size())}});
     }
     finish(job, std::move(result));
     return true;
@@ -828,9 +830,9 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
     add("editor.ui.list", true, "What is on the editor's screen, as a list to act on.",
         "Returns {items, total, nextCursor?, dialog?}. An item has id, role, name, rect (pixels), enabled, shown, and "
         "where they apply value, reason (why it is off), actions, secret, needsPerson. The panels not yet rebuilt on "
-        "the toolkit give role \"legacy\": their id is the widget's name (\"insp:add\"), with its panel. Only what is "
-        "drawn is listed: open a panel to see inside it. Filter to keep answers short. Example: editor.ui.list "
-        "{\"panel\":\"inspector\"}.",
+        "the toolkit give role \"legacy\": their id is the widget's name (\"insp:add\"), with its panel, and a value "
+        "only for a text field while it has the keyboard. Only what is drawn is listed: open a panel to see inside "
+        "it. Filter to keep answers short. Example: editor.ui.list {\"panel\":\"inspector\"}.",
         R"({"type":"object","properties":{
             "panel":{"type":"string","description":"Only of this panel (\"inspector\", \"toolbar\")."},
             "role":{"type":"string","description":"Only of this role (\"button\", \"textField\", \"legacy\")."},
@@ -842,7 +844,7 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
         "Sends real pointer events to the widget and returns {ok, id, dialog?} once they are taken. It scrolls to what "
         "is out of sight, and refuses with the reason what is off, covered, behind a dialog or absent. It never "
         "answers a question about a permission, money, sending, installing, deleting or discarding (needsPerson, "
-        "docs/editor/AGENT_INTERFACE.md). Example: editor.ui.press {\"id\":\"toolbar:panels\"}.",
+        "docs/editor/EDITOR_AGENT_INTERFACE.md). Example: editor.ui.press {\"id\":\"toolbar:panels\"}.",
         R"({"type":"object","required":["id"],"properties":{
             "id":{"type":"string","description":"The id editor.ui.list gives."},
             "button":{"type":"string","enum":["primary","menu"],"description":"\"menu\": the context menu."},

@@ -969,7 +969,8 @@ void AnimGraphPanel::draw_nodes(ImDrawList& dl) {
             dl.AddCircleFilled(c, std::max(4.0f, 6.0f * z), kSelected);
             if (ed_.at_recording()) ed_.at_track_at("ag:port:" + n.name, Vec2{c.x, c.y});
         }
-        if (ed_.at_recording()) ed_.at_track_at("ag:node:" + n.name, Vec2{a.x + (b.x - a.x) * 0.4f, (a.y + b.y) * 0.5f});
+        if (ed_.at_recording())
+            ed_.at_track_at("ag:node:" + n.name, Vec2{a.x + (b.x - a.x) * 0.4f, (a.y + b.y) * 0.5f});
     }
 }
 

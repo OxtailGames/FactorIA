@@ -54,9 +54,8 @@ struct Editor::AgentSide final : AgentHost {
     const std::map<std::string, std::string>& node_aliases() const override { return aliases; }
 
     bool secret_widget(const PanelWidget& widget) const override {
-        return std::any_of(secrets.begin(), secrets.end(), [&](const Secret& s) {
-            return s.frame == ed.uiFrame_ && s.item == widget.item;
-        });
+        return std::any_of(secrets.begin(), secrets.end(),
+                           [&](const Secret& s) { return s.frame == ed.uiFrame_ && s.item == widget.item; });
     }
     std::vector<Rect> secret_rects() const override {
         std::vector<Rect> out;
@@ -169,8 +168,8 @@ struct Editor::AgentSide final : AgentHost {
         out.window = window->RootWindow->ID;
         const char* root = window->RootWindowPopupTree->Name;
         const std::size_t panel = shell_window_index(root);
-        out.panel = panel < kShellPanels ? std::string(shell_panels()[panel].id)
-                                         : window_label(window->RootWindowPopupTree);
+        out.panel =
+            panel < kShellPanels ? std::string(shell_panels()[panel].id) : window_label(window->RootWindowPopupTree);
         out.enabled = enabled;
         out.shown = shown;
         out.frame = ed.uiFrame_;
@@ -198,8 +197,8 @@ void Editor::secret_item() {
     if (!at_recording()) return;
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     if (!agent_) return;
-    AgentSide::Secret secret{ImGui::GetItemID(), {a.x * dpi_, a.y * dpi_, (b.x - a.x) * dpi_, (b.y - a.y) * dpi_},
-                             uiFrame_};
+    AgentSide::Secret secret{
+        ImGui::GetItemID(), {a.x * dpi_, a.y * dpi_, (b.x - a.x) * dpi_, (b.y - a.y) * dpi_}, uiFrame_};
     std::vector<AgentSide::Secret>& all = agent_->secrets;
     std::erase_if(all, [&](const AgentSide::Secret& s) { return s.frame != uiFrame_ || s.item == secret.item; });
     all.push_back(secret);
@@ -211,8 +210,9 @@ std::optional<CommandResult> Editor::agent_run(const std::string& name, const Js
     CommandResult r = engine_->commands().call(name, args);
     agent_->jobs.accept(false);
     if (!r.ok || !agent_->jobs.pending()) return r;
-    agent_->jobs.launch([promise = queue_.take_current()](CommandResult result) { promise->set_value(std::move(result)); },
-                        seconds_now());
+    agent_->jobs.launch(
+        [promise = queue_.take_current()](CommandResult result) { promise->set_value(std::move(result)); },
+        seconds_now());
     return std::nullopt;
 }
 

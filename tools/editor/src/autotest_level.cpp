@@ -111,9 +111,7 @@ void Editor::at_section_L1(AtScript& at) {
         dirty_ = false;
         m->undo0 = undo_depth();
     });
-    wait_until([this, live_brushes] {
-        return at_panel_rect("Level") && level_.doc && live_brushes() == 0;
-    });
+    wait_until([this, live_brushes] { return at_panel_rect("Level") && level_.doc && live_brushes() == 0; });
     step(1, [this, panel_brushes, file_brushes] {
         at_check(panel_brushes() == 0, "the panel holds the empty document");
         at_check(file_brushes() == 0, "the file holds no brush");
@@ -262,9 +260,8 @@ void Editor::at_section_L2(AtScript& at) {
         redo_.clear();
         m->undo0 = undo_depth();
     });
-    wait_until([this, live_synced] {
-        return at_panel_rect("Level") && level_.doc && live_synced() && level_tool_active();
-    });
+    wait_until(
+        [this, live_synced] { return at_panel_rect("Level") && level_.doc && live_synced() && level_tool_active(); });
 
     // ---- Esc takes a gesture back: nothing is written
     step(1, [this, down, file_doc] {
@@ -658,9 +655,7 @@ void Editor::at_section_L5(AtScript& at) {
         dirty_ = false;
         m->undo0 = undo_depth();
     });
-    wait_until([this, built] {
-        return at_panel_rect("Level") && level_.doc && built();
-    });
+    wait_until([this, built] { return at_panel_rect("Level") && level_.doc && built(); });
 
     // ---- the body: the guide entity gives it, the capsule fits under the 3 m ceiling
     step(1, [this, fit_at] {

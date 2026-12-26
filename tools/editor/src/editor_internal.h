@@ -2933,8 +2933,8 @@ public:
     // it is closed, behind another tab or out of sight.
     std::optional<Rect> at_panel_rect(std::string_view window) const;
     float at_panel_width(std::string_view window) const;  // 0: not on screen
-    bool at_visible(const std::string& name) const;  // was the widget submitted in the last frame?
-    bool at_enabled(const std::string& name) const;  // ... and not disabled (a button that cannot be pressed yet)?
+    bool at_visible(const std::string& name) const;       // was the widget submitted in the last frame?
+    bool at_enabled(const std::string& name) const;       // ... and not disabled (a button that cannot be pressed yet)?
     bool
     at_shown(const std::string& name) const;  // ... and not scrolled out of its window (a click would land elsewhere)?
     // Second half of the autotest (autotest_tools.cpp builds it, autotest_<group>.cpp hold the sections): a script of steps, one per frame, each followed by a wait.

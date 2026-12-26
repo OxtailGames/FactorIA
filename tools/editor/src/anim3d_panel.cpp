@@ -1298,7 +1298,8 @@ void Editor::anim3d_viewport() {
                     dl->AddCircle(S(targetS), hot ? 11.0f : 9.0f, IM_COL32(255, 200, 70, 255), 20, 2.6f);
                     dl->AddCircleFilled(S(targetS), 3.0f, IM_COL32(255, 200, 70, 255));
                     ++u.handlesDrawn;
-                    if (at_recording()) at_track_at("a3:ik:target", Vec2{p0.x + float(targetS.x), p0.y + float(targetS.y)});
+                    if (at_recording())
+                        at_track_at("a3:ik:target", Vec2{p0.x + float(targetS.x), p0.y + float(targetS.y)});
                 }
                 if (poleS.ok) {
                     const bool hot = u.drag == D::IkPole || over.kind == HandleHit::Pole;

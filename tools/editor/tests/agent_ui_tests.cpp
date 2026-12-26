@@ -221,10 +221,10 @@ TEST_CASE("editor.ui.list: the toolkit's nodes and the panels' widgets in one li
     bool boxed = false;
     e.host.declare = [&](toolui::Ui& ui) {
         toolui::button(ui, "save", {.name = toolui::literal_text("Save all")});
-        toolui::checkbox(ui, "box", {.name = toolui::literal_text("Grid"),
-                                     .value = boxed ? toolui::CheckState::On : toolui::CheckState::Off});
-        toolui::text_field(ui, "secret",
-                           {.name = toolui::literal_text("Token"), .value = "hunter2", .password = true});
+        toolui::checkbox(
+            ui, "box",
+            {.name = toolui::literal_text("Grid"), .value = boxed ? toolui::CheckState::On : toolui::CheckState::Off});
+        toolui::text_field(ui, "secret", {.name = toolui::literal_text("Token"), .value = "hunter2", .password = true});
     };
     e.host.aliases["toolbar:save"] = "editor/save";
     e.host.panels = {{.name = "insp:b", .rect = {500, 40, 50, 20}},
@@ -270,8 +270,10 @@ TEST_CASE("editor.ui.press: the toolkit's and the panels' widgets, through the p
     int clicks = 0;
     bool enabled = true;
     e.host.declare = [&](toolui::Ui& ui) {
-        if (toolui::button(ui, "save", {.name = toolui::literal_text("Save"), .enabled = enabled,
-                                        .reason = toolui::literal_text("nothing is unsaved")})
+        if (toolui::button(ui, "save",
+                           {.name = toolui::literal_text("Save"),
+                            .enabled = enabled,
+                            .reason = toolui::literal_text("nothing is unsaved")})
                 .clicked)
             ++clicks;
     };
@@ -335,10 +337,11 @@ TEST_CASE("editor.ui: what only a person does is refused") {
     e.host.declare = [&](toolui::Ui& ui) {
         if (toolui::button(ui, "open", {.name = toolui::literal_text("Open")}).clicked) open = true;
         if (!open) return;
-        const toolui::DialogResult r = toolui::dialog(
-            ui, "ask", {.title = toolui::literal_text("Delete it?"),
-                        .buttons = {{.key = "delete", .name = toolui::literal_text("Delete"), .danger = true},
-                                    {.key = "cancel", .name = toolui::literal_text("Cancel"), .cancel = true}}});
+        const toolui::DialogResult r =
+            toolui::dialog(ui, "ask",
+                           {.title = toolui::literal_text("Delete it?"),
+                            .buttons = {{.key = "delete", .name = toolui::literal_text("Delete"), .danger = true},
+                                        {.key = "cancel", .name = toolui::literal_text("Cancel"), .cancel = true}}});
         if (!r.chosen.empty()) chosen = r.chosen, open = false;
     };
     e.host.panels = {{.name = "trust:record", .rect = {400, 40, 50, 20}},
@@ -374,7 +377,8 @@ TEST_CASE("editor.ui: what only a person does is refused") {
 
 TEST_CASE("editor.ui: every name that needs a person is a widget of the editor") {
     std::string sources;
-    for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "tools/editor/src")) {
+    for (const auto& entry :
+         std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "tools/editor/src")) {
         if (entry.path().extension() != ".cpp" || entry.path().filename() == "agent_ui_person.cpp") continue;
         const std::u8string path = entry.path().generic_u8string();
         const Result<std::string> text = fs::read_text(std::string(path.begin(), path.end()));
@@ -452,8 +456,9 @@ TEST_CASE("editor.ui.set and editor.ui.wait") {
     Editor_ e;
     bool on = false, extra = false;
     e.host.declare = [&](toolui::Ui& ui) {
-        on = toolui::checkbox(ui, "grid", {.name = toolui::literal_text("Grid"),
-                                           .value = on ? toolui::CheckState::On : toolui::CheckState::Off})
+        on = toolui::checkbox(
+                 ui, "grid",
+                 {.name = toolui::literal_text("Grid"), .value = on ? toolui::CheckState::On : toolui::CheckState::Off})
                  .checked;
         if (extra) toolui::button(ui, "late", {.name = toolui::literal_text("Late")});
     };
@@ -577,8 +582,8 @@ TEST_CASE("editor.ui.list: a list of 100,000 rows answers from what is on screen
         e.host.next_frame();
         const auto began = std::chrono::steady_clock::now();
         e.agent.step(0.0);
-        best = std::min(best,
-                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+        best =
+            std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
     }
     CHECK(answer["total"].get<int>() < 100);
     CHECK(answer["total"].get<int>() > 5);

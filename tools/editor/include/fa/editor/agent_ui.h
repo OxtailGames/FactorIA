@@ -1,4 +1,4 @@
-// The editor's interface for agents (docs/editor/AGENT_INTERFACE.md): what is on screen as one list (the nodes of the
+// The editor's interface for agents (docs/editor/EDITOR_AGENT_INTERFACE.md): what is on screen as one list (the nodes of the
 // toolkit, and what the panels still drawn with ImGui record, role "legacy") and the editor.ui.* commands that use it.
 // What they press and type goes in as input events, the same road as a person's. A command that needs frames answers
 // later: the editor calls AgentUi::step() after each frame it builds.
@@ -93,11 +93,11 @@ public:
     // The handler of every editor.ui command.
     Json invoke(const std::string& command, const Json& args);
 
-    void step(double now);                          // after each build (and its picture)
-    bool listening() const;                         // the panels record what they draw
-    bool wants_frame() const;                       // something is under way: draw the next one
-    std::optional<double> next_deadline() const;    // seconds on step()'s clock: a wait gives up then
-    void abort(const std::string& why);             // answers everything that waits
+    void step(double now);                        // after each build (and its picture)
+    bool listening() const;                       // the panels record what they draw
+    bool wants_frame() const;                     // something is under way: draw the next one
+    std::optional<double> next_deadline() const;  // seconds on step()'s clock: a wait gives up then
+    void abort(const std::string& why);           // answers everything that waits
 
 private:
     struct Job;

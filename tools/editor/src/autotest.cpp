@@ -166,7 +166,8 @@ void Editor::at_track_at(const std::string& name, Vec2 centre, bool enabled) {
     atWidgetFrame_[name] = uiFrame_;
     atWidgetEnabled_[name] = enabled;
     atWidgetShown_[name] = centre_shown(centre);
-    agent_record(name, Vec2{centre.x - 4, centre.y - 4}, Vec2{centre.x + 4, centre.y + 4}, enabled, atWidgetShown_[name]);
+    agent_record(name, Vec2{centre.x - 4, centre.y - 4}, Vec2{centre.x + 4, centre.y + 4}, enabled,
+                 atWidgetShown_[name]);
     if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name))) {
         // The point may sit in a child window (the tile palette) of a scrolled panel: every window up the chain scrolls, as
         // keyboard navigation does, not only the innermost one.

@@ -192,9 +192,7 @@ void Editor::at_section_TM(AtScript& at) {
         dirty_ = false;
     });
     step(4, [this] { pendingFocus_ = "Tilemap tool"; });
-    step(3, [this] {
-        at_check(at_panel_rect("Tilemap tool").has_value(), "the Tilemap tool panel is on screen");
-    });
+    step(3, [this] { at_check(at_panel_rect("Tilemap tool").has_value(), "the Tilemap tool panel is on screen"); });
     step(3, [this] {
         at_check(at_visible("tilemap:mode:brush") && at_visible("tilemap:mode:line") &&
                      at_visible("tilemap:mode:fill") && at_visible("tilemap:layer:0") &&

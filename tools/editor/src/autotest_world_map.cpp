@@ -148,9 +148,7 @@ void Editor::at_section_WM(AtScript& at) {
         m->undo0 = undo_depth();
     });
     step(4, [this] { pendingFocus_ = "World Map"; });
-    step(3, [this] {
-        at_check(at_panel_rect("World Map").has_value(), "the World Map panel is on screen");
-    });
+    step(3, [this] { at_check(at_panel_rect("World Map").has_value(), "the World Map panel is on screen"); });
     step(2, [this] {
         at_check(at_visible("wm:open") && at_visible("wm:target") && at_visible("wm:layer:elevation"),
                  "the panel shows Open, the target terrain and the brush layers");

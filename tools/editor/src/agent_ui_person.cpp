@@ -1,4 +1,4 @@
-// What an agent never presses (docs/editor/AGENT_INTERFACE.md, "What only a person presses"): the buttons that answer a
+// What an agent never presses (docs/editor/EDITOR_AGENT_INTERFACE.md, "What only a person presses"): the buttons that answer a
 // question about a permission, about money, about installing or sending something, or about deleting or discarding
 // work. Names are the ones the panels record; a button the toolkit paints as dangerous is one as well, whatever its
 // name (agent_ui.cpp).

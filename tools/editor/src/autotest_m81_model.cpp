@@ -735,9 +735,7 @@ void Editor::at_section_M6(AtScript& at) {
         dirty_ = false;
     });
     step(4, [this] { pendingFocus_ = "Model paint"; });
-    step(3, [this] {
-        at_check(at_panel_rect("Model paint").has_value(), "Panels > Model paint opens its panel");
-    });
+    step(3, [this] { at_check(at_panel_rect("Model paint").has_value(), "Panels > Model paint opens its panel"); });
     wait_until(scene_ready, 4);
     step(2, [this, on_screen] {
         at_check(at_visible("scenepaint:target") && at_visible("mod:paint:radius"),

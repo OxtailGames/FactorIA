@@ -142,9 +142,7 @@ void Editor::at_section_SP(AtScript& at) {
             dirty_ = false;
         });
         step(4, [this] { pendingFocus_ = "Spline tool"; });
-        step(3, [this] {
-            at_check(at_panel_rect("Spline tool").has_value(), "the Spline tool panel is on screen");
-        });
+        step(3, [this] { at_check(at_panel_rect("Spline tool").has_value(), "the Spline tool panel is on screen"); });
         step(3, [this, id, twoD] {
             at_check(spline_tool_active(), "the tool is on: the panel is open and a Spline is selected");
             at_check(at_visible("spline:editing") && at_visible("spline:closed") && at_visible("spline:row:0"),

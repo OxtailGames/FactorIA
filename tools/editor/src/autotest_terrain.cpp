@@ -145,9 +145,7 @@ void Editor::at_section_T3(AtScript& at) {
         m->undo0 = undo_depth();
     });
     step(4, [this] { pendingFocus_ = "Terrain tool"; });
-    step(3, [this] {
-        at_check(at_panel_rect("Terrain tool").has_value(), "the Terrain tool panel is on screen");
-    });
+    step(3, [this] { at_check(at_panel_rect("Terrain tool").has_value(), "the Terrain tool panel is on screen"); });
     step(2, [this, heights] {
         at_check(heights() != nullptr, "the terrain's heights are loaded");
         at_check(at_visible("terrain:mode:sculpt") && at_visible("terrain:mode:paint") &&
