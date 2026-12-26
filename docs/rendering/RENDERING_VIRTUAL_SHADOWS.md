@@ -36,16 +36,23 @@ both methods, so their shadows do not change. `shadowFilter`, `shadowSoftness`, 
   to 2 m. A pixel reads the level that matches its size on screen. The grid is fixed in the world, so a camera
   that walks keeps the pages it still sees, and moving the floating origin changes nothing.
 - **Which pages.** The graphics card marks the pages the visible pixels need and the CPU reads the list one or two frames
-  later. The coarsest pages around the camera are always there: while a finer one is missing, the pixel reads a coarser one,
-  so there is never a hole or a lit flash. A game in a window may therefore show softer shadows for a few frames after a load,
-  a cut or a fast turn. A headless run waits for the list in every frame, and `game.screenshot` and `camera.capture` draw
-  until nothing is missing, so their pictures are complete and repeat.
+  later. The coarsest pages around the camera are asked first: while a finer one is missing, the pixel reads a coarser one,
+  so there is no hole and no lit flash. A headless run waits for the list in every frame, and `game.screenshot` and
+  `camera.capture` draw until nothing is missing, so their pictures are complete and repeat. In a window, the first frame of
+  a scene or of a camera, and the frame after a jump (more than 16 m or 45 degrees in one frame), is drawn again (at most
+  three times) before it is shown; any other frame is never held up, so a fast turn may show softer shadows for a few frames.
+- **Each camera has its own pages.** Cameras leave out different things (`hideTags`, levels of detail, distances), so no
+  page is shared: two cameras ask for about twice the pages of one. Every camera gets its coarsest pages before any camera
+  gets the finer ones (from its second frame on, and while the budget holds 25 pages per camera).
 - **What draws a page again.** A caster that moved, appeared, went, or changed mesh, material, texture, pose, morph weights
   or level of detail (both where it was and where it is), and terrain edits. Casters that move by themselves (wind, geometry
-  animation, a vertex or shadow shader, a live texture) draw their own pages every frame. Turning the sun by more than a tenth
-  of a degree draws all pages again.
+  animation, a vertex or shadow shader, a live texture) draw their own pages every frame.
+- **A turning sun.** Every time the sun has turned a tenth of a degree, all pages are dropped and drawn again, coarsest
+  first, in as many frames as that takes. A day and night cycle that turns the sun all the time therefore draws pages all
+  the time and, in a window, shows coarser shadows right after each step: cascades are usually the better choice there.
 - **Budget.** When the screen asks for more pages than the budget, shadows get coarser in half-level steps; when the need
-  drops they get sharper again. A normal frame draws at most 196 pages; the rest wait for the next one.
+  drops they get sharper again. A normal frame draws at most 196 pages: the coarsest first, then the pages with no picture
+  yet, then the ones drawn longest ago, so with more changing pages than that each one has its turn.
 - **Distance.** `shadowDistance` (the light's, else the scene's) is how far the sun casts. 0 fits the casters, between 10 m
   and 4 km.
 
@@ -64,5 +71,6 @@ both methods, so their shadows do not change. `shadowFilter`, `shadowSoftness`, 
 - `game.render_stats` has `shadowPages`: `resident`, `asked`, `drawn` (0 in a still picture), `missing` and `bias` (the
   levels the budget added).
 
-The memory is one R32F image of the budget's size (with the lamps' tiles below the pages) plus a 1824 x 1824 target the pages
-are drawn in before they are copied into it.
+The memory is one R32F image of the budget's size (with the lamps' tiles below the pages), a 1824 x 1824 target the pages
+are drawn in before they are copied into it, and about 210 KB of page table per camera, uploaded only when it changes. A
+renderer that has drawn no pages for 120 frames frees them.

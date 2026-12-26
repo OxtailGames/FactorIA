@@ -199,7 +199,7 @@ toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shad
   light space (origin + local, in double) from an anchor that moves only when the light turns, so camera steps and
   floating-origin shifts keep the pages. The window of a level wraps (toroidal).
 - **Frame.** `vsm_plan` (before the draws) takes the marks that have arrived, asks the pool for those pages plus the coarsest
-  level around the camera, and `vsm_casters` compares every caster's box and signature with the last frame's (mesh, matrix,
+  level around the camera (those first, keeping back slots for the other live cameras' coarsest pages), and `vsm_casters` compares every caster's box and signature with the last frame's (mesh, matrix,
   material generation, parameters, skin palettes, morph weights, terrain contents); what changed dirties the pages under its old
   and new box. Dirty pages of a level are merged into rectangles of at most 7 x 7, drawn into a 1824 x 1824 scratch target and
   copied with their 4-texel borders into the slots of one R32F atlas, which takes the shadow atlas's slot (view 1). After the
@@ -210,9 +210,17 @@ toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shad
   table, so the lookup goes to the next coarser one.
 - **Exact pictures.** `Renderer::complete_shadow_pages` waits for the marks and says how many asked pages are missing;
   `game.screenshot` and `camera.capture` draw again (at most 4 rounds). Probe captures take cascades: a face must not depend on
-  what was asked for before it.
+  what was asked for before it. A window draws a frame again when `Renderer::shadow_pages_cut` says a camera had nothing to
+  go by (`Engine::Impl::draw`).
+- **Per camera.** `ShadowPageKey.view` is the camera's id: each camera's casters come from its own gather (mask, levels of
+  detail), so its pages, its dirty boxes, its depth range and its table hold only its own. A camera that has not drawn for
+  `kVsmViewLife` frames takes its pages with it.
+- **Order.** `build_page_rects` serves the coarsest levels, then the pages with no picture, then the longest since drawn.
+- **Turned light.** The absolute grid turns with the light, so every page is lost (`lose_all`): an old picture cannot be read
+  through the new basis. Keeping it would need the old basis per page in the shader.
 - **Limits.** 8 cameras, 196 pages a normal frame, an atlas of at most 512 MB; past them the job takes cascades and warns once.
-  The table travels with the light data texture, which is uploaded whole.
+- **Upload.** The table is appended to the light data texture; a paged job's texture is kept between frames
+  (`Gpu::write_kept_light_image`, one image per job) and only the rows that differ are copied into it.
 
 - **One filter call, and a real call on Metal.** `fa_shadow_sun` reads cascades and pages in one loop with one
   `fa_shadow_filter` call (D3D inlines every call). SPIRV-Cross forces every function into `main0`, and Apple's GPU compiler
