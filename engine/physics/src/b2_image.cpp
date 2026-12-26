@@ -233,16 +233,18 @@ void walk(IO& io, b2World& w, const b2World& live) {
         [&io](b2SolverSet& s, const b2SolverSet& old) {
             // A set that was free in the image must be free again, buffers included: Box2D makes a new sleeping set by
             // zeroing the slot, so a buffer left in it would be lost (solver_set.c, b2TrySleepIsland).
-            if (IO::loading && s.setIndex == B2_NULL_INDEX) {
-                b2SolverSet gone = old;
-                destroy(gone.bodySims);
-                destroy(gone.bodyStates);
-                destroy(gone.jointSims);
-                destroy(gone.contactSims);
-                destroy(gone.islandSims);
-                s = b2SolverSet{};
-                s.setIndex = B2_NULL_INDEX;
-                return;
+            if constexpr (IO::loading) {
+                if (s.setIndex == B2_NULL_INDEX) {
+                    b2SolverSet gone = old;
+                    destroy(gone.bodySims);
+                    destroy(gone.bodyStates);
+                    destroy(gone.jointSims);
+                    destroy(gone.contactSims);
+                    destroy(gone.islandSims);
+                    s = b2SolverSet{};
+                    s.setIndex = B2_NULL_INDEX;
+                    return;
+                }
             }
             array(io, s.bodySims, old.bodySims);
             array(io, s.bodyStates, old.bodyStates);
