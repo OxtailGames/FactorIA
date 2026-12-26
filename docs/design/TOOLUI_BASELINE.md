@@ -40,12 +40,12 @@ script's output, say who). Same machine and window, measured with a Debug `-O1` 
 
 | Idle, 30 s | empty | example |
 |---|---|---|
-| Processor (% of one CPU) | 0.4 | 0.0 |
-| Frames a second | 1.4 | 0.0 |
-| Resident memory after a minute | 158 MB | 164 MB |
+| Processor (% of one CPU) | 0.0 | 0.0 |
+| Frames a second | 0.0 | 0.0 |
+| Resident memory after a minute | 161 MB | 167 MB |
 
-The 43 frames of the empty scene were not the editor's own: 36 followed pointer events and 3 focus events (the Mac was in
-use), and 4 the panels' look at their files after the focus came back.
+No frame ran in either scene, so there is no cause to list. A Mac in use during the 30 s shows frames that are not the
+editor's own (pointer and focus events, and the panels' look at their files when the focus comes back).
 
 ## Windows and Linux
 
