@@ -433,8 +433,9 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
     const std::string id = ui.child_id(key);
     const std::string popup = ui.child_id(std::string(key) + ".list");
     const std::string field = popup + "/search", area = popup + "/rows";
-    const Response response = ui.response(id);
     ListState& state = ui.state_while_declared<ListState>(id);
+    if (ui.edit_retarget(id)) state = {};  // the list open on another object's value closes
+    const Response response = ui.response(id);
     const std::span<const DropOption> options = props.options;
     ListCache& cache = cache_of(ui, id, props.revision, options.size());
     const bool searching = options.size() >= kSearchOptions;

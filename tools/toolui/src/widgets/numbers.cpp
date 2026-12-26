@@ -152,6 +152,10 @@ NumberStep number_box(Ui& ui, std::string_view key, const Box& box, NodeDesc roo
     const std::string id = ui.child_id(key);
     const std::string editId = id + "/edit";
     BoxState& s = ui.state_while_declared<BoxState>(id);  // a drag or a typing ends with the node
+    if (ui.edit_retarget(id)) {
+        if (s.typing && ui.focus() == editId) ui.set_focus(box.returnTo);
+        s = {};
+    }
     const Response response = ui.response(id);
     result.clicked = result.clicked || response.clicked();
     result.hovered = result.hovered || response.hovered;
@@ -401,6 +405,7 @@ NumberFieldResult slider(Ui& ui, std::string_view key, const SliderProps& props)
     const std::string id = ui.child_id(key);
     const std::string trackId = id + "/track";
     SliderState& s = ui.state_while_declared<SliderState>(id);
+    if (ui.edit_retarget(id)) s = {};
     const Response response = ui.response(id);
     const Response track = ui.response(trackId);
     widget::note_response(out, response);
@@ -572,6 +577,7 @@ VectorFieldResult vector_field(Ui& ui, std::string_view key, const VectorFieldPr
     const int count = std::clamp(props.count, 2, 4);
     const Scale scale = scale_of(props.min, props.max, props.step, props.decimals);
     VectorState& s = ui.state_while_declared<VectorState>(id);
+    if (ui.edit_retarget(id)) s = {};
     const Response response = ui.response(id);
     widget::note_response(out, response);
 

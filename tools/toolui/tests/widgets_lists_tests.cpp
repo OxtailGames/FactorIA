@@ -631,16 +631,20 @@ TEST_CASE("tree: a hundred thousand nodes, three deep") {
     }
     Selection selection;
     std::size_t declared = 0;
+    bool settled = false;
     Stage s([&](Ui& ui) {
-        declared = tree(ui, "t",
-                        {.name = literal_text("Many"),
-                         .model = &f,
-                         .selection = &selection,
-                         .startOpen = true,
-                         .layout = toolui_test::sized(240, 240)})
-                       .declared;
+        const ListResult r = tree(ui, "t",
+                                  {.name = literal_text("Many"),
+                                   .model = &f,
+                                   .selection = &selection,
+                                   .startOpen = true,
+                                   .layout = toolui_test::sized(240, 240)});
+        declared = r.declared;
+        settled = r.settled;
     });
     s.frame();
+    CHECK(declared > 0);  // the first rows are shown while the rest are read
+    while (!settled) s.frame();
     s.frame();
     CHECK(declared <= 13);
     CHECK(s.ui.nodes().size() < 80);
@@ -952,17 +956,20 @@ TEST_CASE("table: 100,000 rows declare only the ones seen, sorted too") {
     state.sort = "b";
     Selection selection;
     std::size_t declared = 0;
+    bool settled = false;
     Stage s([&](Ui& ui) {
-        declared = table(ui, "t",
-                         {.name = literal_text("Big"),
-                          .model = &model,
-                          .columns = {{"a", literal_text("A"), 100}, {"b", literal_text("B"), 100}},
-                          .state = &state,
-                          .selection = &selection,
-                          .layout = toolui_test::sized(240, 240)})
-                       .declared;
+        const TableResult r = table(ui, "t",
+                                    {.name = literal_text("Big"),
+                                     .model = &model,
+                                     .columns = {{"a", literal_text("A"), 100}, {"b", literal_text("B"), 100}},
+                                     .state = &state,
+                                     .selection = &selection,
+                                     .layout = toolui_test::sized(240, 240)});
+        declared = r.declared;
+        settled = r.settled;
     });
     s.frame();
+    while (!settled) s.frame();  // the order comes after several builds
     s.frame();
     CHECK(s.ui.errors().empty());
     CHECK(declared <= 13);
@@ -1415,11 +1422,13 @@ struct Deep : TreeModel {
 // painted) while the view jumps down a few screenfuls at a time.
 void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) {
     std::size_t declared = 0, shown = 0;
+    bool settled = true;
     const double start = fa::thread_cpu_seconds();
     Stage s([&](Ui& ui) {
         const ListResult r = declare(ui);
         declared = r.declared;
         shown = r.first;
+        settled = r.settled;
     });
     const double first = (fa::thread_cpu_seconds() - start) * 1000.0;
     IconAtlas icons;
@@ -1435,6 +1444,18 @@ void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) 
     };
     s.frame();
     painted();
+    double worst = 0.0;
+    int builds = 2;
+    while (!settled) {
+        const double from = fa::thread_cpu_seconds();
+        s.frame();
+        painted();
+        worst = std::max(worst, (fa::thread_cpu_seconds() - from) * 1000.0);
+        ++builds;
+    }
+    if (builds > 2)
+        MESSAGE(std::string(what) << ", 100,000 rows: settled after " << builds
+                                  << " builds, the longest after the first " << worst << " ms");
     constexpr int kFrames = 300;
     std::vector<double> frames;
     for (int i = 1; i <= kFrames; ++i) {
@@ -1462,14 +1483,18 @@ void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) 
 void time_actions() {
     const Counted rows;
     Selection selection;
-    Stage s([&](Ui& ui) { list(ui, "x", {.name = literal_text("L"), .model = &rows, .selection = &selection}); });
+    bool settled = true;
+    Stage s([&](Ui& ui) {
+        settled = list(ui, "x", {.name = literal_text("L"), .model = &rows, .selection = &selection}).settled;
+    });
     s.focus("x");
     const auto took = [&](const char* what, const std::function<void()>& act) {
         const double from = fa::thread_cpu_seconds();
         act();
         MESSAGE(std::string(what) << ", 100,000 rows: " << (fa::thread_cpu_seconds() - from) * 1000.0 << " ms");
     };
-    took("a typed letter that finds no row", [&] { s.type("z"); });
+    took("a typed letter that finds no row, the first build", [&] { s.type("z"); });
+    while (!settled) took("a typed letter that finds no row, a later build", [&] { s.frame(); });
     took("selecting every row", [&] { s.press(UiKey::A, s.mod()); });
     CHECK(selection.keys.size() == kMany);
     took("a frame with every row selected", [&] { s.frame(); });
@@ -1587,12 +1612,15 @@ void check_still(Stage& s, double from) {
 // and the builds while it goes down a page.
 std::pair<Work, Work> work_of(const std::function<ListResult(Ui&)>& declare, const std::size_t& asked) {
     std::size_t declared = 0, first = 0;
+    bool settled = false;
     Stage s([&](Ui& ui) {
         const ListResult r = declare(ui);
         declared = r.declared;
         first = r.first;
+        settled = r.settled;
     });
     s.frame();
+    while (!settled) s.frame();  // the sort of a large table takes several builds
     s.focus("x");
     s.frame();
     const auto build = [&] {
@@ -2394,4 +2422,380 @@ TEST_CASE("toolui lists: a list from data reads its rows when what is written ch
     ++revision;
     stage.frame();
     CHECK(stage.ui.errors().empty());
+}
+
+// ---- What is slow once: made over several builds ---------------------------------------------------------------------
+
+namespace {
+
+// A table whose second column is a scramble of the first: sorting by it moves every row.
+struct Scrambled : TableModel {
+    std::size_t n = kMany;
+    std::uint64_t changes = 0;
+    std::size_t count() const override { return n; }
+    std::string key(std::size_t i) const override { return std::to_string(i); }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        const std::size_t i = std::strtoul(std::string(key).c_str(), nullptr, 10);
+        return i < n ? std::optional<std::size_t>(i) : std::nullopt;
+    }
+    std::string text(std::size_t i) const override { return key(i); }
+    std::string cell(std::size_t i, std::string_view) const override { return std::to_string((i * 7919) % 100000); }
+    std::uint64_t revision() const override { return changes; }
+
+    // The keys as a sort by "b" leaves them.
+    std::vector<std::string> sorted(bool down) const {
+        std::vector<std::string> out;
+        for (std::size_t i = 0; i < n; ++i) out.push_back(key(i));
+        std::sort(out.begin(), out.end(), [&](const std::string& a, const std::string& b) {
+            const long x = (std::stol(a) * 7919) % 100000, y = (std::stol(b) * 7919) % 100000;
+            if (x != y) return down ? x > y : x < y;
+            return a < b;
+        });
+        return out;
+    }
+};
+
+struct Sorting {
+    Scrambled model;
+    TableState state;
+    Selection selection;
+    bool settled = false;
+    std::size_t first = 0;
+    Stage stage;
+
+    Sorting()
+        : stage([this](Ui& ui) {
+              const TableResult r = table(ui, "t",
+                                          {.name = literal_text("Many"),
+                                           .model = &model,
+                                           .columns = {{"b", literal_text("B"), 100}},
+                                           .state = &state,
+                                           .selection = &selection,
+                                           .layout = toolui_test::sized(240, 240)});
+              settled = r.settled;
+              first = r.first;
+          }) {
+        stage.frame();
+        stage.focus("t");
+        stage.frame();
+    }
+    int settle() {
+        int builds = 0;
+        while (!settled && builds < 100000) stage.frame(), ++builds;
+        CHECK(settled);
+        return builds;
+    }
+    // Every key, as the rows are shown now.
+    std::vector<std::string> shown() {
+        selection.clear();
+        stage.press(UiKey::A, stage.mod());
+        REQUIRE(selection.keys.rows() != nullptr);
+        return selection.keys.rows()->keys;
+    }
+};
+
+// Folders of files that answers about a parent at once.
+struct Shelves : TreeModel {
+    std::size_t folders = 100, files = 1000;
+    std::uint64_t changes = 0;
+    std::size_t child_count(std::string_view key) const override {
+        return key.empty() ? folders : key.find('.') == std::string_view::npos ? files : 0;
+    }
+    std::string child(std::string_view key, std::size_t i) const override {
+        return key.empty() ? "d" + std::to_string(i) : std::string(key) + "." + std::to_string(i);
+    }
+    std::optional<std::string> parent(std::string_view key) const override {
+        const std::size_t dot = key.find('.');
+        return std::string(dot == std::string_view::npos ? std::string_view{} : key.substr(0, dot));
+    }
+    std::string text(std::string_view key) const override { return std::string(key); }
+    std::uint64_t revision() const override { return changes; }
+};
+
+struct Shelved {
+    Shelves model;
+    OpenKeys open;
+    std::string filter;
+    Selection selection;
+    bool settled = false;
+    Stage stage;
+
+    explicit Shelved(bool startOpen = true)
+        : stage([this, startOpen](Ui& ui) {
+              settled = tree(ui, "t",
+                             {.name = literal_text("Shelves"),
+                              .model = &model,
+                              .selection = &selection,
+                              .open = &open,
+                              .startOpen = startOpen,
+                              .filter = filter,
+                              .layout = toolui_test::sized(240, 240)})
+                            .settled;
+          }) {}
+    int settle() {
+        int builds = 0;
+        while (!settled && builds < 100000) stage.frame(), ++builds;
+        CHECK(settled);
+        stage.frame();
+        return builds;
+    }
+    bool shows(const std::string& key) { return stage.has("t/view/rows/" + key); }
+};
+
+}  // namespace
+
+TEST_CASE("table: a large sort takes several builds, and the old order is shown until it is whole") {
+    Sorting s;
+    CHECK(s.settled);
+    s.state.sort = "b";
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.stage.has("t/view/rows/0"));
+    CHECK(s.stage.has("t/view/rows/1"));  // the model's order still
+    CHECK(s.shown()[1] == "1");           // never a part of the new one
+    CHECK_FALSE(s.settled);
+    CHECK(s.settle() > 1);
+    s.stage.frame();
+    const std::vector<std::string> up = s.model.sorted(false);
+    CHECK(s.shown() == up);
+
+    // The other way round: the order had stays meanwhile.
+    s.state.descending = true;
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.shown() == up);
+    s.settle();
+    CHECK(s.shown() == s.model.sorted(true));
+
+    // A model that changes in every build is sorted too, still a part in each: the first row ends being one of the
+    // least, and the order is exact once the model rests.
+    s.state.descending = false;
+    s.stage.frame();
+    const std::string last = s.shown().front();
+    int builds = 0;
+    for (; builds < 100000 && s.shown().front() == last; ++builds) {
+        CHECK_FALSE(s.settled);
+        s.model.n = builds % 3 == 0 ? s.model.n + 2 : s.model.n - 1;
+        ++s.model.changes;
+        s.stage.frame();
+    }
+    CHECK(builds > 3);
+    CHECK(builds < 100000);
+    s.settle();
+    s.stage.frame();
+    CHECK(s.shown() == s.model.sorted(false));
+}
+
+TEST_CASE("table: a row asked for during a long sort is in sight when the sort ends") {
+    Sorting s;
+    s.state.sort = "b";
+    s.stage.frame();
+    REQUIRE_FALSE(s.settled);
+    REQUIRE(registry_scroll_to(s.stage.ui, "test/t/view/rows/20000"));
+    s.stage.frame();
+    CHECK(s.stage.has("t/view/rows/20000"));
+    CHECK_FALSE(s.settled);
+    s.settle();
+    s.stage.frame();
+    s.stage.frame();
+    CHECK(s.stage.has("t/view/rows/20000"));
+}
+
+TEST_CASE("list: a range selected in a model that is gone is not taken for rows of the next one") {
+    const Counted rows;
+    Selection selection;
+    const ListModel* model = &rows;
+    Stage s([&](Ui& ui) { list(ui, "x", {.name = literal_text("L"), .model = model, .selection = &selection}); });
+    s.focus("x");
+    s.press(UiKey::A, s.mod());
+    s.frame();
+    REQUIRE(selection.keys.rows() != nullptr);
+    CHECK(s.at("x/view/rows/k2").selected);
+    // The same address, count and revision, of a model that is no more: only its life tells it.
+    auto held = std::make_shared<KeySet::Rows>();
+    held->model = &rows;
+    held->life = Counted().watch();
+    held->count = rows.count();
+    held->revision = rows.revision();
+    for (std::size_t i = 0; i < 5000; ++i) held->keys.push_back("other" + std::to_string(i));
+    held->keys[1] = "k3";
+    selection.keys = KeySet(std::move(held), {});
+    s.frame();
+    CHECK_FALSE(s.at("x/view/rows/k1").selected);
+    CHECK(s.at("x/view/rows/k3").selected);
+}
+
+TEST_CASE("tree: one that changes in every build is still read a part in each") {
+    Shelved s;
+    s.settle();
+    ++s.model.changes;
+    s.stage.frame();
+    REQUIRE_FALSE(s.settled);
+    // One more file in each folder at every build: its list still ends, and shows some of what is new.
+    int builds = 0;
+    for (; builds < 100000 && !s.shows("d0.1000"); ++builds) {
+        ++s.model.files;
+        ++s.model.changes;
+        s.stage.frame();
+        CHECK_FALSE(s.settled);
+        REQUIRE(registry_scroll_to(s.stage.ui, "test/t/view/rows/d0.999"));
+    }
+    CHECK(builds > 3);
+    CHECK(builds < 100000);
+    // Fewer nodes while it is being read: none that left is asked about.
+    s.model.files = 0;
+    ++s.model.changes;
+    s.stage.frame();
+    s.settle();
+    REQUIRE(registry_scroll_to(s.stage.ui, "test/t/view/rows/d0"));
+    s.stage.frame();
+    CHECK(s.shows("d1"));  // the folders are together now that they are empty
+    CHECK_FALSE(s.shows("d0.0"));
+}
+
+TEST_CASE("list: 100,000 rows are selected without a set of them, and behave as one") {
+    const Counted rows;
+    Selection selection;
+    Stage s([&](Ui& ui) { list(ui, "x", {.name = literal_text("L"), .model = &rows, .selection = &selection}); });
+    s.focus("x");
+    s.press(UiKey::A, s.mod());
+    s.frame();
+    REQUIRE(selection.keys.rows() != nullptr);
+    CHECK(selection.keys.plain() == nullptr);
+    CHECK(selection.size() == kMany);
+    CHECK(selection.contains("k0"));
+    CHECK(selection.contains("k99999"));
+    CHECK_FALSE(selection.contains("k100000"));
+    CHECK(std::size_t(std::distance(selection.keys.begin(), selection.keys.end())) == kMany);
+    CHECK(s.at("x/view/rows/k2").selected);
+
+    Selection copy = selection;
+    CHECK(copy.keys == selection.keys);
+    CHECK(copy.keys.erase("k0") == 1);
+    CHECK(copy.keys.erase("k0") == 0);
+    CHECK(copy.keys.erase("nothing") == 0);
+    CHECK(*copy.keys.begin() == "k1");
+    CHECK(copy.size() == kMany - 1);
+    CHECK_FALSE(copy.keys == selection.keys);
+    CHECK(copy.keys.insert("other"));
+    CHECK_FALSE(copy.keys.insert("other"));
+    CHECK_FALSE(copy.keys.insert("k5"));
+    CHECK(copy.keys.insert("k0"));
+    CHECK(copy.size() == kMany + 1);
+    CHECK(copy.keys.count("k0") == 1);
+    copy.keys.erase("other");
+    CHECK(copy.keys == selection.keys);
+    CHECK(copy.keys == KeySet(std::make_shared<KeySet::Rows>(*selection.keys.rows()), {}));
+    copy.clear();
+    CHECK(copy.keys.empty());
+    CHECK(copy.keys.begin() == copy.keys.end());
+
+    // A toggled row and a range that adds to what there is.
+    s.press(UiKey::Home);
+    s.frame();
+    CHECK(selection.size() == 1);
+    CHECK(selection.keys.plain() != nullptr);
+    s.press(UiKey::End, mods::kShift);
+    s.frame();
+    CHECK(selection.size() == kMany);
+}
+
+TEST_CASE("list: a typed name that is far down is found over several builds") {
+    const Counted rows;
+    Selection selection;
+    bool settled = false;
+    Stage s([&](Ui& ui) {
+        settled = list(ui, "x", {.name = literal_text("L"), .model = &rows, .selection = &selection}).settled;
+    });
+    s.focus("x");
+    s.type("Row number 99990");
+    CHECK_FALSE(settled);
+    for (int i = 0; i < 20 && !settled; ++i) s.frame();
+    CHECK(settled);
+    CHECK(selection.cursor == "k99990");
+
+    // One that is not there ends too; a key that moves the cursor ends a search at once.
+    s.press(UiKey::Home);
+    s.ui.next_frame(100.0, {s.width, s.height, s.scale});
+    s.type("zebra");
+    for (int i = 0; i < 20 && !settled; ++i) s.frame();
+    CHECK(settled);
+    CHECK(selection.cursor == "k0");
+    s.ui.next_frame(200.0, {s.width, s.height, s.scale});
+    s.type("Row number 99991");
+    CHECK_FALSE(settled);
+    s.press(UiKey::Down);
+    s.frame();
+    CHECK(settled);
+    CHECK(selection.cursor == "k1");
+}
+
+TEST_CASE("tree: a large one is read over several builds, and the old rows stay until the new are whole") {
+    Shelved s;
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.shows("d0"));  // the first rows, while the rest are read
+    CHECK(s.settle() > 1);
+
+    // A filter: the rows before it until it is done, and typing on starts again without waiting.
+    s.filter = "d99.99";
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.shows("d0.1"));
+    s.filter = "d99.999";
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    s.settle();
+    CHECK(s.shows("d99"));
+    CHECK(s.shows("d99.999"));
+    CHECK_FALSE(s.shows("d0"));
+    s.filter.clear();
+    s.stage.frame();
+    s.settle();
+    CHECK(s.shows("d0.1"));
+
+    // Folders closed one after another while the list is being made: what was being made goes on, then another is.
+    s.open.set("d0", false, true);
+    s.stage.frame();
+    CHECK_FALSE(s.settled);
+    CHECK(s.shows("d0.1"));
+    for (int i = 1; i <= 3; ++i) {
+        CHECK_FALSE(s.settled);
+        s.open.set("d" + std::to_string(i), false, true);
+        s.stage.frame();
+    }
+    CHECK_FALSE(s.settled);
+    s.settle();
+    CHECK(s.shows("d2"));
+    CHECK_FALSE(s.shows("d0.1"));
+    CHECK(s.stage.ui.errors().empty());
+
+    // Rows that left the model are not asked about while the old list is shown.
+    s.model.folders = 50;
+    ++s.model.changes;
+    s.stage.frame();
+    s.settle();
+    CHECK(s.stage.ui.errors().empty());
+}
+
+TEST_CASE("list: two rows with one key are told once, and each is pressed where it is") {
+    Listed l(5);
+    l.model.items = {{"a", "First", {}}, {"b", "Second", {}}, {"a", "Third", {}}, {"c", "Fourth", {}}};
+    l.model.changed();
+    l.stage.frame();
+    REQUIRE(l.stage.ui.errors().size() == 1);
+    CHECK(l.stage.ui.errors()[0].message.find("'a'") != std::string::npos);
+    CHECK(l.rows_declared == 4);
+    CHECK(l.shows("a~~2"));  // the second of the two has a node of its own
+
+    l.click("a~~2");
+    CHECK(l.chosen() == "a");
+    l.press(UiKey::Down);
+    CHECK(l.selection.cursor == "c");  // from where it was pressed, not from the first of the two
+    l.click("a~~2");
+    l.press(UiKey::Up);
+    CHECK(l.selection.cursor == "b");
+    l.click("a~~2");
+    l.click("c", mods::kShift);
+    CHECK(l.chosen() == "a c");  // the range starts at the third row, so "b" is not in it
 }

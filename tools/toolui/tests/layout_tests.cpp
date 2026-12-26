@@ -662,3 +662,28 @@ TEST_CASE("toolui layout: what 5,000 nodes cost") {
     CHECK(w.ui.nodes().size() == 5002);
     CHECK(w.ui.errors().empty());
 }
+
+TEST_CASE("toolui layout: a line of a wrapping row does not shrink one that does not shrink") {
+    Window w;
+    w.width = 400;
+    w.build([](Ui& ui) {
+        Layout row;
+        row.wrap = true;
+        row.height = kAuto;
+        ui.row("r", row);
+        Layout area;
+        area.width = 300;
+        ui.scroll("a", area);
+        for (int i = 0; i < 100; ++i) ui.leaf(std::to_string(i), box(80, 20));
+        ui.close();
+        area.shrink = 0;
+        ui.scroll("b", area);
+        ui.leaf("t", box(80, 200));
+        ui.close();
+        ui.close();
+        ui.leaf("foot", box(kAuto, 100));
+    });
+    CHECK(w.at("r").rect.h == 500);
+    CHECK(w.at("r/b").rect.h == 200);
+    CHECK(w.at("r/a").rect.h == 300);
+}

@@ -720,6 +720,28 @@ void erase(Bench& b, std::uint32_t id) {
     ++b.model.curves[0].revision;
 }
 
+TEST_CASE("curves: a key of a canvas that is off gets one coat of paint under the pointer") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 2}});
+    b.props.enabled = false;
+    Stage& s = b.start();
+    // Everything the two pictures hold: a second coat of half transparent ink would show.
+    const auto painted = [&] {
+        const Canvas* top = s.at("c/view").canvas.get();
+        std::size_t n = 0;
+        for (const Canvas* c : {top, top->below.get()})
+            if (c) n += c->ops.size() + c->under.size() + c->quads.size() + c->lines.size() + c->over.size();
+        return n;
+    };
+    s.frame();
+    const std::size_t at_rest = painted();
+    const Vec2 key = b.px(2, 1);
+    s.ui.feed(InputEvent::move(key.x, key.y, s.ui.now() + 1.0));
+    s.frame();
+    s.frame();
+    CHECK(painted() == at_rest);
+}
+
 TEST_CASE("curves: what is typed in a field goes to the key it was typed for") {
     Bench b;
     b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 2}});
@@ -754,6 +776,29 @@ TEST_CASE("curves: a handle pressed while a value is typed starts from the value
     CHECK(b.model.find(0, 2).value == 7.0);
     CHECK(b.model.find(0, 2).handles == CurveHandles::Free);
     CHECK(b.model.find(0, 2).out == doctest::Approx(-5.0).epsilon(0.05));
+}
+
+TEST_CASE("curves: a handle pressed and moved in one build while a value is typed keeps the value and the move") {
+    for (const bool flick : {false, true}) {  // let go in that build too
+        CAPTURE(flick);
+        Bench b;
+        b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 0}}, CurveSegment::Bezier);
+        Stage& s = b.start();
+        b.click(b.at("a:2"));
+        s.frame();
+        type_in(s, "c/fields/value-box/value", "7");
+        const Vec2 key = b.px(2, 1);
+        const Vec2 to = b.px(3.0, 2.0);
+        s.ui.feed(InputEvent::down(key.x + 40.0f * s.scale, key.y));
+        s.ui.feed(InputEvent::move(to.x, to.y));
+        if (flick) s.ui.feed(InputEvent::up(to.x, to.y));
+        for (int i = 0; i < 3; ++i) s.frame();
+        if (!flick) s.ui.feed(InputEvent::up(to.x, to.y));
+        for (int i = 0; i < 3; ++i) s.frame();
+        CHECK(b.model.find(0, 2).value == 7.0);
+        CHECK(b.model.find(0, 2).handles == CurveHandles::Free);
+        CHECK(b.model.find(0, 2).out == doctest::Approx(-5.0).epsilon(0.05));
+    }
 }
 
 TEST_CASE("curves: a mode clicked while a value is typed keeps both, each as its own edit") {

@@ -435,6 +435,8 @@ struct Pass {
             for (std::size_t k = a; k < b; ++k) {
                 const Item item = scratch.items[k];
                 line.min = std::max(line.min, min_height_at(item.node, item.size));
+                // One that does not shrink keeps the height of its content, and with it its line.
+                if (item.shrink == 0) line.min = std::max(line.min, height_at(item.node, item.size));
             }
             line.min = std::min(line.min, line.base);
             scratch.items.push_back(line);

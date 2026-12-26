@@ -127,6 +127,7 @@ void dialog_end(Ui& ui, const DialogProps& props, DialogResult& result) {
     bar.justify = Justify::End;
     bar.paddingX = Space::X8;
     bar.shrink = 0.0f;
+    bar.wrap = true;  // buttons keep their text: what does not fit beside the others goes to the next row
     ui.row("buttons", bar);
     const std::vector<const DialogButton*> order = ordered(props.buttons, mac);
     const DialogButton* start = enter ? primary : cancel_of(props);

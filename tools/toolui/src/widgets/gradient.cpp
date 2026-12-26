@@ -426,6 +426,7 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
     GradientEditorResult out;
     const std::string id = ui.child_id(key);
     State& s = ui.state_while_declared<State>(id);
+    if (ui.edit_retarget(id)) s = {};
     const bool held = s.known && (same(props.value, s.made) || same_in_bytes(props.value, s.made));
     if (Gradient value = held ? Gradient{} : finite(props.value); !held && (!s.known || !same(value, s.made))) {
         s.known = true;

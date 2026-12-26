@@ -199,6 +199,11 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
 - `doubleClicked` is the tab that was pressed twice (to pin it or give it the whole window, as the host likes).
 - With `detachable`, a tab dragged more than half the row's height out of the row is the host's: `draggedOut` names it
   and `dragSource` is the id to start a `Ui::start_drag` from, in that build.
+- With `menu`, the right button, Shift+F10 or the menu key on a tab is told in `menuAsked`, with `menuTarget`, the
+  id of its node: keep it and give it to `context_menu`. `places` lists the tabs on screen with their key, id and
+  rectangle (that of the last build).
+- With a `tabScope`, the ids are `<tabScope>/tab:<key>` instead of under the strip, so a tab moved to another row of the
+  same scope keeps the keyboard.
 - Only the tabs that fit are declared. The rest are in the menu at the end ("3 more"), and the chosen one is always on
   screen. When more than 50 do not fit, the menu gives way to a search field over them. A tab is never narrower than
   about half the name column: a long name is cut, and hovering shows it.
@@ -261,7 +266,9 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
   tall at any scale.
 - **Selection is by key** (`Selection`, kept by the caller or by the view): it stays when the model is filtered, sorted
   or read again. A click selects one; Cmd/Ctrl adds or removes one; Shift takes the range from the anchor; a click on
-  the empty space clears it. `multiple = false` keeps to one.
+  the empty space clears it. `multiple = false` keeps to one. Every row needs a key of its own: an error names one that
+  two rows have, both show and do what the key says (selected as one), and a press or the cursor stays on the row it was
+  put on.
 - **The keyboard**: Up, Down, the page keys, Home and End move (with Shift they select the range), Space adds or removes
   the row, Mod+A selects all, typing goes to the next row whose text starts with what was typed (the case of A to Z does
   not count), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,
@@ -280,6 +287,22 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
 - **Cost** follows what is on screen: a still view asks for no frame, and a build declares and asks the same of 1,000
   rows as of 1,000,000. What walks the model is done when it changes (the line of each row of mixed heights, the open
   nodes of a tree, a sort) or on an action (typing to find a row, a range or select all, fitting a column).
+- **What is slow once is made over several builds**, on the main thread, about 1.5 ms of each; `ListResult::settled`
+  is false meanwhile, and the view asks for the builds itself. The result is the same however it is cut.
+  - A **sort** of more than 8,192 rows: the order it had is shown until the new one is whole (the model's order the
+    first time), never a half-sorted list.
+  - A model that **changes meanwhile** does not start it again: what was being made is shown, nearly right, and the next
+    order (or list of a tree) starts from the model as it is then. One that never rests is never `settled`, and still
+    costs no more than a part in each build.
+  - A **tree** of more than 8,192 open nodes (with a filter, of nodes): the rows it had are shown until the new list
+    is whole, less those of nodes that left the model; the first time, its first rows, and more in each build.
+  - **Typing** to find a row looks at 20,000 rows a build, and goes on there if more is typed; a click or a key that
+    moves the cursor ends the search.
+  - A model that changes while its sort or tree is being made starts it again; after two such restarts in a row it
+    is made at once, so that one that changes at every build still gets its order.
+- **A range of 4,096 rows or more** is held by `Selection::keys` (a `KeySet`) as the list of its keys, not as a set:
+  `contains`, `size`, `insert`, `erase`, iteration and comparison answer as a `std::set` would, but iteration follows
+  the order the rows had, not that of the keys. Select all of 100,000 rows takes about 3 ms (a set took 19).
 
 A **tree** keeps what is open by key (`OpenKeys`; `flipped()` and `restore()` save it). Left closes a node or goes to
 its parent, Right opens it or goes to its first child. `filter` shows the nodes whose text holds it (the case of A to Z
@@ -484,13 +507,15 @@ Two to four numbers in a row.
 
 ### `tabs`
 
-A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}.
+A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}, a double press with {"doubleClick": id}, a menu or a drag out with {"menu" or "dragOut": id, "source": the tab's node}.
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
 | `tabs` | tabs | none | The tabs: an id each, or {"id", "name", "icon", "tooltip", "closable", "unsaved"}. |
 | `value` | string | none | The id of the chosen one; the first when not given. |
 | `reorderable` | bool | `false` | A drag or Shift and the arrows move them. |
+| `detachable` | bool | `false` | A tab dragged out of the row is told with "dragOut". |
+| `menu` | bool | `false` | A right click, Shift+F10 or the menu key on a tab is told with "menu". |
 
 ### `progress`
 

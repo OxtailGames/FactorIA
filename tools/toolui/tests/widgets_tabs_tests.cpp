@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/toolui/widgets/menus.h"
 #include "fa/toolui/widgets/tabs.h"
 #include "widgets_test_support.h"
 
@@ -543,4 +544,96 @@ TEST_CASE("toolui tabs: from data the chosen one that leaves hands over to its n
     CHECK_FALSE(s.has("t/strip/tab:a"));
     give(R"(["d", "e"])");
     CHECK(s.at("t").value == "d");
+}
+
+TEST_CASE("toolui tabs: a menu is asked for by the right button and by the keyboard, and each tab says where it is") {
+    Row r({"a", "b"});
+    r.props.menu = true;
+    std::vector<std::string> asked;
+    std::string target;
+    Stage s([&](Ui& ui) {
+        r.declare(ui);
+        if (!r.result.menuAsked.empty()) {
+            asked.push_back(r.result.menuAsked);
+            target = r.result.menuTarget;
+        }
+        if (target.empty()) return;
+        fa::toolui::context_menu(
+            ui, "menu", {.target = target, .name = literal_text("Tab"), .items = {{.label = "Close", .key = "x"}}});
+    });
+    settle(s);
+    REQUIRE(r.result.places.size() == 2);
+    CHECK(r.result.places[1].key == "b");
+    CHECK(r.result.places[1].id == "test/t/strip/tab:b");
+    CHECK(r.result.places[1].rect.x == s.at("t/strip/tab:b").rect.x);
+    CHECK(r.result.places[1].rect.w == s.at("t/strip/tab:b").rect.w);
+
+    const Vec2 b = middle(s, "t/strip/tab:b");
+    s.ui.feed(InputEvent::move(b.x, b.y));
+    s.ui.feed(InputEvent::down(b.x, b.y, 0.0, PointerButton::Secondary));
+    s.ui.feed(InputEvent::up(b.x, b.y, 0.0, PointerButton::Secondary));
+    s.frame();
+    s.frame();
+    CHECK(asked == std::vector<std::string>{"b"});
+    CHECK(target == "test/t/strip/tab:b");
+    CHECK(r.value == "a");  // asking for a menu chooses nothing
+    CHECK(s.has("menu"));
+
+    for (const bool menuKey : {false, true}) {
+        s.press(UiKey::Escape);
+        settle(s);
+        CHECK_FALSE(s.has("menu"));
+        asked.clear();
+        s.focus("t/strip/tab:a");
+        if (menuKey)
+            s.press(UiKey::Menu);
+        else
+            s.press(UiKey::F10, mods::kShift);
+        settle(s);
+        CHECK(asked == std::vector<std::string>{"a"});
+        CHECK(s.has("menu"));
+    }
+}
+
+TEST_CASE("toolui tabs: a tab shown by another row of the same scope keeps the keyboard") {
+    std::vector<TabItem> left{{.key = "a", .name = literal_text("a")}, {.key = "b", .name = literal_text("b")}};
+    std::vector<TabItem> right{{.key = "c", .name = literal_text("c")}};
+    Stage s([&](Ui& ui) {
+        tabs(ui, "left", {.name = literal_text("Left"), .tabs = left, .value = "a", .tabScope = "test/panels"});
+        tabs(ui, "right", {.name = literal_text("Right"), .tabs = right, .value = "c", .tabScope = "test/panels"});
+    });
+    settle(s);
+    s.ui.set_focus("test/panels/tab:b");
+    s.frame();
+    REQUIRE(s.ui.focus() == "test/panels/tab:b");
+    right.push_back(left.back());
+    left.pop_back();
+    s.ui.invalidate();
+    settle(s);
+    CHECK(s.ui.focus() == "test/panels/tab:b");
+    CHECK(s.ui.errors().empty());
+    const Vec2 moved = middle(s, "panels/tab:b"), first = middle(s, "panels/tab:c");
+    CHECK(moved.x > first.x);
+}
+
+TEST_CASE("toolui tabs: from data a double press, a menu and a drag out are told") {
+    const Json tree = Json::parse(R"({"id": "t", "kind": "tabs", "name": "Panels",
+                                      "props": {"tabs": ["a", "b"], "menu": true, "detachable": true}})");
+    Stage s([&](Ui& ui) { build_from_data(ui, tree); });
+    settle(s);
+    s.click_on("t/strip/tab:b");
+    s.click_on("t/strip/tab:b");
+    const Vec2 b = middle(s, "t/strip/tab:b");
+    s.ui.feed(InputEvent::down(b.x, b.y, 20.0, PointerButton::Secondary));
+    s.ui.feed(InputEvent::up(b.x, b.y, 20.0, PointerButton::Secondary));
+    s.frame();
+    settle(s);
+    s.drag(middle(s, "t/strip/tab:a"), {b.x, b.y + 200.0f});
+    std::string told;
+    for (const UiEvent& event : s.ui.take_events())
+        if (event.event == "choose") told += event.value.dump() + "\n";
+    CHECK(told == "\"b\"\n"
+                  "{\"doubleClick\":\"b\"}\n"
+                  "{\"menu\":\"b\",\"source\":\"test/t/strip/tab:b\"}\n"
+                  "{\"dragOut\":\"a\",\"source\":\"test/t/strip/tab:a\"}\n");
 }

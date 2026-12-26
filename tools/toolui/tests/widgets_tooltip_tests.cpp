@@ -1,6 +1,7 @@
 #include <string>
 
 #include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/layout.h"
 #include "fa/toolui/widgets/menus.h"
 #include "widgets_test_support.h"
 
@@ -307,4 +308,19 @@ TEST_CASE("tooltip: of an item of a submenu, and of a row of a drop-down inside 
     CHECK(stage.at("tooltip/why").text == "Needs a graphics card.");
     CHECK(stage.at("tooltip").order > stage.at(row).order);
     CHECK(stage.ui.errors().empty());
+}
+
+TEST_CASE("tooltip: a scroll area the keyboard cannot be on still says its tooltip") {
+    Stage s([](Ui& ui) {
+        scroll_area(ui, "log", {.name = literal_text("Log"), .tooltip = literal_text("What the game said.")},
+                    [&] { button(ui, "b", {.name = literal_text("Clear")}); });
+        tooltip_layer(ui);
+    });
+    const Rect area = s.at("log").rect;
+    s.ui.feed(InputEvent::move(area.x + area.w * 0.5f, area.y + area.h - 4.0f, s.ui.now()));
+    s.frame();
+    s.ui.next_frame(s.ui.now() + 2.0, {s.width, s.height, s.scale});
+    s.frame();
+    s.frame();
+    CHECK(s.has("tooltip"));
 }

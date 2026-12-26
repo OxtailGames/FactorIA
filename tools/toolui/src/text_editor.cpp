@@ -501,15 +501,17 @@ std::string TextEditor::with_line_ends(std::string_view text) const {
     const std::string_view end = buffer_.newline();
     std::string out;
     out.reserve(text.size());
-    for (std::size_t i = 0; i < text.size(); ++i) {
-        if (text[i] != '\r' && text[i] != '\n') {
-            out += text[i];
-            continue;
-        }
-        if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
+    // What is between two line ends is appended whole: a paste of megabytes waits for this.
+    std::size_t from = 0, lf = text.find('\n'), cr = text.find('\r');
+    while (true) {
+        if (lf < from) lf = text.find('\n', from);
+        if (cr < from) cr = text.find('\r', from);
+        const std::size_t at = std::min(lf, cr);
+        out += text.substr(from, at == std::string_view::npos ? at : at - from);
+        if (at == std::string_view::npos) return out;
+        from = at + (at == cr && at + 1 < text.size() && text[at + 1] == '\n' ? 2 : 1);
         out += end;
     }
-    return out;
 }
 
 std::string TextEditor::indent_unit() const {

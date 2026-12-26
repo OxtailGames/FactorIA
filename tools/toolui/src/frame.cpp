@@ -67,6 +67,7 @@ bool Ui::caret_visible() const {
 FrameNeed Ui::next_frame(double now, const DrawSize& frame) {
     InputState& io = *io_;
     if (std::isfinite(now) && now > io.now) io.now = now;
+    finger_held();
     FrameNeed need;
     const bool resized =
         frame.width != io.frame.width || frame.height != io.frame.height || frame.scale != io.frame.scale;

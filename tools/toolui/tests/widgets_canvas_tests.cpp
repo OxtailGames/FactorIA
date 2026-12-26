@@ -243,6 +243,70 @@ TEST_CASE("canvas: the index finds what a full search finds, looking at a part o
     CHECK(none.empty());
 }
 
+TEST_CASE("canvas: the index is built again when what moved has left its groups large") {
+    std::vector<CanvasRect> rects;
+    std::uint32_t seed = 11;
+    const auto next = [&seed](std::uint32_t most) {
+        seed = seed * 1103515245u + 12345u;
+        return double((seed >> 8) % most);
+    };
+    for (int i = 0; i < 4000; ++i) rects.push_back({next(10000), next(10000), 1 + next(80), 1 + next(80)});
+    canvasui::BoxIndex index;
+    index.build(rects);
+    const auto moved_all = [&](std::uint32_t items) {  // each of the first `items` somewhere else
+        for (std::uint32_t i = 0; i < items; ++i) {
+            rects[i].x = next(10000);
+            rects[i].y = next(10000);
+            index.set(i, rects[i]);
+        }
+        index.refit();
+    };
+    const auto same_as_searched = [&] {
+        for (int k = 0; k < 20; ++k) {
+            const CanvasRect area{next(10000), next(10000), next(700), next(700)};
+            std::vector<std::uint32_t> found, all;
+            index.query(area, found);
+            for (std::uint32_t i = 0; i < rects.size(); ++i)
+                if (rects[i].overlaps(area)) all.push_back(i);
+            CHECK(found == all);
+            CHECK(index.looked() < 1000);
+        }
+    };
+    for (int round = 0; round < 3; ++round) {
+        moved_all(4000);
+        same_as_searched();
+    }
+}
+
+TEST_CASE("canvas: the index is built again when what moved has left its groups large") {
+    std::vector<CanvasRect> rects;
+    std::uint32_t seed = 11;
+    const auto next = [&seed](std::uint32_t most) {
+        seed = seed * 1103515245u + 12345u;
+        return double((seed >> 8) % most);
+    };
+    for (int i = 0; i < 4000; ++i) rects.push_back({next(10000), next(10000), 1 + next(80), 1 + next(80)});
+    canvasui::BoxIndex index;
+    index.build(rects);
+    for (int round = 0; round < 3; ++round) {
+        for (std::uint32_t i = 0; i < rects.size(); ++i) {  // each somewhere else
+            rects[i].x = next(10000);
+            rects[i].y = next(10000);
+            index.set(i, rects[i]);
+        }
+        index.refit();
+        for (int k = 0; k < 20; ++k) {
+            const CanvasRect area{next(10000), next(10000), next(700), next(700)};
+            std::vector<std::uint32_t> found, all;
+            index.query(area, found);
+            for (std::uint32_t i = 0; i < rects.size(); ++i)
+                if (rects[i].overlaps(area)) all.push_back(i);
+            CHECK(found == all);
+            CHECK(index.looked() < 1000);
+        }
+    }
+}
+
 TEST_CASE("canvas: what is off screen costs nothing, and a still canvas asks for no frame") {
     Board few(grid_model(20, 20));
     Board many(grid_model(100, 100));

@@ -117,6 +117,7 @@ tooltip_layer(ui);
   (`danger`) is not pressed by Enter.
 - The button Enter presses is the one in the accent style, and no other button of the dialog is.
 - The main button is last on macOS and first elsewhere.
+- Buttons keep their text: the ones that do not fit beside the others go to the next row, in the same order.
 - The keyboard starts on the first field (a button or a link of the `body` is none), else on the main button, else on
   the way out; never on a destructive button while there is another place, and on the panel when every button is one. It
   cannot leave the dialog, and goes back where it was when it closes. From a menu item, that is where it was before the

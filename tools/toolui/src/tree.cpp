@@ -101,6 +101,7 @@ void Ui::begin(const DrawSize& frame, const Theme& theme) {
     entries_.clear();
     paint_.clear();
     stack_.clear();
+    targetsUsed_ = 0;
     errors_.clear();
     errorCount_ = 0;
     textBytes_ = 0;
@@ -442,6 +443,30 @@ void Ui::close() {
         return;
     }
     stack_.pop_back();
+    while (targetsUsed_ && targets_[targetsUsed_ - 1].first > stack_.size()) --targetsUsed_;
+}
+
+void Ui::edit_target(std::string_view target) {
+    if (!building_) return;
+    target = target.substr(0, kMaxIdBytes);
+    if (!targetsUsed_ || targets_[targetsUsed_ - 1].first < stack_.size()) {
+        if (targetsUsed_ == targets_.size()) targets_.emplace_back();
+        targets_[targetsUsed_++].first = stack_.size();
+    }
+    targets_[targetsUsed_ - 1].second.assign(target);
+}
+
+bool Ui::edit_retarget(std::string_view id) {
+    const std::string_view now = edit_target();
+    const auto found = retained_.find(id);
+    if (found == retained_.end() || !found->second.declared) {  // new: nothing was done in it
+        if (!now.empty()) touch(id).target.assign(now);
+        return false;
+    }
+    if (found->second.target == now) return false;
+    found->second.target.assign(now);
+    retarget_input(id);
+    return true;
 }
 
 NodeIndex Ui::open_rooted(std::string_view scope, std::string_view key, const NodeDesc& desc) {

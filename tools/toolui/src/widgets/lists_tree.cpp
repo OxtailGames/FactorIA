@@ -2,6 +2,7 @@
 // made again only when the tree, what is open or the filter changes.
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -40,17 +41,74 @@ bool holds(std::string_view text, std::string_view what) {
     return it != text.end() || what.empty();
 }
 
-// The rows a tree shows.
+// A node of the list of them.
+struct TreeRow {
+    std::string key;
+    int depth = 0;
+    bool children = false, open = false;
+};
+
+// Every node in the order of the tree, each once: a key met again (a loop in the model) is left out. It can stop after
+// any node and go on later; of a model that changed since, after recount().
+class TreeWalk {
+public:
+    explicit TreeWalk(const TreeModel& model) : model_(&model) { push({}, 0, kMaxTreeRows); }
+
+    // `once` takes a key and says whether it is new. `enter` takes a new node, how deep it is and the number (in the
+    // order walked) of its parent, and says whether its children are walked. True: the walk is over.
+    template <class Once, class Enter>
+    bool step(Slice& slice, Once&& once, Enter&& enter) {
+        while (!stack_.empty() && at_ < kMaxTreeRows) {
+            Frame& top = stack_.back();
+            if (top.next >= top.count) {
+                stack_.pop_back();
+                continue;
+            }
+            std::string key = model_->child(top.of, top.next++);
+            const int depth = top.depth;
+            const std::size_t parent = top.parent;
+            if (!key.empty() && once(key)) {
+                if (enter(key, depth, parent) && depth < kMaxTreeDepth) push(std::move(key), depth + 1, at_);
+                ++at_;
+            }
+            if (!slice.more()) return false;
+        }
+        return true;
+    }
+
+    // The model changed: the nodes that left it are not asked about, and what is walked may lack some of the new ones.
+    void recount() {
+        for (Frame& frame : stack_)
+            frame.count = !frame.of.empty() && !model_->parent(frame.of)
+                              ? 0
+                              : std::min(model_->child_count(frame.of), kMaxTreeRows);
+    }
+
+private:
+    struct Frame {
+        std::string of;
+        std::size_t next = 0, count = 0;
+        int depth = 0;
+        std::size_t parent = 0;
+    };
+    void push(std::string of, int depth, std::size_t parent) {
+        const std::size_t n = std::min(model_->child_count(of), kMaxTreeRows);
+        if (n > 0) stack_.push_back({std::move(of), 0, n, depth, parent});
+    }
+    const TreeModel* model_;
+    std::vector<Frame> stack_;
+    std::size_t at_ = 0;
+};
+
+// The rows a tree shows. The list of a large one is made over several builds: the rows it had are shown until then (the
+// first ones, when it had none), and are replaced whole.
 class TreeRows : public ListModel {
 public:
-    struct Row {
-        std::string key;
-        int depth = 0;
-        bool children = false, open = false;
-    };
+    using Row = TreeRow;
+    using Index = std::unordered_map<std::string, std::size_t>;
     const TreeModel* model = nullptr;
     std::vector<Row> rows;
-    std::unordered_map<std::string, std::size_t> index;
+    Index index;
     std::uint64_t built = 0;
 
     std::size_t count() const override { return rows.size(); }
@@ -59,74 +117,138 @@ public:
         const auto it = index.find(std::string(k));
         return it == index.end() ? std::nullopt : std::optional<std::size_t>(it->second);
     }
-    std::string text(std::size_t i) const override { return model->text(rows[i].key); }
-    std::optional<Icon> icon(std::size_t i) const override { return model->icon(rows[i].key); }
-    bool can_rename(std::size_t i) const override { return model->can_rename(rows[i].key); }
+    // While the old rows are shown, one of a node that left the model is not asked about.
+    bool gone(std::size_t i) const { return shows_old() && !model->parent(rows[i].key); }
+    std::string text(std::size_t i) const override { return gone(i) ? std::string() : model->text(rows[i].key); }
+    std::optional<Icon> icon(std::size_t i) const override { return gone(i) ? std::nullopt : model->icon(rows[i].key); }
+    bool can_rename(std::size_t i) const override { return !gone(i) && model->can_rename(rows[i].key); }
     std::uint64_t revision() const override { return built; }
 
-    // Every node in the order of the tree, each once: a key met again (a loop in the model) is left out. `enter` says
-    // whether the children of a node are walked.
+    // The whole walk at once, for what asks about one node.
     template <class Enter>
     void walk(Enter&& enter) const {
-        struct Pending {
-            std::string key;
-            int depth;
-            std::size_t parent;
-        };
-        std::vector<Pending> stack;
         std::unordered_set<std::string> seen;
-        const auto push = [&](std::string_view of, int depth, std::size_t parent) {
-            const std::size_t n = std::min(model->child_count(of), kMaxTreeRows);
-            for (std::size_t i = n; i-- > 0;) stack.push_back({model->child(of, i), depth, parent});
-        };
-        push("", 0, kMaxTreeRows);
-        std::size_t at = 0;
-        while (!stack.empty() && at < kMaxTreeRows) {
-            Pending next = std::move(stack.back());
-            stack.pop_back();
-            if (next.key.empty() || !seen.insert(next.key).second) continue;
-            if (enter(next.key, next.depth, next.parent) && next.depth < kMaxTreeDepth)
-                push(next.key, next.depth + 1, at);
-            ++at;
+        Slice all = Slice::whole();
+        TreeWalk(*model).step(all, [&](const std::string& key) { return seen.insert(key).second; }, enter);
+    }
+
+    bool building() const { return job_ != nullptr; }
+    bool shows_old() const { return job_ && (!job_->first || job_->stale); }
+
+    // Starts the list again. `another`: what there is now is of another model and is not shown meanwhile.
+    void start(const OpenKeys& open, bool startOpen, const std::string& filter, bool another) {
+        job_.reset();
+        if (another || !model) {
+            rows.clear();
+            index.clear();
+            ++built;
+        }
+        if (!model) return;
+        job_ = std::make_unique<Job>(*model);
+        job_->open = &open;
+        job_->startOpen = startOpen;
+        job_->filter = filter;
+        job_->first = rows.empty() && filter.empty();  // shown as it grows
+        if (!job_->first && filter.empty()) {
+            job_->rows.reserve(rows.size());
+            job_->index.reserve(rows.size());
         }
     }
 
-    void build(const OpenKeys& open, bool startOpen, const std::string& filter) {
-        rows.clear();
-        index.clear();
+    // The model, or what is open, changed while the list is being made: that goes on, or one that keeps changing would
+    // never be read. The next one starts when this is shown.
+    void model_changed() {
+        job_->walk.recount();
+        job_->stale = true;
+    }
+
+    // Goes on with the list. True: the rows shown changed.
+    bool step(Slice& slice) {
+        if (!job_) return false;
+        Job& job = *job_;
+        std::vector<Row>& into = job.first ? rows : job.rows;
+        Index& at = job.first ? index : job.index;
+        const bool done = job.filter.empty() ? step_open(job, slice, into, at) : step_filtered(job, slice, into, at);
+        if (!done) {
+            if (!job.first) return false;
+            ++built;
+            return true;
+        }
+        if (!job.first) {
+            rows.swap(job.rows);
+            index.swap(job.index);
+        }
+        if (const std::unique_ptr<Job> was = std::move(job_); was->stale)
+            start(*was->open, was->startOpen, was->filter, false);
         ++built;
-        if (!model) return;
-        if (filter.empty()) {
-            walk([&](const std::string& key, int depth, std::size_t) {
+        return true;
+    }
+
+private:
+    struct Job {
+        explicit Job(const TreeModel& model) : walk(model) {}
+        TreeWalk walk;
+        const OpenKeys* open = nullptr;
+        bool startOpen = false, first = false, walked = false;
+        bool stale = false;  // the model changed meanwhile
+        std::string filter;
+        std::vector<Row> rows;  // the new list, while the old one is shown
+        Index index;
+        // With a filter: every node, which parent it has and whether it stays.
+        std::unordered_set<std::string> seen;
+        std::vector<Row> all;
+        std::vector<std::size_t> parents;
+        std::vector<char> kept;
+        std::size_t up = 0, down = 0;  // parents marked from the end; nodes taken from the start
+    };
+
+    // The open nodes: the index is also what has been met.
+    bool step_open(Job& job, Slice& slice, std::vector<Row>& into, Index& at) const {
+        return job.walk.step(
+            slice, [&](const std::string& key) { return at.emplace(key, into.size()).second; },
+            [&](const std::string& key, int depth, std::size_t) {
                 const bool children = model->child_count(key) > 0;
-                const bool isOpen = children && depth < kMaxTreeDepth && open.open(key, startOpen);
-                rows.push_back({key, depth, children, isOpen});
+                const bool isOpen = children && depth < kMaxTreeDepth && job.open->open(key, job.startOpen);
+                into.push_back({key, depth, children, isOpen});
                 return isOpen;
             });
-        } else {
-            // What matches and the parents of what matches, all opened.
-            std::vector<Row> all;
-            std::vector<std::size_t> parents;
-            std::vector<char> kept;
-            walk([&](const std::string& key, int depth, std::size_t parent) {
-                all.push_back({key, depth, false, false});
-                parents.push_back(parent);
-                kept.push_back(holds(model->text(key), filter) ? 1 : 0);
-                return true;
-            });
-            for (std::size_t i = all.size(); i-- > 0;) {
-                const std::size_t p = parents[i];
-                if (kept[i] && p < all.size()) {
-                    kept[p] = 1;
-                    all[p].children = all[p].open = true;
-                }
-            }
-            for (std::size_t i = 0; i < all.size(); ++i)
-                if (kept[i]) rows.push_back(std::move(all[i]));
-        }
-        index.reserve(rows.size());
-        for (std::size_t i = 0; i < rows.size(); ++i) index.emplace(rows[i].key, i);
     }
+
+    // What matches and the parents of what matches, all opened.
+    bool step_filtered(Job& job, Slice& slice, std::vector<Row>& into, Index& at) const {
+        if (!job.walked) {
+            if (!job.walk.step(
+                    slice, [&](const std::string& key) { return job.seen.insert(key).second; },
+                    [&](const std::string& key, int depth, std::size_t parent) {
+                        job.all.push_back({key, depth, false, false});
+                        job.parents.push_back(parent);
+                        job.kept.push_back(holds(model->text(key), job.filter) ? 1 : 0);
+                        return true;
+                    }))
+                return false;
+            job.walked = true;
+            job.up = job.all.size();
+        }
+        while (job.up > 0) {
+            const std::size_t i = --job.up, p = job.parents[i];
+            if (job.kept[i] && p < job.all.size()) {
+                job.kept[p] = 1;
+                job.all[p].children = job.all[p].open = true;
+            }
+            if (!slice.more()) return false;
+        }
+        while (job.down < job.all.size()) {
+            const std::size_t i = job.down++;
+            if (job.kept[i]) {
+                at.emplace(job.all[i].key, into.size());
+                into.push_back(std::move(job.all[i]));
+            }
+            if (!slice.more()) return false;
+        }
+        return true;
+    }
+
+    std::unique_ptr<Job> job_;
 };
 
 // Kept by the tree's id.
@@ -151,26 +273,40 @@ public:
         rebuild();
     }
 
-    // False: nothing changed.
+    // False: the rows are as they were.
     bool rebuild() {
         const std::uint64_t revision = props_.model ? props_.model->revision() : 0;
-        if (tree_.built && tree_.rows.model == props_.model && tree_.modelRevision == revision &&
-            tree_.open == &open_ && tree_.openRevision == open_.revision() && tree_.startOpen == props_.startOpen &&
-            tree_.filter == props_.filter)
-            return false;
-        tree_.rows.model = props_.model;
-        tree_.modelRevision = revision;
-        tree_.open = &open_;
-        tree_.openRevision = open_.revision();
-        tree_.startOpen = props_.startOpen;
-        tree_.filter = props_.filter;
-        tree_.built = true;
-        tree_.rows.build(open_, props_.startOpen, props_.filter);
-        return true;
+        const std::uint64_t was = tree_.rows.built;
+        const bool same = tree_.built && tree_.rows.model == props_.model && tree_.open == &open_ &&
+                          tree_.startOpen == props_.startOpen && tree_.filter == props_.filter;
+        const bool changed = tree_.modelRevision != revision || tree_.openRevision != open_.revision();
+        if (same && changed && tree_.rows.building()) {
+            tree_.modelRevision = revision;
+            tree_.openRevision = open_.revision();
+            tree_.rows.model_changed();
+        } else if (!same || changed) {
+            const bool another = !tree_.built || tree_.rows.model != props_.model;
+            tree_.rows.model = props_.model;
+            tree_.modelRevision = revision;
+            tree_.open = &open_;
+            tree_.openRevision = open_.revision();
+            tree_.startOpen = props_.startOpen;
+            tree_.filter = props_.filter;
+            tree_.built = true;
+            tree_.rows.start(open_, props_.startOpen, props_.filter, another);
+        }
+        if (tree_.rows.building() && !stepped_) {  // one part of a long walk in each build
+            stepped_ = true;
+            Slice slice(kSyncNodes);
+            tree_.rows.step(slice);
+        }
+        return tree_.rows.built != was;
     }
 
 private:
     bool refresh() override { return rebuild(); }
+    bool settled() const override { return !tree_.rows.building(); }
+    bool stale() const override { return tree_.rows.shows_old(); }
 
     // A tree has no count of its nodes: its revision() says it.
     Stamp source_stamp() const override { return {0, props_.model ? props_.model->revision() : 0}; }
@@ -361,6 +497,7 @@ private:
     TreeState& tree_;
     const TreeProps& props_;
     OpenKeys& open_;
+    bool stepped_ = false;  // this build has done its part of a long walk
 };
 
 }  // namespace
