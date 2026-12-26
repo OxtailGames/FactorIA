@@ -31,6 +31,13 @@ float finite_px(double v) {
 
 float clean_scale(float scale) { return std::isfinite(scale) && scale > 0.0f ? scale : 1.0f; }
 
+// The box of the group of `boxes` that begins at `from`.
+CanvasRect group_box(const std::vector<CanvasRect>& boxes, std::size_t from) {
+    CanvasRect box = boxes[from];
+    for (std::size_t k = from + 1; k < std::min(boxes.size(), from + kGroup); ++k) box = box.united(boxes[k]);
+    return box;
+}
+
 }  // namespace
 
 // ---- Maths -----------------------------------------------------------------------------------------------------------
@@ -384,6 +391,9 @@ void BoxIndex::clear() {
     leaves_.clear();
     order_.clear();
     levels_.clear();
+    slot_.clear();
+    dirty_.clear();
+    marked_.clear();
 }
 
 void BoxIndex::build(std::span<const CanvasRect> rects) {
@@ -413,15 +423,72 @@ void BoxIndex::build(std::span<const CanvasRect> rects) {
     while (under->size() > kGroup) {
         Level level;
         level.boxes.reserve((under->size() + kGroup - 1) / kGroup);
-        for (std::size_t from = 0; from < under->size(); from += kGroup) {
-            CanvasRect box = (*under)[from];
-            for (std::size_t k = from + 1; k < std::min(under->size(), from + kGroup); ++k)
-                box = box.united((*under)[k]);
-            level.boxes.push_back(box);
-        }
+        for (std::size_t from = 0; from < under->size(); from += kGroup)
+            level.boxes.push_back(group_box(*under, from));
         levels_.push_back(std::move(level));
         under = &levels_.back().boxes;
     }
+}
+
+bool match_keys(std::set<std::string, std::less<>>& have, const std::set<std::string, std::less<>>& want) {
+    bool changed = false;
+    auto a = have.begin();
+    auto b = want.begin();
+    while (a != have.end() && b != want.end()) {
+        const int order = a->compare(*b);
+        if (order < 0) {
+            a = have.erase(a);
+            changed = true;
+        } else if (order > 0) {
+            have.insert(a, *b++);
+            changed = true;
+        } else {
+            ++a, ++b;
+        }
+    }
+    changed = changed || a != have.end() || b != want.end();
+    have.erase(a, have.end());
+    for (; b != want.end(); ++b) have.insert(have.end(), *b);
+    return changed;
+}
+
+void BoxIndex::set(std::uint32_t i, const CanvasRect& r) {
+    if (i >= order_.size()) return;
+    if (slot_.empty()) {
+        slot_.resize(order_.size());
+        for (std::size_t k = 0; k < order_.size(); ++k) slot_[order_[k]] = std::uint32_t(k);
+    }
+    leaves_[slot_[i]] = r;
+    if (levels_.empty()) return;
+    const std::uint32_t group = slot_[i] / std::uint32_t(kGroup);
+    if (marked_.empty()) marked_.resize(levels_.front().boxes.size(), 0);
+    if (!marked_[group]) marked_[group] = 1, dirty_.push_back(group);
+}
+
+void BoxIndex::refit() {
+    for (std::size_t l = 0; l < levels_.size() && !dirty_.empty(); ++l) {
+        const std::vector<CanvasRect>& under = l == 0 ? leaves_ : levels_[l - 1].boxes;
+        for (const std::uint32_t group : dirty_) {
+            levels_[l].boxes[group] = group_box(under, group * kGroup);
+            marked_[group] = 0;
+        }
+        if (l + 1 == levels_.size()) {
+            dirty_.clear();
+            break;
+        }
+        std::size_t kept = 0;
+        for (const std::uint32_t group : dirty_) {
+            const std::uint32_t above = group / std::uint32_t(kGroup);
+            if (!marked_[above]) marked_[above] = 1, dirty_[kept++] = above;
+        }
+        dirty_.resize(kept);
+    }
+}
+
+std::optional<CanvasRect> BoxIndex::bounds() const {
+    std::optional<CanvasRect> out;
+    for (const CanvasRect& r : levels_.empty() ? leaves_ : levels_.back().boxes) out = out ? out->united(r) : r;
+    return out;
 }
 
 void BoxIndex::query(const CanvasRect& area, std::vector<std::uint32_t>& out) const {

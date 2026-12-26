@@ -67,20 +67,46 @@ public:
     virtual GraphLink link(std::size_t) const { return {}; }
     virtual std::size_t group_count() const { return 0; }
     virtual GraphGroup group(std::size_t) const { return {}; }
-    // Changes whenever anything above does: the widget reads the graph again only then.
+    // Changes whenever anything above does: the widget reads the graph again only then. A change of places alone may
+    // be told by moves() instead.
     virtual std::uint64_t revision() const = 0;
+    // Another value when some nodes or groups are elsewhere and nothing else is other: the widget then reads their
+    // places again, so that a host that moves them while they are dragged pays for what it moved.
+    virtual std::uint64_t moves() const { return 0; }
+    // Appends the nodes and groups that moved since moves() was `since` (one may be there twice). False: it cannot say,
+    // and every place is read again.
+    virtual bool moved_since(std::uint64_t, std::vector<std::uint32_t>& /*nodes*/,
+                             std::vector<std::uint32_t>& /*groups*/) const {
+        return false;
+    }
+    // What is read after a move. Give them when node() and group() copy a lot.
+    virtual CanvasPoint node_at(std::size_t i) const { return node(i).at; }
+    virtual CanvasRect group_rect(std::size_t i) const { return group(i).rect; }
     // Why this output cannot feed that input, a text key or literal, or nothing when it can. Asked after the built-in
     // rules (a different node, matching types, not linked already).
     virtual std::optional<Text> refuses(const GraphPort&, const GraphPort&) const { return std::nullopt; }
 };
 
-// A graph held in vectors, for a host that has nothing better. Call changed() after touching them.
+// A graph held in vectors, for a host that has nothing better. Call changed() after touching them, or moved_node() and
+// moved_group() for a place alone.
 class VectorGraphModel : public GraphModel {
 public:
     std::vector<GraphNode> nodes;
     std::vector<GraphLink> links;
     std::vector<GraphGroup> groups;
     void changed() { ++revision_; }
+    void moved_node(std::size_t i) { log_.add(2 * i, nodes.size() + groups.size()); }
+    void moved_group(std::size_t i) { log_.add(2 * i + 1, nodes.size() + groups.size()); }
+    std::uint64_t moves() const override { return log_.count(); }
+    bool moved_since(std::uint64_t since, std::vector<std::uint32_t>& movedNodes,
+                     std::vector<std::uint32_t>& movedGroups) const override {
+        std::vector<std::uint32_t> entries;
+        if (!log_.since(since, entries)) return false;
+        for (const std::uint32_t e : entries) (e % 2 ? movedGroups : movedNodes).push_back(e / 2);
+        return true;
+    }
+    CanvasPoint node_at(std::size_t i) const override { return nodes[i].at; }
+    CanvasRect group_rect(std::size_t i) const override { return groups[i].rect; }
     std::size_t node_count() const override { return nodes.size(); }
     GraphNode node(std::size_t i) const override { return nodes[i]; }
     std::size_t link_count() const override { return links.size(); }
@@ -91,6 +117,7 @@ public:
 
 private:
     std::uint64_t revision_ = 1;
+    MoveLog log_;
 };
 
 // How tall a node is drawn: its title, a row for each socket of its longer side and its widgets.

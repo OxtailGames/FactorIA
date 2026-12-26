@@ -82,6 +82,7 @@ public:
     double moveSeconds = 0.0;
     int moveTracks = 0;
     std::optional<std::pair<std::string, Text>> refusal;  // of where the move is: the clip and why
+    bool asked = false;                                   // of these items, rows and model
     std::optional<Trim> trim;
     bool trimOver = false;
     bool scrubbing = false;
@@ -94,6 +95,7 @@ public:
         revision_ = m ? m->revision() : 0;
         data = read(m);
         ++generation_;
+        asked = false;
         movingItems.clear();
         for (const std::string& k : movingKeys)
             if (const auto i = data->find(k)) movingItems.push_back(*i);
@@ -168,9 +170,14 @@ public:
                           std::optional<double>& guide) {
         if (items.empty()) return {};
         moving = true;
-        movingItems.assign(items.begin(), items.end());
-        movingKeys.clear();
-        for (const std::uint32_t i : items) movingKeys.push_back(data->clips[i].clip.key);
+        // (The keys are copied when what is moved changes, not at every movement of the pointer.)
+        if (movingKeys.size() != items.size() || !std::equal(items.begin(), items.end(), movingItems.begin(),
+                                                            movingItems.end())) {
+            movingItems.assign(items.begin(), items.end());
+            movingKeys.clear();
+            for (const std::uint32_t i : items) movingKeys.push_back(data->clips[i].clip.key);
+            asked = false;
+        }
         double seconds = delta.x;
         if (!free) {
             // Either end of what is moved may land on something; the nearer wins. Else its start lands on a frame.
@@ -192,7 +199,10 @@ public:
         int tracks = int(
             std::clamp(std::round(delta.y / kTimelineRow), -double(kMaxTimelineTracks), double(kMaxTimelineTracks)));
         settle(seconds, tracks, from.x, top, bottom);
-        if (tracks != moveTracks || !refusal) refusal = refused(movingItems, tracks);
+        if (!asked || tracks != moveTracks) {
+            refusal = refused(movingItems, tracks);
+            asked = true;
+        }
         moveSeconds = seconds;
         moveTracks = tracks;
         return {seconds, double(tracks) * kTimelineRow};
@@ -205,6 +215,7 @@ public:
         moveSeconds = 0.0;
         moveTracks = 0;
         refusal.reset();
+        asked = false;
     }
 
     void seek(double time, bool land) {

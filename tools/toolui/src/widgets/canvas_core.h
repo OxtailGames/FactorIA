@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,6 +27,10 @@ public:
     // Appends the indices of those that overlap `area`, in rising order.
     void query(const CanvasRect& area, std::vector<std::uint32_t>& out) const;
     void clear();
+    // The rect of item `i` is another one; refit() once they are all said. The groups stay as they were built.
+    void set(std::uint32_t i, const CanvasRect& r);
+    void refit();
+    std::optional<CanvasRect> bounds() const;  // of all of them
     // The boxes the last query compared: what a test counts.
     std::size_t looked() const { return looked_; }
 
@@ -36,8 +41,14 @@ private:
     std::vector<CanvasRect> leaves_;
     std::vector<std::uint32_t> order_;  // leaves_[k] is the rectangle order_[k]
     std::vector<Level> levels_;
+    std::vector<std::uint32_t> slot_;   // of item i in leaves_, made at the first set()
+    std::vector<std::uint32_t> dirty_;  // the groups of the first level that a set() touched
+    std::vector<std::uint8_t> marked_;  // which those are
     mutable std::size_t looked_ = 0;
 };
+
+// Makes `have` hold what `want` holds, allocating only for what differs. True: it held something else.
+bool match_keys(std::set<std::string, std::less<>>& have, const std::set<std::string, std::less<>>& want);
 
 // How a view is moved by the pointer and the keyboard.
 struct Navigation {

@@ -26,6 +26,7 @@ constexpr float kLinkReach = 5.0f;    // and around a link
 constexpr double kBodyZoom = 0.6;     // below it the widgets of a node are not declared
 constexpr float kMapWidth = 160.0f, kMapHeight = 110.0f, kMapMargin = 8.0f;
 constexpr std::size_t kMaxTargets = 4096;  // that the keyboard cycles through
+constexpr std::size_t kMapBoxes = 1000;    // past it the minimap shows cells, not nodes
 constexpr std::string_view kGroupKey = "group:";
 
 // ---- Geometry --------------------------------------------------------------------------------------------------------
@@ -154,7 +155,7 @@ void cap(std::vector<GraphSocket>& sockets) {
     if (sockets.size() > kMaxGraphSockets) sockets.resize(kMaxGraphSockets);
 }
 
-std::shared_ptr<const Graph> read(const GraphModel& model) {
+std::shared_ptr<Graph> read(const GraphModel& model) {
     auto graph = std::make_shared<Graph>();
     const std::size_t nodes = std::min(model.node_count(), kMaxGraphNodes);
     graph->nodes.reserve(nodes);
@@ -202,6 +203,48 @@ std::shared_ptr<const Graph> read(const GraphModel& model) {
     return graph;
 }
 
+// Reads again where the nodes and groups that moved are, and puts them there. Appends what is another one, as items of
+// the canvas (groups first); returns how many places were read.
+std::size_t replace(const GraphModel& model, std::uint64_t since, Graph& graph, std::vector<std::uint32_t>& items) {
+    std::vector<std::uint32_t> nodes, groups;
+    if (!model.moved_since(since, nodes, groups)) {
+        nodes.resize(graph.nodes.size());
+        groups.resize(graph.groups.size());
+        std::iota(nodes.begin(), nodes.end(), 0u);
+        std::iota(groups.begin(), groups.end(), 0u);
+    }
+    const auto first = std::uint32_t(graph.groups.size());
+    std::vector<std::uint32_t> wires;
+    std::vector<std::uint8_t> listed(graph.wires.size(), 0);
+    for (const std::uint32_t i : nodes) {
+        if (i >= graph.nodes.size()) continue;
+        const CanvasPoint at = model.node_at(i);
+        const CanvasPoint to{canvas_clean(at.x), canvas_clean(at.y)};
+        CanvasPoint& was = graph.nodes[i].at;
+        if (to.x == was.x && to.y == was.y) continue;
+        was = to;
+        graph.rects[i].x = to.x;
+        graph.rects[i].y = to.y;
+        graph.nodeBoxes.set(i, graph.rects[i]);
+        items.push_back(first + i);
+        for (const std::uint32_t w : graph.wiresOf[i])
+            if (!listed[w]) listed[w] = 1, wires.push_back(w);
+    }
+    for (const std::uint32_t w : wires) graph.wireBoxes.set(w, hull(graph.curve(graph.wires[w])));
+    for (const std::uint32_t g : groups) {
+        if (g >= graph.groups.size()) continue;
+        const CanvasRect r = canvas_clean(model.group_rect(g));
+        if (r == graph.groups[g].rect) continue;
+        graph.groups[g].rect = r;
+        items.push_back(g);
+    }
+    graph.nodeBoxes.refit();
+    graph.wireBoxes.refit();
+    graph.bounds = graph.nodeBoxes.bounds();
+    for (const GraphGroup& g : graph.groups) graph.bounds = graph.bounds ? graph.bounds->united(g.rect) : g.rect;
+    return nodes.size() + groups.size();
+}
+
 // ---- The minimap -----------------------------------------------------------------------------------------------------
 
 struct Minimap {
@@ -223,7 +266,7 @@ struct Minimap {
 
 class GraphCanvas final : public CanvasModel, public CanvasTool {
 public:
-    std::shared_ptr<const Graph> graph = std::make_shared<Graph>();
+    std::shared_ptr<Graph> graph = std::make_shared<Graph>();
 
     // Set at every build, before the canvas.
     const GraphModel* source = nullptr;
@@ -259,20 +302,29 @@ public:
     std::optional<GraphPort> hotSocket;
     std::optional<Minimap> mapping;  // the minimap as it was pressed, while it is dragged
 
-    bool sync(const GraphModel* model) {
+    // Reads what of the model is another one; returns how many nodes, links and places that was.
+    std::size_t sync(const GraphModel* model) {
         const bool same = model == source && (!model || (!life_.expired() && model->revision() == seen_));
         source = model;
-        if (same) return false;
+        if (same) {
+            if (!model || model->moves() == seenMoves_) return 0;
+            const std::uint64_t since = std::exchange(seenMoves_, model->moves());
+            movedItems_.clear();
+            const std::size_t looked = replace(*model, since, *graph, movedItems_);
+            if (!movedItems_.empty()) ++moves_;
+            return looked;
+        }
         if (model) {
             life_ = model->watch();
             seen_ = model->revision();
+            seenMoves_ = model->moves();
             graph = read(*model);
         } else {
             graph = std::make_shared<Graph>();
         }
         ++revision_;
         forget_what_is_gone();
-        return true;
+        return std::max<std::size_t>(graph->nodes.size() + graph->wires.size(), 1);
     }
 
     CanvasTransform transform() const { return canvas_transform(*view, size, scale, false); }
@@ -378,6 +430,12 @@ public:
         return title.empty() ? key(i) : title;
     }
     std::uint64_t revision() const override { return revision_; }
+    std::uint64_t moves() const override { return moves_; }
+    bool moved_since(std::uint64_t since, std::vector<std::uint32_t>& items) const override {
+        if (since + 1 != moves_) return false;  // only the last ones are kept
+        items.insert(items.end(), movedItems_.begin(), movedItems_.end());
+        return true;
+    }
     bool movable(std::size_t i) const override {
         return i < graph->groups.size() || graph->nodes[i - graph->groups.size()].movable;
     }
@@ -546,10 +604,7 @@ public:
         if (m.area.w <= 0.0f) return;
         painter.px_box(m.area, painter.color(ColorRole::Surface), theme.radius(Radius::Medium));
         painter.px_border(m.area, painter.color(ColorRole::Line), theme.radius(Radius::Medium));
-        for (std::size_t i = 0; i < graph->nodes.size(); ++i)
-            painter.px_box(
-                m.to_px(graph->rects[i]),
-                painter.color(selection->contains(graph->nodes[i].key) ? ColorRole::SelectedLine : ColorRole::TextOff));
+        small_nodes(painter, m);
         const CanvasTransform& t = painter.transform();
         Rect seen = m.to_px(t.to_canvas(Rect{0.0f, 0.0f, size.x, size.y}));
         const float x1 = std::min(seen.x + seen.w, m.area.x + m.area.w),
@@ -696,8 +751,8 @@ public:
             s.add(pending->end.x).add(pending->end.y).add(std::string_view(pending->why));
         }
         s.add(std::uint64_t(minimap ? 1 : 0)).add(std::uint64_t(mapping ? 1 : 0));
-        if (minimap)
-            for (const std::string& k : selection->keys) s.add(std::string_view(k));
+        if (minimap && canvasui::match_keys(shownKeys_, selection->keys)) ++selections_;
+        s.add(selections_);
         return s.value();
     }
 
@@ -722,6 +777,51 @@ public:
     }
 
 private:
+    // The nodes in the minimap. Past what a box each is worth, the cells they are in: as many boxes as the map has room
+    // for, whatever the graph holds.
+    void small_nodes(CanvasPainter& painter, const Minimap& m) const {
+        if (selectedRead_ != selections_ || selectedOf_ != revision_) {
+            selectedRead_ = selections_;
+            selectedOf_ = revision_;
+            selectedNode_.assign(graph->nodes.size(), 0);
+            for (const std::string& k : selection->keys)
+                if (const auto i = graph->node(k)) selectedNode_[*i] = 1;
+        }
+        const Color plain = painter.color(ColorRole::TextOff), chosen = painter.color(ColorRole::SelectedLine);
+        if (graph->nodes.size() <= kMapBoxes) {
+            for (std::size_t i = 0; i < graph->nodes.size(); ++i)
+                painter.px_box(m.to_px(graph->rects[i]), selectedNode_[i] ? chosen : plain);
+            return;
+        }
+        const float cell = 2.0f * scale;
+        const int across = std::max(1, int(m.area.w / cell)), down = std::max(1, int(m.area.h / cell));
+        std::vector<std::uint8_t> cells(std::size_t(across) * std::size_t(down), 0);  // 1: a node, 2: a selected one
+        const auto place = [&](float v, float from, int count_) {
+            return std::clamp(int((v - from) / cell), 0, count_ - 1);
+        };
+        for (std::size_t i = 0; i < graph->nodes.size(); ++i) {
+            const Rect r = m.to_px(graph->rects[i]);
+            const std::uint8_t value = selectedNode_[i] ? 2 : 1;
+            const int x0 = place(r.x, m.area.x, across), x1 = place(r.x + r.w, m.area.x, across);
+            const int y1 = place(r.y + r.h, m.area.y, down);
+            for (int y = place(r.y, m.area.y, down); y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    std::uint8_t& c = cells[std::size_t(y) * std::size_t(across) + std::size_t(x)];
+                    c = std::max(c, value);
+                }
+        }
+        for (int y = 0; y < down; ++y)
+            for (int x = 0; x < across;) {
+                const std::uint8_t value = cells[std::size_t(y) * std::size_t(across) + std::size_t(x)];
+                const int from = x;
+                while (x < across && cells[std::size_t(y) * std::size_t(across) + std::size_t(x)] == value) ++x;
+                if (value)
+                    painter.px_box({m.area.x + float(from) * cell, m.area.y + float(y) * cell, float(x - from) * cell,
+                                    cell},
+                                   value == 2 ? chosen : plain);
+            }
+    }
+
     static void line_of_text(CanvasPainter& painter, CanvasPoint at, double height, std::string_view text,
                              const CanvasTextLook& look) {
         if (look.maxWidth < 8.0f || text.empty()) return;
@@ -836,44 +936,55 @@ private:
     }
 
     std::weak_ptr<const void> life_;
-    std::uint64_t seen_ = 0, revision_ = 0;
+    std::uint64_t seen_ = 0, revision_ = 0, seenMoves_ = 0, moves_ = 0;
+    std::vector<std::uint32_t> movedItems_;  // of the last move
+    mutable std::set<std::string, std::less<>> shownKeys_;  // the selection the minimap was drawn with
+    mutable std::vector<std::uint8_t> selectedNode_;        // by node
+    mutable std::uint64_t selections_ = 0, selectedRead_ = ~std::uint64_t(0), selectedOf_ = 0;
+};
+
+// Where a node or a group that is being moved was when the move started.
+struct Origin {
+    std::string key;  // "group:<key>" of a group
+    CanvasPoint at;
+    std::uint32_t index = 0;  // where it was then; looked for again when that is another
+    bool group = false;
 };
 
 struct GraphState {
     CanvasView view;
     Selection selection;
     std::shared_ptr<GraphCanvas> canvas;
-    // Where what is being moved was when the move started.
-    std::vector<std::pair<std::string, CanvasPoint>> origin;
+    std::vector<Origin> origin;
 };
 
 // The new places a move of the canvas means: of the nodes and groups it named, and of what the groups hold.
 GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& move) {
     const Graph& graph = *canvas.graph;
-    const auto groups = graph.groups.size();
-    const auto group_of = [&](std::string_view key) -> std::optional<std::size_t> {
-        for (std::size_t i = 0; i < groups; ++i)
-            if (key.substr(kGroupKey.size()) == graph.groups[i].key) return i;
+    const auto group_of = [&](std::string_view key) -> std::optional<std::uint32_t> {
+        for (std::size_t i = 0; i < graph.groups.size(); ++i)
+            if (key.substr(kGroupKey.size()) == graph.groups[i].key) return std::uint32_t(i);
         return std::nullopt;
     };
     if (move.started) {
         state.origin.clear();
-        std::set<std::string, std::less<>> taken;
-        const auto take = [&](const std::string& key, CanvasPoint at) {
-            if (taken.insert(key).second) state.origin.emplace_back(key, at);
+        std::vector<std::uint8_t> taken(graph.nodes.size(), 0);
+        const auto take = [&](std::uint32_t n) {
+            if (!std::exchange(taken[n], std::uint8_t(1)))
+                state.origin.push_back({graph.nodes[n].key, graph.nodes[n].at, n, false});
         };
         for (const std::string& key : move.keys) {
             if (const auto n = graph.node(key)) {
-                take(key, graph.nodes[*n].at);
+                take(*n);
             } else if (key.starts_with(kGroupKey)) {
                 const auto g = group_of(key);
                 if (!g) continue;
-                take(key, {graph.groups[*g].rect.x, graph.groups[*g].rect.y});
+                state.origin.push_back({key, {graph.groups[*g].rect.x, graph.groups[*g].rect.y}, *g, true});
                 std::vector<std::uint32_t> inside;
                 canvas.carried(*g, inside);
                 for (const std::uint32_t item : inside) {
-                    const GraphNode& node = graph.nodes[item - groups];
-                    if (node.movable) take(node.key, node.at);
+                    const auto n = std::uint32_t(item - graph.groups.size());
+                    if (graph.nodes[n].movable) take(n);
                 }
             }
         }
@@ -882,12 +993,25 @@ GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& 
     out.started = move.started;
     out.ended = move.ended;
     out.cancelled = move.cancelled;
-    for (const auto& [key, at] : state.origin) {
-        const CanvasPoint to = move.cancelled ? at : CanvasPoint{at.x + move.dx, at.y + move.dy};
-        if (graph.node(key))
-            out.nodes.emplace_back(key, to);
-        else if (key.starts_with(kGroupKey) && group_of(key))
-            out.groups.emplace_back(key.substr(kGroupKey.size()), to);
+    out.nodes.reserve(state.origin.size());
+    for (Origin& o : state.origin) {
+        const CanvasPoint to = move.cancelled ? o.at : CanvasPoint{o.at.x + move.dx, o.at.y + move.dy};
+        if (o.group) {
+            if (o.index >= graph.groups.size() || std::string_view(o.key).substr(kGroupKey.size()) !=
+                                                      graph.groups[o.index].key) {
+                const auto g = group_of(o.key);
+                if (!g) continue;
+                o.index = *g;
+            }
+            out.groups.emplace_back(graph.groups[o.index].key, to);
+        } else {
+            if (o.index >= graph.nodes.size() || graph.nodes[o.index].key != o.key) {
+                const auto n = graph.node(o.key);
+                if (!n) continue;
+                o.index = *n;
+            }
+            out.nodes.emplace_back(o.key, to);
+        }
     }
     if (move.ended || move.cancelled) state.origin.clear();
     return out;
@@ -1043,7 +1167,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     graph.minimap = props.minimap;
     graph.enabled = props.enabled;
     canvas_sanitize(view, CanvasAxes::Locked, CanvasLimits{});
-    if (graph.sync(props.model)) ui.note_work(graph.graph->nodes.size() + graph.graph->wires.size());
+    ui.note_work(graph.sync(props.model));
 
     // What the pointer is over: a socket, or a link with no node on it.
     const Response response = ui.response(id);
@@ -1140,7 +1264,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     result.selectedLink = graph.selected;
     graph.out = nullptr;
     // The callbacks ran after the graph was read: show what they did with it.
-    if (props.model && props.body && graph.sync(props.model)) ui.invalidate();
+    if (props.model && props.body && graph.sync(props.model) > 0) ui.invalidate();
     return result;
 }
 

@@ -311,7 +311,7 @@ TEST_CASE("canvas: a move reports how far from where it began, snaps to what is 
     board.hold(from, {from.x + 30, from.y + 50});
     REQUIRE(!board.moves.empty());
     CHECK(board.moves.front().started);
-    CHECK(board.moves.back().keys == std::vector<std::string>{"i0-0"});
+    CHECK(board.moves.front().keys == std::vector<std::string>{"i0-0"});
     CHECK(board.moves.back().dx == doctest::Approx(30));
     CHECK(board.moves.back().dy == doctest::Approx(50));
     board.release({from.x + 30, from.y + 50});
@@ -351,12 +351,14 @@ TEST_CASE("canvas: the model changes in the middle of a drag") {
     CHECK_FALSE(board.moves.back().cancelled);
     board.feed(InputEvent::move(from.x, from.y + 30));
     board.stage->frame();
-    CHECK(board.moves.back().keys == std::vector<std::string>{"i1-0"});
+    CHECK(board.moves.front().keys == std::vector<std::string>{"i1-0"});
+    CHECK(board.moves.back().keys.empty());  // named at its start and its end only
     CHECK(board.moves.back().dy == doctest::Approx(30));
     board.model.items.erase(board.model.items.begin());  // the dragged one goes
     board.model.changed();
     board.stage->frame();
     CHECK(board.moves.back().cancelled);
+    CHECK(board.moves.back().keys == std::vector<std::string>{"i1-0"});
     const std::size_t count = board.moves.size();
     board.feed(InputEvent::move(from.x, from.y + 40));
     board.stage->frame();

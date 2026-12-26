@@ -13,6 +13,7 @@
 // (Ui::set_items), and registry_scroll_to brings one into view.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -49,6 +50,7 @@ struct CanvasRect {
     CanvasRect united(const CanvasRect& o) const;
     // The one between two corners, given in any order.
     static CanvasRect between(CanvasPoint a, CanvasPoint b);
+    friend bool operator==(const CanvasRect&, const CanvasRect&) = default;
 };
 
 // Nothing a model or a saved view holds goes past this, either way; what is not a number counts as 0.
@@ -194,8 +196,14 @@ public:
     virtual CanvasRect rect(std::size_t i) const = 0;
     virtual std::string name(std::size_t i) const { return key(i); }  // what it is called: drawn, and in the registry
     // Another value whenever the items, their order, rects or names are others, and only then: the canvas reads every
-    // rect once per revision() and count().
+    // item once per revision() and count(). A change of rects alone may be told by moves() instead.
     virtual std::uint64_t revision() const = 0;
+    // Another value when some rects are others and nothing else is (the same items, order, keys and names): the canvas
+    // then reads those rects again, so that a host that moves items while they are dragged pays for what it moved.
+    virtual std::uint64_t moves() const { return 0; }
+    // Appends the items whose rects changed since moves() was `since` (one may be there twice). False: it cannot say,
+    // and every rect is read again.
+    virtual bool moved_since(std::uint64_t, std::vector<std::uint32_t>&) const { return false; }
     // Never drawn or hit smaller than this, in logical units: a handle that keeps its size at every zoom. 0: none.
     virtual float min_size(std::size_t) const { return 0.0f; }
     virtual bool movable(std::size_t) const { return true; }
@@ -213,7 +221,32 @@ public:
     virtual void draw(std::size_t i, CanvasPainter& painter, const CanvasItemState& state) const;
 };
 
-// A model of items the caller holds in a vector. Call changed() after changing them.
+// Which parts of a model moved alone, for moves() and moved_since(). It is no longer than what reading everything again
+// would cost: past that it starts over, and a reader that is further behind reads all.
+class MoveLog {
+public:
+    // Entry `entry` moved, of a model of `of` of them.
+    void add(std::size_t entry, std::size_t of) {
+        if (log_.size() >= std::max<std::size_t>(of, 64)) {
+            before_ += log_.size();
+            log_.clear();
+        }
+        log_.push_back(std::uint32_t(entry));
+    }
+    std::uint64_t count() const { return before_ + log_.size(); }
+    // Appends what moved since count() was `since`. False: that is no longer known.
+    bool since(std::uint64_t since, std::vector<std::uint32_t>& out) const {
+        if (since < before_ || since > count()) return false;
+        out.insert(out.end(), log_.begin() + std::ptrdiff_t(since - before_), log_.end());
+        return true;
+    }
+
+private:
+    std::vector<std::uint32_t> log_;
+    std::uint64_t before_ = 0;
+};
+
+// A model of items the caller holds in a vector. Call changed() after changing them, or moved() for a rect alone.
 class VectorCanvasModel : public CanvasModel {
 public:
     struct Item {
@@ -226,6 +259,11 @@ public:
     VectorCanvasModel() = default;
     explicit VectorCanvasModel(std::vector<Item> list) : items(std::move(list)) {}
     void changed() { ++revision_; }
+    void moved(std::size_t i) { log_.add(i, items.size()); }  // the rect of item `i` is another one, and nothing else
+    std::uint64_t moves() const override { return log_.count(); }
+    bool moved_since(std::uint64_t since, std::vector<std::uint32_t>& out) const override {
+        return log_.since(since, out);
+    }
     std::size_t count() const override { return items.size(); }
     std::string key(std::size_t i) const override { return items[i].key; }
     CanvasRect rect(std::size_t i) const override { return items[i].rect; }
@@ -234,6 +272,7 @@ public:
 
 private:
     std::uint64_t revision_ = 0;
+    MoveLog log_;
 };
 
 // ---- The widget ------------------------------------------------------------------------------------------------------
@@ -304,11 +343,11 @@ struct CanvasViewProps {
     Layout layout;  // it grows to the room it is given unless told another size
 };
 
-// A move of the items of `keys` by (dx, dy) canvas units from where they were when it started. A host remembers that
-// place at `started`, puts the items at it plus (dx, dy), makes one step of Undo at `ended`, and puts them back at
+// A move of items by (dx, dy) canvas units from where they were when it started. A host remembers the places of `keys`
+// at `started`, puts those items at them plus (dx, dy), makes one step of Undo at `ended`, and puts them back at
 // `cancelled`. A nudge of the keyboard is started and ended at once.
 struct CanvasMove {
-    std::vector<std::string> keys;
+    std::vector<std::string> keys;  // at `started`, `ended` and `cancelled`; empty in the reports between: the same ones
     double dx = 0.0, dy = 0.0;
     bool started = false, ended = false, cancelled = false;
 };

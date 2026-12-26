@@ -2,6 +2,7 @@
 // view moves and while something is dragged, built and painted. The times are written out; the checks on them are safety
 // nets far above what they take.
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <string>
 #include <vector>
@@ -90,6 +91,8 @@ void canvas_cost(const std::string& what, int columns, int rows, double zoom) {
                  << " items on screen");
     meter.frames(what + ", panning", [&](int i) { view.x = (i % 50) * 3.0; });
     view.x = view.y = 0.0;
+    meter.frames(what + ", zooming", [&](int i) { view.zoomX = view.zoomY = zoom * std::pow(1.015, i % 50); });
+    view.zoomX = view.zoomY = zoom;
     s.frame();
     const Rect r = s.at("x").rect;
     const Vec2 first = canvas_transform(view, {r.w, r.h}, s.scale).to_px(CanvasPoint{40.0, 30.0});
@@ -97,6 +100,9 @@ void canvas_cost(const std::string& what, int columns, int rows, double zoom) {
     s.ui.set_focus("test/x");
     s.press(UiKey::A, s.mod());
     meter.frames(what + ", everything selected and panned", [&](int i) { view.x = (i % 50) * 3.0; });
+    view.x = view.y = 0.0;
+    s.frame();
+    meter.drag(what + ", everything selected and dragged", {r.x + first.x, r.y + first.y}, 1.0f, 0.5f);
     CHECK(s.ui.errors().empty());
 }
 
@@ -105,6 +111,7 @@ void canvas_cost(const std::string& what, int columns, int rows, double zoom) {
 TEST_CASE("canvas, node graph and timeline: what large ones cost") {
     canvas_cost("5,000 canvas items, zoom 1", 100, 50, 1.0);
     canvas_cost("5,000 canvas items, all on screen", 100, 50, 0.07);
+    canvas_cost("5,000 canvas items, zoom 0.45", 100, 50, 0.45);
 
     for (const double zoom : {1.0, 0.1}) {
         VectorGraphModel model;
@@ -141,10 +148,18 @@ TEST_CASE("canvas, node graph and timeline: what large ones cost") {
                      << " nodes on screen");
         meter.frames(what + ", panning", [&](int i) { view.x = (i % 50) * 3.0; });
         view.x = view.y = 0.0;
+        meter.frames(what + ", zooming", [&](int i) { view.zoomX = view.zoomY = zoom * std::pow(1.015, i % 50); });
+        view.zoomX = view.zoomY = zoom;
         s.frame();
         const Rect r = s.at("x").rect;
         const Vec2 title = canvas_transform(view, {r.w, r.h}, s.scale).to_px(CanvasPoint{60.0, 28.0});
         meter.drag(what + ", one node dragged", {r.x + title.x, r.y + title.y}, 1.0f, 0.5f);
+        s.ui.set_focus("test/x");
+        s.press(UiKey::A, s.mod());
+        view.x = view.y = 0.0;
+        view.zoomX = view.zoomY = zoom;
+        s.frame();
+        meter.drag(what + ", everything selected and dragged", {r.x + title.x, r.y + title.y}, 1.0f, 0.5f);
         CHECK(s.ui.errors().empty());
     }
 
@@ -181,10 +196,17 @@ TEST_CASE("canvas, node graph and timeline: what large ones cost") {
                      << " clips on screen");
         meter.frames(what + ", scrolling", [&](int i) { view.y = -24.0 + (i % 50) * 40.0; });
         view.y = -24.0;
+        meter.frames(what + ", zooming", [&](int i) { view.zoomX = zoom * std::pow(1.015, i % 50); });
+        view = {-3.0, -24.0, zoom, 1.0};
         s.frame();
         const Rect r = s.at("x").rect;
         const Vec2 clip = canvas_transform(view, {r.w, r.h}, s.scale).to_px(CanvasPoint{4.7, 12.0});
         meter.drag(what + ", one clip dragged", {r.x + clip.x, r.y + clip.y}, 1.0f, 0.3f);
+        s.ui.set_focus("test/x");
+        s.press(UiKey::A, s.mod());
+        view = {-3.0, -24.0, zoom, 1.0};
+        s.frame();
+        meter.drag(what + ", everything selected and dragged", {r.x + clip.x, r.y + clip.y}, 1.0f, 0.3f);
         CHECK(s.ui.errors().empty());
     }
 }
