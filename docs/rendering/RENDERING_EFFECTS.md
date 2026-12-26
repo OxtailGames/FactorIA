@@ -69,10 +69,12 @@ Graphics presets turn it off on `low` and cap `ssgiQuality` at `low` on `medium`
   transparent surfaces, particles and the HUD neither give nor take light. One sample is capped at 32 (a firefly guard). A surface
   seen from behind covers what is farther and gives nothing; the sky and a direction with no hit give nothing.
 - **No light counted twice.** The picture already holds the ambient light `A` of every direction, so the bounce replaces that share
-  instead of adding to it: `colour + albedo * (1 - metalness) * intensity * (E - A * c)`, never below zero and never taking away more
-  than the ambient part. `A` is the scene's ambient light for the pixel's normal (flat colour or the spherical harmonics of the sky),
-  as the lit shader computes it. With `ssaoEnabled` on the same camera the darkening is the ambient occlusion's job and the `A * c`
-  term is left out.
+  instead of adding to it: `colour + fog * occlusion * albedo * (1 - metalness) * intensity * (E - A * c)`, never below zero. `A` is
+  the scene's ambient light for the pixel's normal (flat colour or the spherical harmonics of the sky), as the lit shader computes it,
+  and `occlusion` is the material's (its occlusion map), which weighs the ambient light of the picture and so the whole change. `fog` is
+  what the scene's own fog left of the surface at that pixel (a camera's `PostProcess.fog*` and the volumetric fog are drawn later and
+  dim the change with the rest of the picture). With `ssaoEnabled` on the same camera the darkening is the ambient occlusion's job and
+  the `A * c` term is left out.
 - **Over frames.** The result is accumulated over up to 32 frames (reprojected with the motion vectors, rejected by depth and normal,
   clamped to what the current frame shows around it, restarted short when the light around changes), smoothed along the surfaces and
   upsampled with the same weights. The noise is a fixed pattern of the pixel and the frame number: the same frames give the same

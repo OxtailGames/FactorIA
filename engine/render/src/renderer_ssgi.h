@@ -29,11 +29,12 @@
 
 namespace fa::render {
 
-// The ambient light the pass takes out where surfaces cover it, filled by the main pass once the sky's bake is known (the same uniforms
-// the lit shader reads).
+// The ambient light the pass takes out where surfaces cover it, and the scene's fog that weighs what it adds and takes, filled by the main
+// pass once the sky's bake is known (the same uniforms the lit shader reads).
 struct SsgiAmbient {
     float color[3] = {0.0f, 0.0f, 0.0f};  // the constant ambient light
     float flash = 1.0f;                   // the gain of a lightning flash
+    float fog[4] = {};                    // density (0: none), linear start and end, 1 = linear
     gpu::View atlas{};                    // the probe atlas when `sky` is set
     float atlasSize = 1.0f;
     float skyTileX = 0.0f, skyTileY = 0.0f;

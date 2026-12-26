@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.81.0",
-  "template": "3dcb723db343d66f23eb739d2ef324d567646d6880de9620654b5833393d5235",
+  "template": "57a2d99b35cb1b3e8ec6c594900ee5c288d1d730f37c047a411a4998514006ae",
   "slang": "metal_macos",
   "params": [
     "glow"

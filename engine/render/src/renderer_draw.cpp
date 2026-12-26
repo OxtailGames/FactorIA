@@ -6707,6 +6707,10 @@ void Renderer::Impl::fill_ssgi_ambient(DrawContext& ctx) {
     a = SsgiAmbient{};
     for (int i = 0; i < 3; ++i) a.color[i] = ctx.fuScene.fa_ambient[i];
     a.flash = 1.0f + kWeatherFlashGain * std::clamp(ctx.fr.weather[2], 0.0f, 1.0f);
+    a.fog[0] = ctx.fuScene.fa_fog[3];  // the scene's own fog, as the lit shader of an opaque mesh mixes it in
+    a.fog[1] = ctx.fuScene.fa_retro_b[0];
+    a.fog[2] = ctx.fuScene.fa_retro_b[1];
+    a.fog[3] = ctx.fuScene.fa_retro[3];
     const ProbeSystem& ps = probes;
     a.sky = ps.atlas.valid() && ctx.envActive && ps.skyPlaced && ps.skyWrittenFrame != 0;
     if (a.sky) {

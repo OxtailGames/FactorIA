@@ -2321,7 +2321,8 @@ void main() {
 // something asks for it, see docs/design/ARCHITECTURE_RENDERING_GBUFFER.md) the same vertex stage and the same surface() write other outputs:
 //   location 0 (RGBA8)  rgb = the albedo of the surface (the base colour times the texture and the vertex colour, linear, clamped to 0..1;
 //                       a metal's base colour is its albedo here too), a = 1 where a mesh was drawn
-//   location 1 (RGBA8)  r = the roughness (0.05..1), g = the metalness (0..1), b = 0 (spare), a = 1 where a mesh was drawn
+//   location 1 (RGBA8)  r = the roughness (0.05..1), g = the metalness (0..1), b = 1 for an unlit surface, else half of what the
+//                       material's occlusion takes away (0.5 * (1 - occlusion), 0..0.5), a = 1 where a mesh was drawn
 // With FA_GBUFFER_VIS (the mesh programs) a fragment that is not the surface the prepass kept at its pixel is dropped (the prepass is at view 28):
 // an alpha-tested cutout leaves its holes and a mesh behind another one writes nothing, so the engine's own program serves a material whose
 // surface() it does not run.
@@ -2372,11 +2373,12 @@ void main() {
     }
 #endif
     fa_frag_albedo = vec4(clamp(s.albedo, vec3(0.0), vec3(1.0)), 1.0);
-    // b = 1 for an unlit surface (it takes no light: the screen-space global illumination leaves it alone). The channel also reads the
+    // b = 1 for an unlit surface (it takes no light: the screen-space global illumination leaves it alone), else 0.5 * (1 - occlusion): the
+    // material's occlusion, by which the lit shader weighs the ambient light (ssgi.glsl reads both). The channel also reads the
     // varyings of the prepass's vertex stage (all finite) so that this fragment stage declares the same inputs as that stage writes: on the
     // backends that number the stage interface by position (HLSL, Metal) both must list the same.
     fa_frag_material = vec4(clamp(s.roughness, 0.0, 1.0), clamp(s.metallic, 0.0, 1.0),
-                            (fa_emissive.w > 0.5 ? 1.0 : 0.0) +
+                            (fa_emissive.w > 0.5 ? 1.0 : 0.5 * (1.0 - clamp(s.occlusion, 0.0, 1.0))) +
                                 0.0 * (fa_pre_r0.x + fa_pre_r1.x + fa_pre_r2.x + fa_vel_cur.x + fa_vel_prev.x),
                             1.0);
 #else

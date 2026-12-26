@@ -473,6 +473,7 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
                 v.sky[2] = std::max(ambient->atlasSize, 1.0f);
                 v.sky[3] = ambient->rgba8 ? 1.0f : 0.0f;
                 v.flash[0] = ambient->flash;
+                std::copy(ambient->fog, ambient->fog + 4, v.fog);
                 const PassDesc pd = into(*t, "ssgi-upsample");
                 draw(pass_list(c, *g), *g, self->pipeline(Prog::Upsample, pd.format), pd,
                      {{VIEW_ssgi_cur_tex, src->texView},

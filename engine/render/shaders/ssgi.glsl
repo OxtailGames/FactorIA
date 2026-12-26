@@ -9,8 +9,10 @@
 //             and normal, clamped to the current neighbourhood. Writes the history: colour (E, c) and meta (depth, normal, length).
 //   blur      two passes (horizontal, vertical), 5 taps each, weighted by depth and normal.
 //   upsample  per pixel of the camera: joins the four texels around it and computes what the bounce changes in the picture:
-//             delta = albedo * (1 - metalness) * intensity * (E - A * c), with A the scene's ambient light for the normal (the picture already
-//             holds that light in the directions the surfaces cover). With the ambient occlusion on, the A * c term is its job and left out.
+//             delta = fog * occlusion * albedo * (1 - metalness) * intensity * (E - A * c), with A the scene's ambient light for the normal (the
+//             picture already holds that light in the directions the surfaces cover), occlusion the material's (the lit shader weighs the
+//             indirect light by it) and fog what the scene's fog left of the surface's light at the pixel. With the ambient occlusion on,
+//             the A * c term is its job and left out.
 //   apply     adds the positive part of delta and subtracts the negative one (two draws with blending).
 //
 // View space, the `cam` and `lean` uniforms and the orientation convention (every program works in top-down picture coordinates; only a texture
@@ -465,11 +467,24 @@ layout(binding=1) uniform ssgi_upsample_params {
     vec4 to_world0; // rows of the rotation from view space to the world
     vec4 to_world1;
     vec4 to_world2;
+    vec4 fog;       // the scene's fog of the lit shader: x = density (0: none), y, z = start and end, w = 1 for the linear fog
 };
 in vec2 uv;
 out vec4 frag_color;
 @include_block ssgi_common
 @include_block fa_sh
+
+// What the scene's fog left of a surface's light `dist` metres from the camera (the lit shader's formula for an opaque mesh).
+float ssgi_fog_left(float dist) {
+    if (fog.x <= 0.0) {
+        return 1.0;
+    }
+    if (fog.w > 0.5) {
+        return 1.0 - clamp((dist - fog.y) / max(fog.z - fog.y, 0.0001), 0.0, 1.0);
+    }
+    float tau = fog.x * dist;
+    return exp(-clamp(tau * tau, 0.0, 80.0));
+}
 
 // The ambient light for a world normal, as the lit shader reads it (fa_ambient_light without the reflection probes' share).
 vec3 ssgi_ambient(vec3 n) {
@@ -499,9 +514,10 @@ void main() {
         return;
     }
     vec4 mat = textureLod(sampler2D(mat_tex, smp), ssgi_tex(puv, cam), 0.0);
-    if (mat.a < 0.5 || mat.b > 0.5) {
+    if (mat.a < 0.5 || mat.b > 0.75) {
         return;                                     // not in the G-buffer, or unlit: it takes no light
     }
+    float occlusion = clamp(1.0 - 2.0 * mat.b, 0.0, 1.0);  // of the material
     vec3 albedo = textureLod(sampler2D(alb_tex, smp), ssgi_tex(puv, cam), 0.0).rgb * (1.0 - mat.g);
     vec3 Pc = ssgi_view_pos(puv, c.r, cam, lean);
     vec3 nc = ssgi_oct_decode(c.gb);
@@ -536,7 +552,7 @@ void main() {
     if (p.w < 0.5) {
         delta -= ssgi_ambient(world) * clamp(gi.a * p.y, 0.0, 1.0);
     }
-    delta *= albedo;
+    delta *= albedo * (occlusion * ssgi_fog_left(length(Pc)));
     vec2 cuv = (rect.xy + pix + 0.5) / rect.zw;
     vec3 colour = textureLod(sampler2D(scene_tex, smp), ssgi_tex(cuv, cam), 0.0).rgb;
     frag_color = vec4(max(colour + delta, vec3(0.0)) - colour, 1.0);

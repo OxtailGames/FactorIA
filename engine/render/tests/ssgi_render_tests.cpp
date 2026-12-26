@@ -178,6 +178,45 @@ int max_diff(const Image& a, const Image& b, int x0 = 0, int y0 = 0, int x1 = 32
     return d;
 }
 
+// Puts in place of the corner's floor a quad of the same colour whose material has an occlusion map that holds `value` of 255.
+void occluded_floor(Own& own, Corner& c, std::uint8_t value) {
+    Image map;
+    map.width = map.height = 2;
+    map.rgba.assign(16, value);
+    std::string error;
+    const std::string texture = own.r.create_runtime_texture(map, &error);
+    INFO("occlusion map: " << error);
+    REQUIRE_FALSE(texture.empty());
+    MeshMaterial material;
+    material.name = "occluded";
+    material.occlusionTexture = texture;
+    MeshInput in;
+    in.positions = {-20, 0, 20, 20, 0, 20, 20, 0, -20, -20, 0, -20};
+    in.uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+    in.normals = {0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0};
+    in.tangents = {1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1};
+    in.indices = {0, 1, 2, 0, 2, 3};
+    in.hasIndices = true;
+    in.submeshes = {{material, 0, 6}};
+    const auto id = c.w.meshes().create(in);
+    REQUIRE(id.ok());
+    MeshRenderer& m = *c.w.get<MeshRenderer>(c.floor);
+    m.mesh = *id;
+    c.w.get<Transform>(c.floor)->scale = {1, 1, 1};
+}
+// What turning the effect on changes on the floor 1 m from the wall (row 112), in 8-bit levels, and the most it changes any floor pixel.
+struct Change {
+    double r = 0, g = 0;
+    int most = 0;
+};
+Change change_of(Own& own, Corner& c) {
+    const Image off = own.draw(c.w, 2);
+    c.ssgi();
+    const Image on = own.draw(c.w, 40);
+    const Rgb a = window(off, 160, 112), b = window(on, 160, 112);
+    return {b.r - a.r, b.g - a.g, max_diff(off, on, 0, 95, 320, 180)};
+}
+
 struct Spot {
     int row;
     double d;
@@ -213,6 +252,57 @@ TEST_CASE("ssgi: the floor next to a red wall takes its colour, by what the geom
         }
         // The wall is unlit: it takes nothing. The furthest floor takes less than the nearest.
         CHECK(max_diff(off, on, 100, 50, 220, 80) == 0);
+    }
+}
+
+TEST_CASE("ssgi: the material's occlusion weighs what it adds and takes, so it never takes more ambient than the pixel has") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE(own.ok);
+    auto at = [&](std::uint8_t occlusion) {
+        Corner c;
+        occluded_floor(own, c, occlusion);
+        return change_of(own, c);
+    };
+    const Change open = at(255), quarter = at(64), shut = at(0);
+    const double share = 64.0 / 255.0;
+    INFO("green " << open.g << " / " << quarter.g << " / " << shut.g << ", red " << open.r << " / " << quarter.r);
+    CHECK(open.g < -6.0);  // the share of the ambient light the wall covers
+    CHECK(open.r > 20.0);
+    CHECK(std::abs(quarter.g - share * open.g) <= 1.0);
+    CHECK(std::abs((quarter.r - quarter.g) - share * (open.r - open.g)) <= 1.5);
+    CHECK(shut.most <= 1);  // no ambient light on the surface: nothing to take, and no indirect light to add
+}
+
+TEST_CASE("ssgi: the scene's fog dims what it adds and takes") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Own own(g);
+    REQUIRE(own.ok);
+    // The floor point is 5 m from the camera: both fogs leave half of its light there.
+    auto at = [&](int fog) {
+        Corner c;
+        SceneSettings& ss = c.w.settings();
+        ss.fogColor = Color{0, 0, 0, 1};
+        if (fog == 1) ss.fogDensity = 0.1665f;
+        if (fog == 2) {
+            ss.fogMode = FogMode::Linear;
+            ss.fogStart = 3.0f;
+            ss.fogEnd = 7.0f;
+        }
+        return change_of(own, c);
+    };
+    const Change clear = at(0);
+    REQUIRE(clear.g < -6.0);
+    for (int fog = 1; fog <= 2; ++fog) {
+        const Change dim = at(fog);
+        INFO("fog " << fog << ": green " << dim.g << " of " << clear.g << ", red " << dim.r << " of " << clear.r);
+        CHECK(std::abs(dim.g - 0.5 * clear.g) <= 1.0);
+        CHECK(dim.r - dim.g > 0.0);
+        CHECK(dim.r - dim.g <= 0.5 * (clear.r - clear.g) + 1.0);  // the wall it reads is fogged too
     }
 }
 
