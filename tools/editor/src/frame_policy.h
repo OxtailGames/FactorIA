@@ -73,9 +73,10 @@ public:
     // on, a command, a job's result. The next frames draw, since the panels act after the scene of a frame was drawn.
     void touch() { left_ = kTouchedFrames; }
     // True: this frame draws the world. `moving`: whatever the key says (a preview, a held button, the game).
-    bool wants(const SceneKey& key, bool moving) {
+    // `always`: a frame that runs draws, but that alone is not a change: a paused game, whose picture still settles.
+    bool wants(const SceneKey& key, bool moving, bool always = false) {
         changed_ = moving || left_ > 0 || !(key == last_);
-        if (!changed_ && still_ == 0) return false;
+        if (!changed_ && still_ == 0) return always;
         if (left_ > 0)
             --left_;
         else if (!changed_)

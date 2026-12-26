@@ -9096,7 +9096,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                     evRes = exposure->add_passes(graph, transient_targets(), gpu, cp, game, gameTarget.texView, fr.dt,
                                                  postSerial, &stats.drawCalls, c->plan.name, physW, physH);
                     if (evRes.valid() && fr.dt > 0.0f && cp.adaptationSpeed > 0.0f) {
-                        const double kept = std::exp(-double(cp.adaptationSpeed) * double(std::min(fr.dt, 1.0f)));
+                        // The frames to come are short ones, however long the pause before this one was.
+                        const double kept = std::exp(-double(cp.adaptationSpeed) * std::min(double(fr.dt), 1.0 / 60.0));
                         stillWork.exposure = std::max(stillWork.exposure, render::still_frames(kept));
                     }
                     if (c->plan.eye == 0) stereoExposure = {exposure, evRes};

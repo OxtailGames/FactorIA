@@ -11,7 +11,7 @@
 namespace {
 thread_local std::size_t g_allocations = 0;
 
-void* counted(std::size_t size) noexcept {
+[[maybe_unused]] void* counted(std::size_t size) noexcept {
     ++g_allocations;
     return std::malloc(size ? size : 1);
 }
@@ -21,6 +21,7 @@ namespace fa::editor::testing {
 std::size_t allocations() { return g_allocations; }
 }  // namespace fa::editor::testing
 
+#if !defined(FA_EDITOR_ALLOC_COUNT_OFF)
 void* operator new(std::size_t size) {
     if (void* p = counted(size)) return p;
     throw std::bad_alloc();
@@ -34,3 +35,4 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
 void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
+#endif

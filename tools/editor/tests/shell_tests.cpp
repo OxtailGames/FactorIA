@@ -483,12 +483,15 @@ TEST_CASE("the editor's frame: an unchanged frame of its own code asks the heap 
     asked = 0;
     frame();
     CHECK(texts == 8);
-    CHECK(asked == 0);
+    if (fa::editor::testing::kCountsAllocations)
+        CHECK(asked == 0);
+    else
+        MESSAGE("not counted in this build (alloc_count.h)");
 
     // Each text is made again when what it says changes, and only then.
     const std::size_t before = allocations();
     CHECK(bar.fps(30.0f).value() == "30 FPS");
-    CHECK(allocations() > before);
+    if (fa::editor::testing::kCountsAllocations) CHECK(allocations() > before);
     CHECK(bar.title("P", "scenes/main.scene.json", false).value() == "P  /  main.scene");
     CHECK(bar.title("P", "scenes/main.scene.json", true).value() == "P  /  main.scene *");
     CHECK(bar.scene("a.json", "b.json", true).value() == "a.json  (editing b.json *)");

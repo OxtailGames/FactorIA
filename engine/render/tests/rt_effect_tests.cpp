@@ -2137,6 +2137,10 @@ TEST_CASE("still work: the path tracer asks for the samples it lacks, and a ray 
     r.frame(w);
     const int samples = int(r.renderer.path_tracer_status().samples);
     CHECK(r.renderer.still_work().pathTracer == (render::kStillPathSamples - samples + 1) / 2);
+    // An end the project set is reached, however far.
+    path_rays(r, true, 4, 2, 100000);
+    r.frame(w);
+    CHECK(r.renderer.still_work().pathTracer == (100000 - int(r.renderer.path_tracer_status().samples) + 1) / 2);
 
     Rig traced;
     traced.rays(render::RtShadows::Soft);

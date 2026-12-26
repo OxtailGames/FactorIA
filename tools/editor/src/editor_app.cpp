@@ -1600,7 +1600,7 @@ FrameRequest Editor::needs_frame() {
     }
     // What the renderer spreads over frames (histories, probes, samples) finishes after the last change, in a window that
     // can be seen; it has an end (Renderer::still_work).
-    if (scenePicture_.settling() && play_ == PlayState::Edit && !app_window_hidden()) {
+    if (scenePicture_.settling() && play_ != PlayState::Playing && !app_window_hidden()) {
         a.moving = true;
         a.movingBy = "scene";
     }
@@ -1795,9 +1795,9 @@ void Editor::on_frame(double dt) {
             tilemapHiddenBits_ = tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit);
             const TilemapHideScope hideScope(engine_->renderer(), tilemapHiddenBits_);
             // The viewport keeps its picture while nothing it shows can have changed (frame_policy.h, ScenePicture).
-            const bool moving = play_ != PlayState::Edit || movedBefore || showProfiler_ || any_input_held() ||
+            const bool moving = play_ == PlayState::Playing || movedBefore || showProfiler_ || any_input_held() ||
                                 fxPreview_.kind != FxPreview::Kind::None;
-            const bool draws = scenePicture_.wants(scene_key(), moving);
+            const bool draws = scenePicture_.wants(scene_key(), moving, play_ == PlayState::Paused);
             engine_->keep_picture(!draws);
             engine_->frame(dt);
             engine_->keep_picture(false);
@@ -2337,6 +2337,7 @@ void Editor::pause() {
 void Editor::step_once() {
     if (!engine_) return;
     if (ai_blocks_play()) return;
+    scenePicture_.touch();
     if (play_ == PlayState::Edit) {
         fx_preview_stop();
         timeline_unpose();

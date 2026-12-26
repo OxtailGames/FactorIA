@@ -398,6 +398,26 @@ TEST_CASE("frame policy: a renderer that still has work is asked for exactly tho
     CHECK_FALSE(picture.wants(key, false));
 }
 
+TEST_CASE("frame policy: a paused game draws in every frame that runs and still comes to rest") {
+    ScenePicture picture;
+    const SceneKey key;
+    for (int i = 0; i < 10; ++i) {  // the game runs
+        REQUIRE(picture.wants(key, true));
+        picture.drawn(key, 5);
+    }
+    CHECK(picture.settling());
+    int owed = 0;
+    while (picture.settling() && owed < 100) {  // paused: the renderer says 5 again after each draw
+        REQUIRE(picture.wants(key, false, true));
+        picture.drawn(key, 5);
+        ++owed;
+    }
+    CHECK(owed == 5);
+    CHECK(picture.wants(key, false, true));  // a frame that runs for something else still draws the game
+    picture.drawn(key, 5);
+    CHECK_FALSE(picture.settling());
+}
+
 TEST_CASE("frame policy: what writes the scene without an edit draws the picture again") {
     Editor ed{EditorOptions{}};
     ed.engine_ = std::make_unique<Engine>();

@@ -95,7 +95,7 @@ render::StillWork Renderer::still_work() const {
         const int each = int(std::max<std::uint32_t>(
             1u, render::path_trace_samples_cap(std::uint32_t(asked), pt.width, pt.height, I.ptSettings.maxBounces)));
         const int left = end - int(std::min<std::uint32_t>(pt.samples, std::uint32_t(end)));
-        w.pathTracer = std::min((left + each - 1) / each, render::kStillFramesMax);
+        w.pathTracer = (left + each - 1) / each;  // all of them: the project asked for that many
     }
     return w;
 }

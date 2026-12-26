@@ -20,7 +20,8 @@ struct StillWork {
     int frames() const { return std::max({antialiasing, probes, gi, gi2d, pathTracer, rayTracing, exposure, history}); }
 };
 
-// The end of any count: two minutes at 60 frames a second. Only very large GI grids come near it.
+// The end of any count but the path tracer's, which has its own (maxSamples): two minutes at 60 frames a second. Only
+// very large GI grids come near it.
 inline constexpr int kStillFramesMax = 7200;
 // The part of an old value that no longer shows: two steps of an 8 bit channel.
 inline constexpr double kStillResidual = 1.0 / 128.0;
