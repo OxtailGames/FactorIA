@@ -130,7 +130,8 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
   presses in a dialog; `Toggle` stays on (`on`, the result's `on`), in the accent colour; `Danger` destroys something,
   so the caller asks first or keeps a backup.
   `compactable` with an icon leaves only the icon while `ui.set_button_names(false)`; the name is then its tooltip and
-  stays in the registry. `shortcut` presses it (`parse_shortcut`).
+  stays in the registry. `bare` does the same whatever the setting, for a button whose name has no room. `shortcut`
+  presses it (`parse_shortcut`).
 - **checkbox**: `Off`, `On` or `Mixed`; a press turns a mixed one on. In the registry and in edits its value is `true`,
   `false` or `"mixed"`.
 - **switch** (`toggle_switch`): on or off.
