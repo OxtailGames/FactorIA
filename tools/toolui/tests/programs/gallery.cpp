@@ -20,6 +20,7 @@
 #include "fa/toolui/icons.h"
 #include "fa/toolui/paint.h"
 #include "fa/toolui/theme.h"
+#include "gallery_dock.h"
 #include "gallery_text.h"
 #include "gallery_views.h"
 #include "gallery_widgets.h"
@@ -516,6 +517,35 @@ int run(const std::filesystem::path& out) {
                                          std::to_string(factor) + "x.png";
                 if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
             }
+        }
+    }
+    // The docked panels.
+    for (const Theme& theme : {Theme::graphite(), Theme::light()}) {
+        for (const int factor : {1, 2}) {
+            const int width = toolui_gallery::kDockWidth * factor;
+            const int height = toolui_gallery::kDockHeight * factor;
+            Ui ui("dock", strings);
+            ui.set_font(font);
+            toolui_gallery::DockPage page;
+            for (int pass = 0; pass < toolui_gallery::kDockPasses; ++pass) {
+                ui.begin({width, height, float(factor)}, theme);
+                page.declare(ui);
+                ui.end();
+                page.drive(ui, pass);
+            }
+            if (!ui.errors().empty()) return fail("dock", ui.errors()[0].to_string());
+            icons.begin_frame();
+            glyphs.begin_frame();
+            list.begin({width, height, float(factor)}, icons.white());
+            list.rect({0, 0, float(width), float(height)}, theme.color(ColorRole::Surface));
+            paint(ui, list, icons, glyphs, scratch);
+            if (list.dropped()) return fail("draw list", std::to_string(list.dropped()) + " shapes were dropped");
+            if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
+            if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
+            list.resolve_pages([&](int page_) { return glyphs.view(page_); });
+            const std::string name =
+                std::string("toolui_dock_") + (theme.dark ? "dark" : "light") + "_" + std::to_string(factor) + "x.png";
+            if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }
     }
     // The editor of several lines, also between the whole scales.

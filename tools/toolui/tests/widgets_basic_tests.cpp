@@ -59,6 +59,18 @@ TEST_CASE("toolui widgets: a label cut short says the whole text, a link is pres
     s.press(UiKey::C, s.mod());
     CHECK(s.clipboard.get() == "alpha beta");
     CHECK(s.at("pick").decor.selectTo == 10);
+    // The pointer held still, with builds that have no event, keeps what was taken.
+    s.ui.feed(InputEvent::move(r.x + 1, r.y + r.h * 0.5f, 10.0));
+    s.ui.feed(InputEvent::down(r.x + 1, r.y + r.h * 0.5f, 10.0));
+    s.frame();
+    s.ui.feed(InputEvent::move(r.x + r.w + 20, r.y + r.h * 0.5f, 10.0));
+    for (int i = 0; i < 3; ++i) {
+        s.frame();
+        CHECK(s.at("pick").decor.selectFrom == 0);
+        CHECK(s.at("pick").decor.selectTo == 10);
+    }
+    s.ui.feed(InputEvent::up(r.x + r.w + 20, r.y + r.h * 0.5f, 10.0));
+    s.frame();
 }
 
 TEST_CASE("toolui widgets: a button by pointer, keyboard, shortcut and registry, and why it is off") {

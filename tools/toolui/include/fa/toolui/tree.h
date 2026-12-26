@@ -70,6 +70,7 @@ enum class Role : std::uint8_t {
     Alert,
     Radio,
     Splitter,
+    Panel,
     Count
 };
 std::string_view node_role_name(Role role);  // "button", "textField"...
@@ -230,6 +231,9 @@ public:
     // declared inside it is dropped too; close() is still needed.
     NodeIndex open(std::string_view key, const NodeDesc& desc);
     void close();
+    // open() with an id that does not say where the node stands: `scope` + "/" + key. For what keeps its state when it
+    // is moved (a docked panel); the caller keeps the ids under `scope` unique.
+    NodeIndex open_rooted(std::string_view scope, std::string_view key, const NodeDesc& desc);
     // A node with no children.
     NodeIndex leaf(std::string_view key, const NodeDesc& desc);
     // A node that shows what is wrong, in the place of a broken one.
@@ -303,6 +307,9 @@ public:
         return slot<T>(id, true);
     }
     void keep(std::string_view id, bool on = true) { touch(id).keep = on; }
+    // keep() of `id` and of every id under it that has something remembered now: for what leaves the screen and comes
+    // back as it was.
+    void keep_within(std::string_view id);
     bool has_state(std::string_view id) const { return retained_.find(id) != retained_.end(); }
     void set_forget_after(int after) { forgetAfter_ = after < 1 ? 1 : after; }
     std::size_t retained() const { return retained_.size(); }
@@ -479,7 +486,7 @@ private:
         entry.slots.push_back({type, std::make_shared<T>(), whileDeclared});
         return *static_cast<T*>(entry.slots.back().data.get());
     }
-    NodeIndex declare(std::string_view key, const NodeDesc& desc);
+    NodeIndex declare(std::string_view key, const NodeDesc& desc, std::string_view scope = {});
     NodeIndex add_node(std::string_view id, Entry& entry, const NodeDesc& desc);
     void add_error(std::string path, std::string pointer, std::string message, std::string hint);
     // An error node under the open node, with an id made from `key`.

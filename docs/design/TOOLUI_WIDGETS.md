@@ -16,6 +16,7 @@ to one never edits another:
 | `layout` | form row, section, scroll area, splitter |
 | `lists` | list, tree, table, grid of pictures ("Views of many rows", "Drag and drop") |
 | `menus` | menu, menu button, context menu, drop-down, search box, dialog, popover, sheet, tooltip ([what opens over the window](TOOLUI_OVERLAYS.md)) |
+| `dock` | the docked panels ([their page](TOOLUI_DOCK.md)) |
 | `tabs` | tabs ("Tabs") |
 | `feedback` | progress, busy, badge, empty state, toast, picture ("Feedback") |
 

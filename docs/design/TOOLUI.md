@@ -11,6 +11,7 @@ opens no window and reads no clock.
 
 - [Widgets](TOOLUI_WIDGETS.md): the simple widgets, what each one reports, and how to write one.
 - [What opens over the window](TOOLUI_OVERLAYS.md): menus, drop-downs, tooltips and dialogs.
+- [Docked panels](TOOLUI_DOCK.md): tabs, splitters, dragging a panel elsewhere and the layout file.
 - [Drawing, theme and icons](TOOLUI_DRAWING.md): the shapes, texts and icons a node is painted with, and the theme.
 - [Texts of several lines](TOOLUI_TEXT.md): the code editor and the text area, their editing core and their limits.
 - [Baseline numbers of the editor's window](TOOLUI_BASELINE.md): what the window costs (start, idle processor time,
@@ -266,8 +267,8 @@ focused node.
 
 A shortcut is data (`Interaction::shortcut`, `parse_shortcut("Mod+Shift+Z")`, `shortcut_label` for the menu): `Mod` is
 Cmd on a Mac and Ctrl elsewhere (`InputSettings::mac`). It presses its node. Inside a `shortcutScope` node it works only
-while the focus is inside; the deepest scope wins. A text field keeps every key except F1 to F12 and the chords with
-`Mod` that do not edit: A, C, V, X, Y, Z, the arrows, Home, End, the page keys, Backspace, Insert and Delete stay with
+while the focus is inside; the deepest scope wins. A text field keeps every key except F1 to F12, Ctrl+Tab and the
+chords with `Mod` that do not edit: A, C, V, X, Y, Z, the arrows, Home, End, the page keys, Backspace, Insert and Delete stay with
 it, as does every chord with Alt. A text node with nothing to undo or redo (`passUndo`, `passRedo`) gives those chords
 to the shortcuts, and `used` is false when none takes them.
 
