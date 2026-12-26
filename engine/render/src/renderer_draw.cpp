@@ -2877,9 +2877,9 @@ bool Renderer::Impl::vsm_wanted(DrawContext& ctx) {
         return false;
     if (vsmSupport == 0) {
         std::string why;
-        const gpu::Backend backend = gpu.device().backend();
+        const gpu::Backend gpuBackend = gpu.device().backend();
         bool ok = false;
-        if (backend == gpu::Backend::D3d12 || backend == gpu::Backend::Vulkan) {
+        if (gpuBackend == gpu::Backend::D3d12 || gpuBackend == gpu::Backend::Vulkan) {
             ok = gpu.device().features().compute;
             if (!ok) why = "this device has no compute shaders";
         } else {
@@ -3049,7 +3049,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     if (ctx.vsm) {
         vsm_receiver_pages(ctx);
         render::vsm_casters(*vsm, *ctx.vsmJob, opaque, blended, quality.vegetationQuality != VegetationQuality::Off,
-                            frameSerial);
+                            vsmFrame);
     }
     for (auto* list : {&opaque, &blended}) {
         if (doShadows)
@@ -4142,10 +4142,10 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
             rec.bias = std::clamp(ld.shadow.bias, 0.0f, 1.0f);
             rec.normalBias = std::clamp(ld.shadow.normalBias, 0.0f, 1.0f);
             for (int f = 0; f < l.tiles; ++f) {
-                const std::size_t view = std::size_t(l.firstTile + f);
-                render::ShadowTile tile = ctx.atlas.tiles[view];
+                const std::size_t tileView = std::size_t(l.firstTile + f);
+                render::ShadowTile tile = ctx.atlas.tiles[tileView];
                 tile.y += tilesY;
-                const render::LocalTileFit& fit = ctx.localFits[view - std::size_t(ctx.sunViews)];
+                const render::LocalTileFit& fit = ctx.localFits[tileView - std::size_t(ctx.sunViews)];
                 LocalShadowTileRecord t;
                 t.sample = render::local_sample_matrix(fit, tile, aw, ah, gpu.is_gl());
                 const Vec4 r = render::shadow_tile_rect(tile, aw, ah, gpu.is_gl());

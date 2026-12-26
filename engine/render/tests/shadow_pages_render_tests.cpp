@@ -328,6 +328,10 @@ TEST_CASE("virtual shadows: camera.capture draws every page its picture needs, t
     REQUIRE_MESSAGE(g.renderer.capture_camera(y.w, spec, second, &error), error);
     CHECK(differing(first, second, 0.0f) == 0);
     CHECK(differing(first, frame) <= 60);
+    // A capture draws pictures of its own between two frames: the next frame still counts the pages it asks for.
+    settle(g, y.w);
+    CHECK(g.renderer.stats().shadowPagesAsked > 0);
+    CHECK(g.renderer.stats().shadowPagesMissing == 0);
 }
 
 TEST_CASE("virtual shadows: a skinned caster that bends leaves no shadow of the pose before") {
@@ -570,7 +574,7 @@ TEST_CASE("virtual shadows: a still scene uploads no page table and allocates no
     for (int i = 0; i < 20; ++i) g.draw(y.w);
     const std::size_t plain = frame_allocations();
     MESSAGE("allocations of a still frame: " << paged << " with pages, " << plain << " with cascades");
-    if (audio_test::AllocCounter::available) CHECK(paged <= plain);
+    if constexpr (audio_test::AllocCounter::available) CHECK(paged <= plain);
     // Another place of the camera asks for other pages: the table goes up again.
     y.w.settings().shadowMethod = ShadowMethod::Virtual;
     settle(g, y.w);
@@ -692,7 +696,10 @@ TEST_CASE("virtual shadows: glass with nothing opaque behind it takes the shadow
     for (int i = 0; i < 5; ++i)
         add_mesh(w, "cube", {float(i) * 2.5f - 5.0f, 12.0f, -float(i) * 2.5f}, Color::hex(0xd8d8d8),
                  {2.4f, 0.2f, 2.4f});
+    // A few pixels far from every shadow: a camera that draws nothing opaque has no depth image, and so no fog.
+    add_mesh(w, "cube", {0, 1, -120}, Color::hex(0x808080), {3, 3, 3});
     const Entity sun = add_sun(w, {-75, -20, 0});
+    w.get<Light>(sun)->volumetric = 3.0f;      // 0, the default, lights no fog: there would be no shafts to compare
     for (int round = 0; round < 3; ++round) {  // the glass, both, the fog alone
         CAPTURE(round);
         if (round == 2) w.destroy(glass);
@@ -707,6 +714,7 @@ TEST_CASE("virtual shadows: glass with nothing opaque behind it takes the shadow
         w.get<Light>(sun)->castShadows = false;
         const Image unshadowed = g.render(w);
         w.get<Light>(sun)->castShadows = true;
+        CHECK(g.renderer.stats().volumetricCameras == (round > 0 ? 1 : 0));
         CHECK(differing(cascades, unshadowed) > 500);  // there are shadows to compare
         CHECK(differing(paged, cascades, 0.08f) < 300);
     }
