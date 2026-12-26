@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -30,9 +31,6 @@ inline constexpr int kVsmPagesPerFrame = 196;
 inline constexpr int kVsmPagesPerViewMin = 32;
 // A camera that has not drawn for this many frames is forgotten, its pages with it; when none has, the images go too.
 inline constexpr std::uint64_t kVsmViewLife = 120;
-// A camera that moved this far since the last frame, or turned past 45 degrees, was cut to somewhere else.
-inline constexpr float kVsmCutMetres = 16.0f;
-inline constexpr float kVsmCutCosine = 0.7071f;
 
 // What is kept per camera: its clipmap window, the read back of what its pixels asked for and the casters it saw.
 struct VsmView {
@@ -42,8 +40,6 @@ struct VsmView {
     PageDepthRange depth;  // of its own casters
     std::uint32_t depthBasis = 0;
     int coarsePages = 0;  // how many pages of the coarsest level it asked for, kept for it next frame
-    DVec3 lastPos{};      // where its camera was, absolute, and where it looked: to tell a cut
-    Vec3 lastForward{};
     PageWindows windows{};
     PageWindows markWindows{};  // the windows the marks in the buffer were made with
     std::uint32_t markBasis = 0;
@@ -85,6 +81,7 @@ struct VsmJob {
     double depthNear = 0, depthFar = 1;
     float bias = 0, footprint = 0, footprintBase = 0, distance = 0;
     int coarsest = 0;
+    int fogLevel = -1;  // the one level the volumetric fog of this camera reads (vsm_receivers; -1 = none)
     PageRects rects;
     std::vector<VsmExtent> extents;
     std::vector<VsmRun> runs;
@@ -121,7 +118,7 @@ struct VsmPlanIn {
 struct VsmState {
     ShadowPagePool pool;
     std::uint32_t viewIds = 0;
-    bool cut = false;  // this frame drew a camera with nothing to go by: a load, a new camera, a jump
+    bool cut = false;  // this frame drew a camera with nothing to go by: a load, a new scene, a new camera
     PageDemand demand{0, 1.0f, 0.0f};
     int cooldown = 0;
     bool haveLight = false;
@@ -169,6 +166,12 @@ bool vsm_shaders(VsmState& s, Gpu& gpu, std::string& why);
 // One camera's pages for this frame: its window, the atlas, the pages asked for. Null says why (the job takes cascades).
 VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& view, std::uint64_t frame, const DVec3& worldOrigin,
                  const VsmPlanIn& in, std::string& why);
+// Asks for the pages of what looks them up without being in the prepass: the blended meshes and water (`boxes`, pairs of
+// world minimum and maximum) and the volumetric fog, up to `fogReach` metres (0 = none) with march pixels `fogPixel` metres
+// wide per metre of depth; sets job.fogLevel. They come after the pages of the opaque pixels, coarsest first, and only
+// while the pool has slots left, so they never raise the bias.
+void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span<const Vec3> boxes, float fogReach,
+                   float fogPixel, bool pcss, float blend, std::uint64_t frame);
 // The casters of the job: dirties the pages under what changed and picks the rectangles this frame draws.
 void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended, bool wind,
                  std::uint64_t frame);

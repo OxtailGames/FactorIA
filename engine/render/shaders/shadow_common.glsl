@@ -34,6 +34,13 @@ layout(binding=7) uniform fa_shadows {
     vec4 fa_shadow_fwd;         // xyz = the camera's forward axis, w = where the first cascade starts (distance along it)
     vec4 fa_shadow_lcfg;        // x = 1 + the first texel of the local lights' shadow region of the light data texture (0 = none),
                                 // y = 1 + the first texel of the sun's page table there (virtual shadow maps; 0 = cascades)
+    // The pages of the sun (virtual shadow maps; zeros with cascades): what finds a position's page.
+    vec4 fa_vsm_win[12];        // level i: xy = its window's corner in light metres from the world's origin, zw = that corner's page, wrapped
+    vec4 fa_vsm_ax;             // the light's right axis, w = the depth along the light where the maps start
+    vec4 fa_vsm_ay;             // its up axis, w = one over the depth range
+    vec4 fa_vsm_az;             // its forward axis, w = pages per row of the atlas
+    vec4 fa_vsm_sel;            // how a level is chosen (x, y = a pixel's width is x * depth + y metres, z = bias in levels, w = the coarsest)
+    vec4 fa_vsm_atlas;          // xy = the atlas's size in texels, z = the depth range in metres, w = the first row of the pages
 };
 
 float fa_shadow_rmax = 16.0;  // the widest blur of fa_shadow_filter in texels (a page of a virtual map keeps a guard of 4)
@@ -145,55 +152,71 @@ bool fa_shadow_cascade_at(int ci, vec3 world, vec3 n, vec3 l, out vec2 uv, out v
 
 // ---- virtual shadow maps of the sun ----
 // The map is a clipmap of pages (renderer_vsm.cpp, shadow_pages.h): 12 levels of 64 x 64 pages of 128 texels, level 0 with
-// pages of 0.125 m and each twice as wide as the one before. Its table follows the light data: the texels 0..11 hold each
-// level's window (xy = the corner on the light's plane, zw = the toroidal slot of that corner), 12..14 the light's axes
-// (w = where the depth starts, one over its range, the pages per row of the atlas), 15 how a level is chosen (x, y = a
-// pixel's width is x * depth + y metres, z = bias in levels, w = the coarsest level), 16 the atlas (size in texels, depth
-// range in metres, the first row of the pages). Then one row of 1024 texels per level: slot + 1 per page, 0 = not drawn,
-// + 8192 in the debug view when this picture drew it. vsm.glsl chooses the levels it marks in the same way.
+// pages of 0.125 m and each twice as wide as the one before. The levels' windows, the light's axes, the choice of a level
+// and the atlas are in the block above (fa_vsm_*). The table follows the light data, one row of 1024 texels per level:
+// per page the drawn page of that place at that level or else at the nearest coarser one (slot + 1 + its level * 16384;
+// 0 = none; + 16384 * 16 in the debug view when this picture drew it). vsm.glsl chooses the levels it marks in the same way.
 vec4 fa_vsm_texel(int i) { return fa_light_texel(int(fa_shadow_lcfg.y + 0.5) - 1 + i); }
 
-// The page of `level` that holds a position: false when that level has no page drawn there. (Apple's GPU compiler needs this
-// function kept out of main0: metal_out_of_line, shader_cache.h.)
-bool fa_vsm_page_at(int level, vec3 world, vec3 n, vec3 l, out vec2 uv, out vec4 rect, out vec4 z) {
-    uv = vec2(0.0);
-    rect = vec4(0.0);
-    z = vec4(0.0);
-    vec4 win = fa_vsm_texel(level);
-    vec4 ax = fa_vsm_texel(12);
-    vec4 ay = fa_vsm_texel(13);
-    vec4 az = fa_vsm_texel(14);
-    float page_m = 0.125 * exp2(float(level));
-    vec2 page = floor((vec2(dot(world, ax.xyz), dot(world, ay.xyz)) - win.xy) / page_m);
-    if (page.x < 0.0 || page.y < 0.0 || page.x >= 64.0 || page.y >= 64.0) { return false; }
-    ivec2 w = (ivec2(win.zw + vec2(0.5)) + ivec2(page)) & ivec2(63);
-    int entry = w.y * 64 + w.x;
-    vec4 e = fa_vsm_texel(1024 * (1 + level) + (entry >> 2));
+// The table's entry of one place of a level's window.
+float fa_vsm_entry(int level, int entry) {
+    vec4 e = fa_vsm_texel(1024 * level + (entry >> 2));
     int c = entry & 3;
-    float stored = c == 0 ? e.x : (c == 1 ? e.y : (c == 2 ? e.z : e.w));
-    if (stored < 0.5) { return false; }
-    float fresh = stored > 8191.5 ? 1.0 : 0.0;
-    int slot = int(stored - fresh * 8192.0 + 0.5) - 1;
-    int per_row = int(az.w + 0.5);
-    vec4 atlas = fa_vsm_texel(16);
+    return c == 0 ? e.x : (c == 1 ? e.y : (c == 2 ? e.z : e.w));
+}
+
+// The corner (xy) and the side (z) of the page of level `got` that holds the page `page` of the finer `level`: the two
+// corners are whole numbers of pages of `level` apart.
+vec4 fa_vsm_ancestor(int level, int got, vec2 page) {
+    vec4 win = fa_vsm_win[level];
+    vec4 up = fa_vsm_win[got];
+    float page_m = 0.125 * exp2(float(level));
+    float wider = exp2(float(got - level));
+    vec2 held = floor((page + floor((win.xy - up.xy) / page_m + vec2(0.5))) / wider);
+    return vec4(up.xy + held * (page_m * wider), page_m * wider, 0.0);
+}
+
+// The drawn page that holds a place of the light's plane, of `level` or else of the nearest coarser one (the table's entry
+// names it: write_page_table), so one read finds what is there. xy = the page's corner on the plane, z = its side in
+// metres, w = the entry (slot + 1, its level << 14, and 1 << 18 in the debug view when this picture drew it), or -2 when the
+// window of `level` does not hold the place, -1 when nothing is drawn there at this level or a coarser one.
+vec4 fa_vsm_page_at(int level, vec2 at) {
+    vec4 win = fa_vsm_win[level];
+    float page_m = 0.125 * exp2(float(level));
+    vec2 page = floor((at - win.xy) / page_m);
+    if (page.x < 0.0 || page.y < 0.0 || page.x >= 64.0 || page.y >= 64.0) { return vec4(0.0, 0.0, 1.0, -2.0); }
+    ivec2 w = (ivec2(win.zw + vec2(0.5)) + ivec2(page)) & ivec2(63);
+    float stored = fa_vsm_entry(level, w.y * 64 + w.x);
+    if (stored < 0.5) { return vec4(0.0, 0.0, 1.0, -1.0); }
+    int got = (int(stored + 0.5) >> 14) & 15;
+    if (got != level) { return vec4(fa_vsm_ancestor(level, got, page).xyz, stored); }
+    return vec4(win.xy + page * page_m, page_m, stored);
+}
+
+// What the filter reads of the page fa_vsm_page_at found, for a = (the position on the light's plane, the normal on it) and
+// b = (the position's depth along the light, the normal's, the sine and the slope of the light on the surface), which are
+// computed once per pixel. Returns the level of the page. Metal keeps it a call (metal_out_of_line, shader_cache.h).
+int fa_vsm_lookup(vec4 found, vec4 a, vec4 b, out vec2 uv, out vec4 rect, out vec4 z) {
+    int bits = int(found.w + 0.5);
+    float page_m = found.z;
+    int slot = (bits & 16383) - 1;
+    int per_row = int(fa_vsm_az.w + 0.5);
     float texel_m = page_m / 128.0;  // the bias and the normal offset follow the texel that is read
-    float nl = clamp(dot(n, l), 0.0, 1.0);
-    float sin_t = sqrt(1.0 - nl * nl);
-    float slope = min(sin_t / max(nl, 0.2), 4.0);
     float nbias = fa_shadow_bias.y > 0.0 ? fa_shadow_bias.y : 1.5 * texel_m;
-    vec3 wp = world + n * (nbias * sin_t);
+    float off = nbias * b.z;
     // The offset position in the page of the surface: it can leave it by the guard's width, never more.
-    vec2 local = (vec2(dot(wp, ax.xyz), dot(wp, ay.xyz)) - win.xy) / page_m - page;
+    vec2 local = (a.xy + a.zw * off - found.xy) / page_m;
     local = clamp(local * 128.0, vec2(-4.0), vec2(132.0));
-    vec2 origin = vec2(float(slot - (slot / per_row) * per_row), float(slot / per_row)) * 136.0 + vec2(4.0, 4.0 + atlas.w);
-    uv = (origin + local) / atlas.xy;
-    rect = vec4((origin - vec2(3.5)) / atlas.xy, (origin + vec2(131.5)) / atlas.xy);
-    float range = max(atlas.z, 1e-3);
-    float bias_m = (fa_shadow_bias.x > 0.0 ? fa_shadow_bias.x : 1.5 * texel_m) * (1.0 + 0.5 * slope);
-    float zr = clamp((dot(wp, az.xyz) - ax.w) * ay.w, 0.0, 1.0) - bias_m / range;
-    z = vec4(zr, texel_m, range, texel_m * min(slope, 3.0) * 0.5 / range);
-    fa_vsm_fresh = fresh;
-    return true;
+    vec2 origin = vec2(float(slot - (slot / per_row) * per_row), float(slot / per_row)) * 136.0 +
+                  vec2(4.0, 4.0 + fa_vsm_atlas.w);
+    uv = (origin + local) / fa_vsm_atlas.xy;
+    rect = vec4((origin - vec2(3.5)) / fa_vsm_atlas.xy, (origin + vec2(131.5)) / fa_vsm_atlas.xy);
+    float range = max(fa_vsm_atlas.z, 1e-3);
+    float bias_m = (fa_shadow_bias.x > 0.0 ? fa_shadow_bias.x : 1.5 * texel_m) * (1.0 + 0.5 * b.w);
+    float zr = clamp((b.x + b.y * off - fa_vsm_ax.w) * fa_vsm_ay.w, 0.0, 1.0) - bias_m / range;
+    z = vec4(zr, texel_m, range, texel_m * min(b.w, 3.0) * 0.5 / range);
+    fa_vsm_fresh = float(bits >> 18);
+    return (bits >> 14) & 15;
 }
 
 // The light that reaches a world position from the shadow of the point or spot light li of the light table (1 lit, 0 in shadow); n the
@@ -273,7 +296,7 @@ float fa_shadow_sun(vec3 world, vec3 n, vec3 l) {
     int own = 0;     // pages: the level of the pixel
     bool wide = false;
     if (paged) {
-        vec4 sel = fa_vsm_texel(15);
+        vec4 sel = fa_vsm_sel;
         int coarsest = int(sel.w + 0.5);
         float lod = log2(max((sel.x * d + sel.y) * 1024.0, 1e-6)) + sel.z;  // 1024: texels per metre of level 0
         own = clamp(int(floor(lod)), 0, coarsest);
@@ -294,6 +317,14 @@ float fa_shadow_sun(vec3 world, vec3 n, vec3 l) {
     float s2 = -1.0;
     int found = -1;
     float found_fresh = 0.0;
+    vec4 pa = vec4(0.0);  // pages: what fa_vsm_page_at takes, the same at every level
+    vec4 pb = vec4(0.0);
+    if (paged) {
+        pa = vec4(dot(world, fa_vsm_ax.xyz), dot(world, fa_vsm_ay.xyz), dot(n, fa_vsm_ax.xyz), dot(n, fa_vsm_ay.xyz));
+        float nl = clamp(dot(n, l), 0.0, 1.0);
+        float sin_t = sqrt(1.0 - nl * nl);
+        pb = vec4(dot(world, fa_vsm_az.xyz), dot(n, fa_vsm_az.xyz), sin_t, min(sin_t / max(nl, 0.2), 4.0));
+    }
     // One loop with a bound read from the data and ONE call of fa_shadow_filter for both kinds of map: D3D's compiler inlines each
     // call and unrolls a loop of a constant count, so a second call would compile the filter once more.
     for (int i = 0; i < tries; i++) {
@@ -302,8 +333,12 @@ float fa_shadow_sun(vec3 world, vec3 n, vec3 l) {
         vec4 rect = vec4(0.0);
         vec4 z = vec4(0.0);
         bool has = false;
+        bool none = false;  // pages: nothing is drawn here at this level or a coarser one
         if (paged) {
-            has = fa_vsm_page_at(m, world, n, l, uv, rect, z);
+            vec4 held = fa_vsm_page_at(m, pa.xy);
+            has = held.w >= 0.0;
+            none = held.w > -1.5 && !has;
+            if (has) { m = fa_vsm_lookup(held, pa, pb, uv, rect, z); }
         } else {
             has = fa_shadow_cascade_at(m, world, n, l, uv, rect, z);
         }
@@ -327,7 +362,7 @@ float fa_shadow_sun(vec3 world, vec3 n, vec3 l) {
             break;
         }
         if (v < 0.0) {
-            m++;
+            m = none ? end : m + 1;
             continue;
         }
         s = v;

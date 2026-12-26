@@ -175,6 +175,17 @@ struct LightBox {
 // The world box `bmin`..`bmax` (local, `origin` = World::origin()) seen by the light. False for a box that is not finite or
 // is inside out: it casts nothing.
 bool light_box(const ClipmapBasis& basis, const DVec3& origin, Vec3 bmin, Vec3 bmax, LightBox& out);
+// The rays through the corners of a camera's picture, in order around it: the point of corner i at view depth d is
+// at[i] + step[i] * d (local coordinates).
+struct DepthRays {
+    Vec3 at[4], step[4];
+};
+// What looks pages up without being in the depth prepass (blended meshes, water, the volumetric fog): appends, each once,
+// the pages of `level` under the part of the boxes (light_box) between the view depths `nearDepth` and `farDepth`, inside
+// the level's window.
+void slab_pages(const ClipmapBasis& basis, const DVec3& origin, const DepthRays& rays, float nearDepth, float farDepth,
+                std::span<const LightBox> boxes, int level, const PageWindow& window, std::uint32_t view,
+                std::vector<ShadowPageKey>& out);
 // Marks dirty every resident page of `light` (and of `view`) that one of the boxes touches (its guard border included).
 // Returns how many turned dirty.
 int dirty_pages(ShadowPagePool& pool, std::uint32_t light, std::span<const LightBox> boxes,
@@ -213,15 +224,18 @@ private:
     std::size_t seen_ = 0;
 };
 
-// The table the shader reads, per view: a header of one vec4 per level, then per level kShadowPageLevelEntries floats (slot + 1,
-// 0 = no page), 4 to a texel. Rows of 1024 texels: row 0 = header, then one row per level.
-inline constexpr int kShadowPageTableRows = 1 + kShadowSunLevels;
+// The table the shader reads, per view: per level kShadowPageLevelEntries floats, 4 to a texel, one row of 1024 texels per
+// level. An entry is slot + 1 + level * kShadowPageEntryLevel of the drawn page of that place at that level or else at the
+// nearest coarser one (0 = none).
+inline constexpr int kShadowPageEntryLevel = 1 << 14;
+static_assert(kShadowPageBudgetMax < kShadowPageEntryLevel);
+inline constexpr int kShadowPageTableRows = kShadowSunLevels;
 inline constexpr int kShadowPageTableTexels = kShadowPageTableRows * 1024;
-// `texels` holds kShadowPageTableTexels * 4 floats. `camera`: absolute metres; `origin`: World::origin(). The header of level L is
-// (u, v of the window's lower corner relative to the origin's own light coordinates, wrapped x, wrapped y of that corner).
-// Only the pages of `view` are in it.
-void write_page_table(const ShadowPagePool& pool, const ClipmapBasis& basis, const DVec3& origin,
-                      const PageWindows& windows, float* texels, std::uint32_t view = 0);
+// What the shader needs to find a position's page, into `out` (kShadowSunLevels * 4 floats): per level (u, v of the window's
+// lower corner relative to the origin's own light coordinates, wrapped x, wrapped y of that corner). `origin`: World::origin().
+void page_window_header(const ClipmapBasis& basis, const DVec3& origin, const PageWindows& windows, float* out);
+// `texels` holds kShadowPageTableTexels * 4 floats. Only the pages of `view` are in it.
+void write_page_table(const ShadowPagePool& pool, const PageWindows& windows, float* texels, std::uint32_t view = 0);
 
 // The pages the marks of a view ask for (bit level * 4096 + wy * 64 + wx, the toroidal slot), appended to `out`.
 void decode_page_marks(std::span<const std::uint32_t> marks, const PageWindows& windows,

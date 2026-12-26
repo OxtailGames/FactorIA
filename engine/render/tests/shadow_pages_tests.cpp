@@ -362,15 +362,31 @@ TEST_CASE("shadow pages: the table holds the drawn pages of the window, the mark
     pool.request(key_at(3, w[3].x + 33, w[3].y + 5), 1);  // asked, not drawn
     resident(pool, key_at(3, w[3].x + 200, w[3].y), 1);   // drawn, outside the window
     std::vector<float> texels(std::size_t(kShadowPageTableTexels) * 4, -1.0f);
-    write_page_table(pool, b, origin, w, texels.data());
-    const std::size_t row = 4 * 1024 * 4;  // row 1 + level 3
-    int entries = 0;
-    for (std::size_t i = 1024 * 4; i < texels.size(); ++i) entries += texels[i] != 0.0f ? 1 : 0;
-    CHECK(entries == 1);
-    CHECK(texels[row + std::size_t(wrap_page(here.y) * 64 + wrap_page(here.x))] == float(slot + 1));
+    write_page_table(pool, w, texels.data());
+    const std::size_t row = 3 * 1024 * 4;  // level 3
+    const float named = float(slot + 1 + 3 * kShadowPageEntryLevel);
+    CHECK(texels[row + std::size_t(wrap_page(here.y) * 64 + wrap_page(here.x))] == named);
+    // The one drawn page of the window: in its level once, in the finer levels under the places it covers, nowhere coarser.
+    for (int level = 0; level < kShadowSunLevels; ++level) {
+        const PageWindow& lw = w[std::size_t(level)];
+        const int up = 3 - level;  // levels below the page
+        int entries = 0, expected = 0;
+        for (int dy = 0; dy < 64; ++dy)
+            for (int dx = 0; dx < 64; ++dx) {
+                const std::int32_t x = lw.x + dx, y = lw.y + dy;
+                const bool under = up >= 0 && (x >> up) == here.x && (y >> up) == here.y;
+                expected += under ? 1 : 0;
+                const float e = texels[std::size_t(level) * 1024 * 4 + std::size_t(wrap_page(y) * 64 + wrap_page(x))];
+                entries += e != 0.0f ? 1 : 0;
+                if (under) CHECK(e == named);
+            }
+        CHECK(entries == expected);
+    }
     // The header gives the shader the window's corner relative to the origin, in float range.
-    CHECK(double(texels[12]) == doctest::Approx(double(w[3].x) * 1.0 - 65536.0));
-    CHECK(texels[14] == float(wrap_page(w[3].x)));
+    std::vector<float> head(std::size_t(kShadowSunLevels) * 4, -1.0f);
+    page_window_header(b, origin, w, head.data());
+    CHECK(double(head[12]) == doctest::Approx(double(w[3].x) * 1.0 - 65536.0));
+    CHECK(head[14] == float(wrap_page(w[3].x)));
 
     std::vector<std::uint32_t> marks(std::size_t(kShadowPageMarkWords), 0u);
     const int bit = 3 * kShadowPageLevelEntries + wrap_page(here.y) * 64 + wrap_page(here.x);
@@ -458,4 +474,35 @@ TEST_CASE("shadow pages: with more changing pages than a frame draws, every one 
         CHECK(turns[std::size_t(s)] >= 6);
         CHECK(turns[std::size_t(s)] <= 7);
     }
+}
+
+TEST_CASE("shadow pages: what is looked up without the prepass asks for the pages under its boxes in the view") {
+    const ClipmapBasis b = clipmap_basis(Vec3{0, 0, -1});  // right +x, up +y
+    // A camera at the origin looking down -z, 90 degrees both ways: at view depth d it sees x and y in -d..d.
+    DepthRays rays;
+    const Vec3 to[4] = {{-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1}};
+    for (int i = 0; i < 4; ++i) rays.at[i] = {}, rays.step[i] = to[i];
+    const int level = 3;  // pages of 1 m
+    const PageWindow window = page_window(b, DVec3{}, level);
+    const auto pages = [&](std::initializer_list<std::pair<Vec3, Vec3>> world, const PageWindow& w) {
+        std::vector<LightBox> boxes;
+        for (const auto& [bmin, bmax] : world) {
+            LightBox lb;
+            REQUIRE(light_box(b, DVec3{}, bmin, bmax, lb));
+            boxes.push_back(lb);
+        }
+        std::vector<ShadowPageKey> out;
+        slab_pages(b, DVec3{}, rays, 10.0f, 20.0f, boxes, level, w, 7, out);
+        for (const ShadowPageKey& k : out) CHECK((k.view == 7 && k.level == level && w.holds(k.x, k.y)));
+        return out.size();
+    };
+    const std::pair<Vec3, Vec3> inside{{0.25f, 0.25f, -15}, {3.75f, 1.75f, -14}};
+    CHECK(pages({inside}, window) == 8);
+    CHECK(pages({inside, inside}, window) == 8);                                 // each page once
+    CHECK(pages({{{0.25f, 0.25f, -9}, {3.75f, 1.75f, -8}}}, window) == 0);       // nearer than the slab
+    CHECK(pages({{{0.25f, 0.25f, -31}, {3.75f, 1.75f, -30}}}, window) == 0);     // farther
+    CHECK(pages({{{15.25f, 0.25f, -11}, {16.75f, 1.75f, -10.5f}}}, window) == 0);  // beside the view at its depth
+    CHECK(pages({inside}, PageWindow{2, 0}) == 4);                               // only what the window holds
+    CHECK(pages({{{-1000, 0.25f, -15}, {1000, 0.75f, -14}}}, window) >= 30);     // a wide floor: the view's width of it
+    CHECK(pages({{{-1000, 0.25f, -15}, {1000, 0.75f, -14}}}, window) <= 32);
 }

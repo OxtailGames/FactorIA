@@ -39,8 +39,8 @@ both methods, so their shadows do not change. `shadowFilter`, `shadowSoftness`, 
   later. The coarsest pages around the camera are asked first: while a finer one is missing, the pixel reads a coarser one,
   so there is no hole and no lit flash. A headless run waits for the list in every frame, and `game.screenshot` and
   `camera.capture` draw until nothing is missing, so their pictures are complete and repeat. In a window, the first frame of
-  a scene or of a camera, and the frame after a jump (more than 16 m or 45 degrees in one frame), is drawn again (at most
-  three times) before it is shown; any other frame is never held up, so a fast turn may show softer shadows for a few frames.
+  a scene or of a camera is drawn again (at most three times) before it is shown; any other frame is never held up, so a
+  fast turn or a jump of the camera may show softer shadows for a frame or two.
 - **Each camera has its own pages.** Cameras leave out different things (`hideTags`, levels of detail, distances), so no
   page is shared: two cameras ask for about twice the pages of one. Every camera gets its coarsest pages before any camera
   gets the finer ones (from its second frame on, and while the budget holds 25 pages per camera).

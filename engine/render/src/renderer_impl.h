@@ -1010,6 +1010,8 @@ struct Renderer::Impl {
     bool warnedVsm = false, warnedVsmViews = false;
     // Whether this job's sun takes pages: the scene asks, the job draws the game's picture and the GPU can (else one warning).
     bool vsm_wanted(DrawContext& ctx);
+    // Asks for the pages of the blended receivers and the volumetric fog of a paged job (they are in no prepass).
+    void vsm_receiver_pages(DrawContext& ctx);
     // The atlas of a paged job, its draws and the copies (the "shadow-pages" pass of the graph).
     void vsm_pages_pass(DrawContext& ctx);
     // Frame start: the marks of the frame before.

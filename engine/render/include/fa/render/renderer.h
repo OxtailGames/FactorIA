@@ -831,7 +831,7 @@ public:
     // Above 0 the next picture draws them all: a screenshot draws again until it returns 0 (a normal frame never waits).
     int complete_shadow_pages();
     // Whether the frame drawn last had a camera with nothing to go by for its shadow pages (the first one of a scene or of a
-    // camera, or one that jumped): the picture is worth drawing again before it is shown (complete_shadow_pages).
+    // camera): the picture is worth drawing again before it is shown (complete_shadow_pages).
     bool shadow_pages_cut() const;
     void end_frame();
     // Windowed: blit the game target into the swapchain with the scale mode.

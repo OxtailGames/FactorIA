@@ -193,7 +193,7 @@ CPU: `engine/render/src/local_shadows.{h,cpp}` (no GPU; `tests/local_shadows_tes
 `SceneSettings.shadowMethod "virtual"`, the sun only; point and spot lights keep their tiles. User page:
 `docs/rendering/RENDERING_VIRTUAL_SHADOWS.md`. Code: `engine/render/src/shadow_pages.{h,cpp}` (no GPU: levels, keys, the
 toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shadow_pages_tests.cpp`), `renderer_vsm.{h,cpp}`
-(the passes), `shaders/vsm.glsl` and `fa_shadow_sun` / `fa_vsm_page_at` in `shaders/shadow_common.glsl`; `tests/shadow_pages_render_tests.cpp`.
+(the passes), `shaders/vsm.glsl` and `fa_shadow_sun` / `fa_vsm_page_at` / `fa_vsm_lookup` in `shaders/shadow_common.glsl`; `tests/shadow_pages_render_tests.cpp`.
 
 - **Grid.** 12 levels of 64 x 64 pages of 128 texels; a page of level L is `0.125 * 2^L` m wide. The grid is fixed in absolute
   light space (origin + local, in double) from an anchor that moves only when the light turns, so camera steps and
@@ -211,7 +211,7 @@ toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shad
 - **Exact pictures.** `Renderer::complete_shadow_pages` waits for the marks and says how many asked pages are missing;
   `game.screenshot` and `camera.capture` draw again (at most 4 rounds). Probe captures take cascades: a face must not depend on
   what was asked for before it. A window draws a frame again when `Renderer::shadow_pages_cut` says a camera had nothing to
-  go by (`Engine::Impl::draw`).
+  go by, after a load or a change of scene (`Engine::Impl::draw`); a turn or a jump holds no frame up.
 - **Per camera.** `ShadowPageKey.view` is the camera's id: each camera's casters come from its own gather (mask, levels of
   detail), so its pages, its dirty boxes, its depth range and its table hold only its own. A camera that has not drawn for
   `kVsmViewLife` frames takes its pages with it.
@@ -225,8 +225,8 @@ toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shad
 - **One filter call, and a real call on Metal.** `fa_shadow_sun` reads cascades and pages in one loop with one
   `fa_shadow_filter` call (D3D inlines every call). SPIRV-Cross forces every function into `main0`, and Apple's GPU compiler
   then stops while it emits some lit programs that hold both paths (`METAL_CREATE_RPS_FAILED`, an interrupted connection to
-  the compiler service), so `make_shader_via` keeps the lookup of a page, `fa_vsm_page_at`, out of line in the Metal text
+  the compiler service), so `make_shader_via` keeps what is read of a found page, `fa_vsm_lookup`, out of line in the Metal text
   (`metal_out_of_line`, `shader_cache.h`; custom materials go through it too). The cascades stay inlined, so a scene without
   pages costs what it did (keeping all of `fa_shadow_sun` out of line cost it over 2 ms a frame here). A change that renames
-  `fa_vsm_page_at` must keep the name there.
+  `fa_vsm_lookup` must keep the name there.
 

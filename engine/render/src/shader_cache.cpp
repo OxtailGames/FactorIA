@@ -307,7 +307,7 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
     } else if (backend == gpu::Backend::Metal && desc.fragmentFunc.source) {
         gpu::ShaderDesc copy = desc;
         std::string fragment;
-        const bool changed = metal_out_of_line(desc.fragmentFunc.source, "fa_vsm_page_at", fragment);
+        const bool changed = metal_out_of_line(desc.fragmentFunc.source, "fa_vsm_lookup", fragment);
         if (changed) copy.fragmentFunc.source = fragment.c_str();
         shader = make(changed ? &copy : nullptr);  // the backend compiles the text during this call
     } else {

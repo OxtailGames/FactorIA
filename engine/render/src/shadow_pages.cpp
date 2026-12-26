@@ -1,6 +1,7 @@
 #include "shadow_pages.h"
 
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 
 namespace fa::render {
@@ -380,6 +381,75 @@ bool light_box(const ClipmapBasis& basis, const DVec3& origin, Vec3 bmin, Vec3 b
     return true;
 }
 
+void slab_pages(const ClipmapBasis& basis, const DVec3& origin, const DepthRays& rays, float nearDepth, float farDepth,
+                std::span<const LightBox> boxes, int level, const PageWindow& window, std::uint32_t view,
+                std::vector<ShadowPageKey>& out) {
+    if (!(farDepth > nearDepth) || boxes.empty() || level < 0 || level >= kShadowSunLevels) return;
+    const Vec3 axes[3] = {basis.right, basis.up, basis.forward};
+    double corner[8][3], centre[3] = {}, lo[3], hi[3];
+    for (int i = 0; i < 8; ++i) {
+        const float d = i < 4 ? nearDepth : farDepth;
+        const Vec3 p = rays.at[i & 3] + rays.step[i & 3] * d;
+        const DVec3 q = origin + DVec3{double(p.x), double(p.y), double(p.z)};
+        for (int a = 0; a < 3; ++a) {
+            corner[i][a] = along(q, axes[a]);
+            if (!std::isfinite(corner[i][a])) return;
+            centre[a] += corner[i][a] / 8.0;
+            lo[a] = i == 0 ? corner[i][a] : std::min(lo[a], corner[i][a]);
+            hi[a] = i == 0 ? corner[i][a] : std::max(hi[a], corner[i][a]);
+        }
+    }
+    // The six faces of the slab as planes that point outwards. The sides take two far corners: at depth 0 the near ones are
+    // all the eye.
+    static constexpr int kFaces[6][3] = {{0, 1, 2}, {4, 5, 6}, {4, 5, 0}, {5, 6, 1}, {6, 7, 2}, {7, 4, 3}};
+    double normal[6][3], at[6];
+    for (int f = 0; f < 6; ++f) {
+        const double *a = corner[kFaces[f][0]], *b = corner[kFaces[f][1]], *c = corner[kFaces[f][2]];
+        double u[3], v[3];
+        for (int k = 0; k < 3; ++k) {
+            u[k] = b[k] - a[k];
+            v[k] = c[k] - a[k];
+        }
+        double* n = normal[f];
+        n[0] = u[1] * v[2] - u[2] * v[1];
+        n[1] = u[2] * v[0] - u[0] * v[2];
+        n[2] = u[0] * v[1] - u[1] * v[0];
+        double inside = 0;
+        for (int k = 0; k < 3; ++k) inside += n[k] * (centre[k] - a[k]);
+        if (inside > 0)
+            for (int k = 0; k < 3; ++k) n[k] = -n[k];
+        at[f] = n[0] * a[0] + n[1] * a[1] + n[2] * a[2];
+    }
+    const double page = page_metres(level);
+    std::bitset<kShadowPageLevelEntries> seen;
+    for (const LightBox& box : boxes) {
+        const double x0 = std::max(box.x0, lo[0]), y0 = std::max(box.y0, lo[1]), z0 = std::max(box.z0, lo[2]);
+        const double x1 = std::min(box.x1, hi[0]), y1 = std::min(box.y1, hi[1]), z1 = std::min(box.z1, hi[2]);
+        if (!(x0 <= x1 && y0 <= y1 && z0 <= z1)) continue;
+        const std::int32_t px0 = std::max(page_index(x0, level), window.x);
+        const std::int32_t py0 = std::max(page_index(y0, level), window.y);
+        const std::int32_t px1 = std::min(page_index(x1, level), window.x + kShadowPageGrid - 1);
+        const std::int32_t py1 = std::min(page_index(y1, level), window.y + kShadowPageGrid - 1);
+        for (std::int32_t y = py0; y <= py1; ++y) {
+            for (std::int32_t x = px0; x <= px1; ++x) {
+                const std::size_t bit = std::size_t((y - window.y) * kShadowPageGrid + (x - window.x));
+                if (seen[bit]) continue;
+                const double from[3] = {double(x) * page, double(y) * page, z0};
+                const double to[3] = {double(x + 1) * page, double(y + 1) * page, z1};
+                bool outside = false;
+                for (int f = 0; f < 6 && !outside; ++f) {
+                    double least = 0;
+                    for (int k = 0; k < 3; ++k) least += std::min(normal[f][k] * from[k], normal[f][k] * to[k]);
+                    outside = least > at[f];
+                }
+                if (outside) continue;
+                seen.set(bit);
+                out.push_back(ShadowPageKey{0, std::uint8_t(level), 0, x, y, view});
+            }
+        }
+    }
+}
+
 int dirty_pages(ShadowPagePool& pool, std::uint32_t light, std::span<const LightBox> boxes, std::uint32_t view) {
     if (boxes.empty()) return 0;
     std::array<std::int64_t, kShadowSunLevels> resident{};
@@ -489,25 +559,46 @@ void CasterTracker::clear() {
 
 // ---- the shader's table and the marks ----
 
-void write_page_table(const ShadowPagePool& pool, const ClipmapBasis& basis, const DVec3& origin,
-                      const PageWindows& windows, float* texels, std::uint32_t view) {
-    std::fill(texels, texels + std::size_t(kShadowPageTableTexels) * 4, 0.0f);
+void page_window_header(const ClipmapBasis& basis, const DVec3& origin, const PageWindows& windows, float* out) {
     const double ou = along(origin, basis.right), ov = along(origin, basis.up);
     for (int level = 0; level < kShadowSunLevels; ++level) {
         const PageWindow& w = windows[std::size_t(level)];
-        float* head = texels + std::size_t(level) * 4;
+        float* head = out + std::size_t(level) * 4;
         head[0] = float(double(w.x) * page_metres(level) - ou);
         head[1] = float(double(w.y) * page_metres(level) - ov);
         head[2] = float(wrap_page(w.x));
         head[3] = float(wrap_page(w.y));
     }
+}
+
+void write_page_table(const ShadowPagePool& pool, const PageWindows& windows, float* texels, std::uint32_t view) {
+    std::fill(texels, texels + std::size_t(kShadowPageTableTexels) * 4, 0.0f);
     const std::vector<ShadowPage>& pages = pool.pages();
     for (int s = 0; s < pool.size(); ++s) {
         const ShadowPage& p = pages[std::size_t(s)];
         if (!p.used || !p.drawn || p.key.light != 0 || p.key.view != view || p.key.level >= kShadowSunLevels) continue;
         if (!windows[p.key.level].holds(p.key.x, p.key.y)) continue;
-        const std::size_t row = std::size_t(1 + p.key.level) * 1024 * 4;
-        texels[row + std::size_t(wrap_page(p.key.y) * kShadowPageGrid + wrap_page(p.key.x))] = float(s + 1);
+        const std::size_t row = std::size_t(p.key.level) * 1024 * 4;
+        texels[row + std::size_t(wrap_page(p.key.y) * kShadowPageGrid + wrap_page(p.key.x))] =
+            float(s + 1 + p.key.level * kShadowPageEntryLevel);
+    }
+    // An entry with no page takes its parent's, from the coarsest level down: it names the nearest drawn ancestor, so the
+    // shader reads once. A level's window lies inside the next one's.
+    for (int level = kShadowSunLevels - 2; level >= 0; --level) {
+        const PageWindow& w = windows[std::size_t(level)];
+        const PageWindow& up = windows[std::size_t(level) + 1];
+        float* row = texels + std::size_t(level) * 1024 * 4;
+        const float* above = row + 1024 * 4;
+        for (int dy = 0; dy < kShadowPageGrid; ++dy) {
+            const std::int32_t y = w.y + dy, py = y >> 1;  // >> of a negative page rounds down
+            float* out = row + std::size_t(wrap_page(y)) * kShadowPageGrid;
+            const float* in = above + std::size_t(wrap_page(py)) * kShadowPageGrid;
+            for (int dx = 0; dx < kShadowPageGrid; ++dx) {
+                const std::int32_t x = w.x + dx, px = x >> 1;
+                float& e = out[wrap_page(x)];
+                if (e == 0.0f && up.holds(px, py)) e = in[wrap_page(px)];
+            }
+        }
     }
 }
 

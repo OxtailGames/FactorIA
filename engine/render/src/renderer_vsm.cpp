@@ -186,19 +186,9 @@ VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& viewName, std::uint64
     view.lastUsed = frame;
     const CameraInfo& cam = *in.camera;
 
-    // A camera that jumped or swung far has nothing of the last picture to go by: the caller draws it again before it shows
-    // it (Renderer::shadow_pages_cut).
     const float len = length(in.lightDir);
     const Vec3 dir = len > 1e-6f && std::isfinite(len) ? in.lightDir * (1.0f / len) : Vec3{0, -1, 0};
     const DVec3 camAbs = worldOrigin + DVec3{cam.position.x, cam.position.y, cam.position.z};
-    const Vec3 look = normalize(cam.forward);
-    const DVec3 moved = camAbs - view.lastPos;
-    if (moved.x * moved.x + moved.y * moved.y + moved.z * moved.z > double(kVsmCutMetres) * kVsmCutMetres ||
-        dot(look, view.lastForward) < kVsmCutCosine)
-        s.cut = true;
-    view.lastPos = camAbs;
-    view.lastForward = look;
-
     // The light. A page is a picture along its light's axes and the shader reads them all with this frame's, so a turn past
     // the threshold drops every page (the grid starts again at the camera); they come back coarsest level first.
     const float chord = length(dir - s.lightDir);
@@ -283,6 +273,7 @@ VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& viewName, std::uint64
     if (view.depthBasis != s.basisSerial) {
         view.depthBasis = s.basisSerial;
         view.depth.set = false;
+        view.asked.clear();  // pages of the old axes
     }
     LightBox casters;
     if (light_box(s.basis, originRel, in.boxMin, in.boxMax, casters) &&
@@ -326,6 +317,7 @@ VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& viewName, std::uint64
     job.footprintBase = cam.perspective ? 0.0f : 2.0f / (focal * pixels);
     job.distance = distance;
     job.coarsest = coarsest;
+    job.fogLevel = -1;
     job.atlas = s.atlas;
     job.scratch = s.scratch;
     job.clearAtlas = s.atlasFresh;
@@ -349,6 +341,80 @@ VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& viewName, std::uint64
     job.quadRounds.clear();
     job.inst = job.extraBuf = job.quadBuf = {};
     return &job;
+}
+
+void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span<const Vec3> boxes, float fogReach,
+                   float fogPixel, bool pcss, float blend, std::uint64_t frame) {
+    std::vector<LightBox> lit;
+    for (std::size_t i = 0; i + 1 < boxes.size(); i += 2) {
+        LightBox box;
+        if (light_box(job.basis, job.origin, boxes[i], boxes[i + 1], box)) lit.push_back(box);
+    }
+    if (lit.empty() && !(fogReach > 0.0f)) return;
+    DepthRays rays;
+    const Vec3 fwd = normalize(camera.forward);
+    static constexpr float kCorner[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    for (int i = 0; i < 4; ++i) {
+        // Two points of the corner's ray, at any two depths of the clip volume, moved to view depths 0 and 1.
+        Vec3 p[2];
+        float d[2];
+        for (int k = 0; k < 2; ++k) {
+            const Vec4 h = camera.invViewProj * Vec4{kCorner[i][0], kCorner[i][1], k == 0 ? 0.25f : 0.75f, 1.0f};
+            p[k] = h.xyz() * (1.0f / h.w);
+            d[k] = dot(p[k] - camera.position, fwd);
+        }
+        if (!(std::fabs(d[1] - d[0]) > 1e-6f)) return;
+        rays.step[i] = (p[1] - p[0]) * (1.0f / (d[1] - d[0]));
+        rays.at[i] = p[0] - rays.step[i] * d[0];
+    }
+    const VsmView& view = s.views[std::size_t(job.view)];
+    std::vector<ShadowPageKey> keys;
+    // The view depth where a pixel reads the level `lod` (the inverse of the choice of fa_shadow_sun).
+    const auto depth_of = [&](float lod) {
+        return std::max(0.0f, (std::exp2(lod - job.bias) / 1024.0f - job.footprintBase) / job.footprint);
+    };
+    const int own = job.footprint > 0.0f ? -1 : page_level(job.footprintBase, job.bias, job.coarsest);
+    for (int level = job.coarsest - 1; level >= 0 && !lit.empty(); --level) {
+        // The level serves the pixels of its own depths, the ones of the next finer level that blend towards it and, with
+        // pcss, the ones two levels finer that search blockers in it.
+        const int finer = pcss ? 2 : 0;
+        float from = 0.0f, to = job.distance;
+        if (own < 0) {
+            if (level > finer) from = depth_of(float(level) - std::max(float(finer), blend));
+            to = std::min(to, depth_of(float(level) + 1.0f));
+        } else if (level < own || level > own + std::max(finer, blend > 0.0f ? 1 : 0)) {
+            continue;
+        }
+        slab_pages(job.basis, job.origin, rays, from, to, lit, level, job.windows[std::size_t(level)], view.id, keys);
+    }
+    if (fogReach > 0.0f) {
+        // One level for the whole fog: the one whose texels are about a march pixel half way, or the next coarser one
+        // that covers the fog with 96 pages.
+        const LightBox all{-1e30, -1e30, -1e30, 1e30, 1e30, 1e30};
+        const float reach = std::min(fogReach, job.distance);
+        int level = page_level(fogPixel * reach * 0.5f, 0.0f, job.coarsest);
+        std::vector<ShadowPageKey> fog;
+        for (;; ++level) {
+            fog.clear();
+            if (level >= job.coarsest) break;  // the coarsest pages are asked for over the whole range
+            slab_pages(job.basis, job.origin, rays, 0.0f, reach, {&all, 1}, level, job.windows[std::size_t(level)],
+                       view.id, fog);
+            if (fog.size() <= 96) break;
+        }
+        job.fogLevel = std::min(level, job.coarsest);
+        keys.insert(keys.end(), fog.begin(), fog.end());
+    }
+    std::sort(keys.begin(), keys.end(), page_order);
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    int reserve = 0;
+    for (const VsmView& other : s.views)
+        if (other.id != view.id && other.lastUsed != frame && other.lastUsed + 1 >= frame) reserve += other.coarsePages;
+    int room = s.pool.size() - s.pool.asked_in(frame) - reserve;
+    for (const ShadowPageKey& k : keys) {
+        if (room <= 0) break;
+        if (std::binary_search(s.wanted.begin(), s.wanted.end(), k, page_order)) continue;  // asked already
+        if (s.pool.request(k, frame) >= 0) --room;
+    }
 }
 
 void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended, bool wind,
@@ -686,6 +752,8 @@ void vsm_submit(VsmState& s, Gpu& gpu, bool wait) { read_marks(s, gpu, wait); }
 int vsm_complete(VsmState& s, Gpu& gpu) {
     read_marks(s, gpu, true);
     int missing = 0;
+    for (const ShadowPage& p : s.pool.pages())  // what the frame asked for and left for later (blended receivers, fog)
+        if (p.used && p.asked == s.frame && (!p.drawn || p.dirty)) ++missing;
     for (const VsmView& v : s.views) {
         if (v.lastUsed != s.frame) continue;
         for (const ShadowPageKey& k : v.asked) {
@@ -714,6 +782,10 @@ void vsm_trim(VsmState& s, Gpu& gpu) {
     s.localW = s.localH = 0;
     if (s.pool.size() > 0) s.pool.reset(1);
     s.haveLight = false;
+    // Nothing is left of what was asked for: an old shortage must not coarsen the next picture.
+    s.overflow = 0;
+    s.demand = {0, 1.0f, 0.0f};
+    s.cooldown = 0;
 }
 
 void vsm_release(VsmState& s, Gpu& gpu) {

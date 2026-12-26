@@ -39,6 +39,7 @@
 #include "shaders/prepass_view.glsl.h"
 #include "shaders/quad_motion.glsl.h"
 
+
 namespace fa {
 
 using render::part_base_color;  // mesh_batch.h
@@ -491,6 +492,27 @@ bool sss_scatters(const MeshItem& mi) { return mesh_scatters(*mi.mr, mi.material
 // the atlas image this job draws into (the matrix that takes a world position to the atlas's u, v and a 0..1 depth, the tile's rectangle
 // a texel smaller, the map's size), where the cascades end along the camera's forward axis, the filter and the biases. Empty (zero
 // cascades: the shader returns light) when the job draws no shadow. `debug`: the cascade debug view tints the picture.
+// The part of the shadow block that finds a position's page (shadow_common.glsl, fa_vsm_*): the levels' windows, the light's
+// axes, the choice of a level and the atlas.
+void fill_page_block(const render::VsmJob& job, mesh_fa_shadows_t& u) {
+    render::page_window_header(job.basis, job.origin, job.windows, &u.fa_vsm_win[0][0]);
+    const Vec3 r = job.basis.right, up = job.basis.up, f = job.basis.forward;
+    const double along = job.origin.x * double(f.x) + job.origin.y * double(f.y) + job.origin.z * double(f.z);
+    const double range = std::max(job.depthFar - job.depthNear, 1e-3);
+    const float rows[5][4] = {
+        {r.x, r.y, r.z, float(job.depthNear - along)},
+        {up.x, up.y, up.z, float(1.0 / range)},
+        {f.x, f.y, f.z, float(job.perRow)},
+        {job.footprint, job.footprintBase, job.bias, float(job.coarsest)},
+        {float(job.atlas.w), float(job.atlas.h), float(range), float(job.pageRow0)},
+    };
+    std::memcpy(u.fa_vsm_ax, rows[0], sizeof u.fa_vsm_ax);
+    std::memcpy(u.fa_vsm_ay, rows[1], sizeof u.fa_vsm_ay);
+    std::memcpy(u.fa_vsm_az, rows[2], sizeof u.fa_vsm_az);
+    std::memcpy(u.fa_vsm_sel, rows[3], sizeof u.fa_vsm_sel);
+    std::memcpy(u.fa_vsm_atlas, rows[4], sizeof u.fa_vsm_atlas);
+}
+
 void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool debug, mesh_fa_shadows_t& u) {
     u = mesh_fa_shadows_t{};
     const CameraInfo& cam = ctx.fr.cam;
@@ -526,7 +548,10 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
     // With pages cfg.x counts the clipmap levels and split.x says how far the sun casts; the levels' places are in the light
     // data texture (upload_lights).
     u.fa_shadow_cfg[0] = float(ctx.vsm ? ctx.vsmJob->coarsest + 1 : count);
-    if (ctx.vsm) u.fa_shadow_split[0] = ctx.vsmJob->distance;
+    if (ctx.vsm) {
+        u.fa_shadow_split[0] = ctx.vsmJob->distance;
+        fill_page_block(*ctx.vsmJob, u);
+    }
     u.fa_shadow_cfg[1] = std::clamp(ctx.ss.shadowCascadeBlend, 0.0f, 0.5f);
     u.fa_shadow_cfg[2] = ctx.sun.filter == ShadowFilter::Hard   ? 1.0f
                          : ctx.sun.filter == ShadowFilter::Pcss ? 2.0f
@@ -540,33 +565,21 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
     u.fa_shadow_fwd[3] = ctx.vsm ? 0.0f : ctx.splits[0];
 }
 
-// The sun in pages: the page table and, in the header row, what the shader needs to find a pixel's page (shadow_common.glsl,
-// fa_vsm_*), as rows after the light texture's own. Texels 0..11 of the header are the levels' windows (write_page_table);
-// 12..14 the light's axes, 15 the choice of a level, 16 the atlas.
+// The sun in pages: the page table, as rows after the light texture's own. What finds a position's page is in the shadow block
+// (fill_page_block).
 long long append_page_table(const render::VsmState& state, const render::VsmJob& job, bool debug,
                             render::LightTexture& tex) {
     const std::size_t base = std::size_t(tex.height) * render::kLightTextureWidth;
     tex.texels.resize((base + std::size_t(render::kShadowPageTableTexels)) * 4);
     float* table = tex.texels.data() + base * 4;
-    render::write_page_table(state.pool, job.basis, job.origin, job.windows, table, job.viewId);
+    render::write_page_table(state.pool, job.windows, table, job.viewId);
     if (debug)  // the pages drawn by this picture stand out
-        for (std::size_t i = std::size_t(render::kLightTextureWidth) * 4;
-             i < std::size_t(render::kShadowPageTableTexels) * 4; ++i)
+        for (std::size_t i = 0; i < std::size_t(render::kShadowPageTableTexels) * 4; ++i)
             if (table[i] > 0.0f) {
-                const std::size_t slot = std::size_t(table[i]) - 1;
-                if (slot < job.drawnNow.size() && job.drawnNow[slot]) table[i] += 8192.0f;
+                const std::size_t slot = std::size_t(int(table[i]) % render::kShadowPageEntryLevel) - 1;
+                if (slot < job.drawnNow.size() && job.drawnNow[slot])
+                    table[i] += float(render::kShadowPageEntryLevel * 16);
             }
-    const Vec3 r = job.basis.right, u = job.basis.up, f = job.basis.forward;
-    const double along = job.origin.x * double(f.x) + job.origin.y * double(f.y) + job.origin.z * double(f.z);
-    const double range = std::max(job.depthFar - job.depthNear, 1e-3);
-    const float head[5][4] = {
-        {r.x, r.y, r.z, float(job.depthNear - along)},
-        {u.x, u.y, u.z, float(1.0 / range)},
-        {f.x, f.y, f.z, float(job.perRow)},
-        {job.footprint, job.footprintBase, job.bias, float(job.coarsest)},
-        {float(job.atlas.w), float(job.atlas.h), float(range), float(job.pageRow0)},
-    };
-    std::memcpy(table + std::size_t(render::kShadowSunLevels) * 4, head, sizeof head);
     tex.height += render::kShadowPageTableRows;
     return static_cast<long long>(base);
 }
@@ -2897,6 +2910,37 @@ bool Renderer::Impl::vsm_wanted(DrawContext& ctx) {
     return false;
 }
 
+void Renderer::Impl::vsm_receiver_pages(DrawContext& ctx) {
+    std::vector<Vec3> boxes;  // world minimum and maximum of each blended mesh that receives
+    for (const MeshItem& mi : ctx.blended) {
+        if (!mi.mr->receiveShadows || mi.mr->unlit) continue;
+        Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+        for (int c = 0; c < 8; ++c) {
+            const Vec3 corner{(c & 1) ? mi.bmax.x : mi.bmin.x, (c & 2) ? mi.bmax.y : mi.bmin.y,
+                              (c & 4) ? mi.bmax.z : mi.bmin.z};
+            const Vec3 w = mi.model.transform_point(corner);
+            lo = min(lo, w);
+            hi = max(hi, w);
+        }
+        boxes.push_back(lo);
+        boxes.push_back(hi);
+    }
+    // The fog of this camera, as make_vol_plan reads the settings (it is planned after the casters are).
+    const SceneSettings& ss = ctx.world.settings();
+    const float focal = std::max(std::fabs(ctx.fr.cam.proj.at(1, 1)), 1e-6f);
+    float reach = 0.0f, pixel = 0.0f;
+    if (postfx3d_on() && !ctx.fr.cam.studio && ctx.haveShadowCaster && ss.volumetricFog && ss.volumetricDensity > 0.0f &&
+        (!qualityOn || quality.volumetricFog) && std::isfinite(ss.volumetricDistance)) {
+        const auto wanted = qualityOn ? std::min(ss.volumetricQuality, quality.volumetricQuality) : ss.volumetricQuality;
+        int width = 0, height = 0;
+        render::vol_grid_size(ctx.camPx.w, ctx.camPx.h, render::vol_quality(wanted).divisor, &width, &height);
+        reach = std::clamp(ss.volumetricDistance, 1.0f, 10000.0f);
+        pixel = 2.0f / (focal * float(std::max(height, 1)));
+    }
+    render::vsm_receivers(*vsm, *ctx.vsmJob, ctx.fr.cam, boxes, reach, pixel, ctx.sun.filter == ShadowFilter::Pcss,
+                          std::clamp(ctx.ss.shadowCascadeBlend, 0.0f, 0.5f), vsmFrame);
+}
+
 void Renderer::Impl::vsm_submit() {
     if (vsm && vsmSupport > 0) render::vsm_submit(*vsm, gpu, desc.headless || vsm->exact);
 }
@@ -2999,10 +3043,13 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                           "nothing to fix in the project; update the graphics driver.");
     }
     ctx.prevMats.clear();
-    // Pages: which casters changed since the last frame, which pages are drawn now and which casters reach them.
-    if (ctx.vsm)
+    // Pages: what the blended receivers and the fog look up is asked for, then which casters changed since the last frame,
+    // which pages are drawn now and which casters reach them.
+    if (ctx.vsm) {
+        vsm_receiver_pages(ctx);
         render::vsm_casters(*vsm, *ctx.vsmJob, opaque, blended, quality.vegetationQuality != VegetationQuality::Off,
                             frameSerial);
+    }
     for (auto* list : {&opaque, &blended}) {
         if (doShadows)
             rjobs::run("render.shadow_cull", rjobs::split(list->size(), kMeshGrain, kParallelMeshes),
@@ -7991,8 +8038,15 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             if (!vt || !pt) return;
             const gpu::View shadowTex =
                 ctx.doShadows && ctx.shadowSample.texView.id ? ctx.shadowSample.texView : ctx.white->view;
-            volFx.march(gpu, ctx.postPlan.vol, *vt, pt->texView, shadowTex, ctx.lightView, ctx.shadowU,
-                        &stats.drawCalls);
+            mesh_fa_shadows_t shadows = ctx.shadowU;
+            if (ctx.vsm && ctx.vsmJob->fogLevel >= 0) {
+                // Pages: the whole fog reads one level (vsm_receivers asked for it).
+                shadows.fa_vsm_sel[0] = 0.0f;
+                shadows.fa_vsm_sel[1] = std::exp2(float(ctx.vsmJob->fogLevel) + 0.25f) / 1024.0f;
+                shadows.fa_vsm_sel[2] = 0.0f;
+                shadows.fa_shadow_cfg[1] = 0.0f;  // no blend towards a second level
+            }
+            volFx.march(gpu, ctx.postPlan.vol, *vt, pt->texView, shadowTex, ctx.lightView, shadows, &stats.drawCalls);
         });
     }
     // The subsurface draw (M73.5): in this camera's own job, after its shadow and prepass passes (it reads this job's shadow atlas); the blur and the pass that

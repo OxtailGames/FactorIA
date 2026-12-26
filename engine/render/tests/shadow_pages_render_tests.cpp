@@ -676,3 +676,36 @@ TEST_CASE("virtual shadows: plants in the wind draw their pages again, and terra
         },
         "terrain");
 }
+
+TEST_CASE("virtual shadows: glass with nothing opaque behind it takes the shadows the cascades draw, and fog too") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    World w;
+    add_camera(w, {0, 4, 9}, {-30, 0, 0});
+    w.settings().ambientLight = Color{0.12f, 0.12f, 0.14f, 1};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowCascades = 4;
+    w.settings().shadowDistance = 400;  // the coarsest level is then metres a texel
+    add_mesh(w, "plane", {0, -0.5f, -30}, Color{0.8f, 0.8f, 0.8f, 0.7f}, {120, 1, 120});
+    // The casters are above the picture: no opaque pixel asks for a page.
+    for (int i = 0; i < 5; ++i)
+        add_mesh(w, "cube", {float(i) * 2.5f - 5.0f, 12.0f, -float(i) * 2.5f}, Color::hex(0xd8d8d8), {2.4f, 0.2f, 2.4f});
+    const Entity sun = add_sun(w, {-75, -20, 0});
+    for (const bool fog : {false, true}) {
+        CAPTURE(fog);
+        w.settings().volumetricFog = fog;
+        w.settings().volumetricDensity = 0.08f;
+        w.settings().shadowMethod = ShadowMethod::Virtual;
+        const Image paged = settle(g, w);
+        CHECK(g.renderer.stats().shadowPagesResident > 0);
+        CHECK(g.renderer.stats().shadowPagesMissing == 0);
+        w.settings().shadowMethod = ShadowMethod::Cascades;
+        const Image cascades = settle(g, w);
+        w.get<Light>(sun)->castShadows = false;
+        const Image unshadowed = g.render(w);
+        w.get<Light>(sun)->castShadows = true;
+        CHECK(differing(cascades, unshadowed) > 500);  // there are shadows to compare
+        CHECK(differing(paged, cascades, 0.08f) < 300);
+    }
+}
