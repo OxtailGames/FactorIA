@@ -2,7 +2,8 @@
 // The rt_surface_probe kernel against a CPU ray caster (M125; docs/design/ARCHITECTURE_RT_SURFACE.md, "The probe kernel"),
 // on any device that traces rays: Metal (rt_surface_probe_tests.cpp), Vulkan (vulkan_raytracing_tests.cpp) and D3D12
 // (d3d12_raytracing_tests.cpp). Six panels seen by one camera: rotated and non-uniformly scaled, mirrored, seen from
-// behind, textured (mips, normal, metal-rough, occlusion, emissive, a UV scale), nearest-filtered, and skinned. The CPU
+// behind, textured (mips, normal, metal-rough, occlusion, emissive, a UV scale), nearest-filtered, and skinned (run
+// again with morph targets on that panel, with the joints and without them). The CPU
 // side shares no code with the shader: it moves normals with the inverse transpose and takes the front face in object
 // space, and pixels whose answer depends on an edge are left out.
 
@@ -88,6 +89,34 @@ inline Mat4 skin_joint() {
     return Mat4::translate({0, kSkinLift, 0}) * Mat4::rotate_x_deg(kSkinTurn) * Mat4::scale({1, kSkinSquash, 1});
 }
 
+// The morph targets of the last panel: deltas of positions, normals and tangents that differ per target and per vertex,
+// so a wrong word of the kernel's [target][vertex][position, normal, tangent] layout shows.
+enum class Morph { None, Skinned, Alone };  // none; morph targets and joints; morph targets alone
+inline constexpr int kMorphTargets = 2;
+inline constexpr std::array<float, kMorphTargets> kMorphWeightsOf{0.7f, -0.5f};
+inline Vec3 morph_position(int t, int v) { return t == 0 ? Vec3{0, 0, 0.1f * float(v)} : Vec3{0.08f * float(v), 0, 0}; }
+inline Vec3 morph_normal(int t, int v) {
+    return t == 0 ? Vec3{0.25f * (float(v) - 1.5f), 0.3f, 0} : Vec3{0, -0.2f * float(v), 0.1f};
+}
+inline Vec3 morph_tangent(int t, int v) {
+    return t == 0 ? Vec3{0, 0.15f * float(v), 0.2f} : Vec3{-0.1f * float(v), 0, -0.15f * (float(v) - 1.0f)};
+}
+
+inline std::shared_ptr<render::MorphData> quad_morph() {
+    auto d = std::make_shared<render::MorphData>();
+    d->targets = kMorphTargets;
+    d->vertices = 4;
+    d->hasNormals = d->hasTangents = true;
+    const auto push = [](std::vector<float>& to, Vec3 v) { to.insert(to.end(), {v.x, v.y, v.z}); };
+    for (int t = 0; t < kMorphTargets; ++t)
+        for (int v = 0; v < 4; ++v) {
+            push(d->positions, morph_position(t, v));
+            push(d->normals, morph_normal(t, v));
+            push(d->tangents, morph_tangent(t, v));
+        }
+    return d;
+}
+
 // ---- the GPU side ------------------------------------------------------------------------------------------------
 
 struct Params {
@@ -141,6 +170,8 @@ inline gpu::ShaderDesc probe_desc(const rt_kernels::RtKernel& k, gpu::Backend ba
 
 struct Scene {
     gpu::Device& dev;
+    Morph morph = Morph::None;
+    MorphWeights weights;
     render::RtScene rt;
     gpu::Pipeline skin{}, pipeline{};
     gpu::Shader skinShader{}, shader{};
@@ -153,7 +184,7 @@ struct Scene {
     gpu::Buffer out{}, params{};
     gpu::View outView{};
 
-    explicit Scene(gpu::Device& device) : dev(device) {}
+    Scene(gpu::Device& device, Morph variant) : dev(device), morph(variant) {}
 
     gpu::Buffer buffer(const void* data, std::size_t bytes, bool vertex, bool storage, const char* label) {
         gpu::BufferDesc d;
@@ -175,8 +206,10 @@ struct Scene {
         auto m = std::make_unique<render::MeshAsset>();
         m->key = key;
         render::SubMesh part;
-        const bool skinned = panel == kSkinned;
-        part.vb = buffer(verts.data(), verts.size() * sizeof(render::MeshVertex), true, skinned, "probe vertices");
+        const bool morphed = panel == kSkinned && morph != Morph::None;
+        const bool skinned = panel == kSkinned && morph != Morph::Alone;
+        part.vb =
+            buffer(verts.data(), verts.size() * sizeof(render::MeshVertex), true, panel == kSkinned, "probe vertices");
         part.ib = buffer(kQuadIndices.data(), sizeof(kQuadIndices), false, false, "probe indices");
         part.vertexCount = 4;
         part.indexCount = 6;
@@ -192,6 +225,12 @@ struct Scene {
             part.skinJoints = 2;
             part.bmin = {-1, -1, -0.1f};
             part.bmax = {1, 1.5f, 0.5f};
+        }
+        if (morphed) {
+            part.morph = quad_morph();
+            part.morphTargets = kMorphTargets;
+            part.morphMaxDelta = 0.3f;
+            part.morphView.id = 1;  // a stand-in: the ray scene only checks that the draw has a delta image
         }
         m->parts.push_back(part);
         meshes.push_back(std::move(m));
@@ -285,7 +324,12 @@ struct Scene {
             mi.mr = &mr;
             mi.model = panel_model(p);
             mi.entity = Entity{std::uint32_t(p + 1), 1};
-            if (p == kSkinned) mi.anim = &animator;
+            if (p == kSkinned && morph != Morph::Alone) mi.anim = &animator;
+            if (p == kSkinned && morph != Morph::None) {
+                weights.weights = {kMorphWeightsOf[0], kMorphWeightsOf[1]};
+                mi.morph = true;
+                mi.morphW = &weights;
+            }
             items.push_back(mi);
         }
 
@@ -348,6 +392,7 @@ struct Scene {
         gpu::CommandList& list = dev.begin_commands("probe");
         rt.record(list);
         REQUIRE(rt.instance_count() == kPanels);
+        CHECK(rt.stats().morphedInstances == (morph == Morph::None ? 0u : 1u));
         REQUIRE(rt.tlas().valid());
         const render::RtSurfaces& surfaces = rt.surfaces();
         REQUIRE(surfaces.geometry_buffer().id != 0);
@@ -465,7 +510,7 @@ struct Triangle {
     render::MeshVertex v[3];
 };
 
-inline std::vector<Triangle> triangles() {
+inline std::vector<Triangle> triangles(Morph morph) {
     const std::vector<render::MeshVertex> verts = quad_vertices();
     std::vector<Triangle> out;
     for (int panel = 0; panel < kPanels; ++panel) {
@@ -477,7 +522,20 @@ inline std::vector<Triangle> triangles() {
             for (int k = 0; k < 3; ++k) {
                 t.v[k] = verts[kQuadIndices[std::size_t(prim * 3 + k)]];
                 Vec3 p{t.v[k].px, t.v[k].py, t.v[k].pz};
-                if (panel == kSkinned && p.y > 0) {
+                const bool top = p.y > 0;  // the joint a vertex follows is chosen on its base shape
+                if (panel == kSkinned && morph != Morph::None) {
+                    const int vertex = int(kQuadIndices[std::size_t(prim * 3 + k)]);
+                    render::MeshVertex& m = t.v[k];
+                    for (int target = 0; target < kMorphTargets; ++target) {
+                        const float amount = kMorphWeightsOf[std::size_t(target)];
+                        p = p + morph_position(target, vertex) * amount;
+                        const Vec3 n = morph_normal(target, vertex) * amount,
+                                   along = morph_tangent(target, vertex) * amount;
+                        m.nx += n.x, m.ny += n.y, m.nz += n.z;
+                        m.tx += along.x, m.ty += along.y, m.tz += along.z;
+                    }
+                }
+                if (panel == kSkinned && morph != Morph::Alone && top) {
                     const Mat4 joint = skin_joint(), back = joint.inverse();
                     p = joint.transform_point(p);
                     // The cofactor of the joint: its determinant (the squash) times the inverse transpose.
@@ -623,11 +681,11 @@ inline bool shade(const Triangle& tri, Vec3 dir, float t, float u, float v, Attr
 }
 
 // The kernel's images against the CPU's answers, on `dev` (a device that traces rays and has the texture table).
-inline void check(gpu::Device& dev) {
-    Scene scene(dev);
+inline void check(gpu::Device& dev, Morph morph) {
+    Scene scene(dev, morph);
     scene.build();
     const std::vector<std::vector<float>> got = scene.run(kAttributes);
-    const std::vector<Triangle> tris = triangles();
+    const std::vector<Triangle> tris = triangles(morph);
     const std::array<const char*, kAttributes> names{"record, primitive, t, front",
                                                      "position",
                                                      "face normal",
@@ -708,6 +766,21 @@ inline void check(gpu::Device& dev) {
     CHECK(kept == 0);
     CHECK(replaced == 0);
     scene.release();
+}
+
+inline void check(gpu::Device& dev) {
+    {
+        INFO("no morph targets");
+        check(dev, Morph::None);
+    }
+    {
+        INFO("the skinned panel with morph targets");
+        check(dev, Morph::Skinned);
+    }
+    {
+        INFO("the last panel with morph targets and no joints");
+        check(dev, Morph::Alone);
+    }
 }
 
 }  // namespace fa::test::surface_probe
