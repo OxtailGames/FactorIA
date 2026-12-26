@@ -691,6 +691,8 @@ Shader RecordingDevice::make_shader(const ShaderDesc& d) {
     if (!info.compute && (!present(d.vertexFunc) || !present(d.fragmentFunc)))
         add(what, "a render shader needs vertexFunc and fragmentFunc (source or bytecode)");
     if (info.compute && !features_.compute) add(what, "a compute shader on a device without compute");
+    if (std::string why; d.usesTextureTable && !texture_table_supported(&why))
+        add(what, "it reads the texture table and this device has none: " + why);
     auto stage_ok = [&](ShaderStage st, const std::string& where) {
         if (st == ShaderStage::None) return;
         if (info.compute != (st == ShaderStage::Compute))

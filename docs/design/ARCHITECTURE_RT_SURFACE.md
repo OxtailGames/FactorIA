@@ -91,6 +91,10 @@ A texture that gets no number (the table is full) leaves its factor alone, with 
 `render.supports` answers false for `raytracingTextures`. No frame fails for it. The probe comparison replaces a texture's
 image while a frame that samples it has just been submitted: that frame keeps the old picture and the next has the new.
 
+A kernel's views of these buffers carry the size of the element its HLSL declares (`ViewDesc::storageBuffer.structureStride`:
+128 for the instance records, 96 for the surface records, 4 for the geometry). Direct3D 12 makes a raw view without it,
+which a `StructuredBuffer` cannot read; Metal and Vulkan do not look at it.
+
 ## load_surface
 
 `shaders/rt/rt_surface.hlsli` and its twin `rt_surface.msli` put the above together. A kernel traces with

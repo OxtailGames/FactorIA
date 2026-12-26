@@ -320,13 +320,16 @@ struct Scene {
         out = dev.make_buffer(od);
         gpu::ViewDesc ov;
         ov.storageBuffer.buffer = out;
+        ov.storageBuffer.structureStride = 4 * sizeof(float);
         outView = dev.make_view(ov);
         REQUIRE(dev.state(outView) == gpu::ResourceState::Valid);
     }
 
-    gpu::View storage_view(gpu::Buffer b) {
+    // `stride`: the element of the HLSL StructuredBuffer (Direct3D 12 needs it: without one the view is a raw one).
+    gpu::View storage_view(gpu::Buffer b, std::size_t stride) {
         gpu::ViewDesc vd;
         vd.storageBuffer.buffer = b;
+        vd.storageBuffer.structureStride = int(stride);
         return dev.make_view(vd);
     }
 
@@ -343,9 +346,9 @@ struct Scene {
         REQUIRE(surfaces.geometry_buffer().id != 0);
         REQUIRE(surfaces.records_buffer().id != 0);
         CHECK(surfaces.texture_views().size() >= 6);
-        const gpu::View recordsView = storage_view(rt.records_buffer());
-        const gpu::View geometryView = storage_view(surfaces.geometry_buffer());
-        const gpu::View surfaceView = storage_view(surfaces.records_buffer());
+        const gpu::View recordsView = storage_view(rt.records_buffer(), sizeof(render::RtInstanceRecord));
+        const gpu::View geometryView = storage_view(surfaces.geometry_buffer(), sizeof(std::uint32_t));
+        const gpu::View surfaceView = storage_view(surfaces.records_buffer(), sizeof(render::RtSurfaceRecord));
         const Params p{{0, 0, kCameraZ, kConeWidth},
                        {kHalfX, 0, 0, kConeSpread},
                        {0, kHalfY, 0, 0},
@@ -402,7 +405,7 @@ struct Scene {
         od.usage.copySrc = true;
         od.label = "probe out after the reload";
         const gpu::Buffer second = dev.make_buffer(od);
-        const gpu::View secondView = storage_view(second);
+        const gpu::View secondView = storage_view(second, 4 * sizeof(float));
         const std::uint32_t before = dev.texture_table_index(base->view);
         frame(7, outView);
         dev.destroy_view(base->view);

@@ -441,6 +441,9 @@ Shader VulkanDevice::make_shader(const ShaderDesc& desc) {
     if (desc.usesRayQuery && !rayTracing_)
         fail("usesRayQuery on a device without ray query (Features::rayQuery is false: " + rtWhy_ +
              ") (hint: check Device::features().rayQuery before making a ray-query kernel)");
+    if (std::string why; desc.usesTextureTable && !texture_table_supported(&why))
+        fail("it reads the texture table and this device has none: " + why +
+             " (hint: ask texture_table_supported before making the kernel)");
     std::map<std::uint32_t, std::string> taken;       // set << 8 | binding -> what is there
     std::map<std::uint32_t, std::uint32_t> setMoves;  // a compute kernel's (set << 8 | binding) -> the engine's set
     auto claim = [&](const std::string& what, std::uint32_t wantSet, const BackendBinding& b) {

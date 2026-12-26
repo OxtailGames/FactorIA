@@ -554,6 +554,10 @@ Shader D3d12Device::make_shader(const ShaderDesc& desc) {
         code(desc.fragmentFunc, "ps_5_1", "fragment", info->fs);
     }
 
+    if (std::string why; desc.usesTextureTable && !texture_table_supported(&why))
+        fail("it reads the texture table and this device has none: " + why +
+             " (hint: ask texture_table_supported before making the kernel)");
+
     // The slots: each in a stage the shader has, each on a register of its own.
     const char* kind = info->compute ? "a compute shader" : "a render shader";
     std::set<std::string> taken;

@@ -1052,6 +1052,7 @@ void RtScene::record_frame(gpu::CommandList& list) {
             mix(&f.instance.mask, sizeof f.instance.mask);
             mix(&f.blasId, sizeof f.blasId);
             mix(&f.record, sizeof f.record);
+            if (surfaces_.enabled()) mix(&f.surface, sizeof f.surface);
         }
         mix(&count, sizeof count);
         if (stats_.skinnedInstances > 0) {

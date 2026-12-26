@@ -1214,6 +1214,16 @@ TEST_CASE("rt surfaces: the textures, factors and sampler of a part, as its draw
             CHECK(f.surface.baseColorTex == 17);
             CHECK((f.surface.texInfo & render::kRtTexNearest) != 0);
         }
+
+    // A map that changes alone is a change of what the rays see: an image that accumulates starts again.
+    rig.scene.set_track_changes(true);
+    rig.frame({mi});
+    const std::uint64_t before = rig.scene.content_hash();
+    rig.frame({mi});
+    CHECK(rig.scene.content_hash() == before);
+    p.normalTex = &occlusion;
+    rig.frame({mi});
+    CHECK(rig.scene.content_hash() != before);
 }
 
 TEST_CASE("rt records: the HLSL twin has the same fields, flags and masks as the C++ header") {

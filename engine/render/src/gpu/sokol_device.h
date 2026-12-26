@@ -302,11 +302,9 @@ private:
 #if defined(SOKOL_METAL)
     std::unique_ptr<MetalAccel> accel_;  // null when the GPU or the OS cannot trace
     std::string accelWhy_;               // why accel_ is null
-#if defined(SOKOL_METAL)
     // M125: made with accel_ (whose wait_idle covers its buffers); null on a GPU without argument buffers tier 2.
     std::unique_ptr<MetalTextureTable> textureTable_;
     std::unordered_set<std::uint32_t> tableShaders_, tablePipelines_;
-#endif
     // The acceleration structure slots of the ray-query shaders and of the pipelines made from them (SokolCommandList
     // binds by them).
     std::unordered_map<std::uint32_t, MetalAccelSlots> shaderAccel_, pipelineAccel_;
