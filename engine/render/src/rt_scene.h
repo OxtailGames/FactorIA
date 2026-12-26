@@ -27,6 +27,7 @@
 
 #include "fa/core/math.h"
 #include "gpu/device.h"
+#include "light_grid_scene.h"
 #include "mesh_batch.h"
 #include "morph.h"
 #include "rt_records.h"
@@ -134,6 +135,8 @@ public:
     void begin_graph() { collected_ = false; }
     void collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
                  bool linear);
+    // Flags the records of the items that glow and are lights of the grid (kRtFlagGridEmitter); after collect(), before record().
+    void mark_grid_emitters(const std::vector<render::GridGlow>& glows);
     // Whether collect() ran since begin_frame().
     bool collected() const { return collected_; }
     // The items of the last collect() that can be in the TLAS (the kinds the scene leaves out, a mesh with no triangle and the ones over the cap are

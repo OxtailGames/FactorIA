@@ -36,6 +36,7 @@
 #include "postprocess.h"
 #include "render_internal.h"
 #include "rt_kernels.h"
+#include "rt_scene_light.h"
 #include "transient_targets.h"
 
 namespace fa::render {
@@ -179,6 +180,10 @@ struct RtEffectBindings {
                          kViewAux = 5;
     // The `_full` kernels (RtSurfaces::declare): the geometry and the surface records.
     static constexpr int kViewGeometry = 6, kViewSurfaces = 7;
+    // The `_full` kernels that shade a hit (RtSceneLight::declare): the four buffers of the light grid, the light atlas and
+    // the probe atlas, and their constants.
+    static constexpr int kViewGrid = 8, kViewLightAtlas = 12, kViewProbes = 13;
+    static constexpr int kUniformSceneLight = 3;  // b3 / binding 22 / buffer(5)
     static constexpr int kUniformParams = 0;  // set_uniforms(0, RtEffectParams)
     static constexpr int kUniformHit =
         1;  // set_uniforms(1, RtHitParams): the kernels that use rt_hit.hlsli (RtEffectKernelSpec::usesHit)
@@ -224,6 +229,8 @@ struct RtEffectKernelSpec {
     // The `_full` twins (M125): the surface records, the geometry and the textures (RtSurfaces::declare). Not written in
     // the table: RtEffects sets it, with usesRecords, when the scene's surfaces are on and the kernel has a twin.
     bool usesSurfaces = false;
+    // The `_full` twin of a kernel that shades what it hits (usesHit, and rt_gi): RtSceneLight::declare. Set as usesSurfaces.
+    bool usesSceneLight = false;
 };
 
 // Does every `_full` kernel have code for `backend`? (the DXIL and SPIR-V of a new kernel come after its MSL.) `why`
@@ -305,6 +312,9 @@ struct RtEffectRequest {
     // false).
     RtGiPixelTail giTail{};
     std::function<gpu::View()> atlas;
+    // What a `_full` shading kernel reads besides (rt_scene_light.h), filled when the pass runs: the grid's buffers are
+    // those of this frame's upload only then. Empty: no lights of the grid, no sky entry, no fog.
+    std::function<void(RtSceneLightFrame&)> sceneLight;
     RtScene* scene = nullptr;
     int* drawCalls = nullptr;  // each dispatch adds one when it runs (may be null)
 };
@@ -384,6 +394,7 @@ private:
     std::set<std::string> warned_;                 // key + reason, said once
     std::map<std::string, Kernel> kernels_;
     std::map<std::string, std::unique_ptr<RtEffectImage>> images_;  // by "<job>/<effect>"
+    RtSceneLight sceneLight_;
     std::uint64_t imageSerial_ = 0;
     gpu::Buffer recordsBuffer_{};  // the buffer recordsView_ is a view of (the scene reallocates it when it grows)
     gpu::View recordsView_{};

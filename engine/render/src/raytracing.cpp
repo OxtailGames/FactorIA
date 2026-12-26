@@ -20,6 +20,7 @@ Json ray_tracing_to_json(const RayTracingSettings& s) {
     j["surfaces"] = std::string(rt_surfaces_name(s.surfaces));
     j["raysPerPixel"] = s.raysPerPixel;
     j["maxInstances"] = s.maxInstances;
+    j["lightRays"] = s.lightRays;
     return j;
 }
 
@@ -67,9 +68,9 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
             std::string(where) + ": expected an object like {\"enabled\": true, \"shadows\": \"soft\"}, got " +
                 describe_json_value(j),
             "Every key is optional: enabled, shadows (off, hard, soft), ao, reflections, translucency, gi (off, "
-            "probes, perPixel), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances (1 to 1048576).");
+            "probes, perPixel), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances (1 to 1048576), lightRays (1 to 4).");
     static const std::vector<std::string> keys = {"enabled", "shadows",  "ao",           "reflections", "translucency",
-                                                  "gi",      "surfaces", "raysPerPixel", "maxInstances"};
+                                                  "gi",      "surfaces", "raysPerPixel", "maxInstances", "lightRays"};
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
             return make_error(std::string(where) + "/" + e.key() + ": '" + e.key() + "' is not a ray tracing setting",
@@ -124,6 +125,12 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
                                    "maxInstances is the most instances the top-level structure holds.");
         if (!v) return v.error();
         s.maxInstances = v.value();
+    }
+    if (auto it = j.find("lightRays"); it != j.end()) {
+        auto v = parse_clamped_int(*it, w + "/lightRays", kRtMinLightRays, kRtMaxLightRays,
+                                   "lightRays is the number of shadow rays a hit casts towards the lights.");
+        if (!v) return v.error();
+        s.lightRays = v.value();
     }
     return s;
 }

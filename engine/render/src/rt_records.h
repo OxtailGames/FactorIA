@@ -35,6 +35,8 @@ inline constexpr std::uint32_t kRtFlagSkinned =
 inline constexpr std::uint32_t kRtFlagRefractive =
     1u
     << 9;  // a transmissive surface (glass, liquid; M79-P3b): the translucency kernel bends a ray at it (volume and attenuation below)
+inline constexpr std::uint32_t kRtFlagGridEmitter =
+    1u << 10;  // it glows and the light grid holds its triangles: the path tracer weighs the emission it hits
 
 // The instance mask bits of the TLAS (AccelInstance::mask): a ray hits an instance when (ray mask & instance mask) != 0. Every instance
 // has at least one of the first three. 0x80 is reserved for the effects of later packages: a kernel never sets or tests it.

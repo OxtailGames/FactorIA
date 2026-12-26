@@ -36,6 +36,8 @@ enum class GridLightType : std::uint32_t { Directional = 0, Point = 1, Spot = 2,
 constexpr std::uint32_t kGridLightCastsShadow = 1u << 0;
 constexpr std::uint32_t kGridLightBaked = 1u << 1;
 constexpr std::uint32_t kGridLightTwoSided = 1u << 2;
+constexpr std::uint32_t kGridLightCookie = 1u << 3;  // RtGridLight::first is its cookie's tile in the light atlas
+constexpr std::uint32_t kGridLightIes = 1u << 4;     // RtGridLight::count is its IES profile's tile
 
 // ---- what the shaders read (std430; only 4-byte scalars) ----
 struct RtGridLight {
@@ -50,8 +52,8 @@ struct RtGridLight {
     float power;          // the luminance that ranks it (an emitter: radiance * area / pi)
     std::uint32_t id;     // the entity's index part, to tell lights apart
     std::uint32_t flags;  // kGridLight*
-    std::uint32_t first;  // emitter: its first triangle
-    std::uint32_t count;  // emitter: its triangle count
+    std::uint32_t first;  // emitter: its first triangle; kGridLightCookie: its tile's x | y << 16
+    std::uint32_t count;  // emitter: its triangle count; kGridLightIes: its tile's x | y << 16
 };
 
 struct RtGridTriangle {
@@ -103,6 +105,7 @@ struct GridLight {
     float extent = 0;
     float shape = 0;
     std::uint32_t flags = 0;
+    std::uint32_t cookie = 0, ies = 0;  // not an emitter: the tiles' origins (x | y << 16), with the flags that say so
 };
 
 // A triangle of an emissive mesh in renderer space. `factor` * its area is the area it stands for.

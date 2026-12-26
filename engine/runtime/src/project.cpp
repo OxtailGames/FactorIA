@@ -1711,6 +1711,13 @@ constexpr const char* kSchemaText =
               "maximum": 1048576,
               "default": 65536,
               "description": "The most instances the top-level acceleration structure holds; the nearest to the camera come first. A value outside 1 to 1048576 is clamped. Default 65536."
+            },
+            "lightRays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4,
+              "default": 1,
+              "description": "Shadow rays each hit of a reflection, refraction, GI or path tracer ray casts towards the point, spot, area and extra directional lights, one light chosen per ray by how much it gives there; the sun has its own ray. More rays, less noise, more cost. Only with surfaces \"full\". A value outside 1 to 4 is clamped. Default 1."
             }
           }
         },

@@ -123,6 +123,115 @@ float3 pt_refine_normal(instance_acceleration_structure tlas, FA_RT_RES_T res, c
 }
 #endif
 
+#ifdef FA_RT_SCENE_LIGHT
+// The solid angle density pt_sample's bounce has toward `l`.
+float pt_bsdf_pdf(RtShadeInput s, float pSpec, float3 l) {
+    const float ndl = dot(s.normal, l);
+    if (!(ndl > 0.0)) return 0.0;
+    const float a2 = s.roughness * s.roughness * s.roughness * s.roughness;
+    const float ndh = saturate(dot(s.normal, normalize(l + s.view)));
+    const float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    const float d = a2 / (kRtHitPi * dd * dd);
+    const float spec = d / (2.0 * (s.ndv + sqrt(a2 + (1.0 - a2) * s.ndv * s.ndv)));
+    return pSpec * spec + (1.0 - pSpec) * ndl / kRtHitPi;
+}
+
+// What an emitter's surface of radiance 1 at `q` with face normal `ln` reflects toward the viewer per unit of its area.
+float3 pt_emitter_term(RtShadeInput s, float3 q, float3 ln, bool twoSided) {
+    const float3 to = q - s.position;
+    const float d2 = dot(to, to);
+    if (!(d2 > 1.0e-8)) return float3(0.0, 0.0, 0.0);
+    const float3 l = to * rsqrt(d2);
+    float cosl = -dot(ln, l);
+    if (twoSided) cosl = abs(cosl);
+    const float ndl = dot(s.normal, l);
+    if (!(cosl > 1.0e-4) || !(ndl > 0.0) || !(dot(s.geomNormal, l) > 0.0)) return float3(0.0, 0.0, 0.0);
+    const float alpha = s.roughness * s.roughness;
+    const float a2 = alpha * alpha;
+    const float3 h = normalize(l + s.view);
+    const float ndh = saturate(dot(s.normal, h));
+    const float vdh = saturate(dot(s.view, h));
+    const float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    const float d = a2 / (kRtHitPi * dd * dd);
+    const float vis = 0.5 / (ndl * sqrt(s.ndv * s.ndv * (1.0 - a2) + a2) + s.ndv * sqrt(ndl * ndl * (1.0 - a2) + a2));
+    const float3 f = s.f0 + (1.0 - s.f0) * pow(1.0 - vdh, 5.0);
+    return (s.diffuse / kRtHitPi + d * vis * f) * (ndl * cosl / d2);
+}
+
+// The light of the grid's emitters at a path vertex: one point of one emitter, resampled among 4 of the grid's picks by the
+// light it would give unshadowed, then a ray toward it that must find that surface first (its own textured emission is what
+// counts). With `mis`, weighted against the bounce finding the same point (the two weights of a point add to 1).
+float3 pt_emitters(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
+                   float pSpec, bool mis, float off, RtRayCone cone, thread uint& rng) {
+    const RtGridParams grid = res.scene->grid;
+    if (grid.lightCount == 0u || grid.triangleCount == 0u) return float3(0.0, 0.0, 0.0);
+    float3 chosen = float3(0.0, 0.0, 0.0);
+    float3 chosenTerm = float3(0.0, 0.0, 0.0);
+    float chosenTarget = 0.0;
+    float chosenArea = 0.0;
+    float chosenFactor = 0.0;
+    float3 chosenNormal = float3(0.0, 1.0, 0.0);
+    float weights = 0.0;
+    for (uint k = 0u; k < 4u; ++k) {
+        const RtGridPick pick = rt_light_grid_pick(grid, res.cells, res.entries, s.position, rnd(rng));
+        if (pick.light < 0 || !(pick.pdf > 0.0)) continue;
+        const RtGridLight light = res.lights[pick.light];
+        if (uint(light.colorType.w) != 4u || light.count == 0u) continue;
+        const float u = rnd(rng);
+        uint lo = light.first;
+        uint hi = light.first + light.count - 1u;
+        while (lo < hi) {
+            const uint mid = lo + (hi - lo) / 2u;
+            if (res.triangles[mid].e1Cdf.w > u)
+                hi = mid;
+            else
+                lo = mid + 1u;
+        }
+        const RtGridTriangle t = res.triangles[lo];
+        const float share = t.e1Cdf.w - (lo > light.first ? res.triangles[lo - 1u].e1Cdf.w : 0.0);
+        const float su = sqrt(rnd(rng));
+        const float sv = rnd(rng);
+        const float3 q = t.v0Area.xyz + t.e1Cdf.xyz * (su * (1.0 - sv)) + t.e2.xyz * (su * sv);
+        const float3 across = cross(t.e1Cdf.xyz, t.e2.xyz);
+        const float twice = length(across);
+        if (!(twice > 0.0) || !(share > 0.0)) continue;
+        const float3 term = pt_emitter_term(s, q, across / twice, (light.flags & 4u) != 0u);
+        const float target = lum(light.colorType.rgb * term);
+        if (!(target > 0.0)) continue;
+        const float w = target * (0.5 * twice) / (pick.pdf * share);
+        weights += w;
+        if (rnd(rng) * weights < w) {
+            chosen = q;
+            chosenTerm = term;
+            chosenTarget = target;
+            chosenArea = 0.5 * twice;
+            chosenFactor = t.v0Area.w / (0.5 * twice);
+            chosenNormal = across / twice;
+        }
+    }
+    if (!(chosenTarget > 0.0)) return float3(0.0, 0.0, 0.0);
+    const float3 origin = s.position + s.geomNormal * off;
+    const float3 to = chosen - origin;
+    const float dist = length(to);
+    if (!(dist > 1.0e-4)) return float3(0.0, 0.0, 0.0);
+    const float3 l = to / dist;
+    RtSurface seen;
+    if (!rt_trace_surface_mask(tlas, res, hit, origin, l, 0.0, dist * 1.001 + 0.01, kRtMaskSurfaces, cone, seen))
+        return float3(0.0, 0.0, 0.0);
+    if (abs(seen.t - dist) > max(0.002 * dist, 0.005)) return float3(0.0, 0.0, 0.0);
+    float weight = 1.0;
+    if (mis) {
+        const float3 from = chosen - s.position;
+        const float d2 = dot(from, from);
+        const float cosl = max(abs(dot(chosenNormal, from)) * rsqrt(d2), 1.0e-4);
+        const float pl = d2 / (cosl * chosenArea);
+        const float pb = pt_bsdf_pdf(s, pSpec, from * rsqrt(d2));
+        weight = pl * pl / (pl * pl + pb * pb);
+    }
+    return seen.emissive * chosenTerm * (chosenFactor * weights * 0.25 / chosenTarget * weight);
+}
+#endif
+
 float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const device RtInstanceRecord* records,
                  constant RtHitParams& hit, constant RtLightParams& lights, float3 origin, float3 dir, float primaryLimit,
                  uint maxBounces, bool useLights, RtRayCone cone, thread uint& rng) {
@@ -133,17 +242,39 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
     uint depth = 0u;
     uint glass = 0u;
     const bool hasSun = max(hit.sunColor.x, max(hit.sunColor.y, hit.sunColor.z)) > 0.0;
+#ifdef FA_RT_SCENE_LIGHT
+    float bsdfPdf = 0.0;  // of the direction the path goes in, 0 when only the path finds what it hits (camera, glass)
+    float travelled = 0.0;  // the fog distance of the last vertex
+#endif
     for (uint seg = 0u; seg < kMaxSegments; ++seg) {
         RtSurface s;
         if (!rt_trace_surface_mask(tlas, res, hit, origin, dir, 0.0, kFar, kRtMaskSurfaces, cone, s)) {
             if (seg == 0u) return float4(0.0, 0.0, 0.0, 0.0);
+#ifdef FA_RT_SCENE_LIGHT
+            // The sky's entry holds the whole sky; without one, the gradient and the flat ambient.
+            radiance += throughput * ((res.scene->cfg.y & kRtSceneSkyTile) != 0u
+                                          ? rt_sky(res, hit, dir, 0.0)
+                                          : rt_environment(hit, dir, 0.0) + hit.ambient.xyz);
+#else
             radiance += throughput * (rt_environment(hit, dir, 0.0) + hit.ambient.xyz);
+#endif
             break;
         }
         if (seg == 0u && s.t > primaryLimit) return float4(0.0, 0.0, 0.0, 0.0);
         if (inside) throughput *= exp(-coefInside * s.t);
         const device RtInstanceRecord& r = records[s.record];
         const float off = hit.limits.x + hit.limits.y * s.t;
+#ifdef FA_RT_SCENE_LIGHT
+        // The fog of the camera's segment is the raster's, drawn over the picture; the ones after it are here.
+        if (seg == 0u) {
+            travelled = rt_scene_fog_distance(*res.scene, s.position);
+        } else {
+            const float clear = rt_scene_fog_transmit(*res.scene, origin, s.position, travelled, travelled + s.t);
+            radiance += throughput * res.scene->fog.rgb * (1.0 - clear);
+            throughput *= clear;
+            travelled += s.t;
+        }
+#endif
         cone = rt_cone_at(cone, s.t, 0.0);  // the footprint where the path now is; a bounce below only widens it
         if ((r.flags & kRtFlagRefractive) != 0u) {
             ++glass;
@@ -176,9 +307,21 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
             origin = s.position + next * off;
 #endif
             dir = next;
+#ifdef FA_RT_SCENE_LIGHT
+            bsdfPdf = 0.0;
+#endif
             continue;
         }
+#ifdef FA_RT_SCENE_LIGHT
+        float found = 1.0;  // the weight of an emission the bounce found, against pt_emitters sampling it
+        if (bsdfPdf > 0.0 && (r.flags & kRtFlagGridEmitter) != 0u && s.area > 0.0) {
+            const float pl = s.t * s.t / (max(abs(dot(s.geomNormal, dir)), 1.0e-4) * s.area);
+            found = bsdfPdf * bsdfPdf / (bsdfPdf * bsdfPdf + pl * pl);
+        }
+        radiance += throughput * s.emissive * found;
+#else
         radiance += throughput * s.emissive;
+#endif
         if (s.unlit) {
             radiance += throughput * s.albedo;
             break;
@@ -196,10 +339,36 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
         const float3 f0 = mix(float3(0.04, 0.04, 0.04), s.albedo, s.metalness);
         const float ndv = max(dot(n, v), 1.0e-4);
         const float3 shadowOrigin = s.position + ng * off;
+        const float2 ab = rt_env_brdf(roughness, ndv);
+        const float3 specW = f0 * ab.x + ab.y;
+        const float sLum = max(lum(specW), 0.0);
+        const float dLum = lum(diffuseColor);
+        const float pSpec = dLum <= 1.0e-5 ? 1.0 : clamp(sLum / max(sLum + dLum, 1.0e-6), 0.05, 0.95);
         if (hasSun && dot(n, hit.sunDir.xyz) > 0.0 && dot(ng, hit.sunDir.xyz) > 0.0) {
-            if (!pt_blocked(tlas, res, shadowOrigin, hit.sunDir.xyz, hit.limits.z, cone.width))
-                radiance += throughput * pt_direct(hit.sunDir.xyz, n, v, ndv, roughness, diffuseColor, f0) * hit.sunColor.xyz;
+            if (!pt_blocked(tlas, res, shadowOrigin, hit.sunDir.xyz, hit.limits.z, cone.width)) {
+                float3 sun = hit.sunColor.xyz;
+#ifdef FA_RT_SCENE_LIGHT
+                if (res.scene->cfg.w != 0u)
+                    sun *= rt_scene_directional_cookie(*res.scene, res.lightAtlas, res.lights[res.scene->cfg.w - 1u], s.position);
+#endif
+                radiance += throughput * pt_direct(hit.sunDir.xyz, n, v, ndv, roughness, diffuseColor, f0) * sun;
+            }
         }
+#ifdef FA_RT_SCENE_LIGHT
+        RtShadeInput shade;
+        shade.position = s.position;
+        shade.normal = n;
+        shade.geomNormal = ng;
+        shade.view = v;
+        shade.diffuse = diffuseColor;
+        shade.f0 = f0;
+        shade.roughness = roughness;
+        shade.ndv = ndv;
+        if ((res.scene->cfg.y & kRtSceneLights) != 0u) {
+            radiance += throughput * rt_scene_direct(tlas, res, hit, shade, s.t, cone.width, rng);
+            radiance += throughput * pt_emitters(tlas, res, hit, shade, pSpec, depth < maxBounces, off, cone, rng);
+        }
+#else
         const uint lightCount = useLights ? min(lights.count.x, 8u) : 0u;
         if (lightCount > 0u) {
             const uint li = min(uint(rnd(rng) * float(lightCount)), lightCount - 1u);
@@ -220,13 +389,9 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
                 !pt_blocked(tlas, res, shadowOrigin, l, max(dist - off, 0.0), cone.width))
                 radiance += throughput * pt_direct(l, n, v, ndv, roughness, diffuseColor, f0) * lights.color[li].xyz * (atten * float(lightCount));
         }
+#endif
         if (depth >= maxBounces) break;
         ++depth;
-        const float2 ab = rt_env_brdf(roughness, ndv);
-        const float3 specW = f0 * ab.x + ab.y;
-        const float sLum = max(lum(specW), 0.0);
-        const float dLum = lum(diffuseColor);
-        const float pSpec = dLum <= 1.0e-5 ? 1.0 : clamp(sLum / max(sLum + dLum, 1.0e-6), 0.05, 0.95);
         const float3 up = abs(n.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
         const float3 tx = normalize(cross(up, n));
         const float3 ty = cross(n, tx);
@@ -246,6 +411,9 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
             next = tx * (rr * cos(phi)) + ty * (rr * sin(phi)) + n * sqrt(max(1.0 - u1, 0.0));
             throughput *= diffuseColor / (1.0 - pSpec);
         }
+#ifdef FA_RT_SCENE_LIGHT
+        bsdfPdf = (res.scene->cfg.y & kRtSceneLights) != 0u ? pt_bsdf_pdf(shade, pSpec, normalize(next)) : 0.0;
+#endif
         if (depth >= 3u) {
             const float p = clamp(max(throughput.x, max(throughput.y, throughput.z)), 0.05, 0.95);
             if (rnd(rng) > p) break;

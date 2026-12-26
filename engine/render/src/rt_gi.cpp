@@ -124,6 +124,7 @@ bool RtGiProbes::add_pass(FrameGraph& graph, Gpu& gpu, const RtGiRequest& req, s
         if (twin && spec) {
             RtEffectKernelSpec fullSpec = *spec;
             fullSpec.usesSurfaces = true;
+            fullSpec.usesSceneLight = true;
             desc = rt_effect_shader_desc(*twin, fullSpec, device.backend());
         }
         if (desc.compute()) shader_ = device.make_shader(desc);
@@ -224,7 +225,8 @@ bool RtGiProbes::add_pass(FrameGraph& graph, Gpu& gpu, const RtGiRequest& req, s
     RtGiImage* out = &img;
     Gpu* gpuPtr = &gpu;
     const bool full = full_;
-    pass.execute = [this, gpuPtr, scene, drawCalls, shader, full, atlas, hit, needsSampler, out,
+    const std::function<void(RtSceneLightFrame&)> sceneLight = req.sceneLight;
+    pass.execute = [this, gpuPtr, scene, drawCalls, shader, full, atlas, hit, needsSampler, out, sceneLight,
                     dispatches = std::move(dispatches), name = pass.name](const PassContext& c) {
         out->ran = false;
         gpu::CommandList* list = c.commands();
@@ -237,6 +239,17 @@ bool RtGiProbes::add_pass(FrameGraph& graph, Gpu& gpu, const RtGiRequest& req, s
         if (full && !scene->surfaces().bind(b, RtEffectBindings::kViewGeometry, RtEffectBindings::kViewSurfaces)) {
             note_failure("the buffers of what a ray hit reads could not be made (out of graphics memory)");
             return;
+        }
+        RtSceneLightFrame lit{};
+        if (full) {
+            if (sceneLight) sceneLight(lit);
+            // A probe's ray takes no light from the probes: the atlas it reads for that (t of the prepass) is this pass's own
+            // input already, one bounce per update.
+            lit.params.gi[0] = 0;
+            if (!sceneLight_.bind(gpuPtr->device(), b, lit)) {
+                note_failure("the buffers of what lights a ray hit could not be made (out of graphics memory)");
+                return;
+            }
         }
         const gpu::Pipeline pip = gpuPtr->compute_pipeline(shader);
         if (gpuPtr->device().state(pip) != gpu::ResourceState::Valid) {
@@ -256,6 +269,8 @@ bool RtGiProbes::add_pass(FrameGraph& graph, Gpu& gpu, const RtGiRequest& req, s
         list->set_pipeline(pip);
         if (full) list->use_texture_table(scene->surfaces().texture_views());
         list->set_bindings(b);
+        if (full)
+            list->set_uniforms(RtEffectBindings::kUniformSceneLight, gpu::Range{&lit.params, sizeof lit.params});
         for (const RtGiDispatch& d : dispatches) {
             list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&d.params, sizeof d.params});
             list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&hit, sizeof hit});
@@ -282,10 +297,12 @@ void RtGiProbes::free_resources(Gpu& gpu) {
         recordsView_ = {};
         recordsBuffer_ = {};
         shader_ = {};
+        sceneLight_ = {};
         if (state_ > 0) state_ = 0;
         return;
     }
     gpu::Device& device = gpu.device();
+    sceneLight_.release(device);
     if (image_) {
         if (image_->storage.id) device.destroy_view(image_->storage);
         if (image_->texture.id) device.destroy_view(image_->texture);

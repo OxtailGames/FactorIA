@@ -76,6 +76,7 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
     render::LightGridInput& in = lightGrid.input;
     in.lights.clear();
     in.glows.clear();
+    gridAtlas.clear();
     if (fr.wantWorld && !fr.cam.studio)
         world.each<Light>([&](Entity e, Light& l) {
             if (!entity_active(world, e)) return;
@@ -90,8 +91,22 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
             g.flags = l.mode == LightMode::Baked ? render::kGridLightBaked : 0u;
             if (l.castShadows && !(qualityOn && !quality.localShadows && l.type != LightType::Directional))
                 g.flags |= render::kGridLightCastsShadow;
+            g.axisU = normalize(m.transform_dir(Vec3{1, 0, 0}));
+            g.axisV = normalize(m.transform_dir(Vec3{0, 1, 0}));
+            // The tiles of the light atlas, asked for and placed as collect_lights does (only the hits of the full kernels
+            // read them).
+            if (rtSettings.surfaces == render::RtSurfaceDetail::Full && l.type != LightType::Area) {
+                GridAtlasUse use;
+                use.light = in.lights.size();
+                use.cube = l.type == LightType::Point;
+                if (!l.cookie.empty()) use.cookie = fs::normalize(l.cookie);
+                if (!l.ies.empty() && l.type != LightType::Directional) use.ies = fs::normalize(l.ies);
+                if (!use.cookie.empty() || !use.ies.empty()) gridAtlas.push_back(std::move(use));
+            }
             if (l.type == LightType::Directional) {
                 g.type = render::GridLightType::Directional;
+                g.halfWidth = 1.0f / std::max(l.size.x, 0.001f);  // the cookie's scale: the size of one tile is Light.size
+                g.halfHeight = 1.0f / std::max(l.size.y, 0.001f);
             } else if (l.type == LightType::Spot) {
                 g.type = render::GridLightType::Spot;
                 g.cosOuter = std::cos(radians(l.spotAngle));
@@ -101,8 +116,6 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
             } else if (l.type == LightType::Area) {
                 // The same axes and half sizes as the raster's table (collect_lights).
                 g.type = render::GridLightType::Area;
-                g.axisU = normalize(m.transform_dir(Vec3{1, 0, 0}));
-                g.axisV = normalize(m.transform_dir(Vec3{0, 1, 0}));
                 g.halfWidth = std::max(l.size.x, 0.001f) * 0.5f;
                 const float halfHeight = std::max(l.size.y, 0.001f) * 0.5f;
                 const bool disc = l.shape == LightShape::Disc;
@@ -117,8 +130,12 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
 
     gather_glows(*assets, opaque, fr.cam.position, fr.linear, in.glows);
     gather_glows(*assets, blended, fr.cam.position, fr.linear, in.glows);
+    gridOrigin = world.origin();
+    gridCamera = fr.cam.position;
+}
 
-    lightGrid.submit(world.origin(), fr.cam.position);
+void Renderer::Impl::submit_light_grid() {
+    lightGrid.submit(gridOrigin, gridCamera);
     const render::LightGridStats& s = lightGrid.grid.stats();
     stats.lightGridLights = int(s.lights);
     stats.lightGridEmitters = int(s.emitters);
@@ -126,6 +143,7 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
     stats.lightGridDropped = int(std::min<std::uint64_t>(s.dropped, 2147483647u));
     stats.lightGridRefused = int(s.refused);
     stats.lightGridOverCap = int(s.overCap + lightGrid.left_out());
+    rtScene.mark_grid_emitters(lightGrid.input.glows);
 }
 
 }  // namespace fa

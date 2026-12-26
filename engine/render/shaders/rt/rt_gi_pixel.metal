@@ -124,10 +124,10 @@ kernel void rt_gi_pixel(instance_acceleration_structure tlas [[buffer(0)]],
                     }
                 }
                 const float3 diffuse = s.albedo * (1.0 - s.metalness);
-                color = max(color + diffuse * (light - hit.ambient.xyz * (1.0 - left)) * s.occlusion, 0.0);
+                color = max(color + diffuse * (light - rt_hit_ambient(res, hit, s.position, s.normal) * (1.0 - left)) * s.occlusion, 0.0);
             }
         } else {
-            color = rt_miss_color(hit, dir);
+            color = rt_miss_color(res, hit, dir);
         }
         // A NaN or an infinity (a degenerate hit) adds nothing, and one ray's light is capped (a firefly: a tiny bright emitter hit by one ray in
         // thousands): the denoiser cannot remove what has no neighbour like it, and one such value would flash over the pixel.

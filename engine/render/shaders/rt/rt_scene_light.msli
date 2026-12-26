@@ -1,0 +1,62 @@
+// Metal twin of rt_scene_light.hlsli (rt_scene_light.h): the types of what lights a ray hit besides the sun: the lights of the
+// world light grid, the sky entry of the probe atlas, the realtime GI probes as the next bounce and the fog along a ray. Only the
+// `_full` kernels that shade hits have it (FA_RT_SCENE_LIGHT): their wrapper includes this file before rt_surface.msli (RtRes
+// carries the resources), rt_hit.msli declares the functions and rt_scene_light_fn.msli, included after the kernel, defines them.
+#ifndef FA_RT_SCENE_LIGHT_MSLI
+#define FA_RT_SCENE_LIGHT_MSLI
+
+#include "rt_light_grid.msli"
+#include "rt_gi_grid.msli"
+
+// RtSceneLightParams::cfg.y
+constant uint kRtSceneSkyTile = 1u << 0;
+constant uint kRtSceneAtlasRgba8 = 1u << 1;
+constant uint kRtSceneLightAtlas = 1u << 2;
+constant uint kRtSceneFog = 1u << 3;
+constant uint kRtSceneFogLinear = 1u << 4;
+constant uint kRtSceneFogOrtho = 1u << 5;
+constant uint kRtSceneLights = 1u << 6;  // pathTracing.lights: the path tracer takes the grid's lights and emitters
+// RtGridLight::flags (light_grid.h)
+constant uint kRtGridCastsShadow = 1u << 0;
+constant uint kRtGridCookie = 1u << 3;
+constant uint kRtGridIes = 1u << 4;
+
+// BEGIN RtSceneLightParams
+struct RtSceneLightParams {
+    RtGridParams grid;
+    uint4 cfg;        // x: shadow rays per hit, y: kRtScene flags, z: the frame's seed, w: the sun's grid light + 1 (0: none)
+    float4 sky;       // the sky's tile of the probe atlas: x, y its origin in texels, z its resolution, w the lightning's gain
+    float4 camera;    // xyz: the camera in renderer space
+    float4 forward;   // xyz: the camera's forward axis
+    float4 fog;       // rgb: the fog's colour, w: its density
+    float4 fogHeight;  // start, height density, height base, height falloff
+    float4 fogLinear;  // x: start, y: end
+    uint4 gi;         // x: the realtime GI grids
+    float4 grid0[4];
+    float4 grid1[4];
+    float4 grid2[4];
+    float4 grid3[4];
+};
+// END RtSceneLightParams
+
+
+// What the lights of a hit are evaluated against.
+struct RtShadeInput {
+    float3 position;
+    float3 normal;
+    float3 geomNormal;
+    float3 view;
+    float3 diffuse;
+    float3 f0;
+    float roughness;
+    float ndv;
+};
+
+struct RtLightSample {
+    float3 value;  // the light reflected toward the viewer, without the shadow
+    float3 dir;    // from the hit toward the sample
+    float reach;   // the shadow ray's length (before the offset)
+    bool shadow;
+};
+
+#endif

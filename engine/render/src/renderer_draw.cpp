@@ -990,7 +990,91 @@ static void note_custom_post_cut(Assets& assets, const PostStack& stack) {
 
 // The constants of the kernels that shade what a ray hits (rt_hit.hlsli): the sun the lit pass shadows, else the brightest directional light (rank 0
 // or 1; pick_rt_sun), the scene's ambient and sky colours and the shadow rays' limits. Fills req.hit and, with a sun, req.lightDir.
-static void fill_rt_hit_request(const Renderer::Impl::DrawContext& ctx, RtEffectRequest& req) {
+// What the `_full` kernels read at a hit besides (rt_scene_light.h): the grid of lights, the light atlas, the sky's entry of the probe
+// atlas, the camera's fog and, with `probeTail`, the realtime GI grids. The grid's buffers are asked for when the pass runs.
+static std::function<void(RtSceneLightFrame&)> rt_scene_light_of(Renderer::Impl& r,
+                                                                 const Renderer::Impl::DrawContext& ctx,
+                                                                 bool probeTail) {
+    RtSceneLightParams p{};
+    p.cfg[0] = std::uint32_t(std::clamp(r.rtSettings.lightRays, render::kRtMinLightRays, render::kRtMaxLightRays));
+    p.cfg[2] = rt_effect_seed(r.frameSerial);
+    if (r.ptSettings.lights) p.cfg[1] |= kRtSceneLights;
+    const Vec3 camera = ctx.fr.cam.position;
+    p.camera[0] = camera.x;
+    p.camera[1] = camera.y;
+    p.camera[2] = camera.z;
+    // The fog the camera's picture has (DrawContext::fuBlend: the stack's, else the scene's).
+    const mesh_fa_mesh_fs_params_t& fog = ctx.fuBlend;
+    for (int i = 0; i < 4; ++i) {
+        p.fog[i] = fog.fa_fog[i];
+        p.fogHeight[i] = fog.fa_fog_b[i];
+        p.forward[i] = fog.fa_fog_c[i];
+    }
+    p.fogLinear[0] = fog.fa_retro_b[0];
+    p.fogLinear[1] = fog.fa_retro_b[1];
+    if (fog.fa_retro[3] > 0.5f)
+        p.cfg[1] |= kRtSceneFog | kRtSceneFogLinear;
+    else if (fog.fa_fog[3] > 0.0f || fog.fa_fog_b[1] > 0.0f)
+        p.cfg[1] |= kRtSceneFog;
+    if (fog.fa_fog_c[3] > 0.5f) p.cfg[1] |= kRtSceneFogOrtho;
+    const ProbeSystem& ps = r.probes;
+    if (ps.atlas.valid() && ctx.envActive && ps.skyPlaced && ps.skyWrittenFrame != 0) {
+        p.sky[0] = float(ps.skyTile.x);
+        p.sky[1] = float(ps.skyTile.y);
+        p.sky[2] = float(ps.skyTile.resolution);
+        p.sky[3] = 1.0f + kWeatherFlashGain * std::clamp(ctx.fr.weather[2], 0.0f, 1.0f);
+        p.cfg[1] |= kRtSceneSkyTile;
+        if (ps.gpu.rgba8()) p.cfg[1] |= kRtSceneAtlasRgba8;
+    }
+    if (probeTail) {
+        const GiSystem& gis = ps.gi;
+        const int giCount = std::min(int(gis.records.size() / std::size_t(kGiRecordFloats)), kRtGiPixelMaxGrids);
+        p.gi[0] = std::uint32_t(giCount);
+        for (int k = 0; k < giCount; ++k) {
+            const float* row = gis.records.data() + std::size_t(k) * std::size_t(kGiRecordFloats);
+            std::memcpy(p.grid0[k], row, 4 * sizeof(float));
+            std::memcpy(p.grid1[k], row + 4, 4 * sizeof(float));
+            std::memcpy(p.grid2[k], row + 8, 4 * sizeof(float));
+            std::memcpy(p.grid3[k], row + 12, 4 * sizeof(float));
+        }
+        if (giCount > 0 && ps.gpu.rgba8()) p.cfg[1] |= kRtSceneAtlasRgba8;
+    }
+    const LightData* sun = pick_rt_sun(ctx.lights);
+    const bool haveSun = sun != nullptr;
+    const std::uint32_t sunId = haveSun ? std::uint32_t(sun->id) : 0;
+    const gpu::View lightAtlas = ctx.lightAtlasView;
+    Renderer::Impl* impl = &r;
+    return [impl, p, lightAtlas, haveSun, sunId](RtSceneLightFrame& frame) {
+        frame.params = p;
+        const render::LightGridScene& grid = impl->lightGrid;
+        frame.params.grid = grid.params();
+        frame.lights = grid.lights_buffer();
+        frame.triangles = grid.triangles_buffer();
+        frame.cells = grid.cells_buffer();
+        frame.entries = grid.entries_buffer();
+        // The sun's place among the grid's directional lights, so it takes its cookie and is not counted twice.
+        const std::span<const render::RtGridLight> lights = grid.grid.lights();
+        const std::size_t directional = std::min(std::size_t(grid.params().directionalCount), lights.size());
+        for (std::size_t i = 0; haveSun && i < directional; ++i)
+            if (lights[i].id == sunId) {
+                frame.params.cfg[3] = std::uint32_t(i + 1);
+                break;
+            }
+        if (lightAtlas.id) {
+            frame.lightAtlas = lightAtlas;
+            frame.params.cfg[1] |= kRtSceneLightAtlas;
+        }
+        if (impl->probes.atlas.valid()) {
+            frame.probes = impl->probes.atlas.tex;
+        } else {
+            frame.params.cfg[1] &= ~kRtSceneSkyTile;
+            frame.params.gi[0] = 0;
+        }
+    };
+}
+
+static void fill_rt_hit_request(Renderer::Impl& r, const Renderer::Impl::DrawContext& ctx, RtEffectRequest& req) {
+    req.sceneLight = rt_scene_light_of(r, ctx, req.kernel != "rt_gi_pixel");
     const LightData* sunLight = pick_rt_sun(ctx.lights);
     RtHitParams& hp = req.hit;
     if (sunLight) {
@@ -1305,6 +1389,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         }
         gather_meshes(ctx);
         if (lighting3d_on()) collect_lights(ctx);
+        if (ctx.rtCollected) submit_light_grid();
         collect_decals(ctx);
         shadow_bounds(ctx);
         cull_and_batch(ctx);
@@ -2443,8 +2528,16 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             lightAtlas.request(pa.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, pa.cookie);
         if (!pa.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, pa.ies);
     }
+    // The cookies and profiles of the grid's lights, on screen or not: a ray hit is lit by them too.
+    const bool gridTiles = ctx.rtCollected && !gridAtlas.empty();
+    if (gridTiles)
+        for (const GridAtlasUse& u : gridAtlas) {
+            if (!u.cookie.empty())
+                lightAtlas.request(u.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, u.cookie);
+            if (!u.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, u.ies);
+        }
     lightAtlas.end_requests();
-    if (!pendingAtlas.empty()) {
+    if (!pendingAtlas.empty() || gridTiles) {
         const bool atlasOk = lightAtlas.sync(
             gpu.device(),
             [limits = assets->import_limits()](const LightAtlasKey& k) { return load_light_atlas_source(k, limits); },
@@ -2471,6 +2564,24 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             if (cr) ld.ext[2] = Vec4{float(cr->x), float(cr->y), 1.0f, ld.ext[2].w};
             if (ir) ld.ext[3] = Vec4{float(ir->x), float(ir->y), 1.0f, ld.ext[3].w};
         }
+        if (gridTiles && atlasOk)
+            for (const GridAtlasUse& u : gridAtlas) {
+                render::GridLight& g = lightGrid.input.lights[u.light];
+                const auto origin = [](const LightAtlasRect& r) {
+                    return std::uint32_t(r.x) | (std::uint32_t(r.y) << 16);
+                };
+                if (!u.cookie.empty())
+                    if (const LightAtlasRect* cr = lightAtlas.rect(
+                            u.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, u.cookie)) {
+                        g.cookie = origin(*cr);
+                        g.flags |= render::kGridLightCookie;
+                    }
+                if (!u.ies.empty())
+                    if (const LightAtlasRect* ir = lightAtlas.rect(LightAtlasKind::Ies, u.ies)) {
+                        g.ies = origin(*ir);
+                        g.flags |= render::kGridLightIes;
+                    }
+            }
         if (atlasOk) ctx.lightAtlasView = lightAtlas.view();
     }
     // Camera.lighting = studio: the rig of the camera takes the place of the scene's lights. Directions are relative to the camera
@@ -7442,8 +7553,9 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // with rtCollected set (there is none today) must not replace them.
     if (raytracing_on() && ctx.rtCollected && rtSettings.gi == render::RtGi::Probes && !rtGiHitValid) {
         RtEffectRequest hitOnly;
-        fill_rt_hit_request(ctx, hitOnly);
+        fill_rt_hit_request(*this, ctx, hitOnly);
         rtGiHit = hitOnly.hit;
+        rtGiSceneLight = hitOnly.sceneLight;
         rtGiHitValid = true;
         rtAccelPass = plan.name + "/rt-accel";
     }
@@ -7932,7 +8044,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         // Sharp pixels take one mirror ray; the glossy ones take raysPerPixel (1 to 16), as the occlusion does.
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
-        fill_rt_hit_request(ctx, req);  // the sun, the ambient and sky colours and the shadow rays' limits
+        fill_rt_hit_request(*this, ctx, req);  // the sun, the ambient and sky colours and the shadow rays' limits
         // user0: the mirror ray's offset along the normal in metres and per metre of view depth, the roughness cutoff, TMax.
         req.user0[0] = 0.02f;
         req.user0[1] = 0.002f;
@@ -8060,7 +8172,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.zeroToOne = ctx.z01;
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
-        fill_rt_hit_request(ctx, req);
+        fill_rt_hit_request(*this, ctx, req);
         req.user0[0] = 0.02f;
         req.user0[1] = 0.002f;
         req.user0[2] = kRtReflectSharp;
@@ -8187,7 +8299,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.zeroToOne = ctx.z01;
         req.frameSerial = frameSerial;
         req.raysPerPixel = std::clamp(rtSettings.raysPerPixel, 1, 16);
-        fill_rt_hit_request(ctx, req);
+        fill_rt_hit_request(*this, ctx, req);
         // user0: the rays' reach in metres, the normal offset in metres and per metre of view depth, TMin.
         req.user0[0] = 1000.0f;
         req.user0[1] = 0.02f;
@@ -8290,7 +8402,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.zeroToOne = ctx.z01;
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
-        fill_rt_hit_request(ctx, req);
+        fill_rt_hit_request(*this, ctx, req);
         // user0: the offset after an interface in metres and per metre of the segment, the widest cone's tangent, the rays' TMax.
         req.user0[0] = 0.02f;
         req.user0[1] = 0.002f;
@@ -8334,13 +8446,19 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.zeroToOne = ctx.z01;
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
-        fill_rt_hit_request(ctx, req);
+        fill_rt_hit_request(*this, ctx, req);
         fill_path_trace_lights(req.lights, ctx.lights);
         req.scene = &rtScene;
         req.drawCalls = &stats.drawCalls;
         const render::PathTracerSettings cfg = ptSettings;
         const bool lightsUsed = cfg.lights && req.lights.count[0] > 0;
-        const std::uint64_t settingsHash = path_trace_settings_hash(cfg, req.hit, req.lights);
+        std::uint64_t settingsHash = path_trace_settings_hash(cfg, req.hit, req.lights);
+        // The full kernel also reads the grid's lights and the fog: what changes them starts the image again.
+        if (rtSettings.surfaces == render::RtSurfaceDetail::Full) {
+            RtSceneLightFrame lit{};
+            req.sceneLight(lit);
+            settingsHash = path_trace_scene_light_hash(settingsHash, lit.params, lightGrid.fills(), probes.skyKey);
+        }
         PathTraceJobState* job =
             &ptState.jobs[plan.name];  // std::map: the node stays until rt_begin_frame purges it or clears the state
         job->lastFrame = frameSerial;

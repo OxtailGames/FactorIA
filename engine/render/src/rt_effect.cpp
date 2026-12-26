@@ -199,6 +199,7 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
     }
     if (spec.usesSurfaces)
         RtSurfaces::declare(d, backend, RtEffectBindings::kViewGeometry, RtEffectBindings::kViewSurfaces);
+    if (spec.usesSceneLight) RtSceneLight::declare(d, backend);
     if (rt_effect_needs_sampler(backend)) {
         // Sokol (Metal) wants every texture view paired with a sampler slot even when the kernel reads the texel with `read`: the nearest one.
         d.samplers[RtEffectBindings::kSampler].stage = ShaderStage::Compute;
@@ -343,6 +344,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             fullSpec = *spec;
             fullSpec.usesRecords = true;
             fullSpec.usesSurfaces = true;
+            fullSpec.usesSceneLight = spec->usesHit;
             std::string refused;
             kn = kernel_for(gpu, *twin, fullSpec, &refused);
             if (kn)
@@ -451,6 +453,8 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     const RtHitParams hit = req.hit;
     const RtLightParams lights = req.lights;
     const bool usesLights = spec->usesLights, usesAtlas = spec->usesAtlas, usesSurfaces = spec->usesSurfaces;
+    const bool usesSceneLight = spec->usesSceneLight;
+    const std::function<void(RtSceneLightFrame&)> sceneLight = req.sceneLight;
     const RtGiPixelTail giTail = req.giTail;
     const std::function<gpu::View()> atlasView = req.atlas;
     const std::function<RtPrepare(RtEffectParams&, const RtEffectImage&)> prepare = req.prepare;
@@ -467,7 +471,8 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     Gpu* gpuPtr = &gpu;
     pass.execute = [this, gpuPtr, scene, drawCalls, shader, out, prepass, albedo, material, aux, srcImage, auxImage,
                     usesRecords, usesGbuffer, usesHit, usesTlas, usesAux, usesLocal, usesLights, usesAtlas,
-                    usesSurfaces, needsSampler, params, hit, local, lights, giTail, atlasView, prepare, key,
+                    usesSurfaces, usesSceneLight, sceneLight, needsSampler, params, hit, local, lights, giTail,
+                    atlasView, prepare, key,
                     name = pass.name](const PassContext& c) {
         out->ran = false;
         gpu::CommandList* list = c.commands();
@@ -537,6 +542,14 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             note_failure(key, "the buffers of what a ray hit reads could not be made (out of graphics memory)");
             return;
         }
+        RtSceneLightFrame lit{};
+        if (usesSceneLight) {
+            if (sceneLight) sceneLight(lit);
+            if (!sceneLight_.bind(gpuPtr->device(), b, lit)) {
+                note_failure(key, "the buffers of what lights a ray hit could not be made (out of graphics memory)");
+                return;
+            }
+        }
         const gpu::Pipeline pip = gpuPtr->compute_pipeline(shader);
         if (gpuPtr->device().state(pip) != gpu::ResourceState::Valid) {
             note_failure(key, "the graphics driver refused the compute pipeline of the kernel " + name);
@@ -565,6 +578,8 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         if (usesHit) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&hit, sizeof hit});
         if (usesLights) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{&lights, sizeof lights});
         if (usesLocal) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&local, sizeof local});
+        if (usesSceneLight)
+            list->set_uniforms(RtEffectBindings::kUniformSceneLight, gpu::Range{&lit.params, sizeof lit.params});
         list->dispatch((out->width + 7) / 8, (out->height + 7) / 8, 1);
         list->end_pass();
         if (drawCalls) ++*drawCalls;
@@ -656,9 +671,11 @@ void RtEffects::release(Gpu& gpu) {
         kernels_.clear();
         recordsView_ = {};
         recordsBuffer_ = {};
+        sceneLight_ = {};
         return;
     }
     gpu::Device& device = gpu.device();
+    sceneLight_.release(device);
     for (auto& [key, img] : images_) {
         if (img->storage.id) device.destroy_view(img->storage);
         if (img->texture.id) device.destroy_view(img->texture);

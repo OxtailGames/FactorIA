@@ -89,6 +89,9 @@ struct RtSurfaceFull {
     float3 emissive;
     float occlusion;
     float lod;
+#ifdef FA_RT_SCENE_LIGHT
+    float area;  // of the hit triangle, in the world
+#endif
     bool unlit;
     bool front;
     bool full;
@@ -215,6 +218,9 @@ RtSurfaceFull load_surface(const device RtInstanceRecord* records, const device 
     const float3 across = cross(p1 - p0, p2 - p0) * mirror;  // towards the front face, twice the triangle's area long
     const float3 face = rt_unit_or(across, -hit.dir);
     o.front = dot(face, hit.dir) <= 0.0;
+#ifdef FA_RT_SCENE_LIGHT
+    o.area = 0.5 * length(across);
+#endif
     o.geomNormal = o.front ? face : -face;
 
     // A deformed part (skinned, morphed) has its normal and tangent behind each deformed position (rt_skin.glsl). One whose
@@ -351,13 +357,38 @@ struct RtRes {
     const device RtSurfaceRecord* surfaces;
     const device uint* geometry;
     device const FaTexture* table;
+#ifdef FA_RT_SCENE_LIGHT
+    constant RtSceneLightParams* scene;
+    const device RtGridLight* lights;
+    const device RtGridTriangle* triangles;
+    const device RtGridCell* cells;
+    const device RtGridEntry* entries;
+    texture2d<float, access::read> lightAtlas;
+    texture2d<float, access::read> probes;
+#endif
 };
 #define FA_RT_RES_T thread const RtRes&
-#define FA_RT_RES_DECL const RtRes res = {records, surfaces, geometry, table};
 // The arguments a `_full` kernel has besides the records (with a comma after them).
+#ifdef FA_RT_SCENE_LIGHT
+#define FA_RT_RES_DECL                                                                                                  \
+    const RtRes res = {records,   surfaces,     geometry,  table,       &sceneLight, gridLights, gridTriangles, gridCells, \
+                       gridEntries, lightAtlas, probeAtlas};
+#define FA_RT_SURFACE_ARGS                                                                               \
+    const device RtSurfaceRecord* surfaces [[buffer(13)]], const device uint* geometry [[buffer(12)]], \
+        device const FaTexture* table [[buffer(24)]],                                                   \
+        constant RtSceneLightParams& sceneLight [[buffer(5)]],                                          \
+        const device RtGridLight* gridLights [[buffer(9)]],                                             \
+        const device RtGridTriangle* gridTriangles [[buffer(10)]],                                      \
+        const device RtGridCell* gridCells [[buffer(11)]],                                              \
+        const device RtGridEntry* gridEntries [[buffer(14)]],                                           \
+        texture2d<float, access::read> lightAtlas [[texture(5)]],                                       \
+        texture2d<float, access::read> probeAtlas [[texture(6)]],
+#else
+#define FA_RT_RES_DECL const RtRes res = {records, surfaces, geometry, table};
 #define FA_RT_SURFACE_ARGS                                                                               \
     const device RtSurfaceRecord* surfaces [[buffer(13)]], const device uint* geometry [[buffer(12)]], \
         device const FaTexture* table [[buffer(24)]],
+#endif
 // The candidate loop of a query `q`: a candidate that passes the alpha test is committed. `res` is the kernel's RtRes.
 #define RT_ALPHA_PROCEED(q, res, rayDir, cone)                                                                        \
     {                                                                                                                 \

@@ -62,7 +62,7 @@ void LightGridScene::submit(const DVec3& origin, const Vec3& camera) {
         }
         for (; i < bytes; ++i) hash = (hash ^ p[i]) * 0x100000001b3ull;
     };
-    static_assert(sizeof(GridLight) == 104 && sizeof(DVec3) == 24, "no padding: compared as bytes");
+    static_assert(sizeof(GridLight) == 112 && sizeof(DVec3) == 24, "no padding: compared as bytes");
     mix(input.lights.data(), input.lights.size() * sizeof(GridLight));
     for (const GridGlow& g : glows) {
         const std::uint32_t side = g.twoSided ? 1u : 0u;

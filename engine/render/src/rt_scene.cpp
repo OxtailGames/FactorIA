@@ -2,6 +2,7 @@
 #include "rt_scene.h"
 
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -830,6 +831,17 @@ void RtScene::record(gpu::CommandList& list) {
     stats_.surfaceBytes = surfaces_.geometry_bytes();
     stats_.surfaceUsedBytes = surfaces_.used_bytes();
     if (!tlas_.id) stats_.tlasBytes = 0;
+}
+
+void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
+    if (glows.empty()) return;
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> keys;
+    keys.reserve(glows.size());
+    for (const render::GridGlow& g : glows) keys.emplace_back(g.entity, g.part);
+    std::sort(keys.begin(), keys.end());
+    for (Item& it : items_)
+        if (std::binary_search(keys.begin(), keys.end(), std::make_pair(it.entity, it.part)))
+            it.record.flags |= kRtFlagGridEmitter;
 }
 
 void RtScene::record_frame(gpu::CommandList& list) {

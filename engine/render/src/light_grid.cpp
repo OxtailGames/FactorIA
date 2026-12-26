@@ -236,7 +236,7 @@ void LightGrid::insert(const RtGridCell& cell) {
 }
 
 bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
-    static_assert(sizeof(Source) == 112 && sizeof(GridTriangle) == 40, "no padding: the inputs are compared as bytes");
+    static_assert(sizeof(Source) == 120 && sizeof(GridTriangle) == 40, "no padding: the inputs are compared as bytes");
     const auto wrap = [](double v) {
         const double a = v - std::floor(v / double(kBiggestCell)) * double(kBiggestCell);
         return std::isfinite(a) ? float(a) : 0.0f;
@@ -362,9 +362,13 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
         r.power = rank_power(luminance(l.color));
         r.id = std::uint32_t(l.id);
         r.flags = l.flags;
+        if (l.type != GridLightType::Emitter) {
+            r.first = l.cookie;
+            r.count = l.ies;
+            continue;
+        }
         r.first = std::uint32_t(triangles_.size());
         r.count = s.triangleCount;
-        if (l.type != GridLightType::Emitter) continue;
         double total = 0.0;
         for (std::uint32_t i = 0; i < s.triangleCount; ++i) {
             const GridTriangle& t = inputTriangles_[s.firstTriangle + i];
