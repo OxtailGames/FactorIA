@@ -102,6 +102,7 @@ public:
     std::vector<Row> rows;
     Index index;
     std::uint64_t built = 0;
+    int restarted = 0;  // times in a row the tree changed while its list was being made
 
     std::size_t count() const override { return rows.size(); }
     std::string key(std::size_t i) const override { return rows[i].key; }
@@ -109,9 +110,13 @@ public:
         const auto it = index.find(std::string(k));
         return it == index.end() ? std::nullopt : std::optional<std::size_t>(it->second);
     }
-    std::string text(std::size_t i) const override { return model->text(rows[i].key); }
-    std::optional<Icon> icon(std::size_t i) const override { return model->icon(rows[i].key); }
-    bool can_rename(std::size_t i) const override { return model->can_rename(rows[i].key); }
+    // While the old rows are shown, one of a node that left the model is not asked about.
+    bool gone(std::size_t i) const { return shows_old() && !model->parent(rows[i].key); }
+    std::string text(std::size_t i) const override { return gone(i) ? std::string() : model->text(rows[i].key); }
+    std::optional<Icon> icon(std::size_t i) const override {
+        return gone(i) ? std::nullopt : model->icon(rows[i].key);
+    }
+    bool can_rename(std::size_t i) const override { return !gone(i) && model->can_rename(rows[i].key); }
     std::uint64_t revision() const override { return built; }
 
     // The whole walk at once, for what asks about one node.
@@ -162,6 +167,7 @@ public:
             index.swap(job.index);
         }
         job_.reset();
+        restarted = 0;
         ++built;
         return true;
     }
@@ -264,9 +270,10 @@ public:
         bool whole = false;
         if (!source || tree_.filter != props_.filter) {
             const bool another = !tree_.built || tree_.rows.model != props_.model;
-            // A tree that changes while its list is being made is read at once, or it would never be done. A filter
-            // that changes is the user typing: the walk starts again and keeps its pace.
-            whole = !another && !source && tree_.rows.building();
+            // A tree that keeps changing while its list is being made is read at once, or it would never be done. A
+            // filter that changes is the user typing: the walk starts again and keeps its pace.
+            whole = !another && !source && tree_.rows.building() && ++tree_.rows.restarted > kRestarts;
+            if (another) tree_.rows.restarted = 0;
             tree_.rows.model = props_.model;
             tree_.modelRevision = revision;
             tree_.open = &open_;

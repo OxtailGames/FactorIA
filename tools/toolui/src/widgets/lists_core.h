@@ -25,6 +25,7 @@ inline constexpr std::size_t kManyRows = 4096;      // a range of this many is h
 inline constexpr std::size_t kSyncRows = 8192;      // sorted at once; more are sorted a part per build
 inline constexpr std::size_t kSyncNodes = 8192;     // of a tree, read in a build whatever the clock says
 inline constexpr std::size_t kFindRows = 20000;     // looked at in a build for the row that was typed
+inline constexpr int kRestarts = 2;                 // of a sort or a walk whose model changes: then at once
 inline constexpr std::chrono::microseconds kSliceTime{1500};  // of a slow operation, in a build
 inline constexpr std::size_t kMaxSuggested = 1000;  // rows a "did you mean" is looked for in
 inline constexpr double kFindSeconds = 1.0;         // after this long, typing starts a new search

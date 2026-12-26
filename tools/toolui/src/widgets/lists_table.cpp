@@ -155,6 +155,7 @@ public:
     std::uint64_t source = 0, revisions = 0;
     std::size_t rows = 0;
     std::unique_ptr<SortJob> job;  // the order of `sort`, while it is being made
+    int restarted = 0;             // times in a row the model changed under it
 
     std::size_t at(std::size_t i) const { return i < from.size() ? from[i] : i; }
     std::size_t count() const override { return rows; }
@@ -178,8 +179,8 @@ public:
         const std::size_t n = of ? of->count() : 0;
         const bool same = built && model == of && source == revision && rows == n;
         if (same && sort == by && descending == down) return false;
-        // A model that changes while its order is being made is sorted at once, or it would never be done.
-        const bool under = job && !same && model == of;
+        // A model that keeps changing while its order is being made is sorted at once, or it would never be done.
+        const bool under = job && !same && model == of && ++restarted > kRestarts;
         const bool another = model != of;
         model = of;
         source = revision;
@@ -226,6 +227,7 @@ public:
         shownSort = job->by;
         shownDescending = job->down;
         job.reset();
+        restarted = 0;
         return true;
     }
 
