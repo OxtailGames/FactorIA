@@ -4,8 +4,10 @@
 #include <cmath>
 #include <cstdio>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
+#include "fa/core/fs.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/menus.h"
 
@@ -19,39 +21,28 @@ const char* theme_choice_name(ThemeChoice theme) {
     return kNames[std::size_t(theme)];
 }
 
+namespace {
+
+void wrong_value(std::vector<std::string>& warnings, const std::string& where, const Json& value,
+                 const char* wanted) {
+    std::string shown = value.dump(-1, ' ', false, Json::error_handler_t::replace);
+    if (shown.size() > 60) shown = shown.substr(0, 57) + "...";
+    warnings.push_back(where + ": " + shown + " is not " + wanted + "; the default is used");
+}
+
+}  // namespace
+
 InterfaceSettings read_interface_settings(const Json& settings, std::vector<std::string>& warnings) {
     InterfaceSettings out;
     if (!settings.is_object()) return out;
-    const auto wrong = [&](const char* key, const Json& value, const std::string& wanted) {
-        std::string shown = value.dump(-1, ' ', false, Json::error_handler_t::replace);
-        if (shown.size() > 60) shown = shown.substr(0, 57) + "...";
-        warnings.push_back(std::string("editor settings /settings/") + key + ": " + shown + " is not " + wanted +
-                           "; the default is used");
-    };
     const auto flag = [&](const char* key, bool& into) {
         const auto it = settings.find(key);
         if (it == settings.end()) return;
         if (it->is_boolean())
             into = it->get<bool>();
         else
-            wrong(key, *it, "true or false");
+            wrong_value(warnings, std::string("editor settings /settings/") + key, *it, "true or false");
     };
-    if (const auto it = settings.find("theme"); it != settings.end()) {
-        bool known = false;
-        for (const ThemeChoice theme : {ThemeChoice::System, ThemeChoice::Dark, ThemeChoice::Light})
-            if (it->is_string() && it->get<std::string>() == theme_choice_name(theme)) {
-                out.theme = theme;
-                known = true;
-            }
-        if (!known) wrong("theme", *it, "\"system\", \"dark\" or \"light\"");
-    }
-    if (const auto it = settings.find("uiScale"); it != settings.end()) {
-        const double value = it->is_number() ? it->get<double>() : 0.0;
-        if (value >= kMinUiScale && value <= kMaxUiScale)
-            out.scale = value;
-        else
-            wrong("uiScale", *it, "a number from 0.75 to 2");
-    }
     flag("buttonNames", out.buttonNames);
     flag("reduceMotion", out.reduceMotion);
     flag("playFullWindow", out.playFullWindow);
@@ -60,9 +51,52 @@ InterfaceSettings read_interface_settings(const Json& settings, std::vector<std:
 }
 
 Json interface_settings_json(const InterfaceSettings& settings) {
-    return Json{{"theme", theme_choice_name(settings.theme)}, {"uiScale", settings.scale},
-                {"buttonNames", settings.buttonNames},        {"reduceMotion", settings.reduceMotion},
-                {"playFullWindow", settings.playFullWindow},  {"drawOnDemand", settings.drawOnDemand}};
+    return Json{{"buttonNames", settings.buttonNames},
+                {"reduceMotion", settings.reduceMotion},
+                {"playFullWindow", settings.playFullWindow},
+                {"drawOnDemand", settings.drawOnDemand}};
+}
+
+void read_person_settings(const std::filesystem::path& file, InterfaceSettings& settings,
+                          std::vector<std::string>& warnings) {
+    std::error_code ec;
+    if (file.empty() || !std::filesystem::exists(file, ec)) return;
+    const std::string path = fs::path_to_utf8(file);
+    const Result<std::string> text = fs::read_text(path);
+    const Json json = text.ok() ? parse_json_lenient(*text) : Json();
+    if (!json.is_object()) {
+        warnings.push_back(path + ": not a JSON object; the default theme and scale are used");
+        return;
+    }
+    if (const auto it = json.find("theme"); it != json.end()) {
+        bool known = false;
+        for (const ThemeChoice theme : {ThemeChoice::System, ThemeChoice::Dark, ThemeChoice::Light})
+            if (it->is_string() && it->get<std::string>() == theme_choice_name(theme)) {
+                settings.theme = theme;
+                known = true;
+            }
+        if (!known) wrong_value(warnings, path + " /theme", *it, "\"system\", \"dark\" or \"light\"");
+    }
+    if (const auto it = json.find("uiScale"); it != json.end()) {
+        const double value = it->is_number() ? it->get<double>() : 0.0;
+        if (value >= kMinUiScale && value <= kMaxUiScale)
+            settings.scale = value;
+        else
+            wrong_value(warnings, path + " /uiScale", *it, "a number from 0.75 to 2");
+    }
+}
+
+Result<void> write_person_settings(const std::filesystem::path& file, const InterfaceSettings& settings) {
+    const std::string path = fs::path_to_utf8(file);
+    Json json = Json::object();
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec))
+        if (const Result<std::string> text = fs::read_text(path); text.ok())
+            if (Json was = parse_json_lenient(*text); was.is_object()) json = std::move(was);
+    json["theme"] = theme_choice_name(settings.theme);
+    json["uiScale"] = settings.scale;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    return fs::write_text(path, json.dump(2) + "\n");
 }
 
 namespace {

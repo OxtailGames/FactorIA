@@ -14,6 +14,7 @@
 #include "fa/core/log.h"
 #include "fa/platform/accessibility.h"
 #include "fa/platform/appearance.h"
+#include "fa/tooling/user_config.h"
 #include "fa/toolui/widgets/basic.h"
 #include "ui_backend.h"
 
@@ -92,6 +93,7 @@ void Editor::build_shell() {
     const Json& s = shell_->store().settings();
     std::vector<std::string> wrong;
     interface_ = read_interface_settings(s, wrong);
+    read_person_interface(wrong);
     for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
     apply_interface();
     shell_->set_view_header([this] { declare_view_header(); });
@@ -113,6 +115,20 @@ void Editor::build_shell() {
     }
 }
 
+std::filesystem::path Editor::person_settings_file() const {
+    // The autotest never touches the user's files.
+    if (autotest_)
+        return projectDir_.empty() ? std::filesystem::path()
+                                   : fs::path_from_utf8(projectDir_) / ".factoria" / "autotest-user" /
+                                         kPersonSettingsFile;
+    return fs::path_from_utf8(user_config_dir()) / kPersonSettingsFile;
+}
+
+void Editor::read_person_interface(std::vector<std::string>& warnings) {
+    read_person_settings(person_settings_file(), interface_, warnings);
+    savedPerson_ = {interface_.theme, interface_.scale};
+}
+
 // Once a frame: what changed of the switches goes to the layout file, and the file is written a while after the last
 // change of it (the store says when to come back).
 void Editor::save_shell() {
@@ -124,15 +140,12 @@ void Editor::save_shell() {
                          .rewindSeconds = timebarPrefs_.seconds,
                          .rewindMB = timebarPrefs_.memoryMB,
                          .viewportView = int(viewportView_),
-                         .theme = int(interface_.theme),
-                         .uiScale = interface_.scale,
                          .buttonNames = interface_.buttonNames,
                          .reduceMotion = interface_.reduceMotion};
     if (savedPrefs_ != now) {  // the file's Json is made only when a switch changed
         savedPrefs_ = now;
         const Json iface = interface_settings_json(interface_);
-        for (const char* key : {"theme", "uiScale", "buttonNames", "reduceMotion"})
-            store.set_setting(key, iface.at(key));
+        for (const char* key : {"buttonNames", "reduceMotion"}) store.set_setting(key, iface.at(key));
         store.set_setting("drawOnDemand", drawOnDemand_);
         store.set_setting("playFullWindow", playFullWindow_);
         store.set_setting("aiInputHeight", now.aiInputHeight);
@@ -140,6 +153,11 @@ void Editor::save_shell() {
         store.set_setting("rewind", Json{{"keep", timebarPrefs_.keep},
                                          {"seconds", timebarPrefs_.seconds},
                                          {"memoryMB", timebarPrefs_.memoryMB}});
+    }
+    if (const std::pair person{interface_.theme, interface_.scale}; person != savedPerson_) {
+        savedPerson_ = person;
+        if (const Result<void> wrote = write_person_settings(person_settings_file(), interface_); !wrote.ok())
+            notify("Cannot save the theme and the scale: " + wrote.error().message, 1);
     }
     if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
     if (const std::string error = store.take_error(); !error.empty()) FA_WARN("editor", "{}", error);
@@ -156,7 +174,11 @@ void Editor::drop_shell() {
     quick_.reset();
     quickPick_ = {};
     aiFocusInput_ = false;
-    interface_ = {};  // the next project says its own
+    // The next project says its own switches; the theme and the scale are the person's and stay.
+    const InterfaceSettings was = interface_;
+    interface_ = {};
+    interface_.theme = was.theme;
+    interface_.scale = was.scale;
     showInterface_ = false;
 }
 
@@ -494,6 +516,25 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
 
 }  // namespace
 
+void Editor::note_panel_field() {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const bool typing = ImGui::GetIO().WantTextInput && g.ActiveId != 0;
+    panelField_ = typing ? g.ActiveId : 0;
+    panelFieldNumber_ = typing && g.TempInputId == g.ActiveId;
+}
+
+void Editor::return_panel_field() {
+    if (panelField_ == 0) return;
+    ImGui::ActivateItemByID(panelField_);
+    // The caret and the selection as they were, not the whole text selected.
+    ImGui::GetCurrentContext()->NavNextActivateFlags =
+        ImGuiActivateFlags_TryToPreserveState |
+        (panelFieldNumber_ ? ImGuiActivateFlags_PreferInput : ImGuiActivateFlags_None);
+    panelField_ = 0;
+    panelFieldReturning_ = 2;  // the frame that draws it, and the one in which ImGui says text is wanted
+    wake_in(0.0, "panels");
+}
+
 bool Editor::route_event(const sapp_event& e) {
     if (!shell_) {
         ui::handle_event(&e);
@@ -510,6 +551,7 @@ bool Editor::route_event(const sapp_event& e) {
             e.modifiers & (SAPP_MODIFIER_SHIFT | SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT | SAPP_MODIFIER_SUPER);
         if (e.key_code == SAPP_KEYCODE_K && mods == (menu::kApple ? SAPP_MODIFIER_SUPER : SAPP_MODIFIER_CTRL) &&
             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            if (!quick_->focused(shell_->ui())) note_panel_field();
             ImGui::ClearActiveID();
             quick_->focus();
             wake_in(0.0, "ask");
@@ -517,13 +559,14 @@ bool Editor::route_event(const sapp_event& e) {
         }
         if (e.key_code == SAPP_KEYCODE_ESCAPE && mods == 0 && quick_->focused(shell_->ui())) {
             quick_->escape(shell_->ui());
+            return_panel_field();
             wake_in(0.0, "ask");
             return false;
         }
     }
     PanelSide side;
     side.popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
-    side.textActive = ImGui::GetIO().WantTextInput;
+    side.textActive = ImGui::GetIO().WantTextInput || panelFieldReturning_ > 0;
     if (e.type == SAPP_EVENTTYPE_MOUSE_MOVE || e.type == SAPP_EVENTTYPE_MOUSE_DOWN ||
         e.type == SAPP_EVENTTYPE_MOUSE_SCROLL) {
         ImGuiWindow *hovered = nullptr, *under = nullptr;
@@ -533,7 +576,10 @@ bool Editor::route_event(const sapp_event& e) {
             side.over = shell_window_index(root) >= kShellPanels && std::string_view(root) != "##timebar";
         }
     }
+    const bool inField = quick_ && quick_->focused(shell_->ui());
     const Routed to = shell_->router().route(shell_->ui(), *event, side);
+    // A click in the field at the bottom takes the keyboard from a panel's text field as Ctrl+K does.
+    if (e.type == SAPP_EVENTTYPE_MOUSE_DOWN && !to.toPanels && !inField) note_panel_field();
     if (to.dropPanelFocus) ImGui::ClearActiveID();
     if (to.leavePanels) {
         sapp_event away = e;

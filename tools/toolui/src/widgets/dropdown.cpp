@@ -36,6 +36,7 @@ struct ListState {
     std::string active;       // the key of the row that Enter chooses
     bool moved = false;       // the user chose it, by the arrows or the pointer, since the query changed
     std::uint64_t reset = 0;  // SearchBoxProps::reset
+    std::uint64_t listed = 0;  // the SearchBoxProps::revision whose list was last shown
     Vec2 pointer{-1.0f, -1.0f};
     std::uint64_t atOpen = 0;  // Ui::pointer_stirred() when it opened
     std::vector<Seen> seen;    // the first `shown` are those of the last build
@@ -876,11 +877,14 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     if (state.open) {
         const auto can = [&](std::size_t i) { return rows[i].item >= 0 && usableEntry(rows[i].item); };
         active = find_row(ui, cache, state.active, key_of);
+        const bool another = !wasOpen || changedQuery || props.revision != state.listed;  // another list
+        state.listed = props.revision;
         if (active < 0 || changedQuery || (props.ranked && !state.moved)) {
             active = -1;
             for (std::size_t i = 0; i < rows.size() && active < 0; ++i)
                 if (can(i)) active = int(i);
-            ui.set_scroll(area, {0.0f, 0.0f});
+            // To the top with another list only: the same one stays where the wheel left it.
+            if (another) ui.set_scroll(area, {0.0f, 0.0f});
         }
         if (wasOpen) {
             for (const FieldInput& input : typedIn.input) {

@@ -58,7 +58,7 @@ private:
     struct Data;
     void leave(toolui::Ui& ui);
     void use(const QuickFieldHost& host);
-    bool advance(const QuickFieldHost& host);
+    bool advance(const QuickFieldHost& host, toolui::Ui& ui);
     void rebuild(const std::string& query);
 
     std::unique_ptr<Data> data_;

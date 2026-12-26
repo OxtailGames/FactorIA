@@ -559,6 +559,10 @@ public:
     void declare_toolbar();
     ToolbarState toolbar_;         // the Panels button's list (frame_toolbar.h)
     InterfaceSettings interface_;  // theme, scale, names, motion; the two other switches are the members below
+    // The theme and the scale are the person's (interface_settings.h): the file, what it holds now, reading it.
+    std::filesystem::path person_settings_file() const;
+    void read_person_interface(std::vector<std::string>& warnings);
+    std::pair<ThemeChoice, double> savedPerson_{InterfaceSettings{}.theme, InterfaceSettings{}.scale};
     bool showInterface_ = false;   // the dialog of those settings is open
     void apply_interface();
     void declare_interface_dialog();
@@ -568,6 +572,13 @@ public:
     std::vector<QuickFixed> quick_fixed();
     QuickFieldHost quick_host();
     void quick_pick(const QuickPick& pick);
+    // The text field of a panel that had the keyboard when the field at the bottom took it: Escape there gives it back,
+    // with its text and caret (shell_editor.cpp).
+    void note_panel_field();
+    void return_panel_field();
+    ImGuiID panelField_ = 0;
+    bool panelFieldNumber_ = false;  // it is a number's box, opened to be typed in
+    int panelFieldReturning_ = 0;    // frames until it has the keyboard again: its keys act on nothing else meanwhile
     std::optional<QuickField> quick_;
     QuickPick quickPick_;        // made while the frame is declared, done once it is
     bool aiFocusInput_ = false;  // the AI Assistant's message box takes the keyboard

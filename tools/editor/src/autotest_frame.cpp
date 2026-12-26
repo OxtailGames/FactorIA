@@ -71,6 +71,21 @@ void Editor::at_section_FR(AtScript& at) {
                  "the field finds an object of the scene and Enter selects it");
         at_check(quick_ && !quick_->focused(shell_->ui()), "...and the field gives the keyboard back");
     });
+    // A panel's text field has the keyboard again after Escape, with its text and its caret: a name in the Inspector...
+    click("insp:EntityInfo.name");
+    press(SAPP_KEYCODE_END, 0);
+    type("xy");
+    press(SAPP_KEYCODE_LEFT, 0);
+    press(SAPP_KEYCODE_K, command);
+    type("cam");
+    press(SAPP_KEYCODE_ESCAPE, 0);
+    type("Z");
+    press(SAPP_KEYCODE_ENTER, 0);
+    step(8, [this] {
+        const Entity e = selected();
+        at_check(engine_ && !e.is_null() && world().info(e).name == "Platform 1xZy",
+                 "Cmd/Ctrl+K and Escape give the keyboard back to a name in the Inspector, the caret where it was");
+    });
     press(SAPP_KEYCODE_K, command);
     type("zzz make it rain");
     press(SAPP_KEYCODE_ENTER, 0);
@@ -85,6 +100,15 @@ void Editor::at_section_FR(AtScript& at) {
                  "...and the keys that follow go after it, in its box");
     });
     snap("editor_frame_ask.png");
+    // ...and the assistant's message.
+    for (int i = 0; i < 4; ++i) press(SAPP_KEYCODE_LEFT, 0);
+    press(SAPP_KEYCODE_K, command);
+    press(SAPP_KEYCODE_ESCAPE, 0);
+    type("!");
+    step(8, [this] {
+        at_check(chat_.current().input == "zzz make it rain! now",
+                 "Escape gives the keyboard back to the AI Assistant's message, the caret where it was");
+    });
     step(2, [this] { chat_.current().input.clear(); });
     click("ask:field");
     type("cam");
@@ -95,7 +119,10 @@ void Editor::at_section_FR(AtScript& at) {
     step(6, [this] {
         at_check(quick_ && !quick_->focused(shell_->ui()) && quick_->search()->query().empty(),
                  "Escape empties the field and gives the keyboard back");
+        at_check(ImGui::GetIO().WantTextInput, "...also to a panel's text field that a click in the field had left");
     });
+    press(SAPP_KEYCODE_ESCAPE, 0);  // out of that box: the shortcuts act again
+    step(4, [] {});
 
     // ----------------------------------------------------------------------------------- The interface settings
     press(SAPP_KEYCODE_COMMA, command);

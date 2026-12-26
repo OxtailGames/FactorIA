@@ -6,6 +6,7 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -156,9 +157,9 @@ TEST_CASE("the editor's field: 100,000 names are indexed and searched in slices,
         ++asked;
         return id == 100'000 ? std::string("Needle in the hay") : "thing " + std::to_string(id);
     };
-    CHECK(search.wants_objects(1));
+    CHECK(search.wants_objects(1, 0.0));
     search.set_objects(1, numbers(100'000));
-    CHECK_FALSE(search.wants_objects(2));  // the one being made is finished first
+    CHECK_FALSE(search.wants_objects(2, 9.0));  // the one being made is finished first
     std::size_t last = 0;
     int steps = 0;
     while (search.step(name_of)) {
@@ -167,8 +168,9 @@ TEST_CASE("the editor's field: 100,000 names are indexed and searched in slices,
         REQUIRE(++steps < 100);
     }
     CHECK(search.objects().size() == 100'000);
-    CHECK_FALSE(search.wants_objects(1));
-    CHECK(search.wants_objects(2));
+    CHECK_FALSE(search.wants_objects(1, 9.0));
+    CHECK_FALSE(search.wants_objects(2, 0.4));  // not sooner than half a second after the last
+    CHECK(search.wants_objects(2, 0.5));
 
     QuickFiles files;
     for (int i = 0; i < 50'000; ++i) {
@@ -189,7 +191,7 @@ TEST_CASE("the editor's field: 100,000 names are indexed and searched in slices,
     CHECK(steps >= 15);  // 150,000 names
     REQUIRE(search.hits().size() == 1);
     CHECK(search.hits()[0].kind == QuickKind::Object);
-    CHECK(search.objects()[search.hits()[0].index].id == 100'000);
+    CHECK(search.object(search.hits()[0]).id == 100'000);
 
     // A text that changes half way gives up the search: the new one looks at everything once.
     search.set_query("thing");
@@ -201,19 +203,97 @@ TEST_CASE("the editor's field: 100,000 names are indexed and searched in slices,
     CHECK_FALSE(search.hits().empty());
     CHECK(search.hits().size() <= QuickSearch::kPerKind);
     CHECK(search.hits()[0].kind == QuickKind::File);
-    CHECK(search.files().list[search.hits()[0].index].path == "assets/sprites/sprite4999.png");
+    CHECK(search.file(search.hits()[0]).path == "assets/sprites/sprite4999.png");
 
     // A file that goes is no longer found, one that comes is; what is not part of the project is not listed.
     search.change_file("assets/sprites/sprite4999.png", false);
     finish(search, name_of);
     for (const QuickHit& hit : search.hits())
-        CHECK(search.files().list[hit.index].path != "assets/sprites/sprite4999.png");
+        CHECK(search.file(hit).path != "assets/sprites/sprite4999.png");
     search.change_file("assets/fresh_needle.png", true);
     search.change_file("build/needle.o", true);
     search.change_file("assets/.needle", true);
     search.set_query("needle");
     finish(search, name_of);
     CHECK(search.hits().size() == 2);
+}
+
+TEST_CASE("the editor's field: a scene that changes in every frame still answers, and the work is bounded") {
+    QuickSearch search;
+    std::size_t asked = 0, indexes = 0;
+    const QuickSearch::NameOf name_of = [&asked](std::uint64_t id) {
+        ++asked;
+        return id == 100'000 ? std::string("Needle in the hay") : "thing " + std::to_string(id);
+    };
+    QuickFiles files;
+    for (int i = 0; i < 50'000; ++i) {
+        QuickFile file = fa::editor::quick_file(i == 7 ? std::string("assets/needle.png")
+                                                       : "assets/sprite" + std::to_string(i) + ".png");
+        files.at.emplace(file.path, files.list.size());
+        files.list.push_back(std::move(file));
+    }
+    search.set_files(std::move(files));
+    search.set_query("needle");
+    const auto found = [&search](QuickKind kind) {
+        return std::any_of(search.hits().begin(), search.hits().end(),
+                           [kind](const QuickHit& hit) { return hit.kind == kind; });
+    };
+
+    // Four seconds at 60 frames each, and another state of the scene in each frame.
+    int firstFile = -1, firstObject = -1;
+    for (int frame = 0; frame < 240; ++frame) {
+        const double now = frame / 60.0;
+        const std::uint64_t key = std::uint64_t(frame) + 1;
+        if (search.wants_objects(key, now)) {
+            search.set_objects(key, numbers(100'000), now);
+            ++indexes;
+        }
+        const std::uint64_t looked = search.looked();
+        const std::size_t before = asked;
+        (void)search.step(name_of, now);
+        CHECK(search.looked() - looked <= QuickSearch::kSearchSlice);
+        CHECK(asked - before <= QuickSearch::kIndexSlice);
+        if (firstFile < 0 && found(QuickKind::File)) firstFile = frame;
+        if (firstObject < 0 && found(QuickKind::Object)) firstObject = frame;
+        if (firstFile >= 0) CHECK(found(QuickKind::File));  // what was found does not blink
+        if (firstObject >= 0) CHECK(found(QuickKind::Object));
+    }
+    CHECK(firstFile >= 0);
+    CHECK(firstFile < 10);  // the files do not wait for the objects
+    CHECK(firstObject >= 0);
+    CHECK(firstObject < 45);
+    CHECK(indexes >= 4);
+    CHECK(indexes <= 8);  // at the most two a second
+}
+
+TEST_CASE("the editor's field: files that keep changing start one pass at a time, and never cut the one under way") {
+    QuickSearch search;
+    const QuickSearch::NameOf name_of = [](std::uint64_t) { return std::string(); };
+    QuickFiles files;
+    for (int i = 0; i < 150'000; ++i) {
+        QuickFile file = fa::editor::quick_file("assets/sprite" + std::to_string(i) + ".png");
+        files.at.emplace(file.path, files.list.size());
+        files.list.push_back(std::move(file));
+    }
+    search.set_files(std::move(files));
+    search.set_query("sprite149999");
+    const std::uint64_t start = search.looked();
+    int whole = -1;
+    for (int frame = 0; frame < 60; ++frame) {
+        // A batch in each frame, one of them taking away what the pass has not reached yet.
+        for (int i = 0; i < 20; ++i)
+            search.change_file("assets/new" + std::to_string(frame) + "_" + std::to_string(i) + ".png", true);
+        search.change_file("assets/sprite" + std::to_string(frame) + ".png", false);
+        if (!search.step(name_of, frame / 60.0) && whole < 0) whole = frame;
+    }
+    CHECK(whole >= 0);
+    CHECK(whole < 20);  // 150,000 names: 15 slices
+    // In one second, the first pass and two more.
+    CHECK(search.looked() - start <= 3 * 152'000);
+    REQUIRE(search.hits().size() == 1);
+    CHECK(search.file(search.hits()[0]).path == "assets/sprite149999.png");
+    search.change_file("assets/sprite149999.png", false);
+    CHECK(search.hits().empty());
 }
 
 TEST_CASE("the editor's field: a long name is one line, cut between characters") {
@@ -311,14 +391,13 @@ TEST_CASE("the editor's field: what finds nothing is asked of the AI Assistant")
 TEST_CASE("the editor's interface settings: a wrong value in the file goes to its default and is named") {
     std::vector<std::string> warnings;
     const fa::editor::InterfaceSettings read = fa::editor::read_interface_settings(
-        fa::Json{{"theme", "purple"}, {"uiScale", 1e99}, {"buttonNames", "yes"}, {"reduceMotion", true}}, warnings);
+        fa::Json{{"theme", "light"}, {"buttonNames", "yes"}, {"reduceMotion", true}}, warnings);
     const fa::editor::InterfaceSettings defaults;
-    CHECK(read.theme == defaults.theme);
-    CHECK(read.scale == defaults.scale);
+    CHECK(read.theme == defaults.theme);  // the person's, not the project's
     CHECK(read.buttonNames == defaults.buttonNames);
     CHECK(read.reduceMotion);
-    REQUIRE(warnings.size() == 3);
-    CHECK(warnings[0].find("/settings/theme") != std::string::npos);
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].find("/settings/buttonNames") != std::string::npos);
 
     warnings.clear();
     const fa::editor::InterfaceSettings back =
@@ -326,3 +405,44 @@ TEST_CASE("the editor's interface settings: a wrong value in the file goes to it
     CHECK(back == read);
     CHECK(warnings.empty());
 }
+
+TEST_CASE("the editor's theme and scale are the person's: one file for every project, wrong values named") {
+    const stdfs::path dir = fresh_folder("fa_person_settings");
+    const stdfs::path file = dir / "user" / fa::editor::kPersonSettingsFile;
+    std::vector<std::string> warnings;
+    fa::editor::InterfaceSettings settings;
+    fa::editor::read_person_settings(file, settings, warnings);
+    CHECK(settings == fa::editor::InterfaceSettings{});  // no file: nothing to say
+    CHECK(warnings.empty());
+
+    settings.theme = fa::editor::ThemeChoice::Light;
+    settings.scale = 1.5;
+    REQUIRE(fa::editor::write_person_settings(file, settings).ok());
+    fa::editor::InterfaceSettings other;
+    other.buttonNames = false;  // what a project says stays
+    fa::editor::read_person_settings(file, other, warnings);
+    CHECK(other.theme == fa::editor::ThemeChoice::Light);
+    CHECK(other.scale == 1.5);
+    CHECK_FALSE(other.buttonNames);
+    CHECK(warnings.empty());
+
+    std::ofstream(file) << R"({"theme": "purple", "uiScale": 1e99, "later": 1})";
+    fa::editor::InterfaceSettings read;
+    fa::editor::read_person_settings(file, read, warnings);
+    CHECK(read == fa::editor::InterfaceSettings{});
+    REQUIRE(warnings.size() == 2);
+    CHECK(warnings[0].find("/theme") != std::string::npos);
+    CHECK(warnings[1].find("/uiScale") != std::string::npos);
+    REQUIRE(fa::editor::write_person_settings(file, read).ok());
+    std::ifstream in(file);
+    const std::string written((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(written.find("\"later\"") != std::string::npos);  // what else the file holds stays
+
+    warnings.clear();
+    std::ofstream(file) << "not json";
+    fa::editor::read_person_settings(file, read, warnings);
+    CHECK(warnings.size() == 1);
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+}
+

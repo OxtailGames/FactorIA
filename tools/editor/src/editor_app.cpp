@@ -589,6 +589,9 @@ void Editor::on_init() {
             oldIniPath_ = fs::path_to_utf8(old);
             iniPath_ = fs::path_to_utf8(now);
         }
+        std::vector<std::string> wrong;
+        read_person_interface(wrong);  // the welcome screen is drawn at the person's scale too
+        for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
         maximize_window();  // the game view and the AI chat use the whole screen
         launcherThread_ =
             std::thread([] {  // after an update the Dock/menu launcher still carries the old icon and version
@@ -2737,7 +2740,7 @@ void Editor::build_ui() {
     draw_main_menu();
 
     // Keyboard shortcuts (not while typing).
-    if (engine_ && !io.WantTextInput) {
+    if (engine_ && !io.WantTextInput && panelFieldReturning_ == 0) {
         // With the system menu bar (macOS) Cmd+S, Z and Shift+Z are key equivalents of its Save, Undo and Redo items: the menu takes
         // the key, and handling it here too would act twice.
         const bool ctrl = io.KeyCtrl && !nativeMenu_;
@@ -2912,6 +2915,10 @@ void Editor::build_ui() {
     draw_send_window();
     draw_disk_update_notice();
     draw_recipe_notice();
+    if (panelFieldReturning_ > 0) {
+        --panelFieldReturning_;
+        wake_in(0.0, "panels");
+    }
 
     // Unsaved changes dialogs.
     draw_quit_ask();

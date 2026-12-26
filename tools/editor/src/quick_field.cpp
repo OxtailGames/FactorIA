@@ -58,7 +58,10 @@ void QuickField::finish_walk() {
 void QuickField::leave(toolui::Ui& ui) {
     ++reset_;
     wantFocus_ = false;
-    if (data_) data_->search.set_query({});  // a search under way has nobody waiting for it
+    if (data_) {
+        data_->search.set_query({});  // a search under way has nobody waiting for it
+        data_->search.stop_index();
+    }
     ui.set_focus(previous_);
     ui.invalidate();
 }
@@ -90,7 +93,7 @@ void QuickField::use(const QuickFieldHost& host) {
 }
 
 // True: there is more to do.
-bool QuickField::advance(const QuickFieldHost& host) {
+bool QuickField::advance(const QuickFieldHost& host, toolui::Ui& ui) {
     Data& d = *data_;
     if (d.ready.exchange(false)) {
         const std::lock_guard<std::mutex> lock(d.mutex);
@@ -108,12 +111,17 @@ bool QuickField::advance(const QuickFieldHost& host) {
             d.search.change_file(d.changes[d.applied].path, d.changes[d.applied].time >= 0);
     }
     bool more = d.applied < d.changes.size();
+    d.search.set_changing(more);
     if (!d.search.query().empty()) {
+        const double now = ui.now();
+        std::uint64_t key = 0;
         if (host.objectsKey && host.objects) {
-            const std::uint64_t key = host.objectsKey();
-            if (d.search.wants_objects(key)) d.search.set_objects(key, host.objects());
+            key = host.objectsKey();
+            if (d.search.wants_objects(key, now)) d.search.set_objects(key, host.objects(), now);
         }
-        more = d.search.step(host.nameOf) || more;
+        more = d.search.step(host.nameOf, now) || more;
+        // Nothing to do now, something later: one frame then, not one after another until it.
+        if (const double due = d.search.due_in(key, now); !more && due >= 0.0) ui.wake_in(due);
     }
     return more;
 }
@@ -141,14 +149,14 @@ void QuickField::rebuild(const std::string& query) {
                 break;
             }
             case QuickKind::Object: {
-                const QuickObject& object = d.search.objects()[hit.index];
+                const QuickObject& object = d.search.object(hit);
                 entry.key = "o:" + std::to_string(object.id);
                 entry.name = literal_text(one_line(object.name));
                 entry.section = "editor.ask.objects"_k;
                 break;
             }
             case QuickKind::File: {
-                const QuickFile& file = d.search.files().list[hit.index];
+                const QuickFile& file = d.search.file(hit);
                 entry.key = "f:" + file.path;
                 const std::string_view path = file.path;
                 const std::size_t name = std::min(file.name, path.size());
@@ -178,8 +186,10 @@ QuickPick QuickField::declare(toolui::Ui& ui, const QuickFieldHost& host, const 
     if (data_) {
         data_->active = active;
         if (active) {
-            more = advance(host);
+            more = advance(host, ui);
             rebuild(data_->search.query());
+        } else {
+            data_->search.stop_index();
         }
     }
 

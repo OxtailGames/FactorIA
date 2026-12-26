@@ -1,13 +1,16 @@
 // The switches of the editor's interface: the theme, the scale, whether buttons keep their names, motion, Play in the
-// whole window and drawing on demand. They are kept with the frame's layout (toolui::LayoutStore::settings); a value out
-// of range in the file goes to its default. The dialog that changes them is declared here, with the toolkit.
+// whole window and drawing on demand. The theme and the scale are the person's, kept in the user's folder; the others
+// are the project's, kept with the frame's layout (toolui::LayoutStore::settings). A value out of range in either file
+// goes to its default. The dialog that changes them is declared here, with the toolkit.
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "fa/core/json.h"
+#include "fa/core/types.h"
 #include "fa/toolui/tree.h"
 
 namespace fa::editor {
@@ -27,11 +30,20 @@ struct InterfaceSettings {
     bool operator==(const InterfaceSettings&) const = default;
 };
 
-// What `settings` says ("theme", "uiScale", "buttonNames", "reduceMotion", "playFullWindow", "drawOnDemand"). A value
-// that is missing keeps the default; a wrong one keeps it too and adds a sentence to `warnings`.
+// What a project's `settings` say ("buttonNames", "reduceMotion", "playFullWindow", "drawOnDemand"). A value that is
+// missing keeps the default; a wrong one keeps it too and adds a sentence to `warnings`.
 InterfaceSettings read_interface_settings(const Json& settings, std::vector<std::string>& warnings);
 // The same keys, as they are written.
 Json interface_settings_json(const InterfaceSettings& settings);
+
+// The file of the user's folder that keeps "theme" and "uiScale", the same for every project.
+inline constexpr const char* kPersonSettingsFile = "editor_interface.json";
+// The two, from `file` into `settings`. With no file nothing changes; a file or a value that is wrong leaves what
+// `settings` had and adds a sentence to `warnings`.
+void read_person_settings(const std::filesystem::path& file, InterfaceSettings& settings,
+                          std::vector<std::string>& warnings);
+// Writes the two; what else the file holds stays.
+Result<void> write_person_settings(const std::filesystem::path& file, const InterfaceSettings& settings);
 
 struct InterfaceDialogResult {
     bool changed = false;  // `settings` has another value

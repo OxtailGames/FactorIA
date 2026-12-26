@@ -620,3 +620,53 @@ TEST_CASE("search: an answer that comes ranked is shown as given, a row that is 
     CHECK(stage.at("find").value == Json(""));
     CHECK(stage.ui.errors().empty());
 }
+
+TEST_CASE("search: a ranked list stays where the wheel left it, until the text or the entries are others") {
+    std::vector<SearchEntry> entries(40);
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        entries[i].key = "k" + std::to_string(i);
+        entries[i].name = literal_text("Result " + std::to_string(i));
+    }
+    std::uint64_t revision = 1;
+    std::string chosen;
+    Stage stage([&](Ui& ui) {
+        SearchBoxProps props;
+        props.name = literal_text("Find");
+        props.entries = entries;
+        props.revision = revision;
+        props.ranked = true;
+        const SearchBoxResult r = search_box(ui, "find", props);
+        if (!r.chosen.empty()) chosen = r.chosen;
+    });
+    stage.focus("find");
+    stage.type("re");
+    stage.frame();
+    REQUIRE(stage.has("find.results/rows/o:k0"));
+    const std::string area = "test/find.results/rows";
+    CHECK(stage.ui.scroll_offset(area).y == 0.0f);
+    const auto row = stage.at("find.results/rows/o:k1").rect;
+    const auto wheel = [&] {
+        stage.ui.feed(InputEvent::wheel(row.x + 4.0f, row.y + 4.0f, 0.0f, 100.0f));
+        stage.frame();
+        stage.frame();
+    };
+    wheel();
+    const float down = stage.ui.scroll_offset(area).y;
+    CHECK(down > 0.0f);
+    stage.frame();
+    stage.frame();
+    CHECK(stage.ui.scroll_offset(area).y == down);  // the pointer is still: nothing takes the list back up
+    ++revision;                                     // other entries
+    stage.frame();
+    stage.frame();
+    CHECK(stage.ui.scroll_offset(area).y == 0.0f);
+    wheel();
+    CHECK(stage.ui.scroll_offset(area).y > 0.0f);
+    stage.type("s");  // another text
+    stage.frame();
+    CHECK(stage.ui.scroll_offset(area).y == 0.0f);
+    stage.press(UiKey::Enter);  // what is first is still what Enter chooses
+    stage.frame();
+    CHECK(chosen == "k0");
+    CHECK(stage.ui.errors().empty());
+}
