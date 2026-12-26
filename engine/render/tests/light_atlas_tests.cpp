@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <set>
@@ -348,4 +349,35 @@ TEST_CASE("light atlas: a key nobody asked for in a long while is forgotten, one
     CHECK(atlas.key_count() == 1);
     for (std::uint64_t i = 0; i < 2 * LightAtlas::kKeyIdleTicks; ++i) atlas.end_requests();
     CHECK(atlas.key_count() == 0);
+}
+
+TEST_CASE("light atlas: the cookies of lights on screen come before those only the rays see") {
+    LightAtlas atlas;
+    std::vector<std::string> rays;
+    for (int i = 0; i < 200; ++i) rays.push_back(std::format("assets/a{:03}.png", i));  // far more than fit
+    for (const std::string& path : rays) atlas.request(LightAtlasKind::Cookie, path, false);
+    // Their names sort after all the others: by name alone they would be the ones left out.
+    atlas.request(LightAtlasKind::Cookie, "assets/z.png");
+    atlas.request(LightAtlasKind::CookieCube, "assets/zz.png");
+    CHECK(atlas.stale());
+    const LightAtlasLayout first = atlas.lay_out();
+    CHECK(first.dropped > 0);
+    CHECK(first.find({LightAtlasKind::Cookie, "assets/z.png"}));
+    CHECK(first.find({LightAtlasKind::CookieCube, "assets/zz.png"}));
+
+    std::string left;
+    for (const std::string& path : rays)
+        if (!first.find({LightAtlasKind::Cookie, path})) left = path;
+    REQUIRE(!left.empty());
+    atlas.end_requests();
+    atlas.request(LightAtlasKind::Cookie, left, false);
+    atlas.request(LightAtlasKind::Cookie, "assets/z.png");
+    CHECK_FALSE(atlas.stale());  // nothing new: the image stays
+    // The camera turns to a light whose cookie was left out.
+    atlas.request(LightAtlasKind::Cookie, left);
+    CHECK(atlas.stale());
+    const LightAtlasLayout turned = atlas.lay_out();
+    CHECK(turned.find({LightAtlasKind::Cookie, left}));
+    atlas.request(LightAtlasKind::Cookie, left);
+    CHECK_FALSE(atlas.stale());
 }

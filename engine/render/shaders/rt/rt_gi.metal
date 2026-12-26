@@ -114,7 +114,7 @@ kernel void rt_gi(instance_acceleration_structure tlas [[buffer(0)]],
                 float cover;
                 const float3 light = gi_grid_light(atlas, params.grid0, params.grid1, params.grid2, params.grid3, s.position, s.normal, cover);
                 const float3 diffuse = s.albedo * (1.0 - s.metalness);
-                if (!s.unlit) color = max(color + diffuse * cover * (light * gain - hit.ambient.xyz) * s.occlusion, 0.0);
+                if (!s.unlit) color = max(color + diffuse * cover * (light * gain - rt_hit_ambient(res, hit, s.position, s.normal)) * s.occlusion, 0.0);
             }
             dist = saturate(s.t / maxDistance);
             // flags.x == 0: the sense of the front flag is not measured on this backend, nothing counts as a back face. A two-sided
@@ -122,7 +122,7 @@ kernel void rt_gi(instance_acceleration_structure tlas [[buffer(0)]],
             if (params.flags.x != 0.0 && (records[s.record].flags & kRtFlagTwoSided) == 0u)
                 back = (s.front == (params.flags.x > 0.0)) ? 0.0 : 1.0;
         } else {
-            color = rt_miss_color(hit, dir);
+            color = rt_miss_color(res, hit, dir);
         }
         s_dir[r] = dir;
         s_radiance[r] = color;

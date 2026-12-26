@@ -780,13 +780,14 @@ TEST_CASE("render.rayTracing: the defaults are off and free, and nothing asks fo
     on.gi = render::RtGi::Probes;
     CHECK(render::rt_any_effect(on));
     const Json j = render::ray_tracing_to_json(s);
-    CHECK(j.size() == 9);
+    CHECK(j.size() == 10);
     CHECK(j["surfaces"] == "full");
     CHECK(j["enabled"] == false);
     CHECK(j["shadows"] == "off");
     CHECK(j["gi"] == "off");
     CHECK(j["raysPerPixel"] == 1);
     CHECK(j["maxInstances"] == 65536);
+    CHECK(j["lightRays"] == 1);
 }
 
 TEST_CASE("render.rayTracing: a settings object parses over the base, keeps keys it does not name and round-trips") {
@@ -834,6 +835,9 @@ TEST_CASE("render.rayTracing: whole numbers are clamped before they are narrowed
     CHECK(parse(R"({"maxInstances":5000000})").maxInstances == 1048576);
     CHECK(parse(R"({"maxInstances":9223372036854775807})").maxInstances == 1048576);
     CHECK(parse(R"({"maxInstances":1048576})").maxInstances == 1048576);
+    CHECK(parse(R"({"lightRays":0})").lightRays == 1);
+    CHECK(parse(R"({"lightRays":3})").lightRays == 3);
+    CHECK(parse(R"({"lightRays":99})").lightRays == 4);
 }
 
 TEST_CASE("render.rayTracing: every mistake names the JSON pointer, what is wrong and the fix") {

@@ -69,11 +69,19 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
     bool ended = false;
     bool onSurface = false;
     float3 endPosition = float3(0.0, 0.0, 0.0);
+#ifdef FA_RT_SCENE_LIGHT
+    // What crosses the fog behind the first surface (the camera's part is on the glass' own colour), and the path's length so far.
+    float clear = 1.0;
+    float travelled = rt_scene_fog_distance(*res.scene, cur.position);
+#endif
     for (uint seg = 0; seg < kMaxSegments && !ended; ++seg) {
         if (inside) throughput *= exp(-coefInside * cur.t);
         const device RtInstanceRecord& r = records[cur.record];
         if ((r.flags & kRtFlagRefractive) == 0) {
             radiance = rt_shade_hit(tlas, res, hit, cur, -dir, cone);
+#ifdef FA_RT_SCENE_LIGHT
+            radiance = mix(res.scene->fog.rgb, radiance, clear);
+#endif
             endPosition = cur.position;
             onSurface = true;
             ended = true;
@@ -126,12 +134,18 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
             dir = next;
             cone = rt_cone_at(cone, cur.t, widen);
             if (!rt_trace_surface_mask(tlas, res, hit, start, dir, 0.0, params.user0.w, kRtMaskSurfaces, cone, cur)) {
-                radiance = rt_miss_color(hit, dir);
+                radiance = rt_miss_color(res, hit, dir);
                 ended = true;
             }
+#ifdef FA_RT_SCENE_LIGHT
+            if (!ended) {
+                clear *= rt_scene_fog_transmit(*res.scene, start, cur.position, travelled, travelled + cur.t);
+                travelled += cur.t;
+            }
+#endif
         }
     }
-    if (!ended) radiance = rt_miss_color(hit, dir);
+    if (!ended) radiance = rt_miss_color(res, hit, dir);
     if (onSurface) {
         const float4 p4 = float4(endPosition, 1.0);
         const float w = dot(params.viewProj3, p4);

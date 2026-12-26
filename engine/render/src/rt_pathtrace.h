@@ -59,6 +59,9 @@ struct PathTraceStep {
 
 // FNV-1a 64 of the bytes the kernel's picture depends on.
 std::uint64_t path_trace_camera_hash(const RtEffectParams& params);
+// `hash` with what the full kernel reads besides: the grid's fills, the rays per hit, the fog, the sky's entry.
+std::uint64_t path_trace_scene_light_hash(std::uint64_t hash, const RtSceneLightParams& lit, std::uint64_t gridFills,
+                                          std::uint64_t skyKey);
 std::uint64_t path_trace_settings_hash(const PathTracerSettings& settings, const RtHitParams& hit,
                                        const RtLightParams& lights);
 

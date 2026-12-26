@@ -90,6 +90,9 @@ struct RtSurfaceFull {
     float3 emissive;
     float occlusion;
     float lod;  // the mip level of a texture of 1 x 1 texel: add half the log2 of a texture's texel count
+#ifdef FA_RT_SCENE_LIGHT
+    float area;  // of the hit triangle, in the world
+#endif
     bool unlit;
     bool front;  // the ray came from the triangle's front face
     bool full;   // false: no geometry, the values are the instance record's and the normal faces the ray
@@ -212,6 +215,9 @@ RtSurfaceFull load_surface(RtHit hit, RtRayCone cone) {
     const float3 across = cross(p1 - p0, p2 - p0) * mirror;  // towards the front face, twice the triangle's area long
     const float3 face = rt_unit_or(across, -hit.dir);
     o.front = dot(face, hit.dir) <= 0.0;
+#ifdef FA_RT_SCENE_LIGHT
+    o.area = 0.5 * length(across);
+#endif
     o.geomNormal = o.front ? face : -face;
 
     // A deformed part (skinned, morphed) has its normal and tangent behind each deformed position (rt_skin.glsl). One whose

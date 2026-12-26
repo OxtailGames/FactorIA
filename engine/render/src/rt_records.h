@@ -35,6 +35,8 @@ inline constexpr std::uint32_t kRtFlagSkinned =
 inline constexpr std::uint32_t kRtFlagRefractive =
     1u
     << 9;  // a transmissive surface (glass, liquid; M79-P3b): the translucency kernel bends a ray at it (volume and attenuation below)
+inline constexpr std::uint32_t kRtFlagGridEmitter =
+    1u << 10;  // it glows and the light grid holds all its triangles: the path tracer weighs the emission it hits
 
 // The instance mask bits of the TLAS (AccelInstance::mask): a ray hits an instance when (ray mask & instance mask) != 0. Every instance
 // has at least one of the first three. 0x80 is reserved for the effects of later packages: a kernel never sets or tests it.
@@ -62,9 +64,11 @@ struct RtInstanceRecord {
     float objectToWorld[12];
     float albedo
         [4];  // rgb: the base colour of the part as the draw uses it (MeshRenderer.color * the part's factor), in the scene's colour space; a: opacity
-    float emissive[4];  // rgb: MeshRenderer.emissive * emissiveStrength, plus the model's own emission; w: 0, reserved
-    float roughness;    // 0 to 1, the part's glTF value or MeshRenderer.roughness
-    float metalness;    // 0 to 1
+    float emissive
+        [4];  // rgb: MeshRenderer.emissive * emissiveStrength, plus the model's own emission; w: kRtFlagGridEmitter:
+              // the first of its lights in the grid + 1, else 0
+    float roughness;      // 0 to 1, the part's glTF value or MeshRenderer.roughness
+    float metalness;      // 0 to 1
     std::uint32_t flags;  // kRtFlag*
     std::uint32_t
         blasId;  // the BLAS of the instance: one id per (mesh asset, submesh), the same for every instance of it, never reused
@@ -74,7 +78,8 @@ struct RtInstanceRecord {
         [4];  // x: index of refraction (1 to 3), y: thickness in metres (0 = a thin sheet the ray passes straight through), z:
               // attenuation distance in metres (0 = no tint), w: transmission (0 to 1)
     float attenuation
-        [4];  // rgb: the colour the light has after the attenuation distance, in the scene's colour space; w: 0, reserved
+        [4];  // rgb: the colour the light has after the attenuation distance, in the scene's colour space; w: how many
+              // lights of the grid it is (kRtFlagGridEmitter), else 0
 };
 
 static_assert(sizeof(RtInstanceRecord) == 128, "RtInstanceRecord is 128 bytes: rt_records.hlsli has the same layout");

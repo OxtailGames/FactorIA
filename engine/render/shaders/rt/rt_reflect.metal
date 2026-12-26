@@ -118,7 +118,13 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
         }
         RtSurface s;
         if (rt_trace_surface(tlas, res, hit, origin, dir, 0.0, params.user0.w, cone, s)) {
-            sum += rt_shade_hit(tlas, res, hit, s, -dir, cone) * tint;
+            float3 seen = rt_shade_hit(tlas, res, hit, s, -dir, cone);
+#ifdef FA_RT_SCENE_LIGHT
+            // The fog between the mirror and what it shows; the camera's part is on the mirror's own colour.
+            const float d0 = rt_scene_fog_distance(*res.scene, pos);
+            seen = rt_scene_fogged(*res.scene, seen, pos, s.position, d0, d0 + s.t);
+#endif
+            sum += seen * tint;
             distSum += s.t;
             ++hits;
         }

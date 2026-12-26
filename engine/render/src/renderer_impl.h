@@ -874,6 +874,17 @@ struct Renderer::Impl {
     render::LightGridScene lightGrid;
     void collect_light_grid(World& world, const Frame& fr, const std::vector<MeshItem>& opaque,
                             const std::vector<MeshItem>& blended);
+    // A light of the grid with a cookie or an IES profile: the tiles collect_lights asks the light atlas for.
+    struct GridAtlasUse {
+        std::size_t light = 0;  // of lightGrid.input.lights
+        std::string cookie, ies;
+        bool cube = false;  // the cookie is a point light's (six faces)
+    };
+    std::vector<GridAtlasUse> gridAtlas;
+    // After collect_lights (the atlas has its tiles): builds the grid and flags the meshes of the ray scene that it holds.
+    void submit_light_grid();
+    DVec3 gridOrigin{};
+    Vec3 gridCamera{0, 0, 0};
     bool rtWarnedUnsupported = false;
     // M79-P2a-1 (rt_effect.h): the effects' shaders and images, and the one-time message (a device that traces but cannot run an effect).
     RtEffects rtEffects;
@@ -906,6 +917,7 @@ struct Renderer::Impl {
     std::string rtAccelPass;
     RtHitParams rtGiHit{};
     bool rtGiHitValid = false;
+    std::function<void(RtSceneLightFrame&)> rtGiSceneLight;  // goes with rtGiHit
     mutable std::mutex rtGiStatusMutex;
     render::RtGiStatus rtGiStatus;
     // M79-P4b-1 (rt_gi_pixel, ARCHITECTURE_RT_GI.md "Per pixel"): the main camera's per-pixel traced GI. `rtGiPixelFrame` is what build_graph did this

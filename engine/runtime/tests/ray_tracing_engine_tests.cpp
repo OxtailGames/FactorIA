@@ -105,6 +105,7 @@ TEST_CASE("render.ray_tracing: reads, sets and refuses without changing anything
     CHECK(r.result["gi"] == "off");
     CHECK(r.result["raysPerPixel"] == 1);
     CHECK(r.result["maxInstances"] == 65536);
+    CHECK(r.result["lightRays"] == 1);
     // Whether this machine's GPU can trace rays (a Mac with Metal ray tracing says true, a runner without says false and why):
     // `active` is false while no effect is on, whatever the device.
     REQUIRE(r.result["supported"].is_boolean());

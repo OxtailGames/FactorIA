@@ -146,7 +146,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     }
                 }
                 const float3 diffuse = s.albedo * (1.0 - s.metalness);
-                color = max(color + diffuse * (light - g_hit.ambient.xyz * (1.0 - left)) * s.occlusion, 0.0);
+                color = max(color + diffuse * (light - rt_hit_ambient(s.position, s.normal) * (1.0 - left)) * s.occlusion, 0.0);
             }
         } else {
             color = rt_miss_color(dir);

@@ -43,6 +43,9 @@ inline constexpr int kRtDefaultRaysPerPixel = 1;
 inline constexpr int kRtMinRaysPerPixel = 1;
 inline constexpr int kRtMaxRaysPerPixel = 16;
 inline constexpr int kRtDefaultMaxInstances = 65536;
+inline constexpr int kRtDefaultLightRays = 1;
+inline constexpr int kRtMinLightRays = 1;
+inline constexpr int kRtMaxLightRays = 4;
 inline constexpr int kRtMinMaxInstances = 1;
 inline constexpr int kRtMaxMaxInstances = 1 << 20;
 
@@ -62,6 +65,8 @@ struct RayTracingSettings {
         kRtDefaultRaysPerPixel;  // rays of each effect per pixel and frame (1 to 16); the denoiser makes up the rest
     int maxInstances =
         kRtDefaultMaxInstances;  // the most instances the TLAS holds (1 to 1048576); the nearest to the camera first
+    int lightRays =
+        kRtDefaultLightRays;  // shadow rays a hit casts towards the lights of the light grid (1 to 4), surfaces full
     bool operator==(const RayTracingSettings&) const = default;
 };
 
@@ -115,7 +120,7 @@ constexpr bool rt_any_effect(const RayTracingSettings& s) {
     return s.enabled && (s.shadows != RtShadows::Off || s.ao || s.reflections || s.translucency || s.gi != RtGi::Off);
 }
 
-// {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "surfaces", "raysPerPixel", "maxInstances"} (every key always present).
+// {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "surfaces", "raysPerPixel", "maxInstances", "lightRays"} (every key always present).
 Json ray_tracing_to_json(const RayTracingSettings& s);
 // Reads the keys of `j` that are present over `base`. An error names the place (`where` + "/key", e.g.
 // "factoria.json#/render/rayTracing/shadows"), what is wrong, the valid values and a "did you mean" for a misspelt name or key. A whole

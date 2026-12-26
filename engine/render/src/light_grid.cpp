@@ -90,6 +90,7 @@ EmitterGeometry make_emitter_geometry(const void* vertices, std::size_t stride, 
     static std::atomic<std::uint64_t> serials{0};
     out.serial = serials.fetch_add(1, std::memory_order_relaxed) + 1;
     if (usable <= maxTriangles) {
+        out.whole = true;
         out.triangles.reserve(usable);
         for (std::size_t t = 0; t < count; ++t)
             if (triangle(t, tri) > 0.0) out.triangles.push_back(tri);
@@ -143,13 +144,13 @@ void LightGrid::add(const GridLight& light) {
     input_.push_back({l, 0, 0});
 }
 
-void LightGrid::add_emitter(std::uint64_t id, const Vec3& radiance, bool twoSided,
-                            std::span<const GridTriangle> triangles) {
+std::int32_t LightGrid::add_emitter(std::uint64_t id, const Vec3& radiance, bool twoSided,
+                                    std::span<const GridTriangle> triangles) {
     if (!finite3(radiance)) {
         ++inputRefused_;
-        return;
+        return -1;
     }
-    if (radiance.x == 0.0f && radiance.y == 0.0f && radiance.z == 0.0f) return;
+    if (radiance.x == 0.0f && radiance.y == 0.0f && radiance.z == 0.0f) return -1;
     const std::uint32_t first = std::uint32_t(inputTriangles_.size());
     double total = 0.0;
     Vec3 centre{0, 0, 0}, normal{0, 0, 0};
@@ -164,7 +165,7 @@ void LightGrid::add_emitter(std::uint64_t id, const Vec3& radiance, bool twoSide
         inputTriangles_.push_back(t);
     }
     const std::uint32_t count = std::uint32_t(inputTriangles_.size()) - first;
-    if (!count) return;
+    if (!count) return -1;
     centre = centre * float(1.0 / total);
     float radius = 0.0f;
     for (std::uint32_t i = first; i < first + count; ++i) {
@@ -184,9 +185,10 @@ void LightGrid::add_emitter(std::uint64_t id, const Vec3& radiance, bool twoSide
         std::fabs(centre.y) > kFarthest || std::fabs(centre.z) > kFarthest) {
         inputTriangles_.resize(first);
         ++inputRefused_;
-        return;
+        return -1;
     }
     input_.push_back({l, first, count});
+    return std::int32_t(input_.size() - 1);
 }
 
 void LightGrid::clear() { *this = LightGrid{}; }
@@ -213,22 +215,32 @@ std::uint32_t LightGrid::build_cell(std::int32_t x, std::int32_t y, std::int32_t
 }
 
 float LightGrid::write_entries(std::uint32_t first) {
-    std::sort(ranked_.begin(), ranked_.end(), [](const Ranked& a, const Ranked& b) {
+    // The lamps first, then the emitters: a hit that samples the lamps alone picks in the first part of the list.
+    const auto emits = [this](const Ranked& r) {
+        return lights_[r.light].colorType[3] == float(std::uint32_t(GridLightType::Emitter));
+    };
+    std::sort(ranked_.begin(), ranked_.end(), [&](const Ranked& a, const Ranked& b) {
+        if (emits(a) != emits(b)) return emits(b);
         return a.weight > b.weight || (a.weight == b.weight && a.light < b.light);  // lights are in id order
     });
-    const float least = ranked_.front().weight * kWeightFloor;
+    // The least weight: a lamp's by the strongest lamp, so that among lamps the emitters change nothing; an emitter's by
+    // the strongest of all.
+    const auto emitters = std::find_if(ranked_.begin(), ranked_.end(), emits);
+    const float lamp = emitters == ranked_.begin() ? 0.0f : ranked_.front().weight;
+    const float best = emitters == ranked_.end() ? lamp : std::max(lamp, emitters->weight);
+    const auto weight_of = [&](const Ranked& r) { return std::max(r.weight, (emits(r) ? best : lamp) * kWeightFloor); };
     double total = 0.0;
-    for (const Ranked& r : ranked_) total += double(std::max(r.weight, least));
+    for (const Ranked& r : ranked_) total += double(weight_of(r));
     double sum = 0.0;
     for (std::size_t i = 0; i < ranked_.size(); ++i) {
-        sum += double(std::max(ranked_[i].weight, least));
+        sum += double(weight_of(ranked_[i]));
         entries_[first + i] = {ranked_[i].light, i + 1 == ranked_.size() ? 1.0f : float(sum / total)};
     }
     return float(total);
 }
 
 void LightGrid::insert(const RtGridCell& cell) {
-    std::uint32_t s = cell_hash(cell.x, cell.y, cell.z, cell.level) & params_.tableMask;
+    std::uint32_t s = cell_hash(cell.x, cell.y, cell.z, cell.level & 0xffu) & params_.tableMask;
     std::uint32_t probes = 1;
     for (; table_[s].total; s = (s + 1) & params_.tableMask) ++probes;
     table_[s] = cell;
@@ -236,7 +248,7 @@ void LightGrid::insert(const RtGridCell& cell) {
 }
 
 bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
-    static_assert(sizeof(Source) == 112 && sizeof(GridTriangle) == 40, "no padding: the inputs are compared as bytes");
+    static_assert(sizeof(Source) == 120 && sizeof(GridTriangle) == 40, "no padding: the inputs are compared as bytes");
     const auto wrap = [](double v) {
         const double a = v - std::floor(v / double(kBiggestCell)) * double(kBiggestCell);
         return std::isfinite(a) ? float(a) : 0.0f;
@@ -362,9 +374,13 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
         r.power = rank_power(luminance(l.color));
         r.id = std::uint32_t(l.id);
         r.flags = l.flags;
+        if (l.type != GridLightType::Emitter) {
+            r.first = l.cookie;
+            r.count = l.ies;
+            continue;
+        }
         r.first = std::uint32_t(triangles_.size());
         r.count = s.triangleCount;
-        if (l.type != GridLightType::Emitter) continue;
         double total = 0.0;
         for (std::uint32_t i = 0; i < s.triangleCount; ++i) {
             const GridTriangle& t = inputTriangles_[s.firstTriangle + i];
@@ -382,6 +398,7 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
             triangles_.push_back(g);
         }
         r.power = rank_power(float(double(luminance(l.color)) * total / double(kPi)));
+        r.axisU[3] = float(total);
         ++stats_.emitters;
     }
     stats_.lights = std::uint32_t(lights_.size());
@@ -476,7 +493,10 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
         const float weight = write_entries(c.first);
         const std::uint32_t listed = std::min(c.total, kLightGridListCapacity);
         stats_.dropped += c.total - listed;
-        insert({c.x, c.y, c.z, c.level, c.first, listed, c.total, weight});
+        std::uint32_t glowing = 0;
+        for (const Ranked& r : ranked_)
+            glowing += lights_[r.light].colorType[3] == float(std::uint32_t(GridLightType::Emitter)) ? 1u : 0u;
+        insert({c.x, c.y, c.z, c.level | glowing << 8, c.first, listed, c.total, weight});
         params_.levelMask |= 1u << c.level;
     }
     stats_.cells = std::uint32_t(cells_.size());
@@ -486,6 +506,7 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
             const RtGridLight& r = lights_[n];
             const bool emitter = r.colorType[3] == float(std::uint32_t(GridLightType::Emitter));
             ranked_.push_back({n, emitter ? r.power / std::max(1.0f, r.extent * r.extent) : r.power});
+            params_.globalEmitters += emitter ? 1u : 0u;
         }
         params_.globalFirst = std::uint32_t(pairs_.size());
         params_.globalTotal = std::uint32_t(global_.size());
@@ -508,7 +529,7 @@ const RtGridCell* LightGrid::find(const Vec3& point, std::uint32_t level) const 
     for (std::uint32_t i = 0; i < params_.maxProbe; ++i, s = (s + 1) & params_.tableMask) {
         const RtGridCell& c = table_[s];
         if (!c.total) return nullptr;
-        if (c.x == x && c.y == y && c.z == z && c.level == level) return &c;
+        if (c.x == x && c.y == y && c.z == z && (c.level & 0xffu) == level) return &c;
     }
     return nullptr;
 }

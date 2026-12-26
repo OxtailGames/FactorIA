@@ -157,6 +157,36 @@ then on and the flat kernels run, until the surfaces are switched off and on. `r
 - **Skinned normals** (`rt_skin.glsl`, twin `rt_skin_frame` in `rt_skin.h`): the normal goes with the cofactor of the blended
   3x3 times the sign of its determinant, not normalized per vertex, as the vertex shader does it.
 
+## The light at a hit
+
+The `_full` kernels that shade hits (`rt_reflect`, `rt_refract`, `rt_gi`, `rt_gi_pixel`, `rt_pathtrace`) are compiled with
+`FA_RT_SCENE_LIGHT` too (`rt_scene_light.hlsli` / `.msli`, C++ `rt_scene_light.h`). What a player sees of it is in
+[RAY_TRACING_HITS.md](../RAY_TRACING_HITS.md). The flat kernels declare none of it.
+
+- **Bindings** (`RtSceneLight::declare`): the four buffers of the world light grid ([ARCHITECTURE_LIGHT_GRID.md](ARCHITECTURE_LIGHT_GRID.md)),
+  the light atlas (cookies, IES) and the probe atlas (the sky's entry and the GI probes), read with a bilinear load of the shader's own
+  (no sampler), and one constants block (`RtSceneLightParams`: the grid's numbers, the sky's tile, the camera's fog, up to four
+  realtime GI grids). `rt_scene_light_of` (`renderer_draw.cpp`) fills it for the camera; `renderer_light_grid.cpp` asks the atlas for
+  the cookie and IES tiles of the grid's lights, only while rays shade full surfaces.
+- **Lights** (`rt_scene_direct`): the emitters are not lights here (a cell lists them after its lamps and tells how many). With
+  at most `lightRays` lights on the point, one shadow ray each; else each ray resamples one among
+  four picks among the grid's lamps and the directional lights by what it gives unshadowed, and divides by that probability. The formulas are the
+  raster's (`light_loop.glsl`). The random state is a hash of the hit's position and the frame, so it needs no pixel.
+- **Emitters** (`pt_emitters`, path tracer only): one point of one emitter, resampled the same way, then a ray that must find that
+  surface first, whose own emission is what counts. A bounce that finds an emitter the grid holds weighs what it sees with the power
+  heuristic against that. The instance record holds which grid lights the instance is (`kRtFlagGridEmitter`, the run in
+  `emissive.w` and `attenuation.w`, set by `RtScene::mark_grid_emitters`), and both sides weigh with one function,
+  `pt_emitter_pdf`: the chance that the picks at THAT vertex give that point, from the pick probabilities of the vertex's cells
+  and the emitter's area. It is 0 for a back face of a one-sided emitter and where no cell of the vertex holds one of the
+  instance's lights (past its reach); then only the bounce counts. The grid holds emitters only while the path tracer draws.
+- **The next bounce** (`rt_hit_ambient`): the GI grids by their coverage, else the sky's spherical harmonics, else the flat ambient.
+  The GI kernels pass no grids here and add their own on top. Baked lightmaps and baked probes are not read at a hit.
+- **Fog** (`rt_scene_fog_transmit`): the raster's distance and height fog over a segment, with the distances along the whole path, so
+  a straight path from the camera has the raster's value.
+- **Tests**: `rt_compare_tests.cpp` draws each light type, the fog and a sky by raster and path tracer, and a mirror that shows a
+  wall tinted by an emissive panel out of view; `rt_effect_tests.cpp` compares the constants' names in both languages and checks that
+  a scene without `rayTracing` traces nothing whatever `lightRays` says.
+
 ## What it costs
 
 Apple M5, Metal, a Release build, 1920 x 1080, vsync off; milliseconds per **whole frame** (median of three runs, `factoria call perf.measure` for
@@ -177,12 +207,42 @@ fixture below; the forest is its ground and 220 trees of three crossed alpha-cli
 A flat hit traces two more rays to find its normal and passes through cutouts; a full one reads buffers and textures and tests each cutout it
 crosses. With a fence in view, flat shadows also draw the cascade maps beside the rays, which full ones do not.
 
+`surfaces: full` before and after "The light at a hit", same machine and method, both builds measured in turns while other
+builds ran (load averages from 4 to 23). The forest was made again for this run, so its numbers compare only within this table.
+Single runs of the crate scene spread by several milliseconds with that method, so its rows for soft shadows, reflections, GI
+per pixel and the path tracer were measured again with `factoria call perf.profile` (`profile.frameMs.avg` of 150 frames after
+90 of warmup): the median of five runs of each build in turns, at load averages from 1 to 7.
+
+| effect (before to after) | crate scene | forest |
+|---|---|---|
+| raster alone | 11.3 to 10.2 | 5.3 to 5.2 |
+| shadows hard | 10.5 to 10.6 | 6.5 to 6.6 |
+| shadows soft | 17.5 to 17.5 | 10.2 to 10.1 |
+| ambient occlusion | 13.7 to 13.8 | 10.8 to 10.8 |
+| reflections | 27.3 to 33.2 | 20.3 to 19.5 |
+| translucency | 13.0 to 13.6 | 4.8 to 4.9 |
+| GI per pixel | 18.4 to 25.1 | 17.3 to 18.1 |
+| path tracer | 26.2 to 72.3 | 30.1 to 35.3 |
+
+In the crate scene the path tracer's difference is mostly its lights: a vertex now traces a shadow ray to the sun, one to the
+point, spot and area lights and one to the emissive panel. One ray per vertex, chosen among the three by what each would
+give, was measured and dropped: the same mean, the same time (51.7 against 51.2 ms) and more noise (mean squared error at
+16 samples 73 against 67). The forest has no light besides the sun, and there the block of the grid's lights is not entered.
+About a tenth of the path tracer's time is the choice among the lamps alone: with the panel's emission off, where that
+choice and the one among everything pick the same lights, the frame takes 43.6 ms against 38.5 without it. Apple's compiler
+makes a slower kernel of it; it stays because a ray chosen among everything can fall on an emitter and light nothing.
+
+Part of the path tracer's cost is deliberate on Metal: `pt_emitters` is not inlined. Inlined, Apple's compiler made a kernel
+whose pictures differed from run to run, also in a scene with no emitter: in the furnace case of the path tracer, 16 runs gave
+16 pictures with a spread of 0.25 to 0.48 (the case allows 0.4), and not inlined they gave one picture, spread 0.125.
+
 ## The probe kernel
 
 `rt_surface_probe` (`shaders/rt/`, no effect uses it) casts one primary ray per pixel and writes one attribute of what
 `load_surface` returned, chosen by number (the list is at the top of `rt_surface_probe.hlsl`). The comparison in
 `tests/rt_surface_probe_harness.h` runs it against a CPU ray caster that shares no code with it, over six panels:
-non-uniformly scaled, mirrored, seen from behind, textured, nearest-filtered and skinned. Metal runs it in the `render`
+non-uniformly scaled, mirrored, seen from behind, textured, nearest-filtered and skinned, and again with morph targets (positions,
+normals and tangents) on the last one, with its joints and without them. Metal runs it in the `render`
 tests of a Mac, Vulkan in `render_vulkan_raytracing` and D3D12 (WARP) in `render_d3d12_raytracing`.
 
 ## The comparison scene

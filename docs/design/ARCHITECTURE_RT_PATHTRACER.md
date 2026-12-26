@@ -72,8 +72,9 @@ One thread per pixel, `m` samples per dispatch, each sample one path of at most 
    `(pre.r * 1.02 + 0.05 + slope) * dirLength` so a surface the raster and the rays both draw is not rejected by rounding. This is what stops the
    raster-only objects from disappearing behind the path traced ones: those pixels keep the raster colour.
 2. **Direct light at every hit** (`pt_direct`): the lit pass's own formula, `(diffuse + GGX) * colour * N.L` with the same Lambert and GGX terms and
-   the same point and spot fall-off, so the two pictures agree where both are right. The **sun** gets one shadow ray (hard shadow); **one** of the
-   up to 8 point and spot lights, picked at random with a probability, gets one more (next event estimation). `maxBounces` 1 is direct light only.
+   the same point and spot fall-off, so the two pictures agree where both are right. The **sun** gets one shadow ray (hard shadow). The flat kernel
+   gives one more to **one** of the up to 8 point and spot lights, picked at random with a probability; `rt_pathtrace_full` takes the grid's lights
+   and one emissive surface instead ([ARCHITECTURE_RT_SURFACE.md](ARCHITECTURE_RT_SURFACE.md), "The light at a hit"). `maxBounces` 1 is direct light only.
 3. **Emission** is added where the path meets an emissive surface (`MeshRenderer.emissive`). The analytic lights are not geometry: only the
    direct sampling reaches them, so nothing is counted twice.
 4. **Scatter.** With probability `pSpec` the ray goes into the GGX lobe (a visible-normal sample, `ggx_vndf_reflect`, weighted by the environment
@@ -217,10 +218,10 @@ These are stated in docs/RAY_TRACING.md too, because they are the first thing a 
   ([ARCHITECTURE_RT_SURFACE.md](ARCHITECTURE_RT_SURFACE.md)); a custom `material`'s shader is not evaluated. The flat kernel sees the
   `MeshRenderer`'s flat colour, roughness and metallic (and the glTF material's factors): a textured scene then looks flatter than the raster.
 - **Hard sun shadow only.** The sun is a point at infinity: the shadow's penumbra from `shadowSoftness` is not sampled.
-- **Area lights are points** at their centre; a point or spot light has no radius. Only the 8 strongest point and spot lights of the frame are
-  sampled; `lights` off removes them all.
+- **Area lights are points** in the flat kernel, at their centre, and only the 8 strongest point and spot lights of the frame are sampled
+  (`rt_pathtrace_full`: the grid's lights, areas as surfaces). A point or spot light has no radius; `lights` off removes them all.
 - **The ambient acts as a dome**: the ambient colour is added to every escaped ray, so it lights every direction equally and is not occluded by
-  the scene's geometry in the sense a probe lighting would be.
+  the scene's geometry in the sense a probe lighting would be (with `surfaces: full` and a sky picture the ray sees only the sky).
 - **8-bit PNG output**, tonemapped (see above).
 - **The raster glass is drawn again over the picture** (see "From the image to the screen"); with `translucency` on, the P3b image is also read by
   the raster glass shader, which is not what the path tracer shows.

@@ -141,7 +141,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         RtSurface s;
         if (rt_trace_surface(origin, dir, 0.0, g_params.user0.w, cone, s)) {
-            sum += rt_shade_hit(s, -dir, cone) * tint;
+            float3 seen = rt_shade_hit(s, -dir, cone);
+#ifdef FA_RT_SCENE_LIGHT
+            // The fog between the mirror and what it shows; the camera's part is on the mirror's own colour.
+            const float d0 = rt_scene_fog_distance(pos);
+            seen = rt_scene_fogged(seen, pos, s.position, d0, d0 + s.t);
+#endif
+            sum += seen * tint;
             distSum += s.t;
             ++hits;
         }

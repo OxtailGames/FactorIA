@@ -63,7 +63,7 @@ One thread per pixel of the prepass (`{"rt_refract", usesRecords, usesHit, usesT
 Limits (documented, not hidden): volumes are **not nested** (a glass inside a glass is two entries; the second `inside` replaces the first's tint);
 the six segments cap what a ray can do (a segment 7 is shaded as a miss: the environment in the direction the ray has); the result is for
 the **nearest refractive surface of the pixel** (a pane behind it is not traced for the same pixel, and the draw of that pane, which is blended over, may
-tint twice); a ray sees the sun only. `rt_refract_full` bends by the smooth and mapped normal of the interface; the flat kernel sees the flat
+tint twice); a ray of the flat kernel sees the sun only. `rt_refract_full` bends by the smooth and mapped normal of the interface; the flat kernel sees the flat
 colour of a material and a faceted normal (rt_hit's): where the three rays of that normal meet different
 triangles (an edge, a silhouette) the surface faces the ray and the ray passes **unbent** there: a thin line of unrefracted pixels at the edge
 of a box is the cost.
