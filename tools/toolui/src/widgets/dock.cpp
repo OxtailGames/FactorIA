@@ -468,7 +468,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     const std::uint64_t before = layout.revision();
     const std::string tabScope = id + "/tab", panelScope = id + "/panel", handleScope = id + "/handle";
     const bool on = props.enabled && props.shown;
-    std::string focusTab;  // the key of the tab that gets the keyboard
+    std::string focusTab;   // the key of the tab that gets the keyboard
+    std::string focusBody;  // and of the panel that does (InputSettings::pressTakesKeyboard)
 
     // Closes the panel of a tab. The keyboard is given on only when it was in what goes: to the panel now in front of the
     // group, or of the nearest group when this one went with its last panel.
@@ -526,6 +527,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
             layout.activate(open.panel, open.file);
             out.clicked = true;
         }
+        // A tab the pointer picked did not take the keyboard: its panel does. Enter on a tab reached by Tab keeps it.
+        if (r.clicked() && !ui.input_settings().pressTakesKeyboard && ui.focus() != ids.tab) focusBody = ids.key;
         for (const FieldInput& input : r.input) {
             if (input.kind != FieldInput::Kind::Key || input.modifiers != 0) continue;
             if (input.key == UiKey::Delete && !input.repeat) closing = true;
@@ -842,6 +845,10 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     if (!focusTab.empty()) {
         ui.set_focus(tabScope + "/" + focusTab);
         ui.invalidate();  // it may not have been declared yet
+    }
+    if (!focusBody.empty()) {
+        ui.set_focus(panelScope + "/" + focusBody);
+        ui.invalidate();
     }
     if (!out.focusedPanel.empty() && !layout.contains(out.focusedPanel, out.focusedFile)) {
         out.focusedPanel.clear();  // closed in this build: the next one says which has the keyboard

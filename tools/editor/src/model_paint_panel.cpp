@@ -116,7 +116,9 @@ void Editor::model_paint_reload(const std::vector<std::string>& files) {
         const std::string name = to_lower(file);
         if (name.ends_with(".png") || name.ends_with(".glb") || name.ends_with(".gltf")) drawn.push_back(file);
     }
-    if (!drawn.empty()) engine_->reload_assets(drawn);
+    if (drawn.empty()) return;
+    engine_->reload_assets(drawn);
+    scenePicture_.touch();
 }
 
 void Editor::model_paint_collect_steps() {

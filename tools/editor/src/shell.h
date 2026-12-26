@@ -76,6 +76,8 @@ public:
     bool stage() const { return stage_; }
     static constexpr const char* kStage = "editor/stage";  // the id of its node
     void end(std::span<bool* const> flags);
+    // Play: the keyboard goes to the view, wherever it was, as soon as the view is in front.
+    void keys_to_view() { keysToView_ = true; }
 
     // The ImGui window of a panel, where the dock put it: what each panel's ImGui::Begin was. False: it is behind
     // another tab or out of sight, so it draws nothing; ImGui::End() is still due.
@@ -121,6 +123,7 @@ private:
     std::array<bool, kShellPanels> synced_{};
     bool stage_ = false;     // the last build was declare_stage()'s
     std::string dockFocus_;  // the panel the dock said has the keyboard, in the last build
+    bool keysToView_ = false;
     std::string navWindow_;  // the ImGui window that had it after the last frame
 };
 

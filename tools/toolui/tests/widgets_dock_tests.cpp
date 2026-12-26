@@ -230,6 +230,24 @@ TEST_CASE("dock widget: tabs activate, show one panel alone and close") {
     CHECK_FALSE(d.layout.contains("profiler"));
 }
 
+TEST_CASE("dock widget: where a press takes no keyboard, a tab clicked gives it to its panel") {
+    Docked d;
+    InputSettings settings = d.stage.ui.input_settings();
+    settings.pressTakesKeyboard = false;
+    d.stage.ui.set_input_settings(settings);
+    d.click(Docked::tab("hierarchy"));
+    CHECK(d.stage.ui.focus() == "test/" + Docked::body("hierarchy"));
+    d.press(UiKey::Delete);  // the host's: nothing is closed
+    CHECK(d.layout.contains("hierarchy"));
+    // A tab that has the keyboard (by Tab) keeps it through Enter, and Delete there closes.
+    d.stage.ui.set_focus("test/" + Docked::tab("hierarchy"));
+    d.settle();
+    d.press(UiKey::Enter);
+    CHECK(d.stage.ui.focus() == "test/" + Docked::tab("hierarchy"));
+    d.press(UiKey::Delete);
+    CHECK_FALSE(d.layout.contains("hierarchy"));
+}
+
 TEST_CASE("dock widget: a panel with work to save is not closed, the host is told") {
     Docked d;
     PanelDef def = dock_test::panel("notes", DockPlace::Bottom);

@@ -83,17 +83,22 @@ bool Editor::tod_preview(double hour, std::string* error) {
     todUi_.generation = world().scene_generation();
     todUi_.hour = todPreview_.hour();
     todUi_.dirtyPose = false;
+    scenePicture_.touch();  // the previewed hour is written past the scene's revision
     return true;
 }
 
 void Editor::tod_unpose() {
     if (!todPreview_.posed()) return;
     if (engine_) todPreview_.unpose(world());
+    scenePicture_.touch();
     todUi_.dirtyPose = todUi_.active;  // the section poses again at the next frame
 }
 
 void Editor::tod_close() {
-    if (todPreview_.posed() && engine_) todPreview_.unpose(world());
+    if (todPreview_.posed() && engine_) {
+        todPreview_.unpose(world());
+        scenePicture_.touch();
+    }
     todUi_.active = todUi_.play = todUi_.dirtyPose = false;
 }
 

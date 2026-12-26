@@ -87,6 +87,8 @@ void Editor::fx_preview_stop() {
                 t->revealEnded = p.savedEnded;
             }
         }
+        scenePicture_
+            .touch();  // the pose and the reveal are no edits: the key does not move, and the preview no longer does
     }
     p = FxPreview{};
 }

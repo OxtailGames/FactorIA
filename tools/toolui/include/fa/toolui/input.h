@@ -338,6 +338,11 @@ struct InputSettings {
     float dragThreshold = 4.0f;  // logical units before a press becomes a drag
     float wheelStep = 40.0f;     // logical units of one notch of the wheel
     bool reduceMotion = false;   // no animations
+    // A press of the pointer on a control gives it the keyboard, and Tab reaches it either way. False, for a window whose
+    // keys belong to what it shows (the editor's frame): outside menus and dialogs only a text field takes the keyboard
+    // from a press; a press elsewhere leaves it with the host's node that had it, or takes it from a control that would
+    // use the keys. A tab of the dock that is clicked then gives the keyboard to its panel.
+    bool pressTakesKeyboard = true;
 };
 
 // What a loop that draws on demand has to do. As an fa::FrameRequest: `work` is work (a frame now, also while the window

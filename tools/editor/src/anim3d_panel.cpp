@@ -1893,6 +1893,7 @@ void Editor::anim3d_preview_shape(const std::string& target, float value) {
     if (e.is_null() || play_ != PlayState::Edit) return;
     begin_edit("anim3d.shape:" + target);  // before the change; a drag of the same slider is one undo step
     if (MorphWeights* mw = world().get<MorphWeights>(e)) morph_set_weight(*mw, target, value);
+    scenePicture_.touch();  // the weight is written past the scene's revision
 }
 
 Entity Editor::anim3d_spring_entity() {

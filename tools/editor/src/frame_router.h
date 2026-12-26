@@ -5,6 +5,8 @@
 // frame"). The toolkit is drawn below ImGui, its menus and tooltips above it. No ImGui and no window here: a test drives
 // it with a Ui and a PanelSide of its own.
 
+#include <bitset>
+
 #include "fa/toolui/tree.h"
 
 namespace fa::editor {
@@ -31,6 +33,8 @@ public:
 
 private:
     unsigned held_ = 0;  // bits of toolui::PointerButton
+    // The keys held whose press was the toolkit's alone: their repeats and their release go there too.
+    std::bitset<std::size_t(toolui::UiKey::Count)> taken_;
 };
 
 }  // namespace fa::editor

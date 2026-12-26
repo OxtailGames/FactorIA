@@ -395,11 +395,16 @@ its popups draw above. ImGui's DockSpace is not used.
   An ImGui popup takes the pointer, the wheel and the keys, except over a menu of the toolkit's. A press on the toolkit
   makes an ImGui text field let go. Keys go to the toolkit first, and what it does not use to ImGui: under a panel's
   rectangle every key is the panel's but the interface's chords. While an ImGui field is typed in, all keys are its.
-  Plain F6 is always the editor's Play and Pause, so the dock's "next group" is left to Shift+F6.
+  A key's repeats and release go where its press went. Plain F6 is always the editor's Play and Pause, so the dock's
+  "next group" is left to Shift+F6.
+- **The keyboard stays put under the mouse** (`InputSettings::pressTakesKeyboard` off). A press on a toolbar button or a
+  dock tab leaves the keys where they were, so Space or Delete after a click reach the panel or the game, not the button.
+  A text field takes them, a tab clicked gives them to its panel, Tab moves them to any control, and Play moves them to
+  the scene.
 - **The scene's picture** (`frame_policy.h`, `ScenePicture`). In edit mode a frame draws the scene again only when
   something that shows in it can have changed; otherwise the renderer's target keeps its picture
-  (`Engine::keep_picture`). Code that changes the world past `World::revision()` has to do it from an input, a command,
-  a job, a panel's timed wake or something that animates, which all draw.
+  (`Engine::keep_picture`). A write that does not raise `World::revision()` (a pose, a preview taken back, a renderer
+  switch, a reloaded asset) calls `ScenePicture::touch()` unless an input, a command or a job makes it.
 - **Other windows of the system.** The editor opens none: the dock lives in the main window. `Shell` is the dock's
   only host, so that is where a panel in a window of its own would be attached.
 - **Dragging between the two.** `panel_payload` and `drag_from_payload` translate what is dragged

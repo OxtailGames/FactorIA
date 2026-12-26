@@ -63,6 +63,7 @@ struct SceneKey {
     std::uint64_t hidden = 0;         // the layers the Tilemap tool hides
     int width = 0, height = 0;        // of the game's target
     int view = 0;                     // the viewport's debug view
+    bool fxClock = false;             // "Animate effects in edit view": the renderer's effects clock runs or not
     std::array<double, 12> camera{};  // the free camera (all zero: the game's camera, which is part of the world)
     bool operator==(const SceneKey&) const = default;
 };

@@ -87,16 +87,37 @@ Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSi
         case EventType::Text:
         case EventType::Composition:
         case EventType::CompositionCommit: {
+            const std::size_t key = std::size_t(event.key);
+            if (event.type == EventType::KeyDown && event.repeat) {
+                // A held key stays on the side its press went to, whatever has the keyboard now.
+                if (taken_[key])
+                    (void)ui.feed(event);
+                else
+                    out.toPanels = true;
+                return out;
+            }
+            // The character of a Space the toolkit took is the toolkit's too.
+            if (event.type == EventType::Text && taken_[std::size_t(toolui::UiKey::Space)] && event.text == " ")
+                return out;
             // F6 is the editor's Play and Pause wherever the keyboard is. The dock would take it to go to the next
             // group; Shift+F6 still goes round them all.
             const bool playPause =
                 event.type == EventType::KeyDown && event.key == toolui::UiKey::F6 && event.modifiers == 0;
             if (panels.popupOpen || panels.textActive || playPause) {
                 out.toPanels = true;
-                return out;
+            } else {
+                const InputResult r = ui.feed(event);
+                out.toPanels = r.host || !r.used;
             }
-            const InputResult r = ui.feed(event);
-            out.toPanels = r.host || !r.used;
+            if (event.type == EventType::KeyDown) taken_[key] = !out.toPanels;
+            return out;
+        }
+        case EventType::KeyUp: {
+            // The release goes where the press went: never half a key to either side.
+            const std::size_t key = std::size_t(event.key);
+            (void)ui.feed(event);
+            out.toPanels = !taken_[key];
+            taken_[key] = false;
             return out;
         }
         case EventType::PointerCancel:
@@ -104,10 +125,12 @@ Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSi
             // A release that never comes must not leave the router holding.
             if (event.type == EventType::PointerCancel) held_ = 0;
             [[fallthrough]];
-        case EventType::KeyUp:
         case EventType::WindowFocus:
         case EventType::SetValue:
-            if (event.type == EventType::WindowFocus && !event.focused) held_ = 0;
+            if (event.type == EventType::WindowFocus && !event.focused) {
+                held_ = 0;
+                taken_.reset();  // the releases will not arrive
+            }
             (void)ui.feed(event);
             out.toPanels = true;
             return out;

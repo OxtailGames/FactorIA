@@ -497,12 +497,14 @@ void Editor::timeline_pose() {
     }
     u.posed = true;
     u.posedGeneration = w.scene_generation();
+    scenePicture_.touch();  // the preview writes the components themselves: no revision moves
 }
 
 void Editor::timeline_unpose() {
     TimelineUi& u = timeline_;
     if (!u.posed) return;
     u.posed = false;
+    scenePicture_.touch();
     if (engine_ && u.posedGeneration == world().scene_generation()) restore_rest(world(), u.saved);
     u.saved.clear();
     u.posedFields = 0;

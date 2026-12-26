@@ -195,8 +195,8 @@ TEST_CASE("the frame's router: the keyboard moves between an ImGui text field an
     w.build();
     CHECK_FALSE(w.key(UiKey::A).toPanels);
     CHECK_FALSE(w.router.route(w.ui, InputEvent::typed("a"), {}).toPanels);
-    // A release of a key always reaches ImGui, so none stays down there.
-    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::A), {}).toPanels);
+    // The release goes where the press went: ImGui never saw this A go down, so it does not see it come up.
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::key_up(UiKey::A), {}).toPanels);
     // Back to the panel: its rectangle has the keyboard again, and keys and text go to ImGui.
     w.move(panel);
     CHECK(w.down(panel).toPanels);
@@ -231,6 +231,87 @@ TEST_CASE("the frame's router: the editor's shortcuts reach it past a focused bu
     w.build();
     CHECK_FALSE(w.key(UiKey::A, mod).toPanels);  // select all, in the field
     CHECK(w.key(UiKey::S, mod).toPanels);        // the field has no use for it
+}
+
+TEST_CASE("the frame's router: a press of the mouse on the frame leaves the keys where they were") {
+    FrameWindow w;
+    toolui::InputSettings settings = w.ui.input_settings();
+    settings.pressTakesKeyboard = false;  // as the editor's shell sets it
+    w.ui.set_input_settings(settings);
+    w.build();
+    const fa::Vec2 play = w.middle("bar/play"), name = w.middle("bar/name"), panel = w.middle("panel");
+    const auto click = [&w](fa::Vec2 at) {
+        w.move(at);
+        w.down(at);
+        w.up(at);
+        w.build();
+    };
+    // The panel (the game, in Play) has the keyboard: a button pressed does not take it.
+    click(panel);
+    click(play);
+    CHECK(w.ui.focus() == "editor/panel");
+    CHECK(w.key(UiKey::Space).toPanels);
+    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Space), {}).toPanels);
+    CHECK_FALSE(w.clicked("bar/play"));
+    // A button reached by the keyboard lets go of it when the mouse goes elsewhere on the frame.
+    w.ui.set_focus("editor/bar/play");
+    w.build();
+    click(w.middle("bar/groups"));
+    CHECK(w.ui.focus().empty());
+    CHECK(w.key(UiKey::Space).toPanels);
+    CHECK_FALSE(w.clicked("bar/play"));
+    // A text field is what a press gives the keyboard to.
+    click(name);
+    CHECK(w.ui.focus() == "editor/bar/name");
+}
+
+TEST_CASE("the frame's router: the release of a key goes where its press went") {
+    FrameWindow w;
+    w.build();
+    w.ui.set_focus("editor/bar/play");  // as Tab leaves it
+    w.build();
+    CHECK_FALSE(w.key(UiKey::Space).toPanels);
+    w.ui.set_focus("editor/panel");  // the keyboard goes elsewhere while the key is held
+    w.build();
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::key_down(UiKey::Space, 0, 0.0, true), {}).toPanels);
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::typed(" "), {}).toPanels);
+    CHECK_FALSE(w.router.route(w.ui, InputEvent::key_up(UiKey::Space), {}).toPanels);
+    // And the other way: the panel's key is the panel's to the end, though a button has the keyboard by then.
+    CHECK(w.key(UiKey::Delete).toPanels);
+    w.ui.set_focus("editor/bar/play");
+    w.build();
+    CHECK(w.router.route(w.ui, InputEvent::key_down(UiKey::Delete, 0, 0.0, true), {}).toPanels);
+    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Delete), {}).toPanels);
+    // A window that loses the focus forgets the keys held: their releases may never come.
+    CHECK_FALSE(w.key(UiKey::Space).toPanels);
+    w.router.route(w.ui, InputEvent::window_focus(false), {});
+    CHECK(w.router.route(w.ui, InputEvent::key_up(UiKey::Space), {}).toPanels);
+}
+
+TEST_CASE("the editor's panels: the keys the frame leaves alone, and Play's go to the view") {
+    const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_keys";
+    stdfs::remove_all(dir);
+    stdfs::create_directories(dir);
+    fa::editor::Shell shell(dir / "layout.json", dir / "missing.ini", {});
+    CHECK_FALSE(shell.ui().input_settings().pressTakesKeyboard);
+    std::array<bool, fa::editor::kShellPanels> on{};
+    std::array<bool*, fa::editor::kShellPanels> flags{};
+    for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+    on[0] = on[1] = on[2] = true;
+    shell.sync(flags);
+    const auto frame = [&shell, &flags] {
+        shell.begin(800, 600, 1.0f, 0.0f);
+        shell.declare_dock();
+        shell.end(flags);
+    };
+    frame();
+    frame();
+    shell.ui().set_focus("editor/dock/tab/hierarchy");
+    frame();
+    shell.keys_to_view();
+    frame();
+    CHECK(shell.ui().focus() == "editor/dock/panel/viewport");
+    stdfs::remove_all(dir);
 }
 
 TEST_CASE("the editor's panels: the first start shows the scene and the right column") {

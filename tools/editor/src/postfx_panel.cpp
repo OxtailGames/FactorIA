@@ -131,6 +131,7 @@ bool Editor::postfx_preset(const std::string& name) {
 
 void Editor::postfx_release() {
     if (postFx_.bypassSet && engine_ && engine_->renderer()) engine_->renderer()->set_post_bypass(false);
+    if (postFx_.bypassSet) scenePicture_.touch();  // the renderer's switch is not part of the world
     postFx_.bypassSet = false;
     postFx_.compare = false;
 }
@@ -143,6 +144,7 @@ void Editor::draw_postfx_panel() {
         // A panel that is not on screen must not leave the picture without its stack: the A/B switch only holds while it is seen.
         // The check is not seen either: it goes back to off, or it would stay on while the picture has its stack again.
         if (postFx_.bypassSet && renderer) renderer->set_post_bypass(false);
+        if (postFx_.bypassSet) scenePicture_.touch();
         postFx_.bypassSet = false;
         postFx_.compare = false;
         ImGui::End();
@@ -214,6 +216,7 @@ void Editor::draw_postfx_panel() {
             "shows the picture without the stack too.");
         if (renderer) {
             renderer->set_post_bypass(postFx_.compare);
+            if (postFx_.bypassSet != postFx_.compare) scenePicture_.touch();
             postFx_.bypassSet = postFx_.compare;
         }
 

@@ -622,7 +622,11 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         if (target == kNoNode || nodes_[target].enabled) {
             NodeIndex f = hit;
             while (f != kNoNode && !can_focus(f, modal)) f = nodes_[f].overlay ? kNoNode : nodes_[f].parent;
-            if (f != kNoNode) {
+            if (!io.settings.pressTakesKeyboard && hit != kNoNode && nodes_[hit].layer == 0 &&
+                (f == kNoNode || !nodes_[f].input.text)) {
+                const Node* held = focus_.empty() ? nullptr : find(focus_);
+                if (held && (held->input.focus || held->input.text) && !held->input.foreign) move_focus({}, false);
+            } else if (f != kNoNode) {
                 if (nodes_[f].id == focus_) confirm_composition();  // a click inside the field ends it too
                 move_focus(std::string(nodes_[f].id), false);
             } else if (hit != kNoNode)

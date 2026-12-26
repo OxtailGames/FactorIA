@@ -1245,7 +1245,7 @@ void Editor::on_event(const sapp_event* e) {
         case SAPP_EVENTTYPE_KEY_DOWN:
         case SAPP_EVENTTYPE_KEY_UP:
             if (gameActive && vpFocused_ && !io.WantTextInput &&
-                (forPanels || e->type == SAPP_EVENTTYPE_KEY_UP) &&  // a key the toolbar took does not reach the game
+                forPanels &&  // a key the toolbar took does not reach the game, its press or its release
                 !(e->type == SAPP_EVENTTYPE_KEY_DOWN && e->key_repeat) &&
                 e->key_code != SAPP_KEYCODE_F9) {  // F9 marks a problem (build_ui): the game does not see it
                 engine_->input().on_key(map_key(e->key_code), e->type == SAPP_EVENTTYPE_KEY_DOWN);
@@ -1686,6 +1686,7 @@ SceneKey Editor::scene_key() const {
         k.height = r->target_height();
     }
     k.view = int(viewport_view_effective(viewportView_, play_ == PlayState::Edit));
+    k.fxClock = animateFx_ && play_ == PlayState::Edit;
     if (play_ == PlayState::Edit && viewCam_.free) {
         const ViewCamera v = viewCam_.camera.view();
         const double flags = (v.orthographic ? 1 : 0) + (viewCam_.hud ? 2 : 0) + 4.0 * double(viewCam_.cut);
@@ -2299,6 +2300,7 @@ void Editor::play() {
     play_ = PlayState::Playing;
     // Keys reach the game only while the viewport is focused: focus it now (draw_viewport), unless the user types elsewhere.
     vpFocusNext_ = !(ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput);
+    if (vpFocusNext_ && shell_) shell_->keys_to_view();
 }
 
 void Editor::pause() {

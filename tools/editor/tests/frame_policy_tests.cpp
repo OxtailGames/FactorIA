@@ -358,6 +358,60 @@ TEST_CASE("frame policy: the scene's picture is kept until something can have ch
     CHECK_FALSE(picture.wants(moved, false));
 }
 
+namespace {
+
+// The frames that follow whatever touched the picture, until it is kept.
+void settle_picture(Editor& ed) {
+    for (int i = 0; i < 8 && ed.scenePicture_.wants(ed.scene_key(), false); ++i) ed.scenePicture_.drawn(ed.scene_key());
+}
+
+}  // namespace
+
+// Writes that raise no revision of the world: the key does not move, so the writer says so. The frame in which a preview
+// stops by itself (the end of its length) is the last one anybody would draw.
+TEST_CASE("frame policy: what writes the scene without an edit draws the picture again") {
+    Editor ed{EditorOptions{}};
+    ed.engine_ = std::make_unique<Engine>();
+    World& w = ed.world();
+    const Entity label = w.create("label");
+    Text& text = w.add<Text>(label);
+    text.text = "Hello";
+    text.revealSpeed = 10.0f;
+    const Entity sun = w.create("sun");
+    w.add<TimeOfDay>(sun);
+    const Entity face = w.create("face");
+    w.add<MorphWeights>(face);
+    ed.select(label);
+
+    ed.fx_preview_start_reveal(label);
+    REQUIRE(ed.fxPreview_.kind == FxPreview::Kind::Reveal);
+    settle_picture(ed);
+    ed.fx_preview_tick(3600.0);  // past the end: the preview stops and gives the Text back
+    REQUIRE(ed.fxPreview_.kind == FxPreview::Kind::None);
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+
+    settle_picture(ed);
+    std::string err;
+    REQUIRE_MESSAGE(ed.tod_preview(18.0, &err), err);
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+    settle_picture(ed);
+    ed.tod_unpose();
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+    REQUIRE(ed.tod_preview(6.0, &err));
+    settle_picture(ed);
+    ed.tod_close();
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+
+    ed.select(face);
+    ed.anim3d_preview_shape("blink", 0.5f);
+    settle_picture(ed);
+    ed.anim3d_preview_shape("blink", 0.9f);  // the same drag: no new undo step
+    CHECK(ed.scenePicture_.wants(ed.scene_key(), false));
+
+    settle_picture(ed);
+    CHECK_FALSE(ed.scenePicture_.wants(ed.scene_key(), false));  // and the picture is kept again
+}
+
 TEST_CASE("frame policy: a caret or a message does not draw the scene, a wake or a panel's timer does") {
     CHECK(wake_draws_scene(FrameCause::Wake, "jobs"));
     CHECK(wake_draws_scene(FrameCause::Deadline, "preview"));

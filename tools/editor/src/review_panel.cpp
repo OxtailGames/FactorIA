@@ -416,8 +416,10 @@ void Editor::review_finish_pick(const ChildCommandOutcome& done) {
         // can match the old file's on a coarse clock). assets.json is re-read by fa::assets::manifest() when it changes on disk.
         std::string slot = json_text(res, "slot");
         if (slot.empty()) slot = sheet.slot;
-        if (const std::string rel = safe_rel(slot); !rel.empty() && engine_ && engine_->renderer())
+        if (const std::string rel = safe_rel(slot); !rel.empty() && engine_ && engine_->renderer()) {
             engine_->renderer()->reload_asset(rel);
+            scenePicture_.touch();
+        }
     }
     if (moved > 0)
         review_.pickMessage +=

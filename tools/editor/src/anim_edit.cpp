@@ -163,6 +163,7 @@ void Editor::anim_pose() {
         again->time = anim_.savedTime;
         again->playing = anim_.savedPlaying;
     }
+    scenePicture_.touch();  // a pose is no edit: the scene's picture is drawn again by being told
     if (!r.ok) {
         anim_.error = command_error_text(r.error);
         return;
@@ -180,6 +181,7 @@ void Editor::anim_unpose() {
     anim_.ghostKey.clear();
     if (!engine_ || anim_.posedGeneration != world().scene_generation())
         return;  // the world was replaced: nothing to undo
+    scenePicture_.touch();
     World& w = world();
     const Entity owner = w.find_by_id(anim_.posedOwner);
     if (owner.is_null() || !w.alive(owner) || !w.has<Animator>(owner)) return;
@@ -387,6 +389,7 @@ void Editor::anim_update_onion(Renderer& r) {
     const Entity owner = anim_owner();
     const std::string path = anim_clip_path();
     if (!u.onion || !showAnimation_ || owner.is_null() || path.empty() || play_ != PlayState::Edit) {
+        if (!u.ghosts.empty()) scenePicture_.touch();
         u.ghosts.clear();
         u.ghostKey.clear();
         return;
@@ -398,6 +401,7 @@ void Editor::anim_update_onion(Renderer& r) {
                                         u.onionAfter, u.onionFrames, u.fps, (*clip)->mtime, w.scene_generation());
     if (key == u.ghostKey) return;
     u.ghostKey = key;
+    scenePicture_.touch();
     u.ghosts.clear();
     if (!u.posed || u.dirtyPose) anim_pose();  // saves the Animator's fields before the ghosts change them
     if (!u.posed) return;

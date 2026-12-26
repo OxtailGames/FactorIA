@@ -99,6 +99,9 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     : theme_(toolui::Theme::graphite()), ui_(kWindow, strings_) {
     ui_.set_font(render::UiFont::system(SystemFontRole::Interface));
     ui_.set_mono_font(render::UiFont::system(SystemFontRole::Monospace));
+    toolui::InputSettings input = ui_.input_settings();
+    input.pressTakesKeyboard = false;  // a key is the panels' or the game's, however the mouse was used on the frame
+    ui_.set_input_settings(input);
     Json names = Json::object();
     for (const ShellPanel& p : shell_panels()) names[p.id] = p.name;
     Json table{{"editor",
@@ -198,7 +201,7 @@ void Shell::declare_dock() {
         dockFocus_ = r.focusedPanel;
         // A tab picked in the dock takes the keyboard to its panel, as a click on an ImGui tab did.
         const std::size_t i = shell_panel_index(dockFocus_);
-        if (i < kShellPanels && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+        if (i < kShellPanels && ImGui::GetCurrentContext() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
             const ImGuiWindow* nav = ImGui::GetCurrentContext()->NavWindow;
             if (!nav || shell_window_index(nav->RootWindow->Name) != i) ImGui::SetWindowFocus(shell_panels()[i].window);
         }
@@ -219,6 +222,15 @@ void Shell::declare_stage() {
 
 void Shell::end(std::span<bool* const> flags) {
     ui_.end();
+    if (keysToView_) {
+        const std::string id = stage_ ? std::string(kStage) : body_id(0);
+        if (const toolui::Node* view = ui_.find(id); view && view->shown) {
+            ui_.set_focus(id);
+            keysToView_ = false;
+        } else if (!stage_ && !layout().contains(shell_panels()[0].id)) {
+            keysToView_ = false;  // there is no view to give them to
+        }
+    }
     const float scale = frame_.scale;
     for (std::size_t i = 0; i < kShellPanels; ++i) {
         Placed& at = placed_[i];
