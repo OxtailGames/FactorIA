@@ -402,7 +402,7 @@ A list of rows of text, called by its "name".
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
-| `items` | choices | none | The rows: ids, or {"id", "name", "icon"}. |
+| `items` | rows | none | The rows, 5,000 at most: ids, or {"id", "name", "icon"}. |
 | `value` | string | none | The id of the selected row. |
 | `multiple` | bool | `false` | Shift and Cmd/Ctrl select more than one. |
 | `placeholder` | text | none | Shown while there are no rows. |

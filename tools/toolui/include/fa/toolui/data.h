@@ -29,6 +29,7 @@ enum class PropType : std::uint8_t {
     // "reason"}.
     Choices,
     Options,   // of a drop-down: as Choices, up to 5,000 of them, each with a "group" if it likes
+    Rows,      // of a list: "id" or {"id", "name", "icon"}, from none to 5,000
     Icon,      // the name of an icon
     Shortcut,  // as parse_shortcut reads it: "Mod+S"
     // The items of a menu: a list of "-" (a line) or {"id", "label", "shortcut", "icon", "enabled", "reason", "checked",

@@ -238,16 +238,20 @@ std::optional<Problem> check_text(const Json& value, const std::string& name) {
 }
 
 constexpr std::size_t kMaxChoices = 256;   // side by side or one under the other
-constexpr std::size_t kMaxOptions = 5000;  // of a drop-down, which is searched in
+constexpr std::size_t kMaxOptions = 5000;  // of a drop-down, which is searched in, or the rows of a list
 
-// `listed`: the options of a drop-down, which may be many and stand in groups.
-std::optional<Problem> check_choices(const Json& value, const std::string& name, bool listed) {
+// `type`: Choices; Options, which may be many and stand in groups; Rows, which may be many or none.
+std::optional<Problem> check_choices(const Json& value, const std::string& name, PropType type) {
     const std::string hint = "Write [\"low\", {\"id\": \"high\", \"name\": \"High\"}].";
-    const std::size_t most = listed ? kMaxOptions : kMaxChoices;
-    if (!value.is_array() || value.empty() || value.size() > most)
-        return Problem{"'" + name + "' must be a list of 1 to " + std::to_string(most) + " options", hint};
-    std::vector<std::string> keys{"id", "name", "icon", "tooltip", "enabled", "reason"};
-    if (listed) keys.emplace_back("group");
+    const std::size_t most = type == PropType::Choices ? kMaxChoices : kMaxOptions;
+    const std::size_t fewest = type == PropType::Rows ? 0 : 1;
+    if (!value.is_array() || value.size() < fewest || value.size() > most)
+        return Problem{"'" + name + "' must be a list of " + std::to_string(fewest) + " to " + std::to_string(most) +
+                           (type == PropType::Rows ? " rows" : " options"),
+                       hint};
+    std::vector<std::string> keys{"id", "name", "icon"};
+    if (type != PropType::Rows) keys.insert(keys.end(), {"tooltip", "enabled", "reason"});
+    if (type == PropType::Options) keys.emplace_back("group");
     std::unordered_set<std::string_view> seen;  // views into `value`
     for (const Json& item : value) {
         const Json* id = item.is_string() ? &item : item.is_object() ? member(item, "id") : nullptr;
@@ -379,8 +383,9 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
                                "Use 0, 2, 4, 6, 8, 12, 16 or 24."};
             break;
         }
-        case PropType::Choices: return check_choices(value, name, false);
-        case PropType::Options: return check_choices(value, name, true);
+        case PropType::Choices:
+        case PropType::Options:
+        case PropType::Rows: return check_choices(value, name, spec.type);
         case PropType::MenuItems: {
             std::size_t items = 0;
             return check_menu_items(value, name, 1, items);
@@ -448,7 +453,7 @@ struct Builder {
     // As check_value. A list may be long: in a tree with a revision it is gone through only when that changes.
     std::optional<Problem> check(const PropSpec& property, const Json& value, const std::string& key) {
         if (property.type != PropType::Choices && property.type != PropType::Options &&
-            property.type != PropType::MenuItems)
+            property.type != PropType::Rows && property.type != PropType::MenuItems)
             return check_value(property, value);
         CheckedLists::One* held = nullptr;
         if (revision != 0) {
@@ -610,8 +615,9 @@ struct Builder {
 }  // namespace
 
 std::string_view prop_type_name(PropType type) {
-    constexpr std::array<std::string_view, 12> kNames{"bool",  "number",  "integer", "string", "text",     "enum",
-                                                      "space", "choices", "options", "icon",   "shortcut", "menuItems"};
+    constexpr std::array<std::string_view, 13> kNames{"bool", "number",   "integer",  "string",  "text",
+                                                      "enum", "space",    "choices",  "options", "rows",
+                                                      "icon", "shortcut", "menuItems"};
     return kNames[std::size_t(type)];
 }
 

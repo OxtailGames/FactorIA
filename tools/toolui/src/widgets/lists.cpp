@@ -1000,6 +1000,7 @@ namespace {
 
 void declare_list(DataNode& node) {
     struct Held {
+        DataSeen seen;
         VectorModel model;
         Selection selection;
         std::string value;
@@ -1007,27 +1008,25 @@ void declare_list(DataNode& node) {
     };
     const std::string id = node.ui.child_id(node.key);
     Held& held = node.ui.state<Held>(id);
-    std::vector<VectorModel::Item> items;
-    const auto given = node.props.find("items");
-    if (given != node.props.end() && given->is_array()) {
-        for (const Json& item : *given) {
-            VectorModel::Item one;
-            if (item.is_string()) {
-                one.key = one.text = item.get<std::string>();
-            } else {
-                one.key = widget::text_prop(item, "id");
-                const Text name = item.contains("name") ? widget::text_value(item, "name") : literal_text(one.key);
-                one.text = node.ui.strings().resolve(name);
-                one.icon = icon_from_name(widget::text_prop(item, "icon"));
+    if (node.changed(held.seen, "items")) {
+        std::vector<VectorModel::Item> items;
+        const auto given = node.props.find("items");
+        if (given != node.props.end() && given->is_array()) {
+            node.ui.note_work(given->size());
+            items.reserve(given->size());
+            for (const Json& item : *given) {
+                VectorModel::Item one;
+                if (item.is_string()) {
+                    one.key = one.text = item.get<std::string>();
+                } else {
+                    one.key = widget::text_prop(item, "id");
+                    const Text name = item.contains("name") ? widget::text_value(item, "name") : literal_text(one.key);
+                    one.text = node.ui.strings().resolve(name);
+                    one.icon = icon_from_name(widget::text_prop(item, "icon"));
+                }
+                items.push_back(std::move(one));
             }
-            items.push_back(std::move(one));
         }
-    }
-    const bool same =
-        held.model.items.size() == items.size() &&
-        std::equal(items.begin(), items.end(), held.model.items.begin(),
-                   [](const auto& a, const auto& b) { return a.key == b.key && a.text == b.text && a.icon == b.icon; });
-    if (!same) {
         held.model.items = std::move(items);
         held.model.changed();
     }
@@ -1062,7 +1061,7 @@ void declare_list(DataNode& node) {
 void register_lists_kinds(KindTable& table) {
     table.add(widget::widget_kind(
         "list", Role::List, false,
-        {{"items", PropType::Choices, 0, 0, "", "", "The rows: ids, or {\"id\", \"name\", \"icon\"}."},
+        {{"items", PropType::Rows, 0, 0, "", "", "The rows, 5,000 at most: ids, or {\"id\", \"name\", \"icon\"}."},
          {"value", PropType::String, 0, 0, "", "", "The id of the selected row."},
          {"multiple", PropType::Bool, 0, 0, "", "false", "Shift and Cmd/Ctrl select more than one."},
          {"placeholder", PropType::Text, 0, 0, "", "", "Shown while there are no rows."}},

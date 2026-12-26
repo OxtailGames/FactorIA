@@ -2320,3 +2320,29 @@ TEST_CASE("toolui input: what a scroll area further in used of a diagonal wheel 
     CHECK(took.wheel.y == 0.0f);
     CHECK(s.ui.scroll_offset("test/outer").y == 0.0f);
 }
+
+TEST_CASE("toolui lists: a list from data reads its rows when what is written changes, not at every build") {
+    fa::Json items = fa::Json::array();
+    for (int i = 0; i < 4999; ++i) items.push_back({{"id", "k" + std::to_string(i)}, {"name", "Row"}});
+    fa::Json data = {
+        {"kind", "list"}, {"id", "q"}, {"name", "Q"}, {"props", {{"items", items}, {"value", "k3"}, {"height", 200}}}};
+    std::uint64_t revision = 1;
+    Stage stage([&](Ui& ui) { build_from_data(ui, data, KindTable::standard(), revision); });
+    stage.frame();
+    const std::string wrong = stage.ui.errors().empty() ? std::string() : stage.ui.errors()[0].to_string();
+    REQUIRE(wrong == "");
+    std::uint64_t before = stage.ui.work();
+    stage.frame();
+    CHECK(stage.ui.work() - before < 200);
+    data["props"]["items"].push_back("last");
+    ++revision;
+    before = stage.ui.work();
+    stage.frame();
+    CHECK(stage.ui.work() - before >= 5000);
+    CHECK(stage.ui.errors().empty());
+    // A list may be empty: it says so with its placeholder.
+    data["props"]["items"] = fa::Json::array();
+    ++revision;
+    stage.frame();
+    CHECK(stage.ui.errors().empty());
+}
