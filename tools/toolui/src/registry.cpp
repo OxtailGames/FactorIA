@@ -43,16 +43,21 @@ Result<const Node*> usable(const Ui& ui, std::string_view id) {
     return node;
 }
 
+// Nothing behind an open dialog or menu is used, or even scrolled.
+Result<void> in_front(const Ui& ui, const Node& node) {
+    const NodeIndex over = ui.blocking_modal(NodeIndex(&node - ui.nodes().data()));
+    if (over == kNoNode) return {};
+    const Role role = ui.node(over).role;
+    const std::string what = role == Role::Dialog ? "the dialog " : role == Role::Menu ? "the menu " : "";
+    return cannot(ui, node.id, what + "'" + std::string(ui.node(over).id) + "' is open",
+                  role == Role::Dialog ? "Answer it or close it first: only what is in it can be used."
+                                       : "Choose from it or close it first (Escape, or a press outside it).");
+}
+
 // A point of the node where the pointer would act on it and on nothing else.
 Result<Vec2> reach(const Ui& ui, const Node& node, bool throughParts = false) {
     const NodeIndex index = NodeIndex(&node - ui.nodes().data());
-    if (const NodeIndex over = ui.blocking_modal(index); over != kNoNode) {
-        const Role role = ui.node(over).role;
-        const std::string what = role == Role::Dialog ? "the dialog " : role == Role::Menu ? "the menu " : "";
-        return cannot(ui, node.id, what + "'" + std::string(ui.node(over).id) + "' is open",
-                      role == Role::Dialog ? "Answer it or close it first: only what is in it can be used."
-                                           : "Choose from it or close it first (Escape, or a press outside it).");
-    }
+    if (const Result<void> front = in_front(ui, node); !front) return front.error();
     if (!node.enabled)
         return cannot(ui, node.id, "it is off" + (node.reason.empty() ? std::string() : ": " + node.reason),
                       "Do first what turns it on.");
@@ -150,6 +155,8 @@ Result<void> registry_scroll_to(Ui& ui, std::string_view id) {
     // A row of a list is not declared until the list shows it: the list is asked to.
     std::string key;
     if (const std::string view = ui.virtual_view(id, &key); !view.empty() && !ui.building() && !ui.find(id)) {
+        if (const Node* list = ui.find(view))
+            if (const Result<void> front = in_front(ui, *list); !front) return front.error();
         if (const std::optional<NoRow> none = ui.check_row(id))
             return cannot(ui, id, none->why,
                           none->suggestion + (none->suggestion.empty() ? "" : " ") +
@@ -160,6 +167,7 @@ Result<void> registry_scroll_to(Ui& ui, std::string_view id) {
     const Result<const Node*> found = usable(ui, id);
     if (!found) return found.error();
     const Node& node = *found.value();
+    if (const Result<void> front = in_front(ui, node); !front) return front.error();
     NodeIndex clips = kNoNode;
     ui.scroll_into_view(node.id, &clips);
     if (clips == kNoNode) return {};

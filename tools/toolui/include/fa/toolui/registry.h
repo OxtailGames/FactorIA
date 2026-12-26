@@ -38,7 +38,8 @@ Result<InputResult> registry_press(Ui& ui, std::string_view id, PointerButton bu
 Result<InputResult> registry_type(Ui& ui, std::string_view id, std::string_view text);
 // Gives a value to a node that takes one.
 Result<InputResult> registry_set(Ui& ui, std::string_view id, const Json& value);
-// Scrolls the areas around a node until it can be seen.
+// Scrolls the areas around a node until it can be seen. Not behind an open dialog or menu: as for a press, an error says
+// to close it first.
 Result<void> registry_scroll_to(Ui& ui, std::string_view id);
 
 }  // namespace fa::toolui

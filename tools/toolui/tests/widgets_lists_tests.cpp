@@ -271,6 +271,47 @@ TEST_CASE("list: mixed heights keep their places while scrolling") {
     CHECK(end.rect.y + end.rect.h == doctest::Approx(rows.rect.y + rows.rect.h).epsilon(0.002));
 }
 
+TEST_CASE("list: the wheel goes on to the area around at its ends, and over the bar moves the view") {
+    VectorModel model = numbered(200);
+    Selection selection;
+    Stage s([&](Ui& ui) {
+        NodeDesc area;
+        area.layout.scroll = ScrollAxis::Y;
+        area.layout.height = 300.0f;
+        ui.open("area", area);
+        list(ui, "l",
+             {.name = literal_text("Rows"),
+              .model = &model,
+              .selection = &selection,
+              .layout = toolui_test::sized(200, 240)});
+        NodeDesc tail;
+        tail.layout.height = 600.0f;
+        tail.layout.shrink = 0.0f;
+        ui.leaf("tail", tail);
+        ui.close();
+    });
+    s.frame();
+    s.frame();
+    const auto top = [&] { return s.at("area/l").rect.y; };
+    const auto roll = [&](const char* id, float notches) {
+        const fa::Vec2 at = toolui_test::middle(s, id);
+        s.ui.feed(InputEvent::wheel(at.x, at.y, 0, notches));
+        s.frame();
+    };
+    const float start = top();
+    roll("area/l/view/bar", 2);  // over the bar: the view's rows move, not the area
+    CHECK_FALSE(s.has("area/l/view/rows/k0"));
+    CHECK(top() == start);
+    roll("area/l/view/rows", -100);  // back to its start
+    CHECK(s.has("area/l/view/rows/k0"));
+    CHECK(top() == start);
+    roll("area/l/view/rows", 1000);  // to its end, which takes this turn
+    CHECK(s.has("area/l/view/rows/k199"));
+    CHECK(top() == start);
+    roll("area/l/view/rows", 1);  // at the end: the area's
+    CHECK(top() < start);
+}
+
 TEST_CASE("list: the scroll bar is dragged") {
     Listed l(1000);
     const Node& bar = l.stage.at("l/view/bar");

@@ -60,6 +60,12 @@ struct FrameWindow {
         field.input.text = field.input.drag = field.input.set = true;
         ui.open("name", field);
         ui.close();
+        toolui::NodeDesc groups = control(toolui::Role::Button, "Next group", 40, 40);  // as the dock's own F6
+        groups.kind = "button";
+        groups.input.click = true;
+        groups.input.shortcut = {UiKey::F6, false, 0};
+        ui.open("groups", groups);
+        ui.close();
         ui.close();
         toolui::NodeDesc panel = control(toolui::Role::None, "Inspector", 800, 500);
         panel.kind = "panelArea";
@@ -97,9 +103,7 @@ struct FrameWindow {
     Routed down(fa::Vec2 at, const PanelSide& side = {}) {
         return router.route(ui, InputEvent::down(at.x, at.y), side);
     }
-    Routed up(fa::Vec2 at, const PanelSide& side = {}) {
-        return router.route(ui, InputEvent::up(at.x, at.y), side);
-    }
+    Routed up(fa::Vec2 at, const PanelSide& side = {}) { return router.route(ui, InputEvent::up(at.x, at.y), side); }
     Routed key(UiKey k, std::uint8_t modifiers = 0, const PanelSide& side = {}) {
         return router.route(ui, InputEvent::key_down(k, modifiers), side);
     }
@@ -217,6 +221,10 @@ TEST_CASE("the frame's router: the editor's shortcuts reach it past a focused bu
     w.build();
     CHECK(w.key(UiKey::S, mod).toPanels);  // Cmd or Ctrl+S saves
     CHECK(w.key(UiKey::Z, mod).toPanels);
+    // F6 is Play and Pause, not the toolkit's "next group"; with Shift it is the toolkit's.
+    CHECK(w.key(UiKey::F6).toPanels);
+    CHECK_FALSE(w.clicked("bar/groups"));
+    CHECK(w.key(UiKey::F5).toPanels);
     w.move(name);
     w.down(name);
     w.up(name);
@@ -260,6 +268,14 @@ TEST_CASE("the editor's panels: the first start shows the scene and the right co
     CHECK_FALSE(on[1]);
     CHECK(on[0]);
     CHECK(shell.layout().contains("viewport"));
+    // A button of the frame that switches a panel while the frame is being declared is not undone by its end.
+    shell.sync(flags);
+    shell.begin(800, 600, 1.0f, 0.0f);
+    on[console] = true;
+    shell.end(flags);
+    CHECK(on[console]);
+    shell.sync(flags);
+    CHECK(shell.layout().contains("console"));
     stdfs::remove_all(dir);
 }
 

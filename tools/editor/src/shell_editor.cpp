@@ -21,14 +21,14 @@ using toolui::operator""_k;
 using toolui::literal_text;
 
 std::array<bool*, kShellPanels> Editor::panel_flags() {
-    return {&showViewport_,     &showHierarchy_,     &showInspector_,   &showConsole_,      &showProject_,
-            &showAi_,           &showFeedback_,      &showAudio_,       &showProfiler_,     &showAnimation_,
-            &showBoneTools_,    &showImage_,         &showVector_,      &showSound_,        &showMusic_,
-            &showModeler_,      &showParticle_,      &showLevelGen_,    &showPostFx_,       &showGraph_,
-            &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,        &showFoliageTool_,
-            &showGraphics_,     &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-            &showTable_,        &showDressup_,       &showSplineTool_,  &showWorldMap_,     &showVoxel_,
-            &showLevel_,        &showScenePaint_,    &showSoftTool_,    &showDevices_,      &showVehicle_};
+    return {
+        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
+        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
+        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
+        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
+        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
+        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_,
+        &showScenePaint_,  &showSoftTool_,  &showDevices_,       &showVehicle_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
@@ -79,8 +79,7 @@ void Editor::build_shell() {
         userFolder = fs::path_from_utf8(home) / ".factoria";
     }
     const std::filesystem::path file =
-        userFolder.empty() ? std::filesystem::path()
-                           : toolui::layout_file(userFolder, fs::path_from_utf8(projectDir_));
+        userFolder.empty() ? std::filesystem::path() : toolui::layout_file(userFolder, fs::path_from_utf8(projectDir_));
     shell_ = std::make_unique<Shell>(file, fs::path_from_utf8(oldIniPath_),
                                      [this](std::size_t panel) { panel_closed(panel); });
     const std::array<bool*, kShellPanels> flags = panel_flags();
@@ -109,14 +108,13 @@ void Editor::build_shell() {
 // change of it (the store says when to come back).
 void Editor::save_shell() {
     toolui::LayoutStore& store = shell_->store();
-    const Json now{{"drawOnDemand", drawOnDemand_},
-                   {"playFullWindow", playFullWindow_},
-                   {"aiInputHeight", std::round(aiInputH_)},
-                   {"viewportView", debug_view_name(viewportView_)},
-                   {"rewind",
-                    {{"keep", timebarPrefs_.keep},
-                     {"seconds", timebarPrefs_.seconds},
-                     {"memoryMB", timebarPrefs_.memoryMB}}}};
+    const Json now{
+        {"drawOnDemand", drawOnDemand_},
+        {"playFullWindow", playFullWindow_},
+        {"aiInputHeight", std::round(aiInputH_)},
+        {"viewportView", debug_view_name(viewportView_)},
+        {"rewind",
+         {{"keep", timebarPrefs_.keep}, {"seconds", timebarPrefs_.seconds}, {"memoryMB", timebarPrefs_.memoryMB}}}};
     for (const auto& [key, value] : now.items())
         if (!store.settings().contains(key) || store.settings()[key] != value) store.set_setting(key, value);
     if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
@@ -292,10 +290,12 @@ void Editor::declare_status_bar() {
             consoleLevel_ = 4;
             showConsole_ = true;
             focus_window("Console");
+            wake_in(0.0, "panels");  // a closed Console is opened by the next frame
         }
         if (play_ != PlayState::Edit) text("mode", play_ == PlayState::Playing ? "Playing" : "Paused");
         if (Renderer* r = engine_->renderer(); r && r->target_width() > 0) {
-            std::snprintf(buf, sizeof buf, "%dx%d", int(r->target_width()), int(r->target_height()));
+            std::snprintf(buf, sizeof buf, "%dx%d  %.0f%%", int(r->target_width()), int(r->target_height()),
+                          vpScale_ * 100.0f);
             text("view", buf);
         }
         if (play_ == PlayState::Playing) text("hint", "F9 marks a problem", 1.0f);
@@ -349,8 +349,8 @@ void Editor::declare_play_overlay() {
     scriptErrors_ = engine_ ? int(engine_->scripts().errors().size()) : 0;
     if (scriptErrors_ > 0) {
         toolui::LabelProps errors;
-        errors.text = literal_text(std::to_string(scriptErrors_) +
-                                   (scriptErrors_ == 1 ? " script error" : " script errors"));
+        errors.text =
+            literal_text(std::to_string(scriptErrors_) + (scriptErrors_ == 1 ? " script error" : " script errors"));
         errors.dim = true;
         errors.font = toolui::FontStep::Small;
         toolui::label(ui, "errors", errors);
@@ -382,12 +382,12 @@ void Editor::draw_timebar_window() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
     // Over the scene it is another window: one made to stay behind would be behind the scene.
-    const ImGuiWindowFlags over = shell_->stage() ? 0
-                                                  : ImGuiWindowFlags_NoBackground |
-                                                        ImGuiWindowFlags_NoBringToFrontOnFocus;
+    const ImGuiWindowFlags over =
+        shell_->stage() ? 0 : ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus;
     ImGui::Begin(shell_->stage() ? "##timebarOver" : "##timebar", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | over);
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoFocusOnAppearing | over);  // the keyboard stays with the game
     timebarRestW_ = 0.0f;
     draw_timebar();
     ImGui::End();
@@ -431,10 +431,9 @@ void append_utf8(std::string& out, char32_t c) {
 std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
     using toolui::InputEvent;
     const std::uint8_t mods = std::uint8_t(e.modifiers & 0xF);  // shift, ctrl, alt, super: the same bits
-    const toolui::PointerButton button = e.mouse_button == SAPP_MOUSEBUTTON_RIGHT ? toolui::PointerButton::Secondary
-                                         : e.mouse_button == SAPP_MOUSEBUTTON_MIDDLE
-                                             ? toolui::PointerButton::Middle
-                                             : toolui::PointerButton::Primary;
+    const toolui::PointerButton button = e.mouse_button == SAPP_MOUSEBUTTON_RIGHT    ? toolui::PointerButton::Secondary
+                                         : e.mouse_button == SAPP_MOUSEBUTTON_MIDDLE ? toolui::PointerButton::Middle
+                                                                                     : toolui::PointerButton::Primary;
     switch (e.type) {
         case SAPP_EVENTTYPE_MOUSE_MOVE: return InputEvent::move(e.mouse_x, e.mouse_y, time, mods);
         case SAPP_EVENTTYPE_MOUSE_DOWN: return InputEvent::down(e.mouse_x, e.mouse_y, time, button, mods);

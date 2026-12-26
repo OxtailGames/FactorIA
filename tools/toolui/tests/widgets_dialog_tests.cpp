@@ -58,6 +58,10 @@ TEST_CASE("dialog: a question by keyboard, with the focus kept in and given back
     CHECK_FALSE(registry_press(t.stage.ui, "test/open"));  // behind the dialog
     const Result<InputResult> blocked = registry_press(t.stage.ui, "test/open");
     CHECK(blocked.error().message.find("the dialog 'test/dialogs/leave' is open") != std::string::npos);
+    const Result<void> scrolled = registry_scroll_to(t.stage.ui, "test/open");  // nor scrolled behind it
+    REQUIRE_FALSE(scrolled);
+    CHECK(scrolled.error().message.find("the dialog 'test/dialogs/leave' is open") != std::string::npos);
+    CHECK(registry_scroll_to(t.stage.ui, "test/dialogs/leave/buttons/ok"));  // what is in it
     const Json waiting = registry_dialog(t.stage.ui);
     CHECK(waiting["id"] == "test/dialogs/leave");
     CHECK(waiting["name"] == "Leave?");

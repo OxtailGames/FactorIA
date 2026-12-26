@@ -17,8 +17,8 @@ struct PanelSide {
 };
 
 struct Routed {
-    bool toPanels = false;    // ImGui gets the event
-    bool leavePanels = false;  // ImGui is told the pointer is gone (it is over something of the toolkit)
+    bool toPanels = false;        // ImGui gets the event
+    bool leavePanels = false;     // ImGui is told the pointer is gone (it is over something of the toolkit)
     bool dropPanelFocus = false;  // the press was the toolkit's: an ImGui field being typed in lets go
 };
 

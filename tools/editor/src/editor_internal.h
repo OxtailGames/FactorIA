@@ -1983,6 +1983,7 @@ public:
     // viewport (ImGui logical coordinates; sokol event coordinates / dpi match them)
     ImVec2 vpImageMin_{0, 0}, vpImageSize_{1, 1};
     bool vpHovered_ = false, vpFocused_ = false;
+    float vpScale_ = 1.0f;  // the zoom the game view is shown at in the Scene panel
     std::uint64_t hierFocusFrame_ =
         0;  // the uiFrame_ the Hierarchy window last had the keyboard (the shortcuts run before it is drawn)
     bool vpFocusNext_ = false;  // focus the Viewport window on its next draw (set when Play starts)
@@ -1998,9 +1999,9 @@ public:
     // Draw only when needed (frame_policy.h; View menu, kept in the layout file). The platform loop asks needs_frame before
     // each turn; a panel that moves by itself says so while it is built (keep_animating, for that frame only), and one
     // that wants a frame later asks for it (wake_in: the time is kept until it comes, see WakeList).
-    bool playFullWindow_ = true;                 // the Play menu's switch, kept in the layout file
-    bool stageShown_ = false;                    // the last frame was Play in the whole window
-    float menuTop_ = 0.0f;                       // what the ImGui menu bar takes, as it was last seen
+    bool playFullWindow_ = true;  // the Play menu's switch, kept in the layout file
+    bool stageShown_ = false;     // the last frame was Play in the whole window
+    float menuTop_ = 0.0f;        // what the ImGui menu bar takes, as it was last seen
     bool drawOnDemand_ = true;
     FrameRequest needs_frame();
     const char* running_job();     // the work on another thread the editor follows now (null = none)
@@ -2028,7 +2029,7 @@ public:
     bool files_due(double& at, std::uint64_t& seen, double seconds);
     std::uint64_t files_revision() const;  // the engine's, and it also moves when the focus returns
     bool animating_ = false;
-    ScenePicture scenePicture_;  // when the edit view draws the scene again (frame_policy.h)
+    ScenePicture scenePicture_;                            // when the edit view draws the scene again (frame_policy.h)
     std::unordered_set<std::uint64_t> tilemapHiddenBits_;  // the layers this frame's viewport hides
     // What the scene's picture depends on, as it is now.
     SceneKey scene_key() const;
@@ -3092,7 +3093,7 @@ std::string editor_window_title(std::string_view version, std::string_view proje
 // While the game runs the Hierarchy and Inspector edit the running game: say they are lost on Stop (hierarchy_panel.cpp).
 void draw_play_banner(const Editor& ed);
 std::string lower_str(std::string s);
-std::string home_dir();  // HOME, else USERPROFILE (Windows sets no HOME), else ""
+std::string home_dir();           // HOME, else USERPROFILE (Windows sets no HOME), else ""
 Key engine_key(int sappKeycode);  // the engine's key of a sokol one; Key::Unknown: none
 bool contains_ci(const std::string& hay, const std::string& needle);
 ImVec4 level_color(LogLevel l);

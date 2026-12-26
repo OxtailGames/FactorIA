@@ -428,9 +428,7 @@ void new_frame(int w, int h, double dt, float dpi) {
     ImGui::NewFrame();
 }
 
-render::UiPainter* painter() {
-    return g_painter.get();
-}
+render::UiPainter* painter() { return g_painter.get(); }
 
 void flush(const Compose& compose) {
     g_lists.clear();

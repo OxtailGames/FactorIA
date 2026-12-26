@@ -27,7 +27,8 @@ std::string body_id(std::size_t i) { return std::string(kWindow) + "/dock/panel/
 const std::array<ShellPanel, kShellPanels>& shell_panels() {
     constexpr DockPlace kRight = DockPlace::Right, kLower = DockPlace::RightLower, kBottom = DockPlace::Bottom,
                         kBeside = DockPlace::BesideCentre,
-                        kCentre = DockPlace::Centre;  // the editors of one asset: a tab over the scene, with all its room
+                        kCentre =
+                            DockPlace::Centre;  // the editors of one asset: a tab over the scene, with all its room
     static const std::array<ShellPanel, kShellPanels> panels{{
         {"viewport", "###Viewport", "Scene", "editor.panel.viewport"_k, Icon::Image, DockPlace::Centre, 800, 600},
         {"hierarchy", "Hierarchy", "Hierarchy", "editor.panel.hierarchy"_k, Icon::Entity, kRight, 300, 360},
@@ -54,7 +55,8 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"lightmap", "Lightmap", "Lightmap", "editor.panel.lightmap"_k, Icon::Light, kLower, 360, 520},
         {"terrainTool", "Terrain tool", "Terrain tool", "editor.panel.terrainTool"_k, Icon::Link, kLower, 340, 520},
         {"cells", "Cells", "Cells", "editor.panel.cells"_k, Icon::Grid, kLower, 340, 460},
-        {"foliageTool", "Foliage tool", "Foliage tool", "editor.panel.foliageTool"_k, Icon::Duplicate, kLower, 340, 460},
+        {"foliageTool", "Foliage tool", "Foliage tool", "editor.panel.foliageTool"_k, Icon::Duplicate, kLower, 340,
+         460},
         {"graphics", "Graphics", "Graphics", "editor.panel.graphics"_k, Icon::Camera, kLower, 420, 520},
         {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
         {"modelCompare", "Model compare", "Model compare", "editor.panel.modelCompare"_k, Icon::Model, kCentre, 640,
@@ -227,10 +229,13 @@ void Shell::end(std::span<bool* const> flags) {
         at.pos = ImVec2(body->rect.x / scale, body->rect.y / scale);
         at.size = ImVec2(std::max(1.0f, body->rect.w / scale), std::max(1.0f, body->rect.h / scale));
     }
-    // What the dock changed while it was declared (a tab closed) reaches the flags before the panels draw.
+    // What the dock changed while it was declared (a tab closed) reaches the flags before the panels draw. A flag a
+    // button of the host switched while declaring stays as it is: the next sync() takes it to the dock.
     for (std::size_t i = 1; i < kShellPanels && i < flags.size(); ++i) {
-        *flags[i] = layout().contains(shell_panels()[i].id);
-        synced_[i] = *flags[i];
+        if (*flags[i] == synced_[i]) {
+            *flags[i] = layout().contains(shell_panels()[i].id);
+            synced_[i] = *flags[i];
+        }
         if (!*flags[i]) sized_[i] = ImVec2();
     }
 }

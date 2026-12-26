@@ -350,22 +350,13 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
 
 void Editor::draw_viewport() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    // Status goes in the title (the ### id keeps docking/layout stable); an overlay would hide the game's HUD.
-    static float lastScale =
-        1.0f;  // one viewport window; the scale is only known after Begin, so the title is a frame behind
-    char title[96] = "Viewport###Viewport";
-    if (Renderer* tr = engine_->renderer(); tr && tr->target_width() > 0)
-        std::snprintf(title, sizeof title, "Viewport  -  %s  %dx%d  %.0f%%###Viewport",
-                      play_ == PlayState::Edit      ? "EDIT"
-                      : play_ == PlayState::Playing ? "PLAYING"
-                                                    : "PAUSED",
-                      int(tr->target_width()), int(tr->target_height()), lastScale * 100.0f);
     if (vpFocusNext_) ImGui::SetNextWindowFocus();
     vpFocusNext_ = false;
     // Play in the whole window: the game on black, with nothing of the editor's on it.
     const bool stage = shell_ && shell_->stage();
     if (stage) ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32_BLACK);
-    const bool open = begin_panel("viewport", title, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const bool open =
+        begin_panel("viewport", "###Viewport", ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (stage) ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     if (!open) {
@@ -385,7 +376,7 @@ void Editor::draw_viewport() {
     if (!stage) view_camera_bar();  // a row above the picture: on it, it would hide the game's HUD
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float scale = std::max(0.01f, std::min(avail.x / tw, avail.y / th));
-    lastScale = scale;
+    vpScale_ = scale;  // the status line says it
     const ImVec2 sz(std::floor(tw * scale), std::floor(th * scale));
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const ImVec2 imgMin(std::floor(start.x + (avail.x - sz.x) * 0.5f), std::floor(start.y + (avail.y - sz.y) * 0.5f));

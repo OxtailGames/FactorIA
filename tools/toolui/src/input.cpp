@@ -829,9 +829,10 @@ void Ui::wheel_event(const InputEvent& event, InputResult& out) {
         if (n.input.wheel && n.enabled) {
             const ScrollAxis axes = n.input.wheelAxes;
             // Of what is left: a scroll area further in may have used one of the two ways.
+            const bool ended = (rest.y < 0.0f && n.input.wheelAtStart) || (rest.y > 0.0f && n.input.wheelAtEnd);
             const Vec2 taken{
                 (axes == ScrollAxis::X || axes == ScrollAxis::Both) && rest.x != 0.0f ? rest.x / step : 0.0f,
-                (axes == ScrollAxis::Y || axes == ScrollAxis::Both) && rest.y != 0.0f ? rest.y / step : 0.0f};
+                (axes == ScrollAxis::Y || axes == ScrollAxis::Both) && rest.y != 0.0f && !ended ? rest.y / step : 0.0f};
             if (taken.x != 0.0f || taken.y != 0.0f) {
                 Response& r = io.pending[std::string(n.id)];
                 r.wheel = r.wheel + taken;

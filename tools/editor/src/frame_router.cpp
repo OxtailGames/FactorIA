@@ -86,7 +86,11 @@ Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSi
         case EventType::Text:
         case EventType::Composition:
         case EventType::CompositionCommit: {
-            if (panels.popupOpen || panels.textActive) {
+            // F6 is the editor's Play and Pause wherever the keyboard is. The dock would take it to go to the next
+            // group; Shift+F6 still goes round them all.
+            const bool playPause =
+                event.type == EventType::KeyDown && event.key == toolui::UiKey::F6 && event.modifiers == 0;
+            if (panels.popupOpen || panels.textActive || playPause) {
                 out.toPanels = true;
                 return out;
             }

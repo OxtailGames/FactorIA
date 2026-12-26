@@ -217,6 +217,9 @@ struct Interaction {
     bool wheel = false;     // takes the wheel itself (a canvas that zooms)
     // The axes of the wheel it takes then: the other goes on to what holds it.
     ScrollAxis wheelAxes = ScrollAxis::Both;
+    // There is nothing more that way (up, or down): the wheel goes on to what holds it, as at the end of a scroll area.
+    bool wheelAtStart = false;
+    bool wheelAtEnd = false;
     bool motion = false;         // needs a build on every move of the pointer over it
     bool passThrough = false;    // the pointer goes through it and all it holds (a tooltip)
     bool live = false;           // its picture changes every frame (a running game view)

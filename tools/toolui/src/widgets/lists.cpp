@@ -290,9 +290,13 @@ bool View::keys_shown() const { return ui_.focus() == id_ && ui_.focus_visible()
 
 void View::wheel_and_bar() {
     const Response body = ui_.response(bodyId_);
-    if (body.wheel.y != 0.0f && std::isfinite(body.wheel.y))
-        mem_.offset += double(body.preciseWheel ? body.wheel.y : body.wheel.y * ui_.input_settings().wheelStep);
     const Response bar = ui_.response(barId_);
+    const auto roll = [this](const Response& r) {
+        if (r.wheel.y != 0.0f && std::isfinite(r.wheel.y))
+            mem_.offset += double(r.preciseWheel ? r.wheel.y : r.wheel.y * ui_.input_settings().wheelStep);
+    };
+    roll(body);
+    roll(bar);  // over the scroll bar it is the view's too
     const float height = ui_.last_rect(barId_).h / scale_;
     const double most = total() - view_;
     if ((bar.pressed || bar.clicked()) && most > 0.0 && height > 0.0f) {
@@ -715,6 +719,10 @@ void View::declare_bar() {
     bar.kind = "scrollBar";
     bar.input.click = true;
     bar.input.drag = true;
+    bar.input.wheel = true;
+    bar.input.wheelAxes = ScrollAxis::Y;
+    bar.input.wheelAtStart = mem_.offset <= 0.5;
+    bar.input.wheelAtEnd = mem_.offset >= most - 0.5;
     bar.layout.width = barWidth;
     bar.layout.shrink = 0.0f;
     bar.layout.scroll = ScrollAxis::Y;
@@ -778,6 +786,8 @@ void View::declare() {
     const bool down = measured_ && total() - view_ > 0.5, across = wheel_wanted();
     body.input.wheel = down || across;
     body.input.wheelAxes = down && across ? ScrollAxis::Both : across ? ScrollAxis::X : ScrollAxis::Y;
+    body.input.wheelAtStart = down && mem_.offset <= 0.5;
+    body.input.wheelAtEnd = down && mem_.offset >= total() - view_ - 0.5;
     body_desc(body);
     ui_.open("rows", body);
 

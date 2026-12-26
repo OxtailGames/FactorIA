@@ -117,9 +117,7 @@ bool autotest_ignores(const sapp_event* e) {
 
 }  // namespace
 
-Key engine_key(int sappKeycode) {
-    return map_key(sapp_keycode(sappKeycode));
-}
+Key engine_key(int sappKeycode) { return map_key(sapp_keycode(sappKeycode)); }
 
 std::string home_dir() {
     const char* h = std::getenv("HOME");
@@ -750,7 +748,7 @@ bool Editor::boot(const std::string& dirIn) {
         sound_.player.reset();     // before the engine: it owns a voice of the mixer
         music_.preview.reset();    // ...and so does the Music panel's preview
         music_.model.reset();      // (its render worker is joined here)
-        drop_shell();  // its pictures belong to the painter that goes
+        drop_shell();              // its pictures belong to the painter that goes
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;
@@ -1691,8 +1689,8 @@ SceneKey Editor::scene_key() const {
     if (play_ == PlayState::Edit && viewCam_.free) {
         const ViewCamera v = viewCam_.camera.view();
         const double flags = (v.orthographic ? 1 : 0) + (viewCam_.hud ? 2 : 0) + 4.0 * double(viewCam_.cut);
-        k.camera = {v.position.x, v.position.y, v.position.z, v.rotation.x, v.rotation.y,  v.rotation.z,
-                    v.rotation.w, v.fov,        v.halfHeight, v.nearPlane,  v.farPlane, flags + 8.0};
+        k.camera = {v.position.x, v.position.y, v.position.z, v.rotation.x, v.rotation.y, v.rotation.z,
+                    v.rotation.w, v.fov,        v.halfHeight, v.nearPlane,  v.farPlane,   flags + 8.0};
     }
     return k;
 }
@@ -2754,8 +2752,7 @@ void Editor::build_ui() {
         flags = panel_flags();
         if (resetLayout_) {
             shell_->layout().reset(shell_->panels());
-            for (std::size_t i = 0; i < kShellPanels; ++i)
-                *flags[i] = shell_->layout().contains(shell_panels()[i].id);
+            for (std::size_t i = 0; i < kShellPanels; ++i) *flags[i] = shell_->layout().contains(shell_panels()[i].id);
             resetLayout_ = false;
         }
         shell_->sync(flags);
@@ -2774,7 +2771,8 @@ void Editor::build_ui() {
         }
         shell_->end(flags);
         stageShown_ = full;
-        if (full != full_play()) wake_in(0.0, "panels");  // Play or Stop was pressed: the next frame has the other shape
+        if (full != full_play())
+            wake_in(0.0, "panels");  // Play or Stop was pressed: the next frame has the other shape
         for (const char* mode : {"select", "move", "rotate", "scale"})
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
         for (const char* what : {"play", "pause", "stop"})
@@ -2845,7 +2843,8 @@ void Editor::build_ui() {
             shell_->after_panels();
             save_shell();
             for (std::size_t i = 0; i < kShellPanels; ++i) {
-                if (*flags[i] != before[i]) {  // a panel opened or closed itself or another: the dock takes it next frame
+                if (*flags[i] !=
+                    before[i]) {  // a panel opened or closed itself or another: the dock takes it next frame
                     wake_in(0.0, "panels");
                     break;
                 }

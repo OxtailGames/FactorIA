@@ -60,8 +60,9 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                 reload_scene_from_disk();
         },
         have));
-    file.push_back(with(menu::action("Validate Project", [this] { validate_now(); }, have), "menu:validate",
-                        "Run factoria validate on the whole project"));
+    file.push_back(with(menu::action(
+                            "Validate Project", [this] { validate_now(); }, have),
+                        "menu:validate", "Run factoria validate on the whole project"));
     // The scene list is read from disk only when the submenu opens.
     file.push_back(menu::lazy_submenu(
         "Open Scene",
@@ -83,7 +84,9 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         have));
     file.push_back(menu::separator());
     file.push_back(with(
-        menu::action("Save Screenshot", [this] { take_screenshot(); }, have), "menu:screenshot",
+        menu::action(
+            "Save Screenshot", [this] { take_screenshot(); }, have),
+        "menu:screenshot",
         "Save the game view as PNG into .factoria/screenshots (a hidden folder: the toast that follows has a button to "
         "show it)"));
     file.push_back(menu::action("Open Screenshots Folder", [this] { open_screenshots_folder(); }, have));
@@ -368,11 +371,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                  "Step back (F8)", [this] { timebar_step_back(); }, have && play_ != PlayState::Edit),
              "menu:play-step-back",
              "Pauses the game and shows it one fixed step earlier (the bar next to Stop drags further back)."));
-    menu::Item fullPlay =
-        with(menu::action("Play takes the whole window", [this] { playFullWindow_ = !playFullWindow_; }),
-             "menu:play-full",
-             "On: while the game plays it fills the window, with Pause and Stop over it (F5 stops, F6 pauses).\n"
-             "Off: it plays in the Scene panel and the other panels stay.");
+    menu::Item fullPlay = with(
+        menu::action("Play takes the whole window", [this] { playFullWindow_ = !playFullWindow_; }), "menu:play-full",
+        "On: while the game plays it fills the window, with Pause and Stop over it (F5 stops, F6 pauses).\n"
+        "Off: it plays in the Scene panel and the other panels stay.");
     fullPlay.checked = playFullWindow_;
     playMenu.push_back(std::move(fullPlay));
     menu::Item keepPast =

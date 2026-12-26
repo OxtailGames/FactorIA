@@ -971,7 +971,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "run at the next frame, and when none consumes it the game asks to quit (game.state shows "
          "quitRequested). The input is applied now and seen by the next frame: a button that goes up to "
          "down is `pressed` (and one that goes down to up `released`) exactly once there, whether that "
-         "frame comes from game.step, the running game or the editor's Step button, and however many "
+         "frame comes from game.step, the running game or the editor's Step one frame (F10), and however many "
          "editor frames are drawn while the game is paused in between. `frames` (default 0, max 100000) "
          "steps that many frames right after applying the input, exactly like game.step (also while "
          "paused); the result then has `frames` and `frame` (the frame counter afterwards). A press stays "

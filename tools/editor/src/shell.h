@@ -32,10 +32,10 @@
 namespace fa::editor {
 
 struct ShellPanel {
-    const char* id;          // of the registry and the layout file, the same in every language
-    const char* window;      // the name of its ImGui window: what focus_window() and the autotest find it by
-    const char* name;        // on its tab, English
-    toolui::TextKey key;     // of that name
+    const char* id;       // of the registry and the layout file, the same in every language
+    const char* window;   // the name of its ImGui window: what focus_window() and the autotest find it by
+    const char* name;     // on its tab, English
+    toolui::TextKey key;  // of that name
     toolui::Icon icon;
     toolui::DockPlace place;
     int width, height;  // what it asks for where it opens a new group, logical units
@@ -117,7 +117,7 @@ private:
     std::array<Placed, kShellPanels> placed_{};
     std::array<ImVec2, kShellPanels> sized_{};  // test_size()
     std::array<bool, kShellPanels> synced_{};
-    bool stage_ = false;    // the last build was declare_stage()'s
+    bool stage_ = false;     // the last build was declare_stage()'s
     std::string dockFocus_;  // the panel the dock said has the keyboard, in the last build
     std::string navWindow_;  // the ImGui window that had it after the last frame
 };

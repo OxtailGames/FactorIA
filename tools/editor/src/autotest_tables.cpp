@@ -136,8 +136,10 @@ void Editor::at_section_T5(AtScript& at) {
     wait_until([this] { return at_visible("tbl:add") && table_.model.loaded(); });
     // On a small display (the macOS CI window is 1024x642) the docked panel is too low for the grid and the strip below it: maximize it.
     step(2, [this] { shell_->layout().maximize("table"); });
-    wait_until(
-        [this] { return at_visible("tbl:add") && shell_->layout().maximized().has_value() && table_.valuesVersion == table_.version; });
+    wait_until([this] {
+        return at_visible("tbl:add") && shell_->layout().maximized().has_value() &&
+               table_.valuesVersion == table_.version;
+    });
     step(3, [this, cell, row_of] {
         const TableModel& m = table_.model;
         at_check(m.rows() == 4 && m.columns() == 8, "the table has 4 rows and 8 columns (" + std::to_string(m.rows()) +

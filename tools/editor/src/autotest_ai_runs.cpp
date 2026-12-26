@@ -702,9 +702,9 @@ void Editor::at_section_U(AtScript& at) {
             at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "the test moved Project next to the Hierarchy");
             // (Project is the tab in front of that group now: a window behind another tab is not laid out.)
-            at_check(panel_width("Project") > atLayoutWidth_ + 100,
-                     "the test made the right column wider (" + std::to_string(atLayoutWidth_) + " -> " +
-                         std::to_string(panel_width("Project")) + ")");
+            at_check(panel_width("Project") > atLayoutWidth_ + 100, "the test made the right column wider (" +
+                                                                        std::to_string(atLayoutWidth_) + " -> " +
+                                                                        std::to_string(panel_width("Project")) + ")");
             atLayoutWidth_ = panel_width("Project");
         });
         step(2, [reopen_wait] { reopen_wait(false); });
@@ -722,9 +722,8 @@ void Editor::at_section_U(AtScript& at) {
                          " vs " + std::to_string(atLayoutWidth_) + ")");
         };
         step(2, [check_changed_layout] { check_changed_layout("after the project is opened again"); });
-        step(2, [reopen_wait] {
-            reopen_wait(true);
-        });  // through the welcome screen: its context must not wipe the layout
+        step(2,
+             [reopen_wait] { reopen_wait(true); });  // through the welcome screen: its context must not wipe the layout
         step(2, [check_changed_layout] { check_changed_layout("after a visit to the welcome screen"); });
         step(2, [this] { resetLayout_ = true; });
         step(4, [this, group] {
@@ -804,9 +803,8 @@ void Editor::at_section_U(AtScript& at) {
         for (int i = 0; i < 6; ++i) step(2, [over_hierarchy, i] { over_hierarchy(70.0f + 14.0f * float(i)); });
         auto added = std::make_shared<Entity>(kNullEntity);
         step(4, [this, draws, added] {
-            at_check(engine_->draw_count() == *draws,
-                     "a pointer over a panel draws no scene (" + std::to_string(engine_->draw_count() - *draws) +
-                         " draws)");
+            at_check(engine_->draw_count() == *draws, "a pointer over a panel draws no scene (" +
+                                                          std::to_string(engine_->draw_count() - *draws) + " draws)");
             *added = world().create();
         });
         step(4, [this, draws, added] {

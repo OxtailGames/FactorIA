@@ -120,6 +120,8 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"left: the machines at the other end do not go back, so play.restore is refused while a session runs",
           "netHub netSession netLobby netRoster testPlay"},
          {"left: of the scene that was loaded, and a restore stays in its scene", "sceneFromJson"},
+         {"left: the host's switch to keep the last picture through a paused frame, and what that frame made of it",
+          "keepPicture skipDraw"},
          {"left: the headset, a device; what the game knows of it is in Input",
           "xrPlay xrStartPending xrOffPending xrReturnButton"},
          {"left: the session's say on who may take a thing (Engine::set_xr_ownership), not state", "xrOwnership"},
