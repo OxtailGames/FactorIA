@@ -78,6 +78,9 @@ public:
     LayoutStore(const LayoutStore&) = delete;
     LayoutStore& operator=(const LayoutStore&) = delete;
 
+    // Before load(), by a host that opens other windows: theirs are kept. Without it their panels become tabs of the
+    // main one.
+    void keep_windows() { keepWindows_ = true; }
     // Reads the file, once, when the window starts. `imguiIni` is read only when there is no layout file.
     LayoutLoad load(const std::filesystem::path& imguiIni = {});
     DockLayout& layout() { return layout_; }
@@ -119,6 +122,7 @@ private:
     std::uint64_t written_ = 0, seen_ = 0;
     std::optional<double> firstChange_, lastChange_;
     double retryAt_ = 0.0;
+    bool keepWindows_ = false;
     bool readOnly_ = false;  // a file that could not be moved out of the way is never written over
     std::shared_ptr<Writing> writing_;
     jobs::Handle job_;

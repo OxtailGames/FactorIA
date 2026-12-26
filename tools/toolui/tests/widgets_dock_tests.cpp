@@ -497,3 +497,49 @@ TEST_CASE("dock widget: every panel is listed with its state and pressed by name
     }
     CHECK(dock_panel_entries(panels).size() == 8);
 }
+
+TEST_CASE("dock widget: a window of the layout shows its own tree, takes a tab dragged from another and offers the way") {
+    Docked main;
+    REQUIRE(main.layout.open(main.panels, "console"));
+    REQUIRE(main.layout.open(main.panels, "profiler"));
+    DockWindow placement;
+    placement.width = 500;
+    placement.height = 400;
+    const std::uint32_t id = main.layout.float_panel(main.panels, "profiler", "", placement);
+    REQUIRE(id != 0);
+    main.settle();
+    CHECK_FALSE(main.has(Docked::tab("profiler")));  // it is in the other window
+
+    DockResult said;
+    Stage other([&](Ui& ui) {
+        DockProps props;
+        props.window = id;
+        said = dock(ui, "dock", main.layout, main.panels, props);
+    });
+    other.width = 500;
+    other.height = 400;
+    other.frame();
+    other.frame();
+    CHECK(other.has(Docked::tab("profiler")));
+    CHECK_FALSE(other.has(Docked::tab("console")));
+    CHECK(other.ui.errors().empty());
+
+    // The console is dragged over the other window, as the host of the windows hands it on.
+    DragData data;
+    data.kind = "dockTab";
+    data.data = Json{{"panel", "console"}, {"file", ""}};
+    other.ui.drag_external(data, 250.0f, 200.0f);
+    other.frame();
+    other.frame();
+    CHECK(main.layout.window_of("console") == 0);  // nothing moves until it is let go
+    other.ui.drop_external();
+    other.frame();
+    other.frame();
+    CHECK(main.layout.window_of("console") == id);
+    CHECK(other.has(Docked::tab("console")));
+    main.settle();
+    CHECK_FALSE(main.has(Docked::tab("console")));
+    CHECK(main.layout.join(main.panels, "console"));
+    main.settle();
+    CHECK(main.has(Docked::tab("console")));
+}

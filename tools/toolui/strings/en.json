@@ -31,6 +31,8 @@
       "splitRight": "Split to the right",
       "splitDown": "Split below",
       "nextGroup": "Move to the next group",
+      "float": "Open in its own window",
+      "join": "Move to the main window",
       "more": { "one": "{count} more panel", "other": "{count} more panels" }
     },
     "lists": {

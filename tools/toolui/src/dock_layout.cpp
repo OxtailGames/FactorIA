@@ -306,6 +306,8 @@ void DockLayout::adopt(std::vector<DockWindow> windows, const PanelRegistry& pan
         repair(repair, window.root);
     }
     windows_ = std::move(windows);
+    for (DockWindow& window : windows_) window.id = 0;
+    number_windows();
     maximized_.reset();
     for (DockWindow& window : windows_) {
         tidy_node(window.root);
@@ -361,6 +363,13 @@ void DockLayout::adopt(std::vector<DockWindow> windows, const PanelRegistry& pan
     }
     tidy();
     ++revision_;
+}
+
+// The main window is 0; another one keeps its number, or gets one that was never given.
+void DockLayout::number_windows() {
+    windows_.front().id = 0;
+    for (std::size_t w = 1; w < windows_.size(); ++w)
+        if (windows_[w].id == 0) windows_[w].id = nextWindow_++;
 }
 
 void DockLayout::fold_windows(const PanelRegistry& panels) {
@@ -471,6 +480,121 @@ void DockLayout::place(const PanelRegistry& panels, PanelTab tab, DockPlace wher
 
 void DockLayout::tidy() {
     for (DockWindow& window : windows_) tidy_node(window.root);
+    // Another window with nothing in it goes; the main one stays.
+    for (std::size_t w = windows_.size(); w-- > 1;) {
+        const DockNode& root = windows_[w].root;
+        if (root.kind == Kind::Group && root.tabs.empty())
+            windows_.erase(windows_.begin() + static_cast<std::ptrdiff_t>(w));
+    }
+}
+
+const DockWindow* DockLayout::window(std::uint32_t id) const {
+    for (const DockWindow& window : windows_)
+        if (window.id == id) return &window;
+    return nullptr;
+}
+
+std::uint32_t DockLayout::window_of(std::string_view panel, std::string_view file) const {
+    for (const DockWindow& window : windows_) {
+        bool found = false;
+        each_group(window.root, [&](const DockNode& g) { found = found || tab_index(g, panel, file) >= 0; });
+        if (found) return window.id;
+    }
+    return 0;
+}
+
+std::uint32_t DockLayout::float_panel(const PanelRegistry& panels, std::string_view panel, std::string_view file,
+                                      const DockWindow& placement) {
+    const std::string id(panel), name(file);  // the arguments may point into the layout
+    const PanelDef* def = panels.find(id);
+    DockNode* source = mutable_group_of(id, name);
+    if (!source || (def && def->permanent)) return 0;
+    const std::uint32_t from = window_of(id, name);
+    if (from != 0) {
+        const DockNode& root = window(from)->root;
+        if (root.kind == Kind::Group && root.tabs.size() == 1) {
+            place_window(from, placement);
+            activate(id, name);
+            return from;
+        }
+    }
+    if (windows_.size() >= kMaxDockWindows) return 0;
+    const int at = tab_index(*source, id, name);
+    PanelTab tab = std::move(source->tabs[std::size_t(at)]);
+    source->tabs.erase(source->tabs.begin() + at);
+    forget_tab(*source, at);
+    DockWindow next;
+    next.root.id = nextId_++;
+    next.root.tabs.push_back(std::move(tab));
+    next.id = nextWindow_++;
+    const std::uint32_t made = next.id;
+    windows_.push_back(std::move(next));
+    place_window(made, placement);
+    if (maximized_ && maximized_->is(id, name)) maximized_.reset();
+    tidy();
+    ++revision_;
+    activate(id, name);
+    return made;
+}
+
+bool DockLayout::join(const PanelRegistry& panels, std::string_view panel, std::string_view file) {
+    const std::string id(panel), name(file);
+    if (window_of(id, name) == 0) return false;
+    DockNode* source = mutable_group_of(id, name);
+    const int at = tab_index(*source, id, name);
+    PanelTab tab = std::move(source->tabs[std::size_t(at)]);
+    source->tabs.erase(source->tabs.begin() + at);
+    forget_tab(*source, at);
+    const PanelDef* def = panels.find(id);
+    place(panels, std::move(tab), def ? def->place : DockPlace::Right);
+    if (maximized_ && maximized_->is(id, name)) maximized_.reset();
+    tidy();
+    ++revision_;
+    activate(id, name);
+    return true;
+}
+
+bool DockLayout::place_window(std::uint32_t id, const DockWindow& placement) {
+    for (DockWindow& window : windows_) {
+        if (window.id != id) continue;
+        const int width = std::max(placement.width, 0), height = std::max(placement.height, 0);
+        const float scale = std::isfinite(placement.scale) && placement.scale > 0.0f
+                                ? std::clamp(placement.scale, 0.25f, 8.0f)
+                                : 1.0f;
+        if (window.monitor == placement.monitor && window.x == placement.x && window.y == placement.y &&
+            window.width == width && window.height == height && std::fabs(window.scale - scale) <= 1e-3f)
+            return false;
+        window.monitor = placement.monitor.substr(0, 256);
+        window.x = placement.x;
+        window.y = placement.y;
+        window.width = width;
+        window.height = height;
+        window.scale = scale;
+        ++revision_;
+        return true;
+    }
+    return false;
+}
+
+std::vector<PanelTab> DockLayout::close_window(const PanelRegistry& panels, std::uint32_t id) {
+    std::vector<PanelTab> refused;
+    if (id == 0 || !window(id)) return refused;
+    std::vector<std::pair<std::string, std::string>> open;
+    each_group(window(id)->root, [&](const DockNode& g) {
+        for (const PanelTab& tab : g.tabs) open.emplace_back(tab.panel, tab.file);
+    });
+    for (const auto& [panel, file] : open)
+        if (close(panels, panel, file) == DockClose::Refused) refused.push_back({panel, file, {}, 0});
+    return refused;
+}
+
+std::vector<PanelTab> DockLayout::unsaved(const PanelRegistry& panels) const {
+    std::vector<PanelTab> out;
+    for (const PanelTab* tab : tabs()) {
+        const PanelDef* def = panels.find(tab->panel);
+        if (def && def->canClose && !def->canClose(tab->file)) out.push_back({tab->panel, tab->file, {}, 0});
+    }
+    return out;
 }
 
 bool DockLayout::open(const PanelRegistry& panels, std::string_view panel, std::string_view file) {
@@ -531,14 +655,17 @@ bool DockLayout::move(const PanelRegistry& panels, std::string_view panel, std::
     DockNode* source = mutable_group_of(id, name);
     const PanelDef* def = panels.find(id);
     if (!source || (def && def->permanent)) return false;
-    DockNode& root = windows_.front().root;
     DockNode* target = nullptr;
+    std::uint32_t into = to.window;
     if (to.group != 0) {
         target = mutable_node(to.group);
         if (!target || target->kind != Kind::Group) return false;
-    } else if (to.zone == DockZone::Into) {
+        for (DockWindow& window : windows_)
+            if (find_node(window.root, to.group)) into = window.id;
+    } else if (to.zone == DockZone::Into || !window(into)) {
         return false;
     }
+    DockNode& root = const_cast<DockNode&>(window(into)->root);
     const int from = tab_index(*source, id, name);
     if (target == source && to.zone == DockZone::Into) {
         const int count = int(source->tabs.size());
@@ -622,7 +749,11 @@ void DockLayout::replace(const PanelRegistry& panels, DockLayout next) {
         const PanelDef* def = panels.find(tab.panel);
         next.place(panels, std::move(tab), def ? def->place : DockPlace::Right);
     }
+    // The other windows of the new layout take the numbers of the ones there are, so a host keeps them open.
+    for (std::size_t w = 0; w < next.windows_.size(); ++w)
+        next.windows_[w].id = w < windows_.size() ? windows_[w].id : 0;
     windows_ = std::move(next.windows_);
+    number_windows();
     for (DockWindow& window : windows_) nextId_ = renumber(window.root, nextId_);
     maximized_.reset();
     ++revision_;
@@ -933,12 +1064,13 @@ void join(Work& root, std::uint32_t victim) {
 
 }  // namespace
 
-DockShown solve_dock(const DockLayout& layout, const PanelRegistry& panels, const DockMetrics& metrics) {
+DockShown solve_dock(const DockLayout& layout, const PanelRegistry& panels, const DockMetrics& metrics,
+                     std::uint32_t window) {
     const float scale = std::isfinite(metrics.scale) && metrics.scale > 0.0f ? metrics.scale : 1.0f;
     const Solver solver{panels, metrics, scale, std::clamp(metrics.handle, 0, 256), std::clamp(metrics.strip, 0, 1024)};
     const DockRect whole{0, 0, std::clamp(metrics.width, 0, 1 << 20), std::clamp(metrics.height, 0, 1 << 20)};
     std::optional<Work> root;
-    if (const auto& alone = layout.maximized()) {
+    if (const auto& alone = layout.maximized(); alone && layout.window_of(alone->panel, alone->file) == window) {
         if (const DockNode* group = layout.group_of(alone->panel, alone->file); group && panels.find(alone->panel)) {
             Work work;
             work.id = work.slot = group->id;
@@ -949,7 +1081,8 @@ DockShown solve_dock(const DockLayout& layout, const PanelRegistry& panels, cons
             root = std::move(work);
         }
     }
-    if (!root) root = shown_tree(layout.root(), panels);
+    const DockWindow* of = layout.window(window);
+    if (!root && of) root = shown_tree(of->root, panels);
     DockShown out;
     if (!root) return out;
     // While the minimum sizes do not fit, the side group whose going helps most becomes tabs of another.

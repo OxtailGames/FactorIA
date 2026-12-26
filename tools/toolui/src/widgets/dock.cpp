@@ -45,6 +45,12 @@ std::string body_key(std::string_view panel, std::string_view file) {
     return std::string(panel.substr(0, kMaxPanelIdBytes - 9)) + "@" + sha1_hex(file).substr(0, 8);
 }
 
+// A panel of this window is alone over it.
+bool alone_here(const DockLayout& layout, std::uint32_t window) {
+    const auto& alone = layout.maximized();
+    return alone && layout.window_of(alone->panel, alone->file) == window;
+}
+
 // The panel `step` places from this one in its group, round both ends; only the ones the registry knows.
 std::optional<PanelTab> neighbour(const DockLayout& layout, const PanelRegistry& panels, std::string_view panel,
                                   std::string_view file, int step) {
@@ -252,7 +258,7 @@ struct Declare {
             body.kind = "dockPanel";
             body.role = Role::Panel;
             body.name = literal_text(title_of(ui, props, *front, copy));
-            body.value = Json{{"panel", copy.panel}, {"maximized", layout.maximized().has_value()}};
+            body.value = Json{{"panel", copy.panel}, {"maximized", alone_here(layout, props.window)}};
             if (!copy.file.empty()) body.value["file"] = copy.file;
             sized(body, shown.rect.width, height);
             if (front->scrolls) {
@@ -414,7 +420,7 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         }
     };
     const auto toggle = [&](const std::string& panel, const std::string& file) {
-        if (layout.maximized())
+        if (alone_here(layout, props.window))
             layout.restore();
         else
             layout.maximize(panel, file);
@@ -519,7 +525,7 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     metrics.scale = std::max(ui.scale(), 0.01f);
     metrics.handle = px(ui.theme().size(Size::Grip), metrics.scale);
     metrics.strip = px(ui.theme().size(Size::Control) + ui.theme().space(Space::X4), metrics.scale);
-    DockShown shown = solve_dock(layout, panels, metrics);
+    DockShown shown = solve_dock(layout, panels, metrics, props.window);
     std::vector<const DockShown*> splits;
     splits_of(shown, splits);
     std::vector<std::pair<std::uint32_t, float>> sizes;
@@ -578,9 +584,9 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         }
     }
     if (!sizes.empty() && layout.set_sizes(sizes))
-        shown = solve_dock(layout, panels, metrics);
+        shown = solve_dock(layout, panels, metrics, props.window);
     else if (layout.revision() != before)
-        shown = solve_dock(layout, panels, metrics);
+        shown = solve_dock(layout, panels, metrics, props.window);
 
     // ---- The tree -------------------------------------------------------------------------------------------------
     NodeDesc root;
@@ -626,7 +632,15 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     const Held* dragged = nullptr;
     for (const Held& held : state.tabs)
         if (held.key == state.dragging) dragged = &held;
-    if (drag && drag->kind == kDrag && !state.dragging.empty()) {
+    // A tab of another window of this layout: the host hands the drag over (Ui::drag_external).
+    std::optional<Held> visitor;
+    if (drag && drag->kind == kDrag && state.dragging.empty() && drag->data.is_object()) {
+        const std::string panel = drag->data.value("panel", std::string());
+        const std::string file = drag->data.value("file", std::string());
+        if (on && layout.contains(panel, file)) visitor = Held{panel, file, body_key(panel, file), 0, false};
+        if (visitor) dragged = &*visitor;
+    }
+    if (drag && drag->kind == kDrag && (!state.dragging.empty() || visitor)) {
         if (!dragged) {
             if (!declare.stale) ui.cancel_drag();  // closed or hidden under the pointer
         } else {
@@ -643,13 +657,14 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
             const DropHover hover = ui.drop_target(shadeId);
             if (hover.data) {
                 const int x = int(std::floor(hover.pointer.x - rect.x)), y = int(std::floor(hover.pointer.y - rect.y));
-                const auto target = target_at(shown, state, ui, tabScope, rect, metrics, x, y);
+                auto target = target_at(shown, state, ui, tabScope, rect, metrics, x, y);
+                if (target) target->window = props.window;
                 DockLayout trial = layout;
                 const bool fits = target && trial.move(panels, dragged->panel, dragged->file, *target);
                 ui.drop_verdict(fits ? drop_accept() : drop_refuse());
                 if (fits) {
                     // Where it would stand, as a thin frame.
-                    const DockShown after = solve_dock(trial, panels, metrics);
+                    const DockShown after = solve_dock(trial, panels, metrics, props.window);
                     const DockNode* node = trial.group_of(dragged->panel, dragged->file);
                     if (const DockShown* place = node ? shown_of(after, node->id) : nullptr) {
                         Overlay at;
@@ -687,7 +702,10 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         menu.target = tabScope + "/" + menuTab->key;
         menu.name = "toolui.dock.panel"_k;
         menu.items.push_back(menu_entry(
-            ui, "maximize", layout.maximized() ? Text("toolui.dock.restore"_k) : Text("toolui.dock.maximize"_k), true));
+            ui, "maximize",
+            alone_here(layout, props.window) ? Text("toolui.dock.restore"_k) : Text("toolui.dock.maximize"_k), true));
+        if (props.window != 0) menu.items.push_back(menu_entry(ui, "join", "toolui.dock.join"_k, moves));
+        if (props.canFloat) menu.items.push_back(menu_entry(ui, "float", "toolui.dock.float"_k, moves));
         menu.items.push_back(menu_entry(ui, "left", "toolui.dock.moveLeft"_k, moves));
         menu.items.push_back(menu_entry(ui, "right", "toolui.dock.moveRight"_k, moves));
         menu.items.push_back(menu_entry(ui, "top", "toolui.dock.moveUp"_k, moves));
@@ -703,10 +721,12 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
                 if (layout.move(panels, held.panel, held.file, to)) focusTab = held.key;
             };
             if (result.chosen == "maximize") toggle(held.panel, held.file);
-            if (result.chosen == "left") move({0, DockZone::Left});
-            if (result.chosen == "right") move({0, DockZone::Right});
-            if (result.chosen == "top") move({0, DockZone::Top});
-            if (result.chosen == "bottom") move({0, DockZone::Bottom});
+            if (result.chosen == "left") move({0, DockZone::Left, -1, props.window});
+            if (result.chosen == "right") move({0, DockZone::Right, -1, props.window});
+            if (result.chosen == "top") move({0, DockZone::Top, -1, props.window});
+            if (result.chosen == "bottom") move({0, DockZone::Bottom, -1, props.window});
+            if (result.chosen == "float") out.floatAsked = PanelTab{held.panel, held.file, {}, 0};
+            if (result.chosen == "join") layout.join(panels, held.panel, held.file);
             if (result.chosen == "splitRight") move({held.group, DockZone::Right});
             if (result.chosen == "splitDown") move({held.group, DockZone::Bottom});
             if (result.chosen == "close") close(held.panel, held.file, held.group);
