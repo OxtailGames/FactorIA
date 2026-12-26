@@ -140,10 +140,18 @@ void Ui::end() {
         resized = resized || (nodes_[i].decor.measured && (now.w != last.w || now.h != last.h));
         last = now;
     }
-    // A text that is told whole when cut takes the pointer, before it is asked where the pointer is.
+    // A text that is told whole when cut takes the pointer, before it is asked where the pointer is. Not the text of
+    // something that takes it, a tab say: that one tells it, and a press on the text stays its own.
     for (std::size_t i = 0; i < count_; ++i) {
         Node& n = nodes_[i];
-        if (n.decor.tip && n.textLayout && n.textLayout->elided()) n.input.hover = true;
+        if (!n.decor.tip || !n.textLayout || !n.textLayout->elided()) continue;
+        bool part = false;
+        for (NodeIndex p = n.parent; p != kNoNode && !part && !n.input.click && !n.input.focus; p = nodes_[p].parent) {
+            const Node& of = nodes_[p];
+            if (of.overlay || of.layout.scroll != ScrollAxis::None || of.input.group != FocusGroup::None) break;
+            part = of.input.click || of.input.focus;
+        }
+        if (!part) n.input.hover = true;
     }
     end_input();  // where the keyboard and the pointer are now that everything has a place
     if (resized) invalidate();

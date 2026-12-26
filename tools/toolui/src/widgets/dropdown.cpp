@@ -195,18 +195,7 @@ NodeDesc option_row(const Ui& ui, const Text& name, bool enabled, const Text& re
     return desc;
 }
 
-// A key longer than a node's may be keeps its start and a number made of the whole of it (FNV-1a).
-std::string row_key(std::string_view key) {
-    constexpr std::size_t kMost = kMaxKeyBytes - 8, kStart = kMost - 17;
-    if (key.size() <= kMost) return "o:" + std::string(key);
-    std::uint64_t hash = 14695981039346656037ull;
-    for (const char c : key) hash = (hash ^ std::uint8_t(c)) * 1099511628211ull;
-    std::size_t cut = kStart;
-    while (cut > 0 && (std::uint8_t(key[cut]) & 0xC0) == 0x80) --cut;  // not inside a character
-    std::string out = "o:" + std::string(key.substr(0, cut)) + "#";
-    for (int shift = 60; shift >= 0; shift -= 4) out += "0123456789abcdef"[(hash >> shift) & 0xF];
-    return out;
-}
+std::string row_key(std::string_view key) { return widget::node_key("o:", key); }
 
 // Up, Down, Page Up and Page Down of a search field, over the rows that can be chosen. Returns the new row.
 template <class Selectable>

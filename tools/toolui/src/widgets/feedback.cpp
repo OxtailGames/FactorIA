@@ -43,6 +43,14 @@ struct ToastState {
     bool gone = false;
 };
 
+// More than these wait: their time does not run until one of those shown leaves.
+constexpr int kMostToasts = 4;
+
+struct ToastStack {
+    std::uint64_t build = 0;
+    int shown = 0;  // in that build
+};
+
 }  // namespace
 
 WidgetResult progress(Ui& ui, std::string_view key, const ProgressProps& props) {
@@ -243,16 +251,21 @@ ToastResult toast(Ui& ui, std::string_view key, const ToastProps& props) {
     const Response action = ui.response(id + "/action");
     ToastState& state = ui.state_while_declared<ToastState>(id);
     const double now = ui.now();
+    ToastStack& stack = ui.state_while_declared<ToastStack>(id.substr(0, id.rfind('/')));  // of what holds it
+    if (stack.build != ui.builds()) stack = {ui.builds(), 0};
+    const bool room = stack.shown < kMostToasts;
 
-    if (!state.gone && props.shown) {
+    // The time since the last build counts when the toast was in sight then and nothing held it.
+    if (state.running) state.left -= now - state.at;
+    state.running = false;  // a hidden one and a waiting one stay like this
+    state.at = now;
+
+    if (!state.gone && props.shown && room) {
         out.action = !props.action.empty() && action.clicked();
         const bool closed = close.clicked() || out.action;
         const bool timed = props.seconds > 0.0 && std::isfinite(props.seconds);
         if (!state.set) state.left = timed ? props.seconds : 0.0;
-        // The time between two builds counts when nothing held it at the first of them.
-        if (state.set && state.running) state.left -= now - state.at;
         state.set = true;
-        state.at = now;
         const bool held = response.hovered || response.pressed || close.hovered || close.focused || close.pressed ||
                           action.hovered || action.focused || action.pressed;
         const bool over = timed && state.left <= 1e-6;
@@ -268,11 +281,12 @@ ToastResult toast(Ui& ui, std::string_view key, const ToastProps& props) {
     root.kind = "toast";
     root.role = Role::Alert;
     root.name = props.text;
-    root.shown = props.shown && !state.gone;
+    root.shown = props.shown && !state.gone && room;
     if (!root.shown) {
         out.node = ui.leaf(key, root);
         return out;
     }
+    ++stack.shown;
     const Theme& theme = ui.theme();
     root.layout.direction = Direction::Row;
     root.layout.align = Align::Center;

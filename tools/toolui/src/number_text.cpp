@@ -2,6 +2,8 @@
 #include "fa/toolui/number_text.h"
 
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 #include "fa/core/json.h"
 
@@ -103,6 +105,30 @@ std::string format_number(double value, int decimals) {
     if (std::abs(value) < 1.0e15) value = std::round(value * factor) / factor;
     if (value == 0.0) value = 0.0;  // no "-0"
     std::string out = Json(value).dump();
+    if (const std::size_t e = out.find('e'); e != std::string::npos) {
+        // The same digits written out: "-5e-05" is "-0.00005".
+        const bool negative = out.front() == '-';
+        std::string digits;
+        long long point = -1;  // where the dot goes, in digits
+        for (std::size_t i = negative ? 1 : 0; i < e; ++i) {
+            if (out[i] == '.')
+                point = static_cast<long long>(digits.size());
+            else
+                digits += out[i];
+        }
+        if (point < 0) point = static_cast<long long>(digits.size());
+        point += std::strtol(out.c_str() + e + 1, nullptr, 10);
+        const long long count = static_cast<long long>(digits.size());
+        std::string plain = negative ? "-" : "";
+        if (point <= 0)
+            plain += "0." + std::string(static_cast<std::size_t>(-point), '0') + digits;
+        else if (point >= count)
+            plain += digits + std::string(static_cast<std::size_t>(point - count), '0');
+        else
+            plain += digits.substr(0, static_cast<std::size_t>(point)) + "." +
+                     digits.substr(static_cast<std::size_t>(point));
+        out = std::move(plain);
+    }
     if (out.size() > 2 && out.ends_with(".0")) out.resize(out.size() - 2);
     return out;
 }

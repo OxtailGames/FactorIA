@@ -12,8 +12,8 @@ namespace fa::toolui {
 // The longest text read as a number.
 inline constexpr std::size_t kMaxNumberText = 256;
 
-// `value` with at most `decimals` (0 to 9) after the point and no trailing zeros: "12.5", "3", "1e+20". "" when it is
-// not finite.
+// `value` with at most `decimals` (0 to 9) after the point, no trailing zeros and never an exponent: "12.5", "3",
+// "0.00005". "" when it is not finite.
 std::string format_number(double value, int decimals);
 
 // The value of "1.5", "-2e3", "12*3" or "(1+2)/4": the four operations, signs and parentheses. None for anything else,

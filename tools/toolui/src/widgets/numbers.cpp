@@ -180,7 +180,8 @@ NumberStep number_box(Ui& ui, std::string_view key, const Box& box, NodeDesc roo
     if (response.dragStarted && !mixed && !s.typing && box.enabled) {
         s.dragging = true;
         s.reported = false;
-        s.start = s.raw = s.last = box.value;
+        s.start = s.last = box.value;
+        s.raw = scale.clamped(box.value);  // a value of the host's out of the limits moves from the nearest one
     }
     if (s.dragging) {
         const double range = scale.max - scale.min;
@@ -191,7 +192,8 @@ NumberStep number_box(Ui& ui, std::string_view key, const Box& box, NodeDesc roo
         s.raw += double(response.dragDelta.x) * speed * fine;
         if (!std::isfinite(s.raw)) s.raw = s.start;
         // Not moved sideways, the number is the one it was, even off the grid.
-        const double to = response.dragCancelled || s.raw == s.start ? s.start : scale.snapped(s.raw, 0.0);
+        const bool still = s.raw == scale.clamped(s.start);
+        const double to = response.dragCancelled || still ? s.start : scale.snapped(s.raw, 0.0);
         out.before = s.start;
         out.value = to;
         if (!response.dragCancelled && to != s.last) {
@@ -405,7 +407,8 @@ NumberFieldResult slider(Ui& ui, std::string_view key, const SliderProps& props)
     out.clicked = track.clicked();
 
     Scale scale = scale_of(props.min, props.max, props.step, props.decimals);
-    if (!std::isfinite(scale.min)) scale.min = 0.0;
+    // A track has two ends: the one not given is 0 or 1, or stands clear of the other.
+    if (!std::isfinite(scale.min)) scale.min = std::isfinite(scale.max) ? std::min(0.0, scale.max - 1.0) : 0.0;
     if (!std::isfinite(scale.max)) scale.max = std::max(1.0, scale.min + 1.0);
     const double range = scale.max - scale.min;
     const bool mixed = props.mixed || !std::isfinite(props.value);
@@ -444,12 +447,13 @@ NumberFieldResult slider(Ui& ui, std::string_view key, const SliderProps& props)
         s.startMixed = mixed;
         s.start = s.last = mixed ? scale.min : props.value;
         // From the knob the value moves with the pointer; from elsewhere on the track it goes there first.
-        s.raw = on_knob(pressed) ? props.value : value_at(pressed);
+        s.raw = on_knob(pressed) ? scale.clamped(props.value) : value_at(pressed);
     }
     if (s.dragging) {
         const double fine = (track.held & mods::kShift) != 0 ? kFine : 1.0;
         s.raw += double(track.dragDelta.x) / travel * range * fine;
-        double to = s.raw == s.start && !s.startMixed ? s.start : scale.snapped(s.raw, scale.min);
+        const bool still = s.raw == scale.clamped(s.start) && !s.startMixed;
+        double to = still ? s.start : scale.snapped(s.raw, scale.min);
         if (track.dragCancelled) to = s.start;
         step.before = s.start;
         step.beforeMixed = s.startMixed;
@@ -683,6 +687,7 @@ VectorFieldResult vector_field(Ui& ui, std::string_view key, const VectorFieldPr
                 // At the value it started from, exactly what it was.
                 if (step.value == from[at]) to = from[other];
                 if (to != from[other]) to = scale.clamped(scale.rounded(to));
+                if (!std::isfinite(to)) to = from[other];  // the proportion left the numbers there are
                 if (to != out.values[other]) out.edited = std::uint8_t(out.edited | (1u << j));
                 out.values[other] = to;
             }

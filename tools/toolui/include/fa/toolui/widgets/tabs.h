@@ -1,6 +1,6 @@
-// Tabs (docs/design/TOOLUI_WIDGETS.md, "Tabs"): a row of them with one chosen, that closes, reorders and marks what is
-// unsaved. It shows as many as fit and lists the rest in a menu. The host keeps the list: the widget only says what the
-// user asked for.
+// Tabs (docs/design/TOOLUI_WIDGETS.md, "Tab bars"): a row of them with one chosen, that closes, reorders and marks what
+// is unsaved. It shows as many as fit and lists the rest in a menu, or behind a search field when they are many. The
+// host keeps the list: the widget only says what the user asked for.
 #pragma once
 
 #include <optional>
@@ -26,6 +26,7 @@ struct TabsProps {
     std::span<const TabItem> tabs;  // read during the call only
     std::string value;              // the key of the chosen one
     bool reorderable = false;       // a drag, or Shift and the arrows, ask for another order
+    bool detachable = false;        // a tab can be dragged out of the row: TabsResult::draggedOut
     Text tooltip;
     bool enabled = true;
     Text reason;
@@ -38,6 +39,10 @@ struct TabsResult : WidgetResult {
     std::string closeRequested;  // the key of a tab the user asked to close, "": none. It stays until it is not given
     std::string moved;           // the key of a tab to put somewhere else, "": none
     int movedTo = -1;            // its index once it has been taken out of the list and put back
+    std::string doubleClicked;   // the key of a tab pressed twice, "": none. The first press chose it
+    // The key of a tab that has just been dragged out of the row (TabsProps::detachable), "": none. Said once, with the
+    // id of its node: call Ui::start_drag(dragSource, ...) in this build to carry it elsewhere.
+    std::string draggedOut, dragSource;
 };
 
 TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props);

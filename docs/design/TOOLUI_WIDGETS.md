@@ -43,7 +43,8 @@ if (visible.changed) entity.visible = visible.checked;
 - **Off has a reason.** `enabled = false` with `reason`: the tooltip says it and so does the registry. A widget that is
   off takes no pointer press, key or text.
 - **The tooltip is text**, not a drawing: `ui.tooltip_of(node)` gives the reason when off, else `tooltip`, else the
-  whole of a text that was cut. It is on the part a pointer finds: every option of a radio group or segmented control
+  whole of a text that was cut (the text of something that takes presses, the name in a tab say, is told by that and
+  takes none of its own). It is on the part a pointer finds: every option of a radio group or segmented control
   (an option's own `tooltip` or `reason` goes first), a section's header and not its content, a form row's name, cut or
   not, a splitter's handle, and a heading or separator that has one. A cut row name with a tooltip says both, the whole
   name first.
@@ -169,7 +170,8 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
 - The slider's number is a number field beside the track, and the whole is one stop of the keyboard. It is as wide as
   the longest number the range and its decimals can write (up to a limit, past which it is cut), so the track does not
   move under a drag. A press on the track goes there, a drag from the knob moves it from where it is, and a double
-  click brings `reset` back. Mixed, it has no knob until a press or a typed value gives one.
+  click brings `reset` back. Mixed, it has no knob until a press or a typed value gives one. A track needs two ends: a
+  limit not given is 0 below and 1 above, or stands clear of the other one.
 - The vector field has 2 to 4 numbers with X, Y, Z, W before them. `linkable` adds a button; while `linked`, a change
   of one scales the others by the same factor (one at 0 takes those at 0 with it, and mixed ones stay). `edited` says
   which components were given a value, so that of a multiple selection only those are written.
@@ -188,9 +190,15 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
 - With `reorderable`, a drag shows a line where the tab would go, and Escape gives it up; Shift with the four keys moves
   it one place or to an end.
 - `unsaved` is a dot before the name, read as "Unsaved changes".
+- `doubleClicked` is the tab that was pressed twice (to pin it or give it the whole window, as the host likes).
+- With `detachable`, a tab dragged more than half the row's height out of the row is the host's: `draggedOut` names it
+  and `dragSource` is the id to start a `Ui::start_drag` from, in that build.
 - Only the tabs that fit are declared. The rest are in the menu at the end ("3 more"), and the chosen one is always on
-  screen. A tab is never narrower than about half the name column: a long name is cut, and hovering shows it.
+  screen. When more than 50 do not fit, the menu gives way to a search field over them. A tab is never narrower than
+  about half the name column: a long name is cut, and hovering shows it.
 - A row of tabs takes the width it is given, never that of its tabs.
+- A row declared from data keeps the order the user gave it while the data gives the same tabs in the same order. When
+  the chosen one leaves the data, the one now in its place is chosen, or the last, and "choose" says which.
 
 ## Feedback
 
@@ -204,7 +212,8 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
   room it is given.
 - **toast**, inside **toasts** (the stack at the bottom right): a message with an optional action. It is dismissed after
   `seconds` (6; 0: never), or by its close button or its action; `dismissed` says so once, and the host takes it off its
-  list. The time stops while the pointer or the keyboard is on it. A dialog covers the stack.
+  list. The time stops while the pointer or the keyboard is on it, and while it is hidden. A stack shows four at once;
+  the rest wait their turn without their time running. A dialog covers the stack.
 - **picture**: the view of a texture, kept in its shape over squares that show its transparency. With no view yet an
   icon stands for it. Its `name` is what is read in its place.
 

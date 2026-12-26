@@ -22,8 +22,8 @@ struct Row {
     std::string value;
     TabsProps props;
     TabsResult result;
-    std::vector<std::string> closes;
-    int changes = 0, moves = 0;
+    std::vector<std::string> closes, doubles, outs;
+    int changes = 0, moves = 0, carried = 0;
 
     explicit Row(const std::vector<std::string>& keys) {
         for (const std::string& key : keys) {
@@ -47,6 +47,12 @@ struct Row {
         value = result.value;
         changes += result.changed ? 1 : 0;
         if (!result.closeRequested.empty()) closes.push_back(result.closeRequested);
+        if (!result.doubleClicked.empty()) doubles.push_back(result.doubleClicked);
+        if (!result.draggedOut.empty()) {
+            outs.push_back(result.draggedOut);
+            ui.start_drag(result.dragSource, {.kind = "tab", .data = result.draggedOut, .label = result.draggedOut});
+            carried += ui.drag_data() ? 1 : 0;
+        }
         if (!result.moved.empty()) {
             ++moves;
             for (std::size_t i = 0; i < items.size(); ++i) {
@@ -90,6 +96,13 @@ int count_tabs(const Stage& s, const std::vector<std::string>& keys) {
     int out = 0;
     for (const std::string& key : keys) out += s.ui.find("test/t/strip/tab:" + key) ? 1 : 0;
     return out;
+}
+
+// The id, after "test/", of the only node of this role and name.
+std::string id_of(const Stage& s, Role role, const std::string& name) {
+    const std::vector<const Node*> found = s.ui.find(role, name);
+    REQUIRE_MESSAGE(found.size() == 1, "nodes named " << name << ": " << found.size());
+    return std::string(found[0]->id).substr(5);
 }
 
 }  // namespace
@@ -295,4 +308,239 @@ TEST_CASE("toolui tabs: from data they are what they are in code, and keep their
     });
     REQUIRE_FALSE(w.ui.errors().empty());
     CHECK(w.first_error().find("closable") != std::string::npos);
+}
+
+TEST_CASE("toolui tabs: a key with a slash, a percent or as long as a node's may be answers like any other") {
+    for (const std::string& key : {std::string("scenes/main.scene"), std::string("50%"), std::string(128, 'k')}) {
+        CAPTURE(key);
+        Row r({"first", key, "last"});
+        r.items[1].closable = true;
+        r.props.reorderable = true;
+        Stage s([&](Ui& ui) { r.declare(ui); });
+        settle(s);
+        CHECK_MESSAGE(s.ui.errors().empty(), s.first_error());
+        const std::string tab = id_of(s, Role::Tab, key);
+
+        // A name too long for its tab is told whole, and its text is a part of the tab all the same.
+        const Vec2 over = middle(s, tab + "/text");
+        s.ui.feed(InputEvent::move(over.x, over.y));
+        s.frame();
+        CHECK(s.ui.hot() == "test/" + tab);
+        s.click_on(tab);
+        CHECK(r.value == key);
+        s.frame();
+        s.press(UiKey::Left);
+        CHECK(r.value == "first");
+        s.press(UiKey::Right);
+        settle(s);
+        CHECK(r.value == key);
+        CHECK(s.ui.focus() == "test/" + tab);
+
+        s.press(UiKey::Delete);
+        s.click_on(tab + "/close");
+        const Vec2 at = middle(s, tab + "/text");
+        s.ui.feed(InputEvent::move(at.x, at.y));
+        s.ui.feed(InputEvent::down(at.x, at.y, 0.0, PointerButton::Middle));
+        s.ui.feed(InputEvent::up(at.x, at.y, 0.0, PointerButton::Middle));
+        s.frame();
+        CHECK(r.closes == std::vector<std::string>{key, key, key});
+
+        s.focus(tab);
+        s.press(UiKey::Right, mods::kShift);
+        CHECK(r.items[2].key == key);
+        settle(s);
+        CHECK(s.ui.focus() == "test/" + tab);
+        const fa::Rect first = s.at("t/strip/tab:first").rect;
+        const Vec2 from = middle(s, tab + "/text");
+        s.drag(from, {first.x + 4.0f, from.y});
+        CHECK(r.items[0].key == key);
+    }
+}
+
+TEST_CASE("toolui tabs: any key is chosen from the menu of the rest") {
+    std::vector<std::string> keys = numbered_keys(8);
+    const std::vector<std::string> odd = {"a/b", "50%", std::string(128, 'k'), std::string(127, 'k') + "j"};
+    keys.insert(keys.end(), odd.begin(), odd.end());
+    Row r(keys);
+    Stage s([&](Ui& ui) { r.declare(ui); });
+    s.width = 400;
+    settle(s);
+    for (const std::string& key : odd) {
+        CAPTURE(key);
+        r.value = "Tab 0";
+        settle(s);
+        s.click_on("t/more");
+        settle(s);
+        REQUIRE(registry_press(s.ui, "test/" + id_of(s, Role::MenuItem, key)).ok());
+        settle(s);
+        CHECK(r.value == key);
+        CHECK(s.at(id_of(s, Role::Tab, key)).selected);
+    }
+    CHECK_MESSAGE(s.ui.errors().empty(), s.first_error());
+}
+
+TEST_CASE("toolui tabs: the keyboard moves the chosen one out of sight and stays on it") {
+    Row r(numbered_keys(30));
+    r.props.reorderable = true;
+    Stage s([&](Ui& ui) { r.declare(ui); });
+    s.width = 500;
+    settle(s);
+    const int fit = count_tabs(s, numbered_keys(30));
+    const std::string tab = "test/t/strip/tab:Tab 0";
+    s.focus("t/strip/tab:Tab 0");
+
+    s.press(UiKey::End, mods::kShift);
+    settle(s);
+    CHECK(r.items.back().key == "Tab 0");
+    CHECK(s.has("t/strip/tab:Tab 0"));
+    CHECK(s.ui.focus() == tab);
+    s.press(UiKey::Home, mods::kShift);
+    settle(s);
+    CHECK(r.items.front().key == "Tab 0");
+    CHECK(s.ui.focus() == tab);
+    for (int i = 1; i <= fit + 2; ++i) {
+        CAPTURE(i);
+        s.press(UiKey::Right, mods::kShift);
+        settle(s);
+        CHECK(r.items[std::size_t(i)].key == "Tab 0");
+        CHECK(s.ui.focus() == tab);
+    }
+    s.press(UiKey::Right);
+    settle(s);
+    CHECK(r.value == r.items[std::size_t(fit + 3)].key);
+    CHECK(s.ui.focus() == "test/t/strip/tab:" + r.value);
+}
+
+TEST_CASE("toolui tabs: thousands that do not fit are searched for, and every one of them is reached") {
+    for (const int count : {2500, 5000}) {
+        CAPTURE(count);
+        Row r(numbered_keys(count));
+        r.items[std::size_t(count - 1)].unsaved = true;
+        Stage s([&](Ui& ui) { r.declare(ui); });
+        s.width = 1000;
+        settle(s);
+        CHECK_FALSE(s.has("t/more"));
+        CHECK(s.at("t/find").name == std::to_string(count - count_tabs(s, numbered_keys(count))) + " more");
+        const fa::Rect find = s.at("t/find").rect;
+        CHECK(find.x + find.w <= 1000.0f);
+
+        const auto look_for = [&](const std::string& name) {
+            s.click_on("t/find");
+            settle(s);
+            s.type(name);
+            settle(s);
+            s.press(UiKey::Enter);
+            settle(s);
+            CHECK(r.value == name);
+            CHECK(s.has("t/strip/tab:" + name));
+        };
+        look_for("Tab " + std::to_string(count - 1));
+        look_for("Tab 0");  // what does not fit is another list now
+        CHECK(s.ui.nodes().size() < 100);
+        CHECK_MESSAGE(s.ui.errors().empty(), s.first_error());
+    }
+}
+
+TEST_CASE("toolui tabs: a double press is told, and one dragged out of the row is the host's") {
+    Row r({"a", "b", "c"});
+    r.props.reorderable = true;
+    r.props.detachable = true;
+    Stage s([&](Ui& ui) { r.declare(ui); });
+    settle(s);
+    s.click_on("t/strip/tab:b");
+    CHECK(r.doubles.empty());
+    s.click_on("t/strip/tab:b");
+    CHECK(r.doubles == std::vector<std::string>{"b"});
+
+    // Along the row, and a little off it, it is moved.
+    const Vec2 a = middle(s, "t/strip/tab:a");
+    const fa::Rect c = s.at("t/strip/tab:c").rect;
+    s.drag(a, {c.x + c.w - 4.0f, a.y + 8.0f});
+    CHECK(r.order() == "b c a ");
+    CHECK(r.outs.empty());
+    settle(s);
+
+    const Vec2 b = middle(s, "t/strip/tab:b");
+    s.ui.feed(InputEvent::move(b.x, b.y, 10.0));
+    s.ui.feed(InputEvent::down(b.x, b.y, 10.0));
+    s.frame();
+    s.ui.feed(InputEvent::move(b.x, b.y + 200.0f, 10.0));
+    s.frame();
+    CHECK(r.outs == std::vector<std::string>{"b"});
+    CHECK(r.carried == 1);
+    s.frame();
+    REQUIRE(s.ui.drag_data() != nullptr);
+    CHECK(s.ui.drag_data()->data == "b");
+    s.ui.feed(InputEvent::move(c.x + 4.0f, b.y, 10.0));  // back over the row: it is not moved by the row any more
+    s.frame();
+    s.ui.feed(InputEvent::up(c.x + 4.0f, b.y, 10.0));
+    settle(s);
+    CHECK(r.order() == "b c a ");
+    CHECK(r.outs.size() == 1);
+    CHECK(s.ui.drag_data() == nullptr);
+
+    // One that is not moved along the row leaves it all the same.
+    r.props.reorderable = false;
+    settle(s);
+    const Vec2 only = middle(s, "t/strip/tab:c");
+    s.drag(only, {only.x, only.y + 200.0f});
+    CHECK(r.outs == std::vector<std::string>{"b", "c"});
+    CHECK(r.order() == "b c a ");
+    s.ui.feed(InputEvent::up(only.x, only.y + 200.0f));
+    settle(s);
+
+    // Without it a drag away is the row's own.
+    r.props.reorderable = true;
+    r.props.detachable = false;
+    settle(s);
+    const Vec2 from = middle(s, "t/strip/tab:b");
+    s.drag(from, {from.x, from.y + 200.0f});
+    CHECK(r.outs.size() == 2);
+}
+
+TEST_CASE("toolui tabs: from data the chosen one that leaves hands over to its neighbour, and the order stays") {
+    Json tree = Json::parse(R"({"id": "t", "kind": "tabs", "name": "Panels",
+                                "props": {"tabs": ["a", "b", "c"], "reorderable": true}})");
+    std::uint64_t revision = 1;
+    Stage s([&](Ui& ui) { build_from_data(ui, tree, KindTable::standard(), revision); });
+    settle(s);
+    std::string told;
+    const auto hear = [&] {
+        told.clear();
+        for (const UiEvent& event : s.ui.take_events())
+            if (event.event == "choose") told += event.value.dump() + " ";
+    };
+    const auto give = [&](const char* tabs) {
+        tree["props"]["tabs"] = Json::parse(tabs);
+        ++revision;
+        s.frame();  // as a host that changed its data
+        settle(s);
+        hear();
+    };
+    s.click_on("t/strip/tab:b");
+    s.press(UiKey::Left);  // chooses "a"
+    s.press(UiKey::Right, mods::kShift);
+    settle(s);
+    hear();
+    CHECK(s.at("t/strip/tab:a").rect.x > s.at("t/strip/tab:b").rect.x);
+
+    give(R"(["a", "b", "c"])");  // the same again: the user's order
+    CHECK(s.at("t/strip/tab:a").rect.x > s.at("t/strip/tab:b").rect.x);
+    CHECK(told.empty());
+
+    s.click_on("t/strip/tab:b");
+    hear();
+    give(R"(["a", "c"])");  // "b" was first in the row: "a" is there now
+    CHECK(s.at("t").value == "a");
+    CHECK(told == R"("a" )");
+    s.click_on("t/strip/tab:c");
+    hear();
+    give(R"(["a"])");
+    CHECK(s.at("t").value == "a");
+    CHECK(told == R"("a" )");
+    give("[]");
+    CHECK_MESSAGE(s.ui.errors().empty(), s.first_error());
+    CHECK_FALSE(s.has("t/strip/tab:a"));
+    give(R"(["d", "e"])");
+    CHECK(s.at("t").value == "d");
 }
