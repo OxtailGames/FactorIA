@@ -575,8 +575,8 @@ struct Builder {
 }  // namespace
 
 std::string_view prop_type_name(PropType type) {
-    constexpr std::array<std::string_view, 12> kNames{"bool",    "number",  "integer", "string", "text",     "enum",
-                                                      "space",   "choices", "options", "icon",   "shortcut", "menuItems"};
+    constexpr std::array<std::string_view, 12> kNames{"bool",  "number",  "integer", "string", "text",     "enum",
+                                                      "space", "choices", "options", "icon",   "shortcut", "menuItems"};
     return kNames[std::size_t(type)];
 }
 

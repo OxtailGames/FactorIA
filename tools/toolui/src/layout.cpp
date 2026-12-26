@@ -716,8 +716,8 @@ void Ui::lay_out() {
             const int room = side == Side::Below ? below : above;
             // It gives up what a scroll area inside it can, however deep, and never goes under its smallest.
             if (room > 0)
-                height = std::max({std::min(height, room), std::min(pass.min_height_at(i, width), screenHeight),
-                                   least(height)});
+                height = std::max(
+                    {std::min(height, room), std::min(pass.min_height_at(i, width), screenHeight), least(height)});
             x = along(ax, aw, width);
             y = side == Side::Below ? ay + ah + gapPx : ay - gapPx - height;
         } else if (side == Side::Right || side == Side::Left) {

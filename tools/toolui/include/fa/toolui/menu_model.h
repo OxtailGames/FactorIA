@@ -81,8 +81,8 @@ std::vector<std::string> sibling_keys(std::span<const Item> items, std::size_t m
 // One action of a menu tree, for a list of every command (the search field).
 struct ActionRef {
     const Item* item = nullptr;
-    std::string key;   // the sibling keys from the top, joined with "/" (a "/" or "%" in a key is written %2F, %25)
-    std::string path;  // the labels of the menus it is under, joined with " > "; "" at the top
+    std::string key;      // the sibling keys from the top, joined with "/" (a "/" or "%" in a key is written %2F, %25)
+    std::string path;     // the labels of the menus it is under, joined with " > "; "" at the top
     bool enabled = true;  // false: it, or a menu above it, is off
     std::string reason;   // why, of the top-most one that is off
 };

@@ -117,7 +117,8 @@ void dialog_end(Ui& ui, const DialogProps& props, DialogResult& result) {
     }
     if (field != kNoNode) {
         result.start = nodes[field].id;
-        if (before || std::none_of(props.buttons.begin(), props.buttons.end(), safe)) ui.set_initial_focus(result.start);
+        if (before || std::none_of(props.buttons.begin(), props.buttons.end(), safe))
+            ui.set_initial_focus(result.start);
     }
 
     Layout bar;

@@ -183,14 +183,14 @@ TEST_CASE("menus: the pointer opens a submenu by resting, and a press outside is
 // sees it).
 TEST_CASE("menus: a lazy submenu closes when the pointer goes to another item of its parent") {
     int built = 0;
-    const std::vector<menus::Item> items{
-        menus::lazy_submenu("Recent",
-                            [&] {
-                                ++built;
-                                return std::vector<menus::Item>{menus::action("alpha", [] {}),
-                                                                menus::action("beta", [] {})};
-                            }),
-        menus::action("Plain", [] {}), menus::action("Off", [] {}, false)};
+    const std::vector<menus::Item> items{menus::lazy_submenu("Recent",
+                                                             [&] {
+                                                                 ++built;
+                                                                 return std::vector<menus::Item>{
+                                                                     menus::action("alpha", [] {}),
+                                                                     menus::action("beta", [] {})};
+                                                             }),
+                                         menus::action("Plain", [] {}), menus::action("Off", [] {}, false)};
     Stage stage([&](Ui& ui) {
         PopupMenuProps props;
         props.items = items;

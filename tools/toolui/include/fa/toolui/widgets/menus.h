@@ -85,9 +85,9 @@ struct DropDownProps {
     // Of the options: give another number when they change. What is worked out from them (the rows, the answer to a
     // search) is kept until then. 0: read again at every build, for a handful of them.
     std::uint64_t revision = 0;
-    std::string value;                    // the key of the chosen one; "": none
-    bool mixed = false;                   // the things edited have different values
-    bool allowNone = false;               // "None" is one of the choices, with the value ""
+    std::string value;       // the key of the chosen one; "": none
+    bool mixed = false;      // the things edited have different values
+    bool allowNone = false;  // "None" is one of the choices, with the value ""
     Text tooltip;
     bool enabled = true;
     Text reason;

@@ -20,8 +20,8 @@ void collect_at_names(const std::vector<Item>& items, std::vector<std::string>& 
     }
 }
 
-void collect_actions(std::span<const Item> items, const std::string& key, const std::string& path,
-                     const Item* off, std::vector<ActionRef>& out, int depth) {
+void collect_actions(std::span<const Item> items, const std::string& key, const std::string& path, const Item* off,
+                     std::vector<ActionRef>& out, int depth) {
     const std::vector<std::string> keys = sibling_keys(items, items.size());
     for (std::size_t n = 0; n < items.size(); ++n) {
         const Item& i = items[n];

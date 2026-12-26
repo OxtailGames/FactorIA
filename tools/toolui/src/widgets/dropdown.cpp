@@ -76,7 +76,9 @@ ListCache& cache_of(Ui& ui, const std::string& id, std::uint64_t revision, std::
 template <class KeyOf>
 int find_row(Ui& ui, ListCache& cache, std::string_view wanted, const KeyOf& key_of) {
     const std::vector<Row>& rows = cache.rows;
-    const auto is = [&](int i) { return rows[std::size_t(i)].item >= 0 && key_of(rows[std::size_t(i)].item) == wanted; };
+    const auto is = [&](int i) {
+        return rows[std::size_t(i)].item >= 0 && key_of(rows[std::size_t(i)].item) == wanted;
+    };
     if (cache.activeRow >= 0 && cache.activeRow < int(rows.size()) && is(cache.activeRow)) return cache.activeRow;
     cache.activeRow = -1;
     for (int i = 0; i < int(rows.size()) && cache.activeRow < 0; ++i) {
@@ -886,7 +888,8 @@ void register_drop_down_kind(KindTable& table) {
     table.add(widget_kind(
         "dropDown", Role::ComboBox, false,
         {{"choices", PropType::Options, 0, 0, "", "",
-          "The options, 5,000 at most: an id, or an id with a name, a group, an icon, a tooltip or a reason it is off."},
+          "The options, 5,000 at most: an id, or an id with a name, a group, an icon, a tooltip or a reason it is "
+          "off."},
          {"value", PropType::String, 0, 0, "", "\"\"", "The id of the chosen one."},
          {"mixed", PropType::Bool, 0, 0, "", "false", "The things edited have different values."},
          {"allowNone", PropType::Bool, 0, 0, "", "false", "\"None\" is one of the choices."}},
