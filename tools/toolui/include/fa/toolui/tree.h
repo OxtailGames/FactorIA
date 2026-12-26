@@ -20,6 +20,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/render/text_layout.h"
+#include "fa/toolui/canvas.h"
 #include "fa/toolui/decor.h"
 #include "fa/toolui/draw_list.h"
 #include "fa/toolui/input.h"
@@ -118,6 +119,8 @@ struct NodeDesc {
     std::optional<Overlay> overlay;
     Interaction input;      // what it does with the pointer and the keyboard
     bool fromData = false;  // what happens to it also comes out as Ui::take_events() (build_from_data sets it)
+    // What it draws by itself, over its shape. end() asks for one more build when the node got another size than it.
+    std::shared_ptr<const Canvas> canvas;
 };
 
 // A node of the last build, in the order of the declarations (a parent before its children).
@@ -152,6 +155,7 @@ struct Node {
     Vec2 scroll;                                             // and how far it is scrolled
     std::shared_ptr<const render::UiTextLayout> textLayout;  // the text at the width it got
     float textShift = 0.0f;                                  // pixels a text with a caret is moved left to show it
+    std::shared_ptr<const Canvas> canvas;                    // NodeDesc::canvas
 
     NodeIndex parent = kNoNode, firstChild = kNoNode, nextSibling = kNoNode;
     int depth = 0;
@@ -198,6 +202,15 @@ public:
 
     // The font of the texts; the embedded one until set.
     void set_font(const render::UiFont& font) { font_ = font; }
+    const render::UiFont& font() const { return font_; }
+    // The font of code (every character as wide as the others); the font of the texts until set.
+    void set_mono_font(const render::UiFont& font) { mono_ = font; }
+    const render::UiFont& mono_font() const { return mono_ ? *mono_ : font_; }
+    // A text laid out as the tree lays its own, and kept with them: what a widget that draws by itself shapes with.
+    std::shared_ptr<const render::UiTextLayout> shape(std::string_view utf8, const render::UiTextStyle& style,
+                                                      const render::UiTextBox& box = {}) {
+        return cache_.layout(utf8, style, box);
+    }
 
     // ---- A build ------------------------------------------------------------------------------------------------------
     // Forgets the nodes of the last build (their state stays) and opens the window: a column the size of `frame`.
@@ -461,6 +474,7 @@ private:
     std::string window_;
     const Strings& strings_;
     render::UiFont font_;
+    std::optional<render::UiFont> mono_;
     render::UiTextCache cache_;
     Theme theme_;
     DrawSize frame_;

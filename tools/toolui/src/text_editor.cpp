@@ -400,7 +400,7 @@ void TextEditor::go_to_line(std::size_t line, std::size_t column) {
 }
 
 std::optional<std::pair<std::size_t, std::size_t>> TextEditor::matching_bracket(
-    std::size_t at, const std::function<bool(std::size_t)>& skip) const {
+    std::size_t at, const std::function<bool(std::size_t)>& skip, std::size_t limit) const {
     const std::string& pairs = language.brackets;
     const auto bracket_at = [&](std::size_t p) -> std::size_t {
         if (p >= buffer_.size()) return std::string::npos;
@@ -421,7 +421,7 @@ std::optional<std::pair<std::size_t, std::size_t>> TextEditor::matching_bracket(
     std::size_t start = buffer_.line_start(line);
     std::string_view text = buffer_.line(line);
     std::size_t in = at - start, seen = 0, depth = 0;
-    while (seen++ < kMaxBracketScan) {
+    while (seen++ < limit) {
         if (forward) {
             if (++in >= text.size()) {
                 if (++line >= buffer_.line_count()) break;

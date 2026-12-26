@@ -29,5 +29,6 @@ void register_lists_kinds(KindTable& table);
 void register_menus_kinds(KindTable& table);
 void register_tabs_kinds(KindTable& table);
 void register_feedback_kinds(KindTable& table);
+void register_text_kinds(KindTable& table);
 
 }  // namespace fa::toolui

@@ -238,6 +238,35 @@ struct Painter {
         if (clipped) list.pop_clip();
     }
 
+    void canvas(const Node& node, const Node& own) {
+        if (!node.canvas) return;
+        const Canvas& c = *node.canvas;
+        const Vec2 at{node.rect.x, node.rect.y};
+        list.push_clip(node.rect);
+        const auto box = [&](const CanvasBox& b) {
+            const Rect r{at.x + b.rect.x, at.y + b.rect.y, b.rect.w, b.rect.h};
+            if (b.radius > 0.0f)
+                list.rounded_rect(r, Radii(b.radius), b.color);
+            else
+                list.rect(r, b.color);
+        };
+        for (const CanvasBox& b : c.under) box(b);
+        for (const CanvasText& t : c.texts) {
+            if (!t.layout) continue;
+            const bool clipped = t.clip.w > 0.0f;
+            if (clipped) list.push_clip({at.x + t.clip.x, at.y + t.clip.y, t.clip.w, t.clip.h});
+            scratch.clear();
+            glyphs.add(*t.layout, at.x + t.at.x, at.y + t.at.y, t.color.to_rgba8(), scratch,
+                       t.spans.empty() ? nullptr : &t.spans);
+            list.glyphs(std::span<const render::UiGlyphQuad>(scratch), [&](int page) { return glyphs.view(page); });
+            if (clipped) list.pop_clip();
+        }
+        for (const CanvasBox& b : c.over) box(b);
+        if (own.enabled && own.focused && ui.caret_visible())
+            for (const CanvasBox& b : c.carets) box(b);
+        list.pop_clip();
+    }
+
     // The ring of the widget a part belongs to, drawn while the keyboard is on it.
     void ring(const Node& node, const Node& own) {
         if (!node.decor.ring || !own.focused || !own.focusVisible) return;
@@ -286,6 +315,7 @@ struct Painter {
             icons.draw(list, *n.decor.icon, centred(n.rect, size, size), int(size), color(ink(n, own)));
         }
         text(n, own);
+        canvas(n, own);
         ring(n, own);
         list.pop_clip();
     }

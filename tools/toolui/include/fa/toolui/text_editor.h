@@ -119,9 +119,10 @@ public:
     std::size_t snap(std::size_t at) const;  // the caret place at or before `at`
 
     // The bracket at `at` or just before it and its partner, in that order. `skip` says which places do not count (in a
-    // string or a comment).
-    std::optional<std::pair<std::size_t, std::size_t>> matching_bracket(
-        std::size_t at, const std::function<bool(std::size_t)>& skip = {}) const;
+    // string or a comment). At most `limit` places are looked at.
+    std::optional<std::pair<std::size_t, std::size_t>> matching_bracket(std::size_t at,
+                                                                        const std::function<bool(std::size_t)>& skip = {},
+                                                                        std::size_t limit = kMaxBracketScan) const;
 
     // ---- Editing: false when nothing changed (read only, nothing there, no room) -----------------------------------
     std::string selected_text() const;  // every selection, one line end between two
