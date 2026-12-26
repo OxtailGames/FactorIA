@@ -10,6 +10,13 @@
 
 namespace toolui_demo {
 
+std::uint64_t gpu_bytes() {
+    static id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    return device.currentAllocatedSize;
+}
+
+int system_windows() { return int(NSApp.windows.count); }
+
 void allow_capture() {
     // The layers are made framebuffer-only (drawables can only be render targets); a blit needs them readable. Drawables
     // made from now on are.

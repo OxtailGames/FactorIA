@@ -31,6 +31,7 @@
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
+#include <malloc/malloc.h>
 #endif
 
 namespace {
@@ -47,6 +48,17 @@ std::uint64_t footprint() {
         return info.phys_footprint;
 #endif
     return 0;
+}
+
+// The bytes in use in every malloc zone of the process; 0 where the program does not know how to ask.
+std::uint64_t heap_bytes() {
+#if defined(__APPLE__)
+    malloc_statistics_t stats{};
+    malloc_zone_statistics(nullptr, &stats);
+    return stats.size_in_use;
+#else
+    return 0;
+#endif
 }
 
 double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -87,7 +99,7 @@ struct Demo {
     int step = 0;
     double since = 0.0, started = 0.0;
     int mainFrames = 0, otherFrames = 0, framesAt = 0, othersAt = 0;
-    std::uint64_t bytesAt = 0, bytesMoving = 0, firstCycle = 0;
+    std::uint64_t bytesAt = 0, bytesMoving = 0, firstCycle = 0, gpuAt = 0, heapAt = 0;
     int cycles = 0;
     bool asked = false;
 
@@ -260,6 +272,9 @@ struct Demo {
                 if (held < 4.0) return;  // the program's own memory has settled
                 std::printf("before any window: footprint %.1f MB\n", double(footprint()) / (1024.0 * 1024.0));
                 bytesAt = footprint();
+                gpuAt = toolui_demo::gpu_bytes();
+                heapAt = heap_bytes();
+                counters();
                 windows->float_out("console", "", 0);
                 return next();
             case 1:
@@ -325,6 +340,7 @@ struct Demo {
                 if (!windows->panes().empty()) return stop(1, "a window stayed open");
                 std::printf("five more times: footprint %+.1f MB since the first of them\n",
                             (double(footprint()) - double(firstCycle)) / (1024.0 * 1024.0));
+                counters();
                 windows->float_out("console", "", 0);
                 return next();
             case 9:
@@ -340,12 +356,22 @@ struct Demo {
         std::printf("%s: %.1f MB of surfaces, footprint %+.1f MB\n", when,
                     double(others->surface_bytes(*windows)) / megabyte,
                     (double(footprint()) - double(before)) / megabyte);
+        counters();
         for (const std::unique_ptr<ToolPane>& pane : windows->panes()) {
             const ToolWindowState state = pane->window->state();
             std::printf("  window %u \"%s\": %dx%d pixels at %.2f, %s\n", pane->id, pane->title.c_str(),
                         state.framebufferWidth, state.framebufferHeight, double(state.scale),
                         state.covered ? "covered" : "on screen");
         }
+    }
+
+    // What holds the footprint, as far as the program can count it.
+    void counters() {
+        const double megabyte = 1024.0 * 1024.0;
+        std::printf("  Metal %+.1f MB (%.1f), heap %+.1f MB, windows the system lists %d, ids the main Ui holds %zu\n",
+                    (double(toolui_demo::gpu_bytes()) - double(gpuAt)) / megabyte,
+                    double(toolui_demo::gpu_bytes()) / megabyte, (double(heap_bytes()) - double(heapAt)) / megabyte,
+                    toolui_demo::system_windows(), main.retained());
     }
 
     void cleanup() {
