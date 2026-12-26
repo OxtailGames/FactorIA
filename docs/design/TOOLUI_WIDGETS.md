@@ -199,6 +199,11 @@ and `moved` with `movedTo` the tab to put somewhere else: its index once taken o
 - `doubleClicked` is the tab that was pressed twice (to pin it or give it the whole window, as the host likes).
 - With `detachable`, a tab dragged more than half the row's height out of the row is the host's: `draggedOut` names it
   and `dragSource` is the id to start a `Ui::start_drag` from, in that build.
+- With `menu`, the right button, Shift+F10 or the menu key on a tab is told in `menuAsked`, with `menuTarget`, the
+  id of its node: keep it and give it to `context_menu`. `places` lists the tabs on screen with their key, id and
+  rectangle (that of the last build).
+- With a `tabScope`, the ids are `<tabScope>/tab:<key>` instead of under the strip, so a tab moved to another row of the
+  same scope keeps the keyboard.
 - Only the tabs that fit are declared. The rest are in the menu at the end ("3 more"), and the chosen one is always on
   screen. When more than 50 do not fit, the menu gives way to a search field over them. A tab is never narrower than
   about half the name column: a long name is cut, and hovering shows it.
@@ -483,13 +488,15 @@ Two to four numbers in a row.
 
 ### `tabs`
 
-A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}.
+A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}, a double press with {"doubleClick": id}, a menu or a drag out with {"menu" or "dragOut": id, "source": the tab's node}.
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
 | `tabs` | tabs | none | The tabs: an id each, or {"id", "name", "icon", "tooltip", "closable", "unsaved"}. |
 | `value` | string | none | The id of the chosen one; the first when not given. |
 | `reorderable` | bool | `false` | A drag or Shift and the arrows move them. |
+| `detachable` | bool | `false` | A tab dragged out of the row is told with "dragOut". |
+| `menu` | bool | `false` | A right click, Shift+F10 or the menu key on a tab is told with "menu". |
 
 ### `progress`
 

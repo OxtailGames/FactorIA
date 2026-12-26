@@ -27,11 +27,20 @@ struct TabsProps {
     std::string value;              // the key of the chosen one
     bool reorderable = false;       // a drag, or Shift and the arrows, ask for another order
     bool detachable = false;        // a tab can be dragged out of the row: TabsResult::draggedOut
+    bool menu = false;              // a tab has a context menu: TabsResult::menuAsked
+    // The ids of the tabs are "<tabScope>/tab:<key>" instead of under the strip, so that a tab that another tabs widget
+    // of the same scope shows afterwards keeps the keyboard. "": under the strip. Read during the call only.
+    std::string_view tabScope{};
     Text tooltip;
     bool enabled = true;
     Text reason;
     bool shown = true;
     Layout layout;  // as wide as what holds it unless a width is given
+};
+
+struct TabPlace {
+    std::string key, id;  // of the tab, and of its node
+    Rect rect;            // pixels, as the last build laid it out; empty the first time it is shown
 };
 
 struct TabsResult : WidgetResult {
@@ -43,6 +52,10 @@ struct TabsResult : WidgetResult {
     // The key of a tab that has just been dragged out of the row (TabsProps::detachable), "": none. Said once, with the
     // id of its node: call Ui::start_drag(dragSource, ...) in this build to carry it elsewhere.
     std::string draggedOut, dragSource;
+    // The key of a tab whose menu was asked for (TabsProps::menu: the right button, Shift+F10, the menu key), "": none.
+    // Said once. menuTarget is the id of its node: give it to context_menu() in this build and while the menu is open.
+    std::string menuAsked, menuTarget;
+    std::span<const TabPlace> places;  // the tabs on screen, in their order; good until the next build of the widget
 };
 
 TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props);
