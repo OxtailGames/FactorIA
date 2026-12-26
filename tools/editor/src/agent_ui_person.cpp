@@ -51,6 +51,10 @@ constexpr Rule kRules[] = {
     {"editor/playbar/**", nullptr},
     {"editor/status/**", nullptr},
     {"editor/interface**", nullptr, kAnywhere},
+    {"editor/panelsList/**", nullptr},
+    {"editor/panelsList/reset", "it replaces the person's arrangement of the panels"},
+    {"editor/dock/panel/viewport/viewHeader/**", nullptr},
+    {"editor/dock/panel/viewport/viewHeader/view.menu/list/onDemand", nullptr, kAnywhere},
 
     // The menus' items, one by one: a new one is nobody's until it is here.
     {"menu:ai", nullptr},

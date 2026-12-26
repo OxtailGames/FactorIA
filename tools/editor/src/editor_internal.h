@@ -2930,6 +2930,18 @@ public:
     // Both record a panel's widget by name, for the autotest and for editor.ui.* while a call is in flight.
     void at_track(const std::string& name, bool enabled = true);
     void at_track_number(const std::string& name, bool enabled = true);  // of a group that takes a typed number
+    // Starts a measure of a still window (sections AU and FR): after half a second to settle, `seconds` pass on a clock;
+    // the script goes on once no work on another thread is left, and atFramesDrawn_ - still->frames are the frames of
+    // those seconds.
+    struct AtStill {
+        std::uint64_t frames = 0;
+        std::atomic<bool> held{false};
+        std::thread timer;
+        ~AtStill() {
+            if (timer.joinable()) timer.join();
+        }
+    };
+    void at_hold(const std::shared_ptr<AtStill>& still, double seconds);
     void at_track_at(const std::string& name, Vec2 centre,
                      bool enabled = true);    // a point inside the last item (a part of it)
     Vec2 at_widget(const std::string& name);  // centre of a widget drawn in the last frames (fails the test otherwise)
@@ -3085,6 +3097,7 @@ public:
     size_t atUndoBeforeAi_ = 0;
     bool atWaitAi_ = false;
     bool atOnDemand_ = false;  // the autotest draws every turn, except in its section about drawing on demand
+    bool atWatch_ = false;     // the next project the autotest opens watches its files, as a window a person opens does
     std::vector<ai::ProviderStatus> atSavedStatus_;
     std::string atQFake_, atQArgv_;  // section Q: the fake Claude Code and the file it records its argv and stdin in
     std::optional<ai::AiConfig>

@@ -616,6 +616,9 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     CHECK(agent_node_access("editor/status/ask.results/ask", {}, false, false).person);
     CHECK(agent_node_access("editor/status/ask.results/a:editor.quit", {}, false, false).person);
     CHECK_FALSE(agent_node_access("editor/status/ask.results/o:scenes/main", {}, false, false).person);
+    CHECK_FALSE(agent_node_access("editor/panelsList/find.results/rows/o:ai/mark", {}, true, false).person);
+    CHECK_FALSE(agent_node_access("editor/dock/panel/viewport/viewHeader/view", {}, true, false).person);
+    CHECK(agent_node_access("editor/panelsList/reset", {}, true, false).person);
     CHECK(agent_node_access("editor/popup/thing", {}, true, false).person);  // a button nobody classified
     CHECK_FALSE(agent_node_access("editor/popup/field", {}, false, false).person);
     CHECK(agent_node_access("editor/toolbar/x", {}, true, true).person);  // painted as dangerous

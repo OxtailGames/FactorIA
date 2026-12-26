@@ -1055,7 +1055,8 @@ void register_agent_ui_commands(CommandRegistry& registry, AgentUi* ui) {
             "button":{"type":"string","enum":["primary","menu"],"description":"\"menu\": the context menu."},
             "times":{"type":"integer","description":"2 for a double click."}}})");
     add("editor.ui.type", false, "Type text into a field of the editor.",
-        "Gives the field the keyboard with a click when it has not got it, then types. \"\\n\" is the Enter key "
+        "Only what takes text or a number is typed into (editor.ui.list: takesText, or the action \"type\"). Gives "
+        "it the keyboard with a click when it has not got it, then types. \"\\n\" is the Enter key "
         "(refused while a dialog is open and where it would send a message to an AI). Secrets are never typed. "
         "Example: editor.ui.type {\"id\":\"ask:field\",\"text\":\"save\",\"clear\":true}.",
         R"({"type":"object","required":["id"],"properties":{

@@ -160,6 +160,28 @@ void Editor::at_track(const std::string& name, bool enabled) {
     agent_record(name, Vec2{a.x, a.y}, Vec2{b.x, b.y}, enabled, atWidgetShown_[name]);
 }
 
+namespace {
+constexpr int kSettleMs = 500;  // what woke the loop last has drawn its frames by then
+}
+
+void Editor::at_hold(const std::shared_ptr<AtStill>& still, double seconds) {
+    if (still->timer.joinable()) still->timer.join();
+    still->frames = atFramesDrawn_;
+    still->held = false;
+    const auto from = std::chrono::steady_clock::now() + std::chrono::milliseconds(kSettleMs);
+    still->timer = std::thread([s = still.get(), seconds] {  // `still` joins it before it goes
+        std::this_thread::sleep_for(std::chrono::milliseconds(kSettleMs) + std::chrono::duration<double>(seconds));
+        s->held = true;
+        app_wake("autotest");
+    });
+    atWaitCount_ = 0;
+    atWaitUntil_ = [this, still, from] {  // and for the work on other threads, which draws while it runs
+        if (std::chrono::steady_clock::now() < from) still->frames = atFramesDrawn_;  // the last wake's frames
+        const jobs::Info pool = jobs::info();
+        return still->held.load() && !running_job() && pool.pending == 0 && pool.mainTasksQueued == 0;
+    };
+}
+
 void Editor::at_track_number(const std::string& name, bool enabled) {
     at_track(name, enabled);
     agent_record_number();

@@ -860,7 +860,7 @@ bool Editor::boot(const std::string& dirIn) {
         cfg.hotReloadAssets = true;  // but materials, snippets and textures edited on disk show right away
         cfg.audioDevice = !autotest_;
         cfg.audioIdleCloseSeconds = 5.0;  // the device is open while something sounds or plays, not while editing
-        if (autotest_) cfg.fileWatcher = false;  // the look inside the frame: a run's steps do not depend on a thread
+        if (autotest_) cfg.fileWatcher = atWatch_;  // off: a run's steps do not depend on a thread (at_hold)
         if (!autotest_) {  // playing in the editor is playing: the player's real date (the autotest keeps the fixed one)
             const CalendarDate today = local_calendar_date();
             cfg.date = today.iso_datetime();
