@@ -79,7 +79,7 @@ Graphics presets turn it off on `low` and cap `ssgiQuality` at `low` on `medium`
   picture on every run. A cut, a resize, a scene load or a floating-origin shift starts over; each camera and each eye of a headset
   has its own history.
 
-### Cost and limits
+### Cost and limits of `ssgi`
 
 Per camera, counted by `render.frame_graph` and timed by `render.stats` (`<camera>/ssgi-trace`, `ssgi-temporal`, `ssgi-blur-h`,
 `ssgi-blur-v`, `ssgi-upsample`, after a `game-opaque` pass), with the `prepass`, the `gbuffer` pass and the velocity image the
