@@ -380,7 +380,8 @@ struct VsmWarnings {
     int id;
     VsmWarnings()
         : id(add_log_sink([c = shared](const LogEntry& e) {
-              if (e.level < LogLevel::Warn || e.message.find("\"virtual\" is not available") == std::string::npos) return;
+              if (e.level < LogLevel::Warn || e.message.find("\"virtual\" is not available") == std::string::npos)
+                  return;
               std::lock_guard<std::mutex> lk(c->mu);
               ++c->n;
           })) {}
@@ -592,7 +593,8 @@ TEST_CASE("virtual shadows: a change of mesh or of a cut-out's threshold redraws
     for (int py = 0; py < 16; ++py)
         for (int px = 0; px < 8; ++px) leaf.rgba[std::size_t(py * 16 + px) * 4 + 3] = 153;
     const std::vector<std::uint8_t> leafPng = encode_png(leaf);
-    REQUIRE(fs::write_bytes(fs::path_to_utf8(g.projectDir / "assets/vsm_leaf.png"), leafPng.data(), leafPng.size()).ok());
+    REQUIRE(
+        fs::write_bytes(fs::path_to_utf8(g.projectDir / "assets/vsm_leaf.png"), leafPng.data(), leafPng.size()).ok());
     const Entity card = make(y.w, "card", {0, 2, 0});
     auto& s = y.w.add<Sprite>(card);
     s.texture = "assets/vsm_leaf.png";

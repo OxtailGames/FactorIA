@@ -218,7 +218,8 @@ bool metal_out_of_line(std::string_view source, std::string_view function, std::
         const std::size_t line = source.find('\n', at);
         if (line == std::string_view::npos) break;
         const std::size_t end = source.find('\n', line + 1);
-        const std::string_view declaration = source.substr(line + 1, end == std::string_view::npos ? end : end - line - 1);
+        const std::string_view declaration =
+            source.substr(line + 1, end == std::string_view::npos ? end : end - line - 1);
         const std::size_t name = declaration.find(head);
         if (name == std::string_view::npos || declaration.find('(') != name + head.size() - 1) continue;
         out = std::string(source.substr(0, at));
@@ -306,7 +307,7 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
     } else if (backend == gpu::Backend::Metal && desc.fragmentFunc.source) {
         gpu::ShaderDesc copy = desc;
         std::string fragment;
-        const bool changed = metal_out_of_line(desc.fragmentFunc.source, "fa_shadow_sun", fragment);
+        const bool changed = metal_out_of_line(desc.fragmentFunc.source, "fa_vsm_page_at", fragment);
         if (changed) copy.fragmentFunc.source = fragment.c_str();
         shader = make(changed ? &copy : nullptr);  // the backend compiles the text during this call
     } else {

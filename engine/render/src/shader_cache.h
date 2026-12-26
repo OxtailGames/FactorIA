@@ -55,7 +55,8 @@ using StageCompiler =
 // Metal: `source` with `function` kept out of line, in `out`; false (and `out` untouched) when the text does not define it the way
 // SPIRV-Cross writes a function (`static inline __attribute__((always_inline))` on the line before). The generated shaders force
 // every function into main0, and Apple's GPU compiler stops while it emits the code of some lit programs that hold both kinds of
-// sun shadow that way; with fa_shadow_sun as a call they all build (make_shader_via does it for every Metal program).
+// sun shadow that way; with fa_vsm_page_at (the lookup of a page) as a call they all build, and the cascades stay inlined
+// (make_shader_via does it for every Metal program).
 bool metal_out_of_line(std::string_view source, std::string_view function, std::string& out);
 
 // The bytecode of one stage through the cache: a Hit returns the cached bytes; a Miss, Stale or Damaged file compiles with

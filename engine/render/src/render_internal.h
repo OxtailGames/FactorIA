@@ -2740,8 +2740,8 @@ public:
     // the sokol frame here, outside any pass, so the pool stays bounded without rewriting a bound buffer.
     void begin_frame() {
         if ((++pipelineTick_ & 15u) == 0 && pipelines_.size() > pipelineCap_) sweep_pipelines();
-        const bool full = transientUsed_ >= 16 || lightImagesUsed_ >= 16 || paletteImagesUsed_ >= 16 ||
-                          keptImagesUsed_ >= 16;
+        const bool full =
+            transientUsed_ >= 16 || lightImagesUsed_ >= 16 || paletteImagesUsed_ >= 16 || keptImagesUsed_ >= 16;
         if (!committed_ && full) commit_frame();
         if (committed_ || full) {
             // The light images the views of the last 256 restarts did not need (a view that had 4K of lights once) are freed.

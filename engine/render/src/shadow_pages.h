@@ -89,9 +89,9 @@ struct ShadowPage {
     ShadowPageKey key;
     std::uint64_t asked = 0;    // the frame it was asked for last
     std::uint64_t drawnAt = 0;  // the frame its picture was drawn in
-    bool used = false;        // the slot holds a page
-    bool drawn = false;       // ... whose picture is in the atlas (the table only points at drawn ones)
-    bool dirty = false;       // ... and is not the current one any more (or never was)
+    bool used = false;          // the slot holds a page
+    bool drawn = false;         // ... whose picture is in the atlas (the table only points at drawn ones)
+    bool dirty = false;         // ... and is not the current one any more (or never was)
 };
 
 // The physical slots. No allocation after reset() while the same pages are asked for.

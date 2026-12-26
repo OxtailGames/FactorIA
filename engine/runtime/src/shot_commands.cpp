@@ -2222,7 +2222,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"render.debug_view",
          "Show the depth or the normals of the depth and normal prepass, the ambient occlusion, the cascades of the "
-         "sun's shadow, the pages of its virtual shadow map, the occlusion culling, the overdraw, the shading cost or the texel density, instead of the "
+         "sun's shadow, the pages of its virtual shadow map, the occlusion culling, the overdraw, the shading cost or "
+         "the texel density, instead of the "
          "game "
          "picture, or report which view is on.",
          "A way to look at the data the depth-based post effects (ssao, depth of field, fog...) read: `depth` paints "
@@ -2234,7 +2235,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "PostProcess ssao settings or, when it has none, the defaults; `cascades` tints every mesh by the cascade of "
          "the directional light's shadow it falls in (red, green, blue, yellow for the first to the fourth, grey past "
          "the last or with no shadow); `shadowPages` (SceneSettings.shadowMethod \"virtual\") tints every mesh by the "
-         "level of the page its sun shadow is read from, brighter where this picture drew the page; `none` shows the game "
+         "level of the page its sun shadow is read from, brighter where this picture drew the page; `none` shows the "
+         "game "
          "again. It is a look at the data for a person or an AI checking a scene, not an effect: it is not saved and a "
          "game does not set it. Without `view` it only reports the current one. Result: {view, previous}, plus "
          "`counts` "
@@ -2277,7 +2279,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "at start. `depth`, `normals` and `ao` change the picture only on a frame "
          "that draws the prepass (a post effect that reads the depth is on, see docs/RENDERING.md, \"Depth and "
          "normals\"; `cascades` needs only a directional light with castShadows). Errors: `invalid_arguments` for a "
-         "`view` that is not none, depth, normals, ao, cascades, shadowPages, occlusion, motionVectors, albedo, material, "
+         "`view` that is not none, depth, normals, ao, cascades, shadowPages, occlusion, motionVectors, albedo, "
+         "material, "
          "overdraw, cost or uvDensity (with a "
          "did-you-mean); "
          "`unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.",

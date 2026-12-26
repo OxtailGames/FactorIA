@@ -153,7 +153,8 @@ bool fa_shadow_cascade_at(int ci, vec3 world, vec3 n, vec3 l, out vec2 uv, out v
 // + 8192 in the debug view when this picture drew it. vsm.glsl chooses the levels it marks in the same way.
 vec4 fa_vsm_texel(int i) { return fa_light_texel(int(fa_shadow_lcfg.y + 0.5) - 1 + i); }
 
-// The page of `level` that holds a position: false when that level has no page drawn there.
+// The page of `level` that holds a position: false when that level has no page drawn there. (Apple's GPU compiler needs this
+// function kept out of main0: metal_out_of_line, shader_cache.h.)
 bool fa_vsm_page_at(int level, vec3 world, vec3 n, vec3 l, out vec2 uv, out vec4 rect, out vec4 z) {
     uv = vec2(0.0);
     rect = vec4(0.0);
@@ -294,8 +295,7 @@ float fa_shadow_sun(vec3 world, vec3 n, vec3 l) {
     int found = -1;
     float found_fresh = 0.0;
     // One loop with a bound read from the data and ONE call of fa_shadow_filter for both kinds of map: D3D's compiler inlines each
-    // call and unrolls a loop of a constant count, so a second call would compile the filter once more. (Apple's GPU compiler
-    // needs this function kept out of main0: metal_out_of_line, shader_cache.h.)
+    // call and unrolls a loop of a constant count, so a second call would compile the filter once more.
     for (int i = 0; i < tries; i++) {
         if (m >= end) { break; }
         vec2 uv = vec2(0.0);

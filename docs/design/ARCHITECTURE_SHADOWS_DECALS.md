@@ -225,7 +225,8 @@ toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shad
 - **One filter call, and a real call on Metal.** `fa_shadow_sun` reads cascades and pages in one loop with one
   `fa_shadow_filter` call (D3D inlines every call). SPIRV-Cross forces every function into `main0`, and Apple's GPU compiler
   then stops while it emits some lit programs that hold both paths (`METAL_CREATE_RPS_FAILED`, an interrupted connection to
-  the compiler service), so `make_shader_via` keeps `fa_shadow_sun` out of line in the Metal text (`metal_out_of_line`,
-  `shader_cache.h`; custom materials go through it too). A change to the sun's lookup that renames that function must keep
-  the name there.
+  the compiler service), so `make_shader_via` keeps the lookup of a page, `fa_vsm_page_at`, out of line in the Metal text
+  (`metal_out_of_line`, `shader_cache.h`; custom materials go through it too). The cascades stay inlined, so a scene without
+  pages costs what it did (keeping all of `fa_shadow_sun` out of line cost it over 2 ms a frame here). A change that renames
+  `fa_vsm_page_at` must keep the name there.
 

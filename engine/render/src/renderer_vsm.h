@@ -39,10 +39,10 @@ struct VsmView {
     std::string name;
     std::uint32_t id = 0;  // in the key of its pages: never given twice
     std::uint64_t lastUsed = 0;
-    PageDepthRange depth;                // of its own casters
+    PageDepthRange depth;  // of its own casters
     std::uint32_t depthBasis = 0;
-    int coarsePages = 0;                 // how many pages of the coarsest level it asked for, kept for it next frame
-    DVec3 lastPos{};                     // where its camera was, absolute, and where it looked: to tell a cut
+    int coarsePages = 0;  // how many pages of the coarsest level it asked for, kept for it next frame
+    DVec3 lastPos{};      // where its camera was, absolute, and where it looked: to tell a cut
     Vec3 lastForward{};
     PageWindows windows{};
     PageWindows markWindows{};  // the windows the marks in the buffer were made with
