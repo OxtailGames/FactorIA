@@ -92,7 +92,7 @@ void plane(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
                 fin = found(parts, {Kind::Fin});
     const float span = wing.any && wing.size().x > 0.3f * dims.x ? wing.size().x : dims.x;
     const float k = span / preset.size.x;
-    const float m = static_cast<float>(mass ? *mass : clamp(preset.mass * double(k) * k * k, 0.05, 1e6));
+    const float m = static_cast<float>(mass ? *mass : std::clamp(preset.mass * double(k) * k * k, 0.05, 1e6));
     out.mass = round3(m);
     const float area = preset.wingArea * k * k, chord = area / span;
     const float cruise = preset.cruise * clamp(std::sqrt(m / preset.mass) / k, 0.3f, 3.0f);
@@ -250,7 +250,7 @@ void helicopter(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::ve
                 std::optional<double> mass) {
     const Vec3 dims = hi - lo, middle = (lo + hi) * 0.5f;
     const float k = dims.z / preset.size.z;
-    const float m = static_cast<float>(mass ? *mass : clamp(preset.mass * double(k) * k * k, 0.05, 1e6));
+    const float m = static_cast<float>(mass ? *mass : std::clamp(preset.mass * double(k) * k * k, 0.05, 1e6));
     out.mass = round3(m);
     const float heavy = m / preset.mass;
     const Found main = found(parts, {Kind::Rotor}), tail = found(parts, {Kind::TailRotor}),
@@ -305,7 +305,7 @@ void drone(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
            std::optional<double> mass) {
     const Vec3 dims = hi - lo, middle = (lo + hi) * 0.5f;
     const float k = dims.x / preset.size.x;
-    const float m = static_cast<float>(mass ? *mass : clamp(preset.mass * double(k) * k * k, 0.05, 1e6));
+    const float m = static_cast<float>(mass ? *mass : std::clamp(preset.mass * double(k) * k * k, 0.05, 1e6));
     out.mass = round3(m);
     out.colliderCentre = middle;
     out.colliderSize = dims;
