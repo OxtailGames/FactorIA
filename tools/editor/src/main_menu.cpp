@@ -19,11 +19,6 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         i.tooltip = std::move(tip);
         return i;
     };
-    auto toggle = [](const char* label, bool& flag) {
-        Item i = menu::action(label, [&flag] { flag = !flag; });
-        i.checked = flag;
-        return i;
-    };
     auto doc_item = [this](const char* label, const char* doc, const char* title) {
         return menu::action(label, [this, doc, title] {
             auto d = read_doc(doc);
@@ -119,6 +114,11 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     file.push_back(
         with(menu::action("Set Up This Computer...", [this] { open_setup_window(); }), "menu:setup",
              "Install what an export needs: the Android build tools, the players of other platforms, CMake, Xcode"));
+    Item interfaceItem = menu::action("Interface Settings...", [this] { open_interface_settings(); }, have);
+    if (!native) interfaceItem.shortcut = "Ctrl+,";  // on macOS the app menu's Settings... has Cmd+,
+    file.push_back(with(std::move(interfaceItem), "menu:interface-settings",
+                        "The editor itself: dark or light, the size of its text and buttons, names beside the icons, "
+                        "motion, and what Play does"));
     if (!native) {  // on macOS Quit is in the app menu
         file.push_back(menu::separator());
         file.push_back(menu::action("Quit", [] { sapp_request_quit(); }));
@@ -169,188 +169,6 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "menu:revert-ai",
              "Puts the project's files and the open scene back as they were before the last run of the AI Assistant in "
              "this chat."));
-
-    // ---- View
-    std::vector<Item> view;
-    view.push_back(toggle("Viewport", showViewport_));
-    view.push_back(with(toggle("Hierarchy", showHierarchy_), "menu:hierarchy"));
-    view.push_back(with(toggle("Inspector", showInspector_), "menu:inspector"));
-    view.push_back(toggle("Console", showConsole_));
-    view.push_back(with(toggle("Project", showProject_), "menu:project",
-                        "The project's files: filter, search, drag onto the Inspector or the Viewport, open scenes"));
-    view.push_back(toggle("AI Assistant", showAi_));
-    view.push_back(toggle("Engine Feedback", showFeedback_));
-    view.push_back(with(
-        toggle("Audio", showAudio_), "menu:audio",
-        "The live audio.log: every sound played, with its bus, volume, source entity and whether the clip loaded"));
-    view.push_back(with(toggle("Profiler", showProfiler_), "menu:profiler",
-                        "Where the time goes while the game plays: milliseconds per engine system and per script "
-                        "behaviour class, GPU time, memory"));
-    view.push_back(with(
-        toggle("Devices", showDevices_), "menu:devices",
-        "Run the game on a phone, an emulator or a simulator, and send it saved scripts and scenes while it runs"));
-    view.push_back(with(
-        toggle("Post-processing", showPostFx_), "menu:postfx",
-        "The post-processing stack of a camera: each effect in the order it runs, where every value comes from, what "
-        "this renderer draws, looks to start from, and a switch to compare with the stack off"));
-    view.push_back(
-        with(toggle("Level generator", showLevelGen_), "menu:levelgen",
-             "Make a level from a sample you drew: pick a seed, regenerate, preview it and keep the one you like"));
-    view.push_back(
-        with(toggle("Dress-up", showDressup_), "menu:dressup",
-             "Dress the selected character: pick an item and a colour ramp for each slot of its kit, see what a "
-             "helmet or a coat hides, roll a random character, and bake it to a sprite sheet or a prefab"));
-    view.push_back(with(toggle("Review", review_.show), "menu:review",
-                        "The review sheets: N candidates (images, levels, scenes...) as numbered thumbnails; pick one "
-                        "by its number and the others move to a drop folder"));
-    view.push_back(with(toggle("Animation", showAnimation_), "menu:animation",
-                        "The clips of the selected entity's Animator: dopesheet and curves, scrubbing, record mode, "
-                        "event markers and the onion skin"));
-    view.push_back(
-        with(toggle("Timeline", showTimeline_), "menu:timeline",
-             "The *.timeline.json of the selected entity's Timeline: tracks of keys, cards, fades, sounds, music, "
-             "events and "
-             "commands on one ruler, a scrubbable playhead that poses the scene without changing it, and Check"));
-    view.push_back(
-        with(toggle("Table", showTable_), "menu:table",
-             "A data table (*.table.json): one row per item, one typed column per field, errors at the cell, "
-             "sort, filter, bulk edit, CSV import and export, and the files that use the table"));
-    view.push_back(
-        with(toggle("Dialogue", showDialogue_), "menu:dialogue",
-             "The *.dialogue files of the project as text with syntax colours, the errors and warnings under their "
-             "lines, the nodes and the list of issues; Save also writes the ids of the texts"));
-    view.push_back(with(toggle("Image", showImage_), "menu:image",
-                        "Paint and edit an image document (*.image.json): layers, brushes, selections, transform, "
-                        "adjustments and effects; Save bakes the PNG"));
-    view.push_back(with(toggle("Vector", showVector_), "menu:vector",
-                        "Draw and edit an SVG (*.svg): pen, node editing, shape tools, boolean buttons, layers and an "
-                        "inspector; every edit is a vector.* command"));
-    view.push_back(with(toggle("Sound", showSound_), "menu:sound",
-                        "Look at and edit a sound: waveform, spectrogram, loudness, macro knobs, a patch inspector, "
-                        "the step chain of an audio document with loop points, variants and an A/B at the same "
-                        "loudness; every edit is a sfx.* or audio.* command"));
-    view.push_back(with(toggle("Particles", showParticle_), "menu:particles",
-                        "Edit a particle effect document (*.vfx.json): emitters, lights, sounds and commands on one "
-                        "timeline with a time scrubber, a live preview played by the engine's own simulation, gradient "
-                        "and curve editors and an inspector; every edit is a vfx.edit command"));
-    view.push_back(
-        with(toggle("Graph", showGraph_), "menu:graph",
-             "Edit a material as a node graph (a *.material.json with a \"graph\"): nodes and typed links on a "
-             "canvas, a searchable node palette, constants, the checker's problems on the node they name and a "
-             "live preview; Save is material.graph.generate"));
-    view.push_back(with(toggle("Scene settings", showSceneSettings_), "menu:scenesettings",
-                        "The settings of the whole scene: the sky (colours, or a sky material with its params), fog, "
-                        "ambient light, gravity, music and colour space; every change is one undo step"));
-    view.push_back(with(toggle("Graphics", showGraphics_), "menu:graphics",
-                        "The project's graphics preset (render.graphicsPreset) and upscaler (render.upscaler: mode, "
-                        "quality, sharpness) in factoria.json, with Save and Revert; the engine's own checks name a "
-                        "wrong value and what to use"));
-    view.push_back(
-        with(toggle("Lightmap", showLightmap_), "menu:lightmap",
-             "Bake the scene's baked lights, its sky and its static meshes into lightmaps (lightmap.bake_start): "
-             "a progress bar with the phase, Cancel, and a summary of the pages; the scene then uses them"));
-    view.push_back(with(toggle("Cells", showCells_), "menu:cells",
-                        "Edit a streamed world (a scene with a StreamedWorld): load the cells around the camera or the "
-                        "ones you pick as "
-                        "editable entities, see which cells have unsaved changes, and save each one to its own file; "
-                        "the viewport draws the "
-                        "cell grid. Edit mode only: Play streams by distance"));
-    view.push_back(with(toggle("Music", showMusic_), "menu:music",
-                        "Edit a song (*.song.json): a piano roll, a drum grid, the arrangement of sections and layers "
-                        "and a mixer, played by the player a game's entity.music uses (an intensity slider fades the "
-                        "layers); every edit is a music.* command and Save bakes the song"));
-    view.push_back(with(toggle("Model", showModeler_), "menu:model",
-                        "Edit a 3D model document (*.model.json): its operation tree, the parameters of the picked "
-                        "node as sliders and a live view of the mesh, with the picked part highlighted; every edit is "
-                        "a model.edit command and Save bakes the .glb"));
-    view.push_back(
-        with(toggle("Model compare", showModelCompare_), "menu:modelcompare",
-             "Two models side by side (an original and its export, a LOD, a simplified or compressed copy) from ONE "
-             "camera: orbit or zoom over either and both move. Pick a view mode (shaded, normals, texel density, "
-             "overdraw); the numbers are the ones assets.compare_models returns. Nothing is written"));
-    view.push_back(with(
-        toggle("Bone tools", showBoneTools_), "menu:bonetools",
-        "Draw a bone chain by clicking in the viewport, bind a sprite to bones, paint weights and drag IK targets"));
-    view.push_back(
-        with(toggle("Terrain tool", showTerrainTool_), "menu:terraintool",
-             "Sculpt, paint and cut holes in the selected Terrain with a brush in the viewport; one stroke is one "
-             "undo step and Save writes the terrain files"));
-    view.push_back(
-        with(toggle("Model paint", showScenePaint_), "menu:modelpaint",
-             "Paint on the selected model in the viewport: a MeshRenderer whose .glb was baked from a model document. "
-             "The brush, the layers and the undo steps are the ones of the Model panel's Paint"));
-    view.push_back(with(
-        toggle("Foliage tool", showFoliageTool_), "menu:foliagetool",
-        "Paint or erase the instances of the selected Foliage with a brush on its terrain; one stroke is one undo step "
-        "and every piece of a stroke rewrites the instances file"));
-    view.push_back(
-        with(toggle("Tilemap tool", showTilemapTool_), "menu:tilemaptool",
-             "Paint tiles or logic values on the selected Tilemap layer with a brush, line, rectangle, flood fill or "
-             "stamp; one stroke is one undo step"));
-    view.push_back(with(
-        toggle("Spline tool", showSplineTool_), "menu:splinetool",
-        "Draw and edit the points and handles of the selected Spline in the viewport (2D and 3D); a drag is one undo "
-        "step. P turns the viewport editing on and off"));
-    view.push_back(with(toggle("Soft body tool", showSoftTool_), "menu:softbodytool",
-                        "Move, add and remove the points of the selected SoftBody2D's outline in the viewport; a drag "
-                        "is one undo step. "
-                        "P turns the viewport editing on and off"));
-    view.push_back(
-        with(toggle("World Map", showWorldMap_), "menu:worldmap",
-             "Paint the elevation, the rainfall and a sculpt layer of a world map in a 2D view or on the terrain "
-             "in the viewport; the terrain follows tile by tile; one stroke is one undo step"));
-    view.push_back(with(
-        toggle("Voxel", showVoxel_), "menu:voxel",
-        "Edit a voxel document (*.voxel.json): its palette, layers and frames, and one slice of cells to paint; one "
-        "stroke is one undo step. Double click a *.voxel.json in the Project panel to open it"));
-    view.push_back(
-        with(toggle("Level", showLevel_), "menu:level",
-             "Edit a greybox level document (*.level.json): its brushes, groups and material slots, and hollow, "
-             "mirror, array and clip on the selection; every edit is one undo step. Double click a "
-             "*.level.json in the Project panel to open it"));
-    view.push_back(with(
-        toggle("Vehicle", showVehicle_), "menu:vehicle",
-        "Graphs, the grip of each wheel, engine and tyre curves, live tuning and a check of the selected vehicle"));
-    view.push_back(menu::separator());
-    view.push_back(toggle("Show colliders", showColliders_));
-    view.push_back(toggle("Show joints", showJoints_));
-    view.push_back(
-        with(toggle("Show light probes", showProbes_), "",
-             "Draws the probes of every LightProbeGroup in the 3D viewport (a sphere coloured by the light it "
-             "baked, grey before a bake or after the group was edited, a red cross inside geometry); "
-             "LightProbeGroup.showGizmo hides one group. The Lightmap panel's \"Show probes\" is the same switch"));
-    view.push_back(
-        with(toggle("Show navmesh", showNav_), "",
-             "Draws the walkable cells of every NavMesh3D (green; red where a moving obstacle blocks; blue on a "
-             "walkable moving body) and its off-mesh links (yellow lines), the ground nav.findPath walks on"));
-    view.push_back(toggle("Selection overlay", showOverlay_));
-    view.push_back(
-        with(toggle("Animate effects in edit view", animateFx_), "menu:animate-fx",
-             "SpriteFx's effects that move on their own (wave, wobble, glitch, hologram, wind) run in the edit view on "
-             "the editor's "
-             "own clock, so\nyou see them while you tune them. Off: they stand at time 0 until you press Play. Nothing "
-             "in the "
-             "scene changes, and Play\nuses the game's clock. With the system's reduce motion on the moving effects "
-             "stay still\nand this clock is not used."));
-    view.push_back(
-        with(toggle("Draw only when needed", drawOnDemand_), "menu:draw-on-demand",
-             "The editor draws a frame when something changes: your input, a command of the AI, a running game, an "
-             "animation.\nThe rest of the time it sleeps, which saves battery. Off: a frame on every refresh of the "
-             "display."));
-    {
-        // One radio item per view of the renderer's own list (debug_view_infos: the names render.debug_view takes), Lit first.
-        std::vector<Item> views;
-        for (const DebugViewInfo& info : debug_view_infos()) {
-            const DebugView v = info.view;
-            Item item = menu::action(info.label, [this, v] { viewportView_ = v; });
-            item.checked = viewportView_ == v;
-            item.atName = std::string("menu:viewport-view:") + info.name;
-            views.push_back(std::move(item));
-        }
-        view.push_back(
-            with(menu::submenu("Viewport view", std::move(views)), "menu:viewport-view", viewport_view_menu_tip()));
-    }
-    view.push_back(menu::action("Reset layout", [this] { resetLayout_ = true; }));
 
     // ---- Play
     std::vector<Item> playMenu;
@@ -412,6 +230,11 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                ai_roles_summary();
     };
     ai.push_back(std::move(roles));
+    Item review = menu::action("Review...", [this] { review_.show = !review_.show; });
+    review.checked = review_.show;
+    ai.push_back(with(std::move(review), "menu:review",
+                      "The review sheets: N candidates (images, levels, scenes...) as numbered thumbnails; pick one "
+                      "by its number and the others move to a drop folder"));
     ai.push_back(with(menu::action(
                           "Memory...", [this] { open_ai_memory(); }, !projectDir_.empty()),
                       "menu:ai-memory",
@@ -449,7 +272,6 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     menu::MainMenu m;
     m.items.push_back(with(menu::submenu("File", std::move(file)), "menu:file"));
     m.items.push_back(with(menu::submenu("Edit", std::move(edit)), "menu:edit"));
-    m.items.push_back(with(menu::submenu("View", std::move(view)), "menu:view"));
     m.items.push_back(with(menu::submenu("Play", std::move(playMenu)), "menu:play"));
     m.items.push_back(with(menu::submenu("AI", std::move(ai)), "menu:ai"));
     if (native) {
@@ -486,14 +308,20 @@ void Editor::draw_main_menu() {
             NativeAppMenuSpec spec;
             spec.version = FA_ENGINE_VERSION;
             spec.build = build_fingerprint();
-            spec.openSettings = [this] { open_ai_settings(); };
+            spec.openSettings = [this] {
+                if (shell_)
+                    open_interface_settings();
+                else
+                    open_ai_settings();  // the welcome screen has no interface of a project to set up
+            };
             spec.quit = [] { sapp_request_quit(); };
             nativeMenu_ = make_native_menu(spec);
         }
     }
     const menu::MainMenu m = build_main_menu(nativeMenu_ != nullptr);
     if (nativeMenu_) {
-        nativeMenu_->update(m, ImGui::GetIO().WantTextInput);
+        const bool typing = ImGui::GetIO().WantTextInput || (shell_ && shell_->ui().text_input().wanted);
+        nativeMenu_->update(m, typing);
         if (nativeMenu_->drain() > 0) scenePicture_.touch();  // what the user picked in the system menu
         return;
     }

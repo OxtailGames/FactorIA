@@ -1,4 +1,4 @@
-// Autotest section WM: the World Map panel (View > World Map, world_map_panel.cpp). A 1024 m terrain of 257 samples (two tiles a side) and a
+// Autotest section WM: the World Map panel (Panels > World Map, world_map_panel.cpp). A 1024 m terrain of 257 samples (two tiles a side) and a
 // world map made by worldmap.create. The panel opens the map and Build fills the terrain on the worker thread; a stroke
 // dragged on the 2D view (mouse events injected over the view) changes only the terrain west of it, is ONE editor undo step that Ctrl+Z
 // reverts to the exact bytes (the painted map goes back with it) and Redo gives back; a Sculpt stroke survives an elevation repaint over

@@ -380,7 +380,7 @@ none of this.
 
 `factoria export --platform android|ios --live` (the command's `live: true`) exports the app you work with, not the one
 you publish: the development player, with the live link to this computer, so saved scripts, scenes and assets arrive in
-the running game (and commands like `game.state` reach it). `devices.deploy` (from `factoria mcp`, a `factoria session` or the editor's View > Devices; not
+the running game (and commands like `game.state` reach it). `devices.deploy` (from `factoria mcp`, a `factoria session` or the editor's Panels > Devices; not
 `factoria call`) does that export, installs the app, pairs it and launches it ([LIVE_EDITS.md](../LIVE_EDITS.md)). A
 normal export is not changed by any of it.
 

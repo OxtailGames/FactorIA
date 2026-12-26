@@ -90,7 +90,7 @@ a stand-in player.
 
 ## Devices
 
-**View > Devices** puts the game on a phone, an emulator or a simulator and keeps it up to date: save a script, a
+**Panels > Devices** puts the game on a phone, an emulator or a simulator and keeps it up to date: save a script, a
 scene or an asset (from any panel of the editor or another program) and the running game changes ([LIVE_EDITS.md](../LIVE_EDITS.md), where the development app and what arrives are
 explained).
 

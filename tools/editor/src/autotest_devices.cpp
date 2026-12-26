@@ -69,11 +69,9 @@ void Editor::at_section_DV(AtScript& at) {
             return make_error("deploy: the test's failure", "the test's hint");
         };
     });
-    click("menu:view");
-    step(3, [] {});
-    click("menu:devices");
+    open_panel_by_name("Devices");
     step(4, [this] {
-        at_check(showDevices_, "View > Devices shows the Devices panel");
+        at_check(showDevices_, "Panels > Devices shows the Devices panel");
         pendingFocus_ = "Devices";
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return devices_.attached().contains("devices") && !devices_.status().empty(); };

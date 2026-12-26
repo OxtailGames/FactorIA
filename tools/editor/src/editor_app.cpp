@@ -339,6 +339,9 @@ int Editor::run() {
     d.frame = [this](double dt) { on_frame(dt); };
     d.needs_frame = [this] { return needs_frame(); };
     d.watch_appearance = true;
+    d.event = [](const AppEvent& e) {
+        if (g_editor && e.type == AppEvent::Type::AppearanceChanged) g_editor->apply_interface();
+    };
     d.cleanup = [this] { on_cleanup(); };
     d.exit_code = [this] { return atFailures_.empty() ? 0 : 1; };  // the autotest fails the process (ctest)
     sapp_desc s = to_sapp_desc(d);
@@ -586,6 +589,9 @@ void Editor::on_init() {
             oldIniPath_ = fs::path_to_utf8(old);
             iniPath_ = fs::path_to_utf8(now);
         }
+        std::vector<std::string> wrong;
+        read_person_interface(wrong);  // the welcome screen is drawn at the person's scale too
+        for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
         maximize_window();  // the game view and the AI chat use the whole screen
         launcherThread_ =
             std::thread([] {  // after an update the Dock/menu launcher still carries the old icon and version
@@ -1741,7 +1747,7 @@ void Editor::on_frame(double dt) {
         if (play_ == PlayState::Edit) write_project_cover(false);
     }
     if (!playAfterOpen_.empty()) poll_play_after_open();
-    dpi_ = sapp_dpi_scale();
+    dpi_ = sapp_dpi_scale() * float(interface_.scale);
     if (autotest_) autotest_pre_frame();
     ai_settings_changed_elsewhere();
     if (engine_) {
@@ -1788,7 +1794,7 @@ void Editor::on_frame(double dt) {
         } else if (slicing) {
             // a sliced game.step/project.test owns the simulation: extra frames would change its result
         } else {
-            // The viewport's debug view (View > Viewport view) holds for this frame only: a capture outside it is the lit picture.
+            // The viewport's debug view (View button > Viewport view) holds for this frame only: a capture outside it is the lit picture.
             const ViewportViewScope viewScope(engine_->renderer(),
                                               viewport_view_effective(viewportView_, play_ == PlayState::Edit));
             // The layers the Tilemap tool hides (its eye toggle): this frame's viewport only, never Play or a capture.
@@ -2734,11 +2740,12 @@ void Editor::build_ui() {
     draw_main_menu();
 
     // Keyboard shortcuts (not while typing).
-    if (engine_ && !io.WantTextInput) {
+    if (engine_ && !io.WantTextInput && panelFieldReturning_ == 0) {
         // With the system menu bar (macOS) Cmd+S, Z and Shift+Z are key equivalents of its Save, Undo and Redo items: the menu takes
         // the key, and handling it here too would act twice.
         const bool ctrl = io.KeyCtrl && !nativeMenu_;
         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) save_focused_document();
+        if (ctrl && shell_ && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) open_interface_settings();
         if (ctrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)) undo();
         if ((ctrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) ||
             (ctrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Z, false)))
@@ -2796,12 +2803,21 @@ void Editor::build_ui() {
             shell_->declare_dock();
             declare_status_bar();
         }
+        declare_interface_dialog();
         shell_->end(flags);
         stageShown_ = full;
+        quick_pick(std::exchange(quickPick_, {}));
         if (full != full_play())
             wake_in(0.0, "panels");  // Play or Stop was pressed: the next frame has the other shape
         for (const char* mode : {"select", "move", "rotate", "scale"})
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
+        track_view_header();
+        at_track_node("ask:field", "editor/status/ask");
+        if (autotest_ && showInterface_)
+            for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
+                at_track_node("settings:names", std::string(node->id));
+        for (const char* what : {"panels", "export", "more"})
+            at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
         for (const char* what : {"play", "pause", "stop"})
             at_track_node(std::string("play:") + what, std::string("editor/playbar/") + what);
         for (std::size_t i = 0; i < kShellPanels; ++i) before[i] = *flags[i];
@@ -2899,6 +2915,10 @@ void Editor::build_ui() {
     draw_send_window();
     draw_disk_update_notice();
     draw_recipe_notice();
+    if (panelFieldReturning_ > 0) {
+        --panelFieldReturning_;
+        wake_in(0.0, "panels");
+    }
 
     // Unsaved changes dialogs.
     draw_quit_ask();

@@ -12,6 +12,9 @@
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
+#include "fa/platform/accessibility.h"
+#include "fa/platform/appearance.h"
+#include "fa/tooling/user_config.h"
 #include "fa/toolui/widgets/basic.h"
 #include "ui_backend.h"
 
@@ -88,6 +91,13 @@ void Editor::build_shell() {
     shell_->sync(flags);
     // The switches the layout file keeps.
     const Json& s = shell_->store().settings();
+    std::vector<std::string> wrong;
+    interface_ = read_interface_settings(s, wrong);
+    read_person_interface(wrong);
+    for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
+    apply_interface();
+    shell_->set_view_header([this] { declare_view_header(); });
+    quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
         playFullWindow_ = s["playFullWindow"].get<bool>();
@@ -105,6 +115,20 @@ void Editor::build_shell() {
     }
 }
 
+std::filesystem::path Editor::person_settings_file() const {
+    // The autotest never touches the user's files.
+    if (autotest_)
+        return projectDir_.empty()
+                   ? std::filesystem::path()
+                   : fs::path_from_utf8(projectDir_) / ".factoria" / "autotest-user" / kPersonSettingsFile;
+    return fs::path_from_utf8(user_config_dir()) / kPersonSettingsFile;
+}
+
+void Editor::read_person_interface(std::vector<std::string>& warnings) {
+    read_person_settings(person_settings_file(), interface_, warnings);
+    savedPerson_ = {interface_.theme, interface_.scale};
+}
+
 // Once a frame: what changed of the switches goes to the layout file, and the file is written a while after the last
 // change of it (the store says when to come back).
 void Editor::save_shell() {
@@ -115,9 +139,13 @@ void Editor::save_shell() {
                          .aiInputHeight = std::round(double(aiInputH_)),
                          .rewindSeconds = timebarPrefs_.seconds,
                          .rewindMB = timebarPrefs_.memoryMB,
-                         .viewportView = int(viewportView_)};
+                         .viewportView = int(viewportView_),
+                         .buttonNames = interface_.buttonNames,
+                         .reduceMotion = interface_.reduceMotion};
     if (savedPrefs_ != now) {  // the file's Json is made only when a switch changed
         savedPrefs_ = now;
+        const Json iface = interface_settings_json(interface_);
+        for (const char* key : {"buttonNames", "reduceMotion"}) store.set_setting(key, iface.at(key));
         store.set_setting("drawOnDemand", drawOnDemand_);
         store.set_setting("playFullWindow", playFullWindow_);
         store.set_setting("aiInputHeight", now.aiInputHeight);
@@ -125,6 +153,14 @@ void Editor::save_shell() {
         store.set_setting("rewind", Json{{"keep", timebarPrefs_.keep},
                                          {"seconds", timebarPrefs_.seconds},
                                          {"memoryMB", timebarPrefs_.memoryMB}});
+    }
+    if (const std::pair person{interface_.theme, interface_.scale}; person != savedPerson_) {
+        InterfaceSettings was;
+        was.theme = savedPerson_.first;
+        was.scale = savedPerson_.second;
+        savedPerson_ = person;
+        if (const Result<void> wrote = write_person_settings(person_settings_file(), interface_, &was); !wrote.ok())
+            notify("Cannot save the theme and the scale: " + wrote.error().message, 1);
     }
     if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
     if (const std::string error = store.take_error(); !error.empty()) FA_WARN("editor", "{}", error);
@@ -135,6 +171,58 @@ void Editor::drop_shell() {
     save_shell();
     if (const Result<void> wrote = shell_->store().flush(); !wrote) FA_WARN("editor", "{}", wrote.error().message);
     shell_.reset();
+    toolbar_ = {};
+    viewItems_.clear();  // its words and actions are the dropped frame's
+    viewItemsKey_ = 0;
+    quick_.reset();
+    quickPick_ = {};
+    aiFocusInput_ = false;
+    // The next project says its own switches; the theme and the scale are the person's and stay.
+    const InterfaceSettings was = interface_;
+    interface_ = {};
+    interface_.theme = was.theme;
+    interface_.scale = was.scale;
+    showInterface_ = false;
+}
+
+void Editor::apply_interface() {
+    if (!shell_) return;
+    const bool dark = interface_.theme == ThemeChoice::Dark ||
+                      (interface_.theme == ThemeChoice::System && app_system_dark_mode().value_or(true));
+    shell_->set_theme(dark ? toolui::Theme::graphite() : toolui::Theme::light());
+    toolui::Ui& ui = shell_->ui();
+    ui.set_button_names(interface_.buttonNames);
+    toolui::InputSettings input = ui.input_settings();
+    input.reduceMotion = interface_.reduceMotion || system_accessibility().reduceMotion;
+    ui.set_input_settings(input);
+    wake_in(0.0, "panels");  // the frame is built again, at its new size
+}
+
+// The dialog of the interface's settings, while it is open (File menu; Cmd/Ctrl+comma).
+void Editor::declare_interface_dialog() {
+    if (!showInterface_) return;
+    InterfaceSettings now = interface_;
+    now.drawOnDemand = drawOnDemand_;
+    now.playFullWindow = playFullWindow_;
+    const InterfaceDialogResult r = declare_interface_settings(shell_->ui(), now);
+    if (r.changed) {
+        interface_ = now;
+        drawOnDemand_ = now.drawOnDemand;
+        playFullWindow_ = now.playFullWindow;
+        apply_interface();
+    }
+    if (r.closed) {
+        showInterface_ = false;
+        wake_in(0.0, "panels");
+    }
+}
+
+void Editor::open_panel(std::string_view id) {
+    const std::size_t i = shell_panel_index(id);
+    if (i >= kShellPanels) return;
+    *panel_flags()[i] = true;
+    focus_window(shell_panels()[i].window);
+    wake_in(0.0, "panels");  // a closed panel is opened by the next frame
 }
 
 std::size_t Editor::ai_note_signature() {
@@ -174,102 +262,38 @@ void Editor::take_screenshot() {
 
 void Editor::declare_toolbar() {
     toolui::Ui& ui = shell_->ui();
-    const bool have = engine_ != nullptr;
     const bool editing = play_ == PlayState::Edit;
     const bool aiEditing = editing && ai_running();
+    const float scale = dpi_ > 0 ? dpi_ : 1.0f;
 
-    toolui::NodeDesc row;
-    row.kind = "toolbar";
-    row.layout.direction = toolui::Direction::Row;
-    row.layout.height = 36.0f;
-    row.layout.shrink = 0.0f;
-    row.layout.gap = toolui::Space::X4;
-    row.layout.paddingX = toolui::Space::X8;
-    row.layout.align = toolui::Align::Center;
-    ui.open("toolbar", row);
+    ToolbarModel model;
+    model.title = barText_.title(projectName_, scenePath_, has_unsaved_scene());
+    model.width = float(sapp_width()) / scale;
+    model.height = float(sapp_height()) / scale;
+    model.have = engine_ != nullptr;
+    model.editing = editing;
+    model.playing = play_ == PlayState::Playing;
+    model.timebar = model.have && !editing;  // draw_timebar_window: still ImGui's, in the toolbar's middle
+    model.mode = gizmoMode_;
+    model.canPlay = !aiEditing;
+    if (aiEditing) model.playReason = barText_.note(ai_note_signature(), [this] { return ai_editing_note(); });
 
-    toolui::LabelProps title;
-    title.text = barText_.title(projectName_, scenePath_, has_unsaved_scene());
-    title.bold = true;
-    title.layout.shrink = 1.0f;
-    toolui::label(ui, "project", title);
-
-    // The past of the running game: still ImGui's, in this place (draw_timebar_window).
-    const bool timebar = have && !editing;
-    toolui::NodeDesc middle;
-    middle.layout.grow = 1.0f;
-    middle.layout.height = 30.0f;
-    if (timebar) {
-        middle.kind = "panelArea";
-        middle.name = toolui::Text("editor.panel.timeline"_k);
-        middle.input.foreign = true;
+    const ToolbarResult r = ::fa::editor::declare_toolbar(ui, model, toolbar_, shell_->panels(), shell_->layout());
+    if (r.mode) {
+        gizmo_end_drag(true);
+        gizmoMode_ = *r.mode;
+        wake_in(0.0, "panels");
     }
-    ui.open("timebar", middle);
-    ui.close();
-
-    struct Tool {
-        const char* key;
-        toolui::TextKey name, tip;
-        toolui::Icon icon;
-        GizmoMode mode;
-    };
-    const Tool tools[] = {
-        {"select", "editor.select"_k, "editor.selectTip"_k, toolui::Icon::Select, GizmoMode::Select},
-        {"move", "editor.move"_k, "editor.moveTip"_k, toolui::Icon::Move, GizmoMode::Move},
-        {"rotate", "editor.turn"_k, "editor.turnTip"_k, toolui::Icon::Rotate, GizmoMode::Rotate},
-        {"scale", "editor.size"_k, "editor.sizeTip"_k, toolui::Icon::Scale, GizmoMode::Scale},
-    };
-    for (const Tool& tool : tools) {
-        toolui::ButtonProps props;
-        props.name = tool.name;
-        props.icon = tool.icon;
-        props.style = toolui::ButtonStyle::Toggle;
-        props.on = gizmoMode_ == tool.mode;
-        props.compactable = true;
-        props.tooltip = tool.tip;
-        props.enabled = have;
-        if (toolui::button(ui, tool.key, props).clicked) {
-            gizmo_end_drag(true);
-            gizmoMode_ = tool.mode;
-        }
+    if (r.exporting) open_export_window();
+    if (r.play) play();
+    if (r.pause) pause();
+    if (r.stop) stop();
+    if (r.resetLayout) resetLayout_ = true, wake_in(0.0, "panels");
+    if (!r.open.empty()) open_panel(r.open);
+    if (const std::size_t i = shell_panel_index(r.close); i < kShellPanels) {
+        *panel_flags()[i] = false;
+        wake_in(0.0, "panels");
     }
-    toolui::SeparatorProps split;
-    split.vertical = true;
-    split.layout.height = 20.0f;
-    toolui::separator(ui, "split", split);
-
-    toolui::ButtonProps exporting;
-    exporting.name = "editor.export"_k;
-    exporting.icon = toolui::Icon::Export;
-    exporting.compactable = true;
-    exporting.tooltip = "editor.exportTip"_k;
-    exporting.enabled = have;
-    if (toolui::button(ui, "export", exporting).clicked) open_export_window();
-
-    toolui::ButtonProps run;
-    run.style = toolui::ButtonStyle::Primary;
-    if (play_ == PlayState::Playing) {
-        run.name = "editor.pause"_k;
-        run.icon = toolui::Icon::Pause;
-        run.tooltip = "editor.pauseTip"_k;
-        run.style = toolui::ButtonStyle::Plain;
-        if (toolui::button(ui, "pause", run).clicked) pause();
-    } else {
-        run.name = "editor.play"_k;
-        run.icon = toolui::Icon::Play;
-        run.tooltip = "editor.playTip"_k;
-        run.enabled = have && !aiEditing;
-        if (aiEditing) run.reason = barText_.note(ai_note_signature(), [this] { return ai_editing_note(); });
-        if (toolui::button(ui, "play", run).clicked) play();
-    }
-    if (!editing) {
-        toolui::ButtonProps end;
-        end.name = "editor.stop"_k;
-        end.icon = toolui::Icon::Stop;
-        end.tooltip = "editor.stopTip"_k;
-        if (toolui::button(ui, "stop", end).clicked) stop();
-    }
-    ui.close();
 }
 
 void Editor::declare_status_bar() {
@@ -277,7 +301,7 @@ void Editor::declare_status_bar() {
     toolui::NodeDesc row;
     row.kind = "status";
     row.layout.direction = toolui::Direction::Row;
-    row.layout.height = 24.0f;
+    row.layout.height = 30.0f;
     row.layout.shrink = 0.0f;
     row.layout.gap = toolui::Space::X16;
     row.layout.paddingX = toolui::Space::X8;
@@ -291,14 +315,22 @@ void Editor::declare_status_bar() {
         props.layout.shrink = shrink;
         toolui::label(ui, key, props);
     };
+    auto room = [&ui](const char* key) {
+        toolui::NodeDesc space;
+        space.layout.grow = 1.0f;
+        ui.open(key, space);
+        ui.close();
+    };
+    // The field has the middle; in a narrow window what counts least makes way for it.
+    const float wide = float(sapp_width()) / (dpi_ > 0 ? dpi_ : 1.0f);
     if (engine_) {
         scriptErrors_ = int(engine_->scripts().errors().size());  // read where they are: no command, no timer
         // While the game runs, the scene it is in (command_scene_path, without its copy).
         const std::string& shown =
             play_ != PlayState::Edit && !world().scene_path().empty() ? world().scene_path() : scenePath_;
         text("scene", barText_.scene(shown, scenePath_, has_unsaved_scene()), 1.0f);
-        text("fps", barText_.fps(fps_));
-        text("entities", barText_.entities(world().entity_count()));
+        if (wide >= 760.0f) text("fps", barText_.fps(fps_));
+        if (wide >= 900.0f) text("entities", barText_.entities(world().entity_count()));
         toolui::ButtonProps errors;
         errors.name = barText_.errors(scriptErrors_);
         errors.tooltip = "editor.scriptTip"_k;
@@ -309,12 +341,22 @@ void Editor::declare_status_bar() {
             focus_window("Console");
             wake_in(0.0, "panels");  // a closed Console is opened by the next frame
         }
+    }
+    room("before");
+    if (quick_) {
+        toolui::Layout field;
+        field.width = 440.0f;
+        field.minWidth = 200.0f;
+        quickPick_ = quick_->declare(ui, quick_host(), field);
+    }
+    room("after");
+    if (engine_) {
         if (play_ != PlayState::Edit)
             text("mode", play_ == PlayState::Playing ? barText_.playing() : barText_.paused());
-        if (Renderer* r = engine_->renderer(); r && r->target_width() > 0) {
+        if (Renderer* r = engine_->renderer(); r && r->target_width() > 0 && wide >= 900.0f) {
             text("view", barText_.view(int(r->target_width()), int(r->target_height()), vpScale_));
         }
-        if (play_ == PlayState::Playing) text("hint", barText_.report_hint(), 1.0f);
+        if (play_ == PlayState::Playing && wide >= 1200.0f) text("hint", barText_.report_hint(), 1.0f);
     }
     ui.close();
 }
@@ -477,6 +519,25 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
 
 }  // namespace
 
+void Editor::note_panel_field() {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const bool typing = ImGui::GetIO().WantTextInput && g.ActiveId != 0;
+    panelField_ = typing ? g.ActiveId : 0;
+    panelFieldNumber_ = typing && g.TempInputId == g.ActiveId;
+}
+
+void Editor::return_panel_field() {
+    if (panelField_ == 0) return;
+    ImGui::ActivateItemByID(panelField_);
+    // The caret and the selection as they were, not the whole text selected.
+    ImGui::GetCurrentContext()->NavNextActivateFlags =
+        ImGuiActivateFlags_TryToPreserveState |
+        (panelFieldNumber_ ? ImGuiActivateFlags_PreferInput : ImGuiActivateFlags_None);
+    panelField_ = 0;
+    panelFieldReturning_ = 2;  // the frame that draws it, and the one in which ImGui says text is wanted
+    wake_in(0.0, "panels");
+}
+
 bool Editor::route_event(const sapp_event& e) {
     if (!shell_) {
         ui::handle_event(&e);
@@ -487,9 +548,28 @@ bool Editor::route_event(const sapp_event& e) {
         ui::handle_event(&e);  // pasted text, dropped files, a resize: ImGui's side as before
         return true;
     }
+    // Cmd/Ctrl+K: the field at the bottom, from wherever the keyboard is. Escape there gives it back.
+    if (e.type == SAPP_EVENTTYPE_KEY_DOWN && quick_ && !full_play()) {
+        const auto mods =
+            e.modifiers & (SAPP_MODIFIER_SHIFT | SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT | SAPP_MODIFIER_SUPER);
+        if (e.key_code == SAPP_KEYCODE_K && mods == (menu::kApple ? SAPP_MODIFIER_SUPER : SAPP_MODIFIER_CTRL) &&
+            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            if (!quick_->focused(shell_->ui())) note_panel_field();
+            ImGui::ClearActiveID();
+            quick_->focus();
+            wake_in(0.0, "ask");
+            return false;
+        }
+        if (e.key_code == SAPP_KEYCODE_ESCAPE && mods == 0 && quick_->focused(shell_->ui())) {
+            quick_->escape(shell_->ui());
+            return_panel_field();
+            wake_in(0.0, "ask");
+            return false;
+        }
+    }
     PanelSide side;
     side.popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
-    side.textActive = ImGui::GetIO().WantTextInput;
+    side.textActive = ImGui::GetIO().WantTextInput || panelFieldReturning_ > 0;
     if (e.type == SAPP_EVENTTYPE_MOUSE_MOVE || e.type == SAPP_EVENTTYPE_MOUSE_DOWN ||
         e.type == SAPP_EVENTTYPE_MOUSE_SCROLL) {
         ImGuiWindow *hovered = nullptr, *under = nullptr;
@@ -499,7 +579,12 @@ bool Editor::route_event(const sapp_event& e) {
             side.over = shell_window_index(root) >= kShellPanels && std::string_view(root) != "##timebar";
         }
     }
+    const bool inField = quick_ && quick_->focused(shell_->ui());
     const Routed to = shell_->router().route(shell_->ui(), *event, side);
+    // A click in the field at the bottom takes the keyboard from a panel's text field as Ctrl+K does.
+    // Tab can bring the keyboard to it as well: a panel's field of an earlier visit is not the one to go back to.
+    const bool tab = e.type == SAPP_EVENTTYPE_KEY_DOWN && e.key_code == SAPP_KEYCODE_TAB;
+    if ((e.type == SAPP_EVENTTYPE_MOUSE_DOWN || tab) && !to.toPanels && !inField) note_panel_field();
     if (to.dropPanelFocus) ImGui::ClearActiveID();
     if (to.leavePanels) {
         sapp_event away = e;

@@ -126,21 +126,24 @@ and `scene.save` refuses to write another scene of the game over the edited one.
 
 ## The menu bar
 
-On **Windows and Linux** the menus (File, Edit, View, Play, AI, Help) are a bar at the top of the editor window, with a
+On **Windows and Linux** the menus (File, Edit, Play, AI, Help) are a bar at the top of the editor window, with a
 clickable **Export Game** item after Help and the engine version at the right end.
 
 On **macOS** they are in the Mac's own menu bar at the top of the screen, like any Mac app, and the window has no bar of
 its own:
 
 - **FactorIA** (the app menu): **About FactorIA** (the engine version and the build fingerprint), **Settings...**
-  (Cmd+, opens AI Settings), Services, **Hide FactorIA** (Cmd+H), Hide Others, Show All and **Quit FactorIA** (Cmd+Q;
+  (Cmd+, opens Interface Settings), Services, **Hide FactorIA** (Cmd+H), Hide Others, Show All and **Quit FactorIA** (Cmd+Q;
   the unsaved-changes dialog still asks). Quit is not in File on a Mac.
-- **File, Edit, View, Play, AI** and **Help** have the same items as on the other systems. **Export** is a menu of its own
+- **File, Edit, Play, AI** and **Help** have the same items as on the other systems. **Export** is a menu of its own
   (a system menu bar cannot hold a clickable item) with **Export Game...** (Cmd+E). **Window** (Minimize Cmd+M, Zoom) comes
   before Help. The version text of the in-window bar is not there: About and the window title show it.
 - Shortcuts are the Mac's: Cmd+S saves the scene, Cmd+Z undoes, Cmd+Shift+Z redoes (Ctrl+S, Ctrl+Z and Ctrl+Y on the
   other systems). They work with the menus closed, and while a text box (the AI message, a name in the Inspector) has the
   keyboard they go to the box instead, so Cmd+Z undoes your typing and not the scene.
+- **Cmd+K** (Ctrl+K) goes to the field at the bottom, from wherever the keyboard is (Escape gives the keyboard back,
+  also to a panel's text box), and **Cmd+,** (Ctrl+,) opens the
+  interface settings ([The window](editor/EDITOR_WINDOW.md#the-field-at-the-bottom)).
 - **Copy, Cut and Paste of entities have no key shown in the system menu**: binding Cmd+C there would take the key from
   the Animation panel and the other panels that use it. The keys work all the same while the Hierarchy or the Viewport has
   the keyboard (see "Copy, cut, paste and duplicate"); hovering the item says so.
@@ -158,8 +161,8 @@ reason the AI works in edit mode only: while the game runs (Play or Pause) its R
 to send"), and while it is working Play and Step are disabled until it finishes or you press Stop in the AI panel. The Console
 still runs commands during play, to inspect or poke the running game. Ctrl+Z / Ctrl+Y
 (and the Edit menu) undo and redo scene edits: the ones made by the AI and by commands typed in the Console. Undo does
-not touch files; to take back a whole AI run, scripts included, use Revert ([Revert an AI run](editor/EDITOR_ASSISTANT.md#revert-an-ai-run)). View >
-Show navmesh draws the walkable cells of every NavMesh3D (green; red where a moving obstacle blocks; blue on a walkable moving body, Collider3D.navWalkable) and its off-mesh links (NavLink3D: a yellow line, with an arrowhead when one-way) (docs/NAVIGATION.md). View > Show light probes draws the probes of every LightProbeGroup (a sphere coloured by the light it baked, grey before a bake or after the group was edited, a red cross inside geometry); the Lightmap panel's Show probes is the same switch ([Lightmap panel](editor/EDITOR_PANELS_WORLD.md#lightmap-panel)). A selected RealtimeGI draws the box its probes fill (green) and a marker per probe (a filled green dot once captured, a grey ring while it waits for its first capture; at most 2048, a stride beyond that); probes inside geometry are not marked, `render.gi_grid` lists them. Show colliders and Selection overlay toggle the collider boxes (and the outline of every `SoftBody2D`) and the selection outline. Show joints draws every 3D joint ([3D joints](#3d-joints)). Billboards: [picking](editor/EDITOR_PANELS_WORLD.md#billboards-in-the-viewport). View > Viewport view picks which of the renderer's views the viewport draws: Lit (the normal picture) or one of its debug views (depth, normals, ambient occlusion, shadow cascades, occlusion culling, motion vectors, albedo, roughness and metalness, overdraw, shading cost, texel density; the list is `debug_view_infos()` in `fa/render/renderer.h`, the same names `render.debug_view` takes). The menu has no shortcuts. A bottom-left label names the view ("View: Overdraw") and says so when the counting views run on the RGBA8 fallback, where a pixel's count stops at 31 (or at 8 texels per pixel for texel density). The view applies while the scene is being edited; Play and Pause show the game's own picture and Stop applies the choice again. It never reaches a screenshot, a thumbnail, a play mark or an export: File > Save Screenshot, `game.screenshot` and the rest draw their own frame, which is Lit. The menu calls no command: it sets the editor's own choice, applied around the editor's frame only. An AI that wants the view in a capture sets `render.debug_view`, which sets the renderer's own view for every frame (the label then shows it too); the menu's choice stays as it was. The choice is kept in the project's [layout file](editor/EDITOR_WINDOW.md#the-layout-file) and survives a restart. Views that need a 3D camera (depth, normals, ambient occlusion, cascades, occlusion culling, motion vectors, albedo, roughness and metalness) paint nothing in a scene that only has 2D items; overdraw, cost and texel density count 2D quads as well ([Overdraw, cost and texel density](rendering/RENDERING_PASSES.md)). With a 2D camera, Selection overlay also draws the bones of the selection (docs/ANIMATION.md, "Bones and IK"): a thin kite from the origin to the tip of every `Bone2D` on the selected entity and below it, and of the bones a selected sprite's `SpriteSkin` names; the selected bone itself is yellow, the rest cyan. The overlay only shows them; moving them is done with the Transform gizmos or the Inspector, and drawing, binding and weight painting are in View > Bone tools ([Bone tools](editor/EDITOR_ANIMATION.md#bone-tools)). View > Animate effects in edit view (on by default) moves SpriteFx's wave, wobble, glitch, hologram and wind effects on the editor's own clock, so a screenshot of the edit view shows them at that clock's time (it differs from one capture to the next); with it off they are drawn at time 0, deterministic. A running Inspector preview of a UiMotion or a Text reveal stops before any command that is not read-only or that starts with `scene.`, `entity.` or `prefab.` (a connected agent's commands, an Inspector edit); see [Previews in the Inspector](editor/EDITOR_ANIMATION.md#previews-in-the-inspector-uimotion-text-reveal-spritefx).
+not touch files; to take back a whole AI run, scripts included, use Revert ([Revert an AI run](editor/EDITOR_ASSISTANT.md#revert-an-ai-run)). View button >
+Show navmesh draws the walkable cells of every NavMesh3D (green; red where a moving obstacle blocks; blue on a walkable moving body, Collider3D.navWalkable) and its off-mesh links (NavLink3D: a yellow line, with an arrowhead when one-way) (docs/NAVIGATION.md). View button > Show light probes draws the probes of every LightProbeGroup (a sphere coloured by the light it baked, grey before a bake or after the group was edited, a red cross inside geometry); the Lightmap panel's Show probes is the same switch ([Lightmap panel](editor/EDITOR_PANELS_WORLD.md#lightmap-panel)). A selected RealtimeGI draws the box its probes fill (green) and a marker per probe (a filled green dot once captured, a grey ring while it waits for its first capture; at most 2048, a stride beyond that); probes inside geometry are not marked, `render.gi_grid` lists them. Show colliders and Selection overlay toggle the collider boxes (and the outline of every `SoftBody2D`) and the selection outline. Show joints draws every 3D joint ([3D joints](#3d-joints)). Billboards: [picking](editor/EDITOR_PANELS_WORLD.md#billboards-in-the-viewport). View button > Viewport view picks which of the renderer's views the viewport draws: Lit (the normal picture) or one of its debug views (depth, normals, ambient occlusion, shadow cascades, occlusion culling, motion vectors, albedo, roughness and metalness, overdraw, shading cost, texel density; the list is `debug_view_infos()` in `fa/render/renderer.h`, the same names `render.debug_view` takes). The menu has no shortcuts. A bottom-left label names the view ("View: Overdraw") and says so when the counting views run on the RGBA8 fallback, where a pixel's count stops at 31 (or at 8 texels per pixel for texel density). The view applies while the scene is being edited; Play and Pause show the game's own picture and Stop applies the choice again. It never reaches a screenshot, a thumbnail, a play mark or an export: File > Save Screenshot, `game.screenshot` and the rest draw their own frame, which is Lit. The menu calls no command: it sets the editor's own choice, applied around the editor's frame only. An AI that wants the view in a capture sets `render.debug_view`, which sets the renderer's own view for every frame (the label then shows it too); the menu's choice stays as it was. The choice is kept in the project's [layout file](editor/EDITOR_WINDOW.md#the-layout-file) and survives a restart. Views that need a 3D camera (depth, normals, ambient occlusion, cascades, occlusion culling, motion vectors, albedo, roughness and metalness) paint nothing in a scene that only has 2D items; overdraw, cost and texel density count 2D quads as well ([Overdraw, cost and texel density](rendering/RENDERING_PASSES.md)). With a 2D camera, Selection overlay also draws the bones of the selection (docs/ANIMATION.md, "Bones and IK"): a thin kite from the origin to the tip of every `Bone2D` on the selected entity and below it, and of the bones a selected sprite's `SpriteSkin` names; the selected bone itself is yellow, the rest cyan. The overlay only shows them; moving them is done with the Transform gizmos or the Inspector, and drawing, binding and weight painting are in Panels > Bone tools ([Bone tools](editor/EDITOR_ANIMATION.md#bone-tools)). View button > Animate effects in edit view (on by default) moves SpriteFx's wave, wobble, glitch, hologram and wind effects on the editor's own clock, so a screenshot of the edit view shows them at that clock's time (it differs from one capture to the next); with it off they are drawn at time 0, deterministic. A running Inspector preview of a UiMotion or a Text reveal stops before any command that is not read-only or that starts with `scene.`, `entity.` or `prefab.` (a connected agent's commands, an Inspector edit); see [Previews in the Inspector](editor/EDITOR_ANIMATION.md#previews-in-the-inspector-uimotion-text-reveal-spritefx).
 
 **Materials and textures reload live.** The editor watches `materials/`, `shaders/` and `assets/` for the files the renderer
 rebuilds in place: a `*.material.json`, a shader snippet (`*.surface.glsl`, which reloads every material that uses it), a
@@ -258,7 +261,7 @@ axis switch. With several entities selected the gizmo moves, rotates or scales a
 
 ### 3D joints
 
-The Viewport draws a `Joint3D` when its entity, or the body it connects, is selected (View > Show joints: all of them),
+The Viewport draws a `Joint3D` when its entity, or the body it connects, is selected (View button > Show joints: all of them),
 also while the game plays. A dot marks `anchor`, a ring the other end, with a line between. A hinge shows its axis, the
 arc from `lowerLimit` to `upperLimit` (a circle without limits) and the present angle in white; a ball the cone of
 `swingLimit` and `swingLimit2` and a fan for a limited twist; a slider its rail and stops; a distance joint its shortest
@@ -276,18 +279,18 @@ to the gizmo (Q drags it). Moving an anchor makes the present pose the joint's n
 
 **Who owns the viewport's clicks.** The transform gizmos are the default. A tool that owns the clicks while it is on takes
 them from the gizmos (the handles are hidden and cannot be grabbed meanwhile): the bone tools, then the terrain, foliage and
-tilemap brushes, then the **spline tool** (View > Spline tool, [panel](editor/EDITOR_PANELS_WORLD.md#spline-tool)). The spline tool
+tilemap brushes, then the **spline tool** (Panels > Spline tool, [panel](editor/EDITOR_PANELS_WORLD.md#spline-tool)). The spline tool
 is on while its panel is open, "Edit points in the viewport" is ticked and the selected entity has a `Spline`; **P** turns it
 off and on with the mouse over the viewport, and **W, E, R or Q** turn it off so the gizmos move the whole entity (the same
 key then sets the gizmo mode). With nothing selected, or an entity with no `Spline`, the gizmos work as always. The
-**soft body tool** (View > Soft body tool: the points of a `SoftBody2D`'s outline) takes and gives back the viewport the
+**soft body tool** (Panels > Soft body tool: the points of a `SoftBody2D`'s outline) takes and gives back the viewport the
 same way ([In the editor](SOFT_BODIES_2D.md#in-the-editor)).
 
 ## Hierarchy and Inspector
 
 Hand editing uses the commands the AI uses (`scene.set_component`, `scene.set_parent`, `scene.spawn`, `scene.destroy`...), so
 every change is an Undo step (a drag is one step), marks the scene dirty, and Save writes it to the scene file. Both panels
-are in the View menu.
+are open at the first start; the **Panels** button opens them again.
 
 **Hierarchy.** Roots and children with their names and ids. Click an entity to select it (the viewport outline follows,
 and a click in the viewport scrolls the tree to the entity). Drag an entity onto another to make it a child

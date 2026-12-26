@@ -1,4 +1,4 @@
-// The Tilemap tool (View > Tilemap tool): paint the tiles (or the logic values) of the selected Tilemap with the mouse, one layer at a
+// The Tilemap tool (Panels > Tilemap tool): paint the tiles (or the logic values) of the selected Tilemap with the mouse, one layer at a
 // time (docs/editor/EDITOR_TILEMAP.md). It works on the layer that is selected: a Tilemap entity is one layer of a map, and the
 // layer list of the panel switches the selection among its siblings.
 //

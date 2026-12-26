@@ -1,4 +1,4 @@
-// The state of the Level panel (level_panel.cpp; View > Level): the open *.level.json, what is selected in it and the values of the
+// The state of the Level panel (level_panel.cpp; Panels > Level): the open *.level.json, what is selected in it and the values of the
 // tool widgets. Lives inside the Editor; closing the project replaces it with a new one. The viewport tool (package 2b) reads `doc`,
 // `path` and `selected` from here and sends its edits through Editor::level_run, which gives them the undo entry and the reload.
 #pragma once

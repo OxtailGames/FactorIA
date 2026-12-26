@@ -1,4 +1,4 @@
-// Dress-up window (View > Dress-up): dresses the selected entity's CharacterAppearance from its kit (docs/editor/EDITOR_DRESSUP.md).
+// Dress-up window (Panels > Dress-up): dresses the selected entity's CharacterAppearance from its kit (docs/editor/EDITOR_DRESSUP.md).
 // One row per slot of the kit with the item it wears and its colour ramp, a covered slot greyed out with "hidden by <slot>", the
 // problems kit_resolve reports, Random (a new seed each press) and Bake (kit.compose: one sprite sheet, or a prefab). The rules and
 // the arguments of the commands are in dressup_model.h; this file only draws them. The preview is the viewport itself: the engine

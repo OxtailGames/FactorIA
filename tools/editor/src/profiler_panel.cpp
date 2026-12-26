@@ -1,4 +1,4 @@
-// Profiler panel (View > Profiler): where the time of a frame goes while the game plays. Milliseconds per engine system and per
+// Profiler panel (Panels > Profiler): where the time of a frame goes while the game plays. Milliseconds per engine system and per
 // script behaviour class (smoothed over a few frames), the frame-time graph, GPU time where the backend has timer queries,
 // memory, and a Threads tab with one row per thread of the job pool. The numbers come from the engine's profiler
 // (fa/core/profiler.h), which runs only while this panel is open or a play session records; ProfilerView (editor_tools.h)

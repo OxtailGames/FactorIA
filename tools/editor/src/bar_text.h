@@ -15,6 +15,7 @@ struct ShellPrefs {
     bool drawOnDemand = false, playFullWindow = false, keepRewind = false;
     double aiInputHeight = 0, rewindSeconds = 0, rewindMB = 0;
     int viewportView = 0;
+    bool buttonNames = true, reduceMotion = false;  // of the interface settings (interface_settings.h)
     bool operator==(const ShellPrefs&) const = default;
 };
 

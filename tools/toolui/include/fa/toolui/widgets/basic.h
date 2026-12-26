@@ -60,6 +60,7 @@ struct ButtonProps {
     ButtonStyle style = ButtonStyle::Plain;
     bool on = false;           // of a Toggle
     bool compactable = false;  // only its icon when the user hides the names of buttons (Ui::set_button_names)
+    bool bare = false;         // only its icon whatever the setting: where its name has no room
     Shortcut shortcut;         // presses it from the keyboard
     Text tooltip;
     bool enabled = true;

@@ -90,7 +90,7 @@ PreviewPlan preview_plan(const std::string& kind) {
         plan.kind = PreviewKind::None;
         plan.reason = "A sky material paints the background behind a scene (SceneSettings.skyMaterial) and needs that "
                       "scene around it, "
-                      "so this preview cannot draw it. Pick it in View > Scene settings and look at the Scene view.";
+                      "so this preview cannot draw it. Pick it in Panels > Scene settings and look at the Scene view.";
     } else if (kind == "post") {
         plan.kind = PreviewKind::Post;
     } else if (kind == "compute") {

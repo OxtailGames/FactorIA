@@ -1,4 +1,4 @@
-// Review window (View > Review; docs/EDITOR.md "Review window"): the sheets review.sheet made (.factoria/review/), one shown big with
+// Review window (AI > Review...; docs/EDITOR.md "Review window"): the sheets review.sheet made (.factoria/review/), one shown big with
 // its numbered thumbnails, picked with the keyboard (1-9, arrows, Enter) or the mouse; Compare two numbers side by side; the History of
 // past picks. The reader thread (review_loader.h) lists the sheets, reads manifests and decodes pictures; the UI thread uploads at most
 // one picture a frame and frees the textures it stopped drawing. A pick is the command itself (review.pick, or assets.pick for a sheet

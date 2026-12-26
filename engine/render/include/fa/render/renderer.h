@@ -113,7 +113,7 @@ enum class DebugView : std::uint8_t {
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
-// ("none", the game picture) first. The editor's View > Viewport view menu, render.debug_view and the environment variable all read it.
+// ("none", the game picture) first. The editor's View button > Viewport view menu, render.debug_view and the environment variable all read it.
 struct DebugViewInfo {
     DebugView view;
     const char* name;   // "none", "depth", "normals", ... "uvDensity"

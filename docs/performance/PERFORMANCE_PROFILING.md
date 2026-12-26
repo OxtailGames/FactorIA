@@ -12,10 +12,10 @@ on or off.
 Three ways to read it, all with the same `profile` section:
 
 - `factoria call perf.profile '{"frames":300,"warmup":30,"input":"replays/play.json"}'` runs the game headless with the
-  profiler on. (Inside the editor it answers `gpu_busy`: the editor already holds the graphics device. Use View > Profiler
+  profiler on. (Inside the editor it answers `gpu_busy`: the editor already holds the graphics device. Use Panels > Profiler
   there, or `play.report`'s `profile`.)
 - `play.report` of an editor play session has a `profile` section covering the whole session (Play .. Stop).
-- The editor's **View > Profiler** panel shows it live while the game plays (EDITOR.md).
+- The editor's **Panels > Profiler** panel shows it live while the game plays (EDITOR.md).
 
 With a headset on, what a frame has is its display's period and not the window's rate: the profile lists the frames over
 it as `overBudget` `headset.frame` (the wait for the headset is the zone `headset:wait`), the Profiler panel draws a line

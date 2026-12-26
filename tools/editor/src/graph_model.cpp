@@ -331,7 +331,7 @@ GraphEditOutcome GraphModel::create(const std::string& rel, const std::string& k
     }
     Json doc = Json::object();
     doc["format"] = kMaterialFormat;
-    doc["doc"] = "A material made of nodes: edit it in the Graph panel (View > Graph).";
+    doc["doc"] = "A material made of nodes: edit it in the Graph panel (Panels > Graph).";
     if (kind != "mesh") doc["kind"] = kind;
     doc["shader"] = snippet_path_for(stem, kind);
     Json graph = starter_graph(kind);

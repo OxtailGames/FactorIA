@@ -1,4 +1,4 @@
-// The Play sessions window's data (View > Play Sessions, Play > Let the AI Play): the sessions under .factoria/sessions/ as rows,
+// The Play sessions window's data (Panels > Play Sessions, Play > Let the AI Play): the sessions under .factoria/sessions/ as rows,
 // which one "Attach last play session" picks for the AI chat, and the text lines of a report. Plain logic over session.json
 // (fa/runtime/play_session.h): no ImGui, no Editor; tests call it directly.
 #pragma once

@@ -1,4 +1,4 @@
-// What the soft body tool (soft_body_tool.cpp; View > Soft body tool) keeps between frames: the picked point, the drag in
+// What the soft body tool (soft_body_tool.cpp; Panels > Soft body tool) keeps between frames: the picked point, the drag in
 // progress and counters the autotest reads.
 #pragma once
 

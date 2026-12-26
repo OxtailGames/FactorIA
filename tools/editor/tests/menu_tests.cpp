@@ -83,17 +83,16 @@ TEST_CASE("menu: the editor's tree has the menus, the autotest names and the pla
     const menu::MainMenu bar = ed.build_main_menu(false);
     std::vector<std::string> labels;
     for (const menu::Item& i : bar.items) labels.push_back(i.label);
-    CHECK(labels == std::vector<std::string>{"File", "Edit", "View", "Play", "AI", "Help", "Export Game"});
+    CHECK(labels == std::vector<std::string>{"File", "Edit", "Play", "AI", "Help", "Export Game"});
     CHECK(bar.items.back().kind == menu::Item::Kind::Action);  // a click item on the bar itself
     CHECK(bar.trailing.rfind("FactorIA ", 0) == 0);
     CHECK(bar.trailingAtName == "menu:version");
 
     const std::vector<std::string> atNames = menu::at_names(bar.items);
     const std::set<std::string> names(atNames.begin(), atNames.end());
-    for (const char* n :
-         {"menu:file", "menu:view", "menu:play", "menu:play-auto", "menu:play-sessions", "menu:ai", "menu:export",
-          "menu:setup", "menu:platform-settings", "menu:revert-ai", "menu:hierarchy", "menu:inspector", "menu:project",
-          "menu:audio", "menu:profiler", "menu:ai-settings", "menu:ai-roles", "menu:ai-memory", "menu:play-phone"})
+    for (const char* n : {"menu:file", "menu:play", "menu:play-auto", "menu:play-sessions", "menu:ai", "menu:export",
+                          "menu:setup", "menu:platform-settings", "menu:revert-ai", "menu:interface-settings",
+                          "menu:review", "menu:ai-settings", "menu:ai-roles", "menu:ai-memory", "menu:play-phone"})
         CHECK_MESSAGE(names.count(n) == 1, n);
 
     const menu::Item* file = top(bar, "File");
@@ -118,7 +117,7 @@ TEST_CASE("menu: the editor's tree has the menus, the autotest names and the pla
     const menu::MainMenu nativeBar = ed.build_main_menu(true);
     labels.clear();
     for (const menu::Item& i : nativeBar.items) labels.push_back(i.label);
-    CHECK(labels == std::vector<std::string>{"File", "Edit", "View", "Play", "AI", "Export", "Help"});
+    CHECK(labels == std::vector<std::string>{"File", "Edit", "Play", "AI", "Export", "Help"});
     for (const menu::Item& i : nativeBar.items) CHECK(i.is_menu());
     CHECK_FALSE(child(*top(nativeBar, "File"), "Quit"));  // Quit is in the app menu
     CHECK(nativeBar.trailing.empty());                    // the version is in About and the window title
@@ -135,18 +134,24 @@ TEST_CASE("menu: the editor's tree has the menus, the autotest names and the pla
     CHECK(child(*edit, "Redo")->shortcut_for(false) == "Ctrl+Y");
 }
 
-TEST_CASE("menu: View items toggle the panel flags") {
+TEST_CASE("menu: what the View menu switched is in the list of the View button over the scene") {
+    // The panels it opened are in the toolbar's Panels button (frame_toolbar_tests.cpp).
     Editor ed{EditorOptions{}};
-    const menu::MainMenu m = ed.build_main_menu(false);
-    const menu::Item* view = top(m, "View");
-    REQUIRE(view);
-    const menu::Item* hierarchy = child(*view, "Hierarchy");
-    REQUIRE(hierarchy);
-    CHECK(hierarchy->checked == ed.showHierarchy_);
-    const bool before = ed.showHierarchy_;
-    hierarchy->action();
-    CHECK(ed.showHierarchy_ == !before);
-    CHECK(ed.build_main_menu(false).items[2].children[1].checked == !before);
+    const auto find = [&ed](const std::string& atName) -> const menu::Item* {
+        for (const menu::Item& item : ed.view_items())
+            if (item.atName == atName) return &item;
+        return nullptr;
+    };
+    for (const char* n : {"menu:colliders", "menu:joints", "menu:probes", "menu:navmesh", "menu:overlay",
+                          "menu:animate-fx", "menu:draw-on-demand", "menu:viewport-view"})
+        CHECK_MESSAGE(find(n), n);
+    const menu::Item* colliders = find("menu:colliders");
+    REQUIRE(colliders);
+    const bool before = ed.showColliders_;
+    CHECK(colliders->checked == before);
+    colliders->action();
+    CHECK(ed.showColliders_ == !before);
+    CHECK(find("menu:colliders")->checked == !before);
 }
 
 #ifdef __APPLE__

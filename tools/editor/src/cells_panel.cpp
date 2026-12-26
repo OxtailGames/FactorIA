@@ -1,4 +1,4 @@
-// The Cells panel (View > Cells) and the cell grid in the viewport: editing a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world").
+// The Cells panel (Panels > Cells) and the cell grid in the viewport: editing a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world").
 // The model is cell_edit.h; this file is the UI. Edit mode only: Play streams by distance, and the cells the user loaded come back at Stop.
 //
 // The panel lists the cells nearest the camera (and every loaded one) with their state (not loaded, loaded, unsaved), loads the cells around

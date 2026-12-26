@@ -1,4 +1,4 @@
-// What the Profiler's Network tab shows (docs/editor/EDITOR_REVIEW.md, "View > Profiler"): rates made from what
+// What the Profiler's Network tab shows (docs/editor/EDITOR_REVIEW.md, "Panels > Profiler"): rates made from what
 // `net.info` and `net.stats` answer, of this editor's game or of a linked device's, so that an agent that calls the
 // two commands reads the same numbers. No ImGui.
 #pragma once

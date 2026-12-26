@@ -121,7 +121,7 @@ only); a row is false with the provider's reason while no provider is there or t
 
 ## In the editor and the menu kit
 
-- **Editor.** View > Graphics has a **Frame generation** group: the **Mode** combo (off, auto, dlss, fsr, xess; a mode whose
+- **Editor.** Panels > Graphics has a **Frame generation** group: the **Mode** combo (off, auto, dlss, fsr, xess; a mode whose
   `render.supports` row is false is greyed out and its reason is the tooltip), the **Minimum base fps** slider (greyed out while the
   mode is off) and Save / Revert of `render.frameGeneration` in `factoria.json`. Under them it says what the mode does here, advises
   a low-latency mode when generation is on and `render.latency` is off (for `dlss` it says that DLSS-G turns Reflex on itself), and

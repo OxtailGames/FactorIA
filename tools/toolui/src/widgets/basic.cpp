@@ -313,7 +313,7 @@ ToggleResult button(Ui& ui, std::string_view key, const ButtonProps& props) {
     out.on = on;
 
     const float height = ui.theme().size(Size::Control);
-    const bool iconOnly = props.compactable && props.icon && !ui.button_names();
+    const bool iconOnly = props.icon && (props.bare || (props.compactable && !ui.button_names()));
     NodeDesc desc = control_row("button", toggle ? Role::Toggle : Role::Button, props.name, toggle ? Json(on) : Json());
     desc.input.set = toggle;
     desc.input.shortcut = props.shortcut;

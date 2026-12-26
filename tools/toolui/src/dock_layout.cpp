@@ -220,7 +220,7 @@ bool usable_id(std::string_view id) {
 }  // namespace
 
 const char* panel_group_name(PanelGroup group) {
-    static constexpr const char* kNames[] = {"always", "file", "publish", "help", "own"};
+    static constexpr const char* kNames[] = {"always", "file", "publish", "help", "own", "selection", "level"};
     return kNames[std::size_t(group)];
 }
 

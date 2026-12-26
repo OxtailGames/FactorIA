@@ -23,7 +23,7 @@ Up to 0.20 a full mixer replaced the oldest sound that did not loop (else the ol
 
 ## The Sound panel
 
-The editor's Sound panel (View > Sound, or a double click on a patch, an audio document or a recording in the Project panel) edits
+The editor's Sound panel (Panels > Sound, or a double click on a patch, an audio document or a recording in the Project panel) edits
 the documents of this page: a waveform and a spectrogram of what the renderer makes, a knob for every macro, an inspector for every
 field of the format (read from `schemas/sfx.schema.json`, so its tooltips are the descriptions above), presets, the variations side by
 side with level-matched A/B listening, and the step chain of an audio document with draggable loop points. Each edit is one of the

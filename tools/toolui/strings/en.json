@@ -16,9 +16,19 @@
     "unsaved": "Unsaved changes",
     "search": "Search",
     "noResults": "No results",
+    "isOpen": "Open",
     "recent": "Recent",
     "splitter": "Split",
     "dock": {
+      "group": {
+        "always": "Always at hand",
+        "file": "Open with their file",
+        "publish": "Try and publish",
+        "help": "Settings and help",
+        "own": "Of this project",
+        "selection": "Tools for the selection",
+        "level": "The level"
+      },
       "panels": "Panels",
       "panel": "Panel",
       "unsaved": "Unsaved changes",

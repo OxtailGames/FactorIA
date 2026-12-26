@@ -1,5 +1,5 @@
 // The palette of the Tilemap tool (docs/editor/EDITOR_TILEMAP.md, "The palette"): the tileset picture of the target Tilemap cut by
-// its tileSize, columns, margin and spacing, in the panel of View > Tilemap tool. A click picks a tile, a drag picks a block of tiles
+// its tileSize, columns, margin and spacing, in the panel of Panels > Tilemap tool. A click picks a tile, a drag picks a block of tiles
 // as a stamp; the flips and the turn of the current pick are set next to it; the tiles that animate (Tilemap.tileAnimations), have
 // collision shapes (tileShapes) or are solid (solidTiles) wear a marker; the terrains of the map are listed as brushes. For the logic
 // layer the palette is the list of the named values of `rules.values` with their colours.

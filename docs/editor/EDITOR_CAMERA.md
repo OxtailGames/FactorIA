@@ -29,13 +29,15 @@ field being typed in (Space + left drag does not start then: the space is text).
 
 A perspective free view has the game camera's `fov`, as it changes, and reaches at least as far as its `farPlane`.
 
-**Trackpad.** The editor cannot tell a trackpad from a wheel, so **View > Two-finger scroll pans (trackpad)** says which
+**Trackpad.** The editor cannot tell a trackpad from a wheel, so **View button > Two-finger scroll pans (trackpad)** says which
 you have: with it on, two fingers pan and Ctrl (or Cmd) + scroll zooms. A pinch gesture does nothing. This setting is
 yours, not the project's.
 
-## The View menu
+## The View button
 
-In a 3D scene: **Perspective**, **Front**, **Side** and **Top** (the last three are orthographic). A scene is 3D when its
+The **View** button over the picture, next to the camera button, holds the switches of what the Viewport draws (colliders,
+joints, light probes, navmesh, selection overlay, effects in the edit view, viewport view, draw only when needed) and the
+camera's own entries. In a 3D scene: **Perspective**, **Front**, **Side** and **Top** (the last three are orthographic). A scene is 3D when its
 game camera is a perspective one (with no camera: when it has meshes). Also **Frame selection**, **Frame scene**, the
 trackpad switch and **Game HUD over the free camera**: the HUD drawn flat over the free view (the default) or left out. A
 HUD left out cannot be clicked.

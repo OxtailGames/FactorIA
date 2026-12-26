@@ -1,4 +1,4 @@
-// Bone tools (View > Bone tools): draw a chain of bones by clicking points in the viewport (bones.create), bind a sprite to bones
+// Bone tools (Panels > Bone tools): draw a chain of bones by clicking points in the viewport (bones.create), bind a sprite to bones
 // (skin.bind), see the weights of one bone as coloured dots on the sprite's mesh and paint them with a brush (skin.set_weights),
 // and drag the targets of IK2D chains. Each edit is one command through edit_command, so it is on the undo stack, in the scene
 // file and visible to an AI; a brush stroke or a handle drag shares one undo step.

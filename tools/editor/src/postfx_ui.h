@@ -1,4 +1,4 @@
-// State of the Post-processing panel (View > Post-processing, postfx_panel.cpp). Plain data: the panel redraws from it and from the
+// State of the Post-processing panel (Panels > Post-processing, postfx_panel.cpp). Plain data: the panel redraws from it and from the
 // engine's answers every frame, nothing here is saved with the project.
 #pragma once
 

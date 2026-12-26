@@ -1,6 +1,6 @@
 // Autotest sections L1, L2 and L5. L2 and L5 follow L1 in this file.
 //
-// Autotest section L1: the Level panel (View > Level, level_panel.cpp) and its undo. A document made by level.create is opened in the
+// Autotest section L1: the Level panel (Panels > Level, level_panel.cpp) and its undo. A document made by level.create is opened in the
 // panel, a LevelGeometry entity shows it, and a box is added the way the panel's Add brush button adds one (Editor::level_run with
 // level_brush_args). The box must be listed by the panel, written to the file and built in the live LevelGeometry; it is ONE undo
 // step: Undo takes it away from all three, Redo puts it back. Every wait is on state (the panel's document, the file, the live

@@ -1,4 +1,4 @@
-// The Voxel panel (View > Voxel): a voxel document (*.voxel.json, docs/modeling/MODELING_VOXELS.md) as its info, a palette editor, a
+// The Voxel panel (Panels > Voxel): a voxel document (*.voxel.json, docs/modeling/MODELING_VOXELS.md) as its info, a palette editor, a
 // list of layers and of frames, and a slice view (one Y layer of the selected layer and frame) to paint on. The panel never writes the
 // file: every edit is a voxel.* command (Editor::voxel_run), so an AI can make the same edit, and each edit is ONE entry of the
 // editor's undo stack, {"$voxel": the `restore` the command returned}, run as its own command (voxel.restore, or voxel.set_layer with the old values). A drag on the slice collects its cells

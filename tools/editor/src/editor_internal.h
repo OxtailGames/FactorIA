@@ -72,6 +72,9 @@
 #include "cell_edit.h"
 #include "bar_text.h"
 #include "frame_policy.h"
+#include "frame_toolbar.h"
+#include "interface_settings.h"
+#include "quick_field.h"
 #include "frame_probe.h"
 #include "ai_chat.h"
 #include "ai_runs.h"
@@ -494,7 +497,6 @@ public:
     void view_camera_follow_scene();
     // True: the camera has the mouse. `over`: the mouse is on the picture even while a text field has the focus.
     bool view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over);
-    void view_camera_bar();
     void view_camera_set_free(bool on);
     void view_camera_begin_gesture(Renderer& r);
     void view_camera_preset(CameraPreset preset);
@@ -555,6 +557,45 @@ public:
     void drop_shell();  // writes the layout file and lets go of the frame (before the painter goes)
     void panel_closed(std::size_t panel);
     void declare_toolbar();
+    ToolbarState toolbar_;         // the Panels button's list (frame_toolbar.h)
+    InterfaceSettings interface_;  // theme, scale, names, motion; the two other switches are the members below
+    // The theme and the scale are the person's (interface_settings.h): the file, what it holds now, reading it.
+    std::filesystem::path person_settings_file() const;
+    void read_person_interface(std::vector<std::string>& warnings);
+    std::pair<ThemeChoice, double> savedPerson_{InterfaceSettings{}.theme, InterfaceSettings{}.scale};
+    bool showInterface_ = false;  // the dialog of those settings is open
+    void apply_interface();
+    void declare_interface_dialog();
+    void open_interface_settings() { showInterface_ = true, wake_in(0.0, "panels"); }
+    // ---- The field at the bottom (quick_field_editor.cpp)
+    std::vector<toolui::menus::Item> quick_actions();
+    std::vector<QuickFixed> quick_fixed();
+    QuickFieldHost quick_host();
+    void quick_pick(const QuickPick& pick);
+    // The text field of a panel that had the keyboard when the field at the bottom took it: Escape there gives it back,
+    // with its text and caret (shell_editor.cpp).
+    void note_panel_field();
+    void return_panel_field();
+    ImGuiID panelField_ = 0;
+    bool panelFieldNumber_ = false;  // it is a number's box, opened to be typed in
+    int panelFieldReturning_ = 0;    // frames until it has the keyboard again: its keys act on nothing else meanwhile
+    std::optional<QuickField> quick_;
+    QuickPick quickPick_;        // made while the frame is declared, done once it is
+    bool aiFocusInput_ = false;  // the AI Assistant's message box takes the keyboard
+    // What a double click on a file of the Project panel does. False: nothing opens a file of its kind.
+    bool open_project_file(const std::string& path, const std::string& type);
+    // The row over the scene and the View button's list (view_button.cpp).
+    void declare_view_header();
+    void track_view_header();
+    const std::vector<toolui::menus::Item>& view_items();
+    bool view_scene_is_flat();  // scene_is_2d(), asked again only when the world changed
+    void at_track_menu(const std::vector<toolui::menus::Item>& items);
+    std::vector<toolui::menus::Item> viewItems_;
+    std::uint64_t viewItemsKey_ = 0;
+    std::array<std::uint64_t, 3> flatKey_{};
+    bool flat_ = true;
+    std::array<std::string, 3> viewIds_;   // the nodes of the row's camera, place and View buttons
+    void open_panel(std::string_view id);  // opens it or brings it to the front
     // Play takes the whole window (the Play menu's switch): the scene and, over it, Pause and Stop.
     bool full_play() const { return shell_ && playFullWindow_ && play_ != PlayState::Edit; }
     void declare_play_overlay();
@@ -678,7 +719,7 @@ public:
     std::unique_ptr<ScopedShareEnv>
         atShareEnv_;  // the autotest: a fake transport and a config folder of its own, no network
     void draw_audio_panel();
-    // Post-processing panel (postfx_panel.cpp; View > Post-processing): the stack a camera draws in the order the effects run, with
+    // Post-processing panel (postfx_panel.cpp; Panels > Post-processing): the stack a camera draws in the order the effects run, with
     // each effect's switch, fields, the source of each value (the camera's own PostProcess, a volume),
     // and what this renderer draws (render.supports); edits and the preset buttons are postprocess.set / postprocess.apply_preset
     // calls through edit_command (one undo step each) on the camera's own PostProcess or on a volume; the A/B checkbox switches
@@ -699,7 +740,7 @@ public:
     postfx_target_id();  // the entity an edit goes to: the chosen volume, else the camera (the main one when none chosen)
     PostFxUi postFx_;
     bool showPostFx_ = false;
-    // Animation panel (anim_panel.cpp; View > Animation): the clips of the selected entity's Animator as a dopesheet and a curve
+    // Animation panel (anim_panel.cpp; Panels > Animation): the clips of the selected entity's Animator as a dopesheet and a curve
     // view, a time ruler to scrub, event markers, record mode and the onion skin. Every edit of a clip is an anim.* command through
     // anim_edit(), so the Console and the AI see the same calls; a clip file is not part of the scene, so its undo steps are
     // entries of the same stack (`{"$clip": {path, clip}}`: the arguments of anim.restore) and undo() / redo() run them.
@@ -731,7 +772,7 @@ public:
     float anim_time_to_x(double t) const { return anim_.timeX0 + float((t - anim_.viewStart) * double(anim_.pps)); }
     bool anim_recording() const { return anim_.recording && showAnimation_; }
     AnimUi anim_;
-    // Timeline panel (timeline_panel.cpp; View > Timeline): the *.timeline.json of the selected entity's Timeline component, or one
+    // Timeline panel (timeline_panel.cpp; Panels > Timeline): the *.timeline.json of the selected entity's Timeline component, or one
     // opened by hand, as a ruler, one row per track and an inspector. Every edit is a timeline.* command run by timeline_edit(), so the
     // Console and the AI see the same calls; a timeline file is not part of the scene, so its undo steps are entries of the editor's own
     // stack ({"$timeline": timeline.restore arguments}). Scrubbing writes the sampled values into the world WITHOUT marking it
@@ -784,7 +825,7 @@ public:
     void draw_motion_preview_all(Entity e, const std::string& id);
     void draw_reveal_preview_button(Entity e, const std::string& id, bool revealing);
 
-    // Dialogue panel (dialogue_panel.cpp; View > Dialogue): the text of one *.dialogue file with the colours of its syntax, the problems
+    // Dialogue panel (dialogue_panel.cpp; Panels > Dialogue): the text of one *.dialogue file with the colours of its syntax, the problems
     // of the parser and checker under the lines, the nodes and the issues in a side column. Typing edits a buffer (dialogue_model.h);
     // Save and Fix ids are dialogue.* commands run by dialogue_edit(), whose `undo` is a step of the editor's own stack
     // ({"$dialogue": dialogue.restore arguments}). A dialogue file is not part of the scene.
@@ -817,7 +858,7 @@ public:
     dialogue_play(const std::string& node);  // "" = the start node; plays the buffer as it is now in the preview pane
     DialogueUi dialogue_;
     bool lastEditRecorded_ = false;  // the last edit_command wrote a clip key instead of a field
-    // Table panel (table_panel.cpp; View > Table, a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md)
+    // Table panel (table_panel.cpp; Panels > Table, a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md)
     // as a grid with one typed editor per column, errors at the cell, filter, sort, bulk edit, CSV, and the files that use it. The
     // model (table_model.h) holds no ImGui. Every edit is a data.* command run by table_edit(), so the Console and the AI see the same
     // calls; a table file is not part of the scene, so its undo steps are entries of the editor's own stack ({"$table": data.restore
@@ -909,7 +950,7 @@ public:
     bool open_anim_graph(const std::string& graph, const std::string& entity, const std::string& live = "");
     void anim_graph_apply_undo(const Json& entry, bool forward);
     std::unique_ptr<AnimGraphPanel> animGraph_;
-    // Image panel (image_panel.cpp, image_canvas.cpp; View > Image, or a double click on a *.image.json in the Project panel): the layered
+    // Image panel (image_panel.cpp, image_canvas.cpp; Panels > Image, or a double click on a *.image.json in the Project panel): the layered
     // image document as a canvas with brushes, selections and a transform, a layer list with an inspector, adjustments and effects, a
     // palette bar and a frame strip. The rules are in image_model.h: every edit it keeps is an image.* command, so the Console and the
     // AI make the same calls, and its undo steps are entries of the same stack as the scene's (`{"$image": {"step": id}}`).
@@ -962,7 +1003,7 @@ public:
     void
     draw_image_art_actions(ImageModel& m);  // the Image panel's "Art" section: grid, pixel art, clean edges, Check art
     ArtCheckUi artCheck_;
-    // Vector panel (vector_panel.cpp, vector_canvas.cpp; View > Vector, or a double click on a *.svg in the Project panel): an SVG as a
+    // Vector panel (vector_panel.cpp, vector_canvas.cpp; Panels > Vector, or a double click on a *.svg in the Project panel): an SVG as a
     // canvas with a pen, node editing, shape tools and boolean buttons, a layer list (the groups and elements of the SVG) and an
     // inspector. The rules are in vector_model.h: every edit it keeps is a vector.* command, so the Console and an AI make the same
     // edit, and each edit is ONE entry of the editor's undo stack. The svg layers of an image document open here too.
@@ -997,7 +1038,7 @@ public:
     }  // the autotest drives the canvas
     VectorUi vector_;
     bool showVector_ = false;
-    // Sound panel (sound_panel.cpp; View > Sound, or a double click on a *.sfx.json, *.audio.json, .wav or .ogg in the Project panel): a sound
+    // Sound panel (sound_panel.cpp; Panels > Sound, or a double click on a *.sfx.json, *.audio.json, .wav or .ogg in the Project panel): a sound
     // patch, an audio document or a plain sound file as a waveform and spectrogram with measurements, macro knobs, an inspector, the step chain
     // of a document with draggable loop points, variants and an A/B at the same loudness. The rules are in sound_model.h: every edit it keeps
     // is a command call (sfx.tweak, sfx.edit, audio.edit, ...), so the Console and an AI make the same edit.
@@ -1030,7 +1071,7 @@ public:
     Vec2 sound_screen_pos(double seconds, double yFraction) const;  // the autotest drives the waveform
     SoundUi sound_;
     bool showSound_ = false;
-    // Particle panel (particle_panel.cpp; View > Particles, or a double click on a *.vfx.json in the Project panel): an effect document played
+    // Particle panel (particle_panel.cpp; Panels > Particles, or a double click on a *.vfx.json in the Project panel): an effect document played
     // by the engine's own timeline (update_vfx and one ParticleSim per emitter, ParticlePreview) with a time scrubber, a parts list and an
     // inspector built from the emitter's reflected fields, with gradient and curve editors. The rules are in particle_model.h: every edit it
     // keeps is a vfx.edit call, so the Console and an AI make the same edit.
@@ -1062,7 +1103,7 @@ public:
     ParticleUi particle_;
     bool showParticle_ = false;
 
-    // Graph panel (graph_panel.cpp; View > Graph, or a double click on a *.material.json with a graph in the Project
+    // Graph panel (graph_panel.cpp; Panels > Graph, or a double click on a *.material.json with a graph in the Project
     // panel): the node-graph editor of a material, with a canvas, a node palette, an inspector for the constants, the
     // checker's problems and a live preview. The rules are in graph_model.h: every edit is one undo step ({"$graph":
     // {"step": id}} entries), and Save is material.graph.generate.
@@ -1099,7 +1140,7 @@ public:
     GraphUi graph_;
     bool showGraph_ = false;
 
-    // Scene settings panel (scene_settings_panel.cpp; View > Scene settings): the SceneSettings of the open scene (sky,
+    // Scene settings panel (scene_settings_panel.cpp; Panels > Scene settings): the SceneSettings of the open scene (sky,
     // fog, ambient light, gravity, music, colour space) drawn from the reflection, a sky material's params typed by
     // material.info (draw_material_params). Every edit is scene.set_component {component: "SceneSettings"} with no id
     // through edit_command (one undo step); the rules are in scene_settings_model.h. The autotest drives
@@ -1132,7 +1173,7 @@ public:
     TimeOfDayUi todUi_;
     TimeOfDayPreview todPreview_;
 
-    // Graphics settings window (graphics_settings_panel.cpp; View > Graphics): the project's render.graphicsPreset,
+    // Graphics settings window (graphics_settings_panel.cpp; Panels > Graphics): the project's render.graphicsPreset,
     // render.upscaler {mode, quality, sharpness}, render.dynamicResolution, render.latency {mode, boost} and render.frameGeneration {mode, minBaseFps} in factoria.json, a working copy with Save and Revert, checked by the
     // engine's own parsers (fa/tooling/graphics_settings.h). The autotest drives the same functions and widgets.
     void draw_graphics_settings_panel();
@@ -1156,7 +1197,7 @@ public:
     std::string
         graphicsScreenNote_;  // what the display screen group says of the chosen mode on this renderer (empty: nothing)
 
-    // Lightmap panel (lightmap_panel.cpp; View > Lightmap): the options of lightmap.bake_start, a progress bar with the phase of the job,
+    // Lightmap panel (lightmap_panel.cpp; Panels > Lightmap): the options of lightmap.bake_start, a progress bar with the phase of the job,
     // Cancel (lightmap.bake_cancel), the result of the last bake (pages, texels, time) and its errors with the hint. The bake runs on a
     // job thread; the panel polls lightmap.bake_status a few times a second (a cheap call, never a wait). The bake is started with
     // apply false and the panel sets SceneSettings.lightmaps itself through edit_command (one undo step, a dirty scene), only when the
@@ -1189,7 +1230,7 @@ public:
     LightmapUi lightmap_;
     bool showLightmap_ = false;
 
-    // Cells panel (cells_panel.cpp; View > Cells): editing a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). `cells_` is the
+    // Cells panel (cells_panel.cpp; Panels > Cells): editing a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). `cells_` is the
     // model (cell_edit.h): which cells are loaded as editable entities, which are dirty, Save. The panel lists the cells nearest the view,
     // loads / unloads / selects them, and the viewport draws their grid (cells_overlay) in the colours of the list. Edit mode only: Play
     // streams by distance and the editor's cells are put back at Stop.
@@ -1217,7 +1258,7 @@ public:
     CellEdit cells_;
     CellsUi cellsUi_;
     bool showCells_ = false;
-    // Music panel (music_panel.cpp, music_mixer_panel.cpp; View > Music, or a double click on a *.song.json in the Project panel): a song as a
+    // Music panel (music_panel.cpp, music_mixer_panel.cpp; Panels > Music, or a double click on a *.song.json in the Project panel): a song as a
     // piano roll, a drum grid, an arrangement and a mixer, played by the same transport a game's entity.music uses (an intensity slider fades
     // the layers, a section can be looped). The rules are in music_model.h: every edit it keeps is a command call (music.edit, music.arpeggio,
     // music.bassline, music.drums), so the Console and an AI make the same edit; Save bakes (music.render).
@@ -1241,7 +1282,7 @@ public:
     Vec2 music_drum_cell_pos(const std::string& lane, int step) const;  // ...and the drum grid
     MusicUi music_;
     bool showMusic_ = false;
-    // Model panel (modeler_panel.cpp; View > Model, or a double click on a *.model.json in the Project panel): a model document as its operation
+    // Model panel (modeler_panel.cpp; Panels > Model, or a double click on a *.model.json in the Project panel): a model document as its operation
     // tree, the picked node's parameters as sliders and a live view of the mesh it evaluates to, with the picked part highlighted. The rules are
     // in modeler_model.h: every edit it keeps is a model.edit call, so the Console and an AI make the same edit; Save bakes (model.bake).
     ModelerModel& modeler_ensure_model();  // makes the panel's model on first use
@@ -1290,7 +1331,7 @@ public:
     void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
     void model_paint_draw_brush(const PaintToScreen& project, float x0, float y0);  // ring, stencil; the note at x0, y0
     void model_paint_reload(const std::vector<std::string>& files);                 // what the renderer reads again
-    // Painting in the scene viewport (scene_paint_tool.cpp; View > Model paint): the same brush on the selected entity.
+    // Painting in the scene viewport (scene_paint_tool.cpp; Panels > Model paint): the same brush on the selected entity.
     void scene_paint_tick();  // every frame: the target, the brush's owner, the tool
     void draw_scene_paint_panel();
     bool scene_paint_active();  // the window is open and the selected entity can be painted (edit mode)
@@ -1317,7 +1358,7 @@ public:
     ChildCommandJob modelerTreeJob_;      // tree.create (ModelerUi::treeRunning)
     ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
     bool showModeler_ = false;
-    // View modes and "Model compare" (modeler_before_after_panel.cpp; View > Model compare, or the Model panel's "Compare with exported
+    // View modes and "Model compare" (modeler_before_after_panel.cpp; Panels > Model compare, or the Model panel's "Compare with exported
     // .glb" and "Compare with LOD 1"): two models from ONE camera, in one view mode, with assets.compare_models' numbers. The logic is
     // ModelerCompare (modeler_before_after.h); viewing is local, nothing in the project is written.
     bool draw_model_view_modes(ModelViewMode& mode,
@@ -1330,7 +1371,7 @@ public:
     ModelerCompare& modeler_ensure_pair();
     void modeler_sweep_graveyard();  // destroys the textures replaced a few frames ago
     bool showModelCompare_ = false;
-    // Bone tools (bone_tools.cpp; View > Bone tools): draw a bone chain by clicking, bind a sprite to bones, the weight colours of
+    // Bone tools (bone_tools.cpp; Panels > Bone tools): draw a bone chain by clicking, bind a sprite to bones, the weight colours of
     // the selected bone and a brush to paint them, IK targets as handles. They call bones.create, skin.bind, skin.auto_weights,
     // skin.set_weights and scene.set_component through edit_command.
     void draw_bone_tools_panel();
@@ -1347,7 +1388,7 @@ public:
     Entity bone_skin_entity();
     SkinBox sprite_local_box(Entity e);  // the rectangle a Sprite covers in its own space, as the renderer lays it out
     BoneUi bone_;
-    // Terrain tool (terrain_tool.cpp; View > Terrain tool): sculpt, paint and cut holes in the selected Terrain with a brush in the
+    // Terrain tool (terrain_tool.cpp; Panels > Terrain tool): sculpt, paint and cut holes in the selected Terrain with a brush in the
     // viewport. A stroke is applied live and is ONE undo step ([terrain.redo] / [terrain.undo] command entry) pushed at the release.
     void draw_terrain_tool_panel();
     bool
@@ -1360,7 +1401,7 @@ public:
     void terrain_stroke_end();
     void terrain_stroke_cancel();
     TerrainUi terrain_;
-    // World Map panel (world_map_panel.cpp; View > World Map): paint the elevation, the rainfall and a sculpt layer of a
+    // World Map panel (world_map_panel.cpp; Panels > World Map): paint the elevation, the rainfall and a sculpt layer of a
     // *.worldmap.json in a 2D view or on the 3D terrain; the target Terrain3D follows tile by tile (world_map_job.h). One stroke is
     // ONE editor undo entry ({"$worldmap": ...}) that undoes the painting in the model and rebuilds what it changed.
     void draw_world_map_panel();
@@ -1382,7 +1423,7 @@ public:
     void worldmap_request_overlays();
     Entity worldmap_target();
     WorldMapUi worldMap_;
-    // Voxel panel (voxel_panel.cpp; View > Voxel): a *.voxel.json as a palette, layers, frames and one Y slice to paint on. Every edit is a
+    // Voxel panel (voxel_panel.cpp; Panels > Voxel): a *.voxel.json as a palette, layers, frames and one Y slice to paint on. Every edit is a
     // voxel.* command run by voxel_run, which pushes ONE undo entry ({"$voxel": the command's `restore`}, run as its own command); the
     // commands write the file, so the panel has no unsaved state. The viewport tools (107.4b) edit through voxel_run too.
     void draw_voxel_panel();
@@ -1410,7 +1451,7 @@ public:
     void voxel_tool_cancel();   // drops the stroke, sends nothing
     bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at, std::string* why);
     VoxelUi voxel_;
-    // Level panel (level_panel.cpp; View > Level): a *.level.json as brushes, groups and material slots with the edits that act on the
+    // Level panel (level_panel.cpp; Panels > Level): a *.level.json as brushes, groups and material slots with the edits that act on the
     // selection. Every edit is a level.* command run by level_run, which pushes ONE undo entry ({"$level": the command's `restore`},
     // run as level.restore); the commands write the file, so the panel has no unsaved state. The viewport tool (113.2b) edits through
     // level_run too.
@@ -1474,7 +1515,7 @@ public:
         float yaw = 0.0f;
     } playHere_;
     LevelUi level_;
-    // Foliage tool (foliage_tool.cpp; View > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
+    // Foliage tool (foliage_tool.cpp; Panels > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
     // ([foliage.redo] / [foliage.undo]) pushed at the release.
     void draw_foliage_tool_panel();
@@ -1488,7 +1529,7 @@ public:
     void foliage_stroke_end();
     void foliage_stroke_cancel();
     FoliageUi foliage_;
-    // Tilemap tool (tilemap_tool.cpp; View > Tilemap tool): paint the tiles or the logic values of the selected Tilemap (one layer of
+    // Tilemap tool (tilemap_tool.cpp; Panels > Tilemap tool): paint the tiles or the logic values of the selected Tilemap (one layer of
     // a map). A stroke is collected (and drawn as ghost tiles) and becomes ONE command on the release, so it is one undo step; after
     // every tilemap.* command in edit mode after_command runs the rule layers once (Engine::update_tile_rules).
     void draw_tilemap_tool_panel();
@@ -1506,7 +1547,7 @@ public:
     void tilemap_stroke_end();
     void tilemap_stroke_cancel();
     TilemapUi tilemap_;
-    // Spline tool (spline_tool.cpp; View > Spline tool): draw and edit the points and handles of the selected Spline in the viewport,
+    // Spline tool (spline_tool.cpp; Panels > Spline tool): draw and edit the points and handles of the selected Spline in the viewport,
     // 2D and 3D. Every change is a scene.set_component on Spline.points through edit_command (a drag is one undo step).
     void draw_spline_tool_panel();
     bool
@@ -1522,7 +1563,7 @@ public:
     bool spline_write(const std::string& id, const std::string& key, const Json& points, std::string* err);
     std::string spline_edit_key(const std::string& id, const char* what);
     SplineUi spline_;
-    // Soft body tool (soft_body_tool.cpp; View > Soft body tool): move, add and remove the points of the selected SoftBody2D's
+    // Soft body tool (soft_body_tool.cpp; Panels > Soft body tool): move, add and remove the points of the selected SoftBody2D's
     // outline in the viewport. Every change is a scene.set_component through edit_command (one gesture, one undo step).
     void draw_soft_tool_panel();
     bool
@@ -1622,7 +1663,7 @@ public:
     void draw_level_gen_panel();
     void draw_level_gen_preview(float height);
     LevelGenCaller level_gen_caller();
-    // Dress-up window (dressup_panel.cpp, docs/editor/EDITOR_DRESSUP.md): View > Dress-up dresses the selected entity's
+    // Dress-up window (dressup_panel.cpp, docs/editor/EDITOR_DRESSUP.md): Panels > Dress-up dresses the selected entity's
     // CharacterAppearance. Every change is a scene.set_component (an undo step); Bake is kit.compose with a `$kit` undo step.
     DressupCaller dressup_caller();
     void draw_dressup_panel();
@@ -1721,7 +1762,7 @@ public:
     void refresh_export_status();  // plan_export for every platform
     void reset_export_state();     // project switch: waits for a running export, forgets settings and report
 
-    // Devices panel (devices_panel.cpp; View > Devices): project.live and "Run on this device" (devices_model.h).
+    // Devices panel (devices_panel.cpp; Panels > Devices): project.live and "Run on this device" (devices_model.h).
     void draw_devices_panel();   // every frame, shown or not: takes a finished run's result
     void reset_devices_state();  // project switch: cancels what runs and stops project.live
 
@@ -1742,7 +1783,7 @@ public:
     void start_auto_play();
     void poll_auto_play();         // every frame: takes a finished run's outcome
     void reset_auto_play_state();  // project switch: stops a running bot and forgets the list
-    // Review window (review_panel.cpp; View > Review, docs/EDITOR.md "Review window"): the sheets review.sheet made, one shown big with
+    // Review window (review_panel.cpp; AI > Review..., docs/EDITOR.md "Review window"): the sheets review.sheet made, one shown big with
     // keyboard picking, Compare two and the History of past picks. The reader thread (review_loader.h) lists, reads and decodes; the
     // UI thread uploads one picture a frame. A pick is review.pick (assets.pick for asset candidates) through the command registry.
     void open_review(const std::string& sheet = std::string(), bool focus = true);
@@ -1995,13 +2036,13 @@ public:
     bool vpMouseCaptured_[3] = {false, false, false};
     bool showColliders_ = true;
     bool showNav_ = false;  // draw the NavMesh3D walkable cells (Window > Show navmesh)
-    // View > Viewport view (viewport_view.h): the renderer's debug view the viewport draws while the scene is edited. Saved with the layout (the
+    // View button > Viewport view (viewport_view.h): the renderer's debug view the viewport draws while the scene is edited. Saved with the layout (the
     // [FactorIAEditor][Panels] section of the ini, ViewportView=<name>), not per project: no other View toggle is saved with a project.
     DebugView viewportView_ = DebugView::None;
-    // View > Animate effects in edit view: the renderer reads SpriteFx's moving effects from the editor's own clock while the
+    // View button > Animate effects in edit view: the renderer reads SpriteFx's moving effects from the editor's own clock while the
     // game is not playing (Renderer::set_fx_clock); the world clock, the scene and the undo history are not touched.
     bool animateFx_ = true;
-    // Draw only when needed (frame_policy.h; View menu, kept in the layout file). The platform loop asks needs_frame before
+    // Draw only when needed (frame_policy.h; the View button and the interface settings, kept in the layout file). The platform loop asks needs_frame before
     // each turn; a panel that moves by itself says so while it is built (keep_animating, for that frame only), and one
     // that wants a frame later asks for it (wake_in: the time is kept until it comes, see WakeList).
     bool playFullWindow_ = true;  // the Play menu's switch, kept in the layout file
@@ -2062,7 +2103,7 @@ public:
         // Per group of `set`: the group of the baked set it matches (null: grey, not baked as it is now); valid for the frame in `probeCacheFrame_`.
         std::vector<const ProbeGroup*> baked;
     };
-    bool showProbes_ = true;  // View > Show light probes (and the Lightmap panel's checkbox)
+    bool showProbes_ = true;  // View button > Show light probes (and the Lightmap panel's checkbox)
     std::map<std::string, ProbeGizmoCache> probeGizmo_;
     int probeCacheFrame_ = -1;
     int probeStaleGroups_ = 0;  // LightProbeGroups whose baked probes are not what the scene asks for now
@@ -2546,12 +2587,12 @@ public:
     std::map<std::string, std::pair<double, std::vector<std::string>>>
         assetFiles_;  // asset type -> files, refreshed every 2 s
 
-    // Audio panel (View > Audio): the live audio.log
+    // Audio panel (Panels > Audio): the live audio.log
     AudioLogState audioLog_;
     double audioPolled_ = -10;
     void poll_audio(bool force = false);
 
-    // Profiler panel (View > Profiler) and the `profile` section of play sessions (fa/core/profiler.h). The profiler runs only while
+    // Profiler panel (Panels > Profiler) and the `profile` section of play sessions (fa/core/profiler.h). The profiler runs only while
     // a play session records or the panel is open; profile_tick() runs once per UI frame after the engine frame.
     ProfilerView profView_;
     void sample_post_passes();      // ProfilerView::post from the renderer's last frame (profiler_panel.cpp)
@@ -2922,6 +2963,7 @@ public:
     void at_section_H(AtScript& at);
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
     void at_section_DR(AtScript& at);  // autotest_draw_on_demand.cpp: drawing only when needed
+    void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);
@@ -3002,7 +3044,7 @@ public:
     void at_section_VH(AtScript& at);  // autotest_vehicle.cpp: the Vehicle window
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
-    void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
+    void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View button > Viewport view
     void at_section_CM(AtScript& at);  // autotest_editor_camera.cpp: the viewport's own camera
     void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare
     void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp

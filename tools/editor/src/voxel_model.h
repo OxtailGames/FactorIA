@@ -1,4 +1,4 @@
-// The model of the Voxel panel (voxel_panel.cpp; View > Voxel): what the open voxel document's panel keeps, without ImGui or an Engine,
+// The model of the Voxel panel (voxel_panel.cpp; Panels > Voxel): what the open voxel document's panel keeps, without ImGui or an Engine,
 // so the tests (tools/editor/tests/voxel_model_tests.cpp) can reach it. The panel never writes the file: every edit is a `voxel.*`
 // command whose arguments this file builds, and the undo entry of an edit is {"$voxel": <the `restore` the command returned>}.
 //

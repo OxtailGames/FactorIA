@@ -1,4 +1,4 @@
-// Autotest section F3: the foliage tool (View > Foliage tool, foliage_tool.cpp). A 3D scene with a camera, a 64 x 64 m terrain and a Foliage
+// Autotest section F3: the foliage tool (Panels > Foliage tool, foliage_tool.cpp). A 3D scene with a camera, a 64 x 64 m terrain and a Foliage
 // with a ScatterRule on it; the mouse is injected over the viewport at the screen points of ground points, so the tool finds the ground
 // under it the way a user's mouse does. An add stroke and a remove stroke each change the instances file, are ONE undo step of the editor
 // however many foliage.paint pieces they were sent in, and Ctrl+Z / Redo give back the exact instance count; Scatter all and Clear (asking

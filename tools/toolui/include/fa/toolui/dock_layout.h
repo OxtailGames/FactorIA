@@ -28,8 +28,8 @@ inline constexpr std::size_t kMaxPanelIdBytes = 128;  // a panel's id
 inline constexpr std::size_t kMaxPanelFileBytes = 1024;
 
 // What the panel is for, as the list of panels shows them.
-enum class PanelGroup : std::uint8_t { Always, File, Publish, Help, Own };
-const char* panel_group_name(PanelGroup group);  // "always", "file", "publish", "help", "own"
+enum class PanelGroup : std::uint8_t { Always, File, Publish, Help, Own, Selection, Level };
+const char* panel_group_name(PanelGroup group);  // "always", "file", "publish", "help", "own", "selection", "level"
 
 // Where a panel goes when it is opened and is nowhere.
 enum class DockPlace : std::uint8_t { Left, Right, RightLower, Bottom, Centre, BesideCentre };
@@ -39,6 +39,7 @@ std::optional<DockPlace> dock_place_from_name(std::string_view name);
 struct PanelDef {
     std::string id;  // stable and the same in every language: "hierarchy"
     Text name;       // "panel.hierarchy"_k
+    Text detail{};   // what it is for, one sentence: the tooltip of its entry in a list of panels, searched too
     Icon icon = Icon::File;
     PanelGroup group = PanelGroup::Always;
     DockPlace place = DockPlace::Right;

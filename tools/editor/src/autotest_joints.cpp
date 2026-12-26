@@ -1,6 +1,6 @@
 // Autotest section J3: the 3D joints of the viewport (viewport_joints.cpp). The mouse is injected over the handles of a
 // selected joint: a drag of a hinge's upper limit writes upperLimit and nothing else in ONE undo step, snaps with Ctrl,
-// Esc leaves no step; the anchor, a ball's cone and a slider's stop drag too; View > Show joints draws every joint, a
+// Esc leaves no step; the anchor, a ball's cone and a slider's stop drag too; View button > Show joints draws every joint, a
 // broken one is drawn as such, and while the game runs the joints are drawn without handles. Then: record mode's Esc takes
 // the key back out of the clip, an anchor on the gizmo's centre square leaves it the click (Q drags it), Esc gives back the
 // exact values (on a prefab instance too), a sheared parent, no handles with another tool on, and the sync of the joints
@@ -239,7 +239,7 @@ void Editor::at_section_J3(AtScript& at) {
         undo();
     });
 
-    // ---- View > Show joints, a broken joint, and the running game
+    // ---- View button > Show joints, a broken joint, and the running game
     step(3, [this] {
         showJoints_ = true;
         select_id("");

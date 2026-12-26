@@ -1,4 +1,4 @@
-// The state of the Tilemap tool (tilemap_tool.cpp; View > Tilemap tool): the mode, the tile and the brush the user picked, the cell
+// The state of the Tilemap tool (tilemap_tool.cpp; Panels > Tilemap tool): the mode, the tile and the brush the user picked, the cell
 // under the mouse and the stroke being drawn. This file also declares the pure parts the tool is made of (the cells of a brush, a
 // line, a rectangle and a flood fill, the stamp turned and flipped, the picking of a cell in an orthogonal or isometric map and the
 // ONE command a finished stroke becomes), which tools/editor/tests/tilemap_tool_tests.cpp tests without a window. Lives inside the

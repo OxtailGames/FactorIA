@@ -1,4 +1,4 @@
-// The Sound panel (View > Sound): a sound patch (*.sfx.json), an audio document (*.audio.json) or a plain sound file as a zoomable waveform
+// The Sound panel (Panels > Sound): a sound patch (*.sfx.json), an audio document (*.audio.json) or a plain sound file as a zoomable waveform
 // with a selection, a spectrogram and the measurements; macros as knobs, an inspector built from the patch schema (its descriptions are the
 // tooltips), the chain of a document with draggable loop points, the variants of a patch, and an A/B of any two sounds at the same loudness.
 // Everything it keeps is a command call made by SoundModel (sfx.tweak, sfx.edit, sfx.preset, audio.edit, ...), so the Console and an AI make

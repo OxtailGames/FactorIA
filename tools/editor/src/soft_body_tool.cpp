@@ -1,4 +1,4 @@
-// The soft body tool (View > Soft body tool): edit the outline of a SoftBody2D in the viewport. While the panel is open and an
+// The soft body tool (Panels > Soft body tool): edit the outline of a SoftBody2D in the viewport. While the panel is open and an
 // entity with a SoftBody2D is selected the tool owns the viewport's clicks on the outline (P hands them back to the transform
 // gizmos, W / E / R / Q too): drag a point, Ctrl+click an edge to add one, Delete removes the picked one. A ready shape
 // becomes a polygon with its first edit. Every change is a scene.set_component through Editor::edit_command with one merge key

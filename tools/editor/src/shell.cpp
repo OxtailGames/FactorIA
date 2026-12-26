@@ -9,6 +9,7 @@
 #include "fa/render/text_layout.h"
 #include "fa/toolui/paint.h"
 #include "fa/toolui/widgets/dock.h"
+#include "frame_strings.h"
 
 namespace fa::editor {
 
@@ -25,7 +26,101 @@ std::string body_id(std::size_t i) { return std::string(kWindow) + "/dock/panel/
 // The room the editor of one asset wants as a tab over the scene (logical pixels): in less, it opens maximized.
 const ImVec2 kAssetRoom(600.0f, 440.0f);
 
+// What each panel is for, in the order of shell_panels(): its group in the list of panels and the sentence over it.
+struct PanelAbout {
+    toolui::PanelGroup group;
+    toolui::TextKey key;  // of the sentence
+    const char* tip;
+};
+constexpr toolui::PanelGroup kAlways = toolui::PanelGroup::Always, kFile = toolui::PanelGroup::File,
+                             kPublish = toolui::PanelGroup::Publish, kHelp = toolui::PanelGroup::Help,
+                             kSelection = toolui::PanelGroup::Selection, kLevel = toolui::PanelGroup::Level;
+#define FA_ABOUT(id, group, tip) {group, "editor.panelTip." id##_k, tip}
+constexpr PanelAbout kAbout[kShellPanels] = {
+    FA_ABOUT("viewport", kAlways, "The scene and the running game"),
+    FA_ABOUT("hierarchy", kAlways, "The entities of the scene, as a tree"),
+    FA_ABOUT("inspector", kAlways, "The components and fields of what is selected"),
+    FA_ABOUT("console", kAlways, "What the game, the scripts and the editor say"),
+    FA_ABOUT("project", kAlways,
+             "The project's files: filter, search, drag onto the Inspector or the Viewport, open scenes"),
+    FA_ABOUT("ai", kAlways, "Ask the AI to build or change the game"),
+    FA_ABOUT("feedback", kHelp, "What the engine could not do, kept for its makers"),
+    FA_ABOUT("audio", kAlways,
+             "The live audio.log: every sound played, with its bus, volume, source entity and whether the clip loaded"),
+    FA_ABOUT("profiler", kPublish,
+             "Where the time goes while the game plays: each engine system and script class, GPU time, memory"),
+    FA_ABOUT("animation", kFile,
+             "The clips of the selected entity's Animator: dopesheet, curves, record mode, events and onion skin"),
+    FA_ABOUT("boneTools", kSelection,
+             "Draw a bone chain in the viewport, bind a sprite to bones, paint weights and drag IK targets"),
+    FA_ABOUT(
+        "image", kFile,
+        "Paint and edit an image document (*.image.json): layers, brushes, selections and effects; Save bakes the PNG"),
+    FA_ABOUT("vector", kFile,
+             "Draw and edit an SVG: pen, node editing, shape tools, boolean buttons, layers and an inspector"),
+    FA_ABOUT("sound", kFile,
+             "Look at and edit a sound: waveform, spectrogram, loudness, knobs, patches, loop points and variants"),
+    FA_ABOUT("music", kFile,
+             "Edit a song (*.song.json): a piano roll, a drum grid, the arrangement and a mixer; Save bakes the song"),
+    FA_ABOUT(
+        "modeler", kFile,
+        "Edit a 3D model document (*.model.json): its operations and a live view of the mesh; Save bakes the .glb"),
+    FA_ABOUT("particle", kFile,
+             "Edit a particle effect (*.vfx.json) on a timeline, with a live preview, gradient and curve editors"),
+    FA_ABOUT("levelGen", kSelection,
+             "Make a level from a sample you drew: pick a seed, regenerate, preview it and keep the one you like"),
+    FA_ABOUT("postFx", kSelection,
+             "The post-processing stack of a camera: each effect, where every value comes from, looks to start from"),
+    FA_ABOUT("graph", kFile,
+             "Edit a material as a node graph (a *.material.json with a \"graph\"), with a live preview"),
+    FA_ABOUT("sceneSettings", kLevel,
+             "The settings of the whole scene: the sky, fog, ambient light, gravity, music and colour space"),
+    FA_ABOUT("lightmap", kLevel, "Bake the scene's baked lights, its sky and its static meshes into lightmaps"),
+    FA_ABOUT("terrainTool", kSelection,
+             "Sculpt, paint and cut holes in the selected Terrain with a brush in the viewport"),
+    FA_ABOUT("cells", kSelection,
+             "Edit a streamed world cell by cell and save each one to its own file. Edit mode only"),
+    FA_ABOUT("foliageTool", kSelection,
+             "Paint or erase the instances of the selected Foliage with a brush on its terrain"),
+    FA_ABOUT("graphics", kHelp, "The project's graphics preset and upscaler in factoria.json, with Save and Revert"),
+    FA_ABOUT("timeline", kFile,
+             "The *.timeline.json of the selected entity's Timeline: tracks on one ruler, a playhead and Check"),
+    FA_ABOUT("modelCompare", kFile,
+             "Two models side by side from one camera, with the numbers of assets.compare_models"),
+    FA_ABOUT("tilemapTool", kSelection,
+             "Paint tiles or logic values on the selected Tilemap layer: brush, line, rectangle, fill, stamp"),
+    FA_ABOUT("dialogue", kFile,
+             "The *.dialogue files of the project as text, with their errors, nodes and list of issues"),
+    FA_ABOUT("table", kFile,
+             "A data table (*.table.json): one row per item, one typed column per field, CSV import and export"),
+    FA_ABOUT("dressup", kSelection,
+             "Dress the selected character slot by slot, and bake it to a sprite sheet or a prefab"),
+    FA_ABOUT("splineTool", kSelection,
+             "Edit the points and handles of the selected Spline in the viewport (P turns it on and off)"),
+    FA_ABOUT("worldMap", kSelection,
+             "Paint the elevation, the rainfall and a sculpt layer of a world map; the terrain follows"),
+    FA_ABOUT("voxel", kFile,
+             "Edit a voxel document (*.voxel.json): its palette, layers and frames, one slice of cells at a time"),
+    FA_ABOUT("level", kFile, "Edit a greybox level document (*.level.json): brushes, groups and material slots"),
+    FA_ABOUT("scenePaint", kSelection,
+             "Paint on the selected model in the viewport, when its .glb was baked from a model document"),
+    FA_ABOUT("softTool", kSelection,
+             "Edit the points of the selected SoftBody2D's outline in the viewport (P turns it on and off)"),
+    FA_ABOUT("devices", kPublish,
+             "Run the game on a phone, an emulator or a simulator, and send it what you save while it runs"),
+    FA_ABOUT("vehicle", kSelection,
+             "Graphs, the grip of each wheel, engine and tyre curves, live tuning and a check of the vehicle"),
+};
+#undef FA_ABOUT
+
 }  // namespace
+
+Json frame_panel_strings(bool tips) {
+    Json out = Json::object();
+    for (std::size_t i = 0; i < kShellPanels; ++i)
+        out[shell_panels()[i].id] = tips ? kAbout[i].tip : shell_panels()[i].name;
+    return out;
+}
 
 const std::array<ShellPanel, kShellPanels>& shell_panels() {
     constexpr DockPlace kLeft = DockPlace::Left, kRight = DockPlace::Right, kLower = DockPlace::RightLower,
@@ -97,35 +192,16 @@ std::size_t shell_window_index(std::string_view window) {
 Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::path& imguiIni,
              std::function<void(std::size_t)> onClose)
     : theme_(toolui::Theme::graphite()), ui_(kWindow, strings_) {
-    for (std::size_t i = 0; i < kShellPanels; ++i) bodyIds_[i] = body_id(i);
+    for (std::size_t i = 0; i < kShellPanels; ++i) {
+        bodyIds_[i] = body_id(i);
+        areaIds_[i] = bodyIds_[i] + "/area";
+    }
     ui_.set_font(render::UiFont::system(SystemFontRole::Interface));
     ui_.set_mono_font(render::UiFont::system(SystemFontRole::Monospace));
     toolui::InputSettings input = ui_.input_settings();
     input.pressTakesKeyboard = false;  // a key is the panels' or the game's, however the mouse was used on the frame
     ui_.set_input_settings(input);
-    Json names = Json::object();
-    for (const ShellPanel& p : shell_panels()) names[p.id] = p.name;
-    Json table{{"editor",
-                {{"panel", names},
-                 {"export", "Export"},
-                 {"select", "Select"},
-                 {"move", "Move"},
-                 {"turn", "Turn"},
-                 {"size", "Size"},
-                 {"play", "Play"},
-                 {"pause", "Pause"},
-                 {"step", "Step"},
-                 {"stop", "Stop"},
-                 {"selectTip", "Select only: no handles in the viewport (Q)"},
-                 {"moveTip", "Drag the arrows or the centre square to move the selection (W). Hold Ctrl to snap."},
-                 {"turnTip", "Drag a ring to turn the selection (E). Hold Ctrl to snap to 15 degrees."},
-                 {"sizeTip", "Drag a handle or the centre box to size the selection (R). Hold Ctrl to snap to 0.1."},
-                 {"exportTip", "Package the game for Windows, macOS, Linux, Android or iOS"},
-                 {"playTip", "Snapshot the scene and run the game (F5 toggles Play/Stop)"},
-                 {"pauseTip", "Pause the simulation (F6)"},
-                 {"stopTip", "Stop and restore the scene as it was before Play"},
-                 {"scriptTip", "Show the script errors in the Console"}}}};
-    if (auto r = strings_.add("en", table, "tools/editor/src/shell.cpp"); !r)
+    if (auto r = strings_.add("en", frame_strings(), "tools/editor/src/frame_strings.cpp"); !r)
         FA_WARN("editor", "{}", r.error().to_string());
     const auto& panels = shell_panels();
     for (std::size_t i = 0; i < kShellPanels; ++i) {
@@ -134,6 +210,8 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
         def.name = panels[i].key;
         def.icon = panels[i].icon;
         def.place = panels[i].place;
+        def.group = kAbout[i].group;
+        def.detail = kAbout[i].key;
         def.permanent = i == 0;
         def.openByDefault = i <= 2;  // the first start: the scene and the column on the right
         def.scrolls = false;         // each ImGui window scrolls by itself
@@ -188,6 +266,7 @@ void Shell::declare_dock() {
     props.body = [this](const toolui::PanelTab& tab) {
         const std::size_t i = shell_panel_index(tab.panel);
         if (i >= kShellPanels) return;
+        if (i == 0 && viewHeader_) viewHeader_();
         toolui::NodeDesc area;
         area.kind = "panelArea";
         area.name = toolui::Text(shell_panels()[i].key);
@@ -239,7 +318,7 @@ void Shell::end(std::span<bool* const> flags) {
         if (stage_) {
             if (i == 0) body = ui_.find(kStage);
         } else if (layout().contains(shell_panels()[i].id)) {
-            body = ui_.find(bodyIds_[i]);
+            body = ui_.find(areaIds_[i]);
         }
         at.front = body != nullptr && body->shown;
         if (!at.front) continue;

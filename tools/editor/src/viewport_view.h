@@ -1,4 +1,4 @@
-// The editor's "Viewport view" (View > Viewport view): which of the renderer's debug views (Renderer::set_debug_view: depth, normals,
+// The editor's "Viewport view" (View button > Viewport view): which of the renderer's debug views (Renderer::set_debug_view: depth, normals,
 // overdraw, shading cost, texel density...) the editor's viewport draws. Plain logic over the renderer's list (debug_view_infos): no
 // ImGui, no Editor, so tests call it directly.
 //

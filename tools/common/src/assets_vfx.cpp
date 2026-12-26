@@ -199,7 +199,7 @@ void register_vfx_commands(CommandRegistry& registry, const std::string& project
             "Writes `path` (under assets/, ending in .vfx.json; format factoria.vfx/1, docs/PARTICLES.md \"Effect "
             "documents\") with one emitter part that bursts 16 soft dots, so there is something to see and edit. "
             "An existing file is an error unless `overwrite` is true. Change it with vfx.edit, play it with vfx.play, "
-            "list its problems with vfx.check. The editor's Particle panel (View > Particles) edits the same file. "
+            "list its problems with vfx.check. The editor's Particle panel (Panels > Particles) edits the same file. "
             "Example: {\"path\":\"assets/vfx/hit.vfx.json\",\"doc\":\"A hit: sparks.\"}";
         info.inputSchema = Json::object(
             {{"type", "object"},

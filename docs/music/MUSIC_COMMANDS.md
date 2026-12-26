@@ -136,7 +136,7 @@ bass 16, drums 48, arp 64, lead 18). If you edit the song and do not render agai
 
 ## The Music panel
 
-The editor's Music panel (View > Music, or a double click on a `*.song.json` in the Project panel) edits a song with a piano roll, a drum grid, the arrangement and a mixer, and plays it
+The editor's Music panel (Panels > Music, or a double click on a `*.song.json` in the Project panel) edits a song with a piano roll, a drum grid, the arrangement and a mixer, and plays it
 with the same player a game uses. It has no format of its own: every edit that is kept is a command from this chapter (`music.edit`, `music.chord`, `music.arpeggio`, `music.bassline`,
 `music.drums`, `music.mix`, `music.render`), one editor Undo step each, so a person and an AI can take turns on one file. See [EDITOR.md](../EDITOR.md), "Music panel", for the
 controls. What matters for the document:

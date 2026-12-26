@@ -322,7 +322,7 @@ Command make_export_command() {
          "pack: a game/ folder, a project argument and --scene are ignored."},
         {"live", "",
          "android and ios, never with --release: the development app, with the live link to this computer "
-         "(docs/LIVE_EDITS.md). devices.deploy (the editor's View > Devices, `factoria mcp`, `factoria session`) "
+         "(docs/LIVE_EDITS.md). devices.deploy (the editor's Panels > Devices, `factoria mcp`, `factoria session`) "
          "exports, installs and pairs it in one go."},
         {"server", "",
          "Desktop (linux, windows, macos): a dedicated server, <slug>-<platform>-server/: no window, graphics or "

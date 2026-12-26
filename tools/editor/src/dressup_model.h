@@ -1,4 +1,4 @@
-// The Dress-up window's model (View > Dress-up): what a CharacterAppearance wears, as rows the window draws, and the arguments of the
+// The Dress-up window's model (Panels > Dress-up): what a CharacterAppearance wears, as rows the window draws, and the arguments of the
 // commands behind its buttons. No ImGui, no Editor: tests/dressup_tests.cpp drives it. The window never reimplements the kit rules:
 // kit_resolve (fa/scene/character_kit.h) says which slots are covered and what the appearance asks that the kit does not have,
 // kit_random makes the Random button's character, and Bake calls `kit.compose`, so the window, the Console, the AI and a script

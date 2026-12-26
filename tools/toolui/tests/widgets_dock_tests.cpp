@@ -515,6 +515,46 @@ TEST_CASE("dock widget: tabs that do not fit are in a menu, and cost the same ho
     CHECK(nodes[0] == nodes[1]);
 }
 
+TEST_CASE("dock widget: names that do not fit leave the tabs behind with their icon, then a menu takes the rest") {
+    Docked d;
+    const std::vector<std::string> ids{"first", "second", "third", "fourth", "fifth"};
+    for (const std::string& id : ids) {
+        REQUIRE(d.panels.add(dock_test::panel(id + " panel with a long name", DockPlace::Bottom)));
+        d.layout.open(d.panels, id + " panel with a long name");
+    }
+    const auto full = [](const std::string& id) { return Docked::tab(id + " panel with a long name"); };
+    d.stage.width = 1600;
+    d.settle();
+    // Room for all: every tab is as wide as its name asks.
+    for (const std::string& id : ids) CHECK(d.rect(full(id)).w > 100.0f);
+
+    const auto narrow_and_apart = [&](int behind) {
+        float right = -1.0f;
+        for (const std::string& id : ids) {
+            const Rect r = d.rect(full(id));
+            CHECK(r.x >= right - 0.5f);
+            right = r.x + r.w;
+        }
+        CHECK(right <= float(d.stage.width) + 0.5f);
+        CHECK(d.rect(full(ids[std::size_t(behind)])).w < 70.0f);
+    };
+    d.stage.width = 520;
+    d.settle();
+    narrow_and_apart(0);
+    CHECK(d.rect(full("fifth")).w > d.rect(full("first")).w);  // the one in front keeps its name
+
+    d.stage.ui.set_button_names(false);
+    d.stage.width = 1600;
+    d.settle();
+    narrow_and_apart(0);
+    narrow_and_apart(4);
+
+    d.stage.width = 120;
+    d.settle();
+    CHECK(d.has(full("fifth")));
+    CHECK_FALSE(d.has(full("first")));
+}
+
 TEST_CASE("dock widget: a body that changes the layout does not break the build") {
     Docked d;
     d.layout.open(d.panels, "console");

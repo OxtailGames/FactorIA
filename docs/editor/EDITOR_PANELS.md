@@ -6,7 +6,7 @@ The lightmap, terrain, cells, scene settings and graph panels are on [Editor: wo
 
 ## Project panel
 
-View > Project (a tab next to Console; the View menu reopens it). A folder tree on the left (**Project** is every file; hidden
+Panels > Project (a tab next to Console; the Panels button reopens it). A folder tree on the left (**Project** is every file; hidden
 folders, `build`, `node_modules`, `dist` and `export` are left out) and the files on the right: a thumbnail for pictures, a
 badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its path, type and size.
 
@@ -62,7 +62,7 @@ badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its p
 
 ## Image panel
 
-View > Image opens the Image panel; double-clicking a `*.image.json` in the Project panel opens that document in it
+Panels > Image opens the Image panel; double-clicking a `*.image.json` in the Project panel opens that document in it
 ([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and edits ONE document at a time.
 Every edit runs the same `image.*` command an AI would call (`image.layer.*`, `image.paint`, `image.select`, `image.edit`) and the
 brush, fill and transform use the code of `fa/tooling/image_paint.h`, so a stroke, a fill or a selection made with the mouse is the
@@ -174,7 +174,7 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
 
 ## Vector panel
 
-View > Vector opens the Vector panel; double-clicking a `*.svg` in the Project panel opens that drawing in it, and **Edit in Vector
+Panels > Vector opens the Vector panel; double-clicking a `*.svg` in the Project panel opens that drawing in it, and **Edit in Vector
 panel** in the Image panel's inspector opens the svg layer of the selected layer ([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and
 edits ONE drawing at a time. SVG is the document: every edit that is kept runs the `vector.*` command an AI would
 call (`vector.add`, `vector.nodes`, `vector.transform`, `vector.set`, `vector.boolean`, `vector.reorder`, ...), so the SVG keeps its ids,
@@ -246,7 +246,7 @@ panel) and no gesture is running.
 
 ## Sound panel
 
-View > Sound opens the Sound panel; double-clicking a `*.sfx.json`, a `*.audio.json`, a `.wav` or an `.ogg` in the Project panel opens
+Panels > Sound opens the Sound panel; double-clicking a `*.sfx.json`, a `*.audio.json`, a `.wav` or an `.ogg` in the Project panel opens
 that sound in it. It opens as a tab over the scene and edits ONE sound at a time. The documents are the source ([SOUND.md](../SOUND.md)):
 every edit that is kept runs the command an AI would call (`sfx.tweak` for the knobs, `sfx.edit` for any other field and for adding,
 removing and moving list items, `sfx.preset`, `sfx.family`, `audio.edit` for the steps of an audio document, `audio.create` for a
@@ -283,7 +283,7 @@ and saves again (`loopEnd` in `assets.json`).
 
 ## Music panel
 
-View > Music opens the Music panel; double-clicking a `*.song.json` in the Project panel opens that song in it. It opens as a tab over the scene and
+Panels > Music opens the Music panel; double-clicking a `*.song.json` in the Project panel opens that song in it. It opens as a tab over the scene and
 edits ONE song at a time. The document is the source ([MUSIC.md](../MUSIC.md)): every edit that is kept runs the command an AI would
 call (`music.edit` for notes, drum grids, sections, layers, tracks, buses and the master; `music.chord`, `music.arpeggio`, `music.bassline` and
 `music.drums` for the helpers, `music.mix` for the loudness), so a person and an AI can take turns on the same file and an edit is ONE step of
@@ -325,7 +325,7 @@ checks that the playhead moves, fades the top layer in and out with the Intense 
 
 ## Table panel
 
-View > Table (a tab next to Animation or Console, the first time) shows one `*.table.json` ([DATA_TABLES.md](../DATA_TABLES.md)) as a grid.
+Panels > Table (a tab next to Animation or Console, the first time) shows one `*.table.json` ([DATA_TABLES.md](../DATA_TABLES.md)) as a grid.
 A double click on a table in the Project panel opens it; the file box of the toolbar lists every table of the project. The
 header row and the id column stay in place while the grid scrolls, and only the rows on screen are drawn, so a table of 20000
 rows scrolls like a small one. The panel reads the file again when it changes on disk; your selection, filter and sort stay.
@@ -399,7 +399,7 @@ of 4000 rows to check that only the rows on screen are drawn. It is in the secon
 
 ## Dialogue panel
 
-View > Dialogue opens the Dialogue panel; double-clicking a `*.dialogue` in the Project panel opens that file in it. It edits ONE dialogue at a
+Panels > Dialogue opens the Dialogue panel; double-clicking a `*.dialogue` in the Project panel opens that file in it. It edits ONE dialogue at a
 time as text and as a flow graph, and plays it from any node (the format is [DIALOGUE.md](../DIALOGUE.md)). It docks next to Animation or the Console the
 first time.
 

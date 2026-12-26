@@ -191,7 +191,7 @@ the background and lists the numbers next to the difference picture ([EDITOR_ANI
 
 ## The Model panel in the editor
 
-View > Model (or a double click on a `*.model.json` in the Project panel) opens a document. The panel has three parts and
+Panels > Model (or a double click on a `*.model.json` in the Project panel) opens a document. The panel has three parts and
 uses the commands above, so what it writes is what the Console, an AI or a script would write:
 
 - **New tree**: a row under the toolbar (preset, seed with a dice, height, impostor, **Create**) that runs `tree.create` into a new

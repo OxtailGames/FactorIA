@@ -1,4 +1,4 @@
-// The spline tool (View > Spline tool): draw and edit the curve of a Spline component in the viewport, 2D and 3D. While the panel is open
+// The spline tool (Panels > Spline tool): draw and edit the curve of a Spline component in the viewport, 2D and 3D. While the panel is open
 // and an entity with a Spline is selected the tool owns the viewport's clicks (P hands them back to the transform gizmos, W / E / R / Q
 // too): drag a point (on the plane through it that faces the camera, or along an axis while X / Y / Z is held, Ctrl snaps), drag a
 // tangent handle (the point becomes a bezier point; the opposite handle follows on the same line, Alt breaks it), Ctrl+click on the curve

@@ -1,4 +1,4 @@
-// Dialogue panel (View > Dialogue): the text of one `*.dialogue` file (docs/DIALOGUE.md) with the colours of its syntax, a line-number
+// Dialogue panel (Panels > Dialogue): the text of one `*.dialogue` file (docs/DIALOGUE.md) with the colours of its syntax, a line-number
 // gutter, a zigzag under every problem the parser and checker found (the message and the hint show when the mouse is over it), an
 // outline of the nodes and the list of issues; clicking a node or an issue puts the cursor there.
 //

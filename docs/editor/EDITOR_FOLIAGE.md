@@ -4,7 +4,7 @@ Part of [EDITOR.md](../EDITOR.md): The foliage tool: a brush on the selected Fol
 
 ## Foliage tool
 
-View > Foliage tool opens a panel (a tab next to Inspector) and, while a mode is on and an entity with a `Foliage` component is selected, the
+Panels > Foliage tool opens a panel (a tab next to Inspector) and, while a mode is on and an entity with a `Foliage` component is selected, the
 viewport paints on its terrain instead of selecting and moving: the gizmo is off and a click and drag is a brush stroke. It is the editor's
 face of `foliage.paint`, `foliage.scatter` and `foliage.clear` (docs/BIG_WORLDS_TERRAIN.md, "Foliage commands"). The ground is the terrain of
 the Foliage's `ScatterRule.terrain`, else the entity itself when it has a `Terrain3D` (a terrain with a Foliage on it), else its parent; a

@@ -1,4 +1,4 @@
-// Autotest section G2: the Post-processing panel (View > Post-processing, postfx_panel.cpp). It opens the panel from the menu, reads the
+// Autotest section G2: the Post-processing panel (Panels > Post-processing, postfx_panel.cpp). It opens the panel from the menu, reads the
 // stack it shows, toggles the A/B switch (the renderer's bypass, no data change), applies two looks with their buttons (one undo step
 // each, through postprocess.apply_preset), edits a field through the panel's own path (postprocess.set), undoes every one of them, and
 // closes the panel with the A/B switch still on (the picture must get its stack back).
@@ -52,11 +52,9 @@ void Editor::at_section_G2(AtScript& at) {
         *hadPost = !cam.is_null() && world().get<PostProcess>(cam) != nullptr;
         *depth0 = undo_depth();
     });
-    click("menu:view");
-    step(3, [] {});
-    click("menu:postfx");
+    open_panel_by_name("Post-processing");
     step(4, [this] {
-        at_check(showPostFx_, "View > Post-processing shows the Post-processing panel");
+        at_check(showPostFx_, "Panels > Post-processing shows the Post-processing panel");
         pendingFocus_ = "Post-processing";
     });
     step(4, [this] {

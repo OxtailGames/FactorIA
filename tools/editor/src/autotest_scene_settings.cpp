@@ -1,4 +1,4 @@
-// Autotest section Q3: the Scene settings panel (View > Scene settings, scene_settings_panel.cpp). It opens the panel
+// Autotest section Q3: the Scene settings panel (Panels > Scene settings, scene_settings_panel.cpp). It opens the panel
 // from the menu, picks a sky material (the panel's own scene.set_component path), sees the material's params typed by
 // material.info, sets one, takes it back with the param's Reset button and the material back with the field's Reset
 // button (real clicks), undoes every step, and checks that a refused value changes nothing and leaves no undo step.
@@ -41,11 +41,9 @@ void Editor::at_section_Q3(AtScript& at) {
         showSceneSettings_ = false;
         *depth0 = undo_depth();
     });
-    click("menu:view");
-    step(3, [] {});
-    click("menu:scenesettings");
+    open_panel_by_name("Scene settings");
     step(4, [this] {
-        at_check(showSceneSettings_, "View > Scene settings shows the Scene settings panel");
+        at_check(showSceneSettings_, "Panels > Scene settings shows the Scene settings panel");
         pendingFocus_ = "Scene settings";
     });
     step(4, [this] {

@@ -5,9 +5,9 @@ Part of [EDITOR.md](../EDITOR.md): The editor's window: the toolbar, the panels,
 ## Layout
 
 The AI builds the game, so the window (maximized on Windows) is mostly the game view. From the top: the menu bar (on
-macOS it is the system's, above the window), the toolbar, the panels and a status line. At the first start the panels are
+macOS it is the system's, above the window), the toolbar, the panels and a status line with the field at the bottom. At the first start the panels are
 the scene and, in a column on its right, **Hierarchy** over **Inspector**. Every other panel is closed until you open it
-from the View menu: the AI Assistant opens in a column on the left, Console, Project and the other wide ones below it, the tools
+with the **Panels** button or the field at the bottom: the AI Assistant opens in a column on the left, Console, Project and the other wide ones below it, the tools
 of the selection under the Inspector, and the editors of one file (Image, Vector, Sound, Music, Model, Particles, Graph,
 Model compare) as tabs over the scene, with all its room. Where that room is under 600 x 440 (a small window), the one
 you open takes all the panels' place until you double click its tab. You can also edit by hand with the Hierarchy and the Inspector,
@@ -21,21 +21,59 @@ Panels are docked: they share the window and never cover one another.
 - **Drag a tab** to move a panel: onto a group to join it, near a side of a group to split it, to the left, right or
   bottom edge of the panels to take the whole side. Escape leaves it where it was.
 - **Double click a tab** to show that panel alone over all of them, and again to go back.
-- **Close** with the X of the tab, the middle button or Delete; the View menu opens and closes too. The scene has no X.
+- **Close** with the X of the tab, the middle button or Delete; the Panels button opens and closes too. The scene has no X.
 - **Drag a line between two panels** to size them; double click it for the sizes they ask for.
 - With the keyboard: Shift+F6 goes through the groups of panels (F6 alone is Play and Pause), and on a tab the arrows
   change panel and Shift+F10 opens its menu.
 
-View > Reset layout puts back the first start's panels and places. Dialogs and the other windows that are not panels still
+Panels > Reset layout puts back the first start's panels and places. Dialogs and the other windows that are not panels still
 float.
+
+## The toolbar
+
+The project's name, **Select**, **Move**, **Turn** and **Size**, **Panels**, **Export**, **Play** (**Pause** and
+**Stop** while the game runs) and, while it runs, the time bar in the middle. Every button shows its name. When the row
+is too narrow (a small window, a long language), buttons drop their names first and the ones that still do not fit go to
+a **More** button. The tabs of a group do the same: the ones behind show their icon alone, and what is left is in a menu.
+
+**Panels** lists every panel with its icon and name, grouped, with a search box. The open ones are marked. Enter or a
+click opens a panel or brings it to the front; its mark (or Ctrl/Cmd+W on the highlighted row) closes it. **Reset layout**
+is at the bottom of the list.
+
+The **View** button is over the scene ([the viewport camera](EDITOR_CAMERA.md#the-view-button)).
+
+## The field at the bottom
+
+Click it, or press Ctrl+K (Cmd+K), and type. It finds, in one list with a heading per kind:
+
+- **Panels**, and **actions**: what the menus, the View button and the toolbar do, with their shortcuts. An action that
+  cannot run now is dimmed with the reason, and Enter on it says why.
+- **Objects in the scene**, by name. Choosing one selects it and shows the Hierarchy.
+- **Files** of the project (not hidden folders, `build`, `node_modules`, `dist` or `export`). Choosing one opens it in
+  its panel, or shows it in the Project panel when no panel edits it.
+
+The last row is **Ask the AI Assistant**: it opens that panel with your text in its box, and nothing is sent until you
+press Enter there. Escape empties the field and gives the keyboard back to whoever had it, also a text box of a panel,
+with its text and its caret. Each kind shows its 8 best matches. Large projects are searched a part at a time, so typing
+does not stall. While the scene changes (a game that runs), the objects found are those of its last whole reading, and it
+is read again at most twice a second; choosing one that is gone says so. Nothing is read before you use the field.
+
+## Interface settings
+
+**File > Interface Settings...** (Ctrl+, or Cmd+,): the theme (dark, light or as the system), the scale (75 % to 200 %),
+names beside icons, reduce motion, whether Play takes the whole window and draw only when needed. They apply at once.
+The theme and the scale are yours, the same in every project: they are kept in `editor_interface.json` in your FactorIA
+folder (`~/.factoria`; on Windows `%APPDATA%\factoria`). The others are kept in the project's layout file. A wrong value
+in either is replaced by the default, with a line in the log. The light theme colours the toolbar, the tabs, the menus
+and the fields of the frame; the panels that are not redrawn yet stay dark.
 
 ## The layout file
 
 Each project has its own layout, in `~/.factoria/layouts/<a name made from the project's folder>.json`: where the panels
-are, their sizes, which are open, and the switches View > Draw only when needed, View > Viewport view, Play > Play takes
-the whole window, the height of the AI Assistant's message box and how much of a running game the time bar keeps. It is
-written a moment after a change and when the editor closes or another project opens. A damaged file is renamed to
-`.damaged` and the first start's layout is used.
+are, their sizes, which are open, the interface settings but the theme and the scale, the switches View button > Draw
+only when needed, View button > Viewport view and Play > Play takes the whole window, the height of the AI Assistant's
+message box and how much of a running game the time bar keeps. It is written a moment after a change and when the editor
+closes or another project opens. A damaged file is renamed to `.damaged` and the first start's layout is used.
 
 The first time, the editor takes over from the file earlier versions wrote (`~/.factoria/editor_layout2.ini`) which
 panels were open and those switches, not where the panels were; that file is left as it was. What the floating windows and
@@ -50,7 +88,7 @@ panels stay, and Pause and Stop are in the toolbar.
 
 ## What is drawn when
 
-The editor draws a frame only when something changes, and sleeps the rest of the time; View > Draw only when needed turns
+The editor draws a frame only when something changes, and sleeps the rest of the time; View button > Draw only when needed turns
 that off. A window where nothing moves draws no frame at all (`editor.frames` counts them by cause). The scene is drawn
 again only when it can have changed: the pointer moving over a panel redraws the panels and keeps the scene's picture.
 The editor's audio device opens at the first sound and closes after a few seconds of silence outside Play.
@@ -68,27 +106,27 @@ The editor's audio device opens at the first sound and closes after a few second
 | Project | The project's files: folder tree, filter, search, thumbnails; drag files onto the Inspector and the Viewport ([Project panel](EDITOR_PANELS.md#project-panel)). |
 | Console | The log (each line starts with the computer's local time `HH:MM:SS.mmm`; hover it for the date, the frame and the seconds since start), and a command line: `name {json}` runs a command, `> code` runs JavaScript, `help` lists commands. |
 | Engine Feedback | The project's `ENGINE_FEEDBACK.json`: what the AI found missing in the engine. The panel keeps its size however long an entry is: only the entries table and the text of the selected entry scroll. An entry that is not open moves to `ENGINE_FEEDBACK.archive.json` by itself (when the project opens and when you change its status in the panel). Three buttons: **Add feedback** (a form that records an entry), **Send feedback** (shares open entries with the engine developers, [Sharing feedback](EDITOR_ASSISTANT.md#sharing-feedback)) and **Retrospective** (looks back at the project's recorded AI runs, files at most three efficiency entries with one short call of the fast role, and says what it did; it costs a model call, see [Retrospective](../ai-providers/AI_PROVIDERS_EXTENSIONS.md#retrospective)); the table has a share column. A line under the buttons adds up what the open efficiency entries' fixes would save per game. |
-| Audio | (View > Audio) the live `audio.log`. |
-| Profiler | (View > Profiler) where the time of a frame goes while the game plays. |
-| Devices | (View > Devices) the game on a phone, an emulator or a simulator, with saved scripts, scenes and assets sent to it while it runs, and a screenshot button ([Devices](EDITOR_SETUP.md#devices)). |
-| Vehicle | (View > Vehicle) graphs, wheels, curves, tuning and checks of a vehicle ([Vehicle window](EDITOR_PANELS_WORLD.md#vehicle-window)). |
-| Post-processing | (View > Post-processing) the post-processing stack of a camera: every effect in the order it runs with its switch, whether this renderer draws it, its fields and where each value comes from (the camera's own PostProcess or a volume), a button per look (neutral, cinematic, retro, noir, dreamy, vivid, horror, 1bit, handheld4) and **Stack off (A/B)** to compare with the game drawn without post-processing. Edits go through `postprocess.set` / `postprocess.apply_preset` to the camera or to a volume you pick, one undo step each ([docs/rendering/RENDERING_POSTPROCESS.md](../rendering/RENDERING_POSTPROCESS.md), "Reading and changing the stack"). |
-| Level generator | (View > Level generator) makes a level from a sample you drew, tries other seeds and keeps one ([Level generator](EDITOR_REVIEW.md#level-generator)). |
-| Animation | (View > Animation, a tab next to Console) the clips of the selected entity's Animator as a dopesheet or curves, with record mode ([Animation panel](EDITOR_ANIMATION.md#animation-panel)). |
-| Timeline | (View > Timeline, a tab next to Animation) the `*.timeline.json` of the selected entity's `Timeline`: a row per track (property keys, cards, fades, sounds, music, events, commands), a scrubbable playhead that poses the scene without changing it, an inspector for the selected key or item and Check; every edit a `timeline.*` command with undo ([Timeline panel](EDITOR_ANIMATION.md#timeline-panel)). |
-| Table | (View > Table, or a double click on a `*.table.json` in the Project panel) a data table ([DATA_TABLES.md](../DATA_TABLES.md)) as a grid: a column per field with a typed editor in each cell, problems marked at the cell, sort, filters, bulk set, CSV import and export, the column menu, and the files that use the table; every edit is a `data.*` command with undo ([Table panel](EDITOR_PANELS.md#table-panel)). |
-| Dialogue | (View > Dialogue, docked next to the Console or Animation) one `*.dialogue` file as text: syntax colours, a gutter with the line numbers, a zigzag under every error and warning of the parser and checker (hover for the fix), the nodes and the issues in a side column, Save (also writes the ids of the texts), Fix ids and a question when the file changes on disk under your edits; Save and Fix ids are `dialogue.*` commands with undo ([Dialogue panel](EDITOR_PANELS.md#dialogue-panel)). |
-| Bone tools | (View > Bone tools, a tab next to Inspector) draw a bone chain, bind a sprite, paint weights, drag IK targets ([Bone tools](EDITOR_ANIMATION.md#bone-tools)). |
-| Scene settings | (View > Scene settings) the scene's own settings (`SceneSettings`: sky colours, the sky material and its params, fog, ambient light, gravity, music, colour space) in groups, every change one undo step; with a `TimeOfDay` it also previews the day ([Scene settings panel](EDITOR_PANELS_WORLD.md#scene-settings-panel)). |
-| Graphics | (View > Graphics) the project's `render.graphicsPreset`, `render.upscaler` (mode, quality, sharpness) and `render.dynamicResolution` (enabled, target, scale range) and `render.latency` (mode, boost) and `render.frameGeneration` (mode, minBaseFps), `render.rayTracing` and `render.pathTracer` in `factoria.json`, and, for a retro look, the **Low resolution** group (`render.lowRes`: size, scaling, filter, pixel aspect, HUD) and the **Display screen** group (`render.screen`: none, CRT, LCD, composite, VHS or text, with the settings of the chosen mode), with Save and Revert ([Graphics settings window](EDITOR_PANELS_WORLD.md#graphics-settings-window)). |
-| Lightmap | (View > Lightmap) bakes the scene's baked lights, its sky, its lit meshes and its light probes into lightmaps on a job thread: the bake options, a progress bar with the phase, Cancel, the pages, texels and probes of the result, a Show probes toggle for the probe gizmo and teaching errors; a finished bake sets `SceneSettings.lightmaps` as one undo step ([Lightmap panel](EDITOR_PANELS_WORLD.md#lightmap-panel)). |
-| World Map | (View > World Map) paints a `*.worldmap.json` (elevation, rainfall, hand sculpt) in a 2D view or on the 3D terrain and rebuilds the target `Terrain` under the brush; a stroke is one Ctrl+Z step through the map's own history, Build and Generate full world (`terrain.from_map`) ask first ([World Map panel](EDITOR_PANELS_WORLD.md#world-map-panel)). |
-| Voxel | (View > Voxel, or double click a `*.voxel.json` in the Project panel) edits a voxel document: palette, layers, frames and one Y slice to paint on; every edit is a `voxel.*` command and one Ctrl+Z step ([Voxel panel](EDITOR_MODELING.md#voxel-panel)). |
-| Level | (View > Level, or double click a `*.level.json` in the Project panel) edits a greybox level document: brushes, groups, material slots and hollow, mirror, array and clip on the selection; every edit is a `level.*` command and one Ctrl+Z step ([Level panel](EDITOR_MODELING.md#level-panel)). |
-| Terrain tool | (View > Terrain tool, a tab next to Inspector) brushes on the selected `Terrain`: sculpt (raise, lower, smooth, flatten), paint a layer, cut and fill holes; radius, strength, falloff, a cursor ring on the ground, `[` `]` for the radius; a stroke is one undo step and Save writes the terrain files ([Terrain tool](EDITOR_PANELS_WORLD.md#terrain-tool)). |
-| Model paint | (View > Model paint, a tab next to Inspector) paints the model of the selected `MeshRenderer` (a `.glb` baked from a model document) in the viewport, with the brush, layers and undo steps of the Model panel ([Painting in the scene](EDITOR_MODELING.md#painting-in-the-scene)). |
-| Foliage tool | (View > Foliage tool, a tab next to Inspector) a brush on the selected `Foliage`: add or remove instances (Ctrl swaps them), radius, density and mesh, Scatter all and Clear (it asks first), a cursor ring on the terrain; a stroke is one undo step, Esc takes it back ([Foliage tool](EDITOR_FOLIAGE.md#foliage-tool)). |
-| Tilemap tool | (View > Tilemap tool, a tab next to Inspector) paints the selected `Tilemap` layer (a map's layers are listed in the panel): brush, line, rectangle, flood fill, eraser, picker (Alt+click), stamp and drag-select copy, a terrain brush, a palette of the tileset picture (click a tile, drag a block as a stamp, flips, animated and solid marks), and the `logic` layer with the names of `rules.values`; ghost tiles show the stroke before you release; a stroke is one undo step and Esc takes it back ([Tilemap tool](EDITOR_TILEMAP.md)). |
-| Dress-up | (View > Dress-up) dresses the selected entity's `CharacterAppearance` from its character kit: a row per slot with its item and colour ramp (a required slot has no "none"; a covered slot says "hidden by <slot>"), the problems of `kit_resolve`, Random (the next seed) and Bake (`kit.compose` to a sheet or a prefab); the viewport is the preview and every change is one undo step ([Dress-up window](EDITOR_DRESSUP.md)). |
-| Cells | (View > Cells) edits the cells of a streamed world in Edit mode, where nothing streams by distance: load the cells around the camera or the ones you pick, see which have unsaved changes (also drawn as a grid in the viewport), unload, select a cell's root, and Save writes only the changed cells (an entity moved across a border goes to the other cell's file) ([Cells panel](EDITOR_PANELS_WORLD.md#cells-panel)). |
-| Graph | (View > Graph) the node graph of a material: nodes and links on a canvas, a searchable palette, a live lit preview (param sliders that change only the preview with Set as default, a Compare with the saved version, a compiler error painted on its node), the problems list, Save runs `material.graph.generate` ([Graph panel](EDITOR_PANELS_WORLD.md#graph-panel)). |
+| Audio | (Panels > Audio) the live `audio.log`. |
+| Profiler | (Panels > Profiler) where the time of a frame goes while the game plays. |
+| Devices | (Panels > Devices) the game on a phone, an emulator or a simulator, with saved scripts, scenes and assets sent to it while it runs, and a screenshot button ([Devices](EDITOR_SETUP.md#devices)). |
+| Vehicle | (Panels > Vehicle) graphs, wheels, curves, tuning and checks of a vehicle ([Vehicle window](EDITOR_PANELS_WORLD.md#vehicle-window)). |
+| Post-processing | (Panels > Post-processing) the post-processing stack of a camera: every effect in the order it runs with its switch, whether this renderer draws it, its fields and where each value comes from (the camera's own PostProcess or a volume), a button per look (neutral, cinematic, retro, noir, dreamy, vivid, horror, 1bit, handheld4) and **Stack off (A/B)** to compare with the game drawn without post-processing. Edits go through `postprocess.set` / `postprocess.apply_preset` to the camera or to a volume you pick, one undo step each ([docs/rendering/RENDERING_POSTPROCESS.md](../rendering/RENDERING_POSTPROCESS.md), "Reading and changing the stack"). |
+| Level generator | (Panels > Level generator) makes a level from a sample you drew, tries other seeds and keeps one ([Level generator](EDITOR_REVIEW.md#level-generator)). |
+| Animation | (Panels > Animation, a tab next to Console) the clips of the selected entity's Animator as a dopesheet or curves, with record mode ([Animation panel](EDITOR_ANIMATION.md#animation-panel)). |
+| Timeline | (Panels > Timeline, a tab next to Animation) the `*.timeline.json` of the selected entity's `Timeline`: a row per track (property keys, cards, fades, sounds, music, events, commands), a scrubbable playhead that poses the scene without changing it, an inspector for the selected key or item and Check; every edit a `timeline.*` command with undo ([Timeline panel](EDITOR_ANIMATION.md#timeline-panel)). |
+| Table | (Panels > Table, or a double click on a `*.table.json` in the Project panel) a data table ([DATA_TABLES.md](../DATA_TABLES.md)) as a grid: a column per field with a typed editor in each cell, problems marked at the cell, sort, filters, bulk set, CSV import and export, the column menu, and the files that use the table; every edit is a `data.*` command with undo ([Table panel](EDITOR_PANELS.md#table-panel)). |
+| Dialogue | (Panels > Dialogue, docked next to the Console or Animation) one `*.dialogue` file as text: syntax colours, a gutter with the line numbers, a zigzag under every error and warning of the parser and checker (hover for the fix), the nodes and the issues in a side column, Save (also writes the ids of the texts), Fix ids and a question when the file changes on disk under your edits; Save and Fix ids are `dialogue.*` commands with undo ([Dialogue panel](EDITOR_PANELS.md#dialogue-panel)). |
+| Bone tools | (Panels > Bone tools, a tab next to Inspector) draw a bone chain, bind a sprite, paint weights, drag IK targets ([Bone tools](EDITOR_ANIMATION.md#bone-tools)). |
+| Scene settings | (Panels > Scene settings) the scene's own settings (`SceneSettings`: sky colours, the sky material and its params, fog, ambient light, gravity, music, colour space) in groups, every change one undo step; with a `TimeOfDay` it also previews the day ([Scene settings panel](EDITOR_PANELS_WORLD.md#scene-settings-panel)). |
+| Graphics | (Panels > Graphics) the project's `render.graphicsPreset`, `render.upscaler` (mode, quality, sharpness) and `render.dynamicResolution` (enabled, target, scale range) and `render.latency` (mode, boost) and `render.frameGeneration` (mode, minBaseFps), `render.rayTracing` and `render.pathTracer` in `factoria.json`, and, for a retro look, the **Low resolution** group (`render.lowRes`: size, scaling, filter, pixel aspect, HUD) and the **Display screen** group (`render.screen`: none, CRT, LCD, composite, VHS or text, with the settings of the chosen mode), with Save and Revert ([Graphics settings window](EDITOR_PANELS_WORLD.md#graphics-settings-window)). |
+| Lightmap | (Panels > Lightmap) bakes the scene's baked lights, its sky, its lit meshes and its light probes into lightmaps on a job thread: the bake options, a progress bar with the phase, Cancel, the pages, texels and probes of the result, a Show probes toggle for the probe gizmo and teaching errors; a finished bake sets `SceneSettings.lightmaps` as one undo step ([Lightmap panel](EDITOR_PANELS_WORLD.md#lightmap-panel)). |
+| World Map | (Panels > World Map) paints a `*.worldmap.json` (elevation, rainfall, hand sculpt) in a 2D view or on the 3D terrain and rebuilds the target `Terrain` under the brush; a stroke is one Ctrl+Z step through the map's own history, Build and Generate full world (`terrain.from_map`) ask first ([World Map panel](EDITOR_PANELS_WORLD.md#world-map-panel)). |
+| Voxel | (Panels > Voxel, or double click a `*.voxel.json` in the Project panel) edits a voxel document: palette, layers, frames and one Y slice to paint on; every edit is a `voxel.*` command and one Ctrl+Z step ([Voxel panel](EDITOR_MODELING.md#voxel-panel)). |
+| Level | (Panels > Level, or double click a `*.level.json` in the Project panel) edits a greybox level document: brushes, groups, material slots and hollow, mirror, array and clip on the selection; every edit is a `level.*` command and one Ctrl+Z step ([Level panel](EDITOR_MODELING.md#level-panel)). |
+| Terrain tool | (Panels > Terrain tool, a tab next to Inspector) brushes on the selected `Terrain`: sculpt (raise, lower, smooth, flatten), paint a layer, cut and fill holes; radius, strength, falloff, a cursor ring on the ground, `[` `]` for the radius; a stroke is one undo step and Save writes the terrain files ([Terrain tool](EDITOR_PANELS_WORLD.md#terrain-tool)). |
+| Model paint | (Panels > Model paint, a tab next to Inspector) paints the model of the selected `MeshRenderer` (a `.glb` baked from a model document) in the viewport, with the brush, layers and undo steps of the Model panel ([Painting in the scene](EDITOR_MODELING.md#painting-in-the-scene)). |
+| Foliage tool | (Panels > Foliage tool, a tab next to Inspector) a brush on the selected `Foliage`: add or remove instances (Ctrl swaps them), radius, density and mesh, Scatter all and Clear (it asks first), a cursor ring on the terrain; a stroke is one undo step, Esc takes it back ([Foliage tool](EDITOR_FOLIAGE.md#foliage-tool)). |
+| Tilemap tool | (Panels > Tilemap tool, a tab next to Inspector) paints the selected `Tilemap` layer (a map's layers are listed in the panel): brush, line, rectangle, flood fill, eraser, picker (Alt+click), stamp and drag-select copy, a terrain brush, a palette of the tileset picture (click a tile, drag a block as a stamp, flips, animated and solid marks), and the `logic` layer with the names of `rules.values`; ghost tiles show the stroke before you release; a stroke is one undo step and Esc takes it back ([Tilemap tool](EDITOR_TILEMAP.md)). |
+| Dress-up | (Panels > Dress-up) dresses the selected entity's `CharacterAppearance` from its character kit: a row per slot with its item and colour ramp (a required slot has no "none"; a covered slot says "hidden by <slot>"), the problems of `kit_resolve`, Random (the next seed) and Bake (`kit.compose` to a sheet or a prefab); the viewport is the preview and every change is one undo step ([Dress-up window](EDITOR_DRESSUP.md)). |
+| Cells | (Panels > Cells) edits the cells of a streamed world in Edit mode, where nothing streams by distance: load the cells around the camera or the ones you pick, see which have unsaved changes (also drawn as a grid in the viewport), unload, select a cell's root, and Save writes only the changed cells (an entity moved across a border goes to the other cell's file) ([Cells panel](EDITOR_PANELS_WORLD.md#cells-panel)). |
+| Graph | (Panels > Graph) the node graph of a material: nodes and links on a canvas, a searchable palette, a live lit preview (param sliders that change only the preview with Set as default, a Compare with the saved version, a compiler error painted on its node), the problems list, Save runs `material.graph.generate` ([Graph panel](EDITOR_PANELS_WORLD.md#graph-panel)). |

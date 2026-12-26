@@ -13,7 +13,7 @@ iOS and one for this computer (Windows, macOS, Linux).
 Connect an Android phone with USB debugging on, or an iPhone that trusts this computer, or start an emulator or an iOS
 simulator yourself. Then either:
 
-- in the editor, **View > Devices** and **Run on this device** (docs/EDITOR.md, "Devices"); or
+- in the editor, **Panels > Devices** and **Run on this device** (docs/EDITOR.md, "Devices"); or
 - one command, in a FactorIA process that stays alive (the editor, `factoria mcp` or `factoria session`):
 
   ```

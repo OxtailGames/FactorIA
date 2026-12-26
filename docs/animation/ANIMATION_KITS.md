@@ -11,7 +11,7 @@ and by the editor, through `parse_kit` / `load_kit` in `fa/scene/character_kit.h
 Status: the file format, its checks, the two rules below (`kit_resolve`, `kit_random`), the `CharacterAppearance` component
 that dresses an entity from a `frames` or a `rig` kit at runtime (see "At runtime") and the commands `kit.random`, `kit.check`
 and `kit.compose` (`frames` baked to a sheet; `frames` and `rig` baked to a prefab) exist; see "Commands" at the end. The
-editor's dress-up window (View > Dress-up, [EDITOR_DRESSUP.md](../editor/EDITOR_DRESSUP.md)) exists too.
+editor's dress-up window (Panels > Dress-up, [EDITOR_DRESSUP.md](../editor/EDITOR_DRESSUP.md)) exists too.
 
 ## The file
 

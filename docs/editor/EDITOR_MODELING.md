@@ -4,7 +4,7 @@ Part of [EDITOR.md](../EDITOR.md): The Voxel panel and the Level panel, the edit
 
 ## Voxel panel
 
-View > Voxel opens a voxel document (`*.voxel.json`, [MODELING_VOXELS.md](../modeling/MODELING_VOXELS.md)): type its path and press Open, or
+Panels > Voxel opens a voxel document (`*.voxel.json`, [MODELING_VOXELS.md](../modeling/MODELING_VOXELS.md)): type its path and press Open, or
 double click it in the Project panel. The panel shows, from the top:
 
 - **Info**: the path, the size in cells, `voxelSize`, the pivot and the number of layers and frames, and a **Bake** button that runs
@@ -74,7 +74,7 @@ and a Box or Extrude shows what it will do. None of it is saved.
 
 ## Level panel
 
-View > Level opens a level document (`*.level.json`, [MODELING_LEVELS.md](../modeling/MODELING_LEVELS.md)): type its path and press Open,
+Panels > Level opens a level document (`*.level.json`, [MODELING_LEVELS.md](../modeling/MODELING_LEVELS.md)): type its path and press Open,
 double click it in the Project panel, or select a `LevelGeometry` entity and press **From selected entity**. **New** makes an empty
 document at the path (`level.create`, which never overwrites a file) and **Add to scene** spawns an entity whose `LevelGeometry` shows
 the open document (one Undo step of the scene). The panel never writes the file: every button runs a `level.*` command, so the file,
@@ -174,7 +174,7 @@ Autotest section L5 drives the body, the capsule cast, Check, Focus, the stale m
 
 ## Painting on a model
 
-**Paint**, a checkbox over the picture of the Model panel (View > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), turns the panel into a brush for the open
+**Paint**, a checkbox over the picture of the Model panel (Panels > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), turns the panel into a brush for the open
 model. It paints through the `model.paint.*` commands ([MODELING_EDITING.md](../modeling/MODELING_EDITING.md), "Painting"), so an AI and a person can paint the same
 model in turns.
 
@@ -204,7 +204,7 @@ painted layer, an image document or the model was changed since by something els
 
 ### Painting in the scene
 
-**View > Model paint** (a tab next to Inspector) paints the selected entity's model in the viewport, among the lights and neighbours of the scene. The entity needs a
+**Panels > Model paint** (a tab next to Inspector) paints the selected entity's model in the viewport, among the lights and neighbours of the scene. The entity needs a
 `MeshRenderer` whose `.glb` was baked from a model document (`model.create`, then `model.bake`); for anything else the window says what to do. The brush, channels,
 layers, stencil, symmetry and **Replace foreign file** are those of the Model panel's **Paint**, with the same settings, the same `model.paint.stroke` and the same
 Undo steps. There is one brush: opening the window turns **Paint** off in the Model panel, and turning it on there closes the window.
@@ -227,7 +227,7 @@ While the button is down the model shows no paint yet in the viewport, only the 
 
 ## Drawing an outline
 
-**Draw**, a checkbox next to Paint in the Model panel (View > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), makes and edits `outline` nodes by hand: a closed
+**Draw**, a checkbox next to Paint in the Model panel (Panels > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), makes and edits `outline` nodes by hand: a closed
 shape, with holes, that becomes a solid whose surface rises from the border ([Outlines](../modeling/MODELING_SHAPES.md#outlines-outline-and-modelfrom_outline)).
 Picking `outline` next to **Add** and pressing Add turns Draw on too, and so does **Edit in the view** next to the `points` or `holes` of a picked node. Draw and
 Paint are never on together.

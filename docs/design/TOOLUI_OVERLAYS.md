@@ -74,6 +74,12 @@ The answer is kept until the query, `recent`, `revision` or the language changes
 when there are many entries. What is typed in it is no edit. In `menu_search_entries` an action under a menu that is off
 is off too, with that menu's reason.
 
+For a list that is a panel of its own: `inlineResults` (the rows stand under the field, always shown) and `visibleRows`.
+An entry that is `marked` says it is open, and with `closable` its mark, or Ctrl/Cmd+W on the row, closes it
+(`closed` in the result). For a host that ranks by itself, over data too large to search in one build: `ranked` shows
+the entries in the order they come in, for whatever is typed, and nothing before something is typed.
+`choosesDisabled` lets a row that is off be chosen, so the host can say why. Another number in `reset` empties the field.
+
 ## Tooltips
 
 ```cpp

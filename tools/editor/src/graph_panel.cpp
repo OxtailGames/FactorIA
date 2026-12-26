@@ -1,4 +1,4 @@
-// The Graph panel (View > Graph): the node-graph editor of a material (*.material.json with a "graph", docs/SHADERS.md
+// The Graph panel (Panels > Graph): the node-graph editor of a material (*.material.json with a "graph", docs/SHADERS.md
 // "Node graphs"). A canvas with pan and zoom, typed coloured ports and links dragged between them, a searchable palette
 // of the node library, an inspector for the constants of the selected node, the checker's problems pinned on the node
 // or link their JSON pointer names, and a live preview on a sphere, a cube or a quad. The rules are in graph_model.h

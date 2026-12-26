@@ -45,7 +45,7 @@ no place to get the UV from.
 
 `lightmap.bake` (one call, waits for the end), or `lightmap.bake_start` with `lightmap.bake_status` and `lightmap.bake_cancel` (a job that
 runs on the engine's job threads, so the editor and an agent stay responsive), compute the lightmaps of the open scene and write them next
-to it. The editor's **View > Lightmap** window starts a bake, shows the phase and a progress bar, and has a Cancel button.
+to it. The editor's **Panels > Lightmap** window starts a bake, shows the phase and a progress bar, and has a Cancel button.
 
 ```
 factoria call lightmap.bake '{"texelsPerMeter":16,"samples":64}' --project .

@@ -44,7 +44,7 @@ void clear_audio_log(AudioLogState& state);
 void reset_audio_log(AudioLogState& state);
 bool audio_play_visible(const AudioPlay& play, const AudioLogState& state);
 
-// What the Profiler panel shows (View > Profiler): the engine's per-frame profile (fa/core/profiler.h) smoothed over a few
+// What the Profiler panel shows (Panels > Profiler): the engine's per-frame profile (fa/core/profiler.h) smoothed over a few
 // frames so the table does not flicker, a history of frame times for the graph, GPU and memory. Pure data: the panel draws it.
 struct ProfilerView {
     static constexpr std::size_t kHistory = 240;  // frames in the graph

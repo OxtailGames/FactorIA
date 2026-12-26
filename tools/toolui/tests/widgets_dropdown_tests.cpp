@@ -536,3 +536,137 @@ TEST_CASE("search: a press on a heading leaves the keyboard in the field, and lo
     REQUIRE(stage.has("find.results"));
     CHECK_FALSE(stage.ui.errors().empty());
 }
+
+TEST_CASE("search: a list of its own marks what is open, and closes it from the mark or with the keys") {
+    std::vector<SearchEntry> entries(2);
+    entries[0].key = "console";
+    entries[0].name = literal_text("Console");
+    entries[0].marked = entries[0].closable = true;
+    entries[1].key = "files";
+    entries[1].name = literal_text("Files");
+    std::string chosen, closed;
+    Stage stage([&](Ui& ui) {
+        SearchBoxProps props;
+        props.name = literal_text("Find a panel");
+        props.entries = entries;
+        props.inlineResults = true;
+        const SearchBoxResult r = search_box(ui, "find", props);
+        if (!r.chosen.empty()) chosen = r.chosen;
+        if (!r.closed.empty()) closed = r.closed;
+    });
+    stage.frame();
+    // The rows are there before anything is typed.
+    REQUIRE(stage.has("find.results/rows/o:console"));
+    CHECK(stage.has("find.results/rows/o:console/mark"));
+    CHECK_FALSE(stage.has("find.results/rows/o:files/mark"));
+    stage.click_on("find.results/rows/o:console/mark");
+    stage.frame();
+    CHECK(closed == "console");
+    CHECK(chosen.empty());
+
+    closed.clear();
+    stage.focus("find");
+    stage.press(UiKey::W, stage.mod());
+    stage.frame();
+    CHECK(closed == "console");
+    stage.press(UiKey::Enter);
+    stage.frame();
+    CHECK(chosen == "console");
+    CHECK(stage.ui.errors().empty());
+}
+
+TEST_CASE("search: an answer that comes ranked is shown as given, a row that is off can be chosen, and it empties") {
+    std::vector<SearchEntry> entries(2);
+    entries[0].key = "b";
+    entries[0].name = literal_text("Zulu");
+    entries[0].enabled = false;
+    entries[0].reason = literal_text("Not now");
+    entries[1].key = "a";
+    entries[1].name = literal_text("Alpha");
+    std::string chosen, query;
+    std::uint64_t reset = 0;
+    Stage stage([&](Ui& ui) {
+        SearchBoxProps props;
+        props.name = literal_text("Find");
+        props.entries = entries;
+        props.ranked = true;
+        props.choosesDisabled = true;
+        props.reset = reset;
+        const SearchBoxResult r = search_box(ui, "find", props);
+        query = r.query;
+        if (!r.chosen.empty()) chosen = r.chosen;
+    });
+    stage.focus("find");
+    stage.press(UiKey::Down);
+    stage.frame();
+    CHECK_FALSE(stage.has("find.results"));  // nothing typed, nothing asked
+    stage.type("qq");                        // no name has it: the host is the one who ranks
+    stage.frame();
+    REQUIRE(stage.has("find.results/rows/o:b"));
+    CHECK(stage.at("find.results/rows/o:b").rect.y < stage.at("find.results/rows/o:a").rect.y);
+    stage.press(UiKey::Enter);
+    stage.frame();
+    CHECK(chosen == "b");
+
+    stage.type("rr");
+    stage.frame();
+    REQUIRE(stage.has("find.results"));
+    stage.ui.set_focus("");
+    ++reset;
+    stage.frame();
+    stage.frame();
+    CHECK_FALSE(stage.has("find.results"));
+    CHECK(query.empty());
+    CHECK(stage.at("find").value == Json(""));
+    CHECK(stage.ui.errors().empty());
+}
+
+TEST_CASE("search: a ranked list stays where the wheel left it, until the text or the entries are others") {
+    std::vector<SearchEntry> entries(40);
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        entries[i].key = "k" + std::to_string(i);
+        entries[i].name = literal_text("Result " + std::to_string(i));
+    }
+    std::uint64_t revision = 1;
+    std::string chosen;
+    Stage stage([&](Ui& ui) {
+        SearchBoxProps props;
+        props.name = literal_text("Find");
+        props.entries = entries;
+        props.revision = revision;
+        props.ranked = true;
+        const SearchBoxResult r = search_box(ui, "find", props);
+        if (!r.chosen.empty()) chosen = r.chosen;
+    });
+    stage.focus("find");
+    stage.type("re");
+    stage.frame();
+    REQUIRE(stage.has("find.results/rows/o:k0"));
+    const std::string area = "test/find.results/rows";
+    CHECK(stage.ui.scroll_offset(area).y == 0.0f);
+    const auto row = stage.at("find.results/rows/o:k1").rect;
+    const auto wheel = [&] {
+        stage.ui.feed(InputEvent::wheel(row.x + 4.0f, row.y + 4.0f, 0.0f, 100.0f));
+        stage.frame();
+        stage.frame();
+    };
+    wheel();
+    const float down = stage.ui.scroll_offset(area).y;
+    CHECK(down > 0.0f);
+    stage.frame();
+    stage.frame();
+    CHECK(stage.ui.scroll_offset(area).y == down);  // the pointer is still: nothing takes the list back up
+    ++revision;                                     // other entries
+    stage.frame();
+    stage.frame();
+    CHECK(stage.ui.scroll_offset(area).y == 0.0f);
+    wheel();
+    CHECK(stage.ui.scroll_offset(area).y > 0.0f);
+    stage.type("s");  // another text
+    stage.frame();
+    CHECK(stage.ui.scroll_offset(area).y == 0.0f);
+    stage.press(UiKey::Enter);  // what is first is still what Enter chooses
+    stage.frame();
+    CHECK(chosen == "k0");
+    CHECK(stage.ui.errors().empty());
+}

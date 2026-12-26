@@ -1,4 +1,4 @@
-// The Animation panel's 3D mode (View > Animation, "3D bone clips"): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows
+// The Animation panel's 3D mode (Panels > Animation, "3D bone clips"): a factoria.anim3d/1 clip of a rigged model as a dopesheet, a viewport that shows
 // the skinned model posed by the playhead (tools/common's software renderer, the one anim3d.preview draws with, so it needs no scene and runs headless),
 // a bone list, and the bone tools: pick a bone in the view or the list, turn it with a rotation gizmo (the root also slides along an axis), drag an IK
 // handle (hand or foot: target and pole; head: a look-at point) or mirror the pose left to right. Everything the panel writes is the anim3d.* /

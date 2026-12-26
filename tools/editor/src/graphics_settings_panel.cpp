@@ -1,4 +1,4 @@
-// The Graphics settings window (View > Graphics): the project's graphics preset, upscaler, dynamic resolution, low latency, frame
+// The Graphics settings window (Panels > Graphics): the project's graphics preset, upscaler, dynamic resolution, low latency, frame
 // generation, ray tracing, path tracer, low resolution and display screen, the keys `render.graphicsPreset`, `render.upscaler` {mode, quality, sharpness}, `render.dynamicResolution` {enabled, targetMs,
 // minScale, maxScale} (M76, docs/UPSCALING.md), `render.latency` {mode, boost} (M78, docs/LATENCY.md) and `render.frameGeneration` {mode,
 // minBaseFps} (M78, docs/FRAME_GENERATION.md), `render.rayTracing` and `render.pathTracer` (M79, docs/RAY_TRACING.md), `render.lowRes` and `render.screen` (M80,

@@ -297,7 +297,7 @@ data.set {"table":"items","row":"sword","column":"price","value":150}
 data.rename_row {"table":"items","row":"sword","to":"iron_sword"}
 ```
 
-The editor shows a table as a grid with a column per field, errors at the cell, sort, filters and the files that use it: View > Table,
+The editor shows a table as a grid with a column per field, errors at the cell, sort, filters and the files that use it: Panels > Table,
 or a double click on a `*.table.json` in the Project panel ([Table panel](editor/EDITOR_PANELS.md#table-panel)). Every edit it makes is
 one of the commands above, so it has the same checks and one Undo step.
 
