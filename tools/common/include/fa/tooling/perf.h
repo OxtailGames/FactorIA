@@ -110,7 +110,8 @@ PerfVerdict perf_compare(const PerfSample& measured, const PerfSample& baseline,
 // not checked. A unknown key or a
 // bad value goes to `problems` with a "did you mean".
 struct PerfBudgets {
-    double maxTriangles = -1, maxLights = -1, maxTextureMB = -1, maxTextureWantedMB = -1, maxDrawCalls = -1, maxEntities = -1;  // -1 = no cap
+    double maxTriangles = -1, maxLights = -1, maxTextureMB = -1, maxTextureWantedMB = -1, maxDrawCalls = -1,
+           maxEntities = -1;  // -1 = no cap
     // The `perf.startup` budget: the most CPU milliseconds the game may take from reading its files to its first frame
     // (PerfSample::startupMs). A time: over it only warns outside CI, and fails in CI after two re-measures.
     double maxStartupMs = -1;

@@ -421,8 +421,8 @@ TEST_CASE("texture streaming: a preload of full textures brings every level, and
     REQUIRE_MESSAGE(rec.ok, rec.error);
     const std::vector<std::uint8_t> bytes = write_texture(g.projectDir, "stream_full", 256);
     const auto prepared = [&] {
-        auto p = decode_texture_file("assets/stream_full.png", "assets/stream_full.png.ktx2", bytes.data(), bytes.size(),
-                                     gpu::PixelFormat::Rgba8);
+        auto p = decode_texture_file("assets/stream_full.png", "assets/stream_full.png.ktx2", bytes.data(),
+                                     bytes.size(), gpu::PixelFormat::Rgba8);
         REQUIRE(p.ok());
         return std::move(*p);
     };

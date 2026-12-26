@@ -2197,9 +2197,7 @@ render::TextureStreamingStats Renderer::texture_streaming_stats() const {
     return impl_ && impl_->assets ? impl_->assets->streaming_stats() : render::TextureStreamingStats{};
 }
 
-int Renderer::complete_texture_streaming() {
-    return impl_->assets ? impl_->assets->complete_streaming() : 0;
-}
+int Renderer::complete_texture_streaming() { return impl_->assets ? impl_->assets->complete_streaming() : 0; }
 
 void Renderer::set_scale_mode(ScaleMode mode) {
     if (!impl_) return;

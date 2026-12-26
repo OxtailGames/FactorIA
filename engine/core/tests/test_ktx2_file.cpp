@@ -134,19 +134,19 @@ TEST_CASE("ktx2 file: hostile headers and level indexes are errors, never a read
         CHECK_FALSE(info.ok());
         return info.ok() ? std::string() : info.error().message;
     };
-    CHECK(broken(20, 0, 4).find("0 x 64") != std::string::npos);        // width
-    CHECK_FALSE(broken(20, 0xFFFFFFFFu, 4).empty());                    // over every limit
-    CHECK_FALSE(broken(40, 0, 4).empty());                              // no levels
+    CHECK(broken(20, 0, 4).find("0 x 64") != std::string::npos);  // width
+    CHECK_FALSE(broken(20, 0xFFFFFFFFu, 4).empty());              // over every limit
+    CHECK_FALSE(broken(40, 0, 4).empty());                        // no levels
     CHECK(broken(40, 0x7FFFFFFF, 4).find("mip levels") != std::string::npos);
-    CHECK_FALSE(broken(12, 44, 4).empty());                             // another pixel format
-    CHECK_FALSE(broken(44, 1, 4).empty());                              // BasisLZ on raw pixels
-    CHECK_FALSE(broken(36, 6, 4).empty());                              // a cube map
-    CHECK(broken(80, ~0ull, 8).find("outside") != std::string::npos);   // level 0 offset
-    CHECK_FALSE(broken(80, 0, 8).empty());                              // a level on top of the header
+    CHECK_FALSE(broken(12, 44, 4).empty());                                 // another pixel format
+    CHECK_FALSE(broken(44, 1, 4).empty());                                  // BasisLZ on raw pixels
+    CHECK_FALSE(broken(36, 6, 4).empty());                                  // a cube map
+    CHECK(broken(80, ~0ull, 8).find("outside") != std::string::npos);       // level 0 offset
+    CHECK_FALSE(broken(80, 0, 8).empty());                                  // a level on top of the header
     CHECK(broken(88, ~0ull - 16, 8).find("outside") != std::string::npos);  // offset + length overflows
-    CHECK_FALSE(broken(96, 1ull << 62, 8).empty());                     // unpacked size
-    CHECK_FALSE(broken(52, 0xFFFFFFFFu, 4).empty());                    // data format descriptor
-    CHECK_FALSE(broken(72, ~0ull, 8).empty());                          // supercompression data
+    CHECK_FALSE(broken(96, 1ull << 62, 8).empty());                         // unpacked size
+    CHECK_FALSE(broken(52, 0xFFFFFFFFu, 4).empty());                        // data format descriptor
+    CHECK_FALSE(broken(72, ~0ull, 8).empty());                              // supercompression data
 
     // Cut anywhere: an error or, past the last level asked for, the same pixels. Never a crash.
     for (std::size_t length = 0; length < good.size(); length += 37) {

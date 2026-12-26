@@ -934,6 +934,39 @@
           "default": true,
           "description": "On Direct3D 12 and Vulkan, record the shadow cascades and spot-light shadows on job threads, up to four command lists submitted in a fixed order (M77-P10d, docs/RENDERING.md, \"Async compute and multi-thread recording\"). The image is the same either way; false records everything on the render thread. Other backends ignore it. The startup report says whether it is in use."
         },
+        "textureStreaming": {
+          "type": "object",
+          "description": "Texture streaming by mip level (M128, docs/assets/ASSETS_STREAMING.md): each texture keeps on the GPU the mip levels the picture needs, within a budget of video memory, so a game can hold more texture data than the device has memory for. Off by default (every texture loads whole). Per texture: the import settings streaming and streamingPriority of assets.json.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "true streams the mip levels of the textures bigger than 64 pixels; an export then stores them with their levels (uncompressed desktop textures become KTX2 files that are bigger than the PNG)."
+            },
+            "budgetMB": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 65536,
+              "default": 512,
+              "description": "Video memory the streamed textures may take on desktop, in MB. The levels of 64 pixels or less always stay; over the budget every texture loses its finest wanted levels, the least useful first. A graphics preset can lower it."
+            },
+            "mobileBudgetMB": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 65536,
+              "default": 256,
+              "description": "The budget on Android and iOS, in MB."
+            },
+            "webBudgetMB": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 65536,
+              "default": 192,
+              "description": "The budget in a web build, in MB."
+            }
+          }
+        },
         "graphicsPreset": {
           "type": "string",
           "enum": [

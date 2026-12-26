@@ -216,8 +216,7 @@ Result<Image> load_project_image(const std::string& pathIn, const ImportLimits& 
     }
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
     // In the slim player (no KTX2) a twin is ignored, but a path that is itself a .ktx2 goes to load_one, which says why it cannot load.
-    if (usable_texture_twin(twin) || (twin == path && fs::exists(twin)))
-        return load_one(twin, limits);
+    if (usable_texture_twin(twin) || (twin == path && fs::exists(twin))) return load_one(twin, limits);
     if (!fs::exists(path)) return make_error("file not found: " + path);
     return load_image(path, limits);
 }

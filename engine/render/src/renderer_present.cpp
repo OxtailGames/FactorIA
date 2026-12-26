@@ -407,7 +407,8 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
         if (withCustom) customPost.release_history_of(historyCamera);
         portalGather.valid = false;
     };
-    bool completed = false;  // texture streaming: the first picture says which textures, then it is drawn with them whole
+    bool completed =
+        false;  // texture streaming: the first picture says which textures, then it is drawn with them whole
     for (int frame = 0; frame < frames; ++frame) {
         ramps.begin_frame();
         Frame fr;

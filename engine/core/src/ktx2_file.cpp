@@ -158,8 +158,9 @@ Result<Ktx2Info> read_ktx2_info(const Ktx2Reader& read, std::uint64_t fileSize, 
     std::uint32_t sideBits = 0;
     for (std::uint32_t side = std::max(width, height); side > 0; side >>= 1) ++sideBits;
     if (levels == 0 || levels > sideBits)
-        return damaged(name, std::format("it claims {} mip levels for a picture of {} x {} pixels, which has at most {}",
-                                         levels, width, height, sideBits));
+        return damaged(name,
+                       std::format("it claims {} mip levels for a picture of {} x {} pixels, which has at most {}",
+                                   levels, width, height, sideBits));
     info.width = int(width);
     info.height = int(height);
     const std::uint64_t indexEnd = kHeaderBytes + kLevelBytes * std::uint64_t(levels);
@@ -199,8 +200,8 @@ Result<Ktx2Info> read_ktx2_info(const Ktx2Reader& read, std::uint64_t fileSize, 
     return info;
 }
 
-Result<Ktx2Pixels> read_raw_levels(const Ktx2Reader& read, const Ktx2Info& info, int first,
-                                          const ImportLimits& limits, std::string_view name) {
+Result<Ktx2Pixels> read_raw_levels(const Ktx2Reader& read, const Ktx2Info& info, int first, const ImportLimits& limits,
+                                   std::string_view name) {
     const int count = int(info.levels.size());
     if (!info.raw() || first < 0 || first >= count) return damaged(name, "it has no such mip level");
     std::uint64_t total = 0;
@@ -305,11 +306,11 @@ Result<std::vector<std::uint8_t>> encode_ktx2_rgba(const std::vector<Image>& cha
     // The data format descriptor KTX2 asks for: one basic block with four 8-bit samples.
     const std::size_t dfdAt = out.size();
     add32(out, 4 + 24 + 16 * 4);
-    add32(out, 0);                        // Khronos, basic descriptor
-    add32(out, 2u | (88u << 16));         // version 1.3, block size
+    add32(out, 0);                                                  // Khronos, basic descriptor
+    add32(out, 2u | (88u << 16));                                   // version 1.3, block size
     add32(out, 1u | (1u << 8) | ((options.srgb ? 2u : 1u) << 16));  // RGBSDA, BT.709, transfer
-    add32(out, 0);                        // 1x1x1x1 texel block
-    add32(out, 4);                        // bytes of plane 0
+    add32(out, 0);                                                  // 1x1x1x1 texel block
+    add32(out, 4);                                                  // bytes of plane 0
     add32(out, 0);
     const std::uint32_t channels[4] = {0, 1, 2, options.srgb ? 0x1Fu : 15u};  // alpha is linear in sRGB
     for (std::uint32_t c = 0; c < 4; ++c) {

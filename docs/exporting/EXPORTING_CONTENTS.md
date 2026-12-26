@@ -88,7 +88,7 @@ Textures are the one thing an export changes instead of copying (import settings
   twin and uploads it to ASTC, ETC2 or BC7 depending on the device, falling back to RGBA8 when needed. Video memory
   for textures drops to a quarter. **Desktop exports** ship PNGs (set `"compression": "uastc"` in
   `defaults.texture` to compress them too).
-- With `textureStreaming.enabled` in `factoria.json`, a picture that would ship as PNG or JPG and is larger than 64
+- With `render.textureStreaming.enabled` in `factoria.json`, a picture that would ship as PNG or JPG and is larger than 64
   pixels ships as an uncompressed KTX2 with its mip levels instead (`assets/hero.png.ktx2`, each level packed with zstd:
   no pixel changes), so that the game can read one level at a time ([ASSETS_STREAMING.md](../assets/ASSETS_STREAMING.md)).
 - Textures with the same `atlas` group are packed into `assets/atlases/<group>.png` (several pages when they do not fit)

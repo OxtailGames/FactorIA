@@ -108,8 +108,8 @@ Json ProjectSettings::to_json() const {
         rayTracing != render::RayTracingSettings{} || pathTracer != render::PathTracerSettings{} ||
         dynamicResolution != render::DynamicResolutionSettings{} || lowRes != render::LowResSettings{} ||
         screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
-        graphicsPreset != render::GraphicsPreset::Custom ||
-        renderBackend != "auto" || !renderAsyncCompute || !renderMultiThreadRecording) {
+        graphicsPreset != render::GraphicsPreset::Custom || renderBackend != "auto" || !renderAsyncCompute ||
+        !renderMultiThreadRecording) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
             render["interpolation"] = renderInterpolation;

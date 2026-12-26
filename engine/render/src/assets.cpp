@@ -1674,13 +1674,13 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
         p.image.width = levels->width;
         p.image.height = levels->height;
         p.srgbMips = srgbMips;
-        const bool stored = info->srgb() == srgbMips &&
-                            int(levels->levels.size()) == full_mip_levels(levels->width, levels->height);
+        const bool stored =
+            info->srgb() == srgbMips && int(levels->levels.size()) == full_mip_levels(levels->width, levels->height);
         if (stored) {
             p.image.rgba = levels->levels.front();
             for (std::size_t i = 0; i < levels->levels.size(); ++i)
-                p.chain.push_back({std::max(levels->width >> i, 1), std::max(levels->height >> i, 1),
-                                   std::move(levels->levels[i])});
+                p.chain.push_back(
+                    {std::max(levels->width >> i, 1), std::max(levels->height >> i, 1), std::move(levels->levels[i])});
         } else {  // averaged for the other colour space, or not every level: made again from the picture
             p.image.rgba = std::move(levels->levels.front());
             p.chain = mip_chain(p.image, srgbMips);

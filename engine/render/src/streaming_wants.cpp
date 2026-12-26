@@ -22,10 +22,8 @@ struct Seen {
     float bias = 1;  // 2 ^ the camera's mip bias
 
     Seen(const CameraInfo& camera, int viewHeightPx)
-        : perspective(camera.perspective),
-          scale(std::abs(camera.proj.at(1, 1)) * 0.5f * float(viewHeightPx)),
-          nearPlane(camera.nearPlane),
-          bias(std::exp2(camera.mipBias)) {}
+        : perspective(camera.perspective), scale(std::abs(camera.proj.at(1, 1)) * 0.5f * float(viewHeightPx)),
+          nearPlane(camera.nearPlane), bias(std::exp2(camera.mipBias)) {}
 
     // Pixels per world unit at `distance`; 0: as close as can be.
     float pixels(float distance) const {
@@ -95,8 +93,7 @@ float mesh_uv_density(const std::vector<MeshVertex>& vertices, const std::vector
     double below = 0;
     for (int bin = 0; bin < kBins; ++bin) {
         below += area[std::size_t(bin)];
-        if (below >= (total - degenerate) * 0.05)
-            return std::exp2(kLowestOctave + float(bin) / kBinsPerOctave);
+        if (below >= (total - degenerate) * 0.05) return std::exp2(kLowestOctave + float(bin) / kBinsPerOctave);
     }
     return 0.0f;
 }
@@ -132,8 +129,8 @@ void want_quad_textures(Assets& assets, const CameraInfo& camera, int heightPx, 
         float uv = std::numeric_limits<float>::max();
         // A material may read any texel at any size, and an instanced draw places its quad itself.
         if (item.use || item.instances > 0) uv = 0.0f;
-        const std::size_t end = std::min<std::size_t>(std::size_t(item.firstVert) + std::size_t(item.quadCount) * 4,
-                                                      world.raw.size());
+        const std::size_t end =
+            std::min<std::size_t>(std::size_t(item.firstVert) + std::size_t(item.quadCount) * 4, world.raw.size());
         for (std::size_t q = item.firstVert; q + 3 < end && uv > 0.0f; q += 4) {
             const Vertex2D& a = world.raw[q];
             const float depth = dot(Vec3{a.x, a.y, a.z} - camera.position, camera.forward);

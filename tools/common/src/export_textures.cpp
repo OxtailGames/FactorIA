@@ -225,7 +225,8 @@ struct Shipper {
             const auto bytes = encode_ktx2_rgba(mip_chain(img, linear), options);
             std::string why = bytes.ok() ? std::string() : bytes.error().message;
             if (bytes.ok() &&
-                !write_file(cached, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), &why))
+                !write_file(cached, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()),
+                            &why))
                 why = "cannot write " + generic(cached) + ": " + why;
             if (!why.empty()) {
                 ea.report.warnings.push_back("Texture " + path + " could not be stored with its mip levels (" + why +

@@ -13,10 +13,10 @@
 
 namespace fa::render {
 
-inline constexpr int kStreamTailSide = 64;         // the levels of this side or less are always resident
-inline constexpr int kStreamMaxLevels = 16;        // of a mip chain (mip_chain makes no more)
+inline constexpr int kStreamTailSide = 64;               // the levels of this side or less are always resident
+inline constexpr int kStreamMaxLevels = 16;              // of a mip chain (mip_chain makes no more)
 inline constexpr std::uint32_t kStreamDropFrames = 120;  // a level not wanted for this many frames may be dropped
-inline constexpr int kStreamRetireFrames = 3;      // frames a replaced image may still be in flight
+inline constexpr int kStreamRetireFrames = 3;            // frames a replaced image may still be in flight
 
 // The first level of the tail: the first whose larger side is kStreamTailSide or less.
 int stream_tail_level(int width, int height, int levels);
@@ -31,10 +31,10 @@ struct StreamEntry {
     bool ready = true;  // false: the file with the levels is not there yet, so nothing can be loaded
 
     int tail = 0;
-    int resident = 0;  // the first level on the GPU
-    int wanted = 0;    // the first level what is drawn asks for, after the wait before a drop
-    int target = 0;    // the one the budget allows
-    int pending = -1;  // the level being loaded, -1 none
+    int resident = 0;     // the first level on the GPU
+    int wanted = 0;       // the first level what is drawn asks for, after the wait before a drop
+    int target = 0;       // the one the budget allows
+    int pending = -1;     // the level being loaded, -1 none
     bool pinned = false;  // something that is not measured draws it: whole
     bool failed = false;
 

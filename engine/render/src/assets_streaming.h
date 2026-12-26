@@ -18,8 +18,8 @@ namespace fa::render {
 
 struct StreamedTexture : StreamEntry {
     TextureAsset* asset = nullptr;
-    std::string file;  // the KTX2 the levels come from
-    Ktx2Info info;     // its level index
+    std::string file;                                   // the KTX2 the levels come from
+    Ktx2Info info;                                      // its level index
     gpu::PixelFormat format = gpu::PixelFormat::Rgba8;  // what the levels are transcoded to (Basis files)
     IoQueue::Ticket ticket = 0;                         // the read in flight (pending >= 0)
 };
@@ -66,8 +66,8 @@ private:
     // image is replaced by the tail. False, with `t` untouched, when the file is not one to stream from.
     // The file `path` streams from ("" none yet) and the note it must carry.
     std::string levels_file(const std::string& path, std::string& note);
-    bool attach(TextureAsset& t, const std::string& path, const std::string& file, const std::string& note, int priority,
-                bool whole);
+    bool attach(TextureAsset& t, const std::string& path, const std::string& file, const std::string& note,
+                int priority, bool whole);
     void update_derives();
     void start(StreamedTexture& s);
     void cancel(StreamedTexture& s);

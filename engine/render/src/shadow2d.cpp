@@ -495,9 +495,8 @@ void gather_shadow_casters(World& world, Frame& f, ContourCache& cache, CasterSe
                     const int rh = std::clamp(int(std::ceil(fy1)) - ry, 0, th - ry);
                     const int thr = int(std::lround(std::clamp(sc.alphaThreshold, 0.0f, 1.0f) * 255.0f));
                     // A streamed texture's image changes with its resident levels, the file it is read from does not.
-                    const std::string planeKey = tex->streamSerial
-                                                     ? std::format("{}#s{}", tex->path, tex->streamSerial)
-                                                     : std::format("{}#{}", tex->path, tex->image.id);
+                    const std::string planeKey = tex->streamSerial ? std::format("{}#s{}", tex->path, tex->streamSerial)
+                                                                   : std::format("{}#{}", tex->path, tex->image.id);
                     const std::string key = std::format("{}|{},{},{},{}|{}", planeKey, rx, ry, rw, rh, thr);
                     auto it = cache.contours.find(key);
                     if (it == cache.contours.end() && rw > 0 && rh > 0) {

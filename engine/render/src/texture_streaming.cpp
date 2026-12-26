@@ -32,7 +32,8 @@ Json texture_streaming_to_json(const TextureStreamingSettings& s) {
 
 Result<TextureStreamingSettings> parse_texture_streaming_settings(const Json& j, std::string_view where) {
     if (!j.is_object())
-        return make_error(std::string(where) + ": expected an object like {\"enabled\": true, \"budgetMB\": 512}, got " +
+        return make_error(std::string(where) +
+                              ": expected an object like {\"enabled\": true, \"budgetMB\": 512}, got " +
                               describe_json_value(j),
                           "Every key is optional: enabled, budgetMB, mobileBudgetMB, webBudgetMB.");
     static const std::vector<std::string> keys = {"enabled", "budgetMB", "mobileBudgetMB", "webBudgetMB"};
@@ -44,8 +45,9 @@ Result<TextureStreamingSettings> parse_texture_streaming_settings(const Json& j,
     TextureStreamingSettings s;
     if (auto it = j.find("enabled"); it != j.end()) {
         if (!it->is_boolean())
-            return make_error(std::string(where) + "/enabled: expected true or false, got " + describe_json_value(*it),
-                              "true streams the mip levels of textures; false (the default) loads every texture whole.");
+            return make_error(
+                std::string(where) + "/enabled: expected true or false, got " + describe_json_value(*it),
+                "true streams the mip levels of textures; false (the default) loads every texture whole.");
         s.enabled = it->get<bool>();
     }
     int* const budgets[] = {&s.budgetMB, &s.mobileBudgetMB, &s.webBudgetMB};

@@ -16,7 +16,7 @@ textures all fit gains nothing: leave it off. Off (the default) costs nothing an
 In `factoria.json`:
 
 ```json
-{ "textureStreaming": { "enabled": true, "budgetMB": 512, "mobileBudgetMB": 256, "webBudgetMB": 192 } }
+{ "render": { "textureStreaming": { "enabled": true, "budgetMB": 512, "mobileBudgetMB": 256, "webBudgetMB": 192 } } }
 ```
 
 | Key | Default | Meaning |
@@ -70,7 +70,7 @@ while it does. Levels swap without a cross-fade.
 
 ## Where the levels come from
 
-- **Exported games.** With `textureStreaming.enabled` the export stores a texture it would otherwise keep as PNG or JPG
+- **Exported games.** With `render.textureStreaming.enabled` the export stores a texture it would otherwise keep as PNG or JPG
   as an uncompressed KTX2 file with all its levels, each packed losslessly (zstd), so one level or the tail is read
   without the rest. Textures the export compresses (UASTC, ETC1S) already have levels and stream the same way. JPG
   sources grow a lot this way: compress them (`"compression": "uastc"` or `"etc1s"`) or set `"streaming": "never"`.

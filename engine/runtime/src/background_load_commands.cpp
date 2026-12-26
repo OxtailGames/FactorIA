@@ -67,7 +67,7 @@ void register_background_load_commands(Engine& engine, Engine::Impl& I) {
                     "assets.preload {\"paths\":[\"assets/boss.glb\",\"sounds/boss_theme.ogg\"]}",
                     parse_schema(R"({"type":"object","required":["paths"],"properties":{
                "paths":{"type":"array","minItems":1,"items":{"type":"string"},"description":"Project-relative files to read ahead."},
-               "fullTextures":{"type":"boolean","description":"With texture streaming on (factoria.json textureStreaming): load the textures with every mip level instead of only the small ones, so that they are sharp from the first frame they are seen. They still count in the budget and lose levels if nothing draws them for a while. Default false."}}})"),
+               "fullTextures":{"type":"boolean","description":"With texture streaming on (factoria.json render.textureStreaming): load the textures with every mip level instead of only the small ones, so that they are sharp from the first frame they are seen. They still count in the budget and lose levels if nothing draws them for a while. Default false."}}})"),
                     false, "assets"},
                    [&I](const Json& a) {
                        if (!I.loader) throw CommandError("unavailable", "The engine is not running.", "");

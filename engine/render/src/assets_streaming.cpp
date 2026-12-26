@@ -214,8 +214,8 @@ void AssetStreaming::update_derives() {
                 options.source = note;
                 const auto bytes = encode_ktx2_rgba(mip_chain(std::move(*image), srgb), options);
                 const fs::UnflushedWrites unflushed;  // it is made again when it is lost
-                const Result<void> written = bytes ? fs::write_bytes(file, bytes->data(), bytes->size())
-                                                   : Result<void>(bytes.error());
+                const Result<void> written =
+                    bytes ? fs::write_bytes(file, bytes->data(), bytes->size()) : Result<void>(bytes.error());
                 if (!written) {
                     r.error = written.error().message;
                     r.hint = written.error().hint;
@@ -307,7 +307,8 @@ void AssetStreaming::failed(StreamedTexture& s, const std::string& message, cons
                          std::format("texture '{}': its finer mip levels could not be read from '{}': {}. It keeps the "
                                      "levels it has.",
                                      s.key, s.file, message),
-                         hint.empty() ? "Export the project again, or set \"streaming\": \"never\" for this texture." : hint);
+                         hint.empty() ? "Export the project again, or set \"streaming\": \"never\" for this texture."
+                                      : hint);
 }
 
 void AssetStreaming::cancel(StreamedTexture& s) {
@@ -355,8 +356,7 @@ void AssetStreaming::start(StreamedTexture& s) {
     IoDecode decode = [staged, file = s.file, info = s.info, first, format = s.format, limits = assets_.importLimits_,
                        name = s.key](IoFile&) {
         const Ktx2Reader fallback = ktx2_file_reader(file);
-        const Ktx2Reader reader = [&](std::uint64_t offset,
-                                      std::uint64_t count) -> Result<std::vector<std::uint8_t>> {
+        const Ktx2Reader reader = [&](std::uint64_t offset, std::uint64_t count) -> Result<std::vector<std::uint8_t>> {
             const std::uint64_t have = staged->bytes.size();
             if (offset < staged->base || offset - staged->base > have || count > have - (offset - staged->base))
                 return fallback(offset, count);

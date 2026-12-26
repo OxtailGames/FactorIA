@@ -63,8 +63,8 @@ Result<Image> decode_raw_ktx2(const std::uint8_t* data, std::size_t size, const 
 Result<Ktx2Info> read_ktx2_info(const Ktx2Reader& read, std::uint64_t fileSize, const ImportLimits& limits,
                                 std::string_view name);
 // Levels [first, end) of an uncompressed file as RGBA8 pixels of the size of level `first` (info.levels and on).
-Result<Ktx2Pixels> read_raw_levels(const Ktx2Reader& read, const Ktx2Info& info, int first,
-                                          const ImportLimits& limits, std::string_view name);
+Result<Ktx2Pixels> read_raw_levels(const Ktx2Reader& read, const Ktx2Info& info, int first, const ImportLimits& limits,
+                                   std::string_view name);
 // A whole KTX2 file that holds only levels [first, end) of a Basis file: what transcode_ktx2_as reads.
 Result<std::vector<std::uint8_t>> slice_ktx2(const Ktx2Reader& read, const Ktx2Info& info, int first,
                                              std::string_view name);

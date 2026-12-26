@@ -354,8 +354,8 @@ QuadFx item_fx(const Frame& f, Assets& assets, const Color& emissive, float inte
     fx.emissive[1] = std::max(e.g, 0.0f) * k;
     fx.emissive[2] = std::max(e.b, 0.0f) * k;
     if (fx.has_emissive() && !emissiveMap.empty()) {
-        TextureAsset* t =
-            assets.streamed_texture(emissiveMap);  // a missing file is logged once (with suggestions) and shows its checker
+        TextureAsset* t = assets.streamed_texture(
+            emissiveMap);  // a missing file is logged once (with suggestions) and shows its checker
         if (t) fx.emissiveMap = t;
     }
     return fx;

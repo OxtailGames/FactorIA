@@ -2850,8 +2850,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             // What is drawn says what its textures are wanted at: seen by the camera, by a ray, or cut out in a shadow.
             const CameraInfo& seenBy = ctx.seenBy ? *ctx.seenBy : ctx.fr.cam;
             const bool traced = rtScene.active();
-            for (const MeshItem& mi : *list)
-                want_mesh_textures(*assets, seenBy, ctx.camPx.h, mi, mi.visible || traced);
+            for (const MeshItem& mi : *list) want_mesh_textures(*assets, seenBy, ctx.camPx.h, mi, mi.visible || traced);
         }
         list->erase(
             std::remove_if(list->begin(), list->end(), [](const MeshItem& m) { return !m.visible && !m.casts; }),

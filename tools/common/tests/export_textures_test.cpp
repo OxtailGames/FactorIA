@@ -358,8 +358,8 @@ void stream_textures(const std::string& proj) {
 TEST_CASE("export textures: with texture streaming a texture ships with its mip levels and the same pixels") {
     TextureFixture f;
     stream_textures(f.proj);
-    write_png(stdfs::path(f.proj) / "assets/big.png", gradient(130, 90, 3));    // not block sized: does not matter
-    write_png(stdfs::path(f.proj) / "assets/small.png", gradient(64, 64, 1));   // never more than the resident tail
+    write_png(stdfs::path(f.proj) / "assets/big.png", gradient(130, 90, 3));   // not block sized: does not matter
+    write_png(stdfs::path(f.proj) / "assets/small.png", gradient(64, 64, 1));  // never more than the resident tail
     write_png(stdfs::path(f.proj) / "assets/whole.png", gradient(256, 256, 2));
     f.manifest(
         R"({"format": "factoria.assets/1", "assets": {"assets/whole.png": {"import": {"streaming": "never"}}}})");
