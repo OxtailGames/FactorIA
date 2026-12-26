@@ -4,8 +4,11 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <span>
 
 #include "fa/platform/app.h"
+#include "fa/render/ui_painter.h"
 
 struct sapp_event;
 
@@ -16,7 +19,10 @@ void setup(const char* iniFile);
 // Frees the painter and with it every picture made by make_texture(): destroy the panels' pictures first.
 void shutdown();
 void new_frame(int fbWidth, int fbHeight, double dt, float dpiScale);
-void flush();  // outside any pass, after building the UI: the texture updates, vertices and indices
+// Puts ImGui's lists together with the other things a frame draws; what it returns is uploaded and drawn.
+using Compose = std::function<const render::UiFrame&(std::span<const render::UiDrawList>)>;
+void flush(const Compose& compose = {});  // outside any pass, after building the UI: the textures, vertices and indices
+render::UiPainter* painter();             // null before setup() and after shutdown()
 // Inside the window pass on `swapchain`: draws the frame flush() prepared.
 void draw(const fa::GfxSwapchain& swapchain);
 bool handle_event(const sapp_event* ev);

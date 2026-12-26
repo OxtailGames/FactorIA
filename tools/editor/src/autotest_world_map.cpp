@@ -148,16 +148,9 @@ void Editor::at_section_WM(AtScript& at) {
         m->undo0 = undo_depth();
     });
     step(4, [this] { pendingFocus_ = "World Map"; });
-    // A floating panel can sit over the viewport: it moves to the top-left, over the left column (as section T3 does).
     step(3, [this] {
         ImGuiWindow* w = ImGui::FindWindowByName("World Map");
         at_check(w != nullptr, "the World Map window exists");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(470.0f, vpImageMin_.x - 16.0f)), 600));
     });
     step(2, [this] {
         at_check(at_visible("wm:open") && at_visible("wm:target") && at_visible("wm:layer:elevation"),

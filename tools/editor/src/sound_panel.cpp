@@ -201,7 +201,7 @@ void Editor::draw_sound_panel() {
     if (!u.player->playing() && u.heard != 0) u.heard = 0;
 
     first_floating_window(ImVec2(200, 90), ImVec2(1080, 760));
-    if (!ImGui::Begin("Sound", &showSound_)) {
+    if (!begin_panel("sound", "Sound")) {
         u.focused = false;
         ImGui::End();
         return;

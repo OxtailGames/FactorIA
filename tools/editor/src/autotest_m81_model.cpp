@@ -738,12 +738,6 @@ void Editor::at_section_M6(AtScript& at) {
     step(3, [this] {
         ImGuiWindow* w = ImGui::FindWindowByName("Model paint");
         at_check(w != nullptr, "View > Model paint opens its window");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 520));
     });
     wait_until(scene_ready, 4);
     step(2, [this, on_screen] {
@@ -821,9 +815,8 @@ void Editor::at_section_M6(AtScript& at) {
     });
     // behind the Inspector's tab the gizmos have the mouse again
     step(3, [this, sp] {
-        const ImGuiWindow* paint = ImGui::FindWindowByName("Model paint");
-        const ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
-        sp->tabs = paint && inspector && paint->DockId != 0 && paint->DockId == inspector->DockId;
+        const toolui::DockNode* paint = shell_->layout().group_of("scenePaint");
+        sp->tabs = paint && paint == shell_->layout().group_of("inspector");
         if (sp->tabs) pendingFocus_ = "Inspector";
     });
     step(4, [this, sp] {

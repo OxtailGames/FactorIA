@@ -287,10 +287,7 @@ void Editor::scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
 }
 
 void Editor::draw_scene_paint_panel() {
-    if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
-        ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340, 560), ImGuiCond_FirstUseEver);
-    scenePaint_.tabShown = ImGui::Begin("Model paint", &showScenePaint_);
+    scenePaint_.tabShown = begin_panel("scenePaint", "Model paint");
     if (!scenePaint_.tabShown) {
         ImGui::End();
         return;

@@ -254,7 +254,7 @@ void Editor::draw_image_panel() {
     ImageUi& u = image_;
     // A floating window the first time (a canvas needs room; the panel docks like any other when the user drags it in).
     first_floating_window(ImVec2(160, 70), ImVec2(1100, 720));
-    if (!ImGui::Begin("Image", &showImage_)) {
+    if (!begin_panel("image", "Image")) {
         u.focused = false;
         ImGui::End();
         return;

@@ -114,7 +114,7 @@ int history_cb(ImGuiInputTextCallbackData* d) {
 }  // namespace
 
 void Editor::draw_console() {
-    if (!ImGui::Begin("Console")) {
+    if (!begin_panel("console", "Console")) {
         ImGui::End();
         return;
     }

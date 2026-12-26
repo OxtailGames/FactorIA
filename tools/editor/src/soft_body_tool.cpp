@@ -292,10 +292,7 @@ void Editor::soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 s
 }
 
 void Editor::draw_soft_tool_panel() {
-    const ImGuiWindow* insp = ImGui::FindWindowByName("Inspector");
-    if (insp && insp->DockId) ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340, 320), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Soft body tool", &showSoftTool_)) {
+    if (!begin_panel("softTool", "Soft body tool")) {
         ImGui::End();
         return;
     }

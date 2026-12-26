@@ -364,7 +364,7 @@ void setup(const char* iniFile) {
     io.BackendRendererName = "factoria-ui-painter";
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures |
                        ImGuiBackendFlags_HasMouseCursors;
-    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;  // no docking: the frame places the panels (shell.h)
     io.ConfigWindowsMoveFromTitleBarOnly = true;
     io.ConfigDockingTransparentPayload = true;
     io.ConfigDragClickToInputText = true;  // the Inspector: a click on a number types a value, a drag changes it
@@ -428,7 +428,11 @@ void new_frame(int w, int h, double dt, float dpi) {
     ImGui::NewFrame();
 }
 
-void flush() {
+render::UiPainter* painter() {
+    return g_painter.get();
+}
+
+void flush(const Compose& compose) {
     g_lists.clear();
     g_commands.clear();
     g_frame = UiFrame{};
@@ -481,6 +485,7 @@ void flush() {
     g_frame.scaleY = drawData->FramebufferScale.y;
     g_frame.lists = g_lists.data();
     g_frame.listCount = int(g_lists.size());
+    if (compose) g_frame = compose(std::span<const UiDrawList>(g_lists));
     std::string error;
     if (!g_painter->upload(g_frame, &error)) report_once(error);
 }

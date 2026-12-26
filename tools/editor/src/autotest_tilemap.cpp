@@ -192,16 +192,9 @@ void Editor::at_section_TM(AtScript& at) {
         dirty_ = false;
     });
     step(4, [this] { pendingFocus_ = "Tilemap tool"; });
-    // A panel that floats over the viewport image moves over the left column (as the Foliage tool's section does).
     step(3, [this] {
         ImGuiWindow* w = ImGui::FindWindowByName("Tilemap tool");
         at_check(w != nullptr, "the Tilemap tool window exists");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 460));
     });
     step(3, [this] {
         at_check(at_visible("tilemap:mode:brush") && at_visible("tilemap:mode:line") &&

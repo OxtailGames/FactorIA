@@ -24,7 +24,7 @@ struct Anim3DUi {
     std::uint64_t seen = 0;
     std::string openError;
     std::string lastRig;     // the rig that posed the last clip (a clip that names none is posed with it)
-    bool floatNext = false;  // the next frame lifts the panel out of its dock and gives it room
+    bool floatNext = false;  // the next frame maximizes the panel if it is small
     std::vector<std::string> clipList, rigList;  // the project's 3D clips and rigs (read when a chooser opens)
     std::string generateOut, retargetOut;        // the file names the forms propose ("" = derive from the rig)
     bool generateOutEdited = false, retargetOutEdited = false;

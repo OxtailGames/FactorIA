@@ -330,10 +330,7 @@ void Editor::foliage_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
 
 // ------------------------------------------------------------------------------------------------------------------- panel --
 void Editor::draw_foliage_tool_panel() {
-    if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
-        ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340, 460), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Foliage tool", &showFoliageTool_)) {
+    if (!begin_panel("foliageTool", "Foliage tool")) {
         ImGui::End();
         return;
     }

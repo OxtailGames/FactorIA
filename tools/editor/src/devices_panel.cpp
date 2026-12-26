@@ -71,10 +71,9 @@ void Editor::draw_devices_panel() {
     }
     if (!showDevices_ || !engine_) return;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowSize(fit_work_area(ImVec2(560, 480)), ImGuiCond_FirstUseEver);  // a small screen scrolls it
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f),
                             ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    if (!ImGui::Begin("Devices", &showDevices_)) {
+    if (!begin_panel("devices", "Devices")) {
         ImGui::End();
         return;
     }

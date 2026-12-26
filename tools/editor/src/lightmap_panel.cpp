@@ -187,7 +187,7 @@ void Editor::lightmap_poll() {
 
 void Editor::draw_lightmap_panel() {
     first_floating_window(ImVec2(200, 80), ImVec2(440, 520));
-    if (!ImGui::Begin("Lightmap", &showLightmap_)) {
+    if (!begin_panel("lightmap", "Lightmap")) {
         ImGui::End();
         return;
     }

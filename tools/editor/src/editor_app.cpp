@@ -48,6 +48,7 @@ namespace fa::editor {
 Editor* g_editor = nullptr;
 
 namespace {
+
 Key map_key(sapp_keycode k) {
     if (k >= SAPP_KEYCODE_A && k <= SAPP_KEYCODE_Z) return Key(int(Key::A) + (k - SAPP_KEYCODE_A));
     if (k >= SAPP_KEYCODE_0 && k <= SAPP_KEYCODE_9) return Key(int(Key::Num0) + (k - SAPP_KEYCODE_0));
@@ -115,6 +116,10 @@ bool autotest_ignores(const sapp_event* e) {
 }
 
 }  // namespace
+
+Key engine_key(int sappKeycode) {
+    return map_key(sapp_keycode(sappKeycode));
+}
 
 std::string home_dir() {
     const char* h = std::getenv("HOME");
@@ -571,8 +576,17 @@ void Editor::on_init() {
         }
     } else {
         std::string h = home_dir();
-        // layout2: a new name, so everyone starts on the AI layout once
-        if (!h.empty()) iniPath_ = (std::filesystem::path(h) / ".factoria" / "editor_layout2.ini").string();
+        // ImGui keeps what is its own (the columns of its tables, its floating windows). Which panels are open and the
+        // switches are in the frame's layout file, taken over once from the older editor's file, which stays as it was.
+        if (!h.empty()) {
+            const std::filesystem::path folder = fs::path_from_utf8(h) / ".factoria";
+            const std::filesystem::path old = folder / "editor_layout2.ini", now = folder / "editor_windows.ini";
+            std::error_code ec;
+            if (!std::filesystem::exists(now, ec) && std::filesystem::exists(old, ec))
+                std::filesystem::copy_file(old, now, ec);
+            oldIniPath_ = fs::path_to_utf8(old);
+            iniPath_ = fs::path_to_utf8(now);
+        }
         maximize_window();  // the game view and the AI chat use the whole screen
         launcherThread_ =
             std::thread([] {  // after an update the Dock/menu launcher still carries the old icon and version
@@ -615,6 +629,7 @@ void Editor::on_cleanup() {
     queue_.close();
     deviceConsole_.cancel();
     wall_release_textures();
+    drop_shell();
     if (uiUp_) {
         ui::shutdown();
         uiUp_ = false;
@@ -735,6 +750,7 @@ bool Editor::boot(const std::string& dirIn) {
         sound_.player.reset();     // before the engine: it owns a voice of the mixer
         music_.preview.reset();    // ...and so does the Music panel's preview
         music_.model.reset();      // (its render worker is joined here)
+        drop_shell();  // its pictures belong to the painter that goes
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;
@@ -742,6 +758,7 @@ bool Editor::boot(const std::string& dirIn) {
         engine_->shutdown();
         engine_.reset();
     } else {
+        drop_shell();
         if (uiUp_) {
             ui::shutdown();
             uiUp_ = false;
@@ -768,7 +785,7 @@ bool Editor::boot(const std::string& dirIn) {
     cells_.reset();
     feedbackMtime_ = INT64_MIN;
     feedbackDoc_ = Json();
-    layoutBuilt_ = false;
+    drop_shell();  // the next project has its own layout
     profView_.reset();
     reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
     levelGen_.clear({});         // its job belonged to the old engine, which is gone: nothing to cancel
@@ -861,8 +878,6 @@ bool Editor::boot(const std::string& dirIn) {
         gfxUp_ = true;
     }
     ui::setup(iniPath_.empty() ? nullptr : iniPath_.c_str());
-    panelMaskKnown_ = false;
-    register_layout_settings();
     // sokol_app hands back the last pasted text when the clipboard holds no text (a picture): ImGui would paste that
     // again, and the AI panel's Ctrl+V would never see an empty clipboard and attach the picture.
     // Both directions go through the editor's clipboard (clipboard.cpp), which is private to the process under the
@@ -1212,7 +1227,7 @@ void Editor::on_event(const sapp_event* e) {
         typedAt_ = std::chrono::steady_clock::now();
     }
     if (!uiUp_) return;
-    ui::handle_event(e);
+    const bool forPanels = route_event(*e);
     if (!engine_) return;
     ImGuiIO& io = ImGui::GetIO();
     const bool gameActive = play_ == PlayState::Playing;
@@ -1228,13 +1243,14 @@ void Editor::on_event(const sapp_event* e) {
         case SAPP_EVENTTYPE_KEY_DOWN:
         case SAPP_EVENTTYPE_KEY_UP:
             if (gameActive && vpFocused_ && !io.WantTextInput &&
+                (forPanels || e->type == SAPP_EVENTTYPE_KEY_UP) &&  // a key the toolbar took does not reach the game
                 !(e->type == SAPP_EVENTTYPE_KEY_DOWN && e->key_repeat) &&
                 e->key_code != SAPP_KEYCODE_F9) {  // F9 marks a problem (build_ui): the game does not see it
                 engine_->input().on_key(map_key(e->key_code), e->type == SAPP_EVENTTYPE_KEY_DOWN);
             }
             break;
         case SAPP_EVENTTYPE_CHAR:
-            if (gameActive && vpFocused_ && !io.WantTextInput && e->char_code >= 32 && e->char_code != 127)
+            if (gameActive && forPanels && vpFocused_ && !io.WantTextInput && e->char_code >= 32 && e->char_code != 127)
                 engine_->input().on_text(e->char_code);
             break;
         case SAPP_EVENTTYPE_MOUSE_MOVE:
@@ -1251,7 +1267,7 @@ void Editor::on_event(const sapp_event* e) {
             if (b < 0) break;
             const MouseButton mb = b == 0 ? MouseButton::Left : b == 1 ? MouseButton::Right : MouseButton::Middle;
             if (e->type == SAPP_EVENTTYPE_MOUSE_DOWN) {
-                if (gameActive && vpHovered_) {
+                if (gameActive && forPanels && vpHovered_) {
                     engine_->input().on_mouse_move(to_design(e->mouse_x, e->mouse_y));
                     engine_->input().on_mouse_button(mb, true);
                     vpMouseCaptured_[b] = true;
@@ -1263,7 +1279,7 @@ void Editor::on_event(const sapp_event* e) {
             break;
         }
         case SAPP_EVENTTYPE_MOUSE_SCROLL:
-            if (gameActive && vpHovered_) engine_->input().on_mouse_wheel(e->scroll_y);
+            if (gameActive && forPanels && vpHovered_) engine_->input().on_mouse_wheel(e->scroll_y);
             break;
         case SAPP_EVENTTYPE_UNFOCUSED:
         case SAPP_EVENTTYPE_ICONIFIED: engine_->input().release_all(); break;
@@ -1565,6 +1581,16 @@ FrameRequest Editor::needs_frame() {
     jobRan_ = a.job != nullptr;
     a.moving = animating_;
     if (a.moving) a.movingBy = "panel";
+    double interfaceIn = -1.0;
+    if (shell_) {
+        const toolui::DrawSize size{sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f};
+        const toolui::FrameNeed need = shell_->ui().next_frame(clock_now(), size);
+        if (need.animate) {
+            a.moving = true;
+            a.movingBy = "interface";
+        }
+        interfaceIn = need.wakeIn;
+    }
     if (fxPreview_.kind != FxPreview::Kind::None && in_view()) {
         a.moving = true;
         a.movingBy = "preview";
@@ -1587,6 +1613,7 @@ FrameRequest Editor::needs_frame() {
         a.wakeIn = seconds;
         a.wakeOwner = owner;
     };
+    if (interfaceIn >= 0.0) sooner(interfaceIn, "interface");  // a tooltip to show, a value to commit
     if (ai_running()) sooner(0.5, "ai");  // its text and its commands wake the loop; this is the run's clock
     if (!playAfterOpen_.empty()) sooner(0.05, "play after open");
     if (echoAt_ >= 0.0) sooner(std::max(0.0, echoAt_ - now), "files");
@@ -1749,7 +1776,15 @@ void Editor::on_frame(double dt) {
     ++uiFrame_;
     free_retired_textures();
     build_ui();
-    ui::flush();
+    if (shell_ && ui::painter()) {
+        std::string error;
+        ui::flush([this, &error](std::span<const render::UiDrawList> lists) -> const render::UiFrame& {
+            return shell_->compose(lists, *ui::painter(), &error);
+        });
+        if (!error.empty()) FA_WARN("editor", "{}", error);
+    } else {
+        ui::flush();
+    }
     // Panels keep what they read from files for a second or two: after a change, one more frame once those are old.
     if (const std::uint64_t revision = files_revision(); revision != echoSeen_) {
         echoSeen_ = revision;
@@ -1759,7 +1794,10 @@ void Editor::on_frame(double dt) {
     // The window pass: the editor's UI (ImGui, its own GPU client) draws into it; the game's picture is a texture in the UI.
     const GfxSwapchain swapchain = app_gfx_swapchain();
     ui::note_window_swapchain(swapchain);
-    Renderer::begin_window_pass(swapchain, Color{0.08f, 0.085f, 0.095f, 1.0f});
+    // The toolkit paints no background of its own: the window is cleared to it.
+    const Color background =
+        shell_ ? shell_->theme().color(toolui::ColorRole::Surface) : Color{0.08f, 0.085f, 0.095f, 1.0f};
+    Renderer::begin_window_pass(swapchain, background);
     ui::draw(swapchain);
     Renderer::end_window_pass();
     Renderer::commit_context();
@@ -2614,96 +2652,8 @@ void Editor::open_screenshots_folder() {
 
 // ------------------------------------------------------------------------------------------
 // Layout and top-level UI
-// The panels that can be closed, in the order of the saved mask. The dock layout itself is saved by ImGui in the same ini file.
-std::uint64_t Editor::panels_mask() const {
-    const bool flags[] = {
-        showViewport_,    showHierarchy_, showInspector_,     showConsole_,      showProject_,     showAi_,
-        showFeedback_,    showAudio_,     showProfiler_,      showAnimation_,    showBoneTools_,   showImage_,
-        showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
-        showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
-        showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
-        showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_,       showLevel_,
-        showScenePaint_,  showSoftTool_,  showDevices_,       showVehicle_};
-    std::uint64_t mask = 0;
-    for (std::size_t i = 0; i < std::size(flags); ++i)
-        if (flags[i]) mask |= std::uint64_t(1) << i;
-    return mask;
-}
-
-void Editor::set_panels_mask(std::uint64_t mask) {
-    bool* flags[] = {
-        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
-        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
-        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_,
-        &showScenePaint_,  &showSoftTool_,  &showDevices_,       &showVehicle_};
-    for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
-}
-
-// The layout file also says which panels are open: a closed panel stays closed the next time the editor opens. The handler
-// is registered after the context is created and before its first frame, which is when ImGui reads the ini file.
-void Editor::register_layout_settings() {
-    ImGuiSettingsHandler h;
-    h.TypeName = "FactorIAEditor";
-    h.TypeHash = ImHashStr("FactorIAEditor");
-    h.UserData = this;
-    h.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler*, const char* name) -> void* {
-        return std::strcmp(name, "Panels") == 0 ? reinterpret_cast<void*>(1) : nullptr;
-    };
-    h.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, void*, const char* line) {
-        Editor* ed = static_cast<Editor*>(handler->UserData);
-        unsigned long long mask = 0;
-        float h = 0;
-        int onDemand = 1;
-        char view[32] = {0};
-        if (std::sscanf(line, "Open=%llu", &mask) == 1)
-            ed->set_panels_mask(std::uint64_t(mask));
-        else if (std::sscanf(line, "ViewportView=%31s", view) == 1)
-            ed->viewportView_ = debug_view_from_name(view).value_or(DebugView::None);
-        else if (std::sscanf(line, "DrawOnDemand=%d", &onDemand) == 1)
-            ed->drawOnDemand_ = onDemand != 0;
-        else if (std::sscanf(line, "AiInputHeight=%f", &h) == 1)
-            ed->aiInputH_ = std::max(0.0f, h);
-        else
-            timebar_read_prefs(line, ed->timebarPrefs_);
-    };
-    h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
-        const Editor* ed = static_cast<const Editor*>(handler->UserData);
-        out->appendf("[%s][Panels]\nOpen=%llu\nDrawOnDemand=%d\nAiInputHeight=%.0f\nViewportView=%s\n%s\n\n",
-                     handler->TypeName, static_cast<unsigned long long>(ed->panels_mask()), ed->drawOnDemand_ ? 1 : 0,
-                     ed->aiInputH_, debug_view_name(ed->viewportView_), timebar_prefs_line(ed->timebarPrefs_).c_str());
-    };
-    ImGui::AddSettingsHandler(&h);
-}
-
-void Editor::build_default_layout(unsigned dockId, ImVec2 size) {
-    ImGui::DockBuilderRemoveNode(dockId);
-    ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(dockId, size);
-    ImGuiID center = dockId;
-    // The AI builds the game: the game view and the AI chat fill the window, logs and feedback sit under the view.
-    ImGuiID ai = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.32f, nullptr, &center);
-    // Hand editing: the entity tree over the inspector, in a column left of the view.
-    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.30f, nullptr, &center);
-    ImGuiID inspector = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.60f, nullptr, &left);
-    ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.30f, nullptr, &center);
-    ImGui::DockBuilderDockWindow("Hierarchy", left);
-    ImGui::DockBuilderDockWindow("Inspector", inspector);
-    ImGui::DockBuilderDockWindow("###Viewport", center);
-    ImGui::DockBuilderDockWindow("AI Assistant", ai);
-    ImGui::DockBuilderDockWindow("Console", bottom);
-    ImGui::DockBuilderDockWindow("Project", bottom);
-    ImGui::DockBuilderDockWindow("Engine Feedback", bottom);
-    ImGui::DockBuilderDockWindow("Audio", bottom);
-    ImGui::DockBuilderDockWindow("Profiler", bottom);
-    ImGui::DockBuilderFinish(dockId);
-}
-
 void Editor::build_ui() {
     ImGuiIO& io = ImGui::GetIO();
-    ImGuiViewport* vp = ImGui::GetMainViewport();
     poll_export();
     poll_phone();
     poll_auto_play();
@@ -2715,11 +2665,6 @@ void Editor::build_ui() {
     poll_setup();
     lightmap_poll();  // every frame, the panel open or not: a finished bake is handed to the scene at once
     draw_main_menu();
-
-    const float statusH = ImGui::GetFrameHeight() + 6;
-    const float toolbarH = ImGui::GetFrameHeight() + 12;
-    const ImVec2 pos = vp->WorkPos;
-    const ImVec2 size(vp->WorkSize.x, std::max(1.0f, vp->WorkSize.y - statusH));
 
     // Keyboard shortcuts (not while typing).
     if (engine_ && !io.WantTextInput) {
@@ -2758,57 +2703,38 @@ void Editor::build_ui() {
         if (ImGui::IsKeyPressed(ImGuiKey_F9, false)) mark_problem();
     }
 
-    // Toolbar strip.
-    ImGui::SetNextWindowPos(pos);
-    ImGui::SetNextWindowSize(ImVec2(size.x, toolbarH));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 5));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.105f, 0.110f, 0.125f, 1));
-    ImGui::Begin("##toolbar", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
-                     ImGuiWindowFlags_NoScrollbar);
-    draw_toolbar();
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
-
-    // Dock host.
-    ImGui::SetNextWindowPos(ImVec2(pos.x, pos.y + toolbarH));
-    ImGui::SetNextWindowSize(ImVec2(size.x, std::max(1.0f, size.y - toolbarH)));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::Begin("##dockhost", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
-                     ImGuiWindowFlags_NoNavFocus | ImGuiWindowFlags_NoBackground);
-    ImGui::PopStyleVar(2);
-    const ImGuiID dockId = ImGui::GetID("FactorIADockSpace");
-    if (engine_ && (!layoutBuilt_ || resetLayout_)) {
-        // A layout saved before the Hierarchy and Inspector existed has no place for them: build the default one once.
-        const bool oldLayout = !layoutBuilt_ && ImGui::FindWindowSettingsByID(ImHashStr("Hierarchy")) == nullptr;
-        if (resetLayout_ || oldLayout || ImGui::DockBuilderGetNode(dockId) == nullptr)
-            build_default_layout(dockId, ImGui::GetContentRegionAvail());
-        layoutBuilt_ = true;
-        if (resetLayout_)
-            set_panels_mask(0x7F);  // the default panels: Audio, Profiler, Animation and Bone tools stay closed
-        resetLayout_ = false;
+    // The frame: the toolbar, the dock that says where each panel goes, the status line (shell.h).
+    if (engine_ && !shell_) build_shell();
+    if (!engine_) drop_shell();
+    std::array<bool*, kShellPanels> flags{};
+    std::array<bool, kShellPanels> before{};
+    if (shell_) {
+        flags = panel_flags();
+        if (resetLayout_) {
+            shell_->layout().reset(shell_->panels());
+            for (std::size_t i = 0; i < kShellPanels; ++i)
+                *flags[i] = shell_->layout().contains(shell_panels()[i].id);
+            resetLayout_ = false;
+        }
+        shell_->sync(flags);
+        // Below the menu bar of the window, which is ImGui's (macOS draws its own above the window).
+        shell_->begin(sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f, ImGui::GetMainViewport()->WorkPos.y);
+        declare_toolbar();
+        shell_->declare_dock();
+        declare_status_bar();
+        shell_->end(flags);
+        for (const char* mode : {"select", "move", "rotate", "scale"})
+            at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
+        for (std::size_t i = 0; i < kShellPanels; ++i) before[i] = *flags[i];
+        draw_timebar_window();
     }
-    {  // a panel opened or closed (its X, the Window menu): the ini file is written soon, with the layout
-        const std::uint64_t mask = panels_mask();
-        if (panelMaskKnown_ && mask != panelMask_) ImGui::MarkIniSettingsDirty();
-        panelMask_ = mask;
-        panelMaskKnown_ = true;
-    }
-    ImGui::DockSpace(dockId, ImVec2(0, 0), ImGuiDockNodeFlags_None);
-    ImGui::End();
-
-    draw_status_bar();
 
     if (engine_) {
         // The panels below only peek at the selection (selection_peek()). An AI command or an undo may have deleted entities
         // since the last frame: drop them once here, so no panel counts a dead id and a dead primary hands over to a live one.
         selection();
+        for (std::size_t i = 0; i < kShellPanels; ++i)
+            if (!*flags[i]) panel_closed(i);
         if (showViewport_) draw_viewport();
         if (showHierarchy_) draw_hierarchy_panel();
         if (showInspector_) draw_inspector_panel();
@@ -2821,93 +2747,55 @@ void Editor::build_ui() {
         }
         if (showAudio_) draw_audio_panel();
         if (showProfiler_) draw_profiler_panel();
-        if (showVehicle_)
-            draw_vehicle_panel();
-        else
-            update_vehicle_recording();  // stops what the closed panel was recording
+        if (showVehicle_) draw_vehicle_panel();
         draw_devices_panel();
-        if (showPostFx_)
-            draw_postfx_panel();
-        else if (postFx_.bypassSet)
-            postfx_release();  // the panel was closed: the picture gets its stack back
+        if (showPostFx_) draw_postfx_panel();
         if (showDressup_) draw_dressup_panel();
-        if (showLevelGen_)
-            draw_level_gen_panel();
-        else if (levelGen_.running())
-            levelGen_.cancel(level_gen_caller());  // closing the window stops a running generation
-        if (showAnimation_)
-            draw_animation_panel();
-        else if (anim_.posed)
-            anim_unpose();  // the panel was closed: the entity goes back to its rest values
+        if (showLevelGen_) draw_level_gen_panel();
+        if (showAnimation_) draw_animation_panel();
         if (showAnimation_ && anim3d_.mode3d && anim3d_.showSheets) draw_anim3d_sheets();
-        if (showTimeline_)
-            draw_timeline_panel();
-        else if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running)
-            timeline_close();  // the panel was closed: no preview, the entities go back to their rest values, no sound
-        if (showTable_)
-            draw_table_panel();
-        else
-            table_.pending.clear();  // edits queued before the panel was closed never run when it reopens
+        if (showTimeline_) draw_timeline_panel();
+        if (showTable_) draw_table_panel();
         if (showDialogue_) draw_dialogue_panel();
         if (showImage_) draw_image_panel();
         if (artCheck_.open) draw_art_check_window();
         if (showVector_) draw_vector_panel();
-        if (showSound_)
-            draw_sound_panel();
-        else if (sound_.player && sound_.player->playing())
-            sound_.player->stop();
+        if (showSound_) draw_sound_panel();
         if (showParticle_) draw_particle_panel();
         if (showGraph_) draw_graph_panel();
-        if (showSceneSettings_)
-            draw_scene_settings_panel();
-        else if (todUi_.active || todPreview_.posed())
-            tod_close();  // the panel was closed: the authored values come back
-        if (showGraphics_)
-            draw_graphics_settings_panel();
-        else
-            graphicsSupportStale_ =
-                true;  // closed: opening it again asks the renderer again (an SDK installed meanwhile shows up)
+        if (showSceneSettings_) draw_scene_settings_panel();
+        if (showGraphics_) draw_graphics_settings_panel();
         if (showLightmap_) draw_lightmap_panel();
         if (showCells_) draw_cells_panel();
-        if (showMusic_)
-            draw_music_panel();
-        else if (music_.preview && music_.preview->playing())
-            music_.preview->stop();
+        if (showMusic_) draw_music_panel();
         scene_paint_tick();  // (before the Model panel: it says who has the brush)
         if (showModeler_) draw_modeler_panel();
         if (showScenePaint_) draw_scene_paint_panel();
         if (showModelCompare_) draw_model_compare_panel();
-        if (showBoneTools_)
-            draw_bone_tools_panel();
-        else if (bone_.tool != BoneTool::Off)
-            bone_cancel_chain(), bone_.tool = BoneTool::Off;
-        if (showTerrainTool_)
-            draw_terrain_tool_panel();
-        else if (terrain_.stroke.active())
-            terrain_stroke_end();  // the panel was closed (View menu) with the mouse down: the stroke ends as the release would
-        if (showFoliageTool_)
-            draw_foliage_tool_panel();
-        else if (foliage_.stroke.active())
-            foliage_stroke_end();
-        if (showTilemapTool_)
-            draw_tilemap_tool_panel();
-        else if (tilemap_.stroke.active)
-            tilemap_stroke_end();
-        if (showSplineTool_)
-            draw_spline_tool_panel();
-        else
-            spline_end_drag(false);
-        if (showSoftTool_)
-            draw_soft_tool_panel();
-        else
-            soft_tool_end_drag(false);
+        if (showBoneTools_) draw_bone_tools_panel();
+        if (showTerrainTool_) draw_terrain_tool_panel();
+        if (showFoliageTool_) draw_foliage_tool_panel();
+        if (showTilemapTool_) draw_tilemap_tool_panel();
+        if (showSplineTool_) draw_spline_tool_panel();
+        if (showSoftTool_) draw_soft_tool_panel();
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
         if (showVoxel_) draw_voxel_panel();
         if (showLevel_) draw_level_panel();
         if (pendingFocus_) {
+            if (shell_) shell_->show_window(pendingFocus_);
             ImGui::SetWindowFocus(pendingFocus_);
             pendingFocus_ = nullptr;
+        }
+        if (shell_) {
+            shell_->after_panels();
+            save_shell();
+            for (std::size_t i = 0; i < kShellPanels; ++i) {
+                if (*flags[i] != before[i]) {  // a panel opened or closed itself or another: the dock takes it next frame
+                    wake_in(0.0, "panels");
+                    break;
+                }
+            }
         }
     }
     draw_project_dialog();
@@ -2974,183 +2862,6 @@ void Editor::build_ui() {
         }
         ImGui::EndPopup();
     }
-}
-
-void Editor::draw_toolbar() {
-    const bool have = engine_ != nullptr;
-    auto colored = [](ImVec4 c) {
-        ImGui::PushStyleColor(ImGuiCol_Button, c);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(std::min(1.f, c.x + 0.1f), std::min(1.f, c.y + 0.1f),
-                                                             std::min(1.f, c.z + 0.1f), 1));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(c.x * 0.8f, c.y * 0.8f, c.z * 0.8f, 1));
-    };
-    ImGui::BeginDisabled(!have);
-    const bool aiEditing = play_ == PlayState::Edit && ai_running();
-    ImGui::BeginDisabled(play_ == PlayState::Playing || aiEditing);
-    colored(ImVec4(0.18f, 0.48f, 0.26f, 1));
-    if (ImGui::Button(" Play ")) play();
-    ImGui::PopStyleColor(3);
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", aiEditing ? ai_editing_note().c_str()
-                                          : "Snapshot the scene and run the game (F5 toggles Play/Stop)");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ != PlayState::Playing);
-    if (ImGui::Button(" Pause ")) pause();
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Pause the simulation (F6)");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(aiEditing);
-    if (ImGui::Button(" Step ")) step_once();
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", aiEditing ? ai_editing_note().c_str()
-                                          : "Advance exactly one fixed frame (F10). While the game plays, F8 goes one "
-                                            "step back.");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ == PlayState::Edit);
-    colored(ImVec4(0.62f, 0.22f, 0.20f, 1));
-    if (ImGui::Button(" Stop ")) stop();
-    ImGui::PopStyleColor(3);
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Stop and restore the scene as it was before Play");
-
-    const bool timebar = have && play_ != PlayState::Edit;
-    if (timebar) {
-        ImGui::SameLine();
-        draw_timebar();
-    }
-    ImGui::SameLine();
-    const float restFrom = ImGui::GetCursorPosX();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ != PlayState::Edit);
-    if (ImGui::Button("Save")) save_scene_now();
-    at_track("toolbar:save");
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Save the scene to %s (%s)", scenePath_.c_str(),
-                          menu::shortcut_label("Ctrl+S", menu::kApple).c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Reload")) {
-        if (has_unsaved_scene())
-            showReloadConfirm_ = true;
-        else
-            reload_scene_from_disk();
-    }
-    ImGui::SetItemTooltip("Reload the scene from disk");
-    ImGui::SameLine();
-    if (ImGui::Button("Validate")) {
-        validation_ = validate_project(projectDir_);
-        showValidation_ = true;
-        FA_INFO("editor", "validate: {} error(s), {} warning(s)", validation_.errors.size(),
-                validation_.warnings.size());
-    }
-    ImGui::SetItemTooltip("Run factoria validate on the whole project");
-    ImGui::SameLine();
-    if (ImGui::Button("Screenshot")) {
-        std::string path = ".factoria/screenshots/editor_" + std::to_string(engine_->frame_index()) + ".png";
-        std::string err;
-        if (engine_->screenshot(path, &err)) {
-            const std::string full = projectDir_ + "/" + path;
-            notify_action(
-                "Screenshot saved: " + path, std::string("Show in ") + file_manager_name(),
-                [this, full] {
-                    if (std::string why = reveal_in_file_manager(full); !why.empty()) notify(why, 1);
-                },
-                "toast:screenshot-reveal");
-        } else
-            notify("Screenshot failed: " + err, 2);
-    }
-    at_track("toolbar:screenshot");
-    ImGui::SetItemTooltip("Save the game view as PNG into .factoria/screenshots (a hidden folder:\nthe toast has a "
-                          "Show in %s button, and File > Open Screenshots Folder opens it)",
-                          file_manager_name());
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ != PlayState::Edit || undo_.empty());
-    if (ImGui::Button("Undo")) undo();
-    at_track("toolbar:undo");
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(play_ != PlayState::Edit || redo_.empty());
-    if (ImGui::Button("Redo")) redo();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (!selected().is_null()) {  // the gizmo modes act on the selection: with nothing selected they are hidden
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        gizmo_toolbar_buttons();
-    }
-    ImGui::EndDisabled();
-    if (timebar) timebarRestW_ = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x - restFrom;
-
-    const char* label = play_ == PlayState::Edit ? "EDIT" : play_ == PlayState::Playing ? "PLAYING" : "PAUSED";
-    ImVec4 col = play_ == PlayState::Edit      ? ImVec4(0.6f, 0.65f, 0.75f, 1)
-                 : play_ == PlayState::Playing ? ImVec4(0.4f, 0.9f, 0.5f, 1)
-                                               : ImVec4(1, 0.8f, 0.3f, 1);
-    const float labelX = ImGui::GetWindowWidth() - ImGui::CalcTextSize(label).x - 20;
-    const float usedX = ImGui::GetCursorPosX();
-    if (usedX < labelX) {  // a narrow window: the Viewport title shows the mode too, so the label gives way
-        ImGui::SameLine(labelX);
-        ImGui::TextColored(col, "%s", label);
-    }
-    const char* hint = "F9 marks a problem";
-    const float hintX = labelX - ImGui::CalcTextSize(hint).x - 20;
-    if (play_ == PlayState::Playing && usedX < hintX) {  // the hint lives in the toolbar, never over the game picture
-        ImGui::SameLine(hintX);
-        ImGui::TextDisabled("%s", hint);
-        ImGui::SetItemTooltip("Pauses the game, takes a screenshot and asks for a one-line note.\nThe AI reads the "
-                              "notes of your last play session (AI panel: Attach last play session).");
-    }
-}
-
-void Editor::draw_status_bar() {
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float h = ImGui::GetFrameHeight() + 6;
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y - h));
-    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, h));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 4));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.17f, 0.36f, 0.62f, 1));
-    ImGui::Begin("##status", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    if (engine_) {
-        scriptErrors_ = int(engine_->scripts().errors().size());  // read where they are: no command, no timer
-        ImGui::Text("%s", projectName_.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        const std::string shown = command_scene_path();  // while the game runs, the scene it is in
-        const char* const mark = has_unsaved_scene() ? " *" : "";
-        if (shown == scenePath_)
-            ImGui::Text("%s%s", shown.c_str(), mark);
-        else
-            ImGui::Text("%s  (editing %s%s)", shown.c_str(), scenePath_.c_str(), mark);
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        ImGui::Text("%.0f FPS", fps_);
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        ImGui::Text("%zu entities", world().entity_count());
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        char buf[64];
-        std::snprintf(buf, sizeof buf, "%d script error%s", scriptErrors_, scriptErrors_ == 1 ? "" : "s");
-        ImGui::PushStyleColor(ImGuiCol_Text, scriptErrors_ > 0 ? ImVec4(1, 0.75f, 0.7f, 1) : ImVec4(0.9f, 0.95f, 1, 1));
-        if (ImGui::Selectable(buf, false, 0, ImGui::CalcTextSize(buf))) {
-            consoleLevel_ = 4;
-            focus_window("Console");
-        }
-        ImGui::PopStyleColor();
-    } else {
-        ImGui::TextUnformatted("No project open");
-    }
-    ImGui::End();
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
 }
 
 }  // namespace fa::editor

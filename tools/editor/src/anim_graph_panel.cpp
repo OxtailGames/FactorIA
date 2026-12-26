@@ -180,13 +180,7 @@ constexpr ImU32 kError = IM_COL32(235, 80, 70, 255), kWarning = IM_COL32(240, 18
 void AnimGraphPanel::prepare_window() {
     if (!floatNext || !shown) return;
     floatNext = false;
-    ImGuiWindow* w = ImGui::FindWindowByName("Animation");
-    if (w && w->DockId == 0 && w->Size.y >= 520.0f) return;  // already floating and large
-    const ImVec2 size = fit_work_area(ImVec2(1180, 760));
-    ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
-    ImGui::SetNextWindowPos(ImVec2(ImGui::GetMainViewport()->WorkPos.x + 40, ImGui::GetMainViewport()->WorkPos.y + 20),
-                            ImGuiCond_Always);
-    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    if (ed_.shell_) ed_.shell_->enlarge("animation", 520.0f);
 }
 
 AnimGraphModel& AnimGraphPanel::ensure_model() {

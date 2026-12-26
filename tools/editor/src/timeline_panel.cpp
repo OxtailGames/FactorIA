@@ -667,12 +667,7 @@ void Editor::timeline_select_issue(const TimelineUi::Issue& issue) {
 
 // ------------------------------------------------------------------------------------------------------------ panel --
 void Editor::draw_timeline_panel() {
-    if (ImGuiWindow* anim = ImGui::FindWindowByName("Animation"); anim && anim->DockId != 0)
-        ImGui::SetNextWindowDockID(anim->DockId, ImGuiCond_FirstUseEver);
-    else if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
-        ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(980, 420), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Timeline", &showTimeline_)) {
+    if (!begin_panel("timeline", "Timeline")) {
         // Hidden behind another tab or collapsed: nothing here advances, so the preview must not go on (music loops).
         ImGui::End();
         if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running) timeline_close();

@@ -117,41 +117,6 @@ ImU32 axis_color(int axis, bool bright) {
 
 }  // namespace
 
-void Editor::gizmo_toolbar_buttons() {
-    struct Row {
-        GizmoMode mode;
-        const char* label;
-        const char* id;
-        const char* tip;
-    };
-    static const Row rows[] = {
-        {GizmoMode::Select, " Select ", "toolbar:gizmo:select", "Select only: no handles in the viewport (Q)"},
-        {GizmoMode::Move, " Move ", "toolbar:gizmo:move",
-         "Move the selected entities by dragging the arrows or the centre square of the primary one (W). Hold Ctrl to "
-         "snap."},
-        {GizmoMode::Rotate, " Rotate ", "toolbar:gizmo:rotate",
-         "Rotate the selected entities about the primary one by dragging a ring (E). Hold Ctrl to snap to 15 degrees."},
-        {GizmoMode::Scale, " Scale ", "toolbar:gizmo:scale",
-         "Scale the selected entities about the primary one by dragging a handle or the centre box (R). Hold Ctrl to "
-         "snap to 0.1."},
-    };
-    for (const Row& row : rows) {
-        const bool on = gizmoMode_ == row.mode;
-        if (on) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.42f, 0.70f, 1));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30f, 0.50f, 0.78f, 1));
-        }
-        if (ImGui::Button(row.label)) {
-            gizmo_end_drag(true);
-            gizmoMode_ = row.mode;
-        }
-        if (on) ImGui::PopStyleColor(2);
-        at_track(row.id);
-        ImGui::SetItemTooltip("%s", row.tip);
-        ImGui::SameLine();
-    }
-}
-
 void Editor::gizmo_end_drag(bool cancel) {
     GizmoDrag& d = gizmoDrag_;
     if (!d.active) return;

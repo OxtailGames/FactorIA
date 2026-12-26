@@ -207,11 +207,7 @@ void Editor::draw_vehicle_panel() {
     }
     update_vehicle_recording();
 
-    // A newly shown panel joins the Console's tab bar instead of floating.
-    if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
-        ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(640, 420), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Vehicle", &showVehicle_)) {
+    if (!begin_panel("vehicle", "Vehicle")) {
         ImGui::End();
         return;
     }

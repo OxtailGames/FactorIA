@@ -369,7 +369,7 @@ void Editor::draw_graph_panel() {
     }
 
     first_floating_window(ImVec2(140, 60), ImVec2(1060, 720));
-    if (!ImGui::Begin("Graph", &showGraph_)) {
+    if (!begin_panel("graph", "Graph")) {
         u.focused = false;
         ImGui::End();
         return;

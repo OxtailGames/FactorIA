@@ -145,15 +145,9 @@ void Editor::at_section_D4(AtScript& at) {
         d->undo = undo_depth();
     });
     wait_until([this] { return at_visible("dressup:item:top") && dressup_.viewValid && dressup_.view.ok; });
-    // On a small display (the macOS CI window is 1024x642) the docked window is too low for the table and Bake below it: float it.
-    step(2, [] {
-        if (ImGuiWindow* w = panel_window("Dress-up")) ImGui::DockContextQueueUndockWindow(GImGui, w);
-    });
-    step(4, [] {
-        ImGui::SetWindowPos("Dress-up", ImVec2(20, 30));
-        ImGui::SetWindowSize("Dress-up", ImVec2(600, 560));
-    });
-    wait_until([this] { return at_visible("dressup:bake") && panel_floating("Dress-up"); });
+    // On a small display (the macOS CI window is 1024x642) the docked panel is too low for the table and Bake below it: maximize it.
+    step(2, [this] { shell_->layout().maximize("dressup"); });
+    wait_until([this] { return at_visible("dressup:bake") && shell_->layout().maximized().has_value(); });
     step(3, [this, component] {
         const DressupView& v = dressup_.view;
         at_check(v.slots.size() == 4 && v.slots[0].id == "body" && v.slots[3].id == "hat",

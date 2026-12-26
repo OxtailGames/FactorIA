@@ -597,7 +597,7 @@ bool Editor::graphics_settings_save(std::string* error) {
 
 void Editor::draw_graphics_settings_panel() {
     first_floating_window(ImVec2(200, 80), ImVec2(520, 500));
-    if (!ImGui::Begin("Graphics", &showGraphics_)) {
+    if (!begin_panel("graphics", "Graphics")) {
         ImGui::End();
         return;
     }

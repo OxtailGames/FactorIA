@@ -150,11 +150,7 @@ void Editor::profile_tick(std::uint64_t frameBefore) {
 }
 
 void Editor::draw_profiler_panel() {
-    // A newly shown panel joins the Console's tab bar instead of floating.
-    if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
-        ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(640, 300), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Profiler", &showProfiler_)) {
+    if (!begin_panel("profiler", "Profiler")) {
         ImGui::End();
         return;
     }

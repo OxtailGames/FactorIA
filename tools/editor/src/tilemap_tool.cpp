@@ -866,10 +866,7 @@ void Editor::tilemap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
 
 // ------------------------------------------------------------------------------------------------------------------- panel --
 void Editor::draw_tilemap_tool_panel() {
-    if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
-        ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340, 460), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Tilemap tool", &showTilemapTool_)) {
+    if (!begin_panel("tilemapTool", "Tilemap tool")) {
         ImGui::End();
         return;
     }

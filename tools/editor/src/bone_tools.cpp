@@ -448,10 +448,7 @@ void Editor::bone_tools_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
 
 // ----------------------------------------------------------------------------------------------------------- the panel --
 void Editor::draw_bone_tools_panel() {
-    if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
-        ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(360, 520), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Bone tools", &showBoneTools_)) {
+    if (!begin_panel("boneTools", "Bone tools")) {
         ImGui::End();
         return;
     }

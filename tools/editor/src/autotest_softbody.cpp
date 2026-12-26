@@ -147,16 +147,9 @@ void Editor::at_section_SB(AtScript& at) {
         dirty_ = false;
     });
     step(4, [this] { pendingFocus_ = "Soft body tool"; });
-    // A panel that is floating over the viewport image moves to the left column.
     step(3, [this] {
         ImGuiWindow* w = ImGui::FindWindowByName("Soft body tool");
         at_check(w != nullptr, "the Soft body tool window exists");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 420));
     });
     step(3, [this] {
         at_check(soft_tool_active(), "the tool is on: the panel is open and a SoftBody2D is selected");

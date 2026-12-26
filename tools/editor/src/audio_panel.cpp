@@ -20,11 +20,7 @@ void Editor::poll_audio(bool force) {
 }
 
 void Editor::draw_audio_panel() {
-    // A newly shown panel joins the Console's tab bar instead of floating.
-    if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
-        ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(640, 240), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Audio", &showAudio_)) {
+    if (!begin_panel("audio", "Audio")) {
         ImGui::End();
         return;
     }

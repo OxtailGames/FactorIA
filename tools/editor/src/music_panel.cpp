@@ -165,7 +165,7 @@ void Editor::draw_music_panel() {
     u.preview->set_loop_section(u.loopSection && u.preview->playing() ? u.preview->loop_section() : -1);
 
     first_floating_window(ImVec2(220, 100), ImVec2(1100, 780));
-    if (!ImGui::Begin("Music", &showMusic_)) {
+    if (!begin_panel("music", "Music")) {
         u.focused = false;
         ImGui::End();
         return;

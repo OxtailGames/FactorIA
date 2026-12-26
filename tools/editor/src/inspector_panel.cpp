@@ -91,8 +91,7 @@ void Editor::draw_inspector_panel() {
                "overrides. Revert them to the prefab, or Apply again to write the old value back.",
                1);
     }
-    ImGui::SetNextWindowSize(ImVec2(340, 520), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Inspector", &showInspector_)) {
+    if (!begin_panel("inspector", "Inspector")) {
         ImGui::End();
         return;
     }

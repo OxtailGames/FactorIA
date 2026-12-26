@@ -145,17 +145,9 @@ void Editor::at_section_T3(AtScript& at) {
         m->undo0 = undo_depth();
     });
     step(4, [this] { pendingFocus_ = "Terrain tool"; });
-    // The panel docks next to the Inspector on a first run, but a layout saved on disk, a small display or a floating window can put
-    // it over the strokes: a panel that is not docked and overlaps the viewport image moves to the top-left, over the left column.
     step(3, [this] {
         ImGuiWindow* w = ImGui::FindWindowByName("Terrain tool");
         at_check(w != nullptr, "the Terrain tool window exists");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 520));
     });
     step(2, [this, heights] {
         at_check(heights() != nullptr, "the terrain's heights are loaded");

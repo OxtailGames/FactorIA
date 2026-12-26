@@ -566,10 +566,7 @@ Entity Editor::spline_pick(Renderer& r, Vec2 design, bool threeD, float* depth) 
 
 // ------------------------------------------------------------------------------------------------------------- panel --
 void Editor::draw_spline_tool_panel() {
-    if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
-        ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340, 520), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Spline tool", &showSplineTool_)) {
+    if (!begin_panel("splineTool", "Spline tool")) {
         ImGui::End();
         return;
     }

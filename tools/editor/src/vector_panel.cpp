@@ -277,8 +277,7 @@ void Editor::vector_apply_undo(const Json& entry, bool forward) {
 void Editor::draw_vector_panel() {
     VectorUi& u = vector_;
     ImGui::SetNextWindowPos(ImVec2(180, 80), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(1120, 740), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Vector", &showVector_)) {
+    if (!begin_panel("vector", "Vector")) {
         u.focused = false;
         ImGui::End();
         return;

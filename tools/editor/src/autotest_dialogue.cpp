@@ -80,15 +80,9 @@ void Editor::at_section_D3(AtScript& at) {
         focus_window("Dialogue");
     });
     wait_until([this] { return at_visible("dlg:new"); });
-    // The panel starts docked next to Console, which on a small display is too low: float it and give it the room a user would.
-    step(2, [] {
-        if (ImGuiWindow* w = panel_window("Dialogue")) ImGui::DockContextQueueUndockWindow(GImGui, w);
-    });
-    step(4, [] {
-        ImGui::SetWindowPos("Dialogue", ImVec2(20, 40));
-        ImGui::SetWindowSize("Dialogue", ImVec2(980, 560));
-    });
-    wait_until([this] { return at_visible("dlg:new") && panel_floating("Dialogue"); });
+    // The panel starts with the bottom ones, which on a small display are too low: maximize it, as a person would.
+    step(2, [this] { shell_->layout().maximize("dialogue"); });
+    wait_until([this] { return at_visible("dlg:new") && shell_->layout().maximized().has_value(); });
     step(2, [this, rel] {
         at_check(at_visible("dlg:open") && at_visible("dlg:save"),
                  "the Dialogue panel has its file list and Save button");

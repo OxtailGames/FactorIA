@@ -89,11 +89,7 @@ void Editor::at_section_VH(AtScript& at) {
                "the Vehicle window with its tabs");
     step(2, [this, m] {
         at_check(vehiclePanel_.vehicle == m->car, "the window shows the selected car");
-        if (ImGuiWindow* w = panel_window("Vehicle")) ImGui::DockContextQueueUndockWindow(GImGui, w);
-    });
-    step(4, [] {
-        ImGui::SetWindowPos("Vehicle", ImVec2(20, 30));
-        ImGui::SetWindowSize("Vehicle", ImVec2(600, 560));
+        shell_->layout().maximize("vehicle");
     });
     step(2, [this] { play(); });
     wait_until([this, recorded] { return recorded(90) && at_visible("vehicle:graph:speed"); },
@@ -157,7 +153,7 @@ void Editor::at_section_VH(AtScript& at) {
     step(20, [] {});
     snap("editor_vehicle_overlay");
     // A small window: the list, the tabs and the tab's own button are still there.
-    step(2, [] { ImGui::SetWindowSize("Vehicle", ImVec2(380, 360)); });
+    step(2, [this] { shell_->test_size("vehicle", ImVec2(380, 360)); });
     wait_until(
         [this] {
             return at_visible("vehicle:combo") && at_visible("vehicle:tab:graphs") &&

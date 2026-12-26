@@ -341,6 +341,8 @@ void Editor::autotest_pre_frame() {
         }
         return;
     }
+    if (f == 2)  // the panels the sections were written against (a first start opens only the scene and the right column)
+        showConsole_ = showProject_ = showAi_ = showFeedback_ = true;
     World& w = world();
     auto player_pos = [&]() {
         Entity e = w.find_by_id("player");

@@ -1,0 +1,298 @@
+#include "shell.h"
+
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <utility>
+
+#include "fa/core/log.h"
+#include "fa/render/text_layout.h"
+#include "fa/toolui/paint.h"
+#include "fa/toolui/widgets/dock.h"
+
+namespace fa::editor {
+
+using toolui::DockPlace;
+using toolui::Icon;
+using toolui::operator""_k;
+
+namespace {
+
+constexpr const char* kWindow = "editor";  // the toolkit's window: every id of it starts with this
+
+std::string body_id(std::size_t i) { return std::string(kWindow) + "/dock/panel/" + shell_panels()[i].id; }
+
+}  // namespace
+
+const std::array<ShellPanel, kShellPanels>& shell_panels() {
+    constexpr DockPlace kRight = DockPlace::Right, kLower = DockPlace::RightLower, kBottom = DockPlace::Bottom,
+                        kBeside = DockPlace::BesideCentre;
+    static const std::array<ShellPanel, kShellPanels> panels{{
+        {"viewport", "###Viewport", "Scene", "editor.panel.viewport"_k, Icon::Image, DockPlace::Centre, 800, 600},
+        {"hierarchy", "Hierarchy", "Hierarchy", "editor.panel.hierarchy"_k, Icon::Entity, kRight, 300, 360},
+        {"inspector", "Inspector", "Inspector", "editor.panel.inspector"_k, Icon::Settings, kLower, 340, 520},
+        {"console", "Console", "Console", "editor.panel.console"_k, Icon::Console, kBottom, 720, 240},
+        {"project", "Project", "Project", "editor.panel.project"_k, Icon::Folder, kBottom, 720, 240},
+        {"ai", "AI Assistant", "AI Assistant", "editor.panel.ai"_k, Icon::Assistant, kBeside, 420, 600},
+        {"feedback", "Engine Feedback", "Engine Feedback", "editor.panel.feedback"_k, Icon::Info, kBottom, 720, 240},
+        {"audio", "Audio", "Audio", "editor.panel.audio"_k, Icon::Sound, kBottom, 640, 240},
+        {"profiler", "Profiler", "Profiler", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
+        {"animation", "Animation", "Animation", "editor.panel.animation"_k, Icon::Step, kBottom, 980, 340},
+        {"boneTools", "Bone tools", "Bone tools", "editor.panel.boneTools"_k, Icon::Move, kLower, 360, 520},
+        {"image", "Image", "Image", "editor.panel.image"_k, Icon::Image, kBeside, 720, 600},
+        {"vector", "Vector", "Vector", "editor.panel.vector"_k, Icon::Link, kBeside, 900, 600},
+        {"sound", "Sound", "Sound", "editor.panel.sound"_k, Icon::Sound, kBeside, 640, 600},
+        {"music", "Music", "Music", "editor.panel.music"_k, Icon::Sound, kBeside, 720, 600},
+        {"modeler", "Model", "Model", "editor.panel.modeler"_k, Icon::Model, kBeside, 720, 600},
+        {"particle", "Particles", "Particles", "editor.panel.particle"_k, Icon::Image, kBeside, 520, 600},
+        {"levelGen", "Level generator", "Level generator", "editor.panel.levelGen"_k, Icon::Grid, kLower, 360, 520},
+        {"postFx", "Post-processing", "Post-processing", "editor.panel.postFx"_k, Icon::Light, kLower, 460, 540},
+        {"graph", "Graph", "Graph", "editor.panel.graph"_k, Icon::Script, kBeside, 720, 600},
+        {"sceneSettings", "Scene settings", "Scene settings", "editor.panel.sceneSettings"_k, Icon::Scene, kLower, 360,
+         520},
+        {"lightmap", "Lightmap", "Lightmap", "editor.panel.lightmap"_k, Icon::Light, kLower, 360, 520},
+        {"terrainTool", "Terrain tool", "Terrain tool", "editor.panel.terrainTool"_k, Icon::Link, kLower, 340, 520},
+        {"cells", "Cells", "Cells", "editor.panel.cells"_k, Icon::Grid, kLower, 340, 460},
+        {"foliageTool", "Foliage tool", "Foliage tool", "editor.panel.foliageTool"_k, Icon::Duplicate, kLower, 340, 460},
+        {"graphics", "Graphics", "Graphics", "editor.panel.graphics"_k, Icon::Camera, kLower, 420, 520},
+        {"timeline", "Timeline", "Timeline", "editor.panel.timeline"_k, Icon::Step, kBottom, 980, 420},
+        {"modelCompare", "Model compare", "Model compare", "editor.panel.modelCompare"_k, Icon::Model, kBeside, 640,
+         600},
+        {"tilemapTool", "Tilemap tool", "Tilemap tool", "editor.panel.tilemapTool"_k, Icon::Grid, kLower, 340, 460},
+        {"dialogue", "Dialogue", "Dialogue", "editor.panel.dialogue"_k, Icon::Script, kBottom, 900, 460},
+        {"table", "Table", "Table", "editor.panel.table"_k, Icon::Grid, kBottom, 900, 420},
+        {"dressup", "Dress-up", "Dress-up", "editor.panel.dressup"_k, Icon::Image, kBeside, 640, 600},
+        {"splineTool", "Spline tool", "Spline tool", "editor.panel.splineTool"_k, Icon::Link, kLower, 340, 520},
+        {"worldMap", "World Map", "World Map", "editor.panel.worldMap"_k, Icon::Scene, kLower, 470, 760},
+        {"voxel", "Voxel", "Voxel", "editor.panel.voxel"_k, Icon::Model, kBeside, 640, 600},
+        {"level", "Level", "Level", "editor.panel.level"_k, Icon::Scene, kBeside, 640, 600},
+        {"scenePaint", "Model paint", "Model paint", "editor.panel.scenePaint"_k, Icon::Image, kLower, 340, 560},
+        {"softTool", "Soft body tool", "Soft body tool", "editor.panel.softTool"_k, Icon::Entity, kLower, 340, 320},
+        {"devices", "Devices", "Devices", "editor.panel.devices"_k, Icon::Settings, kBottom, 560, 480},
+        {"vehicle", "Vehicle", "Vehicle", "editor.panel.vehicle"_k, Icon::Settings, kBottom, 640, 420},
+    }};
+    return panels;
+}
+
+std::size_t shell_panel_index(std::string_view id) {
+    const auto& panels = shell_panels();
+    for (std::size_t i = 0; i < kShellPanels; ++i)
+        if (id == panels[i].id) return i;
+    return kShellPanels;
+}
+
+std::size_t shell_window_index(std::string_view window) {
+    const auto& panels = shell_panels();
+    for (std::size_t i = 0; i < kShellPanels; ++i)
+        if (window == panels[i].window) return i;
+    return kShellPanels;
+}
+
+Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::path& imguiIni,
+             std::function<void(std::size_t)> onClose)
+    : theme_(toolui::Theme::graphite()), ui_(kWindow, strings_) {
+    ui_.set_font(render::UiFont::system(SystemFontRole::Interface));
+    ui_.set_mono_font(render::UiFont::system(SystemFontRole::Monospace));
+    Json names = Json::object();
+    for (const ShellPanel& p : shell_panels()) names[p.id] = p.name;
+    Json table{{"editor",
+                {{"panel", names},
+                 {"export", "Export"},
+                 {"select", "Select"},
+                 {"move", "Move"},
+                 {"turn", "Turn"},
+                 {"size", "Size"},
+                 {"play", "Play"},
+                 {"pause", "Pause"},
+                 {"step", "Step"},
+                 {"stop", "Stop"},
+                 {"selectTip", "Select only: no handles in the viewport (Q)"},
+                 {"moveTip", "Drag the arrows or the centre square to move the selection (W). Hold Ctrl to snap."},
+                 {"turnTip", "Drag a ring to turn the selection (E). Hold Ctrl to snap to 15 degrees."},
+                 {"sizeTip", "Drag a handle or the centre box to size the selection (R). Hold Ctrl to snap to 0.1."},
+                 {"exportTip", "Package the game for Windows, macOS, Linux, Android or iOS"},
+                 {"playTip", "Snapshot the scene and run the game (F5 toggles Play/Stop)"},
+                 {"pauseTip", "Pause the simulation (F6)"},
+                 {"stopTip", "Stop and restore the scene as it was before Play"},
+                 {"scriptTip", "Show the script errors in the Console"}}}};
+    if (auto r = strings_.add("en", table, "tools/editor/src/shell.cpp"); !r)
+        FA_WARN("editor", "{}", r.error().to_string());
+    const auto& panels = shell_panels();
+    for (std::size_t i = 0; i < kShellPanels; ++i) {
+        toolui::PanelDef def;
+        def.id = panels[i].id;
+        def.name = panels[i].key;
+        def.icon = panels[i].icon;
+        def.place = panels[i].place;
+        def.permanent = i == 0;
+        def.openByDefault = i <= 2;  // the first start: the scene and the column on the right
+        def.scrolls = false;         // each ImGui window scrolls by itself
+        def.width = panels[i].width;
+        def.height = panels[i].height;
+        def.onClose = [onClose, i](const std::string&) {
+            if (onClose) onClose(i);
+        };
+        if (auto r = panels_.add(std::move(def)); !r) FA_WARN("editor", "{}", r.error().to_string());
+    }
+    store_ = std::make_unique<toolui::LayoutStore>(panels_, layoutFile);
+    const toolui::LayoutLoad load = store_->load(imguiIni);
+    if (!load.message.empty()) FA_WARN("editor", "{}", load.message);
+}
+
+void Shell::sync(std::span<bool* const> flags) {
+    toolui::DockLayout& dock = layout();
+    for (std::size_t i = 0; i < kShellPanels && i < flags.size(); ++i) {
+        const char* id = shell_panels()[i].id;
+        bool& flag = *flags[i];
+        if (i == 0) {  // the scene never closes
+            flag = true;
+        } else if (flag != synced_[i]) {
+            if (flag)
+                dock.open(panels_, id);
+            else
+                dock.close(panels_, id, {}, true);
+        } else {
+            flag = dock.contains(id);
+        }
+        synced_[i] = flag;
+    }
+}
+
+void Shell::begin(int width, int height, float scale, float top) {
+    frame_ = toolui::DrawSize{width, height, scale > 0.0f ? scale : 1.0f};
+    ui_.begin(frame_, theme_);
+    if (top > 0.0f) {
+        toolui::NodeDesc bar;
+        bar.layout.height = top;
+        bar.layout.shrink = 0.0f;
+        ui_.open("menubar", bar);
+        ui_.close();
+    }
+}
+
+void Shell::declare_dock() {
+    toolui::DockProps props;
+    props.layout.grow = 1.0f;
+    props.body = [this](const toolui::PanelTab& tab) {
+        const std::size_t i = shell_panel_index(tab.panel);
+        if (i >= kShellPanels) return;
+        toolui::NodeDesc area;
+        area.kind = "panelArea";
+        area.name = toolui::Text(shell_panels()[i].key);
+        area.layout.grow = 1.0f;
+        area.input.foreign = true;
+        area.input.focus = true;
+        ui_.open("area", area);
+        ui_.close();
+    };
+    const toolui::DockResult r = toolui::dock(ui_, "dock", layout(), panels_, props);
+    if (r.focusedPanel != dockFocus_) {
+        dockFocus_ = r.focusedPanel;
+        // A tab picked in the dock takes the keyboard to its panel, as a click on an ImGui tab did.
+        const std::size_t i = shell_panel_index(dockFocus_);
+        if (i < kShellPanels && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            const ImGuiWindow* nav = ImGui::GetCurrentContext()->NavWindow;
+            if (!nav || shell_window_index(nav->RootWindow->Name) != i) ImGui::SetWindowFocus(shell_panels()[i].window);
+        }
+    }
+}
+
+void Shell::end(std::span<bool* const> flags) {
+    ui_.end();
+    const float scale = frame_.scale;
+    for (std::size_t i = 0; i < kShellPanels; ++i) {
+        Placed& at = placed_[i];
+        const toolui::Node* body = layout().contains(shell_panels()[i].id) ? ui_.find(body_id(i)) : nullptr;
+        at.front = body != nullptr && body->shown;
+        if (!at.front) continue;
+        at.pos = ImVec2(body->rect.x / scale, body->rect.y / scale);
+        at.size = ImVec2(std::max(1.0f, body->rect.w / scale), std::max(1.0f, body->rect.h / scale));
+    }
+    // What the dock changed while it was declared (a tab closed) reaches the flags before the panels draw.
+    for (std::size_t i = 1; i < kShellPanels && i < flags.size(); ++i) {
+        *flags[i] = layout().contains(shell_panels()[i].id);
+        synced_[i] = *flags[i];
+        if (!*flags[i]) sized_[i] = ImVec2();
+    }
+}
+
+bool Shell::begin_panel(std::string_view id, const char* title, ImGuiWindowFlags flags) {
+    const std::size_t i = shell_panel_index(id);
+    const Placed at = i < kShellPanels ? placed_[i] : Placed{};
+    flags |= ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus;
+    if (at.front) {
+        ImGui::SetNextWindowPos(at.pos, ImGuiCond_Always);
+        ImGui::SetNextWindowSize(i < kShellPanels && sized_[i].x > 0 ? sized_[i] : at.size, ImGuiCond_Always);
+    } else {
+        // Out of sight, as a tab that is behind: it keeps its place in ImGui and draws nothing.
+        ImGui::SetNextWindowPos(ImVec2(-30000.0f, -30000.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f), ImGuiCond_Appearing);
+        flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing;
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    const bool open = ImGui::Begin(title, nullptr, flags);
+    ImGui::PopStyleVar(2);
+    return open && at.front;
+}
+
+void Shell::after_panels() {
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    const std::string nav = g.NavWindow ? g.NavWindow->RootWindow->Name : "";
+    const std::size_t i = shell_window_index(nav);
+    if (i < kShellPanels && !placed_[i].front && layout().contains(shell_panels()[i].id)) {
+        if (nav != navWindow_) {
+            layout().activate(shell_panels()[i].id);  // the code asked for this window: its tab comes forward
+        } else {
+            ImGui::SetWindowFocus(nullptr);  // its tab went behind another: it lets go of the keyboard
+        }
+        ui_.invalidate();
+    }
+    navWindow_ = nav;
+}
+
+bool Shell::show_window(std::string_view window) {
+    const std::size_t i = shell_window_index(window);
+    if (i >= kShellPanels) return false;
+    if (!layout().contains(shell_panels()[i].id)) return false;  // showing is not opening
+    layout().activate(shell_panels()[i].id);
+    ui_.invalidate();
+    return true;
+}
+
+void Shell::test_size(std::string_view id, ImVec2 size) {
+    const std::size_t i = shell_panel_index(id);
+    if (i < kShellPanels) sized_[i] = size;
+}
+
+void Shell::enlarge(std::string_view id, float minHeight) {
+    const std::size_t i = shell_panel_index(id);
+    if (i >= kShellPanels || !placed_[i].front || placed_[i].size.y >= minHeight) return;
+    layout().maximize(id);
+    ui_.invalidate();
+}
+
+bool Shell::shown(std::string_view id) const {
+    const std::size_t i = shell_panel_index(id);
+    return i < kShellPanels && placed_[i].front;
+}
+
+const render::UiFrame& Shell::compose(std::span<const render::UiDrawList> imgui, render::UiPainter& painter,
+                                      std::string* error) {
+    icons_.begin_frame();
+    glyphs_.begin_frame();
+    list_.begin(frame_, icons_.white());
+    toolui::paint(ui_, list_, icons_, glyphs_, scratch_);
+    icons_.flush(painter, error);
+    glyphs_.flush(painter, error);
+    list_.resolve_pages([this](int page) { return glyphs_.view(page); });
+    return list_.frame(imgui, toolui::Layer::Content);
+}
+
+void Shell::device_lost() {
+    icons_.device_lost();
+    glyphs_.device_lost();
+}
+
+}  // namespace fa::editor

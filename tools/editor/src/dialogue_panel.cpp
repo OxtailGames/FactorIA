@@ -405,13 +405,8 @@ void Editor::dialogue_jump(int line, int column) {
 
 // ------------------------------------------------------------------------------------------------------------ panel --
 void Editor::draw_dialogue_panel() {
-    if (ImGuiWindow* anim = ImGui::FindWindowByName("Animation"); anim && anim->DockId != 0)
-        ImGui::SetNextWindowDockID(anim->DockId, ImGuiCond_FirstUseEver);
-    else if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
-        ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(900, 460), ImGuiCond_FirstUseEver);
     DialogueUi& u = dialogue_;
-    if (!ImGui::Begin("Dialogue", &showDialogue_)) {
+    if (!begin_panel("dialogue", "Dialogue")) {
         u.focused = false;
         ImGui::End();
         return;

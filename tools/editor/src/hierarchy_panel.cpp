@@ -505,8 +505,7 @@ void Editor::draw_hierarchy_node(Entity e, const std::string& filter) {
 // The HLOD proxies of a streamed world (EntityInfo::streamedProxy: "hlod i,j", made and destroyed by the streamer, never saved) are
 // not listed: nothing a user could edit there would last.
 void Editor::draw_hierarchy_panel() {
-    ImGui::SetNextWindowSize(ImVec2(300, 360), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Hierarchy", &showHierarchy_)) {
+    if (!begin_panel("hierarchy", "Hierarchy")) {
         ImGui::End();
         return;
     }

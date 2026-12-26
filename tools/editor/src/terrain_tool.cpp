@@ -404,10 +404,7 @@ void Editor::terrain_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
 
 // ------------------------------------------------------------------------------------------------------------------- panel --
 void Editor::draw_terrain_tool_panel() {
-    if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
-        ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(340, 520), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Terrain tool", &showTerrainTool_)) {
+    if (!begin_panel("terrainTool", "Terrain tool")) {
         ImGui::End();
         return;
     }

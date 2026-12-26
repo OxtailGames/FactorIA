@@ -16,16 +16,8 @@ namespace fa::editor::at_support {
 
 namespace stdfs = std::filesystem;
 
-// Sections U, E2 and E4: where a panel is now. Floating panels have no dock node; a docked one names its node.
+// Where a panel is now: its ImGui window is where the frame put it.
 ImGuiWindow* panel_window(const char* name) { return ImGui::FindWindowByName(name); }
-bool panel_floating(const char* name) {
-    const ImGuiWindow* w = panel_window(name);
-    return w && !w->DockIsActive && w->DockNode == nullptr;
-}
-ImGuiID panel_node(const char* name) {
-    const ImGuiWindow* w = panel_window(name);
-    return w && w->DockNode ? w->DockNode->ID : 0;
-}
 float panel_width(const char* name) {
     const ImGuiWindow* w = panel_window(name);
     return w ? w->Size.x : 0.0f;

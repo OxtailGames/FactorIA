@@ -1730,7 +1730,7 @@ void Editor::draw_ai_asset_cards(AiChat& chat, float height) {
 }
 
 void Editor::draw_ai_panel() {
-    if (!ImGui::Begin("AI Assistant")) {
+    if (!begin_panel("ai", "AI Assistant")) {
         ImGui::End();
         return;
     }

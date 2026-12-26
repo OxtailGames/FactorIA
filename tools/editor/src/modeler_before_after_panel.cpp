@@ -199,7 +199,7 @@ void Editor::draw_model_compare_panel() {
     } closeWhenHidden{showModelCompare_, c};
 
     first_floating_window(ImVec2(300, 150), ImVec2(1000, 640));
-    if (!ImGui::Begin("Model compare", &showModelCompare_)) {
+    if (!begin_panel("modelCompare", "Model compare")) {
         ImGui::End();
         return;
     }

@@ -38,6 +38,7 @@
 #include "fa/ai/skills.h"
 #include "fa/ai/session.h"
 #include "project_wall.h"
+#include "shell.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/project_trust.h"
@@ -511,7 +512,6 @@ public:
     // One step of a drag of several entities (viewport_gizmo.cpp): writes the move, the turn or the scale to every member.
     CommandResult write_group_drag(Vec3 primaryValue, Vec3 groupWorld, float turn, std::string* err);
     void gizmo_end_drag(bool cancel);
-    void gizmo_toolbar_buttons();
     // 3D joints of the viewport (viewport_joints.cpp). joints_frame runs once per viewport frame before gizmo_frame (edit
     // and paused) while no tool owns the clicks: hover, starting / updating / ending a drag of a handle; true when the
     // pointer is on a handle, so the gizmo and the click selection leave it alone. joints_draw paints the lines, and the
@@ -542,9 +542,25 @@ public:
     void draw_main_menu();
     std::unique_ptr<NativeMenu> nativeMenu_;  // the macOS system menu bar; null = the ImGui bar draws the menu
     bool nativeMenuChecked_ = false;          // nativeMenu_ is made on the first frame
-    void draw_toolbar();
-    void draw_status_bar();
-    void build_default_layout(unsigned dockId, ImVec2 size);
+    // The frame (shell.h, shell_editor.cpp): the toolbar, the dock with the panels and the status line. Made with the
+    // first frame of an open project, dropped when it closes.
+    std::unique_ptr<Shell> shell_;
+    std::array<bool*, kShellPanels> panel_flags();  // the show* flags, in the order of shell_panels()
+    void build_shell();
+    void save_shell();
+    void drop_shell();  // writes the layout file and lets go of the frame (before the painter goes)
+    void panel_closed(std::size_t panel);
+    void declare_toolbar();
+    void validate_now();     // File > Validate Project
+    void take_screenshot();  // File > Save Screenshot
+    void declare_status_bar();
+    void draw_timebar_window();
+    bool route_event(const sapp_event& e);  // true: the ImGui side got it (and the running game may too)
+    bool begin_panel(const char* id, const char* title, ImGuiWindowFlags flags = 0) {
+        if (!shell_) return ImGui::Begin(title, nullptr, flags);
+        return shell_->begin_panel(id, title, flags);
+    }
+    void at_track_node(const std::string& name, const std::string& nodeId);  // at_track() of a toolkit node
     // Back to the welcome screen (no project): the UI and the engine are torn down on the next frame like in open_project.
     void close_project() { pendingWelcome_ = true; }
     void draw_viewport();
@@ -1957,15 +1973,8 @@ public:
     int scriptErrors_ = 0;
     std::string iniPath_;
     bool resetLayout_ = false;
-    bool layoutBuilt_ = false;
-    // Which panels are open is saved with the layout (a [FactorIAEditor][Panels] section of the same ini file).
-    // One bit per closable panel, in the order of panels_mask(): 64 bits, so a panel past the 32nd does not land on a sign bit.
-    std::uint64_t panelMask_ =
-        0;  // the mask last seen (valid when panelMaskKnown_: the first frame after the ini is read does not count as a change)
-    bool panelMaskKnown_ = false;
-    std::uint64_t panels_mask() const;
-    void set_panels_mask(std::uint64_t mask);
-    void register_layout_settings();
+    // Which panels are open is in the layout file (shell.h). Without one, what this older ImGui file says is taken over.
+    std::string oldIniPath_;
     const char* pendingFocus_ = nullptr;
 
     // viewport (ImGui logical coordinates; sokol event coordinates / dpi match them)
@@ -2139,8 +2148,8 @@ public:
 
     // panel visibility
     bool showViewport_ = true;
-    bool showConsole_ = true, showAi_ = true, showFeedback_ = true, showAudio_ = false, showProfiler_ = false,
-         showProject_ = true;
+    bool showConsole_ = false, showAi_ = false, showFeedback_ = false, showAudio_ = false, showProfiler_ = false,
+         showProject_ = false;
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
@@ -3010,7 +3019,6 @@ public:
     float atLayoutWidth_ = 0;  // section U: the width of the Hierarchy after the user's change
     int atReopenIn_ = 0;       // section U: frames on the welcome screen before the project is opened again
     std::string atReopenDir_;
-    std::string atIniSaved_;             // section U: the layout file the editor really uses, put back at the end
     std::function<bool()> atWaitUntil_;  // holds the script (like atWaitAi_) until it returns true
     // What atWaitUntil_ waits for, in words (set next to it by a wait that wants to be honest): when the 60 s run out, the
     // autotest fails with "waited 60 s for <this>"; empty = the wait expires with only a warning in the log.
@@ -3075,6 +3083,7 @@ std::string editor_window_title(std::string_view version, std::string_view proje
 void draw_play_banner(const Editor& ed);
 std::string lower_str(std::string s);
 std::string home_dir();  // HOME, else USERPROFILE (Windows sets no HOME), else ""
+Key engine_key(int sappKeycode);  // the engine's key of a sokol one; Key::Unknown: none
 bool contains_ci(const std::string& hay, const std::string& needle);
 ImVec4 level_color(LogLevel l);
 

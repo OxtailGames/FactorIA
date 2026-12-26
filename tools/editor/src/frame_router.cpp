@@ -1,0 +1,113 @@
+#include "frame_router.h"
+
+namespace fa::editor {
+
+using toolui::EventType;
+using toolui::InputEvent;
+using toolui::InputResult;
+
+namespace {
+
+// What of the toolkit's lies under the pointer: nothing (the window itself), a panel's rectangle, its own content, or
+// something it draws above everything (a menu, a popup, a dialog).
+enum class Under { Nothing, Panel, Content, Overlay };
+
+Under under(const toolui::Ui& ui, float x, float y) {
+    const toolui::NodeIndex hit = ui.target_at(x, y);
+    if (hit == toolui::kNoNode || hit == 0) return Under::Nothing;
+    const toolui::Node& node = ui.node(hit);
+    if (node.layer > 0) return Under::Overlay;
+    return node.input.foreign ? Under::Panel : Under::Content;
+}
+
+}  // namespace
+
+Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSide& panels) {
+    Routed out;
+    const unsigned bit = 1u << unsigned(event.button);
+    switch (event.type) {
+        case EventType::PointerMove: {
+            if (held_) {
+                out.toPanels = true;
+                return out;
+            }
+            const Under at = under(ui, event.x, event.y);
+            if (!ui.pointer_down() && (panels.popupOpen || panels.over) && at != Under::Overlay) {
+                (void)ui.feed(InputEvent::leave(event.time));
+                out.toPanels = true;
+                return out;
+            }
+            const InputResult r = ui.feed(event);
+            out.toPanels = r.host || !r.used;
+            out.leavePanels = !out.toPanels;
+            return out;
+        }
+        case EventType::PointerDown: {
+            if (held_) {
+                held_ |= bit;
+                out.toPanels = true;
+                return out;
+            }
+            const Under at = under(ui, event.x, event.y);
+            if ((panels.popupOpen || panels.over) && at != Under::Overlay && !ui.pointer_down()) {
+                // ImGui's popup closes and nothing under it is pressed; a menu of the toolkit's closes too.
+                if (!ui.closed_by_press(toolui::kNoNode).empty()) (void)ui.feed(event);
+                held_ |= bit;
+                out.toPanels = true;
+                return out;
+            }
+            const InputResult r = ui.feed(event);
+            out.toPanels = r.host || !r.used;
+            if (out.toPanels && !r.host) held_ |= bit;
+            out.dropPanelFocus = !out.toPanels && panels.textActive;
+            return out;
+        }
+        case EventType::PointerUp: {
+            const bool mine = (held_ & bit) != 0;
+            held_ &= ~bit;
+            if (mine) {
+                out.toPanels = true;
+                return out;
+            }
+            const InputResult r = ui.feed(event);
+            out.toPanels = r.host || !r.used;
+            return out;
+        }
+        case EventType::Wheel: {
+            if (panels.popupOpen || (panels.over && under(ui, event.x, event.y) != Under::Overlay)) {
+                out.toPanels = true;
+                return out;
+            }
+            const InputResult r = ui.feed(event);
+            out.toPanels = r.host || !r.used;
+            return out;
+        }
+        case EventType::KeyDown:
+        case EventType::Text:
+        case EventType::Composition:
+        case EventType::CompositionCommit: {
+            if (panels.popupOpen || panels.textActive) {
+                out.toPanels = true;
+                return out;
+            }
+            const InputResult r = ui.feed(event);
+            out.toPanels = r.host || !r.used;
+            return out;
+        }
+        case EventType::PointerCancel:
+        case EventType::PointerLeave:
+            // A release that never comes must not leave the router holding.
+            if (event.type == EventType::PointerCancel) held_ = 0;
+            [[fallthrough]];
+        case EventType::KeyUp:
+        case EventType::WindowFocus:
+        case EventType::SetValue:
+            if (event.type == EventType::WindowFocus && !event.focused) held_ = 0;
+            (void)ui.feed(event);
+            out.toPanels = true;
+            return out;
+    }
+    return out;
+}
+
+}  // namespace fa::editor

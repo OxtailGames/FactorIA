@@ -55,7 +55,7 @@ public:
     void run_check();
 
     bool shown = false;      // the tab is the one chosen in the mode row
-    bool floatNext = false;  // make the window large next frame (the tab was just chosen)
+    bool floatNext = false;  // maximize the panel next frame if it is small (the tab was just chosen)
 
 private:
     enum class Drag { None, Press, Move, Link, Pan, Box };

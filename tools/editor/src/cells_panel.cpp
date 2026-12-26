@@ -156,7 +156,7 @@ void Editor::cells_inspector_line(Entity e) {
 
 void Editor::draw_cells_panel() {
     first_floating_window(ImVec2(220, 90), ImVec2(460, 520));
-    if (!ImGui::Begin("Cells", &showCells_)) {
+    if (!begin_panel("cells", "Cells")) {
         ImGui::End();
         return;
     }

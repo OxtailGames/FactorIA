@@ -183,7 +183,7 @@ void Editor::draw_modeler_panel() {
     modeler_sweep_graveyard();
 
     first_floating_window(ImVec2(240, 110), ImVec2(1100, 700));
-    if (!ImGui::Begin("Model", &showModeler_)) {
+    if (!begin_panel("modeler", "Model")) {
         u.focused = false;
         ImGui::End();
         return;

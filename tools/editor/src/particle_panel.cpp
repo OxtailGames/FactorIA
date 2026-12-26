@@ -236,7 +236,7 @@ void Editor::draw_particle_panel() {
     ParticleModel& m = particle_ensure_model();
 
     first_floating_window(ImVec2(160, 70), ImVec2(1040, 720));
-    if (!ImGui::Begin("Particles", &showParticle_)) {
+    if (!begin_panel("particle", "Particles")) {
         u.focused = false;
         ImGui::End();
         return;

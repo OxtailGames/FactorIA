@@ -142,16 +142,9 @@ void Editor::at_section_SP(AtScript& at) {
             dirty_ = false;
         });
         step(4, [this] { pendingFocus_ = "Spline tool"; });
-        // A panel that is floating over the viewport image moves to the left column (it docks next to the Inspector on a first run).
         step(3, [this] {
             ImGuiWindow* w = ImGui::FindWindowByName("Spline tool");
             at_check(w != nullptr, "the Spline tool window exists");
-            if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-            const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                              w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-            if (!over) return;
-            ImGui::SetWindowPos(w, ImVec2(8, 28));
-            ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 520));
         });
         step(3, [this, id, twoD] {
             at_check(spline_tool_active(), "the tool is on: the panel is open and a Spline is selected");

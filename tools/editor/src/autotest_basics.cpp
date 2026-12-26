@@ -41,10 +41,12 @@ namespace stdfs = std::filesystem;
 
 void Editor::at_section_T(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // The toolbar's Screenshot button. It reads the game target back, which never completes inside the UI frame on Metal (the
-    // game's command buffer is not committed yet): the button only asks, on_frame takes the picture between frames. A hang here
+    // File > Save Screenshot. It reads the game target back, which never completes inside the UI frame on Metal (the
+    // game's command buffer is not committed yet): the item only asks, on_frame takes the picture between frames. A hang here
     // is caught by the autotest's watchdog (no frame for 60 s) instead of freezing the window for good.
-    click("toolbar:screenshot");
+    click("menu:file");
+    step(2, [] {});
+    click("menu:screenshot");
     step(8, [this] {
         std::error_code ec;
         bool found = false;

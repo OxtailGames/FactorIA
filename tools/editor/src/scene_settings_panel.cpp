@@ -211,7 +211,7 @@ void Editor::draw_time_of_day_section() {
 
 void Editor::draw_scene_settings_panel() {
     first_floating_window(ImVec2(180, 60), ImVec2(430, 540));
-    if (!ImGui::Begin("Scene settings", &showSceneSettings_)) {
+    if (!begin_panel("sceneSettings", "Scene settings")) {
         ImGui::End();
         return;
     }

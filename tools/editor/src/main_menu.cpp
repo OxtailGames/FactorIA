@@ -50,7 +50,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     Item save = menu::action("Save", [this] { save_focused_document(); }, editing);
     save.shortcut = "Ctrl+S";
     save.yieldsToText = true;
-    file.push_back(std::move(save));
+    file.push_back(with(std::move(save), "menu:save"));
     file.push_back(menu::action(
         "Reload Scene",
         [this] {
@@ -60,6 +60,8 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                 reload_scene_from_disk();
         },
         have));
+    file.push_back(with(menu::action("Validate Project", [this] { validate_now(); }, have), "menu:validate",
+                        "Run factoria validate on the whole project"));
     // The scene list is read from disk only when the submenu opens.
     file.push_back(menu::lazy_submenu(
         "Open Scene",
@@ -80,6 +82,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         },
         have));
     file.push_back(menu::separator());
+    file.push_back(with(
+        menu::action("Save Screenshot", [this] { take_screenshot(); }, have), "menu:screenshot",
+        "Save the game view as PNG into .factoria/screenshots (a hidden folder: the toast that follows has a button to "
+        "show it)"));
     file.push_back(menu::action("Open Screenshots Folder", [this] { open_screenshots_folder(); }, have));
     file.push_back(with(menu::action(
                             "Export Game...", [this] { open_export_window(); }, have),
@@ -120,7 +126,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     Item undoItem = menu::action("Undo", [this] { undo(); }, editing && !undo_.empty());
     undoItem.shortcut = "Ctrl+Z";
     undoItem.yieldsToText = true;
-    edit.push_back(std::move(undoItem));
+    edit.push_back(with(std::move(undoItem), "menu:undo"));
     Item redoItem = menu::action("Redo", [this] { redo(); }, editing && !redo_.empty());
     redoItem.shortcut = "Ctrl+Y";
     redoItem.macShortcut = "Ctrl+Shift+Z";  // the Mac's redo
@@ -355,6 +361,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         "the scene back as it was."));
     playMenu.push_back(
         with(menu::action(
+                 "Step one frame (F10)", [this] { step_once(); }, have && !(play_ == PlayState::Edit && ai_running())),
+             "menu:play-step", "Advance exactly one fixed frame (F10). While the game plays, F8 goes one step back."));
+    playMenu.push_back(
+        with(menu::action(
                  "Step back (F8)", [this] { timebar_step_back(); }, have && play_ != PlayState::Edit),
              "menu:play-step-back",
              "Pauses the game and shows it one fixed step earlier (the bar next to Stop drags further back)."));
@@ -429,7 +439,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     menu::MainMenu m;
     m.items.push_back(with(menu::submenu("File", std::move(file)), "menu:file"));
-    m.items.push_back(menu::submenu("Edit", std::move(edit)));
+    m.items.push_back(with(menu::submenu("Edit", std::move(edit)), "menu:edit"));
     m.items.push_back(with(menu::submenu("View", std::move(view)), "menu:view"));
     m.items.push_back(with(menu::submenu("Play", std::move(playMenu)), "menu:play"));
     m.items.push_back(with(menu::submenu("AI", std::move(ai)), "menu:ai"));

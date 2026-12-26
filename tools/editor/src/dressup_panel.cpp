@@ -130,7 +130,7 @@ void Editor::kit_apply_undo(const Json& entry, bool forward) {
 
 void Editor::draw_dressup_panel() {
     first_floating_window(ImVec2(100, 60), ImVec2(560, 600));
-    if (!ImGui::Begin("Dress-up", &showDressup_)) {
+    if (!begin_panel("dressup", "Dress-up")) {
         ImGui::End();
         return;
     }

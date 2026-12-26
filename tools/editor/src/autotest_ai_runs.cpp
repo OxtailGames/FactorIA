@@ -638,7 +638,7 @@ void Editor::at_section_U(AtScript& at) {
     // ------------------------------------------------------------------------------------ U. Layout kept
     // A layout the user changed (a panel floated, a tab moved to another dock, a column made wider) is in the layout file when the
     // editor goes down, and comes back when a project opens again: straight away, and after a visit to the welcome screen (which
-    // has its own ImGui context, without the dock space). The test uses its own layout file; the real one is put back at the end.
+    // has its own ImGui context). The layout file is the autotest's own.
     {
         auto reopen_wait = [this](bool viaWelcome) {
             const std::string dir = projectDir_;
@@ -656,86 +656,77 @@ void Editor::at_section_U(AtScript& at) {
                        uiFrame_ >= u0 + 8 + (viaWelcome ? 10 : 0);
             };
         };
+        // The frame's layout file is in the autotest's own user folder (build_shell): without it, the default layout.
         step(2, [this, reopen_wait] {
-            atIniSaved_ = iniPath_;
-            iniPath_ = atOutDir_ + "/layout_test.ini";
+            drop_shell();
             std::error_code ec;
-            stdfs::remove(iniPath_, ec);
-            reopen_wait(
-                false);  // no layout file yet: the default layout, and the file is written when the UI goes down
+            stdfs::remove_all(fs::path_from_utf8(projectDir_) / ".factoria" / "autotest-user" / "layouts", ec);
+            reopen_wait(false);
         });
         step(2, [this] {
-            at_check(!panel_floating("Console") && panel_node("Console") != 0,
-                     "no layout file: Console starts docked (the default layout)");
-            at_check(panel_node("Project") == panel_node("Console"), "...in the same dock as Project");
-            at_check(panel_node("Project") != panel_node("Hierarchy"), "...and Project is not with the Hierarchy");
-            // The user's changes: Console floats, Project joins the Hierarchy and the left column gets wider.
-            ImGuiContext& g = *GImGui;
-            ImGuiWindow* console = panel_window("Console");
-            ImGui::DockContextQueueUndockWindow(&g, console);
-            ImGuiWindow* hier = panel_window("Hierarchy");
-            if (hier && hier->DockNode && panel_window("Project"))
-                ImGui::DockContextQueueDock(&g, hier->DockNode->HostWindow, hier->DockNode, panel_window("Project"),
-                                            ImGuiDir_None, 0.0f, false);
-            if (hier && hier->DockNode) {
-                ImGuiDockNode* col = hier->DockNode->ParentNode;
-                while (col && col->ParentNode && col->ParentNode->SplitAxis != ImGuiAxis_X) col = col->ParentNode;
-                if (col &&
-                    col->ParentNode) {  // the node of the left column inside the X split: take 200 px from its sibling
-                    ImGuiDockNode* sib = col->ParentNode->ChildNodes[0] == col ? col->ParentNode->ChildNodes[1]
-                                                                               : col->ParentNode->ChildNodes[0];
-                    col->SizeRef.x += 200;
-                    if (sib) sib->SizeRef.x = std::max(100.0f, sib->SizeRef.x - 200);
-                }
+            at_check(showViewport_ && showHierarchy_ && showInspector_ && !showConsole_ && !showProject_ && !showAi_ &&
+                         !showFeedback_,
+                     "no layout file: the scene and the right column, and nothing else");
+            showConsole_ = showProject_ = showFeedback_ = true;  // as the View menu opens them
+        });
+        auto group = [this](const char* id) {
+            const toolui::DockNode* g = shell_->layout().group_of(id);
+            return g ? g->id : 0u;
+        };
+        step(4, [this, group] {
+            at_check(group("console") != 0 && group("project") == group("console"), "Console opens with Project");
+            at_check(group("project") != group("hierarchy"), "...and Project is not with the Hierarchy");
+            // The user's changes: Console gets a group of its own, Project joins the Hierarchy and the right column gets
+            // wider.
+            toolui::DockLayout& layout = shell_->layout();
+            layout.move(shell_->panels(), "console", "", {group("inspector"), toolui::DockZone::Bottom, -1});
+            layout.move(shell_->panels(), "project", "", {group("hierarchy"), toolui::DockZone::Into, -1});
+            const std::uint32_t tree = group("hierarchy");
+            for (const toolui::DockNode& column : layout.root().children) {
+                const bool holdsTree = std::any_of(column.children.begin(), column.children.end(),
+                                                   [tree](const toolui::DockNode& n) { return n.id == tree; });
+                if (holdsTree) layout.set_sizes({{column.id, panel_width("Hierarchy") + 200.0f}});
             }
+            atLayoutWidth_ = panel_width("Hierarchy");
             showFeedback_ = false;  // a panel closed with its X, and one opened from the View menu
             showAudio_ = true;
-            atLayoutWidth_ = panel_width("Hierarchy");
         });
-        step(4, [] {
-            ImGui::SetWindowPos("Console", ImVec2(300, 300));
-            ImGui::SetWindowSize("Console", ImVec2(420, 210));
-        });
-        step(6, [this] {
-            at_check(panel_floating("Console"), "the test floated Console");
-            at_check(panel_node("Project") == panel_node("Hierarchy") && panel_node("Project") != 0,
+        step(6, [this, group] {
+            at_check(group("console") != 0 && group("console") != group("project"), "the test moved Console away");
+            at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "the test moved Project next to the Hierarchy");
             at_check(panel_width("Hierarchy") > atLayoutWidth_ + 100,
-                     "the test made the left column wider (" + std::to_string(atLayoutWidth_) + " -> " +
+                     "the test made the right column wider (" + std::to_string(atLayoutWidth_) + " -> " +
                          std::to_string(panel_width("Hierarchy")) + ")");
             atLayoutWidth_ = panel_width("Hierarchy");
         });
         step(2, [reopen_wait] { reopen_wait(false); });
-        auto check_changed_layout = [this](const std::string& when) {
+        auto check_changed_layout = [this, group](const std::string& when) {
             at_check(!showFeedback_ && showAudio_ && showConsole_,
                      "the closed panel (Engine Feedback) is still closed and the opened one (Audio) still open " +
                          when);
-            at_check(panel_floating("Console"), "Console is still floating " + when);
-            const ImGuiWindow* c = panel_window("Console");
-            at_check(c && std::fabs(c->Size.x - 420) < 3 && std::fabs(c->Size.y - 210) < 3,
-                     "...with the size the user gave it " + when);
-            at_check(panel_node("Project") == panel_node("Hierarchy") && panel_node("Project") != 0,
+            at_check(group("console") != 0 && group("console") != group("inspector") &&
+                         group("console") != group("audio"),
+                     "Console is still in a group of its own " + when);
+            at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "Project is still next to the Hierarchy " + when);
             at_check(std::fabs(panel_width("Hierarchy") - atLayoutWidth_) < 6,
-                     "the left column keeps its width " + when + " (" + std::to_string(panel_width("Hierarchy")) +
+                     "the right column keeps its width " + when + " (" + std::to_string(panel_width("Hierarchy")) +
                          " vs " + std::to_string(atLayoutWidth_) + ")");
         };
         step(2, [check_changed_layout] { check_changed_layout("after the project is opened again"); });
         step(2, [reopen_wait] {
             reopen_wait(true);
-        });  // through the welcome screen: its context must not wipe the dock data
+        });  // through the welcome screen: its context must not wipe the layout
         step(2, [check_changed_layout] { check_changed_layout("after a visit to the welcome screen"); });
         step(2, [this] { resetLayout_ = true; });
-        step(4, [this] {
-            at_check(!panel_floating("Console") && panel_node("Console") == panel_node("Project"),
-                     "Reset layout puts Console back in the bottom dock");
-            at_check(panel_node("Project") != panel_node("Hierarchy"), "...and Project away from the Hierarchy");
-            at_check(showFeedback_ && !showAudio_, "...and the panels that are open by default again");
+        step(4, [this, group] {
+            at_check(showViewport_ && showHierarchy_ && showInspector_ && !showConsole_ && !showAudio_ &&
+                         group("hierarchy") != group("project"),
+                     "Reset layout gives the layout of a first start back");
+            showConsole_ = showProject_ = showAi_ = showFeedback_ = true;  // what the next sections start from
         });
-        step(2, [this, reopen_wait] {  // the real layout file again (none in the autotest), through a last reopen
-            iniPath_ = atIniSaved_;
-            reopen_wait(false);
-        });
+        step(4, [] {});
     }
 }
 

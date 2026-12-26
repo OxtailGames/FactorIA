@@ -1,0 +1,119 @@
+#pragma once
+
+// The editor's frame (docs/design/TOOLUI.md, "The editor's frame"): one toolkit window holding the toolbar, the dock
+// and the status line, and in the dock's rectangles the panels still drawn with ImGui, each one a window with no title
+// bar, no border and no docking of its own. The Editor declares its rows (shell_editor.cpp); this keeps the registry
+// of panels, the layout file and what goes between the two interfaces.
+//
+// Another OS window for a panel (fa/toolui/tool_windows.h) attaches here: the dock offers no "own window" action while
+// the host gives it none.
+
+#include <imgui.h>
+
+#include <array>
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/render/glyph_atlas.h"
+#include "fa/render/ui_painter.h"
+#include "fa/toolui/draw_list.h"
+#include "fa/toolui/icons.h"
+#include "fa/toolui/layout_store.h"
+#include "fa/toolui/theme.h"
+#include "fa/toolui/tree.h"
+#include "frame_router.h"
+
+namespace fa::editor {
+
+struct ShellPanel {
+    const char* id;          // of the registry and the layout file, the same in every language
+    const char* window;      // the name of its ImGui window: what focus_window() and the autotest find it by
+    const char* name;        // on its tab, English
+    toolui::TextKey key;     // of that name
+    toolui::Icon icon;
+    toolui::DockPlace place;
+    int width, height;  // what it asks for where it opens a new group, logical units
+};
+
+inline constexpr std::size_t kShellPanels = 40;
+// In the order of the bits the ImGui editor kept (read_imgui_switches migrates them).
+const std::array<ShellPanel, kShellPanels>& shell_panels();
+// kShellPanels: none has that id (or that window).
+std::size_t shell_panel_index(std::string_view id);
+std::size_t shell_window_index(std::string_view window);
+
+class Shell {
+public:
+    // The open panels and the switches go to `layoutFile`; without one there, what `imguiIni` says was open is taken
+    // over (the ImGui file is only read). `onClose(i)` runs when the panel shell_panels()[i] is closed.
+    Shell(const std::filesystem::path& layoutFile, const std::filesystem::path& imguiIni,
+          std::function<void(std::size_t)> onClose);
+
+    toolui::Ui& ui() { return ui_; }
+    const toolui::PanelRegistry& panels() const { return panels_; }
+    toolui::LayoutStore& store() { return *store_; }
+    toolui::DockLayout& layout() { return store_->layout(); }
+    FrameRouter& router() { return router_; }
+    const toolui::Theme& theme() const { return theme_; }
+
+    // What the host's code switches and what the dock shows are one: a flag that changed opens or closes its panel, a
+    // panel the dock closed (its X, its menu) clears its flag. `flags` in the order of shell_panels().
+    void sync(std::span<bool* const> flags);
+
+    // The toolkit's tree of a frame. Between begin() and end() the host declares its rows around declare_dock(). `top`:
+    // what the ImGui menu bar takes at the top of the window, logical units.
+    void begin(int width, int height, float scale, float top);
+    void declare_dock();
+    void end(std::span<bool* const> flags);
+
+    // The ImGui window of a panel, where the dock put it: what each panel's ImGui::Begin was. False: it is behind
+    // another tab or out of sight, so it draws nothing; ImGui::End() is still due.
+    bool begin_panel(std::string_view id, const char* title, ImGuiWindowFlags flags);
+    // After the panels: the keyboard follows the dock (a tab picked there, a panel the code asked to bring forward).
+    void after_panels();
+    // Brings a panel to the front, by the name of its ImGui window; false: no panel has that window.
+    bool show_window(std::string_view window);
+    // A panel lower than `minHeight` (logical pixels) takes the whole dock, until it is restored.
+    void enlarge(std::string_view id, float minHeight);
+    // Its rectangle is on screen (it is open and in front).
+    bool shown(std::string_view id) const;
+    // The editor's autotest: the ImGui window of a panel takes this size instead of the dock's, to check what it draws
+    // when it is small. {0, 0}, or closing the panel, gives the dock's back.
+    void test_size(std::string_view id, ImVec2 size);
+
+    // The toolkit's picture with ImGui's between its content and its menus, uploaded to `painter`.
+    const render::UiFrame& compose(std::span<const render::UiDrawList> imgui, render::UiPainter& painter,
+                                   std::string* error);
+    // The graphics device is gone: every picture is made again.
+    void device_lost();
+
+private:
+    struct Placed {
+        bool front = false;
+        ImVec2 pos, size;  // logical units
+    };
+    toolui::Strings strings_;
+    toolui::Theme theme_;
+    toolui::PanelRegistry panels_;
+    toolui::Ui ui_;
+    std::unique_ptr<toolui::LayoutStore> store_;
+    FrameRouter router_;
+    toolui::IconAtlas icons_;
+    render::UiGlyphAtlas glyphs_;
+    toolui::DrawList list_;
+    std::vector<render::UiGlyphQuad> scratch_;
+    toolui::DrawSize frame_;
+    std::array<Placed, kShellPanels> placed_{};
+    std::array<ImVec2, kShellPanels> sized_{};  // test_size()
+    std::array<bool, kShellPanels> synced_{};
+    std::string dockFocus_;  // the panel the dock said has the keyboard, in the last build
+    std::string navWindow_;  // the ImGui window that had it after the last frame
+};
+
+}  // namespace fa::editor

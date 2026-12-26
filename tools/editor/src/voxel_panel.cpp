@@ -183,7 +183,7 @@ void Editor::voxel_apply_undo(const Json& entry, bool forward) {
 void Editor::draw_voxel_panel() {
     VoxelUi& u = voxel_;
     first_floating_window(ImVec2(180, 80), ImVec2(900, 640));
-    const bool open = ImGui::Begin("Voxel", &showVoxel_);
+    const bool open = begin_panel("voxel", "Voxel");
     if (!open || !showVoxel_) {
         u.focused = false;
         u.stroke.cancel();  // a stroke never outlives the window it was drawn in

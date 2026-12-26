@@ -102,11 +102,6 @@ void Editor::at_section_V1(AtScript& at) {
         at_check(voxel_.doc != nullptr && voxel_.doc->size.x == 4, "the panel holds the 4 x 4 x 4 document");
         at_check(!voxel_tool_active(),
                  "the tool is off until a mode is picked: the viewport selects entities as usual");
-        // The floating panel can sit over the viewport: it moves to the top-left, over the left column (as section WM does).
-        if (w && w->DockId == 0 && w->DockNode == nullptr) {
-            ImGui::SetWindowPos(w, ImVec2(8, 28));
-            ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(470.0f, vpImageMin_.x - 16.0f)), 600));
-        }
     });
     // The number keys pick the mode with the mouse over the viewport, also while the mode is Off (that is how the tool is turned on).
     step(3, [this] {

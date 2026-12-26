@@ -597,10 +597,7 @@ void rebuild_view(WorldMapUi& W) {
 
 // ------------------------------------------------------------------------------------------------------------------- panel --
 void Editor::draw_world_map_panel() {
-    if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
-        ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(470, 760), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("World Map", &showWorldMap_)) {
+    if (!begin_panel("worldMap", "World Map")) {
         ImGui::End();
         return;
     }

@@ -1,0 +1,425 @@
+// The Editor's side of its frame (shell.h): the flags of the panels, what closing one undoes, the toolbar and the status
+// line, and who gets each event of the window.
+
+#include <imgui_internal.h>
+#include <sokol_app.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <utility>
+
+#include "editor_internal.h"
+#include "fa/core/fs.h"
+#include "fa/core/log.h"
+#include "fa/toolui/widgets/basic.h"
+#include "ui_backend.h"
+
+namespace fa::editor {
+
+using toolui::operator""_k;
+using toolui::literal_text;
+
+std::array<bool*, kShellPanels> Editor::panel_flags() {
+    return {&showViewport_,     &showHierarchy_,     &showInspector_,   &showConsole_,      &showProject_,
+            &showAi_,           &showFeedback_,      &showAudio_,       &showProfiler_,     &showAnimation_,
+            &showBoneTools_,    &showImage_,         &showVector_,      &showSound_,        &showMusic_,
+            &showModeler_,      &showParticle_,      &showLevelGen_,    &showPostFx_,       &showGraph_,
+            &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,        &showFoliageTool_,
+            &showGraphics_,     &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
+            &showTable_,        &showDressup_,       &showSplineTool_,  &showWorldMap_,     &showVoxel_,
+            &showLevel_,        &showScenePaint_,    &showSoftTool_,    &showDevices_,      &showVehicle_};
+}
+
+// What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
+// since a job or a command may set one of these up afterwards; each does nothing when there is nothing to undo.
+void Editor::panel_closed(std::size_t panel) {
+    if (!engine_ || panel >= kShellPanels) return;
+    const std::string_view id = shell_panels()[panel].id;
+    if (id == "vehicle") {
+        update_vehicle_recording();
+    } else if (id == "postFx") {
+        if (postFx_.bypassSet) postfx_release();  // the picture gets its stack back
+    } else if (id == "levelGen") {
+        if (levelGen_.running()) levelGen_.cancel(level_gen_caller());
+    } else if (id == "animation") {
+        if (anim_.posed) anim_unpose();  // the entity goes back to its rest values
+    } else if (id == "timeline") {
+        if (timeline_.posed || timeline_.preview || timeline_.playing || timeline_.audio.running) timeline_close();
+    } else if (id == "table") {
+        table_.pending.clear();  // edits queued before the panel was closed never run when it reopens
+    } else if (id == "sound") {
+        if (sound_.player && sound_.player->playing()) sound_.player->stop();
+    } else if (id == "sceneSettings") {
+        if (todUi_.active || todPreview_.posed()) tod_close();  // the authored values come back
+    } else if (id == "graphics") {
+        graphicsSupportStale_ = true;  // opening it again asks the renderer again
+    } else if (id == "music") {
+        if (music_.preview && music_.preview->playing()) music_.preview->stop();
+    } else if (id == "boneTools") {
+        if (bone_.tool != BoneTool::Off) bone_cancel_chain(), bone_.tool = BoneTool::Off;
+    } else if (id == "terrainTool") {
+        if (terrain_.stroke.active()) terrain_stroke_end();  // closed with the mouse down: as the release would
+    } else if (id == "foliageTool") {
+        if (foliage_.stroke.active()) foliage_stroke_end();
+    } else if (id == "tilemapTool") {
+        if (tilemap_.stroke.active) tilemap_stroke_end();
+    } else if (id == "splineTool") {
+        spline_end_drag(false);
+    } else if (id == "softTool") {
+        soft_tool_end_drag(false);
+    }
+}
+
+void Editor::build_shell() {
+    std::filesystem::path userFolder;
+    if (autotest_) {
+        userFolder = fs::path_from_utf8(projectDir_) / ".factoria" / "autotest-user";  // never the user's own
+    } else if (const std::string home = home_dir(); !home.empty()) {
+        userFolder = fs::path_from_utf8(home) / ".factoria";
+    }
+    const std::filesystem::path file =
+        userFolder.empty() ? std::filesystem::path()
+                           : toolui::layout_file(userFolder, fs::path_from_utf8(projectDir_));
+    shell_ = std::make_unique<Shell>(file, fs::path_from_utf8(oldIniPath_),
+                                     [this](std::size_t panel) { panel_closed(panel); });
+    const std::array<bool*, kShellPanels> flags = panel_flags();
+    for (std::size_t i = 0; i < kShellPanels; ++i) *flags[i] = shell_->layout().contains(shell_panels()[i].id);
+    shell_->sync(flags);
+    // The switches the layout file keeps.
+    const Json& s = shell_->store().settings();
+    if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
+    if (s.contains("aiInputHeight") && s["aiInputHeight"].is_number())
+        aiInputH_ = float(std::clamp(s["aiInputHeight"].get<double>(), 0.0, 4096.0));
+    if (s.contains("viewportView") && s["viewportView"].is_string())
+        viewportView_ = debug_view_from_name(s["viewportView"].get<std::string>()).value_or(DebugView::None);
+    if (s.contains("rewind") && s["rewind"].is_object()) {
+        const Json& r = s["rewind"];
+        if (r.contains("keep") && r["keep"].is_boolean()) timebarPrefs_.keep = r["keep"].get<bool>();
+        if (r.contains("seconds") && r["seconds"].is_number())
+            timebarPrefs_.seconds = std::clamp(r["seconds"].get<double>(), kTimebarMinSeconds, kTimebarMaxSeconds);
+        if (r.contains("memoryMB") && r["memoryMB"].is_number())
+            timebarPrefs_.memoryMB = std::clamp(r["memoryMB"].get<double>(), kTimebarMinMB, kTimebarMaxMB);
+    }
+}
+
+// Once a frame: what changed of the switches goes to the layout file, and the file is written a while after the last
+// change of it (the store says when to come back).
+void Editor::save_shell() {
+    toolui::LayoutStore& store = shell_->store();
+    const Json now{{"drawOnDemand", drawOnDemand_},
+                   {"aiInputHeight", std::round(aiInputH_)},
+                   {"viewportView", debug_view_name(viewportView_)},
+                   {"rewind",
+                    {{"keep", timebarPrefs_.keep},
+                     {"seconds", timebarPrefs_.seconds},
+                     {"memoryMB", timebarPrefs_.memoryMB}}}};
+    for (const auto& [key, value] : now.items())
+        if (!store.settings().contains(key) || store.settings()[key] != value) store.set_setting(key, value);
+    if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
+    if (const std::string error = store.take_error(); !error.empty()) FA_WARN("editor", "{}", error);
+}
+
+void Editor::drop_shell() {
+    if (!shell_) return;
+    save_shell();
+    if (const Result<void> wrote = shell_->store().flush(); !wrote) FA_WARN("editor", "{}", wrote.error().message);
+    shell_.reset();
+}
+
+void Editor::validate_now() {
+    validation_ = validate_project(projectDir_);
+    showValidation_ = true;
+    FA_INFO("editor", "validate: {} error(s), {} warning(s)", validation_.errors.size(), validation_.warnings.size());
+}
+
+void Editor::take_screenshot() {
+    if (!engine_) return;
+    const std::string path = ".factoria/screenshots/editor_" + std::to_string(engine_->frame_index()) + ".png";
+    std::string error;
+    if (!engine_->screenshot(path, &error)) {
+        notify("Screenshot failed: " + error, 2);
+        return;
+    }
+    const std::string full = projectDir_ + "/" + path;
+    notify_action(
+        "Screenshot saved: " + path, std::string("Show in ") + file_manager_name(),
+        [this, full] {
+            if (const std::string why = reveal_in_file_manager(full); !why.empty()) notify(why, 1);
+        },
+        "toast:screenshot-reveal");
+}
+
+void Editor::declare_toolbar() {
+    toolui::Ui& ui = shell_->ui();
+    const bool have = engine_ != nullptr;
+    const bool editing = play_ == PlayState::Edit;
+    const bool aiEditing = editing && ai_running();
+
+    toolui::NodeDesc row;
+    row.kind = "toolbar";
+    row.layout.direction = toolui::Direction::Row;
+    row.layout.height = 36.0f;
+    row.layout.shrink = 0.0f;
+    row.layout.gap = toolui::Space::X4;
+    row.layout.paddingX = toolui::Space::X8;
+    row.layout.align = toolui::Align::Center;
+    ui.open("toolbar", row);
+
+    const std::string level = fs::path_to_utf8(fs::path_from_utf8(scenePath_).stem());
+    toolui::LabelProps title;
+    title.text = literal_text(projectName_ + "  /  " + level + (has_unsaved_scene() ? " *" : ""));
+    title.bold = true;
+    title.layout.shrink = 1.0f;
+    toolui::label(ui, "project", title);
+
+    // The past of the running game: still ImGui's, in this place (draw_timebar_window).
+    const bool timebar = have && !editing;
+    toolui::NodeDesc middle;
+    middle.layout.grow = 1.0f;
+    middle.layout.height = 30.0f;
+    if (timebar) {
+        middle.kind = "panelArea";
+        middle.name = toolui::Text("editor.panel.timeline"_k);
+        middle.input.foreign = true;
+    }
+    ui.open("timebar", middle);
+    ui.close();
+
+    struct Tool {
+        const char* key;
+        toolui::TextKey name, tip;
+        toolui::Icon icon;
+        GizmoMode mode;
+    };
+    const Tool tools[] = {
+        {"select", "editor.select"_k, "editor.selectTip"_k, toolui::Icon::Select, GizmoMode::Select},
+        {"move", "editor.move"_k, "editor.moveTip"_k, toolui::Icon::Move, GizmoMode::Move},
+        {"rotate", "editor.turn"_k, "editor.turnTip"_k, toolui::Icon::Rotate, GizmoMode::Rotate},
+        {"scale", "editor.size"_k, "editor.sizeTip"_k, toolui::Icon::Scale, GizmoMode::Scale},
+    };
+    for (const Tool& tool : tools) {
+        toolui::ButtonProps props;
+        props.name = tool.name;
+        props.icon = tool.icon;
+        props.style = toolui::ButtonStyle::Toggle;
+        props.on = gizmoMode_ == tool.mode;
+        props.compactable = true;
+        props.tooltip = tool.tip;
+        props.enabled = have;
+        if (toolui::button(ui, tool.key, props).clicked) {
+            gizmo_end_drag(true);
+            gizmoMode_ = tool.mode;
+        }
+    }
+    toolui::SeparatorProps split;
+    split.vertical = true;
+    split.layout.height = 20.0f;
+    toolui::separator(ui, "split", split);
+
+    toolui::ButtonProps exporting;
+    exporting.name = "editor.export"_k;
+    exporting.icon = toolui::Icon::Export;
+    exporting.compactable = true;
+    exporting.tooltip = "editor.exportTip"_k;
+    exporting.enabled = have;
+    if (toolui::button(ui, "export", exporting).clicked) open_export_window();
+
+    toolui::ButtonProps run;
+    run.style = toolui::ButtonStyle::Primary;
+    if (play_ == PlayState::Playing) {
+        run.name = "editor.pause"_k;
+        run.icon = toolui::Icon::Pause;
+        run.tooltip = "editor.pauseTip"_k;
+        run.style = toolui::ButtonStyle::Plain;
+        if (toolui::button(ui, "pause", run).clicked) pause();
+    } else {
+        run.name = "editor.play"_k;
+        run.icon = toolui::Icon::Play;
+        run.tooltip = "editor.playTip"_k;
+        run.enabled = have && !aiEditing;
+        if (aiEditing) run.reason = literal_text(ai_editing_note());
+        if (toolui::button(ui, "play", run).clicked) play();
+    }
+    if (!editing) {
+        toolui::ButtonProps end;
+        end.name = "editor.stop"_k;
+        end.icon = toolui::Icon::Stop;
+        end.tooltip = "editor.stopTip"_k;
+        if (toolui::button(ui, "stop", end).clicked) stop();
+    }
+    ui.close();
+}
+
+void Editor::declare_status_bar() {
+    toolui::Ui& ui = shell_->ui();
+    toolui::NodeDesc row;
+    row.kind = "status";
+    row.layout.direction = toolui::Direction::Row;
+    row.layout.height = 24.0f;
+    row.layout.shrink = 0.0f;
+    row.layout.gap = toolui::Space::X16;
+    row.layout.paddingX = toolui::Space::X8;
+    row.layout.align = toolui::Align::Center;
+    ui.open("status", row);
+    auto text = [&ui](const char* key, std::string value, float shrink = 0.0f) {
+        toolui::LabelProps props;
+        props.text = literal_text(std::move(value));
+        props.dim = true;
+        props.font = toolui::FontStep::Small;
+        props.layout.shrink = shrink;
+        toolui::label(ui, key, props);
+    };
+    if (engine_) {
+        scriptErrors_ = int(engine_->scripts().errors().size());  // read where they are: no command, no timer
+        const std::string shown = command_scene_path();           // while the game runs, the scene it is in
+        const char* const mark = has_unsaved_scene() ? " *" : "";
+        text("scene", shown == scenePath_ ? shown + mark : shown + "  (editing " + scenePath_ + mark + ")", 1.0f);
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%.0f FPS", fps_);
+        text("fps", buf);
+        std::snprintf(buf, sizeof buf, "%zu entities", world().entity_count());
+        text("entities", buf);
+        std::snprintf(buf, sizeof buf, "%d script error%s", scriptErrors_, scriptErrors_ == 1 ? "" : "s");
+        toolui::ButtonProps errors;
+        errors.name = literal_text(buf);
+        errors.tooltip = "editor.scriptTip"_k;
+        errors.layout.height = 20.0f;
+        if (toolui::button(ui, "errors", errors).clicked) {
+            consoleLevel_ = 4;
+            showConsole_ = true;
+            focus_window("Console");
+        }
+        if (play_ != PlayState::Edit) text("mode", play_ == PlayState::Playing ? "Playing" : "Paused");
+        if (Renderer* r = engine_->renderer(); r && r->target_width() > 0) {
+            std::snprintf(buf, sizeof buf, "%dx%d", int(r->target_width()), int(r->target_height()));
+            text("view", buf);
+        }
+        if (play_ == PlayState::Playing) text("hint", "F9 marks a problem", 1.0f);
+    }
+    ui.close();
+}
+
+void Editor::draw_timebar_window() {
+    if (play_ == PlayState::Edit) return;
+    const toolui::Node* area = shell_->ui().find("editor/toolbar/timebar");
+    if (!area || area->rect.w < 1.0f) return;
+    ImGui::SetNextWindowPos(ImVec2(area->rect.x / dpi_, area->rect.y / dpi_));
+    ImGui::SetNextWindowSize(ImVec2(area->rect.w / dpi_, area->rect.h / dpi_));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 2));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+    ImGui::Begin("##timebar", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    timebarRestW_ = 0.0f;
+    draw_timebar();
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+}
+
+void Editor::at_track_node(const std::string& name, const std::string& nodeId) {
+    if (!autotest_ || !shell_) return;
+    const toolui::Node* node = shell_->ui().find(nodeId);
+    if (!node) return;
+    const float x = node->rect.x + node->rect.w * 0.5f, y = node->rect.y + node->rect.h * 0.5f;
+    atWidgets_[name] = Vec2{x / dpi_, y / dpi_};
+    atWidgetFrame_[name] = uiFrame_;
+    atWidgetEnabled_[name] = node->enabled;
+    atWidgetShown_[name] = node->shown && x >= node->clip.x && y >= node->clip.y && x < node->clip.x + node->clip.w &&
+                           y < node->clip.y + node->clip.h;
+}
+
+// ---- Events ----------------------------------------------------------------------------------------------------------
+
+namespace {
+
+void append_utf8(std::string& out, char32_t c) {
+    if (c < 0x80) {
+        out += char(c);
+    } else if (c < 0x800) {
+        out += char(0xC0 | (c >> 6));
+        out += char(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+        out += char(0xE0 | (c >> 12));
+        out += char(0x80 | ((c >> 6) & 0x3F));
+        out += char(0x80 | (c & 0x3F));
+    } else {
+        out += char(0xF0 | ((c >> 18) & 0x07));
+        out += char(0x80 | ((c >> 12) & 0x3F));
+        out += char(0x80 | ((c >> 6) & 0x3F));
+        out += char(0x80 | (c & 0x3F));
+    }
+}
+
+std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
+    using toolui::InputEvent;
+    const std::uint8_t mods = std::uint8_t(e.modifiers & 0xF);  // shift, ctrl, alt, super: the same bits
+    const toolui::PointerButton button = e.mouse_button == SAPP_MOUSEBUTTON_RIGHT ? toolui::PointerButton::Secondary
+                                         : e.mouse_button == SAPP_MOUSEBUTTON_MIDDLE
+                                             ? toolui::PointerButton::Middle
+                                             : toolui::PointerButton::Primary;
+    switch (e.type) {
+        case SAPP_EVENTTYPE_MOUSE_MOVE: return InputEvent::move(e.mouse_x, e.mouse_y, time, mods);
+        case SAPP_EVENTTYPE_MOUSE_DOWN: return InputEvent::down(e.mouse_x, e.mouse_y, time, button, mods);
+        case SAPP_EVENTTYPE_MOUSE_UP: return InputEvent::up(e.mouse_x, e.mouse_y, time, button, mods);
+        case SAPP_EVENTTYPE_MOUSE_LEAVE: return InputEvent::leave(time);
+        case SAPP_EVENTTYPE_MOUSE_SCROLL:
+            return InputEvent::wheel(e.mouse_x, e.mouse_y, -e.scroll_x, -e.scroll_y, false, time, mods);
+        case SAPP_EVENTTYPE_KEY_DOWN:
+        case SAPP_EVENTTYPE_KEY_UP: {
+            const auto key = toolui::ui_key_from_name(key_name(engine_key(int(e.key_code))));
+            if (!key) return std::nullopt;
+            return e.type == SAPP_EVENTTYPE_KEY_DOWN ? InputEvent::key_down(*key, mods, time, e.key_repeat)
+                                                     : InputEvent::key_up(*key, mods, time);
+        }
+        case SAPP_EVENTTYPE_CHAR: {
+            if (e.char_code < 32 || e.char_code == 127) return std::nullopt;
+            std::string text;
+            append_utf8(text, char32_t(e.char_code));
+            return InputEvent::typed(std::move(text), time);
+        }
+        case SAPP_EVENTTYPE_FOCUSED: return InputEvent::window_focus(true, time);
+        case SAPP_EVENTTYPE_UNFOCUSED: return InputEvent::window_focus(false, time);
+        default: return std::nullopt;
+    }
+}
+
+}  // namespace
+
+bool Editor::route_event(const sapp_event& e) {
+    if (!shell_) {
+        ui::handle_event(&e);
+        return true;
+    }
+    const std::optional<toolui::InputEvent> event = to_toolkit(e, clock_now());
+    if (!event) {
+        ui::handle_event(&e);  // pasted text, dropped files, a resize: ImGui's side as before
+        return true;
+    }
+    PanelSide side;
+    side.popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+    side.textActive = ImGui::GetIO().WantTextInput;
+    if (e.type == SAPP_EVENTTYPE_MOUSE_MOVE || e.type == SAPP_EVENTTYPE_MOUSE_DOWN ||
+        e.type == SAPP_EVENTTYPE_MOUSE_SCROLL) {
+        ImGuiWindow *hovered = nullptr, *under = nullptr;
+        ImGui::FindHoveredWindowEx(ImVec2(e.mouse_x / dpi_, e.mouse_y / dpi_), false, &hovered, &under);
+        if (hovered) {
+            const char* root = hovered->RootWindow->Name;
+            side.over = shell_window_index(root) >= kShellPanels && std::string_view(root) != "##timebar";
+        }
+    }
+    const Routed to = shell_->router().route(shell_->ui(), *event, side);
+    if (to.dropPanelFocus) ImGui::ClearActiveID();
+    if (to.leavePanels) {
+        sapp_event away = e;
+        away.mouse_x = away.mouse_y = -1.0e7f;
+        ui::handle_event(&away);
+    } else if (to.toPanels) {
+        ui::handle_event(&e);
+    }
+    return to.toPanels;
+}
+
+}  // namespace fa::editor

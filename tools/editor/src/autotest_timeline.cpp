@@ -79,14 +79,8 @@ void Editor::at_section_U2(AtScript& at) {
     wait_until([this] { return at_visible("tl:new"); });
     // The panel starts docked next to Console, which on a small display (the macOS CI window is 1024x642) is too low for the rows and
     // the strip below them: float it and give it the room a user would.
-    step(2, [] {
-        if (ImGuiWindow* w = panel_window("Timeline")) ImGui::DockContextQueueUndockWindow(GImGui, w);
-    });
-    step(4, [] {
-        ImGui::SetWindowPos("Timeline", ImVec2(20, 40));
-        ImGui::SetWindowSize("Timeline", ImVec2(980, 560));
-    });
-    wait_until([this] { return at_visible("tl:new") && panel_floating("Timeline"); });
+    step(2, [this] { shell_->layout().maximize("timeline"); });
+    wait_until([this] { return at_visible("tl:new") && shell_->layout().maximized().has_value(); });
     step(2, [this] {
         at_check(at_visible("tl:open"), "the Timeline panel has its file list and the New button");
         at_check(timeline_.doc == nullptr, "no timeline is open yet");
@@ -285,7 +279,7 @@ void Editor::at_section_U2(AtScript& at) {
     });
 
     // ---- Check: a track on an entity that does not exist. The panel is narrower than its toolbar: Check and Delete still show.
-    step(2, [] { ImGui::SetWindowSize("Timeline", ImVec2(420, 560)); });
+    step(2, [this] { shell_->test_size("timeline", ImVec2(420, 560)); });
     wait_until([this] {
         ImGuiWindow* w = panel_window("Timeline");
         return w && w->Size.x < 430 && at_visible("tl:check");
@@ -317,7 +311,7 @@ void Editor::at_section_U2(AtScript& at) {
     click_widget("tl:check");
     wait_until([this] { return timeline_.checked; });
     // The issue list of a 420 px panel may sit below its visible part: widen the panel again before the click on an issue.
-    step(3, [] { ImGui::SetWindowSize("Timeline", ImVec2(980, 560)); });
+    step(3, [this] { shell_->test_size("timeline", ImVec2(980, 560)); });
     wait_until([this] {
         ImGuiWindow* w = panel_window("Timeline");
         return w && w->Size.x > 900 && at_visible("tl:issue:0");

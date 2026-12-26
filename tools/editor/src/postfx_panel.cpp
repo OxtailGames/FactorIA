@@ -137,10 +137,9 @@ void Editor::postfx_release() {
 
 void Editor::draw_postfx_panel() {
     // A window of its own (like the Level generator), not a tab of the narrow right column: the effects and their fields need width.
-    ImGui::SetNextWindowSize(ImVec2(460, 540), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(220, 90), ImGuiCond_FirstUseEver);
     Renderer* renderer = engine_ ? engine_->renderer() : nullptr;
-    if (!ImGui::Begin("Post-processing", &showPostFx_)) {
+    if (!begin_panel("postFx", "Post-processing")) {
         // A panel that is not on screen must not leave the picture without its stack: the A/B switch only holds while it is seen.
         // The check is not seen either: it goes back to off, or it would stay on while the picture has its stack again.
         if (postFx_.bypassSet && renderer) renderer->set_post_bypass(false);

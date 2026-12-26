@@ -292,13 +292,7 @@ void Editor::anim3d_prepare_window() {
     Anim3DUi& u = anim3d_;
     if (!u.floatNext || !u.mode3d) return;
     u.floatNext = false;
-    ImGuiWindow* w = ImGui::FindWindowByName("Animation");
-    if (w && w->DockId == 0 && w->Size.y >= 520.0f) return;  // already floating and large
-    const ImVec2 size = fit_work_area(ImVec2(1180, 760));
-    ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
-    ImGui::SetNextWindowPos(ImVec2(ImGui::GetMainViewport()->WorkPos.x + 40, ImGui::GetMainViewport()->WorkPos.y + 20),
-                            ImGuiCond_Always);
-    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    if (shell_) shell_->enlarge("animation", 520.0f);
 }
 
 void Editor::draw_animation_panel_3d() {

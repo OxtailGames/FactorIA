@@ -46,7 +46,6 @@ void Editor::at_section_I2(AtScript& at) {
         struct Is {
             size_t undo = 0;
             int mark = 0;
-            float winW = 0, winH = 0;
         };
         auto is = std::make_shared<Is>();
         const std::string docPath = "assets/at-image.image.json";
@@ -308,19 +307,12 @@ void Editor::at_section_I2(AtScript& at) {
         });
         snap("editor_image_light.png");
         // a narrow panel: the row wraps onto a second line instead of running out of the options bar
-        step(2, [is] {
-            ImGuiWindow* w = ImGui::FindWindowByName("Image");
-            if (w) {
-                is->winW = w->Size.x;
-                is->winH = w->Size.y;
-            }
-            ImGui::SetWindowSize("Image", ImVec2(520, 520));
-        });
-        step(4, [this, is] {
+        step(2, [this] { shell_->test_size("image", ImVec2(520, 520)); });
+        step(4, [this] {
             at_check(image_.litRowOverflow <= 1.0f,
                      "the Light row fits a narrow Image panel (it wraps), overflow px: " +
                          std::to_string(image_.litRowOverflow));
-            if (is->winW > 0) ImGui::SetWindowSize("Image", ImVec2(is->winW, is->winH));
+            shell_->test_size("image", ImVec2());
         });
         step(4, [] {});
         click_widget("img:light:orbit");

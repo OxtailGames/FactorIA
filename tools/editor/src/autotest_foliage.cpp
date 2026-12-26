@@ -125,17 +125,9 @@ void Editor::at_section_F3(AtScript& at) {
         dirty_ = false;
     });
     step(4, [this] { pendingFocus_ = "Foliage tool"; });
-    // The panel docks next to the Inspector on a first run, but a saved layout or a small display can put it over the strokes: a panel
-    // that is not docked and overlaps the viewport image moves over the left column.
     step(3, [this] {
         ImGuiWindow* w = ImGui::FindWindowByName("Foliage tool");
         at_check(w != nullptr, "the Foliage tool window exists");
-        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
-        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
-                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
-        if (!over) return;
-        ImGui::SetWindowPos(w, ImVec2(8, 28));
-        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 460));
     });
     step(2, [this, count] {
         at_check(at_visible("foliage:mode:add") && at_visible("foliage:mode:remove") && at_visible("foliage:scatter") &&

@@ -362,7 +362,7 @@ void Editor::draw_viewport() {
                       int(tr->target_width()), int(tr->target_height()), lastScale * 100.0f);
     if (vpFocusNext_) ImGui::SetNextWindowFocus();
     vpFocusNext_ = false;
-    const bool open = ImGui::Begin(title, nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const bool open = begin_panel("viewport", title, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
     if (!open) {
         vpHovered_ = vpFocused_ = false;

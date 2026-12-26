@@ -243,7 +243,7 @@ void Editor::level_apply_undo(const Json& entry, bool forward) {
 void Editor::draw_level_panel() {
     LevelUi& u = level_;
     first_floating_window(ImVec2(180, 80), ImVec2(560, 560));
-    const bool open = ImGui::Begin("Level", &showLevel_);
+    const bool open = begin_panel("level", "Level");
     if (!open || !showLevel_) {
         u.focused = false;
         ImGui::End();

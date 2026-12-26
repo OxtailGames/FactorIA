@@ -52,11 +52,7 @@ void Editor::project_files_changed() {
 }
 
 void Editor::draw_project_panel() {
-    // A newly shown panel joins the Console's tab bar instead of floating.
-    if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
-        ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(720, 240), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Project", &showProject_)) {
+    if (!begin_panel("project", "Project")) {
         projBrowser_.windowFocused = false;
         ImGui::End();
         return;

@@ -233,7 +233,7 @@ void Editor::draw_level_gen_preview(float height) {
 
 void Editor::draw_level_gen_panel() {
     first_floating_window(ImVec2(80, 40), ImVec2(640, 620));
-    if (!ImGui::Begin("Level generator", &showLevelGen_)) {
+    if (!begin_panel("levelGen", "Level generator")) {
         ImGui::End();
         // Collapsed or a hidden tab: nothing ticks the job, so it must not stay in the engine holding its solver memory.
         if (levelGen_.running()) levelGen_.cancel(level_gen_caller());

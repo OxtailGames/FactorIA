@@ -442,7 +442,9 @@ void Editor::at_section_L(AtScript& at) {
                      "typing 300 and Enter sets Transform.position.x of the selected entity (y is kept)");
             at_check(undo_depth() == he->undo + 1 && dirty(), "...as ONE undo step, and the scene is dirty");
         });
-        click("toolbar:save");
+        click("menu:file");
+        step(2, [] {});
+        click("menu:save");
         step(4, [this, scene_file] {
             at_check(!dirty(), "Save clears the dirty flag");
             const Json scene = scene_file();
@@ -450,7 +452,9 @@ void Editor::at_section_L(AtScript& at) {
             at_check(coin && coin->contains("components") && (*coin)["components"]["Transform"]["position"][0] == 300,
                      "the scene file has the value typed in the Inspector");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this, position_of] {
             at_check(std::fabs(position_of("coin_2").x - 250.0f) < 0.01f, "the Undo button takes the typed value back");
         });
@@ -495,7 +499,9 @@ void Editor::at_section_L(AtScript& at) {
             at_check(sh && sh->lightLayers == 5, "clicking the toggle of layer 2 adds it to the mask (1 -> 5)");
             at_check(undo_depth() == he->undo + 1, "...as ONE undo step");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this, he] {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 1 && undo_depth() == he->undo, "Undo takes the toggle back");
@@ -505,7 +511,9 @@ void Editor::at_section_L(AtScript& at) {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 0, "clicking a lit toggle takes its layer out of the mask (1 -> 0)");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this] {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 1, "...and Undo puts it back");
@@ -515,7 +523,9 @@ void Editor::at_section_L(AtScript& at) {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 129, "the last toggle (layer 7) can be clicked too (1 -> 129)");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this, he] {
             const Shape2D* sh = world().get<Shape2D>(world().find_by_id("coin_2"));
             at_check(sh && sh->lightLayers == 1 && undo_depth() == he->undo, "...and Undo puts it back");
@@ -538,7 +548,9 @@ void Editor::at_section_L(AtScript& at) {
                      "(10 -> 14, 1 -> 5)");
             at_check(undo_depth() == he->undo + 1, "...as ONE undo step");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this, he] {
             const Shape2D* a = world().get<Shape2D>(world().find_by_id("coin_1"));
             const Shape2D* b = world().get<Shape2D>(world().find_by_id("coin_2"));
@@ -582,7 +594,9 @@ void Editor::at_section_L(AtScript& at) {
             at_check(std::fabs(now.x - he->coinWorld.x) < 0.01f && std::fabs(now.y - he->coinWorld.y) < 0.01f,
                      "...and the entity stays where it was on screen");
         });
-        click("toolbar:save");
+        click("menu:file");
+        step(2, [] {});
+        click("menu:save");
         step(4, [this, scene_file] {
             const Json scene = scene_file();
             const Json* plat = find_saved_entity(scene["entities"], "platform_1");
@@ -636,7 +650,9 @@ void Editor::at_section_L(AtScript& at) {
         step(3, [] {});
         click("tree:ctx:delete");
         step(4, [this] { at_check(world().find_by_id("coin_3").is_null(), "Delete removes the entity"); });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(4, [this] { at_check(!world().find_by_id("coin_3").is_null(), "Undo brings the deleted entity back"); });
 
         // 7. While the game plays an edit changes the running game, and Stop takes it back.
@@ -2579,7 +2595,9 @@ void Editor::at_section_P4(AtScript& at) {
             at_check(undo_depth() == *undos + 1, "...as one undo step");
             at_check(prefab_override_count(inspOv_) == 0, "...and the Inspector shows no override");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(8, [this, layer_of] {
             at_check(layer_of("panel_1") == 7, "Undo brings the override back");
             at_check(prefab_override_count(inspOv_) == 1, "...and the field is marked again");
@@ -2598,7 +2616,9 @@ void Editor::at_section_P4(AtScript& at) {
             at_check(layer_of("panel_2") == 7, "the other instance of the prefab follows");
             at_check(prefab_override_count(inspOv_) == 0, "the instance has nothing left to override");
         });
-        click("toolbar:undo");
+        click("menu:edit");
+        step(2, [] {});
+        click("menu:undo");
         step(8, [this, layer_of, prefab_json] {
             at_check(layer_of("panel_2") == 1 && layer_of("panel_1") == 7,
                      "Undo puts the scene back (the other instance keeps the old layer, this one its override)");

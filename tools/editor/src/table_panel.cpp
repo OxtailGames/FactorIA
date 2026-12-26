@@ -1370,14 +1370,9 @@ void Editor::draw_table_side() {
 
 // ------------------------------------------------------------------------------------------------------------ panel --
 void Editor::draw_table_panel() {
-    if (ImGuiWindow* anim = ImGui::FindWindowByName("Animation"); anim && anim->DockId != 0)
-        ImGui::SetNextWindowDockID(anim->DockId, ImGuiCond_FirstUseEver);
-    else if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
-        ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(table_em() * 70, table_em() * 32), ImGuiCond_FirstUseEver);
     // An edit queued in an earlier frame must not run in a later one that the panel was not drawn or could not edit: the state it
     // was asked for is gone.
-    if (!ImGui::Begin("Table", &showTable_)) {
+    if (!begin_panel("table", "Table")) {
         table_.pending.clear();
         ImGui::End();
         return;

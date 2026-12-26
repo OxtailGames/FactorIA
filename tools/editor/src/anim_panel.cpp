@@ -73,12 +73,9 @@ struct Hit {
 
 // ---------------------------------------------------------------------------------------------------------- the panel --
 void Editor::draw_animation_panel() {
-    if (ImGuiWindow* console = ImGui::FindWindowByName("Console"); console && console->DockId != 0)
-        ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(980, 340), ImGuiCond_FirstUseEver);
     anim3d_prepare_window();
     anim_graph_panel().prepare_window();
-    if (!ImGui::Begin("Animation", &showAnimation_)) {
+    if (!begin_panel("animation", "Animation")) {
         ImGui::End();
         return;
     }
