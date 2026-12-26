@@ -61,6 +61,37 @@ script's output, say who). Same machine and window, measured with a Debug `-O1` 
 No frame ran in either scene, so there is no cause to list. A Mac in use during the 30 s shows frames that are not the
 editor's own (pointer and focus events, and the panels' look at their files when the focus comes back).
 
+### The frame on the engine's toolkit (2026-12-26)
+
+The editor whose frame (toolbar, dock, status line) is the toolkit's, with the ImGui panels inside. Same machine and
+window size; other builds ran during the runs.
+
+Memory charged to the process (`footprintMB`) 60 to 70 s after the start, two runs where there are two numbers. "ImGui
+editor" is 0.80.0, the version before the frame:
+
+| Footprint | empty | example |
+|---|---|---|
+| ImGui editor | 237, 234 MB | 246, 247 MB |
+| New frame, fonts read whole and atlases keeping their pictures | 209 MB | 194 MB |
+| New frame now | 190, 190, 172 MB | 175, 175, 175 MB |
+
+The heap in use, counted inside the program, went from 39 to 26 MB (ImGui editor: 29 to 31 MB). The program is 151 MB
+(123 MB stripped), the first frame came after 347 ms (median of 3; 430 ms before the fonts and atlases changed), and an
+idle window drew 0 frames and used 0.0 % of a processor in 30 s.
+
+Input latency (`--input`, processor time of the window's thread, median / 99th percentile / worst, milliseconds):
+
+| | empty scene | 100,000 entities |
+|---|---|---|
+| Pointer over the Hierarchy | 0.36 / 0.49 / 0.58 | 20.5 / 22.6 / 23.2 |
+| Splitter dragged | 0.38 / 0.47 / 0.50 | 19.6 / 21.0 / 21.9 |
+| Tab moved | 0.37 / 0.50 / 0.54 | 20.5 / 23.5 / 23.5 |
+| Hierarchy scrolled | 0.44 / 0.53 / 0.59 | 20.0 / 21.9 / 22.1 |
+
+With the large scene every frame is over the budgets. Timers inside the program put it on the ImGui Hierarchy panel
+(21.8 ms of a 22.0 ms frame, median): it walks every entity and draws its rows without clipping. The rest of the frame
+takes what it takes with an empty scene; the virtual tree that replaces that panel is what removes this cost.
+
 ## Windows and Linux
 
 Not measured yet: run the script there and add a table like the one above.
