@@ -16,6 +16,7 @@ to one never edits another:
 | `layout` | form row, section, scroll area, splitter |
 | `lists` | list, tree, table, grid of pictures ("Views of many rows", "Drag and drop") |
 | `menus` | menu, menu button, context menu, drop-down, search box, dialog, popover, sheet, tooltip ([what opens over the window](TOOLUI_OVERLAYS.md)) |
+| `dock` | the docked panels ([their page](TOOLUI_DOCK.md)) |
 | `tabs`, `feedback` | none yet |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.

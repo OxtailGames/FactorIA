@@ -34,11 +34,12 @@ bool navigation_key(UiKey key) {
            key == UiKey::End || key == UiKey::PageUp || key == UiKey::PageDown;
 }
 
-// Whether a shortcut may take this chord from a node that is being typed in: a function key, or one with the
-// platform's modifier that no field uses to edit. A chord with Alt types characters on several keyboards.
+// Whether a shortcut may take this chord from a node that is being typed in: a function key, Ctrl+Tab, or one with
+// the platform's modifier that no field uses to edit. A chord with Alt types characters on several keyboards.
 bool passes_text(UiKey key, std::uint8_t held, bool mac) {
     if (key >= UiKey::F1 && key <= UiKey::F12) return true;
     if (held & mods::kAlt) return false;
+    if (key == UiKey::Tab && (held & mods::kCtrl)) return true;  // the next panel, on every platform
     if (!(held & (mac ? mods::kSuper : mods::kCtrl))) return false;
     return !(navigation_key(key) || key == UiKey::A || key == UiKey::C || key == UiKey::V || key == UiKey::X ||
              key == UiKey::Y || key == UiKey::Z || key == UiKey::Backspace || key == UiKey::Insert ||

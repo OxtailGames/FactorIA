@@ -337,6 +337,26 @@ TEST_CASE("dock widget: the keyboard goes from group to group and panel to panel
     CHECK_FALSE(d.layout.contains("profiler"));
     CHECK(focused() == "test/dock/tab/console");
 
+    // Also from a field of the panel, where the keys are typed, on a Mac and elsewhere.
+    for (const bool mac : {true, false}) {
+        CAPTURE(mac);
+        InputSettings settings = d.stage.ui.input_settings();
+        settings.mac = mac;
+        d.stage.ui.set_input_settings(settings);
+        d.inside = [](Ui& ui, const PanelTab& tab) {
+            if (tab.panel == "console") ui.leaf("field", toolui_test::field());
+        };
+        d.layout.open(d.panels, "profiler");
+        d.layout.activate("console");
+        d.settle();
+        d.stage.focus(Docked::body("console") + "/field");
+        CHECK(d.said.focusedPanel == "console");
+        d.press(UiKey::Tab, mods::kCtrl);
+        CHECK(d.front("profiler"));
+        d.press(UiKey::Delete);
+        CHECK_FALSE(d.layout.contains("profiler"));
+    }
+
     // The menu of the tab: move to the group beside, then alone.
     d.press(UiKey::F10, mods::kShift);
     REQUIRE(d.has("dock/menu/list/right"));

@@ -16,10 +16,10 @@ namespace fa::toolui {
 
 namespace {
 
-constexpr float kStep = 8.0f;          // what an arrow moves a splitter by, logical units
-constexpr float kDotSize = 6.0f;       // the mark of unsaved work
-constexpr float kDockEdge = 16.0f;     // from the edge of the dock: a drop there takes the whole side
-constexpr float kSideZone = 0.25f;     // of a group's width or height: a drop there splits it
+constexpr float kStep = 8.0f;       // what an arrow moves a splitter by, logical units
+constexpr float kDotSize = 6.0f;    // the mark of unsaved work
+constexpr float kDockEdge = 16.0f;  // from the edge of the dock: a drop there takes the whole side
+constexpr float kSideZone = 0.25f;  // of a group's width or height: a drop there splits it
 constexpr std::string_view kDrag = "dockTab";
 
 // A panel declared by the last build.
@@ -352,8 +352,8 @@ struct Declare {
 };
 
 // Where what is dragged would go, from a point of the dock.
-std::optional<DockTarget> target_at(const DockShown& shown, const DockState& state, const Ui& ui, const std::string& tabScope,
-                     const Rect& dock, const DockMetrics& m, int x, int y) {
+std::optional<DockTarget> target_at(const DockShown& shown, const DockState& state, const Ui& ui,
+                                    const std::string& tabScope, const Rect& dock, const DockMetrics& m, int x, int y) {
     const int edge = px(kDockEdge, m.scale);
     if (x < edge) return DockTarget{0, DockZone::Left};
     if (x >= m.width - edge) return DockTarget{0, DockZone::Right};
@@ -493,7 +493,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         int mine = -1;
         for (std::size_t i = 0; i < state.tabs.size(); ++i) {
             if (!state.tabs[i].front) continue;
-            if (focused >= 0 && state.tabs[i].group == state.tabs[std::size_t(focused)].group) mine = int(fronts.size());
+            if (focused >= 0 && state.tabs[i].group == state.tabs[std::size_t(focused)].group)
+                mine = int(fronts.size());
             fronts.push_back(int(i));
         }
         if (fronts.empty()) continue;
@@ -550,11 +551,16 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
             for (const FieldInput& input : r.input) {
                 if (input.kind != FieldInput::Kind::Key || input.modifiers != 0) continue;
                 const int step = px(kStep, metrics.scale);
-                if (input.key == (row ? UiKey::Left : UiKey::Up)) delta -= step;
-                else if (input.key == (row ? UiKey::Right : UiKey::Down)) delta += step;
-                else if (input.key == UiKey::Home) delta = -(1 << 20);
-                else if (input.key == UiKey::End) delta = 1 << 20;
-                else continue;
+                if (input.key == (row ? UiKey::Left : UiKey::Up))
+                    delta -= step;
+                else if (input.key == (row ? UiKey::Right : UiKey::Down))
+                    delta += step;
+                else if (input.key == UiKey::Home)
+                    delta = -(1 << 20);
+                else if (input.key == UiKey::End)
+                    delta = 1 << 20;
+                else
+                    continue;
                 moved = true;
             }
             if (r.setValue && r.setValue->is_number()) {
@@ -571,8 +577,10 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
             }
         }
     }
-    if (!sizes.empty() && layout.set_sizes(sizes)) shown = solve_dock(layout, panels, metrics);
-    else if (layout.revision() != before) shown = solve_dock(layout, panels, metrics);
+    if (!sizes.empty() && layout.set_sizes(sizes))
+        shown = solve_dock(layout, panels, metrics);
+    else if (layout.revision() != before)
+        shown = solve_dock(layout, panels, metrics);
 
     // ---- The tree -------------------------------------------------------------------------------------------------
     NodeDesc root;
@@ -590,7 +598,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     state.bodies.clear();
     state.tabs.clear();
     state.handles.clear();
-    Declare declare{ui, layout, panels, props, state, out, tabScope, panelScope, handleScope, metrics, layout.revision()};
+    Declare declare{ui,          layout,  panels,           props, state, out, tabScope, panelScope,
+                    handleScope, metrics, layout.revision()};
     if (props.shown && metrics.width > 0 && metrics.height > 0) declare.node(shown);
     ui.expect_size(id, {rect.w, rect.h});
     if (declare.stale) ui.invalidate();
@@ -677,10 +686,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         ContextMenuProps menu;
         menu.target = tabScope + "/" + menuTab->key;
         menu.name = "toolui.dock.panel"_k;
-        menu.items.push_back(menu_entry(ui, "maximize",
-                                        layout.maximized() ? Text("toolui.dock.restore"_k)
-                                                           : Text("toolui.dock.maximize"_k),
-                                        true));
+        menu.items.push_back(menu_entry(
+            ui, "maximize", layout.maximized() ? Text("toolui.dock.restore"_k) : Text("toolui.dock.maximize"_k), true));
         menu.items.push_back(menu_entry(ui, "left", "toolui.dock.moveLeft"_k, moves));
         menu.items.push_back(menu_entry(ui, "right", "toolui.dock.moveRight"_k, moves));
         menu.items.push_back(menu_entry(ui, "top", "toolui.dock.moveUp"_k, moves));
@@ -759,9 +766,8 @@ Json dock_registry(const DockLayout& layout, const PanelRegistry& panels, const 
         } else {
             const DockNode* node = layout.group_of(tab->panel, tab->file);
             if (node && !node->tabs.empty())
-                one["front"] =
-                    node->tabs[std::size_t(std::clamp(node->active, 0, int(node->tabs.size()) - 1))].is(tab->panel,
-                                                                                                      tab->file);
+                one["front"] = node->tabs[std::size_t(std::clamp(node->active, 0, int(node->tabs.size()) - 1))].is(
+                    tab->panel, tab->file);
             if (!tab->file.empty()) one["file"] = tab->file;
             actions.push_back("activate");
             const auto& alone = layout.maximized();
@@ -798,8 +804,7 @@ Result<void> dock_press(DockLayout& layout, const PanelRegistry& panels, std::st
     if (action == "open") {
         if (def->perFile && file.empty())
             return Error{"the panel '" + name + "' is one for each file", "Give the file it is to show."};
-        if (!layout.open(panels, panel, file))
-            return Error{"there is no room for another panel", "Close one first."};
+        if (!layout.open(panels, panel, file)) return Error{"there is no room for another panel", "Close one first."};
         return {};
     }
     if (action != "close" && action != "activate" && action != "maximize" && action != "restore")
