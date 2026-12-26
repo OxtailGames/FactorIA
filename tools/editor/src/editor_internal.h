@@ -1985,7 +1985,7 @@ public:
     // that wants a frame later asks for it (wake_in: the time is kept until it comes, see WakeList).
     bool drawOnDemand_ = true;
     FrameRequest needs_frame();
-    const char* running_job();  // the work on another thread the editor follows now (null = none)
+    const char* running_job();     // the work on another thread the editor follows now (null = none)
     bool draws_on_demand() const;  // the switch (in the autotest: only its own section)
     void keep_animating() { animating_ = true; }
     void wake_in(double seconds, const char* owner = "panel") {
@@ -2018,8 +2018,8 @@ public:
     std::chrono::steady_clock::time_point typedAt_{};  // the last key: the caret stops blinking a while after it
     std::chrono::steady_clock::time_point lastFrameAt_{};
     FrameStep next_frame_step(double dt);  // frame_step() with the wall time since the last frame
-    void note_motion();              // after the engine's frame: what in the picture moves by itself
-    std::uint32_t pathSamples_ = 0;  // the path tracer's samples at the last frame: it goes on while they grow
+    void note_motion();                    // after the engine's frame: what in the picture moves by itself
+    std::uint32_t pathSamples_ = 0;        // the path tracer's samples at the last frame: it goes on while they grow
     DebugView
     viewport_view_shown();  // what the corner label names: the chosen view while editing, else the renderer's own (render.debug_view)
     // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap panel's "Show probes"): the probes of each group as they are now, by entity id

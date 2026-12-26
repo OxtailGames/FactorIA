@@ -1578,9 +1578,10 @@ FrameRequest Editor::needs_frame() {
         }
     }
     // The editor's clock now: time_ is that of the last frame, and the deadlines count from here.
-    const double now = time_ + (lastFrameAt_ == std::chrono::steady_clock::time_point{}
-                                    ? 0.0
-                                    : std::chrono::duration<double>(std::chrono::steady_clock::now() - lastFrameAt_).count());
+    const double now =
+        time_ + (lastFrameAt_ == std::chrono::steady_clock::time_point{}
+                     ? 0.0
+                     : std::chrono::duration<double>(std::chrono::steady_clock::now() - lastFrameAt_).count());
     if (const auto [at, owner] = wakes_.next(); owner) {
         a.wakeIn = std::max(0.0, at - now);
         a.wakeOwner = owner;

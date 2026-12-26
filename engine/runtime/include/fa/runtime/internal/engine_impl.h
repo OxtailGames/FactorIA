@@ -596,7 +596,7 @@ struct Engine::Impl {
     Vec2 design_size() const;  // the renderer's target size (UI anchors are fractions of it); without one the project's
     VisualMeasure
     measure() const;  // text sizes from the renderer, else from the CPU measurer (same fonts, same numbers)
-    void poll_hot_reload(bool force = false);
+    void poll_hot_reload();
     void start_file_watcher();     // after the first poll_hot_reload, whose snapshot it goes on from
     void apply_watched_changes();  // what the watcher found since the last call
     // Reloads what changed: `changed` sorted, `removedTables` the *.table.json files that went away.

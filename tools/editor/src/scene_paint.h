@@ -52,7 +52,7 @@ struct ScenePaintUi {
     std::set<std::string> warmed;  // meshes whose triangles are read already
     bool ready = false;            // every mesh of the scene is
     SurfaceScene occluders;
-    double collectedAt = -1.0;  // on the editor's clock; < 0: collect again
+    double collectedAt = -1.0;    // on the editor's clock; < 0: collect again
     std::uint64_t frameSeen = 0;  // the last frame the viewport gave the brush the mouse
     std::string behind;           // the name of the entity in front of the model under the mouse
     std::optional<PaintPlacement> place;

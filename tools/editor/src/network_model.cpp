@@ -262,9 +262,7 @@ void NetworkFeed::reset() {
     error_.clear();
 }
 
-double NetworkFeed::until_next(double seconds) const {
-    return info_ ? kAnswerPoll : std::max(0.0, next_ - seconds);
-}
+double NetworkFeed::until_next(double seconds) const { return info_ ? kAnswerPoll : std::max(0.0, next_ - seconds); }
 
 void NetworkFeed::tick(double seconds, const Ask& ask, NetworkModel& model) {
     if (!info_) {

@@ -110,7 +110,7 @@ private:
 class NetworkFeed {
 public:
     static constexpr double kEvery = 0.5;
-    static constexpr double kTimeout = 15.0;  // then the call is cancelled and asked again
+    static constexpr double kTimeout = 15.0;    // then the call is cancelled and asked again
     static constexpr double kAnswerPoll = 0.1;  // how soon an answer that is waited for is looked for
 
     // Sends one command without arguments; the call may be done already (this editor's own engine).

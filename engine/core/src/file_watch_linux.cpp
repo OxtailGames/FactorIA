@@ -46,8 +46,9 @@ public:
         stop_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
         if (stop_ >= 0 && watch_tree("")) return true;
         if (!halt_.load())
-            why = errno == ENOSPC ? "the system's limit of watched folders is reached: raise fs.inotify.max_user_watches"
-                                  : std::string("inotify: ") + std::strerror(errno);
+            why = errno == ENOSPC
+                      ? "the system's limit of watched folders is reached: raise fs.inotify.max_user_watches"
+                      : std::string("inotify: ") + std::strerror(errno);
         return false;
     }
 

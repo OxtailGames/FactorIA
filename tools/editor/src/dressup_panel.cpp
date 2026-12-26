@@ -15,7 +15,8 @@ namespace {
 
 const ImVec4 kBad(1, 0.45f, 0.4f, 1);
 
-constexpr double kViewRefreshSeconds = 0.5;  // the kit file is looked at again in a frame this long after, or on a change
+constexpr double kViewRefreshSeconds =
+    0.5;  // the kit file is looked at again in a frame this long after, or on a change
 
 bool ends_with_kit(const std::string& path) {
     constexpr const char* kSuffix = ".kit.json";

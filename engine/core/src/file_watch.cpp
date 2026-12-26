@@ -285,8 +285,8 @@ private:
         if (found == batch.listings.end()) {
             std::set<std::string> names;
             std::error_code ec;
-            for (stdfs::directory_iterator it(fs::os_path(host(dir)), ec);
-                 !ec && it != stdfs::directory_iterator(); it.increment(ec))
+            for (stdfs::directory_iterator it(fs::os_path(host(dir)), ec); !ec && it != stdfs::directory_iterator();
+                 it.increment(ec))
                 names.insert(fs::path_to_utf8(it->path().filename()));
             if (ec) return true;  // cannot tell: looked at as usual
             found = batch.listings.emplace(dir, std::move(names)).first;
@@ -394,8 +394,8 @@ private:
             std::string why;
             std::unique_ptr<watch::Notifier> n = open_notifier(why);
             tried = Clock::now();
-            retryAfter = std::clamp(20.0 * seconds_between(began, tried), o_.retrySeconds,
-                                    std::max(o_.retrySeconds, 60.0));
+            retryAfter =
+                std::clamp(20.0 * seconds_between(began, tried), o_.retrySeconds, std::max(o_.retrySeconds, 60.0));
             if (n) {
                 set_notifier(std::move(n));
                 return true;
@@ -472,7 +472,8 @@ private:
                 if (mayNotify) step = std::min(step, std::max(0.0, retryAfter - seconds_between(tried, Clock::now())));
                 {
                     std::unique_lock<std::mutex> lock(sleepMutex_);
-                    if (sleep_.wait_for(lock, std::chrono::duration<double>(step), [this] { return stopping(); })) break;
+                    if (sleep_.wait_for(lock, std::chrono::duration<double>(step), [this] { return stopping(); }))
+                        break;
                 }
                 // Notifications that came back miss what happened before them: one walk now covers it.
                 const bool back = mayNotify && seconds_between(tried, Clock::now()) >= retryAfter && try_notifier();

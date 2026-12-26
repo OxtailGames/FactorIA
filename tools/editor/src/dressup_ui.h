@@ -17,7 +17,7 @@ struct DressupUi {
     DressupView view;
     std::shared_ptr<const KitDoc> kit;  // the kit `view` was made from (null when it did not load)
     bool viewValid = false;
-    std::string viewKey;          // the entity and the component values `view` is for
+    std::string viewKey;     // the entity and the component values `view` is for
     double viewAt = -100.0;  // files_due: when the kit file was last looked at
     std::uint64_t viewSeen = 0;
     std::string entity;  // the entity the window showed last (`view` is of it when it has a CharacterAppearance)

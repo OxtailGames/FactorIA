@@ -145,7 +145,7 @@ struct ImageUi {
     std::string noGenerate, noInpaint;                // why each action is off ("" = a provider is ready)
     int layersBefore = 0;                             // autotest bookkeeping
     std::size_t providerUndo = 0;                     // autotest bookkeeping
-    double providerAt = -100.0;  // files_due (a negative time: ask again in the next frame)
+    double providerAt = -100.0;                       // files_due (a negative time: ask again in the next frame)
     std::uint64_t providerSeen = 0;
 
     // ---- the light preview (a normal-map layer lighting the picture; nothing is saved)
