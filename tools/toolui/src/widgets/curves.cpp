@@ -147,12 +147,12 @@ public:
     }
     float min_size(std::size_t) const override { return kKeyHit; }
     bool movable(std::size_t i) const override { return lines[items[i].curve].info.editable; }
+    bool draws_over() const override { return true; }
+    bool quiet(std::size_t i) const override { return lines[items[i].curve].dense; }
 
     void draw(std::size_t i, CanvasPainter& painter, const CanvasItemState& state) const override {
         const Item& item = items[i];
         const Line& line = lines[item.curve];
-        const bool marked = state.selected || state.hot || state.cursor || state.moving;
-        if (line.dense && !marked) return;
         const Vec2 at = painter.transform().to_px(CanvasPoint{item.point.t, item.point.value});
         const float unit = painter.scale();
         const Color color =
@@ -482,6 +482,7 @@ public:
         for (const std::string& k : selection->keys)
             if (const auto it = byName.find(k); it != byName.end())
                 picked_.push_back(it->second), bits_[it->second] = 1;
+        ui->note_work(selection->keys.size());
         pickedSelection_ = selectionVersion_;
         pickedRead_ = revision_;
         stale_ = false;
@@ -519,6 +520,7 @@ public:
     const Summary& summary() {
         picked();
         if (!summed_ || summedKeys_ != generation_) {
+            ui->note_work(picked_.size());
             summary_ = summarize(picked_);
             summed_ = true;
             summedKeys_ = generation_;
@@ -1394,6 +1396,7 @@ CurveEditorResult curve_editor(Ui& ui, std::string_view key, const CurveEditorPr
     canvas.model = &curves;
     canvas.view = &view;
     canvas.selection = &selection;
+    canvas.selectionRevision = props.selectionRevision;
     canvas.axes = CanvasAxes::Both;
     canvas.limits = CurveCanvas::zoom_limits();
     canvas.yUp = true;

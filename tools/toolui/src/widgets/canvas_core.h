@@ -47,6 +47,7 @@ private:
     std::vector<std::uint32_t> slot_;   // of item i in leaves_, made at the first set()
     std::vector<std::uint32_t> dirty_;  // the groups of the first level that a set() touched
     std::vector<std::uint8_t> marked_;  // which those are
+    mutable std::vector<std::uint64_t> bits_;  // of a query that found many: which
     mutable std::size_t looked_ = 0;
 };
 

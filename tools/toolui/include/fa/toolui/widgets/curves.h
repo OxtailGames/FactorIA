@@ -99,6 +99,9 @@ struct CurveEditorProps {
     // touched shows all the keys at first.
     CanvasView* view = nullptr;
     Selection* selection = nullptr;  // of curve_key_name(); null: the widget keeps it
+    // Another value whenever the host changed selection->keys (CanvasViewProps::selectionRevision). 0: they are
+    // compared at every build, which with tens of thousands of keys selected is worth saving.
+    std::uint64_t selectionRevision = 0;
     double fps = 0.0;                // over 0: moved keys land on frames of this many a second (Alt: not)
     bool snapValues = false;         // and on the lines of the grid of values (Alt: not)
     std::optional<double> playhead;  // a line at this time

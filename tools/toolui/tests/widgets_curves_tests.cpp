@@ -233,7 +233,8 @@ struct Bench {
     }
     // Every path of the picture, as points in canvas units.
     std::vector<std::vector<CanvasPoint>> paths(const Color& color) {
-        const Canvas& picture = *stage->at("c/view").canvas;
+        // The curves are in the picture under the one of the pointer and the handles.
+        const Canvas& picture = *stage->at("c/view").canvas->below;
         const CanvasTransform t = transform();
         std::vector<std::vector<CanvasPoint>> out;
         for (const CanvasOp& op : picture.ops) {
@@ -605,9 +606,12 @@ TEST_CASE("curves: values that make no sense draw something sensible and report 
     CHECK(std::isfinite(b.view.y));
     CHECK(b.view.zoomX > 0.0);
     CHECK(b.view.zoomY > 0.0);
-    for (const CanvasOp& op : s.at("c/view").canvas->ops)
-        for (const Vec2& p : op.p) CHECK(std::isfinite(p.x + p.y));
-    for (const Vec2& p : s.at("c/view").canvas->points) CHECK(std::isfinite(p.x + p.y));
+    for (const Canvas* layer : {s.at("c/view").canvas.get(), s.at("c/view").canvas->below.get()}) {
+        REQUIRE(layer);
+        for (const CanvasOp& op : layer->ops)
+            for (const Vec2& p : op.p) CHECK(std::isfinite(p.x + p.y));
+        for (const Vec2& p : layer->points) CHECK(std::isfinite(p.x + p.y));
+    }
     s.focus("c/view");
     s.press(UiKey::A, s.mod());
     s.press(UiKey::Right);
@@ -665,7 +669,7 @@ TEST_CASE("curves: the cost follows what is on screen, and a still editor asks f
     CHECK(cost(a) == cost(z));
     CHECK(still(a));
     CHECK(still(z));
-    CHECK(z.at("c/view").canvas->points.size() == a.at("c/view").canvas->points.size());
+    CHECK(z.at("c/view").canvas->below->points.size() == a.at("c/view").canvas->below->points.size());
 }
 
 // A drag held over several builds, to change the model under it.
@@ -950,7 +954,7 @@ TEST_CASE("curves: far into a curve the lines are cut to what is seen, not bent"
     const double zoom = 1.0e6;
     b.view = {5.0 - 200.0 / zoom, 0.5 - 150.0 / zoom, zoom, zoom};
     Stage& s = b.start();
-    const Canvas& picture = *s.at("c/view").canvas;
+    const Canvas& picture = *s.at("c/view").canvas->below;
     const Rect r = s.at("c/view").rect;
     Color color = s.ui.theme().syntax[1];
     color.a = static_cast<decltype(color.a)>(float(color.a) * 0.9f);
@@ -1134,12 +1138,14 @@ TEST_CASE("curves: what 100,000 keys cost" * doctest::skip()) {
     CanvasView view;
     Selection selection;
     CurveEditorResult last;
+    std::uint64_t revision = 1;  // of the selection, when this host changes it
     Stage s([&](Ui& ui) {
         CurveEditorProps props;
         props.name = literal_text("Curves");
         props.model = &model;
         props.view = &view;
         props.selection = &selection;
+        props.selectionRevision = revision;
         props.layout.width = 760;
         props.layout.height = 560;
         last = curve_editor(ui, "c", props);
@@ -1209,6 +1215,7 @@ TEST_CASE("curves: what 100,000 keys cost" * doctest::skip()) {
     view = all;
     frame();
     selection.select("c50:500");
+    ++revision;
     frame();
     pointer("one selected, pointer moving");
     const auto key_px = [&](std::size_t c, std::uint32_t id) {
@@ -1283,7 +1290,7 @@ TEST_CASE("curves: selected keys closer than their marks share them") {
     s.press(UiKey::A, s.mod());
     s.frame();
     REQUIRE(b.selection.keys.size() == 5000);
-    const Canvas& picture = *s.at("c/view").canvas;
+    const Canvas& picture = *s.at("c/view").canvas->below;
     const Color selected = s.ui.theme().color(ColorRole::Selected);
     const auto marks = std::count_if(picture.ops.begin(), picture.ops.end(), [&](const CanvasOp& op) {
         return op.kind == CanvasOp::Kind::Dot && op.color == selected;

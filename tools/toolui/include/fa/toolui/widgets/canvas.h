@@ -228,6 +228,13 @@ public:
     virtual bool hit(std::size_t i, CanvasPoint at, double tolerance) const;
     // Draws one that can be seen. As shipped: a box with its name.
     virtual void draw(std::size_t i, CanvasPainter& painter, const CanvasItemState& state) const;
+    // True when an item drawn a second time, over the others, looks as it should under the pointer and at the cursor:
+    // the canvas then keeps the picture of the items while the pointer goes from one to another, and draws only that
+    // one, over it (under the overlay and the rulers). False: a change of either makes the whole picture again.
+    virtual bool draws_over() const { return false; }
+    // True for an item that draws nothing unless it is selected, moving, under the pointer or at the cursor: it is not
+    // asked to draw otherwise. Asked for every item that can be seen, after the underlay.
+    virtual bool quiet(std::size_t) const { return false; }
 };
 
 // Which parts of a model moved alone, for moves() and moved_since(). It is no longer than what reading everything again
@@ -314,6 +321,10 @@ struct CanvasViewProps {
     const CanvasModel* model = nullptr;
     CanvasView* view = nullptr;      // null: the canvas keeps it
     Selection* selection = nullptr;  // null: the canvas keeps it
+    // Like the model's revision(), of selection->keys: another value whenever the host changed them. What the canvas
+    // changes itself it knows. 0: the keys are compared with the last ones at every build, which costs as many as are
+    // selected.
+    std::uint64_t selectionRevision = 0;
     CanvasAxes axes = CanvasAxes::Locked;
     CanvasLimits limits;
     bool yUp = false;        // values grow upwards (curves)

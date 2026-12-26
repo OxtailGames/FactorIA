@@ -2,6 +2,7 @@
 #include "canvas_core.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -549,15 +550,36 @@ void BoxIndex::query(const CanvasRect& area, std::vector<std::uint32_t>& out) co
         to = std::min(to, boxes.size());
         for (std::size_t k = from; k < to; ++k) {
             ++looked_;
-            if (!boxes[k].overlaps(area)) continue;
-            if (level == 0)
+            const CanvasRect& box = boxes[k];
+            if (!box.overlaps(area)) continue;
+            if (level == 0) {
                 out.push_back(order_[k]);
-            else
+            } else if (box.x >= area.x && box.y >= area.y && box.right() <= area.right() &&
+                       box.bottom() <= area.bottom()) {
+                // All of it is inside: what it holds need not be looked at.
+                std::size_t each = 1;  // the leaves under one box of this level
+                for (std::size_t l = 0; l < level; ++l) each *= kGroup;
+                const auto first = order_.begin() + std::ptrdiff_t(std::min(order_.size(), k * each));
+                const auto last = order_.begin() + std::ptrdiff_t(std::min(order_.size(), (k + 1) * each));
+                out.insert(out.end(), first, last);
+            } else {
                 self(self, level - 1, k * kGroup, k * kGroup + kGroup);
+            }
         }
     };
     visit(visit, levels_.size(), 0, kGroup);
-    std::sort(out.begin() + std::ptrdiff_t(before), out.end());
+    const std::size_t found = out.size() - before;
+    // A few are sorted; many are marked and read back in their order, which is one pass.
+    if (found < order_.size() / 32) {
+        std::sort(out.begin() + std::ptrdiff_t(before), out.end());
+        return;
+    }
+    bits_.assign((order_.size() + 63) / 64, 0);
+    for (std::size_t k = before; k < out.size(); ++k) bits_[out[k] / 64] |= std::uint64_t(1) << (out[k] % 64);
+    std::size_t at = before;
+    for (std::size_t w = 0; w < bits_.size(); ++w)
+        for (std::uint64_t word = bits_[w]; word != 0; word &= word - 1)
+            out[at++] = std::uint32_t(w * 64 + std::size_t(std::countr_zero(word)));
 }
 
 // ---- Navigation ------------------------------------------------------------------------------------------------------
