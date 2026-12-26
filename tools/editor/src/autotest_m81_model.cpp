@@ -736,8 +736,7 @@ void Editor::at_section_M6(AtScript& at) {
     });
     step(4, [this] { pendingFocus_ = "Model paint"; });
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Model paint");
-        at_check(w != nullptr, "Panels > Model paint opens its window");
+        at_check(at_panel_rect("Model paint").has_value(), "Panels > Model paint opens its panel");
     });
     wait_until(scene_ready, 4);
     step(2, [this, on_screen] {

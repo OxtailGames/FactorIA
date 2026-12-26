@@ -58,6 +58,9 @@ public:
     virtual std::string covering(const PanelWidget& widget, Vec2 at) const = 0;  // what covers it there, ""
     virtual void scroll_to(const std::string& name) = 0;  // the next builds scroll it into view; "" stops
     virtual bool has_keyboard(const PanelWidget& widget) const = 0;
+    // What a panel's text field holds while it has the keyboard: the only time the panel tells. Nothing otherwise, and
+    // nothing of a password field.
+    virtual std::optional<std::string> keyboard_text(const PanelWidget& widget) const = 0;
     // Input, as the window's own events.
     virtual void pointer(AgentPointer type, Vec2 at, bool secondary) = 0;
     virtual void key(AgentKey key) = 0;

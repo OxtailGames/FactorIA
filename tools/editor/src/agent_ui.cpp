@@ -116,6 +116,13 @@ void paint_over(Image& img, const Rect& r) {
         }
 }
 
+// The beginning of a field's text, never half a character, and always UTF-8 (a file may have filled the field).
+std::string shown_text(const std::string& text) {
+    std::size_t end = std::min(text.size(), kMaxTyped);
+    while (end < text.size() && end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+    return valid_utf8(text.substr(0, end));
+}
+
 bool sends_a_message(std::string_view name) { return name == "ai:input" || name == "ask:field"; }
 
 // Why a node of the toolkit is only the person's, nullptr: anybody's. `alias`: the older name it answers to, or "".
@@ -431,6 +438,9 @@ Json AgentUi::list(const Json& args) const {
                                   {"shown", widget.shown}});
             if (host_.secret_widget(widget)) entry["secret"] = true;
             if (host_.has_keyboard(widget)) entry["focused"] = true;
+            if (!host_.secret_widget(widget))
+                if (const std::optional<std::string> text = host_.keyboard_text(widget))
+                    entry["value"] = shown_text(*text);
             if (const char* person = agent_needs_person(legacy)) entry["needsPerson"] = person;
         }
         out.push_back(std::move(entry));
@@ -703,9 +713,13 @@ bool AgentUi::advance_wait(Job& job, double now) {
         if (target->widget) {
             shown = target->widget->shown;
             enabled = target->widget->enabled;
-            if (state == "value") {
-                fail(job, "invalid_argument", job.command + ", '" + id + "': a panel's widget has no value to read",
-                     "Wait for it to be \"present\", \"shown\" or \"enabled\", or read the scene with its commands.");
+            if (!host_.secret_widget(*target->widget))
+                if (const std::optional<std::string> text = host_.keyboard_text(*target->widget)) value = shown_text(*text);
+            if (state == "value" && value.is_null()) {
+                fail(job, "invalid_argument",
+                     job.command + ", '" + id.substr(0, 256) + "': this panel's widget tells no value now",
+                     "Only a text field with the keyboard does. Wait for \"present\", \"shown\" or \"enabled\", or "
+                     "read what it edits with that thing's commands.");
                 return true;
             }
         } else if (const Json node = toolui::registry_find(*ui, target->nodeId); !node.is_null()) {

@@ -143,8 +143,7 @@ void Editor::at_section_SP(AtScript& at) {
         });
         step(4, [this] { pendingFocus_ = "Spline tool"; });
         step(3, [this] {
-            ImGuiWindow* w = ImGui::FindWindowByName("Spline tool");
-            at_check(w != nullptr, "the Spline tool window exists");
+            at_check(at_panel_rect("Spline tool").has_value(), "the Spline tool panel is on screen");
         });
         step(3, [this, id, twoD] {
             at_check(spline_tool_active(), "the tool is on: the panel is open and a Spline is selected");

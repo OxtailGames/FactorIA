@@ -527,11 +527,11 @@ void Editor::at_section_B2(AtScript& at) {
 
         // ---- move a key, undo it
         // On a small window the dopesheet rows scroll: bring the Position track's keys into the visible part first.
-        auto rows_point = [] {  // the visible bottom of the Animation window
-            const ImGuiWindow* w = ImGui::FindWindowByName("Animation");
+        auto rows_point = [this] {  // the visible bottom of the Animation panel
+            const std::optional<Rect> w = at_panel_rect("Animation");
             if (!w) return Vec2{500, 500};
-            const float bottom = std::min(w->Pos.y + w->Size.y, ImGui::GetIO().DisplaySize.y - 24.0f);
-            return Vec2{w->Pos.x + w->Size.x * 0.5f, bottom - 12.0f};
+            const float bottom = std::min(w->y + w->h, ImGui::GetIO().DisplaySize.y - 24.0f);
+            return Vec2{w->x + w->w * 0.5f, bottom - 12.0f};
         };
         scroll_until_at([position_track] { return "anim:key:" + std::to_string(position_track()) + ":600"; }, -6,
                         rows_point, 100000, -1e9f);

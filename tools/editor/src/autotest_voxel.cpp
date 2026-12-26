@@ -97,8 +97,7 @@ void Editor::at_section_V1(AtScript& at) {
     });
     step(4, [this] { pendingFocus_ = "Voxel"; });
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Voxel");
-        at_check(w != nullptr && w->Active, "the Voxel window is drawn");
+        at_check(at_panel_rect("Voxel").has_value(), "the Voxel panel is drawn");
         at_check(voxel_.doc != nullptr && voxel_.doc->size.x == 4, "the panel holds the 4 x 4 x 4 document");
         at_check(!voxel_tool_active(),
                  "the tool is off until a mode is picked: the viewport selects entities as usual");

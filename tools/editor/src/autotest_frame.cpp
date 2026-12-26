@@ -24,6 +24,10 @@ void Editor::at_section_FR(AtScript& at) {
             inject_key(SAPP_EVENTTYPE_KEY_DOWN, code);
             inject_key(SAPP_EVENTTYPE_KEY_UP, code);
             atMods_ = 0;
+            // ...and the modifier's own release, as a keyboard sends it: what the toolkit takes afterwards never
+            // reaches the panels' side, which would go on believing it is held, and drawing.
+            if (mods == SAPP_MODIFIER_SUPER) inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_SUPER);
+            if (mods == SAPP_MODIFIER_CTRL) inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_CONTROL);
         });
     };
     auto type = [this, &step](const std::string& text) {
@@ -178,6 +182,31 @@ void Editor::at_section_FR(AtScript& at) {
         FA_INFO("autotest", "field and menus closed, 2 s: {} frames", drawn);
         at_check(drawn <= 10, "the window draws next to nothing once the field and the menus are closed (" +
                                   std::to_string(drawn) + " frames in 2 s)");
+    });
+
+    // The theme and the scale are the person's: they are written to the person's own file (the autotest's folder) and
+    // a change of project keeps them.
+    step(4, [this] {
+        interface_.theme = ThemeChoice::Light;
+        interface_.scale = 1.25;
+        apply_interface();
+    });
+    step(2, [this] {
+        const std::filesystem::path file = person_settings_file();
+        const Result<std::string> text = fs::read_text(fs::path_to_utf8(file));
+        const Json saved = text.ok() ? parse_json_lenient(*text) : Json();
+        at_check(file.filename() == kPersonSettingsFile && file.parent_path().filename() == "autotest-user",
+                 "the person's interface settings go to the autotest's own user folder");
+        at_check(at_support::json_at(saved, "/theme") == "light" && at_support::json_at(saved, "/uiScale") == 1.25,
+                 "...with the theme and the scale just chosen");
+        drop_shell();  // what a change of project does with the frame
+    });
+    step(6, [this] {
+        at_check(shell_ && interface_.theme == ThemeChoice::Light && interface_.scale == 1.25,
+                 "a change of project keeps the theme and the scale");
+        interface_.theme = ThemeChoice::Dark;
+        interface_.scale = 1.0;
+        apply_interface();
     });
 }
 

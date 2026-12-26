@@ -192,6 +192,17 @@ bool Editor::at_visible(const std::string& name) const {
     return it != atWidgetFrame_.end() && it->second + 1 >= uiFrame_;
 }
 
+std::optional<Rect> Editor::at_panel_rect(std::string_view window) const {
+    const std::size_t i = shell_window_index(window);
+    if (!shell_ || i >= kShellPanels) return std::nullopt;
+    return shell_->panel_rect(shell_panels()[i].id);
+}
+
+float Editor::at_panel_width(std::string_view window) const {
+    const std::optional<Rect> at = at_panel_rect(window);
+    return at ? at->w : 0.0f;
+}
+
 Vec2 Editor::at_widget(const std::string& name) {
     // A widget that was submitted but is scrolled out of its window still has a centre, and that centre is over whatever is
     // there instead (a toolbar button...): such a click is refused, and aimed at nothing.

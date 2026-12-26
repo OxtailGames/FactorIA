@@ -692,8 +692,8 @@ void Editor::at_section_U(AtScript& at) {
                 return 0;
             };
             if (const std::uint32_t column = column_of(layout.root()))
-                layout.set_sizes({{column, panel_width("Hierarchy") + 200.0f}});
-            atLayoutWidth_ = panel_width("Hierarchy");
+                layout.set_sizes({{column, at_panel_width("Hierarchy") + 200.0f}});
+            atLayoutWidth_ = at_panel_width("Hierarchy");
             showFeedback_ = false;  // a panel closed with its X, and one opened from the Panels button
             showAudio_ = true;
         });
@@ -702,10 +702,10 @@ void Editor::at_section_U(AtScript& at) {
             at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "the test moved Project next to the Hierarchy");
             // (Project is the tab in front of that group now: a window behind another tab is not laid out.)
-            at_check(panel_width("Project") > atLayoutWidth_ + 100, "the test made the right column wider (" +
+            at_check(at_panel_width("Project") > atLayoutWidth_ + 100, "the test made the right column wider (" +
                                                                         std::to_string(atLayoutWidth_) + " -> " +
-                                                                        std::to_string(panel_width("Project")) + ")");
-            atLayoutWidth_ = panel_width("Project");
+                                                                        std::to_string(at_panel_width("Project")) + ")");
+            atLayoutWidth_ = at_panel_width("Project");
         });
         step(2, [reopen_wait] { reopen_wait(false); });
         auto check_changed_layout = [this, group](const std::string& when) {
@@ -717,8 +717,8 @@ void Editor::at_section_U(AtScript& at) {
                      "Console is still in a group of its own " + when);
             at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "Project is still next to the Hierarchy " + when);
-            at_check(std::fabs(panel_width("Project") - atLayoutWidth_) < 6,
-                     "the right column keeps its width " + when + " (" + std::to_string(panel_width("Project")) +
+            at_check(std::fabs(at_panel_width("Project") - atLayoutWidth_) < 6,
+                     "the right column keeps its width " + when + " (" + std::to_string(at_panel_width("Project")) +
                          " vs " + std::to_string(atLayoutWidth_) + ")");
         };
         step(2, [check_changed_layout] { check_changed_layout("after the project is opened again"); });
@@ -786,11 +786,9 @@ void Editor::at_section_U(AtScript& at) {
 
         // The viewport keeps its picture: a pointer over a panel draws no scene, a change of the world does.
         auto over_hierarchy = [this](float down) {
-            const ImGuiWindow* window = ImGui::FindWindowByName("Hierarchy");
-            at_check(window != nullptr, "the Hierarchy panel is there to move the pointer over");
-            if (window)
-                inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE,
-                             Vec2{window->Pos.x + window->Size.x * 0.5f, window->Pos.y + down});
+            const std::optional<Rect> panel = at_panel_rect("Hierarchy");
+            at_check(panel.has_value(), "the Hierarchy panel is there to move the pointer over");
+            if (panel) inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{panel->x + panel->w * 0.5f, panel->y + down});
         };
         step(2, [over_hierarchy] { over_hierarchy(60.0f); });
         wait_until([] {

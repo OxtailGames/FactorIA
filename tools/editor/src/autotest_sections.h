@@ -119,6 +119,7 @@ inline constexpr AutotestSection kAutotestSections[] = {
     {"TB", "Time bar: the game played in the editor is taken back by dragging, by F8 and by a named moment, renamed and forgotten, Play goes on from there, and the preference turns it off"},
     {"DR", "Draw on demand: a still editor draws almost nothing, a command queued from another thread runs at once, a running game draws"},
     {"FR", "The frame: the Panels button opens a panel by name and closes it from its row, the View button switches Show colliders, the field at the bottom (Cmd/Ctrl+K and a click) selects an object, asks the AI Assistant without sending and Escape gives the keys back, and the interface settings hide and show the names of the buttons"},
+    {"AU", "An agent's hands: editor.ui.* alone, from another thread, opens a panel by name, fills its field and reads it back, takes its picture, is told the name it meant, and a wait on a still window draws next to nothing"},
 };
 // clang-format on
 

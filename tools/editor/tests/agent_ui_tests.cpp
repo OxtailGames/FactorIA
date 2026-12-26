@@ -80,6 +80,12 @@ struct FakeHost final : AgentHost {
     void scroll_to(const std::string& name) override { scrollTo = name; }
     bool has_keyboard(const PanelWidget& w) const override { return keyboard != 0 && keyboard == w.item; }
 
+    std::optional<std::string> keyboard_text(const PanelWidget& w) const override {
+        for (const Legacy& l : panels)
+            if (l.item == w.item && has_keyboard(w)) return l.text;
+        return std::nullopt;
+    }
+
     void pointer(AgentPointer type, Vec2 to, bool secondary) override {
         at = to;
         const auto button = secondary ? toolui::PointerButton::Secondary : toolui::PointerButton::Primary;
@@ -420,6 +426,10 @@ TEST_CASE("editor.ui.type: the field takes the keyboard and then the characters"
     CHECK(e.host.panels[0].text == "was more");
     e.ok("editor.ui.type", {{"id", "insp:name"}, {"text", "new\n"}, {"clear", true}});
     CHECK(e.host.panels[0].text == "new<enter>");
+    // A panel's field tells what it holds while it has the keyboard.
+    CHECK(e.ok("editor.ui.list", {{"id", "insp:name"}})["items"][0].value("value", "") == "new<enter>");
+    e.ok("editor.ui.wait", {{"id", "insp:name"}, {"state", "value"}, {"value", "new<enter>"}});
+    CHECK_FALSE(e.ok("editor.ui.list", {{"id", "insp:button"}})["items"][0].contains("value"));
 
     CHECK(has(e.refused("editor.ui.type", {{"id", "aiset:key:x"}, {"text", "k"}}), "needs_person"));
     CHECK(has(e.refused("editor.ui.type", {{"id", "editor/pw"}, {"text", "k"}}), "needs_person"));

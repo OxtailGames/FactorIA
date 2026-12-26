@@ -108,6 +108,13 @@ struct Editor::AgentSide final : AgentHost {
         return g.ActiveIdWindow && g.ActiveIdWindow->RootWindow->ID == widget.window;
     }
 
+    std::optional<std::string> keyboard_text(const PanelWidget& widget) const override {
+        if (!has_keyboard(widget)) return std::nullopt;
+        const ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetCurrentContext()->ActiveId);
+        if (!state || (state->Flags & ImGuiInputTextFlags_Password)) return std::nullopt;
+        return std::string(state->TextA.Data, std::size_t(state->TextLen));
+    }
+
     void pointer(AgentPointer type, Vec2 at, bool secondary) override {
         const sapp_event_type event = type == AgentPointer::Move   ? SAPP_EVENTTYPE_MOUSE_MOVE
                                       : type == AgentPointer::Down ? SAPP_EVENTTYPE_MOUSE_DOWN

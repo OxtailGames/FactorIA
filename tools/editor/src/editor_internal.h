@@ -2929,6 +2929,10 @@ public:
     void at_track_at(const std::string& name, Vec2 centre,
                      bool enabled = true);    // a point inside the last item (a part of it)
     Vec2 at_widget(const std::string& name);  // centre of a widget drawn in the last frames (fails the test otherwise)
+    // Where the dock put a panel, by the name of its window: what a section asks instead of ImGui's windows. Nothing:
+    // it is closed, behind another tab or out of sight.
+    std::optional<Rect> at_panel_rect(std::string_view window) const;
+    float at_panel_width(std::string_view window) const;  // 0: not on screen
     bool at_visible(const std::string& name) const;  // was the widget submitted in the last frame?
     bool at_enabled(const std::string& name) const;  // ... and not disabled (a button that cannot be pressed yet)?
     bool
@@ -2965,6 +2969,7 @@ public:
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
     void at_section_DR(AtScript& at);  // autotest_draw_on_demand.cpp: drawing only when needed
     void at_section_FR(AtScript& at);  // autotest_frame.cpp: Panels, View, the field at the bottom, the settings
+    void at_section_AU(AtScript& at);  // autotest_agent.cpp: an agent through editor.ui.* alone
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);

@@ -363,8 +363,7 @@ void Editor::at_section_J3(AtScript& at) {
     step(6, [this] {
         anim_.recording = true;
         anim_set_playhead(0.5);
-        ImGui::SetWindowCollapsed("Animation", true);  // an earlier section may leave it floating over the view
-        focus_window("###Viewport");
+        focus_window("###Viewport");  // an earlier section may leave the Animation panel in front of it
     });
     step(3, [this] {  // a step on the redo list, which the recorded write clears and Esc gives back
         std::string err;
@@ -394,7 +393,6 @@ void Editor::at_section_J3(AtScript& at) {
                  "...with no undo step, the redo list and a clean scene");
         at_check(joint_of("j3_door").upperLimit == 45.0f, "...and the limit on screen is the scene's again");
         anim_.recording = false;
-        ImGui::SetWindowCollapsed("Animation", false);
         showAnimation_ = false;
     });
 

@@ -193,8 +193,7 @@ void Editor::at_section_TM(AtScript& at) {
     });
     step(4, [this] { pendingFocus_ = "Tilemap tool"; });
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Tilemap tool");
-        at_check(w != nullptr, "the Tilemap tool window exists");
+        at_check(at_panel_rect("Tilemap tool").has_value(), "the Tilemap tool panel is on screen");
     });
     step(3, [this] {
         at_check(at_visible("tilemap:mode:brush") && at_visible("tilemap:mode:line") &&

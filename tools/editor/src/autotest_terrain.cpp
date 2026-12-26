@@ -146,8 +146,7 @@ void Editor::at_section_T3(AtScript& at) {
     });
     step(4, [this] { pendingFocus_ = "Terrain tool"; });
     step(3, [this] {
-        ImGuiWindow* w = ImGui::FindWindowByName("Terrain tool");
-        at_check(w != nullptr, "the Terrain tool window exists");
+        at_check(at_panel_rect("Terrain tool").has_value(), "the Terrain tool panel is on screen");
     });
     step(2, [this, heights] {
         at_check(heights() != nullptr, "the terrain's heights are loaded");
