@@ -40,7 +40,10 @@ const RtCustomMaterials::Twin& RtCustomMaterials::twin_of(MaterialAsset& materia
     };
     const Result<Json> read = assets.rt_material_twin(material.path);
     if (!read.ok()) {
-        warn(read.error().message + (read.error().hint.empty() ? "" : " Hint: " + read.error().hint));
+        // A compile error's text already ends with its hint.
+        const std::string& hint = read.error().hint;
+        const bool said = hint.empty() || read.error().message.find(hint) != std::string::npos;
+        warn(read.error().message + (said ? "" : " Hint: " + hint));
         return t;
     }
     const Json& twin = *read;

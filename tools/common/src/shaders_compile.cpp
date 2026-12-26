@@ -142,6 +142,7 @@ struct MapContext {
     const std::string& snippet;   // normalized
     const std::string& stripped;  // comment-blanked snippet
     const std::string& projectDir;
+    bool rtSurface = false;  // the compute shader of surface() at a ray hit
 };
 
 bool word_at(const std::string& s, std::size_t pos, const std::string& word) {
@@ -668,7 +669,14 @@ std::string hint_for(const std::string& message, const std::string& token, const
                        ctx.material.path + " (e.g. \"" + t.name + "Map\"), or do not use `" + t.name +
                        "` in vertex() or in helpers.";
     if (message.find("no such field in structure") != std::string::npos) return field_hint(token, source, ctx);
-    if (message.find("undeclared identifier") != std::string::npos) return undeclared_hint(token, ctx, line, false);
+    if (message.find("undeclared identifier") != std::string::npos) {
+        if (ctx.rtSurface && token.rfind("gl_", 0) == 0)
+            return "`" + token +
+                   "` does not exist at a ray hit, where surface() runs in a compute shader: the material keeps its "
+                   "constants in reflections and per-pixel GI. Use what SurfaceInput gives (docs/SHADERS.md, "
+                   "\"surface() at a ray hit\").";
+        return undeclared_hint(token, ctx, line, false);
+    }
     if (message.find("no matching overloaded function found") != std::string::npos && token.rfind("texture", 0) == 0) {
         // texture(waves, uv) on a separate texture.
         for (const MaterialTexture& t : ctx.material.textures) {
@@ -1426,7 +1434,7 @@ Result<ShaderCompileResult> compile_material(const std::string& projectDir, cons
                           "Run it by hand on the generated top file to see where it hangs.");
 
     if (ran->exitCode != 0) {
-        MapContext ctx{res.material, res.generated, snippet, stripped, projectDir};
+        MapContext ctx{res.material, res.generated, snippet, stripped, projectDir, options.rtSurface};
         res.errors = map_diagnostics(parse_diagnostics(ran->stderrText + "\n" + ran->stdoutText), ctx);
         if (res.errors.empty()) {
             ShaderIssue i;
