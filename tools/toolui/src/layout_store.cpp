@@ -18,12 +18,11 @@ constexpr int kMaxCoordinate = 1 << 24;
 
 // The ImGui editor's saved panels, by the bit of its mask (tools/editor, Editor::panels_mask).
 constexpr const char* kImguiPanels[] = {
-    "viewport",    "hierarchy", "inspector",     "console",      "project",     "ai",       "feedback",
-    "audio",       "profiler",  "animation",     "boneTools",    "image",       "vector",   "sound",
-    "music",       "modeler",   "particle",      "levelGen",     "postFx",      "graph",    "sceneSettings",
-    "lightmap",    "terrainTool", "cells",       "foliageTool",  "graphics",    "timeline", "modelCompare",
-    "tilemapTool", "dialogue",  "table",         "dressup",      "splineTool",  "worldMap", "voxel",
-    "level",       "scenePaint", "softTool",     "devices",      "vehicle"};
+    "viewport",    "hierarchy", "inspector", "console",      "project",       "ai",       "feedback",    "audio",
+    "profiler",    "animation", "boneTools", "image",        "vector",        "sound",    "music",       "modeler",
+    "particle",    "levelGen",  "postFx",    "graph",        "sceneSettings", "lightmap", "terrainTool", "cells",
+    "foliageTool", "graphics",  "timeline",  "modelCompare", "tilemapTool",   "dialogue", "table",       "dressup",
+    "splineTool",  "worldMap",  "voxel",     "level",        "scenePaint",    "softTool", "devices",     "vehicle"};
 
 double rounded(double v) { return std::round(v * 1e4) / 1e4; }
 
@@ -339,14 +338,13 @@ void LayoutStore::start_write() {
     written_ = stamp();
     firstChange_.reset();
     lastChange_.reset();
-    job_ = jobs::submit("toolui.layout.save",
-                        [state = writing_, path = fs::path_to_utf8(file_), content = text()] {
-                            const Result<void> wrote = fs::write_text(path, content);
-                            if (wrote) return;
-                            const std::lock_guard<std::mutex> lock(state->mutex);
-                            state->failed = true;
-                            state->error = wrote.error().message;
-                        });
+    job_ = jobs::submit("toolui.layout.save", [state = writing_, path = fs::path_to_utf8(file_), content = text()] {
+        const Result<void> wrote = fs::write_text(path, content);
+        if (wrote) return;
+        const std::lock_guard<std::mutex> lock(state->mutex);
+        state->failed = true;
+        state->error = wrote.error().message;
+    });
 }
 
 std::optional<double> LayoutStore::tick(double now) {
@@ -440,8 +438,8 @@ bool LayoutStore::apply(std::string_view name) {
 }
 
 bool LayoutStore::remove(std::string_view name) {
-    const auto at = std::find_if(named_.begin(), named_.end(),
-                                 [&](const NamedLayout& layout) { return layout.name == name; });
+    const auto at =
+        std::find_if(named_.begin(), named_.end(), [&](const NamedLayout& layout) { return layout.name == name; });
     if (at == named_.end()) return false;
     named_.erase(at);
     ++changes_;

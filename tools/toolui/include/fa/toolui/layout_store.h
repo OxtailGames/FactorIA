@@ -62,8 +62,8 @@ enum class LayoutSource : std::uint8_t {
 
 struct LayoutLoad {
     LayoutSource source = LayoutSource::Default;
-    std::string message;                 // what happened to a damaged file
-    std::filesystem::path keptAs;        // where it is now
+    std::string message;           // what happened to a damaged file
+    std::filesystem::path keptAs;  // where it is now
 };
 
 class LayoutStore {
@@ -114,7 +114,7 @@ private:
     DockLayout layout_;
     std::vector<NamedLayout> named_;
     Json settings_ = Json::object();
-    std::uint64_t changes_ = 0;  // of the named layouts and the settings
+    std::uint64_t changes_ = 0;                                     // of the named layouts and the settings
     static constexpr std::uint64_t kUnwritten = ~std::uint64_t{0};  // no stamp: the file is behind
     std::uint64_t written_ = 0, seen_ = 0;
     std::optional<double> firstChange_, lastChange_;

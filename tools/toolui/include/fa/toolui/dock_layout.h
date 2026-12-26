@@ -43,10 +43,10 @@ struct PanelDef {
     PanelGroup group = PanelGroup::Always;
     DockPlace place = DockPlace::Right;
     bool openByDefault = false;
-    bool permanent = false;   // never closes and is not moved: the scene. Its place is Centre.
-    bool perFile = false;     // one for each file; else one in all
-    bool keepsState = true;   // what its widgets remember survives while it is behind another tab or closed
-    bool scrolls = true;      // its body scrolls down; false: it fills the space and scrolls by itself (the scene)
+    bool permanent = false;  // never closes and is not moved: the scene. Its place is Centre.
+    bool perFile = false;    // one for each file; else one in all
+    bool keepsState = true;  // what its widgets remember survives while it is behind another tab or closed
+    bool scrolls = true;     // its body scrolls down; false: it fills the space and scrolls by itself (the scene)
     int minWidth = 200, minHeight = 120;  // logical units
     int width = 300, height = 240;        // the size it asks for where it opens a new group
     // Both may be empty. `canClose` answers false while there is work that would be lost (the file is `file`, "" for a
@@ -68,9 +68,9 @@ private:
 
 // A panel that is open: a tab of a group.
 struct PanelTab {
-    std::string panel;  // PanelDef::id; one the registry does not have is kept and not shown
-    std::string file;   // the file of a panel that is one per file, else ""
-    Json extra;         // what a layout file said of it besides, written back as it was
+    std::string panel;        // PanelDef::id; one the registry does not have is kept and not shown
+    std::string file;         // the file of a panel that is one per file, else ""
+    Json extra;               // what a layout file said of it besides, written back as it was
     std::uint64_t stamp = 0;  // when it was last brought to the front, this session
 
     bool is(std::string_view p, std::string_view f) const { return panel == p && file == f; }
@@ -80,10 +80,10 @@ struct DockNode {
     enum class Kind : std::uint8_t { Group, Row, Column };
     Kind kind = Kind::Group;
     float size = 0.0f;  // the length it asks for along its parent's direction, logical units; 0: the default
-    std::vector<DockNode> children;  // a split's, two or more
-    std::vector<PanelTab> tabs;      // a group's
-    int active = 0;                  // the tab of a group that is in front
-    bool centre = false;             // the group that never closes
+    std::vector<DockNode> children;      // a split's, two or more
+    std::vector<PanelTab> tabs;          // a group's
+    int active = 0;                      // the tab of a group that is in front
+    bool centre = false;                 // the group that never closes
     DockPlace place = DockPlace::Right;  // what kind of place a group was made for
     std::uint32_t id = 0;                // of this session, not saved
 };
@@ -184,7 +184,7 @@ struct DockShown {
     std::uint32_t id = 0;    // of the node in the layout it came from
     std::uint32_t slot = 0;  // the node whose size is its length in its parent: `id`, or a split it is the rest of
     DockRect rect;
-    std::vector<DockShown> children;  // a split's
+    std::vector<DockShown> children;    // a split's
     std::vector<const PanelTab*> tabs;  // a group's; they point into the layout
     int active = 0;
     bool centre = false;

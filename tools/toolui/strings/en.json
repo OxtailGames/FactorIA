@@ -14,6 +14,21 @@
     "noResults": "No results",
     "recent": "Recent",
     "splitter": "Split",
+    "dock": {
+      "panels": "Panels",
+      "panel": "Panel",
+      "unsaved": "Unsaved changes",
+      "maximize": "Show alone",
+      "restore": "Show all panels",
+      "moveLeft": "Move to the left edge",
+      "moveRight": "Move to the right edge",
+      "moveUp": "Move to the top",
+      "moveDown": "Move to the bottom",
+      "splitRight": "Split to the right",
+      "splitDown": "Split below",
+      "nextGroup": "Move to the next group",
+      "more": { "one": "{count} more panel", "other": "{count} more panels" }
+    },
     "lists": {
       "rename": "Rename",
       "open": "Expand",

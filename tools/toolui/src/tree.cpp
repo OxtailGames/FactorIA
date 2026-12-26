@@ -17,10 +17,10 @@ namespace fa::toolui {
 namespace {
 
 constexpr std::array<std::string_view, std::size_t(Role::Count)> kRoleNames{
-    "none",     "window",   "group",    "text",     "button",   "toggle",  "checkbox",   "slider",    "textField",
-    "textArea", "list",     "listItem", "tree",     "treeItem", "table",   "row",        "cell",      "tabList",
-    "tab",      "menu",     "menuItem", "comboBox", "dialog",   "tooltip", "scrollArea", "separator", "image",
-    "link",     "progress", "canvas",   "alert",    "radio",    "splitter"};
+    "none",     "window",   "group",    "text",     "button",   "toggle",   "checkbox",   "slider",    "textField",
+    "textArea", "list",     "listItem", "tree",     "treeItem", "table",    "row",        "cell",      "tabList",
+    "tab",      "menu",     "menuItem", "comboBox", "dialog",   "tooltip",  "scrollArea", "separator", "image",
+    "link",     "progress", "canvas",   "alert",    "radio",    "splitter", "panel"};
 
 constexpr std::size_t kMaxErrorName = 512;  // bytes of a message shown in an error node
 
@@ -295,7 +295,7 @@ void Ui::place_error(std::string_view key, const std::string& message) {
     add_node(retained_.find(id)->first, entry, d);
 }
 
-NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
+NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc, std::string_view scope) {
     if (!building_ || stack_.empty() || stack_.back().node == kNoNode) return kNoNode;
     const std::uint32_t ordinal = stack_.back().children++;
     if (nodesFull_) return kNoNode;
@@ -322,7 +322,7 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
                         " (child " + std::to_string(ordinal) + " of '" + std::string(parentId) + "')",
                     "Give every node a short key, unique among its siblings.");
     }
-    path_ = parentId;
+    path_ = scope.empty() ? parentId : scope;
     path_ += '/';
     if (is_valid_utf8(key))
         append_key(path_, key);
@@ -423,7 +423,20 @@ void Ui::close() {
     stack_.pop_back();
 }
 
+NodeIndex Ui::open_rooted(std::string_view scope, std::string_view key, const NodeDesc& desc) {
+    const NodeIndex index = declare(key, desc, scope);
+    if (building_) stack_.push_back({index, kNoNode, 0});
+    return index;
+}
+
 NodeIndex Ui::leaf(std::string_view key, const NodeDesc& desc) { return declare(key, desc); }
+
+void Ui::keep_within(std::string_view id) {
+    for (auto& [other, entry] : retained_)
+        if (other.size() >= id.size() && std::string_view(other).substr(0, id.size()) == id &&
+            (other.size() == id.size() || other[id.size()] == '/'))
+            entry.keep = true;
+}
 
 void Ui::error(std::string_view key, std::string message, std::string hint, std::string pointer) {
     if (!building_ || stack_.empty() || stack_.back().node == kNoNode || nodesFull_) return;

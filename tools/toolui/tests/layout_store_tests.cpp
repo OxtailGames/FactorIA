@@ -29,8 +29,7 @@ std::string read(const std::filesystem::path& file) {
 
 DockLayout busy(const PanelRegistry& registry) {
     DockLayout layout = DockLayout::standard(registry);
-    for (const char* id : {"project", "console", "inspector", "code", "profiler"})
-        REQUIRE(layout.open(registry, id));
+    for (const char* id : {"project", "console", "inspector", "code", "profiler"}) REQUIRE(layout.open(registry, id));
     REQUIRE(layout.open(registry, "image", "art/\xC3\xA1rbol.png"));
     REQUIRE(layout.set_sizes({{layout.group_of("project")->id, 251.25f}}));
     return layout;
@@ -174,8 +173,8 @@ TEST_CASE("layout file: unknown panels are kept as they are, and hostile parts l
     REQUIRE(data);
     DockLayout layout;
     layout.adopt(data.value().windows, registry);
-    CHECK(tabs_of(layout) == Tabs{{"viewport", ""}, {"console", ""}, {"my.tool", ""}, {"hierarchy", ""},
-                                  {"project", ""}, {"ai", ""}});
+    CHECK(tabs_of(layout) ==
+          Tabs{{"viewport", ""}, {"console", ""}, {"my.tool", ""}, {"hierarchy", ""}, {"project", ""}, {"ai", ""}});
     REQUIRE(layout.windows().size() == 2);  // kept for a host that opens windows
     const std::string saved = layout_to_text({layout.windows(), {}, {}});
     CHECK(saved.find("\"zoom\": 3") != std::string::npos);
@@ -214,8 +213,8 @@ TEST_CASE("layout file: a text changed at random never breaks the reader") {
     const PanelRegistry registry = panels();
     const std::string good = layout_to_text({busy(registry).windows(), {}, {}});
     std::mt19937 random(99u);
-    const std::string_view pieces[] = {"{", "}", "[", "]", ",", ":", "\"", "1e308", "-1", "null", "true", "tabs",
-                                       "children", "split", "centre", "panel", "viewport"};
+    const std::string_view pieces[] = {"{",    "}",    "[",    "]",        ",",     ":",      "\"",    "1e308",   "-1",
+                                       "null", "true", "tabs", "children", "split", "centre", "panel", "viewport"};
     for (int round = 0; round < 1500; ++round) {
         std::string text = good;
         for (int edit = 0; edit < 1 + int(random() % 4); ++edit) {

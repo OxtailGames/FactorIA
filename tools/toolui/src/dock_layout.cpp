@@ -195,7 +195,8 @@ bool same_node(const DockNode& a, const DockNode& b) {
         a.children.size() != b.children.size())
         return false;
     for (std::size_t i = 0; i < a.tabs.size(); ++i)
-        if (a.tabs[i].panel != b.tabs[i].panel || a.tabs[i].file != b.tabs[i].file || a.tabs[i].extra != b.tabs[i].extra)
+        if (a.tabs[i].panel != b.tabs[i].panel || a.tabs[i].file != b.tabs[i].file ||
+            a.tabs[i].extra != b.tabs[i].extra)
             return false;
     for (std::size_t i = 0; i < a.children.size(); ++i)
         if (!same_node(a.children[i], b.children[i])) return false;
@@ -229,8 +230,7 @@ Result<void> PanelRegistry::add(PanelDef def) {
     if (!usable_id(def.id))
         return Error{"a panel's id is empty, too long or has a control character",
                      "Give it a short name such as \"hierarchy\"."};
-    if (find(def.id))
-        return Error{"there is already a panel '" + def.id + "'", "Give each panel an id of its own."};
+    if (find(def.id)) return Error{"there is already a panel '" + def.id + "'", "Give each panel an id of its own."};
     def.minWidth = std::clamp(def.minWidth, 0, 4096);
     def.minHeight = std::clamp(def.minHeight, 0, 4096);
     def.width = std::clamp(def.width, def.minWidth, 8192);
@@ -273,7 +273,8 @@ void DockLayout::adopt(std::vector<DockWindow> windows, const PanelRegistry& pan
     bool centre = false;
     for (std::size_t w = 0; w < windows.size(); ++w) {
         DockWindow& window = windows[w];
-        window.scale = std::isfinite(window.scale) && window.scale > 0.0f ? std::clamp(window.scale, 0.25f, 8.0f) : 1.0f;
+        window.scale =
+            std::isfinite(window.scale) && window.scale > 0.0f ? std::clamp(window.scale, 0.25f, 8.0f) : 1.0f;
         limit_depth(window.root, 0);
         const auto repair = [&](auto&& self, DockNode& n) -> void {
             n.size = sane_size(n.size);
@@ -934,8 +935,7 @@ void join(Work& root, std::uint32_t victim) {
 
 DockShown solve_dock(const DockLayout& layout, const PanelRegistry& panels, const DockMetrics& metrics) {
     const float scale = std::isfinite(metrics.scale) && metrics.scale > 0.0f ? metrics.scale : 1.0f;
-    const Solver solver{panels, metrics, scale, std::clamp(metrics.handle, 0, 256),
-                        std::clamp(metrics.strip, 0, 1024)};
+    const Solver solver{panels, metrics, scale, std::clamp(metrics.handle, 0, 256), std::clamp(metrics.strip, 0, 1024)};
     const DockRect whole{0, 0, std::clamp(metrics.width, 0, 1 << 20), std::clamp(metrics.height, 0, 1 << 20)};
     std::optional<Work> root;
     if (const auto& alone = layout.maximized()) {
