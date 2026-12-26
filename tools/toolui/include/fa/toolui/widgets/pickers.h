@@ -92,6 +92,7 @@ struct GradientEditorProps {
     Gradient value;
     std::vector<PaletteColor> palette;
     ColorAt dropper;
+    bool hdr = false;  // the stops take colours brighter than white; a stop that already is keeps that without it
     Text tooltip;
     bool enabled = true;
     Text reason;

@@ -50,6 +50,13 @@ bool near_color(const Color& a, const Color& b) {
            std::abs(a.a - b.a) < 1e-3f;
 }
 
+// Whether the picker made another colour, however little: a step of the arrows with Shift is under near_color's.
+bool other_color(const Color& a, const Color& b) {
+    return std::abs(a.r - b.r) > 1e-5f || std::abs(a.g - b.g) > 1e-5f || std::abs(a.b - b.b) > 1e-5f ||
+           std::abs(a.a - b.a) > 1e-5f;
+}
+
+// What the registry shows; the edits carry the exact colour (to_json), which 8 bits would not.
 Json color_value(const Color& c) { return Json(color_to_hex(c, c.a < 1.0f)); }
 
 struct Recent {
@@ -431,7 +438,6 @@ void picker_content(Picker& p) {
     hex.value = color_to_hex(p.base(), props.alpha && s.alpha < 1.0f);
     hex.maxLength = 16;
     hex.reportsEdits = false;
-    hex.holdsEscape = true;
     if (s.hexError) hex.error = "toolui.color.badHex"_k;
     const TextFieldResult typed = text_field(ui, "hex", hex);
     if (typed.submitted || typed.committed) {
@@ -467,9 +473,9 @@ void picker_content(Picker& p) {
     line.align = Align::Center;
     line.gap = Space::X8;
     ui.row("tools", line);
-    TextLook small;
-    small.font = FontStep::Small;
-    ui.text("before", "toolui.color.previous"_k, small);
+    TextLook quiet;
+    quiet.font = FontStep::Small;
+    ui.text("before", "toolui.color.previous"_k, quiet);
     if (swatch(p, "old", s.opened, "toolui.color.previous"_k)) p.choose(s.opened, true);
     if (props.dropper) {
         ButtonProps drop;
@@ -488,13 +494,6 @@ void picker_content(Picker& p) {
     const std::vector<Color>& recent = recent_colors(ui);
     if (!recent.empty()) swatch_rows(p, "recent", "toolui.recent"_k, nullptr, &recent);
     if (s.dropping) dropper_catcher(p);
-}
-
-void remember(Ui& ui, const Color& color) {
-    std::vector<Color>& recent = recent_colors(ui);
-    std::erase_if(recent, [&](const Color& c) { return near_color(c, color); });
-    recent.insert(recent.begin(), color);
-    if (recent.size() > kRecentColors) recent.resize(kRecentColors);
 }
 
 }  // namespace
@@ -591,24 +590,23 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
     const std::string id = ui.child_id(key);
     PickerState& s = ui.state_while_declared<PickerState>(id);
     Picker p{ui, props, s};
-    if (!s.seeded || !near_color(props.value, s.made)) p.reseed(props.value);
+    const Color value = widget::finite_color(props.value);
 
     const Response response = ui.response(id);
     const std::string popId = ui.child_id(std::string(key) + "-picker");
     const Response popup = ui.response(popId);
-    Color before = s.made;
 
     const auto change = [&](const Color& to) {
         out.changed = true;
         if (!props.reportsEdits) return;
-        if (!s.editing) ui.edit_begin(id, color_value(s.opened));
+        if (!s.editing) ui.edit_begin(id, to_json(s.opened));
         s.editing = true;
-        ui.edit_change(id, color_value(to));
+        ui.edit_change(id, to_json(to));
     };
     const auto close = [&](bool escaped) {
         s.open = s.dropping = s.hexError = false;
         s.drop.reset();
-        const bool other = !near_color(s.made, s.opened);
+        const bool other = other_color(s.made, s.opened);
         if (escaped) {
             if (other) {
                 out.changed = out.cancelled = true;
@@ -617,15 +615,29 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
             if (s.editing) ui.edit_cancel(id);
         } else if (other) {
             out.committed = true;
-            remember(ui, s.made);
-            if (s.editing) ui.edit_commit(id, color_value(s.made));
+            widget::remember_color(ui, s.made);
+            if (s.editing) ui.edit_commit(id, to_json(s.made));
         } else if (s.editing) {
             ui.edit_cancel(id);
         }
         s.editing = false;
     };
 
+    // Whether the host holds something else than it was last given. Asked before a dismissed picker closes, which
+    // chooses what was done in it: a press outside may have brought both, and an Escape changes what was given.
+    const bool other = !s.seeded || !near_color(value, s.made);
     if (s.open && popup.dismissed) close(popup.escaped);
+    if (other) {
+        p.reseed(value);
+        if (s.open) {  // another value while open (an undo, another selection): the edit was of the one before
+            if (s.editing) ui.edit_cancel(id);
+            s.editing = s.hexError = false;
+            s.opened = value;
+            s.drop.reset();
+        }
+    }
+    const Color before = s.made;
+
     bool toggled = false;
     if (response.clicked() && props.enabled) {
         if (s.open) {
@@ -637,26 +649,30 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
         }
     }
     if (s.open && (!props.enabled || !props.shown)) close(false);
-    if (response.setValue && response.setValue->is_string() && props.enabled) {
-        Color given;
-        if (parse_color(response.setValue->get_ref<const std::string&>(), given)) {
-            if (!props.alpha) given.a = s.alpha;
-            s.opened = s.open ? s.opened : s.made;
-            const Color was = s.made;
-            p.choose(given, true);
-            if (s.open) {
-                change(s.made);
-            } else if (!near_color(was, s.made)) {
-                out.changed = out.committed = true;
-                remember(ui, s.made);
-                if (props.reportsEdits) ui.edit_set(id, color_value(was), color_value(s.made));
-            }
+    if (Color given; response.setValue && props.enabled && widget::color_of(*response.setValue, given)) {
+        if (!props.alpha) given.a = s.alpha;
+        s.opened = s.open ? s.opened : s.made;
+        const Color was = s.made;
+        p.choose(given, true);
+        if (s.open) {
+            change(s.made);
+        } else if (other_color(was, s.made)) {
+            out.changed = out.committed = true;
+            widget::remember_color(ui, s.made);
+            if (props.reportsEdits) ui.edit_set(id, to_json(was), to_json(s.made));
         }
     }
     if (s.drop && s.drop->done) {
         const std::optional<Color> picked = s.drop->color;
         s.drop.reset();
-        if (picked && s.open) p.choose({picked->r, picked->g, picked->b, s.alpha}, false);
+        if (picked && s.open) {
+            const Color was = s.made, clean = widget::finite_color(*picked);
+            p.choose({clean.r, clean.g, clean.b, s.alpha}, false);
+            if (other_color(was, s.made)) {
+                change(s.made);
+                ui.invalidate();
+            }
+        }
     }
 
     // ---- The field --------------------------------------------------------------------------------------------------
@@ -715,14 +731,14 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
         if (panel.node != kNoNode) {
             const Color start = s.made;
             picker_content(p);
-            if (p.changed && !near_color(s.made, start)) {
+            if (p.changed && other_color(s.made, start)) {
                 change(s.made);
                 ui.invalidate();  // the field and what was declared before the change show the old colour
             }
         }
         popover_end(ui, panel);
         if (toggled) ui.invalidate();
-    } else if (!near_color(before, s.made)) {
+    } else if (out.changed || !near_color(before, s.made)) {
         ui.invalidate();
     }
     out.open = s.open;
@@ -734,6 +750,29 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
 // ---- What the pads share ----------------------------------------------------------------------------------------------
 
 namespace widget {
+
+Color finite_color(const Color& color) {
+    return {finite_or_0(color.r), finite_or_0(color.g), finite_or_0(color.b), finite_or_0(color.a)};
+}
+
+bool color_of(const Json& value, Color& out) {
+    if (value.is_string()) return parse_color(value.get_ref<const std::string&>(), out);
+    if (!value.is_array() || value.size() < 3 || value.size() > 4) return false;
+    std::array<float, 4> channels{0.0f, 0.0f, 0.0f, 1.0f};
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (!value[i].is_number()) return false;
+        channels[i] = float(std::clamp(value[i].get<double>(), 0.0, 1.0e6));
+    }
+    out = finite_color({channels[0], channels[1], channels[2], channels[3]});
+    return true;
+}
+
+void remember_color(Ui& ui, const Color& color) {
+    std::vector<Color>& recent = recent_colors(ui);
+    std::erase_if(recent, [&](const Color& c) { return near_color(c, color); });
+    recent.insert(recent.begin(), color);
+    if (recent.size() > kRecentColors) recent.resize(kRecentColors);
+}
 
 void knob(Canvas& canvas, const Theme& theme, Vec2 centre, float radius, Color fill) {
     const auto disc = [&](float r, Color color) {
@@ -809,19 +848,17 @@ void declare_color_field(DataNode& node) {
     props.alpha = widget::bool_prop(node.props, "alpha", true);
     props.hdr = widget::bool_prop(node.props, "hdr", false);
     const std::optional<HexColor> given = color_from_hex(widget::text_prop(node.props, "value"));
-    const std::string hex = color_to_hex(given ? given->color : Color::white(), true);
-    std::string& kept = widget::data_value(node.ui, node.ui.child_id(node.key), hex);
-    const std::optional<HexColor> now = color_from_hex(kept);
-    props.value = now ? now->color : Color::white();
+    Color& kept = widget::data_value(node.ui, node.ui.child_id(node.key), given ? given->color : Color::white());
+    props.value = kept;
     const ColorFieldResult result = color_field(node.ui, node.key, props);
-    // As typed while nothing changes it: a value over 1 does not fit in hex.
-    if (result.changed) kept = color_to_hex(result.value, true);
+    if (result.changed) kept = result.value;
 }
 
 void declare_gradient_editor(DataNode& node) {
     GradientEditorProps props;
     widget::common_from_data(props, node);
     props.name = node.name;
+    props.hdr = widget::bool_prop(node.props, "hdr", false);
     Gradient given{{{0.0f, Color{0.0f, 0.0f, 0.0f, 1.0f}}, {1.0f, Color::white()}}};
     const auto it = node.props.find("value");
     if (it != node.props.end()) {
@@ -844,7 +881,8 @@ void register_pickers_kinds(KindTable& table) {
                                   "A colour, with a picker that opens under it.", declare_color_field));
     table.add(widget::widget_kind(
         "gradientEditor", Role::Group, false,
-        {{"value", PropType::Gradient, 0, 0, "", "black to white", "The keys, [[t, colour], ...], t from 0 to 1."}},
+        {{"value", PropType::Gradient, 0, 0, "", "black to white", "The keys, [[t, colour], ...], t from 0 to 1."},
+         {"hdr", PropType::Bool, 0, 0, "", "false", "Stops brighter than white."}},
         "The stops of colour and of alpha of a gradient.", declare_gradient_editor));
 }
 

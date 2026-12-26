@@ -104,6 +104,11 @@ void paint_lines(Canvas& c, const Theme& theme, std::span<const PlotSeries> seri
         CanvasLine drawn;
         drawn.color = series_color(theme, k);
         drawn.width = line;
+        if (values.size() == 1) {  // a line needs two
+            const Vec2 at{0.5f * width / float(samples), scale.y(finite(values[0]))};
+            c.under.push_back({{at.x - line, at.y - line, 2.0f * line, 2.0f * line}, drawn.color, line});
+            continue;
+        }
         if (samples <= columns) {
             drawn.points.reserve(values.size());
             for (std::size_t i = 0; i < values.size(); ++i)
@@ -154,7 +159,7 @@ void paint_stacked(Canvas& c, const Theme& theme, std::span<const PlotSeries> se
         const Color color = series_color(theme, k);
         for (std::size_t i = 0; i < columns; ++i) {
             const float top = tops[k * columns + i], base = k == 0 ? 0.0f : tops[(k - 1) * columns + i];
-            if (bars) {
+            if (bars || columns == 1) {
                 const float y = scale.y(top), h = scale.y(base) - y;
                 if (h > 0.0f) c.under.push_back({{float(i) * step, y, step - gap, h}, color, 0.0f});
                 continue;

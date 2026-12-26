@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -32,8 +33,11 @@ struct State {
     std::array<int, 2> chosen{0, 0};
     int active = kColors;
     bool editing = false, dragging = false;
-    bool picked = false;  // the edit in course is of the colour picker, which is open
-    Gradient start;       // before the edit in course
+    bool picked = false;   // the edit in course is of the colour picker, which is open
+    bool stopHdr = false;  // the picker of the stop takes colours brighter than white
+    Color chosenColor;     // what the picker gave in the edit in course
+    int refused = 0;       // what the shared keys did not let happen last: 1 an add, 2 a move
+    Gradient start;        // before the edit in course
     std::array<Stops, 2> startTracks;
 };
 
@@ -110,6 +114,35 @@ Gradient merge(const std::array<Stops, 2>& tracks) {
     return out;
 }
 
+// The gradient of the host with no NaN and no infinity: with one, it never equals what was made of it.
+Gradient finite(Gradient gradient) {
+    for (GradientKey& k : gradient.keys) {
+        k.t = std::isfinite(k.t) ? k.t : 0.0f;
+        k.color = widget::finite_color(k.color);
+    }
+    return gradient;
+}
+
+// The gradient an edit of this editor reports, or written by hand: its colours as they are, over 1 too (the engine's
+// reader takes those as 0 to 255).
+std::optional<Gradient> given_gradient(const Json& value) {
+    const Result<Gradient> all = Gradient::parse(value, "gradient");
+    if (!all.ok()) return std::nullopt;
+    Gradient out;
+    for (const Json& k : value) {
+        const Result<Gradient> one = Gradient::parse(Json::array({k}), "gradient");
+        if (!one.ok() || one.value().keys.empty()) return std::nullopt;
+        GradientKey key = one.value().keys.front();
+        if (!widget::color_of(k[1], key.color)) key.color = one.value().keys.front().color;
+        out.keys.push_back(key);
+    }
+    std::stable_sort(out.keys.begin(), out.keys.end(),
+                     [](const GradientKey& a, const GradientKey& b) { return a.t < b.t; });
+    return out;
+}
+
+bool over_white(const Color& c) { return std::max({c.r, c.g, c.b}) > 1.0f; }
+
 std::size_t most_keys(const Gradient& given) {
     return std::max(given.keys.size(), static_cast<std::size_t>(kMaxCurveKeys));
 }
@@ -167,6 +200,7 @@ struct Editor {
         Gradient next = merge(s.tracks);
         if (next.keys.size() > most_keys(s.made)) {
             s.tracks = was;
+            refuse(2);
             return false;
         }
         if (same(next, s.made)) {
@@ -181,13 +215,20 @@ struct Editor {
             ui.edit_begin(id, s.start.to_json());
         }
         s.made = std::move(next);
+        s.refused = 0;
         out.changed = true;
         ui.edit_change(id, s.made.to_json());
         return true;
     }
+    void refuse(int what) {
+        if (s.refused != what) ui.invalidate();
+        s.refused = what;
+    }
     void commit() {
         if (!s.editing) return;
         s.editing = false;
+        // A colour chosen with the picker is one of the last used, also when the picker goes with its row.
+        if (std::exchange(s.picked, false) && !same(s.made, s.start)) widget::remember_color(ui, s.chosenColor);
         if (same(s.made, s.start)) {
             ui.edit_cancel(id);
         } else {
@@ -197,16 +238,16 @@ struct Editor {
     }
     void cancel() {
         if (!s.editing) return;
-        s.editing = false;
+        s.editing = s.picked = false;
         if (!same(s.made, s.start)) out.changed = out.cancelled = true;
         s.made = s.start;
         s.tracks = s.startTracks;
         for (std::size_t k = 0; k < 2; ++k) s.chosen[k] = std::clamp(s.chosen[k], 0, int(s.tracks[k].size()) - 1);
         ui.edit_cancel(id);
     }
-    // A step of its own (a key, a button).
+    // A step of its own (a key, a button): the edit of the colour picker, if one is open, ends first.
     void step(const std::array<Stops, 2>& was) {
-        if (s.editing) return;
+        commit();
         take(was);
         commit();
     }
@@ -221,7 +262,10 @@ struct Editor {
     }
     void add(int track, float t) {
         const std::array<Stops, 2> was = s.tracks;
-        if (add_stop(s, track, t)) step(was);
+        if (add_stop(s, track, t))
+            step(was);
+        else
+            refuse(1);
     }
 };
 
@@ -241,31 +285,35 @@ void track_pad(Editor& e, std::string_view key, int track) {
     const Rect rect = ui.last_rect(id);
     const float inset = knob_radius(ui), span = std::max(1.0f, rect.w - 2.0f * inset);
     const auto place = [&](float logicalX) { return std::clamp((logicalX * ui.scale() - inset) / span, 0.0f, 1.0f); };
-    if (response.focusGained) s.active = track;
-
     for (const FieldInput& input : response.input) {
         if (input.kind == FieldInput::Kind::Press) {
+            e.commit();  // of the colour picker the press closed: the stop it adds or drags is a step of its own
             s.active = track;
             const float x = input.at.x * ui.scale();
-            int near = -1;
+            int hit = -1;
             float best = inset * 1.2f;
             for (int i = 0; i < int(stops.size()); ++i) {
                 const float away = std::abs(x_of(stops[std::size_t(i)].t, rect.w, inset) - x);
                 if (away <= best) {
                     best = away;
-                    near = i;
+                    hit = i;
                 }
             }
-            if (near >= 0) {
-                chosen = near;
+            if (hit >= 0) {
+                chosen = hit;
                 s.dragging = true;
             } else {
                 const std::array<Stops, 2> was = s.tracks;
                 if (add_stop(s, track, place(input.at.x))) {
                     s.dragging = true;
                     e.take(was);
+                } else {
+                    e.refuse(1);
                 }
             }
+        } else if (input.kind == FieldInput::Kind::Key && input.key == UiKey::Escape && s.dragging) {
+            e.cancel();  // the pointer had not moved yet
+            s.dragging = false;
         } else if (input.kind == FieldInput::Kind::Key && !s.dragging) {
             s.active = track;
             const float by = (input.modifiers & mods::kShift) != 0 ? 0.001f : 0.01f;
@@ -387,11 +435,14 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
     GradientEditorResult out;
     const std::string id = ui.child_id(key);
     State& s = ui.state_while_declared<State>(id);
-    if (!s.known || !same(props.value, s.made)) {
+    const Gradient value = finite(props.value);
+    if (!s.known || !same(value, s.made)) {
         s.known = true;
-        s.made = props.value;
-        s.tracks = derive(props.value);
+        s.made = value;
+        s.tracks = derive(value);
         s.dragging = false;
+        s.picked = false;
+        s.refused = 0;
         if (s.editing) {  // the host took another value in the middle of an edit: the edit is its
             s.editing = false;
             ui.edit_cancel(id);
@@ -400,10 +451,10 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
     Editor e{ui, s, id, out};
     const Response response = ui.response(id);
     if (response.setValue && props.enabled && !s.editing) {
-        const Result<Gradient> given = Gradient::parse(*response.setValue, "gradient");
-        if (given.ok() && !same(given.value(), s.made)) {
-            ui.edit_set(id, s.made.to_json(), given.value().to_json());
-            s.made = given.value();
+        const std::optional<Gradient> given = given_gradient(*response.setValue);
+        if (given && !same(*given, s.made)) {
+            ui.edit_set(id, s.made.to_json(), given->to_json());
+            s.made = *given;
             s.tracks = derive(s.made);
             out.changed = out.committed = true;
         }
@@ -448,7 +499,7 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
         even.name = "toolui.gradient.space"_k;
         even.enabled = s.tracks[track].size() > 1;
         if (!even.enabled) even.reason = "toolui.gradient.last"_k;
-        if (button(ui, "space", even).clicked && !s.editing) {
+        if (button(ui, "space", even).clicked) {
             const std::array<Stops, 2> was = s.tracks;
             Stops& stops = s.tracks[track];
             for (std::size_t i = 0; i < stops.size(); ++i) stops[i].t = float(i) / float(stops.size() - 1);
@@ -474,6 +525,7 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
         ui.text("positionName", position.name, look);
         const NumberFieldResult moved = number_field(ui, "position", position);
         if (moved.changed && !moved.cancelled) {
+            if (s.picked) e.commit();
             const std::array<Stops, 2> was = s.tracks;
             Stops& stops = s.tracks[now];
             int& at = s.chosen[now];
@@ -492,6 +544,9 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
             color.alpha = false;
             color.palette = props.palette;
             color.dropper = props.dropper;
+            // A stop that is brighter than white keeps it, and for as long as its picker edits it.
+            s.stopHdr = props.hdr || over_white(stop.value) || (s.picked && s.stopHdr);
+            color.hdr = s.stopHdr;
             color.reportsEdits = false;
             color.enabled = props.enabled;
             color.layout.grow = 1.0f;
@@ -502,14 +557,16 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
                 const std::array<Stops, 2> was = s.tracks;
                 Color& to = s.tracks[kColors][std::size_t(s.chosen[kColors])].value;
                 to = picked.value.with_alpha(to.a);
+                s.chosenColor = picked.value;
                 e.take(was);
             }
-            if (picked.cancelled) e.cancel();
-            if (picked.committed) e.commit();
-            // Closed with nothing new left of it (a colour chosen and chosen back): the edit ends all the same.
-            if (s.picked && !picked.open) {
-                e.commit();
-                s.picked = false;
+            // Only the edit that is the picker's: a press on a row has ended it and may have begun its own. Closed with
+            // nothing new left of it (a colour chosen and chosen back), it ends all the same.
+            if (s.picked) {
+                if (picked.cancelled)
+                    e.cancel();
+                else if (picked.committed || !picked.open)
+                    e.commit();
             }
         } else {
             NumberFieldProps alpha;
@@ -533,6 +590,17 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
         }
     }
     ui.close();
+    if (s.refused != 0) {  // an alert: the screen reader says it
+        NodeDesc why;
+        why.kind = "text";
+        why.role = Role::Alert;
+        why.text = Text(s.refused == 1 ? "toolui.gradient.full"_k : "toolui.gradient.noRoom"_k,
+                        Json{{"count", kMaxCurveKeys}});
+        why.look.font = FontStep::Small;
+        why.look.wrap = true;
+        why.decor.ink = ColorRole::Danger;
+        ui.leaf("refused", why);
+    }
     ui.close();
 
     widget::note_response(out, response);

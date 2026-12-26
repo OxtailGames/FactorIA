@@ -163,3 +163,17 @@ TEST_CASE("toolui: the cursor and the range of a plot work from the keyboard") {
     CHECK_FALSE(c.selection);
     CHECK_MESSAGE(c.stage.ui.errors().empty(), c.stage.first_error());
 }
+
+TEST_CASE("toolui: a plot of one sample draws it") {
+    for (const PlotKind kind : {PlotKind::Line, PlotKind::Stacked, PlotKind::Bars}) {
+        CAPTURE(int(kind));
+        Chart c(1, 1);
+        c.kind = kind;
+        ++c.revision;
+        c.stage.frame();
+        c.stage.frame();
+        const std::shared_ptr<const Canvas> picture = c.picture();
+        REQUIRE(picture != nullptr);
+        CHECK_FALSE(picture->under.empty());
+    }
+}

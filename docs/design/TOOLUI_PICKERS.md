@@ -11,7 +11,7 @@ Three widgets of the [tools' own interface](TOOLUI.md): a colour field with its 
 - A square (saturation across, value up) and a hue bar.
 - A slider and a number for red, green and blue (0 to 255), or for hue (degrees), saturation and value (per cent),
   and one for alpha over checkers (`alpha`).
-- Intensity in stops (`hdr`): each stop doubles the light, from 0 to 16. A colour over 1 opens as its brightest
+- Intensity in stops (`hdr`): each stop doubles the light, from 0 to 10. A colour over 1 opens as its brightest
   channel at 1 and the stops over it. `linearLight` says what a stop doubles: the light of the colour (a project that
   lights in linear) or its stored numbers.
 - Hex, typed in or out: `#RGB`, `#RGBA`, `#RRGGBB` or `#RRGGBBAA`, the `#` optional. Anything else is refused.
@@ -24,7 +24,12 @@ Three widgets of the [tools' own interface](TOOLUI.md): a colour field with its 
 
 Everything done while the picker is open is **one edit** of the field: `changed` as it happens, `committed` when the
 picker closes, and Escape closes it with `cancelled` and the value it opened with. A value set from the registry with
-the picker closed is an edit of its own.
+the picker closed is an edit of its own. If the host gives another value while the picker is open (an undo, another
+selection), the edit in course is cancelled and that value is the one Escape goes back to.
+
+The edits carry the colour exactly, as `[r, g, b, a]` (4 decimals; over 1 is brighter than white), not in hex. A value
+set from the registry is read in either form; the engine's own readers take a channel over 1 in an array as 0 to 255.
+In the hex field, Escape first puts back what was typed, and with nothing typed closes the picker.
 
 Keys in the square and the bars: the arrows step (Shift: a tenth of the step), Home and End go to the ends.
 
@@ -38,11 +43,15 @@ back leaves out the stops that say nothing new. The strip is drawn with `Gradien
 - Keys of a row: Left and Right move the stop by 1% (Shift: 0.1%), Up, Down, Page Up and Page Down take the stop before
   or after, Home and End the first or the last, Insert or Enter add one halfway to the next, Delete or Backspace remove
   it.
-- **Add stop**, **Remove stop** and **Space evenly** act on the row last used. The last stop of a row stays.
+- **Add stop**, **Remove stop** and **Space evenly** act on the row last used: the last one pressed or given a key, not
+  one the focus only goes through. The last stop of a row stays.
 - The chosen stop has its position in a field and either a colour field (colour row) or its alpha from 0 to 255.
-- A gradient takes at most 16 keys (`kMaxCurveKeys`); what would make more is refused.
+- A gradient takes at most 16 keys (`kMaxCurveKeys`), shared by the two rows; an add or a move that would make more is
+  refused, and a line under the editor says so.
+- `hdr` lets the colours of the stops be brighter than white. A stop that already is keeps its intensity without it.
 
-A drag, a key, a button or a typed value is one edit of the editor. Two stops at the same place are a hard edge. The
+A drag, a key, a button or a typed value is one edit of the editor, and so is all that is done with the colour of a
+stop while its picker is open; a press on a row ends that one first. Two stops at the same place are a hard edge. The
 engine's gradients blend linearly between keys and have no other blend mode, so the editor offers none.
 
 ## Plots
@@ -83,6 +92,7 @@ The stops of colour and of alpha of a gradient.
 | Property | Type | Default | What it is |
 |---|---|---|---|
 | `value` | gradient | `black to white` | The keys, [[t, colour], ...], t from 0 to 1. |
+| `hdr` | bool | `false` | Stops brighter than white. |
 
 ### `plot`
 

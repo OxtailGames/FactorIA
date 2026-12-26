@@ -100,6 +100,7 @@
       "opacity": "Alpha",
       "stopColor": "Colour of the stop",
       "full": "A gradient holds {count} stops at most",
+      "noRoom": "Not moved: the two rows share {count} places at most",
       "last": "The last stop stays",
       "stop": "Stop {index} of {count}"
     },

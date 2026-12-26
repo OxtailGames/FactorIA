@@ -42,6 +42,13 @@ std::shared_ptr<const Canvas> picture(Ui& ui, const std::string& id, const std::
     return kept.canvas;
 }
 
+// A colour of the host with no NaN and no infinity (0 in their place): with one, no value ever equals itself.
+Color finite_color(const Color& color);
+// A colour as an edit reports it, [r, g, b, a] as they are (over 1: brighter than white), or in hex or by name.
+bool color_of(const Json& value, Color& out);
+// Puts a colour somebody chose among the last used ones.
+void remember_color(Ui& ui, const Color& color);
+
 // The ring that marks a position on a ramp: light inside dark, so it shows on any colour.
 void knob(Canvas& canvas, const Theme& theme, Vec2 centre, float radius, Color fill);
 // Checkers behind `rect`, of the theme's colours for them.

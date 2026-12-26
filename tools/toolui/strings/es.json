@@ -100,6 +100,7 @@
       "opacity": "Alfa",
       "stopColor": "Color de la parada",
       "full": "Un degradado admite como mucho {count} paradas",
+      "noRoom": "No se ha movido: las dos filas comparten como mucho {count} posiciones",
       "last": "La última parada se queda",
       "stop": "Parada {index} de {count}"
     },
