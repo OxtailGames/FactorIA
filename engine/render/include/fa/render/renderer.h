@@ -389,6 +389,10 @@ struct RenderStats {
     // WorldCanvases of the frame (with their images and widgets gathered), and how many of them were drawn again because
     // something in them changed. 0 and absent from to_json without any.
     int uiCanvases = 0, uiCanvasRedraws = 0;
+    // Custom materials at ray hits (render.rayTracing.maxCustomMaterials, docs/RAY_TRACING.md), of the last scene the
+    // rays were given: the surface() passes (one per material and set of textures), those the limit left out (the
+    // farthest) and those whose surface() cannot run there (a warning names each): the last two show their constants. Absent from to_json while all are 0.
+    int rtCustomMaterials = 0, rtCustomMaterialsDropped = 0, rtCustomMaterialsFailed = 0;
     // A frame of two eyes (set_stereo): "onePass" or "twoPass", and why. Both empty in a flat frame.
     std::string stereoPasses, stereoWhy;
     int stereoSamples = 0;  // the MSAA samples of the eyes' images (0 in a flat frame)
@@ -1003,6 +1007,11 @@ public:
     void set_shader_compiler(ShaderCompiler compiler);
     // The shader dialect of this renderer's backend (see ShaderCompiler); "" before init().
     std::string shader_dialect() const;
+    // The shaders a frame makes on demand (the passes of custom materials at ray hits): true (the default) compiles
+    // them before the frame goes on, so pictures are whole (tests, headless runs); false, what the runtime sets for a
+    // window, compiles them on a job and shows the materials' constants until then.
+    void set_shader_compile_wait(bool wait);
+    bool shader_compile_wait() const;
     void clear_asset_cache();
     // GeometryCache: true (the default) makes a frame wait for the cache frame it shows, so pictures are exact (tests,
     // screenshots, capture, the editor). False, what the runtime sets for a game in a window, never waits: it shows the last

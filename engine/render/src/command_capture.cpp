@@ -152,6 +152,14 @@ void CommandCapture::dispatch(int x, int y, int z) {
     calls_.push_back(c);
 }
 
+void CommandCapture::dispatch_indirect(gpu::Buffer args, std::size_t offset) {
+    Call c;
+    c.op = Op::DispatchIndirect;
+    c.i[0] = int(args.id);
+    c.i[1] = int(offset);
+    calls_.push_back(c);
+}
+
 void CommandCapture::write_buffer(const gpu::BufferWrite& write) {
     // The bytes the write reads (BufferWrite: `size` from data.ptr + srcOffset, 0 = the rest of `data`) are copied; the
     // replayed write reads them from offset 0 of the copy.
@@ -274,6 +282,9 @@ void CommandCapture::replay(gpu::CommandList& list) const {
             case Op::Draw: list.draw(c.i[0], c.i[1], c.i[2]); break;
             case Op::DrawEx: list.draw_ex(c.i[0], c.i[1], c.i[2], c.i[3], c.i[4]); break;
             case Op::Dispatch: list.dispatch(c.i[0], c.i[1], c.i[2]); break;
+            case Op::DispatchIndirect:
+                list.dispatch_indirect(gpu::Buffer{std::uint32_t(c.i[0])}, std::size_t(c.i[1]));
+                break;
             case Op::WriteBuffer: {
                 gpu::BufferWrite w = writes_[c.index];
                 w.data = gpu::Range{c.size ? bytes_.data() + c.offset : nullptr, c.size};

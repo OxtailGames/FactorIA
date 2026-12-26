@@ -4,6 +4,8 @@
 #include <cmath>
 
 #include "fa/core/log.h"
+#include "fa/render/rt_custom.h"
+#include "rt_custom_passes.h"
 #include "rt_gi.h"
 #include "rt_scene.h"
 
@@ -188,6 +190,29 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         h.binding.spirvSet = 0;
         h.binding.spirvBinding = 7;
     }
+    if (spec.usesCustom) {
+        ShaderUniformBlock& c = d.uniformBlocks[RtEffectBindings::kUniformLights];  // b2 / binding 8 / buffer(4)
+        c.stage = ShaderStage::Compute;
+        c.size = std::uint32_t(sizeof(RtCustomBand));
+        c.binding.hlslRegister = 2;
+        c.binding.mslIndex = 4;
+        c.binding.spirvSet = 0;
+        c.binding.spirvBinding = 8;
+        ShaderStorageBufferView& h = d.views[RtEffectBindings::kViewCustomHits].storageBuffer;
+        h.stage = ShaderStage::Compute;
+        h.readonly = false;
+        h.hlslRegisterU = 1;
+        h.binding.mslIndex = 15;
+        h.binding.spirvSet = 0;
+        h.binding.spirvBinding = 23;
+        ShaderStorageBufferView& r = d.views[RtEffectBindings::kViewCustomRows].storageBuffer;
+        r.stage = ShaderStage::Compute;
+        r.readonly = true;
+        r.binding.hlslRegister = 14;
+        r.binding.mslIndex = 16;
+        r.binding.spirvSet = 0;
+        r.binding.spirvBinding = 24;
+    }
     if (spec.usesLights) {  // b2 / binding 8 / buffer(4)
         ShaderUniformBlock& l = d.uniformBlocks[RtEffectBindings::kUniformLights];
         l.stage = ShaderStage::Compute;
@@ -356,6 +381,21 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     if (!kn) kn = kernel_for(gpu, *kernel, *spec, &result.why);
     if (!kn) return result;
     kn->lastUsed = req.frameSerial;
+    // With custom materials to run, the `_custom` twin of that `_full` kernel: kn stays for a frame that cannot.
+    Kernel* custom = nullptr;
+    RtEffectKernelSpec customSpec;
+    if (spec->usesSurfaces && spec->usesHit && req.custom && req.scene->custom_passes() > 0) {
+        if (const rt_kernels::RtKernel* twin = rt_kernels::find_rt_kernel(req.kernel + "_custom")) {
+            customSpec = *spec;
+            customSpec.usesCustom = true;
+            std::string refused;
+            custom = kernel_for(gpu, *twin, customSpec, &refused);
+            if (custom)
+                custom->lastUsed = req.frameSerial;
+            else if (warned_.insert(std::string(twin->name)).second)
+                FA_WARN("render", "Ray tracing: {}; custom materials show their constants at ray hits.", refused);
+        }
+    }
 
     // The output image: one per effect and camera, made again when the camera's rectangle changes size.
     const std::string key = req.job + "/" + req.effect;
@@ -467,12 +507,16 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     RtScene* scene = req.scene;
     int* drawCalls = req.drawCalls;
     const gpu::Shader shader = kn->shader;
+    const gpu::Shader customShader = custom ? custom->shader : gpu::Shader{};
+    RtCustomMaterials* materials = req.custom;
+    const Vec3 cameraPos = req.camera->position;  // the view's own: a second view has another
     RtEffectImage* out = &img;
     Gpu* gpuPtr = &gpu;
     pass.execute = [this, gpuPtr, scene, drawCalls, shader, out, prepass, albedo, material, aux, srcImage, auxImage,
                     usesRecords, usesGbuffer, usesHit, usesTlas, usesAux, usesLocal, usesLights, usesAtlas,
                     usesSurfaces, usesSceneLight, sceneLight, needsSampler, params, hit, local, lights, giTail,
-                    atlasView, prepare, key, name = pass.name](const PassContext& c) {
+                    atlasView, prepare, key, customShader, materials, cameraPos,
+                    name = pass.name](const PassContext& c) {
         out->ran = false;
         gpu::CommandList* list = c.commands();
         if (!list) return;
@@ -549,7 +593,18 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
                 return;
             }
         }
-        const gpu::Pipeline pip = gpuPtr->compute_pipeline(shader);
+        // The hit buffer and the rows of the custom materials; without them this frame runs the kernel that keeps their
+        // constants.
+        const std::uint32_t width = std::uint32_t(out->width), height = std::uint32_t(out->height);
+        const std::uint32_t bandRows = rt_custom_band_rows(width, height);
+        gpu::View customRows{}, customHits{};
+        if (customShader.id && gpuPtr->device().features().dispatchIndirect) {
+            customRows = scene->custom_rows_view();
+            if (customRows.id)
+                customHits = materials->hits(*gpuPtr, rt_custom_hit_bytes(std::uint64_t(width) * bandRows));
+        }
+        const bool runsCustom = customHits.id != 0;
+        const gpu::Pipeline pip = gpuPtr->compute_pipeline(runsCustom ? customShader : shader);
         if (gpuPtr->device().state(pip) != gpu::ResourceState::Valid) {
             note_failure(key, "the graphics driver refused the compute pipeline of the kernel " + name);
             return;
@@ -564,24 +619,54 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
                 return;
             }
         }
-        list->begin_compute_pass(name.c_str());
-        list->set_pipeline(pip);
-        if (usesSurfaces) list->use_texture_table(scene->surfaces().texture_views());
-        list->set_bindings(b);
-        if (usesAtlas) {
-            const RtGiPixelParams full{frameParams, giTail};
-            list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&full, sizeof full});
+        // One dispatch of the kernel over `rows` rows of the image; in the custom materials' phases 2 (one group) and 1
+        // (indirect, over the list) `band` says which.
+        const auto run_kernel = [&](const RtCustomBand* band, int rows) {
+            list->begin_compute_pass(name.c_str());
+            list->set_pipeline(pip);
+            if (usesSurfaces) list->use_texture_table(scene->surfaces().texture_views());
+            list->set_bindings(b);
+            if (usesAtlas) {
+                const RtGiPixelParams full{frameParams, giTail};
+                list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&full, sizeof full});
+            } else {
+                list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&frameParams, sizeof frameParams});
+            }
+            if (usesHit) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&hit, sizeof hit});
+            if (usesLights) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{&lights, sizeof lights});
+            if (usesLocal) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&local, sizeof local});
+            if (usesSceneLight)
+                list->set_uniforms(RtEffectBindings::kUniformSceneLight, gpu::Range{&lit.params, sizeof lit.params});
+            if (band) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{band, sizeof *band});
+            if (band && band->phase == 1)
+                list->dispatch_indirect(materials->hit_buffer(), std::size_t(rt_custom_args_offset(band->capacity, 0)));
+            else if (band && band->phase == 2)
+                list->dispatch(1, 1, 1);
+            else
+                list->dispatch((out->width + 7) / 8, (rows + 7) / 8, 1);
+            list->end_pass();
+            if (drawCalls) ++*drawCalls;
+        };
+        if (!runsCustom) {
+            run_kernel(nullptr, out->height);
         } else {
-            list->set_uniforms(RtEffectBindings::kUniformParams, gpu::Range{&frameParams, sizeof frameParams});
+            // Band by band (rt_custom.hlsli, "The phases"): empty the list, trace and record, the material passes, light
+            // the records. Where no ray met a custom material the last two run no thread group.
+            b.views[RtEffectBindings::kViewCustomHits] = customHits;
+            b.views[RtEffectBindings::kViewCustomRows] = customRows;
+            for (std::uint32_t row = 0; row < height; row += bandRows) {
+                RtCustomBand band{row, std::min(bandRows, height - row), 2, 0};
+                band.capacity = width * band.rowCount;
+                run_kernel(&band, int(band.rowCount));
+                band.phase = 0;
+                run_kernel(&band, int(band.rowCount));
+                const int passes = materials->dispatch(*gpuPtr, *list, customHits, customRows, band.capacity,
+                                                       name + "-materials", cameraPos);
+                if (drawCalls) *drawCalls += passes;
+                band.phase = 1;
+                run_kernel(&band, int(band.rowCount));
+            }
         }
-        if (usesHit) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&hit, sizeof hit});
-        if (usesLights) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{&lights, sizeof lights});
-        if (usesLocal) list->set_uniforms(RtEffectBindings::kUniformHit, gpu::Range{&local, sizeof local});
-        if (usesSceneLight)
-            list->set_uniforms(RtEffectBindings::kUniformSceneLight, gpu::Range{&lit.params, sizeof lit.params});
-        list->dispatch((out->width + 7) / 8, (out->height + 7) / 8, 1);
-        list->end_pass();
-        if (drawCalls) ++*drawCalls;
         out->ran = true;
     };
     graph.add_pass(std::move(pass));

@@ -21,6 +21,7 @@ Json ray_tracing_to_json(const RayTracingSettings& s) {
     j["raysPerPixel"] = s.raysPerPixel;
     j["maxInstances"] = s.maxInstances;
     j["lightRays"] = s.lightRays;
+    j["maxCustomMaterials"] = s.maxCustomMaterials;
     return j;
 }
 
@@ -69,9 +70,10 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
                 describe_json_value(j),
             "Every key is optional: enabled, shadows (off, hard, soft), ao, reflections, translucency, gi (off, "
             "probes, perPixel), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances (1 to 1048576), lightRays "
-            "(1 to 4).");
-    static const std::vector<std::string> keys = {"enabled", "shadows",  "ao",           "reflections",  "translucency",
-                                                  "gi",      "surfaces", "raysPerPixel", "maxInstances", "lightRays"};
+            "(1 to 4), maxCustomMaterials (0 to 32).");
+    static const std::vector<std::string> keys = {
+        "enabled",  "shadows",      "ao",           "reflections", "translucency",      "gi",
+        "surfaces", "raysPerPixel", "maxInstances", "lightRays",   "maxCustomMaterials"};
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
             return make_error(std::string(where) + "/" + e.key() + ": '" + e.key() + "' is not a ray tracing setting",
@@ -132,6 +134,12 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
                                    "lightRays is the number of shadow rays a hit casts towards the lights.");
         if (!v) return v.error();
         s.lightRays = v.value();
+    }
+    if (auto it = j.find("maxCustomMaterials"); it != j.end()) {
+        auto v = parse_clamped_int(*it, w + "/maxCustomMaterials", 0, kRtMaxCustomMaterials,
+                                   "maxCustomMaterials is the most custom materials whose surface() runs at ray hits.");
+        if (!v) return v.error();
+        s.maxCustomMaterials = v.value();
     }
     return s;
 }

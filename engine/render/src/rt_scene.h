@@ -37,6 +37,18 @@ namespace fa::render {
 
 struct MeshAsset;
 
+struct MaterialAsset;
+// A traced item whose material has a surface() a ray hit could run (rt_custom_passes.h). The pointers are valid during
+// the planCustom call only.
+struct RtCustomUse {
+    MaterialAsset* material = nullptr;
+    const Json* overrides = nullptr;  // MeshRenderer.materialParams
+    std::size_t paramsHash = 0;       // of the overrides, the instanced params left out (MeshItem::paramsHash)
+    float dist = 0.0f;                // to the main camera
+    int slot = -1;                    // out: the material pass of this item (-1: none, its hits keep the constants)
+    std::uint32_t firstRow = 0;       // out: the first row of its values
+};
+
 // What the last collect() / record() did, in units of counts (never of time).
 struct RtSceneStats {
     std::uint32_t candidates = 0;      // mesh items the main camera's job offered
@@ -182,6 +194,14 @@ public:
     void set_surface_budget_for_test(std::uint64_t bytes) { surfaces_.set_budget_for_test(bytes); }
     std::uint64_t content_hash() const { return contentHash_; }
 
+    // The custom materials whose surface() runs at the hits: fills slot and firstRow of each use and appends the values its
+    // pass reads (4 floats a row). Set by the renderer; asked for at the end of collect() while the surfaces are on.
+    std::function<void(std::vector<RtCustomUse>&, std::vector<float>& values)> planCustom;
+    // The material passes the last collect() planned, 0 before the collect() of this frame.
+    int custom_passes() const { return collected_ ? customPasses_ : 0; }
+    // The rows the `_custom` kernels read (rt_custom.hlsli): invalid until a record() of a frame with passes wrote them.
+    gpu::View custom_rows_view() const { return customRowsReady_ ? customRowsView_ : gpu::View{}; }
+
     // The compute pipeline of the skinning kernel (rt_skin.glsl: slots in rt_skin.h), asked for in every frame that skins (the handle is never
     // kept: the renderer's pipeline cache destroys an idle one). The renderer makes it on first use; without it (or without compute shaders) the skinned instances are not traced.
     std::function<gpu::Pipeline()> skinKernel;
@@ -308,8 +328,17 @@ private:
         gpu::AccelInstance instance;
         RtInstanceRecord record;
         RtSurfaceRecord surface{};  // with set_surfaces
+        // planCustom: the candidate (valid during collect() only) and its answer.
+        MaterialAsset* customMaterial = nullptr;
+        const Json* overrides = nullptr;
+        std::size_t paramsHash = 0;
+        int customSlot = -1;
+        std::uint32_t customRow = 0;
     };
 
+    void plan_custom();
+    void write_custom_rows(gpu::CommandList& list, const std::vector<const Item*>& kept);
+    void release_custom_rows();
     std::uint32_t blas_for(const MeshAsset& mesh, std::size_t part, const std::string& key, bool& failed);
     // The skinned instances (rt_scene_skin.cpp).
     void prepare_skinned(const Vec3& camera);
@@ -361,7 +390,13 @@ private:
     std::uint32_t cap_ = 0;
     bool collected_ = false;
     std::uint32_t lastTraceable_ =
-        0;  // items_.size() of the last collect(), kept while the next frame has not collected yet
+        0;                  // items_.size() of the last collect(), kept while the next frame has not collected yet
+    int customPasses_ = 0;  // the material passes of the last collect()
+    std::vector<float> customValues_;  // and the values they read
+    gpu::Buffer customRows_{};
+    gpu::View customRowsView_{};
+    std::uint32_t customRowsCapacity_ = 0;  // vec4 rows the buffer holds
+    bool customRowsReady_ = false;
     std::uint32_t nextId_ = 1;
     std::map<std::uint32_t, Blas> blas_;  // by id: ordered, so every walk (builds, frees) is the same on every run
     std::unordered_map<const MeshAsset*, MeshEntry> meshes_;  // only looked up, never walked in order

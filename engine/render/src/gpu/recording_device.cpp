@@ -24,6 +24,7 @@ const char* command_kind_name(CommandKind kind) {
         case CommandKind::SetFullRate: return "set_full_rate";
         case CommandKind::Draw: return "draw";
         case CommandKind::Dispatch: return "dispatch";
+        case CommandKind::DispatchIndirect: return "dispatch_indirect";
         case CommandKind::WriteBuffer: return "write_buffer";
         case CommandKind::WriteImage: return "write_image";
         case CommandKind::CopyBufferToBuffer: return "copy_buffer_to_buffer";
@@ -112,6 +113,7 @@ Features desktop_features() {
     f.mrtIndependentBlendState = true;
     f.mrtIndependentWriteMask = true;
     f.compute = true;
+    f.dispatchIndirect = true;
     f.msaaTextureBindings = true;
     f.drawBaseVertex = true;
     f.drawBaseInstance = true;
@@ -2016,6 +2018,24 @@ void RecordingCommandList::dispatch(int x, int y, int z) {
     }
     record(CommandKind::Dispatch, pipeline_.id, {x, y, z},
            "dispatch " + std::to_string(x) + " " + std::to_string(y) + " " + std::to_string(z));
+}
+
+void RecordingCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
+    std::lock_guard<std::mutex> lock(device_.mutex_);
+    const char* cmd = "dispatch_indirect";
+    if (require_pass(cmd, PassState::Compute) && require_pipeline(cmd)) {
+        check_ready_to_run(cmd);
+        auto& s = *device_.state_;
+        const auto* e = s.buffers.live(args.id);
+        if (!e || !e->info.usage.indirect)
+            fail(cmd, "the buffer of the counts was not made with usage.indirect",
+                 "make it with BufferUsage::indirect");
+        else if (offset % 4 != 0 || e->info.size < 12 || offset > e->info.size - 12)
+            fail(cmd, "offset " + std::to_string(offset) + " holds no three group counts",
+                 "a multiple of 4 with 12 bytes inside the buffer");
+    }
+    record(CommandKind::DispatchIndirect, pipeline_.id, {int(args.id), int(offset), 0},
+           "dispatch_indirect " + std::to_string(offset));
 }
 
 namespace {

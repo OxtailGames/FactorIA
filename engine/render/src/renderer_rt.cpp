@@ -177,6 +177,7 @@ void Renderer::Impl::rt_begin_frame() {
     }
     // Mesh buffers carry the usage a build reads only while the scene is on (Assets::set_accel_input reloads the meshes made before).
     if (assets) assets->set_accel_input(on);
+    if ((!on || rtSettings.maxCustomMaterials <= 0) && gpu.has_device() && !rtCustom.empty()) rtCustom.release(gpu);
     if (!rtScene.configure(on ? &gpu.device() : nullptr, on, std::uint32_t(std::max(1, rtSettings.maxInstances))))
         return;
     // What a hit reads of a surface, for the effects and the path tracer (rayTracing.surfaces): the textures need the
@@ -195,6 +196,12 @@ void Renderer::Impl::rt_begin_frame() {
         }
     }
     rtScene.set_surfaces(surfaces);
+    if (surfaces && rtSettings.maxCustomMaterials > 0 && assets)
+        rtScene.planCustom = [this](std::vector<render::RtCustomUse>& uses, std::vector<float>& values) {
+            rtCustom.plan(uses, values, rtSettings.maxCustomMaterials, *assets, gpu);
+        };
+    else
+        rtScene.planCustom = nullptr;
     if (!rtScene.skinKernel) rtScene.skinKernel = [this] { return rt_skin_pipeline(); };
     rtScene.set_max_morph_targets(quality.maxActiveMorphTargets);
     rtScene.set_max_skin_influences(quality.maxSkinInfluences);

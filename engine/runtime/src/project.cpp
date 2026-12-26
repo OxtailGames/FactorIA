@@ -1718,6 +1718,13 @@ constexpr const char* kSchemaText =
               "maximum": 4,
               "default": 1,
               "description": "Shadow rays each hit of a reflection, refraction, GI or path tracer ray casts towards the point, spot, area and extra directional lights, one light chosen per ray by how much it gives there; the sun has its own ray. More rays, less noise, more cost. Only with surfaces \"full\". A value outside 1 to 4 is clamped. Default 1."
+            },
+            "maxCustomMaterials": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32,
+              "default": 8,
+              "description": "The most custom materials (a material with a surface() shader or graph) that reflections and per-pixel GI run where their rays hit, one compute pass each per frame and per set of textures it is used with, the nearest to the camera first; the others, and all of them with 0, show their constants there. Only with surfaces \"full\". A value outside 0 to 32 is clamped. Default 8."
             }
           }
         },
@@ -3132,6 +3139,12 @@ constexpr const char* kSchemaText =
           "enum": ["error", "warn", "off"],
           "default": "error",
           "description": "What an export does with the licences of the assets (the check of assets.check_licenses, the game counted as sold). \"error\" (the default) stops the export, listing the assets, when an asset's licence does not allow a game that is sold (a non-commercial one such as CC-BY-NC-4.0); \"warn\" reports those in the export's warnings and goes on; \"off\" does not check at all. In every mode but \"off\", an asset with no provenance record or no licence, a licence text that is not an SPDX id, a credit the licence asks for that has no author or attribution, and share-alike or no-derivatives licences are warnings, never errors, so a game made before licences were recorded still exports. See docs/EXPORTING.md, \"Asset source and licence check\"."
+        },
+        "rayTracingShaders": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "Whether an export ships each custom material's surface() as the compute shader that runs it where a reflection or per-pixel GI ray hits (<material>.json.<slang>.rt.shader, for Metal and Vulkan players). \"auto\" (the default) ships them when render.rayTracing.enabled is true, or when something that ships can turn ray tracing on: a .js or .json file that names ray_tracing (a settings menu, a scene, a UI screen) or a native plugin. \"on\" always ships them; \"off\" never does, and a game that traces rays then shows those materials' constants at hits. The export's report gives their number and size (`rayShaders`). See docs/SHADERS.md, \"surface() at a ray hit\"."
         },
         "scriptDebugInfo": {
           "type": "boolean",

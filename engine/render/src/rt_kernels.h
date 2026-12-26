@@ -26,11 +26,13 @@
 #include "shaders/rt/rt_gi.rt.h"
 #include "shaders/rt/rt_gi_full.rt.h"
 #include "shaders/rt/rt_gi_pixel.rt.h"
+#include "shaders/rt/rt_gi_pixel_custom.rt.h"
 #include "shaders/rt/rt_gi_pixel_full.rt.h"
 #include "shaders/rt/rt_pathtrace.rt.h"
 #include "shaders/rt/rt_pathtrace_full.rt.h"
 #include "shaders/rt/rt_probe.rt.h"
 #include "shaders/rt/rt_reflect.rt.h"
+#include "shaders/rt/rt_reflect_custom.rt.h"
 #include "shaders/rt/rt_reflect_full.rt.h"
 #include "shaders/rt/rt_refract.rt.h"
 #include "shaders/rt/rt_refract_full.rt.h"
@@ -119,6 +121,13 @@ inline std::span<const RtKernel> all_rt_kernels() {
         {"rt_reflect_full", kRtReflectFullDxil, kRtReflectFullSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtReflectFullMsl), sizeof(kRtReflectFullMsl) - 1),
          kRtReflectFullDxcVersion, kRtReflectFullHlslSha256, kRtReflectFullMslSha256},
+        // The `_custom` twins: `_full` kernels that record the hits whose material's surface() runs there (rt_custom.hlsli).
+        {"rt_gi_pixel_custom", kRtGiPixelCustomDxil, kRtGiPixelCustomSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtGiPixelCustomMsl), sizeof(kRtGiPixelCustomMsl) - 1),
+         kRtGiPixelCustomDxcVersion, kRtGiPixelCustomHlslSha256, kRtGiPixelCustomMslSha256},
+        {"rt_reflect_custom", kRtReflectCustomDxil, kRtReflectCustomSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtReflectCustomMsl), sizeof(kRtReflectCustomMsl) - 1),
+         kRtReflectCustomDxcVersion, kRtReflectCustomHlslSha256, kRtReflectCustomMslSha256},
         {"rt_refract_full", kRtRefractFullDxil, kRtRefractFullSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtRefractFullMsl), sizeof(kRtRefractFullMsl) - 1),
          kRtRefractFullDxcVersion, kRtRefractFullHlslSha256, kRtRefractFullMslSha256},

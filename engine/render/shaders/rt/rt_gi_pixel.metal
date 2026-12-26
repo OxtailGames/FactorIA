@@ -68,9 +68,27 @@ kernel void rt_gi_pixel(instance_acceleration_structure tlas [[buffer(0)]],
                         const device RtInstanceRecord* records [[buffer(8)]],
                         constant RtHitParams& hit [[buffer(3)]],
                         FA_RT_SURFACE_ARGS
+#ifdef FA_RT_CUSTOM
+                        FA_RT_CUSTOM_ARGS
+#endif
                         uint2 id [[thread_position_in_grid]]) {
     FA_RT_RES_DECL
+#ifdef FA_RT_CUSTOM
+    // One band of rows at a time (rt_custom.hlsli, "The phases"). The resolve takes its pixel from the list of hits.
+    if (band.phase == 2u) {
+        if (id.x == 0u && id.y == 0u) rt_custom_reset(customHits, band.capacity);
+        return;
+    }
+    const bool resolve = band.phase == 1u;
+    if (resolve && !rt_custom_listed(customHits, band.capacity, uint(params.e.image.x), id)) return;
+    const uint slotAt = id.y * uint(params.e.image.x) + id.x;  // the record and the pass's id of this pixel
+    const uint recordAt = band.capacity + slotAt * kRtCustomRecordWords;
+    id.y += band.rowStart;
+#endif
     if (id.x >= uint(params.e.image.x) || id.y >= uint(params.e.image.y)) return;
+#ifdef FA_RT_CUSTOM
+    if (!resolve) customHits[slotAt] = 0u;
+#endif
     const float4 pre = prepass.read(id);
     if (pre.a < 0.5) {  // the sky: no surface to light
         out_img.write(float4(0.0, 0.0, 0.0, 0.0), id);
@@ -96,18 +114,65 @@ kernel void rt_gi_pixel(instance_acceleration_structure tlas [[buffer(0)]],
     const RtRayCone cone =
         rt_cone_at(rt_pixel_cone(params.e.rayOY.xyz, params.e.rayDY.xyz, depth, params.e.image.w), 0.0, kRtDiffuseSpread);
     float3 sum = float3(0.0, 0.0, 0.0);
-    for (uint i = 0; i < count; ++i) {
+    uint loops = count;
+#ifdef FA_RT_CUSTOM
+    // Phase 0 keeps one of the rays that met a custom material, each with the same chance; phase 1 lights that one.
+    RtCustomHit kept = RtCustomHit();
+    uint keptCount = 0;
+    uint pick = pcg(state ^ 0x9e3779b9u);  // its own sequence: the rays stay those of a kernel without custom materials
+    RtCustomPixel px = RtCustomPixel();
+    if (resolve) loops = 1u;
+#endif
+    for (uint i = 0; i < loops; ++i) {
         state = pcg(state);
         const float u1 = (float(i) + unit(state)) * invCount;
         state = pcg(state);
         const float u2 = unit(state);
         const float r = sqrt(u1);  // cosine-weighted: the density is cos(theta) / pi
         const float phi = kTwoPi * u2;
-        const float3 dir = normalize(tx * (r * cos(phi)) + ty * (r * sin(phi)) + n * sqrt(1.0 - u1));
+        float3 dir = normalize(tx * (r * cos(phi)) + ty * (r * sin(phi)) + n * sqrt(1.0 - u1));
         RtSurface s;
         float3 color;
-        if (rt_trace_surface(tlas, res, hit, origin, dir, params.e.user0.w, params.e.user0.x, cone, s)) {
-            color = rt_shade_hit(tlas, res, hit, s, -dir, cone);
+        bool found = true;
+        bool traced = true;
+        float3 from = origin;
+        float tmin = params.e.user0.w;
+        float travelled = 0.0;
+        RtRayCone rayCone = cone;
+#ifdef FA_RT_CUSTOM
+        if (resolve) {
+            bool discarded;
+            s = rt_custom_load(customHits, recordAt, dir, discarded, px);
+            traced = discarded;  // surface() let the ray through: it goes on from there, and what it meets is lit as it is
+            if (discarded) {
+                travelled = s.t;
+                from = s.position + dir * (params.e.user0.y + params.e.user0.z * depth);
+                tmin = 0.0;
+                rayCone = rt_cone_at(cone, travelled, 0.0);
+            }
+        }
+#endif
+        if (traced) {
+            found = rt_trace_surface(tlas, res, hit, from, dir, tmin, params.e.user0.x, rayCone, s);
+            if (found) s.t += travelled;
+        }
+#ifdef FA_RT_CUSTOM
+        if (!resolve && found && rt_custom_slot(customRows, s.record) != 0u) {
+            ++keptCount;
+            pick = pcg(pick);
+            if (unit(pick) * float(keptCount) < 1.0) {
+                kept.dir = dir;
+                kept.t = s.t;
+                kept.bary = s.bary;
+                kept.record = s.record;
+                kept.prim = s.prim;
+                kept.front = s.front;
+            }
+            continue;
+        }
+#endif
+        if (found) {
+            color = rt_shade_hit(tlas, res, hit, s, -dir, rayCone);
             if (grids > 0 && !s.unlit) {
                 float left = 1.0;
                 float3 light = float3(0.0, 0.0, 0.0);
@@ -133,5 +198,17 @@ kernel void rt_gi_pixel(instance_acceleration_structure tlas [[buffer(0)]],
         // thousands): the denoiser cannot remove what has no neighbour like it, and one such value would flash over the pixel.
         sum += all(isfinite(color)) ? min(color, float3(kRayLightCap, kRayLightCap, kRayLightCap)) : float3(0.0, 0.0, 0.0);
     }
+#ifdef FA_RT_CUSTOM
+    if (resolve) {  // the recorded ray stands for `px.k` of them
+        sum = px.partial + sum * float(px.k);
+    } else if (keptCount > 0) {
+        px.partial = sum;
+        px.k = keptCount;
+        rt_custom_store(customHits, recordAt, res, origin, cone, kept, uint(customRows[kept.record].y), px);
+        customHits[slotAt] = rt_custom_slot(customRows, kept.record);
+        rt_custom_append(customHits, band.capacity, slotAt, customHits[slotAt]);
+        return;
+    }
+#endif
     out_img.write(float4(sum * invCount, 1.0), id);
 }

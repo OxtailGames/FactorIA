@@ -67,9 +67,27 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
                        texture2d<float, access::read> material_img [[texture(3)]],
                        constant RtHitParams& hit [[buffer(3)]],
                        FA_RT_SURFACE_ARGS
+#ifdef FA_RT_CUSTOM
+                       FA_RT_CUSTOM_ARGS
+#endif
                        uint2 id [[thread_position_in_grid]]) {
     FA_RT_RES_DECL
+#ifdef FA_RT_CUSTOM
+    // One band of rows at a time (rt_custom.hlsli, "The phases"). The resolve takes its pixel from the list of hits.
+    if (band.phase == 2u) {
+        if (id.x == 0u && id.y == 0u) rt_custom_reset(customHits, band.capacity);
+        return;
+    }
+    const bool resolve = band.phase == 1u;
+    if (resolve && !rt_custom_listed(customHits, band.capacity, uint(params.image.x), id)) return;
+    const uint slotAt = id.y * uint(params.image.x) + id.x;  // the record and the pass's id of this pixel
+    const uint recordAt = band.capacity + slotAt * kRtCustomRecordWords;
+    id.y += band.rowStart;
+#endif
     if (id.x >= uint(params.image.x) || id.y >= uint(params.image.y)) return;
+#ifdef FA_RT_CUSTOM
+    if (!resolve) customHits[slotAt] = 0u;
+#endif
     const float4 pre = prepass.read(id);
     const float4 mat = material_img.read(id);
     const float limit = max(params.user1.x, params.user0.z);
@@ -105,7 +123,16 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
     float3 sum = float3(0.0, 0.0, 0.0);
     float distSum = 0.0;
     uint hits = 0;
-    for (uint i = 0; i < count; ++i) {
+    uint loops = count;
+#ifdef FA_RT_CUSTOM
+    // Phase 0 keeps one of the rays that met a custom material, each with the same chance; phase 1 lights that one.
+    RtCustomHit kept = RtCustomHit();
+    uint keptCount = 0;
+    uint pick = pcg(state ^ 0x9e3779b9u);  // its own sequence: the rays stay those of a kernel without custom materials
+    RtCustomPixel px = RtCustomPixel();
+    if (resolve) loops = 1u;
+#endif
+    for (uint i = 0; i < loops; ++i) {
         float3 dir = r;
         if (glossy) {
             state = pcg(state);
@@ -117,8 +144,44 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
             if (l.z > 1.0e-3) dir = w;  // a sample under the surface is the mirror direction instead
         }
         RtSurface s;
-        if (rt_trace_surface(tlas, res, hit, origin, dir, 0.0, params.user0.w, cone, s)) {
-            float3 seen = rt_shade_hit(tlas, res, hit, s, -dir, cone);
+        bool found = true;
+        bool traced = true;
+        float3 from = origin;
+        float travelled = 0.0;
+        RtRayCone rayCone = cone;
+#ifdef FA_RT_CUSTOM
+        if (resolve) {
+            bool discarded;
+            s = rt_custom_load(customHits, recordAt, dir, discarded, px);
+            traced = discarded;  // surface() let the ray through: it goes on from there, and what it meets is lit as it is
+            if (discarded) {
+                travelled = s.t;
+                from = s.position + dir * offset;
+                rayCone = rt_cone_at(cone, travelled, 0.0);
+            }
+        }
+#endif
+        if (traced) {
+            found = rt_trace_surface(tlas, res, hit, from, dir, 0.0, params.user0.w, rayCone, s);
+            if (found) s.t += travelled;
+        }
+#ifdef FA_RT_CUSTOM
+        if (!resolve && found && rt_custom_slot(customRows, s.record) != 0u) {
+            ++keptCount;
+            pick = pcg(pick);
+            if (unit(pick) * float(keptCount) < 1.0) {
+                kept.dir = dir;
+                kept.t = s.t;
+                kept.bary = s.bary;
+                kept.record = s.record;
+                kept.prim = s.prim;
+                kept.front = s.front;
+            }
+            continue;
+        }
+#endif
+        if (found) {
+            float3 seen = rt_shade_hit(tlas, res, hit, s, -dir, rayCone);
 #ifdef FA_RT_SCENE_LIGHT
             // The fog between the mirror and what it shows; the camera's part is on the mirror's own colour.
             const float d0 = rt_scene_fog_distance(*res.scene, pos);
@@ -129,6 +192,22 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
             ++hits;
         }
     }
+#ifdef FA_RT_CUSTOM
+    if (resolve) {  // the recorded ray stands for `px.k` of them
+        sum = px.partial + sum * float(px.k);
+        distSum = px.partialDist + distSum * float(px.k);
+        hits = px.hits + hits * px.k;
+    } else if (keptCount > 0) {
+        px.partial = sum;
+        px.partialDist = distSum;
+        px.hits = hits;
+        px.k = keptCount;
+        rt_custom_store(customHits, recordAt, res, origin, cone, kept, uint(customRows[kept.record].y), px);
+        customHits[slotAt] = rt_custom_slot(customRows, kept.record);
+        rt_custom_append(customHits, band.capacity, slotAt, customHits[slotAt]);
+        return;
+    }
+#endif
     if (hits > 0) {
         out_img.write(float4(sum / float(hits), max(distSum / float(hits), 0.0001)), id);
     } else {

@@ -4012,3 +4012,72 @@ TEST_CASE(
           std::string::npos);
     CHECK(gl["reflection"].dump().find("\"glsl_binding_n\":16") == std::string::npos);
 }
+
+TEST_CASE("real sokol-shdc: the ray-hit shader of a material compiles surface() as compute, with textures, derivatives "
+          "and discard") {
+    SetupContext context;
+    if (!real_tool(context)) return;
+    Project p;
+    ShaderCompileOptions options;
+    options.setup = context;
+    options.dialects = {"metal_macos", "spirv_vk", "hlsl5"};
+    options.useCache = false;
+    options.rtSurface = true;
+
+    // Every form of texture read, a screen derivative and a discard: what a hit answers with its cone and its alpha.
+    p.write("shaders/gem.surface.glsl", "void surface(in SurfaceInput i, inout Surface s) {\n"
+                                        "    vec3 g = texture(sampler2D(glow, glow_smp), i.uv).rgb;\n"
+                                        "    g += texture(sampler2D(glow, glow_smp), i.uv * 2.0, -1.0).rgb;\n"
+                                        "    float w = fwidth(i.uv.x) + dFdx(i.uv.y) + dFdy(i.uv.y);\n"
+                                        "    if (g.r + w > 100.0) discard;\n"
+                                        "    s.albedo = tint.rgb * g;\n"
+                                        "    s.emission += g * pulse * fa_time.x;\n"
+                                        "}\n");
+    auto gem = compile_material(p.str(), "materials/gem.material.json", options);
+    REQUIRE(gem.ok());
+    for (const ShaderIssue& e : gem->errors) MESSAGE(e.to_string());
+    REQUIRE(gem->ok);
+    for (const std::string& dialect : options.dialects) {
+        const Json& twin = gem->twins.at(dialect);
+        CHECK(twin["kind"] == "rtSurface");
+        CHECK(twin["rtSurface"].get<int>() > 0);
+        CHECK(twin["programs"].contains("cs"));
+    }
+
+    // A material without surface() (wave has one; this one only moves vertices) keeps its constants: an empty twin, no error.
+    p.write("shaders/wave.surface.glsl", "void vertex(inout VertexData v) { v.world_pos.y += amp; }\n");
+    auto wave = compile_material(p.str(), "materials/wave.material.json", options);
+    REQUIRE(wave.ok());
+    REQUIRE(wave->ok);
+    CHECK(wave->twins.at("metal_macos")["rtSurface"] == 0);
+}
+
+TEST_CASE("real sokol-shdc: the ray-hit shader names the user's own line, for a mistake and for what a hit does not "
+          "have") {
+    SetupContext context;
+    if (!real_tool(context)) return;
+    Project p;
+    ShaderCompileOptions options;
+    options.setup = context;
+    options.dialects = {"metal_macos"};
+    options.useCache = false;
+    options.rtSurface = true;
+
+    auto bad = compile_material(p.str(), "materials/bad.material.json", options);
+    REQUIRE(bad.ok());
+    REQUIRE_FALSE(bad->ok);
+    REQUIRE_FALSE(bad->errors.empty());
+    CHECK(bad->errors[0].file == "shaders/bad.surface.glsl");
+    CHECK(bad->errors[0].line == 7);
+
+    p.write("shaders/gem.surface.glsl", "void surface(in SurfaceInput i, inout Surface s) {\n"
+                                        "    s.albedo = tint.rgb;\n"
+                                        "    s.albedo.r = gl_FragCoord.x * 0.001;\n"
+                                        "}\n");
+    auto screen = compile_material(p.str(), "materials/gem.material.json", options);
+    REQUIRE(screen.ok());
+    REQUIRE_FALSE(screen->ok);
+    REQUIRE_FALSE(screen->errors.empty());
+    CHECK(screen->errors[0].file == "shaders/gem.surface.glsl");
+    CHECK(screen->errors[0].line == 3);
+}

@@ -41,6 +41,7 @@ default) writes nothing to `factoria.json`.
 | `raysPerPixel` | whole number, 1 to 16 | `1` | Rays of each effect per pixel and frame; the denoiser makes up the rest. A value outside the range is **clamped**, not an error. |
 | `lightRays` | whole number, 1 to 4 | `1` | Shadow rays at every hit towards the point, spot and area lights (`surfaces` `full`; [RAY_TRACING_HITS.md](RAY_TRACING_HITS.md)). More = less noise where many lights overlap, more cost. Clamped. |
 | `maxInstances` | whole number, 1 to 1048576 | `65536` | The most instances the top-level acceleration structure holds; when a scene has more, the nearest to the camera come first. Clamped like `raysPerPixel`. |
+| `maxCustomMaterials` | whole number, 0 to 32 | `8` | Passes of custom materials whose `surface()` runs where reflections and per-pixel GI hit ([SHADERS.md](SHADERS.md)): one per material and set of textures; the rest show their constants. Clamped. |
 
 Rays are asked for only when `enabled` is true **and** at least one effect is on (`shadows` other than `off`, `ao`, `reflections`,
 `translucency`, or `gi` other than `off`). The master switch alone, or an effect with the switch off, asks for nothing.
@@ -124,8 +125,8 @@ if (!rt.supported) { /* keep the shadow maps and the screen-space effects */ }
 ## What a ray sees
 
 With `surfaces` `full` (the default) a ray that hits a mesh reads its textures, normals and the holes of its cutouts, and the point is lit
-by the sun, the lights around it, the sky and the fog; with `flat` it has flat colours under the sun alone. A custom material's shader
-never runs. The surface, the light and what still differs from the screen are in [RAY_TRACING_HITS.md](RAY_TRACING_HITS.md).
+by the sun, the lights around it, the sky and the fog; with `flat` it has flat colours under the sun alone. A custom material's `surface()`
+runs where reflections and per-pixel GI hit it ([SHADERS.md](SHADERS.md), "`surface()` at a ray hit"). The surface, the light and what still differs from the screen are in [RAY_TRACING_HITS.md](RAY_TRACING_HITS.md).
 
 The cost of `full` on the CPU side is one copy of the traced meshes' geometry in a GPU buffer (about 1.3 MiB for a floor of 40 models; skinned
 and morphed instances are copied every frame); on the GPU, the texture reads at every hit, the alpha test of every cutout a ray crosses and
@@ -446,9 +447,9 @@ result has `format`, `holds` and `peak`.
 | frame cost | the lowest | one dispatch per effect | many rays per pixel, and many frames for a clean picture |
 | indirect light | the ambient and the probes | the effects' own | traced: bounces off every surface |
 | textures, normal maps | yes | yes (`surfaces` `full`) | yes (`surfaces` `full`) |
-| custom materials | yes | **no** (their textures and factors) | **no** (their textures and factors) |
+| custom materials | yes | `surface()` in reflections and per-pixel GI | **no** (their textures and factors) |
 
-Limits of this version: the rays see the surfaces that `surfaces` says ("What a ray sees", above), **never a custom material's shader**, and with
+Limits of this version: the rays see the surfaces that `surfaces` says ("What a ray sees", above), **never a custom material's shader** in the path tracer, and with
 `flat` no textures or normal maps, so a textured scene then looks flatter than the raster's; the sun's shadow is hard (no penumbra from
 `shadowSoftness`); with `flat` an area light is a point light at its centre, only the 8 strongest point and spot lights are sampled and there is
 no fog; the raster glass is drawn again over the path traced picture; `render.pathtrace` cannot run from inside a frame (a

@@ -1361,6 +1361,40 @@ void VulkanCommandList::dispatch(int x, int y, int z) {
     empty_ = false;
 }
 
+void VulkanCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
+    FA_VK_REQUIRE_OPEN("dispatch_indirect");
+    std::shared_ptr<TrackedResource> tracked;
+    {
+        std::lock_guard<std::mutex> lock(device_.resMutex_);
+        const VulkanDevice::BufferRecord* b = device_.buffers_.get(args.id);
+        if (b && b->tracked && b->usage.indirect && offset % 4 == 0 && b->size >= 12 && offset <= b->size - 12)
+            tracked = b->tracked;
+    }
+    if (!tracked) {
+        fail("dispatch_indirect", "buffer " + std::to_string(args.id) + " does not hold three group counts at offset " +
+                                      std::to_string(offset) +
+                                      " (hint: a buffer made with BufferUsage::indirect, a multiple of 4)");
+        return;
+    }
+    // The arguments are read in their own stage; a pass that also binds the buffer asks for both at once.
+    const SubState read{VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                        VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT};
+    bool bound = false;
+    for (Need& n : boundNeeds_)
+        if (n.res == tracked) {
+            n.state.stages |= read.stages;
+            n.state.access |= read.access;
+            bound = true;
+        }
+    if (!ready_to_run("dispatch_indirect", true)) return;
+    if (!bound) {
+        require(tracked, 0, read);
+        flush_barriers();
+    }
+    device_.fn_.vkCmdDispatchIndirect(cmd_, tracked->buffer, VkDeviceSize(offset));
+    empty_ = false;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // States and barriers
 // ---------------------------------------------------------------------------------------------------------------------
