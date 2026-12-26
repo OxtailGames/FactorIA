@@ -112,6 +112,10 @@ TEST_CASE("toolui numbers: how a number is written and read") {
     CHECK(format_number(-0.0001, 2) == "0");
     CHECK(format_number(0.1 + 0.2, 9) == "0.3");
     CHECK(format_number(std::nan(""), 3).empty());
+    CHECK(format_number(0.00005, 9) == "0.00005");
+    CHECK(format_number(-0.000000125, 9) == "-0.000000125");
+    CHECK(format_number(1.5e22, 3) == "15000000000000000000000");
+    CHECK(format_number(1.0e16, 3) == "10000000000000000");
     CHECK(evaluate_number("12*3") == 36.0);
     CHECK(evaluate_number(" 1 + 2 * (3 - 1) / 4 ") == 2.0);
     CHECK(evaluate_number("-.5") == -0.5);
@@ -546,4 +550,65 @@ TEST_CASE("toolui numbers: still ones ask for no frame") {
     CHECK(still() <= 2);
     click_at(s, along(s, "v", 0.5));
     CHECK(still() <= 2);
+}
+
+TEST_CASE("toolui numbers: a slider with one end only has a track all the same") {
+    Slide k;
+    k.value = -5.5;
+    k.props.min = -std::numeric_limits<double>::infinity();
+    k.props.max = -5.0;
+    Stage s([&](Ui& ui) { k.declare(ui, "s"); });
+    s.frame();
+    CHECK_MESSAGE(s.ui.errors().empty(), s.first_error());
+    CHECK(s.at("s").value == -5.5);
+    CHECK(s.at("s/track").decor.fraction == doctest::Approx(0.5f));  // from -6 to -5
+    s.focus("s");
+    s.press(UiKey::End);
+    CHECK(k.value == -5.0);
+    s.press(UiKey::Home);
+    CHECK(k.value == -6.0);
+}
+
+TEST_CASE("toolui numbers: a value out of the limits moves from the nearest one as soon as it is dragged") {
+    Number n;
+    n.value = 200.0;
+    n.props.max = 100.0;
+    n.props.step = 1.0;
+    Slide k;
+    k.value = 200.0;
+    Stage s([&](Ui& ui) {
+        n.declare(ui, "n");
+        k.declare(ui, "s");
+    });
+    s.frame();
+    drag_by(s, "n", -20.0f);
+    CHECK(n.value < 100.0);
+    CHECK(n.commits == 1);
+
+    // The knob is at the end of the track.
+    const Vec2 knob = along(s, "s", 1.0);
+    s.ui.feed(InputEvent::move(knob.x, knob.y));
+    s.ui.feed(InputEvent::down(knob.x, knob.y));
+    s.frame();
+    s.ui.feed(InputEvent::move(knob.x, knob.y + 20.0f));  // no movement sideways: nothing changes
+    s.frame();
+    CHECK(k.value == 200.0);
+    s.ui.feed(InputEvent::move(knob.x - 20.0f, knob.y));
+    s.frame();
+    CHECK(k.value < 100.0);
+    s.ui.feed(InputEvent::up(knob.x - 20.0f, knob.y));
+    s.frame();
+    CHECK(k.commits == 1);
+}
+
+TEST_CASE("toolui numbers: a linked vector keeps what a proportion cannot give a number for") {
+    Triple t;
+    t.props.values = {1e-300, 1e10, 2.0, 0.0};
+    t.props.linkable = t.props.linked = true;
+    Stage s([&](Ui& ui) { t.declare(ui, "v"); });
+    s.focus("v/x");
+    s.press(UiKey::Up);
+    CHECK(t.props.values[0] == 0.1);
+    CHECK(t.props.values[1] == 1e10);  // 1e10 times 1e299 is no number
+    CHECK(t.props.values[2] == doctest::Approx(2e299));
 }

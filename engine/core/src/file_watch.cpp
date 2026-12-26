@@ -23,11 +23,20 @@ bool skipped_folder(const std::string& name, const std::vector<std::string>& ski
     if (!name.empty() && name[0] == '.') return true;
     return std::find(skipTop.begin(), skipTop.end(), name) != skipTop.end();
 }
+
+double poll_interval(double base, double lastScanSeconds) {
+    // 0.5 % of one CPU; two minutes at most, however slow the disk.
+    return std::min(std::max(base, 200.0 * lastScanSeconds), std::max(base, 120.0));
+}
 }  // namespace watch
 
 #if !defined(__APPLE__) && !(defined(__linux__) && !defined(__ANDROID__)) && !defined(_WIN32)
 namespace watch {
-std::unique_ptr<Notifier> make_notifier(const stdfs::path&, const std::vector<std::string>&) { return nullptr; }
+std::unique_ptr<Notifier> make_notifier(const stdfs::path&, const std::vector<std::string>&, const std::atomic<bool>&,
+                                        std::string& why) {
+    why = "this system has no file notifications";
+    return nullptr;
+}
 }  // namespace watch
 #endif
 
@@ -61,6 +70,36 @@ bool has_linked_folder(const stdfs::path& root, const std::vector<std::string>& 
 
 constexpr int kMaxDepth = 64;  // a junction the check above misses ends here, not in a loop
 
+// One look per path: a folder named many times (Windows names it for every file written in it) is listed once, and what
+// lies below a path that is walked whole anyway is not looked at by itself.
+std::vector<watch::Dirty> joined(const std::vector<watch::Dirty>& batch) {
+    std::map<std::string, watch::Dirty> paths;
+    for (const watch::Dirty& d : batch) {
+        const auto [it, added] = paths.emplace(d.path, d);
+        if (added) continue;
+        it->second.recursive = it->second.recursive || d.recursive;
+        it->second.renamed = it->second.renamed || d.renamed;
+    }
+    if (const auto top = paths.find(std::string()); top != paths.end() && top->second.recursive) return {top->second};
+    std::vector<watch::Dirty> out;
+    out.reserve(paths.size());
+    for (const auto& [path, d] : paths) {
+        bool covered = false;
+        for (std::size_t at = path.find('/'); at != std::string::npos && !covered; at = path.find('/', at + 1)) {
+            const auto above = paths.find(path.substr(0, at));
+            covered = above != paths.end() && above->second.recursive;
+        }
+        if (!covered) out.push_back(d);
+    }
+    return out;
+}
+
+// What the looks of one batch share.
+struct Batch {
+    std::map<std::string, std::set<std::string>> listings;  // folder -> the names in it, as spelled
+    std::set<std::string> relisted;                         // folders walked again for a spelling that is gone
+};
+
 // What is on disk, as the watcher last saw it. All of it is relative to the root, forward slashes.
 struct Snapshot {
     std::map<std::string, std::int64_t> files;
@@ -70,13 +109,14 @@ struct Snapshot {
 
 class Watcher final : public FileWatcher {
 public:
-    explicit Watcher(WatchOptions options) : o_(std::move(options)) {
+    explicit Watcher(WatchOptions options, std::unique_ptr<watch::Notifier> given = nullptr) : o_(std::move(options)) {
         if (o_.baseline) snapshot_.files = *o_.baseline;
+        if (given) set_notifier(std::move(given));
     }
 
     ~Watcher() override {
         {
-            std::lock_guard<std::mutex> lock(sleepMutex_);
+            std::lock_guard<std::mutex> lock(sleepMutex_);  // so the poll's wait does not miss it
             stop_ = true;
         }
         sleep_.notify_all();
@@ -113,6 +153,8 @@ public:
     }
 
     const char* backend() const override { return backend_.load(std::memory_order_acquire); }
+
+    std::size_t scans() const { return scans_.load(std::memory_order_acquire); }
 
 private:
     // ---------------------------------------------------------------------------------------- scanning (scanMutex_ held)
@@ -171,6 +213,8 @@ private:
 
     // The direct content of `dir`; folders not seen before are scanned whole, `deep` scans every one of them.
     void scan_folder(const std::string& dir, bool deep, std::map<std::string, std::int64_t>& found) {
+        if (stopping()) return;  // closing does not wait for the whole tree; nothing of a cut walk is published
+        scans_.fetch_add(1, std::memory_order_release);
         std::error_code ec;
         stdfs::directory_iterator it(fs::os_path(host(dir)), stdfs::directory_options::skip_permission_denied, ec);
         if (ec) {
@@ -222,13 +266,36 @@ private:
         scan_folder("", true, found);
         // Files of a baseline under a folder that no longer exists were never listed as folders.
         for (const auto& [rel, time] : before) {
+            if (stopping()) return;
             std::error_code ec;
             if (snapshot_.files.count(rel) && !stdfs::is_regular_file(fs::os_path(host(rel)), ec))
                 drop_file(rel, found);
         }
     }
 
-    void look_at(const watch::Dirty& d, std::map<std::string, std::int64_t>& found) {
+    static std::string parent_of(const std::string& rel) {
+        const std::size_t slash = rel.rfind('/');
+        return slash == std::string::npos ? std::string() : rel.substr(0, slash);
+    }
+
+    // Whether the folder lists the path's last name as written: after a rename of its case alone, the old name still
+    // opens on macOS and Windows.
+    bool spelled(const std::string& rel, Batch& batch) const {
+        const std::string dir = parent_of(rel);
+        auto found = batch.listings.find(dir);
+        if (found == batch.listings.end()) {
+            std::set<std::string> names;
+            std::error_code ec;
+            for (stdfs::directory_iterator it(fs::os_path(host(dir)), ec); !ec && it != stdfs::directory_iterator();
+                 it.increment(ec))
+                names.insert(fs::path_to_utf8(it->path().filename()));
+            if (ec) return true;  // cannot tell: looked at as usual
+            found = batch.listings.emplace(dir, std::move(names)).first;
+        }
+        return found->second.count(rel.substr(dir.empty() ? 0 : dir.size() + 1)) != 0;
+    }
+
+    void look_at(const watch::Dirty& d, Batch& batch, std::map<std::string, std::int64_t>& found) {
         if (!d.path.empty()) {
             const std::string top = d.path.substr(0, d.path.find('/'));
             // Only a folder is skipped by its name: a file of that name at the top is watched.
@@ -240,9 +307,15 @@ private:
         std::error_code ec;
         const stdfs::path file = fs::os_path(host(d.path));
         const stdfs::file_status status = stdfs::status(file, ec);
+        if (d.renamed && !d.path.empty() && stdfs::exists(status) && !spelled(d.path, batch)) {
+            const std::string dir = parent_of(d.path);
+            if (batch.relisted.insert(dir).second) scan_folder(dir, false, found);
+            return;
+        }
         if (stdfs::is_directory(status)) {
             std::error_code link;
             if (!d.path.empty() && stdfs::is_symlink(file, link)) return;
+            if (snapshot_.files.count(d.path)) drop_file(d.path, found);
             // A folder whose parents are not known yet: scanned whole, so nothing in it is missed.
             const bool known = d.path.empty() || snapshot_.folders.count(d.path);
             scan_folder(d.path, d.recursive || !known, found);
@@ -252,6 +325,7 @@ private:
                 snapshot_.links.insert(d.path);
             else
                 snapshot_.links.erase(d.path);
+            if (snapshot_.folders.count(d.path)) drop_tree(d.path, found);
             set_file(d.path, fs::host_modified_time(host(d.path)), found);
         } else {
             drop_file(d.path, found);
@@ -282,7 +356,7 @@ private:
     }
 
     void publish(const std::map<std::string, std::int64_t>& found) {
-        if (found.empty()) return;
+        if (found.empty() || stopping()) return;
         {
             std::lock_guard<std::mutex> lock(outMutex_);
             for (const auto& [path, time] : found) changes_[path] = time;
@@ -298,23 +372,59 @@ private:
         backend_.store(notifier_ ? notifier_->name() : "poll", std::memory_order_release);
     }
 
-    bool stopping() {
-        std::lock_guard<std::mutex> lock(sleepMutex_);
-        return stop_;
+    bool stopping() const { return stop_.load(std::memory_order_acquire); }
+
+    // The system's notifications for the root, when they can be had. `why` stays empty while there is no root.
+    std::unique_ptr<watch::Notifier> open_notifier(std::string& why) const {
+        std::error_code ec;
+        if (!stdfs::is_directory(o_.root, ec)) return nullptr;
+        if (has_linked_folder(o_.root, o_.skipTop)) {
+            why = "a folder in it is a link, which notifications do not follow";
+            return nullptr;
+        }
+        return watch::make_notifier(o_.root, o_.skipTop, stop_, why);
     }
 
     void run() {
-        std::error_code ec;
+        const bool mayNotify = !o_.forcePoll && !o_.root.empty();
+        double retryAfter = o_.retrySeconds;
+        Clock::time_point tried{};
+        bool told = false;  // why it polls is said once
+        int refusals = 0;   // in a row
+        auto try_notifier = [&] {
+            const Clock::time_point began = Clock::now();
+            std::string why;
+            std::unique_ptr<watch::Notifier> n = open_notifier(why);
+            tried = Clock::now();
+            // Twice as long after each refusal, five minutes at most: a try walks the tree, and on Linux it takes the
+            // watches that are left from every other program meanwhile.
+            ++refusals;
+            retryAfter = std::clamp(std::max(o_.retrySeconds * double(1 << std::clamp(refusals - 1, 0, 16)),
+                                             200.0 * seconds_between(began, tried)),
+                                    o_.retrySeconds, std::max(o_.retrySeconds, 300.0));
+            if (n) {
+                refusals = 0;
+                set_notifier(std::move(n));
+                return true;
+            }
+            if (!why.empty() && !told && !stopping()) {
+                FA_WARN("watch", "Looking at the files of {} again and again to see changes, which costs more: {}",
+                        fs::path_to_utf8(o_.root), why);
+                told = true;
+            }
+            return false;
+        };
         // The notifier starts before the first scan: a change in between is told, not lost.
-        if (!o_.forcePoll && !o_.root.empty() && stdfs::is_directory(o_.root, ec) &&
-            !has_linked_folder(o_.root, o_.skipTop))
-            set_notifier(watch::make_notifier(o_.root, o_.skipTop));
+        if (mayNotify && !notifier_) try_notifier();
+        double interval = o_.pollSeconds;
         {
             std::lock_guard<std::mutex> lock(scanMutex_);
+            const Clock::time_point began = Clock::now();
             start_scan_locked();
+            interval = watch::poll_interval(o_.pollSeconds, seconds_between(began, Clock::now()));
         }
         std::vector<watch::Dirty> dirty;
-        Clock::time_point first{}, last{}, polled = Clock::now();
+        Clock::time_point first{}, last{}, polled = Clock::now(), walked = Clock::now();
         while (!stopping()) {
             bool extra = !o_.files.empty();
             {
@@ -333,10 +443,13 @@ private:
                 }
                 const std::size_t before = dirty.size();
                 if (!notifier_->wait(timeout, dirty)) {
+                    if (stopping()) break;
                     FA_WARN("watch", "The system's file notifications stopped for {}: looking at the files instead",
                             fs::path_to_utf8(o_.root));
                     set_notifier(nullptr);
                     dirty.clear();
+                    tried = Clock::now();
+                    retryAfter = o_.retrySeconds;
                     continue;
                 }
                 if (stopping()) break;
@@ -352,7 +465,8 @@ private:
                 std::lock_guard<std::mutex> lock(scanMutex_);
                 std::map<std::string, std::int64_t> found;
                 if (batchDone) {
-                    for (const watch::Dirty& d : dirty) look_at(d, found);
+                    Batch batch;
+                    for (const watch::Dirty& d : joined(dirty)) look_at(d, batch, found);
                     dirty.clear();
                 }
                 if (pollDue) {
@@ -361,11 +475,16 @@ private:
                 }
                 publish(found);
             } else {
-                const double step = o_.root.empty() ? o_.filePollSeconds : std::min(o_.pollSeconds, o_.filePollSeconds);
+                double step = o_.root.empty() ? o_.filePollSeconds : interval;
+                if (extra) step = std::min(step, o_.filePollSeconds);
+                if (mayNotify) step = std::min(step, std::max(0.0, retryAfter - seconds_between(tried, Clock::now())));
                 {
                     std::unique_lock<std::mutex> lock(sleepMutex_);
-                    if (sleep_.wait_for(lock, std::chrono::duration<double>(step), [this] { return stop_; })) break;
+                    if (sleep_.wait_for(lock, std::chrono::duration<double>(step), [this] { return stopping(); }))
+                        break;
                 }
+                // Notifications that came back miss what happened before them: one walk now covers it.
+                const bool back = mayNotify && seconds_between(tried, Clock::now()) >= retryAfter && try_notifier();
                 std::lock_guard<std::mutex> lock(scanMutex_);
                 std::map<std::string, std::int64_t> found;
                 const Clock::time_point now = Clock::now();
@@ -373,7 +492,11 @@ private:
                     polled = now;
                     poll_files(found, false);
                 }
-                scan_all(found);
+                if (back || seconds_between(walked, now) >= interval * 0.9) {
+                    scan_all(found);
+                    walked = Clock::now();
+                    interval = watch::poll_interval(o_.pollSeconds, seconds_between(now, walked));
+                }
                 publish(found);
             }
         }
@@ -394,10 +517,19 @@ private:
     std::atomic<const char*> backend_{"poll"};
     std::mutex sleepMutex_;
     std::condition_variable sleep_;
-    bool stop_ = false;
+    std::atomic<bool> stop_{false};
+    std::atomic<std::size_t> scans_{0};  // folders listed by a walk
 };
 
 }  // namespace
+
+std::unique_ptr<FileWatcher> watch::start_with(WatchOptions options, std::unique_ptr<Notifier> notifier) {
+    auto watcher = std::make_unique<Watcher>(std::move(options), std::move(notifier));
+    watcher->run_thread();
+    return watcher;
+}
+
+std::size_t watch::folder_scans(const FileWatcher& watcher) { return static_cast<const Watcher&>(watcher).scans(); }
 
 std::unique_ptr<FileWatcher> FileWatcher::start(WatchOptions options) {
     auto watcher = std::make_unique<Watcher>(std::move(options));

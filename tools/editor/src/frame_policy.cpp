@@ -1,6 +1,8 @@
 #include "frame_policy.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace fa::editor {
 
@@ -38,6 +40,37 @@ FilesDue files_look(double age, bool changed, bool watched, double seconds) {
     if (!changed && age < seconds) return {false, watched ? -1.0 : seconds - age};
     if (changed && age < kFilesFloorSeconds) return {false, kFilesFloorSeconds - age};
     return {true, watched ? -1.0 : seconds};
+}
+
+FrameStep frame_step(double dt, double real, bool onDemand) {
+    if (!onDemand || real < 0.0) return {dt, dt};
+    return {real, real <= dt ? dt : std::min(real, kUiStepCap)};
+}
+
+void WakeList::begin_frame(double now) {
+    ++frame_;
+    std::erase_if(wakes_, [now](const Wake& w) { return w.at <= now; });
+}
+
+void WakeList::ask(const char* owner, double at) {
+    for (Wake& w : wakes_) {
+        if (std::strcmp(w.owner, owner) != 0) continue;
+        if (w.frame != frame_ || at < w.at) w.at = at;
+        w.frame = frame_;
+        return;
+    }
+    wakes_.push_back({owner, at, frame_});
+}
+
+void WakeList::cancel(const char* owner) {
+    std::erase_if(wakes_, [owner](const Wake& w) { return std::strcmp(w.owner, owner) == 0; });
+}
+
+std::pair<double, const char*> WakeList::next() const {
+    std::pair<double, const char*> out{-1.0, nullptr};
+    for (const Wake& w : wakes_)
+        if (!out.second || w.at < out.first) out = {w.at, w.owner};
+    return out;
 }
 
 }  // namespace fa::editor

@@ -27,6 +27,7 @@
 #include "fa/live/files.h"
 #include "fa/live/pairing.h"
 #include "fa/live/protocol.h"
+#include "fa/platform/app.h"
 #include "fa/platform/websocket_codec.h"
 #include "fa/script/module_path.h"
 #include "fa/tooling/live_diff.h"
@@ -225,6 +226,7 @@ void finish(DeviceCall& call, bool ok, Json result, Json error, std::vector<std:
         if (!file.empty()) call.file = std::move(file);
     }
     call.wake.notify_all();
+    app_wake("device");  // a window that waits for the answer (the editor) draws the frame that takes it
 }
 
 void fail(DeviceCall& call, const std::string& code, const std::string& message, const std::string& hint) {

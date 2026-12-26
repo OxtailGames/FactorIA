@@ -106,7 +106,7 @@ void Editor::draw_feedback_panel() {
                 if (auto a = load_feedback(archivePath)) fbArchive_ = *a;
         }
     }
-    if (feedbackRecheck_) wake_in(1.0, "feedback");
+    if (feedbackRecheck_) wake_in(1.0, "feedback panel");
     // (Read above, before Begin, so the detail windows stay current while the panel's tab is hidden.)
     if (!ImGui::Begin("Engine Feedback")) {
         ImGui::End();

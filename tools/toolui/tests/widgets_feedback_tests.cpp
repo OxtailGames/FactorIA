@@ -281,3 +281,54 @@ TEST_CASE("toolui picture: it has a name, keeps its own size and has a stand-in 
     check_same_as_data([](Ui& ui) { picture(ui, "p", {.name = literal_text("N")}); },
                        R"({"id": "p", "kind": "picture", "name": "N"})");
 }
+
+TEST_CASE("toolui toast: four are shown, the rest wait their turn, and a hidden one loses no time") {
+    std::vector<bool> kept(6, true);
+    int dismissals = 0;
+    bool shown = true;
+    Stage s([&](Ui& ui) {
+        toasts(ui, "stack", [&] {
+            for (std::size_t i = 0; i < kept.size(); ++i) {
+                if (!kept[i]) continue;
+                ToastProps props;
+                props.text = literal_text("Saved " + std::to_string(i));
+                props.seconds = i < 4 ? 0.0 : 5.0;
+                props.shown = i != 5 || shown;
+                if (toast(ui, "t" + std::to_string(i), props).dismissed) {
+                    ++dismissals;
+                    kept[i] = false;
+                }
+            }
+        });
+    });
+    const auto visible = [&] {
+        std::string out;
+        for (std::size_t i = 0; i < kept.size(); ++i)
+            out += s.has("stack/t" + std::to_string(i) + "/close") ? '1' : '0';
+        return out;
+    };
+    CHECK(visible() == "111100");
+    CHECK(need_at(s, s.ui.now() + 100.0).wakeIn < 0.0);  // no time runs for those that wait
+    CHECK(dismissals == 0);
+    s.click_on("stack/t0/close");
+    s.frame();
+    CHECK(visible() == "011110");
+
+    // The fifth and the sixth have their five seconds from here; the sixth is hidden after two of them.
+    s.click_on("stack/t1/close");
+    s.frame();
+    CHECK(visible() == "001111");
+    const double start = s.ui.now();
+    run_to(s, start + 2.0);
+    shown = false;
+    s.frame();
+    run_to(s, start + 60.0);
+    CHECK(dismissals == 3);  // the two closed and the fifth, whose time ran; not the hidden one
+    shown = true;
+    s.frame();
+    CHECK(visible() == "001101");
+    run_to(s, s.ui.now() + 2.5);
+    CHECK(dismissals == 3);  // two of its five seconds were gone when it was hidden
+    run_to(s, s.ui.now() + 1.0);
+    CHECK(dismissals == 4);
+}

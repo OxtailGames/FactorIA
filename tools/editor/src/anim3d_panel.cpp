@@ -351,11 +351,11 @@ void Editor::draw_animation_panel_3d() {
         const Entity me = anim3d_morph_entity();
         if (!me.is_null())
             if (const MeshRenderer* mr = world().get<MeshRenderer>(me)) path = mr->mesh;
-        // The file's time and size are part of the key (looked at twice a second): a reimport, or a file that was not there at
-        // the first look, gives the node again.
+        // The file's time and size are part of the key (looked at after a change, and twice a second while frames are drawn):
+        // a reimport, or a file that was not there at the first look, gives the node again.
         std::int64_t stamp = u.morphMeshStamp;
-        if (path != u.morphMeshPath || uiFrame_ - u.morphMeshLook >= 30) {
-            u.morphMeshLook = uiFrame_;
+        const bool look = files_due(u.morphMeshAt, u.morphMeshSeen, 0.5);
+        if (path != u.morphMeshPath || look) {
             stamp = 0;
             std::error_code ec;
             if (!path.empty()) {

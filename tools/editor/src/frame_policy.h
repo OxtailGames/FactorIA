@@ -2,6 +2,10 @@
 // When the editor needs another frame: the answer it gives the platform loop (AppDesc::needs_frame, fa/platform/frame_pacer.h). The
 // events and the wakes are the platform's business; here is what the editor knows: what waits, what moves, what has a deadline. Pure
 // logic, tested headless; Editor::frame_activity fills it.
+#include <cstdint>
+#include <utility>
+#include <vector>
+
 #include "fa/platform/frame_pacer.h"
 
 namespace fa::editor {
@@ -48,5 +52,37 @@ struct FilesDue {
 };
 inline constexpr double kFilesFloorSeconds = 0.2;
 FilesDue files_look(double age, bool changed, bool watched, double seconds);
+
+// The two steps of a frame. `dt` is the loop's own, `real` the wall time since the frame before (< 0: there was none).
+// The editor's clock (its timers: messages, retries, looks at files) takes all the time that passed, however long it
+// drew nothing or the computer slept: whatever is due runs once. ImGui's step (animations, its own clock) takes
+// kUiStepCap at most. Not on demand, both are `dt`.
+inline constexpr double kUiStepCap = 2.0;
+struct FrameStep {
+    double clock = 0.0;
+    double ui = 0.0;
+};
+FrameStep frame_step(double dt, double real, bool onDemand);
+
+// The frames asked for a later time (Editor::wake_in), by owner. A time stays, whoever draws meanwhile, until a frame
+// runs at or after it, or its owner cancels it or asks again in a later frame (within one frame the earliest ask of an
+// owner counts). Owners are static strings; times are of one clock that only goes forward.
+class WakeList {
+public:
+    void begin_frame(double now);  // a frame runs: what is due by `now` is gone
+    void ask(const char* owner, double at);
+    void cancel(const char* owner);
+    // The earliest time and its owner; {-1, nullptr} without one.
+    std::pair<double, const char*> next() const;
+
+private:
+    struct Wake {
+        const char* owner;
+        double at;
+        std::uint64_t frame;
+    };
+    std::vector<Wake> wakes_;
+    std::uint64_t frame_ = 0;
+};
 
 }  // namespace fa::editor

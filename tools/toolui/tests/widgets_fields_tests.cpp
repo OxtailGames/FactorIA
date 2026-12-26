@@ -178,6 +178,19 @@ TEST_CASE("toolui widgets: a field takes the pointer: caret, word, selection; lo
     s.type("y");
     CHECK(f.value == "y");
 
+    // The pointer held still, with builds that have no event, keeps what was taken.
+    f.value = "alpha beta";
+    s.frame();
+    s.ui.feed(InputEvent::move(r.x + 1, r.y + r.h * 0.5f, 20.0));
+    s.ui.feed(InputEvent::down(r.x + 1, r.y + r.h * 0.5f, 20.0));
+    s.frame();
+    s.ui.feed(InputEvent::move(r.x + r.w - 1, r.y + r.h * 0.5f, 20.0));
+    for (int i = 0; i < 3; ++i) s.frame();
+    s.ui.feed(InputEvent::up(r.x + r.w - 1, r.y + r.h * 0.5f, 20.0));
+    s.frame();
+    s.type("z");
+    CHECK(f.value == "z");
+
     s.ui.set_focus("");
     s.frame();
     f.value = "a very long name that does not fit in a field as narrow as this one is";

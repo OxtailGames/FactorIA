@@ -186,6 +186,9 @@ struct Toast {
     std::string text;
     int level = 0;  // 0 info, 1 warn, 2 error
     double expires = 0;
+    double seconds =
+        0;  // how long it stays, counted from the first frame that shows it (a long operation may come first)
+    bool shown = false;
     std::string actionLabel;       // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
@@ -1981,18 +1984,20 @@ public:
     // game is not playing (Renderer::set_fx_clock); the world clock, the scene and the undo history are not touched.
     bool animateFx_ = true;
     // Draw only when needed (frame_policy.h; View menu, kept in the layout file). The platform loop asks needs_frame before
-    // each turn; a panel that moves by itself says so while it is built (keep_animating, wake_in), for that frame only.
+    // each turn; a panel that moves by itself says so while it is built (keep_animating, for that frame only), and one
+    // that wants a frame later asks for it (wake_in: the time is kept until it comes, see WakeList).
     bool drawOnDemand_ = true;
     FrameRequest needs_frame();
+    const char* running_job();     // the work on another thread the editor follows now (null = none)
     bool draws_on_demand() const;  // the switch (in the autotest: only its own section)
     void keep_animating() { animating_ = true; }
     void wake_in(double seconds, const char* owner = "panel") {
-        if (wakeIn_ >= 0.0 && seconds >= wakeIn_) return;
-        wakeIn_ = seconds;
-        wakeBy_ = owner;
+        if (seconds >= 0.0) wakes_.ask(owner, time_ + seconds);
     }
+    void cancel_wake(const char* owner) { wakes_.cancel(owner); }
     // What only shows something moving (marching ants, a clip or particle preview) does so while the window has the
     // focus and shows.
+    double clock_now() const;  // time_ (the last frame's start) plus the real time since
     bool in_view() const;
     int logSink_ = 0;  // wakes the loop for a line another thread logs (the Console shows it)
     void keep_previewing() {
@@ -2008,8 +2013,7 @@ public:
     bool files_due(double& at, std::uint64_t& seen, double seconds);
     std::uint64_t files_revision() const;  // the engine's, and it also moves when the focus returns
     bool animating_ = false;
-    double wakeIn_ = -1.0;
-    const char* wakeBy_ = "panel";
+    WakeList wakes_;  // on time_'s clock
     bool focused_ = true;
     std::uint64_t focusReturns_ = 0;
     std::uint64_t echoSeen_ = 0;  // files_revision() the last frame saw
@@ -2017,9 +2021,9 @@ public:
     bool jobRan_ = false;         // needs_frame saw a job running last time: one more frame takes its result
     std::chrono::steady_clock::time_point typedAt_{};  // the last key: the caret stops blinking a while after it
     std::chrono::steady_clock::time_point lastFrameAt_{};
-    double interface_dt(double dt);  // the interface's clock runs in real time across the turns without a frame
-    void note_motion();              // after the engine's frame: what in the picture moves by itself
-    std::uint32_t pathSamples_ = 0;  // the path tracer's samples at the last frame: it goes on while they grow
+    FrameStep next_frame_step(double dt);  // frame_step() with the wall time since the last frame
+    void note_motion();                    // after the engine's frame: what in the picture moves by itself
+    std::uint32_t pathSamples_ = 0;        // the path tracer's samples at the last frame: it goes on while they grow
     DebugView
     viewport_view_shown();  // what the corner label names: the chosen view while editing, else the renderer's own (render.debug_view)
     // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap panel's "Show probes"): the probes of each group as they are now, by entity id

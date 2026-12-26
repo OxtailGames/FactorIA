@@ -167,6 +167,21 @@ TEST_CASE("toolui widgets: a splitter is dragged, moved by arrows, kept in its l
     s.drag(at, {at.x + 50, at.y});
     CHECK(first() == 250.0f);
     CHECK(result.committed);
+    // Held still: builds with no event leave it where the pointer is.
+    const fa::Vec2 held = middle(s, "p/handle");
+    s.ui.feed(InputEvent::move(held.x, held.y, 20.0));
+    s.ui.feed(InputEvent::down(held.x, held.y, 20.0));
+    s.frame();
+    s.ui.feed(InputEvent::move(held.x + 30, held.y, 20.0));
+    for (int i = 0; i < 3; ++i) {
+        s.frame();
+        CHECK(first() == 280.0f);
+    }
+    s.ui.feed(InputEvent::move(held.x, held.y, 20.0));
+    s.ui.feed(InputEvent::up(held.x, held.y, 20.0));
+    s.frame();
+    s.frame();
+    CHECK(first() == 250.0f);
     s.focus("p/handle");
     s.press(UiKey::Left);
     CHECK(first() == 242.0f);

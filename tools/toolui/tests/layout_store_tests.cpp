@@ -132,6 +132,34 @@ TEST_CASE("layout file: a write that fails is told once and tried again") {
     CHECK(std::filesystem::exists(dir / "in-the-way" / "layout.json"));
 }
 
+TEST_CASE("layout file: one too large to be read back is refused when saving, and the file stays") {
+    const PanelRegistry registry = panels();
+    const std::filesystem::path file = scratch() / "layout.json";
+    LayoutStore store(registry, file);
+    store.load();
+    REQUIRE(store.layout().open(registry, "console"));
+    REQUIRE(store.flush());
+    const std::string good = read(file);
+    store.set_setting("huge", std::string(kMaxLayoutBytes, 'a'));
+    const fa::Result<void> wrote = store.flush();
+    REQUIRE_FALSE(wrote);
+    CHECK_FALSE(wrote.error().hint.empty());
+    CHECK(read(file) == good);
+    // The same while the window runs: told once, and not tried again as it is.
+    store.tick(0.0);
+    store.tick(2.0);
+    CHECK_FALSE(store.take_error().empty());
+    CHECK_FALSE(store.tick(3.0));
+    CHECK(store.take_error().empty());
+    CHECK_FALSE(store.save_as("Painting"));
+    CHECK(store.names().empty());
+    CHECK(read(file) == good);
+    store.set_setting("huge", "small again");
+    CHECK(store.save_as("Painting"));
+    REQUIRE(store.flush());
+    CHECK(read(file).find("small again") != std::string::npos);
+}
+
 TEST_CASE("layout file: a damaged one gives the default and is kept under another name") {
     const PanelRegistry registry = panels();
     const std::filesystem::path file = scratch() / "layout.json";

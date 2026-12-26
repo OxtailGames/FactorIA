@@ -147,9 +147,9 @@ void Editor::draw_modeler_compare_buttons(ModelerModel& m) {
     std::string lod;
     if (ends_with(glb, ".glb")) lod = glb.substr(0, glb.size() - 4) + ".lod1.glb";
     ModelerUi& u = modeler_;
-    if (u.compareButtonsFor != glb || uiFrame_ - u.compareButtonsFrame >= 30 || uiFrame_ < u.compareButtonsFrame) {
+    const bool look = files_due(u.compareButtonsAt, u.compareButtonsSeen, 0.5);
+    if (u.compareButtonsFor != glb || look) {
         u.compareButtonsFor = glb;
-        u.compareButtonsFrame = uiFrame_;
         u.haveCompareGlb = file_exists(projectDir_, glb);
         u.haveCompareLod = file_exists(projectDir_, lod);
     }

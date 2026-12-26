@@ -1053,8 +1053,8 @@ void Engine::Impl::apply_watched_changes() {
     apply_hot_reload(changed, std::move(removedTables));
 }
 
-void Engine::Impl::poll_hot_reload(bool force) {
-    const bool assetsOnly = !force && !cfg.hotReload;
+void Engine::Impl::poll_hot_reload() {
+    const bool assetsOnly = !cfg.hotReload;
     if (assetsOnly && !cfg.hotReloadAssets) return;
     std::map<std::string, std::int64_t> now;
     for (const char* d : kWatchedFolders) {

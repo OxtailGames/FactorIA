@@ -13,6 +13,7 @@
 
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "fa/core/jobs.h"
 #include "fa/platform/app.h"
 
 namespace fa::editor {
@@ -39,7 +40,9 @@ void Editor::at_section_DR(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     auto probe = std::make_shared<DrawProbe>();
     // Holds the script for `seconds`; the frames meanwhile are the ones the pacer gave.
-    auto hold = [this, probe](double seconds) {
+    // With `jobsDone` it also waits for the work on other threads, which draws 10 times a second while it runs (a loaded
+    // machine may still be at what an earlier section started).
+    auto hold = [this, probe](double seconds, bool jobsDone = false) {
         if (probe->timer.joinable()) probe->timer.join();
         probe->frames = atFramesDrawn_;
         probe->causes = frameRecord_.causes;
@@ -49,13 +52,18 @@ void Editor::at_section_DR(AtScript& at) {
             p->held = true;
             app_wake("autotest");
         });
-        atWaitUntil_ = [probe] { return probe->held.load(); };
+        atWaitUntil_ = [this, probe, jobsDone] {
+            if (!probe->held.load()) return false;
+            if (!jobsDone) return true;
+            const jobs::Info pool = jobs::info();
+            return !running_job() && pool.pending == 0 && pool.mainTasksQueued == 0;
+        };
     };
     step(1, [this] {
         atOnDemand_ = true;
         if (!app_draws_on_demand()) FA_INFO("autotest", "this window draws on every refresh: nothing to check");
     });
-    step(1, [hold] { hold(1.0); });  // what the last section left moving comes to rest
+    step(1, [hold] { hold(1.0, true); });  // what the last section left moving comes to rest
     step(1, [hold] { hold(2.0); });
     step(1, [this, probe] {
         if (!app_draws_on_demand()) return;

@@ -21,6 +21,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/net.h"
 #include "util.h"
@@ -922,10 +923,13 @@ struct WebServer::Impl {
     }
 
     void do_export() {
+        // The state this leaves is not always told by a log line: a window that shows it (the editor) is woken for it.
+        const AppWakeOnExit wake("phone");
         int target;
         {
             std::unique_lock<std::mutex> lock(m);
             state = "exporting";
+            app_wake("phone");
             target = active == 0 ? 1 : 0;
             cv.notify_all();
             if (!wait_no_readers(lock, target)) {

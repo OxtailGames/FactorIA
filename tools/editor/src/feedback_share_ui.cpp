@@ -414,7 +414,14 @@ void Editor::feedback_share_tick() {
         s.sendFlushWanted = false;
         share_start_flush(true, s.sendFlushSession);
     }
-    if (!files_due(s.tickAt, s.tickSeen, 1.0)) return;
+    // A retry that is due does not wait for the next look at the files: its frame may come sooner than a second after one.
+    const bool retryDue = s.queueRetryAt > 0 && time_ >= s.queueRetryAt;
+    if (!files_due(s.tickAt, s.tickSeen, 1.0) && !retryDue) return;
+    if (retryDue) {
+        s.queueRetryAt = 0;
+        s.tickAt = time_;
+        s.docStamp = INT64_MIN;  // the file did not change: read it again, or there is nothing to queue
+    }
     const ShareKeyCacheScope folderFacts(
         s.folderCache);                   // the per-item stat calls of the outbox are not repeated every second
     const ShareEnv env = ui_share_env();  // a busy lock is waited for 0.3 s at most: the tick tries again in a second
@@ -561,7 +568,10 @@ void Editor::feedback_share_tick() {
     // What waits for a time of its own (a retry, the outbox's next attempt, the next look for verdicts) needs a frame
     // now and then; a file that is read once more, one soon.
     if (s.docRecheck) wake_in(1.0, "feedback");
-    if (s.queueRetryAt > time_) wake_in(s.queueRetryAt - time_, "feedback");
+    if (s.queueRetryAt > time_)
+        wake_in(s.queueRetryAt - time_, "feedback retry");
+    else
+        cancel_wake("feedback retry");
     if (haveProject && (s.mode == ShareMode::Always || s.mode == ShareMode::Ask)) wake_in(60.0, "feedback");
 }
 

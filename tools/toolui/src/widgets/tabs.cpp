@@ -1,13 +1,16 @@
 // Tabs (fa/toolui/widgets/tabs.h). Only the tabs that fit are declared: a window of the list that keeps the chosen one
-// in it, with the rest in a menu.
+// in it, with the rest in a menu, or behind a search field when they are many.
 #include "fa/toolui/widgets/tabs.h"
 
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "fa/core/strings.h"
+#include "fa/toolui/menu_model.h"
 #include "fa/toolui/widgets/menus.h"
 #include "widgets/overlay.h"
 #include "widgets/widget.h"
@@ -20,14 +23,20 @@ constexpr float kDotSize = 6.0f;
 constexpr std::size_t kMostTabs = 5000;  // as the options of a list
 // Declared before the width of the window is known, which the next build does.
 constexpr int kFirstShown = 8;
+// More than these that do not fit are searched for: a menu of them would be made again at every build.
+constexpr int kMostInMenu = 50;
 
 struct TabsState {
     int first = 0;
     std::vector<std::string> shown;  // the keys declared by the last build
     std::string selected;            // the chosen one the last build saw
+    int selectedAt = -1;             // and where it was in the list
     std::string dragging;            // the key of the tab being dragged
     int dropAt = -1;                 // the index of the list it would go before
     bool moreOpen = false;
+    std::vector<SearchEntry> others;  // of the search field: the tabs that do not fit
+    std::uint64_t othersRevision = 1;
+    bool finding = false;  // its results are shown
 };
 
 int index_of(std::span<const TabItem> tabs, std::string_view key) {
@@ -36,7 +45,46 @@ int index_of(std::span<const TabItem> tabs, std::string_view key) {
     return -1;
 }
 
-std::string tab_key(std::string_view key) { return "tab:" + std::string(key); }
+std::string tab_key(std::string_view key) { return widget::node_key("tab:", key); }
+
+// The id of the node of a tab, as Ui::open writes it.
+std::string tab_id(const std::string& strip, std::string_view key) {
+    return strip + "/" + menus::escaped_key(valid_utf8(tab_key(key)));
+}
+
+bool same_text(const Text& a, const Text& b) {
+    return a.kind() == b.kind() && a.value() == b.value() && a.extra() == b.extra();
+}
+
+// The entries of the search field for the tabs out of [first, first + fit), made again only when they are not what they
+// were. True when they were.
+bool refresh_others(TabsState& state, std::span<const TabItem> list, int first, int fit) {
+    const std::size_t hidden = list.size() - std::size_t(fit);
+    const auto item_at = [&](std::size_t n) -> const TabItem& {
+        return list[n < std::size_t(first) ? n : n + std::size_t(fit)];
+    };
+    bool same = state.others.size() == hidden;
+    for (std::size_t n = 0; same && n < hidden; ++n) {
+        const TabItem& item = item_at(n);
+        const SearchEntry& entry = state.others[n];
+        same = entry.key == item.key && entry.icon == item.icon && entry.shortcut.empty() != item.unsaved &&
+               same_text(entry.name, item.name);
+    }
+    if (same) return false;
+    state.others.clear();
+    state.others.reserve(hidden);
+    for (std::size_t n = 0; n < hidden; ++n) {
+        const TabItem& item = item_at(n);
+        SearchEntry entry;
+        entry.key = item.key;
+        entry.name = item.name;
+        entry.icon = item.icon;
+        if (item.unsaved) entry.shortcut = "\xE2\x80\xA2";  // U+2022
+        state.others.push_back(std::move(entry));
+    }
+    ++state.othersRevision;
+    return true;
+}
 
 }  // namespace
 
@@ -60,7 +108,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
     for (const std::string& shownKey : state.shown) {
         const int at = index_of(list, shownKey);
         if (at < 0 || !on) continue;
-        const std::string tab = strip + "/" + tab_key(shownKey);
+        const std::string tab = tab_id(strip, shownKey);
         const Response r = ui.response(tab);
         out.hovered = out.hovered || r.hovered;
         out.focused = out.focused || r.focused;
@@ -68,6 +116,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
             selected = at;
             out.clicked = true;
         }
+        if (r.doubleClicked) out.doubleClicked = shownKey;
         if (r.middle && list[std::size_t(at)].closable) out.closeRequested = shownKey;
         if (list[std::size_t(at)].closable && ui.response(tab + "/close").clicked()) out.closeRequested = shownKey;
         for (const FieldInput& input : r.input) {
@@ -89,17 +138,32 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
                 selected = focusTo = to;
             }
         }
-        if (r.dragStarted && props.reorderable) state.dragging = shownKey;
+        if (r.dragStarted && (props.reorderable || props.detachable)) state.dragging = shownKey;
         if (state.dragging == shownKey) {
             dragSeen = r.dragging || r.dragEnded || r.dragCancelled;
             const Rect self = ui.last_rect(tab);
             const float x = self.x + r.pointer.x * ui.scale();
+            const float y = self.y + r.pointer.y * ui.scale();
+            const Rect bar = ui.last_rect(id);
+            const float slack = bar.h * 0.5f;  // a hand that strays a little is still moving it along the row
+            const bool away =
+                x < bar.x - slack || x > bar.x + bar.w + slack || y < bar.y - slack || y > bar.y + bar.h + slack;
+            if (props.detachable && away && (r.dragging || r.dragEnded) && !r.dragCancelled) {
+                out.draggedOut = shownKey;  // the host's from here on
+                out.dragSource = tab;
+                state.dragging.clear();
+                continue;
+            }
+            if (!props.reorderable) {
+                if (r.dragEnded || r.dragCancelled) state.dragging.clear();
+                continue;
+            }
             // Before the first tab whose middle is past the pointer; after the last one shown when none is.
             int before = -1, last = at;
             for (const std::string& other : state.shown) {
                 const int i = index_of(list, other);
                 if (i < 0) continue;
-                const Rect rect = ui.last_rect(strip + "/" + tab_key(other));
+                const Rect rect = ui.last_rect(tab_id(strip, other));
                 last = i;
                 if (before < 0 && x < rect.x + rect.w * 0.5f) before = i;
             }
@@ -135,6 +199,8 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
     } else if (float(count) * (least + gap) - gap > total) {
         const float more = theme.size(Size::Name) * 0.7f;  // the button of the menu
         fit = std::clamp(int((total - more) / (least + gap)), 1, count);
+        if (count - fit > kMostInMenu)  // the search field is wider than the button
+            fit = std::clamp(int((total - theme.size(Size::Field) - gap) / (least + gap)), 1, count);
     }
 
     NodeDesc root;
@@ -158,6 +224,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
 
     // The menu is asked before anything is declared: what is chosen in it is the chosen tab of this build.
     const bool overflows = fit < count;
+    const bool searched = count - fit > kMostInMenu;
     const Response moreButton = ui.response(id + "/more");
     bool wantsItems = state.moreOpen || moreButton.clicked() || !moreButton.input.empty();
 
@@ -166,9 +233,9 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
         if (selected >= 0 && selected < first) first = selected;
         if (selected >= first + fit) first = selected - fit + 1;
     };
-    // Only when another one is chosen or the room changed: else the window stays where it is.
-    const bool follow =
-        selected < 0 || list[std::size_t(selected)].key != state.selected || int(state.shown.size()) != fit;
+    // Only when another one is chosen, the chosen one moved or the room changed: else the window stays where it is.
+    const bool follow = selected < 0 || list[std::size_t(selected)].key != state.selected ||
+                        selected != state.selectedAt || int(state.shown.size()) != fit;
     if (follow) keep_in_sight();
 
     out.value = selected < 0 ? props.value : list[std::size_t(selected)].key;
@@ -200,7 +267,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
         tab.reason = props.reason;
         tab.tooltip = item.tooltip.empty() ? props.tooltip : item.tooltip;
         tab.input.click = tab.input.focus = tab.input.arrows = tab.input.hover = true;
-        tab.input.drag = props.reorderable;
+        tab.input.drag = props.reorderable || props.detachable;
         tab.decor.skin = Skin::Tab;
         tab.decor.ring = true;
         tab.decor.lit = state.dropAt == i;  // it would go before this one
@@ -253,8 +320,27 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
     }
     ui.close();
 
-    std::string chosenInMenu;
-    if (overflows) {
+    int picked = -1;  // among those that do not fit, in the list
+    if (overflows && searched) {
+        const std::string find = id + "/find";
+        const Response field = ui.response(find);
+        // The entries are looked at only while the field is in use.
+        if (state.finding || field.focused || field.clicked() || !field.input.empty() || field.setValue)
+            if (refresh_others(state, list, first, fit)) ui.note_work(state.others.size());
+        SearchBoxProps more;
+        more.name = Text("toolui.moreTabs"_k, Json{{"count", count - fit}});
+        more.placeholder = more.name;
+        more.entries = state.others;
+        more.revision = state.othersRevision;
+        more.enabled = props.enabled;
+        more.reason = props.reason;
+        more.layout.width = theme.size(Size::Field);
+        more.layout.shrink = 0.0f;
+        const SearchBoxResult found = search_box(ui, "find", more);
+        state.finding = found.open;
+        if (!found.chosen.empty()) picked = index_of(list, found.chosen);
+        out.focused = out.focused || found.focused;
+    } else if (overflows) {
         MenuButtonProps more;
         more.name = Text("toolui.moreTabs"_k, Json{{"count", count - fit}});
         more.enabled = props.enabled;
@@ -274,29 +360,33 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
         }
         const MenuResult menu = menu_button(ui, "more", more);
         state.moreOpen = menu.open;
-        chosenInMenu = menu.chosen;
+        // The menu says the key of its item as it wrote it, which may be another one than the tab's.
+        if (!menu.chosen.empty()) {
+            const std::vector<std::string> keys = menus::sibling_keys(more.items, more.items.size());
+            for (std::size_t n = 0; n < keys.size(); ++n)
+                if (menus::escaped_key(keys[n]) == menu.chosen) picked = int(n) < first ? int(n) : int(n) + fit;
+        }
         out.focused = out.focused || menu.focused;
         if (menu.open && !wantsItems) ui.invalidate();
-    } else {
-        state.moreOpen = false;
     }
+    if (!overflows || searched) state.moreOpen = false;
+    if (!overflows || !searched) state.finding = false;
     ui.close();
 
-    if (!chosenInMenu.empty()) {
-        if (const int at = index_of(list, chosenInMenu); at >= 0) {
-            selected = at;
-            out.value = chosenInMenu;
-            ui.invalidate();  // the tabs were declared without it
-        }
+    if (picked >= 0) {
+        selected = picked;
+        out.value = list[std::size_t(picked)].key;
+        ui.invalidate();  // the tabs were declared without it
     }
     // The chosen one of this build is followed by the next one, which declares it when it is out of sight.
     if (selected >= 0 && (selected < first || selected >= first + fit)) ui.invalidate();
     state.first = first;
     state.selected =
         selected >= 0 && selected >= first && selected < first + fit ? list[std::size_t(selected)].key : std::string();
+    state.selectedAt = selected;
     out.changed = selected != was;
     out.committed = out.changed;
-    if (focusTo >= 0) ui.set_focus(strip + "/" + tab_key(list[std::size_t(focusTo)].key));
+    if (focusTo >= 0) ui.set_focus(tab_id(strip, list[std::size_t(focusTo)].key));
     return out;
 }
 
@@ -307,13 +397,26 @@ namespace {
 struct DataTabs {
     DataSeen seen;
     std::vector<TabItem> items;
+    std::vector<std::string> givenKeys;  // as the data last gave them
     std::string value, given;
     bool set = false;
 };
 
+// Puts the tabs in the order the user left them in: that of `order`, which holds the same keys.
+void keep_order(std::vector<TabItem>& items, const std::vector<std::string>& order) {
+    std::unordered_map<std::string_view, std::size_t> at;
+    for (std::size_t i = 0; i < order.size(); ++i) at.emplace(order[i], i);
+    std::stable_sort(items.begin(), items.end(),
+                     [&](const TabItem& a, const TabItem& b) { return at.at(a.key) < at.at(b.key); });
+}
+
 void declare_tabs(DataNode& node) {
     DataTabs& held = node.ui.state_while_declared<DataTabs>(node.ui.child_id(node.key));
-    if (node.changed(held.seen, "tabs")) {
+    const bool changed = node.changed(held.seen, "tabs");
+    const int was = changed ? index_of(held.items, held.value) : -1;  // where the chosen one was
+    if (changed) {
+        std::vector<std::string> order;
+        for (TabItem& item : held.items) order.push_back(std::move(item.key));
         held.items.clear();
         const auto it = node.props.find("tabs");
         if (it != node.props.end() && it->is_array()) {
@@ -334,12 +437,29 @@ void declare_tabs(DataNode& node) {
             }
         }
         node.ui.note_work(held.items.size());
+        std::vector<std::string> keys;
+        for (const TabItem& item : held.items) keys.push_back(item.key);
+        // The same tabs given again (a new revision of the tree, another language) keep the user's order.
+        if (keys == held.givenKeys)
+            keep_order(held.items, order);
+        else
+            held.givenKeys = std::move(keys);
     }
     const std::string given = widget::text_prop(node.props, "value");
     if (!held.set || given != held.given) {
         held.set = true;
         held.given = given;
         held.value = given.empty() && !held.items.empty() ? held.items.front().key : given;
+    }
+    // The chosen one left the data: the one now in its place, or the last.
+    bool fell = false;
+    if (changed && !held.items.empty() && index_of(held.items, held.value) < 0) {
+        if (was >= 0) {
+            held.value = held.items[std::min(std::size_t(was), held.items.size() - 1)].key;
+            fell = true;
+        } else if (given.empty()) {
+            held.value = held.items.front().key;
+        }
     }
 
     TabsProps props;
@@ -350,6 +470,7 @@ void declare_tabs(DataNode& node) {
     widget::common_from_data(props, node);
     const std::string id = node.ui.child_id(node.key);
     const TabsResult result = tabs(node.ui, node.key, props);
+    if (fell && !result.changed) node.ui.note_choice(id, held.value);
     if (result.changed) {
         held.value = result.value;
         node.ui.note_choice(id, result.value);

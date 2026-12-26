@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "fa/platform/clipboard.h"
+#include "fa/toolui/menu_model.h"
 #include "widgets/widget.h"
 
 namespace fa::toolui {
@@ -107,19 +108,6 @@ void only_as_wide_as_its_mark(const Ui& ui, NodeDesc& desc) {
         desc.layout.alignSelf = Align::Start;
 }
 
-std::string escaped(std::string_view key) {
-    std::string out;
-    for (const char c : key) {
-        if (c == '/')
-            out += "%2F";
-        else if (c == '%')
-            out += "%25";
-        else
-            out += c;
-    }
-    return out;
-}
-
 // The option the arrows of an option go to, -1 when the key is not one of them.
 int neighbour(const std::vector<Choice>& choices, int from, UiKey key) {
     const int count = int(choices.size());
@@ -150,7 +138,7 @@ ChoiceResult choice_group(Ui& ui, std::string_view key, const ChoiceProps& props
     const int count = int(props.choices.size());
     std::vector<std::string> ids;
     ids.reserve(props.choices.size());
-    for (const Choice& choice : props.choices) ids.push_back(id + "/" + escaped(choice.key));
+    for (const Choice& choice : props.choices) ids.push_back(id + "/" + menus::escaped_key(choice.key));
 
     int selected = -1;
     for (int i = 0; i < count; ++i)

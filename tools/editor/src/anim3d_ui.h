@@ -47,7 +47,8 @@ struct Anim3DUi {
     // The picked entity's model and its first mesh node with morph targets, with the file's time and size and when it was looked at.
     std::string morphMeshPath, morphMeshNode;
     std::int64_t morphMeshStamp = 0;
-    std::uint64_t morphMeshLook = 0;
+    double morphMeshAt = -100.0;  // files_due: when the file was last looked at
+    std::uint64_t morphMeshSeen = 0;
     std::string
         shape;  // the picked morph target of the Shapes group ("" = none); picking a bone clears it and the other way round
     Key3DSet selection;

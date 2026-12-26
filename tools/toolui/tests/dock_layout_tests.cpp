@@ -137,7 +137,11 @@ TEST_CASE("dock: a splitter keeps the minimum sizes and changes only what is bes
     DockShown shown = check_invariants(layout, registry, m);
     REQUIRE(shown.children.size() == 3);
     CHECK(move_handle(shown, 0, -10000).first == shown.mins[0]);
-    CHECK(move_handle(shown, 0, 10000).second == shown.mins[1]);
+    // The part with the centre is not made shorter than what is comfortable for it.
+    CHECK(shown.flex == 1);
+    CHECK(shown.comfort > shown.mins[1]);
+    CHECK(move_handle(shown, 0, 10000).second == shown.comfort);
+    CHECK(move_handle(shown, 1, -10000).first == shown.comfort);
     CHECK(move_handle(shown, 7, 5) == std::pair<int, int>{0, 0});
     const int left = shown.children[0].rect.width;
     REQUIRE(layout.set_sizes(handle_sizes(shown, 0, move_handle(shown, 0, 50), 1.0f)));
@@ -147,6 +151,121 @@ TEST_CASE("dock: a splitter keeps the minimum sizes and changes only what is bes
     // At another scale the lengths are the same in logical units.
     const DockShown twice = check_invariants(layout, registry, window(3200, 1800, 2.0f));
     CHECK(twice.children[0].rect.width == 2 * (left + 50));
+}
+
+TEST_CASE("dock: beside the centre only the side is written, and without it the two share what they asked for") {
+    const PanelRegistry registry = panels();
+    DockLayout layout = DockLayout::standard(registry);
+    for (const char* id : {"project", "inspector", "console"}) REQUIRE(layout.open(registry, id));
+    REQUIRE(layout.move(registry, "console", "", {group_id(layout, "inspector"), DockZone::Bottom}));
+    const DockMetrics m = window(1600, 900);
+    DockShown shown = check_invariants(layout, registry, m);
+    REQUIRE(shown.children.size() == 3);
+    CHECK(handle_sizes(shown, 0, move_handle(shown, 0, 50), 1.0f).size() == 1);
+    CHECK(handle_sizes(shown, 1, move_handle(shown, 1, 50), 1.0f).size() == 1);
+
+    const DockShown column = shown.children[2];
+    REQUIRE(column.children.size() == 3);
+    CHECK(column.flex < 0);
+    const auto sizes = handle_sizes(column, 0, move_handle(column, 0, 40), 1.0f);
+    CHECK(sizes.size() == 2);
+    REQUIRE(layout.set_sizes(sizes));
+    shown = check_invariants(layout, registry, m);
+    const DockShown& after = shown.children[2];
+    CHECK(std::abs(after.children[0].rect.height - column.children[0].rect.height - 40) <= 1);
+    CHECK(std::abs(after.children[1].rect.height - column.children[1].rect.height + 40) <= 1);
+    CHECK(std::abs(after.children[2].rect.height - column.children[2].rect.height) <= 1);
+}
+
+TEST_CASE("dock: a panel moved in another window stays there, and no drop makes a tree too deep") {
+    const PanelRegistry registry = panels();
+    DockLayout layout = DockLayout::standard(registry);
+    REQUIRE(layout.open(registry, "console"));
+    std::vector<DockWindow> windows = layout.windows();
+    DockWindow second;
+    second.root.tabs.push_back({"ai", "", {}, 0});
+    windows.push_back(std::move(second));
+    layout.adopt(std::move(windows), registry);
+    REQUIRE(layout.windows().size() == 2);
+    REQUIRE(layout.move(registry, "console", "", {group_id(layout, "ai"), DockZone::Right}));
+    CHECK(layout.contains("console"));
+    CHECK(layout.windows()[1].root.children.size() == 2);
+
+    // Splits inside each other, as deep as a drop may make them.
+    for (const int levels : {kMaxDockDepth - 1, kMaxDockDepth - 2}) {
+        CAPTURE(levels);
+        DockNode tree;
+        tree.tabs.push_back({"viewport", "", {}, 0});
+        tree.centre = true;
+        for (int i = levels - 1; i >= 0; --i) {
+            DockNode split, group;
+            split.kind = i % 2 ? DockNode::Kind::Column : DockNode::Kind::Row;
+            group.tabs.push_back({"table", std::to_string(i), {}, 0});
+            split.children.push_back(std::move(group));
+            split.children.push_back(std::move(tree));
+            tree = std::move(split);
+        }
+        DockWindow window;
+        window.root = std::move(tree);
+        DockLayout deep;
+        deep.adopt({std::move(window)}, registry);
+        const bool fits = levels < kMaxDockDepth - 1;
+        CHECK(deep.move(registry, "table", "0", {0, DockZone::Top}) == fits);
+        CHECK(deep.contains("table", "0"));
+    }
+}
+
+TEST_CASE("dock: an id with a mark of the tree is refused, and a moved panel is not shown alone") {
+    PanelRegistry registry = panels();
+    for (const char* id : {"tools/bake", "50%", "a@b", "\xff"}) {
+        CAPTURE(id);
+        const auto added = registry.add(panel(id, DockPlace::Left));
+        REQUIRE_FALSE(added);
+        CHECK_FALSE(added.error().hint.empty());
+    }
+    CHECK(registry.add(panel("tools.bake", DockPlace::Left)));
+
+    DockLayout layout = DockLayout::standard(registry);
+    REQUIRE(layout.open(registry, "console"));
+    const std::uint64_t serial = layout.serial();
+    REQUIRE(layout.maximize("console"));
+    CHECK(layout.serial() != serial);
+    REQUIRE(layout.move(registry, "console", "", {0, DockZone::Left}));
+    CHECK_FALSE(layout.maximized());
+
+    const DockLayout copy = layout;
+    CHECK(copy == layout);
+    CHECK(copy.serial() != layout.serial());
+}
+
+TEST_CASE("dock: a reset goes on when the question to a panel closes another") {
+    PanelRegistry registry = panels();
+    DockLayout layout;
+    PanelDef sheet = panel("sheet", DockPlace::Bottom);
+    sheet.canClose = [&](const std::string&) {
+        layout.close(registry, "console");
+        layout.close(registry, "profiler");
+        return true;
+    };
+    int ended = 0;  // the side effects of closing: once for each panel
+    PanelDef first = panel("first", DockPlace::Bottom);
+    first.onClose = [&](const std::string&) { ++ended; };
+    REQUIRE(registry.add(sheet));
+    REQUIRE(registry.add(first));
+    layout = DockLayout::standard(registry);
+    for (const char* id : {"first", "sheet", "console", "profiler", "project"}) REQUIRE(layout.open(registry, id));
+    layout.reset(registry);
+    CHECK(layout == DockLayout::standard(registry));
+    CHECK(ended == 1);
+
+    // One that the new layout has too: closed by the question, it does not come back.
+    for (const char* id : {"sheet", "console", "project"}) REQUIRE(layout.open(registry, id));
+    DockLayout wanted = DockLayout::standard(registry);
+    for (const char* id : {"console", "project"}) REQUIRE(wanted.open(registry, id));
+    layout.replace(registry, wanted);
+    CHECK_FALSE(layout.contains("sheet"));
+    CHECK_FALSE(layout.contains("console"));
+    CHECK(layout.contains("project"));
 }
 
 TEST_CASE("dock: a smaller window takes from the sides, then from the centre, then makes tabs; larger returns") {

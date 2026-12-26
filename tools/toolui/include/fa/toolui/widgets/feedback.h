@@ -82,7 +82,8 @@ struct ToastProps {
     Text text;
     Tone tone = Tone::Neutral;
     Text action;  // a button such as "Undo"; empty: none
-    // How long it stays; 0 or less: until it is closed. The time stops while the pointer or the keyboard is on it.
+    // How long it stays; 0 or less: until it is closed. The time stops while the pointer or the keyboard is on it, while
+    // it is not shown and while it waits for room.
     double seconds = 6.0;
     bool shown = true;
 };
@@ -101,7 +102,7 @@ void close_toasts(Ui& ui);
 }  // namespace detail
 
 // The stack at the bottom right of the window, over everything but a dialog. `content` declares the toasts, the newest
-// last. Declare it once, outside any scroll area.
+// last: four are shown, the rest wait their turn. Declare it once, outside any scroll area.
 template <class Content>
 void toasts(Ui& ui, std::string_view key, Content&& content) {
     detail::open_toasts(ui, key);

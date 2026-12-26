@@ -23,6 +23,8 @@ struct AudioTestAccess {
     // What an on-demand device (Audio::set_on_demand) opens and closes instead of the system's, on its own thread. `open`
     // sets the rate and the channels and returns false when there is no device; the test calls render() for its callback.
     static void use_device_backend(Audio& audio, std::function<bool(int&, int&)> open, std::function<void()> close);
+    // On demand: the least time between an open that failed and the next try (5 s).
+    static void set_device_retry(Audio& audio, double seconds);
     // The device callback.
     static void render(Audio& audio, float* out, int frames, int channels);
     // The mutex every API call holds; the callback must never need it.
