@@ -304,8 +304,7 @@ void Editor::draw_vector_panel() {
         return;
     }
     // The files may have changed behind our back (the Console, an AI, the Image panel): look a few times a second.
-    if (uiFrame_ - u.lastPoll >= 20 && u.drag == VectorUi::Drag::None && !m.previewing() && !m.pen().active) {
-        u.lastPoll = uiFrame_;
+    if (u.drag == VectorUi::Drag::None && !m.previewing() && !m.pen().active && files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll_external()) m.set_status("The file changed on disk and was read again.");
     }
     draw_vector_toolbar(m);

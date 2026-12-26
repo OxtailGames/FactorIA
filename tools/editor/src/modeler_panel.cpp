@@ -201,8 +201,7 @@ void Editor::draw_modeler_panel() {
         ImGui::End();
         return;
     }
-    if (uiFrame_ - u.lastPoll >= 20 && !m.has_live() && !u.dragging) {
-        u.lastPoll = uiFrame_;
+    if (!m.has_live() && !u.dragging && files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll_external()) m.set_status("The file changed on disk and was read again.");
     }
     if (!m.valid()) {
@@ -283,7 +282,7 @@ void Editor::draw_modeler_toolbar(ModelerModel& m) {
     at_track("mod:reload");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reads the file again; the undo steps stay.");
     if (m.busy()) {
-        keep_animating();  // a waiting evaluation starts on a later frame
+        wake_in(m.evaluating() ? 0.1 : 0.0, "model build");  // a waiting evaluation starts on a later frame
         ImGui::SameLine();
         ImGui::TextDisabled("evaluating...");
     }

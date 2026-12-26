@@ -10,20 +10,43 @@ struct EditorActivity {
     bool waiting = false;     // work to run now: a queued AI or MCP call, a sliced command, a step, a project to open
     bool playing = false;     // the game runs (not paused)
     bool held = false;        // a mouse button or a key is held down
-    bool background = false;  // something runs on another thread and the screen shows how far it is
     bool moving = false;      // a panel, a preview or the edit view moves by itself
-    bool typing = false;      // a text field has the keyboard: its caret blinks
-    double toastIn = -1.0;    // seconds until a message goes away (< 0: there is none)
-    double wakeIn = -1.0;     // the earliest time something else asked for (< 0: none)
+    // Something runs on another thread and the screen shows how far it is: its name (null: nothing). It wakes the loop
+    // when it ends; until then a frame every kProgressSeconds.
+    const char* job = nullptr;
+    bool jobEnded = false;  // a job was running and none is now: one frame takes what it left
+    double caretIn = -1.0;  // seconds until a text field's caret changes (< 0: no caret blinks)
+    double toastIn = -1.0;  // seconds until a message goes away (< 0: there is none)
+    double wakeIn = -1.0;   // the earliest time something else asked for (< 0: none)
+    // Names for the record of why a frame ran (static strings; null: the app).
+    const char* waitingFor = nullptr;
+    const char* movingBy = nullptr;
+    const char* wakeOwner = nullptr;
 };
 
-// The editor's own polls (files on disk, the script errors, the device log, a worker that finished) look at most this often,
-// so an idle editor draws two frames a second for them and nothing else.
-inline constexpr double kPollSeconds = 0.5;
-inline constexpr double kCaretSeconds = 0.2;
+// Nothing here repeats by itself: an editor where nothing waits, moves or has a deadline draws no frame at all.
+// Progress of work on another thread is drawn at most this often.
+inline constexpr double kProgressSeconds = 0.1;
 // The game running in a covered or minimised window keeps its speed; a loop without the display's wait is held to this.
 inline constexpr double kPlaySeconds = 1.0 / 120.0;
 
 FrameRequest frame_request(const EditorActivity& a);
+
+// Seconds until the text caret of ImGui changes between shown and not shown, given its blink clock `anim` (ImGui draws
+// it while anim <= 0 or in the first 0.8 s of every 1.2 s). < 0: no frame is needed for it, which is what it answers
+// with the caret shown and `idleSeconds` (since the last key) past kCaretRestSeconds: it then stays shown.
+inline constexpr double kCaretRestSeconds = 30.0;
+double caret_change_in(double anim, double idleSeconds);
+
+// Whether a panel that shows files looks at them now (Editor::files_due), `age` seconds after its last look: when a
+// file changed (kFilesFloorSeconds at most often) or `seconds` passed. `wakeIn` >= 0: it wants a frame then, which is
+// how it keeps looking where nothing tells of changes (`watched` false) or how it takes a change that came too soon.
+// A negative age (a look put off into the future) is never due.
+struct FilesDue {
+    bool due = false;
+    double wakeIn = -1.0;
+};
+inline constexpr double kFilesFloorSeconds = 0.2;
+FilesDue files_look(double age, bool changed, bool watched, double seconds);
 
 }  // namespace fa::editor

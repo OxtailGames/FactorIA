@@ -9,6 +9,7 @@
 #include "editor_internal.h"
 #include "imgui_internal.h"
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/project_trust.h"
 #include "sokol_app.h"
 
@@ -248,7 +249,7 @@ void Editor::draw_examples_tab() {
         const double fraction = examples_.fraction();
         char overlay[16] = {};
         if (fraction >= 0.0) std::snprintf(overlay, sizeof overlay, "%d%%", int(fraction * 100.0 + 0.5));
-        keep_animating();
+        wake_in(0.1, "examples");
         ImGui::ProgressBar(fraction >= 0.0 ? float(fraction) : float(-1.0 * ImGui::GetTime()), ImVec2(kWidth, 0),
                            fraction >= 0.0 ? overlay : "working...");
         at_track("examples:progress");
@@ -546,6 +547,7 @@ void Editor::start_update_check(bool manual) {
     if (updateChecking_.exchange(true)) return;
     if (updateThread_.joinable()) updateThread_.join();  // the previous check ended (updateChecking_ was false)
     updateThread_ = std::thread([this, manual] {
+        const AppWakeOnExit wake("update check");
         auto r = check_for_update();
         if (!r) {
             FA_WARN("editor", "update check: {}", r.error().to_string());
@@ -618,6 +620,7 @@ void Editor::draw_update_popup() {
             updateStage_ = UpdateStage::Installing;
             if (updateThread_.joinable()) updateThread_.join();  // the check: already done
             updateThread_ = std::thread([this] {
+                const AppWakeOnExit wake("update install");
                 auto r = install_update(update_, executable_dir(), [this](double p) { updateProgress_ = float(p); });
                 if (!r) updateError_ = r.error().to_string();
                 updateStage_ = r ? UpdateStage::Installed : UpdateStage::Failed;
@@ -700,11 +703,23 @@ void Editor::poll_disk_update() {
     // The in-app updater is replacing the files itself (and quits and reopens when it is done): no second notice.
     if (updateStage_ != UpdateStage::Idle || restartAfterQuit_) return;
     UpdateWatch& watch = disk_watch();
+    if (!diskFile_ && !autotest_ && !watch.executable().empty()) {
+        // A thread looks at the program every few seconds and only a change wakes the loop: a still editor draws nothing
+        // for it.
+        WatchOptions o;
+        o.files = {watch.executable()};
+        o.filePollSeconds = 5.0;
+        o.wake = [] { app_wake("update"); };
+        diskFile_ = FileWatcher::start(std::move(o));
+    }
+    if (diskFile_ && !diskFile_->take().empty()) diskPollNow_ = true;
     const double every = diskSettling_ ? 1.0 : 5.0;
-    if (!diskPollNow_ && time_ - diskPolled_ < every) return;
-    diskPollNow_ = false;
-    diskPolled_ = time_;
-    diskSettling_ = watch.check() == UpdateCheck::Settling;  // a copy that is still going on is looked at again soon
+    if (diskPollNow_ || time_ - diskPolled_ >= every) {
+        diskPollNow_ = false;
+        diskPolled_ = time_;
+        diskSettling_ = watch.check() == UpdateCheck::Settling;  // a copy that is still going on is looked at again soon
+    }
+    if (diskSettling_) wake_in(1.0, "update");
 }
 
 bool Editor::disk_update_due() {

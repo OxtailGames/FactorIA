@@ -248,8 +248,7 @@ void Editor::draw_particle_panel() {
         const std::string name = last_segment(m.preview_pointer());
         particle_edited(m.commit_field("Edit " + name));
     }
-    if (m.is_open() && !m.field_previewing() && uiFrame_ - u.lastPoll >= 20) {
-        u.lastPoll = uiFrame_;
+    if (m.is_open() && !m.field_previewing() && files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll_external()) m.set_status("The file changed on disk and was read again.");
     }
 
@@ -287,7 +286,7 @@ void Editor::draw_particle_panel() {
     u.preview
         ->catch_up();  // a seek or an edit that is still being rebuilt does ONE bounded share of its steps per frame (begin_frame)
     if (u.playing && !u.scrubbing && m.doc()) {
-        keep_animating();
+        keep_previewing();
         const double dt = std::min(0.1, double(ImGui::GetIO().DeltaTime)) * double(u.speed);
         if (u.preview->time() >= u.preview->timeline_length()) {
             if (u.loop) {

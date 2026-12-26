@@ -45,7 +45,8 @@ struct ParticleUi {
     float dragLo = 0, dragHi = 1;  // the value range of the curve being dragged (fixed while the key moves)
 
     bool focused = false;
-    std::uint64_t lastPoll = 0;
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
 };
 
 }  // namespace fa::editor

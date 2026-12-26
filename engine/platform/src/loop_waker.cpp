@@ -113,8 +113,8 @@ void LoopWaker::wait(double seconds, int inputFd) {
 #endif
 
 LoopWaker& app_loop_waker() {
-    static LoopWaker waker;
-    return waker;
+    static auto* waker = new LoopWaker();  // never destroyed: a detached thread may wake while the process exits
+    return *waker;
 }
 
 }  // namespace fa

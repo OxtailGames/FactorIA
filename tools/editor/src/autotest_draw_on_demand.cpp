@@ -1,11 +1,13 @@
 // Autotest section DR: the editor drawing only when needed, in its real window (the other sections draw every turn, so their
-// steps advance). Idle, the window gets the polls' frames and no more; a command queued from another thread runs without
-// waiting for one; a running game draws again. The 20 ms bound is tested without a window (frame_policy_tests.cpp): here a
-// frame of a slow CI machine can be in the way, so the bound is loose, but still below what the half-second poll alone gives.
+// steps advance). A still window draws almost nothing; a command queued from another thread wakes it; a running game draws
+// again. The 20 ms bound is tested without a window (frame_policy_tests.cpp): here a frame of a slow CI machine can be in
+// the way, so the bound is loose. Nothing draws by itself in a still editor, so each wait here ends with its own wake.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -20,13 +22,14 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 struct DrawProbe {
-    Clock::time_point since;
     std::uint64_t frames = 0;
-    std::atomic<bool> done{false};
+    std::map<std::string, std::uint64_t> causes;  // FrameRecord's at the start of a wait
+    std::atomic<bool> done{false}, held{false};
     std::vector<double> ms;  // the worker's, read once `done`
-    std::thread caller;
+    std::thread caller, timer;
     ~DrawProbe() {
         if (caller.joinable()) caller.join();
+        if (timer.joinable()) timer.join();
     }
 };
 
@@ -37,11 +40,16 @@ void Editor::at_section_DR(AtScript& at) {
     auto probe = std::make_shared<DrawProbe>();
     // Holds the script for `seconds`; the frames meanwhile are the ones the pacer gave.
     auto hold = [this, probe](double seconds) {
-        probe->since = Clock::now();
+        if (probe->timer.joinable()) probe->timer.join();
         probe->frames = atFramesDrawn_;
-        atWaitUntil_ = [probe, seconds] {
-            return std::chrono::duration<double>(Clock::now() - probe->since).count() >= seconds;
-        };
+        probe->causes = frameRecord_.causes;
+        probe->held = false;
+        probe->timer = std::thread([p = probe.get(), seconds] {  // the probe joins it before it goes
+            std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+            p->held = true;
+            app_wake("autotest");
+        });
+        atWaitUntil_ = [probe] { return probe->held.load(); };
     };
     step(1, [this] {
         atOnDemand_ = true;
@@ -52,8 +60,15 @@ void Editor::at_section_DR(AtScript& at) {
     step(1, [this, probe] {
         if (!app_draws_on_demand()) return;
         const std::uint64_t drawn = atFramesDrawn_ - probe->frames;
-        FA_INFO("autotest", "idle for 2 s: {} frames", drawn);
-        at_check(drawn <= 20, "an idle editor draws only for its polls (" + std::to_string(drawn) + " frames in 2 s)");
+        std::string why;
+        for (const auto& [key, n] : frameRecord_.causes) {
+            const auto before = probe->causes.find(key);
+            const std::uint64_t more = n - (before == probe->causes.end() ? 0 : before->second);
+            if (more) why += " " + key + "=" + std::to_string(more);
+        }
+        FA_INFO("autotest", "idle for 2 s: {} frames:{}", drawn, why);
+        // The wake that ends the wait, what was still settling, and a panel without a file watcher (the autotest has none).
+        at_check(drawn <= 10, "a still editor draws almost nothing (" + std::to_string(drawn) + " frames in 2 s:" + why + ")");
     });
     step(1, [this, probe] {
         probe->caller = std::thread([this, probe] {  // what an MCP client's call does
@@ -64,6 +79,7 @@ void Editor::at_section_DR(AtScript& at) {
                 if (r.ok) probe->ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - called).count());
             }
             probe->done = true;
+            app_wake("autotest");
         });
         atWaitUntil_ = [probe] { return probe->done.load(); };
     });
@@ -84,13 +100,14 @@ void Editor::at_section_DR(AtScript& at) {
     step(1, [this, probe] {
         const std::uint64_t drawn = atFramesDrawn_ - probe->frames;
         FA_INFO("autotest", "playing for 2 s: {} frames", drawn);
-        // A window the system hides gets four a second; the polls alone give two.
+        // A window the system hides gets four a second.
         at_check(play_ == PlayState::Playing && drawn >= 6,
                  "a running game draws (" + std::to_string(drawn) + " frames in 2 s)");
         stop();
     });
     step(1, [this, probe] {
         if (probe->caller.joinable()) probe->caller.join();
+        if (probe->timer.joinable()) probe->timer.join();
         atOnDemand_ = false;
     });
 }

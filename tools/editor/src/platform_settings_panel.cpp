@@ -889,8 +889,7 @@ const TextureEntry* Editor::icon_preview(const std::string& relPath) {
     const std::string rel = clean_project_path(relPath);
     if (rel.empty() || !uiUp_) return nullptr;
     IconPreview& p = iconPreviews_[rel];
-    if (time_ - p.checkedAt >= 0.5) {  // the file may have been replaced (the AI makes icons too)
-        p.checkedAt = time_;
+    if (files_due(p.checkedAt, p.seen, 0.5)) {  // the file may have been replaced (the AI makes icons too)
         const stdfs::path full = stdfs::path(projectDir_) / rel;
         const std::int64_t mtime = fs::host_modified_time(full);
         if (mtime != p.mtime) {
@@ -953,8 +952,7 @@ void Editor::poll_platform_settings() {
         }
     }
     if (!showPlatformSettings_) return;
-    if (time_ - platformPolled_ < 0.5) return;
-    platformPolled_ = time_;
+    if (!files_due(platformPolled_, platformSeen_, 0.5)) return;
     if (platformSettings_.project_file_changed()) {  // an AI or another tool wrote factoria.json
         if (!platformSettings_.project_dirty()) {
             platformSettings_.reload_project();
@@ -992,7 +990,7 @@ void Editor::draw_platform_settings_window() {
     ImGui::PushTextWrapPos(0);
     const SettingsProblems problems = ps.validate();
     // The tabs' "Set up" buttons follow the Export rows, which are only kept fresh while the Export window is open.
-    if (!showExport_ && time_ - exportChecked_ > 2.0) refresh_export_status();
+    if (!showExport_ && files_due(exportChecked_, exportSeen_, 2.0)) refresh_export_status();
 
     note("What an export needs besides the game: its icon, and for each platform the fields of its app. They are saved "
          "in factoria.json (committed with "

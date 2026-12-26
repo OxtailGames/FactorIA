@@ -11,6 +11,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/platform/app.h"
 #include "fa/runtime/project.h"
 #include "fa/tooling/assets_search.h"
 #include "fa/tooling/project_graph.h"
@@ -22,6 +23,7 @@ void DeleteScanHandle::start(const std::string& projectDir, const std::string& p
     cancel();
     state_ = std::make_shared<DeleteScan>();
     std::thread([state = state_, dir = projectDir, path] {
+        const AppWakeOnExit wake("project browser");
         DeleteBreaks out;
         out.path = path;
         auto graph = build_project_graph(dir, &state->cancel);
@@ -111,6 +113,7 @@ void MeaningSearchHandle::start(const std::string& projectDir, const std::string
     cancel();
     state_ = std::make_shared<MeaningSearch>();
     std::thread([state = state_, dir = projectDir, query, type] {
+        const AppWakeOnExit wake("file search");
         MeaningResult out = run_meaning_search(dir, query, type, &state->cancel);
         state->result = std::move(out);
         state->done.store(true);

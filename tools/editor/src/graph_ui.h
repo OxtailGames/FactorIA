@@ -95,7 +95,8 @@ struct GraphUi {
         false;  // ...or what a rename or delete that went through still has to say (shown as a warning, not an error)
 
     bool focused = false;
-    std::uint64_t lastPoll = 0;
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
     std::string clipboard;  // the last copy (the system clipboard too, when it holds one)
 };
 

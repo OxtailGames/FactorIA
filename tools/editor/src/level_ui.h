@@ -91,6 +91,7 @@ struct LevelUi {
     bool focused = false;
     std::uint64_t drawnFrame = ~std::uint64_t{0};  // Editor::uiFrame_ of the last frame the panel window was visible
     double lastPollAt = -100.0;                    // Editor::time_ of the last look at the file (about every 0.3 s)
+    std::uint64_t seen = 0;
     std::int64_t stampTime = -1,
                  stampSize = -1;   // the file's time and size when it was last read: a different pair means a new read
     std::uint64_t docVersion = 0;  // counts the documents loaded

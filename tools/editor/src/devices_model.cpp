@@ -7,6 +7,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/screenshot_files.h"
 #include "fa/live/protocol.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/live_host.h"
 
 namespace fa::editor {
@@ -44,6 +45,7 @@ void DevicesModel::status_loop() {
         lock.unlock();
         Json status = query_status();
         lock.lock();
+        if (status != status_) app_wake("devices");
         status_ = std::move(status);
         wake_.wait_for(lock, std::chrono::milliseconds(250), [this] { return quit_; });
     }
@@ -60,6 +62,7 @@ void DevicesModel::attached_loop() {
         lock.unlock();
         Json attached = query_attached(&quitFlag_);
         lock.lock();
+        if (attached != attached_) app_wake("devices");
         attached_ = std::move(attached);
         wake_.wait_for(lock, std::chrono::seconds(3), [this] { return quit_; });
     }
@@ -88,6 +91,7 @@ void DevicesModel::live_loop() {
         lock.lock();
         liveError_ = error;
         changing_ = request_.has_value();
+        app_wake("devices");
     }
 }
 
@@ -152,6 +156,7 @@ bool DevicesModel::deploy(DeployOptions options, const std::string& deviceName) 
         if (lines_.size() > 200) lines_.pop_front();
     };
     deployThread_ = std::thread([this, options = std::move(options), deviceName] {
+        const AppWakeOnExit wake("deploy");
         DeployOutcome out;
         out.device = deviceName;
         Result<Json> r = run_deploy(options);

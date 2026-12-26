@@ -6,6 +6,7 @@
 #include "editor_internal.h"
 #include "fa/ai/commands.h"
 #include "fa/core/strings.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/feedback_check.h"
 
 namespace fa::editor {
@@ -82,8 +83,7 @@ void Editor::draw_feedback_panel() {
     // A file's time moves in steps (about 15 ms on Windows): a write right after a read can keep the time the read saw, so
     // after a change the file is read once more on the next poll, whatever its time says.
     const std::string archivePath = feedback_archive_path(path);
-    if (time_ - feedbackPolled_ > 1.0) {
-        feedbackPolled_ = time_;
+    if (files_due(feedbackPolled_, feedbackSeen_, 1.0)) {
         const bool exists = fs::exists(engine_->project().feedbackFile);
         const std::int64_t mt = exists ? fs::modified_time(engine_->project().feedbackFile) : 0;
         const bool archiveExists = fs::exists(archivePath);
@@ -106,6 +106,7 @@ void Editor::draw_feedback_panel() {
                 if (auto a = load_feedback(archivePath)) fbArchive_ = *a;
         }
     }
+    if (feedbackRecheck_) wake_in(1.0, "feedback");
     // (Read above, before Begin, so the detail windows stay current while the panel's tab is hidden.)
     if (!ImGui::Begin("Engine Feedback")) {
         ImGui::End();
@@ -336,6 +337,7 @@ void Editor::feedback_start_retrospective() {
     ao.cancel = &job->cancel;
     ai::register_ai_commands(*reg, ao);
     fbRetroThread_ = std::thread([job, reg] {
+        const AppWakeOnExit wake("retrospective");
         const CommandResult res = reg->call("ai.retrospective", Json::object());
         std::lock_guard<std::mutex> lock(job->mu);
         job->ok = res.ok;

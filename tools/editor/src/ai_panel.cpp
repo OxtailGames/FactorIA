@@ -33,6 +33,7 @@
 #include "fa/ai/project_settings.h"
 #include "fa/live/protocol.h"
 #include "fa/mcp/server.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/play_auto.h"
 #include "imgui_internal.h"
 #include "sokol_app.h"
@@ -376,6 +377,7 @@ void Editor::ai_refresh_providers() {
     if (aiDetectThread_.joinable()) aiDetectThread_.join();
     aiDetecting_ = true;
     aiDetectThread_ = std::thread([this] {
+        const AppWakeOnExit wake("ai detect");
         ai::AiConfig cfg;
         std::string err;
         auto loaded = ai::load_config();
@@ -434,7 +436,10 @@ std::shared_ptr<CommandRegistry> Editor::make_proxy_registry(AiRun& run) {
             reg->add(info, [this, r, name, onDevice, dir = projectDir_](const Json& args) -> Json {
                 struct Listed {  // the Play sessions window reads the folder again, whether the run ended well or not
                     std::atomic<bool>& flag;
-                    ~Listed() { flag = true; }
+                    ~Listed() {
+                        flag = true;
+                        app_wake("play sessions");
+                    }
                 } listed{playSessionsOutside_};
                 if (onDevice &&
                     command_runs_on_device(name, args))  // no child: the link to the device is this process's
@@ -466,10 +471,12 @@ std::shared_ptr<CommandRegistry> Editor::make_proxy_registry(AiRun& run) {
     ao.onUserConfigChanged = [this] {
         ai_project_invalidate();
         aiUserFileChanged_ = true;
+        app_wake("ai settings");
     };
     ao.onProjectConfigChanged = [this] {
         ai_project_invalidate();
         aiProjectFileChanged_ = true;
+        app_wake("ai settings");
     };
     ao.providerFactory = aiFactory_;
     // Paid asset calls count into this chat's run and, above limits.askAboveUsd, wait for the user's card (ai_asset_approval.h):
@@ -833,6 +840,7 @@ void Editor::ai_launch(AiRun& run, const std::string& prompt, const std::vector<
     run.lastActivityMs = now_ms();
     ai::ProviderFactory factory = aiFactory_;
     run.thread = std::thread([r, cfg, opt, prompt, imageFiles, proxy, factory] {
+        const AppWakeOnExit wake("ai");
         ai::AgentSession session(*proxy, cfg, opt);
         if (factory) session.set_provider_factory(factory);
         session.set_event_handler([r](const ai::AgentEvent& ev) { r->note_event(ev, now_ms()); });

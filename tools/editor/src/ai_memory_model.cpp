@@ -8,6 +8,7 @@
 #include <functional>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -492,6 +493,7 @@ bool AiMemoryModel::start_tidy(bool dryRun, bool useModel) {
     if (changed_on_disk()) refresh();  // the entries the pass starts from are the ones the preview is compared with
     const std::size_t hashAtStart = entries_hash();
     tidyThread_ = std::thread([this, dryRun, useModel, hashAtStart] {
+        const AppWakeOnExit wake("ai memory");
         MemoryTidyReport rep;
         rep.entriesHash = hashAtStart;
         rep.dryRun = dryRun;

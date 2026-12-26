@@ -20,7 +20,8 @@ struct MusicUi {
     std::unique_ptr<MusicPreview> preview;
     std::string openError;  // why the file the user asked for could not be opened
     bool focused = false;
-    std::uint64_t lastPoll = 0;
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
 
     enum class Tab { Roll, Drums, Arrangement, Mixer } tab = Tab::Roll;
 

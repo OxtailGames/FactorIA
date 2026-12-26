@@ -239,7 +239,7 @@ bool AnimGraphPanel::open(const std::string& graph, const std::string& entity, c
     ed_.showAnimation_ = true;
     ed_.focus_window("Animation");
     remember_file();
-    nextPoll_ = 0;
+    polledAt_ = -100.0;
     checkWanted_ = ok;
     checkAt_ = ed_.time_ + 0.2;
     refresh_context();
@@ -344,8 +344,7 @@ bool AnimGraphPanel::file_changed() {
 
 void AnimGraphPanel::poll_file() {
     AnimGraphModel& m = *model_;
-    if (ed_.time_ < nextPoll_) return;
-    nextPoll_ = ed_.time_ + 0.5;
+    if (!ed_.files_due(polledAt_, seen_, 0.5)) return;
     if (!m.graph().empty()) {
         if (file_changed()) {
             m.reload();
@@ -3115,6 +3114,8 @@ void AnimGraphPanel::draw() {
             checkWanted_ = false;
         else
             run_check();
+    } else if (checkWanted_ && ed_.time_ < checkAt_) {
+        ed_.wake_in(checkAt_ - ed_.time_, "graph check");
     }
     draw_toolbar();
     if (!m.loaded()) {

@@ -303,6 +303,7 @@ struct ProjectBrowser {
         false;                // listing.recipes holds a first read (the watcher reads it even when the panel is closed)
     std::string inputsStamp;  // recipe_inputs_stamp at the last scan
     double inputsPolled = -100;   // editor time of the last stamp check
+    std::uint64_t inputsSeen = 0;
     std::string offeredStale;     // the stale list (joined) the banner was dismissed for: quiet until the list changes
     std::string regenerateError;  // what the last Regenerate said when it failed
     // "By meaning" (the toggle next to the search box). `meaningKey` names what `meaning` and `meaningJob` are for (query, type and

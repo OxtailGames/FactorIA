@@ -151,7 +151,7 @@ void Editor::draw_time_of_day_section() {
     }
     // "Play the day": the hour moves by the real time of the frame times the speed.
     if (todUi_.active && todUi_.play) {
-        keep_animating();
+        keep_previewing();
         double h = todUi_.hour + double(ImGui::GetIO().DeltaTime) * double(todUi_.speed);
         h -= 24.0 * std::floor(h / 24.0);
         todUi_.hour = h;

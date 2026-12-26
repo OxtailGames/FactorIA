@@ -103,7 +103,8 @@ struct VectorUi {
     int shadeLight = 0;
     double newGuide = 0;
     bool focused = false;  // the panel's window had the keyboard last frame
-    std::uint64_t lastPoll = 0;
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
     // the fill / stroke colour being edited in the inspector (kept while the colour popup is open)
     float fillCol[4] = {0, 0, 0, 1};
     float strokeCol[4] = {0, 0, 0, 1};

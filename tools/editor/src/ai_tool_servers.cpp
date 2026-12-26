@@ -8,6 +8,7 @@
 #include "fa/ai/assets.h"
 #include "fa/ai/mcp_client.h"
 #include "fa/core/strings.h"
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -161,6 +162,7 @@ void Editor::ai_tool_test(const ai::ToolServer& server) {
     }
     aiToolTestRunning_ = true;
     aiToolTestThread_ = std::thread([this, tests, server, transport = aiToolTransport_] {
+        const AppWakeOnExit wake("tool server test");
         std::string text;
         bool ok = false;
         auto resolved = ai::resolve_tool_server(server, ai::system_env());

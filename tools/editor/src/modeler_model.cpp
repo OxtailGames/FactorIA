@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "fa/platform/app.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/model_bake.h"
@@ -752,7 +753,10 @@ void ModelerModel::start_job() {
             return {nullptr, built.error().message + (built.error().hint.empty() ? "" : " " + built.error().hint)};
         return {std::make_shared<const ModelBuild>(std::move(*built)), ""};
     };
-    running_.future = std::async(inline_ ? std::launch::deferred : std::launch::async, std::move(work));
+    running_.future = std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
+        const AppWakeOnExit wake("model build");
+        return work();
+    });
     running_.rev = rev_;
     running_.startedMs = now_ms();
     running_.valid = true;

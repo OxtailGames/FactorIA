@@ -25,6 +25,7 @@ struct TimelineUi {
     Json raw;            // the file as written (the inspector shows and edits the keys of an item as they are in it)
     bool reload = true;  // read the file again (after an edit, an undo, a file change)
     double checkedAt = -100.0;  // Editor time of the last look at the file on disk
+    std::uint64_t seen = 0;
     std::string error;          // the last problem, shown under the toolbar
     std::string
         seenSelection;  // the entity selected when the panel last chose its file (a new selection may pick another)

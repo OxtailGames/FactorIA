@@ -141,6 +141,18 @@ void app_set_cursor(AppCursor cursor);
 // into one. Without a window, or with a game's AppDesc, it does nothing that matters. `owner` (a static string) names
 // who woke the loop, for app_frame_cause() and app_wake_counts().
 void app_wake(const char* owner = "app");
+// app_wake() when the scope ends: the first line of a worker thread whose result a later frame picks up, so it wakes
+// the loop however it ends.
+class AppWakeOnExit {
+public:
+    explicit AppWakeOnExit(const char* owner) : owner_(owner) {}
+    ~AppWakeOnExit() { app_wake(owner_); }
+    AppWakeOnExit(const AppWakeOnExit&) = delete;
+    AppWakeOnExit& operator=(const AppWakeOnExit&) = delete;
+
+private:
+    const char* owner_;
+};
 // Main thread, for a host that replaces sokol_app's event callback (the editor): an input or window event arrived, so
 // frames run again. The platform's own callback calls it.
 void app_note_event(const char* owner = "input");
