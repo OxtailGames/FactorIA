@@ -20,7 +20,7 @@ struct GroupMemory {
 
 bool interactive(const Interaction& i) {
     return i.click || i.drag || i.focus || i.text || i.context || i.foreign || i.hover || i.set || i.wheel ||
-           i.motion || i.tabs || i.arrows;
+           i.motion || i.tabs || i.arrows || i.pan;
 }
 
 // Half open, so that of two nodes side by side one point is in one of them.
@@ -83,6 +83,16 @@ NodeIndex Ui::target_of(NodeIndex hit) const {
     }
     return kNoNode;
 }
+
+NodeIndex Ui::pan_area(NodeIndex hit) const {
+    for (NodeIndex i = hit; i != kNoNode; i = nodes_[i].parent) {
+        if (nodes_[i].input.pan && nodes_[i].enabled) return i;
+        if (nodes_[i].overlay) break;
+    }
+    return kNoNode;
+}
+
+bool Ui::space_held() const { return io_->spaceHeld; }
 
 NodeIndex Ui::top_modal() const {
     NodeIndex top = kNoNode;
@@ -245,7 +255,7 @@ void Ui::begin_input() {
     for (const auto& [id, r] : io.current) {
         if (r.clicks > 0 || r.doubleClicked || r.context || r.middle || r.dismissed || r.dragStarted || r.dragEnded ||
             r.dragCancelled || r.focusGained || r.focusLost || r.setValue || !r.input.empty() ||
-            r.dragDelta.x != 0.0f || r.dragDelta.y != 0.0f || r.wheel.x != 0.0f || r.wheel.y != 0.0f)
+            r.dragDelta.x != 0.0f || r.dragDelta.y != 0.0f || r.wheel.x != 0.0f || r.wheel.y != 0.0f || r.pinch != 1.0f)
             io.again = true;
     }
 }
@@ -389,7 +399,8 @@ InputResult Ui::feed(const InputEvent& event) {
         case EventType::PointerUp:
         case EventType::PointerLeave:
         case EventType::PointerCancel: pointer_event(event, out); break;
-        case EventType::Wheel: wheel_event(event, out); break;
+        case EventType::Wheel:
+        case EventType::Pinch: wheel_event(event, out); break;
         case EventType::KeyDown: io.stirred = 0; [[fallthrough]];
         case EventType::KeyUp: {
             const bool held = top_modal() != kNoNode;  // before the key closes it
@@ -409,6 +420,8 @@ InputResult Ui::feed(const InputEvent& event) {
                 release(true);
                 end_composition();
                 io.escapeTaken = false;  // its release will not arrive
+                io.spaceHeld = false;
+                io.spaceFor.clear();
                 io.pointerKnown = false;
                 move_hot({});
             }
@@ -426,6 +439,7 @@ void Ui::release(bool cancelled) {
     if (io.dragging && !io.captureForeign && !io.capture.empty()) {
         Response& r = io.pending[io.capture];
         (cancelled ? r.dragCancelled : r.dragEnded) = true;
+        r.panDrag = io.panDrag;
     }
     drag_released(cancelled);
     io.captured = io.dragging = io.panning = io.captureForeign = false;
@@ -504,7 +518,17 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
     const NodeIndex modal = top_modal();
     const NodeIndex hit = top_at(p);
     const bool blocked = hit != kNoNode && !allowed(hit, modal);
-    const NodeIndex target = blocked || hit == kNoNode ? kNoNode : target_of(hit);
+    NodeIndex target = blocked || hit == kNoNode ? kNoNode : target_of(hit);
+    // The middle button, or the main one with Space held, pans what can be panned, whatever inside it is under it.
+    bool pans = false;
+    if (event.type == EventType::PointerDown && !io.captured && !blocked && hit != kNoNode &&
+        (event.button == PointerButton::Middle || (event.button == PointerButton::Primary && io.spaceHeld))) {
+        const NodeIndex area = pan_area(hit);
+        if (area != kNoNode) {
+            target = area;
+            pans = true;
+        }
+    }
     const std::string id = target == kNoNode ? std::string() : std::string(nodes_[target].id);
     const bool foreign = target != kNoNode && nodes_[target].input.foreign;
     // The window itself is nothing: a press on it is left to whoever is below.
@@ -545,6 +569,8 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         io.captureContext =
             event.button == PointerButton::Secondary ||
             (io.settings.mac && event.button == PointerButton::Primary && (event.modifiers & mods::kCtrl) != 0);
+        io.panDrag = pans && !io.captureContext;
+        if (io.panDrag && io.spaceHeld) io.spaceFor.clear();  // used to pan: its release says nothing
         bool swallowed = false;
         outside_press(hit, swallowed);
         if (swallowed || blocked) {
@@ -601,7 +627,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
                 note(nodes_[c], "context");
                 break;
             }
-        } else if (event.button == PointerButton::Primary && io.lastClick == id &&
+        } else if (event.button == PointerButton::Primary && !io.panDrag && io.lastClick == id &&
                    io.now - io.lastClickTime <= io.settings.doubleClickSeconds &&
                    distance(p, io.lastClickAt) <= io.settings.clickSlop * scale) {
             io.pending[id].doubleClicked = true;
@@ -609,7 +635,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             io.doublePress = true;
             note(n, "doubleClick");
         }
-        if (event.button == PointerButton::Primary && !io.captureContext && n.input.presses) {
+        if (event.button == PointerButton::Primary && !io.captureContext && !io.panDrag && n.input.presses) {
             const bool again = io.pressNode == id && io.now - io.pressTime <= io.settings.doubleClickSeconds &&
                                distance(p, io.pressPoint) <= io.settings.clickSlop * scale;
             io.pressCount = again ? io.pressCount % 3 + 1 : 1;
@@ -662,9 +688,11 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
                     break;
                 }
             }
-            if (n && n->input.drag && n->enabled && io.button == PointerButton::Primary && !io.captureContext) {
+            if (n && n->enabled && !io.captureContext &&
+                (io.panDrag ? n->input.pan : n->input.drag && io.button == PointerButton::Primary)) {
                 io.dragging = true;
                 io.pending[io.capture].dragStarted = true;
+                io.pending[io.capture].panDrag = io.panDrag;
                 io.pending[io.capture].modifiers = io.pressModifiers;
                 io.lastAt = io.pressAt;
             } else if (io.touch && !io.panArea.empty()) {
@@ -680,6 +708,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             r.dragDelta = r.dragDelta + (p - io.lastAt) * (1.0f / scale);
             r.dragTotal = (p - io.pressAt) * (1.0f / scale);
             r.held = event.modifiers;
+            r.panDrag = io.panDrag;
             io.again = true;
         }
         if (io.panning) {
@@ -714,7 +743,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             Response& r = io.pending[io.capture];
             r.dragDelta = r.dragDelta + (p - io.lastAt) * (1.0f / scale);
             r.dragTotal = (p - io.pressAt) * (1.0f / scale);
-        } else if (!io.panning && n && n->enabled && !io.captureContext && id == io.capture) {
+        } else if (!io.panning && !io.panDrag && n && n->enabled && !io.captureContext && id == io.capture) {
             if (io.button == PointerButton::Primary && n->input.click) {
                 ++io.pending[io.capture].clicks;
                 io.pending[io.capture].modifiers = io.pressModifiers;
@@ -818,6 +847,19 @@ void Ui::wheel_event(const InputEvent& event, InputResult& out) {
         out.owner = nodes_[target].id;
         return;
     }
+    if (event.type == EventType::Pinch) {
+        const float factor = std::clamp(1.0f + finite_or(event.dy, 0.0f), 0.5f, 2.0f);
+        for (NodeIndex i = hit; i != kNoNode; i = nodes_[i].parent) {
+            if (!nodes_[i].input.wheel || !nodes_[i].enabled) continue;
+            Response& r = io.pending[std::string(nodes_[i].id)];
+            r.pinch = std::clamp(r.pinch * factor, 1.0e-3f, 1.0e3f);
+            io.again = true;
+            out.used = true;
+            return;
+        }
+        out.used = hit != 0;
+        return;
+    }
     Vec2 by{finite_or(event.dx, 0.0f), finite_or(event.dy, 0.0f)};
     if ((event.modifiers & mods::kShift) && by.x == 0.0f) by = {by.y, 0.0f};  // the wheel goes sideways
     const float step = event.precise ? 1.0f : io.settings.wheelStep;
@@ -835,6 +877,7 @@ void Ui::wheel_event(const InputEvent& event, InputResult& out) {
                 Response& r = io.pending[std::string(n.id)];
                 r.wheel = r.wheel + taken;
                 r.preciseWheel = event.precise;
+                r.wheelModifiers = event.modifiers;
                 io.again = true;
                 out.used = true;
                 if (taken.x != 0.0f) rest.x = 0.0f;
@@ -1048,6 +1091,22 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
     const NodeIndex f = focused_node();
     const Node* n = f == kNoNode ? nullptr : &nodes_[f];
     const bool foreign = n && n->input.foreign;
+    if (event.type == EventType::KeyUp && event.key == UiKey::Space && io.spaceHeld) {
+        io.spaceHeld = false;
+        const std::string to = std::exchange(io.spaceFor, {});
+        // Released without having panned: the node it was held for hears of the press.
+        if (const Node* area = to.empty() ? nullptr : find(to)) {
+            std::vector<FieldInput>& into = io.pending[std::string(area->id)].input;
+            if (area->enabled && into.size() < kMaxFieldInputs) {
+                FieldInput tap;
+                tap.key = UiKey::Space;
+                into.push_back(std::move(tap));
+                io.again = true;
+            }
+            out.used = true;
+            return;
+        }
+    }
     if (event.type == EventType::KeyUp) {
         if (foreign) {
             if (event.key == UiKey::Escape && std::exchange(io.escapeTaken, false)) {
@@ -1090,6 +1149,23 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
         out.used = out.host = true;
         out.owner = focus_;
         return;
+    }
+    // Space over a canvas (or with the keyboard on one) is held to pan with the main button: nothing else is pressed.
+    if (key == UiKey::Space && held == 0 && !typing) {
+        if (!event.repeat) {
+            io.spaceHeld = true;
+            io.spaceFor.clear();
+            NodeIndex area = n && n->input.pan ? f : kNoNode;
+            if (const Node* under = hot_.empty() ? nullptr : find(hot_)) {
+                const NodeIndex at = pan_area(NodeIndex(under - nodes_.data()));
+                if (at != kNoNode) area = at;
+            }
+            if (area != kNoNode) io.spaceFor = nodes_[area].id;
+        }
+        if (!io.spaceFor.empty()) {
+            out.used = true;
+            return;
+        }
     }
     if (key == UiKey::Tab && plain) {
         if (n && n->input.tabs && n->enabled) {
@@ -1255,6 +1331,8 @@ Response Ui::response(std::string_view id) const {
     out.focused = key == focus_ || (shown & preview::kFocused) != 0;
     out.hoveredFor = out.hovered ? io.now - io.hotSince : 0.0;
     out.dragging = io.captured && io.dragging && io.capture == key;
+    if (out.dragging) out.dragTotal = (io.pointer - io.pressAt) * (1.0f / scale_);
+    if (out.dragging) out.panDrag = io.panDrag;
     if (io.pointerKnown) {
         const Rect r = last_rect(id);
         out.pointer = (io.pointer - Vec2{r.x, r.y}) * (1.0f / scale_);

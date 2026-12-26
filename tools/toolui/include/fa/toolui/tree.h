@@ -182,6 +182,27 @@ struct NoRow {
 };
 using RowCheck = std::function<std::optional<NoRow>(std::string_view key)>;
 
+// Something a node shows without being a node (an item of a canvas): what the registry lists and presses.
+struct NodeItem {
+    std::string id;  // the whole id: the node's, "/" and the item's own part
+    Role role = Role::ListItem;
+    std::string name;
+    Rect rect;  // pixels of the framebuffer, where it is or would be: it need not be inside the node
+    bool selected = false, enabled = true;
+    Json value;
+};
+
+// The items of a node, asked for only when somebody wants them (the registry): a build pays nothing for them.
+class NodeItems {
+public:
+    virtual ~NodeItems() = default;
+    // All of them, in the order they are painted.
+    virtual void items(std::vector<NodeItem>& out) const = 0;
+    virtual std::optional<NodeItem> item(std::string_view id) const = 0;
+    // The id of the one a press at this pixel of the framebuffer would act on, "" for none.
+    virtual std::string at(Vec2 point) const = 0;
+};
+
 struct LayoutScratch;  // layout.cpp
 struct InputState;     // input_state.h
 
@@ -344,6 +365,8 @@ public:
     NodeIndex target_at(float x, float y) const;
     NodeIndex node_at(float x, float y) const;  // the top-most node painted there, whether it acts or not
     bool pointer_down() const;                  // a button is held
+    // Space is held outside a text field: with the pointer over a node that is panned, the main button pans it.
+    bool space_held() const;
     // The number of the last movement of the pointer, 0 once a key or a text came after it: a list follows the pointer
     // only after a movement made since it opened, so that a mouse that rests on it takes nothing from the keyboard.
     std::uint64_t pointer_stirred() const;
@@ -399,6 +422,12 @@ public:
     float text_width(std::string_view text, const TextLook& look);
     // The pointer, pixels of the framebuffer; none while it is outside the window.
     std::optional<Vec2> pointer() const;
+
+    // ---- What a node holds that is not a node (registry.cpp) --------------------------------------------------------------
+    // From the build: the items of the node `id`. The registry lists them after it, as children of it.
+    void set_items(std::string_view id, std::shared_ptr<const NodeItems> items);
+    // Of the last build; null when the node has none.
+    const NodeItems* items(std::string_view id) const;
 
     // ---- When to build and draw (frame.cpp) -------------------------------------------------------------------------------
     // What the window shows has changed: build it again. Any thread; calls the wake-up callback.
@@ -518,6 +547,7 @@ private:
     bool dismiss_top(NodeIndex above = kNoNode);  // `above`: only an overlay drawn over that node
     NodeIndex top_at(Vec2 point) const;
     NodeIndex target_of(NodeIndex hit) const;
+    NodeIndex pan_area(NodeIndex hit) const;  // the nearest from `hit` up that is panned (Interaction::pan)
     NodeIndex top_modal() const;
     bool allowed(NodeIndex node, NodeIndex modal) const;
     bool can_focus(NodeIndex node, NodeIndex modal) const;

@@ -143,6 +143,7 @@ enum class EventType : std::uint8_t {
     CompositionCommit,  // the input method finished: the text is typed
     WindowFocus,        // the window gained or lost the keyboard
     SetValue,           // a value given to the node at a point (the registry's "set")
+    Pinch,              // two fingers of a trackpad apart or together (InputEvent::pinch)
 };
 
 struct InputEvent {
@@ -171,6 +172,8 @@ struct InputEvent {
     static InputEvent leave(double time = 0.0);
     static InputEvent wheel(float x, float y, float dx, float dy, bool precise = false, double time = 0.0,
                             std::uint8_t modifiers = 0);
+    // `magnification` as the platform gives it for one step: 0.05 is five percent more. It goes to what takes the wheel.
+    static InputEvent pinch(float x, float y, float magnification, double time = 0.0);
     static InputEvent key_down(UiKey key, std::uint8_t modifiers = 0, double time = 0.0, bool repeat = false);
     static InputEvent key_up(UiKey key, std::uint8_t modifiers = 0, double time = 0.0);
     static InputEvent typed(std::string text, double time = 0.0);
@@ -233,6 +236,9 @@ struct Interaction {
     bool escape = false;  // takes Escape itself while the keyboard is on it (typing a number)
     bool hollow = false;  // the pointer goes through it, and not through what it holds
     bool spins = false;   // painted another way as time passes: frames are asked for while some of it can be seen
+    // Its view is panned: a drag of the middle button, or of the main one while Space is held, is its own
+    // (Response::panDrag), also when it begins on something inside it.
+    bool pan = false;
 };
 
 // One key or piece of text that reached a node, in the order it arrived. Press: a press of the main button on a node
@@ -265,7 +271,10 @@ struct Response {
     Vec2 pointer;    // logical units from the node's top left, where it was on screen
     Vec2 wheel;      // notches or logical units, as in the events, since the last build
     bool preciseWheel = false;
-    double hoveredFor = 0.0;  // seconds the pointer has been over it
+    std::uint8_t wheelModifiers = 0;  // mods:: bits held at the last movement of the wheel
+    float pinch = 1.0f;               // the factor pinched since the last build (of a node that takes the wheel)
+    bool panDrag = false;             // the drag these fields tell of pans (Interaction::pan)
+    double hoveredFor = 0.0;          // seconds the pointer has been over it
     std::vector<FieldInput> input;
     std::optional<Json> setValue;
 

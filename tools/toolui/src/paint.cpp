@@ -396,9 +396,8 @@ struct Painter {
             else
                 list.rect(r, b.color);
         };
-        for (const CanvasBox& b : c.under) box(b);
-        for (const CanvasText& t : c.texts) {
-            if (!t.layout) continue;
+        const auto run = [&](const CanvasText& t) {
+            if (!t.layout) return;
             const bool clipped = t.clip.w > 0.0f;
             if (clipped) list.push_clip({at.x + t.clip.x, at.y + t.clip.y, t.clip.w, t.clip.h});
             scratch.clear();
@@ -406,7 +405,27 @@ struct Painter {
                        t.spans.empty() ? nullptr : &t.spans);
             list.glyphs(std::span<const render::UiGlyphQuad>(scratch), [&](int page) { return glyphs.view(page); });
             if (clipped) list.pop_clip();
+        };
+        const auto moved = [&](Vec2 p) { return Vec2{at.x + p.x, at.y + p.y}; };
+        for (const CanvasOp& op : c.ops) {
+            const Rect r{at.x + op.p[0].x, at.y + op.p[0].y, op.p[1].x, op.p[1].y};
+            switch (op.kind) {
+                case CanvasOp::Kind::Box:
+                    box({Rect{op.p[0].x, op.p[0].y, op.p[1].x, op.p[1].y}, op.color, op.radius});
+                    break;
+                case CanvasOp::Kind::Border: list.border(r, Radii(op.radius), op.color, op.width); break;
+                case CanvasOp::Kind::Line: list.line(moved(op.p[0]), moved(op.p[1]), op.color, op.width); break;
+                case CanvasOp::Kind::Curve:
+                    list.cubic(moved(op.p[0]), moved(op.p[1]), moved(op.p[2]), moved(op.p[3]), op.color, op.width);
+                    break;
+                case CanvasOp::Kind::Dot: list.circle(moved(op.p[0]), op.radius, op.color); break;
+                case CanvasOp::Kind::Run:
+                    if (op.run < c.runs.size()) run(c.runs[op.run]);
+                    break;
+            }
         }
+        for (const CanvasBox& b : c.under) box(b);
+        for (const CanvasText& t : c.texts) run(t);
         for (const CanvasBox& b : c.over) box(b);
         if (own.enabled && own.focused && ui.caret_visible())
             for (const CanvasBox& b : c.carets) box(b);

@@ -98,6 +98,7 @@ void Ui::drag_begin() {
     }
     drag.targets.clear();
     io_->virtualRows.clear();
+    io_->items.clear();
     io_->expectedSizes.clear();
 }
 
