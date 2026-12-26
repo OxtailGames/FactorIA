@@ -105,6 +105,27 @@ TEST_CASE("popover: a press outside closes it and still lands; it goes with its 
     CHECK_FALSE(t.stage.has("options"));
 }
 
+TEST_CASE("sheet: it follows the view it lies over in the same build, and asks for no frames of its own") {
+    PanelStage t;
+    t.stage.frame();
+    t.sheetOpen = true;
+    t.stage.ui.invalidate();
+    t.stage.frame();
+    REQUIRE(t.stage.has("settings"));
+    const auto along_the_right = [&] {
+        const Rect view = t.stage.at("view").rect, panel = t.stage.at("settings").rect;
+        INFO("view " << describe(view) << " panel " << describe(panel));
+        CHECK(panel.x + panel.w == view.x + view.w);
+        CHECK(panel.y == view.y);
+        CHECK(panel.h == view.h);
+    };
+    along_the_right();
+    t.stage.width += 200;
+    t.stage.height += 100;
+    t.stage.frame();
+    along_the_right();
+}
+
 TEST_CASE("sheet: along a side of the view, over it, closed by Escape or its X") {
     for (const Side side : {Side::Right, Side::Left, Side::Below, Side::Above}) {
         PanelStage t;

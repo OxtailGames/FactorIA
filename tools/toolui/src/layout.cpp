@@ -661,7 +661,17 @@ void Ui::lay_out() {
         };
         Side side = where.side;
         int x = 0, y = 0;
-        if (side == Side::Below || side == Side::Above) {
+        if (where.inside && (side == Side::Right || side == Side::Left)) {
+            width = std::min(width, aw);
+            height = std::min(ah, screenHeight);
+            x = side == Side::Right ? ax + aw - width : ax;
+            y = ay;
+        } else if (where.inside && side != Side::Center) {
+            width = std::min(aw, screenWidth);
+            height = std::min(height, ah);
+            x = ax;
+            y = side == Side::Below ? ay + ah - height : ay;
+        } else if (side == Side::Below || side == Side::Above) {
             const int below = screenHeight - (ay + ah + gapPx), above = ay - gapPx;
             if (side == Side::Below && height > below && above > below) side = Side::Above;
             if (side == Side::Above && height > above && below > above) side = Side::Below;

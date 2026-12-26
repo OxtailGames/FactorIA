@@ -1,6 +1,4 @@
 // The popover and the sheet (fa/toolui/widgets/menus.h): content of the caller's over the window, without holding it.
-#include <algorithm>
-
 #include "fa/toolui/widgets/layout.h"
 #include "fa/toolui/widgets/menus.h"
 #include "widgets/overlay.h"
@@ -57,34 +55,23 @@ void popover_end(Ui& ui, const PopoverResult& result) {
 }
 
 PopoverResult sheet_begin(Ui& ui, std::string_view key, const SheetProps& props) {
-    // A strip along one side, from where the panel under it was: the first build has nothing to go by.
-    const float scale = std::max(ui.scale(), 0.01f);
-    const Rect under = ui.last_rect(props.over);
+    // The layout lays it along the side of the panel under it, in the same build as that panel.
     const bool vertical = props.side == Side::Right || props.side == Side::Left;
-    const float wanted = (props.size > 0.0f ? props.size : ui.theme().size(Size::Field) * 2.0f) * scale;
-    Rect strip = under;
-    if (vertical) {
-        strip.w = std::min(wanted, under.w);
-        if (props.side == Side::Right) strip.x = under.x + under.w - strip.w;
-    } else {
-        strip.h = std::min(wanted, under.h);
-        if (props.side == Side::Below) strip.y = under.y + under.h - strip.h;
-    }
+    const float size = props.size > 0.0f ? props.size : ui.theme().size(Size::Field) * 2.0f;
     Overlay where;
-    where.rect = strip;
-    where.side = Side::Center;
+    where.anchor = props.over;
+    where.side = props.side;
+    where.inside = true;
     NodeDesc panel = widget::popup_desc("sheet", Role::Group, props.name, where);
     panel.input.dismiss = Dismiss::Escape;
     panel.layout.direction = Direction::Column;
-    panel.layout.width = strip.w / scale;
-    panel.layout.height = strip.h / scale;
+    if (vertical)
+        panel.layout.width = size;
+    else
+        panel.layout.height = size;
     panel.layout.paddingX.reset();  // the header and the scroll area have their own
     panel.layout.paddingY = Space::X8;
     panel.layout.gap = Space::X8;
-    if (under.w <= 0.0f) {
-        panel.shown = false;
-        ui.invalidate();
-    }
     PopoverResult out = open_panel(ui, key, props.over, panel);
     if (out.node == kNoNode) return out;
 
