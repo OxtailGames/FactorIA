@@ -3877,9 +3877,9 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
             rec.bias = std::clamp(ld.shadow.bias, 0.0f, 1.0f);
             rec.normalBias = std::clamp(ld.shadow.normalBias, 0.0f, 1.0f);
             for (int f = 0; f < l.tiles; ++f) {
-                const std::size_t view = std::size_t(l.firstTile + f);
-                const render::ShadowTile& tile = ctx.atlas.tiles[view];
-                const render::LocalTileFit& fit = ctx.localFits[view - std::size_t(ctx.sunViews)];
+                const std::size_t slot = std::size_t(l.firstTile + f);
+                const render::ShadowTile& tile = ctx.atlas.tiles[slot];
+                const render::LocalTileFit& fit = ctx.localFits[slot - std::size_t(ctx.sunViews)];
                 LocalShadowTileRecord t;
                 t.sample = render::local_sample_matrix(fit, tile, aw, ah, gpu.is_gl());
                 const Vec4 r = render::shadow_tile_rect(tile, aw, ah, gpu.is_gl());

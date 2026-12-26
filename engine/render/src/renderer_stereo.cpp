@@ -419,8 +419,8 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
 void Renderer::Impl::hand_to_runtime(gpu::Image image, gpu::NativeState state) {
     // The explicit backends track states: a runtime takes a colour image back as RENDER_TARGET /
     // COLOR_ATTACHMENT_OPTIMAL and a depth image as DEPTH_WRITE / DEPTH_STENCIL_ATTACHMENT_OPTIMAL.
-    const gpu::Backend backend = gpu.device().backend();
-    if (backend != gpu::Backend::D3d12 && backend != gpu::Backend::Vulkan) return;
+    const gpu::Backend api = gpu.device().backend();
+    if (api != gpu::Backend::D3d12 && api != gpu::Backend::Vulkan) return;
     const gpu::NativeUse use{image, {}, state};
     gpu::CommandList& list = gpu.commands();
     if (list.begin_native({&use, 1})) {
