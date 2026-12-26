@@ -1222,9 +1222,10 @@ struct Renderer::Impl {
     bool make_stereo_images(int mirrorW, int mirrorH);
     void free_stereo_images();
     // `decode`: `dst` is an sRGB format, which encodes what it is given; `premultiplied` (with it): `src` holds display
-    // values premultiplied by its alpha, and `dst` gets them premultiplied in linear light.
+    // values premultiplied by its alpha, and `dst` gets them premultiplied in linear light. `texelForTexel`: the two have
+    // one size, and each texel is copied unfiltered.
     void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label, bool decode = false,
-                   bool premultiplied = false);
+                   bool premultiplied = false, bool texelForTexel = false);
 
     // ---- Seeing the real world (renderer_see_through.cpp; design/XR.md, "Seeing through") ----
     SeeThroughFx seeThroughFx;

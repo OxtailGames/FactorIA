@@ -2,6 +2,7 @@
 // runtime, swapchain images made by the renderer's own device, and a small game.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -156,6 +157,9 @@ bool connect(Engine& e, const fa_xr_fake::Control& runtime, Owner& owner) {
         return false;
     }
     runtime.images(make_image, &owner);
+    // OpenGL has a context and no device: the simulated runtime takes the empty pointer from these games.
+    if (owner.device->backend() == gpu::Backend::Gl || owner.device->backend() == gpu::Backend::Gles3)
+        runtime.set("bareDevice", 1);
     const gpu::GpuIdentity& gpu = owner.device->info().gpu;
     if (gpu.luidValid) runtime.adapter(gpu.luidLow, gpu.luidHigh);
     return true;
@@ -201,14 +205,18 @@ struct Counted {
     return out;
 }
 
-// Pixels of which some channel differs by more than 2: a second transfer curve moves a mid grey by tens.
+// Pixels of which some channel differs by more than 4: a second transfer curve moves a mid grey by tens, while a software
+// rasterizer rounds the sRGB conversions its own way. The largest difference is said when there is any.
 [[maybe_unused]] int differing(const Image& a, const Image& b) {
     if (a.width != b.width || a.height != b.height) return -1;
-    int out = 0;
-    for (std::size_t i = 0; i + 3 < a.rgba.size(); i += 4)
-        if (std::abs(int(a.rgba[i]) - int(b.rgba[i])) > 2 || std::abs(int(a.rgba[i + 1]) - int(b.rgba[i + 1])) > 2 ||
-            std::abs(int(a.rgba[i + 2]) - int(b.rgba[i + 2])) > 2)
-            ++out;
+    int out = 0, worst = 0;
+    for (std::size_t i = 0; i + 3 < a.rgba.size(); i += 4) {
+        int here = 0;
+        for (std::size_t c = 0; c < 3; ++c) here = std::max(here, std::abs(int(a.rgba[i + c]) - int(b.rgba[i + c])));
+        worst = std::max(worst, here);
+        if (here > 4) ++out;
+    }
+    if (out != 0) MESSAGE("the largest difference of a channel is ", worst);
     return out;
 }
 
