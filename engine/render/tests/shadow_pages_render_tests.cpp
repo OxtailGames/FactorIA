@@ -1,12 +1,23 @@
 // M127.1 on a GPU: the sun's virtual shadow maps (SceneSettings.shadowMethod "virtual"). The pages themselves (the grid, the
 // pool, the budget, the dirty rectangles) are tested without a GPU in shadow_pages_tests.cpp.
+#include "fa/core/log.h"
+#include "fa/core/image.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/terrain.h"
 #include "test_util.h"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <mutex>
+
+#include "../../audio/tests/alloc_counter.h"
+#include "morph.h"
+#include "render_internal.h"
+#include "render_scene.h"
+#include "renderer_test_access.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -253,7 +264,10 @@ TEST_CASE("virtual shadows: the grid is fixed in the world, through camera steps
     settle(g, y.w);
     cam->position = {0, 4, 9};
     CHECK(differing(first, settle(g, y.w)) <= 4);  // there and back: the same pages in the same places
-    CHECK(differing(first, fresh(g, y.w)) <= 4);   // two runs
+    CHECK(differing(first, fresh(g, y.w)) <= 4);
+    CHECK(differing(fresh(g, y.w), fresh(g, y.w), 0.0f) == 0);  // two runs: the same picture
+    // A shifted origin keeps the pages but not every pixel: the picture's own positions are floats around another zero (the
+    // cascades move more pixels than the pages do here).
     y.w.rebase({4096.0f, 0.0f, 0.0f});
     const Image shifted = g.render(y.w);
     CHECK(g.renderer.stats().shadowPagesDrawn == 0);  // the pages stay
@@ -339,4 +353,324 @@ TEST_CASE("virtual shadows: a skinned caster that bends leaves no shadow of the 
     const Image bent = settle(g, w);
     CHECK(differing(straight, bent) > 50);
     CHECK(differing(bent, fresh(g, w)) <= 4);
+}
+
+namespace {
+
+// After `change`, pages are drawn again, and the picture is the one a world with nothing kept draws.
+void check_redrawn(Gfx& g, World& w, const std::function<void()>& change, const char* what) {
+    CAPTURE(std::string(what));
+    const Image before = settle(g, w);
+    change();
+    g.render(w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);
+    const Image kept = settle(g, w);
+    const Image anew = fresh(g, w);
+    CHECK(differing(before, anew) > 20);  // the change shows
+    CHECK(differing(kept, anew) <= 4);
+}
+
+// Warnings that name virtual shadows, while alive.
+struct VsmWarnings {
+    struct Count {
+        std::mutex mu;
+        int n = 0;
+    };
+    std::shared_ptr<Count> shared = std::make_shared<Count>();
+    int id;
+    VsmWarnings()
+        : id(add_log_sink([c = shared](const LogEntry& e) {
+              if (e.level < LogLevel::Warn || e.message.find("\"virtual\" is not available") == std::string::npos) return;
+              std::lock_guard<std::mutex> lk(c->mu);
+              ++c->n;
+          })) {}
+    ~VsmWarnings() { remove_log_sink(id); }
+    VsmWarnings(const VsmWarnings&) = delete;
+    VsmWarnings& operator=(const VsmWarnings&) = delete;
+    int count() const {
+        std::lock_guard<std::mutex> lk(shared->mu);
+        return shared->n;
+    }
+};
+
+// A second camera where the first one is, that leaves out the entities tagged "big".
+Entity add_masked_camera(World& w, Entity like) {
+    const Entity cam = make(w, "masked", w.get<Transform>(like)->position);
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60;
+    c.primary = false;
+    c.hideTags = Json::array({"big"});
+    w.get<Transform>(cam)->rotation = w.get<Transform>(like)->rotation;
+    return cam;
+}
+
+Image capture(Gfx& g, World& w, Entity camera) {
+    Renderer::CameraCapture spec;
+    spec.camera = camera;
+    spec.width = 320;
+    spec.height = 180;
+    Image out;
+    std::string error;
+    REQUIRE_MESSAGE(g.renderer.capture_camera(w, spec, out, &error), error);
+    return out;
+}
+
+// A quad in the XY plane whose top edge goes 1.5 m up with its only morph target.
+render::PreparedMesh morph_flag() {
+    render::PreparedMesh m;
+    render::PreparedPart part;
+    const float xy[4][2] = {{-0.8f, -0.8f}, {0.8f, -0.8f}, {0.8f, 0.8f}, {-0.8f, 0.8f}};
+    for (const auto& p : xy) {
+        render::MeshVertex v{};
+        v.px = p[0];
+        v.py = p[1];
+        v.nz = 1.0f;
+        v.tx = 1.0f;
+        part.verts.push_back(v);
+    }
+    part.idx = {0, 1, 2, 0, 2, 3};
+    part.material.bmin = {-0.8f, -0.8f, 0.0f};
+    part.material.bmax = {0.8f, 0.8f, 0.0f};
+    part.material.doubleSided = true;
+    auto d = std::make_shared<render::MorphData>();
+    d->names = {"up"};
+    d->targets = 1;
+    d->vertices = 4;
+    d->positions.assign(12, 0.0f);
+    d->positions[7] = d->positions[10] = 1.5f;
+    d->defaultWeights = {0.0f};
+    part.morph = d;
+    m.parts.push_back(std::move(part));
+    m.bmin = {-0.8f, -0.8f, 0.0f};
+    m.bmax = {0.8f, 0.8f, 0.0f};
+    return m;
+}
+
+}  // namespace
+
+TEST_CASE("virtual shadows: two cameras with different masks each get the shadows of what they draw") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Yard y;
+    y.w.info(y.cube).tags = {"big"};
+    const Entity masked = add_masked_camera(y.w, y.cam);
+    const Image main = settle(g, y.w);
+    y.w.bump_scene_generation();
+    const Image without = capture(g, y.w, masked);  // the masked camera asks first
+    CHECK(differing(main, settle(g, y.w)) <= 4);    // ... and the screen still has the big cube's shadow
+    CHECK(differing(without, capture(g, y.w, masked), 0.0f) == 0);
+    y.w.destroy(y.cube);
+    y.w.bump_scene_generation();
+    CHECK(differing(without, capture(g, y.w, masked)) <= 4);  // as in a world that never had it
+    CHECK(differing(without, main) > 200);
+}
+
+TEST_CASE("virtual shadows: a render texture camera has its own pages and the screen keeps its picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Yard y;
+    y.w.info(y.cube).tags = {"big"};
+    const Image alone = settle(g, y.w);
+    const int pages = g.renderer.stats().shadowPagesResident;
+    const Entity second = add_masked_camera(y.w, y.cam);
+    Camera& c = *y.w.get<Camera>(second);
+    c.primary = true;
+    c.renderTarget = "map";
+    c.renderTargetSize = Vec2{160, 90};
+    const Image withTarget = settle(g, y.w);
+    CHECK(differing(alone, withTarget) <= 4);
+    CHECK(g.renderer.stats().shadowPagesResident > pages);
+    CHECK(g.renderer.stats().shadowPagesMissing == 0);
+}
+
+TEST_CASE("virtual shadows: split screen with too few pages leaves neither half without shadows") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Yard y;
+    y.w.settings().shadowPageBias = -2;
+    y.w.get<Camera>(y.cam)->viewport = Rect{0, 0, 0.5f, 1};
+    const Entity other = add_masked_camera(y.w, y.cam);
+    Camera& c = *y.w.get<Camera>(other);
+    c.primary = true;
+    c.viewport = Rect{0.5f, 0, 0.5f, 1};
+    c.hideTags = Json::array();
+    const Image whole = settle(g, y.w);
+    y.w.settings().shadowPageBudget = 64;
+    Image few = fresh(g, y.w);
+    for (int i = 0; i < 40; ++i) few = g.render(y.w);
+    CHECK(g.renderer.stats().shadowPagesResident <= 64);
+    int leftHoles = 0, rightHoles = 0;
+    for (int py = 0; py < whole.height; ++py)
+        for (int px = 0; px < whole.width; ++px)
+            if (grey(few, px, py) > grey(whole, px, py) + 0.15f) ++(px < whole.width / 2 ? leftHoles : rightHoles);
+    MESSAGE("lit pixels that were in shadow: " << leftHoles << " left, " << rightHoles << " right");
+    CHECK(leftHoles < 600);
+    CHECK(rightHoles < 600);
+}
+
+TEST_CASE("virtual shadows: a camera forgotten after a while takes its pages with it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Yard y;
+    settle(g, y.w);
+    y.w.settings().shadowMethod = ShadowMethod::Cascades;
+    for (int i = 0; i < 130; ++i) g.draw(y.w);
+    y.w.destroy(y.cube);  // while nothing is kept of what each page showed
+    y.w.settings().shadowMethod = ShadowMethod::Virtual;
+    const Image back = settle(g, y.w);
+    CHECK(differing(back, fresh(g, y.w)) <= 4);
+}
+
+TEST_CASE("virtual shadows: a GPU that cannot gets the cascades' picture and one warning") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Yard y(ShadowMethod::Cascades);
+    const Image cascades = g.render(y.w);
+    y.w.settings().shadowMethod = ShadowMethod::Virtual;
+    VsmWarnings warnings;
+    const int was = RendererTestAccess::set_virtual_shadows_support(g.renderer, -1);
+    const Image one = g.render(y.w);
+    const Image two = g.render(y.w);
+    RendererTestAccess::set_virtual_shadows_support(g.renderer, was);
+    CHECK(warnings.count() == 1);
+    CHECK(differing(cascades, one, 0.0f) == 0);
+    CHECK(differing(cascades, two, 0.0f) == 0);
+    CHECK(g.renderer.stats().shadowPagesResident == 0);
+}
+
+TEST_CASE("virtual shadows: a still scene uploads no page table and allocates no more than with cascades") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Yard y;
+    settle(g, y.w);
+    for (int i = 0; i < 20; ++i) g.draw(y.w);  // past the pools' first frames
+    const std::uint64_t rows = RendererTestAccess::kept_rows_written(g.renderer);
+    const auto frame_allocations = [&] {
+        std::size_t least = std::size_t(-1);
+        for (int i = 0; i < 8; ++i) {
+            const audio_test::AllocCounter::Scope scope;
+            g.renderer.begin_frame();
+            g.renderer.render_world(y.w, 0.0f);
+            g.renderer.end_frame();
+            least = std::min(least, scope.count());
+        }
+        return least;
+    };
+    const std::size_t paged = frame_allocations();
+    CHECK(RendererTestAccess::kept_rows_written(g.renderer) == rows);
+    CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+    y.w.settings().shadowMethod = ShadowMethod::Cascades;
+    for (int i = 0; i < 20; ++i) g.draw(y.w);
+    const std::size_t plain = frame_allocations();
+    MESSAGE("allocations of a still frame: " << paged << " with pages, " << plain << " with cascades");
+    if (audio_test::AllocCounter::available) CHECK(paged <= plain);
+    // Another place of the camera asks for other pages: the table goes up again.
+    y.w.settings().shadowMethod = ShadowMethod::Virtual;
+    settle(g, y.w);
+    const std::uint64_t again = RendererTestAccess::kept_rows_written(g.renderer);
+    y.w.get<Transform>(y.cam)->position = {6, 4, 4};
+    settle(g, y.w);
+    CHECK(RendererTestAccess::kept_rows_written(g.renderer) > again);
+}
+
+TEST_CASE("virtual shadows: a change of mesh or of a cut-out's threshold redraws the shadow") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Yard y;
+    check_redrawn(g, y.w, [&] { y.w.get<MeshRenderer>(y.cube)->mesh = "sphere"; }, "mesh");
+    // A leaf card: its left half has alpha 0.6, so a cut-out threshold of 0.8 takes it away.
+    Image leaf;
+    leaf.width = leaf.height = 16;
+    leaf.rgba.assign(16 * 16 * 4, 255);
+    for (int py = 0; py < 16; ++py)
+        for (int px = 0; px < 8; ++px) leaf.rgba[std::size_t(py * 16 + px) * 4 + 3] = 153;
+    const std::vector<std::uint8_t> leafPng = encode_png(leaf);
+    REQUIRE(fs::write_bytes(fs::path_to_utf8(g.projectDir / "assets/vsm_leaf.png"), leafPng.data(), leafPng.size()).ok());
+    const Entity card = make(y.w, "card", {0, 2, 0});
+    auto& s = y.w.add<Sprite>(card);
+    s.texture = "assets/vsm_leaf.png";
+    s.size = {3, 3};
+    y.w.add<Billboard>(card);
+    check_redrawn(g, y.w, [&] { y.w.get<Billboard>(card)->alphaCutoff = 0.8f; }, "cutout");
+}
+
+TEST_CASE("virtual shadows: a morph weight and a level of detail redraw the shadow") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    if (!RendererTestAccess::find_mesh(g.renderer, "assets/vsm_flag.gltf")) {
+        render::PreparedMesh mesh = morph_flag();
+        REQUIRE(RendererTestAccess::adopt_mesh(g.renderer, "assets/vsm_flag.gltf", mesh));
+    }
+    Yard y;
+    const Entity flag = add_mesh(y.w, "assets/vsm_flag.gltf", {0, 1, 0}, Color::hex(0xd8d8d8));
+    check_redrawn(
+        g, y.w,
+        [&] {
+            MorphWeights& m = y.w.add<MorphWeights>(flag);
+            m.names = Json::array({"up"});
+            m.weights.push_back(1.0f);
+        },
+        "morph");
+    // A group that hands over to a proxy sphere beyond its threshold: a small box before, a ball after.
+    const Entity group = make(y.w, "group", {1.5f, 1.5f, 1});
+    y.w.get<Transform>(group)->scale = {2, 2, 2};
+    auto& lod = y.w.add<LodGroup>(group);
+    lod.hlodProxy = "sphere";
+    lod.hlodThreshold = 60.0f;
+    const Entity kid = add_mesh(y.w, "cube", {0, 0, 0}, Color::hex(0xd8d8d8), {0.3f, 0.3f, 0.3f});
+    y.w.set_parent(kid, group);
+    check_redrawn(g, y.w, [&] { y.w.get<LodGroup>(group)->hlodThreshold = 2.0f; }, "level of detail");
+}
+
+TEST_CASE("virtual shadows: plants in the wind draw their pages again, and terrain edits do") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    write_wind_bar_gltf("assets/vsm_bar.gltf", true, 1.0f);
+    Yard y;
+    const Entity bar = add_mesh(y.w, "assets/vsm_bar.gltf", {0, 0.5f, 2}, Color::hex(0xd8d8d8), {2, 2, 2});
+    y.w.get<MeshRenderer>(bar)->windStrength = 1.0f;
+    settle(g, y.w);
+    g.render(y.w);
+    CHECK(g.renderer.stats().shadowPagesDrawn > 0);  // every frame, while it is windy
+    check_redrawn(g, y.w, [&] { y.w.advance_clock(0.35); }, "wind");
+
+    World w;
+    add_camera(w, {0, 20, 40}, {-28, 0, 0});
+    w.settings().ambientLight = Color{0.12f, 0.12f, 0.14f, 1};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 100;
+    add_sun(w, {-25, 60, 0});
+    GrayImage16 flat;
+    flat.width = flat.height = 129;
+    flat.sixteenBit = true;
+    flat.samples.assign(std::size_t(129) * 129, std::uint16_t(1000));
+    const auto png = encode_png_gray16(flat);
+    const std::string file = fs::path_to_utf8(g.projectDir / "assets/vsm_flat.png");
+    REQUIRE(fs::write_bytes(file, png.data(), png.size()).ok());
+    const Entity ground = make(w, "ground", {0, 0, 0});
+    auto& t = w.add<Terrain3D>(ground);
+    t.heightmap = file;
+    t.size = {64.0f, 64.0f};
+    t.heightScale = 20.0f;
+    check_redrawn(
+        g, w,
+        [&] {
+            std::string problem;
+            auto heights = w.terrain().heights(w, ground, &problem);
+            REQUIRE(heights);
+            const TerrainRect rect{50, 50, 70, 70};
+            for (int r = rect.r0; r <= rect.r1; ++r)
+                for (int c = rect.c0; c <= rect.c1; ++c) heights->set(c, r, 40000);
+            heights->mark_dirty(rect);
+        },
+        "terrain");
 }

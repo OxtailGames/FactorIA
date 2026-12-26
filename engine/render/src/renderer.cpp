@@ -1922,6 +1922,14 @@ void RendererTestAccess::reset_sprite_fx_warning(Renderer& r) {
 void RendererTestAccess::reset_morph_warnings(Renderer& r) {
     if (r.impl_) r.impl_->warnedMorph = r.impl_->warnedMorphPrev = r.impl_->warnedMorphMaterial = false;
 }
+int RendererTestAccess::set_virtual_shadows_support(Renderer& r, int support) {
+    const int before = r.impl_->vsmSupport;
+    r.impl_->vsmSupport = support;
+    r.impl_->vsmWhy = support < 0 ? "a test says so" : "";
+    r.impl_->warnedVsm = false;
+    return before;
+}
+std::uint64_t RendererTestAccess::kept_rows_written(Renderer& r) { return r.impl_->gpu.kept_rows_written(); }
 bool RendererTestAccess::adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh) {
     if (!r.impl_ || !r.impl_->assets || r.impl_->assets->has_mesh(key)) return false;
     r.impl_->assets->adopt_mesh(key, mesh, {});

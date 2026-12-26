@@ -257,6 +257,10 @@ struct RendererTestAccess {
     static bool adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh);
     // M108.1: the uploaded mesh `key` (null when not loaded): its parts' morph images (SubMesh::morphTargets / morphMaxDelta).
     static const render::MeshAsset* find_mesh(Renderer& r, const std::string& key);
+    // Virtual shadow maps: what the renderer found out about the GPU (0 not asked, 1 it can, -1 it cannot), set to another
+    // value and the old one returned (the warning is due again); and the rows of the page table uploaded so far.
+    static int set_virtual_shadows_support(Renderer& r, int support);
+    static std::uint64_t kept_rows_written(Renderer& r);
     // Loads the texture and gives its average colour (three floats; null before init).
     static const float* texture_average(Renderer& r, const std::string& path);
     // The same for a mesh made at run time ("mesh:N"; null when it was not drawn).
