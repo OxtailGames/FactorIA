@@ -405,6 +405,34 @@ TEST_CASE("dialog: asked again by its answer it starts over, and a button in its
     CHECK(t.stage.ui.focus() == "test/dialogs/linked/buttons/ok");
 }
 
+TEST_CASE("dialog: one over another, asked again by its answer, starts over") {
+    DialogStage t;
+    t.stage.frame();
+    Dialogs::Request parent;
+    parent.id = "parent";
+    parent.props.title = literal_text("Project");
+    parent.props.buttons = {{"ok", literal_text("Ok"), true, true, false, true, {}}};
+    parent.body = [&](Ui& ui, DialogResult&) {
+        ButtonProps more;
+        more.name = literal_text("More");
+        if (!button(ui, "more", more).clicked) return;
+        t.dialogs.confirm("child", literal_text("First"), {}, literal_text("Go"), [&](bool) {
+            t.dialogs.confirm("child", literal_text("Second"), {}, literal_text("Delete"), [](bool) {}, true);
+        });
+    };
+    t.dialogs.push(std::move(parent));
+    t.show();
+    t.stage.click_on("dialogs/parent/body/content/more");
+    t.show();
+    REQUIRE(t.stage.has("dialogs/child"));
+    CHECK(t.stage.ui.focus() == "test/dialogs/child/buttons/ok");
+    t.stage.press(UiKey::Enter);
+    t.show();
+    REQUIRE(t.stage.has("dialogs/child"));
+    CHECK(t.stage.at("dialogs/child").name == "Second");
+    CHECK(t.stage.ui.focus() == "test/dialogs/child/buttons/cancel");  // not on the button that deletes
+}
+
 TEST_CASE("dialog: only the button Enter presses stands out, and no key is left for the host") {
     DialogStage t;
     t.stage.frame();

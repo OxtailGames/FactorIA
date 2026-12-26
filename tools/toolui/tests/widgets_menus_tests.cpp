@@ -530,6 +530,29 @@ TEST_CASE("menus: a menu button from data is the one from code, and tells what w
     CHECK(bad.first_error().find("label") != std::string::npos);
 }
 
+TEST_CASE("menus: from data with a revision the items are checked and read only when it changes") {
+    Json items = Json::array();
+    for (int i = 0; i < 1000; ++i) items.push_back({{"id", "i" + std::to_string(i)}, {"label", "Item"}});
+    Json data = {{"kind", "menuButton"}, {"id", "m"}, {"name", "M"}, {"props", {{"items", items}}}};
+    std::uint64_t revision = 1;
+    Stage stage([&](Ui& ui) { build_from_data(ui, data, KindTable::standard(), revision); });
+    stage.frame();
+    CHECK(stage.ui.errors().empty());
+    std::uint64_t before = stage.ui.work();
+    stage.frame();
+    CHECK(stage.ui.work() - before <= 2);
+    data["props"]["items"][0]["label"] = "Changed";
+    ++revision;
+    before = stage.ui.work();
+    stage.frame();
+    CHECK(stage.ui.work() - before >= 2000);
+    stage.focus("m");
+    stage.press(UiKey::Enter);
+    stage.frame();
+    REQUIRE(stage.has("m.menu/list/i0"));
+    CHECK(stage.at("m.menu/list/i0").name == "Changed");
+}
+
 TEST_CASE("menus: a menu opened again starts at its top") {
     std::vector<menus::Item> items;
     for (int i = 0; i < 80; ++i) items.push_back(menus::action("Item " + std::to_string(i), [] {}));

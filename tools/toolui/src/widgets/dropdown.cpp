@@ -285,7 +285,7 @@ std::vector<Row> option_rows(Ui& ui, const DropDownProps& props, const std::stri
 
 // The options of a drop-down from data, made again only when what is written changes.
 struct DataOptions {
-    Json from;
+    DataSeen seen;
     std::vector<DropOption> options;
     std::uint64_t revision = 0;
 };
@@ -314,12 +314,10 @@ std::vector<DropOption> options_from(const Json& list) {
 
 void declare_drop_down(DataNode& node) {
     DataOptions& held = node.ui.state_while_declared<DataOptions>(node.ui.child_id(node.key));
-    const auto list = node.props.find("choices");
-    const Json none;
-    const Json& written = list != node.props.end() ? *list : none;
-    if (held.revision == 0 || held.from != written) {
-        held.from = written;
-        held.options = options_from(written);
+    if (node.changed(held.seen, "choices")) {
+        static const Json kNone = Json::array();
+        const auto list = node.props.find("choices");
+        held.options = options_from(list != node.props.end() ? *list : kNone);
         ++held.revision;
         node.ui.note_work(held.options.size());
     }
@@ -532,7 +530,10 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
             for (std::size_t i = 0; i < state.shown; ++i) {
                 const Seen& row = state.seen[i];
                 ui.note_work(1);
-                if (row.item > none || (row.item < none && options[std::size_t(row.item)].key != row.key)) continue;
+                // The options may have changed since: the row "None" is the one without a key.
+                if (row.item > none || (row.item == none && !row.key.empty()) ||
+                    (row.item < none && options[std::size_t(row.item)].key != row.key))
+                    continue;
                 const bool can = row.item == none || options[std::size_t(row.item)].enabled;
                 const Response over = ui.response(row.id);
                 if (over.clicked() && can) {

@@ -1,5 +1,6 @@
 #include <string>
 
+#include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/menus.h"
 #include "widgets_test_support.h"
 
@@ -170,6 +171,52 @@ TEST_CASE("tooltip: a text that was cut is told whole") {
     REQUIRE(stage.has("tooltip"));
     CHECK(stage.at("tooltip/name").text == "a_name_that_does_not_fit_in_its_room.png");  // once, not twice
     CHECK_FALSE(stage.has("tooltip/why"));
+}
+
+TEST_CASE("tooltip: a button, a drop-down and a row tell whole a text that was cut inside them") {
+    const std::string longer = "a_name_that_does_not_fit_in_its_room.png";
+    std::vector<DropOption> options(1);
+    options[0].key = "a";
+    options[0].name = literal_text(longer);
+    Stage stage([&](Ui& ui) {
+        ButtonProps save;
+        save.name = literal_text(longer);
+        save.layout.width = 80.0f;
+        button(ui, "button", save);
+        DropDownProps drop;
+        drop.name = literal_text("File");
+        drop.options = options;
+        drop.value = "a";
+        drop.layout.width = 80.0f;
+        drop_down(ui, "drop", drop);
+        NodeDesc row = box(80, 24);
+        row.input.hover = row.input.click = true;
+        row.layout.direction = Direction::Row;
+        ui.open("row", row);
+        NodeDesc name = box(60, 24);
+        name.kind = "text";
+        name.text = literal_text(longer);
+        ui.leaf("name", name);
+        ui.close();
+        tooltip_layer(ui);
+    });
+    const auto rest_on = [&](const std::string& id) {
+        const Vec2 at = middle(stage, id);
+        stage.ui.feed(InputEvent::move(at.x, at.y, stage.ui.now()));
+        stage.frame();
+        stage.ui.next_frame(stage.ui.now() + 2.0, {800, 600, 1.0f});
+        stage.frame();
+        stage.frame();
+    };
+    rest_on("button");
+    REQUIRE(stage.has("tooltip"));
+    CHECK(stage.at("tooltip/name").text == longer);
+    rest_on("drop");
+    REQUIRE(stage.has("tooltip"));
+    CHECK(stage.at("tooltip/why").text == longer);
+    rest_on("row");
+    REQUIRE(stage.has("tooltip"));
+    CHECK(stage.at("tooltip/why").text == longer);
 }
 
 TEST_CASE("tooltip: a panel is not told by a text cut inside it") {

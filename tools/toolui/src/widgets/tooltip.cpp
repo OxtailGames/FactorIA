@@ -27,6 +27,19 @@ bool container(const Node& node) {
     return node.overlay || node.layout.scroll != ScrollAxis::None || node.input.group != FocusGroup::None;
 }
 
+// The first text cut in a part of the node at `at`; null: none. By the links of the tree: this runs during the build,
+// when where a node ends (metrics.end) is not known yet.
+const std::string* cut_part(const Ui& ui, NodeIndex at) {
+    for (NodeIndex i = ui.node(at).firstChild; i != kNoNode; i = ui.node(i).nextSibling) {
+        const Node& part = ui.node(i);
+        // A part with the pointer or the keyboard of its own is another widget.
+        if (container(part) || part.input.focus || part.input.click) continue;
+        if (cut(ui, part.id)) return &part.text;
+        if (const std::string* found = cut_part(ui, i)) return found;
+    }
+    return nullptr;
+}
+
 // Why it is off, its tooltip, or the whole of the text that was cut in the widget itself.
 std::string explanation(const Ui& ui, NodeIndex at) {
     const Node& node = ui.node(at);
@@ -34,17 +47,8 @@ std::string explanation(const Ui& ui, NodeIndex at) {
     if (!said.empty()) return node.decor.tip && cut(ui, node.id) ? node.text + "\n" + said : said;
     if (cut(ui, node.id)) return node.text;
     if (container(node)) return {};
-    for (NodeIndex i = at + 1; i < node.metrics.end;) {
-        const Node& part = ui.node(i);
-        // A part with the pointer or the keyboard of its own is another widget.
-        if (container(part) || part.input.focus || part.input.click) {
-            i = part.metrics.end;
-            continue;
-        }
-        if (cut(ui, part.id)) return part.text;
-        ++i;
-    }
-    return {};
+    const std::string* part = cut_part(ui, at);
+    return part ? *part : std::string();
 }
 
 }  // namespace

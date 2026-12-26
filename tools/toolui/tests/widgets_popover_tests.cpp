@@ -85,6 +85,25 @@ TEST_CASE("popover: it takes the keyboard, Escape closes it and gives it back") 
     CHECK(t.stage.ui.focus() == "test/camera");
 }
 
+TEST_CASE("popover: the repeats of the Escape that closed it are not the host's") {
+    PanelStage t;
+    t.stage.frame();
+    t.stage.focus("camera");
+    t.stage.press(UiKey::Enter);
+    t.show();
+    REQUIRE(t.stage.has("options"));
+    CHECK(t.stage.ui.feed(InputEvent::key_down(UiKey::Escape)).used);
+    CHECK(t.stage.ui.feed(InputEvent::key_down(UiKey::Escape, 0, 0.0, true)).used);  // before the build
+    t.show();
+    REQUIRE_FALSE(t.stage.has("options"));
+    CHECK(t.stage.ui.feed(InputEvent::key_down(UiKey::Escape, 0, 0.0, true)).used);
+    t.stage.ui.feed(InputEvent::key_up(UiKey::Escape));
+    t.show();
+    // A new press with nothing left to close is the host's, and so are its repeats.
+    CHECK_FALSE(t.stage.ui.feed(InputEvent::key_down(UiKey::Escape)).used);
+    CHECK_FALSE(t.stage.ui.feed(InputEvent::key_down(UiKey::Escape, 0, 0.0, true)).used);
+}
+
 TEST_CASE("popover: a press outside closes it and still lands; it goes with its anchor") {
     PanelStage t;
     t.stage.frame();

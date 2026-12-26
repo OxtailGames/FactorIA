@@ -429,9 +429,44 @@ std::string pointer_of(std::string_view key) {
     return out;
 }
 
+// The long lists of a node that were checked in a tree with a revision, kept with what was wrong in them.
+struct CheckedLists {
+    struct One {
+        std::string name;  // of the property
+        const Json* value = nullptr;
+        std::uint64_t revision = 0;
+        std::optional<Problem> problem;
+    };
+    std::vector<One> lists;
+};
+
 struct Builder {
     Ui& ui;
     const KindTable& kinds;
+    std::uint64_t revision = 0;
+
+    // As check_value. A list may be long: in a tree with a revision it is gone through only when that changes.
+    std::optional<Problem> check(const PropSpec& property, const Json& value, const std::string& key) {
+        if (property.type != PropType::Choices && property.type != PropType::Options &&
+            property.type != PropType::MenuItems)
+            return check_value(property, value);
+        CheckedLists::One* held = nullptr;
+        if (revision != 0) {
+            auto& lists = ui.state_while_declared<CheckedLists>(ui.child_id(key)).lists;
+            for (CheckedLists::One& one : lists)
+                if (one.name == property.name) held = &one;
+            if (!held) held = &lists.emplace_back(CheckedLists::One{std::string(property.name), nullptr, 0, {}});
+            if (held->value == &value && held->revision == revision) return held->problem;
+        }
+        ui.note_work(value.size());
+        std::optional<Problem> problem = check_value(property, value);
+        if (held) {
+            held->value = &value;
+            held->revision = revision;
+            held->problem = problem;
+        }
+        return problem;
+    }
 
     void build(const Json& node, const std::string& pointer, std::size_t ordinal) {
         const std::string byPlace = "#" + std::to_string(ordinal);
@@ -490,7 +525,7 @@ struct Builder {
                             "The properties of each kind are in docs/design/TOOLUI.md and TOOLUI_WIDGETS.md.",
                             "/props/" + pointer_of(item.key()));
             }
-            if (const auto problem = check_value(*property, item.value()))
+            if (const auto problem = check(*property, item.value(), key))
                 return fail(problem->message, problem->hint, "/props/" + pointer_of(item.key()));
         }
 
@@ -504,7 +539,7 @@ struct Builder {
         common(*spec, given, desc);
         if (spec->declare) {
             const std::size_t count = children ? children->size() : 0;
-            DataNode data{ui, key, desc.name, given, desc, count, {}};
+            DataNode data{ui, key, desc.name, given, desc, count, {}, revision};
             const std::string under = pointer + "/children/";
             data.child = [&](std::size_t i) { build((*children)[i], under + std::to_string(i), i); };
             const bool before = ui.declaring_data();
@@ -654,8 +689,29 @@ Json KindTable::describe() const {
     return out;
 }
 
-void build_from_data(Ui& ui, const Json& tree, const KindTable& kinds) {
-    Builder builder{ui, kinds};
+bool DataNode::changed(DataSeen& seen, std::string_view prop) const {
+    static const Json kNone;
+    const Json* found = member(props, prop);
+    const Json& value = found ? *found : kNone;
+    const std::uint64_t texts = ui.strings().generation();
+    bool same = seen.made && seen.texts == texts && seen.revision == revision;
+    if (same && revision != 0) {
+        same = seen.value == &value;
+    } else if (same) {
+        ui.note_work(value.size());
+        same = seen.copy == value;
+    }
+    if (same) return false;
+    seen.made = true;
+    seen.texts = texts;
+    seen.revision = revision;
+    seen.value = &value;
+    seen.copy = revision != 0 ? Json() : value;
+    return true;
+}
+
+void build_from_data(Ui& ui, const Json& tree, const KindTable& kinds, std::uint64_t revision) {
+    Builder builder{ui, kinds, revision};
     builder.build(tree, "", 0);
 }
 

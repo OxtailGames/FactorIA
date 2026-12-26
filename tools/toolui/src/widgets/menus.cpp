@@ -115,8 +115,8 @@ struct Outcome {
     std::string reveal;
 };
 
-void act(Ui& ui, const PopupMenuProps& props, const std::string& root, MenuState& state, Outcome& out) {
-    std::vector<Level> levels = levels_of(props.items, root, state);
+void act(Ui& ui, const std::vector<Item>& items, const std::string& root, MenuState& state, Outcome& out) {
+    std::vector<Level> levels = levels_of(items, root, state);
     const double now = ui.now();
     const Response top = ui.response(root);
     const Rect rect = ui.last_rect(root);
@@ -146,7 +146,7 @@ void act(Ui& ui, const PopupMenuProps& props, const std::string& root, MenuState
             state.open.push_back(levels[d].keys[i]);
         }
         if (keyboard) {
-            const std::vector<Level> now_open = levels_of(props.items, root, state);
+            const std::vector<Level> now_open = levels_of(items, root, state);
             if (now_open.size() > d + 1) {
                 const int first = first_item(now_open[d + 1], false);
                 if (first >= 0) out.focus = now_open[d + 1].item(std::size_t(first));
@@ -401,14 +401,27 @@ std::vector<Item> items_from(const Ui& ui, const Json& list) {
     return out;
 }
 
+// The items of a menu button from data, made again only when what is written or the language changes.
+struct DataItems {
+    DataSeen seen;
+    std::vector<Item> items;
+};
+
+MenuResult menu_button_of(Ui& ui, std::string_view key, const MenuButtonProps& props, const std::vector<Item>& items);
+
 void declare_menu_button(DataNode& node) {
     MenuButtonProps props;
     widget::common_from_data(props, node);
     props.name = node.name;
-    if (const auto it = node.props.find("items"); it != node.props.end()) props.items = items_from(node.ui, *it);
+    DataItems& held = node.ui.state_while_declared<DataItems>(node.ui.child_id(node.key));
+    if (node.changed(held.seen, "items")) {
+        const auto it = node.props.find("items");
+        held.items = it != node.props.end() ? items_from(node.ui, *it) : std::vector<Item>{};
+        node.ui.note_work(held.items.size());
+    }
     if (const std::string icon = widget::text_prop(node.props, "icon"); !icon.empty())
         props.icon = icon_from_name(icon);
-    const MenuResult result = menu_button(node.ui, node.key, props);
+    const MenuResult result = menu_button_of(node.ui, node.key, props, held.items);
     if (!result.chosen.empty()) node.ui.note_choice(node.ui.child_id(node.key), result.chosen);
 }
 
@@ -513,7 +526,11 @@ bool menu_heading_to(Vec2 from, Vec2 to, const Rect& submenu) {
     return !(anyNegative && anyPositive) && (to.x != from.x) && ((to.x > from.x) == (edge > from.x));
 }
 
-MenuResult popup_menu(Ui& ui, std::string_view key, const PopupMenuProps& props) {
+namespace {
+
+// popup_menu over items that whoever calls keeps: they are not copied.
+MenuResult popup_of(Ui& ui, std::string_view key, const std::vector<Item>& items, const Text& name,
+                    const Overlay& where, bool keyboard) {
     MenuResult out;
     const std::string root = ui.child_id(key);
     MenuState& state = ui.state_while_declared<MenuState>(root);
@@ -522,13 +539,13 @@ MenuResult popup_menu(Ui& ui, std::string_view key, const PopupMenuProps& props)
         state.started = true;
         state.before = ui.focus();
         state.atOpen = ui.pointer_stirred();
-        if (props.keyboard) {
-            const std::vector<Level> levels = levels_of(props.items, root, state);
+        if (keyboard) {
+            const std::vector<Level> levels = levels_of(items, root, state);
             const int first = first_item(levels[0], false);
             if (first >= 0) outcome.focus = levels[0].item(std::size_t(first));
         }
     } else {
-        act(ui, props, root, state, outcome);
+        act(ui, items, root, state, outcome);
     }
     if (outcome.close) {
         out.closed = true;
@@ -539,8 +556,8 @@ MenuResult popup_menu(Ui& ui, std::string_view key, const PopupMenuProps& props)
         return out;
     }
 
-    const std::vector<Level> levels = levels_of(props.items, root, state);
-    declare_level(ui, levels, 0, key, props.where, props.name, state);
+    const std::vector<Level> levels = levels_of(items, root, state);
+    declare_level(ui, levels, 0, key, where, name, state);
     if (!outcome.focus.empty()) ui.set_focus(outcome.focus);
     if (!outcome.reveal.empty())  // in the list of its own panel
         widget::reveal(ui, std::string_view(outcome.reveal).substr(0, outcome.reveal.rfind('/')), outcome.reveal);
@@ -551,7 +568,7 @@ MenuResult popup_menu(Ui& ui, std::string_view key, const PopupMenuProps& props)
     return out;
 }
 
-MenuResult menu_button(Ui& ui, std::string_view key, const MenuButtonProps& props) {
+MenuResult menu_button_of(Ui& ui, std::string_view key, const MenuButtonProps& props, const std::vector<Item>& items) {
     struct State {
         bool open = false, keyboard = false;
     };
@@ -590,18 +607,25 @@ MenuResult menu_button(Ui& ui, std::string_view key, const MenuButtonProps& prop
 
     MenuResult out;
     if (state.open) {
-        PopupMenuProps menu;
-        menu.name = props.name;
-        menu.items = props.items;
-        menu.where.anchor = id;
-        menu.where.offset = Space::X2;
-        menu.keyboard = state.keyboard;
-        out = popup_menu(ui, std::string(key) + ".menu", menu);
+        Overlay where;
+        where.anchor = id;
+        where.offset = Space::X2;
+        out = popup_of(ui, std::string(key) + ".menu", items, props.name, where, state.keyboard);
         if (out.closed) state.open = false;
     }
     widget::note_response(out, response);
     out.open = state.open;
     return out;
+}
+
+}  // namespace
+
+MenuResult popup_menu(Ui& ui, std::string_view key, const PopupMenuProps& props) {
+    return popup_of(ui, key, props.items, props.name, props.where, props.keyboard);
+}
+
+MenuResult menu_button(Ui& ui, std::string_view key, const MenuButtonProps& props) {
+    return menu_button_of(ui, key, props, props.items);
 }
 
 MenuResult context_menu(Ui& ui, std::string_view key, const ContextMenuProps& props) {

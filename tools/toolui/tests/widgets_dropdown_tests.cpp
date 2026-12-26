@@ -423,23 +423,34 @@ TEST_CASE("drop-down: from data it takes groups and thousands of options, and re
     for (int i = 0; i < 5000; ++i)
         choices.push_back({{"id", "k" + std::to_string(i)}, {"group", i < 10 ? "First" : "Rest"}});
     Json data = {{"kind", "dropDown"}, {"id", "q"}, {"name", "Q"}, {"props", {{"choices", choices}, {"value", "k0"}}}};
-    Stage stage([&](Ui& ui) { build_from_data(ui, data); });
+    std::uint64_t revision = 1;
+    Stage stage([&](Ui& ui) { build_from_data(ui, data, KindTable::standard(), revision); });
     stage.frame();
     CHECK(stage.ui.errors().empty());
     std::uint64_t before = stage.ui.work();
     stage.frame();
-    CHECK(stage.ui.work() - before <= 2);
+    CHECK(stage.ui.work() - before <= 2);  // closed, the 5,000 are neither checked, compared nor read
     stage.click_on("q");
     stage.frame();
     stage.frame();
     REQUIRE(stage.has("q.list"));
     CHECK(stage.at("q.list/rows/group:0/name").text == "First");
-    // What is written changed: the list is made again.
+    // What is written changed, and the revision says so: checked and made again.
     data["props"]["choices"][0] = {{"id", "k0"}, {"group", "Changed"}};
+    ++revision;
     before = stage.ui.work();
     stage.frame();
-    CHECK(stage.ui.work() - before >= 5000);
+    CHECK(stage.ui.work() - before >= 10000);
     CHECK(stage.at("q.list/rows/group:0/name").text == "Changed");
+    // Without a revision it is looked into at every build, and a change in place is seen.
+    revision = 0;
+    stage.frame();
+    before = stage.ui.work();
+    stage.frame();
+    CHECK(stage.ui.work() - before >= 10000);
+    data["props"]["choices"][0] = {{"id", "k0"}, {"group", "Again"}};
+    stage.frame();
+    CHECK(stage.at("q.list/rows/group:0/name").text == "Again");
 
     const auto refused = [](const Json& node) {
         Window window;
@@ -453,6 +464,22 @@ TEST_CASE("drop-down: from data it takes groups and thousands of options, and re
     CHECK(refused(radios).find("1 to 256 options") != std::string::npos);
     radios["props"]["choices"] = Json::array({{{"id", "a"}, {"group", "G"}}});
     CHECK(refused(radios).find("no key 'group'") != std::string::npos);
+}
+
+TEST_CASE("drop-down: a press on the row of an option that has just gone chooses nothing") {
+    DropStage d(numbered(3), "k0");
+    d.stage.click_on("quality");
+    d.stage.frame();
+    d.stage.frame();
+    REQUIRE(d.open());
+    const Vec2 at = middle(d.stage, d.row("k2"));
+    d.stage.ui.feed(InputEvent::move(at.x, at.y));
+    d.stage.frame();
+    d.stage.ui.feed(InputEvent::down(at.x, at.y));
+    d.stage.ui.feed(InputEvent::up(at.x, at.y));
+    d.options.pop_back();  // two options: the old row of "k2" has the index that "None" would have
+    d.stage.frame();
+    CHECK(d.value == "k0");
 }
 
 TEST_CASE("drop-down: a short list of many groups opens on what is chosen") {
