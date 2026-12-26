@@ -13,12 +13,16 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "fa/core/log.h"
 #include "gpu/device.h"
+#include "gpu/recording_device.h"
 #include "gpu/sokol_device.h"
 #include "light_grid.h"
 #include "light_grid_scene.h"
@@ -76,6 +80,59 @@ std::vector<GridLight> random_lights(std::uint32_t seed, int count, float half) 
     }
     return out;
 }
+
+// A scene's uploads on the recording device, one frame per call unless told to stay in the last one.
+struct RecordingRig {
+    std::unique_ptr<gpu::Device> owned;
+    gpu::RecordingDevice* device = nullptr;
+    std::uint64_t frame = 0;
+    RecordingRig() {
+        auto made = gpu::make_device(gpu::Backend::Recording);
+        REQUIRE_MESSAGE(made.ok(), (made.ok() ? "" : made.error().message));
+        owned = std::move(made.value());
+        device = dynamic_cast<gpu::RecordingDevice*>(owned.get());
+    }
+    bool record(LightGridScene& scene, bool nextFrame = true) {
+        if (nextFrame) ++frame;
+        device->clear_commands();
+        gpu::CommandList& cl = device->begin_commands("light grid test");
+        const bool ok = scene.record(*device, cl, frame);
+        device->submit(cl);
+        device->commit();
+        return ok;
+    }
+    // The commands of the last record() that name one of the grid's buffers.
+    int grid_commands() const {
+        int n = 0;
+        for (const gpu::RecordedCommand& c : device->commands())
+            n += c.text.find("light grid ") != std::string::npos ? 1 : 0;
+        return n;
+    }
+};
+
+// The warnings logged while alive.
+struct Warnings {
+    struct Lines {
+        std::mutex mu;
+        std::vector<std::string> lines;
+    };
+    std::shared_ptr<Lines> shared = std::make_shared<Lines>();
+    int sink = add_log_sink([l = shared](const LogEntry& e) {
+        if (e.level < LogLevel::Warn) return;
+        std::lock_guard<std::mutex> lk(l->mu);
+        l->lines.push_back(e.message);
+    });
+    Warnings() = default;
+    ~Warnings() { remove_log_sink(sink); }
+    Warnings(const Warnings&) = delete;
+    Warnings& operator=(const Warnings&) = delete;
+    int count(const std::string& needle) const {
+        std::lock_guard<std::mutex> lk(shared->mu);
+        int n = 0;
+        for (const std::string& l : shared->lines) n += l.find(needle) != std::string::npos ? 1 : 0;
+        return n;
+    }
+};
 
 bool build(LightGrid& g, const std::vector<GridLight>& lights, const DVec3& origin = {}, const Vec3& camera = {}) {
     g.begin();
@@ -417,6 +474,155 @@ TEST_CASE("light grid: past the caps the lights nearest to the camera stay") {
     CHECK(g.pick({0, 0.5f, 0}, 0.5f).light == -1);
 }
 
+TEST_CASE("light grid: a small light far from the origin takes few cells") {
+    for (const float at : {9.0e6f, -3.0e6f, 1.0e5f}) {
+        CAPTURE(at);
+        const std::vector<GridLight> lights = {point_light(1, {at, at, at}, 0.05f)};
+        LightGrid g;
+        build(g, lights);
+        CHECK(g.stats().cells >= 1);
+        CHECK(g.stats().cells <= 27);
+        std::vector<std::uint32_t> list;
+        g.lookup(lights[0].position, list);
+        CHECK(list.size() == 1);
+    }
+}
+
+TEST_CASE("light grid: over a cap, a camera step that keeps the same lights builds and uploads nothing") {
+    std::vector<GridLight> lights;
+    for (std::uint32_t i = 0; i < kLightGridMaxLights + 100; ++i)
+        lights.push_back(point_light(i, {float(i) * 3.0f, 0, 0}, 1.0f));
+
+    RecordingRig rig;
+    LightGridScene scene;
+    const auto frame = [&](const Vec3& camera) {
+        scene.grid.begin();
+        for (const GridLight& l : lights) scene.grid.add(l);
+        scene.update({}, camera);
+        return rig.record(scene);
+    };
+    REQUIRE(frame({0, 0, 0}));
+    CHECK(rig.grid_commands() > 0);
+    REQUIRE(frame({0.5f, 0.25f, 0}));
+    CHECK(rig.grid_commands() == 0);
+    CHECK(scene.grid.stats().overCap == 100);
+    REQUIRE(frame({float(kLightGridMaxLights + 99) * 3.0f, 0, 0}));  // the other end: another set
+    CHECK(rig.grid_commands() > 0);
+}
+
+TEST_CASE("light grid: the constants are those of the last complete upload, and a lost buffer is warned once") {
+    Warnings warnings;
+    RecordingRig rig;
+    LightGridScene scene;
+    const auto fill = [&scene](std::uint32_t count) {
+        scene.grid.begin();
+        for (std::uint32_t i = 0; i < count; ++i) scene.grid.add(point_light(i, {float(i) * 3.0f, 0, 0}, 1.0f));
+        scene.update({}, {});
+    };
+    fill(3);
+    CHECK(scene.params().lightCount == 0);  // built, not uploaded yet
+    REQUIRE(rig.record(scene));
+    CHECK(scene.params().lightCount == 3);
+
+    // Built again in the same frame: the buffers still hold the first grid.
+    fill(5);
+    CHECK_FALSE(rig.record(scene, false));
+    CHECK(scene.grid.params().lightCount == 5);
+    CHECK(scene.params().lightCount == 3);
+    REQUIRE(rig.record(scene));
+    CHECK(scene.params().lightCount == 5);
+
+    // A buffer that cannot be made (a bigger one is needed): no grid at all, not the old constants over new buffers.
+    fill(2000);
+    rig.device->fail_next_make_buffer("light grid cells", 2);
+    for (int i = 0; i < 2; ++i) {
+        CHECK_FALSE(rig.record(scene));
+        CHECK(scene.params().lightCount == 0);
+        CHECK(scene.params().levelMask == 0);
+        CHECK(scene.params().directionalCount == 0);
+    }
+    CHECK(warnings.count("Light grid: a GPU buffer could not be made") == 1);
+    REQUIRE(rig.record(scene));
+    CHECK(scene.params().lightCount == 2000);
+}
+
+TEST_CASE("light grid: a frame whose input did not change fills nothing, and the caps are applied before the work") {
+    float positions[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const std::uint32_t indices[3] = {0, 1, 2};
+    const EmitterGeometry one = make_emitter_geometry(positions, 3 * sizeof(float), 3, indices, 3);
+    const EmitterGeometry other = make_emitter_geometry(positions, 3 * sizeof(float), 3, indices, 3);
+    CHECK(one.serial != other.serial);
+
+    LightGridScene scene;
+    Vec3 lamp{0, 1, 0};
+    const EmitterGeometry* geometry = &one;
+    float x = 2.0f;
+    bool reversed = false;
+    const auto frame = [&](const Vec3& camera) {
+        scene.input.lights.clear();
+        scene.input.glows.clear();
+        scene.input.lights.push_back(point_light(1, lamp, 4.0f));
+        for (std::uint64_t i = 0; i < 3; ++i) {
+            const std::uint64_t k = reversed ? 2 - i : i;  // the order of the draw lists follows the camera
+            GridGlow g;
+            g.entity = 10 + k;
+            g.radiance = {1, 1, 1};
+            g.geometry = geometry;
+            g.model.m[12] = x * float(k);
+            g.distance = length(Vec3{g.model.m[12], 0, 0} - camera);
+            scene.input.glows.push_back(g);
+        }
+        scene.submit({}, camera);
+    };
+    frame({0, 0, 0});
+    CHECK(scene.fills() == 1);
+    CHECK(scene.grid.stats().emitters == 3);
+    reversed = true;
+    frame({100, 0, 0});
+    CHECK(scene.fills() == 1);
+    lamp.x = 1;
+    frame({100, 0, 0});
+    CHECK(scene.fills() == 2);
+    x = 3.0f;  // the glows moved
+    frame({100, 0, 0});
+    CHECK(scene.fills() == 3);
+    geometry = &other;  // a mesh was made again
+    frame({100, 0, 0});
+    CHECK(scene.fills() == 4);
+    scene.release();
+    frame({100, 0, 0});
+    CHECK(scene.fills() == 5);
+
+    // More parts than the grid takes: the farthest are left out, by parts and then by triangles.
+    const auto many = [&](std::uint32_t count, const EmitterGeometry& of) {
+        scene.input.lights.clear();
+        scene.input.glows.clear();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            GridGlow g;
+            g.entity = i;
+            g.radiance = {1, 1, 1};
+            g.geometry = &of;
+            g.model.m[12] = float(i) * 3.0f;
+            g.distance = float(count - i);  // the last ones are the nearest
+            scene.input.glows.push_back(g);
+        }
+        scene.submit({}, {});
+    };
+    many(kLightGridMaxEmitters + 76, one);
+    CHECK(scene.left_out() == 76);
+    CHECK(scene.input.glows.size() == kLightGridMaxEmitters);
+    CHECK(scene.input.glows.front().entity == 76);
+    CHECK(scene.grid.stats().emitters == kLightGridMaxEmitters);
+    CHECK(scene.grid.stats().overCap == 0);
+    EmitterGeometry full = one;
+    full.triangles.resize(kLightGridTrianglesPerEmitter, full.triangles[0]);
+    many(300, full);
+    const std::uint32_t fit = kLightGridMaxTriangles / kLightGridTrianglesPerEmitter;
+    CHECK(scene.left_out() == 300 - fit);
+    CHECK(scene.grid.stats().emitters == fit);
+    CHECK(scene.grid.triangles().size() == kLightGridMaxTriangles);
+}
+
 TEST_CASE("light grid: the structs of the HLSL and the MSL are the ones the C++ writes") {
     const std::string hlsl = read_repo_file("engine/render/shaders/rt/rt_light_grid.hlsli");
     const std::string msl = read_repo_file("engine/render/shaders/rt/rt_light_grid.msli");
@@ -541,7 +747,7 @@ kernel void grid_test(constant RtGridParams& params [[buffer(0)]], device const 
     cl.begin_compute_pass("light grid test");
     cl.set_pipeline(pipeline);
     cl.set_bindings(bindings);
-    cl.set_uniforms(0, gpu::Range{&scene.grid.params(), sizeof(RtGridParams)});
+    cl.set_uniforms(0, gpu::Range{&scene.params(), sizeof(RtGridParams)});
     cl.dispatch(int(kPoints / 64), 1, 1);
     cl.end_pass();
     dev.submit(cl);
@@ -560,7 +766,7 @@ kernel void grid_test(constant RtGridParams& params [[buffer(0)]], device const 
         const GridPick want = scene.grid.pick(p, points[i * 4 + 3]);
         scene.grid.lookup(p, list);
         std::uint32_t listed = 0, sum = 0;
-        for (std::size_t k = scene.grid.params().directionalCount; k < list.size(); ++k)
+        for (std::size_t k = scene.params().directionalCount; k < list.size(); ++k)
             sum += (list[k] + 1) * ++listed;
         float pdf = 0.0f;
         std::memcpy(&pdf, &a[1], sizeof pdf);

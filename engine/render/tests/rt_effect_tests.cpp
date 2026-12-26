@@ -7,6 +7,7 @@
 #include "test_util.h"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cmath>
 #include <cstddef>
@@ -19,9 +20,12 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/components.h"
+#include "fa/scene/voxel_doc.h"
+#include "fa/scene/voxel_volume.h"
 #include "fa/scene/water.h"
 #include "gpu/recording_device.h"
 #include "light_grid_scene.h"
@@ -626,7 +630,75 @@ TEST_CASE("rt effect: the grid of lights is built and uploaded only while someth
     r.rays(render::RtShadows::Hard);
     r.frame(w);
     CHECK(grid.lights_buffer().id != 0);
+    const auto complaints = std::make_shared<std::atomic<int>>(0);
+    const int sink = add_log_sink([complaints](const LogEntry& e) {
+        if (e.level >= LogLevel::Warn) ++*complaints;
+    });
     r.renderer.shutdown();
+    remove_log_sink(sink);
+    CHECK(complaints->load() == 0);
+    CHECK(RendererTestAccess::light_grid(r.renderer) == nullptr);
+}
+
+TEST_CASE("rt effect: a mesh made at run time gets the triangles of the grid only for a part that glows") {
+    const std::string file = fs::path_to_utf8(gfx().projectDir / fs::path_from_utf8("grid_glow.voxel.json"));
+    VoxelDoc doc = *make_voxel_doc({4, 4, 4});
+    doc.frames.clear();
+    doc.frames.push_back(VoxelFrame{});
+    doc.grids.clear();
+    VoxelGrid cells(4, 4, 4);
+    cells.set(1, 1, 1, 1);
+    doc.grids.push_back(cells);
+    doc.palette[1] = VoxelColor{255, 200, 100, 255};
+    doc.materials[1].emissive = 1.0f;
+    REQUIRE(fs::write_text(file, voxel_doc_to_json(doc).dump(2)).ok());
+    clear_voxel_doc_cache();
+
+    Rig r;
+    World w;
+    make_scene(w, true, false);
+    MeshInput in;
+    in.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    in.indices = {0, 1, 2};
+    const auto lit = w.meshes().create(in);
+    const auto dark = w.meshes().create(in);
+    REQUIRE(lit.ok());
+    REQUIRE(dark.ok());
+    Entity glow = make(w, "glow", {-2, 1, 0});
+    auto& mr = w.add<MeshRenderer>(glow);
+    mr.mesh = lit.value();
+    mr.emissive = Color{1.0f, 1.0f, 1.0f, 1.0f};
+    Entity plain = make(w, "plain", {2, 1, 0});
+    w.add<MeshRenderer>(plain).mesh = dark.value();
+    Entity block = make(w, "block", {0, 1, 2});
+    w.add<VoxelVolume>(block).document = file;
+    voxel_volume_ensure_built(*w.get<VoxelVolume>(block));
+
+    r.rays(render::RtShadows::Hard);
+    for (int i = 0; i < 3; ++i) r.frame(w);
+    CHECK(r.errors().empty());
+    const render::MeshAsset* litAsset = RendererTestAccess::find_procedural(r.renderer, lit.value());
+    const render::MeshAsset* darkAsset = RendererTestAccess::find_procedural(r.renderer, dark.value());
+    REQUIRE(litAsset);
+    REQUIRE(darkAsset);
+    REQUIRE(litAsset->parts.size() == 1);
+    REQUIRE(darkAsset->parts.size() == 1);
+    CHECK(litAsset->parts[0].emitter != nullptr);
+    CHECK(darkAsset->parts[0].emitter == nullptr);
+    render::LightGridScene& grid = *RendererTestAccess::light_grid(r.renderer);
+    CHECK(r.renderer.stats().lightGridEmitters == 2);  // the triangle and the cube of voxels
+    CHECK(grid.grid.triangles().size() == 1 + 12);
+    const std::uint64_t fills = grid.fills();
+    for (int i = 0; i < 3; ++i) r.frame(w);
+    CHECK(grid.fills() == fills);
+
+    // New data: the triangles are made again, at the next gathering.
+    in.indices = {0, 1, 2, 2, 1, 3};
+    REQUIRE(w.meshes().update(lit.value(), in).ok());
+    r.frame(w);
+    CHECK(grid.fills() > fills);
+    CHECK(grid.grid.triangles().size() == 2 + 12);
+    CHECK(r.errors().empty());
 }
 
 TEST_CASE("rt effect: turning the setting off frees the kernel and the image, and ray tracing off frees all") {

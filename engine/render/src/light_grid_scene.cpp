@@ -2,8 +2,102 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <tuple>
+
+#include "fa/core/log.h"
 
 namespace fa::render {
+namespace {
+
+// A total order whatever the floats hold: who it is and where it stands.
+auto identity(const GridGlow& g) {
+    return std::tuple(g.entity, g.part, std::bit_cast<std::uint32_t>(g.model.m[12]),
+                      std::bit_cast<std::uint32_t>(g.model.m[13]), std::bit_cast<std::uint32_t>(g.model.m[14]));
+}
+
+float order_distance(const GridGlow& g) {
+    return std::isfinite(g.distance) ? g.distance : std::numeric_limits<float>::max();
+}
+
+}  // namespace
+
+void LightGridScene::submit(const DVec3& origin, const Vec3& camera) {
+    std::vector<GridGlow>& glows = input.glows;
+    std::size_t triangles = 0;
+    for (const GridGlow& g : glows) triangles += g.geometry->triangles.size();
+    leftOut_ = 0;
+    // More than the grid takes: the nearest stay, so that the thousands of triangles of the others cost nothing.
+    if (glows.size() > kLightGridMaxEmitters || triangles > kLightGridMaxTriangles) {
+        std::sort(glows.begin(), glows.end(), [](const GridGlow& a, const GridGlow& b) {
+            const float x = order_distance(a), y = order_distance(b);
+            return x < y || (x == y && identity(a) < identity(b));
+        });
+        std::size_t kept = 0, keptTriangles = 0;
+        for (std::size_t i = 0; i < glows.size(); ++i) {
+            const std::size_t n = glows[i].geometry->triangles.size();
+            if (kept >= kLightGridMaxEmitters || keptTriangles + n > kLightGridMaxTriangles) continue;
+            glows[kept++] = glows[i];
+            keptTriangles += n;
+        }
+        leftOut_ = std::uint32_t(glows.size() - kept);
+        glows.resize(kept);
+    }
+    // The order of the draw lists follows the camera; the grid's input must not, or it would be built again as it turns.
+    std::sort(glows.begin(), glows.end(),
+              [](const GridGlow& a, const GridGlow& b) { return identity(a) < identity(b); });
+
+    std::uint64_t hash = 0xcbf29ce484222325ull;
+    const auto mix = [&hash](const void* data, std::size_t bytes) {
+        const unsigned char* p = static_cast<const unsigned char*>(data);
+        std::size_t i = 0;
+        for (; i + 8 <= bytes; i += 8) {
+            std::uint64_t w;
+            std::memcpy(&w, p + i, 8);
+            hash = (hash ^ w) * 0x100000001b3ull;
+            hash ^= hash >> 29;
+        }
+        for (; i < bytes; ++i) hash = (hash ^ p[i]) * 0x100000001b3ull;
+    };
+    static_assert(sizeof(GridLight) == 104 && sizeof(DVec3) == 24, "no padding: compared as bytes");
+    mix(input.lights.data(), input.lights.size() * sizeof(GridLight));
+    for (const GridGlow& g : glows) {
+        const std::uint32_t side = g.twoSided ? 1u : 0u;
+        mix(&g.entity, sizeof g.entity);
+        mix(&g.geometry->serial, sizeof g.geometry->serial);
+        mix(&g.part, sizeof g.part);
+        mix(&side, sizeof side);
+        mix(&g.radiance, sizeof g.radiance);
+        mix(g.model.m, sizeof g.model.m);
+    }
+    mix(&origin, sizeof origin);
+    // Past the cap on lights the grid chooses by the camera's distance.
+    if (input.lights.size() + glows.size() > kLightGridMaxLights) mix(&camera, sizeof camera);
+    live_ = true;
+    if (filled_ && hash == inputHash_) return;
+    inputHash_ = hash;
+    filled_ = true;
+    ++fills_;
+
+    grid.begin();
+    for (const GridLight& l : input.lights) grid.add(l);
+    for (const GridGlow& g : glows) {
+        const Mat4& m = g.model;
+        // A mirrored transform turns the winding over, and with it the side a one-sided emitter lights.
+        const bool mirrored =
+            dot(cross(m.transform_dir({1, 0, 0}), m.transform_dir({0, 1, 0})), m.transform_dir({0, 0, 1})) < 0.0f;
+        placed_.clear();
+        for (const GridTriangle& t : g.geometry->triangles) {
+            GridTriangle w{m.transform_point(t.a), m.transform_point(t.b), m.transform_point(t.c), t.factor};
+            if (mirrored) std::swap(w.b, w.c);
+            placed_.push_back(w);
+        }
+        grid.add_emitter(g.entity, g.radiance, g.twoSided, placed_);
+    }
+    update(origin, camera);
+}
 
 void LightGridScene::destroy(Stream& stream) {
     if (device_ && stream.buffer.id) device_->destroy_buffer(stream.buffer);
@@ -18,6 +112,9 @@ void LightGridScene::release() {
     grid.clear();
     dirty_ = true;
     stagedFrame_ = ~std::uint64_t(0);
+    published_ = {};
+    filled_ = false;
+    leftOut_ = 0;
 }
 
 bool LightGridScene::upload(gpu::CommandList& list, Stream& stream, const void* data, std::size_t bytes,
@@ -62,6 +159,7 @@ bool LightGridScene::record(gpu::Device& device, gpu::CommandList& list, std::ui
     if (device_ && device_ != &device) {
         for (Stream& s : streams_) destroy(s);
         dirty_ = true;
+        published_ = {};
     }
     device_ = &device;
     live_ = true;
@@ -74,6 +172,14 @@ bool LightGridScene::record(gpu::Device& device, gpu::CommandList& list, std::ui
         upload(list, streams_[2], grid.table().data(), grid.table().size_bytes(), "light grid cells") &&
         upload(list, streams_[3], grid.entries().data(), grid.entries().size_bytes(), "light grid entries");
     dirty_ = !ok;
+    // A failed upload may have replaced some buffers and not others: what they hold is no grid.
+    published_ = ok ? grid.params() : RtGridParams{};
+    if (!ok && !warned_) {
+        warned_ = true;
+        FA_WARN("render",
+                "Light grid: a GPU buffer could not be made, so ray traced effects take no light from the grid until it "
+                "can (it is tried again every frame). Free GPU memory: fewer lights and emissive meshes, smaller textures.");
+    }
     return ok;
 }
 

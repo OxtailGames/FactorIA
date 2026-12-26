@@ -1,5 +1,6 @@
 // Texture + mesh caches, procedural primitives and glTF loading.
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2849,6 +2850,34 @@ MeshAsset* Assets::procedural_mesh(const std::string& id) {
     return pm.asset.get();
 }
 
+const EmitterGeometry* Assets::emitter_of(MeshAsset& mesh, std::size_t part) {
+    if (part >= mesh.parts.size()) return nullptr;
+    SubMesh& sm = mesh.parts[part];
+    if (sm.emitter) return sm.emitter.get();  // a file's are made when it is loaded (upload_submesh)
+    if (!accelInput_) return nullptr;
+    // A mesh made at run time: from the data its parts were uploaded from.
+    const MeshData* d = nullptr;
+    if (const auto p = procedural_.find(mesh.key); p != procedural_.end() && p->second.asset.get() == &mesh) {
+        const MeshStore::Entry* e = meshStore_ ? meshStore_->find(mesh.key) : nullptr;
+        if (e && e->version == p->second.version) d = &e->data;
+    } else if (is_voxel_name(mesh.key)) {
+        std::uint64_t volume = 0;
+        std::from_chars(mesh.key.data() + 6, mesh.key.data() + mesh.key.size(), volume);
+        if (const auto set = voxelSets_.find(volume); set != voxelSets_.end())
+            for (const auto& [key, entry] : set->second.meshes)
+                if (entry.pm.asset.get() == &mesh) {
+                    d = entry.uploaded.get();
+                    break;
+                }
+    }
+    if (!d || part >= d->submeshes.size()) return nullptr;
+    const auto& s = d->submeshes[part];
+    if (s.start > d->indices.size() || s.count > d->indices.size() - s.start) return nullptr;
+    sm.emitter = std::make_shared<const EmitterGeometry>(make_emitter_geometry(
+        d->positions.data(), 3 * sizeof(float), d->vertex_count(), d->indices.data() + s.start, s.count));
+    return sm.emitter.get();
+}
+
 void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
     const std::size_t n = d.vertex_count();
     std::vector<MeshVertex> verts(n);
@@ -2974,9 +3003,6 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
         sm.normalScale = m.normalScale;
         sm.occlusionStrength = m.occlusionStrength;
         sm.emissiveFactor = Color{m.emissive.r, m.emissive.g, m.emissive.b, 1.0f};
-        if (accelInput_ && s.start <= d.indices.size() && s.count <= d.indices.size() - s.start)
-            sm.emitter = std::make_shared<const EmitterGeometry>(
-                make_emitter_geometry(d.positions.data(), 3 * sizeof(float), n, d.indices.data() + s.start, s.count));
         sm.doubleSided = m.doubleSided;
         sm.blended = m.blend;
         sm.alphaClip = m.clip;

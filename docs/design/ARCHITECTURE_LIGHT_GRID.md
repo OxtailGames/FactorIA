@@ -21,8 +21,9 @@ No kernel binds it yet: the includes and the buffers are what a kernel takes.
 ## Levels and cells
 
 There are 15 levels; level `l` has cubic cells of side `2^(l-2)` units, 0.25 to 4096. A light lives in ONE level, the
-first whose side is at least its radius, and is listed in every cell of that level its sphere touches (about 27 at most). So a
-point looks at one cell per level in use, and no light is found twice. Cells are sparse: a hash table of the cells some
+first whose side is at least its radius, and is listed in every cell of that level its sphere touches (about 27 at most). Far
+from the origin, where floats are coarse, the sphere is listed with a wider margin and the level follows the radius plus
+that margin, so a small light never takes thousands of small cells. So a point looks at one cell per level in use, and no light is found twice. Cells are sparse: a hash table of the cells some
 light reaches (linear probing; `maxProbe` bounds the search). With more than 8192 local lights each takes the next level
 up, which keeps the number of cells down.
 
@@ -49,11 +50,12 @@ lights are not in it: a caller treats them one by one.
 
 ## Emissive meshes
 
-A mesh part that glows is a light of type `Emitter`: at most 64 triangles, picked when the mesh is loaded at even steps of
+A mesh part that glows is a light of type `Emitter`: at most 64 triangles, picked at even steps of
 cumulative area (each stands for the area of its steps), placed with the instance's transform. Its radiance is what the lit
 shader emits, `MeshRenderer.emissive` plus the glTF `emissiveFactor`, times `emissiveStrength`, the factor times the
 AVERAGE of the emissive texture (its smallest mip). It reaches as far as `sqrt(luminance * area * 256 / pi)` past its own
-size. The parts are loaded with their triangles only while ray tracing is on.
+size. The triangles of a part are picked only while ray tracing is on: a model file's when it is loaded, those of a mesh
+made at run time (`mesh.create`, a voxel chunk) the first time it glows after each change.
 
 What the grid does not see, so it lights nothing through it:
 
@@ -81,14 +83,19 @@ Grid build on an Apple M5, `clang -O2`, lights in a city-like layout, all of the
 
 ## Limits
 
-16,384 point, spot, area and emissive lights (past that the ones nearest to the camera stay), 64 directional ones, 1,024
-emissive parts and 16,384 of their triangles. A light with a NaN or infinite value, a range of 0 or less, or a position
-past 1e7 units is refused. `game.render_stats` counts what was left out (`lightGridOverCap`, `lightGridRefused`).
+16,384 point, spot, area and emissive lights (past that the ones nearest to the camera stay), 1,024 emissive parts and
+16,384 of their triangles (the nearest stay), and 64 directional lights (those with the lowest entity ids stay: they have
+no distance). A light with a NaN or infinite value, a range of 0 or less, or a position past 1e7 units is refused.
+`game.render_stats` counts what was left out (`lightGridOverCap`, `lightGridRefused`).
 
 ## Using it from a kernel
 
 Bind the four buffers as structured buffers of `RtGridLight` (112 bytes), `RtGridTriangle` (48), `RtGridCell` (32) and
-`RtGridEntry` (8), pass `LightGrid::params()` (64 bytes) as constants, include the shader file and call
+`RtGridEntry` (8), pass `LightGridScene::params()` (64 bytes) as constants, include the shader file and call
 `rt_light_grid_pick`, or `rt_light_grid_cells` and walk `[first, first + count)` of each found cell. On Metal the storage
 buffers take the slots 8 and up. The three implementations (C++, HLSL, MSL) change together; a test compares the field
 names, and on Metal another compares the answers of the kernel with the C++ ones point by point.
+
+`params()` are the constants of the last upload that was complete, which is what the buffers hold. Before the first one,
+and after a buffer could not be made (warned once, tried again every frame), they are all zero: no light, so a kernel takes
+its fallback.

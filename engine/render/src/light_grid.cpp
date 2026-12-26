@@ -1,6 +1,7 @@
 #include "light_grid.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -10,6 +11,7 @@ namespace {
 
 constexpr float kBiggestCell = 4096.0f;  // the side of the cells of the last level
 constexpr float kFarthest = 1.0e7f;      // a light farther than this from the renderer's origin is refused
+constexpr float kReachMargin = 1.0f / 128.0f;  // a light is listed this far past its radius at least
 constexpr float kWeightFloor =
     1.0f / 64.0f;  // no light of a cell, and no level, is chosen less than this fraction of the best
 
@@ -85,6 +87,8 @@ EmitterGeometry make_emitter_geometry(const void* vertices, std::size_t stride, 
         }
     }
     if (!usable) return out;
+    static std::atomic<std::uint64_t> serials{0};
+    out.serial = serials.fetch_add(1, std::memory_order_relaxed) + 1;
     if (usable <= maxTriangles) {
         out.triangles.reserve(usable);
         for (std::size_t t = 0; t < count; ++t)
@@ -248,8 +252,6 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
     const std::uint32_t locals = std::uint32_t(input_.size()) - directional;
     const bool capped =
         locals > kLightGridMaxLights || emitters > kLightGridMaxEmitters || triangles > kLightGridMaxTriangles;
-    // The camera only matters when something has to be left out, so without that a moving camera rebuilds nothing.
-    const Vec3 eye = capped ? camera : Vec3{0, 0, 0};
     std::uint64_t hash = 0xcbf29ce484222325ull;
     const auto mix = [&hash](const void* data, std::size_t bytes) {
         const unsigned char* p = static_cast<const unsigned char*>(data);
@@ -262,23 +264,18 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
         }
         for (; i < bytes; ++i) hash = (hash ^ p[i]) * 0x100000001b3ull;
     };
-    mix(input_.data(), input_.size() * sizeof(Source));
-    mix(inputTriangles_.data(), inputTriangles_.size() * sizeof(GridTriangle));
     mix(&anchor, sizeof anchor);
-    mix(&eye, sizeof eye);
+    mix(&capped, sizeof capped);
     mix(&inputRefused_, sizeof inputRefused_);
-    if (built_ && hash == builtHash_) return false;
-    builtHash_ = hash;
-    built_ = true;
-
-    stats_ = {};
-    stats_.refused = inputRefused_;
-    params_ = {};
-    params_.anchor[0] = anchor.x;
-    params_.anchor[1] = anchor.y;
-    params_.anchor[2] = anchor.z;
+    // Under the caps everything stays, so the input itself says whether anything changed, before any work.
+    if (!capped) {
+        mix(input_.data(), input_.size() * sizeof(Source));
+        mix(inputTriangles_.data(), inputTriangles_.size() * sizeof(GridTriangle));
+        if (built_ && hash == builtHash_) return false;
+    }
 
     // ---- which lights stay: the directional ones by id, the others by distance when a cap is reached; then all by id ----
+    std::uint32_t overCap = 0;
     order_.clear();
     for (std::uint32_t i = 0; i < input_.size(); ++i) order_.push_back(i);
     const auto by_id = [this](std::uint32_t a, std::uint32_t b) {
@@ -286,7 +283,7 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
         return x < y || (x == y && a < b);
     };
     const auto is_directional = [this](std::uint32_t i) { return input_[i].light.type == GridLightType::Directional; };
-    const auto split = std::stable_partition(order_.begin(), order_.end(), is_directional);
+    const auto split = std::partition(order_.begin(), order_.end(), is_directional);
     std::sort(order_.begin(), split, by_id);
     if (capped) {
         const auto distance = [this, &camera](std::uint32_t i) {
@@ -305,7 +302,7 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
             if (kept >= kLightGridMaxLights ||
                 (emitter &&
                  (keptEmitters >= kLightGridMaxEmitters || keptTriangles + s.triangleCount > kLightGridMaxTriangles))) {
-                ++stats_.overCap;
+                ++overCap;
                 continue;
             }
             ++kept;
@@ -320,9 +317,32 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
     const std::size_t directionalEnd = std::min<std::size_t>(directional, kLightGridMaxDirectional);
     std::sort(order_.begin() + std::ptrdiff_t(directional), order_.end(), by_id);
     if (directional > kLightGridMaxDirectional) {
-        stats_.overCap += directional - kLightGridMaxDirectional;
+        overCap += directional - kLightGridMaxDirectional;
         order_.erase(order_.begin() + std::ptrdiff_t(directionalEnd), order_.begin() + std::ptrdiff_t(directional));
     }
+    // Over a cap the camera chooses: what counts is the chosen set, not where the camera is.
+    if (capped) {
+        for (const std::uint32_t i : order_) {
+            const Source& s = input_[i];
+            mix(&s.light, sizeof s.light);
+            mix(&s.triangleCount, sizeof s.triangleCount);
+            mix(inputTriangles_.data() + s.firstTriangle, s.triangleCount * sizeof(GridTriangle));
+        }
+        if (built_ && hash == builtHash_) {
+            stats_.overCap = overCap;  // a light left out came or went
+            return false;
+        }
+    }
+    builtHash_ = hash;
+    built_ = true;
+
+    stats_ = {};
+    stats_.refused = inputRefused_;
+    stats_.overCap = overCap;
+    params_ = {};
+    params_.anchor[0] = anchor.x;
+    params_.anchor[1] = anchor.y;
+    params_.anchor[2] = anchor.z;
 
     // ---- the records ----
     lights_.resize(order_.size());
@@ -380,22 +400,25 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
     for (std::uint32_t n = stats_.directional; n < stats_.lights; ++n) {
         const GridLight& l = input_[order_[n]].light;
         const float radius = overlap_radius(l);
-        if (!(radius * coarse <= kBiggestCell)) {
+        const Vec3 q = l.position + anchor;
+        // A little more than the radius: the point's cell is found with rounded floats. The same margin wherever the
+        // origin is (below 32768), so a move of the origin touches the same cells.
+        const float reach =
+            radius + std::max(kReachMargin, std::max({std::fabs(q.x), std::fabs(q.y), std::fabs(q.z)}) * 2.4e-7f);
+        // The level follows the reach, so that far from the origin, where the margin is wide, a small light does not take
+        // thousands of small cells. The smallest margin is not counted: a radius of 8 keeps the cells of side 8.
+        const float needed = (reach - kReachMargin) * coarse;
+        if (!(needed <= kBiggestCell)) {
             global_.push_back(n);
             continue;
         }
         std::uint32_t level = 0;
         float side = 0.25f;
-        while (side < radius * coarse) {
+        while (side < needed) {
             side *= 2.0f;
             ++level;
         }
         const float inv = level_inv_side(level);
-        const Vec3 q = l.position + anchor;
-        // A little more than the radius: the point's cell is found with rounded floats. The same margin wherever the
-        // origin is (below 32768), so a move of the origin touches the same cells.
-        const float reach =
-            radius + std::max(1.0f / 128.0f, std::max({std::fabs(q.x), std::fabs(q.y), std::fabs(q.z)}) * 2.4e-7f);
         const std::int32_t x0 = cell_coord((q.x - reach) * inv), x1 = cell_coord((q.x + reach) * inv);
         const std::int32_t y0 = cell_coord((q.y - reach) * inv), y1 = cell_coord((q.y + reach) * inv);
         const std::int32_t z0 = cell_coord((q.z - reach) * inv), z1 = cell_coord((q.z + reach) * inv);

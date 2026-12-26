@@ -254,6 +254,8 @@ struct RendererTestAccess {
     static bool adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh);
     // M108.1: the uploaded mesh `key` (null when not loaded): its parts' morph images (SubMesh::morphTargets / morphMaxDelta).
     static const render::MeshAsset* find_mesh(Renderer& r, const std::string& key);
+    // The same for a mesh made at run time ("mesh:N"; null when it was not drawn).
+    static const render::MeshAsset* find_procedural(Renderer& r, const std::string& id);
     // M108.1: the bytes of twin data the custom materials hold for their morph variants (a few words each: the twin text is read again at
     // the first morphed draw, never kept).
     static std::size_t material_morph_twin_bytes(Renderer& r);

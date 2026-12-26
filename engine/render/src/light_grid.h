@@ -3,7 +3,8 @@
 // light_clusters.h belong to a camera's frustum; this belongs to the world, for effects that light points a ray hit.
 //
 // A sparse hashed grid with several cell sizes: a light goes to the level whose cell side is the smallest power of two at or
-// above its reach, so it covers about 27 cells at most whatever its size. Cells are anchored in absolute world space, so a move of
+// above its reach (plus, far from the origin, the margin for what floats lose there), so it covers about 27 cells at most
+// whatever its size and place. Cells are anchored in absolute world space, so a move of
 // the floating origin does not change which cells a point and a light share. Directional lights are kept apart, and lights
 // whose reach is beyond the biggest cell are in one "global" list every point has.
 //
@@ -114,6 +115,7 @@ struct GridTriangle {
 // few, else kLightGridTrianglesPerEmitter of them picked at even steps of cumulative area, each standing for its step(s).
 struct EmitterGeometry {
     std::vector<GridTriangle> triangles;
+    std::uint64_t serial = 0;  // a number of its own for each one make_emitter_geometry fills: tells that a part changed
 };
 // `vertices`: `stride` bytes per vertex, each starting with three floats x, y, z. Triangles with a bad index, a non-finite
 // corner or no area are left out.
@@ -153,7 +155,7 @@ public:
     // An emissive mesh part: `radiance` in linear light. Triangles with a non-finite corner are left out.
     void add_emitter(std::uint64_t id, const Vec3& radiance, bool twoSided, std::span<const GridTriangle> triangles);
     // Builds from the input. `origin` is the floating origin (World::origin), `camera` decides only what stays when a cap is
-    // reached. False: the input is the one of the last build and nothing was done.
+    // reached. False: what the grid would hold is what the last build made and nothing was done.
     bool build(const DVec3& origin, const Vec3& camera);
     void clear();  // frees everything
 

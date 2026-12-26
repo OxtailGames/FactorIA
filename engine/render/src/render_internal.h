@@ -1792,6 +1792,10 @@ public:
     // and drops the buffers of the procedural ones, which the next use uploads again; the meshes of the next uploads are made with it.
     void set_accel_input(bool on);
     bool accel_input() const { return accelInput_; }
+    // The triangles of a part of `mesh` as the light grid takes an emissive one. A file's are made when it is loaded; a mesh
+    // made at run time has them made here, on the first ask after each change, so one that never glows costs nothing. Null
+    // without set_accel_input(true) and for a mesh with no data to make them from.
+    const EmitterGeometry* emitter_of(MeshAsset& mesh, std::size_t part);
     // Called with a mesh asset just before its buffers are destroyed (the asset goes, is loaded again, or a procedural mesh leaves the
     // store): the ray tracing scene frees the BLASes it built from them. Main thread; empty = none.
     void set_mesh_release_hook(std::function<void(const MeshAsset*)> hook) { meshRelease_ = std::move(hook); }
@@ -1847,6 +1851,11 @@ public:
     const MeshAsset* find_mesh(const std::string& name) const {
         const auto it = meshes_.find(name.empty() ? std::string("cube") : name);
         return it == meshes_.end() ? nullptr : it->second.get();
+    }
+    // The GPU copy of the mesh made at run time `id` ("mesh:N"), or null: never makes one.
+    const MeshAsset* find_procedural(const std::string& id) const {
+        const auto it = procedural_.find(id);
+        return it == procedural_.end() ? nullptr : it->second.asset.get();
     }
     // The delta image of a part with morph targets (morph.h; `sm.morph` set): fills sm.morphTex / morphView / morphTexWidth / morphTargets /
     // morphFlags / morphMaxDelta. A GPU that cannot sample RGBA32F, or an image it cannot make, leaves them empty: the part is drawn in its
