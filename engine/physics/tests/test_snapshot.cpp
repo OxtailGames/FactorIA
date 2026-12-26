@@ -772,7 +772,9 @@ TEST_CASE("snapshot physics2d: a restored engine physics steps the same, and cap
 #if defined(_LIBCPP_VERSION)
         CHECK(allocations == 0);
 #elif defined(__GLIBCXX__)
-        CHECK(allocations <= 10 * 4);  // (a hash map with another bucket count than its copy takes new buckets)
+        // A copy of a hash map makes the values of its nodes again: an allocation or two for the lists of each
+        // body, in each of the two calls, and new buckets where the two maps had another count of them.
+        CHECK(allocations <= 10 * 2 * 2 * s.world.count<Collider2D>());
 #endif  // MSVC's containers allocate on their own (test_physics3d_alloc.cpp): printed, not compared
     }
 
