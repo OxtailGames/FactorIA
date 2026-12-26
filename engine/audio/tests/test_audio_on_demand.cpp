@@ -15,16 +15,17 @@ struct Backend {
     std::atomic<int> opens{0}, closes{0};
     std::atomic<bool> hold{false};  // open() waits while true: a slow system
     std::atomic<bool> fail{false};
+    std::atomic<int> rate{44100};
     std::thread::id openedOn;
 
     void attach(Audio& audio) {
         AudioTestAccess::use_device_backend(
             audio,
-            [this](int& rate, int& channels) {
+            [this](int& outRate, int& channels) {
                 openedOn = std::this_thread::get_id();
                 while (hold.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 ++opens;
-                rate = 44100;
+                outRate = rate.load();
                 channels = 2;
                 return !fail.load();
             },
@@ -124,13 +125,32 @@ TEST_CASE("audio on demand: a device that cannot be opened leaves the null devic
         d.backend.fail = true;
         REQUIRE(d.audio.play("a.wav") != 0);
         REQUIRE(eventually([&] { return d.backend.opens == 1 && !d.audio.has_device(); }));
-        CHECK(d.audio.play("a.wav") != 0);  // and no second try
-        CHECK_FALSE(d.audio.has_device());
-        CHECK(d.backend.opens == 1);
+        d.backend.fail = false;  // headphones plugged in: the next sound tries again
+        PlayParams loop;
+        loop.loop = true;
+        CHECK(d.audio.play("a.wav", loop) != 0);
+        REQUIRE(eventually([&] { return d.backend.opens == 2; }));
+        CHECK(eventually([&] { return peak_of_render(d.audio) > 0.05f; }));
+        CHECK(d.audio.has_device());
     }
     OnDemand d(60.0);
     REQUIRE(d.audio.play("a.wav") != 0);
     REQUIRE(eventually([&] { return d.backend.opens == 1; }));
     d.audio.shutdown();
     CHECK(d.backend.closes == 1);
+}
+
+TEST_CASE("audio on demand: a recording asked for before the device opens has the device's rate") {
+    OnDemand d(60.0);
+    d.backend.rate = 22050;  // not the rate the mixer expects
+    d.backend.hold = true;
+    d.audio.start_recording();
+    d.backend.hold = false;
+    // (stats() takes the lock the thread holds while it sets the rate)
+    REQUIRE(eventually([&] { return d.audio.stats()["sampleRate"] == 22050; }));
+    std::vector<std::int16_t> pcm;
+    int rate = 0;
+    std::string err;
+    REQUIRE(d.audio.stop_recording("", &err, &pcm, &rate));
+    CHECK(rate == 22050);
 }

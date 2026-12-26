@@ -579,7 +579,8 @@ struct Audio::Impl {
         std::function<bool(int&, int&)> open;  // tests only; empty: sokol_audio
         std::function<void()> close;
     } demand;
-    bool held = false;  // hold_device()
+    bool held = false;        // hold_device()
+    bool openFailed = false;  // on demand: the last open failed (the null device runs), and the next sound tries again
 
     bool wants_sound() const {
         if (recording) return true;
@@ -592,7 +593,12 @@ struct Audio::Impl {
 
     // Under apiMu. Asks the thread for the device; returns at once.
     void want_device() {
-        if (demand.idleSeconds <= 0.0 || !inited || device || manual || web || autoAdvance) return;
+        if (demand.idleSeconds <= 0.0 || !inited || device || manual || web || (autoAdvance && !openFailed)) return;
+        if (autoAdvance && recording) {  // what the null device has recorded stays at its rate
+            drain_recorder();
+            if (!rec.empty()) return;
+        }
+        autoAdvance = false;
         mixer.armed.store(false, std::memory_order_release);
         mixer.set_sync_fill(false);
         device = true;
@@ -630,16 +636,25 @@ struct Audio::Impl {
         {
             Call call(*this);
             if (!opened) {
-                FA_WARN("audio", "no audio output device available; running with a silent null device");
+                if (!openFailed)
+                    FA_WARN("audio", "no audio output device available; running with a silent null device until one "
+                                     "opens (it is tried again at the next sound)");
+                openFailed = true;
                 autoAdvance = true;
                 device = false;
                 mixer.set_sync_fill(true);
                 settle();
                 return;
             }
+            openFailed = false;
+            const int before_rate = deviceRate;
             deviceRate = std::max(rate, 8000);
             deviceChannels = std::max(channels, 1);
             mixer.set_device_rate(deviceRate);
+            // What was made for the rate the device was expected to have: a recording asked for before it opened, and
+            // the reverbs.
+            if (recording) recRate = deviceRate;
+            if (deviceRate != before_rate) remake_reverbs();
             mixer.armed.store(true, std::memory_order_release);
             const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - before;
             FA_INFO("audio", "output device open: {} Hz, {} channels (opened in {:.0f} ms)", deviceRate, deviceChannels,
@@ -1040,6 +1055,18 @@ struct Audio::Impl {
         });
         c->reverb = std::make_unique<audio_detail::Reverb>(float(deviceRate));
         send(c);
+    }
+    // The reverbs again, for the device's rate (their delay lines are sized by it).
+    void remake_reverbs() {
+        for (int b = 0; b < int(bus.size()); ++b) {
+            if (!bus[std::size_t(b)].rvMade) continue;
+            Cmd* c = make(CmdKind::Keep, [b](Mixer& m, Cmd& cmd) {
+                if (std::size_t(b) >= m.table->bus.size()) return;
+                m.table->bus[std::size_t(b)].rt.rv.swap(cmd.reverb);  // the old one goes back with the command
+            });
+            c->reverb = std::make_unique<audio_detail::Reverb>(float(deviceRate));
+            send(c);
+        }
     }
     void send_lowpass(int b, float hz, float fade) {
         GameBus& g = bus[std::size_t(b)];
@@ -1887,6 +1914,7 @@ bool Audio::init(bool device, std::string* error) {
     im.web = false;
     im.streamLogged = false;
     im.held = false;
+    im.openFailed = false;
 #if defined(__EMSCRIPTEN__)
     im.demand.idleSeconds = 0.0;  // the web's device is opened at once (the browser keeps it quiet)
 #endif
