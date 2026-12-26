@@ -631,6 +631,7 @@ TEST_CASE("rt effect: the grid of lights is built and uploaded only while someth
     render::RayTracingSettings off;
     off.enabled = false;
     r.renderer.set_ray_tracing(off);
+    r.renderer.set_path_tracer({});  // it reads the grid too, and keeps it while it is on
     r.dev->clear_commands();
     r.frame(w);
     CHECK(uploads() == 0);
