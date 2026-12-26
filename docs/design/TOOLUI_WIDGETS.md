@@ -12,6 +12,7 @@ to one never edits another:
 |--------|---------|
 | `basic` | label, heading, separator, button, checkbox, switch, radio group, segmented control |
 | `fields` | text field of one line |
+| `text` | the editor of code and text, the text area of several lines ([TOOLUI_TEXT.md](TOOLUI_TEXT.md)) |
 | `layout` | form row, section, scroll area, splitter |
 | `lists`, `menus`, `tabs`, `feedback` | none yet |
 
@@ -146,6 +147,12 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
 - `search` adds a magnifier and, when there is text, a button that clears it.
 - `password` shows dots, is neither copied nor cut, and the registry never gives its value (`secret` says so).
 - `maxLength` in code points; 0 is 4,096. What does not fit is cut between whole characters, never inside an emoji.
+
+## Several lines
+
+`fa/toolui/widgets/text.h`: **text_editor**, over a `TextEditor` of the caller, for code and documents, and
+**text_area**, the field of several lines of a form or a chat. What they do and how they stay fast is in
+[TOOLUI_TEXT.md](TOOLUI_TEXT.md). Only the text area is a kind of the registry: the editor needs an object of the host.
 
 ## Layout widgets
 
@@ -319,3 +326,17 @@ Two panes (the first child, the others) with a handle that resizes them.
 | `min` | number | `80` | The smallest first pane. |
 | `minOther` | number | `80` | The smallest second pane. |
 | `max` | number | none | The largest first pane. |
+
+### `textArea`
+
+A field of several lines, called by its "name".
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `value` | string | none | What it holds. |
+| `placeholder` | text | none | Shown while it is empty. |
+| `readOnly` | bool | `false` | It can be selected and copied, not changed. |
+| `submitOnEnter` | bool | `false` | Enter submits and Shift+Enter is a new line; off, Mod+Enter submits. |
+| `maxLength` | integer | `0` | The most characters; 0 is 65536. |
+| `rows` | integer | `3` | The least height, in rows. |
+| `maxRows` | integer | `8` | It grows up to so many rows; 0 takes its layout's height. |
