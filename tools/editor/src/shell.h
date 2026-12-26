@@ -84,12 +84,13 @@ public:
     void after_panels();
     // Brings a panel to the front, by the name of its ImGui window; false: no panel has that window.
     bool show_window(std::string_view window);
-    // A panel lower than `minHeight` (logical pixels) takes the whole dock, until it is restored.
+    // A panel lower than `minHeight` (logical pixels), looked at as soon as it is on screen, takes the whole dock until
+    // it is restored. The editor of one asset asks by itself when it opens in less than kAssetRoom.
     void enlarge(std::string_view id, float minHeight);
     // Its rectangle is on screen (it is open and in front).
     bool shown(std::string_view id) const;
-    // The editor's autotest: the ImGui window of a panel takes this size instead of the dock's, to check what it draws
-    // when it is small. {0, 0}, or closing the panel, gives the dock's back.
+    // The editor's autotest: the ImGui window of a panel takes this size instead of the dock's (never more than the
+    // dock's), to check what it draws when it is small. {0, 0}, or closing the panel, gives the dock's back.
     void test_size(std::string_view id, ImVec2 size);
 
     // The toolkit's picture with ImGui's between its content and its menus, uploaded to `painter`.
@@ -116,6 +117,7 @@ private:
     toolui::DrawSize frame_;
     std::array<Placed, kShellPanels> placed_{};
     std::array<ImVec2, kShellPanels> sized_{};  // test_size()
+    std::array<ImVec2, kShellPanels> wants_{};  // the room a panel asked for, until it was looked at
     std::array<bool, kShellPanels> synced_{};
     bool stage_ = false;     // the last build was declare_stage()'s
     std::string dockFocus_;  // the panel the dock said has the keyboard, in the last build

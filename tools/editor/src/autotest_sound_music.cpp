@@ -202,6 +202,16 @@ void Editor::at_section_K3(AtScript& at) {
                                                     std::to_string(m.variations().count) + " variants)");
             at_check(undo_depth() == ks->undo + 2, "...as one undo step");
         });
+        // The notice of a stale asset lies over the bottom of the panel on a small display.
+        step(2, [this] {
+            if (at_visible("recipe:notnow")) inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("recipe:notnow"));
+        });
+        step(2, [this] {
+            if (at_visible("recipe:notnow")) inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("recipe:notnow"));
+        });
+        step(4, [this] {
+            if (at_visible("recipe:notnow")) inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("recipe:notnow"));
+        });
         click_widget("snd:variant:1:a");
         click_widget("snd:variant:2:b");
         step(2, [this] {

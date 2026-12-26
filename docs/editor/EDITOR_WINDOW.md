@@ -7,9 +7,10 @@ Part of [EDITOR.md](../EDITOR.md): The editor's window: the toolbar, the panels,
 The AI builds the game, so the window (maximized on Windows) is mostly the game view. From the top: the menu bar (on
 macOS it is the system's, above the window), the toolbar, the panels and a status line. At the first start the panels are
 the scene and, in a column on its right, **Hierarchy** over **Inspector**. Every other panel is closed until you open it
-from the View menu: the AI Assistant opens beside the scene, Console, Project and the other wide ones below it, the tools
+from the View menu: the AI Assistant opens in a column on the left, Console, Project and the other wide ones below it, the tools
 of the selection under the Inspector, and the editors of one file (Image, Vector, Sound, Music, Model, Particles, Graph,
-Model compare) as tabs over the scene, with all its room. You can also edit by hand with the Hierarchy and the Inspector,
+Model compare) as tabs over the scene, with all its room. Where that room is under 600 x 440 (a small window), the one
+you open takes all the panels' place until you double click its tab. You can also edit by hand with the Hierarchy and the Inspector,
 by dragging gizmos in the Viewport and by dragging files from the Project panel
 ([Project panel](EDITOR_PANELS.md#project-panel)). Use Undo to take back what it or you did.
 

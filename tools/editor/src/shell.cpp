@@ -22,11 +22,14 @@ constexpr const char* kWindow = "editor";  // the toolkit's window: every id of 
 
 std::string body_id(std::size_t i) { return std::string(kWindow) + "/dock/panel/" + shell_panels()[i].id; }
 
+// The room the editor of one asset wants as a tab over the scene (logical pixels): in less, it opens maximized.
+const ImVec2 kAssetRoom(600.0f, 440.0f);
+
 }  // namespace
 
 const std::array<ShellPanel, kShellPanels>& shell_panels() {
-    constexpr DockPlace kRight = DockPlace::Right, kLower = DockPlace::RightLower, kBottom = DockPlace::Bottom,
-                        kBeside = DockPlace::BesideCentre,
+    constexpr DockPlace kLeft = DockPlace::Left, kRight = DockPlace::Right, kLower = DockPlace::RightLower,
+                        kBottom = DockPlace::Bottom, kBeside = DockPlace::BesideCentre,
                         kCentre =
                             DockPlace::Centre;  // the editors of one asset: a tab over the scene, with all its room
     static const std::array<ShellPanel, kShellPanels> panels{{
@@ -35,7 +38,7 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"inspector", "Inspector", "Inspector", "editor.panel.inspector"_k, Icon::Settings, kLower, 340, 520},
         {"console", "Console", "Console", "editor.panel.console"_k, Icon::Console, kBottom, 720, 240},
         {"project", "Project", "Project", "editor.panel.project"_k, Icon::Folder, kBottom, 720, 240},
-        {"ai", "AI Assistant", "AI Assistant", "editor.panel.ai"_k, Icon::Assistant, kBeside, 420, 600},
+        {"ai", "AI Assistant", "AI Assistant", "editor.panel.ai"_k, Icon::Assistant, kLeft, 420, 600},
         {"feedback", "Engine Feedback", "Engine Feedback", "editor.panel.feedback"_k, Icon::Info, kBottom, 720, 240},
         {"audio", "Audio", "Audio", "editor.panel.audio"_k, Icon::Sound, kBottom, 640, 240},
         {"profiler", "Profiler", "Profiler", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
@@ -150,9 +153,10 @@ void Shell::sync(std::span<bool* const> flags) {
         if (i == 0) {  // the scene never closes
             flag = true;
         } else if (flag != synced_[i]) {
-            if (flag)
+            if (flag) {
                 dock.open(panels_, id);
-            else
+                if (shell_panels()[i].place == DockPlace::Centre) wants_[i] = kAssetRoom;
+            } else
                 dock.close(panels_, id, {}, true);
         } else {
             flag = dock.contains(id);
@@ -229,6 +233,15 @@ void Shell::end(std::span<bool* const> flags) {
         at.pos = ImVec2(body->rect.x / scale, body->rect.y / scale);
         at.size = ImVec2(std::max(1.0f, body->rect.w / scale), std::max(1.0f, body->rect.h / scale));
     }
+    for (std::size_t i = 1; i < kShellPanels; ++i) {
+        if (!placed_[i].front || (wants_[i].x <= 0 && wants_[i].y <= 0)) continue;
+        if (placed_[i].size.x < wants_[i].x || placed_[i].size.y < wants_[i].y) {
+            layout().maximize(shell_panels()[i].id);
+            ui_.invalidate();
+            placed_[i].front = false;  // draws nothing yet: what it fits to its size sees the whole room
+        }
+        wants_[i] = ImVec2();
+    }
     // What the dock changed while it was declared (a tab closed) reaches the flags before the panels draw. A flag a
     // button of the host switched while declaring stays as it is: the next sync() takes it to the dock.
     for (std::size_t i = 1; i < kShellPanels && i < flags.size(); ++i) {
@@ -236,7 +249,7 @@ void Shell::end(std::span<bool* const> flags) {
             *flags[i] = layout().contains(shell_panels()[i].id);
             synced_[i] = *flags[i];
         }
-        if (!*flags[i]) sized_[i] = ImVec2();
+        if (!*flags[i]) sized_[i] = wants_[i] = ImVec2();
     }
 }
 
@@ -247,7 +260,9 @@ bool Shell::begin_panel(std::string_view id, const char* title, ImGuiWindowFlags
              ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (at.front) {
         ImGui::SetNextWindowPos(at.pos, ImGuiCond_Always);
-        ImGui::SetNextWindowSize(i < kShellPanels && sized_[i].x > 0 ? sized_[i] : at.size, ImGuiCond_Always);
+        const ImVec2 test = i < kShellPanels ? sized_[i] : ImVec2();
+        const ImVec2 size = test.x > 0 ? ImVec2(std::min(test.x, at.size.x), std::min(test.y, at.size.y)) : at.size;
+        ImGui::SetNextWindowSize(size, ImGuiCond_Always);
     } else {
         // Out of sight, as a tab that is behind: it keeps its place in ImGui and draws nothing.
         ImGui::SetNextWindowPos(ImVec2(-30000.0f, -30000.0f), ImGuiCond_Always);
@@ -296,8 +311,8 @@ void Shell::test_size(std::string_view id, ImVec2 size) {
 
 void Shell::enlarge(std::string_view id, float minHeight) {
     const std::size_t i = shell_panel_index(id);
-    if (i >= kShellPanels || !placed_[i].front || placed_[i].size.y >= minHeight) return;
-    layout().maximize(id);
+    if (i >= kShellPanels) return;
+    wants_[i] = ImVec2(wants_[i].x, minHeight);  // end() looks once the panel has a place: it may be opening now
     ui_.invalidate();
 }
 

@@ -1086,8 +1086,11 @@ void Editor::at_section_R4(AtScript& at) {
             levelGenOpt_.n = 2;
             levelGenOpt_.seed = 5;
             review_.seedsCount = 3;
+            review_.show = false;  // on a small display it lies over the panel; the new sheet opens it again
             focus_window("Level generator");
         });
+        // The panel has its place a frame after it opens: under the Inspector of a small display its buttons are below.
+        step(3, [this] { shell_->layout().maximize("levelGen"); });
         step(3, [this] {
             at_check(at_shown("levelgen:seeds-sheet") && at_enabled("levelgen:seeds-sheet"),
                      "the Level generator has a Sheet of seeds button");
@@ -1156,6 +1159,7 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(showLevelGen_ && levelGen_.state() == LevelGenSession::State::Ready &&
                          levelGen_.preview().seed == 6,
                      "...and shows that level (" + levelGen_.error() + ")");
+            shell_->layout().restore();
         });
         // ---- a sheet of asset candidates: assets.generate_image with count 2 and the offline fake provider, called through a run's proxy
         // registry as an AI calls it (an AI module command: it runs on the caller's thread, not through the queue), is offered in a toast

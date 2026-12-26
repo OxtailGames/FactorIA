@@ -787,11 +787,10 @@ void Editor::at_section_U(AtScript& at) {
         // The viewport keeps its picture: a pointer over a panel draws no scene, a change of the world does.
         auto over_hierarchy = [this](float down) {
             const ImGuiWindow* window = ImGui::FindWindowByName("Hierarchy");
-            const float dpi = dpi_ > 0 ? dpi_ : 1.0f;
             at_check(window != nullptr, "the Hierarchy panel is there to move the pointer over");
             if (window)
                 inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE,
-                             Vec2{(window->Pos.x + window->Size.x * 0.5f) / dpi, (window->Pos.y + down) / dpi});
+                             Vec2{window->Pos.x + window->Size.x * 0.5f, window->Pos.y + down});
         };
         step(2, [over_hierarchy] { over_hierarchy(60.0f); });
         wait_until([] {
