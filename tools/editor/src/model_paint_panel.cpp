@@ -297,6 +297,7 @@ void Editor::draw_model_paint_controls(const std::string& doc) {
         ImGui::BeginDisabled(!s.stencilPlaced || s.stencilImage.empty() || !t.ready());
         if (ImGui::Button("Stamp")) model_paint_outcome(t.stamp());
         at_track("mod:paint:stamp", canEdit && s.stencilPlaced && !s.stencilImage.empty() && t.ready());
+        agent_replaces(u.overwriteBaked);
         ImGui::EndDisabled();
         tip("Paints the whole picture where it was placed.");
         if (!s.stencilPlaced) ImGui::TextDisabled("Not placed yet.");

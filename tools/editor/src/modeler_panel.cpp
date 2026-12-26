@@ -266,6 +266,7 @@ void Editor::draw_modeler_toolbar(ModelerModel& m) {
     ImGui::BeginDisabled(!canSave);
     if (ImGui::Button("Save")) modeler_save();
     at_track("mod:save", canSave);
+    agent_replaces(u.overwriteBaked);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip(

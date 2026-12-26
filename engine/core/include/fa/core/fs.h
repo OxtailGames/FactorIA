@@ -288,6 +288,22 @@ Result<std::vector<std::uint8_t>> read_range(std::string_view path, std::uint64_
 // write_bytes and write_text replace the file in one step: the bytes go to a temporary file next to it, which is flushed to
 // disk and then takes its name (on POSIX the folder is flushed too). A reader, a crash or a power cut sees the old file or
 // the new one. About 1 ms a file on a Mac's disk.
+// While one lives, the files this thread replaces or removes through this module (write_text, write_bytes, replace_file,
+// remove_file, remove_tree) and the ones it reports with note_write are appended to `into`, as the paths they were given:
+// how a host learns what something it ran wrote. The log before comes back when the scope ends.
+class WriteLog {
+public:
+    explicit WriteLog(std::vector<std::filesystem::path>& into);
+    ~WriteLog();
+    WriteLog(const WriteLog&) = delete;
+    WriteLog& operator=(const WriteLog&) = delete;
+
+private:
+    std::vector<std::filesystem::path>* previous_;
+};
+// For code that writes a file by other means (a std::ofstream, std::filesystem::rename). Nothing without a WriteLog.
+void note_write(const std::filesystem::path& file);
+
 Result<void> write_text(std::string_view path, std::string_view text);  // creates parent dirs
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size);
 // While one is alive, the writes of ITS THREAD skip the flush (they still replace the file in one step). For files that can

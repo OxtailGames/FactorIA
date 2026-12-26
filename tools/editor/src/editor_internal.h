@@ -406,8 +406,12 @@ public:
     // Returns true when it pushed a new snapshot entry (false: coalesced into the last one, or not in edit mode).
     bool begin_edit(const std::string& key);
     void mark_dirty() {
-        dirty_ = true;
+        note_scene_edit();
         note_cells_edit();
+    }
+    void note_scene_edit() {
+        dirty_ = true;
+        ++sceneEdits_;
     }
     // Tells the cells (cell_edit.h) which loaded cell an edit may have changed: the cells of the selected entities (and `extraId`, an
     // entity a command names), so the dirty check hashes those first and the others one per frame. With nothing to name it checks
@@ -1970,6 +1974,7 @@ public:
     bool gfxUp_ = false;
     bool uiUp_ = false;
     bool dirty_ = false;
+    std::uint64_t sceneEdits_ = 0;  // grows with every edit of the open scene (note_scene_edit)
     PlayState play_ = PlayState::Edit;
     struct PlayRun {
         bool active = false;
@@ -3081,7 +3086,10 @@ public:
     bool at_recording() const { return autotest_ || agent_listening(); }  // the panels' widgets are being noted
     bool agent_wants_scroll(const std::string& name) const;
     void agent_record_number();  // what was just recorded takes a typed number (a group, which ImGui does not say of)
+    // What at_track() just recorded writes over a file when `replaces`: the person's alone then.
+    void agent_replaces(bool replaces);
     std::optional<CapabilitySet> agent_acting() const;  // the caller's set while its press is being fed
+    void agent_build_ui();                              // build_ui() as that caller: held to its set, noted as its run's
     void agent_reap();                                  // answers the calls given up
     void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown);  // logical units
     void agent_record_node(const std::string& name, const std::string& nodeId);

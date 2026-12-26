@@ -467,6 +467,7 @@ bool VectorModel::restore(const VectorFileSet& files) {
             return false;
         }
         std::error_code ec;
+        fa::fs::note_write(*abs);
         if (!blob) {
             stdfs::remove(*abs, ec);
         } else {

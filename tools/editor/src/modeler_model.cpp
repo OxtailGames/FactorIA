@@ -334,6 +334,7 @@ bool ModelerModel::write_blob(const ModelerBlob& blob) {
         return false;
     }
     std::error_code ec;
+    fa::fs::note_write(*abs);
     if (!blob) {
         stdfs::remove(*abs, ec);
         return true;

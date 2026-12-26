@@ -1,6 +1,10 @@
 // Autotest section AU: an agent uses the editor through editor.ui.* alone, on a thread of its own, as an AI chat's
 // commands run: it opens a panel, fills a field and reads it back (agent_ui.cpp, agent_ui_host.cpp).
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <ctime>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
@@ -17,6 +21,7 @@ void Editor::at_section_AU(AtScript& at) {
     struct Agent {
         CommandResult answer;
         std::string search;  // the id of the Panels list's field
+        std::string chat;    // the chat whose run calls; "" for none
     };
     auto agent = std::make_shared<Agent>();
     auto wait_until = [this, &step](std::function<bool()> cond) {
@@ -29,7 +34,7 @@ void Editor::at_section_AU(AtScript& at) {
     auto start = [this, &step, agent](const std::string& name, std::function<Json()> args) {
         step(1, [this, name, args, agent] {
             atMarshalDone_ = false;
-            atMarshalRun_ = std::make_unique<AiRun>("autotest");
+            atMarshalRun_ = std::make_unique<AiRun>(agent->chat.empty() ? std::string("autotest") : agent->chat);
             auto proxy = make_proxy_registry(*atMarshalRun_);
             atThread_ = std::thread([this, proxy, name, sent = args(), agent] {
                 agent->answer = proxy->call(name, sent);
@@ -94,6 +99,73 @@ void Editor::at_section_AU(AtScript& at) {
     answered("...and empties it again");
     step(4, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });  // out of the field: no caret blinks
     step(4, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
+    // What a press writes belongs to the run that pressed, also while another chat's run overlaps it: the chat that
+    // clicked gets the new entity and the saved scene in its Revert list, the other one nothing. Stand-in runs.
+    struct Two {
+        std::string a, b, sceneRel, before;
+    };
+    auto two = std::make_shared<Two>();
+    auto scene_file = [this, two] { return fs::path_from_utf8(projectDir_ + "/" + two->sceneRel); };
+    step(2, [this, two, agent, scene_file] {
+        aiLocks_.clear();
+        two->sceneRel = project_relative(scenePath_, projectDir_);
+        const auto before = fs::read_text(fs::path_to_utf8(scene_file()));
+        two->before = before.ok() ? before.value() : std::string();
+        for (std::string* id : {&two->a, &two->b}) {
+            *id = chat_.add(static_cast<i64>(std::time(nullptr))).id;
+            auto run = std::make_unique<AiRun>(*id);
+            run->running = true;
+            const long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count();
+            run->lastActivityMs = nowMs;
+            run->startMs = nowMs;
+            aiTouch_.begin(*id);
+            ai_run_checkpoint_begin(*run, "press " + *id);
+            at_check(!run->checkpointId.empty(), "a stand-in run has its checkpoint");
+            aiRuns_.push_back(std::move(run));
+        }
+        agent->chat = two->a;
+    });
+    call("editor.ui.press", fixed({{"id", "tree:add"}}));
+    answered("editor.ui.press adds an entity, as chat A");
+    call("editor.ui.press", fixed({{"id", "toolbar:save"}}));
+    answered("editor.ui.press saves the scene, as chat A");
+    step(4, [this, two, agent] {
+        agent->chat.clear();
+        const AiRun* a = ai_run_of(two->a);
+        const AiRun* b = ai_run_of(two->b);
+        at_check(a && a->sceneEdited && b && !b->sceneEdited, "the edit of the scene is chat A's alone");
+        at_check(aiTouch_.touched(two->a).contains(two->sceneRel) && aiTouch_.touched(two->b).empty(),
+                 "...and so is the scene file the press wrote");
+        at_check(aiLocks_.holder(lock_folder_of(two->sceneRel)) == two->a, "...whose folder A's run holds now");
+    });
+    step(2, [this, two, scene_file] {
+        auto finish_run = [this](const std::string& id) {
+            if (AiRun* run = ai_run_of(id))
+                if (AiChat* chat = chat_.find(id)) ai_run_checkpoint_finish(*run, *chat);
+        };
+        auto reverts_scene = [this, two](const std::string& id) {
+            const AiChat* chat = chat_.find(id);
+            if (!chat) return false;
+            for (const ChatItem& item : chat->items)
+                if (item.kind == ChatItem::Kind::Run &&
+                    (item.sceneChanged ||
+                     std::find(item.modified.begin(), item.modified.end(), two->sceneRel) != item.modified.end()))
+                    return true;
+            return false;
+        };
+        finish_run(two->b);  // the one that did nothing ends first, while A's still runs
+        finish_run(two->a);
+        at_check(!reverts_scene(two->b), "Revert of chat B leaves what chat A pressed");
+        at_check(reverts_scene(two->a), "Revert of chat A takes it back");
+        std::erase_if(aiRuns_, [&](const auto& r) { return r->chatId == two->a || r->chatId == two->b; });
+        chat_.erase(two->a);
+        chat_.erase(two->b);
+        aiLocks_.clear();
+        at_check(fs::write_text(fs::path_to_utf8(scene_file()), two->before).ok(), "the scene file is put back");
+        reload_scene_from_disk();
+    });
     // An agent that waits costs no frame. The run keeps the file watcher off so that its steps do not depend on a
     // thread; a window a person opens has it on (looking at the files then takes no frame), so the project is opened
     // again with it: measured with nothing asking, then while an agent waits.

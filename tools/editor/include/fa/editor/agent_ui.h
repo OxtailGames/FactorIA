@@ -37,9 +37,11 @@ struct PanelWidget {
     std::uint64_t frame = 0;
     bool takesText = false;  // text or a number can be typed into it: editor.ui.type touches nothing else
     bool ownRect = false;    // the rectangle is its item's own, not one drawn inside another
+    bool replaces = false;   // pressed now it writes over a file, as the person set it up: theirs alone while so
 };
 
-enum class AgentPointer : std::uint8_t { Move, Down, Up };
+// Cancel ends a press without clicking what is under it.
+enum class AgentPointer : std::uint8_t { Move, Down, Up, Cancel };
 enum class AgentKey : std::uint8_t { Enter, Backspace, SelectAll };
 
 // What the interface needs from the window it works on. The editor implements it; a test can do it with a toolkit
@@ -90,8 +92,14 @@ struct AgentAccess {
     const char* person = nullptr;        // why it is the person's alone; null: an agent's too
     Capability need = Capability::Read;  // a capability the caller needs for it beyond those of the command
 };
+// The ImGui half of AgentPointer::Cancel, in the current context: the active widget is let go and the pointer leaves,
+// so the release clicks nothing.
+void agent_cancel_imgui_press(bool secondary);
+
 // A name no rule covers is the person's.
 AgentAccess agent_access(std::string_view name);
+// The table's patterns for what is the person's (a test holds them to the names the panels record).
+std::vector<std::string_view> agent_person_patterns();
 // For a node of the toolkit or an item of one: `alias` is the older name it answers to ("" without), `pressable` a button,
 // menu item or link (those are the person's unless a rule says otherwise; fields, rows, tabs and the like are not) and
 // `danger` the look of what destroys.
@@ -113,6 +121,8 @@ public:
     // While a press, type or set is being fed: what its caller may do. The panels are built under it, so a command a
     // click runs is held to the caller's set.
     std::optional<CapabilitySet> acting_capabilities() const;
+    // The run (chat) whose press that is; "" for a caller without one, or when nothing is being fed.
+    std::string acting_run() const;
     // The handler of every editor.ui command.
     Json invoke(const std::string& command, const Json& args);
 

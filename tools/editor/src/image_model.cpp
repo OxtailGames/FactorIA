@@ -326,6 +326,7 @@ std::optional<std::string> read_bytes(const stdfs::path& p) {
 bool write_bytes(const stdfs::path& p, const std::string& data) {
     std::error_code ec;
     stdfs::create_directories(p.parent_path(), ec);
+    fa::fs::note_write(p);
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(data.data(), std::streamsize(data.size()));
@@ -1023,6 +1024,7 @@ bool ImageModel::restore(const ImageFileSet& files) {
             return false;
         }
         std::error_code ec;
+        fa::fs::note_write(*abs);
         if (!blob) {
             stdfs::remove(*abs, ec);
         } else if (!write_bytes(*abs, *blob)) {

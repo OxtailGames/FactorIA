@@ -155,6 +155,16 @@ bool is_png(const std::filesystem::path& path) {
     return in.read(head, sizeof head) && std::equal(std::begin(head), std::end(head), std::begin(kSignature));
 }
 
+// A panel's widget by its name and by what it does at this moment.
+AgentAccess widget_access(const std::string& name, const PanelWidget& widget) {
+    AgentAccess access = agent_access(name);
+    if (widget.replaces) {
+        access.classified = true;
+        access.person = "as it stands it writes over a file";
+    }
+    return access;
+}
+
 }  // namespace
 
 struct AgentUi::Job {
@@ -178,6 +188,7 @@ struct AgentUi::Job {
     std::string run;                       // and its run, for the folder locks
     std::function<bool()> cancelled;
     bool down = false;       // the pointer was pressed and not yet released
+    bool draining = false;   // that press was cancelled: the window is still taking that in, under the caller's set
     std::size_t typed = 0;   // characters of `chars` already fed
     bool cleared = false;    // the field was emptied
     std::string dialogThen;  // the dialog open when the field was given the keyboard
@@ -302,26 +313,35 @@ void AgentUi::launch(Reply reply, double now, std::function<bool()> cancelled) {
 }
 
 std::optional<CapabilitySet> AgentUi::acting_capabilities() const {
-    if (actions_.empty() || actions_.front()->done || actions_.front()->stage == 0) return std::nullopt;
-    return actions_.front()->caps;
+    if (actions_.empty()) return std::nullopt;
+    const Job& job = *actions_.front();
+    if (!job.draining && (job.done || job.stage == 0)) return std::nullopt;
+    return job.caps;
 }
 
+std::string AgentUi::acting_run() const {
+    return acting_capabilities() ? actions_.front()->run : std::string();
+}
+
+// A press left half done is cancelled: letting the button go over the widget would be the click.
 void AgentUi::release(Job& job) {
     if (!job.down) return;
     job.down = false;
+    job.draining = true;
+    job.tries = 0;
     CommandCapabilityScope held(job.caps);
-    host_.pointer(AgentPointer::Up, job.at, job.secondary);
+    host_.pointer(AgentPointer::Cancel, job.at, job.secondary);
 }
 
 void AgentUi::reap() {
     auto give_up = [&](Job& job) {
         if (job.done || !job.cancelled || !job.cancelled()) return;
-        release(job);  // what was pressed is released
+        release(job);  // what was pressed is let go, unclicked
         fail(job, "cancelled", job.command + ": the call was given up: nothing more of it was done", "");
     };
     for (const auto& job : actions_) give_up(*job);
     for (const auto& job : others_) give_up(*job);
-    const auto answered = [](const std::unique_ptr<Job>& job) { return job->done; };
+    const auto answered = [](const std::unique_ptr<Job>& job) { return job->done && !job->draining; };
     std::erase_if(actions_, answered);
     std::erase_if(others_, answered);
 }
@@ -344,10 +364,15 @@ void AgentUi::step(double now) {
         Job& job = *actions_.front();
         if (frame > job.seen) {
             job.seen = frame;
-            CommandCapabilityScope held(job.caps);  // what an input does at once is held to the caller's set
-            advance(job, now);
+            if (job.draining) {
+                if (host_.input_drained() || ++job.tries >= kDrainFrames) job.draining = false;
+            } else {
+                CommandCapabilityScope held(job.caps);  // what an input does at once is held to the caller's set
+                advance(job, now);
+            }
         }
-        if (job.done) release(job), actions_.pop_front();
+        if (job.done) release(job);
+        if (job.done && !job.draining) actions_.pop_front();
     }
 }
 
@@ -515,7 +540,7 @@ Json AgentUi::list(const Json& args) const {
                     entry["value"] = shown_text(*text);
             if (host_.secret_widget(widget))
                 entry["needsPerson"] = "a secret is typed by the person";
-            else if (const AgentAccess access = agent_access(legacy); access.person)
+            else if (const AgentAccess access = widget_access(legacy, widget); access.person)
                 entry["needsPerson"] = access.person;
             if (widget.takesText) entry["takesText"] = true;
         }
@@ -596,7 +621,7 @@ std::string AgentUi::refusal(const Job& job, const AgentAccess& access, std::str
 }
 
 AgentAccess AgentUi::access_of(const Target& target, const std::string& id) const {
-    if (target.widget) return agent_access(target.name);
+    if (target.widget) return widget_access(target.name, *target.widget);
     std::string_view alias = id == target.nodeId ? std::string_view() : std::string_view(id);
     if (alias.empty())
         for (const auto& [legacy, node] : host_.node_aliases())
@@ -654,7 +679,7 @@ bool AgentUi::allowed_under(Job& job, const Target& target) {
             if (&at == &widget || at.frame != host_.frame() || at.window != widget.window) continue;
             const Rect& r = at.rect;
             if (job.at.x < r.x || job.at.y < r.y || job.at.x >= r.x + r.w || job.at.y >= r.y + r.h) continue;
-            if (r.w * r.h <= area) judge(name, agent_access(name));
+            if (r.w * r.h <= area) judge(name, widget_access(name, at));
         }
     }
     if (why.empty()) return true;
@@ -857,6 +882,17 @@ bool AgentUi::advance_action(Job& job) {
             job.stage = 3;
             return false;
         case 3:
+            // The release is what clicks: the folder, the target's class and what is under the pointer are judged again.
+            // What left the screen under its own press cannot be clicked any more.
+            if (target) {
+                if (locked(job)) return true;
+                std::string code;
+                if (const std::string why = refusal(job, access_of(*target, id), code); !why.empty()) {
+                    fail(job, code, head + "as it was about to be released: " + why, "Ask the person to do it.");
+                    return true;
+                }
+                if (!allowed_under(job, *target)) return true;
+            }
             host_.pointer(AgentPointer::Up, job.at, job.secondary);
             job.down = false;
             if (++job.clicks < job.times) {

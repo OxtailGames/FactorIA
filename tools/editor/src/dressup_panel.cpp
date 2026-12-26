@@ -392,6 +392,7 @@ void Editor::draw_dressup_panel() {
     ImGui::BeginDisabled(!editing || !d.kit);
     if (ImGui::Button("Bake...")) (void)dressup_bake_now();
     at_track("dressup:bake", editing && d.kit);
+    agent_replaces(d.bakeOverwrite);
     ImGui::EndDisabled();
     tooltip_even_when_disabled(
         "kit.compose: writes the character as it is now. Undo deletes the file (or puts back the one it replaced).");

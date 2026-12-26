@@ -8,6 +8,7 @@
 #include <optional>
 #include <string_view>
 #include <vector>
+#include <utility>
 
 #include "fa/core/deprecation.h"
 #include "fa/core/fs.h"
@@ -88,12 +89,18 @@ CommandResult capability_denied(const CommandInfo& info, CapabilitySet missing) 
 thread_local CommandProgressSink t_progress_sink;
 // The registries this thread is inside a call() of, outermost first (see call_inner).
 thread_local std::vector<const CommandRegistry*> t_active_calls;
+thread_local const CommandWatch* t_watch = nullptr;  // CommandWatchScope
 thread_local CommandCaller t_caller = CommandCaller::User;
 thread_local const std::atomic<bool>* t_cancel = nullptr;
 thread_local CapabilitySet t_granted = CapabilitySet::all();  // narrowed by CommandCapabilityScope / CommandCallerScope
 std::atomic<int> g_caller_floor{static_cast<int>(CommandCaller::User)};  // CommandCallerFloor: the process-wide minimum
 
 }  // namespace
+
+CommandWatchScope::CommandWatchScope(const CommandWatch& watch) : previous_(std::exchange(t_watch, &watch)) {}
+CommandWatchScope::~CommandWatchScope() {
+    t_watch = previous_;
+}
 
 CommandProgressScope::CommandProgressScope(CommandProgressSink sink) : previous_(std::move(t_progress_sink)) {
     t_progress_sink = std::move(sink);
@@ -326,7 +333,18 @@ std::vector<const CommandInfo*> CommandRegistry::list(std::string_view category)
     return out;
 }
 
-CommandResult CommandRegistry::call(std::string_view name, const Json& argsIn) const {
+CommandResult CommandRegistry::call(std::string_view name, const Json& args) const {
+    const CommandWatch* watch = t_watch;
+    if (!watch || std::find(t_active_calls.begin(), t_active_calls.end(), this) != t_active_calls.end())
+        return call_intercepted(name, args);
+    if (watch->before)
+        if (std::optional<CommandResult> refused = watch->before(name, args)) return *refused;
+    CommandResult result = call_intercepted(name, args);
+    if (watch->after) watch->after(name, args, result);
+    return result;
+}
+
+CommandResult CommandRegistry::call_intercepted(std::string_view name, const Json& argsIn) const {
     if (command_cancelled())
         return fail("cancelled", "'" + std::string(name) + "' was not run: the request it belongs to was cancelled.",
                     "Nothing to fix: whoever sent the request took it back (an MCP client's notifications/cancelled).");

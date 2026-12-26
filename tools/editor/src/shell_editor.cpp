@@ -497,6 +497,7 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
         case SAPP_EVENTTYPE_MOUSE_DOWN: return InputEvent::down(e.mouse_x, e.mouse_y, time, button, mods);
         case SAPP_EVENTTYPE_MOUSE_UP: return InputEvent::up(e.mouse_x, e.mouse_y, time, button, mods);
         case SAPP_EVENTTYPE_MOUSE_LEAVE: return InputEvent::leave(time);
+        case SAPP_EVENTTYPE_TOUCHES_CANCELLED: return InputEvent::cancel(time);
         case SAPP_EVENTTYPE_MOUSE_SCROLL:
             return InputEvent::wheel(e.mouse_x, e.mouse_y, -e.scroll_x, -e.scroll_y, false, time, mods);
         case SAPP_EVENTTYPE_KEY_DOWN:

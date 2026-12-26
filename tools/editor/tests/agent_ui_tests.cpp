@@ -30,6 +30,7 @@ struct Legacy {
     std::string text = {};
     std::string panel = "inspector";
     bool number = false;  // takes a typed number without being a text field
+    bool replaces = false;
 };
 
 struct FakeHost final : AgentHost {
@@ -46,7 +47,7 @@ struct FakeHost final : AgentHost {
     std::uint32_t keyboard = 0;  // the item that has it, 0: none
     bool selected = false;
     std::vector<std::string> pressed;  // the panels' widgets, in order
-    int secondaryPresses = 0, prepared = 0, downs = 0, ups = 0;
+    int secondaryPresses = 0, prepared = 0, downs = 0, ups = 0, cancels = 0;
     Vec2 at{};
     std::string lockHolder, lockedFolder, run = "chat-a", otherUnder;
     std::function<void(AgentPointer)> onPointer;  // what a press sets going in the window
@@ -61,6 +62,7 @@ struct FakeHost final : AgentHost {
         for (const Legacy& l : panels) {
             const bool shown = l.shown || (scrollingWorks && scrollTo == l.name);
             widgets[l.name] = PanelWidget{l.panel, l.rect, l.item, 1, l.enabled, shown, frames, l.field || l.number};
+            widgets[l.name].replaces = l.replaces;
         }
     }
 
@@ -102,6 +104,11 @@ struct FakeHost final : AgentHost {
     void pointer(AgentPointer type, Vec2 to, bool secondary) override {
         at = to;
         if (onPointer) onPointer(type);
+        if (type == AgentPointer::Cancel) {
+            ++cancels;
+            ui.feed(toolui::InputEvent::cancel());
+            return;
+        }
         const auto button = secondary ? toolui::PointerButton::Secondary : toolui::PointerButton::Primary;
         if (type == AgentPointer::Move) {
             ui.feed(toolui::InputEvent::move(to.x, to.y));
@@ -606,12 +613,18 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
          {"share:settings:mode", "ai:lock:release:scenes", "ai:roles:save", "trust:record", "setup:install",
           "update:now", "platform:keystore-choose", "platform:choose:icon", "export:android", "project:open",
           "proj:delete-confirm", "gr:conflict:overwrite", "snd:family", "textmenu:Paste", "menu:check-updates",
-          "img:provider:key", "recipe:regenerate"}) {
+          "img:provider:key", "recipe:regenerate", "insp:ctx:apply", "insp:hdrctx:apply", "feedback:retrospective",
+          "examples:create", "tbl:force", "anim:gen:overwrite", "dressup:overwrite", "a3:genreplace"}) {
         CAPTURE(name);
         CHECK(agent_access(name).person);
         CHECK(agent_access(name).classified);
     }
-    CHECK(agent_access("menu:draw-on-demand").need == Capability::WriteAnywhere);
+    // What the editor keeps in the user's folder, whichever control writes it.
+    for (const char* name : {"menu:draw-on-demand", "menu:play-keep-past", "timebar:keep-past", "menu:play-full",
+                             "menu:viewport-view:top", "viewport:camera-trackpad"}) {
+        CAPTURE(name);
+        CHECK(agent_access(name).need == Capability::WriteAnywhere);
+    }
     CHECK(agent_node_access("editor/status/ask.results/ask", {}, false, false).person);
     CHECK(agent_node_access("editor/status/ask.results/a:editor.quit", {}, false, false).person);
     CHECK_FALSE(agent_node_access("editor/status/ask.results/o:scenes/main", {}, false, false).person);
@@ -621,6 +634,26 @@ TEST_CASE("editor.ui: a control is an agent's only when it is classified so") {
     CHECK(agent_node_access("editor/popup/thing", {}, true, false).person);  // a button nobody classified
     CHECK_FALSE(agent_node_access("editor/popup/field", {}, false, false).person);
     CHECK(agent_node_access("editor/toolbar/x", {}, true, true).person);  // painted as dangerous
+}
+
+TEST_CASE("editor.ui: every rule of the person's names a widget of the editor") {
+    std::string sources;
+    for (const auto& entry :
+         std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "tools/editor/src")) {
+        if (entry.path().extension() != ".cpp" || entry.path().filename() == "agent_ui_person.cpp") continue;
+        const std::u8string path = entry.path().generic_u8string();
+        const Result<std::string> text = fs::read_text(std::string(path.begin(), path.end()));
+        REQUIRE(text);
+        sources += text.value();
+    }
+    const std::vector<std::string_view> patterns = agent_person_patterns();
+    CHECK(patterns.size() > 60);
+    for (const std::string_view pattern : patterns) {
+        // A name the code builds from parts ("aiset:" + what) is there as its stem.
+        const std::string stem(pattern.substr(0, pattern.find('*')));
+        const bool wild = stem.size() != pattern.size();
+        CHECK_MESSAGE(sources.find('"' + stem + (wild ? "" : "\"")) != std::string::npos, "no widget is named " << pattern);
+    }
 }
 
 TEST_CASE("editor.ui: every name a panel records is classified") {
@@ -760,7 +793,7 @@ TEST_CASE("editor.ui: a call given up feeds nothing more") {
     e.host.onPointer = [&](AgentPointer type) {
         if (type == AgentPointer::Down) gone = true;
     };
-    for (int i = 0; i < 10 && !first; ++i) {
+    for (int i = 0; i < 10; ++i) {
         e.host.next_frame();
         e.agent.step(0.1 * i);
     }
@@ -771,10 +804,96 @@ TEST_CASE("editor.ui: a call given up feeds nothing more") {
     CHECK(first->error.value("code", "") == "cancelled");
     CHECK(second->error.value("code", "") == "cancelled");
     CHECK(waiting->error.value("code", "") == "cancelled");
-    CHECK(e.host.ups == e.host.downs);
     CHECK(e.host.downs == 1);
+    CHECK(e.host.ups == 0);  // the press is cancelled: letting the button go over the widget would have clicked it
+    CHECK(e.host.cancels == 1);
+    CHECK(e.host.pressed.empty());
     CHECK(e.host.panels[0].text == "was");
     CHECK_FALSE(e.agent.listening());
+}
+
+TEST_CASE("editor.ui.press: stopped between Down and Up, nothing is pressed") {
+    Editor_ e;
+    int clicks = 0;
+    e.host.declare = [&](toolui::Ui& ui) {
+        if (toolui::button(ui, "save", {.name = toolui::literal_text("Save")}).clicked) ++clicks;
+    };
+    e.host.aliases["toolbar:save"] = "editor/save";
+    e.host.panels = {{.name = "insp:add", .rect = {400, 40, 50, 20}}};
+    for (const char* id : {"toolbar:save", "insp:add"}) {
+        CAPTURE(id);
+        e.host.next_frame();
+        bool gone = false;
+        std::optional<CommandResult> answer;
+        std::vector<bool> held;  // the caller's set, at each thing the window is fed
+        e.host.onPointer = [&](AgentPointer type) {
+            if (type == AgentPointer::Down) gone = true;
+            if (type != AgentPointer::Move) held.push_back(e.agent.acting_capabilities().has_value());
+        };
+        const int downs = e.host.downs, cancels = e.host.cancels;
+        e.agent.accept(true);
+        e.commands.call("editor.ui.press", {{"id", id}});
+        e.agent.accept(false);
+        e.agent.launch([&](CommandResult r) { answer = std::move(r); }, 0.0, [&] { return gone; });
+        for (int i = 0; i < 10 && !gone; ++i) {
+            e.host.next_frame();
+            e.agent.step(0.1 * i);
+        }
+        REQUIRE(gone);
+        e.agent.reap();
+        REQUIRE(answer);
+        CHECK(answer->error.value("code", "") == "cancelled");
+        CHECK(e.host.cancels == cancels + 1);
+        CHECK(e.host.downs == downs + 1);
+        CHECK(e.agent.acting_capabilities());  // until the window has taken the cancel in
+        for (int i = 0; i < 3; ++i) {
+            e.host.next_frame();
+            e.agent.step(1.0 + 0.1 * i);
+        }
+        CHECK_FALSE(e.agent.acting_capabilities());
+        CHECK_FALSE(e.agent.listening());
+        CHECK(e.host.ups == 0);
+        CHECK(clicks == 0);
+        CHECK(e.host.pressed.empty());
+        CHECK(held == std::vector<bool>{true, true});
+        e.host.onPointer = {};
+    }
+}
+
+TEST_CASE("editor.ui.press: the folder, the class and what is under the pointer are judged again before the release") {
+    Editor_ e;
+    e.host.panels = {{.name = "insp:add", .rect = {400, 40, 50, 20}}};
+    auto on_down = [&](std::function<void()> what) {
+        e.host.next_frame();
+        e.host.onPointer = [&, what](AgentPointer type) {
+            if (type == AgentPointer::Down) what();
+        };
+    };
+    on_down([&] {
+        e.host.lockHolder = "chat-b";
+        e.host.lockedFolder = "scenes";
+    });
+    CHECK(has(e.refused("editor.ui.press", {{"id", "insp:add"}}), "folder_locked"));
+    e.host.lockHolder.clear();
+    on_down([&] { e.host.panels[0].replaces = true; });  // somebody ticked "replace" meanwhile
+    const std::string why = e.refused("editor.ui.press", {{"id", "insp:add"}});
+    CHECK(has(why, "needs_person"));
+    CHECK(has(why, "writes over a file"));
+    e.host.panels[0].replaces = false;
+    on_down([&] { e.host.otherUnder = "a widget that records no name"; });
+    CHECK(has(e.refused("editor.ui.press", {{"id", "insp:add"}}), "records no name"));
+    CHECK(e.host.ups == 0);
+    CHECK(e.host.cancels == 3);
+    CHECK(e.host.pressed.empty());
+
+    // And from the first look: a widget that would write over a file is the person's, and the list says so.
+    e.host.otherUnder.clear();
+    e.host.onPointer = {};
+    e.host.panels[0].replaces = true;
+    e.host.next_frame();
+    CHECK(has(e.refused("editor.ui.press", {{"id", "insp:add"}}), "writes over a file"));
+    CHECK(item_of(e.ok("editor.ui.list", Json::object()), "insp:add").contains("needsPerson"));
+    CHECK(e.host.downs == 3);
 }
 
 TEST_CASE("editor.ui.type: stops when the field is left behind") {

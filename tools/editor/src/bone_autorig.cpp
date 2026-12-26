@@ -151,6 +151,7 @@ void Editor::draw_bone_autorig() {
     ImGui::BeginDisabled(!ready);
     if (ImGui::Button("Make the rig")) (void)bone_autorig();
     at_track("bone:rig:create", ready);
+    agent_replaces(b.rigOverwrite);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("rig2d.create: writes the prefab and records how it was made. Undo deletes it again (or puts "

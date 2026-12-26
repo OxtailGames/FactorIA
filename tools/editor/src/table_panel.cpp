@@ -1201,6 +1201,7 @@ void Editor::draw_table_popups() {
                 [this, file] { table_.note = "Imported " + file + "."; }, "CSV");
         }
         at_track("tbl:csv:import");
+        agent_replaces(u.csvMode == 0);
         ImGui::SameLine();
         if (ImGui::Button("Export")) {
             const std::string file = u.csvPath;

@@ -135,6 +135,12 @@ struct Editor::AgentSide final : AgentHost {
     }
 
     void pointer(AgentPointer type, Vec2 at, bool secondary) override {
+        if (type == AgentPointer::Cancel) {
+            // ImGui first: what is pressed is let go of before anything can read a release over it. Then the toolkit.
+            agent_cancel_imgui_press(secondary);
+            ed.inject_mouse(SAPP_EVENTTYPE_TOUCHES_CANCELLED, Vec2{at.x / ed.dpi_, at.y / ed.dpi_}, 0);
+            return;
+        }
         const sapp_event_type event = type == AgentPointer::Move   ? SAPP_EVENTTYPE_MOUSE_MOVE
                                       : type == AgentPointer::Down ? SAPP_EVENTTYPE_MOUSE_DOWN
                                                                    : SAPP_EVENTTYPE_MOUSE_UP;
@@ -194,11 +200,19 @@ struct Editor::AgentSide final : AgentHost {
         out.enabled = enabled;
         out.shown = shown;
         out.frame = ed.uiFrame_;
+        out.replaces = false;
         const ImRect& last = g.LastItemData.Rect;
         out.ownRect = last.Min.x == min.x && last.Min.y == min.y && last.Max.x == max.x && last.Max.y == max.y;
         out.takesText = out.ownRect && (g.LastItemData.ItemFlags & ImGuiItemFlags_Inputable) != 0;
     }
 };
+
+void agent_cancel_imgui_press(bool secondary) {
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::ClearActiveID();  // a button clicks on a release only while it is the active one
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);  // a menu's item clicks on a release over it
+    io.AddMouseButtonEvent(secondary ? 1 : 0, false);
+}
 
 void Editor::agent_install() {
     if (!agent_) agent_ = std::make_shared<AgentSide>(*this);
@@ -208,6 +222,12 @@ void Editor::agent_install() {
 bool Editor::agent_listening() const { return agent_ && agent_->jobs.listening(); }
 
 bool Editor::agent_wants_scroll(const std::string& name) const { return agent_ && agent_->scrollTo == name; }
+
+void Editor::agent_replaces(bool replaces) {
+    if (!replaces || !agent_listening()) return;
+    const auto it = agent_->widgets.find(agent_->lastRecorded);
+    if (it != agent_->widgets.end() && it->second.frame == uiFrame_) it->second.replaces = true;
+}
 
 void Editor::agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown) {
     if (agent_listening()) agent_->record(name, min, max, enabled, shown);
@@ -221,6 +241,52 @@ void Editor::agent_record_number() {
 
 std::optional<CapabilitySet> Editor::agent_acting() const {
     return agent_ ? agent_->jobs.acting_capabilities() : std::nullopt;
+}
+
+// While an agent's press is being fed, what the panels run is held to that agent's capabilities, and what they write is its
+// run's: a command is held to the folder locks and noted like one the run sent, and so are the files a panel writes itself
+// and an edit of the open scene, so Revert of that chat takes them back and another chat's leaves them. A caller without a
+// chat (a script, an outside client) has no run to note them for.
+void Editor::agent_build_ui() {
+    const std::optional<CapabilitySet> caps = agent_acting();
+    if (!caps) {
+        build_ui();
+        return;
+    }
+    CommandCapabilityScope held(*caps);
+    const std::string run = agent_->jobs.acting_run();
+    if (!ai_run_of(run)) {
+        build_ui();
+        return;
+    }
+    CommandWatch watch;
+    watch.before = [this, &run](std::string_view name, const Json& args) {
+        return ai_folder_lock_check(run, std::string(name), args);
+    };
+    watch.after = [this, &run](std::string_view name, const Json& args, const CommandResult& result) {
+        ai_note_command(run, std::string(name), args, result);
+    };
+    std::vector<std::filesystem::path> written;
+    const std::uint64_t edits = sceneEdits_;
+    {
+        const CommandWatchScope watched(watch);
+        const fs::WriteLog log(written);
+        build_ui();
+    }
+    AiRun* r = ai_run_of(run);
+    if (!r) return;
+    std::vector<std::string> files;
+    for (const std::filesystem::path& p : written) {
+        std::string rel = project_relative(fs::path_to_utf8(p), projectDir_);
+        // .factoria holds the editor's own state: no checkpoint takes it, and no run owns it.
+        if (!rel.empty() && !rel.starts_with("..") && !rel.starts_with(".factoria/")) files.push_back(std::move(rel));
+    }
+    if (sceneEdits_ != edits) {
+        r->sceneEdited = true;
+        if (std::string rel = project_relative(command_scene_path(), projectDir_); !rel.empty())
+            files.push_back(std::move(rel));
+    }
+    ai_note_files(run, files);
 }
 
 void Editor::agent_reap() {

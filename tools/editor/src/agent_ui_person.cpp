@@ -79,7 +79,7 @@ constexpr Rule kRules[] = {
     {"menu:platform-settings", nullptr},
     {"menu:play", nullptr},
     {"menu:play-from-here", nullptr},
-    {"menu:play-full", nullptr},
+    {"menu:play-full", nullptr, kAnywhere},  // a preference in the user's folder, like the next ones
     {"menu:play-phone", nullptr},
     {"menu:play-sessions", nullptr},
     {"menu:play-step", nullptr},
@@ -95,13 +95,14 @@ constexpr Rule kRules[] = {
     {"menu:validate", nullptr},
     {"menu:version", nullptr},
     {"menu:viewport-view", nullptr},
-    {"menu:viewport-view:*", nullptr},
+    {"menu:viewport-view:*", nullptr, kAnywhere},
     {"menu:draw-on-demand", nullptr, kAnywhere},
     {"menu:play-keep-past", nullptr, kAnywhere},
     {"menu:update-check-at-start", nullptr, kAnywhere},
     {"menu:check-updates", kInstall},
     {"menu:play-auto", "it starts a separate process: use play.auto"},
     {"viewport:**", nullptr},
+    {"viewport:camera-trackpad", nullptr, kAnywhere},  // writes the user's input settings
 
     // The AI panel and its windows: the person's, but for reading and writing (not sending) in the message box.
     {"ai:*", kAiSetup},
@@ -172,6 +173,7 @@ constexpr Rule kRules[] = {
     {"project:delete", kDelete},
     {"project:delete-confirm", kDelete},
     {"project:tab-*", nullptr},
+    {"examples:create", kOtherProject},  // downloads an example and opens it as a new project
     {"examples:*", nullptr, kAnywhere},
 
     // The browser of the project's files.
@@ -227,6 +229,7 @@ constexpr Rule kRules[] = {
     {"feedback:*", nullptr},
     {"feedback:delete", nullptr},  // asks first
     {"feedback:delete:ok", kDelete},
+    {"feedback:retrospective", kSpend},
     {"feedback:row:**", nullptr},
     {"feedback:send", kSharing},
     {"feedback:share:**", kSharing},
@@ -248,6 +251,8 @@ constexpr Rule kRules[] = {
     {"img:layer:remove", nullptr},
     {"img:palette:remove", nullptr},
     {"img:reload", kDiscard},
+    {"insp:ctx:apply", kReplace},     // writes the prefab's file at once, which insp:prefab:apply asks about first
+    {"insp:hdrctx:apply", kReplace},
     {"insp:**", nullptr},
     {"insp:prefab:apply-yes", kReplace},
     {"joint:*", nullptr},
@@ -304,6 +309,7 @@ constexpr Rule kRules[] = {
     {"switch:*", nullptr},
     {"switch:discard", kDiscard},
     {"tbl:*", nullptr},
+    {"tbl:force**", kReplace},  // writes over what changed on disk, as gr:force does
     {"tbl:csv:export", "it writes over the file named: use the table's export command"},
     {"tbl:remove", nullptr},
     {"tbl:removecol:confirm", kDelete},
@@ -312,6 +318,7 @@ constexpr Rule kRules[] = {
     {"textmenu:Paste", "the clipboard is the person's"},
     {"tilemap:*", nullptr},
     {"timebar:*", nullptr},
+    {"timebar:keep-past", nullptr, kAnywhere},  // the preference menu:play-keep-past writes
     {"timebar:forget**", kDelete},
     {"timebar:menu-forget**", kDelete},
     {"tl:*", nullptr},
@@ -357,6 +364,13 @@ bool way_out(std::string_view name) {
 }
 
 }  // namespace
+
+std::vector<std::string_view> agent_person_patterns() {
+    std::vector<std::string_view> out;
+    for (const Rule& rule : kRules)
+        if (rule.person) out.push_back(rule.pattern);
+    return out;
+}
 
 AgentAccess agent_access(std::string_view name) {
     const Rule* best = nullptr;

@@ -250,7 +250,7 @@ std::string AnimGraphPanel::blocked() const {
 
 void AnimGraphPanel::mark_scene(const Json& restoreArgs) {
     for (const Json& e : get(restoreArgs, "entities")) {
-        ed_.dirty_ = true;
+        ed_.note_scene_edit();
         ed_.note_cells_edit(text(e, "entity"));
     }
 }

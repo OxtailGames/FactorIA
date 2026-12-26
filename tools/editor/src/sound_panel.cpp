@@ -310,6 +310,7 @@ void Editor::draw_sound_toolbar(SoundModel& m) {
     ImGui::BeginDisabled(!editable || !m.editable() || !m.valid());
     if (ImGui::Button("Save + bake")) sound_save();
     at_track("snd:save");
+    agent_replaces(u.overwriteBaked);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip(

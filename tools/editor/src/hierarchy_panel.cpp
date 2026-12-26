@@ -67,7 +67,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
                             push_command_entry(key, std::move(plan->forward), std::move(plan->inverse),
                                                CoalesceMode::Merge);
                     } else {  // the result is not what the builder expects: the edit is done and nothing can undo it
-                        dirty_ = true;
+                        note_scene_edit();
                         redo_.clear();  // the edit happened: a redo list from before it no longer applies
                         lastEditKey_.clear();
                         notify("This edit cannot be undone: " + name +

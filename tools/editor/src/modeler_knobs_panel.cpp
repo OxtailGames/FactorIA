@@ -389,6 +389,7 @@ void Editor::draw_modeler_knobs(ModelerModel& m, bool folded) {
                 if (ImGui::Button("Make variants")) modeler_start_variants(m, vary);
                 ImGui::EndDisabled();
                 at_track("mod:variants:run", can);
+                agent_replaces(u.variantsOverwrite);
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip(
                         "Runs model.variants on the document as it is on disk (every edit is already written), then "

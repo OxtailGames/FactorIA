@@ -358,6 +358,15 @@ void Editor::draw_browser_action_popup() {
     if (ImGui::Button(run_label(act), ImVec2(std::max(96.0f, ImGui::CalcTextSize(run_label(act)).x + 16.0f), 0)))
         start_browser_action(false);
     at_track("proj:act:run", !blocked);
+    // A file of the project that the run writes over: the person ticked the box, or the command does so by itself.
+    bool replaces = act == BrowserAction::Retopologise ? a.retopo.overwrite : a.trace.overwrite && act == BrowserAction::TraceToVector;
+    if (act == BrowserAction::SheetFromVideo || act == BrowserAction::FixSheet) {
+        const bool video = act == BrowserAction::SheetFromVideo;
+        std::string out = video ? a.video.out : a.fix.out;
+        if (out.empty()) out = a.path.substr(0, a.path.find_last_of('.')) + (video ? "_sheet.png" : "_fixed.png");
+        replaces = fs::exists(projectDir_ + "/" + out);
+    }
+    agent_replaces(replaces);
     if (act == BrowserAction::Retopologise)
         ImGui::SetItemTooltip("Writes a new model next to the source; the source is not changed.");
     ImGui::EndDisabled();

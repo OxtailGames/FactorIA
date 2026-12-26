@@ -2435,6 +2435,7 @@ void Editor::anim3d_inspector() {
                 }
             }
             at_track("a3:generate", problem.empty() && !u.generateOut.empty());
+            agent_replaces(u.replaceOutput);
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip(
@@ -2486,6 +2487,7 @@ void Editor::anim3d_inspector() {
                 }
             }
             at_track("a3:retarget", !u.retargetTo.empty() && !u.retargetOut.empty());
+            agent_replaces(u.replaceOutput);
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("anim3d.retarget: carries the clip over to the rig by bone role, keeping the feet "

@@ -1834,12 +1834,7 @@ void Editor::on_frame(double dt) {
     ++uiFrame_;
     free_retired_textures();
     const bool overView = vpHovered_;
-    {
-        // While an agent's press is being fed, what the panels run is held to that agent's capabilities.
-        std::optional<CommandCapabilityScope> held;
-        if (const std::optional<CapabilitySet> caps = agent_acting()) held.emplace(*caps);
-        build_ui();
-    }
+    agent_build_ui();
     if (vpHovered_ != overView) scenePicture_.touch();  // what a tool shows under the pointer comes or goes
     if (shell_ && ui::painter()) {
         std::string error;
@@ -2201,7 +2196,7 @@ void Editor::settle_clean_state() {
     redo_.clear();
     lastEditKey_.clear();
     lastEditKind_ = UndoEntry::Kind::Snapshot;
-    dirty_ = true;
+    note_scene_edit();
     note_cells_edit();
 }
 
@@ -2495,7 +2490,7 @@ bool Editor::begin_edit(const std::string& key) {
     lastEditTime_ = time_;
     lastEditKey_ = key;
     lastEditKind_ = UndoEntry::Kind::Snapshot;
-    dirty_ = true;
+    note_scene_edit();
     note_cells_edit();
     if (coalesce) return false;
     undo_.push_back(UndoEntry::snapshot(snapshot_state()));  // the stack drops the oldest beyond its caps
@@ -2511,7 +2506,7 @@ bool Editor::push_command_entry(const std::string& key, std::vector<UndoCommand>
     lastEditTime_ = time_;
     lastEditKey_ = key;
     lastEditKind_ = UndoEntry::Kind::Command;
-    dirty_ = true;
+    note_scene_edit();
     note_cells_edit();
     std::set<std::string> terrainIds;  // a terrain edit: its history may have let go of the steps of the oldest entries
     for (const UndoCommand& c : inverse)
@@ -2684,7 +2679,7 @@ void Editor::step_history(bool forward) {
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
         const bool ok = run_undo_commands(forward ? entry.forward : entry.inverse, forward);
         if (ok) to.push_back(std::move(entry));
-        dirty_ = true;
+        note_scene_edit();
         cells_.note_edit(world());
         return;
     }
@@ -2693,7 +2688,7 @@ void Editor::step_history(bool forward) {
     restore_scene(s.data);
     if (play_ == PlayState::Edit && engine_)
         engine_->update_tile_rules();  // the restored maps' output layers are dressed in this frame
-    dirty_ = true;
+    note_scene_edit();
     cells_.note_edit(world());
     lastEditKey_.clear();
 }

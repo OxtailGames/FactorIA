@@ -176,6 +176,7 @@ void Editor::draw_anim_generate() {
     ImGui::BeginDisabled(!ready);
     if (ImGui::Button("Generate")) (void)anim_generate_clip();
     at_track("anim:gen:generate", ready);
+    agent_replaces(u.genOverwrite);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("anim2d.generate: writes the clip, lists it in this Animator's clips and opens it. Undo "
