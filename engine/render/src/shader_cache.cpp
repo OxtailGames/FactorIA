@@ -211,6 +211,25 @@ bool cached_stage_bytecode(const stdfs::path& cacheDir, std::string_view keyBase
     return true;
 }
 
+bool metal_out_of_line(std::string_view source, std::string_view function, std::string& out) {
+    constexpr std::string_view forced = "static inline __attribute__((always_inline))";
+    const std::string head = " " + std::string(function) + "(";
+    for (std::size_t at = source.find(forced); at != std::string_view::npos; at = source.find(forced, at + 1)) {
+        const std::size_t line = source.find('\n', at);
+        if (line == std::string_view::npos) break;
+        const std::size_t end = source.find('\n', line + 1);
+        const std::string_view declaration =
+            source.substr(line + 1, end == std::string_view::npos ? end : end - line - 1);
+        const std::size_t name = declaration.find(head);
+        if (name == std::string_view::npos || declaration.find('(') != name + head.size() - 1) continue;
+        out = std::string(source.substr(0, at));
+        out += "static __attribute__((noinline))";
+        out += source.substr(at + forced.size());
+        return true;
+    }
+    return false;
+}
+
 gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, const char* label,
                             const std::function<gpu::Shader(const gpu::ShaderDesc* prepared)>& make) {
     const auto start = std::chrono::steady_clock::now();
@@ -285,6 +304,12 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
         gpu::ShaderDesc copy = desc;
         std::vector<std::uint8_t> bytes[3];
         shader = make(decode_spirv_stages(copy, bytes) ? &copy : nullptr);  // bytes outlive this call
+    } else if (backend == gpu::Backend::Metal && desc.fragmentFunc.source) {
+        gpu::ShaderDesc copy = desc;
+        std::string fragment;
+        const bool changed = metal_out_of_line(desc.fragmentFunc.source, "fa_vsm_lookup", fragment);
+        if (changed) copy.fragmentFunc.source = fragment.c_str();
+        shader = make(changed ? &copy : nullptr);  // the backend compiles the text during this call
     } else {
         shader = make(nullptr);
     }

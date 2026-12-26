@@ -6998,6 +6998,25 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "bytes a texel, 2048 x 2048 = 16 MB); when they do not fit, the maps shrink, then the least "
                "important is dropped, the same every frame.")
         .range(512, 8192)
+        .enum_field(
+            "shadowMethod", &SceneSettings::shadowMethod, {"cascades", "virtual"},
+            "How the shadows of the lights are stored. cascades (default): shadowCascades maps of the sun and one "
+            "map a face for each lamp, all in one atlas. virtual: the sun's map is made of pages of 128 x 128 texels "
+            "around the camera, only the pages the screen looks at exist, their texel is about the size of a pixel "
+            "near and far, and a page is kept until something in it changes, so a still picture draws no shadow. "
+            "Needs compute shaders (render.supports virtualShadows); elsewhere, and in the captures of probes, the "
+            "cascades are drawn, with one warning. Lamps use the atlas with both values "
+            "(docs/rendering/RENDERING_VIRTUAL_SHADOWS.md).")
+        .field("shadowPageBudget", &SceneSettings::shadowPageBudget,
+               "shadowMethod virtual: the most pages resident at once, 64..3600. 900 (default) = 64 MB; 3600 = "
+               "256 MB. A quality preset may lower it. When the screen asks for more, the shadows get coarser in "
+               "half-level steps, never missing.")
+        .range(64, 3600)
+        .field("shadowPageBias", &SceneSettings::shadowPageBias,
+               "shadowMethod virtual: levels added to the one each pixel asks for, -2..4. 0 (default) = a shadow "
+               "texel no larger than a pixel; 1 = texels twice as wide, a quarter of the pages; -1 = half as wide, "
+               "four times the pages.")
+        .range(-2, 4)
         .field("contactShadows", &SceneSettings::contactShadows,
                "Master switch of the screen-space contact shadows: the lights with Light.contactShadowLength above 0 "
                "march a short ray toward the light through the depth the camera sees and shadow what it runs into, "

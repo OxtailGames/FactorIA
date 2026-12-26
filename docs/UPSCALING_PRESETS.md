@@ -22,6 +22,7 @@ numbers, but it blocks the frame it is called in, from a script's `update` too (
 | `motionBlur` (samples) | off | on (8) | on (16) | no limit (32) |
 | `shadowCascades` | 1 | 2 | 3 | 4 |
 | `shadowAtlasSize` / `shadowTileSize` | 1024 / 512 | 2048 / 1024 | 4096 / 2048 | 8192 / 4096 |
+| `shadowPageBudget` (pages of virtual shadows) | 324 | 576 | 900 | no limit (3600) |
 | `softShadows` (PCSS lights use PCF when off) | off | off | on | on |
 | `localShadows` (point and spot) | off | on | on | on |
 | `contactShadows` | off | off | on | on |

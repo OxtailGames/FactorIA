@@ -44,6 +44,11 @@ Json RenderStats::to_json() const {
              {"views", views},
              {"renderTargets", renderTargets},
              {"shadowCasters", shadowCasters},
+             {"shadowPages", Json{{"resident", shadowPagesResident},
+                                  {"asked", shadowPagesAsked},
+                                  {"drawn", shadowPagesDrawn},
+                                  {"missing", shadowPagesMissing},
+                                  {"bias", std::round(double(shadowPagesBias) * 100.0) / 100.0}}},
              {"lights", lights},
              {"lightsDropped", lightsDropped},
              {"lightsCulled", lightsCulled},
@@ -812,6 +817,7 @@ void Renderer::shutdown() {
         im.skyEnv.release();
         im.probes_release();
         im.hiz_release();
+        im.vsm_release();
         im.release_canvases();
         if (feature_on(player_features(), Feature::RayTracing)) {
             im.rtEffects.release(
@@ -1054,6 +1060,7 @@ void Renderer::begin_frame() {
     // before sokol's frame begins: the copy of the last depth pyramid is queued after the frame that made it (Terrain: the
     // occlusion and the depth pyramid are part of the big-world feature, the slim player has none)
     if (feature_on(player_features(), Feature::Terrain)) impl_->hiz_submit();
+    impl_->vsm_submit();  // the same for the marks of the shadow pages
     if (feature_on(player_features(), Feature::RayTracing))
         impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
@@ -1694,6 +1701,7 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::Normals, "normals", "Normals"},
     {DebugView::Ao, "ao", "Ambient occlusion"},
     {DebugView::Cascades, "cascades", "Shadow cascades"},
+    {DebugView::ShadowPages, "shadowPages", "Shadow pages"},
     {DebugView::Occlusion, "occlusion", "Occlusion culling"},
     {DebugView::MotionVectors, "motionVectors", "Motion vectors"},
     {DebugView::Albedo, "albedo", "Albedo"},
@@ -1914,6 +1922,14 @@ void RendererTestAccess::reset_sprite_fx_warning(Renderer& r) {
 void RendererTestAccess::reset_morph_warnings(Renderer& r) {
     if (r.impl_) r.impl_->warnedMorph = r.impl_->warnedMorphPrev = r.impl_->warnedMorphMaterial = false;
 }
+int RendererTestAccess::set_virtual_shadows_support(Renderer& r, int support) {
+    const int before = r.impl_->vsmSupport;
+    r.impl_->vsmSupport = support;
+    r.impl_->vsmWhy = support < 0 ? "a test says so" : "";
+    r.impl_->warnedVsm = false;
+    return before;
+}
+std::uint64_t RendererTestAccess::kept_rows_written(Renderer& r) { return r.impl_->gpu.kept_rows_written(); }
 bool RendererTestAccess::adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh) {
     if (!r.impl_ || !r.impl_->assets || r.impl_->assets->has_mesh(key)) return false;
     r.impl_->assets->adopt_mesh(key, mesh, {});
@@ -2200,6 +2216,14 @@ render::TextureStreamingStats Renderer::texture_streaming_stats() const {
 }
 
 int Renderer::complete_texture_streaming() { return impl_->assets ? impl_->assets->complete_streaming() : 0; }
+
+bool Renderer::shadow_pages_cut() const {
+    return impl_ && impl_->vsm && impl_->vsm->cut && impl_->vsm->frame == impl_->vsmFrame;
+}
+
+int Renderer::complete_shadow_pages() {
+    return impl_ && initialized() && impl_->vsm ? render::vsm_complete(*impl_->vsm, impl_->gpu) : 0;
+}
 
 void Renderer::set_scale_mode(ScaleMode mode) {
     if (!impl_) return;

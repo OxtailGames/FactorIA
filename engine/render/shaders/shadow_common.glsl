@@ -27,13 +27,26 @@ layout(binding=7) uniform fa_shadows {
     vec4 fa_shadow_rect[4];     // cascade i: its tile in the atlas texture, (umin, vmin, umax, vmax), a texel smaller on every side
     vec4 fa_shadow_info[4];     // cascade i: x = metres per texel, y = metres between its near and far plane
     vec4 fa_shadow_split;       // where each cascade ends: the distance along the camera's forward axis (0 for the cascades not used)
-    vec4 fa_shadow_cfg;         // x = cascades (0 = no shadow this frame), y = blend fraction of a cascade, z = filter (0 pcf, 1 hard, 2 pcss),
+    vec4 fa_shadow_cfg;         // x = cascades or page levels (0 = no shadow this frame), y = blend fraction of a cascade, z = filter (0 pcf, 1 hard, 2 pcss),
                                 // w = tan of the light's angular radius (pcss)
     vec4 fa_shadow_bias;        // x = depth bias in metres (0 = automatic), y = normal bias in metres (0 = automatic), zw = one texel of the atlas in u, v
     vec4 fa_shadow_eye;         // xyz = the camera's position, w = 1 when the cascade debug view is on
     vec4 fa_shadow_fwd;         // xyz = the camera's forward axis, w = where the first cascade starts (distance along it)
-    vec4 fa_shadow_lcfg;        // x = 1 + the first texel of the local lights' shadow region of the light data texture (0 = none)
+    vec4 fa_shadow_lcfg;        // x = 1 + the first texel of the local lights' shadow region of the light data texture (0 = none),
+                                // y = 1 + the first texel of the sun's page table there (virtual shadow maps; 0 = cascades)
+    // The pages of the sun (virtual shadow maps; zeros with cascades): what finds a position's page.
+    vec4 fa_vsm_win[12];        // level i: xy = its window's corner in light metres from the world's origin, zw = that corner's page, wrapped
+    vec4 fa_vsm_ax;             // the light's right axis, w = the depth along the light where the maps start
+    vec4 fa_vsm_ay;             // its up axis, w = one over the depth range
+    vec4 fa_vsm_az;             // its forward axis, w = pages per row of the atlas
+    vec4 fa_vsm_sel;            // how a level is chosen (x, y = a pixel's width is x * depth + y metres, z = bias in levels, w = the coarsest)
+    vec4 fa_vsm_atlas;          // xy = the atlas's size in texels, z = the depth range in metres, w = the first row of the pages
 };
+
+float fa_shadow_rmax = 16.0;  // the widest blur of fa_shadow_filter in texels (a page of a virtual map keeps a guard of 4)
+float fa_shadow_want = 0.0;   // the blur the last pcss asked for, in texels
+int fa_vsm_level = -1;        // the level of the pages the sun was read from (the debug view), and whether this picture
+float fa_vsm_fresh = 0.0;     // drew that page
 
 // A rotation per pixel that no neighbour shares (interleaved gradient noise): the same in every frame, so a still picture never shimmers.
 // It is a function of gl_FragCoord, whose y runs the other way on OpenGL than on Metal and D3D11, so the pattern (not its quality) is
@@ -87,7 +100,8 @@ float fa_shadow_filter(vec2 uv, vec4 rect, float zr, float texel_m, float unit, 
         // A negative k is an area light's emitter size in metres (fa_shadow_local): the penumbra is that size times the distance
         // between the blocker and the receiver over the distance from the light to the blocker, a ratio of the tangent form below.
         float ks = k < 0.0 ? -k / max(zr, 0.1) : k;
-        float search = clamp(ks * reach / texel_m, 3.0, 12.0);
+        float search = clamp(ks * reach / texel_m, min(3.0, fa_shadow_rmax), min(12.0, fa_shadow_rmax));
+        fa_shadow_want = 0.0;
         float sum = 0.0;
         float cnt = 0.0;
         for (int i = 0; i < 16; i++) {
@@ -99,7 +113,8 @@ float fa_shadow_filter(vec2 uv, vec4 rect, float zr, float texel_m, float unit, 
         if (cnt < 0.5) { return 1.0; }
         float mean_d = sum / cnt;
         float penumbra_m = max(zr - mean_d, 0.0) * unit * (k < 0.0 ? -k / max(mean_d, 0.05) : k);
-        radius = clamp(penumbra_m / texel_m, 1.5, 16.0);
+        fa_shadow_want = penumbra_m / texel_m;
+        radius = clamp(fa_shadow_want, 1.5, fa_shadow_rmax);
         dir = vec2(cos(phi), sin(phi));  // the search turned it: the filter starts again from the pixel's rotation
     }
     float lit = 0.0;
@@ -113,8 +128,10 @@ float fa_shadow_filter(vec2 uv, vec4 rect, float zr, float texel_m, float unit, 
     return lit / float(taps);
 }
 
-// The light that reaches a position from cascade ci: 1 lit, 0 in shadow; -1 when the position is outside the cascade's map.
-float fa_shadow_cascade(int ci, vec3 world, vec3 n, vec3 l) {
+// Where a receiver lands in one map of the sun, a cascade or a page: what fa_shadow_filter needs. `z` is (the receiver's depth with
+// the bias taken off, metres per texel, metres of the depth range, how much deeper the surface gets per texel to the side).
+// Cascade ci: false when the position is outside its map.
+bool fa_shadow_cascade_at(int ci, vec3 world, vec3 n, vec3 l, out vec2 uv, out vec4 rect, out vec4 z) {
     vec4 info = fa_shadow_info[ci];
     float texel_m = info.x;
     float range = max(info.y, 1e-3);
@@ -124,13 +141,82 @@ float fa_shadow_cascade(int ci, vec3 world, vec3 n, vec3 l) {
     // The normal offset moves the position off the surface by what a texel of the map can be wrong by; the depth bias covers the rest.
     float nbias = fa_shadow_bias.y > 0.0 ? fa_shadow_bias.y : 1.5 * texel_m;
     vec3 p = (fa_shadow_mat[ci] * vec4(world + n * (nbias * sin_t), 1.0)).xyz;
-    vec4 rect = fa_shadow_rect[ci];
-    if (p.x < rect.x || p.x > rect.z || p.y < rect.y || p.y > rect.w || p.z > 1.0) { return -1.0; }
+    rect = fa_shadow_rect[ci];
+    uv = p.xy;
+    z = vec4(0.0);
+    if (p.x < rect.x || p.x > rect.z || p.y < rect.y || p.y > rect.w || p.z > 1.0) { return false; }
     float bias_m = (fa_shadow_bias.x > 0.0 ? fa_shadow_bias.x : 1.5 * texel_m) * (1.0 + 0.5 * slope);
-    float zr = p.z - bias_m / range;
-    float plane = texel_m * min(slope, 3.0) * 0.5 / range;  // how much deeper the surface gets per texel to the side of the centre
-    return fa_shadow_filter(p.xy, rect, zr, texel_m, range, range * 0.25, plane, vec3(0.0), int(fa_shadow_cfg.z + 0.5),
-                            fa_shadow_cfg.w);
+    z = vec4(p.z - bias_m / range, texel_m, range, texel_m * min(slope, 3.0) * 0.5 / range);
+    return true;
+}
+
+// ---- virtual shadow maps of the sun ----
+// The map is a clipmap of pages (renderer_vsm.cpp, shadow_pages.h): 12 levels of 64 x 64 pages of 128 texels, level 0 with
+// pages of 0.125 m and each twice as wide as the one before. The levels' windows, the light's axes, the choice of a level
+// and the atlas are in the block above (fa_vsm_*). The table follows the light data, one row of 1024 texels per level:
+// per page the drawn page of that place at that level or else at the nearest coarser one (slot + 1 + its level * 16384;
+// 0 = none; + 16384 * 16 in the debug view when this picture drew it). vsm.glsl chooses the levels it marks in the same way.
+vec4 fa_vsm_texel(int i) { return fa_light_texel(int(fa_shadow_lcfg.y + 0.5) - 1 + i); }
+
+// The table's entry of one place of a level's window.
+float fa_vsm_entry(int level, int entry) {
+    vec4 e = fa_vsm_texel(1024 * level + (entry >> 2));
+    int c = entry & 3;
+    return c == 0 ? e.x : (c == 1 ? e.y : (c == 2 ? e.z : e.w));
+}
+
+// The corner (xy) and the side (z) of the page of level `got` that holds the page `page` of the finer `level`: the two
+// corners are whole numbers of pages of `level` apart.
+vec4 fa_vsm_ancestor(int level, int got, vec2 page) {
+    vec4 win = fa_vsm_win[level];
+    vec4 up = fa_vsm_win[got];
+    float page_m = 0.125 * exp2(float(level));
+    float wider = exp2(float(got - level));
+    vec2 held = floor((page + floor((win.xy - up.xy) / page_m + vec2(0.5))) / wider);
+    return vec4(up.xy + held * (page_m * wider), page_m * wider, 0.0);
+}
+
+// The drawn page that holds a place of the light's plane, of `level` or else of the nearest coarser one (the table's entry
+// names it: write_page_table), so one read finds what is there. xy = the page's corner on the plane, z = its side in
+// metres, w = the entry (slot + 1, its level << 14, and 1 << 18 in the debug view when this picture drew it), or -2 when the
+// window of `level` does not hold the place, -1 when nothing is drawn there at this level or a coarser one.
+vec4 fa_vsm_page_at(int level, vec2 at) {
+    vec4 win = fa_vsm_win[level];
+    float page_m = 0.125 * exp2(float(level));
+    vec2 page = floor((at - win.xy) / page_m);
+    if (page.x < 0.0 || page.y < 0.0 || page.x >= 64.0 || page.y >= 64.0) { return vec4(0.0, 0.0, 1.0, -2.0); }
+    ivec2 w = (ivec2(win.zw + vec2(0.5)) + ivec2(page)) & ivec2(63);
+    float stored = fa_vsm_entry(level, w.y * 64 + w.x);
+    if (stored < 0.5) { return vec4(0.0, 0.0, 1.0, -1.0); }
+    int got = (int(stored + 0.5) >> 14) & 15;
+    if (got != level) { return vec4(fa_vsm_ancestor(level, got, page).xyz, stored); }
+    return vec4(win.xy + page * page_m, page_m, stored);
+}
+
+// What the filter reads of the page fa_vsm_page_at found, for a = (the position on the light's plane, the normal on it) and
+// b = (the position's depth along the light, the normal's, the sine and the slope of the light on the surface), which are
+// computed once per pixel. Returns the level of the page. Metal keeps it a call (metal_out_of_line, shader_cache.h).
+int fa_vsm_lookup(vec4 found, vec4 a, vec4 b, out vec2 uv, out vec4 rect, out vec4 z) {
+    int bits = int(found.w + 0.5);
+    float page_m = found.z;
+    int slot = (bits & 16383) - 1;
+    int per_row = int(fa_vsm_az.w + 0.5);
+    float texel_m = page_m / 128.0;  // the bias and the normal offset follow the texel that is read
+    float nbias = fa_shadow_bias.y > 0.0 ? fa_shadow_bias.y : 1.5 * texel_m;
+    float off = nbias * b.z;
+    // The offset position in the page of the surface: it can leave it by the guard's width, never more.
+    vec2 local = (a.xy + a.zw * off - found.xy) / page_m;
+    local = clamp(local * 128.0, vec2(-4.0), vec2(132.0));
+    vec2 origin = vec2(float(slot - (slot / per_row) * per_row), float(slot / per_row)) * 136.0 +
+                  vec2(4.0, 4.0 + fa_vsm_atlas.w);
+    uv = (origin + local) / fa_vsm_atlas.xy;
+    rect = vec4((origin - vec2(3.5)) / fa_vsm_atlas.xy, (origin + vec2(131.5)) / fa_vsm_atlas.xy);
+    float range = max(fa_vsm_atlas.z, 1e-3);
+    float bias_m = (fa_shadow_bias.x > 0.0 ? fa_shadow_bias.x : 1.5 * texel_m) * (1.0 + 0.5 * b.w);
+    float zr = clamp((b.x + b.y * off - fa_vsm_ax.w) * fa_vsm_ay.w, 0.0, 1.0) - bias_m / range;
+    z = vec4(zr, texel_m, range, texel_m * min(b.w, 3.0) * 0.5 / range);
+    fa_vsm_fresh = float(bits >> 18);
+    return (bits >> 14) & 15;
 }
 
 // The light that reaches a world position from the shadow of the point or spot light li of the light table (1 lit, 0 in shadow); n the
@@ -188,55 +274,147 @@ float fa_shadow_local(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
     return mix(1.0, s, fade);
 }
 
-// The fraction of light that reaches a world position (1 = lit) from the directional light's cascaded shadow, n the geometric normal,
-// l the direction to the light. 1 when the MeshRenderer does not receive shadows, past the last cascade, and while no shadow is drawn.
+// The fraction of light that reaches a world position (1 = lit) from the directional light's shadow, n the geometric normal, l the
+// direction to the light. 1 when the MeshRenderer does not receive shadows, past the shadow's end, and while no shadow is drawn.
+// Cascades: the first that holds the position, blended near its end into the next one (the last fades out into light). Pages: the
+// level whose texels match the pixel's width, or the first coarser one that has a page there (the coarsest is always drawn),
+// blended near the change of level and faded out at the shadow distance; a pcss blur wider than a page's guard is read from two
+// levels coarser. `m` below is a cascade or a level.
 float fa_shadow_sun(vec3 world, vec3 n, vec3 l) {
     if (fa_pbr.z < 0.5) { return 1.0; }
     int count = int(fa_shadow_cfg.x + 0.5);
     if (count < 1) { return 1.0; }
+    bool paged = fa_shadow_lcfg.y > 0.5;
     float d = dot(world - fa_shadow_eye.xyz, fa_shadow_fwd.xyz);
-    if (d > fa_shadow_split_at(count - 1)) { return 1.0; }
-    int ci = 0;
-    if (count > 1 && d > fa_shadow_split.x) { ci = 1; }
-    if (count > 2 && d > fa_shadow_split.y) { ci = 2; }
-    if (count > 3 && d > fa_shadow_split.z) { ci = 3; }
-    // One loop over the cascades: the first that holds the position (a cascade that does not gives a negative value), then, near its
-    // end, the next one to blend into (the last fades out into light), so the seam does not show. One fa_shadow_cascade call with a
-    // bound read from the uniforms: D3D's compiler inlines each call and unrolls a loop of a constant count, which made it compile
-    // the shadow filter five times over.
+    if (d > (paged ? fa_shadow_split.x : fa_shadow_split_at(count - 1))) { return 1.0; }
     float blend = fa_shadow_cfg.y;
+    int mode = int(fa_shadow_cfg.z + 0.5);
+    float t = 0.0;
+    int m = 0;       // the map that is read next,
+    int end = 0;     // the first one that does not exist
+    int tries = 0;   // and the most the loop reads
+    int own = 0;     // pages: the level of the pixel
+    bool wide = false;
+    if (paged) {
+        vec4 sel = fa_vsm_sel;
+        int coarsest = int(sel.w + 0.5);
+        float lod = log2(max((sel.x * d + sel.y) * 1024.0, 1e-6)) + sel.z;  // 1024: texels per metre of level 0
+        own = clamp(int(floor(lod)), 0, coarsest);
+        if (blend > 0.0 && lod > 0.0 && own < coarsest) { t = clamp((fract(lod) - (1.0 - blend)) / blend, 0.0, 1.0); }
+        wide = mode == 2 && own < coarsest;
+        m = wide ? min(own + 2, coarsest) : own;
+        end = coarsest + 1;
+        tries = coarsest + 3;
+        fa_shadow_rmax = 3.5;
+    } else {
+        if (count > 1 && d > fa_shadow_split.x) { m = 1; }
+        if (count > 2 && d > fa_shadow_split.y) { m = 2; }
+        if (count > 3 && d > fa_shadow_split.z) { m = 3; }
+        end = min(count, 4);
+        tries = end;
+    }
     float s = -1.0;
     float s2 = -1.0;
-    float t = 0.0;
-    int last = min(count, 4);
-    for (int c = ci; c < last; c++) {
-        float v = fa_shadow_cascade(c, world, n, l);
+    int found = -1;
+    float found_fresh = 0.0;
+    vec4 pa = vec4(0.0);  // pages: what fa_vsm_page_at takes, the same at every level
+    vec4 pb = vec4(0.0);
+    if (paged) {
+        pa = vec4(dot(world, fa_vsm_ax.xyz), dot(world, fa_vsm_ay.xyz), dot(n, fa_vsm_ax.xyz), dot(n, fa_vsm_ay.xyz));
+        float nl = clamp(dot(n, l), 0.0, 1.0);
+        float sin_t = sqrt(1.0 - nl * nl);
+        pb = vec4(dot(world, fa_vsm_az.xyz), dot(n, fa_vsm_az.xyz), sin_t, min(sin_t / max(nl, 0.2), 4.0));
+    }
+    // One loop with a bound read from the data and ONE call of fa_shadow_filter for both kinds of map: D3D's compiler inlines each
+    // call and unrolls a loop of a constant count, so a second call would compile the filter once more.
+    for (int i = 0; i < tries; i++) {
+        if (m >= end) { break; }
+        vec2 uv = vec2(0.0);
+        vec4 rect = vec4(0.0);
+        vec4 z = vec4(0.0);
+        bool has = false;
+        bool none = false;  // pages: nothing is drawn here at this level or a coarser one
+        if (paged) {
+            vec4 held = fa_vsm_page_at(m, pa.xy);
+            has = held.w >= 0.0;
+            none = held.w > -1.5 && !has;
+            if (has) { m = fa_vsm_lookup(held, pa, pb, uv, rect, z); }
+        } else {
+            has = fa_shadow_cascade_at(m, world, n, l, uv, rect, z);
+        }
+        float v = -1.0;
+        if (has) { v = fa_shadow_filter(uv, rect, z.x, z.y, z.z, z.z * 0.25, z.w, vec3(0.0), mode, fa_shadow_cfg.w); }
+        if (wide) {
+            wide = false;
+            bool soft = v >= 0.0 && v < 1.0 && fa_shadow_want * exp2(float(m - own)) > 3.5;
+            if (!soft) {
+                m = own;
+                continue;
+            }
+            s = v;
+            found = m;
+            found_fresh = fa_vsm_fresh;
+            t = 0.0;
+            break;
+        }
         if (s >= 0.0) {
             s2 = v;
             break;
         }
-        if (v < 0.0) { continue; }
+        if (v < 0.0) {
+            m = none ? end : m + 1;
+            continue;
+        }
         s = v;
-        ci = c;
-        if (blend > 0.0) {
-            float start = ci > 0 ? fa_shadow_split_at(ci - 1) : fa_shadow_fwd.w;
-            float band = blend * max(fa_shadow_split_at(ci) - start, 1e-4);
-            t = clamp((d - (fa_shadow_split_at(ci) - band)) / band, 0.0, 1.0);
+        found = m;
+        if (paged) {
+            found_fresh = fa_vsm_fresh;
+            if (m != own) { t = 0.0; }
+        } else if (blend > 0.0) {
+            float start = m > 0 ? fa_shadow_split_at(m - 1) : fa_shadow_fwd.w;
+            float band = blend * max(fa_shadow_split_at(m) - start, 1e-4);
+            t = clamp((d - (fa_shadow_split_at(m) - band)) / band, 0.0, 1.0);
         }
         if (t <= 0.0) { break; }
+        m++;
+    }
+    fa_shadow_rmax = 16.0;
+    if (paged) {
+        fa_vsm_level = found;
+        fa_vsm_fresh = found_fresh;
     }
     if (s < 0.0) { return 1.0; }
+    if (paged) {
+        if (s2 >= 0.0) { s = mix(s, s2, t); }
+        float reach = fa_shadow_split.x;
+        float band = max(blend, 0.02) * reach;
+        return mix(s, 1.0, clamp((d - (reach - band)) / band, 0.0, 1.0));
+    }
     if (t > 0.0) {
-        float b = ci + 1 < count ? (s2 < 0.0 ? s : s2) : 1.0;
-        s = mix(s, b, t);
+        float next = found + 1 < count ? (s2 < 0.0 ? s : s2) : 1.0;
+        s = mix(s, next, t);
     }
     return s;
 }
 
 // The cascade debug view (render.debug_view cascades): the colour tinted by the cascade the position falls in (red, green, blue,
-// yellow; grey past the last). Unchanged while the view is off.
+// yellow; grey past the last). With virtual shadow maps (render.debug_view shadowPages) the level of the page that was
+// read, six colours that repeat, pale when this picture drew the page. Unchanged while the view is off.
 vec3 fa_shadow_debug(vec3 color, vec3 world) {
     if (fa_shadow_eye.w < 0.5) { return color; }
+    if (fa_shadow_lcfg.y > 0.5) {
+        vec3 paint = vec3(0.35);
+        if (fa_vsm_level >= 0) {
+            int h = fa_vsm_level - (fa_vsm_level / 6) * 6;
+            paint = h == 0 ? vec3(1.0, 0.15, 0.1)
+                           : (h == 1 ? vec3(0.1, 0.9, 0.2)
+                                     : (h == 2 ? vec3(0.15, 0.3, 1.0)
+                                               : (h == 3 ? vec3(1.0, 0.9, 0.1)
+                                                         : (h == 4 ? vec3(0.9, 0.2, 0.9) : vec3(0.1, 0.9, 0.9)))));
+            paint = mix(paint, vec3(1.0), 0.7 * fa_vsm_fresh);
+        }
+        return mix(color, paint, 0.55);
+    }
     int count = int(fa_shadow_cfg.x + 0.5);
     float d = dot(world - fa_shadow_eye.xyz, fa_shadow_fwd.xyz);
     vec3 tint = vec3(0.35);

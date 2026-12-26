@@ -455,6 +455,7 @@ void Gpu::shutdown() {
     }
     lightImages_.clear();
     lightImagesUsed_ = 0;
+    release_kept_light_images();
     for (auto& l : paletteImages_) {
         if (l.view.id) device_->destroy_view(l.view);
         if (l.image.id) device_->destroy_image(l.image);
@@ -1927,6 +1928,89 @@ Gpu::LightImage Gpu::write_light_image(int rows, const float* texels) {
     begin_transient_writes();
     if (lightImagesUsed_ >= lightImages_.size()) lightImages_.emplace_back();
     return fill_light_image(lightImages_[lightImagesUsed_++], rows, texels);
+}
+
+Gpu::LightImage Gpu::write_kept_light_image(int rows, const float* texels) {
+    begin_transient_writes();
+    if (keptImagesUsed_ >= keptImages_.size()) keptImages_.emplace_back();
+    KeptImg& k = keptImages_[keptImagesUsed_++];
+    const std::size_t row = std::size_t(kLightTextureWidth) * 4;  // floats
+    const std::size_t rowBytes = row * sizeof(float);
+    // An image with more rows than asked for serves: the shader reads by index and never past what was written.
+    const bool made = !k.img.image.id || k.img.rows < rows;
+    if (made) {
+        if (k.img.view.id) device_->destroy_view(k.img.view);
+        if (k.img.image.id) device_->destroy_image(k.img.image);
+        if (k.stage.id) device_->destroy_buffer(k.stage);
+        gpu::ImageDesc d{};
+        d.usage.copyDst = true;
+        d.width = kLightTextureWidth;
+        d.height = rows;
+        d.pixelFormat = gpu::PixelFormat::Rgba32F;
+        d.label = "light-data-kept";
+        k.img.image = device_->make_image(d);
+        gpu::ViewDesc vd{};
+        vd.texture.image = k.img.image;
+        vd.label = "light-data-kept";
+        k.img.view = device_->make_view(vd);
+        k.img.rows = rows;
+        gpu::BufferDesc bd{};
+        bd.size = std::size_t(rows) * rowBytes;
+        bd.usage.stagingBuffer = true;
+        bd.usage.writeTransient = true;
+        bd.usage.copySrc = true;
+        bd.label = "light-data-kept-staging";
+        k.stage = device_->make_buffer(bd);
+        k.holds.assign(std::size_t(rows) * row, 0.0f);
+    }
+    // The runs of rows that differ, packed one after another for the upload.
+    keptRuns_.clear();
+    imageScratch_.clear();
+    for (int y = 0; y < rows; ++y) {
+        const float* from = texels + std::size_t(y) * row;
+        float* held = k.holds.data() + std::size_t(y) * row;
+        if (!made && std::memcmp(held, from, rowBytes) == 0) continue;
+        std::memcpy(held, from, rowBytes);
+        imageScratch_.insert(imageScratch_.end(), from, from + row);
+        if (!keptRuns_.empty() && keptRuns_.back().first + keptRuns_.back().second == y)
+            ++keptRuns_.back().second;
+        else
+            keptRuns_.emplace_back(y, 1);
+    }
+    if (!keptRuns_.empty()) {
+        gpu::BufferWrite w;
+        w.data = {imageScratch_.data(), imageScratch_.size() * sizeof(float)};
+        w.buffer = k.stage;
+        list_->write_buffer(w);
+        std::size_t offset = 0;
+        for (const auto& [first, count] : keptRuns_) {
+            gpu::BufferImageCopy c;
+            c.src = k.stage;
+            c.srcOffset = offset;
+            c.bytesPerRow = int(rowBytes);
+            c.bytesPerSlice = int(rowBytes) * count;
+            c.dst.image = k.img.image;
+            c.dst.y = first;
+            c.size.width = kLightTextureWidth;
+            c.size.height = count;
+            c.size.numSlices = 1;
+            list_->copy_buffer_to_image(c);
+            offset += std::size_t(count) * rowBytes;
+            keptRowsWritten_ += std::uint64_t(count);
+        }
+        note_work();
+    }
+    return {k.img.image, k.img.view};
+}
+
+void Gpu::release_kept_light_images() {
+    for (KeptImg& k : keptImages_) {
+        if (k.img.view.id) device_->destroy_view(k.img.view);
+        if (k.img.image.id) device_->destroy_image(k.img.image);
+        if (k.stage.id) device_->destroy_buffer(k.stage);
+    }
+    keptImages_.clear();
+    keptImagesUsed_ = 0;
 }
 
 Gpu::LightImage Gpu::write_palette_image(int rows, const float* texels) {

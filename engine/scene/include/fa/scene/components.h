@@ -2909,6 +2909,9 @@ enum class SkyModel : std::int32_t { Gradient, Physical };
 // docs/rendering/RENDERING_DECALS_FOG.md, "Volumetric fog and light shafts").
 enum class VolumetricQuality : std::int32_t { Low, Medium, High };
 
+// SceneSettings.shadowMethod: how the shadows of the 3D lights are stored (docs/rendering/RENDERING_VIRTUAL_SHADOWS.md).
+enum class ShadowMethod : std::int32_t { Cascades, Virtual };
+
 // SceneSettings.occlusionMode: which occlusion culling the 3D cameras use (M75.2, docs/BIG_WORLDS.md, "Occlusion"). Cpu = the Occluder
 // entities rasterised on the CPU (the default); Gpu = a hierarchical depth image of the last frame, read back with one frame of latency
 // (needs compute shaders; a backend without them uses Cpu, with one warning); Auto = Gpu where the backend has compute shaders, else Cpu.
@@ -2940,11 +2943,14 @@ struct SceneSettings {
     float shadowCascadeBlend = 0.1f;      // M73.2: fraction of a cascade over which it blends into the next
     float shadowDistance = 0.0f;          // M73.2: how far from the camera shadows are drawn; 0 = the engine's own fit
     std::int32_t shadowAtlasSize = 4096;  // M73.2: texels per side of the shadow atlas
-    bool contactShadows = false;          // M73.2: screen-space contact shadows
-    std::string environmentMap;           // M73.3: HDR image of the surroundings ("" = the sky material or gradient)
-    float environmentIntensity = 1.0f;    // M73.3
-    float environmentRotation = 0.0f;     // M73.3: degrees around the up axis
-    bool environmentBackground = true;    // M73.3: the environment map is also the background (no sky material set)
+    ShadowMethod shadowMethod = ShadowMethod::Cascades;  // M127: cascades and atlas, or virtual shadow maps (pages)
+    std::int32_t shadowPageBudget = 900;                 // M127: physical pages of the virtual shadow maps
+    float shadowPageBias = 0.0f;                         // M127: levels coarser (+) or finer (-) than a pixel asks for
+    bool contactShadows = false;                         // M73.2: screen-space contact shadows
+    std::string environmentMap;              // M73.3: HDR image of the surroundings ("" = the sky material or gradient)
+    float environmentIntensity = 1.0f;       // M73.3
+    float environmentRotation = 0.0f;        // M73.3: degrees around the up axis
+    bool environmentBackground = true;       // M73.3: the environment map is also the background (no sky material set)
     SkyModel skyModel = SkyModel::Gradient;  // M73.3: gradient (the colours above) or physical (sun and atmosphere)
     std::string
         lightmaps;  // M73.4: the lightmap manifest of the scene (*.lightmap.json, written by lightmap.bake); "" = none

@@ -101,6 +101,7 @@ enum class DebugView : std::uint8_t {
     Normals,
     Ao,
     Cascades,
+    ShadowPages,  // virtual shadow maps: each level its colour, the pages drawn by this picture bright
     Occlusion,
     MotionVectors,
     Albedo,
@@ -278,7 +279,12 @@ struct RenderStats {
     int triangles =
         0;  // triangles of the main pass draw calls, per pass drawn: a part a full-shader material draws in 3 passes counts 3 times
     int shadowCasters =
-        0;          // MeshRenderer entities drawn into the shadow map (castShadows, inside the shadow light's volume)
+        0;  // MeshRenderer entities drawn into the shadow map (castShadows, inside the shadow light's volume)
+    // Virtual shadow maps (SceneSettings.shadowMethod "virtual"), all zero without them: the pages that hold a picture, the
+    // ones this frame's cameras asked for, the ones it drew and the ones asked for that are not drawn yet; the levels the
+    // budget has pushed the shadows coarser by.
+    int shadowPagesResident = 0, shadowPagesAsked = 0, shadowPagesDrawn = 0, shadowPagesMissing = 0;
+    float shadowPagesBias = 0.0f;
     int views = 0;  // CameraViews drawn this frame (each one renders its camera into an image first)
     int renderTargets =
         0;  // cameras with Camera.renderTarget drawn into their texture this frame (before the cameras that show them)
@@ -821,6 +827,12 @@ public:
     // For a picture that is asked for (a screenshot, a capture): every texture the draws since the last frame began
     // asked for is loaded whole now. Returns how many changed; above 0, draw again. 0 with streaming off.
     int complete_texture_streaming();
+    // Virtual shadow maps: waits for what the last picture asked for and returns how many of those pages are not drawn yet.
+    // Above 0 the next picture draws them all: a screenshot draws again until it returns 0 (a normal frame never waits).
+    int complete_shadow_pages();
+    // Whether the frame drawn last had a camera with nothing to go by for its shadow pages (the first one of a scene or of a
+    // camera): the picture is worth drawing again before it is shown (complete_shadow_pages).
+    bool shadow_pages_cut() const;
     void end_frame();
     // Windowed: blit the game target into the swapchain with the scale mode.
     void present(const GfxSwapchain& swapchain, int framebufferWidth, int framebufferHeight, ScaleMode mode);

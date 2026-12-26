@@ -58,6 +58,7 @@
 #include "renderer_fog.h"
 #include "renderer_underwater.h"
 #include "renderer_volumetric.h"
+#include "renderer_vsm.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
 #include "screen_text.h"
@@ -1000,6 +1001,26 @@ struct Renderer::Impl {
     // The "gpu" object of Renderer::occlusion_report: what the depth pyramid did in the last frame; `level` of the pyramid is saved to
     // `savePath` (a .png) when one is given.
     Json hiz_report(std::string_view savePath, int level);
+    // The virtual shadow maps of the sun (SceneSettings.shadowMethod "virtual"; renderer_vsm.cpp). Null until a scene asks.
+    std::unique_ptr<render::VsmState> vsm;
+    int vsmSupport = 0;
+    // 0 not asked, 1 the GPU can, -1 it cannot (vsmSupport); the frames of the shadow pages: every frame, a capture's too.
+    std::uint64_t vsmFrame = 0;
+    std::string vsmWhy;
+    bool warnedVsm = false, warnedVsmViews = false;
+    // Whether this job's sun takes pages: the scene asks, the job draws the game's picture and the GPU can (else one warning).
+    bool vsm_wanted(DrawContext& ctx);
+    // Asks for the pages of the blended receivers and the volumetric fog of a paged job (they are in no prepass).
+    void vsm_receiver_pages(DrawContext& ctx);
+    // The atlas of a paged job, its draws and the copies (the "shadow-pages" pass of the graph).
+    void vsm_pages_pass(DrawContext& ctx);
+    // Frame start: the marks of the frame before.
+    void vsm_submit();
+    void vsm_release();
+    // One instanced run of casters into a shadow view (a cascade, a tile of a local light, a rectangle of pages).
+    void draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mesh_fa_mesh_vs_params_t& u,
+                         const std::vector<MeshItem>& items, const render::MeshBatch& batch, std::uint32_t first,
+                         std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf);
     // The light atlas (light_atlas.h; view 25): the LTC tables, the cookies and the IES profiles, made at the first light that needs them.
     LightAtlas lightAtlas;
     // M73.5b, the projected decals (renderer_decals.cpp). A Decal of the view: its world matrix and the component (valid until the
@@ -1480,7 +1501,7 @@ struct Renderer::Impl {
     bool graphFromCapture = false;  // the graph holds the last capture_world's frame, not the last render()'s
     std::unordered_map<std::uint64_t, JobImage> jobImages;
     // The targets the jobs of the frame share, one resource each (imported when the first job that uses it is declared).
-    ResourceId sharedGame, sharedLight, sharedShadow, sharedEnv, sharedSkyLut, sharedCookie;
+    ResourceId sharedGame, sharedLight, sharedShadow, sharedShadowPages, sharedEnv, sharedSkyLut, sharedCookie;
     // The physical sky (SceneSettings.skyModel): its tables are drawn by the first job of a frame that shows the sky
     // ("sky-view" pass); the later jobs read them.
     std::uint64_t skyLutFrame = ~std::uint64_t(0);

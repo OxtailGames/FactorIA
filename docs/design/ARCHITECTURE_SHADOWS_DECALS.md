@@ -187,3 +187,50 @@ CPU: `engine/render/src/local_shadows.{h,cpp}` (no GPU; `tests/local_shadows_tes
   same template); the v flip is the `isGl` branch of `local_sample_matrix` (the matrix of both conventions is checked on the CPU in
   `local_shadows_tests.cpp`; the renderer goldens run the backend of the host: Metal on a Mac, D3D11 or llvmpipe on CI).
 
+
+## Virtual shadow maps (M127)
+
+`SceneSettings.shadowMethod "virtual"`, the sun only; point and spot lights keep their tiles. User page:
+`docs/rendering/RENDERING_VIRTUAL_SHADOWS.md`. Code: `engine/render/src/shadow_pages.{h,cpp}` (no GPU: levels, keys, the
+toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shadow_pages_tests.cpp`), `renderer_vsm.{h,cpp}`
+(the passes), `shaders/vsm.glsl` and `fa_shadow_sun` / `fa_vsm_page_at` / `fa_vsm_lookup` in `shaders/shadow_common.glsl`; `tests/shadow_pages_render_tests.cpp`.
+
+- **Grid.** 12 levels of 64 x 64 pages of 128 texels; a page of level L is `0.125 * 2^L` m wide. The grid is fixed in absolute
+  light space (origin + local, in double) from an anchor that moves only when the light turns, so camera steps and
+  floating-origin shifts keep the pages. The window of a level wraps (toroidal).
+- **Frame.** `vsm_plan` (before the draws) takes the marks that have arrived, asks the pool for those pages plus the coarsest
+  level around the camera (those first, keeping back slots for the other live cameras' coarsest pages), and `vsm_casters` compares every caster's box and signature with the last frame's (mesh, matrix,
+  material generation, parameters, skin palettes, morph weights, terrain contents); what changed dirties the pages under its old
+  and new box. Dirty pages of a level are merged into rectangles of at most 7 x 7, drawn into a 1824 x 1824 scratch target and
+  copied with their 4-texel borders into the slots of one R32F atlas, which takes the shadow atlas's slot (view 1). After the
+  depth prepass a compute pass marks one bit per page that a visible pixel needs; the buffer is read back without waiting
+  (headless and exact pictures wait).
+- **What is in no prepass.** Before the casters are compared, `vsm_receivers` asks on the CPU for the pages of the blended
+  meshes that receive (their boxes, clipped to the view, level by level over the depths that read it: `slab_pages`) and, with
+  volumetric fog, of one level for the whole march (at most 96 pages, else a coarser level); the march reads that level.
+  They come after the marked pages and take only the room left.
+- **Table.** 12 rows of 1024 texels appended to the light data texture, one row a level; the levels' windows, the light's axes
+  and the choice of level are in `fa_shadows`. `fa_shadow_lcfg.y` is 1 + the table's first texel (0 = cascades). A page
+  that is not drawn yet holds the entry of its nearest drawn coarser one, so a look-up is one read.
+- **Exact pictures.** `Renderer::complete_shadow_pages` waits for the marks and says how many asked pages are missing;
+  `game.screenshot` and `camera.capture` draw again (at most 4 rounds). Probe captures take cascades: a face must not depend on
+  what was asked for before it. A window draws a frame again when `Renderer::shadow_pages_cut` says a camera had nothing to
+  go by, after a load or a change of scene (`Engine::Impl::draw`); a turn or a jump holds no frame up.
+- **Per camera.** `ShadowPageKey.view` is the camera's id: each camera's casters come from its own gather (mask, levels of
+  detail), so its pages, its dirty boxes, its depth range and its table hold only its own. A camera that has not drawn for
+  `kVsmViewLife` frames takes its pages with it.
+- **Order.** `build_page_rects` serves the coarsest levels, then the pages with no picture, then the longest since drawn.
+- **Turned light.** The absolute grid turns with the light, so every page is lost (`lose_all`): an old picture cannot be read
+  through the new basis. Keeping it would need the old basis per page in the shader.
+- **Limits.** 8 cameras, 196 pages a normal frame, an atlas of at most 512 MB; past them the job takes cascades and warns once.
+- **Upload.** The table is appended to the light data texture; a paged job's texture is kept between frames
+  (`Gpu::write_kept_light_image`, one image per job) and only the rows that differ are copied into it.
+
+- **One filter call, and a real call on Metal.** `fa_shadow_sun` reads cascades and pages in one loop with one
+  `fa_shadow_filter` call (D3D inlines every call). SPIRV-Cross forces every function into `main0`, and Apple's GPU compiler
+  then stops while it emits some lit programs that hold both paths (`METAL_CREATE_RPS_FAILED`, an interrupted connection to
+  the compiler service), so `make_shader_via` keeps what is read of a found page, `fa_vsm_lookup`, out of line in the Metal text
+  (`metal_out_of_line`, `shader_cache.h`; custom materials go through it too). The cascades stay inlined, so a scene without
+  pages costs what it did (keeping all of `fa_shadow_sun` out of line cost it over 2 ms a frame here). A change that renames
+  `fa_vsm_lookup` must keep the name there.
+
