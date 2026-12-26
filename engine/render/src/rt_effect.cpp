@@ -197,6 +197,7 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         l.binding.spirvSet = 0;
         l.binding.spirvBinding = 8;
     }
+    if (spec.usesSurfaces) RtSurfaces::declare(d, backend, RtEffectBindings::kViewGeometry, RtEffectBindings::kViewSurfaces);
     if (rt_effect_needs_sampler(backend)) {
         // Sokol (Metal) wants every texture view paired with a sampler slot even when the kernel reads the texel with `read`: the nearest one.
         d.samplers[RtEffectBindings::kSampler].stage = ShaderStage::Compute;
@@ -212,6 +213,20 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         }
     }
     return d;
+}
+
+bool rt_surface_kernels_ready(gpu::Backend backend, std::string* why) {
+    for (const rt_kernels::RtKernel& k : rt_kernels::all_rt_kernels()) {
+        if (!k.name.ends_with("_full")) continue;
+        const bool code = backend == gpu::Backend::D3d12    ? !k.dxil.empty()
+                          : backend == gpu::Backend::Vulkan ? !k.spirv.empty()
+                                                            : !k.msl.empty();
+        if (!code) {
+            if (why) *why = "the kernel " + std::string(k.name) + " has no code for this graphics backend";
+            return false;
+        }
+    }
+    return true;
 }
 
 bool rt_effect_needs_sampler(gpu::Backend backend) {
@@ -318,7 +333,24 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         return result;
     }
     gpu::Device& device = gpu.device();
-    Kernel* kn = kernel_for(gpu, *kernel, *spec, &result.why);
+    // With the scene's surfaces on, a kernel that has a `_full` twin runs as it: the same kernel, which reads the surfaces
+    // and textures at its hits. A twin this backend cannot run leaves the flat one.
+    Kernel* kn = nullptr;
+    RtEffectKernelSpec fullSpec;
+    if (req.scene->surfaces().readable()) {
+        if (const rt_kernels::RtKernel* twin = rt_kernels::find_rt_kernel(req.kernel + "_full")) {
+            fullSpec = *spec;
+            fullSpec.usesRecords = true;
+            fullSpec.usesSurfaces = true;
+            std::string refused;
+            kn = kernel_for(gpu, *twin, fullSpec, &refused);
+            if (kn)
+                spec = &fullSpec;
+            else if (warned_.insert(std::string(twin->name)).second)
+                FA_WARN("render", "Ray tracing: {}; its hits have the flat colour of their materials.", refused);
+        }
+    }
+    if (!kn) kn = kernel_for(gpu, *kernel, *spec, &result.why);
     if (!kn) return result;
     kn->lastUsed = req.frameSerial;
 
@@ -417,7 +449,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
                usesTlas = spec->usesTlas, usesAux = spec->usesAux, usesLocal = spec->usesLocal;
     const RtHitParams hit = req.hit;
     const RtLightParams lights = req.lights;
-    const bool usesLights = spec->usesLights, usesAtlas = spec->usesAtlas;
+    const bool usesLights = spec->usesLights, usesAtlas = spec->usesAtlas, usesSurfaces = spec->usesSurfaces;
     const RtGiPixelTail giTail = req.giTail;
     const std::function<gpu::View()> atlasView = req.atlas;
     const std::function<RtPrepare(RtEffectParams&, const RtEffectImage&)> prepare = req.prepare;
@@ -434,7 +466,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     Gpu* gpuPtr = &gpu;
     pass.execute = [this, gpuPtr, scene, drawCalls, shader, out, prepass, albedo, material, aux, srcImage, auxImage,
                     usesRecords, usesGbuffer, usesHit, usesTlas, usesAux, usesLocal, usesLights, usesAtlas,
-                    needsSampler, params, hit, local, lights, giTail, atlasView, prepare, key,
+                    usesSurfaces, needsSampler, params, hit, local, lights, giTail, atlasView, prepare, key,
                     name = pass.name](const PassContext& c) {
         out->ran = false;
         gpu::CommandList* list = c.commands();
@@ -499,6 +531,11 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             if (!av.id) return;
             b.views[RtEffectBindings::kViewAlbedo] = av;
         }
+        if (usesSurfaces &&
+            !scene->surfaces().bind(b, RtEffectBindings::kViewGeometry, RtEffectBindings::kViewSurfaces)) {
+            note_failure(key, "the buffers of what a ray hit reads could not be made (out of graphics memory)");
+            return;
+        }
         const gpu::Pipeline pip = gpuPtr->compute_pipeline(shader);
         if (gpuPtr->device().state(pip) != gpu::ResourceState::Valid) {
             note_failure(key, "the graphics driver refused the compute pipeline of the kernel " + name);
@@ -516,6 +553,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         }
         list->begin_compute_pass(name.c_str());
         list->set_pipeline(pip);
+        if (usesSurfaces) list->use_texture_table(scene->surfaces().texture_views());
         list->set_bindings(b);
         if (usesAtlas) {
             const RtGiPixelParams full{frameParams, giTail};

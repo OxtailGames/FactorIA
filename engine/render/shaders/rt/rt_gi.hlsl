@@ -118,14 +118,17 @@ void main(uint3 group : SV_GroupID, uint t : SV_GroupIndex) {
         RtSurface s;
         float3 color;
         float dist = 1.0, back = 0.0;
-        if (rt_trace_surface(position, dir, nearD, maxDistance, s)) {
-            color = rt_shade_hit(s, -dir);
+        RtRayCone cone;
+        cone.width = 0.0;
+        cone.spread = kRtDiffuseSpread;
+        if (rt_trace_surface(position, dir, nearD, maxDistance, cone, s)) {
+            color = rt_shade_hit(s, -dir, cone);
             if (g_params.grid3.z > 0.5) {
                 // The light of the grid at the hit replaces the ambient there (the lit pass does the same where a ready grid covers).
                 float cover;
                 const float3 light = gi_grid_light(g_atlas, g_params.grid0, g_params.grid1, g_params.grid2, g_params.grid3, s.position, s.normal, cover);
                 const float3 diffuse = s.albedo * (1.0 - s.metalness);
-                if (!s.unlit) color = max(color + diffuse * cover * (light * gain - g_hit.ambient.xyz), 0.0);
+                if (!s.unlit) color = max(color + diffuse * cover * (light * gain - g_hit.ambient.xyz) * s.occlusion, 0.0);
             }
             dist = saturate(s.t / maxDistance);
             // flags.x == 0: the sense of the front flag is not measured on this backend, nothing counts as a back face. A two-sided

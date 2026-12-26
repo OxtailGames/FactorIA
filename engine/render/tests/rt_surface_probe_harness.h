@@ -37,7 +37,9 @@ inline constexpr int kPanels = 6;
 enum Panel { kTurned, kMirrored, kBack, kTextured, kNearest, kSkinned };
 inline constexpr int kMips = 6;           // of the 32 x 32 base colour texture, one colour per level
 inline constexpr int kChecker = 8;        // texels a side of the nearest-filtered texture
-inline constexpr float kSkinLift = 0.4f;  // how far the second joint moves the top vertices of the skinned panel
+inline constexpr float kSkinLift = 0.4f;    // how far the second joint moves the top vertices of the skinned panel,
+inline constexpr float kSkinTurn = 25.0f;   // degrees it turns them about X, and
+inline constexpr float kSkinSquash = 0.8f;  // its scale on Y: normals go with the cofactor, not with the matrix
 inline constexpr std::array<std::uint8_t, 4> kNormalTexel{178, 128, 219, 255};
 inline constexpr std::array<std::uint8_t, 4> kMetalRoughTexel{0, 128, 64, 255};
 inline constexpr std::array<std::uint8_t, 4> kOcclusionTexel{102, 0, 0, 255};
@@ -79,6 +81,11 @@ inline Mat4 panel_model(int panel) {
         case kTextured: return at * Mat4::rotate_y_deg(25.0f) * Mat4::scale({1.1f, 1.0f, 1.0f});
         default: return at;
     }
+}
+
+// The second joint of the skinned panel: its top vertices follow it, the bottom ones stay.
+inline Mat4 skin_joint() {
+    return Mat4::translate({0, kSkinLift, 0}) * Mat4::rotate_x_deg(kSkinTurn) * Mat4::scale({1, kSkinSquash, 1});
 }
 
 // ---- the GPU side ------------------------------------------------------------------------------------------------
@@ -184,7 +191,7 @@ struct Scene {
             part.skin = 0;
             part.skinJoints = 2;
             part.bmin = {-1, -1, -0.1f};
-            part.bmax = {1, 1.5f, 0.1f};
+            part.bmax = {1, 1.5f, 0.5f};
         }
         m->parts.push_back(part);
         meshes.push_back(std::move(m));
@@ -237,7 +244,7 @@ struct Scene {
             REQUIRE(dev.state(skin) == gpu::ResourceState::Valid);
             rt.skinKernel = [this] { return skin; };
         }
-        animator.palette = {Mat4::identity(), Mat4::translate({0, kSkinLift, 0})};
+        animator.palette = {Mat4::identity(), skin_joint()};
 
         base = texture(32, kMips, [](int level, int, int) { return mip_texel(level); });
         const auto flat = [this](std::array<std::uint8_t, 4> t) {
@@ -470,7 +477,18 @@ inline std::vector<Triangle> triangles() {
             for (int k = 0; k < 3; ++k) {
                 t.v[k] = verts[kQuadIndices[std::size_t(prim * 3 + k)]];
                 Vec3 p{t.v[k].px, t.v[k].py, t.v[k].pz};
-                if (panel == kSkinned && p.y > 0) p.y += kSkinLift;
+                if (panel == kSkinned && p.y > 0) {
+                    const Mat4 joint = skin_joint(), back = joint.inverse();
+                    p = joint.transform_point(p);
+                    // The cofactor of the joint: its determinant (the squash) times the inverse transpose.
+                    render::MeshVertex& m = t.v[k];
+                    const Vec3 n{m.nx, m.ny, m.nz};
+                    m.nx = kSkinSquash * dot(back.transform_dir({1, 0, 0}), n);
+                    m.ny = kSkinSquash * dot(back.transform_dir({0, 1, 0}), n);
+                    m.nz = kSkinSquash * dot(back.transform_dir({0, 0, 1}), n);
+                    const Vec3 tangent = joint.transform_dir({m.tx, m.ty, m.tz});
+                    m.tx = tangent.x, m.ty = tangent.y, m.tz = tangent.z;
+                }
                 t.object[k] = p;
                 t.world[k] = model.transform_point(p);
             }
@@ -539,7 +557,7 @@ inline bool shade(const Triangle& tri, Vec3 dir, float t, float u, float v, Attr
         uv1[0] += second.x * w[k], uv1[1] += second.y * w[k];
         for (int c = 0; c < 4; ++c) color[c] += float((m.color >> (8 * c)) & 255) / 255.0f * w[k];
     }
-    Vec3 n = tri.panel == kSkinned ? face : normalize(normal_to_world(objectNormal));
+    Vec3 n = normalize(normal_to_world(objectNormal));
     const Vec3 along = model.transform_dir(objectTangent);
     const Vec3 tangent = normalize(along - n * dot(n, along));
     const Vec3 bitangent = cross(n, tangent) * (handed * (mirrored ? -1.0f : 1.0f) < 0.0f ? -1.0f : 1.0f);

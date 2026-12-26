@@ -11,10 +11,12 @@
 //   set 2 binding 0         the texture table                       t0 space1  (Metal: buffer(24))
 //
 // and runs with ShaderDesc::usesTextureTable and CommandList::use_texture_table(RtSurfaces::texture_views()). A kernel that
-// also includes rt_hit.hlsli includes it FIRST (it declares g_tlas and g_records).
+// also includes rt_hit.hlsli includes it first (it declares g_tlas and g_records), except the `_full` variants
+// (FA_RT_SURFACES), which include this file first so that rt_hit.hlsli reads surfaces.
 #ifndef FA_RT_SURFACE_HLSLI
 #define FA_RT_SURFACE_HLSLI
 
+#include "rt_cone.hlsli"
 #include "rt_records.hlsli"
 
 // The record of what a hit reads beyond RtInstanceRecord: the twin of rt_records.h (a test compares the field names).
@@ -22,7 +24,7 @@ struct RtSurfaceRecord {
     uint vertexOffset;  // words into g_geometry; 0 = no geometry, the hit is flat
     uint indexOffset;
     uint positionOffset;
-    uint positionStride;  // 13 in the vertex block, 3 for a deformed (skinned, morphed) part
+    uint positionStride;  // 13 in the vertex block; 10 (or 3, the positions alone) for a deformed part
     uint uv1Offset;       // 0 = the mesh has no second UVs
     uint vertexCount;
     uint triangleCount;
@@ -47,6 +49,7 @@ static const uint kRtTexNormalFixShift = 6;
 static const uint kRtTexMetalRoughFixShift = 8;
 static const uint kRtTexOcclusionFixShift = 10;
 static const uint kRtVertexWords = 13;
+static const uint kRtSkinVertexWords = 10;  // a deformed vertex: position, normal, tangent.xyzw (rt_skin.glsl)
 
 #ifndef FA_RT_HIT_HLSLI
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure g_tlas : register(t0);
@@ -68,12 +71,6 @@ struct RtHit {
     uint record;  // the instance's custom index: its place in g_records and g_surfaces
     uint prim;    // the triangle of the instance's mesh
     float2 bary;  // the weights of the second and the third vertex
-};
-
-// The ray's footprint: its width (metres) at the origin and how much it grows per metre.
-struct RtRayCone {
-    float width;
-    float spread;
 };
 
 struct RtSurfaceFull {
@@ -217,18 +214,24 @@ RtSurfaceFull load_surface(RtHit hit, RtRayCone cone) {
     o.front = dot(face, hit.dir) <= 0.0;
     o.geomNormal = o.front ? face : -face;
 
-    // A deformed part keeps the vertex normals and tangents of its bind pose: it has its face normal and no normal map.
-    const bool deformed = s.positionStride != kRtVertexWords;
+    // A deformed part (skinned, morphed) has its normal and tangent behind each deformed position (rt_skin.glsl). One whose
+    // positions came alone (the GPU's storage views are too small for both) has its face normal and no normal map.
+    const bool posed = s.positionStride == kRtSkinVertexWords;
+    const bool faceOnly = !posed && s.positionStride != kRtVertexWords;
+    const uint a0 = posed ? s.positionOffset + i0 * s.positionStride : v0;  // where the normal is, 3 words on
+    const uint a1 = posed ? s.positionOffset + i1 * s.positionStride : v1;
+    const uint a2 = posed ? s.positionOffset + i2 * s.positionStride : v2;
+    const uint tangentAt = posed ? 6u : 8u;
     float3 n = face;
-    if (!deformed) {
-        const float3 no = rt_word_float3(v0 + 3) * w.x + rt_word_float3(v1 + 3) * w.y + rt_word_float3(v2 + 3) * w.z;
+    if (!faceOnly) {
+        const float3 no = rt_word_float3(a0 + 3) * w.x + rt_word_float3(a1 + 3) * w.y + rt_word_float3(a2 + 3) * w.z;
         n = rt_unit_or((cross(c1, c2) * no.x + cross(c2, c0) * no.y + cross(c0, c1) * no.z) * mirror, face);
     }
 
     const float4 tangentWords =
-        float4(rt_word_float3(v0 + 8), rt_word_float(v0 + 11)) * w.x +
-        float4(rt_word_float3(v1 + 8), rt_word_float(v1 + 11)) * w.y +
-        float4(rt_word_float3(v2 + 8), rt_word_float(v2 + 11)) * w.z;
+        float4(rt_word_float3(a0 + tangentAt), rt_word_float(a0 + tangentAt + 3)) * w.x +
+        float4(rt_word_float3(a1 + tangentAt), rt_word_float(a1 + tangentAt + 3)) * w.y +
+        float4(rt_word_float3(a2 + tangentAt), rt_word_float(a2 + tangentAt + 3)) * w.z;
     const float3 along = c0 * tangentWords.x + c1 * tangentWords.y + c2 * tangentWords.z;
     o.tangent = rt_unit_or(along - n * dot(n, along), rt_any_tangent(n));
     o.bitangent = cross(n, o.tangent) * (tangentWords.w * mirror < 0.0 ? -1.0 : 1.0);
@@ -279,7 +282,7 @@ RtSurfaceFull load_surface(RtHit hit, RtRayCone cone) {
                                     (s.texInfo >> kRtTexEmissiveFixShift) & 3);
         o.emissive = r.emissive.rgb + s.modelEmissive.rgb * (c - 1.0);
     }
-    if (s.normalTex != 0 && !deformed) {
+    if (s.normalTex != 0 && !faceOnly) {
         float3 m = rt_tex_fix(rt_sample(s.normalTex, s.texInfo, o.uv, o.lod).xyz,
                               (s.texInfo >> kRtTexNormalFixShift) & 3) * 2.0 - 1.0;
         m.xy *= s.normalScale;
@@ -288,5 +291,67 @@ RtSurfaceFull load_surface(RtHit hit, RtRayCone cone) {
     o.normal = o.front ? n : -n;
     return o;
 }
+
+// The most candidate triangles one ray alpha tests: past them a candidate counts as solid (a count, never a time).
+static const uint kRtMaxCandidates = 64u;
+// The alpha test's cone never spreads more than this (radians): a wide bounced ray would read a mip level whose averaged
+// alpha is under the cutoff, and a far canopy would vanish from its light.
+static const float kRtAlphaSpread = 0.01;
+
+// Is the candidate triangle there at that point: is its alpha (material, vertex colour, base colour texture) at least the
+// cutoff? A record without geometry cannot be tested and is not there, as a flat kernel sees every cutout.
+bool rt_alpha_passes(uint record, uint prim, float2 bary, float3 dir, float t, RtRayCone cone) {
+    const RtSurfaceRecord s = g_surfaces[record];
+    if (s.vertexOffset == 0 || prim >= s.triangleCount) return false;
+    const uint first = s.indexOffset + prim * 3;
+    const uint i0 = g_geometry[first];
+    const uint i1 = g_geometry[first + 1];
+    const uint i2 = g_geometry[first + 2];
+    if (max(i0, max(i1, i2)) >= s.vertexCount) return false;
+    const float3 w = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
+    const uint v0 = s.vertexOffset + i0 * kRtVertexWords;
+    const uint v1 = s.vertexOffset + i1 * kRtVertexWords;
+    const uint v2 = s.vertexOffset + i2 * kRtVertexWords;
+    const RtInstanceRecord r = g_records[record];
+    float alpha = r.albedo.a * dot(w, float3(float(g_geometry[v0 + 12] >> 24), float(g_geometry[v1 + 12] >> 24),
+                                             float(g_geometry[v2 + 12] >> 24))) / 255.0;
+    if (s.baseColorTex != 0) {
+        const float2 t0 = rt_word_float2(v0 + 6);
+        const float2 t1 = rt_word_float2(v1 + 6);
+        const float2 t2 = rt_word_float2(v2 + 6);
+        const float2 uv = (t0 * w.x + t1 * w.y + t2 * w.z) * s.uvTransform.xy + s.uvTransform.zw;
+        const float3 p0 = rt_to_world(r, rt_word_float3(s.positionOffset + i0 * s.positionStride));
+        const float3 p1 = rt_to_world(r, rt_word_float3(s.positionOffset + i1 * s.positionStride));
+        const float3 p2 = rt_to_world(r, rt_word_float3(s.positionOffset + i2 * s.positionStride));
+        const float3 across = cross(p1 - p0, p2 - p0);
+        const float2 e1 = (t1 - t0) * s.uvTransform.xy;
+        const float2 e2 = (t2 - t0) * s.uvTransform.xy;
+        const float uvArea = abs(e1.x * e2.y - e1.y * e2.x);
+        const float worldArea = length(across);
+        const float width = cone.width + min(cone.spread, kRtAlphaSpread) * t;
+        float lod = -32.0;
+        if (uvArea > 0.0 && worldArea > 0.0 && width > 0.0)
+            lod = 0.5 * log2(uvArea / worldArea) + log2(width / max(abs(dot(across, dir)) / worldArea, 0.0625));
+        alpha *= rt_sample(s.baseColorTex, s.texInfo, uv, lod).a;
+    }
+    return alpha >= s.alphaCutoff;
+}
+
+#ifdef FA_RT_SURFACES
+// The candidate loop of a query `q`: a candidate that passes the alpha test is committed. A macro, since not every compiler
+// takes a RayQuery as a function's argument.
+#define RT_ALPHA_PROCEED(q, rayDir, cone)                                                                             \
+    {                                                                                                                 \
+        uint rtCandidates = 0;                                                                                        \
+        while (q.Proceed()) {                                                                                         \
+            if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;                                         \
+            ++rtCandidates;                                                                                           \
+            if (rtCandidates > kRtMaxCandidates ||                                                                    \
+                rt_alpha_passes(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), \
+                                rayDir, q.CandidateTriangleRayT(), cone))                                             \
+                q.CommitNonOpaqueTriangleHit();                                                                       \
+        }                                                                                                             \
+    }
+#endif
 
 #endif

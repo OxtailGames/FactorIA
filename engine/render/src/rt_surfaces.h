@@ -4,6 +4,7 @@
 // something traces that reads it (RtScene::set_surfaces): then there is no buffer, no copy and no work.
 #pragma once
 
+#include <array>
 #include <compare>
 #include <cstdint>
 #include <map>
@@ -19,6 +20,10 @@ namespace fa::render {
 
 struct MeshItem;
 struct SubMesh;
+
+// RtSurfaceRecord::alphaCutoff of a part no ray can test (a custom "clip" material without a base colour texture): no
+// alpha reaches it, so rays pass the part as a flat kernel does and the cascades keep its shadow.
+inline constexpr float kRtAlphaNever = 2.0f;
 
 // The free list of the geometry buffer: word offsets, first fit, neighbours merged. Offsets below kFirstWord are never
 // handed out, so 0 means "nowhere".
@@ -59,6 +64,7 @@ public:
         std::uint32_t blasId = 0;
         const SubMesh* part = nullptr;
         gpu::Buffer positions{};  // a skinned instance's deformed positions; invalid for a static one
+        std::uint32_t positionStride = 3;  // words per vertex of `positions`: 3, or 10 with the normals and tangents
         RtSurfaceRecord* record = nullptr;
     };
     // Outside any pass: gives each source its geometry (copying what is new, and the deformed positions every time), fills
@@ -75,6 +81,20 @@ public:
     std::uint64_t used_bytes() const;                               // up to the last word in use
     bool alive() const { return geometry_.id || records_.id; }
     void set_budget_for_test(std::uint64_t bytes) { budget_ = bytes; }
+
+    // ---- what a kernel that reads surfaces binds (rt_surface.hlsli / .msli) ------------------------------------------
+    // Can a kernel read them: on, and the device has the texture table.
+    bool readable() const { return device_ && device_->texture_table_supported(); }
+    // The last record() could not give every part its geometry (the budget, or no buffer): some hits are flat and some
+    // cutouts cannot be alpha tested.
+    bool over_budget() const { return overBudget_; }
+    // Adds the geometry (t6 / binding 10 / buffer(12)) and record (t7 / binding 11 / buffer(13)) views in the given view
+    // slots, the texture table and, on D3D12 and Vulkan, the four samplers (s0 to s3 / bindings 12 to 15) in sampler
+    // slots 0 to 3.
+    static void declare(gpu::ShaderDesc& d, gpu::Backend backend, int geometrySlot, int surfacesSlot);
+    // Binds what declare() declared; the texture views still go to CommandList::use_texture_table after set_pipeline.
+    // False: there is no buffer yet, or the device refused a view or a sampler.
+    bool bind(gpu::Bindings& b, int geometrySlot, int surfacesSlot);
 
 private:
     // A block copied from a mesh buffer, shared by the BLASes that read the same bytes.
@@ -93,6 +113,7 @@ private:
         Key vertex, index, uv1;
         std::uint64_t vertexAt = 0, indexAt = 0, uv1At = 0;
         std::uint64_t positionsAt = 0, positionWords = 0;  // skinned
+        std::uint32_t positionStride = 0;
     };
     struct Copy {
         gpu::Buffer source{};
@@ -106,6 +127,7 @@ private:
     void drop_regions();
     bool make_geometry(std::uint64_t words);
     bool ensure_records(std::uint32_t count);
+    gpu::View buffer_view(gpu::Buffer buffer, int stride, const char* label);
 
     gpu::Device* device_ = nullptr;
     Retro3dLook look_{};
@@ -118,6 +140,9 @@ private:
     gpu::Buffer records_{};
     std::uint32_t recordsCapacity_ = 0;
     std::vector<gpu::View> views_;
+    gpu::View geometryView_{}, recordsView_{};  // destroyed with their buffer
+    std::array<gpu::Sampler, 4> samplers_{};
+    bool overBudget_ = false;
     bool warnedBudget_ = false, warnedBuffer_ = false, warnedTable_ = false;
 };
 

@@ -148,6 +148,7 @@ void Renderer::Impl::rt_begin_frame() {
         rtWarnedAo = false;
         rtWarnedLocal = false;
         rtWarnedTranslucency = false;
+        rtWarnedSurfaces = false;
     }
     if (!wanted || rtSettings.gi != render::RtGi::PerPixel) rtWarnedGiPixel = false;
     if (!wanted || !ptSettings.enabled) {
@@ -178,6 +179,22 @@ void Renderer::Impl::rt_begin_frame() {
     if (assets) assets->set_accel_input(on);
     if (!rtScene.configure(on ? &gpu.device() : nullptr, on, std::uint32_t(std::max(1, rtSettings.maxInstances))))
         return;
+    // What a hit reads of a surface, for the effects and the path tracer (rayTracing.surfaces): the textures need the
+    // texture table and the `_full` kernels code for this backend; else every hit keeps the flat colour.
+    bool surfaces = rtSettings.surfaces == render::RtSurfaceDetail::Full;
+    if (std::string why; surfaces && !(gpu.device().texture_table_supported(&why) &&
+                                       render::rt_surface_kernels_ready(gpu.device().backend(), &why))) {
+        surfaces = false;
+        if (!rtWarnedSurfaces) {
+            rtWarnedSurfaces = true;
+            FA_WARN("render",
+                    "rayTracing.surfaces is \"full\" but a ray hit has the flat colour of its material here: {}. "
+                    "Hint: `render.supports raytracingTextures` says whether this device can; set surfaces to "
+                    "\"flat\" to silence this.",
+                    why);
+        }
+    }
+    rtScene.set_surfaces(surfaces);
     if (!rtScene.skinKernel) rtScene.skinKernel = [this] { return rt_skin_pipeline(); };
     rtScene.set_max_morph_targets(quality.maxActiveMorphTargets);
     rtScene.set_max_skin_influences(quality.maxSkinInfluences);

@@ -132,6 +132,7 @@ private:
     void free_resources(Gpu& gpu);
     gpu::Shader shader_{};
     int state_ = 0;  // 0 not made, 1 made, -1 refused (kept, so it is not tried again)
+    bool full_ = false, fullRefused_ = false;  // shader_ is rt_gi_full; this backend cannot run it
     std::string why_;
     std::unique_ptr<RtGiImage> image_;
     gpu::Buffer recordsBuffer_{};

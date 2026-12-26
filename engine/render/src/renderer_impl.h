@@ -939,6 +939,7 @@ struct Renderer::Impl {
     RtDenoiser rtDenoiser;
     bool rtWarnedTranslucency = false;  // M79-P3b: the one-time message of the translucency kernel
     bool rtWarnedAo = false;            // M79-P2b: the one-time message of the occlusion kernel
+    bool rtWarnedSurfaces = false;      // M125: rayTracing.surfaces is full and the hits are flat
     static constexpr std::uint32_t kRtShadowSignalId = 1;
     static constexpr std::uint32_t kRtAoSignalId =
         2;  // DenoiseSignal::id of the occlusion (a camera denoises several signals)

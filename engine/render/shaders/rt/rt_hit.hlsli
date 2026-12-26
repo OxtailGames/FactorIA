@@ -39,10 +39,13 @@
 #ifndef FA_RT_HIT_HLSLI
 #define FA_RT_HIT_HLSLI
 
+#include "rt_cone.hlsli"
 #include "rt_records.hlsli"
 
+#ifndef FA_RT_SURFACE_HLSLI
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure g_tlas : register(t0);
 [[vk::binding(4, 0)]] StructuredBuffer<RtInstanceRecord> g_records : register(t2);
+#endif
 
 // BEGIN RtHitParams
 struct RtHitParams {
@@ -61,12 +64,14 @@ struct RtHitParams {
 static const float kRtHitPi = 3.14159265358979;
 
 struct RtSurface {
-    float3 position;  // the hit point, world space
-    float3 normal;    // unit, on the side the ray came from
-    float3 albedo;    // the base colour (scene colour space)
+    float3 position;    // the hit point, world space
+    float3 normal;      // the shading normal, unit, on the side the ray came from
+    float3 geomNormal;  // the triangle's, on the side the ray came from: offsets use it (flat: the same as normal)
+    float3 albedo;      // the base colour (scene colour space)
     float roughness;  // 0 .. 1
     float metalness;  // 0 .. 1
     float3 emissive;
+    float occlusion;  // the occlusion texture's share of the ambient light (flat: 1)
     bool unlit;
     float t;      // the distance from the ray's origin
     uint record;  // the instance's index in g_records
@@ -75,8 +80,8 @@ struct RtSurface {
 
 // The closest committed triangle of `mask` along the ray: its distance, the instance's custom index (the record) and the triangle.
 // `front`: the query's front-face flag of the committed triangle (false when nothing was hit). rt_closest_hit below is the same call without it.
-bool rt_closest_hit_ff(float3 origin, float3 dir, float tmin, float tmax, uint mask, out float t, out uint record, out uint prim,
-                       out bool front) {
+bool rt_closest_hit_ff(float3 origin, float3 dir, float tmin, float tmax, uint mask, RtRayCone cone, out float t, out uint record,
+                       out uint prim, out float2 bary, out bool front) {
     RayDesc ray;
     ray.Origin = origin;
     ray.TMin = tmin;
@@ -84,54 +89,104 @@ bool rt_closest_hit_ff(float3 origin, float3 dir, float tmin, float tmax, uint m
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(g_tlas, RAY_FLAG_NONE, mask, ray);
+#ifdef FA_RT_SURFACES
+    RT_ALPHA_PROCEED(q, dir, cone);
+#else
     while (q.Proceed()) {}  // a non-opaque candidate (a cutout) is never committed
+#endif
     t = 0.0;
     record = 0;
     prim = 0;
+    bary = float2(0.0, 0.0);
     front = false;
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
     t = q.CommittedRayT();
     record = q.CommittedInstanceID();
     prim = q.CommittedPrimitiveIndex();
+    bary = q.CommittedTriangleBarycentrics();
     front = q.CommittedTriangleFrontFace();
     return true;
 }
 
-bool rt_closest_hit(float3 origin, float3 dir, float tmin, float tmax, uint mask, out float t, out uint record, out uint prim) {
+bool rt_closest_hit(float3 origin, float3 dir, float tmin, float tmax, uint mask, RtRayCone cone, out float t, out uint record,
+                    out uint prim) {
+    float2 bary;
     bool front;
-    return rt_closest_hit_ff(origin, dir, tmin, tmax, mask, t, record, prim, front);
+    return rt_closest_hit_ff(origin, dir, tmin, tmax, mask, cone, t, record, prim, bary, front);
 }
 
-// Is there something that casts a shadow between `p` and the sun? (any hit ends the search)
-float rt_sun_visibility(float3 p, float3 n, float rayLength) {
+// Is there something that casts a shadow between `p` and the sun? (any hit ends the search) `ng` is the surface's geometric
+// normal, `width` the ray's footprint.
+float rt_sun_visibility(float3 p, float3 ng, float rayLength, float width) {
     const float offset = g_hit.limits.x + g_hit.limits.y * rayLength;
     RayDesc ray;
-    ray.Origin = p + n * offset;
+    ray.Origin = p + ng * offset;
     ray.TMin = 0.0;
     ray.Direction = g_hit.sunDir.xyz;
     ray.TMax = g_hit.limits.z;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
     q.TraceRayInline(g_tlas, RAY_FLAG_NONE, kRtMaskCastsShadow, ray);
+#ifdef FA_RT_SURFACES
+    RtRayCone cone;
+    cone.width = width;
+    cone.spread = 0.0;
+    RT_ALPHA_PROCEED(q, ray.Direction, cone);
+#else
     while (q.Proceed()) {}
+#endif
     return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
 }
 
+// The shading normal a ray may use: a smooth or mapped normal near a silhouette can face away from the viewer `v` or reflect
+// it into the surface; it is turned until the reflection leaves the geometric surface `ng`.
+float3 rt_shading_normal(float3 n, float3 ng, float3 v) {
+    if (dot(n, ng) <= 0.0) return ng;
+    float3 r = reflect(-v, n);
+    const float above = dot(r, ng);
+    if (above >= 0.001) return n;
+    r = normalize(r + ng * (0.001 - above));
+    const float3 h = v + r;
+    const float len2 = dot(h, h);
+    return len2 > 1.0e-8 ? h * rsqrt(len2) : ng;
+}
+
 // The closest surface of the instances `mask` selects (the translucency kernel asks for kRtMaskRefractive); rt_trace_surface is the mask of every surface.
-bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, uint mask, out RtSurface s) {
+bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, uint mask, RtRayCone cone, out RtSurface s) {
     s = (RtSurface)0;
     float t0;
     uint rec0, prim0;
+    float2 bary0;
     bool front0;
-    if (!rt_closest_hit_ff(origin, dir, tmin, tmax, mask, t0, rec0, prim0, front0)) return false;
-    const RtInstanceRecord r = g_records[rec0];
-    s.position = origin + dir * t0;
+    if (!rt_closest_hit_ff(origin, dir, tmin, tmax, mask, cone, t0, rec0, prim0, bary0, front0)) return false;
     s.t = t0;
     s.record = rec0;
     s.front = front0;
+#ifdef FA_RT_SURFACES
+    RtHit h;
+    h.origin = origin;
+    h.dir = dir;
+    h.t = t0;
+    h.record = rec0;
+    h.prim = prim0;
+    h.bary = bary0;
+    const RtSurfaceFull f = load_surface(h, cone);
+    s.position = f.position;
+    s.geomNormal = f.geomNormal;
+    s.normal = rt_shading_normal(f.normal, f.geomNormal, -dir);
+    s.albedo = f.albedo;
+    s.roughness = f.roughness;
+    s.metalness = f.metalness;
+    s.emissive = f.emissive;
+    s.occlusion = saturate(f.occlusion);
+    s.unlit = f.unlit;
+#else
+    const RtInstanceRecord r = g_records[rec0];
+    s.position = origin + dir * t0;
     s.albedo = r.albedo.rgb;
     s.roughness = saturate(r.roughness);
     s.metalness = saturate(r.metalness);
     s.emissive = r.emissive.rgb;
+    s.occlusion = 1.0;
     s.unlit = (r.flags & kRtFlagUnlit) != 0;
     // The face's normal: two more rays parallel to this one, a little to each side, meet the same plane at two more points; the cross
     // product of the two edges (the offsets are exact, the distances differ by the slope) is the normal. They must land on the same triangle.
@@ -142,8 +197,8 @@ bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, ui
     const float eps = max(g_hit.limits.w * t0, 0.001);
     float t1, t2;
     uint rec1, rec2, prim1, prim2;
-    const bool h1 = rt_closest_hit(origin + u * eps, dir, tmin, tmax, mask, t1, rec1, prim1);
-    const bool h2 = rt_closest_hit(origin + v * eps, dir, tmin, tmax, mask, t2, rec2, prim2);
+    const bool h1 = rt_closest_hit(origin + u * eps, dir, tmin, tmax, mask, cone, t1, rec1, prim1);
+    const bool h2 = rt_closest_hit(origin + v * eps, dir, tmin, tmax, mask, cone, t2, rec2, prim2);
     if (h1 && h2 && rec1 == rec0 && rec2 == rec0 && prim1 == prim0 && prim2 == prim0) {
         const float3 e1 = u * eps + dir * (t1 - t0);
         const float3 e2 = v * eps + dir * (t2 - t0);
@@ -154,11 +209,13 @@ bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, ui
             s.normal = dot(n, dir) > 0.0 ? -n : n;
         }
     }
+    s.geomNormal = s.normal;
+#endif
     return true;
 }
 
-bool rt_trace_surface(float3 origin, float3 dir, float tmin, float tmax, out RtSurface s) {
-    return rt_trace_surface_mask(origin, dir, tmin, tmax, kRtMaskSurfaces, s);
+bool rt_trace_surface(float3 origin, float3 dir, float tmin, float tmax, RtRayCone cone, out RtSurface s) {
+    return rt_trace_surface_mask(origin, dir, tmin, tmax, kRtMaskSurfaces, cone, s);
 }
 
 // The environment's gradient in direction `d` for a surface of `rough` (the lit pass's own, fa_environment, without a texture): blurrier and
@@ -184,7 +241,8 @@ float2 rt_env_brdf(float rough, float ndv) {
     return float2(-1.04, 1.04) * a004 + r.zw;
 }
 
-float3 rt_shade_hit(RtSurface s, float3 toViewer) {
+// `cone`: the cone of the ray that found `s` (at that ray's origin).
+float3 rt_shade_hit(RtSurface s, float3 toViewer, RtRayCone cone) {
     if (s.unlit) return s.albedo + s.emissive;
     const float3 n = s.normal;
     const float3 v = toViewer;
@@ -192,13 +250,13 @@ float3 rt_shade_hit(RtSurface s, float3 toViewer) {
     const float3 diffuseColor = s.albedo * (1.0 - s.metalness);
     const float3 f0 = lerp(float3(0.04, 0.04, 0.04), s.albedo, s.metalness);
     const float ndv = max(dot(n, v), 1.0e-4);
-    float3 color = g_hit.ambient.xyz * diffuseColor;
+    float3 color = g_hit.ambient.xyz * diffuseColor * s.occlusion;
     const float2 ab = rt_env_brdf(roughness, ndv);
-    color += rt_environment(reflect(-v, n), roughness) * (f0 * ab.x + ab.y);
+    color += rt_environment(reflect(-v, n), roughness) * (f0 * ab.x + ab.y) * s.occlusion;
     const float3 l = g_hit.sunDir.xyz;
     const float ndl = dot(n, l);
-    if (ndl > 0.0 && max(g_hit.sunColor.x, max(g_hit.sunColor.y, g_hit.sunColor.z)) > 0.0) {
-        if (rt_sun_visibility(s.position, n, s.t) > 0.5) {
+    if (ndl > 0.0 && dot(s.geomNormal, l) > 0.0 && max(g_hit.sunColor.x, max(g_hit.sunColor.y, g_hit.sunColor.z)) > 0.0) {
+        if (rt_sun_visibility(s.position, s.geomNormal, s.t, cone.width + cone.spread * s.t) > 0.5) {
             const float alpha = roughness * roughness;
             const float a2 = alpha * alpha;
             const float3 h = normalize(l + v);

@@ -113,6 +113,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint grids = min(g_params.tail.count.x, 4u);
     uint state = pcg(id.x + pcg(id.y + pcg(g_params.e.frame.y)));
     const float3 origin = pos + n * (g_params.e.user0.y + g_params.e.user0.z * depth);
+    const RtRayCone cone =
+        rt_cone_at(rt_pixel_cone(g_params.e.rayOY.xyz, g_params.e.rayDY.xyz, depth, g_params.e.image.w), 0.0, kRtDiffuseSpread);
     float3 sum = float3(0.0, 0.0, 0.0);
     for (uint i = 0; i < count; ++i) {
         state = pcg(state);
@@ -124,8 +126,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 dir = normalize(tx * (r * cos(phi)) + ty * (r * sin(phi)) + n * sqrt(1.0 - u1));
         RtSurface s;
         float3 color;
-        if (rt_trace_surface(origin, dir, g_params.e.user0.w, g_params.e.user0.x, s)) {
-            color = rt_shade_hit(s, -dir);
+        if (rt_trace_surface(origin, dir, g_params.e.user0.w, g_params.e.user0.x, cone, s)) {
+            color = rt_shade_hit(s, -dir, cone);
             if (grids > 0 && !s.unlit) {
                 // The light of the ready grids at the hit replaces the ambient there, as the lit pass does where a grid covers: the first grid that reaches
                 // the point takes its cover, the next ones what is left (fa_gi_light).
@@ -144,7 +146,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                     }
                 }
                 const float3 diffuse = s.albedo * (1.0 - s.metalness);
-                color = max(color + diffuse * (light - g_hit.ambient.xyz * (1.0 - left)), 0.0);
+                color = max(color + diffuse * (light - g_hit.ambient.xyz * (1.0 - left)) * s.occlusion, 0.0);
             }
         } else {
             color = rt_miss_color(dir);

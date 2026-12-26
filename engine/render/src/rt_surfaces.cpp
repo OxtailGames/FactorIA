@@ -93,9 +93,10 @@ RtSurfaceRecord RtSurfaces::describe(const MeshItem& mi, const SubMesh& part, bo
     r.modelEmissive[0] = finite_or(part.emissiveFactor.r * strength, 0.0f);
     r.modelEmissive[1] = finite_or(part.emissiveFactor.g * strength, 0.0f);
     r.modelEmissive[2] = finite_or(part.emissiveFactor.b * strength, 0.0f);
-    // A custom material with alphaMode "clip" tests an alpha of its own, unknown here: half is the usual one.
+    // A custom material with alphaMode "clip" tests an alpha of its own, unknown here: half of its base colour texture's
+    // is the usual one. Without a texture there is nothing to test.
     if (mat && mat->alphaMode == "clip")
-        r.alphaCutoff = 0.5f;
+        r.alphaCutoff = (mi.tex || part.texture) ? 0.5f : kRtAlphaNever;
     else if (!mat && part.alphaClip)
         r.alphaCutoff = std::clamp(finite_or(part.alphaCutoff, 0.5f), 0.0f, 1.0f);
     if (!device_->texture_table_supported()) return r;  // flat colour: no kernel could sample them
@@ -138,7 +139,10 @@ bool RtSurfaces::keys_of(const Source& s, Use& out) {
     out.vertex = {part.vb.id, 0, vertices * kRtVertexWords * 4};
     out.index = {part.ib.id, std::uint64_t(std::max(part.ibOffset, 0)), indices * 4};
     if (part.uv1Vb.id) out.uv1 = {part.uv1Vb.id, 0, vertices * 8};
-    if (s.positions.id) out.positionWords = vertices * 3;
+    if (s.positions.id) {
+        out.positionStride = s.positionStride;
+        out.positionWords = vertices * s.positionStride;
+    }
     return true;
 }
 
@@ -221,6 +225,8 @@ void RtSurfaces::drop_regions() {
 }
 
 bool RtSurfaces::make_geometry(std::uint64_t words) {
+    if (geometryView_.id) device_->destroy_view(geometryView_);
+    geometryView_ = {};
     if (geometry_.id) device_->destroy_buffer(geometry_);
     geometry_ = {};
     capacity_ = 0;
@@ -249,6 +255,8 @@ bool RtSurfaces::make_geometry(std::uint64_t words) {
 
 bool RtSurfaces::ensure_records(std::uint32_t count) {
     if (records_.id && count <= recordsCapacity_) return true;
+    if (recordsView_.id) device_->destroy_view(recordsView_);
+    recordsView_ = {};
     if (records_.id) device_->destroy_buffer(records_);
     records_ = {};
     recordsCapacity_ = 0;
@@ -280,7 +288,10 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
     std::sort(gone.begin(), gone.end());
     for (std::uint32_t id : gone) forget_blas(id);
     if (sources.empty()) return;
-    if (!ensure_records(std::uint32_t(sources.size()))) return;
+    if (!ensure_records(std::uint32_t(sources.size()))) {
+        overBudget_ = true;
+        return;
+    }
     const std::uint64_t range = device_->limits().maxStorageBufferRange;
     const std::uint64_t most = (range ? std::min(range, budget_) : budget_) / 4;
     const std::uint64_t need = words_needed(sources);
@@ -290,6 +301,7 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
         make_geometry(std::min(words, most));
     }
     std::vector<Copy> copies;
+    overBudget_ = geometry_.id == 0;
     bool fit = geometry_.id != 0;
     for (const Source& s : sources) fit = fit && acquire(s, copies);
     if (!fit && geometry_.id) {
@@ -300,6 +312,7 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
         }
         bool all = true;
         for (const Source& s : sources) all = acquire(s, copies) && all;
+        overBudget_ = !all;
         if (!all && !warnedBudget_) {
             warnedBudget_ = true;
             FA_WARN(
@@ -331,7 +344,7 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
             r.vertexCount = std::uint32_t(u.vertex.bytes / (kRtVertexWords * 4));
             r.triangleCount = std::uint32_t(u.index.bytes / 12);
             r.positionOffset = std::uint32_t(u.positionsAt ? u.positionsAt : u.vertexAt);
-            r.positionStride = u.positionsAt ? 3u : kRtVertexWords;
+            r.positionStride = u.positionsAt ? u.positionStride : kRtVertexWords;
             if (u.positionsAt && posed.insert(u.positionsAt).second) {
                 gpu::BufferCopy copy;
                 copy.src = s.positions;
@@ -352,13 +365,84 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
 
 std::uint64_t RtSurfaces::used_bytes() const { return geometry_.id ? words_.end() * 4 : 0; }
 
+gpu::View RtSurfaces::buffer_view(gpu::Buffer buffer, int stride, const char* label) {
+    gpu::ViewDesc vd{};
+    vd.storageBuffer.buffer = buffer;
+    // A StructuredBuffer of D3D12 needs the element's size: without it the view is raw and a kernel reads zeros.
+    vd.storageBuffer.structureStride = stride;
+    vd.label = label;
+    const gpu::View view = device_->make_view(vd);
+    if (view.id && device_->state(view) != gpu::ResourceState::Valid) {
+        device_->destroy_view(view);
+        return {};
+    }
+    return view;
+}
+
+void RtSurfaces::declare(gpu::ShaderDesc& d, gpu::Backend backend, int geometrySlot, int surfacesSlot) {
+    const auto buffer = [&](int slot, int reg, int msl, int vk) {
+        gpu::ShaderStorageBufferView& b = d.views[slot].storageBuffer;
+        b.stage = gpu::ShaderStage::Compute;
+        b.readonly = true;
+        b.binding.hlslRegister = std::uint8_t(reg);
+        b.binding.mslIndex = std::uint8_t(msl);
+        b.binding.spirvSet = 0;
+        b.binding.spirvBinding = std::uint8_t(vk);
+    };
+    buffer(geometrySlot, 6, 12, 10);
+    buffer(surfacesSlot, 7, 13, 11);
+    d.usesTextureTable = true;
+    if (backend != gpu::Backend::D3d12 && backend != gpu::Backend::Vulkan) return;  // the MSL has them as constants
+    for (int i = 0; i < 4; ++i) {
+        d.samplers[i].stage = gpu::ShaderStage::Compute;
+        d.samplers[i].samplerType = gpu::SamplerType::Filtering;
+        d.samplers[i].binding.hlslRegister = std::uint8_t(i);
+        d.samplers[i].binding.spirvSet = 0;
+        d.samplers[i].binding.spirvBinding = std::uint8_t(12 + i);
+    }
+}
+
+bool RtSurfaces::bind(gpu::Bindings& b, int geometrySlot, int surfacesSlot) {
+    if (!readable() || !geometry_.id || !records_.id) return false;
+    if (!geometryView_.id) geometryView_ = buffer_view(geometry_, 4, "rt surface geometry view");
+    if (!recordsView_.id)
+        recordsView_ = buffer_view(records_, int(sizeof(RtSurfaceRecord)), "rt surface records view");
+    if (!geometryView_.id || !recordsView_.id) return false;
+    b.views[geometrySlot] = geometryView_;
+    b.views[surfacesSlot] = recordsView_;
+    const gpu::Backend backend = device_->backend();
+    if (backend != gpu::Backend::D3d12 && backend != gpu::Backend::Vulkan) return true;
+    for (int i = 0; i < 4; ++i) {  // linear repeat, nearest repeat, linear clamp, nearest clamp
+        if (!samplers_[std::size_t(i)].id) {
+            const gpu::Filter filter = (i & 1) ? gpu::Filter::Nearest : gpu::Filter::Linear;
+            const gpu::Wrap wrap = i < 2 ? gpu::Wrap::Repeat : gpu::Wrap::ClampToEdge;
+            gpu::SamplerDesc sd{};
+            sd.minFilter = sd.magFilter = sd.mipmapFilter = filter;
+            sd.wrapU = sd.wrapV = sd.wrapW = wrap;
+            sd.label = "rt surface sampler";
+            samplers_[std::size_t(i)] = device_->make_sampler(sd);
+        }
+        if (!samplers_[std::size_t(i)].id) return false;
+        b.samplers[i] = samplers_[std::size_t(i)];
+    }
+    return true;
+}
+
 void RtSurfaces::release() {
     if (device_) {
+        if (geometryView_.id) device_->destroy_view(geometryView_);
+        if (recordsView_.id) device_->destroy_view(recordsView_);
+        for (const gpu::Sampler sampler : samplers_)
+            if (sampler.id) device_->destroy_sampler(sampler);
         if (geometry_.id) device_->destroy_buffer(geometry_);
         if (records_.id) device_->destroy_buffer(records_);
     }
     geometry_ = {};
     records_ = {};
+    geometryView_ = {};
+    recordsView_ = {};
+    samplers_ = {};
+    overBudget_ = false;
     capacity_ = 0;
     recordsCapacity_ = 0;
     drop_regions();

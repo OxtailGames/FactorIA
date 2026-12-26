@@ -29,7 +29,9 @@
 // kernels see no UVs and no texture of a mesh (the record has neither, docs/design/ARCHITECTURE_RT_EFFECTS.md "Alpha-tested casters"), so the
 // alpha cannot be tested here; the renderer keeps the cascade shadow of those casters instead (it counts them: RtSceneStats::untracedCasters).
 // A blended mesh is opaque to the ray and casts the shadow of its whole surface, as it does in the shadow map.
+#ifndef FA_RT_SURFACE_HLSLI  // a `_full` variant has them from rt_surface.hlsli
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure g_tlas : register(t0);
+#endif
 [[vk::binding(1, 0)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> g_out : register(u0);
 
 // BEGIN RtEffectParams
@@ -52,7 +54,9 @@ struct RtEffectParams {
 [[vk::binding(3, 0)]] Texture2D<float4> g_prepass : register(t1);
 
 static const float kRtNoMesh = 1.0e30;
+#ifndef FA_RT_SURFACE_HLSLI
 static const uint kRtMaskCastsShadow = 0x08;
+#endif
 
 // The normal the prepass stores (octahedral, -1 .. 1) in view space.
 float3 oct_decode(float2 e) {
@@ -100,6 +104,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint rays = soft ? clamp(g_params.frame.z, 1u, 64u) : 1u;
     float3 t = normalize(abs(l.y) < 0.99 ? cross(l, float3(0.0, 1.0, 0.0)) : cross(l, float3(1.0, 0.0, 0.0)));
     const float3 b = cross(l, t);
+#ifdef FA_RT_SURFACES
+    RtRayCone cone = rt_pixel_cone(g_params.rayOY.xyz, g_params.rayDY.xyz, depth, g_params.image.w);
+    cone.spread = 0.0;  // the pixel's footprint on the receiver
+#endif
     float lit = 0.0;
     for (uint k = 0u; k < rays; ++k) {
         float3 dir = l;
@@ -114,7 +122,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         ray.TMax = g_params.user0.w;
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
         q.TraceRayInline(g_tlas, RAY_FLAG_NONE, kRtMaskCastsShadow, ray);
+#ifdef FA_RT_SURFACES
+        RT_ALPHA_PROCEED(q, ray.Direction, cone);
+#else
         while (q.Proceed()) {}  // a non-opaque candidate (a cutout) is never committed here
+#endif
         lit += q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
     }
     const float visible = lit / float(rays);

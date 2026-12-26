@@ -17,6 +17,7 @@ Json ray_tracing_to_json(const RayTracingSettings& s) {
     j["reflections"] = s.reflections;
     j["translucency"] = s.translucency;
     j["gi"] = std::string(rt_gi_name(s.gi));
+    j["surfaces"] = std::string(rt_surfaces_name(s.surfaces));
     j["raysPerPixel"] = s.raysPerPixel;
     j["maxInstances"] = s.maxInstances;
     return j;
@@ -66,9 +67,10 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
             std::string(where) + ": expected an object like {\"enabled\": true, \"shadows\": \"soft\"}, got " +
                 describe_json_value(j),
             "Every key is optional: enabled, shadows (off, hard, soft), ao, reflections, translucency, gi (off, "
-            "probes, perPixel), raysPerPixel (1 to 16), maxInstances (1 to 1048576).");
-    static const std::vector<std::string> keys = {"enabled",      "shadows", "ao",           "reflections",
-                                                  "translucency", "gi",      "raysPerPixel", "maxInstances"};
+            "probes, perPixel), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances (1 to 1048576).");
+    static const std::vector<std::string> keys = {"enabled",      "shadows",  "ao",           "reflections",
+                                                  "translucency", "gi",       "surfaces",     "raysPerPixel",
+                                                  "maxInstances"};
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
             return make_error(std::string(where) + "/" + e.key() + ": '" + e.key() + "' is not a ray tracing setting",
@@ -106,6 +108,11 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
         auto v = parse_name(*it, w + "/gi", kRtGiNames, "global illumination mode");
         if (!v) return v.error();
         s.gi = RtGi(v.value());
+    }
+    if (auto it = j.find("surfaces"); it != j.end()) {
+        auto v = parse_name(*it, w + "/surfaces", kRtSurfaceDetailNames, "surface detail");
+        if (!v) return v.error();
+        s.surfaces = RtSurfaceDetail(v.value());
     }
     if (auto it = j.find("raysPerPixel"); it != j.end()) {
         auto v = parse_clamped_int(*it, w + "/raysPerPixel", kRtMinRaysPerPixel, kRtMaxRaysPerPixel,

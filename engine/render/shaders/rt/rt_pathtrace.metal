@@ -69,10 +69,13 @@ float3 ggx_vndf_reflect(float3 ve, float alpha, float u1, float u2) {
     return reflect(-ve, ne);
 }
 
-bool pt_blocked(instance_acceleration_structure tlas, float3 origin, float3 dir, float tmax) {
+bool pt_blocked(instance_acceleration_structure tlas, FA_RT_RES_T res, float3 origin, float3 dir, float tmax, float width) {
     float t;
     uint record, prim;
-    return rt_closest_hit(tlas, origin, dir, 0.0, tmax, kRtMaskCastsShadow, true, t, record, prim);
+    RtRayCone cone;
+    cone.width = width;
+    cone.spread = 0.0;
+    return rt_closest_hit(tlas, res, origin, dir, 0.0, tmax, kRtMaskCastsShadow, true, cone, t, record, prim);
 }
 
 float3 pt_direct(float3 l, float3 n, float3 v, float ndv, float roughness, float3 diffuseColor, float3 f0) {
@@ -89,15 +92,17 @@ float3 pt_direct(float3 l, float3 n, float3 v, float ndv, float roughness, float
     return (diffuseColor + d * vis * f) * ndl;
 }
 
+#ifndef FA_RT_SURFACES
 // rt_hit's face normal falls back to the view direction when one of its two parallel rays lands on another triangle (a hit within a few
 // thousandths of the distance from a mesh edge): a dark or bright line along every edge. A path tracer shades millions of such hits, so it asks
 // again with smaller offsets (an eighth, then a sixty-fourth), which shrinks the band the edge leaves to a pixel's hundredth.
-float3 pt_refine_normal(instance_acceleration_structure tlas, constant RtHitParams& hit, float3 origin, float3 dir, float t0, uint rec0,
-                        float3 normal) {
+float3 pt_refine_normal(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, float3 origin, float3 dir,
+                        float t0, uint rec0, float3 normal) {
     if (any(normal != -dir)) return normal;
+    RtRayCone cone = RtRayCone();
     float tc;
     uint recc, primc;
-    if (!rt_closest_hit(tlas, origin, dir, 0.0, kFar, kRtMaskSurfaces, false, tc, recc, primc)) return normal;
+    if (!rt_closest_hit(tlas, res, origin, dir, 0.0, kFar, kRtMaskSurfaces, false, cone, tc, recc, primc)) return normal;
     const float3 up = abs(dir.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     const float3 u = normalize(cross(up, dir));
     const float3 v = cross(dir, u);
@@ -106,8 +111,8 @@ float3 pt_refine_normal(instance_acceleration_structure tlas, constant RtHitPara
         eps = max(eps * 0.125, 2.0e-4);
         float t1, t2;
         uint rec1, rec2, prim1, prim2;
-        const bool h1 = rt_closest_hit(tlas, origin + u * eps, dir, 0.0, kFar, kRtMaskSurfaces, false, t1, rec1, prim1);
-        const bool h2 = rt_closest_hit(tlas, origin + v * eps, dir, 0.0, kFar, kRtMaskSurfaces, false, t2, rec2, prim2);
+        const bool h1 = rt_closest_hit(tlas, res, origin + u * eps, dir, 0.0, kFar, kRtMaskSurfaces, false, cone, t1, rec1, prim1);
+        const bool h2 = rt_closest_hit(tlas, res, origin + v * eps, dir, 0.0, kFar, kRtMaskSurfaces, false, cone, t2, rec2, prim2);
         if (h1 && h2 && rec1 == rec0 && rec2 == rec0 && prim1 == primc && prim2 == primc) {
             const float3 n = cross(u * eps + dir * (t1 - tc), v * eps + dir * (t2 - tc));
             const float len = length(n);
@@ -116,10 +121,11 @@ float3 pt_refine_normal(instance_acceleration_structure tlas, constant RtHitPara
     }
     return normal;
 }
+#endif
 
-float4 pt_sample(instance_acceleration_structure tlas, const device RtInstanceRecord* records, constant RtHitParams& hit,
-                 constant RtLightParams& lights, float3 origin, float3 dir, float primaryLimit, uint maxBounces, bool useLights,
-                 thread uint& rng) {
+float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const device RtInstanceRecord* records,
+                 constant RtHitParams& hit, constant RtLightParams& lights, float3 origin, float3 dir, float primaryLimit,
+                 uint maxBounces, bool useLights, RtRayCone cone, thread uint& rng) {
     float3 throughput = float3(1.0, 1.0, 1.0);
     float3 radiance = float3(0.0, 0.0, 0.0);
     float3 coefInside = float3(0.0, 0.0, 0.0);
@@ -129,7 +135,7 @@ float4 pt_sample(instance_acceleration_structure tlas, const device RtInstanceRe
     const bool hasSun = max(hit.sunColor.x, max(hit.sunColor.y, hit.sunColor.z)) > 0.0;
     for (uint seg = 0u; seg < kMaxSegments; ++seg) {
         RtSurface s;
-        if (!rt_trace_surface_mask(tlas, records, hit, origin, dir, 0.0, kFar, kRtMaskSurfaces, s)) {
+        if (!rt_trace_surface_mask(tlas, res, hit, origin, dir, 0.0, kFar, kRtMaskSurfaces, cone, s)) {
             if (seg == 0u) return float4(0.0, 0.0, 0.0, 0.0);
             radiance += throughput * (rt_environment(hit, dir, 0.0) + hit.ambient.xyz);
             break;
@@ -138,6 +144,7 @@ float4 pt_sample(instance_acceleration_structure tlas, const device RtInstanceRe
         if (inside) throughput *= exp(-coefInside * s.t);
         const device RtInstanceRecord& r = records[s.record];
         const float off = hit.limits.x + hit.limits.y * s.t;
+        cone = rt_cone_at(cone, s.t, 0.0);  // the footprint where the path now is; a bounce below only widens it
         if ((r.flags & kRtFlagRefractive) != 0u) {
             ++glass;
             if (glass > kMaxGlass) break;
@@ -163,7 +170,7 @@ float4 pt_sample(instance_acceleration_structure tlas, const device RtInstanceRe
                     inside = !inside;
                 }
             }
-            origin = s.position + next * off;
+            origin = s.position + (dot(next, s.geomNormal) >= 0.0 ? s.geomNormal : -s.geomNormal) * off;
             dir = next;
             continue;
         }
@@ -172,15 +179,21 @@ float4 pt_sample(instance_acceleration_structure tlas, const device RtInstanceRe
             radiance += throughput * s.albedo;
             break;
         }
-        const float3 n = pt_refine_normal(tlas, hit, origin, dir, s.t, s.record, s.normal);
+#ifdef FA_RT_SURFACES
+        const float3 n = s.normal;
+        const float3 ng = s.geomNormal;
+#else
+        const float3 n = pt_refine_normal(tlas, res, hit, origin, dir, s.t, s.record, s.normal);
+        const float3 ng = n;
+#endif
         const float3 v = -dir;
         const float roughness = clamp(s.roughness, 0.05, 1.0);
         const float3 diffuseColor = s.albedo * (1.0 - s.metalness);
         const float3 f0 = mix(float3(0.04, 0.04, 0.04), s.albedo, s.metalness);
         const float ndv = max(dot(n, v), 1.0e-4);
-        const float3 shadowOrigin = s.position + n * off;
-        if (hasSun && dot(n, hit.sunDir.xyz) > 0.0) {
-            if (!pt_blocked(tlas, shadowOrigin, hit.sunDir.xyz, hit.limits.z))
+        const float3 shadowOrigin = s.position + ng * off;
+        if (hasSun && dot(n, hit.sunDir.xyz) > 0.0 && dot(ng, hit.sunDir.xyz) > 0.0) {
+            if (!pt_blocked(tlas, res, shadowOrigin, hit.sunDir.xyz, hit.limits.z, cone.width))
                 radiance += throughput * pt_direct(hit.sunDir.xyz, n, v, ndv, roughness, diffuseColor, f0) * hit.sunColor.xyz;
         }
         const uint lightCount = useLights ? min(lights.count.x, 8u) : 0u;
@@ -199,7 +212,8 @@ float4 pt_sample(instance_acceleration_structure tlas, const device RtInstanceRe
                 const float cosAngle = dot(-l, normalize(lights.dir[li].xyz));
                 atten *= smoothstep(cosOuter, cosInner, cosAngle);
             }
-            if (atten > 0.0 && dot(n, l) > 0.0 && !pt_blocked(tlas, shadowOrigin, l, max(dist - off, 0.0)))
+            if (atten > 0.0 && dot(n, l) > 0.0 && dot(ng, l) > 0.0 &&
+                !pt_blocked(tlas, res, shadowOrigin, l, max(dist - off, 0.0), cone.width))
                 radiance += throughput * pt_direct(l, n, v, ndv, roughness, diffuseColor, f0) * lights.color[li].xyz * (atten * float(lightCount));
         }
         if (depth >= maxBounces) break;
@@ -215,7 +229,9 @@ float4 pt_sample(instance_acceleration_structure tlas, const device RtInstanceRe
         const float u1 = rnd(rng);
         const float u2 = rnd(rng);
         float3 next;
+        float widen = 0.1;  // a diffuse bounce (many samples average: it need not be as wide as one GI ray's)
         if (rnd(rng) < pSpec) {
+            widen = 0.25 * roughness * roughness;
             const float3 lt = ggx_vndf_reflect(float3(dot(v, tx), dot(v, ty), ndv), roughness * roughness, u1, u2);
             if (lt.z <= 0.0) break;
             next = tx * lt.x + ty * lt.y + n * lt.z;
@@ -231,6 +247,10 @@ float4 pt_sample(instance_acceleration_structure tlas, const device RtInstanceRe
             if (rnd(rng) > p) break;
             throughput /= p;
         }
+#ifdef FA_RT_SURFACES
+        if (dot(next, ng) <= 0.0) break;  // a smooth normal's sample under the surface
+#endif
+        cone.spread += widen;
         origin = shadowOrigin;
         dir = normalize(next);
     }
@@ -244,7 +264,9 @@ kernel void rt_pathtrace(instance_acceleration_structure tlas [[buffer(0)]],
                          const device RtInstanceRecord* records [[buffer(8)]],
                          constant RtHitParams& hit [[buffer(3)]],
                          constant RtLightParams& lights [[buffer(4)]],
+                         FA_RT_SURFACE_ARGS
                          uint2 id [[thread_position_in_grid]]) {
+    FA_RT_RES_DECL
     if (id.x >= uint(params.image.x) || id.y >= uint(params.image.y)) return;
     const uint n0 = params.frame.x;
     const uint m = max(params.frame.z, 1u);
@@ -278,7 +300,10 @@ kernel void rt_pathtrace(instance_acceleration_structure tlas [[buffer(0)]],
         const float3 dirPerDepth = params.uRayD0.xyz + ndc.x * params.uRayDX.xyz + ndc.y * params.uRayDY.xyz;
         const float dirLength = max(length(dirPerDepth), 1.0e-6);
         const float primaryLimit = pre.a > 0.5 ? (pre.r * 1.02 + 0.05 + slope) * dirLength : kFar;
-        float4 c = pt_sample(tlas, records, hit, lights, origin, dirPerDepth / dirLength, primaryLimit, maxBounces, useLights, rng);
+        RtRayCone cone = rt_pixel_cone(params.uRayOY.xyz, params.uRayDY.xyz, 0.0, params.image.w);
+        cone.spread /= dirLength;  // per metre of the ray, not per metre of view depth
+        float4 c = pt_sample(tlas, res, records, hit, lights, origin, dirPerDepth / dirLength, primaryLimit, maxBounces, useLights,
+                             cone, rng);
         // A NaN or an infinity never enters the running mean. A bit test, not isnan/isinf: the driver compiles with fast-math, which may assume
         // neither exists.
         if (any((as_type<uint4>(c) & 0x7F800000u) == 0x7F800000u)) c = float4(0.0, 0.0, 0.0, 0.0);

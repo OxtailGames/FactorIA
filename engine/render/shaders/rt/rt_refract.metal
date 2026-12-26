@@ -42,7 +42,9 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
                        texture2d<float, access::read> prepass [[texture(1)]],
                        const device RtInstanceRecord* records [[buffer(8)]],
                        constant RtHitParams& hit [[buffer(3)]],
+                       FA_RT_SURFACE_ARGS
                        uint2 id [[thread_position_in_grid]]) {
+    FA_RT_RES_DECL
     if (id.x >= uint(params.image.x) || id.y >= uint(params.image.y)) return;
     const float4 pre = prepass.read(id);
     const float2 ndc = float2((float(id.x) + 0.5) * params.image.z * 2.0 - 1.0, 1.0 - (float(id.y) + 0.5) * params.image.w * 2.0);
@@ -51,8 +53,10 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
     const float dirLength = max(length(dirPerDepth), 1.0e-6);
     float3 dir = dirPerDepth / dirLength;
     const float tmax = pre.a > 0.5 ? pre.r * dirLength : params.user0.w;
+    RtRayCone cone = rt_pixel_cone(params.rayOY.xyz, params.rayDY.xyz, 0.0, params.image.w);
+    cone.spread /= dirLength;  // per metre of the ray, not per metre of view depth
     RtSurface cur;
-    if (!rt_trace_surface_mask(tlas, records, hit, origin0, dir, 0.0, tmax, kRtMaskRefractive, cur)) {
+    if (!rt_trace_surface_mask(tlas, res, hit, origin0, dir, 0.0, tmax, kRtMaskRefractive, cone, cur)) {
         out_img.write(float4(0.0, 0.0, 0.0, 0.0), id);
         return;
     }
@@ -69,13 +73,14 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
         if (inside) throughput *= exp(-coefInside * cur.t);
         const device RtInstanceRecord& r = records[cur.record];
         if ((r.flags & kRtFlagRefractive) == 0) {
-            radiance = rt_shade_hit(tlas, hit, cur, -dir);
+            radiance = rt_shade_hit(tlas, res, hit, cur, -dir, cone);
             endPosition = cur.position;
             onSurface = true;
             ended = true;
         } else {
             const float ior = clamp(r.volume.x, 1.0, 3.0);
             float3 next = dir;
+            float widen = 0.0;
             if (r.volume.y > 0.0) {
                 if (!inside) {
                     const float3 rd = refract(dir, cur.normal, 1.0 / ior);
@@ -108,11 +113,19 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
                     const float rr = sqrt(u1) * tanSpread;
                     const float phi = kTwoPi * u2;
                     next = normalize(next + (t1 * cos(phi) + t2 * sin(phi)) * rr);
+                    widen = tanSpread;
                 }
             }
-            const float3 start = cur.position + next * (params.user0.x + params.user0.y * cur.t);
+#ifdef FA_RT_SURFACES
+            // Off the triangle, not along the bent ray: a smooth normal may bend it close to the face.
+            const float3 away = dot(next, cur.geomNormal) >= 0.0 ? cur.geomNormal : -cur.geomNormal;
+#else
+            const float3 away = next;
+#endif
+            const float3 start = cur.position + away * (params.user0.x + params.user0.y * cur.t);
             dir = next;
-            if (!rt_trace_surface_mask(tlas, records, hit, start, dir, 0.0, params.user0.w, kRtMaskSurfaces, cur)) {
+            cone = rt_cone_at(cone, cur.t, widen);
+            if (!rt_trace_surface_mask(tlas, res, hit, start, dir, 0.0, params.user0.w, kRtMaskSurfaces, cone, cur)) {
                 radiance = rt_miss_color(hit, dir);
                 ended = true;
             }

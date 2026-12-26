@@ -1123,7 +1123,7 @@ TEST_CASE("rt surfaces: a skinned instance copies its posed positions every fram
     CHECK(rig.dev->errors().empty());
     REQUIRE(rig.scene.frame_instances().size() == 1);
     const render::RtSurfaceRecord r = rig.scene.frame_instances()[0].surface;
-    CHECK(r.positionStride == 3);
+    CHECK(r.positionStride == render::kRtSkinVertexWords);  // the posed position, normal and tangent
     CHECK(r.positionOffset != r.vertexOffset);
     CHECK(r.positionOffset != 0);
     CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 3);  // vertices, indices, positions
@@ -1131,6 +1131,50 @@ TEST_CASE("rt surfaces: a skinned instance copies its posed positions every fram
     rig.frame(items);
     CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 1);  // the positions again
     CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt surfaces: a skinned part whose normals do not fit a storage view writes its positions alone") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 100));
+    rig.scene.set_surfaces(true);
+    rig.use_kernel();
+    render::MeshAsset* m = rig.skinned_mesh("s");
+    Animator anim;
+    anim.palette = {Mat4::identity(), Mat4::identity()};
+    const std::vector<render::MeshItem> items{rig.skinned_item(m, &anim, {0, 0, 0}, 1)};
+    // Room for three floats per vertex and not for ten.
+    rig.scene.set_storage_range_for_test(std::uint64_t(m->parts[0].vertexCount) * 3 * sizeof(float));
+    rig.frame(items);
+    CHECK(rig.dev->errors().empty());
+    REQUIRE(rig.scene.frame_instances().size() == 1);
+    CHECK(rig.scene.frame_instances()[0].surface.positionStride == render::kRtSkinPositionWords);
+    // With room, the BLAS is made again with the normals; without surfaces it goes back to positions.
+    rig.scene.set_storage_range_for_test(0);
+    rig.frame(items);
+    CHECK(rig.scene.frame_instances()[0].surface.positionStride == render::kRtSkinVertexWords);
+    rig.scene.set_surfaces(false);
+    rig.frame(items);
+    CHECK(rig.scene.stats().skinnedInstances == 1);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt surfaces: the skinned normal goes with the cofactor of the blend and a mirroring one turns the handedness") {
+    render::SkinVertex s{};
+    s.joints[0] = 0;
+    s.weights[0] = 1.0f;
+    float rows[12] = {2, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0};  // twice as wide, and moved
+    const float k = 0.70710678f;
+    render::RtSkinnedFrame f = render::rt_skin_frame(Vec3{k, k, 0}, Vec3{-k, k, 0}, 1.0f, s, rows, 1);
+    // The normal of a face stretched along x leans towards y; the tangent follows the face, at a right angle to it.
+    CHECK(normalize(f.normal).x == doctest::Approx(0.4472136f));
+    CHECK(normalize(f.normal).y == doctest::Approx(0.8944272f));
+    CHECK(dot(f.normal, f.tangent) == doctest::Approx(0.0f));
+    CHECK(f.handedness == 1.0f);
+    rows[0] = -1.0f;  // mirrored
+    f = render::rt_skin_frame(Vec3{1, 0, 0}, Vec3{0, 1, 0}, 1.0f, s, rows, 1);
+    CHECK(f.normal.x == doctest::Approx(-1.0f));
+    CHECK(f.tangent.y == doctest::Approx(1.0f));
+    CHECK(f.handedness == -1.0f);
 }
 
 TEST_CASE("rt surfaces: geometry over the budget is shaded flat, with one warning") {

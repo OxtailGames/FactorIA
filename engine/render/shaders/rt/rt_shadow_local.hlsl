@@ -20,7 +20,9 @@
 // the pixel's interleaved gradient noise and the frame's seed, never the clock.
 //
 // What casts: the instances with the CastsShadow bit, as in rt_shadow.hlsl (a cutout casts none: the renderer keeps those casters' maps).
+#ifndef FA_RT_SURFACE_HLSLI  // a `_full` variant has them from rt_surface.hlsli
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure g_tlas : register(t0);
+#endif
 [[vk::binding(1, 0)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> g_out : register(u0);
 
 // BEGIN RtEffectParams
@@ -59,7 +61,9 @@ struct RtLocalParams {
 };
 [[vk::binding(7, 0)]] ConstantBuffer<RtLocalParams> g_local : register(b1);
 
+#ifndef FA_RT_SURFACE_HLSLI
 static const uint kRtMaskCastsShadow = 0x08;
+#endif
 
 // The normal the prepass stores (octahedral, -1 .. 1) in view space.
 float3 oct_decode(float2 e) {
@@ -98,6 +102,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 origin = pos + n * (g_params.user0.x + g_params.user0.y * depth);
     const uint count = min((uint)g_local.header.x, 3u);
     const float stopMetres = max(g_local.header.y, 0.0), stopCap = clamp(g_local.header.z, 0.0, 0.5);
+#ifdef FA_RT_SURFACES
+    RtRayCone cone = rt_pixel_cone(g_params.rayOY.xyz, g_params.rayDY.xyz, depth, g_params.image.w);
+    cone.spread = 0.0;  // the pixel's footprint on the receiver
+#endif
     float vis[3] = {1.0, 1.0, 1.0};
     for (uint li = 0u; li < count; ++li) {
         const RtLocalLight L = g_local.lights[li];
@@ -143,7 +151,11 @@ void main(uint3 id : SV_DispatchThreadID) {
             ray.TMax = len - min(stopMetres, len * stopCap);
             RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
             q.TraceRayInline(g_tlas, RAY_FLAG_NONE, kRtMaskCastsShadow, ray);
+#ifdef FA_RT_SURFACES
+            RT_ALPHA_PROCEED(q, ray.Direction, cone);
+#else
             while (q.Proceed()) {}  // a non-opaque candidate (a cutout) is never committed here
+#endif
             lit += q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
         }
         vis[li] = lit / float(rays);

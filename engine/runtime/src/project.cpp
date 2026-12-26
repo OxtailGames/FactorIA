@@ -1692,6 +1692,12 @@ constexpr const char* kSchemaText =
               "default": "off",
               "description": "Global illumination: off = the engine's own (light probes and the ambient); probes = the probes of the RealtimeGI grids updated with rays instead of raster captures (raysPerProbe and rtProbesPerFrame of the component set the cost); perPixel = one bounce traced for every pixel of the main camera, denoised, in place of the probes' and the ambient light of the lit meshes (the most expensive: raysPerPixel rays per pixel). Default off."
             },
+            "surfaces": {
+              "type": "string",
+              "enum": ["flat", "full"],
+              "default": "full",
+              "description": "What a ray sees where it hits, in every effect and in the path tracer. full = the surface's own smooth and mapped normals, textures, factors and the holes of its alpha test (needs a GPU whose kernels read a texture table: render.supports raytracingTextures; without one the hits are flat). flat = one colour and the face's normal per part, cheaper for a slow GPU. Default full."
+            },
             "raysPerPixel": {
               "type": "integer",
               "minimum": 1,

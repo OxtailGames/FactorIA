@@ -21,15 +21,23 @@
 
 #if FA_RT_KERNELS_AVAILABLE
 #include "shaders/rt/rt_ao.rt.h"
+#include "shaders/rt/rt_ao_full.rt.h"
 #include "shaders/rt/rt_bake.rt.h"
 #include "shaders/rt/rt_gi.rt.h"
+#include "shaders/rt/rt_gi_full.rt.h"
 #include "shaders/rt/rt_gi_pixel.rt.h"
+#include "shaders/rt/rt_gi_pixel_full.rt.h"
 #include "shaders/rt/rt_pathtrace.rt.h"
+#include "shaders/rt/rt_pathtrace_full.rt.h"
 #include "shaders/rt/rt_probe.rt.h"
 #include "shaders/rt/rt_reflect.rt.h"
+#include "shaders/rt/rt_reflect_full.rt.h"
 #include "shaders/rt/rt_refract.rt.h"
+#include "shaders/rt/rt_refract_full.rt.h"
 #include "shaders/rt/rt_shadow.rt.h"
+#include "shaders/rt/rt_shadow_full.rt.h"
 #include "shaders/rt/rt_shadow_local.rt.h"
+#include "shaders/rt/rt_shadow_local_full.rt.h"
 #include "shaders/rt/rt_shadow_local_pack.rt.h"
 #include "shaders/rt/rt_shadow_pack.rt.h"
 #include "shaders/rt/rt_surface_probe.rt.h"
@@ -95,6 +103,31 @@ inline std::span<const RtKernel> all_rt_kernels() {
         {"rt_surface_probe", kRtSurfaceProbeDxil, kRtSurfaceProbeSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtSurfaceProbeMsl), sizeof(kRtSurfaceProbeMsl) - 1),
          kRtSurfaceProbeDxcVersion, kRtSurfaceProbeHlslSha256, kRtSurfaceProbeMslSha256},
+        // The `_full` twins: the same kernels reading the surfaces and textures at their hits (rayTracing.surfaces).
+        {"rt_ao_full", kRtAoFullDxil, kRtAoFullSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtAoFullMsl), sizeof(kRtAoFullMsl) - 1),
+         kRtAoFullDxcVersion, kRtAoFullHlslSha256, kRtAoFullMslSha256},
+        {"rt_gi_full", kRtGiFullDxil, kRtGiFullSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtGiFullMsl), sizeof(kRtGiFullMsl) - 1),
+         kRtGiFullDxcVersion, kRtGiFullHlslSha256, kRtGiFullMslSha256},
+        {"rt_gi_pixel_full", kRtGiPixelFullDxil, kRtGiPixelFullSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtGiPixelFullMsl), sizeof(kRtGiPixelFullMsl) - 1),
+         kRtGiPixelFullDxcVersion, kRtGiPixelFullHlslSha256, kRtGiPixelFullMslSha256},
+        {"rt_pathtrace_full", kRtPathtraceFullDxil, kRtPathtraceFullSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtPathtraceFullMsl), sizeof(kRtPathtraceFullMsl) - 1),
+         kRtPathtraceFullDxcVersion, kRtPathtraceFullHlslSha256, kRtPathtraceFullMslSha256},
+        {"rt_reflect_full", kRtReflectFullDxil, kRtReflectFullSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtReflectFullMsl), sizeof(kRtReflectFullMsl) - 1),
+         kRtReflectFullDxcVersion, kRtReflectFullHlslSha256, kRtReflectFullMslSha256},
+        {"rt_refract_full", kRtRefractFullDxil, kRtRefractFullSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtRefractFullMsl), sizeof(kRtRefractFullMsl) - 1),
+         kRtRefractFullDxcVersion, kRtRefractFullHlslSha256, kRtRefractFullMslSha256},
+        {"rt_shadow_full", kRtShadowFullDxil, kRtShadowFullSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtShadowFullMsl), sizeof(kRtShadowFullMsl) - 1),
+         kRtShadowFullDxcVersion, kRtShadowFullHlslSha256, kRtShadowFullMslSha256},
+        {"rt_shadow_local_full", kRtShadowLocalFullDxil, kRtShadowLocalFullSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtShadowLocalFullMsl), sizeof(kRtShadowLocalFullMsl) - 1),
+         kRtShadowLocalFullDxcVersion, kRtShadowLocalFullHlslSha256, kRtShadowLocalFullMslSha256},
     };
     return kernels;
 #endif

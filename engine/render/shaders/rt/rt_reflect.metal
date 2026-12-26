@@ -66,7 +66,9 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
                        texture2d<float, access::read> albedo_img [[texture(2)]],
                        texture2d<float, access::read> material_img [[texture(3)]],
                        constant RtHitParams& hit [[buffer(3)]],
+                       FA_RT_SURFACE_ARGS
                        uint2 id [[thread_position_in_grid]]) {
+    FA_RT_RES_DECL
     if (id.x >= uint(params.image.x) || id.y >= uint(params.image.y)) return;
     const float4 pre = prepass.read(id);
     const float4 mat = material_img.read(id);
@@ -96,6 +98,8 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
     const float3 toViewer = -view;
     const float3 ve = normalize(float3(dot(tx, toViewer), dot(ty, toViewer), max(dot(n, toViewer), 1.0e-3)));
     const float alpha = mat.r * mat.r;
+    // The pixel's footprint on the reflector; a rough surface's ray stands for a wider cone.
+    const RtRayCone cone = rt_cone_at(rt_pixel_cone(params.rayOY.xyz, params.rayDY.xyz, depth, params.image.w), 0.0, 0.5 * alpha);
     const float invCount = 1.0 / float(count);
     uint state = pcg(id.x + pcg(id.y + pcg(params.frame.y)));
     float3 sum = float3(0.0, 0.0, 0.0);
@@ -113,8 +117,8 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
             if (l.z > 1.0e-3) dir = w;  // a sample under the surface is the mirror direction instead
         }
         RtSurface s;
-        if (rt_trace_surface(tlas, records, hit, origin, dir, 0.0, params.user0.w, s)) {
-            sum += rt_shade_hit(tlas, hit, s, -dir) * tint;
+        if (rt_trace_surface(tlas, res, hit, origin, dir, 0.0, params.user0.w, cone, s)) {
+            sum += rt_shade_hit(tlas, res, hit, s, -dir, cone) * tint;
             distSum += s.t;
             ++hits;
         }

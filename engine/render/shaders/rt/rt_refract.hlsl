@@ -86,8 +86,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 dir = dirPerDepth / dirLength;
     // The glass is in front of the opaque surface of the prepass (the draw's depth test): the primary ray stops there.
     const float tmax = pre.a > 0.5 ? pre.r * dirLength : g_params.user0.w;
+    RtRayCone cone = rt_pixel_cone(g_params.rayOY.xyz, g_params.rayDY.xyz, 0.0, g_params.image.w);
+    cone.spread /= dirLength;  // per metre of the ray, not per metre of view depth
     RtSurface cur;
-    if (!rt_trace_surface_mask(origin0, dir, 0.0, tmax, kRtMaskRefractive, cur)) {
+    if (!rt_trace_surface_mask(origin0, dir, 0.0, tmax, kRtMaskRefractive, cone, cur)) {
         g_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
@@ -104,13 +106,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (inside) throughput *= exp(-coefInside * cur.t);
         const RtInstanceRecord r = g_records[cur.record];
         if ((r.flags & kRtFlagRefractive) == 0) {  // a surface that is shaded: the ray ends
-            radiance = rt_shade_hit(cur, -dir);
+            radiance = rt_shade_hit(cur, -dir, cone);
             endPosition = cur.position;
             onSurface = true;
             ended = true;
         } else {
             const float ior = clamp(r.volume.x, 1.0, 3.0);
             float3 next = dir;
+            float widen = 0.0;
             if (r.volume.y > 0.0) {  // a closed volume: Snell's law
                 if (!inside) {
                     const float3 rd = refract(dir, cur.normal, 1.0 / ior);
@@ -143,11 +146,19 @@ void main(uint3 id : SV_DispatchThreadID) {
                     const float rr = sqrt(u1) * tanSpread;
                     const float phi = kTwoPi * u2;
                     next = normalize(next + (t1 * cos(phi) + t2 * sin(phi)) * rr);
+                    widen = tanSpread;
                 }
             }
-            const float3 start = cur.position + next * (g_params.user0.x + g_params.user0.y * cur.t);
+#ifdef FA_RT_SURFACES
+            // Off the triangle, not along the bent ray: a smooth normal may bend it close to the face.
+            const float3 away = dot(next, cur.geomNormal) >= 0.0 ? cur.geomNormal : -cur.geomNormal;
+#else
+            const float3 away = next;
+#endif
+            const float3 start = cur.position + away * (g_params.user0.x + g_params.user0.y * cur.t);
             dir = next;
-            if (!rt_trace_surface_mask(start, dir, 0.0, g_params.user0.w, kRtMaskSurfaces, cur)) {
+            cone = rt_cone_at(cone, cur.t, widen);
+            if (!rt_trace_surface_mask(start, dir, 0.0, g_params.user0.w, kRtMaskSurfaces, cone, cur)) {
                 radiance = rt_miss_color(dir);
                 ended = true;
             }

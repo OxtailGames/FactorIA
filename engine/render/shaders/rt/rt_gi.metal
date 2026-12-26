@@ -77,12 +77,14 @@ kernel void rt_gi(instance_acceleration_structure tlas [[buffer(0)]],
                   texture2d<float, access::read> atlas [[texture(1)]],
                   const device RtInstanceRecord* records [[buffer(8)]],
                   constant RtHitParams& hit [[buffer(3)]],
+                  FA_RT_SURFACE_ARGS
                   uint2 group [[threadgroup_position_in_grid]],
                   uint t [[thread_index_in_threadgroup]]) {
     threadgroup float3 s_radiance[kMaxRays];
     threadgroup float s_dist[kMaxRays];
     threadgroup float s_back[kMaxRays];
     threadgroup float3 s_dir[kMaxRays];  // the ray's direction, computed once by the thread that traces it
+    FA_RT_RES_DECL
 
     const uint job = group.x;
     if (job >= params.frame.w) return;
@@ -103,13 +105,16 @@ kernel void rt_gi(instance_acceleration_structure tlas [[buffer(0)]],
         RtSurface s;
         float3 color;
         float dist = 1.0, back = 0.0;
-        if (rt_trace_surface(tlas, records, hit, position, dir, nearD, maxDistance, s)) {
-            color = rt_shade_hit(tlas, hit, s, -dir);
+        RtRayCone cone;
+        cone.width = 0.0;
+        cone.spread = kRtDiffuseSpread;
+        if (rt_trace_surface(tlas, res, hit, position, dir, nearD, maxDistance, cone, s)) {
+            color = rt_shade_hit(tlas, res, hit, s, -dir, cone);
             if (params.grid3.z > 0.5) {
                 float cover;
                 const float3 light = gi_grid_light(atlas, params.grid0, params.grid1, params.grid2, params.grid3, s.position, s.normal, cover);
                 const float3 diffuse = s.albedo * (1.0 - s.metalness);
-                if (!s.unlit) color = max(color + diffuse * cover * (light * gain - hit.ambient.xyz), 0.0);
+                if (!s.unlit) color = max(color + diffuse * cover * (light * gain - hit.ambient.xyz) * s.occlusion, 0.0);
             }
             dist = saturate(s.t / maxDistance);
             // flags.x == 0: the sense of the front flag is not measured on this backend, nothing counts as a back face. A two-sided

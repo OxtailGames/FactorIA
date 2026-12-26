@@ -21,9 +21,9 @@ inline constexpr int kRtSkinViewInfluences =
     1;  // readonly: SkinVertex of the part (5 words: four joint bytes, four weights) or SkinVertexWide (8 words)
 inline constexpr int kRtSkinViewPalette =
     2;  // readonly: the palettes of the frame, 3 vec4 rows per joint, one after the other
-inline constexpr int kRtSkinViewOut = 3;  // writeonly: three floats per vertex
+inline constexpr int kRtSkinViewOut = 3;  // writeonly: kRtSkinPositionWords or kRtSkinVertexWords floats per vertex
 inline constexpr int kRtSkinViewDeltas =
-    4;  // readonly: the position deltas of the part's morph targets, [target][vertex][xyz] floats (M108.1)
+    4;  // readonly: the deltas of the part's morph targets, [target][vertex][position, normal, tangent] floats (M108.1)
 inline constexpr int kRtSkinUniformParams = 0;         // RtSkinParams
 inline constexpr std::uint32_t kRtSkinGroupSize = 64;  // threads per group (local_size_x of the kernel)
 // The floats of the largest palette (kMaxSkinJoints joints). A palette in the buffer takes only its own skin's: rt_skin_palette_joints.
@@ -39,7 +39,13 @@ inline constexpr std::uint32_t kRtSkinMaxPartVertices = 65535u * kRtSkinGroupSiz
 inline constexpr int kRtSkinFlagJoints = 1;   // dims[3]: the part has joints (the influences and the palette are read)
 inline constexpr int kRtSkinFlagWide = 2;     // dims[3]: the influences are SkinVertexWide
 inline constexpr int kRtSkinFlagLimit4 = 4;   // dims[3]: of a wide vertex only the first four influences, renormalised
+inline constexpr int kRtSkinFlagSurfaces = 8;        // dims[3]: write the normal and the tangent behind each position (M125)
+inline constexpr int kRtSkinFlagDeltaNormals = 16;   // dims[3]: the morph deltas hold normals
+inline constexpr int kRtSkinFlagDeltaTangents = 32;  // dims[3]: the morph deltas hold tangents
 inline constexpr int kRtSkinJointsShift = 8;  // dims[3]: the joints of the palette, above the flags
+// The floats of one vertex in the kernel's output: the position alone, or position, normal and tangent.xyzw.
+inline constexpr std::uint32_t kRtSkinPositionWords = 3;
+inline constexpr std::uint32_t kRtSkinVertexWords = 10;
 inline constexpr int kRtSkinMaxMorphs = kMorphMaxActive;
 struct RtSkinParams {
     std::int32_t dims[4] = {0, 0, 0,
@@ -111,6 +117,24 @@ inline Vec3 rt_skin_position(const Vec3& p, const Skin& s, const float* rows, st
     rt_skin_matrix(s, rows, joints, limit, r);
     const auto dot4 = [&](int k) { return r[k][0] * p.x + r[k][1] * p.y + r[k][2] * p.z + r[k][3]; };
     return {dot4(0), dot4(1), dot4(2)};
+}
+// The kernel's normal and tangent of one vertex (already morphed) under the blend of its joints: the normal by the cofactor of
+// the blend's 3x3, the tangent by the 3x3 itself, the handedness turned by a mirroring blend.
+struct RtSkinnedFrame {
+    Vec3 normal{};
+    Vec3 tangent{};
+    float handedness = 1.0f;
+};
+template <class Skin>
+inline RtSkinnedFrame rt_skin_frame(const Vec3& n, const Vec3& t, float handedness, const Skin& s, const float* rows,
+                                    std::uint32_t joints, int limit = 8) {
+    float r[3][4];
+    rt_skin_matrix(s, rows, joints, limit, r);
+    const Vec3 r0{r[0][0], r[0][1], r[0][2]}, r1{r[1][0], r[1][1], r[1][2]}, r2{r[2][0], r[2][1], r[2][2]};
+    const Vec3 c0 = cross(r1, r2), c1 = cross(r2, r0), c2 = cross(r0, r1);
+    const float mirror = dot(r0, c0) < 0.0f ? -1.0f : 1.0f;
+    return {Vec3{dot(c0, n), dot(c1, n), dot(c2, n)} * mirror, Vec3{dot(r0, t), dot(r1, t), dot(r2, t)},
+            handedness * mirror};
 }
 template <class Skin>
 inline Vec3 rt_skin_position(const MeshVertex& v, const Skin& s, const float* rows, std::uint32_t joints,
