@@ -63,7 +63,7 @@ badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its p
 ## Image panel
 
 View > Image opens the Image panel; double-clicking a `*.image.json` in the Project panel opens that document in it
-([IMAGES.md](../IMAGES.md)). It is a floating window the first time (1100 x 720; dock it like any panel) and edits ONE document at a time.
+([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and edits ONE document at a time.
 Every edit runs the same `image.*` command an AI would call (`image.layer.*`, `image.paint`, `image.select`, `image.edit`) and the
 brush, fill and transform use the code of `fa/tooling/image_paint.h`, so a stroke, a fill or a selection made with the mouse is the
 same pixels the command writes. The picture on the canvas is drawn by the one compositor (`composite_image_document`), never a second
@@ -175,8 +175,8 @@ one. An edit writes the document (and the layer's PNG) as it happens; the baked 
 ## Vector panel
 
 View > Vector opens the Vector panel; double-clicking a `*.svg` in the Project panel opens that drawing in it, and **Edit in Vector
-panel** in the Image panel's inspector opens the svg layer of the selected layer ([IMAGES.md](../IMAGES.md)). It is a floating window the first
-time (1100 x 720) and edits ONE drawing at a time. SVG is the document: every edit that is kept runs the `vector.*` command an AI would
+panel** in the Image panel's inspector opens the svg layer of the selected layer ([IMAGES.md](../IMAGES.md)). It opens as a tab over the scene and
+edits ONE drawing at a time. SVG is the document: every edit that is kept runs the `vector.*` command an AI would
 call (`vector.add`, `vector.nodes`, `vector.transform`, `vector.set`, `vector.boolean`, `vector.reorder`, ...), so the SVG keeps its ids,
 groups, transforms and untouched text exactly as [VECTOR.md](../VECTOR.md) says, and a person and an AI can take turns on the same file.
 The picture on the canvas is the engine's own SVG rasterizer (`vector_rasterize`, the one `assets.rasterize_svg` uses), never a second
@@ -247,7 +247,7 @@ panel) and no gesture is running.
 ## Sound panel
 
 View > Sound opens the Sound panel; double-clicking a `*.sfx.json`, a `*.audio.json`, a `.wav` or an `.ogg` in the Project panel opens
-that sound in it. It edits ONE sound at a time and is a floating window the first time. The documents are the source ([SOUND.md](../SOUND.md)):
+that sound in it. It opens as a tab over the scene and edits ONE sound at a time. The documents are the source ([SOUND.md](../SOUND.md)):
 every edit that is kept runs the command an AI would call (`sfx.tweak` for the knobs, `sfx.edit` for any other field and for adding,
 removing and moving list items, `sfx.preset`, `sfx.family`, `audio.edit` for the steps of an audio document, `audio.create` for a
 new one), so a person and an AI can take turns on the same file and an edit is ONE step of the editor's Undo. The sound you hear is the
@@ -283,8 +283,8 @@ and saves again (`loopEnd` in `assets.json`).
 
 ## Music panel
 
-View > Music opens the Music panel; double-clicking a `*.song.json` in the Project panel opens that song in it. It edits ONE song at a time and
-is a floating window the first time. The document is the source ([MUSIC.md](../MUSIC.md)): every edit that is kept runs the command an AI would
+View > Music opens the Music panel; double-clicking a `*.song.json` in the Project panel opens that song in it. It opens as a tab over the scene and
+edits ONE song at a time. The document is the source ([MUSIC.md](../MUSIC.md)): every edit that is kept runs the command an AI would
 call (`music.edit` for notes, drum grids, sections, layers, tracks, buses and the master; `music.chord`, `music.arpeggio`, `music.bassline` and
 `music.drums` for the helpers, `music.mix` for the loudness), so a person and an AI can take turns on the same file and an edit is ONE step of
 the editor's Undo. The sound you hear is the engine's own: the song is rendered by the same code a game's `MusicPlayer` uses

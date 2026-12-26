@@ -19,8 +19,8 @@ so (Select still copies from it, since it only reads). A lock is editor-only sta
 
 The **eye** check box next to the lock hides the layer in the viewport while you edit the others. It is editor-only too: the renderer skips
 that Tilemap (`Renderer::set_editor_hidden`; the 2D shadows and the 2D global illumination it would cast go with it), nothing is written to the scene
-(`active` does not change, so no Undo step and no saved file), it is forgotten when the editor closes, and Play and a screenshot (the toolbar
-button, the `capture.*` commands) draw every layer. Picking and the selection outline still find a hidden layer, so you can click it in the
+(`active` does not change, so no Undo step and no saved file), it is forgotten when the editor closes, and Play and a screenshot (File > Save
+Screenshot, the `capture.*` commands) draw every layer. Picking and the selection outline still find a hidden layer, so you can click it in the
 Layers list and paint on it (the ghost tiles show where). An entity that is deleted drops out of the set.
 
 ## The palette

@@ -4,8 +4,8 @@ Part of [EDITOR.md](../EDITOR.md): The model, particles and animation panels and
 
 ## Model panel
 
-View > Model opens the Model panel; double-clicking a `*.model.json` in the Project panel opens that document in it. It edits ONE document at a time
-and is a floating window the first time. The document is the source ([MODELING.md](../MODELING.md)): every edit that is kept runs the command an AI would
+View > Model opens the Model panel; double-clicking a `*.model.json` in the Project panel opens that document in it. It opens as a tab over the scene
+and edits ONE document at a time. The document is the source ([MODELING.md](../MODELING.md)): every edit that is kept runs the command an AI would
 call (`model.edit` with `set`, `add` and `remove`), so a person and an AI can take turns on the same file and an edit is ONE step of the editor's Undo.
 Edits are written to the document as they happen and **do not bake**; **Save** (Ctrl+S while the panel has the keyboard) runs `model.bake`. The viewport draws
 the mesh the document evaluates to with the same software renderer as `model.preview` (the code is shared, `model_view.h`); a few frames after a change the
@@ -101,7 +101,7 @@ parameter shown with the knob and Unbind as one undo step, a knob added with the
 ## Particles panel
 
 View > Particles opens the Particles panel; double-clicking a `*.vfx.json` in the Project panel opens that effect in it. It edits ONE effect document at a
-time ([PARTICLES.md](../PARTICLES.md), "Effect documents") and is a floating window the first time. Every edit that is kept runs the command an AI would call
+time ([PARTICLES.md](../PARTICLES.md), "Effect documents") and is a tab over the scene. Every edit that is kept runs the command an AI would call
 (`vfx.edit` with `set`, `add`, `remove` and `move`; **New** runs `vfx.create`), so a person and an AI can take turns on one file, and an edit is ONE step of the
 editor's Undo. Edits are written to the file as they happen; there is nothing to bake, so Ctrl+S does nothing here. A change the commands refuse (a part that
 starts after the effect ends, a command that is not allowed) shows its message and the hint, and the file stays as it was. The panel reads the file again by itself
@@ -201,7 +201,7 @@ no Animator offers **Add an Animator to it**. The panel works in edit mode only;
 
 The mode switch at the top of the panel (**2D clips** / **3D bone clips**) turns it into the editor of a 3D clip (`factoria.anim3d/1`,
 [ANIMATION.md](../ANIMATION.md), "3D bone clips") of a rigged model. Double-click a 3D `*.anim.json` in the Project panel and the panel opens
-it in this mode; a 2D clip still opens in the other one. The panel opens as a floating window, large enough for the four parts: the
+it in this mode; a 2D clip still opens in the other one. The panel has four parts: the
 bone list, the viewport, the inspector and the dopesheet. It edits ONE clip at a time, with the rig the clip names (choose another in the rig
 menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene or an Animator, and no 3D clip edit marks the scene as changed.
 

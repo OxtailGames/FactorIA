@@ -176,7 +176,7 @@ when the open scene has a `StreamedWorld` whose index can be read, in Edit mode:
   index file again (a tool changed it); the loaded cells stay loaded. With the [free camera](EDITOR_CAMERA.md) on, "the
   camera" is the middle of its view, and **Follow the view** (off by default) does this each time the view stops moving.
 - **Save cells** writes each unsaved cell to its own file, and the index only when a cell was added or a saved cell's
-  height range (3D: follows its entities, up or down) or listed `sizeBytes` changed; the toolbar's Save and Ctrl+S do
+  height range (3D: follows its entities, up or down) or listed `sizeBytes` changed; File > Save and Ctrl+S do
   the same, together with the open scene. Deleting the root of a cell with unsaved changes keeps it unsaved and empty
   ("root deleted" in the list): Save writes it with no entities, Undo brings it back. An entity whose position is now in
   another cell is written into that cell (see "Editing a streamed world": no command is needed for it). A failure (a

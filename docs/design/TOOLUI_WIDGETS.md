@@ -299,7 +299,8 @@ In tests and for tools, the registry finds a row or a cell that is not declared 
 on the view takes a key or a list of keys, selects them and shows the first. `registry_scroll_to` fails for a key that
 no row has, naming it (with the nearest one, among 1,000 rows or fewer), and for a node that a tree's filter hides.
 
-A view takes the wheel only along the way it can scroll: the other way goes to what holds it.
+A view takes the wheel only along the way it can scroll: the other way goes to what holds it, and so does a turn past
+its first or last row, as at the end of a scroll area. Over the view's scroll bar the wheel moves the view.
 
 ## Drag and drop
 

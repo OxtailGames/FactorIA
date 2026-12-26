@@ -53,7 +53,7 @@ billboard, then what draws nothing. In a 3D scene an empty, a light or a camera 
 in the Hierarchy.
 
 **Play, paused too, always shows the game's camera.** Stop gives the free camera back where it was. Screenshots
-(the toolbar's button, `game.screenshot`, thumbnails, play marks) use the game's camera too; one taken while the free
+(File > Save Screenshot, `game.screenshot`, thumbnails, play marks) use the game's camera too; one taken while the free
 camera is on, or with `view`, starts over in the next frame what is kept from frame to frame (automatic exposure,
 temporal antialiasing, LOD fades). With a headset the free camera does not apply.
 

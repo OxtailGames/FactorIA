@@ -232,8 +232,8 @@ the id before the node is declared. After an action the window is built once mor
   [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop".
 - The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key and Shift+F10.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
-  to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`. Shift turns it sideways. `precise` distances
-  (a trackpad) keep their fractions.
+  to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`, and nothing further up or down once it says
+  `wheelAtStart` or `wheelAtEnd`. Shift turns it sideways. `precise` distances (a trackpad) keep their fractions.
 - A finger is a pointer: dragging a scroll area that has more to show moves it (unless the node drags), and there is no
   hover once it lifts.
 
@@ -349,6 +349,37 @@ in every language; names are not.
 `actions` lists what can be done to a node that is shown and on: `press`, `menu`, `type`, `set`. They are done with
 `registry_press(ui, id, button, times)`, `registry_type(ui, id, text)` and `registry_set(ui, id, value)`, which feed the
 events a person would cause; `registry_scroll_to(ui, id)` scrolls a node into view, and says what cuts it off when no
-scrolling would show it. Build the window again after each.
+scrolling would show it. None of them, scrolling included, reaches behind an open dialog. Build the window again after
+each.
 What a person cannot do is refused with what is in the way: the node is off (with its reason), hidden, out of sight,
 covered, behind a dialog, or a press there would only close an open menu.
+
+## The editor's frame
+
+The editor (`tools/editor/src/shell.h`) draws one `UiFrame` per frame: the toolkit's content, then ImGui's lists, then
+the toolkit's menus and tooltips. The toolkit declares the toolbar, the dock and the status line; the dock gives each
+panel a rectangle (a `foreign` node) and the panel is an ImGui window there, with no title, border, docking or move, so
+its popups draw above. ImGui's DockSpace is not used.
+
+| Part | Drawn with |
+|---|---|
+| Toolbar, dock, tabs, status line, Pause and Stop over a game in the whole window | the toolkit |
+| All 40 panels, their popups and dialogs, the menu bar (the system's on macOS), the time bar, toasts | ImGui |
+
+- **Registry.** `shell_panels()` has a panel per `show*` flag of the editor. `Shell::sync` makes flags and layout agree,
+  so code that sets a flag still opens or closes a panel. What a panel leaves behind when closed is in
+  `Editor::panel_closed`. The layout file is the dock's ([TOOLUI_DOCK.md](TOOLUI_DOCK.md), "The layout file").
+- **Input** (`frame_router.h`, tested without a window). A press stays with the side it started on until it is let go.
+  An ImGui popup takes the pointer, the wheel and the keys, except over a menu of the toolkit's. A press on the toolkit
+  makes an ImGui text field let go. Keys go to the toolkit first, and what it does not use to ImGui: under a panel's
+  rectangle every key is the panel's but the interface's chords. While an ImGui field is typed in, all keys are its.
+  Plain F6 is always the editor's Play and Pause, so the dock's "next group" is left to Shift+F6.
+- **The scene's picture** (`frame_policy.h`, `ScenePicture`). In edit mode a frame draws the scene again only when
+  something that shows in it can have changed; otherwise the renderer's target keeps its picture
+  (`Engine::keep_picture`). Code that changes the world past `World::revision()` has to do it from an input, a command,
+  a job, a panel's timed wake or something that animates, which all draw.
+- **Other windows of the system** would attach in `Shell`: the dock offers no "own window" action while its host gives
+  it none.
+- **Dragging between the two.** `panel_payload` and `drag_from_payload` translate what is dragged
+  ([TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop"). The editor's toolkit parts neither drag nor take drops, so
+  its host passes nothing on yet: the first one that does has to.

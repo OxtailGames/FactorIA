@@ -130,7 +130,7 @@ slot through an AI run's command registry, as an AI calls it (its toast names th
 Every Play .. Stop is recorded, so the AI can see what you saw. Nothing to switch on.
 
 - **While you play**: the editor records (with the engine's `input.record` recorder, docs/DEBUGGING.md "Recording and replaying input") the input it feeds the game, the frame times, and the warnings and errors that are logged.
-- **F9 marks a problem** (the toolbar shows "F9 marks a problem" while the game runs). The game pauses on that frame, a screenshot is taken
+- **F9 marks a problem** (the status line shows "F9 marks a problem" while the game runs). The game pauses on that frame, a screenshot is taken
   and a small window asks for a one-line note. **Enter** saves the mark and the game continues; **Esc** discards it.
 - **On Stop** the session is written to `.factoria/sessions/<yyyymmdd-hhmmss>/`:
   `session.json` (scene, duration, frames, frame time avg/p95/max and frames over 16.7 / 33 ms, the 10 slowest frames with entity count and
@@ -173,7 +173,7 @@ Every Play .. Stop is recorded, so the AI can see what you saw. Nothing to switc
 
 ## Going back while you play
 
-While the game plays or is paused in the editor, the toolbar has a time bar after **Stop** ([REWIND.md](../REWIND.md) says
+While the game plays or is paused in the editor, the toolbar has a time bar ([REWIND.md](../REWIND.md) says
 what the engine keeps and what goes back):
 
 - **Keep this moment** keeps the game as it is now, named `moment 1`, `moment 2`...
