@@ -22,12 +22,12 @@ namespace fa::render {
 
 // Level l has cells of side 2^(l - 2): 0.25 to 4096 world units.
 constexpr std::uint32_t kLightGridLevels = 15;
-constexpr std::uint32_t kLightGridListCapacity = 32;        // the length of a cell's list
-constexpr std::uint32_t kLightGridMaxLights = 16384;        // point, spot, area and emitters; the nearest to the camera stay
+constexpr std::uint32_t kLightGridListCapacity = 32;  // the length of a cell's list
+constexpr std::uint32_t kLightGridMaxLights = 16384;  // point, spot, area and emitters; the nearest to the camera stay
 constexpr std::uint32_t kLightGridMaxDirectional = 64;
 constexpr std::uint32_t kLightGridMaxEmitters = 1024;
-constexpr std::uint32_t kLightGridMaxTriangles = 16384;     // of all emitters together
-constexpr std::uint32_t kLightGridTrianglesPerEmitter = 64; // of one part of one mesh
+constexpr std::uint32_t kLightGridMaxTriangles = 16384;      // of all emitters together
+constexpr std::uint32_t kLightGridTrianglesPerEmitter = 64;  // of one part of one mesh
 // Above this many local lights each takes the next level up: looser lists, about a third of the cells.
 constexpr std::uint32_t kLightGridFineLights = 8192;
 
@@ -38,25 +38,26 @@ constexpr std::uint32_t kGridLightTwoSided = 1u << 2;
 
 // ---- what the shaders read (std430; only 4-byte scalars) ----
 struct RtGridLight {
-    float posRange[4];   // xyz position (renderer space), w Light.range
-    float colorType[4];  // rgb colour * intensity in linear light (an emitter: its radiance), w GridLightType
-    float dirCos[4];     // xyz direction the light faces, w cos of the outer angle
-    float axisU[4];      // area: xyz u axis, w half width
-    float axisV[4];      // area: xyz v axis, w half height
-    float cosInner;      // spot: cos of Light.innerAngle (2 = the default fade)
-    float extent;        // the radius around posRange the range is measured from (area and emitters)
-    float shape;         // area: LightShape
-    float power;         // the luminance that ranks it (an emitter: radiance * area / pi)
-    std::uint32_t id;    // the entity's index part, to tell lights apart
-    std::uint32_t flags; // kGridLight*
-    std::uint32_t first; // emitter: its first triangle
-    std::uint32_t count; // emitter: its triangle count
+    float posRange[4];    // xyz position (renderer space), w Light.range
+    float colorType[4];   // rgb colour * intensity in linear light (an emitter: its radiance), w GridLightType
+    float dirCos[4];      // xyz direction the light faces, w cos of the outer angle
+    float axisU[4];       // area: xyz u axis, w half width
+    float axisV[4];       // area: xyz v axis, w half height
+    float cosInner;       // spot: cos of Light.innerAngle (2 = the default fade)
+    float extent;         // the radius around posRange the range is measured from (area and emitters)
+    float shape;          // area: LightShape
+    float power;          // the luminance that ranks it (an emitter: radiance * area / pi)
+    std::uint32_t id;     // the entity's index part, to tell lights apart
+    std::uint32_t flags;  // kGridLight*
+    std::uint32_t first;  // emitter: its first triangle
+    std::uint32_t count;  // emitter: its triangle count
 };
 
 struct RtGridTriangle {
     float v0Area[4];  // xyz corner, w the area this triangle stands for (world units^2)
-    float e1Cdf[4];   // xyz edge to the second corner, w cumulative fraction of the emitter's area up to and including this one
-    float e2[4];      // xyz edge to the third corner, w 0
+    float e1Cdf
+        [4];  // xyz edge to the second corner, w cumulative fraction of the emitter's area up to and including this one
+    float e2[4];  // xyz edge to the third corner, w 0
 };
 
 struct RtGridCell {
@@ -114,9 +115,9 @@ struct GridTriangle {
 struct EmitterGeometry {
     std::vector<GridTriangle> triangles;
 };
-// `positions`: `stride` floats per vertex, the first three are x, y, z. Triangles with a bad index, a non-finite corner or no
-// area are left out.
-EmitterGeometry make_emitter_geometry(const float* positions, std::size_t stride, std::size_t vertexCount,
+// `vertices`: `stride` bytes per vertex, each starting with three floats x, y, z. Triangles with a bad index, a non-finite
+// corner or no area are left out.
+EmitterGeometry make_emitter_geometry(const void* vertices, std::size_t stride, std::size_t vertexCount,
                                       const std::uint32_t* indices, std::size_t indexCount,
                                       std::uint32_t maxTriangles = kLightGridTrianglesPerEmitter);
 
@@ -124,14 +125,14 @@ EmitterGeometry make_emitter_geometry(const float* positions, std::size_t stride
 float emitter_reach(float luminance, float area);
 
 struct LightGridStats {
-    std::uint32_t lights = 0;       // in the grid: directional, point, spot, area and emitters
+    std::uint32_t lights = 0;  // in the grid: directional, point, spot, area and emitters
     std::uint32_t directional = 0;
     std::uint32_t emitters = 0;
     std::uint32_t cells = 0;
-    std::uint32_t dropped = 0;      // cell entries past the list capacity (still reachable by pick())
-    std::uint32_t refused = 0;      // lights with a non-finite value or a range of 0 or less
-    std::uint32_t overCap = 0;      // lights and emitters past a cap (the farthest from the camera)
-    std::uint32_t global = 0;       // lights every point gets
+    std::uint32_t dropped = 0;  // cell entries past the list capacity (still reachable by pick())
+    std::uint32_t refused = 0;  // lights with a non-finite value or a range of 0 or less
+    std::uint32_t overCap = 0;  // lights and emitters past a cap (the farthest from the camera)
+    std::uint32_t global = 0;   // lights every point gets
 };
 
 struct GridPick {

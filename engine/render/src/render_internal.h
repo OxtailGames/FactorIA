@@ -38,6 +38,7 @@
 #include "fa/scene/world_canvas.h"
 #include "gpu/device.h"
 #include "gpu_types.h"
+#include "light_grid.h"
 #include "postprocess_resolve.h"
 
 namespace fa::render {
@@ -403,6 +404,9 @@ struct TextureAsset {
     gpu::View view{};
     int width = 0, height = 0;  // pixels of the original file: what regions, sprite sizes and scripts work with
     bool placeholder = false;   // magenta/black checker standing in for a missing/broken file
+    // The average colour as the file stores it (the 1x1 level of the mip chain; white without one): what an emissive map
+    // counts for in the grid of lights (light_grid.h).
+    float average[3] = {1.0f, 1.0f, 1.0f};
     // A picture something draws into every frame (a camera's render target or view, a compute image): its contents change
     // under the same view id, so a copy of it made once is stale (the 2D light cookie atlas copies it every frame).
     // (Probes and GI faces are marked too, though a cookie cannot reach them today.)
@@ -555,6 +559,9 @@ struct SubMesh {
     TextureAsset* mrTex = nullptr;         // glTF metallicRoughnessTexture (g = roughness, b = metallic)
     TextureAsset* occlusionTex = nullptr;  // glTF occlusionTexture (r)
     TextureAsset* emissiveTex = nullptr;   // glTF emissiveTexture
+    // The triangles that stand for the part when it glows and a ray traced effect lights with it (light_grid.h). Made only
+    // while ray tracing is on (Assets::set_accel_input loads the meshes again).
+    std::shared_ptr<const EmitterGeometry> emitter;
     float normalScale = 1.0f;
     float occlusionStrength = 1.0f;
     // The glTF material layers (KHR_materials_clearcoat, _sheen, _anisotropy, _specular, _ior; M73.6). `layersPacked`: what the

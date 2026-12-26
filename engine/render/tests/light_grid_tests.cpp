@@ -10,11 +10,19 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <set>
+#include <sstream>
+#include <string>
 #include <vector>
 
+#include "gpu/device.h"
+#include "gpu/sokol_device.h"
 #include "light_grid.h"
+#include "light_grid_scene.h"
+#include "test_util.h"
 
 using namespace fa;
 using namespace fa::render;
@@ -45,8 +53,8 @@ std::vector<GridLight> random_lights(std::uint32_t seed, int count, float half) 
     std::vector<GridLight> out;
     for (int i = 0; i < count; ++i) {
         const float size = std::exp(r.in(std::log(0.05f), std::log(150.0f)));
-        GridLight l = point_light(std::uint64_t(i) + 10, {r.in(-half, half), r.in(-half, half), r.in(-half, half)}, size,
-                                  r.in(0.1f, 20.0f));
+        GridLight l = point_light(std::uint64_t(i) + 10, {r.in(-half, half), r.in(-half, half), r.in(-half, half)},
+                                  size, r.in(0.1f, 20.0f));
         if (i % 5 == 1) {
             l.type = GridLightType::Spot;
             l.cosOuter = 0.8f;
@@ -109,6 +117,26 @@ std::size_t check_point(const LightGrid& g, const std::vector<GridLight>& lights
     g.lookup(p, short_);
     CHECK(short_.size() == listed.size() + g.params().directionalCount);
     return want.size();
+}
+
+std::string read_repo_file(const std::string& relative) {
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/" + relative, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// The field names between `// BEGIN <name>` and `// END <name>` of a shader include, in order.
+std::vector<std::string> shader_fields(const std::string& source, const std::string& name) {
+    const std::size_t b = source.find("// BEGIN " + name + "\n");
+    const std::size_t e = source.find("// END " + name + "\n");
+    std::vector<std::string> out;
+    if (b == std::string::npos || e == std::string::npos || e < b) return out;
+    std::istringstream lines(source.substr(b, e - b));
+    for (std::string line; std::getline(lines, line);) {
+        const std::size_t semi = line.find(';');
+        if (semi == std::string::npos || line.rfind("    ", 0) != 0) continue;
+        out.push_back(line.substr(4, semi - 4));  // "type name"
+    }
+    return out;
 }
 
 template <class T>
@@ -250,8 +278,7 @@ TEST_CASE("light grid: a move of the floating origin changes nothing") {
     std::vector<GridLight> lights = random_lights(21, 200, 60.0f);
     for (GridLight& l : lights) l.position = {grain(l.position.x), grain(l.position.y), grain(l.position.z)};
     std::vector<Vec3> points;
-    for (int i = 0; i < 200; ++i)
-        points.push_back({grain(r.in(-60, 60)), grain(r.in(-60, 60)), grain(r.in(-60, 60))});
+    for (int i = 0; i < 200; ++i) points.push_back({grain(r.in(-60, 60)), grain(r.in(-60, 60)), grain(r.in(-60, 60))});
     const DVec3 start{1024.0 * 3, 0, -1024.0};
     LightGrid before;
     build(before, lights, start);
@@ -287,11 +314,10 @@ TEST_CASE("light grid: a move of the floating origin changes nothing") {
 
 TEST_CASE("light grid: values that are not numbers and empty ranges are refused") {
     const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
-    std::vector<GridLight> lights = {point_light(1, {nan, 0, 0}, 1), point_light(2, {0, 0, 0}, 0),
-                                     point_light(3, {0, 0, 0}, -1),  point_light(4, {0, 0, 0}, nan),
-                                     point_light(5, {0, 0, 0}, inf), point_light(6, {0, inf, 0}, 1),
-                                     point_light(7, {0, 0, 0}, 1, nan), point_light(8, {2.0e7f, 0, 0}, 1),
-                                     point_light(9, {0, 0, 0}, 1)};
+    std::vector<GridLight> lights = {
+        point_light(1, {nan, 0, 0}, 1),    point_light(2, {0, 0, 0}, 0),      point_light(3, {0, 0, 0}, -1),
+        point_light(4, {0, 0, 0}, nan),    point_light(5, {0, 0, 0}, inf),    point_light(6, {0, inf, 0}, 1),
+        point_light(7, {0, 0, 0}, 1, nan), point_light(8, {2.0e7f, 0, 0}, 1), point_light(9, {0, 0, 0}, 1)};
     lights.push_back(point_light(10, {0, 0, 0}, 1, 0.0f));  // black: left out, nothing wrong with it
     LightGrid g;
     build(g, lights);
@@ -331,21 +357,21 @@ TEST_CASE("light grid: the triangles that stand for an emissive mesh") {
             idx.insert(idx.end(), {a, a + 1, a + 22, a, a + 22, a + 21});
         }
     idx.insert(idx.end(), {0, 0, 1, 0, 1, 100000});  // no area, and an index past the end
-    const EmitterGeometry big = make_emitter_geometry(pos.data(), 4, pos.size() / 4, idx.data(), idx.size());
+    const EmitterGeometry big = make_emitter_geometry(pos.data(), 16, pos.size() / 4, idx.data(), idx.size());
     REQUIRE(big.triangles.size() == kLightGridTrianglesPerEmitter);
     double area = 0.0;
     for (const GridTriangle& t : big.triangles) area += 0.5 * double(length(cross(t.b - t.a, t.c - t.a))) * t.factor;
     CHECK(area == doctest::Approx(100.0).epsilon(1e-5));
-    const EmitterGeometry small = make_emitter_geometry(pos.data(), 4, pos.size() / 4, idx.data(), 6);
+    const EmitterGeometry small = make_emitter_geometry(pos.data(), 16, pos.size() / 4, idx.data(), 6);
     REQUIRE(small.triangles.size() == 2);
     CHECK(small.triangles[0].factor == 1.0f);
 
     LightGrid g;
     g.begin();
     g.add_emitter(3, {2, 2, 2}, false, big.triangles);
-    g.add_emitter(4, {0, 0, 0}, false, big.triangles);                                             // dark: left out
-    g.add_emitter(5, {std::numeric_limits<float>::quiet_NaN(), 0, 0}, false, big.triangles);       // refused
-    g.add_emitter(6, {1, 1, 1}, false, {});                                                        // nothing to see
+    g.add_emitter(4, {0, 0, 0}, false, big.triangles);                                        // dark: left out
+    g.add_emitter(5, {std::numeric_limits<float>::quiet_NaN(), 0, 0}, false, big.triangles);  // refused
+    g.add_emitter(6, {1, 1, 1}, false, {});                                                   // nothing to see
     CHECK(g.build({}, {}));
     CHECK(g.stats().emitters == 1);
     CHECK(g.stats().lights == 1);
@@ -389,4 +415,166 @@ TEST_CASE("light grid: past the caps the lights nearest to the camera stay") {
     CHECK(build(g, lights, {}, {float(kLightGridMaxLights + 99) * 3.0f, 0, 0}));
     CHECK(g.pick({float(kLightGridMaxLights + 50) * 3.0f, 0.5f, 0}, 0.5f).light >= 0);
     CHECK(g.pick({0, 0.5f, 0}, 0.5f).light == -1);
+}
+
+TEST_CASE("light grid: the structs of the HLSL and the MSL are the ones the C++ writes") {
+    const std::string hlsl = read_repo_file("engine/render/shaders/rt/rt_light_grid.hlsli");
+    const std::string msl = read_repo_file("engine/render/shaders/rt/rt_light_grid.msli");
+    REQUIRE_FALSE(hlsl.empty());
+    REQUIRE_FALSE(msl.empty());
+    using Fields = std::vector<std::string>;
+    const std::pair<const char*, Fields> structs[] = {
+        {"RtGridLight",
+         {"float4 posRange", "float4 colorType", "float4 dirCos", "float4 axisU", "float4 axisV", "float cosInner",
+          "float extent", "float shape", "float power", "uint id", "uint flags", "uint first", "uint count"}},
+        {"RtGridTriangle", {"float4 v0Area", "float4 e1Cdf", "float4 e2"}},
+        {"RtGridCell",
+         {"int x", "int y", "int z", "uint level", "uint first", "uint count", "uint total", "float weight"}},
+        {"RtGridEntry", {"uint light", "float cdf"}},
+        {"RtGridParams",
+         {"float4 anchor", "uint levelMask", "uint tableMask", "uint maxProbe", "uint directionalCount",
+          "uint globalFirst", "uint globalCount", "uint globalTotal", "float globalWeight", "uint lightCount",
+          "uint triangleCount", "uint pad0", "uint pad1"}}};
+    for (const auto& [name, fields] : structs) {
+        CAPTURE(name);
+        CHECK(shader_fields(hlsl, name) == fields);
+        CHECK(shader_fields(msl, name) == fields);
+    }
+}
+
+TEST_CASE("light grid: the Metal lookup and pick answer what the C++ ones do, from the uploaded buffers") {
+    auto& g = fa::test::gfx();
+    if (!g.ok) {
+        MESSAGE("skipped: no GPU here (" << g.error << ")");
+        return;
+    }
+    if (gpu::built_sokol_backend() != gpu::Backend::Metal) {
+        MESSAGE("skipped: this build's sokol backend is not Metal (the HLSL twin is compared by reading it)");
+        return;
+    }
+    auto made = gpu::make_device(gpu::built_sokol_backend());
+    REQUIRE_MESSAGE(made, (made ? "" : made.error().message));
+    gpu::Device& dev = *made.value();
+
+    // Lights of all sizes, a cell past its list, the suns, and an origin that is not zero.
+    std::vector<GridLight> lights = random_lights(11, 700, 40.0f);
+    Lcg r{77};
+    for (std::uint64_t i = 0; i < 80; ++i)
+        lights.push_back(point_light(5000 + i, {r.in(3, 4), r.in(3, 4), r.in(3, 4)}, 1.0f, r.in(0.1f, 30.0f)));
+    LightGridScene scene;
+    scene.grid.begin();
+    for (const GridLight& l : lights) scene.grid.add(l);
+    scene.update({5000.0, -3000.0, 123.0}, {0, 0, 0});
+    REQUIRE(scene.grid.stats().dropped > 0);
+
+    constexpr std::uint32_t kPoints = 4096;
+    std::vector<float> points(kPoints * 4);
+    for (std::uint32_t i = 0; i < kPoints; ++i) {
+        const float half = i % 2 ? 45.0f : 1.0f;
+        const float shift = i % 2 ? 0.0f : 3.5f;
+        for (int k = 0; k < 3; ++k) points[i * 4 + std::size_t(k)] = shift + r.in(-half, half);
+        points[i * 4 + 3] = r.next();
+    }
+    points[0] = std::numeric_limits<float>::quiet_NaN();
+    points[4] = 1.0e9f;
+
+    const std::string source = "#include <metal_stdlib>\nusing namespace metal;\n" +
+                               read_repo_file("engine/render/shaders/rt/rt_light_grid.msli") + R"(
+kernel void grid_test(constant RtGridParams& params [[buffer(0)]], device const RtGridCell* table [[buffer(8)]],
+                      device const RtGridEntry* entries [[buffer(9)]], device const float4* points [[buffer(10)]],
+                      device uint4* answers [[buffer(11)]], uint i [[thread_position_in_grid]]) {
+    const float3 p = points[i].xyz;
+    const RtGridPick picked = rt_light_grid_pick(params, table, entries, p, points[i].w);
+    RtGridFound found[RT_LIGHT_GRID_FOUND];
+    const uint n = rt_light_grid_cells(params, table, p, found);
+    uint listed = 0, sum = 0;
+    for (uint c = 0; c < n; ++c)
+        for (uint k = 0; k < found[c].count; ++k) sum += (entries[found[c].first + k].light + 1) * ++listed;
+    answers[i] = uint4(as_type<uint>(picked.light), as_type<uint>(picked.pdf), listed, sum);
+}
+)";
+    gpu::ShaderDesc sd;
+    sd.computeFunc.source = source.c_str();
+    sd.computeFunc.entry = "grid_test";
+    sd.mtlThreadsPerThreadgroup[0] = 64;
+    sd.mtlThreadsPerThreadgroup[1] = 1;
+    sd.mtlThreadsPerThreadgroup[2] = 1;
+    sd.uniformBlocks[0].stage = gpu::ShaderStage::Compute;
+    sd.uniformBlocks[0].size = sizeof(RtGridParams);
+    sd.uniformBlocks[0].binding.mslIndex = 0;
+    for (std::uint8_t v = 0; v < 4; ++v) {
+        sd.views[v].storageBuffer.stage = gpu::ShaderStage::Compute;
+        sd.views[v].storageBuffer.readonly = v < 3;
+        sd.views[v].storageBuffer.binding.mslIndex = std::uint8_t(v + 8);  // sokol: storage buffers are 8..23
+    }
+    sd.label = "grid test";
+    gpu::PipelineDesc pd;
+    pd.compute = true;
+    pd.shader = dev.make_shader(sd);
+    pd.label = "grid test";
+    const gpu::Pipeline pipeline = dev.make_pipeline(pd);
+    REQUIRE(dev.state(pd.shader) == gpu::ResourceState::Valid);
+    REQUIRE(dev.state(pipeline) == gpu::ResourceState::Valid);
+
+    gpu::BufferDesc bd;
+    bd.size = points.size() * sizeof(float);
+    bd.usage.storageBuffer = true;
+    bd.data = gpu::Range{points.data(), bd.size};
+    bd.label = "grid test points";
+    const gpu::Buffer in = dev.make_buffer(bd);
+    bd = {};
+    bd.size = kPoints * 4 * sizeof(std::uint32_t);
+    bd.usage.storageBuffer = true;
+    bd.label = "grid test answers";
+    const gpu::Buffer out = dev.make_buffer(bd);
+
+    gpu::CommandList& cl = dev.begin_commands("light grid test");
+    REQUIRE(scene.record(dev, cl, 1));
+    const gpu::Buffer buffers[4] = {scene.cells_buffer(), scene.entries_buffer(), in, out};
+    gpu::Bindings bindings;
+    for (int v = 0; v < 4; ++v) {
+        gpu::ViewDesc vd;
+        vd.storageBuffer.buffer = buffers[v];
+        vd.label = "grid test view";
+        bindings.views[v] = dev.make_view(vd);
+    }
+    cl.begin_compute_pass("light grid test");
+    cl.set_pipeline(pipeline);
+    cl.set_bindings(bindings);
+    cl.set_uniforms(0, gpu::Range{&scene.grid.params(), sizeof(RtGridParams)});
+    cl.dispatch(int(kPoints / 64), 1, 1);
+    cl.end_pass();
+    dev.submit(cl);
+    dev.commit();
+
+    std::vector<std::uint8_t> bytes;
+    const Result<void> read = dev.read_buffer(out, 0, kPoints * 4 * sizeof(std::uint32_t), bytes);
+    REQUIRE_MESSAGE(read.ok(), read.error().message);
+    REQUIRE(bytes.size() == std::size_t(kPoints) * 16);
+    int differ = 0, lit = 0;
+    std::vector<std::uint32_t> list;
+    for (std::uint32_t i = 0; i < kPoints; ++i) {
+        std::uint32_t a[4];
+        std::memcpy(a, bytes.data() + std::size_t(i) * 16, sizeof a);
+        const Vec3 p{points[i * 4], points[i * 4 + 1], points[i * 4 + 2]};
+        const GridPick want = scene.grid.pick(p, points[i * 4 + 3]);
+        scene.grid.lookup(p, list);
+        std::uint32_t listed = 0, sum = 0;
+        for (std::size_t k = scene.grid.params().directionalCount; k < list.size(); ++k)
+            sum += (list[k] + 1) * ++listed;
+        float pdf = 0.0f;
+        std::memcpy(&pdf, &a[1], sizeof pdf);
+        lit += want.light >= 0 ? 1 : 0;
+        const bool same = std::int32_t(a[0]) == want.light &&
+                          std::fabs(pdf - want.pdf) <= 1.0e-5f * want.pdf + 1.0e-9f && a[2] == listed && a[3] == sum;
+        differ += same ? 0 : 1;
+    }
+    CHECK(lit > int(kPoints) / 2);
+    CHECK(differ <= 2);  // a `u` within a rounding of the border between two lights may fall on either side
+    for (int v = 0; v < 4; ++v) dev.destroy_view(bindings.views[v]);
+    dev.destroy_buffer(in);
+    dev.destroy_buffer(out);
+    dev.destroy_pipeline(pipeline);
+    dev.destroy_shader(pd.shader);
+    scene.release();
 }

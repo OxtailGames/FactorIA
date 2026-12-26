@@ -10,10 +10,13 @@ namespace {
 
 constexpr float kBiggestCell = 4096.0f;  // the side of the cells of the last level
 constexpr float kFarthest = 1.0e7f;      // a light farther than this from the renderer's origin is refused
-constexpr float kWeightFloor = 1.0f / 64.0f;  // no light of a cell, and no level, is chosen less than this fraction of the best
+constexpr float kWeightFloor =
+    1.0f / 64.0f;  // no light of a cell, and no level, is chosen less than this fraction of the best
 
 // The same functions as shaders/rt/rt_light_grid.hlsli and .msli: change all three together.
-float level_inv_side(std::uint32_t level) { return std::bit_cast<float>((129u - level) << 23); }  // 2^(2 - level), exact
+float level_inv_side(std::uint32_t level) {
+    return std::bit_cast<float>((129u - level) << 23);
+}  // 2^(2 - level), exact
 
 std::uint32_t cell_hash(std::int32_t x, std::int32_t y, std::int32_t z, std::uint32_t level) {
     std::uint32_t h = std::uint32_t(x) * 73856093u ^ std::uint32_t(y) * 19349663u ^ std::uint32_t(z) * 83492791u ^
@@ -35,9 +38,7 @@ float luminance(const Vec3& c) {
 float rank_power(float p) { return std::clamp(p, 1.0e-20f, 1.0e20f); }
 
 // The radius around the light's position that holds every point it may light.
-float overlap_radius(const GridLight& l) {
-    return l.type == GridLightType::Area ? l.range + l.extent : l.range;
-}
+float overlap_radius(const GridLight& l) { return l.type == GridLightType::Area ? l.range + l.extent : l.range; }
 
 void set4(float (&out)[4], const Vec3& v, float w) {
     out[0] = v.x;
@@ -46,9 +47,7 @@ void set4(float (&out)[4], const Vec3& v, float w) {
     out[3] = w;
 }
 
-double triangle_area(const Vec3& a, const Vec3& b, const Vec3& c) {
-    return 0.5 * double(length(cross(b - a, c - a)));
-}
+double triangle_area(const Vec3& a, const Vec3& b, const Vec3& c) { return 0.5 * double(length(cross(b - a, c - a))); }
 
 }  // namespace
 
@@ -56,13 +55,14 @@ float emitter_reach(float luminance_, float area) {
     return std::sqrt(std::max(0.0f, luminance_) * std::max(0.0f, area) * 256.0f / kPi);
 }
 
-EmitterGeometry make_emitter_geometry(const float* positions, std::size_t stride, std::size_t vertexCount,
+EmitterGeometry make_emitter_geometry(const void* vertices, std::size_t stride, std::size_t vertexCount,
                                       const std::uint32_t* indices, std::size_t indexCount,
                                       std::uint32_t maxTriangles) {
     EmitterGeometry out;
-    if (!positions || !indices || stride < 3 || maxTriangles == 0) return out;
+    if (!vertices || !indices || stride < 3 * sizeof(float) || maxTriangles == 0) return out;
     const auto corner = [&](std::uint32_t i) {
-        const float* p = positions + std::size_t(i) * stride;
+        float p[3];
+        std::memcpy(p, static_cast<const unsigned char*>(vertices) + std::size_t(i) * stride, sizeof p);
         return Vec3{p[0], p[1], p[2]};
     };
     const auto triangle = [&](std::size_t t, GridTriangle& tri) -> double {
@@ -124,8 +124,9 @@ void LightGrid::add(const GridLight& light) {
               std::isfinite(l.cosOuter) && std::isfinite(l.cosInner) && std::isfinite(l.halfWidth) &&
               std::isfinite(l.halfHeight) && std::isfinite(l.extent) && std::isfinite(l.shape) && l.extent >= 0.0f;
     if (l.type != GridLightType::Directional)
-        ok = ok && finite3(l.position) && std::fabs(l.position.x) <= kFarthest && std::fabs(l.position.y) <= kFarthest &&
-             std::fabs(l.position.z) <= kFarthest && std::isfinite(l.range) && l.range > 0.0f;
+        ok = ok && finite3(l.position) && std::fabs(l.position.x) <= kFarthest &&
+             std::fabs(l.position.y) <= kFarthest && std::fabs(l.position.z) <= kFarthest && std::isfinite(l.range) &&
+             l.range > 0.0f;
     else {
         l.position = {0, 0, 0};
         l.range = 0;
@@ -245,8 +246,8 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
         triangles += s.triangleCount;
     }
     const std::uint32_t locals = std::uint32_t(input_.size()) - directional;
-    const bool capped = locals > kLightGridMaxLights || emitters > kLightGridMaxEmitters ||
-                        triangles > kLightGridMaxTriangles;
+    const bool capped =
+        locals > kLightGridMaxLights || emitters > kLightGridMaxEmitters || triangles > kLightGridMaxTriangles;
     // The camera only matters when something has to be left out, so without that a moving camera rebuilds nothing.
     const Vec3 eye = capped ? camera : Vec3{0, 0, 0};
     std::uint64_t hash = 0xcbf29ce484222325ull;
@@ -301,8 +302,9 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
         for (auto it = split; it != order_.end(); ++it) {
             const Source& s = input_[*it];
             const bool emitter = s.light.type == GridLightType::Emitter;
-            if (kept >= kLightGridMaxLights || (emitter && (keptEmitters >= kLightGridMaxEmitters ||
-                                                            keptTriangles + s.triangleCount > kLightGridMaxTriangles))) {
+            if (kept >= kLightGridMaxLights ||
+                (emitter &&
+                 (keptEmitters >= kLightGridMaxEmitters || keptTriangles + s.triangleCount > kLightGridMaxTriangles))) {
                 ++stats_.overCap;
                 continue;
             }
@@ -446,7 +448,8 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
     table_.assign(slots, RtGridCell{});
     params_.tableMask = std::uint32_t(slots - 1);
     for (const BuildCell& c : cells_) {
-        ranked_.assign(scattered_.begin() + std::ptrdiff_t(c.first), scattered_.begin() + std::ptrdiff_t(c.first + c.total));
+        ranked_.assign(scattered_.begin() + std::ptrdiff_t(c.first),
+                       scattered_.begin() + std::ptrdiff_t(c.first + c.total));
         const float weight = write_entries(c.first);
         const std::uint32_t listed = std::min(c.total, kLightGridListCapacity);
         stats_.dropped += c.total - listed;
@@ -495,7 +498,13 @@ std::uint32_t LightGrid::found_cells(const Vec3& point, RtGridCell (&out)[kLight
         if (const RtGridCell* c = find(point, level)) out[n++] = *c;
     }
     if (params_.globalTotal)
-        out[n++] = {0, 0, 0, kLightGridLevels, params_.globalFirst, params_.globalCount, params_.globalTotal,
+        out[n++] = {0,
+                    0,
+                    0,
+                    kLightGridLevels,
+                    params_.globalFirst,
+                    params_.globalCount,
+                    params_.globalTotal,
                     params_.globalWeight};
     return n;
 }

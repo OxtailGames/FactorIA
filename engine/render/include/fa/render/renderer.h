@@ -293,6 +293,14 @@ struct RenderStats {
         0;  // entries left out because a cluster already had 128 lights or the view 524288 entries: a hint to lower the ranges
     int lightMaxPerCluster =
         0;  // the longest list of a cluster (the most lights any one fragment loops over, besides the directional ones)
+    // The grid of lights in world space (M125, docs/design/ARCHITECTURE_LIGHT_GRID.md): built only while a ray traced effect
+    // or the path tracer traces, else all 0.
+    int lightGridLights = 0;    // lights in it: the Light components and the meshes that glow
+    int lightGridEmitters = 0;  // ... of those, the meshes that glow
+    int lightGridCells = 0;     // cells of the grid that lights reach
+    int lightGridDropped = 0;  // light and cell pairs over the 32 of a cell's list (still picked at random, less often)
+    int lightGridRefused = 0;  // lights refused: a NaN or infinite value, or a range of 0 or less
+    int lightGridOverCap = 0;  // lights left out because the grid holds no more (the farthest from the camera)
     // Volumetric fog (M73.5), summed over the cameras of the frame.
     int volumetricCameras = 0;        // cameras that drew the volumetric fog (SceneSettings.volumetricFog)
     int volumetricLights = 0;         // lights (Light.volumetric above 0) whose shafts those cameras drew

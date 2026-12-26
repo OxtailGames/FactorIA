@@ -24,6 +24,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/water.h"
 #include "gpu/recording_device.h"
+#include "light_grid_scene.h"
 #include "renderer_test_access.h"
 #include "renderer_water.h"
 #include "rt_denoise.h"
@@ -548,6 +549,78 @@ TEST_CASE("rt effect: no pass without a sun that casts, and none without a light
         CHECK(r.compute_passes().empty());
         CHECK(r.effects().empty());
     }
+}
+
+TEST_CASE("rt effect: the grid of lights is built and uploaded only while something traces") {
+    Rig r;
+    World w;
+    make_scene(w);
+    Entity lamp = make(w, "lamp", {2, 2, 0});
+    w.add<Light>(lamp).type = LightType::Point;
+    Entity behind = make(w, "behind the camera", {0, 3, 60});
+    w.add<Light>(behind).type = LightType::Spot;
+    Entity bad = make(w, "no range", {0, 1, 0});
+    auto& none = w.add<Light>(bad);
+    none.type = LightType::Point;
+    none.range = 0.0f;
+    Entity glow = make(w, "glow", {-2, 1, 0});
+    auto& mr = w.add<MeshRenderer>(glow);
+    mr.mesh = "cube";
+    mr.emissive = Color{1.0f, 0.5f, 0.0f, 1.0f};
+    mr.emissiveStrength = 3.0f;
+    render::LightGridScene& grid = *RendererTestAccess::light_grid(r.renderer);
+    // The recorded commands of the frame that name one of the grid's buffers.
+    const auto uploads = [&] {
+        int n = 0;
+        for (const std::string& line : r.lines()) n += line.find("light grid") != std::string::npos ? 1 : 0;
+        return n;
+    };
+
+    // Ray tracing off: no input, no buffer, no copy, no number.
+    for (int i = 0; i < 3; ++i) r.frame(w);
+    CHECK(uploads() == 0);
+    CHECK(grid.lights_buffer().id == 0);
+    CHECK(grid.grid.lights().empty());
+    CHECK(r.renderer.stats().lightGridLights == 0);
+    CHECK(r.renderer.stats().lightGridRefused == 0);
+
+    r.rays(render::RtShadows::Hard);
+    r.dev->clear_commands();
+    r.frame(w);
+    CHECK(r.errors().empty());
+    CHECK(uploads() > 0);
+    CHECK(grid.lights_buffer().id != 0);
+    CHECK(r.renderer.stats().lightGridLights == 4);  // the sun, the lamp, the one off screen, the cube that glows
+    CHECK(r.renderer.stats().lightGridEmitters == 1);
+    CHECK(r.renderer.stats().lightGridRefused == 1);
+    CHECK(r.renderer.stats().lightGridCells > 0);
+    CHECK(grid.grid.triangles().size() == 12);
+    std::vector<std::uint32_t> at;
+    grid.grid.lookup({2, 1, 0}, at);
+    CHECK(at.size() == 3);  // the sun, the lamp and the cube; the spot far behind does not reach
+
+    // Nothing moved: nothing is built nor uploaded again, although the camera turned.
+    r.frame(w);
+    w.get<Transform>(w.find("cam"))->rotation = {0, 25, 0};
+    r.dev->clear_commands();
+    r.frame(w);
+    CHECK(uploads() == 0);
+    w.get<Transform>(lamp)->position = {3, 2, 0};
+    r.dev->clear_commands();
+    r.frame(w);
+    CHECK(uploads() > 0);
+    CHECK(r.errors().empty());
+
+    render::RayTracingSettings off;
+    off.enabled = false;
+    r.renderer.set_ray_tracing(off);
+    r.dev->clear_commands();
+    r.frame(w);
+    CHECK(uploads() == 0);
+    CHECK(grid.lights_buffer().id == 0);
+    CHECK(grid.grid.lights().empty());
+    CHECK(r.renderer.stats().lightGridLights == 0);
+    CHECK(r.errors().empty());
 }
 
 TEST_CASE("rt effect: turning the setting off frees the kernel and the image, and ray tracing off frees all") {

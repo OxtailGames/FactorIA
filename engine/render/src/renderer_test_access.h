@@ -28,6 +28,7 @@ struct PreparedMesh;
 struct MeshAsset;
 class RtScene;
 class RtEffects;
+class LightGridScene;
 class RtGiProbes;
 class RtDenoiser;
 class WaterRenderer;
@@ -123,6 +124,8 @@ struct RendererTestAccess {
     static render::ShellsRenderer* shells(Renderer& r);
     // M79-P2a-1: the shaders and images of the ray traced effects (rt_effect.h); null before init.
     static render::RtEffects* rt_effects(Renderer& r);
+    // M125: the grid of lights (light_grid_scene.h); null before init.
+    static render::LightGridScene* light_grid(Renderer& r);
     // M79-P4a: the GI probes updated by rays (rt_gi.h); null before init.
     static render::RtGiProbes* rt_gi(Renderer& r);
     // M79 POLISH-RA: the "the kernel reads the atlas" flag (RtGiParams::grid3[2]) of each dispatch the last frame

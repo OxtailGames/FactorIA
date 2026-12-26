@@ -50,6 +50,12 @@ Json RenderStats::to_json() const {
              {"lightClusterEntries", lightClusterEntries},
              {"lightClusterClipped", lightClusterClipped},
              {"lightMaxPerCluster", lightMaxPerCluster},
+             {"lightGridLights", lightGridLights},
+             {"lightGridEmitters", lightGridEmitters},
+             {"lightGridCells", lightGridCells},
+             {"lightGridDropped", lightGridDropped},
+             {"lightGridRefused", lightGridRefused},
+             {"lightGridOverCap", lightGridOverCap},
              {"volumetricCameras", volumetricCameras},
              {"volumetricLights", volumetricLights},
              {"volumetricLightsDropped", volumetricLightsDropped},
@@ -1740,6 +1746,7 @@ render::WaterRenderer* RendererTestAccess::waters(Renderer& r) { return r.impl_ 
 render::ShellsRenderer* RendererTestAccess::shells(Renderer& r) { return r.impl_ ? &r.impl_->shells : nullptr; }
 render::RtScene* RendererTestAccess::rt_scene(Renderer& r) { return r.impl_ ? &r.impl_->rtScene : nullptr; }
 render::RtEffects* RendererTestAccess::rt_effects(Renderer& r) { return r.impl_ ? &r.impl_->rtEffects : nullptr; }
+render::LightGridScene* RendererTestAccess::light_grid(Renderer& r) { return r.impl_ ? &r.impl_->lightGrid : nullptr; }
 render::RtGiProbes* RendererTestAccess::rt_gi(Renderer& r) { return r.impl_ ? &r.impl_->rtGi : nullptr; }
 std::vector<float> RendererTestAccess::gi_rt_bounce_flags(Renderer& r) {
     return r.impl_ ? r.impl_->probes.gi.rtBounceLog : std::vector<float>{};

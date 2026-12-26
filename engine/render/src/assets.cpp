@@ -231,6 +231,9 @@ SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, co
     m.vertexCount = int(v.size());
     m.indexCount = int(idx.size());
     compute_bounds(v, m.bmin, m.bmax);
+    if (accel)
+        m.emitter = std::make_shared<const EmitterGeometry>(
+            make_emitter_geometry(v.data(), sizeof(MeshVertex), v.size(), idx.data(), idx.size()));
     return m;
 }
 
@@ -1504,6 +1507,10 @@ void Assets::upload_rgba(TextureAsset& t, const Image& img, const std::vector<Im
         t.bytes += chain[i].rgba.size();
     }
     d.label = t.path.c_str();
+    // What the picture glows with on average (light_grid.h): the last level of the chain, already averaged.
+    std::fill(std::begin(t.average), std::end(t.average), 1.0f);
+    if (!data && chain.size() > 1 && chain.back().rgba.size() >= 4)
+        for (std::size_t c = 0; c < 3; ++c) t.average[c] = float(chain.back().rgba[c]) / 255.0f;
     const gpu::Image image = gpu_.device().make_image(d);
     t.image = image;
     gpu::ViewDesc vd;
@@ -2967,6 +2974,9 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
         sm.normalScale = m.normalScale;
         sm.occlusionStrength = m.occlusionStrength;
         sm.emissiveFactor = Color{m.emissive.r, m.emissive.g, m.emissive.b, 1.0f};
+        if (accelInput_ && s.start <= d.indices.size() && s.count <= d.indices.size() - s.start)
+            sm.emitter = std::make_shared<const EmitterGeometry>(
+                make_emitter_geometry(d.positions.data(), 3 * sizeof(float), n, d.indices.data() + s.start, s.count));
         sm.doubleSided = m.doubleSided;
         sm.blended = m.blend;
         sm.alphaClip = m.clip;
