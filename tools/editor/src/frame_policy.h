@@ -7,10 +7,10 @@
 namespace fa::editor {
 
 struct EditorActivity {
-    bool waiting = false;     // work to run now: a queued AI or MCP call, a sliced command, a step, a project to open
-    bool playing = false;     // the game runs (not paused)
-    bool held = false;        // a mouse button or a key is held down
-    bool moving = false;      // a panel, a preview or the edit view moves by itself
+    bool waiting = false;  // work to run now: a queued AI or MCP call, a sliced command, a step, a project to open
+    bool playing = false;  // the game runs (not paused)
+    bool held = false;     // a mouse button or a key is held down
+    bool moving = false;   // a panel, a preview or the edit view moves by itself
     // Something runs on another thread and the screen shows how far it is: its name (null: nothing). It wakes the loop
     // when it ends; until then a frame every kProgressSeconds.
     const char* job = nullptr;

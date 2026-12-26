@@ -165,8 +165,8 @@ TEST_CASE("file watcher: a baseline reports what differs from it, and flush() lo
     o.forcePoll = true;
     o.pollSeconds = 3600;  // only the first look and flush()
     o.filePollSeconds = 3600;
-    o.baseline = std::map<std::string, std::int64_t>{
-        {"scripts/a.js", fs::host_modified_time(t.at("scripts/a.js"))}, {"scripts/gone.js", 5}};
+    o.baseline = std::map<std::string, std::int64_t>{{"scripts/a.js", fs::host_modified_time(t.at("scripts/a.js"))},
+                                                     {"scripts/gone.js", 5}};
     auto w = FileWatcher::start(o);
     check_seen(*w, {{"scripts/b.js", true}, {"scripts/gone.js", false}});
     t.write("scripts/c.js", "1");

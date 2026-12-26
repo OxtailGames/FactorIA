@@ -753,10 +753,11 @@ void ModelerModel::start_job() {
             return {nullptr, built.error().message + (built.error().hint.empty() ? "" : " " + built.error().hint)};
         return {std::make_shared<const ModelBuild>(std::move(*built)), ""};
     };
-    running_.future = std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
-        const AppWakeOnExit wake("model build");
-        return work();
-    });
+    running_.future =
+        std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
+            const AppWakeOnExit wake("model build");
+            return work();
+        });
     running_.rev = rev_;
     running_.startedMs = now_ms();
     running_.valid = true;

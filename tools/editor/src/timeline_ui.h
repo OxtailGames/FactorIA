@@ -26,7 +26,7 @@ struct TimelineUi {
     bool reload = true;  // read the file again (after an edit, an undo, a file change)
     double checkedAt = -100.0;  // Editor time of the last look at the file on disk
     std::uint64_t seen = 0;
-    std::string error;          // the last problem, shown under the toolbar
+    std::string error;  // the last problem, shown under the toolbar
     std::string
         seenSelection;  // the entity selected when the panel last chose its file (a new selection may pick another)
     Json lastResult;    // the result of the last command timeline_edit ran

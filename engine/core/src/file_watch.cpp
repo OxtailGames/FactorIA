@@ -49,7 +49,8 @@ bool is_link(const stdfs::directory_entry& entry) {
 // A folder of `root` that is a link: fs::list enters it, and the system's notifications do not see what is behind it.
 bool has_linked_folder(const stdfs::path& root, const std::vector<std::string>& skipTop) {
     std::error_code ec;
-    for (stdfs::directory_iterator it(fs::os_path(root), ec); !ec && it != stdfs::directory_iterator(); it.increment(ec)) {
+    for (stdfs::directory_iterator it(fs::os_path(root), ec); !ec && it != stdfs::directory_iterator();
+         it.increment(ec)) {
         std::error_code type;
         if (it->is_directory(type) && is_link(*it) &&
             !watch::skipped_folder(fs::path_to_utf8(it->path().filename()), skipTop))
@@ -126,18 +127,16 @@ private:
         if (!o_.baselineFolders.empty()) {
             for (auto it = found.begin(); it != found.end();) {
                 const std::string top = it->first.substr(0, it->first.find('/'));
-                const bool known = top.size() < it->first.size() &&
-                                   std::find(o_.baselineFolders.begin(), o_.baselineFolders.end(), top) !=
-                                       o_.baselineFolders.end();
+                const bool known =
+                    top.size() < it->first.size() &&
+                    std::find(o_.baselineFolders.begin(), o_.baselineFolders.end(), top) != o_.baselineFolders.end();
                 it = known ? std::next(it) : found.erase(it);
             }
         }
         publish(found);
     }
 
-    stdfs::path host(const std::string& rel) const {
-        return rel.empty() ? o_.root : o_.root / fs::path_from_utf8(rel);
-    }
+    stdfs::path host(const std::string& rel) const { return rel.empty() ? o_.root : o_.root / fs::path_from_utf8(rel); }
 
     static std::string child(const std::string& dir, const std::string& name) {
         return dir.empty() ? name : dir + "/" + name;
@@ -206,7 +205,8 @@ private:
         std::vector<std::string> gone;
         for (auto f = snapshot_.files.lower_bound(prefix);
              f != snapshot_.files.end() && f->first.compare(0, prefix.size(), prefix) == 0; ++f)
-            if (f->first.find('/', prefix.size()) == std::string::npos && !files.count(f->first)) gone.push_back(f->first);
+            if (f->first.find('/', prefix.size()) == std::string::npos && !files.count(f->first))
+                gone.push_back(f->first);
         for (const std::string& f : gone) drop_file(f, found);
         gone.clear();
         for (auto f = snapshot_.folders.lower_bound(prefix);
@@ -223,7 +223,8 @@ private:
         // Files of a baseline under a folder that no longer exists were never listed as folders.
         for (const auto& [rel, time] : before) {
             std::error_code ec;
-            if (snapshot_.files.count(rel) && !stdfs::is_regular_file(fs::os_path(host(rel)), ec)) drop_file(rel, found);
+            if (snapshot_.files.count(rel) && !stdfs::is_regular_file(fs::os_path(host(rel)), ec))
+                drop_file(rel, found);
         }
     }
 

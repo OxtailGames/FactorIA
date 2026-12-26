@@ -387,10 +387,11 @@ void SoundModel::start_job(const std::string& key, SoundSpec spec) {
         if (!r.ok()) return {nullptr, r.error().message + (r.error().hint.empty() ? "" : " " + r.error().hint)};
         return {make_sound_render(*r), ""};
     };
-    running_.future = std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
-        const AppWakeOnExit wake("sound render");
-        return work();
-    });
+    running_.future =
+        std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
+            const AppWakeOnExit wake("sound render");
+            return work();
+        });
     running_.key = key;
     running_.startedMs = now_ms();
     running_.valid = true;

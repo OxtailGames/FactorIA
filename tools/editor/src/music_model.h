@@ -154,7 +154,7 @@ public:
     void set_debounce_ticks(int n) { debounce_ = n; }
     // Renders what is wanted, blocking, until nothing is pending (tests, and the autotest's "wait for the render").
     void settle();
-    bool busy() const;  // a render is running or about to start
+    bool busy() const;                                 // a render is running or about to start
     bool rendering() const { return running_.valid; }  // on its thread right now
     void request_render();
     MusicSourcePtr source() const { return src_; }  // the last finished render (null before the first)

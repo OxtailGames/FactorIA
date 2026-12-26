@@ -179,7 +179,7 @@ public:
     void set_debounce_ticks(int n) { debounce_ = n; }
     // Evaluates what is wanted, blocking, until nothing is pending (tests, and the autotest's "wait for the mesh").
     void settle();
-    bool busy() const;  // an evaluation is running or about to start
+    bool busy() const;                                  // an evaluation is running or about to start
     bool evaluating() const { return running_.valid; }  // on its thread right now
     void request_eval();
     ModelerBuildPtr build() const { return build_; }            // the last finished evaluation (null before the first)

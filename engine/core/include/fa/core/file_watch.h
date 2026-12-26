@@ -16,7 +16,8 @@
 namespace fa {
 
 struct FileChange {
-    std::string path;       // relative to `WatchOptions::root` with forward slashes; a file of `files` keeps its absolute path
+    std::string
+        path;  // relative to `WatchOptions::root` with forward slashes; a file of `files` keeps its absolute path
     std::int64_t time = 0;  // fs::host_modified_time of the file; -1: it is gone
 };
 

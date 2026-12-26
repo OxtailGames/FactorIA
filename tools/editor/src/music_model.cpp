@@ -552,10 +552,11 @@ void MusicModel::start_job() {
         if (!src.ok()) return {nullptr, src.error().message + (src.error().hint.empty() ? "" : " " + src.error().hint)};
         return {MusicSourcePtr(*src), ""};
     };
-    running_.future = std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
-        const AppWakeOnExit wake("music render");
-        return work();
-    });
+    running_.future =
+        std::async(inline_ ? std::launch::deferred : std::launch::async, [work = std::move(work)]() mutable {
+            const AppWakeOnExit wake("music render");
+            return work();
+        });
     running_.rev = docRev_;
     running_.startedMs = now_ms();
     running_.valid = true;

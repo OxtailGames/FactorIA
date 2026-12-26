@@ -717,7 +717,8 @@ void Editor::poll_disk_update() {
     if (diskPollNow_ || time_ - diskPolled_ >= every) {
         diskPollNow_ = false;
         diskPolled_ = time_;
-        diskSettling_ = watch.check() == UpdateCheck::Settling;  // a copy that is still going on is looked at again soon
+        diskSettling_ =
+            watch.check() == UpdateCheck::Settling;  // a copy that is still going on is looked at again soon
     }
     if (diskSettling_) wake_in(1.0, "update");
 }

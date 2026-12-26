@@ -318,7 +318,8 @@ void Editor::draw_animation_panel_3d() {
             "The game is running. Stop it to edit clips (a clip file is not part of the running scene).");
         return;
     }
-    if (m.is_open() && u.drag == Anim3DUi::Drag::None && u.sheetDrag == Anim3DUi::SheetDrag::None && files_due(u.lastPoll, u.seen, 0.33)) {
+    if (m.is_open() && u.drag == Anim3DUi::Drag::None && u.sheetDrag == Anim3DUi::SheetDrag::None &&
+        files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll()) u.status = "The file changed on disk and was read again.";
     }
     if (m.is_open() && m.revision() != u.selRevision) {  // keys that are no longer in the clip leave the selection

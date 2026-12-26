@@ -50,7 +50,8 @@ public:
         DWORD got = 0;
         const BOOL ok = GetOverlappedResult(dir_, &overlapped_, &got, FALSE);
         reading_ = false;
-        if (!ok && GetLastError() != ERROR_NOTIFY_ENUM_DIR) return false;  // the folder was removed, the drive unplugged
+        if (!ok && GetLastError() != ERROR_NOTIFY_ENUM_DIR)
+            return false;  // the folder was removed, the drive unplugged
         if (!ok || got == 0)
             out.push_back({"", true});  // more changed than the buffer holds
         else
@@ -69,8 +70,8 @@ private:
         overlapped_.hEvent = io_;
         const DWORD filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
                              FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_CREATION;
-        reading_ = ReadDirectoryChangesW(dir_, buffer_, sizeof(buffer_), TRUE, filter, nullptr, &overlapped_,
-                                         nullptr) != 0;
+        reading_ =
+            ReadDirectoryChangesW(dir_, buffer_, sizeof(buffer_), TRUE, filter, nullptr, &overlapped_, nullptr) != 0;
         return reading_;
     }
 

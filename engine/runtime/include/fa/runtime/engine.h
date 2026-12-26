@@ -90,7 +90,7 @@ struct EngineConfig {
     // The graphics context was opened before init by Renderer::open_context (run_windowed does, so the window shows a first
     // frame before the game's files are read): the renderer uses it instead of opening one. Ignored without a window.
     bool adoptGraphicsContext = false;
-    bool audioDevice = true;    // false = null audio device (always false when headless)
+    bool audioDevice = true;  // false = null audio device (always false when headless)
     // Above 0, for a tool that is mostly silent: the device is opened by the first sound and closed after this many
     // seconds without one (Audio::set_on_demand). 0: opened at start and kept, as a game does.
     double audioIdleCloseSeconds = 0.0;

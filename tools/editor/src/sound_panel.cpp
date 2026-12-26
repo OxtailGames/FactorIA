@@ -225,7 +225,8 @@ void Editor::draw_sound_panel() {
         ImGui::End();
         return;
     }
-    if (!m.macro_previewing() && !m.field_previewing() && !m.loop_previewing() && u.drag == SoundUi::Drag::None && files_due(u.lastPoll, u.seen, 0.33)) {
+    if (!m.macro_previewing() && !m.field_previewing() && !m.loop_previewing() && u.drag == SoundUi::Drag::None &&
+        files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll_external()) m.set_status("The file changed on disk and was read again.");
     }
     if (!m.valid()) {

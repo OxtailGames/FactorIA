@@ -141,7 +141,7 @@ private:
 
 // NFS, SMB, CIFS, FUSE: changes made by another machine raise no event.
 bool network_drive(const std::filesystem::path& root) {
-    struct statfs disk {};
+    struct statfs disk{};
     if (statfs(root.c_str(), &disk) != 0) return true;
     switch (static_cast<std::uint32_t>(disk.f_type)) {
         case 0x6969u:      // NFS

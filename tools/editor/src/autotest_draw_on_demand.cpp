@@ -68,7 +68,8 @@ void Editor::at_section_DR(AtScript& at) {
         }
         FA_INFO("autotest", "idle for 2 s: {} frames:{}", drawn, why);
         // The wake that ends the wait, what was still settling, and a panel without a file watcher (the autotest has none).
-        at_check(drawn <= 10, "a still editor draws almost nothing (" + std::to_string(drawn) + " frames in 2 s:" + why + ")");
+        at_check(drawn <= 10,
+                 "a still editor draws almost nothing (" + std::to_string(drawn) + " frames in 2 s:" + why + ")");
     });
     step(1, [this, probe] {
         probe->caller = std::thread([this, probe] {  // what an MCP client's call does

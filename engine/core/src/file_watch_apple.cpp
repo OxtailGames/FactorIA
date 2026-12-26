@@ -47,10 +47,9 @@ public:
         if (!list) return false;
         FSEventStreamContext context{};
         context.info = this;
-        stream_ = FSEventStreamCreate(kCFAllocatorDefault, &FsEvents::on_events, &context, list,
-                                      kFSEventStreamEventIdSinceNow, 0.05,
-                                      kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer |
-                                          kFSEventStreamCreateFlagWatchRoot);
+        stream_ = FSEventStreamCreate(
+            kCFAllocatorDefault, &FsEvents::on_events, &context, list, kFSEventStreamEventIdSinceNow, 0.05,
+            kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagWatchRoot);
         CFRelease(list);
         if (!stream_) return false;
         queue_ = dispatch_queue_create("fa.watch", DISPATCH_QUEUE_SERIAL);
@@ -111,9 +110,10 @@ private:
                     d.recursive = true;
                 } else {
                     d.path = path.size() == root_.size() ? std::string() : path.substr(root_.size() + 1);
-                    d.recursive = (f & kFSEventStreamEventFlagMustScanSubDirs) != 0 ||
-                                  ((f & kFSEventStreamEventFlagItemIsDir) != 0 &&
-                                   (f & (kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRenamed)) != 0);
+                    d.recursive =
+                        (f & kFSEventStreamEventFlagMustScanSubDirs) != 0 ||
+                        ((f & kFSEventStreamEventFlagItemIsDir) != 0 &&
+                         (f & (kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRenamed)) != 0);
                 }
                 dirty_.push_back(std::move(d));
             }
@@ -137,7 +137,7 @@ std::unique_ptr<Notifier> make_notifier(const std::filesystem::path& root, const
     std::error_code ec;
     const std::filesystem::path real = std::filesystem::canonical(root, ec);
     if (ec) return nullptr;
-    struct statfs disk {};
+    struct statfs disk{};
     if (statfs(real.c_str(), &disk) != 0 || !(disk.f_flags & MNT_LOCAL)) return nullptr;  // a network drive
     auto n = std::make_unique<FsEvents>(fs::path_to_utf8(real));
     if (!n->open()) return nullptr;

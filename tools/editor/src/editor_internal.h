@@ -2203,7 +2203,7 @@ public:
     UpdateWatch& disk_watch() { return diskWatchOwn_ ? *diskWatchOwn_ : process_update_watch(); }
     double diskPolled_ = -100;
     std::unique_ptr<FileWatcher> diskFile_;  // the installed program, so that a new one is seen without a timer
-    bool diskPollNow_ = false;   // the window just got focus
+    bool diskPollNow_ = false;               // the window just got focus
     bool diskSettling_ = false;  // the file changed and was not seen twice alike yet: look again in a second
     FileStamp diskDismissed_;    // the file Not now was said to: the notice stays quiet until the file changes again
     bool diskDismissedSet_ = false;

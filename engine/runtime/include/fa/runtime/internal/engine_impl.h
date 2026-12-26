@@ -411,7 +411,7 @@ struct Engine::Impl {
     bool flatPicture = false;     // an .exr: the head camera's own view, not the eyes
     bool warnedFlatHead = false;  // the headset is on and the head camera is orthographic: said once
     std::optional<ViewCamera> captureView;  // Engine::set_capture_view: where the next captures look from
-    void sync_stereo();           // before a picture: the two eyes of the headset, or one view
+    void sync_stereo();                     // before a picture: the two eyes of the headset, or one view
     // Why XROrigin.uiDistance's panel is not a layer of the runtime's own ("" = it can be).
     std::string ui_layer_block(const XROrigin& origin) const;
     int xr_foveation_level() const;  // factoria.json xr.foveation as 0 (off) to 3 (high), now
@@ -498,7 +498,7 @@ struct Engine::Impl {
     double watchTimer = 0.0;
     std::unique_ptr<FileWatcher> watcher;  // EngineConfig::fileWatcher; null: poll_hot_reload looks itself
     std::uint64_t filesRevision = 0;       // Engine::files_revision
-    std::int64_t projectMtime = -1;  // factoria.json mtime when I.project was last read
+    std::int64_t projectMtime = -1;        // factoria.json mtime when I.project was last read
 
     // Lifecycle helpers
     void run_frame(double dt, int fixedSteps);
@@ -597,7 +597,7 @@ struct Engine::Impl {
     VisualMeasure
     measure() const;  // text sizes from the renderer, else from the CPU measurer (same fonts, same numbers)
     void poll_hot_reload(bool force = false);
-    void start_file_watcher();    // after the first poll_hot_reload, whose snapshot it goes on from
+    void start_file_watcher();     // after the first poll_hot_reload, whose snapshot it goes on from
     void apply_watched_changes();  // what the watcher found since the last call
     // Reloads what changed: `changed` sorted, `removedTables` the *.table.json files that went away.
     void apply_hot_reload(const std::vector<std::string>& changed, std::vector<std::string> removedTables);
