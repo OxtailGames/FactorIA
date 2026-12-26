@@ -25,6 +25,7 @@ struct Docked {
     std::vector<PanelTab> refused;
     bool changed = false;
     std::function<void(Ui&, const PanelTab&)> inside;
+    bool canFloat = false;
     Stage stage;
 
     explicit Docked(int width = 1200, int height = 800)
@@ -38,6 +39,7 @@ struct Docked {
 
     void declare(Ui& ui) {
         DockProps props;
+        props.canFloat = canFloat;
         props.body = [this, &ui](const PanelTab& tab) {
             ++bodies[tab.panel + tab.file];
             if (inside) inside(ui, tab);
@@ -437,6 +439,33 @@ TEST_CASE("dock widget: a panel out of sight keeps what it remembers, unless it 
     }
 }
 
+TEST_CASE("dock widget: what a panel remembers does not travel to another window, nor come back stale") {
+    Docked main;
+    int inMain = 0, inOther = 0;  // the builds each window has counted
+    main.inside = [&](Ui& ui, const PanelTab& tab) {
+        if (tab.panel == "console") inMain = ++ui.state<int>(ui.child_id("count"));
+    };
+    REQUIRE(main.layout.open(main.panels, "console"));
+    for (int i = 0; i < 3; ++i) main.stage.frame();
+    REQUIRE(inMain > 2);
+    const std::uint32_t id = main.layout.float_panel(main.panels, "console", "", {});
+    REQUIRE(id != 0);
+    main.settle();
+
+    Stage other([&](Ui& ui) {
+        DockProps props;
+        props.window = id;
+        props.body = [&](const PanelTab&) { inOther = ++ui.state<int>(ui.child_id("count")); };
+        dock(ui, "dock", main.layout, main.panels, props);
+    });
+    other.frame();
+    CHECK(inOther == 1);
+    REQUIRE(main.layout.join(main.panels, "console"));
+    inMain = 0;
+    main.stage.frame();
+    CHECK(inMain == 1);
+}
+
 TEST_CASE("dock widget: tabs that do not fit are in a menu, and cost the same however many there are") {
     std::size_t nodes[2] = {};
     for (int round = 0; round < 2; ++round) {
@@ -523,6 +552,73 @@ TEST_CASE("dock widget: every panel is listed with its state and pressed by name
         CHECK(entry.key != "table");
     }
     CHECK(dock_panel_entries(panels).size() == 8);
+}
+
+TEST_CASE(
+    "dock widget: a window of the layout shows its own tree, takes a tab dragged from another and offers the way") {
+    Docked main;
+    REQUIRE(main.layout.open(main.panels, "console"));
+    REQUIRE(main.layout.open(main.panels, "profiler"));
+    DockWindow placement;
+    placement.width = 500;
+    placement.height = 400;
+    const std::uint32_t id = main.layout.float_panel(main.panels, "profiler", "", placement);
+    REQUIRE(id != 0);
+    main.settle();
+    CHECK_FALSE(main.has(Docked::tab("profiler")));  // it is in the other window
+
+    DockResult said;
+    Stage other([&](Ui& ui) {
+        DockProps props;
+        props.window = id;
+        said = dock(ui, "dock", main.layout, main.panels, props);
+    });
+    other.width = 500;
+    other.height = 400;
+    other.frame();
+    other.frame();
+    CHECK(other.has(Docked::tab("profiler")));
+    CHECK_FALSE(other.has(Docked::tab("console")));
+    CHECK(other.ui.errors().empty());
+
+    // The console is dragged over the other window, as the host of the windows hands it on.
+    DragData data;
+    data.kind = "dockTab";
+    data.data = Json{{"panel", "console"}, {"file", ""}};
+    other.ui.drag_external(data, 250.0f, 200.0f);
+    other.frame();
+    other.frame();
+    CHECK(main.layout.window_of("console") == 0);  // nothing moves until it is let go
+    other.ui.drop_external();
+    other.frame();
+    other.frame();
+    CHECK(main.layout.window_of("console") == id);
+    CHECK(other.has(Docked::tab("console")));
+    main.settle();
+    CHECK_FALSE(main.has(Docked::tab("console")));
+    CHECK(main.layout.join(main.panels, "console"));
+    main.settle();
+    CHECK(main.has(Docked::tab("console")));
+}
+
+TEST_CASE("dock widget: with as many windows as there can be, the menu says why a panel gets no other") {
+    Docked d(1280, 800);
+    REQUIRE(d.layout.open(d.panels, "console"));
+    for (std::size_t i = 1; i < kMaxDockWindows; ++i) {
+        const std::string name = "extra" + std::to_string(i);
+        REQUIRE(d.panels.add(dock_test::panel(name.c_str(), DockPlace::Bottom)));
+        REQUIRE(d.layout.open(d.panels, name));
+        REQUIRE(d.layout.float_panel(d.panels, name, "", {}) != 0);
+    }
+    REQUIRE(d.layout.windows().size() == kMaxDockWindows);
+    d.canFloat = true;
+    d.settle();
+    d.stage.focus("dock/tab/console");
+    d.press(UiKey::Menu);
+    REQUIRE(d.has("dock/menu/list/float"));
+    CHECK(told(d.stage, "dock/menu/list/float").find("8 windows at most") != std::string::npos);
+    d.click("dock/menu/list/float");
+    CHECK_FALSE(d.said.floatAsked);
 }
 
 TEST_CASE("dock widget: a splitter held still stays, writes only its side, and Escape puts every size back") {

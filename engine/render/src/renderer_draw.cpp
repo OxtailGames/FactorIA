@@ -9,6 +9,7 @@
 #include "renderer_impl.h"
 #include "fa/scene/ground_fx.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/real_world.h"
 #include "fa/scene/retro3d.h"
 #include "fa/scene/shells.h"
 #include "fa/scene/time_of_day.h"
@@ -336,6 +337,8 @@ struct Renderer::Impl::DrawContext {
         int levels = 0;
         int maxLevels = kXmitMaxLevels;  // plan_transmission: 1 while only a Water reads the atlas
         bool traced = false;             // level 0 of the atlas holds the ray traced translucency (M79-P3b)
+        bool coverage =
+            false;  // M124: the eye sees the real world, so the atlas's alpha says where the scene is behind
         gpu::View atlasView{};
     } xmit;
     // M109-W2a: a visible Water surface reads the scene depth and the opaque picture behind it (shaders/water3d.glsl). plan_water3d sets `want`
@@ -2050,6 +2053,14 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             mi.visible = mi.noCull || box_in_frustum(fr.cam.viewProj, z01, mi.bmin, mi.bmax, mi.model);
         }
     });
+    // The surfaces of the player's room (RealSurface.onlyInPassthrough) are there only over the real world, which only the
+    // eyes see: another camera of the same frame draws none.
+    if (world.any<RealSurface>() && !(ctx.plan.eye >= 0 && see_through() && stereoView->seeThrough.background))
+        for (MeshItem& mi : meshes) {
+            if (!mi.visible || mi.entity.is_null()) continue;
+            const RealSurface* surface = std::as_const(world).get<RealSurface>(mi.entity);
+            if (surface && surface->onlyInPassthrough) mi.visible = false;
+        }
     // Occlusion culling (M75.2): with no enabled Occluder in the world this is the one branch; a reflection probe's or a GI capture's pictures
     // are not culled (they show the scene from a point the Occluders were not placed for).
     // Areas and portals (M75.2) come first (a mesh in a room the portals do not show needs no depth test); the same single branch.
@@ -2490,6 +2501,8 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
         directional(0.8f, 0.1f, 0.45f, Vec3{0.7f, 0.8f, 1.0f}, 0.32f);     // fill
         directional(0.3f, 0.55f, -0.8f, Vec3{1.0f, 1.0f, 1.0f}, 0.5f);     // rim
     }
+    const float room = room_light_weight(plan.eye);
+    if (room > 0.0f) room_sun(lights, lightDirForShadow, room, fr.linear);
     // The shadow caster in slot 0, then the other directional lights, then point and spot lights by relevance; what the
     // shader's arrays cannot hold is left out.
     const int droppedNow = select_lights(lights, size_t(kMaxLights));
@@ -2520,7 +2533,8 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             ctx.physSunColor[0] = sun.color.x;
             ctx.physSunColor[1] = sun.color.y;
             ctx.physSunColor[2] = sun.color.z;
-            if (wss.skyModel == SkyModel::Physical && wss.skyTintsSun && wss.skyMaterial.empty() &&
+            // A sun that is the room's light is not dimmed by a sky nobody sees.
+            if (wss.skyModel == SkyModel::Physical && wss.skyTintsSun && wss.skyMaterial.empty() && room == 0.0f &&
                 physSky.ready(gpu)) {  // the gradient is not tinted
                 float f[3];
                 sky_sun_light_factor(physical_sky_settings(wss), sun.pos.y, f);
@@ -3945,6 +3959,8 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     // Colours the author picked are sRGB values; a linear scene computes with linear light (sky, fog and ambient, below, and the
     // main pass's sky and clear colour read these).
     ss.ambientLight = to_scene(ss.ambientLight, fr.linear);
+    if (const float room = room_light_weight(ctx.plan.eye); room > 0.0f)
+        ss.ambientLight = room_ambient(ss.ambientLight, room, fr.linear);
     ss.fogColor = to_scene(ss.fogColor, fr.linear);
     ss.skyColor = to_scene(ss.skyColor, fr.linear);
     ss.horizonColor = to_scene(ss.horizonColor, fr.linear);
@@ -4651,13 +4667,13 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
         fu.fa_tr_a[0] = 0.0f;
         fu.fa_tr_a[3] = 0.0f;
     } else {
-        fu.fa_tr_a[3] = (blended && ctx.xmit.on) ? (ctx.xmit.traced ? 3.0f : 1.0f) : 2.0f;
+        fu.fa_tr_a[3] = (blended && ctx.xmit.on) ? (ctx.xmit.traced ? 3.0f : ctx.xmit.coverage ? 1.25f : 1.0f) : 2.0f;
         fu.fa_tr_b[3] = float(ctx.xmit.levels);
     }
     // A Water surface (M109-W2a) transmits nothing of its own: fa_tr_a.w = 1 when the atlas of the opaque picture is bound at view 28 (the
     // refraction and the colour of what is under the water), fa_tr_b.w = 1 when the prepass is bound at the first material texture (the depth).
     if (mi.water) {
-        fu.fa_tr_a[3] = (blended && ctx.xmit.on && ctx.xmit.atlasView.id) ? 1.0f : 0.0f;
+        fu.fa_tr_a[3] = (blended && ctx.xmit.on && ctx.xmit.atlasView.id) ? (ctx.xmit.coverage ? 1.25f : 1.0f) : 0.0f;
         fu.fa_tr_b[3] = (blended && ctx.water3d.on && ctx.screenView.id) ? 1.0f : 0.0f;
     }
     // Baked light probes (M73.4d): the SH the mesh receives (coverage 0 = none: the shader keeps the sky's ambient).
@@ -6727,8 +6743,13 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
     const bool shared = plan.eye >= 0 && one_pass_frame();
     if (shared && plan.eye == 1) {
         split_eye(1);
+        if (see_through()) see_through_cover(1);
         return;
     }
+    // An eye that sees the real world through (renderer_see_through.h).
+    const bool seeEye = plan.eye >= 0 && see_through();
+    const bool seeBehind = seeEye && stereoView->seeThrough.background;
+    if (seeBehind) see_through_unpack();
     const int eyeW = gameTarget.w, eyeH = gameTarget.h;
     const Px halfPx[2] = {Px{0, 0, eyeW, eyeH}, Px{eyeW, 0, eyeW, eyeH}};
     const Px widePx{0, 0, 2 * eyeW, eyeH};
@@ -6777,6 +6798,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         mp.colorLoad = clearByLoad ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
         const Color clearScene = to_scene(fr.cam.clearColor, fr.linear);
         mp.clearColor = {clearScene.r, clearScene.g, clearScene.b, clearScene.a};
+        if (seeEye)  // behind the scene: nothing, or the camera's colour that covers all of the real world
+            mp.clearColor = seeBehind ? gpu::Color{0.0f, 0.0f, 0.0f, 0.0f}
+                                      : gpu::Color{clearScene.r, clearScene.g, clearScene.b, 1.0f};
         // The debug view of the prepass draws over the multisampled image next, so it must be kept.
         // (the wide image of both eyes is read through its resolve: its samples are not kept)
         mp.colorStore = (msaa && (shared || ((plan.last || plan.view) && !hudAfterBloom && !ctx.debugPrepass)))
@@ -6826,7 +6850,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
 
         // sky. Not for a studio camera (Camera.lighting = studio paints its clearColor). The editor's Viewport has no
         // camera of its own: it shows what the scene's cameras draw, so it draws the sky exactly when the game does.
-        if (fr.wantWorld && fr.cam.perspective && fr.cam.clear && !fr.cam.studio && !fr.cam.noSky) {
+        if (fr.wantWorld && fr.cam.perspective && fr.cam.clear && !fr.cam.studio && !fr.cam.noSky && !seeBehind) {
             // SceneSettings.skyMaterial draws the sky through its own program (same vertex stage, same uniform blocks,
             // plus the material's block and textures); anything wrong with it keeps the gradient. The meshes'
             // reflections and ambient light follow the sky that is drawn here when it is a material (plan_env bakes
@@ -7170,6 +7194,33 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                      "Hint: turn PostProcess.fogEnabled off, or lower the render scale if the GPU is out of memory.");
         }
 
+        // Seeing through: the opaque picture covers the real world whatever alpha its materials left, and the
+        // RealSurfaces open it up again, before anything blended is drawn over them.
+        if (seeEye) {
+            if (partial) apply_view(cl, camPx);
+            seeThroughFx.cover(gpu, mp.format);
+            ++stats.drawCalls;
+            SeeThroughShadows sun{&ctx.shadowU, sizeof(ctx.shadowU)};
+            sun.atlas = ctx.doShadows && ctx.shadowTgt.color.id ? ctx.shadowTgt.texView : ctx.white->view;
+            sun.toSun = -ctx.lightDirForShadow;
+            sun.sun = ctx.shadowLight >= 0;
+            const auto surfaces = [&](const CameraInfo& eye) {
+                see_through_surfaces(ctx.world, ctx.opaque, sun, mp.format, eye);
+                see_through_surfaces(ctx.world, ctx.blended, sun, mp.format, eye);
+            };
+            if (shared) {
+                for (int e = 0; e < 2; ++e) {
+                    apply_view(cl, halfPx[e]);
+                    surfaces(stereoFrame->eyes[std::size_t(e)]);
+                    if (seeBehind) see_through_depth(mp.format, e, stereoFrame->eyes[std::size_t(e)]);
+                }
+                apply_view(cl, widePx);
+            } else {
+                surfaces(fr.cam);
+                if (seeBehind) see_through_depth(mp.format, plan.eye, fr.cam);
+            }
+        }
+
         // Transmission (renderer_xmit.h): the opaque picture is finished here. The pass ends (the multisampled picture is resolved), the picture is
         // copied into the refraction atlas, and the pass goes on from what it stored (colour, depth, stencil LOAD): the blended meshes, which see
         // the atlas at view 28, then everything drawn after them. A copy that cannot be made leaves ctx.xmit.on off: the plain blend.
@@ -7181,9 +7232,11 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         if (mesh3d_on() && ctx.xmit.want) {
             cl.end_pass();
             const int row = gpu.is_gl() ? gameTarget.h - camPx.y - camPx.h : camPx.y;  // image rows (xmit.h)
-            // The ray traced translucency's image, when the kernel ran this frame (a device or a scene without a TLAS leaves `ran` false).
+            // The ray traced translucency's image, when the kernel ran this frame (a device or a scene without a TLAS leaves `ran` false). Not
+            // for an eye that sees the real world: it has no coverage, so those eyes refract on screen.
             gpu::View traced{};
-            if (ctx.rtTranslucency.img && ctx.rtTranslucency.img->ran && ctx.rtTranslucency.img->texture.id)
+            ctx.xmit.coverage = seeEye;
+            if (!seeEye && ctx.rtTranslucency.img && ctx.rtTranslucency.img->ran && ctx.rtTranslucency.img->texture.id)
                 traced = ctx.rtTranslucency.img->texture;
             if (xmit.build(transient_targets(), gpu, gameTarget, camPx.x, row, camPx.w, camPx.h, xmitImages, traced,
                            ctx.xmit.maxLevels)) {
@@ -7263,6 +7316,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         ctx.sceneCopy.handle = 0;
         ctx.sceneCopy.view = {};
         if (shared) split_eye(0);
+        if (seeEye) see_through_cover(plan.eye);
     }  // doMainPass
 }
 

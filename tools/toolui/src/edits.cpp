@@ -94,14 +94,19 @@ void Ui::edit_commit(std::string_view id, const Json& value) {
 
 void Ui::edit_cancel(std::string_view id) {
     const auto it = io_->edits.find(id);
+    if (it != io_->edits.end()) edit_cancel(id, Json(it->second.before));
+}
+
+void Ui::edit_cancel(std::string_view id, const Json& now) {
+    const auto it = io_->edits.find(id);
     if (it == io_->edits.end()) return;
     const std::string key = it->first;
-    const Json before = it->second.before;
+    const Json value = clean_value(now);
     const bool secret = it->second.secret;
     io_->edits.erase(it);
     const auto entry = retained_.find(key);
     queue(*io_, entry != retained_.end() && entry->second.fromData,
-          secret || (entry != retained_.end() && entry->second.secret), key, EditPhase::Cancel, before);
+          secret || (entry != retained_.end() && entry->second.secret), key, EditPhase::Cancel, value);
 }
 
 void Ui::note_submit(std::string_view id, const Json& value) {

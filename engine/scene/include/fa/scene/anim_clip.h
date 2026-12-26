@@ -149,6 +149,10 @@ Result<Entity> resolve_clip_path(const World& world, Entity root, std::string_vi
 // clip fits the entity.
 std::vector<ClipIssue> check_clip_paths(const World& world, Entity root, const ClipAsset& clip);
 
+// The slope a bezier key that is given no tangent has, in value units per second of each of the first `channels` channels:
+// the line through its neighbours, and flat at the first and the last key. `keys` are rising in t.
+std::array<float, 4> clip_auto_slope(const std::vector<ClipKey>& keys, std::size_t i, std::size_t channels);
+
 // The value of a track at `time` (clamped to [0, clip.duration] by the caller): `out` receives the channels of an
 // interpolating field and `raw` the key's value for a stepping one (nullptr otherwise). Used by the Animator and tests.
 void sample_clip_track(const ClipTrack& track, float time, std::array<float, 4>& out, const Json** raw);

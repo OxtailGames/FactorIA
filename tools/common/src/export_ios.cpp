@@ -148,6 +148,37 @@ Result<void> write_ios_prebuilt_project(const MobileSetup& setup, const stdfs::p
 
 }  // namespace
 
+// A game with an "analytics" section sends usage events once the player agrees (docs/ANALYTICS.md): the manifest declares
+// them as ProductInteraction for Analytics, not linked to the user and not used for tracking, unless export.ios.privacy
+// already lists that data type with that purpose.
+IosPrivacySettings app_privacy_settings(const Project& p, ExportReport& report) {
+    IosPrivacySettings privacy = p.settings.ios.privacy;
+    {
+        auto project = load_json_file(generic(p.dir / "factoria.json"));
+        if (project.ok() && project->is_object() && project->contains(kAnalyticsKey)) {
+            const NetworkParse network =
+                parse_network(project->contains(kNetworkKey) ? (*project)[kNetworkKey] : Json());
+            const AnalyticsParse analytics = parse_analytics((*project)[kAnalyticsKey], network.policy);
+            const auto lists = [&](const IosPrivacyCollectedData& d) {
+                return d.type == "ProductInteraction" &&
+                       std::find(d.purposes.begin(), d.purposes.end(), "Analytics") != d.purposes.end();
+            };
+            if (analytics.settings.configured &&
+                std::none_of(privacy.collectedData.begin(), privacy.collectedData.end(), lists)) {
+                IosPrivacyCollectedData d;
+                d.type = "ProductInteraction";
+                d.purposes = {"Analytics"};
+                privacy.collectedData.push_back(std::move(d));
+                report.nextSteps.push_back("PrivacyInfo.xcprivacy declares the analytics events (ProductInteraction, "
+                                           "purpose Analytics, not linked, no tracking): "
+                                           "the game has an \"analytics\" section. Answer \"Product Interaction\" "
+                                           "under Usage Data in App Store Connect (docs/LEGAL.md).");
+            }
+        }
+    }
+    return privacy;
+}
+
 Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSetup& setup, const stdfs::path& outRoot,
                         const std::vector<std::string>& files, const Image& icon, ExportReport& report) {
     // export.protect (a --release export): the game goes into one encrypted, signed game.pak instead of the game/
@@ -349,34 +380,9 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
             return r;
     // The privacy manifest next to build_ios.sh, which hands it to CMake (-DFA_GAME_PRIVACY_MANIFEST) so that it lands in the app
     // bundle: App Store Connect rejects an upload whose app uses required-reason APIs without declaring them.
-    // A game with an "analytics" section sends usage events once the player agrees (docs/ANALYTICS.md): the manifest declares
-    // them as ProductInteraction for Analytics, not linked to the user and not used for tracking, unless export.ios.privacy
-    // already lists that data type with that purpose.
-    IosPrivacySettings privacy = ios.privacy;
-    {
-        auto project = load_json_file(generic(p.dir / "factoria.json"));
-        if (project.ok() && project->is_object() && project->contains(kAnalyticsKey)) {
-            const NetworkParse network =
-                parse_network(project->contains(kNetworkKey) ? (*project)[kNetworkKey] : Json());
-            const AnalyticsParse analytics = parse_analytics((*project)[kAnalyticsKey], network.policy);
-            const auto lists = [&](const IosPrivacyCollectedData& d) {
-                return d.type == "ProductInteraction" &&
-                       std::find(d.purposes.begin(), d.purposes.end(), "Analytics") != d.purposes.end();
-            };
-            if (analytics.settings.configured &&
-                std::none_of(privacy.collectedData.begin(), privacy.collectedData.end(), lists)) {
-                IosPrivacyCollectedData d;
-                d.type = "ProductInteraction";
-                d.purposes = {"Analytics"};
-                privacy.collectedData.push_back(std::move(d));
-                report.nextSteps.push_back("PrivacyInfo.xcprivacy declares the analytics events (ProductInteraction, "
-                                           "purpose Analytics, not linked, no tracking): "
-                                           "the game has an \"analytics\" section. Answer \"Product Interaction\" "
-                                           "under Usage Data in App Store Connect (docs/LEGAL.md).");
-            }
-        }
-    }
-    if (auto r = write_text(outRoot / kIosPrivacyManifestFile, ios_privacy_manifest(privacy)); !r.ok()) return r;
+    if (auto r = write_text(outRoot / kIosPrivacyManifestFile, ios_privacy_manifest(app_privacy_settings(p, report)));
+        !r.ok())
+        return r;
     // The team id is 10 letters/digits (validated with the settings): it goes into the script as it is, inside "${VAR:-...}" where
     // single quotes would be kept literally.
     std::string team;

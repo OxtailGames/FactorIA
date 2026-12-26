@@ -23,6 +23,7 @@ struct Painter {
     const Theme& theme;
     std::span<const Node> nodes;
     float scale;
+    std::vector<Vec2> points = {};  // of a line of a canvas, where it is
 
     Color color(ColorRole role) const { return theme.color(role); }
     float pixels(float logical) const { return float(px(logical, scale)); }
@@ -386,9 +387,14 @@ struct Painter {
 
     void canvas(const Node& node, const Node& own) {
         if (!node.canvas) return;
-        const Canvas& c = *node.canvas;
         const Vec2 at{node.rect.x, node.rect.y};
         list.push_clip(node.rect);
+        if (node.canvas->below) picture_of(*node.canvas->below, at, own);
+        picture_of(*node.canvas, at, own);
+        list.pop_clip();
+    }
+
+    void picture_of(const Canvas& c, Vec2 at, const Node& own) {
         const auto box = [&](const CanvasBox& b) {
             const Rect r{at.x + b.rect.x, at.y + b.rect.y, b.rect.w, b.rect.h};
             if (b.radius > 0.0f)
@@ -396,9 +402,8 @@ struct Painter {
             else
                 list.rect(r, b.color);
         };
-        for (const CanvasBox& b : c.under) box(b);
-        for (const CanvasText& t : c.texts) {
-            if (!t.layout) continue;
+        const auto run = [&](const CanvasText& t) {
+            if (!t.layout) return;
             const bool clipped = t.clip.w > 0.0f;
             if (clipped) list.push_clip({at.x + t.clip.x, at.y + t.clip.y, t.clip.w, t.clip.h});
             scratch.clear();
@@ -406,11 +411,47 @@ struct Painter {
                        t.spans.empty() ? nullptr : &t.spans);
             list.glyphs(std::span<const render::UiGlyphQuad>(scratch), [&](int page) { return glyphs.view(page); });
             if (clipped) list.pop_clip();
+        };
+        const auto moved = [&](Vec2 p) { return Vec2{at.x + p.x, at.y + p.y}; };
+        for (const CanvasChecker& k : c.checkers)
+            list.checkerboard({at.x + k.rect.x, at.y + k.rect.y, k.rect.w, k.rect.h}, k.cell, k.a, k.b);
+        for (const CanvasOp& op : c.ops) {
+            const Rect r{at.x + op.p[0].x, at.y + op.p[0].y, op.p[1].x, op.p[1].y};
+            switch (op.kind) {
+                case CanvasOp::Kind::Box:
+                    box({Rect{op.p[0].x, op.p[0].y, op.p[1].x, op.p[1].y}, op.color, op.radius});
+                    break;
+                case CanvasOp::Kind::Border: list.border(r, Radii(op.radius), op.color, op.width); break;
+                case CanvasOp::Kind::Line: list.line(moved(op.p[0]), moved(op.p[1]), op.color, op.width); break;
+                case CanvasOp::Kind::Curve:
+                    list.cubic(moved(op.p[0]), moved(op.p[1]), moved(op.p[2]), moved(op.p[3]), op.color, op.width);
+                    break;
+                case CanvasOp::Kind::Dot: list.circle(moved(op.p[0]), op.radius, op.color); break;
+                case CanvasOp::Kind::Path: {
+                    if (std::size_t(op.run) + op.count > c.points.size()) break;
+                    thread_local std::vector<Vec2> path;  // kept: no allocation in a frame like the one before
+                    path.clear();
+                    for (std::uint32_t k = 0; k < op.count; ++k) path.push_back(moved(c.points[op.run + k]));
+                    list.polyline(path, op.color, op.width);
+                    break;
+                }
+                case CanvasOp::Kind::Run:
+                    if (op.run < c.runs.size()) run(c.runs[op.run]);
+                    break;
+            }
         }
+        for (const CanvasBox& b : c.under) box(b);
+        for (const CanvasQuad& q : c.quads)
+            list.shade({at + q.at[0], at + q.at[1], at + q.at[2], at + q.at[3]}, q.color);
+        for (const CanvasLine& l : c.lines) {
+            points.clear();
+            for (const Vec2 p : l.points) points.push_back(at + p);
+            list.polyline(points, l.color, l.width);
+        }
+        for (const CanvasText& t : c.texts) run(t);
         for (const CanvasBox& b : c.over) box(b);
         if (own.enabled && own.focused && ui.caret_visible())
             for (const CanvasBox& b : c.carets) box(b);
-        list.pop_clip();
     }
 
     // The ring of the widget a part belongs to, drawn while the keyboard is on it.
@@ -485,6 +526,7 @@ void paint(const Ui& ui, DrawList& list, IconAtlas& icons, render::UiGlyphAtlas&
         while (!scrolling.empty() && (next == kNoNode || !inside(next, scrolling.back()))) {
             const Node& area = nodes[scrolling.back()];
             list.set_layer(area.layer == 0 ? Layer::Content : Layer::Overlay);
+            painter.scale = ui.scale() * area.zoom;
             painter.scroll_bars(area);
             scrolling.pop_back();
         }
@@ -494,6 +536,7 @@ void paint(const Ui& ui, DrawList& list, IconAtlas& icons, render::UiGlyphAtlas&
         close(index);
         if (painter.hidden(node)) continue;
         list.set_layer(node.layer == 0 ? Layer::Content : Layer::Overlay);
+        painter.scale = ui.scale() * node.zoom;
         painter.node(node);
         if (node.layout.scroll != ScrollAxis::None) scrolling.push_back(index);
     }

@@ -74,6 +74,8 @@ const KindTable& KindTable::standard() {
         register_tabs_kinds(out);
         register_feedback_kinds(out);
         register_text_kinds(out);
+        register_pickers_kinds(out);
+        register_plot_kinds(out);
         return out;
     }();
     return kStandard;

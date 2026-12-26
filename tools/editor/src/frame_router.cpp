@@ -73,7 +73,8 @@ Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSi
             out.toPanels = r.host || !r.used;
             return out;
         }
-        case EventType::Wheel: {
+        case EventType::Wheel:
+        case EventType::Pinch: {
             if (panels.popupOpen || (panels.over && under(ui, event.x, event.y) != Under::Overlay)) {
                 out.toPanels = true;
                 return out;

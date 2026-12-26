@@ -259,10 +259,17 @@ std::string import_problem(const ImageImport& import, const PixelFormatCaps& cap
     if (import.width <= 0 || import.height <= 0)
         return "the size is " + std::to_string(import.width) + "x" + std::to_string(import.height);
     if (caps.depth) {
+        // One layer is the depth of an eye, to draw into; an array is what a headset measures (a layer per eye), to read.
         if (import.format != PixelFormat::Depth)
             return std::string("pixelFormat ") + pixel_format_name(import.format) +
                    ": of the depth formats only DEPTH (32-bit float) can be imported";
-    } else if (!caps.render) {
+        if (import.layers < 1 || import.layers > 8)
+            return "a depth texture has 1 layer (to draw into) or 2 to 8 (to read), not " +
+                   std::to_string(import.layers);
+        return {};
+    }
+    if (import.layers != 1) return "only a depth texture can have more than one layer";
+    if (!caps.render) {
         return std::string("pixelFormat ") + pixel_format_name(import.format) + " cannot be a colour attachment";
     }
     return {};

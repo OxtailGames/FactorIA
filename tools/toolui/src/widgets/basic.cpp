@@ -170,7 +170,7 @@ ChoiceResult choice_group(Ui& ui, std::string_view key, const ChoiceProps& props
     out.value = chosen < 0 ? props.value : props.choices[std::size_t(chosen)].key;
     if (chosen != selected) {
         out.changed = out.committed = true;
-        ui.edit_set(id, key_of(selected), key_of(chosen));
+        if (props.reportsEdits) ui.edit_set(id, key_of(selected), key_of(chosen));
     }
 
     NodeDesc group;

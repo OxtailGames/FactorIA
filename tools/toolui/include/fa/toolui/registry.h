@@ -15,7 +15,8 @@ namespace fa::toolui {
 // "press", "menu", "type", "set")}, the keys always in this order.
 Json registry_node(const Node& node);
 
-// The nodes with a role, in the order they were declared.
+// The nodes with a role, in the order they were declared, each followed by the items it shows without nodes
+// (Ui::set_items: of a canvas, all of them, seen or not; "selected": true on the selected ones).
 Json registry_json(const Ui& ui);
 
 // The node of an id, or null.

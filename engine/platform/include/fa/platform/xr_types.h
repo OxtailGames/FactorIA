@@ -106,14 +106,31 @@ enum class HandSource : u8 {
 std::string_view to_string(HandSource source);  // "none", "controller", "hand"
 bool hand_source_from_string(std::string_view text, HandSource& out);
 
+// A system with its own pinch gesture (visionOS's look and pinch) says when a bare hand presses, in HandState::pinch:
+// the joints then press nothing, so one pinch is never taken twice. kPinchSystem: it does (0: the joints say, as with
+// every other provider). kPinchHeld: it is pinched now. kPinchRay: `aim` is the ray of that pinch, moved by the hand
+// since it began; without it there is no far ray, and so no hover before a pinch. It stays on the frame the pinch ends.
+inline constexpr u8 kPinchSystem = 1, kPinchHeld = 2, kPinchRay = 4;
+
 struct HandState {
     HandSource source = HandSource::None;
+    u8 pinch = 0;  // kPinch* bits
     ControllerState controls;
     MovingPose grip;    // where the hand holds: the pose of an object in the fist
     MovingPose aim;     // where the hand points: -Z of the pose is the ray
     HandJoints joints;  // only with hand tracking
 };
 bool operator==(const HandState& a, const HandState& b);
+
+// What of the player's room a game needs their permission for, and where that stands (docs/XR_MIXED_REALITY.md,
+// "Permissions"). NotAsked: the game has not used it, so the player was asked nothing.
+enum class Need : u8 { Room, Anchors };
+inline constexpr std::size_t kNeedCount = 2;
+enum class Access : u8 { NotAsked, Asking, Granted, Refused, Unavailable };
+std::string_view to_string(Need need);      // "room", "anchors"
+std::string_view to_string(Access access);  // "notAsked", "asking", "granted", "refused", "unavailable"
+bool need_from_string(std::string_view text, Need& out);
+bool access_from_string(std::string_view text, Access& out);
 
 // What one frame of the game knows of the headset. It is an input like a key or a stick: fa::Input holds it
 // (Input::xr_tracking), the recorder writes it into a replay, and a snapshot of the game keeps it. Simulation reads
@@ -126,6 +143,7 @@ struct Tracking {
     float boundsWidth = 0;         // the room the player marked, metres (0: the runtime has none)
     float boundsDepth = 0;
     u32 recentred = 0;                          // times the player (or xr.recenter) recentred since the headset started
+    std::array<Access, kNeedCount> access{};    // by Need
     std::array<HandState, kHandCount> hands{};  // left, right
     Pose
         gaze;  // where the eyes look (factoria.json "xr": {"eyeGaze"}): from the head along -Z. Never saved in a replay

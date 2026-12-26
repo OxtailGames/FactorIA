@@ -1008,7 +1008,9 @@ bool Editor::draw_field_widget(const std::string& key, const FieldInfo& f, const
         }
         case FieldWidget::Color: {
             float v[4];
-            read_floats(cur, v, 4, 1.0f);
+            Color color{1, 1, 1, 1};
+            if (Color read; json_to(cur, read, nullptr)) color = read;  // an object when a channel is over 1
+            v[0] = color.r, v[1] = color.g, v[2] = color.b, v[3] = color.a;
             if (mixed) {  // the swatch shows the primary's colour; the dash says the others differ
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextDisabled("%s", dash);
@@ -1016,7 +1018,7 @@ bool Editor::draw_field_widget(const std::string& key, const FieldInfo& f, const
                 ImGui::SetNextItemWidth(-FLT_MIN);
             }
             if (ImGui::ColorEdit4("##v", v, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_Float)) {
-                out = numbers(v, 4);
+                out = to_json(Color{v[0], v[1], v[2], v[3]});
                 changed = true;
             }
             at_track(track, !disabled);

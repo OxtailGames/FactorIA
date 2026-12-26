@@ -18,6 +18,8 @@ to one never edits another:
 | `menus` | menu, menu button, context menu, drop-down, search box, dialog, popover, sheet, tooltip ([what opens over the window](TOOLUI_OVERLAYS.md)) |
 | `dock` | the docked panels ([their page](TOOLUI_DOCK.md)) |
 | `tabs` | tabs ("Tabs") |
+| `pickers` | colour field and picker, gradient editor ([their page](TOOLUI_PICKERS.md)) |
+| `plot` | plots ([the same page](TOOLUI_PICKERS.md)) |
 | `feedback` | progress, busy, badge, empty state, toast, picture ("Feedback") |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
@@ -92,6 +94,9 @@ A widget that changes a value of what is being edited reports the edit (`take_ed
 | text field | `begin` at the first character, `change`, then `commit` (Enter, leaving, the registry) or `cancel` (Escape, or its own undo back to the text it began with) |
 | text field, its clear button | one whole step to `""` |
 | number field, slider, vector field | a drag is `begin` at its first change, `change`, then `commit` or `cancel` (Escape); a value typed, set or stepped with a key is one whole step. A vector field's value is the list, under its own id |
+| colour field | everything done while its picker is open is one edit: `commit` on closing, `cancel` on Escape ([TOOLUI_PICKERS.md](TOOLUI_PICKERS.md)) |
+| gradient editor | a drag, a key, a button or a typed value is one edit |
+| plot | none: a selected range is how it is looked at |
 | section, scroll area, splitter, tabs, width of the name column | none: that is how a window is arranged, not what it edits |
 
 A change replaces the change before it while the host has not read it (`take_edits()`). What a password field

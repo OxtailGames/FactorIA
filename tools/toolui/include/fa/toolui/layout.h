@@ -1,6 +1,6 @@
 // How a node of the tools' own interface is sized and placed (docs/design/TOOLUI.md, "Layout"): rows and columns with
-// grow, shrink, min, max, gap, padding, align and wrap, scroll areas, and overlays anchored to a rectangle. There are
-// no free positions. Sizes are logical units; gaps and paddings are steps of the theme's scale of spacing; the result
+// grow, shrink, min, max, gap, padding, align and wrap, scroll areas, and overlays anchored to a rectangle. The one
+// free position is NodeDesc::placed (widgets over a canvas). Sizes are logical units; gaps and paddings are steps of the theme's scale of spacing; the result
 // is whole pixels of the device.
 #pragma once
 

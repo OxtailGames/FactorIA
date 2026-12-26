@@ -103,6 +103,8 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"rebuilt: read from files or computed from the World when next asked",
           "visemeTracks moodDocs geoCaches lastMoodsPath lastMoodsEntry characterTextures characterAppearance buoyancy "
           "cpuCameras cpuText liveLipSync liveLipSyncStep liveLipSyncSamples renderer renderStale"},
+         {"left: says what each hidden mesh of the room was made from, and the meshes are no snapshot's either",
+          "roomMeshes"},
          {"left, their voices go on (see the systems below)", "weatherAudio vehiclePresentation"},
          {"left: this run's and the host's",
           "self cfg startup firstGameFrameMarked loadTrace traceOwner logSeqAtInit project initialized jobsStarted "

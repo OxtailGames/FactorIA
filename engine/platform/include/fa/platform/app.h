@@ -202,6 +202,11 @@ GfxEnvironment app_gfx_formats();
 // This frame's window views for the swapchain pass (Windows: invalid until app_gfx_environment() made the device).
 // Invalid (sokol_gfx skips the pass) while a GPU device has claimed the window: that device acquires its own images.
 GfxSwapchain app_gfx_swapchain();
+// Call in a frame that drew nothing into the window (only another window of the app changed): it keeps showing what it
+// showed. Without this call Windows presents whatever the buffer holds after every frame. It lasts for that frame only.
+// `paced`: something else waited for the display this frame; without it, and with vsync on, Windows waits for one
+// vertical blank in place of the present, so a loop that runs on does not spin.
+void app_keep_window_picture(bool paced = false);
 // Windows D3D11: copies what the window pass drew this frame (before it is presented) into `rgba`, width x height
 // RGBA8, row 0 = top. False elsewhere, on another size, with an HDR buffer, or while a GPU device (D3D12, Vulkan) has
 // claimed the window (there is no D3D11 presenter then): the caller reads the frame its own way.

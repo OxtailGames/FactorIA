@@ -175,19 +175,21 @@ vec4 fa_wt_scene(vec2 uv) {
     return texelFetch(sampler2D(fa_water_depth_tex, fa_shadow_smp), px, 0);
 }
 
-// The opaque picture (level 0 of the atlas) at uv, bilinear.
-vec3 fa_wt_picture(vec2 uv) {
+// The opaque picture (level 0 of the atlas) at uv, bilinear. Its alpha says where the scene is only when an eye sees the real world.
+vec4 fa_wt_picture4(vec2 uv) {
     vec2 p = clamp(uv, vec2(0.0), vec2(1.0)) * fa_ct_a.zw - 0.5;
     vec2 b = floor(p);
     vec2 f = p - b;
     ivec2 hi = ivec2(fa_ct_a.zw) - 1;
     ivec2 q = ivec2(b);
-    vec3 a0 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(q, ivec2(0), hi), 0).rgb;
-    vec3 a1 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(q + ivec2(1, 0), ivec2(0), hi), 0).rgb;
-    vec3 a2 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(q + ivec2(0, 1), ivec2(0), hi), 0).rgb;
-    vec3 a3 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(q + ivec2(1, 1), ivec2(0), hi), 0).rgb;
+    vec4 a0 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(q, ivec2(0), hi), 0);
+    vec4 a1 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(q + ivec2(1, 0), ivec2(0), hi), 0);
+    vec4 a2 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(q + ivec2(0, 1), ivec2(0), hi), 0);
+    vec4 a3 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(q + ivec2(1, 1), ivec2(0), hi), 0);
     return mix(mix(a0, a1, f.x), mix(a2, a3, f.x), f.y);
 }
+
+vec3 fa_wt_picture(vec2 uv) { return fa_wt_picture4(uv).rgb; }
 
 @include_block fa_water_reflect
 
@@ -276,7 +278,8 @@ void surface(in SurfaceInput i, inout Surface s) {
                 bool inFront = sr.a > 0.5 && sr.r < zs - 0.05;
                 if (!inFront && (sr.a > 0.5) == hit) uv = uvr.xy;
             }
-            vec3 bottom = fa_wt_picture(uv);
+            vec4 seen = fa_wt_picture4(uv);
+            vec3 bottom = seen.rgb;
             // Caustics: light patterns on the bottom, from the sun through the waves; they fade with the depth.
             float sunUp = clamp(fa_w7.y, 0.0, 1.0);
             float sunLum = clamp(dot(fa_w8.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.5);
@@ -289,12 +292,18 @@ void surface(in SurfaceInput i, inout Surface s) {
             emission = bottom * absorbed * vis * (1.0 - f0);
             colour *= 1.0 - vis;
             alpha = edge;
+            // An eye that sees the real world (fa_tr_a.w = 1.25): where nothing of the scene is under the water, the share that would show the
+            // bottom lets the real floor through (mesh_common.glsl turns fa_water_see into the plain blend).
+            if (fa_tr_a.w > 1.1) {
+                fa_water_see = vis * dot(absorbed, vec3(1.0 / 3.0)) * (1.0 - f0) * (1.0 - clamp(seen.a, 0.0, 1.0)) * (1.0 - shore);
+            }
         } else {
             alpha = mix(1.0 - vis * dot(absorbed, vec3(1.0 / 3.0)), 0.97, 0.5 * t) * edge;
             alpha = clamp(alpha, 0.05 * edge, 0.97);
         }
         alpha = mix(alpha, 1.0, shore);
         emission *= 1.0 - foam;
+        fa_water_see *= 1.0 - foam;
     }
     s.albedo = mix(colour, fa_w4.rgb, foam);
     s.alpha = mix(alpha, 1.0, foam);

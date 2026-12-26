@@ -522,7 +522,7 @@ Json field_schema(const FieldInfo& f, const Json& def) {
                                                     {"items", Json::object({{"type", "number"}})},
                                                     {"minItems", 3},
                                                     {"maxItems", 4}}),
-                                      Json::object({{"type", "string"}})});
+                                      Json::object({{"type", "string"}}), Json::object({{"type", "object"}})});
             break;
         case FieldKind::Entity: s["type"] = Json::array({"string", "null"}); break;
         case FieldKind::Enum: {

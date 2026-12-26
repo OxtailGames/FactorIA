@@ -31,6 +31,9 @@
       "splitRight": "Dividir a la derecha",
       "splitDown": "Dividir debajo",
       "nextGroup": "Mover al grupo siguiente",
+      "float": "Abrir en su propia ventana",
+      "noMoreWindows": "Hay {max} ventanas como mucho, contando la principal: lleva antes un panel a ella",
+      "join": "Llevar a la ventana principal",
       "more": { "one": "{count} panel más", "other": "{count} paneles más" }
     },
     "lists": {
@@ -63,6 +66,81 @@
       "changing": "El texto no ha dejado de cambiar: no se ha cambiado nada",
       "stopped": "Esta búsqueda cuesta demasiado: no se ha cambiado nada",
       "tooMany": "Demasiadas coincidencias: no se ha cambiado nada"
+    },
+    "curves": {
+        "time": "Tiempo",
+        "value": "Valor",
+        "in": "Entrada",
+        "out": "Salida",
+        "mode": "Modo de la clave",
+        "auto": "Auto",
+        "free": "Libre",
+        "broken": "Partida",
+        "linear": "Lineal",
+        "step": "Escalón",
+        "smooth": "Suave",
+        "none": "Ninguna clave seleccionada",
+        "several": { "one": "{count} clave", "other": "{count} claves" },
+        "one_only": "Hay varias claves seleccionadas: no tienen un solo tiempo",
+        "locked": "Esta curva no se puede editar",
+        "no_slopes": "Solo un tramo bezier tiene pendiente",
+        "mode_off": "Esta curva no tiene claves de este tipo"
+    },
+    "color": {
+      "color": "Color",
+      "square": "Saturación y valor",
+      "hue": "Tono",
+      "hueShort": "H",
+      "sliders": "Deslizadores",
+      "rgb": "RGB",
+      "hsv": "HSV",
+      "red": "R",
+      "green": "G",
+      "blue": "B",
+      "saturation": "S",
+      "value": "V",
+      "alpha": "A",
+      "intensity": "Intensidad (pasos)",
+      "hex": "Hex",
+      "badHex": "Escribe 3, 4, 6 u 8 dígitos hexadecimales",
+      "srgb": "sRGB, como lo muestra la pantalla: {r}, {g}, {b}",
+      "linear": "Lineal, como suma la luz: {r}, {g}, {b}",
+      "previous": "Antes",
+      "dropper": "Tomar de la imagen",
+      "waiting": "Esperando el color",
+      "picking": "Pulsa donde está el color",
+      "palette": "Paleta"
+    },
+    "gradient": {
+      "gradient": "Degradado",
+      "colorStops": "Paradas de color",
+      "alphaStops": "Paradas de alfa",
+      "add": "Añadir parada",
+      "remove": "Quitar parada",
+      "space": "Repartir por igual",
+      "position": "Posición",
+      "opacity": "Alfa",
+      "stopColor": "Color de la parada",
+      "full": "Un degradado admite como mucho {count} paradas",
+      "noRoom": "No se ha movido: las dos filas comparten como mucho {count} posiciones",
+      "last": "La última parada se queda",
+      "stop": "Parada {index} de {count}"
+    },
+    "plot": {
+      "plot": "Gráfica",
+      "empty": "Sin datos",
+      "sample": "Muestra {index}",
+      "range": "Muestras {from} a {to}",
+      "top": "Máximo: {value}",
+      "budget": "Presupuesto: {value}"
+    },
+    "graph": {
+      "sameNode": "Un nodo no se puede unir consigo mismo",
+      "twoOutputs": "Una salida alimenta una entrada, no otra salida",
+      "twoInputs": "A una entrada la alimenta una salida, no otra entrada",
+      "types": "{from} no puede alimentar {to}",
+      "linked": "Ya están unidos",
+      "noTarget": "Nada se puede unir con esto"
     }
   }
 }

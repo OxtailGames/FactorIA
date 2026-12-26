@@ -53,6 +53,9 @@ void fa_sapp_set_minimised_wait(bool on);
 // macOS: shows `rgba` (w x h RGBA8, not premultiplied, row 0 = top) as the Dock icon while the app runs (AppDesc::dockIcon).
 // false: not available here (every other platform: their window icon is sapp_desc.icon).
 bool fa_sapp_set_dock_icon(const unsigned char* rgba, int w, int h);
+// Desktop only: the sapp_keycode of a native key code (macOS: the virtual key code; Windows: the scan code with the extended
+// bit), as sokol_app maps the keys of its own window.
+int fa_sapp_native_key(int native);
 // IME (ime_apple.mm), Apple only. The views sokol_app made, as Objective-C objects behind void* (NSView* of macOS, UITextField* of
 // iOS; nil when there is none yet: the iOS text field exists after the first sapp_show_keyboard).
 void* fa_sapp_macos_view(void);

@@ -161,10 +161,13 @@ TEST_CASE("toolui: a kind that declares itself is built from data as the code bu
     CHECK_FALSE(w.ui.declaring_data());
 }
 
-// The tables of docs/design/TOOLUI_WIDGETS.md are the ones of the code: one that differs fails with the text to write.
+// The tables of the pages of the widgets are the ones of the code: one that differs fails with the text to write.
 TEST_CASE("toolui: the property tables in the docs of the widgets are the ones of the code") {
-    std::ifstream in(std::filesystem::path(FA_REPO_ROOT) / "docs" / "design" / "TOOLUI_WIDGETS.md", std::ios::binary);
-    std::string doc((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string doc;
+    for (const char* page : {"TOOLUI_WIDGETS.md", "TOOLUI_PICKERS.md"}) {
+        std::ifstream in(std::filesystem::path(FA_REPO_ROOT) / "docs" / "design" / page, std::ios::binary);
+        doc.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
     doc.erase(std::remove(doc.begin(), doc.end(), '\r'), doc.end());
     REQUIRE_FALSE(doc.empty());
     int widgets = 0;
@@ -189,7 +192,8 @@ TEST_CASE("toolui: the property tables in the docs of the widgets are the ones o
             table += "| `" + std::string(prop.name) + "` | " + type + " | " + fallback + " | " + std::string(prop.doc) +
                      " |\n";
         }
-        CHECK_MESSAGE(doc.find(table) != std::string::npos, "TOOLUI_WIDGETS.md must have:\n" << table);
+        CHECK_MESSAGE(doc.find(table) != std::string::npos, "TOOLUI_WIDGETS.md (or TOOLUI_PICKERS.md) must have:\n"
+                                                                << table);
     }
     CHECK(widgets > 10);
 }

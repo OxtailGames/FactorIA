@@ -1,6 +1,9 @@
 #include <doctest.h>
 
+#include "fa/scene/components.h"
 #include "fa/scene/curve.h"
+#include "fa/scene/serialize.h"
+#include "fa/scene/world.h"
 
 using namespace fa;
 
@@ -103,6 +106,27 @@ TEST_CASE("gradient: keys blend in colour and alpha") {
     CHECK(empty.eval(0.5f).a == 0.0f);
     Color fb{0.1f, 0.2f, 0.3f, 0.4f};
     CHECK(empty.eval_or(0.5f, fb) == fb);
+}
+
+TEST_CASE("gradient: a key brighter than white survives a save") {
+    auto g = Gradient::parse(Json::parse(R"([[0, {"r": 3, "g": 1.5, "b": 1, "a": 1}], [1, [1, 0, 0, 1]]])"), "t");
+    REQUIRE(g);
+    auto again = Gradient::parse(g->to_json(), "t");
+    REQUIRE(again);
+    CHECK(*again == *g);
+    CHECK(again->eval(0.0f).r == doctest::Approx(3.0));
+}
+
+TEST_CASE("components: a colour brighter than white survives a save") {
+    World world;
+    const Entity from = world.create("from"), to = world.create("to");
+    const Color glow{2.0f, 1.0f, 1.0f, 1.0f};
+    world.add<MeshRenderer>(from).color = glow;
+    const TypeInfo& type = *TypeRegistry::global().find("MeshRenderer");
+    const Json saved = Json::parse(component_to_json(world, from, type).dump());
+    REQUIRE(patch_component(world, to, type, saved, PatchSource::File));
+    REQUIRE(world.get<MeshRenderer>(to));
+    CHECK(world.get<MeshRenderer>(to)->color == glow);
 }
 
 TEST_CASE("gradient: errors point at the key") {
