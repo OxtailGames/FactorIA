@@ -356,7 +356,7 @@ TEST_CASE("rt compare: the sky lights a floor the same by raster and by path tra
         if (!draw_both(c.name, entities, c.settings, Json::object(), Json::object(), raster, traced, 8,
                        write_environment))
             return;
-        const Region region{c.name, floor.x0, floor.y0, floor.x1, floor.y1, c.maxMean, c.maxPixel};
+        const Region region{c.name.c_str(), floor.x0, floor.y0, floor.x1, floor.y1, c.maxMean, c.maxPixel};
         const std::array<double, 3> a = average(raster, region), b = average(traced, region);
         MESSAGE(c.name << " floor: raster " << a[0] << " " << a[1] << " " << a[2] << ", path tracer " << b[0] << " "
                        << b[1] << " " << b[2]);
