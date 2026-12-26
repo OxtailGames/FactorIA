@@ -379,6 +379,12 @@ NodeIndex Ui::dialog_focus(NodeIndex modal) const {
 
 // ---- Events -------------------------------------------------------------------------------------------------------------
 
+bool Ui::press_shortcut(const InputEvent& event) {
+    if (building_ || count_ == 0 || event.type != EventType::KeyDown) return false;
+    if (std::isfinite(event.time) && event.time > io_->now) io_->now = event.time;
+    return run_shortcut(event, kNoNode);
+}
+
 InputResult Ui::feed(const InputEvent& event) {
     InputResult out;
     if (building_ || count_ == 0) return out;

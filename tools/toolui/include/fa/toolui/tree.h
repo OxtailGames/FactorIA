@@ -338,6 +338,9 @@ public:
     // ---- Input (input.cpp) ----------------------------------------------------------------------------------------------
     // Routes one event on the nodes of the last build. Not between begin() and end().
     InputResult feed(const InputEvent& event);
+    // A key pressed in another window of the same program (tool_windows.h): only the shortcuts that belong to no panel.
+    // True: one was pressed.
+    bool press_shortcut(const InputEvent& event);
     void set_input_settings(const InputSettings& settings);
     const InputSettings& input_settings() const;
     // What happened to a node since the last build (read it while declaring the window), and how it is now.
