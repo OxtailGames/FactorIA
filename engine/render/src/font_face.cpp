@@ -216,6 +216,16 @@ std::unique_ptr<FontFace> load_font_face_from_memory(std::vector<unsigned char> 
     return finish_font_face(std::move(f), face);
 }
 
+std::unique_ptr<FontFace> load_font_face_mapped(std::shared_ptr<const MappedFile> file, const std::string& key,
+                                                int face) {
+    auto f = std::make_unique<FontFace>();
+    f->key = key;
+    f->data = file->data();
+    f->size = file->size();
+    f->mapped = std::move(file);
+    return finish_font_face(std::move(f), face);
+}
+
 // ---- text ------------------------------------------------------------------------------------------------------------
 
 std::u32string decode_text(std::string_view utf8, std::vector<std::uint32_t>* offsets) {

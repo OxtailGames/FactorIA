@@ -107,6 +107,8 @@ it is shown at (never a scaled picture) and takes its colour when drawn.
 `IconAtlas` is one 512 x 512 picture: `create(painter)` once, then each frame `begin_frame()`, `draw()` or `slot()`, and
 `flush(painter)` before the frame is uploaded. When an icon finds no room the page is emptied at the next
 `begin_frame()`, never in the middle of a frame. After a lost graphics context: `device_lost()` and `create()` again.
+Neither this atlas nor the glyph atlas (512 x 512 pages) keeps a copy of its pictures in memory: an icon or a glyph is
+written to the texture and its pixels are let go, and after `device_lost()` it is rasterized again when asked for.
 
 To add one: a value in `Icon` (before `Count`), and its name and outline in the table of `icons.cpp`, in the same
 order. The commands of an outline are described above the table.

@@ -1,5 +1,5 @@
 // The glyph atlas of UiPainter clients (fa/render/glyph_atlas.h). Glyphs are rasterized by the engine's own font code
-// (font_internal.h) into pages kept in memory and copied to the painter's pictures at flush().
+// (font_internal.h) into cells that flush() writes to the painter's pictures and then lets go.
 #include "fa/render/glyph_atlas.h"
 
 #include <algorithm>
@@ -55,6 +55,7 @@ void UiGlyphAtlas::begin_frame() {
 
 void UiGlyphAtlas::clear_glyphs() {
     glyphs_.clear();
+    unwritten_.clear();
     for (Page& page : pages_) {
         page.shelves.clear();
         page.used = 0;
@@ -136,8 +137,10 @@ bool UiGlyphAtlas::place(int width, int height, int& page, int& x, int& y) {
         if (p == pages_.size()) {
             if (int(pages_.size()) >= options_.maxPages) break;
             Page fresh;
-            fresh.rgba.assign(std::size_t(size) * std::size_t(size) * 4, 0);
-            for (std::size_t i = 0; i < fresh.rgba.size(); i += 4) std::memset(&fresh.rgba[i], 0xFF, 3);
+            if (options_.keepPixels) {
+                fresh.rgba.assign(std::size_t(size) * std::size_t(size) * 4, 0);
+                for (std::size_t i = 0; i < fresh.rgba.size(); i += 4) std::memset(&fresh.rgba[i], 0xFF, 3);
+            }
             pages_.push_back(std::move(fresh));
         }
         Page& pg = pages_[p];
@@ -186,25 +189,28 @@ const UiGlyphAtlas::Glyph* UiGlyphAtlas::glyph(const UiGlyph& g, float size, int
         scratch_.assign(std::size_t(w) * std::size_t(h), 0);
         face.draw_glyph(scratch_.data(), int(w0), int(h), int(w), scale, shift, stbGlyph);
         if (extra > 0) embolden_bitmap(scratch_.data(), int(w), int(w0), int(w), int(h), extra);
-        Page& page = pages_[std::size_t(made.page)];
         // The whole cell, its clear edge included: an evicted glyph may have left pixels there.
-        const int cellW = std::min(int(w) + 1, options_.pageSize - made.x);
-        const int cellH = std::min(int(h) + 1, options_.pageSize - made.y);
-        for (int row = 0; row < cellH; ++row) {
-            std::uint8_t* out =
-                &page.rgba[(std::size_t(made.y + row) * std::size_t(options_.pageSize) + std::size_t(made.x)) * 4];
-            for (int col = 0; col < cellW; ++col)
+        made.cellWidth = std::min(int(w) + 1, options_.pageSize - made.x);
+        made.cellHeight = std::min(int(h) + 1, options_.pageSize - made.y);
+        const std::size_t cellRow = std::size_t(made.cellWidth) * 4;
+        made.cell.assign(cellRow * std::size_t(made.cellHeight), 0xFF);
+        for (int row = 0; row < made.cellHeight; ++row) {
+            std::uint8_t* out = &made.cell[std::size_t(row) * cellRow];
+            for (int col = 0; col < made.cellWidth; ++col)
                 out[col * 4 + 3] = row < h && col < w ? scratch_[std::size_t(row) * std::size_t(w) + std::size_t(col)]
                                                       : std::uint8_t(0);
         }
-        const bool clean = page.dirtyX1 <= page.dirtyX0;
-        page.dirtyX0 = clean ? made.x : std::min(page.dirtyX0, made.x);
-        page.dirtyY0 = clean ? made.y : std::min(page.dirtyY0, made.y);
-        page.dirtyX1 = clean ? made.x + cellW : std::max(page.dirtyX1, made.x + cellW);
-        page.dirtyY1 = clean ? made.y + cellH : std::max(page.dirtyY1, made.y + cellH);
+        if (options_.keepPixels) {
+            Page& page = pages_[std::size_t(made.page)];
+            for (int row = 0; row < made.cellHeight; ++row)
+                std::memcpy(&page.rgba[(std::size_t(made.y + row) * std::size_t(options_.pageSize) +
+                                        std::size_t(made.x)) * 4],
+                            &made.cell[std::size_t(row) * cellRow], cellRow);
+        }
+        unwritten_.push_back(key);
         ++rasterized_;
     }
-    return &glyphs_.emplace(key, made).first->second;
+    return &glyphs_.emplace(key, std::move(made)).first->second;
 }
 
 void UiGlyphAtlas::add(const UiTextLayout& layout, float x, float y, std::uint32_t color, std::vector<UiGlyphQuad>& out,
@@ -281,20 +287,20 @@ void UiGlyphAtlas::add(const UiTextLayout& layout, float x, float y, std::uint32
 bool UiGlyphAtlas::flush(UiPainter& painter, std::string* error) {
     const int size = options_.pageSize;
     for (Page& page : pages_) {
-        if (!page.texture.valid()) {
-            page.texture = painter.make_updatable_texture(size, size, error);
-            if (!page.texture.valid()) return false;
-            page.dirtyX0 = page.dirtyY0 = 0;
-            page.dirtyX1 = page.dirtyY1 = size;
-        }
-        if (page.dirtyX1 <= page.dirtyX0) continue;
-        const std::uint8_t* from =
-            &page.rgba[(std::size_t(page.dirtyY0) * std::size_t(size) + std::size_t(page.dirtyX0)) * 4];
-        if (!painter.update_texture(page.texture, page.dirtyX0, page.dirtyY0, page.dirtyX1 - page.dirtyX0,
-                                    page.dirtyY1 - page.dirtyY0, from, size * 4, error))
-            return false;
-        page.dirtyX0 = page.dirtyX1 = page.dirtyY0 = page.dirtyY1 = 0;
+        if (page.texture.valid()) continue;
+        page.texture = painter.make_updatable_texture(size, size, error);
+        if (!page.texture.valid()) return false;
     }
+    for (const Key& key : unwritten_) {
+        const auto it = glyphs_.find(key);
+        if (it == glyphs_.end() || it->second.cell.empty()) continue;  // gone since, or written already
+        Glyph& g = it->second;
+        if (!painter.update_texture(pages_[std::size_t(g.page)].texture, g.x, g.y, g.cellWidth, g.cellHeight,
+                                    g.cell.data(), g.cellWidth * 4, error))
+            return false;
+        std::vector<std::uint8_t>().swap(g.cell);
+    }
+    unwritten_.clear();
     return true;
 }
 
@@ -303,7 +309,15 @@ std::uint32_t UiGlyphAtlas::view(int page) const {
 }
 
 void UiGlyphAtlas::device_lost() {
-    for (Page& page : pages_) page.texture = UiTexture{};
+    for (Page& page : pages_) {
+        page.texture = UiTexture{};
+        page.shelves.clear();
+        page.used = 0;
+        std::fill(page.rgba.begin(), page.rgba.end(), std::uint8_t(0));
+        for (std::size_t i = 0; i < page.rgba.size(); i += 4) std::memset(&page.rgba[i], 0xFF, 3);
+    }
+    glyphs_.clear();
+    unwritten_.clear();
 }
 
 void UiGlyphAtlas::release(UiPainter& painter) {

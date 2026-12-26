@@ -8,7 +8,9 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <limits>
+#include <mutex>
 
 #include "fa/core/log.h"
 #include "text_shaper.h"
@@ -67,12 +69,47 @@ std::uint64_t next_font_id() {
 
 }  // namespace
 
-struct UiFont::Impl {
-    Face primary;
-    Face bold;  // may be empty
-    std::vector<Face> fallbacks;
+namespace {
+
+// A face of a UiFont with the name it goes by. A system font's is opened at its first use; the copies of a font share
+// it, so it is opened once.
+struct FaceSlot {
+    std::function<void(FaceSlot&)> open;  // fills `face` and `name`; empty for a face given ready
+    std::once_flag once;
+    Face face;  // after get(): empty for the bold of a system font that has none
     std::string name;
+
+    const FaceSlot& get() {
+        std::call_once(once, [this] {
+            if (open) open(*this);
+            open = nullptr;
+        });
+        return *this;
+    }
+};
+using FaceRef = std::shared_ptr<FaceSlot>;
+
+FaceRef ready_face(Face face, std::string name) {
+    auto slot = std::make_shared<FaceSlot>();
+    slot->face = std::move(face);
+    slot->name = std::move(name);
+    return slot;
+}
+
+}  // namespace
+
+struct UiFont::Impl {
+    FaceRef primary;
+    FaceRef bold;  // may be null
+    std::vector<FaceRef> fallbacks;
     std::uint64_t id = 0;
+
+    const Face& first() const { return primary->get().face; }
+    const Face* bold_face() const {
+        if (!bold) return nullptr;
+        const Face& f = bold->get().face;
+        return f.font ? &f : nullptr;
+    }
 };
 
 struct UiTextAccess {
@@ -88,8 +125,7 @@ namespace {
 Result<UiFont> ui_font(std::unique_ptr<FontFace> face, std::string name) {
     if (!face->ok) return Error{face->error, face->hint};
     UiFont::Impl impl;
-    impl.primary = adopt_face(std::move(face));
-    impl.name = std::move(name);
+    impl.primary = ready_face(adopt_face(std::move(face)), std::move(name));
     return UiTextAccess::font(std::move(impl));
 }
 
@@ -103,8 +139,7 @@ std::string utf8_of(const std::filesystem::path& p) {
 UiFont::UiFont() {
     static const std::shared_ptr<const Impl> builtin = [] {
         auto impl = std::make_shared<Impl>();
-        impl->primary = embedded_face();
-        impl->name = "builtin";
+        impl->primary = ready_face(embedded_face(), "builtin");
         impl->id = next_font_id();
         return impl;
     }();
@@ -120,7 +155,10 @@ Result<UiFont> UiFont::from_bytes(std::vector<std::uint8_t> bytes, const std::st
     return ui_font(load_font_face_from_memory(std::move(bytes), name, face), name);
 }
 
-Result<UiFont> UiFont::from_file(const std::filesystem::path& file, int face) {
+namespace {
+
+// A font file read into memory, as a face; the error names the file and says why it cannot be.
+Result<std::unique_ptr<FontFace>> read_face(const std::filesystem::path& file, int face) {
     const std::string shown = utf8_of(file);
     const auto refuse = [&](const char* why) {
         return Error{"font file '" + shown + "' " + why, "Name a readable .ttf, .otf or .ttc file."};
@@ -134,28 +172,71 @@ Result<UiFont> UiFont::from_file(const std::filesystem::path& file, int face) {
     std::ifstream in(file, std::ios::binary);
     if (!in || (size > 0 && !in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(size))))
         return refuse("cannot be read");
-    return from_bytes(std::move(bytes), utf8_of(file.filename()), face);
+    std::unique_ptr<FontFace> made = load_font_face_from_memory(std::move(bytes), utf8_of(file.filename()), face);
+    if (!made->ok) return Error{made->error, made->hint};
+    return made;
+}
+
+// Opens a face of a system font into `slot`: the file mapped, so that only the pages the engine reads are in memory,
+// or read where it cannot be mapped. False, with `why`, when the file holds no usable face.
+bool open_system_face(FaceSlot& slot, const SystemFontFile& file, std::string& why) {
+    const std::string name = utf8_of(file.file.filename());
+    std::unique_ptr<FontFace> face;
+    if (auto mapped = MappedFile::open(file.file, kMaxFontFileBytes)) {
+        face = load_font_face_mapped(std::move(mapped), name, file.face);
+        if (!face->ok) {
+            why = face->error;
+            return false;
+        }
+    } else {
+        Result<std::unique_ptr<FontFace>> read = read_face(file.file, file.face);
+        if (!read) {
+            why = read.error().message;
+            return false;
+        }
+        face = std::move(*read);
+    }
+    slot.face = adopt_face(std::move(face));
+    slot.name = name;
+    return true;
+}
+
+}  // namespace
+
+Result<UiFont> UiFont::from_file(const std::filesystem::path& file, int face) {
+    Result<std::unique_ptr<FontFace>> read = read_face(file, face);
+    if (!read) return read.error();
+    return ui_font(std::move(*read), utf8_of(file.filename()));
 }
 
 UiFont UiFont::first_of(const std::vector<SystemFont>& candidates) {
-    std::string why = "none is known for this platform";
-    for (const SystemFont& c : candidates) {
-        std::error_code ec;
-        if (!std::filesystem::exists(c.regular.file, ec)) {
-            why = "none of the expected font files exists";
-            continue;
+    Impl impl;
+    impl.primary = std::make_shared<FaceSlot>();
+    impl.bold = std::make_shared<FaceSlot>();
+    // The bold file of the candidate the first face came from: written by the first slot, read by the second.
+    auto boldFile = std::make_shared<SystemFontFile>();
+    impl.primary->open = [candidates, boldFile](FaceSlot& slot) {
+        std::string why = "none is known for this platform";
+        for (const SystemFont& c : candidates) {
+            std::error_code ec;
+            if (!std::filesystem::exists(c.regular.file, ec)) {
+                why = "none of the expected font files exists";
+                continue;
+            }
+            if (!open_system_face(slot, c.regular, why)) continue;
+            *boldFile = c.bold;
+            return;
         }
-        Result<UiFont> font = from_file(c.regular.file, c.regular.face);
-        if (!font) {
-            why = font.error().message;
-            continue;
-        }
-        if (!c.bold.file.empty())
-            if (Result<UiFont> bold = from_file(c.bold.file, c.bold.face)) return font->with_bold(*bold);
-        return *font;
-    }
-    FA_WARN("render", "no system font ({}): using the embedded font", why);
-    return UiFont();
+        FA_WARN("render", "no system font ({}): using the embedded font", why);
+        slot.face = embedded_face();
+        slot.name = "builtin";
+    };
+    impl.bold->open = [first = impl.primary, boldFile](FaceSlot& slot) {
+        first->get();
+        std::string why;  // without a bold face the engine thickens the regular one
+        if (!boldFile->file.empty()) open_system_face(slot, *boldFile, why);
+    };
+    return UiTextAccess::font(std::move(impl));
 }
 
 UiFont UiFont::system(SystemFontRole role) {
@@ -180,19 +261,19 @@ UiFont UiFont::with_fallback(const UiFont& other) const {
     return UiTextAccess::font(std::move(impl));
 }
 
-const std::string& UiFont::name() const { return impl_->name; }
-bool UiFont::embedded() const { return impl_->primary.font == embedded_face().font; }
+const std::string& UiFont::name() const { return impl_->primary->get().name; }
+bool UiFont::embedded() const { return impl_->first().font == embedded_face().font; }
 std::uint64_t UiFont::id() const { return impl_->id; }
 
 bool UiFont::has_glyph(char32_t codePoint) const {
-    if (impl_->primary.font->has_glyph(codePoint) || embedded_face().font->has_glyph(codePoint)) return true;
-    for (const Face& f : impl_->fallbacks)
-        if (f.font->has_glyph(codePoint)) return true;
+    if (impl_->first().font->has_glyph(codePoint) || embedded_face().font->has_glyph(codePoint)) return true;
+    for (const FaceRef& f : impl_->fallbacks)
+        if (f->get().face.font->has_glyph(codePoint)) return true;
     return false;
 }
 
 UiFontMetrics UiFont::metrics(float size) const {
-    const FontFace& f = *impl_->primary.font;
+    const FontFace& f = *impl_->first().font;
     const float scale = stbtt_ScaleForMappingEmToPixels(&f.info, size);
     int ascent = 0, descent = 0, gap = 0;
     stbtt_GetFontVMetrics(&f.info, &ascent, &descent, &gap);
@@ -262,11 +343,11 @@ struct Shaper {
         if (bold) {
             rich.attrs = &attrs;
             rich.syntheticExtra = std::clamp(px * 0.04f, 0.7f, 6.0f);  // as synthetic_bold_extra
-            if (font.bold.font)
+            if (font.bold_face())
                 rich.variantFace = [this](FontFace* face, bool, bool, bool& boldDrawn) -> FontFace* {
-                    if (face != font.primary.font.get()) return nullptr;
+                    if (face != font.first().font.get()) return nullptr;
                     boldDrawn = true;
-                    return font.bold.font.get();
+                    return font.bold_face()->font.get();
                 };
         }
     }
@@ -274,10 +355,11 @@ struct Shaper {
     Shaper& operator=(const Shaper&) = delete;
 
     float digit_of(const FontFace* face) const {
-        if (face == font.primary.font.get()) return font.primary.digit;
-        if (face == font.bold.font.get()) return font.bold.digit;
-        for (const Face& f : font.fallbacks)
-            if (face == f.font.get()) return f.digit;
+        if (face == font.first().font.get()) return font.first().digit;
+        // Only a bold style has glyphs of the bold face: nothing else opens it.
+        if (const Face* b = bold ? font.bold_face() : nullptr; b && face == b->font.get()) return b->digit;
+        for (const FaceRef& f : font.fallbacks)
+            if (const Face& other = f->get().face; face == other.font.get()) return other.digit;
         return embedded_face().digit;
     }
 
@@ -289,8 +371,8 @@ struct Shaper {
         }
         const std::size_t count = font.fallbacks.size() + 2;
         const auto chain = [&](std::size_t i) -> FontFace* {
-            if (i == 0) return font.primary.font.get();
-            return i + 1 < count ? font.fallbacks[i - 1].font.get() : embedded_face().font.get();
+            if (i == 0) return font.first().font.get();
+            return i + 1 < count ? font.fallbacks[i - 1]->get().face.font.get() : embedded_face().font.get();
         };
         return shape_text(text, px, maxWidth, count, chain, bold ? &rich : nullptr, WordBreak::Auto, direction,
                           &extras);

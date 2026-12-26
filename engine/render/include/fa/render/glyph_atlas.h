@@ -40,11 +40,16 @@ struct UiColorSpan {
 class UiGlyphAtlas {
 public:
     struct Options {
-        int pageSize = 1024;  // pixels a side of one picture
-        int maxPages = 8;     // pictures are added as they are needed, never resized
+        // Pixels a side of one picture, small so that a tool pays for what its text needs. A glyph of a page's size or
+        // more is not drawn.
+        int pageSize = 512;
+        int maxPages = 32;  // pictures are added as they are needed, never resized
         // Where between two pixels a glyph may start: 1 = on whole pixels (spacing turns uneven at 13 px), 3 = thirds
         // (as good as finer steps to the eye). The baseline is always on a whole pixel.
         int subpixelPhases = 3;
+        // Keeps a copy of every page in memory, for pixels(). Off, a glyph's pixels are let go once flush() has
+        // written them.
+        bool keepPixels = false;
     };
 
     UiGlyphAtlas() : UiGlyphAtlas(Options{}) {}
@@ -59,8 +64,8 @@ public:
     // Makes the pictures that are new and writes what changed. False with `error` when the painter refuses.
     bool flush(UiPainter& painter, std::string* error = nullptr);
     std::uint32_t view(int page) const;  // UiTexture::view of a page; 0 before its first flush
-    // The graphics device was lost or the painter replaced: the pictures are forgotten (not freed) and the next flush
-    // makes them again from what the atlas holds.
+    // The graphics device was lost or the painter replaced: the pictures are forgotten (not freed) and so is every
+    // glyph, to be drawn again by the next add().
     void device_lost();
     // Frees the pictures (before the painter goes).
     void release(UiPainter& painter);
@@ -69,7 +74,8 @@ public:
     std::size_t glyphs() const { return glyphs_.size(); }
     std::uint64_t rasterized() const { return rasterized_; }  // glyphs drawn into a page since the atlas exists
     std::uint64_t dropped() const { return dropped_; }        // left out for lack of room (not those no page holds)
-    // The pixels of a page (pageSize x pageSize RGBA8, white, coverage in alpha): tests and screenshots without a GPU.
+    // The pixels of a page (pageSize x pageSize RGBA8, white, coverage in alpha) of an atlas with Options::keepPixels:
+    // tests without a GPU. Empty without it.
     const std::vector<std::uint8_t>& pixels(int page) const { return pages_[std::size_t(page)].rgba; }
     const Options& options() const { return options_; }
 
@@ -78,10 +84,9 @@ private:
         int y = 0, height = 0, x = 0;  // x = where the next glyph goes
     };
     struct Page {
-        std::vector<std::uint8_t> rgba;
+        std::vector<std::uint8_t> rgba;  // only with keepPixels
         std::vector<Shelf> shelves;  // top to bottom
         int used = 0;                // rows taken by shelves
-        int dirtyX0 = 0, dirtyY0 = 0, dirtyX1 = 0, dirtyY1 = 0;
         UiTexture texture;
     };
     struct Glyph {
@@ -89,6 +94,8 @@ private:
         int x = 0, y = 0, width = 0, height = 0;
         int left = 0, top = 0;  // from the pen to the bitmap
         std::uint64_t frame = 0;
+        int cellWidth = 0, cellHeight = 0;  // the bitmap and the clear edge written with it
+        std::vector<std::uint8_t> cell;     // RGBA8, until flush() has written it
     };
     struct Key {
         std::uint64_t face_gid;
@@ -112,6 +119,7 @@ private:
     Options options_;
     std::vector<Page> pages_;
     std::unordered_map<Key, Glyph, KeyHash> glyphs_;
+    std::vector<Key> unwritten_;  // the glyphs with a cell for flush()
     std::vector<std::uint8_t> scratch_;
     std::uint64_t frame_ = 1, rasterized_ = 0, dropped_ = 0, droppedBefore_ = 0;
     std::uint64_t clearedAt_ = 0, clearNotBefore_ = 0;  // frames: when every glyph went, and when they may again

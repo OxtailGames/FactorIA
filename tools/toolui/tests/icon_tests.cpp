@@ -59,7 +59,7 @@ TEST_CASE("icons: the line is one and a half pixels wide at 16 px and grows with
 }
 
 TEST_CASE("icons: the atlas caches by size and shares its commands with the shapes") {
-    IconAtlas atlas;
+    IconAtlas atlas(1.5f, true);
     atlas.attach(5);
     const IconSlot play = atlas.slot(Icon::Play, 16);
     REQUIRE(play.valid());
@@ -124,4 +124,15 @@ TEST_CASE("icons: a full page empties at the next frame, never during one") {
     CHECK(atlas.slot(Icon::Save, 16).valid());
     atlas.begin_frame();
     CHECK(atlas.cached() == 1);
+}
+
+TEST_CASE("icons: an atlas keeps no copy of its picture, and a lost context forgets the icons") {
+    IconAtlas atlas;
+    CHECK(atlas.pixels() == nullptr);
+    REQUIRE(atlas.slot(Icon::Play, 16).valid());
+    CHECK(atlas.cached() == 1);
+    atlas.device_lost();
+    CHECK(atlas.cached() == 0);
+    CHECK(atlas.view() == 0);
+    CHECK(atlas.slot(Icon::Play, 16).valid());
 }

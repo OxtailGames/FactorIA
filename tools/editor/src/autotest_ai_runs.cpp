@@ -726,7 +726,7 @@ void Editor::at_section_U(AtScript& at) {
              [reopen_wait] { reopen_wait(true); });  // through the welcome screen: its context must not wipe the layout
         step(2, [check_changed_layout] { check_changed_layout("after a visit to the welcome screen"); });
         step(2, [this] { resetLayout_ = true; });
-        step(4, [this, group] {
+        step(4, [this] {
             at_check(showViewport_ && showHierarchy_ && showInspector_ && !showConsole_ && !showAudio_ &&
                          !showProject_,  // closed again: it is in no group at all
                      "Reset layout gives the layout of a first start back");

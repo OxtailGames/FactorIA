@@ -41,10 +41,11 @@ public:
     static Result<UiFont> engine(const std::string& font);
     // A font file already in memory (.ttf, .otf, or a .ttc collection with the number of the face). `name` names it in errors.
     static Result<UiFont> from_bytes(std::vector<std::uint8_t> bytes, const std::string& name, int face = 0);
-    // A font file anywhere on this machine, read once, now (never copied). Files over 256 MB are refused.
+    // A font file anywhere on this machine, read once, now. Files over 256 MB are refused.
     static Result<UiFont> from_file(const std::filesystem::path& file, int face = 0);
-    // The first of `candidates` that can be read and parsed, with its bold face when that one can too. When none can, the
-    // embedded font, and one log line that says so. Never fails.
+    // The first of `candidates` whose file can be opened and parsed, with its bold face when that one can too. When none
+    // can, the embedded font, and one log line that says so. Never fails. Each face is opened at its first use (not by
+    // this call) and its file is mapped, not read, where the platform can: for files nobody writes, as the system's.
     static UiFont first_of(const std::vector<SystemFont>& candidates);
     // first_of(system_font_candidates(role)), loaded once per process.
     static UiFont system(SystemFontRole role);

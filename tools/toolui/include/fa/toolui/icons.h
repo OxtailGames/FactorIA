@@ -100,14 +100,16 @@ class IconAtlas {
 public:
     static constexpr int kPageSize = 512;
 
-    explicit IconAtlas(float lineWidth = 1.5f);
+    // With `keepPixels` a copy of the picture stays in memory for pixels() (tests without a GPU).
+    explicit IconAtlas(float lineWidth = 1.5f, bool keepPixels = false);
 
     // Makes the texture once. Needs the painter's graphics context.
     bool create(render::UiPainter& painter, std::string* error = nullptr);
-    // Writes the pixels that changed since the last flush.
+    // Writes the icons rasterized since the last flush, and lets their pixels go.
     bool flush(render::UiPainter& painter, std::string* error = nullptr);
     void release(render::UiPainter& painter);
-    // The graphics context is gone and the texture with it: create() again. The icons stay rasterized.
+    // The graphics context is gone and the texture with it: create() again. The icons are forgotten with it, and
+    // rasterized again when they are next asked for.
     void device_lost();
     // The view the atlas is drawn with, for a user that owns the texture itself (tests).
     void attach(std::uint32_t viewId) { view_ = viewId; }
@@ -124,17 +126,25 @@ public:
     // The icon centred in `box` (framebuffer pixels), `size` pixels wide, on whole pixels.
     void draw(DrawList& list, Icon icon, const Rect& box, int size, const Color& color);
 
-    const std::uint8_t* pixels() const { return page_.data(); }  // kPageSize x kPageSize RGBA8
+    // kPageSize x kPageSize RGBA8 with keepPixels; null without it.
+    const std::uint8_t* pixels() const { return page_.empty() ? nullptr : page_.data(); }
     std::size_t cached() const { return slots_.size(); }
 
 private:
+    // Pixels flush() still has to write.
+    struct Cell {
+        int x = 0, y = 0, width = 0, height = 0;
+        std::vector<std::uint8_t> rgba;
+    };
+
     void clear();
+    void queue(Cell cell);
 
     float lineWidth_;
-    std::vector<std::uint8_t> page_;
+    std::vector<std::uint8_t> page_;  // only with keepPixels
+    std::vector<Cell> pending_;
     std::vector<std::pair<std::uint32_t, IconSlot>> slots_;  // by icon and size, sorted
     int shelfX_ = 0, shelfY_ = 0, shelfHeight_ = 0;
-    int dirtyTop_ = 0, dirtyBottom_ = 0;  // rows not yet written to the texture
     bool full_ = false;
     std::uint32_t view_ = 0;
     render::UiTexture texture_;
