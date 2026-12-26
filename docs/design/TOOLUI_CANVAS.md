@@ -1,11 +1,11 @@
-# Tool UI: the canvas, the node graph and the timeline
+# Tool UI: the canvas, the node graph, the timeline and the curve editor
 
 Part of [TOOLUI.md](TOOLUI.md). A canvas is a surface that is panned and zoomed, with items in units of its own. The
-node graph and the timeline are written on it, and so can another widget (a curve editor). All three are one node of the
+node graph, the timeline and the curve editor are written on it. The picture of each is one node of the
 tree: their items are drawn, not declared, only those that can be seen are looked at, and none of the widgets keeps the
 document. It reads a model the host owns and reports what was done for the host to apply.
 
-Headers: `fa/toolui/widgets/canvas.h`, `node_graph.h`, `timeline.h`.
+Headers: `fa/toolui/widgets/canvas.h`, `node_graph.h`, `timeline.h`, `curves.h`.
 
 ## The canvas
 
@@ -103,6 +103,43 @@ drawn as a dot), a ruler with markers and the playhead. `x` is seconds; `y` scro
   the whole duration at first. The wheel scrolls; Mod + wheel and the pinch zoom the time.
 - Limits: 4,000 tracks, 100,000 clips, 4,000 markers. Clip keys are unique in the whole timeline.
 
+## The curve editor
+
+`curve_editor(ui, key, props)` shows the curves of a `CurveModel` on the canvas: x is time and y grows upwards, each
+zoomed on its own. Under the picture are number fields for the time, the value and the two slopes of the selected keys,
+and their mode (`fields = false` leaves them out).
+
+**The model is the host's**, and so is the evaluation: `sample(curve, times, values)` is asked for every point of a
+segment that is not a straight line, so a host that answers with the engine's own code (`sample_clip_track`,
+`fa::Curve::eval`) draws what plays. `key()` gives the slopes in effect; for the automatic ones of a clip that is
+`clip_auto_slope` (`fa/scene/anim_clip.h`). A host keeps what it computes for this: the widget asks again at every frame
+it draws. `revision()` changes with the set of curves and `curve_revision(i)` with the keys of one, which is then the only
+one read. `min_time`, `max_time` and `min_gap` say where the keys of a curve may be, and `CurveInfo` what it is called,
+its colour, whether it can be edited and which modes its keys may have. A host whose curve has one interpolation for all
+its keys (`fa::Curve`) applies the segment of an edit to the whole curve. The engine's curves have no weighted tangents,
+and neither has the editor.
+
+**Edits** are states, not deltas: `CurveEdit` holds, for each key it changes, all of what that key is to be. `started`
+opens one step of Undo and `ended` closes it; `cancelled` (Escape in a drag or a field) comes with the states from
+before. Nudges, modes and `[` `]` are started and ended at once. A key keeps its `id` when it passes another one; two
+keys of a curve are never put at one time (the moved one goes on to the next free one, `min_gap` apart).
+`add` asks for a key (with the slopes the curve has there) and `remove` for keys to go.
+
+- **Keys** are canvas items named `curve_key_name(curve, id)` (`"<curve>:<id>"`), so selection, the box, moves and the
+  registry are the canvas's. A diamond is a linear key, a square a step, a dot a smooth or bezier one.
+- **Moving**: Shift keeps to one axis; with `fps` moved keys land on frames and with `snapValues` on lines of the grid;
+  Alt lets go of both.
+- **Handles** of selected bezier keys set the slopes (the first 64 selected keys have them): a free key keeps both sides
+  as one, Alt breaks them. The box around several selected keys has handles that scale them about the opposite side.
+- **A double click** adds a key on the curve under it, or on the active curve where the pointer is.
+- **Keyboard**: the canvas's, and 1 to 6 for the mode (auto, free, broken, linear, step, smooth), N or Insert for a key
+  at the playhead or the middle, `[` and `]` to scale the times of the selection (Shift: the values). F, Home and Mod+1
+  fit.
+- `playhead` draws a line at a time; `strip` draws the host's own band under the ruler of the times (markers, a
+  waveform), and `stripRevision` says when it changes.
+- Limits: 256 curves and 100,000 keys; what is over them is left out and reported through `Ui::error`, and so are curves
+  without a key of their own and two keys of a curve with one id.
+
 ## What it costs
 
 A build looks at what is on screen. Reading a model is linear (the timeline and the graph sort and index it) and happens
@@ -126,3 +163,7 @@ report (the timeline's clips are applied when let go).
 
 The worst frame of these is under 4 ms; letting a drag of 20,000 clips go takes 4.5 ms. The first builds of each take
 under 8 ms.
+
+The curve editor, with 20 curves and 2,000 keys (`widgets_curves_tests.cpp`, the same size and machine): panning and
+zooming take 0.1 / 0.6 with all keys on screen and 0.1 / 0.12 zoomed in on 75, a box over the keys 0.3 / 0.7, one key
+dragged 0.12 / 0.14, and all 2,000 selected and panned or dragged 1.1 / 1.6. A still editor asks for no frame.

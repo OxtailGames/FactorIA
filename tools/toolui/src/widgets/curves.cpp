@@ -97,13 +97,11 @@ public:
     std::vector<Item> items;
     std::vector<Line> lines;
     std::unordered_map<std::string_view, std::uint32_t> byName;  // views into items
-    std::size_t over = 0;  // keys or curves left out
+    std::size_t over = 0;                                        // keys or curves left out
     bool doubled = false;
 
-    Change change;       // of the gesture that goes on
+    Change change;        // of the gesture that goes on
     bool moving = false;  // a move of the canvas
-    bool allStill = true;
-
     // ---- CanvasModel ------------------------------------------------------------------------------------------------
     std::size_t count() const override { return items.size(); }
     std::string key(std::size_t i) const override { return items[i].name; }
@@ -128,8 +126,8 @@ public:
         if (line.dense && !marked) return;
         const Vec2 at = painter.transform().to_px(CanvasPoint{item.point.t, item.point.value});
         const float unit = painter.scale();
-        const Color color = state.selected ? painter.color(ColorRole::Selected)
-                                           : ink(painter, line, state.off ? 0.5f : 1.0f);
+        const Color color =
+            state.selected ? painter.color(ColorRole::Selected) : ink(painter, line, state.off ? 0.5f : 1.0f);
         const float r = (state.selected || state.hot ? 5.0f : 4.0f) * unit;
         switch (item.point.segment) {
             case CurveSegment::Linear: {
@@ -142,9 +140,9 @@ public:
             default: painter.px_dot(at, r / unit, color); break;
         }
         if (state.cursor)
-            painter.px_border({at.x - r - 3.0f * unit, at.y - r - 3.0f * unit, 2.0f * r + 6.0f * unit,
-                               2.0f * r + 6.0f * unit},
-                              painter.color(ColorRole::Focus), 0.0f, painter.theme().focusWidth);
+            painter.px_border(
+                {at.x - r - 3.0f * unit, at.y - r - 3.0f * unit, 2.0f * r + 6.0f * unit, 2.0f * r + 6.0f * unit},
+                painter.color(ColorRole::Focus), 0.0f, painter.theme().focusWidth);
     }
 
     // ---- Reading ----------------------------------------------------------------------------------------------------
@@ -326,8 +324,8 @@ public:
             } else if (segment != CurveSegment::Linear) {
                 const double lo = std::max(a, from), hi = std::min(b, to);
                 if (!(hi > lo)) continue;
-                const int cuts = int(std::clamp((hi - lo) * pps / double(kSamplePixels * scale), 1.0,
-                                                double(kMostSamples)));
+                const int cuts =
+                    int(std::clamp((hi - lo) * pps / double(kSamplePixels * scale), 1.0, double(kMostSamples)));
                 for (int s = 0; s <= cuts; ++s) {
                     const double at = lo + (hi - lo) * (double(s) / double(cuts));
                     if (at > a && at < b) ask(at);
@@ -391,8 +389,10 @@ public:
         const Vec2 at = t.to_px(CanvasPoint{p.t, p.value});
         double x = std::abs(t.sx), y = -(in ? p.in : p.out) * std::abs(t.sy);
         const double length = std::hypot(x, y);
-        if (!(length > 0.0) || !std::isfinite(length)) x = 0.0, y = y < 0.0 ? -1.0 : 1.0;
-        else x /= length, y /= length;
+        if (!(length > 0.0) || !std::isfinite(length))
+            x = 0.0, y = y < 0.0 ? -1.0 : 1.0;
+        else
+            x /= length, y /= length;
         const float l = kHandleLength * scale * (in ? -1.0f : 1.0f);
         return {at.x + float(x) * l, at.y + float(y) * l};
     }
@@ -455,9 +455,9 @@ public:
                 painter.px_border(box->px, painter.color(ColorRole::SelectedLine, 0.6f), 0.0f, hair);
                 for (std::size_t k = 0; k < 4; ++k)
                     if (box->there[k])
-                        painter.px_box({box->at[k].x - 3.0f * unit, box->at[k].y - 3.0f * unit, 6.0f * unit,
-                                        6.0f * unit},
-                                       painter.color(ColorRole::Selected));
+                        painter.px_box(
+                            {box->at[k].x - 3.0f * unit, box->at[k].y - 3.0f * unit, 6.0f * unit, 6.0f * unit},
+                            painter.color(ColorRole::Selected));
             }
         }
         if (props->playhead && std::isfinite(*props->playhead)) {
@@ -497,11 +497,11 @@ public:
         return true;
     }
 
-    void report(bool started, bool ended, bool cancelled) {
+    void report(bool begins, bool ends, bool cancelled) {
         if (change.items.empty()) return;
         // A copy: the gesture ends, and what the host reads stays until the next build.
         reported_ = cancelled ? change.before : change.now;
-        CurveEdit edit{started, ended, cancelled, reported_};
+        CurveEdit edit{begins, ends, cancelled, reported_};
         if (out->edit) edit.started = edit.started || out->edit->started;
         out->edit = edit;
     }
@@ -617,8 +617,8 @@ public:
     }
 
     // Sets one slope of a key: a free key keeps both the same, an automatic one becomes free.
-    static void set_slope(CurveKeyPoint& p, bool in, double slope, bool alone, const CurveInfo& info) {
-        const bool broken = (alone || p.handles == CurveHandles::Broken) && allows(info, CurveMode::Broken);
+    static void set_slope(CurveKeyPoint& p, bool in, double slope, bool oneSide, const CurveInfo& info) {
+        const bool broken = (oneSide || p.handles == CurveHandles::Broken) && allows(info, CurveMode::Broken);
         p.handles = broken ? CurveHandles::Broken : CurveHandles::Free;
         if (broken)
             (in ? p.in : p.out) = slope;
@@ -787,8 +787,8 @@ public:
         if ((in.key == UiKey::N || in.key == UiKey::Insert) && !shift) {
             if (const auto c = active_line()) {
                 const CanvasTransform t = transform();
-                const double at = props->playhead ? *props->playhead
-                                                  : t.to_canvas(Vec2{(size.x + wide_px()) * 0.5f, 0.0f}).x;
+                const double at =
+                    props->playhead ? *props->playhead : t.to_canvas(Vec2{(size.x + wide_px()) * 0.5f, 0.0f}).x;
                 add(*c, at, std::nullopt);
             }
             return true;
@@ -814,9 +814,8 @@ public:
         if (std::none_of(which.begin(), which.end(), [&](std::uint32_t i) { return movable(i); })) return false;
         // A key held down is one build of several repeats.
         const CanvasTransform t = transform();
-        const double step = across && fps > 0.0
-                                ? 1.0 / fps
-                                : canvas_grid_step(std::abs(across ? t.sx : t.sy), 8.0 * double(scale));
+        const double step =
+            across && fps > 0.0 ? 1.0 / fps : canvas_grid_step(std::abs(across ? t.sx : t.sy), 8.0 * double(scale));
         const double way = in.key == UiKey::Left || in.key == UiKey::Down ? -1.0 : 1.0;
         (across ? nudge.x : nudge.y) += way * step * (shift ? 10.0 : 1.0);
         begin(which);
@@ -950,8 +949,7 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
     CurveCanvas& curves = *state.canvas;
     const std::vector<std::uint32_t> picked = curves.picked();
     const bool none = picked.empty(), several = picked.size() > 1;
-    const bool locked =
-        std::none_of(picked.begin(), picked.end(), [&](std::uint32_t i) { return curves.movable(i); });
+    const bool locked = std::none_of(picked.begin(), picked.end(), [&](std::uint32_t i) { return curves.movable(i); });
     const Item* one = none ? nullptr : &curves.items[picked.front()];
 
     Layout across;
@@ -975,8 +973,8 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
 
     const auto field = [&](const char* key, Field what, Text name, Text reason) {
         NumberFieldProps number;
-        number.name = std::move(name);
-        number.layout.width = 96.0f;
+        number.name = name;
+        number.layout.width = 80.0f;
         number.decimals = 3;
         const auto of = [&](const CurveKeyPoint& p) {
             return what == Field::Time ? p.t : what == Field::Value ? p.value : what == Field::In ? p.in : p.out;
@@ -999,7 +997,19 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
                             : none         ? Text("toolui.curves.none"_k)
                             : locked       ? Text("toolui.curves.locked"_k)
                                            : std::move(reason);
+        // The name is written beside the field, and the two wrap to the next line together.
+        Layout pair;
+        pair.direction = Direction::Row;
+        pair.gap = Space::X4;
+        pair.align = Align::Center;
+        ui.row(std::string(key) + "-box", pair);
+        LabelProps beside;
+        beside.text = std::move(name);
+        beside.font = FontStep::Small;
+        beside.dim = true;
+        label(ui, "label", beside);
         const NumberFieldResult got = number_field(ui, key, number);
+        ui.close();
         if (!got.changed && !got.committed && !got.cancelled) return;
         const bool begun = !state.field.items.empty();
         curves.change = state.field;
@@ -1071,9 +1081,8 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
     };
     if (one) {
         const int first = mode_of(one->point);
-        if (first >= 0 && std::all_of(picked.begin(), picked.end(), [&](std::uint32_t i) {
-                return mode_of(curves.items[i].point) == first;
-            }))
+        if (first >= 0 && std::all_of(picked.begin(), picked.end(),
+                                      [&](std::uint32_t i) { return mode_of(curves.items[i].point) == first; }))
             mode.value = kinds[std::size_t(first)].first;
     }
     mode.enabled = props.enabled && !none && !locked;

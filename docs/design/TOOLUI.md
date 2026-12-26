@@ -14,7 +14,7 @@ opens no window and reads no clock.
 - [Docked panels](TOOLUI_DOCK.md): tabs, splitters, dragging a panel elsewhere and the layout file.
 - [Drawing, theme and icons](TOOLUI_DRAWING.md): the shapes, texts and icons a node is painted with, and the theme.
 - [Texts of several lines](TOOLUI_TEXT.md): the code editor and the text area, their editing core and their limits.
-- [Canvas, node graph and timeline](TOOLUI_CANVAS.md): the surfaces that pan and zoom, and what is built on them.
+- [Canvas, node graph, timeline and curve editor](TOOLUI_CANVAS.md): the surfaces that pan and zoom, and what is built on them.
 - [Baseline numbers of the editor's window](TOOLUI_BASELINE.md): what the window costs (start, idle processor time,
   memory, size), how it is measured, and the numbers before and after draw on demand.
 

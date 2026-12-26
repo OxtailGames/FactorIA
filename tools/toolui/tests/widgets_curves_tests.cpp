@@ -1,17 +1,22 @@
 // The curve editor: the picture against the engine's own evaluation, each mode of a key, one edit as one step, Escape,
 // keys that cross, the handles, the fields and hostile values.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "fa/core/perf.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/curve.h"
+#include "fa/toolui/paint.h"
 #include "fa/toolui/registry.h"
 #include "fa/toolui/widgets/curves.h"
 #include "widgets_test_support.h"
@@ -177,7 +182,7 @@ struct Bench {
         stage->frame();
         return *stage;
     }
-    int count(bool CurveEdit::*flag) const {
+    int count(bool CurveEdit::* flag) const {
         return int(std::count_if(edits.begin(), edits.end(), [&](const CurveEdit& e) { return e.*flag; }));
     }
     void forget() {
@@ -266,6 +271,32 @@ bool still(Stage& s) {
     }
     return false;
 }
+
+// A host that keeps the engine's tracks: what a panel does, so that the measure is of the widget.
+struct KeptCurves : EngineCurves {
+    mutable std::vector<std::pair<std::uint64_t, ClipTrack>> kept;
+    const ClipTrack& of(std::size_t i) const {
+        if (kept.size() <= i) kept.resize(curves.size());
+        if (kept[i].first != curves[i].revision) kept[i] = {curves[i].revision, track(i)};
+        return kept[i].second;
+    }
+    CurveKeyPoint key(std::size_t i, std::size_t k) const override {
+        CurveKeyPoint p = curves[i].keys[k];
+        if (p.handles == CurveHandles::Auto) {
+            p.in = double(of(i).keys[k].inTan[0]);
+            p.out = double(of(i).keys[k].outTan[0]);
+        }
+        return p;
+    }
+    void sample(std::size_t i, std::span<const double> times, std::span<double> values) const override {
+        const ClipTrack& t = of(i);
+        std::array<float, 4> out{};
+        for (std::size_t k = 0; k < times.size(); ++k) {
+            if (!t.keys.empty()) sample_clip_track(t, float(times[k]), out, nullptr);
+            values[k] = double(out[0]);
+        }
+    }
+};
 
 }  // namespace
 
@@ -525,7 +556,7 @@ TEST_CASE("curves: a double click and N add a key on the curve, and the fields s
     b.click(b.at("a:2"));
     s.frame();
     b.forget();
-    s.focus("c/fields/value");
+    s.focus("c/fields/value-box/value");
     s.press(UiKey::Enter);
     s.press(UiKey::A, s.mod());
     s.type("7");
@@ -538,8 +569,8 @@ TEST_CASE("curves: a double click and N add a key on the curve, and the fields s
     b.selection.clear();
     s.ui.invalidate();
     s.frame();
-    CHECK_FALSE(s.at("c/fields/value").enabled);
-    CHECK(s.at("c/fields/value").reason == "No key selected");
+    CHECK_FALSE(s.at("c/fields/value-box/value").enabled);
+    CHECK(s.at("c/fields/value-box/value").reason == "No key selected");
 }
 
 TEST_CASE("curves: values that make no sense draw something sensible and report what is wrong") {
@@ -616,4 +647,144 @@ TEST_CASE("curves: the cost follows what is on screen, and a still editor asks f
     CHECK(still(a));
     CHECK(still(z));
     CHECK(z.at("c/view").canvas->points.size() == a.at("c/view").canvas->points.size());
+}
+
+// The times are written out; the checks on them are safety nets far above what they take.
+TEST_CASE("curves: what 20 curves and 2,000 keys cost") {
+    KeptCurves model;
+    for (int c = 0; c < 20; ++c) {
+        std::vector<std::pair<double, double>> at;
+        for (int k = 0; k < 100; ++k) at.emplace_back(double(k) * 0.1, double(c) + std::sin(double(k + c)) * 0.4);
+        model.add_curve("c" + std::to_string(c), at, CurveSegment::Bezier, c % 7);
+    }
+    CanvasView view;
+    Selection selection;
+    CurveEditorResult last;
+    Stage s([&](Ui& ui) {
+        CurveEditorProps props;
+        props.name = literal_text("Curves");
+        props.model = &model;
+        props.view = &view;
+        props.selection = &selection;
+        props.layout.width = 760;
+        props.layout.height = 560;
+        last = curve_editor(ui, "c", props);
+        model.apply(last);
+    });
+    IconAtlas icons;
+    icons.attach(5);
+    fa::render::UiGlyphAtlas glyphs;
+    std::vector<fa::render::UiGlyphQuad> scratch;
+    DrawList list;
+    const auto painted = [&] {
+        glyphs.begin_frame();
+        icons.begin_frame();
+        list.begin({s.width, s.height, s.scale}, icons.white());
+        paint(s.ui, list, icons, glyphs, scratch);
+        CHECK(list.dropped() == 0);
+    };
+    const auto frames = [&](const std::string& what, const std::function<void(int)>& step) {
+        std::vector<double> times;
+        for (int i = 1; i <= 200; ++i) {
+            const double from = fa::thread_cpu_seconds();
+            step(i);
+            s.frame();
+            painted();
+            times.push_back((fa::thread_cpu_seconds() - from) * 1000.0);
+        }
+        std::sort(times.begin(), times.end());
+        MESSAGE(what << ": median " << times[100] << " ms, 99th percentile " << times[198] << " ms, worst "
+                     << times.back() << " ms, " << last.visible << " keys on screen");
+        CHECK(times[100] < 250.0);
+    };
+    s.frame();
+    s.frame();
+    painted();
+    CHECK(last.visible == 2000);
+    const CanvasView all = view;
+    CanvasView near_view = all;
+    near_view.zoomX *= 5.0;
+    near_view.zoomY *= 4.0;
+    for (const CanvasView& base : {all, near_view}) {
+        const std::string what = base.zoomX == all.zoomX ? "all on screen" : "zoomed in";
+        view = base;
+        frames(what + ", panning", [&](int i) { view.x = base.x + (i % 50) * 3.0 / base.zoomX; });
+        view = base;
+        frames(what + ", zooming", [&](int i) {
+            view.zoomX = base.zoomX * std::pow(1.02, i % 40);
+            view.zoomY = base.zoomY * std::pow(1.02, i % 40);
+        });
+        view = base;
+        s.frame();
+    }
+    view = all;
+    s.frame();
+    const Rect r = s.at("c/view").rect;
+    const auto drag = [&](const std::string& what, Vec2 from, float dx, float dy) {
+        s.ui.feed(InputEvent::move(from.x, from.y));
+        s.ui.feed(InputEvent::down(from.x, from.y));
+        s.frame();
+        frames(what, [&](int i) { s.ui.feed(InputEvent::move(from.x + dx * float(i), from.y + dy * float(i))); });
+        const double released = fa::thread_cpu_seconds();
+        s.ui.feed(InputEvent::up(from.x + dx * 200.0f, from.y + dy * 200.0f));
+        s.frame();
+        painted();
+        MESSAGE(what << ": the release " << (fa::thread_cpu_seconds() - released) * 1000.0 << " ms");
+    };
+    // From the margin the fit leaves around the keys.
+    const Vec2 corner = canvas_transform(view, {r.w, r.h}, s.scale, true).to_px(CanvasPoint{0.0, 19.4});
+    drag("a box over the keys", {r.x + corner.x - 12.0f, r.y + corner.y - 12.0f}, 3.0f, 2.0f);
+    CHECK(selection.keys.size() > 500);
+    selection.select("c10:50");
+    s.frame();
+    const auto key_px = [&](std::size_t c, std::uint32_t id) {
+        const CurveKeyPoint& p = model.find(c, id);
+        const Vec2 px = canvas_transform(view, {r.w, r.h}, s.scale, true).to_px(CanvasPoint{p.t, p.value});
+        return Vec2{r.x + px.x, r.y + px.y};
+    };
+    const CurveKeyPoint was = model.find(10, 50);
+    drag("one key dragged", key_px(10, 50), 0.5f, -0.25f);
+    CHECK(model.find(10, 50).value != was.value);
+    s.ui.set_focus("test/c/view");
+    s.press(UiKey::A, s.mod());
+    CHECK(selection.keys.size() == 2000);
+    frames("all selected and panned", [&](int i) { view.x = all.x + (i % 50) * 3.0 / all.zoomX; });
+    view = all;
+    s.frame();
+    drag("all selected and dragged", key_px(10, 50), 0.5f, -0.25f);
+    CHECK(still(s));
+}
+
+TEST_CASE("curves: the host draws the strip, Delete asks to remove and a secondary click names the key") {
+    Bench b;
+    b.model.add_curve("a", {{0.0, 0.0}, {2.0, 2.0}, {4.0, 1.0}});
+    Rect area{};
+    b.props.strip = [&](CanvasPainter& painter, const Rect& r) {
+        area = r;
+        painter.px_box({r.x, r.y, r.w * 0.5f, r.h}, painter.color(ColorRole::Line));
+    };
+    b.props.stripHeight = 24.0f;
+    Stage& s = b.start();
+    CHECK(area.h == doctest::Approx(24.0f * s.scale));
+    CHECK(area.w > 0.0f);
+    // A double click on the strip is not one on the curves.
+    const Rect r = s.at("c/view").rect;
+    const Vec2 on{r.x + area.x + area.w * 0.5f, r.y + area.y + area.h * 0.5f};
+    b.click(on, 0, 100.0);
+    b.click(on, 0, 100.05);
+    CHECK(b.adds.empty());
+    const Vec2 key = b.at("a:2");
+    s.ui.feed(InputEvent::move(key.x, key.y, 101.0));
+    s.ui.feed(InputEvent::down(key.x, key.y, 101.0, PointerButton::Secondary));
+    s.ui.feed(InputEvent::up(key.x, key.y, 101.0, PointerButton::Secondary));
+    s.frame();
+    REQUIRE(b.last.context);
+    CHECK(b.last.context->key == "a:2");
+    s.frame();
+    b.click(b.at("a:2"));
+    s.press(UiKey::Delete);
+    REQUIRE(b.removed.size() == 1);
+    CHECK(b.removed[0].curve == 0);
+    CHECK(b.removed[0].id == 2);
+    CHECK(b.model.curves[0].keys.size() == 2);
 }
