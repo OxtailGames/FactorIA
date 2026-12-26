@@ -197,7 +197,8 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         l.binding.spirvSet = 0;
         l.binding.spirvBinding = 8;
     }
-    if (spec.usesSurfaces) RtSurfaces::declare(d, backend, RtEffectBindings::kViewGeometry, RtEffectBindings::kViewSurfaces);
+    if (spec.usesSurfaces)
+        RtSurfaces::declare(d, backend, RtEffectBindings::kViewGeometry, RtEffectBindings::kViewSurfaces);
     if (rt_effect_needs_sampler(backend)) {
         // Sokol (Metal) wants every texture view paired with a sampler slot even when the kernel reads the texel with `read`: the nearest one.
         d.samplers[RtEffectBindings::kSampler].stage = ShaderStage::Compute;

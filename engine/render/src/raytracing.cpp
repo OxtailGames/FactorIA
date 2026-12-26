@@ -68,9 +68,8 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
                 describe_json_value(j),
             "Every key is optional: enabled, shadows (off, hard, soft), ao, reflections, translucency, gi (off, "
             "probes, perPixel), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances (1 to 1048576).");
-    static const std::vector<std::string> keys = {"enabled",      "shadows",  "ao",           "reflections",
-                                                  "translucency", "gi",       "surfaces",     "raysPerPixel",
-                                                  "maxInstances"};
+    static const std::vector<std::string> keys = {"enabled", "shadows",  "ao",           "reflections", "translucency",
+                                                  "gi",      "surfaces", "raysPerPixel", "maxInstances"};
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
             return make_error(std::string(where) + "/" + e.key() + ": '" + e.key() + "' is not a ray tracing setting",

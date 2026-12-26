@@ -134,8 +134,9 @@ bool RtGiProbes::add_pass(FrameGraph& graph, Gpu& gpu, const RtGiRequest& req, s
             if (shader_.id) gpu.destroy_shader(shader_);
             shader_ = {};
             fullRefused_ = true;
-            FA_WARN("render", "Ray tracing: the kernel rt_gi_full does not run here; the hits of the GI probes have the "
-                              "flat colour of their materials.");
+            FA_WARN("render",
+                    "Ray tracing: the kernel rt_gi_full does not run here; the hits of the GI probes have the "
+                    "flat colour of their materials.");
         }
     }
     if (state_ == 0) {

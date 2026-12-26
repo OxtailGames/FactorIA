@@ -1158,7 +1158,8 @@ TEST_CASE("rt surfaces: a skinned part whose normals do not fit a storage view w
     CHECK(rig.dev->errors().empty());
 }
 
-TEST_CASE("rt surfaces: the skinned normal goes with the cofactor of the blend and a mirroring one turns the handedness") {
+TEST_CASE(
+    "rt surfaces: the skinned normal goes with the cofactor of the blend and a mirroring one turns the handedness") {
     render::SkinVertex s{};
     s.joints[0] = 0;
     s.weights[0] = 1.0f;

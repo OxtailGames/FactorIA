@@ -405,8 +405,7 @@ void RtSurfaces::declare(gpu::ShaderDesc& d, gpu::Backend backend, int geometryS
 bool RtSurfaces::bind(gpu::Bindings& b, int geometrySlot, int surfacesSlot) {
     if (!readable() || !geometry_.id || !records_.id) return false;
     if (!geometryView_.id) geometryView_ = buffer_view(geometry_, 4, "rt surface geometry view");
-    if (!recordsView_.id)
-        recordsView_ = buffer_view(records_, int(sizeof(RtSurfaceRecord)), "rt surface records view");
+    if (!recordsView_.id) recordsView_ = buffer_view(records_, int(sizeof(RtSurfaceRecord)), "rt surface records view");
     if (!geometryView_.id || !recordsView_.id) return false;
     b.views[geometrySlot] = geometryView_;
     b.views[surfacesSlot] = recordsView_;

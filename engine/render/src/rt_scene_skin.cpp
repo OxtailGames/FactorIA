@@ -657,8 +657,7 @@ void RtScene::record_skin_dispatches(gpu::CommandList& list, const std::vector<S
         params.dims[3] = (w.joints ? kRtSkinFlagJoints : 0) | (w.wide ? kRtSkinFlagWide : 0) |
                          (maxSkinInfluences_ < 8 ? kRtSkinFlagLimit4 : 0) |
                          (b.outStride == kRtSkinVertexWords ? kRtSkinFlagSurfaces : 0) |
-                         (w.morph >= 0 ? src.deltaFlags : 0) |
-                         std::int32_t(w.paletteJoints << kRtSkinJointsShift);
+                         (w.morph >= 0 ? src.deltaFlags : 0) | std::int32_t(w.paletteJoints << kRtSkinJointsShift);
         if (w.morph >= 0) rt_skin_pack_morph(morphLists_[std::size_t(w.morph)], params);
         list.set_uniforms(kRtSkinUniformParams, gpu::Range{&params, sizeof(params)});
         list.dispatch(int((b.vertexCount + kRtSkinGroupSize - 1) / kRtSkinGroupSize), 1, 1);

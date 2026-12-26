@@ -35,8 +35,8 @@ inline constexpr float kHalfX = 0.525f,
 inline constexpr float kConeWidth = 0.02f, kConeSpread = 0.014f;
 inline constexpr int kPanels = 6;
 enum Panel { kTurned, kMirrored, kBack, kTextured, kNearest, kSkinned };
-inline constexpr int kMips = 6;           // of the 32 x 32 base colour texture, one colour per level
-inline constexpr int kChecker = 8;        // texels a side of the nearest-filtered texture
+inline constexpr int kMips = 6;             // of the 32 x 32 base colour texture, one colour per level
+inline constexpr int kChecker = 8;          // texels a side of the nearest-filtered texture
 inline constexpr float kSkinLift = 0.4f;    // how far the second joint moves the top vertices of the skinned panel,
 inline constexpr float kSkinTurn = 25.0f;   // degrees it turns them about X, and
 inline constexpr float kSkinSquash = 0.8f;  // its scale on Y: normals go with the cofactor, not with the matrix

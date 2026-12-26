@@ -36,13 +36,13 @@ inline std::uint32_t rt_skin_palette_joints(std::size_t paletteSize) {
 inline constexpr std::uint32_t kRtSkinMaxPartVertices = 65535u * kRtSkinGroupSize;
 
 // The kernel's uniforms (rt_skin.glsl, block rt_skin_params; renderer_rt.cpp checks the size against the generated header).
-inline constexpr int kRtSkinFlagJoints = 1;   // dims[3]: the part has joints (the influences and the palette are read)
-inline constexpr int kRtSkinFlagWide = 2;     // dims[3]: the influences are SkinVertexWide
-inline constexpr int kRtSkinFlagLimit4 = 4;   // dims[3]: of a wide vertex only the first four influences, renormalised
-inline constexpr int kRtSkinFlagSurfaces = 8;        // dims[3]: write the normal and the tangent behind each position (M125)
+inline constexpr int kRtSkinFlagJoints = 1;    // dims[3]: the part has joints (the influences and the palette are read)
+inline constexpr int kRtSkinFlagWide = 2;      // dims[3]: the influences are SkinVertexWide
+inline constexpr int kRtSkinFlagLimit4 = 4;    // dims[3]: of a wide vertex only the first four influences, renormalised
+inline constexpr int kRtSkinFlagSurfaces = 8;  // dims[3]: write the normal and the tangent behind each position (M125)
 inline constexpr int kRtSkinFlagDeltaNormals = 16;   // dims[3]: the morph deltas hold normals
 inline constexpr int kRtSkinFlagDeltaTangents = 32;  // dims[3]: the morph deltas hold tangents
-inline constexpr int kRtSkinJointsShift = 8;  // dims[3]: the joints of the palette, above the flags
+inline constexpr int kRtSkinJointsShift = 8;         // dims[3]: the joints of the palette, above the flags
 // The floats of one vertex in the kernel's output: the position alone, or position, normal and tangent.xyzw.
 inline constexpr std::uint32_t kRtSkinPositionWords = 3;
 inline constexpr std::uint32_t kRtSkinVertexWords = 10;

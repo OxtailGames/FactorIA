@@ -92,11 +92,11 @@ TEST_CASE("rt compare: the fixture scene by its ray traced effects and by the pa
     // whole picture 20 / 19. The wall and what stands behind the fence are darker in the effects because they trace no
     // bounce there; the sky is the raster's in both.
     const std::vector<Region> regions{
-        {"sky", 0.02f, 0.00f, 0.98f, 0.06f, 1.0, 1.0},     {"wall", 0.36f, 0.12f, 0.62f, 0.30f, 66.0, 60.0},
-        {"floor", 0.10f, 0.80f, 0.90f, 0.98f, 32.0, 26.0}, {"crate", 0.24f, 0.37f, 0.34f, 0.45f, 32.0, 26.0},
-        {"fence", 0.29f, 0.48f, 0.45f, 0.62f, 56.0, 40.0}, {"mirror", 0.47f, 0.41f, 0.53f, 0.50f, 26.0, 38.0},
-        {"glass", 0.52f, 0.47f, 0.61f, 0.63f, 34.0, 64.0}, {"skinned", 0.675f, 0.35f, 0.72f, 0.55f, 32.0, 26.0},
-        {"panel", 0.745f, 0.30f, 0.79f, 0.35f, 8.0, 8.0},  {"spot", 0.74f, 0.62f, 0.83f, 0.68f, 14.0, 14.0},
+        {"sky", 0.02f, 0.00f, 0.98f, 0.06f, 1.0, 1.0},      {"wall", 0.36f, 0.12f, 0.62f, 0.30f, 66.0, 60.0},
+        {"floor", 0.10f, 0.80f, 0.90f, 0.98f, 32.0, 26.0},  {"crate", 0.24f, 0.37f, 0.34f, 0.45f, 32.0, 26.0},
+        {"fence", 0.29f, 0.48f, 0.45f, 0.62f, 56.0, 40.0},  {"mirror", 0.47f, 0.41f, 0.53f, 0.50f, 26.0, 38.0},
+        {"glass", 0.52f, 0.47f, 0.61f, 0.63f, 34.0, 64.0},  {"skinned", 0.675f, 0.35f, 0.72f, 0.55f, 32.0, 26.0},
+        {"panel", 0.745f, 0.30f, 0.79f, 0.35f, 8.0, 8.0},   {"spot", 0.74f, 0.62f, 0.83f, 0.68f, 14.0, 14.0},
         {"picture", 0.00f, 0.00f, 1.00f, 1.00f, 28.0, 27.0}};
     report.clear();
     CHECK_MESSAGE(rt_compare::compare(effects, traced, regions, report), report);

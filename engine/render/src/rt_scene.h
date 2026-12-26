@@ -257,8 +257,8 @@ private:
         gpu::Buffer deltas{};
         gpu::View deltaView{};
         std::uint64_t deltaBytes = 0;
-        int deltaFlags = 0;   // kRtSkinFlagDelta* the buffer holds beside the positions
-        int askedFlags = 0;   // ... and the ones asked for when it was made (a budget may leave them out)
+        int deltaFlags = 0;  // kRtSkinFlagDelta* the buffer holds beside the positions
+        int askedFlags = 0;  // ... and the ones asked for when it was made (a budget may leave them out)
         std::uint64_t madeFrame =
             0;  // the frameCounter_ that made `deltas` (prepare_skinned returns it when the item is cut)
         std::uint64_t lastMorphFrame = 0;  // the frameCounter_ of the last morph_source() that answered true for it

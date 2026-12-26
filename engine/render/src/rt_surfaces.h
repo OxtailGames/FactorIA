@@ -63,7 +63,7 @@ public:
     struct Source {
         std::uint32_t blasId = 0;
         const SubMesh* part = nullptr;
-        gpu::Buffer positions{};  // a skinned instance's deformed positions; invalid for a static one
+        gpu::Buffer positions{};           // a skinned instance's deformed positions; invalid for a static one
         std::uint32_t positionStride = 3;  // words per vertex of `positions`: 3, or 10 with the normals and tangents
         RtSurfaceRecord* record = nullptr;
     };
