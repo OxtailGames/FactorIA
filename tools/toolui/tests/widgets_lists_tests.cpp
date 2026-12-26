@@ -2663,3 +2663,25 @@ TEST_CASE("tree: a large one is read over several builds, and the old rows stay 
     s.settle();
     CHECK(s.stage.ui.errors().empty());
 }
+
+TEST_CASE("list: two rows with one key are told once, and each is pressed where it is") {
+    Listed l(5);
+    l.model.items = {{"a", "First", {}}, {"b", "Second", {}}, {"a", "Third", {}}, {"c", "Fourth", {}}};
+    l.model.changed();
+    l.stage.frame();
+    REQUIRE(l.stage.ui.errors().size() == 1);
+    CHECK(l.stage.ui.errors()[0].message.find("'a'") != std::string::npos);
+    CHECK(l.rows_declared == 4);
+    CHECK(l.shows("a~~2"));  // the second of the two has a node of its own
+
+    l.click("a~~2");
+    CHECK(l.chosen() == "a");
+    l.press(UiKey::Down);
+    CHECK(l.selection.cursor == "c");  // from where it was pressed, not from the first of the two
+    l.click("a~~2");
+    l.press(UiKey::Up);
+    CHECK(l.selection.cursor == "b");
+    l.click("a~~2");
+    l.click("c", mods::kShift);
+    CHECK(l.chosen() == "a c");  // the range starts at the third row, so "b" is not in it
+}

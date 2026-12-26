@@ -547,6 +547,7 @@ private:
             if (r.context) {
                 if (!selection().contains(declared.key)) select_only(declared.key);
                 selection().cursor = declared.key;
+                mem_.cursorRow = i;
                 selection().column = selection().anchorColumn = column;
                 out_.context = declared.key;
             }
@@ -863,7 +864,7 @@ private:
         desc.layout.height = desc.layout.minHeight = float(line_size(row));
         ui_.open(nodeKey, desc);
         const auto range = column_range();
-        const std::string rowId = row_id(bodyId_, info.key);
+        const std::string rowId = row_id(bodyId_, nodeKey);
         // A cell's callback may change the model: then the row's place is not this one's any more.
         for (std::size_t c = 0; c < frozen_; ++c) changed() ? renamed_cell(info.key, c) : cell(row, info, c, range);
         ui_.open("~scroll", scrolled_box());

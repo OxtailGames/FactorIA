@@ -59,6 +59,7 @@ std::string row_id(std::string_view prefix, std::string_view key);
 
 struct Declared {
     std::string key, id;
+    std::size_t at = 0;  // the row it was: of two with one key, the one that was pressed
 };
 
 // What a model says of its rows: another one when they are not the same.
@@ -78,6 +79,7 @@ struct ViewState {
     double anchorDelta = 0.0;
     std::vector<Declared> rows;  // declared by the last build
     std::size_t cursorRow = 0;   // where the cursor was, for when its row goes away
+    std::size_t anchorRow = 0;   // where the row a range starts from was
     std::string find;
     double findAt = -1.0e9;
     // The search for what was typed, while it takes more than a build: rows [0, sought) from seekFrom are not it.
@@ -184,6 +186,8 @@ protected:
     double total() const;
     std::size_t line_at(double y) const;
     std::optional<std::size_t> cursor_index() const;
+    // Where the row of `key` is: `last` when it is still there (two rows may have one key), else what the model finds.
+    std::optional<std::size_t> position_of(std::string_view key, std::size_t last) const;
     std::optional<std::size_t> find_row(std::string_view key) const;  // by key, or by the key of its node
     std::vector<std::string> selected_in_order() const;
     bool draggable() const { return spec_.drag && *spec_.drag; }

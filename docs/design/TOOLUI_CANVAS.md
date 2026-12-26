@@ -91,7 +91,8 @@ declared from 60 % of zoom up), links between an output and an input, groups tha
 - **Bodies** that are no longer declared (off screen, under 60 %) end an edit being typed as a focus loss does:
   `take_edits()` gets the commit under the field's id. Read edits there: the field is not called to say `committed`.
 - Limits: 20,000 nodes and groups, 40,000 links, 64 sockets a side. An error says what is left out: what is past a limit,
-  an empty or repeated key, and a link to a node or a socket that is not there.
+  an empty or repeated key, and a link to a node or a socket that is not there (or, when nodes or sockets are past their
+  limit, not among those shown).
 
 ## The timeline
 

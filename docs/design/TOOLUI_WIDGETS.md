@@ -266,7 +266,9 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
   tall at any scale.
 - **Selection is by key** (`Selection`, kept by the caller or by the view): it stays when the model is filtered, sorted
   or read again. A click selects one; Cmd/Ctrl adds or removes one; Shift takes the range from the anchor; a click on
-  the empty space clears it. `multiple = false` keeps to one.
+  the empty space clears it. `multiple = false` keeps to one. Every row needs a key of its own: an error names one that
+  two rows have, both show and do what the key says (selected as one), and a press or the cursor stays on the row it was
+  put on.
 - **The keyboard**: Up, Down, the page keys, Home and End move (with Shift they select the range), Space adds or removes
   the row, Mod+A selects all, typing goes to the next row whose text starts with what was typed (the case of A to Z does
   not count), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,

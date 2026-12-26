@@ -1120,11 +1120,15 @@ void report(Ui& ui, std::string_view key, const LeftOut& left) {
         ui.error(name + "-keys",
                  "a node, a group or a socket of the graph has no key, or the key of another one, and is left out",
                  "Give every node and group its own key, and every input and output of a node its own.");
+    // With nodes or sockets cut off, an end that is not found may well be in the model.
+    const bool cut = left.nodes || left.sockets;
     if (left.loose)
         ui.error(name + "-ends",
-                 std::to_string(left.loose) +
-                     " links of the graph name a node or a socket that is not there, the first " + left.firstLoose,
-                 "Take those links out, or add what they name.");
+                 std::to_string(left.loose) + " links of the graph name a node or a socket that is " +
+                     (cut ? "not among those shown" : "not there") + ", the first " + left.firstLoose,
+                 cut ? "Only the first " + std::to_string(kMaxGraphNodes) + " nodes, and " +
+                           std::to_string(kMaxGraphSockets) + " inputs and outputs of each, are shown."
+                     : std::string("Take those links out, or add what they name."));
 }
 
 }  // namespace

@@ -236,8 +236,13 @@ void View::show(std::size_t row) {
 // ---- The selection ----------------------------------------------------------------------------------------------------
 
 std::optional<std::size_t> View::cursor_index() const {
-    if (!model_ || selection_->cursor.empty()) return std::nullopt;
-    return model_->index_of(selection_->cursor);
+    return position_of(selection_->cursor, mem_.cursorRow);
+}
+
+std::optional<std::size_t> View::position_of(std::string_view key, std::size_t last) const {
+    if (!model_ || key.empty()) return std::nullopt;
+    if (last < model_->count() && model_->key(last) == key) return last;  // count(): a callback may have cut rows
+    return model_->index_of(key);
 }
 
 std::optional<std::size_t> View::find_row(std::string_view key) const {
@@ -312,17 +317,20 @@ void View::click(std::size_t row, std::uint8_t modifiers) {
     const std::string key = model_->key(row);
     const bool add = (modifiers & primary) != 0;
     if (spec_.multiple && (modifiers & mods::kShift) != 0) {
-        std::optional<std::size_t> from = s.anchor.empty() ? std::nullopt : model_->index_of(s.anchor);
+        std::optional<std::size_t> from = position_of(s.anchor, mem_.anchorRow);
         if (!from) from = cursor_index();
         if (!from) from = row;
         s.anchor = model_->key(*from);
+        mem_.anchorRow = *from;
         select_range(*from, row, add);
     } else if (spec_.multiple && add) {
         if (!s.keys.erase(key)) s.keys.insert(key);
         s.anchor = key;
+        mem_.anchorRow = row;
         out_.changed = true;
     } else {
         select_only(key);
+        mem_.anchorRow = row;
     }
     s.cursor = key;
     mem_.cursorRow = row;
@@ -335,13 +343,15 @@ void View::move(std::size_t row, std::uint8_t modifiers) {
     const std::string key = model_->key(row);
     const bool add = (modifiers & primary) != 0;
     if (spec_.multiple && (modifiers & mods::kShift) != 0) {
-        std::optional<std::size_t> from = s.anchor.empty() ? std::nullopt : model_->index_of(s.anchor);
+        std::optional<std::size_t> from = position_of(s.anchor, mem_.anchorRow);
         if (!from) from = cursor_index();
         if (!from) from = row;
         s.anchor = model_->key(*from);
+        mem_.anchorRow = *from;
         select_range(*from, row, add);
     } else if (!(spec_.multiple && add)) {
         select_only(key);
+        mem_.anchorRow = row;
     }
     s.cursor = key;
     mem_.cursorRow = row;
@@ -376,7 +386,7 @@ void View::wheel_and_bar() {
 
 void View::pointer_input() {
     for (const Declared& row : mem_.rows) {
-        const auto i = model_ ? model_->index_of(row.key) : std::nullopt;
+        const auto i = position_of(row.key, row.at);
         if (!i) continue;
         row_input(*i, row);
         const Response r = ui_.response(row.id);
@@ -389,6 +399,7 @@ void View::pointer_input() {
         if (r.context) {
             if (!selection_->contains(row.key)) select_only(row.key);
             selection_->cursor = row.key;
+            mem_.cursorRow = *i;
             out_.context = row.key;
         }
     }
@@ -697,7 +708,7 @@ RowInfo View::row_desc(std::size_t row, NodeDesc& desc) const {
     info.selected = (range && range->model == model_ && range->revision == model_->revision() &&
                      range->count == count_ && row >= range->first && row - range->first < range->keys.size()) ||
                     keys.contains(info.key);
-    info.cursor = info.key == selection_->cursor;
+    info.cursor = info.key == selection_->cursor && cursor_index() == row;  // one of those with the key
     desc.kind = "row";
     desc.role = spec_.rowRole;
     desc.name = literal_text(clipped(info.text, kMaxRowName));
@@ -893,12 +904,22 @@ void View::declare() {
         end = std::min(lines_, line_at(mem_.offset + view_) + 1 + kOverscan);
         const std::size_t from = first * cols_, to = std::min(count_, end * cols_);
         mem_.rows.reserve(to - from);
+        bool doubled = false;  // said once, however many there are
         // Until a callback changes the model (or a drop's check did): the places of its rows are not these any more.
         for (std::size_t i = from; i < to && !ui_.full() && !changed(); ++i) {
             if ((capped_ || stale()) && row_lost(i)) continue;
             const std::string key = model_->key(i);
-            const std::string nodeKey = row_node_key(key);
-            mem_.rows.push_back({key, row_id(bodyId_, key)});
+            std::string nodeKey = row_node_key(key);
+            if (const auto found = model_->index_of(key); found && *found != i) {
+                // Another row has the key. This one gets a node of its own, so that a press on it is a press on it.
+                if (!std::exchange(doubled, true))
+                    ui_.error("~keys",
+                              "more than one row of '" + id_ + "' has the key '" + clipped(key, 128) +
+                                  "': what is done to one is done to all of them",
+                              "Give every row its own key.");
+                nodeKey = row_node_key(key + "~~" + std::to_string(i));
+            }
+            mem_.rows.push_back({key, row_id(bodyId_, nodeKey), i});
             declare_row(i, nodeKey);
         }
         out_.first = from;
