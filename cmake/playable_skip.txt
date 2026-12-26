@@ -610,6 +610,11 @@ file: settle_tests.cpp
 case: game.screenshot: region and zoom give round(w * zoom) x round(h * zoom), sharp up to 4x and blocky above
 case: game.screenshot: without path the picture is temporary, with path it is kept, and an old one is pruned at init
 case: game.screenshot: a filmstrip steps the game and lays the captures out in a labelled grid
+# view_camera_tests.cpp: a cube seen from above (Feature::Mesh3D), and game.screenshot is a development command
+case: view camera: rays of a perspective view and of a top view of a 3D scene
+case: game.screenshot view: the picture is taken from there and nothing of the game moves
+case: game.screenshot view: a 3D scene from another side, and the errors name the place
+case: game.screenshot view: a script that captures the frame between the tiles of a filmstrip gets one
 case: render.inspect: a luminance profile along a line lists the hard steps
 case: render.gi_grid: empty without a RealtimeGI, lists a grid with its probes and says no renderer
 case: render.probes: empty without probes, lists a ReflectionProbe with its tile, and says no renderer
