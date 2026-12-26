@@ -52,24 +52,30 @@ struct Walk {
     int& walking;
 };
 
-const PanelTab* first_front(const DockNode& node) {
-    if (node.kind == DockNode::Kind::Group)
-        return node.tabs.empty() ? nullptr
-                                 : &node.tabs[std::size_t(std::clamp(node.active, 0, int(node.tabs.size()) - 1))];
+// The first panel a window shows: the front tab of its first group, of those the registry has.
+const PanelTab* first_front(const DockNode& node, const PanelRegistry& panels) {
+    if (node.kind == DockNode::Kind::Group) {
+        if (node.tabs.empty()) return nullptr;
+        const PanelTab& front = node.tabs[std::size_t(std::clamp(node.active, 0, int(node.tabs.size()) - 1))];
+        if (panels.find(front.panel)) return &front;
+        for (const PanelTab& tab : node.tabs)
+            if (panels.find(tab.panel)) return &tab;
+        return nullptr;
+    }
     for (const DockNode& child : node.children)
-        if (const PanelTab* found = first_front(child)) return found;
+        if (const PanelTab* found = first_front(child, panels)) return found;
     return nullptr;
 }
 
 std::string window_title(const DockWindow& window, const PanelRegistry& panels, const Strings& strings) {
-    const PanelTab* front = first_front(window.root);
+    const PanelTab* front = first_front(window.root, panels);
     if (!front) return {};
     if (!front->file.empty()) {
         const std::size_t at = front->file.find_last_of("/\\");
         return at == std::string::npos ? front->file : front->file.substr(at + 1);
     }
     const PanelDef* def = panels.find(front->panel);
-    return def ? strings.resolve(def->name) : front->panel;
+    return def ? strings.resolve(def->name) : std::string();
 }
 
 // The monitor a rectangle is on: the one with its middle, else the one it shares most with, else the primary one.
@@ -187,7 +193,7 @@ void ToolWindows::invalidate() {
     for (const std::unique_ptr<ToolPane>& p : panes_) p->ui->invalidate();
 }
 
-bool ToolWindows::open_pane(const DockWindow& window) {
+bool ToolWindows::open_pane(const DockWindow& window, bool focus) {
     const std::uint32_t id = window.id;
     ToolWindowDesc desc;
     desc.title = window_title(window, panels_, strings_);
@@ -195,7 +201,7 @@ bool ToolWindows::open_pane(const DockWindow& window) {
         desc.rect = tool_window_place({window.x, window.y, window.width, window.height}, window.monitor, window.scale,
                                       system_->monitors());
     desc.aboveMain = aboveMain_;
-    desc.focus = started_;
+    desc.focus = focus;
     std::string error;
     std::unique_ptr<ToolWindow> made = system_->create(desc, error);
     if (!made) {
@@ -230,7 +236,12 @@ void ToolWindows::sync() {
     if (!system_) {
         if (layout_.windows().size() > 1) layout_.fold_windows(panels_);
     } else {
-        std::erase_if(panes_, [&](const std::unique_ptr<ToolPane>& p) { return !layout_.window(p->id); });
+        // A window of panels the registry does not have (a plugin not loaded) is kept in the layout and not opened.
+        const auto shows = [&](std::uint32_t id) {
+            const DockWindow* window = layout_.window(id);
+            return window && first_front(window->root, panels_);
+        };
+        std::erase_if(panes_, [&](const std::unique_ptr<ToolPane>& p) { return !shows(p->id); });
         if (visiting_ && *visiting_ != 0 && !pane(*visiting_)) visiting_.reset();
         // A drag whose window went, or that its own build gave up, leaves the window it was over too.
         if (const Ui* from = ui_of(source_); visiting_ && (!from || !from->drag_data())) end_visit();
@@ -241,8 +252,12 @@ void ToolWindows::sync() {
             const DockWindow* window = layout_.window(id);
             if (!window) continue;
             ToolPane* there = pane(id);
-            if (!there) {
-                open_pane(*window);
+            if (!first_front(window->root, panels_)) {
+                if (std::find(waiting_.begin(), waiting_.end(), id) == waiting_.end()) waiting_.push_back(id);
+            } else if (!there) {
+                // One that waited for its panels is not one the person just asked for: it does not take the keyboard.
+                const bool waited = std::erase(waiting_, id) > 0;
+                open_pane(*window, started_ && !waited);
             } else if (!same_place(there->placed, *window)) {
                 // The layout says another place (a named layout, a reset).
                 there->placed = *window;

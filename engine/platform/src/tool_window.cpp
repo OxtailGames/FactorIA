@@ -74,8 +74,8 @@ DesktopRect tool_window_place(const DesktopRect& saved, std::string_view monitor
         return static_cast<int>(std::clamp(wanted, 1.0f, static_cast<float>(most)));
     };
     DesktopRect out;
-    out.width = fit(kept.width, maxWidth, units(640.0f, u));
-    out.height = fit(kept.height, maxHeight, units(480.0f, u));
+    out.width = fit(saved.width, maxWidth, units(640.0f, u));
+    out.height = fit(saved.height, maxHeight, units(480.0f, u));
     out.x = target->work.x + (target->work.width - out.width) / 2;
     out.y = target->work.y + title + (maxHeight - out.height) / 2;
     return out;

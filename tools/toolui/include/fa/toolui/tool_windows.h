@@ -110,7 +110,7 @@ public:
 private:
     Ui* ui_of(std::uint32_t id);
     ToolWindowState state_of(std::uint32_t id);
-    bool open_pane(const DockWindow& window);
+    bool open_pane(const DockWindow& window, bool focus);
     void text_input(ToolPane& pane);
     void changed(ToolPane& pane);
     InputEvent route_drag(std::uint32_t source, const InputEvent& event);
@@ -130,6 +130,7 @@ private:
     std::uint64_t serial_ = 0, strings_generation_ = 0, mainStamp_ = 0;
     std::optional<std::uint32_t> visiting_;  // the window a drag of another is over
     std::uint32_t source_ = 0;               // whose drag that is
+    std::vector<std::uint32_t> waiting_;     // windows of the layout none of whose panels is registered yet
     std::optional<PanelTab> revealed_;       // whose window the next sync raises
     int walking_ = 0;                        // the panes are being walked: a sync asked for now waits
     bool aboveMain_ = false;

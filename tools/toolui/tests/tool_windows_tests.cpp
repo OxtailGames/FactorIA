@@ -523,7 +523,11 @@ TEST_CASE("tool windows: a drag leaves no picture and no hover behind, whatever 
     REQUIRE(app.layout.join(app.panels, "console"));
     app.settle();
 
-    // The window it comes from goes halfway.
+    // The window it comes from goes halfway: the two panels share it again.
+    app.take("console");
+    app.carry(x, y, &other, true);
+    app.let_go(x, y);
+    REQUIRE(app.layout.window_of("console") == app.layout.window_of("profiler"));
     const Vec2 tab = app.middle_of("console", "dock/tab/console");
     app.point(float(other.now.rect.x) + tab.x, float(other.now.rect.y) + tab.y, &other, true);
     other.events = {pointer(ToolEvent::Type::PointerMove, tab.x, tab.y),
@@ -669,6 +673,29 @@ TEST_CASE("tool windows: a build that opens or closes windows and reveals a pane
     CHECK(app.layout.window_of("console") == 0);
     CHECK(app.tools->panes().size() == 1);
     CHECK(app.desktop.mainRaised == 1);
+}
+
+TEST_CASE("tool windows: a window of panels nobody registered waits, kept in the layout, until one is") {
+    App app;
+    PanelRegistry more = dock_test::panels();
+    REQUIRE(more.add(dock_test::panel("baker", DockPlace::Bottom)));
+    REQUIRE(app.layout.open(more, "baker"));  // as a file of a session with the plugin says
+    DockWindow where;
+    where.width = 500;
+    where.height = 400;
+    const std::uint32_t id = app.layout.float_panel(more, "baker", "", where);
+    REQUIRE(id != 0);
+    app.settle();
+    CHECK(app.tools->panes().empty());
+    CHECK(app.desktop.made == 0);
+    REQUIRE(app.layout.window(id) != nullptr);
+    CHECK(app.layout.window(id)->width == 500);
+
+    REQUIRE(app.panels.add(dock_test::panel("baker", DockPlace::Bottom)));
+    app.settle();
+    REQUIRE(app.tools->panes().size() == 1);
+    CHECK(app.window_of("baker").title == "baker");
+    CHECK_FALSE(app.desktop.asked.focus);
 }
 
 TEST_CASE("tool windows: the events of a window of the system as the events of a Ui") {
