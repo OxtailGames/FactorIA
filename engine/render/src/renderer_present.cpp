@@ -409,7 +409,9 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
     };
     bool completed =
         false;  // texture streaming: the first picture says which textures, then it is drawn with them whole
+    int pageRounds = 0;  // virtual shadow maps: drawn again until the pages its pixels ask for are there (at most 4 times)
     for (int frame = 0; frame < frames; ++frame) {
+        ++vsmFrame;
         ramps.begin_frame();
         Frame fr;
         for (int attempt = 0; attempt < 2; ++attempt) {
@@ -474,6 +476,12 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
                 if (withCustom) customPost.reset_history(historyCamera);
                 frame = -1;  // from the start, with the same pictures whatever was resident
             }
+        }
+        if (frame + 1 == frames && vsm && vsm->frame == vsmFrame && pageRounds < 4 &&
+            render::vsm_complete(*vsm, gpu) > 0) {
+            ++pageRounds;
+            if (withCustom) customPost.reset_history(historyCamera);
+            frame = -1;
         }
     }
     const ViewTarget& vt = *viewTargets[kKey];

@@ -1003,7 +1003,8 @@ struct Renderer::Impl {
     Json hiz_report(std::string_view savePath, int level);
     // The virtual shadow maps of the sun (SceneSettings.shadowMethod "virtual"; renderer_vsm.cpp). Null until a scene asks.
     std::unique_ptr<render::VsmState> vsm;
-    int vsmSupport = 0;  // 0 not asked, 1 the GPU can, -1 it cannot
+    int vsmSupport = 0;
+    std::uint64_t vsmFrame = 0;  // counts the frames of the shadow pages: every frame and every frame of a capture  // 0 not asked, 1 the GPU can, -1 it cannot
     std::string vsmWhy;
     bool warnedVsm = false, warnedVsmViews = false;
     // Whether this job's sun takes pages: the scene asks, the job draws the game's picture and the GPU can (else one warning).

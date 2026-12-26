@@ -292,3 +292,22 @@ TEST_CASE("virtual shadows: render.debug_view shadowPages paints the level of th
     g.renderer.set_debug_view(DebugView::None);
     CHECK(differing(plain, debug, 0.1f, 100, 180) > 5000);
 }
+
+TEST_CASE("virtual shadows: camera.capture draws every page its picture needs, the same twice") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Yard y;
+    const Image frame = settle(g, y.w);
+    Renderer::CameraCapture spec;
+    spec.camera = y.cam;
+    spec.width = frame.width;
+    spec.height = frame.height;
+    Image first, second;
+    std::string error;
+    y.w.bump_scene_generation();  // nothing kept: the capture alone asks for the pages and draws them
+    REQUIRE_MESSAGE(g.renderer.capture_camera(y.w, spec, first, &error), error);
+    REQUIRE_MESSAGE(g.renderer.capture_camera(y.w, spec, second, &error), error);
+    CHECK(differing(first, second, 0.0f) == 0);
+    CHECK(differing(first, frame) <= 60);
+}

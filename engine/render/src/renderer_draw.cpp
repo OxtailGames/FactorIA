@@ -918,6 +918,7 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
     bakedFrames.end_frame(frameSerial);    // the proxies of baked frames that no recent frame drew
     crowdRenderer.end_frame(frameSerial);  // and the live poses of agents
     ++frameSerial;
+    ++vsmFrame;
     framePost = countPost;
     if (countPost) ++postSerial;
     trim_shadow_rows();
@@ -2826,9 +2827,9 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     in.budget = settings.shadowPageBudget;
     if (qualityOn) in.budget = std::min(in.budget, quality.shadowPageBudget);
     in.bias = settings.shadowPageBias;
-    render::vsm_new_frame(*vsm, gpu, &ctx.world, ctx.world.scene_generation(), frameSerial);
+    render::vsm_new_frame(*vsm, gpu, &ctx.world, ctx.world.scene_generation(), vsmFrame);
     std::string why;
-    render::VsmJob* job = render::vsm_plan(*vsm, gpu, ctx.plan.name, frameSerial, ctx.world.origin(), in, why);
+    render::VsmJob* job = render::vsm_plan(*vsm, gpu, ctx.plan.name, vsmFrame, ctx.world.origin(), in, why);
     if (!job) {
         if (!warnedVsmViews) {
             warnedVsmViews = true;
@@ -2849,8 +2850,12 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
 
 bool Renderer::Impl::vsm_wanted(DrawContext& ctx) {
     if (ctx.noVsm || !mesh3d_on() || ctx.world.settings().shadowMethod != ShadowMethod::Virtual) return false;
-    // The game's own picture only: a render texture, a probe face, a headset's eyes and the HUD draw cascades.
-    if (ctx.plan.view || ctx.plan.gi || ctx.plan.hudOnly || ctx.plan.eye >= 0 || !ctx.fr.wantWorld) return false;
+    // Every camera that draws the scene asks for its own pages, render textures, CameraViews and camera.capture included.
+    // Cascades stay for the captures of probes (a face must not depend on what was asked for before), for a picture of one
+    // entity (its casters are not the scene's), for a headset's eyes and for a frame that only draws the HUD.
+    if (ctx.plan.gi || ctx.plan.hudOnly || ctx.plan.eye >= 0 || !ctx.fr.wantWorld || ctx.fr.scopeRoot != kNullEntity ||
+        ctx.plan.name.compare(0, 5, "probe") == 0)
+        return false;
     if (vsmSupport == 0) {
         std::string why;
         const gpu::Backend backend = gpu.device().backend();
@@ -5518,7 +5523,7 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     const PostPlan& pp = ctx.postPlan;
     ctx.doPrepass = ctx.debugPrepass = ctx.doVelocity = ctx.doGbuffer = false;
     ctx.gbufferTerrainOk = ctx.gbufferImpostorOk = false;
-    if ((ctx.plan.view && !ctx.plan.customPost && !ctx.plan.gi) || !ctx.fr.wantWorld || ctx.camPx.w < 1 ||
+    if ((ctx.plan.view && !ctx.plan.customPost && !ctx.plan.gi && !ctx.vsm) || !ctx.fr.wantWorld || ctx.camPx.w < 1 ||
         ctx.camPx.h < 1)
         return false;
     // A face of a realtime GI capture always has it: the distance of what the probe sees is made from it (renderer_gi.cpp).
