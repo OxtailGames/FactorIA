@@ -14,6 +14,8 @@ namespace {
 constexpr double kTiny = 1.0e-9;
 constexpr double kMinZoom = 1.0e-6, kMaxZoom = 1.0e6;
 constexpr std::size_t kGroup = 16;       // of the index
+constexpr double kWorn = 3.0;  // see BoxIndex::refit()
+constexpr std::size_t kRebuildMost = 32768;
 constexpr std::size_t kMaxOps = 200000;  // of one picture
 constexpr double kMaxLines = 2000.0;     // of a grid or a ruler, each way
 constexpr float kSmallestText = 5.5f;    // pixels per em; smaller, a text is not drawn
@@ -446,6 +448,8 @@ void BoxIndex::clear() {
     slot_.clear();
     dirty_.clear();
     marked_.clear();
+    spread_ = built_ = 0.0;
+    strayed_ = 0;
 }
 
 void BoxIndex::build(std::span<const CanvasRect> rects) {
@@ -479,6 +483,9 @@ void BoxIndex::build(std::span<const CanvasRect> rects) {
         levels_.push_back(std::move(level));
         under = &levels_.back().boxes;
     }
+    if (!levels_.empty())
+        for (const CanvasRect& box : levels_.front().boxes) spread_ += box.w + box.h;
+    built_ = spread_;
 }
 
 bool match_keys(KeySet& held, const KeySet& asked) {
@@ -519,6 +526,7 @@ void BoxIndex::set(std::uint32_t i, const CanvasRect& r) {
     }
     leaves_[slot_[i]] = r;
     if (levels_.empty()) return;
+    ++strayed_;
     const std::uint32_t group = slot_[i] / std::uint32_t(kGroup);
     if (marked_.empty()) marked_.resize(levels_.front().boxes.size(), 0);
     if (!marked_[group]) marked_[group] = 1, dirty_.push_back(group);
@@ -528,7 +536,10 @@ void BoxIndex::refit() {
     for (std::size_t l = 0; l < levels_.size() && !dirty_.empty(); ++l) {
         const std::vector<CanvasRect>& under = l == 0 ? leaves_ : levels_[l - 1].boxes;
         for (const std::uint32_t group : dirty_) {
-            levels_[l].boxes[group] = group_box(under, group * kGroup);
+            CanvasRect& box = levels_[l].boxes[group];
+            const double was = box.w + box.h;
+            box = group_box(under, group * kGroup);
+            if (l == 0) spread_ += box.w + box.h - was;
             marked_[group] = 0;
         }
         if (l + 1 == levels_.size()) {
@@ -542,6 +553,13 @@ void BoxIndex::refit() {
         }
         dirty_.resize(kept);
     }
+    // Far moves leave groups that reach across each other, and every query then opens most of them. Building again costs
+    // a sort of all, so it waits for an eighth of them to have been said, and is left out where it would not fit in a
+    // frame (12 ms for 100,000; a query that looks at every box of as many takes 0.4 ms).
+    if (order_.size() > kRebuildMost || strayed_ < order_.size() / 8 || spread_ <= kWorn * built_) return;
+    std::vector<CanvasRect> rects(leaves_.size());
+    for (std::size_t k = 0; k < order_.size(); ++k) rects[order_[k]] = leaves_[k];
+    build(rects);
 }
 
 std::optional<CanvasRect> BoxIndex::bounds() const {
