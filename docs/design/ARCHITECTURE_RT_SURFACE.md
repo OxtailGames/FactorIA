@@ -202,6 +202,25 @@ fixture below; the forest is its ground and 220 trees of three crossed alpha-cli
 A flat hit traces two more rays to find its normal and passes through cutouts; a full one reads buffers and textures and tests each cutout it
 crosses. With a fence in view, flat shadows also draw the cascade maps beside the rays, which full ones do not.
 
+`surfaces: full` before and after "The light at a hit", same machine and method, both builds measured in turns on a busy machine.
+The forest was made again for this run, so its numbers compare only within this table.
+
+| effect (before to after) | crate scene | forest |
+|---|---|---|
+| raster alone | 12.3 to 12.6 | 4.8 to 4.9 |
+| shadows hard | 12.4 to 12.6 | 6.4 to 6.4 |
+| shadows soft | 17.5 to 17.7 | 10.1 to 10.0 |
+| ambient occlusion | 14.0 to 14.0 | 10.6 to 10.5 |
+| reflections | 26.3 to 32.2 | 19.2 to 20.0 |
+| translucency | 12.7 to 13.0 | 5.6 to 5.5 |
+| GI per pixel | 17.8 to 24.7 | 15.9 to 17.8 |
+| path tracer | 23.8 to 59.9 | 29.7 to 39.3 |
+
+The effects that shade no hit cost what they did. In the crate scene the path tracer's difference is its lights: with
+`pathTracer.lights` off it is 23.3 to 24.8, and without the emissive panel 25.2 to 49.9, so the point, spot and area lights
+(four candidates weighed at every vertex) are most of it and the emitter's own ray the rest. The forest has no light besides
+the sun and still went from 29.7 to 39.3; the cause was not investigated.
+
 ## The probe kernel
 
 `rt_surface_probe` (`shaders/rt/`, no effect uses it) casts one primary ray per pixel and writes one attribute of what
