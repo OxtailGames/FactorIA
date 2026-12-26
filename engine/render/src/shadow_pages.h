@@ -69,14 +69,17 @@ int coarsest_page_level(float shadowDistance);
 // The level whose texels are no larger than `footprint` metres (a pixel's width there), plus `bias` levels, in 0..coarsest.
 int page_level(float footprint, float bias, int coarsest);
 
-// Which page of which map. light 0 = the sun; face is the face of a point light's cube.
+// Which page of which map. light 0 = the sun; face is the face of a point light's cube; view is the camera whose casters are
+// in it (each camera draws its own pages: what it culls, its levels of detail and its billboards are its own).
+inline constexpr std::uint32_t kShadowAnyView = ~std::uint32_t(0);
 struct ShadowPageKey {
     std::uint32_t light = 0;
     std::uint8_t level = 0, face = 0;
     std::int32_t x = 0, y = 0;
+    std::uint32_t view = 0;
     bool operator==(const ShadowPageKey&) const = default;
 };
-// Coarser levels first, then by light, face, y, x: the order pages are given slots and drawn in.
+// Coarser levels first, then by view, light, face, y, x: the order pages are given slots in and ties are broken by.
 bool page_order(const ShadowPageKey& a, const ShadowPageKey& b);
 struct ShadowPageKeyHash {
     std::size_t operator()(const ShadowPageKey& k) const;
@@ -84,7 +87,8 @@ struct ShadowPageKeyHash {
 
 struct ShadowPage {
     ShadowPageKey key;
-    std::uint64_t asked = 0;  // the frame it was asked for last
+    std::uint64_t asked = 0;    // the frame it was asked for last
+    std::uint64_t drawnAt = 0;  // the frame its picture was drawn in
     bool used = false;        // the slot holds a page
     bool drawn = false;       // ... whose picture is in the atlas (the table only points at drawn ones)
     bool dirty = false;       // ... and is not the current one any more (or never was)
@@ -100,14 +104,17 @@ public:
     int find(const ShadowPageKey& key) const;  // -1 = not resident
     // Asks for a page in `frame` (frames only grow): the slot it is in, or a free one, or the one asked for longest ago (ties: the
     // last in page_order). -1: every slot was asked for in this frame (nothing is evicted then). A new page is dirty and not drawn.
-    int request(const ShadowPageKey& key, std::uint64_t frame);
-    void set_drawn(int slot);
+    // `reserve`: slots this request must leave unasked in this frame (-1 when it would not), for the views still to ask.
+    int request(const ShadowPageKey& key, std::uint64_t frame, int reserve = 0);
+    void set_drawn(int slot, std::uint64_t frame = 0);
     void set_dirty(int slot);
     void dirty_all();  // every page: its picture stays readable until it is drawn again
     // Forgets the picture of every page (the atlas was made again): nothing is readable until drawn.
     void lose_all();
+    void lose_view(std::uint32_t view);
     void release(int slot);
     void release_light(std::uint32_t light);
+    void release_view(std::uint32_t view);
     int resident() const { return int(index_.size()); }
     int asked_in(std::uint64_t frame) const;
 
@@ -117,6 +124,8 @@ private:
     std::vector<int> free_;
     std::vector<int> victims_;  // slots not asked for in victimFrame_, the next one to go last
     std::uint64_t victimFrame_ = 0;
+    std::uint64_t askedFrame_ = 0;  // the frame `askedCount_` counts
+    int askedCount_ = 0;
 };
 
 // One light's claim on the pool in a frame.
@@ -134,6 +143,7 @@ bool step_page_bias(std::span<PageDemand> demands, int budget, int& cooldown);
 struct PageRect {
     std::uint32_t light = 0;
     std::uint8_t level = 0, face = 0;
+    std::uint32_t view = 0;
     std::int32_t x = 0, y = 0;  // the lowest page
     int w = 0, h = 0;           // in pages
     int first = 0;              // its w * h slots in `slots`, rows from y up
@@ -145,12 +155,16 @@ struct PageRect {
 struct PageRects {
     std::vector<PageRect> rects;
     std::vector<int> slots;
-    std::vector<int> order;  // scratch of build_page_rects
+    std::vector<int> order;    // scratch of build_page_rects: the dirty slots by page_order (to find neighbours)
+    std::vector<int> service;  // ... and places of `order`, in the order they are served
     int rounds = 0;
 };
-// The dirty pages of the pool that were asked for since `since`, coarse first, at most `maxPages` of them. A dirty page that was
-// not asked for since then is released: nothing keeps its old picture.
-void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, PageRects& out);
+// The dirty pages of `view` that were asked for since `since`, at most `maxPages` of them: the levels from `coarsest` up
+// first, then the pages with no picture, then the ones drawn longest ago (ties: page_order), so with more changing pages than
+// the limit every one has its turn. A dirty page of the view that was not asked for since then is released: nothing keeps its
+// old picture.
+void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, PageRects& out,
+                      std::uint32_t view = kShadowAnyView, int coarsest = kShadowSunLevels);
 // Places the rectangles on shelves of a `side` x `side` scratch target (side >= the largest rectangle), round after round.
 void pack_page_rects(PageRects& rects, int side);
 
@@ -161,9 +175,10 @@ struct LightBox {
 // The world box `bmin`..`bmax` (local, `origin` = World::origin()) seen by the light. False for a box that is not finite or
 // is inside out: it casts nothing.
 bool light_box(const ClipmapBasis& basis, const DVec3& origin, Vec3 bmin, Vec3 bmax, LightBox& out);
-// Marks dirty every resident page of `light` that one of the boxes touches (its guard border included). Returns how many turned
-// dirty.
-int dirty_pages(ShadowPagePool& pool, std::uint32_t light, std::span<const LightBox> boxes);
+// Marks dirty every resident page of `light` (and of `view`) that one of the boxes touches (its guard border included).
+// Returns how many turned dirty.
+int dirty_pages(ShadowPagePool& pool, std::uint32_t light, std::span<const LightBox> boxes,
+                std::uint32_t view = kShadowAnyView);
 
 // The depth range along the light the pages are drawn with: whole steps of 16 m, kept while the casters fit in it and it is not
 // four times too long, because a change of it redraws every page.
@@ -204,14 +219,15 @@ inline constexpr int kShadowPageTableRows = 1 + kShadowSunLevels;
 inline constexpr int kShadowPageTableTexels = kShadowPageTableRows * 1024;
 // `texels` holds kShadowPageTableTexels * 4 floats. `camera`: absolute metres; `origin`: World::origin(). The header of level L is
 // (u, v of the window's lower corner relative to the origin's own light coordinates, wrapped x, wrapped y of that corner).
+// Only the pages of `view` are in it.
 void write_page_table(const ShadowPagePool& pool, const ClipmapBasis& basis, const DVec3& origin,
-                      const PageWindows& windows, float* texels);
+                      const PageWindows& windows, float* texels, std::uint32_t view = 0);
 
 // The pages the marks of a view ask for (bit level * 4096 + wy * 64 + wx, the toroidal slot), appended to `out`.
 void decode_page_marks(std::span<const std::uint32_t> marks, const PageWindows& windows,
-                       std::vector<ShadowPageKey>& out);
+                       std::vector<ShadowPageKey>& out, std::uint32_t view = 0);
 // The pages of `level` that cover the square of `radius` metres around the camera (absolute), appended to `out`.
 void range_pages(const ClipmapBasis& basis, const DVec3& camera, int level, float radius,
-                 std::vector<ShadowPageKey>& out);
+                 std::vector<ShadowPageKey>& out, std::uint32_t view = 0);
 
 }  // namespace fa::render

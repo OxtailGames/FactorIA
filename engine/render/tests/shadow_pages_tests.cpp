@@ -2,6 +2,7 @@
 // pool and its eviction order, the budget's steps, the rectangles of dirty pages and what turns a page dirty.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -385,4 +386,76 @@ TEST_CASE("shadow pages: the table holds the drawn pages of the window, the mark
     CHECK(asked.size() >= 9);
     CHECK(asked.size() <= 25);
     for (const ShadowPageKey& k : asked) CHECK(w[std::size_t(f)].holds(k.x, k.y));
+}
+
+TEST_CASE("shadow pages: each camera has its own pages, in the pool, the dirty boxes and the table") {
+    ShadowPagePool pool;
+    pool.reset(16);
+    ShadowPageKey mine = key_at(2, 3, 4), theirs = mine;
+    mine.view = 1;
+    theirs.view = 2;
+    const int a = resident(pool, mine, 1), b = resident(pool, theirs, 1);
+    REQUIRE(a >= 0);
+    REQUIRE(b >= 0);
+    CHECK(a != b);
+    const double side = page_metres(2);
+    const LightBox at = box(3 * side + 0.1, 4 * side + 0.1, 3 * side + 0.2, 4 * side + 0.2);
+    CHECK(dirty_pages(pool, 0, std::span<const LightBox>(&at, 1), 1) == 1);
+    CHECK(pool.pages()[std::size_t(a)].dirty);
+    CHECK_FALSE(pool.pages()[std::size_t(b)].dirty);
+
+    PageRects rects;
+    build_page_rects(pool, 1, 8, rects, 2);
+    CHECK(rects.slots.empty());  // the other camera's page is not this one's to draw
+    build_page_rects(pool, 1, 8, rects, 1);
+    REQUIRE(rects.slots.size() == 1);
+    CHECK(rects.slots[0] == a);
+
+    pool.release_view(1);
+    CHECK(pool.resident() == 1);
+    CHECK(pool.find(mine) == -1);
+    CHECK(pool.find(theirs) == b);
+}
+
+TEST_CASE("shadow pages: slots kept back for the cameras still to ask") {
+    ShadowPagePool pool;
+    pool.reset(8);
+    for (int i = 0; i < 8; ++i) {
+        const int slot = pool.request(key_at(0, i, 0), 1, 3);
+        CHECK((slot >= 0) == (i < 5));
+    }
+    CHECK(pool.request(key_at(0, 0, 0), 1, 3) >= 0);  // asked already this frame: it takes no new slot
+    for (int i = 0; i < 3; ++i) CHECK(pool.request(key_at(4, i, 0), 1) >= 0);
+    CHECK(pool.request(key_at(4, 3, 0), 1) == -1);
+}
+
+TEST_CASE("shadow pages: with more changing pages than a frame draws, every one has its turn") {
+    ShadowPagePool pool;
+    pool.reset(32);
+    std::vector<int> slots;
+    for (int i = 0; i < 12; ++i) slots.push_back(pool.request(key_at(1, i * 2, 0), 1));
+    const int coarse = pool.request(key_at(9, 0, 0), 1);
+    std::vector<int> turns(32, 0);
+    std::vector<std::uint64_t> last(32, 1);
+    PageRects rects;
+    for (std::uint64_t frame = 1; frame <= 19; ++frame) {
+        for (int i = 0; i < 12; ++i) pool.request(key_at(1, i * 2, 0), frame);
+        pool.request(key_at(9, 0, 0), frame);
+        for (const int s : slots) pool.set_dirty(s);
+        if (frame == 1) pool.set_dirty(coarse);
+        build_page_rects(pool, frame, 4, rects, kShadowAnyView, 9);
+        REQUIRE(rects.slots.size() == 4);
+        if (frame == 1) CHECK(std::count(rects.slots.begin(), rects.slots.end(), coarse) == 1);
+        for (const int s : rects.slots) {
+            ++turns[std::size_t(s)];
+            CHECK(frame - last[std::size_t(s)] <= 6);  // never left behind for long
+            last[std::size_t(s)] = frame;
+            pool.set_drawn(s, frame);
+        }
+    }
+    // 75 draws of fine pages among 12: six each, or seven.
+    for (const int s : slots) {
+        CHECK(turns[std::size_t(s)] >= 6);
+        CHECK(turns[std::size_t(s)] <= 7);
+    }
 }

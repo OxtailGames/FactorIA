@@ -967,6 +967,15 @@ void Engine::Impl::draw(double dt, bool settled) {
     ++drawCount;
     renderer->render_world(world, float(dt));
     renderer->end_frame();
+    // Virtual shadow maps after a load or a cut: the pages a picture asks for are known once it has been drawn, so this one
+    // is drawn again, three times at most, before it is shown.
+    if (!xrPlay && renderer->shadow_pages_cut()) {
+        for (int round = 0; round < 3 && renderer->complete_shadow_pages() > 0; ++round) {
+            renderer->begin_frame();
+            renderer->render_world(world, 0.0f);
+            renderer->end_frame();
+        }
+    }
     if (xrPlay)  // a browser's headset is drawn into its page layer; a native one gets the images from the renderer
         if (const xr::PageLayer* layer = xrPlay->page_layer()) renderer->present_layer(*layer);
     // HDR output (docs/RENDERING.md, "HDR output"): the window's swapchain follows SceneSettings.hdrOutput and the display the

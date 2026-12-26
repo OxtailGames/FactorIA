@@ -2209,6 +2209,10 @@ render::TextureStreamingStats Renderer::texture_streaming_stats() const {
 
 int Renderer::complete_texture_streaming() { return impl_->assets ? impl_->assets->complete_streaming() : 0; }
 
+bool Renderer::shadow_pages_cut() const {
+    return impl_ && impl_->vsm && impl_->vsm->cut && impl_->vsm->frame == impl_->vsmFrame;
+}
+
 int Renderer::complete_shadow_pages() {
     return impl_ && initialized() && impl_->vsm ? render::vsm_complete(*impl_->vsm, impl_->gpu) : 0;
 }

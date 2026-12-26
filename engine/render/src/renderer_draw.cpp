@@ -548,7 +548,7 @@ long long append_page_table(const render::VsmState& state, const render::VsmJob&
     const std::size_t base = std::size_t(tex.height) * render::kLightTextureWidth;
     tex.texels.resize((base + std::size_t(render::kShadowPageTableTexels)) * 4);
     float* table = tex.texels.data() + base * 4;
-    render::write_page_table(state.pool, job.basis, job.origin, job.windows, table);
+    render::write_page_table(state.pool, job.basis, job.origin, job.windows, table, job.viewId);
     if (debug)  // the pages drawn by this picture stand out
         for (std::size_t i = std::size_t(render::kLightTextureWidth) * 4;
              i < std::size_t(render::kShadowPageTableTexels) * 4; ++i)
@@ -919,6 +919,11 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
     crowdRenderer.end_frame(frameSerial);  // and the live poses of agents
     ++frameSerial;
     ++vsmFrame;
+    // No camera has drawn pages for a while (another scene, or cascades again): their images go.
+    if (vsm && vsm->atlas.color.id && vsmFrame > vsm->frame + render::kVsmViewLife) {
+        render::vsm_trim(*vsm, gpu);
+        gpu.release_kept_light_images();
+    }
     framePost = countPost;
     if (countPost) ++postSerial;
     trim_shadow_rows();
@@ -2897,7 +2902,10 @@ void Renderer::Impl::vsm_submit() {
 }
 
 void Renderer::Impl::vsm_release() {
-    if (vsm) render::vsm_release(*vsm, gpu);
+    if (vsm) {
+        render::vsm_release(*vsm, gpu);
+        gpu.release_kept_light_images();
+    }
     vsm.reset();
     vsmSupport = 0;
 }
@@ -4108,7 +4116,10 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
                        giCount > 0 ? gis.records.data() : nullptr, giCount, haveCover ? fr.cover : nullptr);
     ctx.localShadowBase = tex.shadowBase;
     ctx.pageTableBase = ctx.vsm ? append_page_table(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages, tex) : -1;
-    ctx.lightView = gpu.write_light_image(tex.height, tex.texels.data()).view;
+    // A paged view's image is kept from frame to frame, so a still one uploads nothing (the page table alone is 200 KB).
+    ctx.lightView = (ctx.vsm ? gpu.write_kept_light_image(tex.height, tex.texels.data())
+                             : gpu.write_light_image(tex.height, tex.texels.data()))
+                        .view;
     ctx.fuScene.fa_counts[1] = tex.uniforms.decalBase;
     mesh_fa_mesh_fs_params_t& fu = ctx.fuScene;
     fu.fa_ambient[3] =

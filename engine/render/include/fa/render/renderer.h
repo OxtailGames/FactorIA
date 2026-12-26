@@ -101,14 +101,14 @@ enum class DebugView : std::uint8_t {
     Normals,
     Ao,
     Cascades,
+    ShadowPages,  // virtual shadow maps: each level its colour, the pages drawn by this picture bright
     Occlusion,
     MotionVectors,
     Albedo,
     Material,
     Overdraw,
     Cost,
-    UvDensity,
-    ShadowPages  // virtual shadow maps: each level its colour, the pages drawn by this picture bright
+    UvDensity
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
@@ -830,6 +830,9 @@ public:
     // Virtual shadow maps: waits for what the last picture asked for and returns how many of those pages are not drawn yet.
     // Above 0 the next picture draws them all: a screenshot draws again until it returns 0 (a normal frame never waits).
     int complete_shadow_pages();
+    // Whether the frame drawn last had a camera with nothing to go by for its shadow pages (the first one of a scene or of a
+    // camera, or one that jumped): the picture is worth drawing again before it is shown (complete_shadow_pages).
+    bool shadow_pages_cut() const;
     void end_frame();
     // Windowed: blit the game target into the swapchain with the scale mode.
     void present(const GfxSwapchain& swapchain, int framebufferWidth, int framebufferHeight, ScaleMode mode);

@@ -2716,6 +2716,13 @@ public:
         gpu::View view{};
     };
     LightImage write_light_image(int rows, const float* texels);
+    // The same for a view whose texture hardly changes (virtual shadow maps: the page table): the image is kept from frame to
+    // frame and only the rows that differ from what it holds are uploaded. One image per call, from a pool of its own that
+    // restarts with the others.
+    LightImage write_kept_light_image(int rows, const float* texels);
+    void release_kept_light_images();
+    // The rows write_kept_light_image has uploaded since the renderer started (tests: a still view uploads none).
+    std::uint64_t kept_rows_written() const { return keptRowsWritten_; }
     // The image of the previous joint palettes of the motion vectors (M76-P1c, kPrevPaletteWidth wide, the same format and the same rules as
     // write_light_image). One image per call (one per camera job: the frame graph runs after every job has uploaded, so a second camera must
     // not overwrite the first one's texels), from a pool of its own that restarts with the transient buffers: not a slot of the light pool,
@@ -2733,7 +2740,8 @@ public:
     // the sokol frame here, outside any pass, so the pool stays bounded without rewriting a bound buffer.
     void begin_frame() {
         if ((++pipelineTick_ & 15u) == 0 && pipelines_.size() > pipelineCap_) sweep_pipelines();
-        const bool full = transientUsed_ >= 16 || lightImagesUsed_ >= 16 || paletteImagesUsed_ >= 16;
+        const bool full = transientUsed_ >= 16 || lightImagesUsed_ >= 16 || paletteImagesUsed_ >= 16 ||
+                          keptImagesUsed_ >= 16;
         if (!committed_ && full) commit_frame();
         if (committed_ || full) {
             // The light images the views of the last 256 restarts did not need (a view that had 4K of lights once) are freed.
@@ -2743,7 +2751,7 @@ public:
                 lightImagesPeak_ = 0;
                 lightImagesRestarts_ = 0;
             }
-            transientUsed_ = lightImagesUsed_ = paletteImagesUsed_ = 0;
+            transientUsed_ = lightImagesUsed_ = paletteImagesUsed_ = keptImagesUsed_ = 0;
         }
         committed_ = false;
     }
@@ -2890,6 +2898,15 @@ private:
         int rows = 0;
     };
     std::vector<LightImg> lightImages_;  // the pool of write_light_image, restarted with transient_
+    struct KeptImg {
+        LightImg img;
+        gpu::Buffer stage{};
+        std::vector<float> holds;  // the texels of the image
+    };
+    std::vector<KeptImg> keptImages_;  // the pool of write_kept_light_image
+    std::vector<std::pair<int, int>> keptRuns_;
+    std::size_t keptImagesUsed_ = 0;
+    std::uint64_t keptRowsWritten_ = 0;
     std::vector<LightImg>
         paletteImages_;  // the pool of write_palette_image, one image per job (camera) and frame, restarted with transient_
     std::size_t paletteImagesUsed_ = 0;

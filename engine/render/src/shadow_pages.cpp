@@ -73,6 +73,7 @@ int page_level(float footprint, float bias, int coarsest) {
 
 bool page_order(const ShadowPageKey& a, const ShadowPageKey& b) {
     if (a.level != b.level) return a.level > b.level;
+    if (a.view != b.view) return a.view < b.view;
     if (a.light != b.light) return a.light < b.light;
     if (a.face != b.face) return a.face < b.face;
     if (a.y != b.y) return a.y < b.y;
@@ -83,6 +84,7 @@ std::size_t ShadowPageKeyHash::operator()(const ShadowPageKey& k) const {
     std::uint64_t h = mix(std::uint64_t(k.light), (std::uint64_t(k.level) << 8) | std::uint64_t(k.face));
     h = mix(h, std::uint64_t(std::uint32_t(k.x)));
     h = mix(h, std::uint64_t(std::uint32_t(k.y)));
+    h = mix(h, std::uint64_t(k.view));
     return std::size_t(h);
 }
 
@@ -99,6 +101,8 @@ void ShadowPagePool::reset(int slots) {
     victims_.clear();
     victims_.reserve(std::size_t(n));
     victimFrame_ = 0;
+    askedFrame_ = 0;
+    askedCount_ = 0;
 }
 
 int ShadowPagePool::find(const ShadowPageKey& key) const {
@@ -106,11 +110,22 @@ int ShadowPagePool::find(const ShadowPageKey& key) const {
     return it == index_.end() ? -1 : it->second;
 }
 
-int ShadowPagePool::request(const ShadowPageKey& key, std::uint64_t frame) {
+int ShadowPagePool::request(const ShadowPageKey& key, std::uint64_t frame, int reserve) {
+    if (askedFrame_ != frame) {
+        askedFrame_ = frame;
+        askedCount_ = asked_in(frame);
+    }
+    const bool full = reserve > 0 && askedCount_ >= size() - reserve;
     if (const int have = find(key); have >= 0) {
-        pages_[std::size_t(have)].asked = frame;
+        ShadowPage& p = pages_[std::size_t(have)];
+        if (p.asked != frame) {
+            if (full) return -1;
+            p.asked = frame;
+            ++askedCount_;
+        }
         return have;
     }
+    if (full) return -1;
     int slot = -1;
     if (!free_.empty()) {
         slot = free_.back();
@@ -139,13 +154,20 @@ int ShadowPagePool::request(const ShadowPageKey& key, std::uint64_t frame) {
         }
         if (slot < 0) return -1;
     }
-    pages_[std::size_t(slot)] = ShadowPage{key, frame, true, false, true};
+    ShadowPage made;
+    made.key = key;
+    made.asked = frame;
+    made.used = true;
+    made.dirty = true;
+    pages_[std::size_t(slot)] = made;
     index_.emplace(key, slot);
+    ++askedCount_;
     return slot;
 }
 
-void ShadowPagePool::set_drawn(int slot) {
+void ShadowPagePool::set_drawn(int slot, std::uint64_t frame) {
     ShadowPage& p = pages_[std::size_t(slot)];
+    p.drawnAt = frame;
     p.drawn = true;
     p.dirty = false;
 }
@@ -165,9 +187,23 @@ void ShadowPagePool::lose_all() {
         }
 }
 
+void ShadowPagePool::lose_view(std::uint32_t view) {
+    for (ShadowPage& p : pages_)
+        if (p.used && p.key.view == view) {
+            p.dirty = true;
+            p.drawn = false;
+        }
+}
+
+void ShadowPagePool::release_view(std::uint32_t view) {
+    for (int s = 0; s < size(); ++s)
+        if (pages_[std::size_t(s)].used && pages_[std::size_t(s)].key.view == view) release(s);
+}
+
 void ShadowPagePool::release(int slot) {
     ShadowPage& p = pages_[std::size_t(slot)];
     if (!p.used) return;
+    if (p.asked == askedFrame_ && askedCount_ > 0) --askedCount_;
     index_.erase(p.key);
     p = ShadowPage{};
     free_.push_back(slot);
@@ -216,15 +252,17 @@ bool step_page_bias(std::span<PageDemand> demands, int budget, int& cooldown) {
 
 // ---- dirty rectangles ----
 
-void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, PageRects& out) {
+void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, PageRects& out, std::uint32_t view,
+                      int coarsest) {
     out.rects.clear();
     out.slots.clear();
     out.order.clear();
+    out.service.clear();
     out.rounds = 0;
     const std::vector<ShadowPage>& pages = pool.pages();
     for (int s = 0; s < pool.size(); ++s) {
         const ShadowPage& p = pages[std::size_t(s)];
-        if (!p.used || !p.dirty) continue;
+        if (!p.used || !p.dirty || (view != kShadowAnyView && p.key.view != view)) continue;
         if (p.asked < since) {
             pool.release(s);  // nobody looks at it: an old picture must not be there to fall back to
             continue;
@@ -244,8 +282,20 @@ void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, P
         if (it == out.order.end() || *it < 0 || !(pages[std::size_t(*it)].key == key)) return n;
         return std::size_t(it - out.order.begin());
     };
+    // Who goes first. `order` stays sorted by key, for free_at.
+    for (std::size_t i = 0; i < n; ++i) out.service.push_back(int(i));
+    std::sort(out.service.begin(), out.service.end(), [&](int a, int b) {
+        const ShadowPage &p = pages[std::size_t(out.order[std::size_t(a)])],
+                         &q = pages[std::size_t(out.order[std::size_t(b)])];
+        const bool pc = int(p.key.level) >= coarsest, qc = int(q.key.level) >= coarsest;
+        if (pc != qc) return pc;
+        if (p.drawn != q.drawn) return q.drawn;
+        if (p.drawn && p.drawnAt != q.drawnAt) return p.drawnAt < q.drawnAt;
+        return a < b;  // `order` is in page_order
+    });
     int left = maxPages;
-    for (std::size_t i = 0; i < n && left > 0; ++i) {
+    for (std::size_t j = 0; j < n && left > 0; ++j) {
+        const std::size_t i = std::size_t(out.service[j]);
         if (out.order[i] < 0) continue;
         const ShadowPageKey first = pages[std::size_t(out.order[i])].key;
         ShadowPageKey k = first;
@@ -270,6 +320,7 @@ void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, P
         r.light = first.light;
         r.level = first.level;
         r.face = first.face;
+        r.view = first.view;
         r.x = first.x;
         r.y = first.y;
         r.w = w;
@@ -329,11 +380,14 @@ bool light_box(const ClipmapBasis& basis, const DVec3& origin, Vec3 bmin, Vec3 b
     return true;
 }
 
-int dirty_pages(ShadowPagePool& pool, std::uint32_t light, std::span<const LightBox> boxes) {
+int dirty_pages(ShadowPagePool& pool, std::uint32_t light, std::span<const LightBox> boxes, std::uint32_t view) {
     if (boxes.empty()) return 0;
     std::array<std::int64_t, kShadowSunLevels> resident{};
+    const auto mine = [&](const ShadowPage& p) {
+        return p.used && p.key.light == light && (view == kShadowAnyView || p.key.view == view);
+    };
     for (const ShadowPage& p : pool.pages())
-        if (p.used && !p.dirty && p.key.light == light && p.key.level < kShadowSunLevels) ++resident[p.key.level];
+        if (mine(p) && !p.dirty && p.key.level < kShadowSunLevels) ++resident[p.key.level];
     int turned = 0;
     const auto turn = [&](int slot) {
         const ShadowPage& p = pool.pages()[std::size_t(slot)];
@@ -350,8 +404,8 @@ int dirty_pages(ShadowPagePool& pool, std::uint32_t light, std::span<const Light
             const std::int32_t y0 = page_index(b.y0 - guard, level), y1 = page_index(b.y1 + guard, level);
             const std::int64_t wide = std::int64_t(x1) - x0 + 1, high = std::int64_t(y1) - y0 + 1;
             const std::int64_t have = resident[std::size_t(level)];
-            if (wide <= have && high <= have && wide * high <= have) {
-                ShadowPageKey k{light, std::uint8_t(level), 0, 0, 0};
+            if (view != kShadowAnyView && wide <= have && high <= have && wide * high <= have) {
+                ShadowPageKey k{light, std::uint8_t(level), 0, 0, 0, view};
                 for (std::int32_t y = y0; y <= y1; ++y)
                     for (std::int32_t x = x0; x <= x1; ++x) {
                         k.x = x;
@@ -361,8 +415,8 @@ int dirty_pages(ShadowPagePool& pool, std::uint32_t light, std::span<const Light
             } else {  // a caster larger than what is resident there: look at the pages instead
                 for (int slot = 0; slot < pool.size(); ++slot) {
                     const ShadowPage& p = pool.pages()[std::size_t(slot)];
-                    if (p.used && p.key.light == light && p.key.level == level && p.key.x >= x0 && p.key.x <= x1 &&
-                        p.key.y >= y0 && p.key.y <= y1)
+                    if (mine(p) && p.key.level == level && p.key.x >= x0 && p.key.x <= x1 && p.key.y >= y0 &&
+                        p.key.y <= y1)
                         turn(slot);
                 }
             }
@@ -436,7 +490,7 @@ void CasterTracker::clear() {
 // ---- the shader's table and the marks ----
 
 void write_page_table(const ShadowPagePool& pool, const ClipmapBasis& basis, const DVec3& origin,
-                      const PageWindows& windows, float* texels) {
+                      const PageWindows& windows, float* texels, std::uint32_t view) {
     std::fill(texels, texels + std::size_t(kShadowPageTableTexels) * 4, 0.0f);
     const double ou = along(origin, basis.right), ov = along(origin, basis.up);
     for (int level = 0; level < kShadowSunLevels; ++level) {
@@ -450,7 +504,7 @@ void write_page_table(const ShadowPagePool& pool, const ClipmapBasis& basis, con
     const std::vector<ShadowPage>& pages = pool.pages();
     for (int s = 0; s < pool.size(); ++s) {
         const ShadowPage& p = pages[std::size_t(s)];
-        if (!p.used || !p.drawn || p.key.light != 0 || p.key.level >= kShadowSunLevels) continue;
+        if (!p.used || !p.drawn || p.key.light != 0 || p.key.view != view || p.key.level >= kShadowSunLevels) continue;
         if (!windows[p.key.level].holds(p.key.x, p.key.y)) continue;
         const std::size_t row = std::size_t(1 + p.key.level) * 1024 * 4;
         texels[row + std::size_t(wrap_page(p.key.y) * kShadowPageGrid + wrap_page(p.key.x))] = float(s + 1);
@@ -458,7 +512,7 @@ void write_page_table(const ShadowPagePool& pool, const ClipmapBasis& basis, con
 }
 
 void decode_page_marks(std::span<const std::uint32_t> marks, const PageWindows& windows,
-                       std::vector<ShadowPageKey>& out) {
+                       std::vector<ShadowPageKey>& out, std::uint32_t view) {
     const std::size_t words = std::min(marks.size(), std::size_t(kShadowPageMarkWords));
     for (std::size_t i = 0; i < words; ++i) {
         std::uint32_t bits = marks[i];
@@ -468,20 +522,20 @@ void decode_page_marks(std::span<const std::uint32_t> marks, const PageWindows& 
             const int level = at / kShadowPageLevelEntries, entry = at % kShadowPageLevelEntries;
             const PageWindow& w = windows[std::size_t(level)];
             out.push_back(ShadowPageKey{0, std::uint8_t(level), 0, unwrap_page(w.x, entry % kShadowPageGrid),
-                                        unwrap_page(w.y, entry / kShadowPageGrid)});
+                                        unwrap_page(w.y, entry / kShadowPageGrid), view});
         }
     }
 }
 
 void range_pages(const ClipmapBasis& basis, const DVec3& camera, int level, float radius,
-                 std::vector<ShadowPageKey>& out) {
+                 std::vector<ShadowPageKey>& out, std::uint32_t view) {
     const double u = along(camera, basis.right), v = along(camera, basis.up);
     const double r = std::isfinite(radius) ? std::max(0.0, double(radius)) : 0.0;
     const std::int32_t x0 = page_index(u - r, level), y0 = page_index(v - r, level);
     // At the coarsest level of a range this is 5 pages a side at most (coarsest_page_level); 8 keeps any other use bounded.
     const std::int32_t x1 = std::min(page_index(u + r, level), x0 + 7), y1 = std::min(page_index(v + r, level), y0 + 7);
     for (std::int32_t y = y0; y <= y1; ++y)
-        for (std::int32_t x = x0; x <= x1; ++x) out.push_back(ShadowPageKey{0, std::uint8_t(level), 0, x, y});
+        for (std::int32_t x = x0; x <= x1; ++x) out.push_back(ShadowPageKey{0, std::uint8_t(level), 0, x, y, view});
 }
 
 }  // namespace fa::render

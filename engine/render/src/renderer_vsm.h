@@ -24,13 +24,26 @@ class InstanceParamCache;
 inline constexpr int kVsmScratchSide = 1824;
 // The cameras that can ask for pages at once; the ones past this draw cascades.
 inline constexpr int kVsmMaxViews = 8;
-// The most pages a normal frame draws (the rest wait for the next one); an exact picture draws them all.
+// The most pages a normal frame draws (the rest wait for the next one), shared between the cameras that are drawing and
+// never under kVsmPagesPerViewMin for one; an exact picture draws them all.
 inline constexpr int kVsmPagesPerFrame = 196;
+inline constexpr int kVsmPagesPerViewMin = 32;
+// A camera that has not drawn for this many frames is forgotten, its pages with it; when none has, the images go too.
+inline constexpr std::uint64_t kVsmViewLife = 120;
+// A camera that moved this far since the last frame, or turned past 45 degrees, was cut to somewhere else.
+inline constexpr float kVsmCutMetres = 16.0f;
+inline constexpr float kVsmCutCosine = 0.7071f;
 
 // What is kept per camera: its clipmap window, the read back of what its pixels asked for and the casters it saw.
 struct VsmView {
     std::string name;
+    std::uint32_t id = 0;  // in the key of its pages: never given twice
     std::uint64_t lastUsed = 0;
+    PageDepthRange depth;                // of its own casters
+    std::uint32_t depthBasis = 0;
+    int coarsePages = 0;                 // how many pages of the coarsest level it asked for, kept for it next frame
+    DVec3 lastPos{};                     // where its camera was, absolute, and where it looked: to tell a cut
+    Vec3 lastForward{};
     PageWindows windows{};
     PageWindows markWindows{};  // the windows the marks in the buffer were made with
     std::uint32_t markBasis = 0;
@@ -65,6 +78,7 @@ struct VsmExtent {
 // One camera's frame: filled by vsm_plan, vsm_casters and vsm_gather, read by the passes of the frame graph.
 struct VsmJob {
     int view = 0;
+    std::uint32_t viewId = 0;
     ClipmapBasis basis;
     PageWindows windows{};
     DVec3 origin{};  // World::origin() minus the anchor
@@ -106,7 +120,8 @@ struct VsmPlanIn {
 
 struct VsmState {
     ShadowPagePool pool;
-    PageDepthRange depth;
+    std::uint32_t viewIds = 0;
+    bool cut = false;  // this frame drew a camera with nothing to go by: a load, a new camera, a jump
     PageDemand demand{0, 1.0f, 0.0f};
     int cooldown = 0;
     bool haveLight = false;
@@ -174,6 +189,8 @@ void vsm_mark(VsmState& s, Gpu& gpu, VsmJob& job, gpu::View prepass, int width, 
 void vsm_submit(VsmState& s, Gpu& gpu, bool wait);
 // Waits for the marks of the last frame and returns how many asked pages are not drawn yet (an exact picture draws again).
 int vsm_complete(VsmState& s, Gpu& gpu);
+// Destroys the images and what is kept per camera; the programs stay. vsm_release destroys those too.
+void vsm_trim(VsmState& s, Gpu& gpu);
 void vsm_release(VsmState& s, Gpu& gpu);
 
 }  // namespace fa::render

@@ -21,7 +21,6 @@ namespace fa::render {
 namespace {
 
 constexpr std::uint64_t kVsmAtlasMaxBytes = 512ull << 20;
-constexpr std::uint64_t kVsmViewLife = 120;  // frames a camera that stopped drawing keeps its windows and marks
 
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
     h = (h ^ v) * 0x9e3779b97f4a7c15ull;
@@ -74,7 +73,7 @@ std::uint64_t caster_signature(const MeshItem& mi) {
     if (mi.terrain) h = mix(h, mi.terrain->contents);
     if (mi.anim)
         for (const std::vector<Mat4>& palette : mi.anim->skinPalettes)
-            if (!palette.empty()) h = mix_floats(h, palette.front().m, palette.size() * 16);
+            for (const Mat4& joint : palette) h = mix_floats(h, joint.m, 16);
     return h;
 }
 
@@ -102,19 +101,16 @@ void vsm_new_frame(VsmState& s, Gpu& gpu, const void* world, std::uint64_t gener
     for (Target& t : s.retired) destroy_target(device, t);
     s.retired.clear();
     s.jobsUsed = 0;
+    s.cut = false;
     if (s.world != world || s.generation != generation) {
-        s.pool.lose_all();
-        s.depth.set = false;
+        // Another scene: nothing of the old one is kept.
+        for (VsmView& v : s.views) forget_view(device, v);
+        s.views.clear();
+        if (s.pool.size() > 0) s.pool.reset(s.pool.size());
         s.haveLight = false;
         s.anchor = {};
         s.demand = {0, 1.0f, 0.0f};
         s.cooldown = 0;
-        for (VsmView& v : s.views) {
-            v.casters.clear();
-            v.asked.clear();
-            v.marked = false;
-            v.readBasis = 0;
-        }
         s.world = world;
         s.generation = generation;
     } else if (s.pool.size() > 0) {
@@ -127,6 +123,8 @@ void vsm_new_frame(VsmState& s, Gpu& gpu, const void* world, std::uint64_t gener
     s.asked = s.drawn = s.missing = s.overflow = 0;
     std::erase_if(s.views, [&](VsmView& v) {
         if (frame - v.lastUsed <= kVsmViewLife) return false;
+        // Its casters are forgotten with it, so its pictures could not be told to change: they go too.
+        s.pool.release_view(v.id);
         forget_view(device, v);
         return true;
     });
@@ -181,31 +179,36 @@ VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& viewName, std::uint64
         }
         s.views.emplace_back();
         s.views.back().name = viewName;
+        s.views.back().id = ++s.viewIds;
+        s.cut = true;
     }
     VsmView& view = s.views[at];
     view.lastUsed = frame;
     const CameraInfo& cam = *in.camera;
 
-    // The light. Turning it moves every page: they are drawn again where they are, or, when the turn would slide the pages near
-    // the camera by more than half a metre (or is large), the grid starts again at the camera and nothing old stays readable.
+    // A camera that jumped or swung far has nothing of the last picture to go by: the caller draws it again before it shows
+    // it (Renderer::shadow_pages_cut).
     const float len = length(in.lightDir);
     const Vec3 dir = len > 1e-6f && std::isfinite(len) ? in.lightDir * (1.0f / len) : Vec3{0, -1, 0};
     const DVec3 camAbs = worldOrigin + DVec3{cam.position.x, cam.position.y, cam.position.z};
+    const Vec3 look = normalize(cam.forward);
+    const DVec3 moved = camAbs - view.lastPos;
+    if (moved.x * moved.x + moved.y * moved.y + moved.z * moved.z > double(kVsmCutMetres) * kVsmCutMetres ||
+        dot(look, view.lastForward) < kVsmCutCosine)
+        s.cut = true;
+    view.lastPos = camAbs;
+    view.lastForward = look;
+
+    // The light. A page is a picture along its light's axes and the shader reads them all with this frame's, so a turn past
+    // the threshold drops every page (the grid starts again at the camera); they come back coarsest level first.
     const float chord = length(dir - s.lightDir);
     const float threshold = s.frameExact ? 1e-6f : 0.0017453f;  // 0.1 degrees
     if (!s.haveLight || chord > threshold) {
-        const DVec3 rel = camAbs - s.anchor;
-        const double reach = std::sqrt(rel.x * rel.x + rel.y * rel.y + rel.z * rel.z);
-        if (!s.haveLight || double(chord) * reach > 0.5 || chord > 0.0349f) {
-            s.anchor = DVec3{std::round(camAbs.x), std::round(camAbs.y), std::round(camAbs.z)};
-            s.pool.lose_all();
-        } else {
-            s.pool.dirty_all();
-        }
+        s.anchor = DVec3{std::round(camAbs.x), std::round(camAbs.y), std::round(camAbs.z)};
+        s.pool.lose_all();
         s.haveLight = true;
         s.lightDir = dir;
         s.basis = clipmap_basis(dir);
-        s.depth.set = false;
         ++s.basisSerial;
     }
     const DVec3 camRel = camAbs - s.anchor;
@@ -275,33 +278,47 @@ VsmJob* vsm_plan(VsmState& s, Gpu& gpu, const std::string& viewName, std::uint64
     s.localW = localW;
     s.localH = localH;
 
-    // The range along the light the pages are drawn with; a new one redraws everything.
+    // The range along the light this camera's pages are drawn with; a new one redraws them all.
     const DVec3 originRel = worldOrigin - s.anchor;
+    if (view.depthBasis != s.basisSerial) {
+        view.depthBasis = s.basisSerial;
+        view.depth.set = false;
+    }
     LightBox casters;
     if (light_box(s.basis, originRel, in.boxMin, in.boxMax, casters) &&
-        update_depth_range(s.depth, casters.z0, casters.z1))
-        s.pool.lose_all();
+        update_depth_range(view.depth, casters.z0, casters.z1))
+        s.pool.lose_view(view.id);
 
     // What is asked for: the coarsest level over the whole range, and what the pixels of the last picture marked.
     const int coarsest = coarsest_page_level(distance);
     view.windows = page_windows(s.basis, camRel);
     s.wanted.clear();
-    range_pages(s.basis, camRel, coarsest, distance, s.wanted);
+    range_pages(s.basis, camRel, coarsest, distance, s.wanted, view.id);
     for (const ShadowPageKey& k : view.asked)
         if (int(k.level) <= coarsest && view.windows[std::size_t(k.level)].holds(k.x, k.y)) s.wanted.push_back(k);
     std::sort(s.wanted.begin(), s.wanted.end(), page_order);
     s.wanted.erase(std::unique(s.wanted.begin(), s.wanted.end()), s.wanted.end());
-    for (const ShadowPageKey& k : s.wanted)
-        if (s.pool.request(k, frame) < 0) ++s.overflow;
+    // The coarsest pages of every camera that drew the last frame and has not asked yet in this one have slots left for
+    // them, so a camera drawn first cannot take them with its fine pages.
+    int reserve = 0;
+    for (const VsmView& other : s.views)
+        if (other.id != view.id && other.lastUsed != frame && other.lastUsed + 1 >= frame) reserve += other.coarsePages;
+    view.coarsePages = 0;
+    for (const ShadowPageKey& k : s.wanted) {
+        const bool coarse = int(k.level) >= coarsest;
+        view.coarsePages += coarse ? 1 : 0;
+        if (s.pool.request(k, frame, coarse ? 0 : reserve) < 0) ++s.overflow;
+    }
 
     if (s.jobsUsed >= s.jobs.size()) s.jobs.push_back(std::make_unique<VsmJob>());
     VsmJob& job = *s.jobs[s.jobsUsed++];
     job.view = int(at);
+    job.viewId = view.id;
     job.basis = s.basis;
     job.windows = view.windows;
     job.origin = originRel;
-    job.depthNear = s.depth.near;
-    job.depthFar = s.depth.far;
+    job.depthNear = view.depth.near;
+    job.depthFar = view.depth.far;
     job.bias = in.bias + s.demand.bias;
     const float focal = std::max(std::fabs(cam.proj.at(1, 1)), 1e-6f);
     const float pixels = std::max(in.pixelsHigh, 1.0f);
@@ -381,13 +398,17 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
     }
     s.changed.clear();
     view.casters.end(s.changed);
-    dirty_pages(s.pool, 0, s.changed);
+    dirty_pages(s.pool, 0, s.changed, view.id);
 
-    build_page_rects(s.pool, frame, s.frameExact ? s.pool.size() : kVsmPagesPerFrame, job.rects);
+    // The bound of pages of a normal frame is shared between the cameras that are drawing.
+    int live = 0;
+    for (const VsmView& v : s.views) live += v.lastUsed + 1 >= frame ? 1 : 0;
+    const int most = std::max(kVsmPagesPerFrame / std::max(live, 1), kVsmPagesPerViewMin);
+    build_page_rects(s.pool, frame, s.frameExact ? s.pool.size() : most, job.rects, view.id, job.coarsest);
     pack_page_rects(job.rects, job.scratch.w);
     job.drawnNow.assign(std::size_t(s.pool.size()), 0);
     for (const int slot : job.rects.slots) {
-        s.pool.set_drawn(slot);
+        s.pool.set_drawn(slot, frame);
         job.drawnNow[std::size_t(slot)] = 1;
     }
     int missing = s.overflow;
@@ -653,7 +674,7 @@ void read_marks(VsmState& s, Gpu& gpu, bool wait) {
             s.words.resize(std::size_t(kShadowPageMarkWords));
             std::memcpy(s.words.data(), s.bytes.data(), size);
             v.asked.clear();
-            decode_page_marks(s.words, v.readWindows, v.asked);
+            decode_page_marks(s.words, v.readWindows, v.asked, v.id);
         }
     }
 }
@@ -677,15 +698,28 @@ int vsm_complete(VsmState& s, Gpu& gpu) {
     return missing;
 }
 
-void vsm_release(VsmState& s, Gpu& gpu) {
+void vsm_trim(VsmState& s, Gpu& gpu) {
     if (!gpu.has_device()) return;
     gpu::Device& device = gpu.device();
     for (VsmView& v : s.views) forget_view(device, v);
     s.views.clear();
+    s.jobs.clear();
+    s.jobsUsed = 0;
     for (Target& t : s.retired) destroy_target(device, t);
     s.retired.clear();
     destroy_target(device, s.atlas);
     destroy_target(device, s.scratch);
+    s.atlas = {};
+    s.scratch = {};
+    s.localW = s.localH = 0;
+    if (s.pool.size() > 0) s.pool.reset(1);
+    s.haveLight = false;
+}
+
+void vsm_release(VsmState& s, Gpu& gpu) {
+    if (!gpu.has_device()) return;
+    gpu::Device& device = gpu.device();
+    vsm_trim(s, gpu);
     if (s.copyPipeline.id) device.destroy_pipeline(s.copyPipeline);
     for (gpu::Shader* shader : {&s.clearShader, &s.markShader, &s.copyShader}) {
         if (shader->id) gpu.destroy_shader(*shader);
