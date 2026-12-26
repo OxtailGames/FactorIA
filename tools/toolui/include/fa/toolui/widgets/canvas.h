@@ -232,8 +232,9 @@ public:
     // the canvas then keeps the picture of the items while the pointer goes from one to another, and draws only that
     // one, over it (under the overlay and the rulers). False: a change of either makes the whole picture again.
     virtual bool draws_over() const { return false; }
-    // True for an item that draws nothing unless it is selected, moving, under the pointer or at the cursor: it is not
-    // asked to draw otherwise. Asked for every item that can be seen, after the underlay.
+    // True for an item that draws nothing unless it is under the pointer or at the cursor, not even when selected or
+    // moving: it is not asked to draw otherwise, and what it shows meanwhile the underlay draws, in one walk of the
+    // model's own. Asked for every item that can be seen, after the underlay.
     virtual bool quiet(std::size_t) const { return false; }
 };
 

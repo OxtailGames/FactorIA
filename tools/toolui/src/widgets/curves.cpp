@@ -166,19 +166,6 @@ public:
         const Color color =
             state.selected ? painter.color(ColorRole::Selected) : ink(painter, line, state.off ? 0.5f : 1.0f);
         const float r = (state.selected || state.hot ? 5.0f : 4.0f) * unit;
-        // Where the keys of a curve are closer than their marks, one mark stands for those it would cover.
-        if (line.dense && state.selected && !state.hot && !state.cursor) {
-            const float cell = kMarkCell * unit;
-            const float x = std::floor(at.x / cell), y = std::floor(at.y / cell);
-            if (x >= 0.0f && y >= 0.0f && x < float(markCols_) && y < float(markRows_)) {
-                const std::size_t c = std::size_t(y) * markCols_ + std::size_t(x);
-                if (marks_[c]) return;
-                marks_[c] = true;
-            }
-            // A dot, the cheapest thing to paint: where keys lie on one another the shape of a mark says nothing.
-            painter.px_dot(at, r / unit, color);
-            return;
-        }
         switch (item.point.segment) {
             case CurveSegment::Linear: {
                 const std::array<Vec2, 5> diamond{Vec2{at.x, at.y - r}, Vec2{at.x + r, at.y}, Vec2{at.x, at.y + r},
@@ -452,6 +439,35 @@ public:
                     const std::size_t take = std::min(end - from, DrawList::kMaxPathPoints);
                     painter.px_path(std::span<const Vec2>(path_).subspan(from, take), color, 1.5f);
                 }
+            }
+        }
+        selected_marks(painter, t, seen);
+    }
+
+    // The marks of the selected keys of the dense curves, over all the lines: where keys are closer than their marks,
+    // one stands for those it would cover. Drawn here, in one walk, and not item by item (quiet()).
+    void selected_marks(CanvasPainter& painter, const CanvasTransform& t, const CanvasRect& seen) {
+        const float unit = painter.scale(), cell = kMarkCell * unit, r = 5.0f * unit;
+        const Color color = painter.color(ColorRole::Selected);
+        const double margin = double(r) / std::abs(t.sx);
+        for (const Line& line : lines) {
+            if (!line.dense) continue;
+            picked();
+            const auto first =
+                std::lower_bound(line.at.begin(), line.at.end(), seen.x - margin,
+                                 [](const Line::At& k, double at) { return k.t < at; });
+            for (auto k = std::size_t(first - line.at.begin()); k < line.at.size(); ++k) {
+                if (line.at[k].t > seen.right() + margin) break;
+                if (!bits_[line.order[k]]) continue;
+                const Vec2 at = t.to_px(CanvasPoint{line.at[k].t, line.at[k].value});
+                if (!(at.y >= -r && at.y <= size.y + r)) continue;
+                const float x = std::floor(at.x / cell), y = std::floor(at.y / cell);
+                if (x >= 0.0f && y >= 0.0f && x < float(markCols_) && y < float(markRows_)) {
+                    const std::size_t c = std::size_t(y) * markCols_ + std::size_t(x);
+                    if (marks_[c]) continue;
+                    marks_[c] = true;
+                }
+                painter.px_dot(at, r / unit, color);
             }
         }
     }

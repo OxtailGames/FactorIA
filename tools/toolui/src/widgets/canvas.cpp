@@ -819,9 +819,10 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             if (props.underlay) props.underlay(painter);
             if (!fits()) return;
             for (const std::uint32_t i : state.visible) {
+                // Under a picture of its own, the item under the pointer and the cursor are drawn with the one above.
+                if (model->quiet(i) && (layered || (hot != i && at != i))) continue;
                 CanvasItemState s = item_state(i);
-                if (layered) s.hot = s.cursor = false;  // drawn over, with the picture above
-                if (!s.selected && !s.moving && !s.hot && !s.cursor && model->quiet(i)) continue;
+                if (layered) s.hot = s.cursor = false;
                 draw(painter, i, s);
             }
         };
