@@ -636,6 +636,32 @@ TEST_CASE("tool windows: the panel alone over one window stays so whatever happe
     CHECK(app.ui_of("console").find(app.prefix("console") + "dock/tab/console") != nullptr);
 }
 
+TEST_CASE("tool windows: two presses on a tab put back the panel of that window alone") {
+    App app;
+    REQUIRE(app.layout.open(app.panels, "console"));
+    REQUIRE(app.tools->float_out("console", "", 0));
+    app.settle();
+    const std::uint32_t other = app.layout.window_of("console");
+    REQUIRE(app.layout.open(app.panels, "profiler"));
+    REQUIRE(app.layout.move(app.panels, "profiler", "", {app.layout.group_of("console")->id, DockZone::Into}));
+    REQUIRE(app.layout.maximize("hierarchy"));
+    REQUIRE(app.layout.maximize("console"));
+    app.settle();
+
+    const Node* tab = app.ui_of("console").find(app.prefix("console") + "dock/tab/console");
+    REQUIRE(tab);
+    const float x = tab->rect.x + tab->rect.w / 2, y = tab->rect.y + tab->rect.h / 2;
+    for (int press = 0; press < 2; ++press) {
+        app.window_of("console").events = {pointer(ToolEvent::Type::PointerMove, x, y),
+                                           pointer(ToolEvent::Type::PointerDown, x, y),
+                                           pointer(ToolEvent::Type::PointerUp, x, y)};
+        app.turn();
+    }
+    app.settle();
+    CHECK_FALSE(app.layout.maximized(other));
+    CHECK(app.layout.maximized().has_value());
+}
+
 TEST_CASE("tool windows: a build that opens or closes windows and reveals a panel does it once none is walked") {
     App app;
     REQUIRE(app.layout.open(app.panels, "console"));

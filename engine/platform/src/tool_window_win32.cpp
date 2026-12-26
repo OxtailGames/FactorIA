@@ -359,8 +359,8 @@ public:
         if (shown) ShowWindow(hwnd_, SW_HIDE);
         SetWindowLongPtrW(hwnd_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(above ? main : nullptr));
         const LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
-        const LONG_PTR button = WS_EX_APPWINDOW;
-        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, above ? (ex & ~button) : (ex | button));
+        const LONG_PTR inTaskbar = WS_EX_APPWINDOW;
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, above ? (ex & ~inTaskbar) : (ex | inTaskbar));
         SetWindowPos(hwnd_, above ? HWND_TOP : nullptr, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | (above ? 0u : SWP_NOZORDER));
         if (shown) ShowWindow(hwnd_, SW_SHOWNA);

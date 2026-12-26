@@ -494,7 +494,7 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     };
     const auto toggle = [&](const std::string& panel, const std::string& file) {
         if (alone_here(layout, props.window))
-            layout.restore();
+            layout.restore(props.window);
         else
             layout.maximize(panel, file);
         ui.invalidate();

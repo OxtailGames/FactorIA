@@ -191,6 +191,7 @@ struct Demo {
         FrameRequest request;
         if (!windows) return request;
         const double now = seconds();
+        windows->pump(now);
         windows->request_frames(now, request);
         const bool moving = step == 4;  // both windows and the main one, every frame the display gives
         if (moving) request.animate = true;
@@ -201,7 +202,6 @@ struct Demo {
     void frame() {
         if (!windows || result != 0) return;
         const double now = seconds();
-        windows->pump(now);
         if (stay) feed();
         if (step == 4) {
             main.invalidate();
