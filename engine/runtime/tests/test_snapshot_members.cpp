@@ -274,7 +274,7 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
           "VoiceTap mixer apiMu depth batchSeq curBatch cmdSeq staged stagedDroppable stagedLossy stagedPlays "
           "stagedKeys demand held "
           "pendingEnds commandsDropped settingsDropped voicesStolen voicesRejected commandsCoalesced dropWarned "
-          "keepWarned resyncVoices resyncBuses resyncMusic rejectWarned inited device autoAdvance openFailed "
+          "keepWarned resyncVoices resyncBuses resyncMusic rejectWarned inited device autoAdvance openFailed failedAt "
           "manual web "
           "streamLogged streamService deviceRate deviceChannels carry lastPeak stamp tapUse paused svc"},
          {"left: caches and loads of files", "clips untraced jobsInFlight musicCache musicCacheBudget musicDeparted "

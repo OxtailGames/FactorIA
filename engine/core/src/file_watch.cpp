@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <set>
@@ -400,7 +399,7 @@ private:
             // Twice as long after each refusal, five minutes at most: a try walks the tree, and on Linux it takes the
             // watches that are left from every other program meanwhile.
             ++refusals;
-            retryAfter = std::clamp(std::max(o_.retrySeconds * std::pow(2.0, std::min(refusals - 1, 16)),
+            retryAfter = std::clamp(std::max(o_.retrySeconds * double(1 << std::clamp(refusals - 1, 0, 16)),
                                              200.0 * seconds_between(began, tried)),
                                     o_.retrySeconds, std::max(o_.retrySeconds, 300.0));
             if (n) {
