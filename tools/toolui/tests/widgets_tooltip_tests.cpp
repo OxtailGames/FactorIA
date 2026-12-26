@@ -172,6 +172,29 @@ TEST_CASE("tooltip: a text that was cut is told whole") {
     CHECK_FALSE(stage.has("tooltip/why"));
 }
 
+TEST_CASE("tooltip: a panel is not told by a text cut inside it") {
+    Stage stage([](Ui& ui) {
+        NodeDesc panel = box(200, 100);
+        panel.kind = "panel";
+        panel.input.focus = panel.input.hover = true;
+        panel.layout.scroll = ScrollAxis::Y;
+        ui.open("panel", panel);
+        NodeDesc name = box(60, 24);
+        name.kind = "text";
+        name.text = literal_text("a_name_that_does_not_fit_in_its_room.png");
+        name.decor.tip = true;
+        ui.leaf("name", name);
+        ui.close();
+        tooltip_layer(ui);
+    });
+    const Rect r = stage.at("panel").rect;
+    stage.ui.feed(InputEvent::move(r.x + r.w - 20.0f, r.y + r.h - 20.0f));
+    stage.frame();
+    stage.ui.next_frame(2.0, {800, 600, 1.0f});
+    stage.frame();
+    CHECK_FALSE(stage.has("tooltip"));
+}
+
 TEST_CASE("tooltip: of an item of a submenu, and of a row of a drop-down inside a dialog") {
     menus::Item scene = menus::action("Scene", [] {});
     scene.tooltip = "Opens the last scene.";

@@ -38,6 +38,9 @@ const DialogButton* cancel_of(const DialogProps& props) {
     return nullptr;
 }
 
+// It can be pressed and destroys nothing.
+bool safe(const DialogButton& b) { return !b.danger && b.enabled; }
+
 }  // namespace
 
 DialogResult dialog_begin(Ui& ui, std::string_view key, const DialogProps& props) {
@@ -59,6 +62,8 @@ DialogResult dialog_begin(Ui& ui, std::string_view key, const DialogProps& props
     panel.layout.paddingY = Space::X16;
     panel.layout.gap = Space::X12;
     panel.decor.skin = Skin::Dialog;
+    // Every button destroys something: the keyboard can start on the panel instead.
+    panel.input.focus = !props.buttons.empty() && std::none_of(props.buttons.begin(), props.buttons.end(), safe);
     out.node = ui.open(key, panel);
 
     Layout inset;
@@ -96,13 +101,22 @@ void dialog_end(Ui& ui, const DialogProps& props, DialogResult& result) {
     const bool enter = primary && !primary->danger && primary->enabled;
     if (result.submit && enter) result.chosen = primary->key;
 
-    // Where the keyboard starts when what the dialog holds has no place for it: the main button, or the way out of one
-    // that destroys something.
-    bool fields = false;
+    // Where the keyboard starts: the first field of what the dialog holds; without one, the main button, or the way
+    // out of one that destroys something. Never a button that destroys while there is another place.
+    NodeIndex field = kNoNode;
+    bool before = false;  // a button or a link is declared before the field
     const std::span<const Node> nodes = ui.nodes();
-    for (std::size_t i = result.node; i < nodes.size() && !fields; ++i) {
+    for (std::size_t i = result.node + 1; i < nodes.size() && field == kNoNode; ++i) {
         const Node& n = nodes[i];
-        fields = n.kind != "scrollArea" && n.shown && n.enabled && (n.input.focus || n.input.text);
+        if (n.kind == "scrollArea" || !n.shown || !n.enabled || !(n.input.focus || n.input.text)) continue;
+        if (n.role == Role::Button || n.role == Role::Link)
+            before = true;
+        else
+            field = NodeIndex(i);
+    }
+    if (field != kNoNode) {
+        result.start = nodes[field].id;
+        if (before || std::none_of(props.buttons.begin(), props.buttons.end(), safe)) ui.set_initial_focus(result.start);
     }
 
     Layout bar;
@@ -112,15 +126,26 @@ void dialog_end(Ui& ui, const DialogProps& props, DialogResult& result) {
     bar.paddingX = Space::X8;
     bar.shrink = 0.0f;
     ui.row("buttons", bar);
+    const std::vector<const DialogButton*> order = ordered(props.buttons, mac);
     const DialogButton* start = enter ? primary : cancel_of(props);
-    for (const DialogButton* b : ordered(props.buttons, mac)) {
+    if (!start || !safe(*start)) {
+        const auto other = std::find_if(order.begin(), order.end(), [](const DialogButton* b) { return safe(*b); });
+        start = other == order.end() ? nullptr : *other;
+    }
+    if (field == kNoNode) {
+        result.start = start ? ui.child_id(start->key) : std::string(ui.node(result.node).id);
+        ui.set_initial_focus(result.start);
+    }
+    for (const DialogButton* b : order) {
         ButtonProps one;
         one.name = b->name;
         one.style = b->danger ? ButtonStyle::Danger : ButtonStyle::Plain;
-        if (b == primary && enter) one.shortcut = Shortcut{UiKey::Enter};
+        if (b == primary && enter) {
+            one.style = ButtonStyle::Primary;  // the one Enter presses, and no other
+            one.shortcut = Shortcut{UiKey::Enter};
+        }
         one.enabled = b->enabled;
         one.reason = b->reason;
-        if (!fields && b == start) ui.set_initial_focus(ui.child_id(b->key));
         if (button(ui, b->key, one).clicked) result.chosen = b->key;
     }
     ui.close();  // buttons
@@ -139,6 +164,9 @@ bool Dialogs::push(Request request) {
     if (has(request.id)) return false;
     if (inBody_) {
         children_.push_back(std::move(request));
+    } else if (answering_ && !stack_.empty()) {
+        // What the answer of a child asks goes over what the child was on, the first asked on top.
+        children_.insert(children_.begin(), std::move(request));
     } else if (answering_) {
         next_ = std::min(next_, queue_.size());
         queue_.insert(queue_.begin() + std::ptrdiff_t(next_++), std::move(request));
@@ -208,7 +236,7 @@ void Dialogs::declare(Ui& ui, std::string_view key) {
     if (stack_.empty()) return;
 
     std::shared_ptr<Shown> answered;
-    std::string chosen;
+    std::string chosen, again;
     ui.keyed(key);
     const std::vector<std::shared_ptr<Shown>> open = stack_;  // a body or an answer may close() one of them
     for (const auto& shown : open) {
@@ -226,6 +254,8 @@ void Dialogs::declare(Ui& ui, std::string_view key) {
         if (request.body) request.body(ui, result);
         inBody_ = false;
         dialog_end(ui, request.props, result);
+        // Asked again by its own answer: its nodes are the ones that had the keyboard, so put it where it starts.
+        if (std::exchange(shown->again, false)) ui.set_focus(result.start);
         if (!result.chosen.empty() && !shown->closed) {
             answered = shown;
             chosen = result.chosen;
@@ -233,9 +263,13 @@ void Dialogs::declare(Ui& ui, std::string_view key) {
     }
     ui.close();
 
-    for (Request& child : children_) stack_.push_back(std::make_shared<Shown>(Shown{std::move(child)}));
-    if (!children_.empty()) ui.invalidate();
-    children_.clear();
+    const auto stack_up = [&] {
+        for (Request& child : children_)
+            stack_.push_back(std::make_shared<Shown>(Shown{std::move(child), false, child.id == again}));
+        if (!children_.empty()) ui.invalidate();
+        children_.clear();
+    };
+    stack_up();
     if (answered) {
         close(answered->request.id);
         std::erase_if(stack_, [](const auto& s) { return s->closed; });
@@ -243,6 +277,12 @@ void Dialogs::declare(Ui& ui, std::string_view key) {
         next_ = 0;
         if (answered->request.answer) answered->request.answer(chosen, answered->request.typed.value_or(std::string()));
         answering_ = false;
+        again = answered->request.id;
+        stack_up();
+        if (stack_.empty() && !queue_.empty() && queue_.front().id == again) {
+            stack_.push_back(std::make_shared<Shown>(Shown{std::move(queue_.front()), false, true}));
+            queue_.erase(queue_.begin());
+        }
         ui.invalidate();
     }
 }

@@ -173,6 +173,7 @@ struct DialogProps {
 struct DialogResult : WidgetResult {
     std::string chosen;   // the key of the button pressed (Escape: of the way out) in this build, "": none
     bool submit = false;  // set by the caller between begin and end: a field was submitted, press the main button
+    std::string start;    // the node the keyboard starts on when the dialog appears, "": the first field
 };
 
 // Declared while the dialog is open, last of the window, and not any more once `chosen` says how it was answered.
@@ -193,9 +194,9 @@ inline DialogResult dialog(Ui& ui, std::string_view key, const DialogProps& prop
 }
 
 // The dialogs of a window, in order: one at a time, and one over another only when the one below opened it (from its
-// body). The host keeps one, declares it once per build after everything else and before tooltip_layer(), and builds
-// again after a push() from outside a build (Ui::invalidate). Answers come by callback, inside declare(): never a loop
-// that waits.
+// body, or with the answer to one opened so). The host keeps one, declares it once per build after everything else and
+// before tooltip_layer(), and builds again after a push() or a close() from outside a build (Ui::invalidate). Answers
+// come by callback, inside declare(): never a loop that waits.
 class Dialogs {
 public:
     using Answer = std::function<void(const std::string& button, const std::string& typed)>;
@@ -228,6 +229,7 @@ private:
     struct Shown {
         Request request;
         bool closed = false;
+        bool again = false;  // asked again by the answer to it
     };
     bool has(std::string_view id) const;
 

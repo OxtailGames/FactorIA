@@ -252,3 +252,187 @@ TEST_CASE("dialog: opened from a menu item") {
     CHECK_FALSE(stage.has("dialogs/about"));
     CHECK(stage.ui.focus() == "test/file");
 }
+
+TEST_CASE("dialog: it lies over everything opened before it, nested ones included") {
+    Dialogs dialogs;
+    bool menuOpen = true, anchored = false;
+    Stage stage([&](Ui& ui) {
+        ButtonProps open;
+        open.name = literal_text("Open");
+        button(ui, "open", open);
+        if (menuOpen) {
+            PopoverProps outer;
+            outer.name = literal_text("Outer");
+            outer.anchor = "test/open";
+            popover(ui, "outer", outer, [&] {
+                ButtonProps more;
+                more.name = literal_text("More");
+                button(ui, "more", more);
+                PopoverProps inner;
+                inner.name = literal_text("Inner");
+                inner.anchor = "test/outer/more";
+                popover(ui, "inner", inner, [&] {
+                    ButtonProps deep;
+                    deep.name = literal_text("Deep");
+                    button(ui, "deep", deep);
+                });
+            });
+        }
+        dialogs.declare(ui);
+        // Declared outside the dialog, next to something in it.
+        if (anchored) {
+            PopoverProps props;
+            props.name = literal_text("Help");
+            props.anchor = "test/dialogs/ask/buttons/ok";
+            popover(ui, "help", props, [&] {
+                ButtonProps deep;
+                deep.name = literal_text("Read");
+                button(ui, "read", deep);
+            });
+        }
+    });
+    stage.frame();
+    dialogs.confirm("ask", literal_text("Ask?"), {}, literal_text("Yes"), [](bool) {});
+    stage.ui.invalidate();
+    stage.frame();
+    stage.frame();
+    REQUIRE(stage.has("outer/inner"));
+    REQUIRE(stage.has("dialogs/ask"));
+    CHECK(stage.at("dialogs/ask").order > stage.at("outer/inner/deep").order);
+    CHECK(stage.first_error() == "");
+
+    anchored = true;
+    stage.ui.invalidate();
+    stage.frame();
+    stage.frame();
+    REQUIRE(stage.has("help"));
+    CHECK(stage.at("help").order > stage.at("dialogs/ask").order);
+    CHECK(stage.first_error() == "");
+}
+
+TEST_CASE("dialog: what the answer of a child asks goes over its parent") {
+    DialogStage t;
+    Dialogs::Request parent;
+    parent.id = "settings";
+    parent.props.title = literal_text("Settings");
+    parent.props.buttons = {{"close", literal_text("Close"), true, true, false, true, {}}};
+    parent.body = [&](Ui& ui, DialogResult&) {
+        ButtonProps reset;
+        reset.name = literal_text("Reset");
+        if (button(ui, "reset", reset).clicked)
+            t.dialogs.confirm("sure", literal_text("Sure?"), {}, literal_text("Reset"), [&](bool) {
+                t.dialogs.message("failed", literal_text("Could not reset"), literal_text("Try again."));
+                t.dialogs.message("second", literal_text("And"), literal_text("More."));
+            });
+    };
+    t.stage.frame();
+    t.dialogs.push(std::move(parent));
+    t.show();
+    t.stage.click_on("dialogs/settings/body/content/reset");
+    t.show();
+    REQUIRE(t.stage.has("dialogs/sure"));
+    t.stage.click_on("dialogs/sure/buttons/ok");
+    t.show();
+    REQUIRE(t.stage.has("dialogs/settings"));
+    REQUIRE(t.stage.has("dialogs/failed"));
+    REQUIRE(t.stage.has("dialogs/second"));
+    CHECK(t.stage.at("dialogs/failed").order > t.stage.at("dialogs/second").order);  // the first asked on top
+    CHECK(t.stage.at("dialogs/second").order > t.stage.at("dialogs/settings").order);
+}
+
+TEST_CASE("dialog: the keyboard never starts on a button that destroys while there is another place") {
+    const auto ask = [](DialogStage& t, std::string id, std::vector<DialogButton> buttons) {
+        Dialogs::Request r;
+        r.id = std::move(id);
+        r.props.title = literal_text("Sure?");
+        r.props.buttons = std::move(buttons);
+        r.answer = [&t](const std::string& button, const std::string&) { t.said.push_back(button); };
+        t.dialogs.push(std::move(r));
+        t.show();
+    };
+    const DialogButton remove{"delete", literal_text("Delete"), true, false, true, true, {}};
+    const DialogButton wipe{"wipe", literal_text("Wipe"), false, false, true, true, {}};
+    const DialogButton keep{"keep", literal_text("Keep"), false, false, false, true, {}};
+    for (const bool mac : {false, true}) {
+        CAPTURE(mac);
+        DialogStage t;
+        InputSettings settings = t.stage.ui.input_settings();
+        settings.mac = mac;
+        t.stage.ui.set_input_settings(settings);
+        ask(t, "three", {wipe, remove, keep});
+        CHECK(t.stage.ui.focus() == "test/dialogs/three/buttons/keep");
+        t.stage.press(UiKey::Enter);
+        t.show();
+        CHECK(t.log() == "keep\n");
+
+        ask(t, "only", {wipe, remove});
+        CHECK(t.stage.ui.focus() == "test/dialogs/only");
+        t.stage.press(UiKey::Enter);
+        t.stage.press(UiKey::Space);
+        t.show();
+        CHECK(t.log() == "keep\n");
+        CHECK(t.stage.has("dialogs/only"));
+    }
+}
+
+TEST_CASE("dialog: asked again by its answer it starts over, and a button in its body takes no precedence") {
+    DialogStage t;
+    t.stage.frame();
+    t.dialogs.confirm("again", literal_text("First"), {}, literal_text("Go"), [&](bool) {
+        t.dialogs.confirm("again", literal_text("Second"), {}, literal_text("Delete"), [](bool) {}, true);
+    });
+    t.show();
+    CHECK(t.stage.ui.focus() == "test/dialogs/again/buttons/ok");
+    t.stage.press(UiKey::Enter);
+    t.show();
+    REQUIRE(t.stage.has("dialogs/again"));
+    CHECK(t.stage.at("dialogs/again").name == "Second");
+    CHECK(t.stage.ui.focus() == "test/dialogs/again/buttons/cancel");
+    t.stage.press(UiKey::Escape);
+    t.show();
+
+    Dialogs::Request r;
+    r.id = "linked";
+    r.props.title = literal_text("About");
+    r.props.buttons = {{"ok", literal_text("Ok"), true, true, false, true, {}}};
+    r.body = [](Ui& ui, DialogResult&) {
+        ButtonProps more;
+        more.name = literal_text("Read more");
+        button(ui, "more", more);
+    };
+    t.dialogs.push(std::move(r));
+    t.show();
+    CHECK(t.stage.ui.focus() == "test/dialogs/linked/buttons/ok");
+}
+
+TEST_CASE("dialog: only the button Enter presses stands out, and no key is left for the host") {
+    DialogStage t;
+    t.stage.frame();
+    t.dialogs.confirm("leave", literal_text("Leave?"), {}, literal_text("Leave"), [](bool) {});
+    t.show();
+    CHECK(t.stage.at("dialogs/leave/buttons/ok").decor.skin == Skin::Primary);
+    CHECK(t.stage.at("dialogs/leave/buttons/cancel").decor.skin != Skin::Primary);
+    for (const UiKey k : {UiKey::Delete, UiKey::Left, UiKey::F5}) {
+        CHECK(t.stage.ui.feed(InputEvent::key_down(k)).used);
+        CHECK(t.stage.ui.feed(InputEvent::key_up(k)).used);
+    }
+    CHECK(t.stage.ui.feed(InputEvent::key_down(UiKey::Escape, mods::kShift)).used);
+    t.stage.frame();
+    CHECK(t.stage.has("dialogs/leave"));
+
+    // Held down, Escape closes one and no more.
+    t.dialogs.confirm("next", literal_text("Next?"), {}, literal_text("Go"), [](bool) {});
+    t.stage.ui.feed(InputEvent::key_down(UiKey::Escape));
+    t.show();
+    CHECK(t.stage.has("dialogs/next"));
+    CHECK(t.stage.ui.feed(InputEvent::key_down(UiKey::Escape, 0, 0.0, true)).used);
+    t.show();
+    CHECK(t.stage.has("dialogs/next"));
+
+    t.dialogs.confirm("danger", literal_text("Delete?"), {}, literal_text("Delete"), [](bool) {}, true);
+    t.stage.press(UiKey::Escape);
+    t.show();
+    REQUIRE(t.stage.has("dialogs/danger"));
+    CHECK(t.stage.at("dialogs/danger/buttons/ok").decor.skin != Skin::Primary);
+    CHECK(t.stage.at("dialogs/danger/buttons/cancel").decor.skin != Skin::Primary);
+}

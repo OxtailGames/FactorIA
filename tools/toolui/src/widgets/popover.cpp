@@ -2,6 +2,7 @@
 #include "fa/toolui/widgets/layout.h"
 #include "fa/toolui/widgets/menus.h"
 #include "widgets/overlay.h"
+#include "widgets/widget.h"
 
 namespace fa::toolui {
 
@@ -47,6 +48,12 @@ PopoverResult popover_begin(Ui& ui, std::string_view key, const PopoverProps& pr
     panel.layout.direction = Direction::Column;
     panel.layout.paddingX = panel.layout.paddingY = Space::X8;
     panel.layout.gap = Space::X8;
+    // What does not fit scrolls, with the keys too while the panel itself has the keyboard.
+    panel.layout.scroll = ScrollAxis::Y;
+    panel.layout.minHeight = 0.0f;
+    panel.input.arrows = true;
+    const std::string id = ui.child_id(key);
+    widget::scroll_keys(ui, id, ui.response(id));
     return open_panel(ui, key, props.anchor, panel);
 }
 

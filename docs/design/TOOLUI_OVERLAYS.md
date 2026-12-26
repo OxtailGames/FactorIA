@@ -82,7 +82,8 @@ tooltip_layer(ui);  // once, last
 ```
 
 - What the pointer rests on, or what has the keyboard, is explained after half a second: its name and its shortcut, and
-  under them why it is off, or its tooltip, or the whole of a text that was cut. A thing with neither an explanation nor
+  under them why it is off, or its tooltip, or the whole of a text that was cut in the widget itself (a panel, a list or
+  a scroll area is not told by what is cut inside it). A thing with neither an explanation nor
   a shortcut has no tooltip.
 - After one has gone, the next thing is explained at once for a moment.
 - None is shown while a button of the pointer is held, nor again on a thing that was just pressed.
@@ -109,13 +110,17 @@ tooltip_layer(ui);
   open, commands from agents included. What an agent then tries on the window behind fails with "the dialog '...' is
   open", and `registry_dialog` says which one waits and what its buttons are.
 - One at a time. What is asked meanwhile waits its turn, what an answer asks comes next, and only what the dialog itself
-  asked (from its `body`) opens over it. A second `push` with the id of one that is open or waiting is ignored.
+  asked (from its `body`) opens over it, and what the answer to that one asks. A second `push` with the id of one that is open or waiting is ignored.
+- A dialog lies over everything that was open before it, what is nested in that too.
 - Enter presses the main button (in a field of a `body`, the body says so with `DialogResult::submit`), Escape the way
-  out; a dialog with no way out ignores Escape. A destructive main button (`danger`) is not pressed by Enter, and the
-  keyboard starts on the way out.
+  out; a dialog with no way out ignores Escape, and Escape held down closes one and no more. A destructive main button
+  (`danger`) is not pressed by Enter.
+- The button Enter presses is the one in the accent style, and no other button of the dialog is.
 - The main button is last on macOS and first elsewhere.
-- The keyboard starts on the first field, else on the main button, cannot leave the dialog, and goes back where it was
-  when it closes. From a menu item, that is where it was before the menu.
+- The keyboard starts on the first field (a button or a link of the `body` is none), else on the main button, else on
+  the way out; never on a destructive button while there is another place, and on the panel when every button is one. It
+  cannot leave the dialog, and goes back where it was when it closes. From a menu item, that is where it was before the
+  menu.
 - In a window too small for it, what is between the title and the buttons scrolls.
 - What a dialog was about can go away: `close(id)` takes it away without an answer.
 
@@ -131,8 +136,10 @@ if (cameraOpen) {
 }
 ```
 
-- A popover sits next to a widget and never covers it; declare it after that widget. Escape or a press outside closes
-  it, and the press still reaches what it was on. It also asks to close when its widget is not there any more.
+- A popover sits next to a widget and does not cover it while there is room; declare it after that widget. Escape or a
+  press outside closes it, and the press still reaches what it was on; a press on its widget is the widget's, so the
+  button that opened it can close it. It also asks to close when its widget is not there any more.
+- What does not fit in the window scrolls, and it keeps the height of a few controls even if it then covers its widget.
 - A sheet lies along one side of a panel, over it (`SheetProps::over`, `side`, `size`): a title, an X and a content that
   scrolls. Escape or the X closes it; a press beside it does not.
 

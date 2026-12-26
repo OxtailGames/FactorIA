@@ -13,7 +13,7 @@ to one never edits another:
 | `basic` | label, heading, separator, button, checkbox, switch, radio group, segmented control |
 | `fields` | text field of one line |
 | `layout` | form row, section, scroll area, splitter |
-| `menus` | menu, menu button, context menu, drop-down, search box ([what opens over the window](TOOLUI_OVERLAYS.md)) |
+| `menus` | menu, menu button, context menu, drop-down, search box, dialog, popover, sheet, tooltip ([what opens over the window](TOOLUI_OVERLAYS.md)) |
 | `lists`, `tabs`, `feedback` | none yet |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.

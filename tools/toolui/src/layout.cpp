@@ -30,6 +30,7 @@ struct LayoutScratch {
     std::vector<Claim> claims;
     std::vector<NodeIndex> overlays;
     std::vector<NodeIndex> tooltips;  // placed, and so painted, after every other overlay
+    std::vector<NodeIndex> dialogs, held;
 };
 
 namespace {
@@ -596,6 +597,10 @@ void Ui::lay_out() {
     overlays.clear();
     std::vector<NodeIndex>& tooltips = scratch_->tooltips;
     tooltips.clear();
+    std::vector<NodeIndex>& dialogs = scratch_->dialogs;
+    dialogs.clear();
+    std::vector<NodeIndex>& held = scratch_->held;
+    held.clear();
     std::uint32_t order = 0;
     // Places a subtree (the content, or one overlay), leaving the overlays inside it for later.
     const auto place = [&](NodeIndex from) {
@@ -603,7 +608,8 @@ void Ui::lay_out() {
         for (NodeIndex i = from; i < to;) {
             Node& n = nodes_[i];
             if (!n.shown || (n.overlay && i != from)) {
-                if (n.shown) (n.role == Role::Tooltip ? tooltips : overlays).push_back(i);
+                if (n.shown)
+                    (n.role == Role::Tooltip ? tooltips : n.role == Role::Dialog ? dialogs : overlays).push_back(i);
                 i = n.metrics.end;
                 continue;
             }
@@ -626,13 +632,21 @@ void Ui::lay_out() {
     };
     place(0);
 
-    // The queue grows while it runs: the overlays nested in one follow those declared beside it. A tooltip waits until
-    // the end, so that it can explain anything, wherever that is.
+    // The queue grows while it runs: the overlays nested in one follow those declared beside it. A dialog waits until
+    // all that is open before it is placed, nested ones included, so it lies over them; one that is anchored to
+    // something in a dialog waits for it. A tooltip waits until the end, so that it can explain anything.
+    std::size_t nextDialog = 0;
     for (std::size_t q = 0;; ++q) {
         if (q == overlays.size()) {
-            if (tooltips.empty()) break;
-            overlays.insert(overlays.end(), tooltips.begin(), tooltips.end());
-            tooltips.clear();
+            if (nextDialog < dialogs.size()) {
+                overlays.push_back(dialogs[nextDialog++]);
+                overlays.insert(overlays.end(), held.begin(), held.end());
+                held.clear();
+            } else {
+                if (tooltips.empty()) break;
+                overlays.insert(overlays.end(), tooltips.begin(), tooltips.end());
+                tooltips.clear();
+            }
         }
         const NodeIndex i = overlays[q];
         Node& n = nodes_[i];
@@ -646,6 +660,15 @@ void Ui::lay_out() {
             const Node* target = find(where.anchor);
             if (!target) target = find(std::string(nodes_[0].id) + "/" + where.anchor);
             // Not placed yet: itself, something inside it or an overlay that comes after it.
+            if (target && target->shown && target->order == kNotPainted && nextDialog < dialogs.size()) {
+                bool inDialog = false;
+                for (NodeIndex p = NodeIndex(target - nodes_.data()); p != 0 && p != kNoNode; p = nodes_[p].parent)
+                    inDialog = inDialog || nodes_[p].role == Role::Dialog;
+                if (inDialog) {
+                    held.push_back(i);
+                    continue;
+                }
+            }
             if (!target || !target->shown || target->order == kNotPainted) {
                 add_error(std::string(n.id), {},
                           "the overlay is anchored to '" + where.anchor + "', which has no place on screen yet",
@@ -671,6 +694,11 @@ void Ui::lay_out() {
         };
         Side side = where.side;
         int x = 0, y = 0;
+        // A panel that scrolls keeps room for a few controls, over its anchor when there is no other place.
+        const int controls = size_px(theme_.size(Size::Control) * 4.0f, scale_);
+        const auto least = [&](int natural) {
+            return n.layout.scroll == ScrollAxis::None ? 0 : std::min({natural, controls, screenHeight});
+        };
         if (where.inside && (side == Side::Right || side == Side::Left)) {
             width = std::min(width, aw);
             height = std::min(ah, screenHeight);
@@ -688,7 +716,8 @@ void Ui::lay_out() {
             const int room = side == Side::Below ? below : above;
             // It gives up what a scroll area inside it can, however deep, and never goes under its smallest.
             if (room > 0)
-                height = std::max(std::min(height, room), std::min(pass.min_height_at(i, width), screenHeight));
+                height = std::max({std::min(height, room), std::min(pass.min_height_at(i, width), screenHeight),
+                                   least(height)});
             x = along(ax, aw, width);
             y = side == Side::Below ? ay + ah + gapPx : ay - gapPx - height;
         } else if (side == Side::Right || side == Side::Left) {
@@ -717,8 +746,9 @@ void Ui::lay_out() {
                 x = right >= left ? ax + aw + gapPx : ax - gapPx - width;
                 y = std::clamp(ay, 0, std::max(0, screenHeight - height));
             } else {  // under or over it, whichever has more room, and no more of it than fits there
-                height = std::min(height, std::max(0, std::max(below, above)));
-                y = below >= above ? ay + ah + gapPx : ay - gapPx - height;
+                height = std::max(std::min(height, std::max(0, std::max(below, above))), least(height));
+                y = std::clamp(below >= above ? ay + ah + gapPx : ay - gapPx - height, 0,
+                               std::max(0, screenHeight - height));
                 n.clip = {float(x), float(y), float(width), float(height)};
             }
         }

@@ -46,6 +46,26 @@ void leaf_of(Ui& ui, std::string_view key, Skin skin, float width, float height)
 
 }  // namespace
 
+void widget::scroll_keys(Ui& ui, const std::string& id, const Response& response) {
+    if (response.input.empty()) return;
+    const Rect rect = ui.last_rect(id);
+    const float scale = std::max(ui.scale(), 0.01f);
+    const float page = std::max(kScrollStep, rect.h / scale * 0.9f);
+    Vec2 offset = ui.scroll_offset(id);
+    for (const FieldInput& input : response.input) {
+        if (input.kind != FieldInput::Kind::Key || input.modifiers != 0) continue;
+        if (input.key == UiKey::Up) offset.y -= kScrollStep;
+        if (input.key == UiKey::Down) offset.y += kScrollStep;
+        if (input.key == UiKey::PageUp) offset.y -= page;
+        if (input.key == UiKey::PageDown) offset.y += page;
+        if (input.key == UiKey::Left) offset.x -= kScrollStep;
+        if (input.key == UiKey::Right) offset.x += kScrollStep;
+        if (input.key == UiKey::Home) offset = {};
+        if (input.key == UiKey::End) offset.y = 1.0e9f;  // end() keeps it inside the content
+    }
+    ui.set_scroll(id, offset);
+}
+
 // ---- Form row -------------------------------------------------------------------------------------------------------
 
 void form_row_begin(Ui& ui, std::string_view key, const FormRowProps& props) {
@@ -256,24 +276,7 @@ WidgetResult scroll_area_begin(Ui& ui, std::string_view key, const ScrollAreaPro
     const std::string id = ui.child_id(key);
     const Response response = ui.response(id);
     widget::note_response(out, response);
-    if (props.focusable && !response.input.empty()) {
-        const Rect rect = ui.last_rect(id);
-        const float scale = std::max(ui.scale(), 0.01f);
-        const float page = std::max(kScrollStep, rect.h / scale * 0.9f);
-        Vec2 offset = ui.scroll_offset(id);
-        for (const FieldInput& input : response.input) {
-            if (input.kind != FieldInput::Kind::Key || input.modifiers != 0) continue;
-            if (input.key == UiKey::Up) offset.y -= kScrollStep;
-            if (input.key == UiKey::Down) offset.y += kScrollStep;
-            if (input.key == UiKey::PageUp) offset.y -= page;
-            if (input.key == UiKey::PageDown) offset.y += page;
-            if (input.key == UiKey::Left) offset.x -= kScrollStep;
-            if (input.key == UiKey::Right) offset.x += kScrollStep;
-            if (input.key == UiKey::Home) offset = {};
-            if (input.key == UiKey::End) offset.y = 1.0e9f;  // end() keeps it inside the content
-        }
-        ui.set_scroll(id, offset);
-    }
+    if (props.focusable) widget::scroll_keys(ui, id, response);
 
     NodeDesc desc;
     desc.kind = "scrollArea";

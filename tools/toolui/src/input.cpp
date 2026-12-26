@@ -383,7 +383,12 @@ InputResult Ui::feed(const InputEvent& event) {
         case EventType::PointerCancel: pointer_event(event, out); break;
         case EventType::Wheel: wheel_event(event, out); break;
         case EventType::KeyDown: io.stirred = 0; [[fallthrough]];
-        case EventType::KeyUp: key_event(event, out); break;
+        case EventType::KeyUp: {
+            const bool held = top_modal() != kNoNode;  // before the key closes it
+            key_event(event, out);
+            out.used = out.used || held;  // under a modal nothing is left for the host
+            break;
+        }
         case EventType::Text:
         case EventType::Composition:
         case EventType::CompositionCommit:
@@ -425,10 +430,11 @@ void Ui::release(bool cancelled) {
 // A press closes what is open beside it, the top-most first, until one that it lands in or under.
 std::vector<NodeIndex> Ui::closed_by_press(NodeIndex hit) const {
     std::vector<NodeIndex> open;
+    const NodeIndex modal = top_modal();  // behind it a press closes nothing
     for (std::size_t i = 0; i < count_; ++i) {
         const Node& n = nodes_[i];
         if ((n.input.dismiss == Dismiss::Outside || n.input.dismiss == Dismiss::Swallow) && n.shown &&
-            n.order != kNotPainted)
+            n.order != kNotPainted && allowed(NodeIndex(i), modal))
             open.push_back(NodeIndex(i));
     }
     std::sort(open.begin(), open.end(), [&](NodeIndex a, NodeIndex b) { return nodes_[a].order > nodes_[b].order; });
@@ -436,6 +442,17 @@ std::vector<NodeIndex> Ui::closed_by_press(NodeIndex hit) const {
         return hit != kNoNode && ((hit >= d && hit < nodes_[d].metrics.end) || nodes_[hit].order > nodes_[d].order);
     });
     open.erase(kept, open.end());
+    // A press on the anchor of one that lets presses through is the anchor's: the button that opened it closes it.
+    std::erase_if(open, [&](NodeIndex d) {
+        const Node& n = nodes_[d];
+        if (hit == kNoNode || n.input.dismiss != Dismiss::Outside || !n.overlay || n.overlay->anchor.empty())
+            return false;
+        const Node* anchor = find(n.overlay->anchor);
+        if (!anchor) anchor = find(std::string(nodes_[0].id) + "/" + n.overlay->anchor);
+        if (!anchor) return false;
+        const NodeIndex a = NodeIndex(anchor - nodes_.data());
+        return a != 0 && hit >= a && hit < anchor->metrics.end;
+    });
     return open;
 }
 
@@ -1041,7 +1058,7 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
         } else if (n && n->enabled && editing(focus_)) {
             deliver(event, FieldInput::Kind::Key);
             out.used = true;
-        } else if (dismiss_top()) {
+        } else if (!event.repeat && dismiss_top()) {  // held down, it closes one thing
             out.used = true;
         } else if (n && n->enabled) {
             deliver(event, FieldInput::Kind::Key);

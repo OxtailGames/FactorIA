@@ -201,3 +201,83 @@ TEST_CASE("over the game view: a popover lets the press through to it, a dialog 
     stage.frame();
     CHECK(stage.has("dialogs/about"));  // a press outside does not answer it
 }
+
+TEST_CASE("popover: its button closes it, whatever the frames between press and release") {
+    bool open = false;
+    Stage stage([&](Ui& ui) {
+        ButtonProps camera;
+        camera.name = literal_text("Camera");
+        if (button(ui, "camera", camera).clicked) open = !open;
+        if (open) {
+            PopoverProps props;
+            props.name = literal_text("Camera");
+            props.anchor = "test/camera";
+            if (popover(ui, "options", props, [&] {
+                    ButtonProps reset;
+                    reset.name = literal_text("Reset view");
+                    button(ui, "reset", reset);
+                }).closed)
+                open = false;
+        }
+    });
+    for (const bool between : {true, false}) {
+        CAPTURE(between);
+        stage.click_on("camera");
+        stage.frame();
+        REQUIRE(open);
+        const Vec2 at = middle(stage, "camera");
+        stage.ui.feed(InputEvent::move(at.x, at.y));
+        stage.ui.feed(InputEvent::down(at.x, at.y));
+        if (between) stage.frame();
+        stage.ui.feed(InputEvent::up(at.x, at.y));
+        stage.frame();
+        stage.frame();
+        CHECK_FALSE(open);
+    }
+}
+
+TEST_CASE("popover: what does not fit scrolls, and it keeps a height over an anchor that takes the window") {
+    bool tall = false;
+    Stage stage([&](Ui& ui) {
+        NodeDesc anchor = box(100, tall ? 120.0f : 24.0f);
+        ui.leaf("anchor", anchor);
+        PopoverProps props;
+        props.name = literal_text("Many");
+        props.anchor = "test/anchor";
+        popover(ui, "options", props, [&] {
+            for (int i = 0; i < 20; ++i) {
+                ButtonProps one;
+                one.name = literal_text("Button " + std::to_string(i));
+                button(ui, "b" + std::to_string(i), one);
+            }
+        });
+    });
+    stage.width = 300;
+    stage.height = 120;
+    for (const bool full : {false, true}) {
+        CAPTURE(full);
+        tall = full;
+        stage.ui.invalidate();
+        stage.frame();
+        stage.frame();
+        const Node& panel = stage.at("options");
+        CHECK(panel.rect.h >= 80.0f);
+        CHECK(panel.rect.y >= 0.0f);
+        CHECK(panel.rect.y + panel.rect.h <= 120.0f);
+        CHECK(panel.contentSize.y > panel.rect.h);
+        stage.focus("options");
+        stage.press(UiKey::PageDown);
+        stage.frame();
+        CHECK(stage.ui.scroll_offset("test/options").y > 0.0f);
+        stage.press(UiKey::Home);
+        stage.frame();
+        CHECK(stage.ui.scroll_offset("test/options").y == 0.0f);
+        stage.focus("options/b19");
+        stage.frame();
+        stage.press(UiKey::Tab, mods::kShift);
+        stage.frame();
+        const Node& button = stage.at("options/b18");
+        CHECK(button.rect.y >= stage.at("options").rect.y - 0.5f);
+        CHECK(button.rect.y + button.rect.h <= stage.at("options").rect.y + stage.at("options").rect.h + 0.5f);
+    }
+}

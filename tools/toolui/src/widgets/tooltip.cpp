@@ -22,16 +22,27 @@ bool cut(const Ui& ui, std::string_view id) {
     return placed.layout && placed.layout->elided();
 }
 
-// Why it is off, its tooltip, or the whole of the text that was cut in it or under it.
+// Holds other things: what is cut inside it is not its own.
+bool container(const Node& node) {
+    return node.overlay || node.layout.scroll != ScrollAxis::None || node.input.group != FocusGroup::None;
+}
+
+// Why it is off, its tooltip, or the whole of the text that was cut in the widget itself.
 std::string explanation(const Ui& ui, NodeIndex at) {
     const Node& node = ui.node(at);
     const std::string& said = !node.enabled && !node.reason.empty() ? node.reason : node.tooltip;
     if (!said.empty()) return node.decor.tip && cut(ui, node.id) ? node.text + "\n" + said : said;
-    const std::string under = std::string(node.id) + "/";
-    for (NodeIndex i = at; i < ui.nodes().size(); ++i) {
+    if (cut(ui, node.id)) return node.text;
+    if (container(node)) return {};
+    for (NodeIndex i = at + 1; i < node.metrics.end;) {
         const Node& part = ui.node(i);
-        if (i != at && !part.id.starts_with(under)) break;
+        // A part with the pointer or the keyboard of its own is another widget.
+        if (container(part) || part.input.focus || part.input.click) {
+            i = part.metrics.end;
+            continue;
+        }
         if (cut(ui, part.id)) return part.text;
+        ++i;
     }
     return {};
 }

@@ -9,6 +9,9 @@
 
 namespace fa::toolui::widget {
 
+// Moves the scroll node `id` with the arrow, page, Home and End keys it was given.
+void scroll_keys(Ui& ui, const std::string& id, const Response& response);
+
 // The members of a widget's props that every widget has, put on its outer node. `outer` keeps its own direction, gap,
 // padding and alignment.
 // Whether a widget has something to say when it is pointed at (Ui::tooltip_of).

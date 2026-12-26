@@ -49,7 +49,7 @@ WidgetResult separator(Ui& ui, std::string_view key, const SeparatorProps& props
 
 enum class ButtonStyle : std::uint8_t {
     Plain,
-    Primary,  // the one that stands out: Play, nothing else
+    Primary,  // the one that stands out: Play, or the button that Enter presses in a dialog
     Toggle,   // stays on until pressed again
     Danger,   // destroys something: it asks first or keeps a backup
 };
