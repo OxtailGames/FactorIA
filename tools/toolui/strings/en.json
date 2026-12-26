@@ -48,6 +48,14 @@
       "changing": "The text kept changing: nothing was changed",
       "stopped": "This search costs too much: nothing was changed",
       "tooMany": "Too many matches: nothing was changed"
+    },
+    "graph": {
+      "sameNode": "A node cannot be linked to itself",
+      "twoOutputs": "An output feeds an input, not another output",
+      "twoInputs": "An input is fed by an output, not by another input",
+      "types": "{from} cannot feed {to}",
+      "linked": "These two are linked already",
+      "noTarget": "Nothing can be linked with this"
     }
   }
 }

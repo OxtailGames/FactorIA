@@ -336,6 +336,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             if (props.tool && props.enabled && props.tool->press(t.to_canvas(at), in->modifiers, in->presses)) {
                 state.gesture = Gesture::Tool;
                 refresh();
+                t = canvas_transform(view, size, scale, yUp);  // the tool may have moved the view
                 continue;
             }
             const auto hit = item_at(index(), *model, t, at, scale, state.scratch);
@@ -366,6 +367,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         if (in->kind != FieldInput::Kind::Key) continue;
         if (props.tool && props.enabled && props.tool->key(*in)) {
             refresh();
+            t = canvas_transform(view, size, scale, yUp);
             continue;
         }
         const bool mod = (in->modifiers & primary) != 0, shift = (in->modifiers & mods::kShift) != 0;
@@ -477,10 +479,15 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 state.snapX.clear();
                 state.snapY.clear();
                 if (props.snapItems) {
+                    std::vector<std::uint32_t> along;
+                    for (const std::uint32_t i : items) model->carried(i, along);
+                    std::sort(along.begin(), along.end());
                     state.scratch.clear();
                     index().boxes.query(t.to_canvas(Rect{0.0f, 0.0f, size.x, size.y}), state.scratch);
                     for (const std::uint32_t i : state.scratch) {
-                        if (std::binary_search(items.begin(), items.end(), i)) continue;
+                        if (std::binary_search(items.begin(), items.end(), i) ||
+                            std::binary_search(along.begin(), along.end(), i))
+                            continue;
                         const CanvasRect& r = index().rects[i];
                         for (const double x : {r.x, r.center().x, r.right()}) state.snapX.push_back(x);
                         for (const double y : {r.y, r.center().y, r.bottom()}) state.snapY.push_back(y);
@@ -510,6 +517,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         props.tool->drag(t.to_canvas(at), ended, cancelled);
         if (ended || cancelled) state.gesture = Gesture::None;
         refresh();
+        t = canvas_transform(view, size, scale, yUp);
     } else if (state.gesture == Gesture::Move) {
         if (going && !response.dragCancelled) {
             const CanvasPoint now = t.to_canvas(dragged);
@@ -632,7 +640,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     stamp.add(view.x).add(view.y).add(view.zoomX).add(view.zoomY);
     stamp.add(double(size.x)).add(double(size.y)).theme(ui.theme(), scale);
     stamp.add(std::uint64_t((props.grid ? 1 : 0) | (props.rulers ? 2 : 0) | (yUp ? 4 : 0) | (enabled ? 8 : 0)));
-    stamp.add(props.gridUnit).add(props.drawRevision);
+    stamp.add(props.gridUnit).add(props.drawRevision).add(props.tool ? props.tool->drawn() : std::uint64_t(0));
     for (const std::uint32_t i : state.visible) {
         const CanvasItemState s = item_state(i);
         stamp.add(std::uint64_t((s.selected ? 1 : 0) | (s.hot ? 2 : 0) | (s.cursor ? 4 : 0) | (s.moving ? 8 : 0)));
@@ -681,7 +689,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     // ---- The node -------------------------------------------------------------------------------------------------
     NodeDesc desc = canvasui::canvas_node("canvas", props.name, props.layout, props.enabled, props.reason,
                                           props.tooltip, props.shown);
-    desc.input.escape = !selection.keys.empty() && response.focused;
+    desc.input.escape = response.focused && (!selection.keys.empty() || (props.tool && props.tool->wants_escape()));
     desc.canvas = state.picture;
     if (!model || model->count() == 0) {
         desc.text = props.placeholder;

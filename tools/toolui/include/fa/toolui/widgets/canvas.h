@@ -201,6 +201,8 @@ public:
     virtual bool movable(std::size_t) const { return true; }
     // Whether a selection box over `area` takes it. As shipped: they overlap.
     virtual bool boxed(std::size_t i, const CanvasRect& area) const;
+    // Appends the items that go wherever this one is moved (what a frame holds): a move does not snap to them.
+    virtual void carried(std::size_t, std::vector<std::uint32_t>&) const {}
     // Named places inside an item (the sockets of a graph node): the registry lists them under it.
     virtual std::size_t part_count(std::size_t) const { return 0; }
     virtual CanvasPart part(std::size_t, std::size_t) const { return {}; }
@@ -249,6 +251,10 @@ public:
     virtual void drag(CanvasPoint at, bool ended, bool cancelled) = 0;
     // A key; true: it is the tool's.
     virtual bool key(const FieldInput&) { return false; }
+    // Whether Escape is the tool's now, though nothing is selected.
+    virtual bool wants_escape() const { return false; }
+    // Another value whenever what the underlay, the overlay or the items draw of the tool's state is another.
+    virtual std::uint64_t drawn() const { return 0; }
 };
 
 struct CanvasViewProps {
