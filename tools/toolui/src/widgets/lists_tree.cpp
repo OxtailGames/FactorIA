@@ -49,7 +49,7 @@ struct TreeRow {
 };
 
 // Every node in the order of the tree, each once: a key met again (a loop in the model) is left out. It can stop after
-// any node and go on later, while the model stays as it is.
+// any node and go on later; of a model that changed since, after recount().
 class TreeWalk {
 public:
     explicit TreeWalk(const TreeModel& model) : model_(&model) { push({}, 0, kMaxTreeRows); }
@@ -74,6 +74,14 @@ public:
             if (!slice.more()) return false;
         }
         return true;
+    }
+
+    // The model changed: the nodes that left it are not asked about, and what is walked may lack some of the new ones.
+    void recount() {
+        for (Frame& frame : stack_)
+            frame.count = !frame.of.empty() && !model_->parent(frame.of)
+                              ? 0
+                              : std::min(model_->child_count(frame.of), kMaxTreeRows);
     }
 
 private:
@@ -102,7 +110,6 @@ public:
     std::vector<Row> rows;
     Index index;
     std::uint64_t built = 0;
-    int restarted = 0;  // times in a row the tree changed while its list was being made
 
     std::size_t count() const override { return rows.size(); }
     std::string key(std::size_t i) const override { return rows[i].key; }
@@ -126,7 +133,7 @@ public:
     }
 
     bool building() const { return job_ != nullptr; }
-    bool shows_old() const { return job_ && !job_->first; }
+    bool shows_old() const { return job_ && (!job_->first || job_->stale); }
 
     // Starts the list again. `another`: what there is now is of another model and is not shown meanwhile.
     void start(const OpenKeys& open, bool startOpen, const std::string& filter, bool another) {
@@ -148,6 +155,13 @@ public:
         }
     }
 
+    // The model, or what is open, changed while the list is being made: that goes on, or one that keeps changing would
+    // never be read. The next one starts when this is shown.
+    void model_changed() {
+        job_->walk.recount();
+        job_->stale = true;
+    }
+
     // Goes on with the list. True: the rows shown changed.
     bool step(Slice& slice) {
         if (!job_) return false;
@@ -164,8 +178,8 @@ public:
             rows.swap(job.rows);
             index.swap(job.index);
         }
-        job_.reset();
-        restarted = 0;
+        if (const std::unique_ptr<Job> was = std::move(job_); was->stale)
+            start(*was->open, was->startOpen, was->filter, false);
         ++built;
         return true;
     }
@@ -176,6 +190,7 @@ private:
         TreeWalk walk;
         const OpenKeys* open = nullptr;
         bool startOpen = false, first = false, walked = false;
+        bool stale = false;  // the model changed meanwhile
         std::string filter;
         std::vector<Row> rows;  // the new list, while the old one is shown
         Index index;
@@ -262,16 +277,15 @@ public:
     bool rebuild() {
         const std::uint64_t revision = props_.model ? props_.model->revision() : 0;
         const std::uint64_t was = tree_.rows.built;
-        const bool source = tree_.built && tree_.rows.model == props_.model && tree_.modelRevision == revision &&
-                            tree_.open == &open_ && tree_.openRevision == open_.revision() &&
-                            tree_.startOpen == props_.startOpen;
-        bool whole = false;
-        if (!source || tree_.filter != props_.filter) {
+        const bool same = tree_.built && tree_.rows.model == props_.model && tree_.open == &open_ &&
+                          tree_.startOpen == props_.startOpen && tree_.filter == props_.filter;
+        const bool changed = tree_.modelRevision != revision || tree_.openRevision != open_.revision();
+        if (same && changed && tree_.rows.building()) {
+            tree_.modelRevision = revision;
+            tree_.openRevision = open_.revision();
+            tree_.rows.model_changed();
+        } else if (!same || changed) {
             const bool another = !tree_.built || tree_.rows.model != props_.model;
-            // A tree that keeps changing while its list is being made is read at once, or it would never be done. A
-            // filter that changes is the user typing: the walk starts again and keeps its pace.
-            whole = !another && !source && tree_.rows.building() && ++tree_.rows.restarted > kRestarts;
-            if (another) tree_.rows.restarted = 0;
             tree_.rows.model = props_.model;
             tree_.modelRevision = revision;
             tree_.open = &open_;
@@ -281,9 +295,9 @@ public:
             tree_.built = true;
             tree_.rows.start(open_, props_.startOpen, props_.filter, another);
         }
-        if (tree_.rows.building() && (whole || !stepped_)) {  // one part of a long walk in each build
+        if (tree_.rows.building() && !stepped_) {  // one part of a long walk in each build
             stepped_ = true;
-            Slice slice = whole ? Slice::whole() : Slice(kSyncNodes);
+            Slice slice(kSyncNodes);
             tree_.rows.step(slice);
         }
         return tree_.rows.built != was;

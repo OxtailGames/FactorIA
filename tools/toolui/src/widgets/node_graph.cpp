@@ -1056,8 +1056,8 @@ GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& 
                 std::vector<std::uint32_t> inside;
                 canvas.carried(*g, inside);
                 for (const std::uint32_t item : inside) {
-                    const auto n = std::uint32_t(item - graph.groups.size());
-                    if (graph.nodes[n].movable) take(n);
+                    const auto held = std::uint32_t(item - graph.groups.size());
+                    if (graph.nodes[held].movable) take(held);
                 }
             }
         }

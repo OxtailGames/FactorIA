@@ -252,11 +252,17 @@ std::optional<std::size_t> View::find_row(std::string_view key) const {
     return std::nullopt;
 }
 
-std::vector<std::string> View::selected_in_order() const {
+const KeySet::Rows* View::range_shown() const {
     const KeySet& keys = selection_->keys;
-    if (model_ && keys.whole() && keys.rows()->model == model_ && keys.rows()->revision == model_->revision() &&
-        keys.rows()->count == count_)
-        return keys.rows()->keys;  // already in the order shown
+    const KeySet::Rows* rows = keys.whole() ? keys.rows() : nullptr;
+    return rows && rows->model == model_ && !rows->life.expired() && rows->revision == model_->revision() &&
+                   rows->count == count_
+               ? rows
+               : nullptr;
+}
+
+std::vector<std::string> View::selected_in_order() const {
+    if (const KeySet::Rows* rows = range_shown()) return rows->keys;  // already in the order shown
     std::vector<std::pair<std::size_t, const std::string*>> at;
     if (model_) {
         at.reserve(selection_->keys.size());
@@ -290,6 +296,7 @@ void View::select_range(std::size_t from, std::size_t to, bool add) {
     } else {
         auto rows = std::make_shared<KeySet::Rows>();
         rows->model = model_;
+        rows->life = model_->watch();
         rows->revision = model_->revision();
         rows->count = count_;
         rows->first = first;
@@ -466,8 +473,7 @@ void View::type_to_find(const std::string& text) {
 }
 
 void View::seek_more() {
-    if (mem_.seek.empty() || sought_) return;
-    sought_ = true;
+    if (mem_.seek.empty() || soughtNow_ >= kFindRows) return;
     if (!model_ || count_ == 0 || selection_->cursor != mem_.seekCursor) {  // the user went elsewhere
         mem_.seek.clear();
         return;
@@ -476,7 +482,7 @@ void View::seek_more() {
         mem_.seekStamp = now;
         mem_.sought = 0;
     }
-    for (std::size_t n = 0; n < kFindRows && mem_.sought < count_; ++n, ++mem_.sought) {
+    for (; soughtNow_ < kFindRows && mem_.sought < count_; ++soughtNow_, ++mem_.sought) {
         const std::size_t i = (mem_.seekFrom + mem_.sought) % count_;
         if (starts_with(model_->text(i), mem_.seek)) {
             mem_.seek.clear();
@@ -700,12 +706,10 @@ RowInfo View::row_desc(std::size_t row, NodeDesc& desc) const {
     info.row = row;
     info.key = model_->key(row);
     info.text = model_->text(row);
-    // A row of the range held is selected without looking its key up.
-    const KeySet& keys = selection_->keys;
-    const KeySet::Rows* range = keys.whole() ? keys.rows() : nullptr;
-    info.selected = (range && range->model == model_ && range->revision == model_->revision() &&
-                     range->count == count_ && row >= range->first && row - range->first < range->keys.size()) ||
-                    keys.contains(info.key);
+    // With a range of these rows held, its place says it: looking a key up would make the index of all of them.
+    const KeySet::Rows* range = range_shown();
+    info.selected =
+        range ? row >= range->first && row - range->first < range->keys.size() : selection_->keys.contains(info.key);
     info.cursor = info.key == selection_->cursor && cursor_index() == row;  // one of those with the key
     desc.kind = "row";
     desc.role = spec_.rowRole;
@@ -1023,14 +1027,21 @@ void View::run() {
     seek_more();
     if (refresh()) measure();
     if (!mem_.renaming.empty() && (!model_ || !model_->index_of(mem_.renaming))) cancel_rename();  // its row went away
-    if (std::optional<std::string> asked = ui_.take_reveal(id_)) mem_.reveal = std::move(asked);
+    if (std::optional<std::string> asked = ui_.take_reveal(id_)) {
+        mem_.reveal = std::move(asked);
+        mem_.revealed = false;
+    }
     if (mem_.reveal && measured_) {
         const std::optional<std::size_t> i = find_row(*mem_.reveal);
-        if (i || settled()) mem_.reveal.reset();
-        if (i) {
+        // Rows whose order is still being made move when it is done: the row is shown again then, unless the user
+        // scrolled meanwhile.
+        const bool left = mem_.revealed && scrolled_;
+        if (i && !left) {
             show(*i);
             scrolled_ = true;  // asked for: a rename does not hold the view
         }
+        mem_.revealed = i.has_value();
+        if (left || settled()) mem_.reveal.reset(), mem_.revealed = false;
     }
     clamp();
     start_drag();

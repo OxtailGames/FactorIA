@@ -2526,18 +2526,90 @@ TEST_CASE("table: a large sort takes several builds, and the old order is shown 
     s.settle();
     CHECK(s.shown() == s.model.sorted(true));
 
-    // A model that keeps changing while it is being sorted is sorted at once, or it might never be.
+    // A model that changes in every build is sorted too, still a part in each: the first row ends being one of the
+    // least, and the order is exact once the model rests.
     s.state.descending = false;
     s.stage.frame();
-    CHECK_FALSE(s.settled);
-    for (int i = 0; i < 3; ++i) {
+    const std::string last = s.shown().front();
+    int builds = 0;
+    for (; builds < 100000 && s.shown().front() == last; ++builds) {
         CHECK_FALSE(s.settled);
-        s.model.n -= 1;
+        s.model.n = builds % 3 == 0 ? s.model.n + 2 : s.model.n - 1;
         ++s.model.changes;
         s.stage.frame();
     }
-    CHECK(s.settled);
+    CHECK(builds > 3);
+    CHECK(builds < 100000);
+    s.settle();
+    s.stage.frame();
     CHECK(s.shown() == s.model.sorted(false));
+}
+
+TEST_CASE("table: a row asked for during a long sort is in sight when the sort ends") {
+    Sorting s;
+    s.state.sort = "b";
+    s.stage.frame();
+    REQUIRE_FALSE(s.settled);
+    REQUIRE(registry_scroll_to(s.stage.ui, "test/t/view/rows/20000"));
+    s.stage.frame();
+    CHECK(s.stage.has("t/view/rows/20000"));
+    CHECK_FALSE(s.settled);
+    s.settle();
+    s.stage.frame();
+    s.stage.frame();
+    CHECK(s.stage.has("t/view/rows/20000"));
+}
+
+TEST_CASE("list: a range selected in a model that is gone is not taken for rows of the next one") {
+    const Counted rows;
+    Selection selection;
+    const ListModel* model = &rows;
+    Stage s([&](Ui& ui) { list(ui, "x", {.name = literal_text("L"), .model = model, .selection = &selection}); });
+    s.focus("x");
+    s.press(UiKey::A, s.mod());
+    s.frame();
+    REQUIRE(selection.keys.rows() != nullptr);
+    CHECK(s.at("x/view/rows/k2").selected);
+    // The same address, count and revision, of a model that is no more: only its life tells it.
+    auto held = std::make_shared<KeySet::Rows>();
+    held->model = &rows;
+    held->life = Counted().watch();
+    held->count = rows.count();
+    held->revision = rows.revision();
+    for (std::size_t i = 0; i < 5000; ++i) held->keys.push_back("other" + std::to_string(i));
+    held->keys[1] = "k3";
+    selection.keys = KeySet(std::move(held), {});
+    s.frame();
+    CHECK_FALSE(s.at("x/view/rows/k1").selected);
+    CHECK(s.at("x/view/rows/k3").selected);
+}
+
+TEST_CASE("tree: one that changes in every build is still read a part in each") {
+    Shelved s;
+    s.settle();
+    ++s.model.changes;
+    s.stage.frame();
+    REQUIRE_FALSE(s.settled);
+    // One more file in each folder at every build: its list still ends, and shows some of what is new.
+    int builds = 0;
+    for (; builds < 100000 && !s.shows("d0.1000"); ++builds) {
+        ++s.model.files;
+        ++s.model.changes;
+        s.stage.frame();
+        CHECK_FALSE(s.settled);
+        REQUIRE(registry_scroll_to(s.stage.ui, "test/t/view/rows/d0.999"));
+    }
+    CHECK(builds > 3);
+    CHECK(builds < 100000);
+    // Fewer nodes while it is being read: none that left is asked about.
+    s.model.files = 0;
+    ++s.model.changes;
+    s.stage.frame();
+    s.settle();
+    REQUIRE(registry_scroll_to(s.stage.ui, "test/t/view/rows/d0"));
+    s.stage.frame();
+    CHECK(s.shows("d1"));  // the folders are together now that they are empty
+    CHECK_FALSE(s.shows("d0.0"));
 }
 
 TEST_CASE("list: 100,000 rows are selected without a set of them, and behave as one") {
@@ -2641,7 +2713,7 @@ TEST_CASE("tree: a large one is read over several builds, and the old rows stay 
     s.settle();
     CHECK(s.shows("d0.1"));
 
-    // A tree that keeps changing while its list is being made is read at once.
+    // Folders closed one after another while the list is being made: what was being made goes on, then another is.
     s.open.set("d0", false, true);
     s.stage.frame();
     CHECK_FALSE(s.settled);
@@ -2651,7 +2723,8 @@ TEST_CASE("tree: a large one is read over several builds, and the old rows stay 
         s.open.set("d" + std::to_string(i), false, true);
         s.stage.frame();
     }
-    CHECK(s.settled);
+    CHECK_FALSE(s.settled);
+    s.settle();
     CHECK(s.shows("d2"));
     CHECK_FALSE(s.shows("d0.1"));
     CHECK(s.stage.ui.errors().empty());

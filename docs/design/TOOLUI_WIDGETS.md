@@ -291,6 +291,9 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
   is false meanwhile, and the view asks for the builds itself. The result is the same however it is cut.
   - A **sort** of more than 8,192 rows: the order it had is shown until the new one is whole (the model's order the
     first time), never a half-sorted list.
+  - A model that **changes meanwhile** does not start it again: what was being made is shown, nearly right, and the next
+    order (or list of a tree) starts from the model as it is then. One that never rests is never `settled`, and still
+    costs no more than a part in each build.
   - A **tree** of more than 8,192 open nodes (with a filter, of nodes): the rows it had are shown until the new list
     is whole, less those of nodes that left the model; the first time, its first rows, and more in each build.
   - **Typing** to find a row looks at 20,000 rows a build, and goes on there if more is typed; a click or a key that

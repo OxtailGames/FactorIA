@@ -89,6 +89,8 @@ struct SortJob {
 
     const TableModel* model = nullptr;
     std::size_t rows = 0;
+    std::size_t still = 0;  // of those rows, the ones the model still has; the rest go to the end, never asked about
+    bool stale = false;     // the model changed meanwhile: this order is shown, and then another is made
     std::string by;
     bool down = false;
     std::vector<std::string> keys;
@@ -98,6 +100,7 @@ struct SortJob {
     bool merging = false;
 
     bool less(std::uint32_t a, std::uint32_t b) const {
+        if (a >= still || b >= still) return a < b;
         const int way = model->compare(a, b, by);
         if (way != 0) return down ? way > 0 : way < 0;
         return keys[a] < keys[b];
@@ -107,7 +110,7 @@ struct SortJob {
     bool step(Slice& slice) {
         if (keys.capacity() < rows) keys.reserve(rows);
         while (keys.size() < rows) {
-            keys.push_back(model->key(keys.size()));
+            keys.push_back(keys.size() < still ? model->key(keys.size()) : std::string());
             if (!slice.more()) return false;
         }
         if (order.empty()) {
@@ -155,7 +158,6 @@ public:
     std::uint64_t source = 0, revisions = 0;
     std::size_t rows = 0;
     std::unique_ptr<SortJob> job;  // the order of `sort`, while it is being made
-    int restarted = 0;             // times in a row the model changed under it
 
     std::size_t at(std::size_t i) const { return i < from.size() ? from[i] : i; }
     std::size_t count() const override { return rows; }
@@ -179,16 +181,14 @@ public:
         const std::size_t n = of ? of->count() : 0;
         const bool same = built && model == of && source == revision && rows == n;
         if (same && sort == by && descending == down) return false;
-        // A model that keeps changing while its order is being made is sorted at once, or it would never be done.
-        const bool under = job && !same && model == of && ++restarted > kRestarts;
         const bool another = model != of;
+        const bool resort = sort != by || descending != down;
         model = of;
         source = revision;
         rows = n;
         sort = by;
         descending = down;
         built = true;
-        job.reset();
         const bool sorted = !by.empty() && n >= 2 && n <= kMaxSorted;
         bool moved = !same;
         if (!sorted || another) {
@@ -202,13 +202,16 @@ public:
             for (std::size_t i = from.size(); i < n; ++i) from.push_back(static_cast<std::uint32_t>(i));
             back();
         }
-        if (sorted) {
-            job = std::make_unique<SortJob>();
-            job->model = of;
-            job->rows = n;
-            job->by = by;
-            job->down = down;
-            if (n <= kSyncRows || under) {
+        if (!sorted) {
+            job.reset();
+        } else if (job && !another && !resort && n > kSyncRows) {
+            // The model changed while its order is being made: that goes on, or one that keeps changing would never be
+            // sorted. What comes out is nearly right, and the next one starts from the model as it is then.
+            job->still = std::min(job->still, n);
+            job->stale = true;
+        } else {
+            begin();
+            if (n <= kSyncRows) {
                 Slice all = Slice::whole();
                 moved = step(all) || moved;
             }
@@ -221,17 +224,32 @@ public:
     bool step(Slice& slice) {
         if (!job || !job->step(slice)) return false;
         from = std::move(job->order);
+        if (job->stale) {
+            const auto still = static_cast<std::uint32_t>(job->still);
+            from.erase(std::remove_if(from.begin(), from.end(), [still](std::uint32_t i) { return i >= still; }),
+                       from.end());
+            for (std::size_t i = still; i < rows; ++i) from.push_back(static_cast<std::uint32_t>(i));
+        }
         back();
         resorted = resorted || (!shownSort.empty() || rows > kSyncRows ? shownSort != job->by : true);
         resorted = resorted || shownDescending != job->down;
         shownSort = job->by;
         shownDescending = job->down;
-        job.reset();
-        restarted = 0;
+        if (job->stale)
+            begin();
+        else
+            job.reset();
         return true;
     }
 
 private:
+    void begin() {
+        job = std::make_unique<SortJob>();
+        job->model = model;
+        job->rows = job->still = rows;
+        job->by = sort;
+        job->down = descending;
+    }
     void back() {
         to.resize(from.size());
         for (std::size_t i = 0; i < from.size(); ++i) to[from[i]] = static_cast<std::uint32_t>(i);

@@ -115,7 +115,8 @@ public:
     // A range of rows. Shared between copies and never changed once a set holds it.
     struct Rows {
         std::vector<std::string> keys;
-        const void* model = nullptr;  // with the next three: which rows of which model they are
+        const void* model = nullptr;  // with the next four: which rows of which model they are
+        std::weak_ptr<const void> life;
         std::size_t count = 0, first = 0;
         std::uint64_t revision = 0;
         mutable std::unordered_set<std::string_view> index;  // made the first time a key is looked for

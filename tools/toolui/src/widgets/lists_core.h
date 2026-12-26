@@ -25,7 +25,6 @@ inline constexpr std::size_t kManyRows = 4096;    // a range of this many is hel
 inline constexpr std::size_t kSyncRows = 8192;    // sorted at once; more are sorted a part per build
 inline constexpr std::size_t kSyncNodes = 8192;   // of a tree, read in a build whatever the clock says
 inline constexpr std::size_t kFindRows = 20000;   // looked at in a build for the row that was typed
-inline constexpr int kRestarts = 2;               // of a sort or a walk whose model changes: then at once
 inline constexpr std::chrono::microseconds kSliceTime{1500};  // of a slow operation, in a build
 inline constexpr std::size_t kMaxSuggested = 1000;            // rows a "did you mean" is looked for in
 inline constexpr double kFindSeconds = 1.0;                   // after this long, typing starts a new search
@@ -105,7 +104,8 @@ struct ViewState {
     double scrollAt = -1.0;  // the last step of the scroll of a drag at an edge
     std::string hover;       // the node a drag rests on
     double hoverSince = 0.0;
-    std::optional<std::string> reveal;  // waits until the view has a size
+    std::optional<std::string> reveal;  // waits until the view has a size and its rows their order
+    bool revealed = false;              // the row of `reveal` was shown, and the order is still being made
 };
 
 struct ViewSpec {
@@ -187,6 +187,7 @@ protected:
     std::size_t line_at(double y) const;
     std::optional<std::size_t> cursor_index() const;
     // Where the row of `key` is: `last` when it is still there (two rows may have one key), else what the model finds.
+    const KeySet::Rows* range_shown() const;  // the range selected, when it is of the rows as they are now
     std::optional<std::size_t> position_of(std::string_view key, std::size_t last) const;
     std::optional<std::size_t> find_row(std::string_view key) const;  // by key, or by the key of its node
     std::vector<std::string> selected_in_order() const;
@@ -243,8 +244,8 @@ private:
     Selection* selection_;
     std::size_t count_ = 0, lines_ = 0, cols_ = 1;
     bool mixed_ = false, fieldSeen_ = false;
-    bool scrolled_ = false;  // the user moved the rows in this build
-    bool sought_ = false;    // this build has looked for the typed row
+    bool scrolled_ = false;      // the user moved the rows in this build
+    std::size_t soughtNow_ = 0;  // rows this build has looked at for the typed one
     bool capped_ = false, partial_ = false;
     float lineGap_ = 0.0f;
     Stamp stamp_;  // of the last measure
