@@ -1,6 +1,7 @@
 // Where a saved tool window is opened again (tool_window.h). The windows themselves are of each system.
 #include <doctest.h>
 
+#include <limits>
 #include <vector>
 
 #include "fa/platform/tool_window.h"
@@ -69,6 +70,27 @@ TEST_CASE("a saved size follows the units of the monitor it lands on and never o
     CHECK(empty.width > 0);
     CHECK(empty.height > 0);
     CHECK(inside(empty, one[0].work));
+}
+
+TEST_CASE("a saved size no device could draw is cut down, also when its title bar can be held") {
+    const std::vector<fa::ToolMonitor> two = {screen("Left", {0, 0, 1920, 1080}, 1.0f, true),
+                                              screen("Right", {1920, 0, 2560, 1440})};
+    const fa::DesktopRect huge{100, 100, 1 << 24, 1 << 24};
+    const fa::DesktopRect cut = fa::tool_window_place(huge, "Left", 1.0f, two);
+    CHECK(cut.x == 100);
+    CHECK(cut.width == 4480);
+    CHECK(cut.height == 1370);  // of the two work areas
+    // A desktop of monitors wider than any surface.
+    const std::vector<fa::ToolMonitor> wall = {screen("A", {0, 0, 20000, 30000}, 1.0f, true)};
+    const fa::DesktopRect most = fa::tool_window_place(huge, "A", 1.0f, wall);
+    CHECK(most.width == 16384);
+    CHECK(most.height == 16384);
+    for (const float units : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -2.0f}) {
+        const fa::DesktopRect back = fa::tool_window_place({9000, 9000, -500, -1}, "Left", units, two);
+        CHECK(inside(back, two[0].work));
+        CHECK(back.width > 0);
+        CHECK(back.height > 0);
+    }
 }
 
 TEST_CASE("without monitors a saved window is left as it is") {

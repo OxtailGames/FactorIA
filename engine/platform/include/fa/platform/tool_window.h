@@ -140,7 +140,8 @@ std::unique_ptr<ToolWindowSystem> make_tool_window_system(std::string* why = nul
 // Where a window saved earlier is opened on the monitors there are now. `saved` is its content rect and `savedUnits` the
 // desktop units per logical unit it was saved with. It stays where it was while enough of its title bar is on some
 // monitor to be taken hold of; else it goes, no larger than the work area, to the middle of the monitor of the same name,
-// or of the primary one. Without monitors `saved` comes back.
+// or of the primary one. Its size is never larger than all the work areas together nor than 16,384 pixels, whatever
+// `saved` says. Without monitors `saved` comes back.
 DesktopRect tool_window_place(const DesktopRect& saved, std::string_view monitor, float savedUnits,
                               std::span<const ToolMonitor> monitors);
 
