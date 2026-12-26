@@ -536,3 +536,87 @@ TEST_CASE("search: a press on a heading leaves the keyboard in the field, and lo
     REQUIRE(stage.has("find.results"));
     CHECK_FALSE(stage.ui.errors().empty());
 }
+
+TEST_CASE("search: a list of its own marks what is open, and closes it from the mark or with the keys") {
+    std::vector<SearchEntry> entries(2);
+    entries[0].key = "console";
+    entries[0].name = literal_text("Console");
+    entries[0].marked = entries[0].closable = true;
+    entries[1].key = "files";
+    entries[1].name = literal_text("Files");
+    std::string chosen, closed;
+    Stage stage([&](Ui& ui) {
+        SearchBoxProps props;
+        props.name = literal_text("Find a panel");
+        props.entries = entries;
+        props.inlineResults = true;
+        const SearchBoxResult r = search_box(ui, "find", props);
+        if (!r.chosen.empty()) chosen = r.chosen;
+        if (!r.closed.empty()) closed = r.closed;
+    });
+    stage.frame();
+    // The rows are there before anything is typed.
+    REQUIRE(stage.has("find.results/rows/o:console"));
+    CHECK(stage.has("find.results/rows/o:console/mark"));
+    CHECK_FALSE(stage.has("find.results/rows/o:files/mark"));
+    stage.click_on("find.results/rows/o:console/mark");
+    stage.frame();
+    CHECK(closed == "console");
+    CHECK(chosen.empty());
+
+    closed.clear();
+    stage.focus("find");
+    stage.press(UiKey::W, stage.mod());
+    stage.frame();
+    CHECK(closed == "console");
+    stage.press(UiKey::Enter);
+    stage.frame();
+    CHECK(chosen == "console");
+    CHECK(stage.ui.errors().empty());
+}
+
+TEST_CASE("search: an answer that comes ranked is shown as given, a row that is off can be chosen, and it empties") {
+    std::vector<SearchEntry> entries(2);
+    entries[0].key = "b";
+    entries[0].name = literal_text("Zulu");
+    entries[0].enabled = false;
+    entries[0].reason = literal_text("Not now");
+    entries[1].key = "a";
+    entries[1].name = literal_text("Alpha");
+    std::string chosen, query;
+    std::uint64_t reset = 0;
+    Stage stage([&](Ui& ui) {
+        SearchBoxProps props;
+        props.name = literal_text("Find");
+        props.entries = entries;
+        props.ranked = true;
+        props.choosesDisabled = true;
+        props.reset = reset;
+        const SearchBoxResult r = search_box(ui, "find", props);
+        query = r.query;
+        if (!r.chosen.empty()) chosen = r.chosen;
+    });
+    stage.focus("find");
+    stage.press(UiKey::Down);
+    stage.frame();
+    CHECK_FALSE(stage.has("find.results"));  // nothing typed, nothing asked
+    stage.type("qq");                        // no name has it: the host is the one who ranks
+    stage.frame();
+    REQUIRE(stage.has("find.results/rows/o:b"));
+    CHECK(stage.at("find.results/rows/o:b").rect.y < stage.at("find.results/rows/o:a").rect.y);
+    stage.press(UiKey::Enter);
+    stage.frame();
+    CHECK(chosen == "b");
+
+    stage.type("rr");
+    stage.frame();
+    REQUIRE(stage.has("find.results"));
+    stage.ui.set_focus("");
+    ++reset;
+    stage.frame();
+    stage.frame();
+    CHECK_FALSE(stage.has("find.results"));
+    CHECK(query.empty());
+    CHECK(stage.at("find").value == Json(""));
+    CHECK(stage.ui.errors().empty());
+}
