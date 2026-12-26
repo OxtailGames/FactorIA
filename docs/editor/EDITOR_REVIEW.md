@@ -2,13 +2,13 @@ Part of [EDITOR.md](../EDITOR.md): The audio and profiler views, the level gener
 
 # Editor: review
 
-## View > Audio
+## Panels > Audio
 The Audio panel shows `audio.log`: sequence number, frame, clip path, bus, volume, the entity that played it (`source`) and whether the
 clip loaded. While the game runs it asks only for plays newer than the last one it saw (`after`). **Filter by path**, **Failed only**
 and **Clear** keep it readable; a clip that failed to load (`ok: false`) is highlighted in red, because a wrong path is silent in the
 game itself.
 
-## View > Profiler
+## Panels > Profiler
 While the game plays (Play), the Profiler panel shows a graph of the last frames, the milliseconds each engine system takes
 (physics, scriptsUpdate, render...), a table of script behaviour classes sorted by milliseconds per frame (with the script
 path and calls per frame), the GPU time, and memory (process, JavaScript heap, textures, audio, entities). An orange line
@@ -30,7 +30,7 @@ costs. A click on an entity selects it in the Hierarchy. Rates are the average o
 second from `net.info` and `net.stats`. Without a session it says so ([../MULTIPLAYER.md](../MULTIPLAYER.md#finding-out-what-goes-wrong)).
 
 ## Level generator
-View > Level generator makes a new level from a small one you drew (the command `tilemap.generate`, AI_GUIDE.md section 9.8) and
+Panels > Level generator makes a new level from a small one you drew (the command `tilemap.generate`, AI_GUIDE.md section 9.8) and
 shows it as a plan of coloured cells, one colour per tile (brighter for the tiles the sample marks as solid, a yellow dot where
 a prefab such as a coin or an enemy would be placed; hover a cell for its glyph and tile). Nothing in the scene changes until
 you keep a level.
@@ -74,7 +74,7 @@ model (`tools/editor/src/level_gen_model.*`) against a headless engine.
 
 ## Review window
 
-View > Review shows the review sheets of the project (`.factoria/review/`): N candidates (pictures, scenes, prefabs, levels, vector
+AI > Review... shows the review sheets of the project (`.factoria/review/`): N candidates (pictures, scenes, prefabs, levels, vector
 art, effects) drawn as ONE picture with numbered thumbnails by `review.sheet` (AI_GUIDE.md section 9.32), answered with one number.
 The AI makes them when you have to choose; the editor offers each new one (from `review.sheet`, or a sheet of candidates from
 `assets.generate_image` with a `count`) in a toast with an **Open in Review** button and never takes the focus away from what you are
@@ -118,7 +118,7 @@ view's own pictures a few frames after); a picture larger than 8192 x 8192 pixel
 (PNG, JPG, BMP, TGA...), and a picture file other than a PNG over 32 MB is not read.
 
 **Autotest.** Section R4 of `fa_editor_autotest` makes a sheet of four pictures through the queued command path (the toast appears and
-the window does not open by itself), opens it from the toast and from View > Review, selects with 3 and the arrows, compares 1 and 2,
+the window does not open by itself), opens it from the toast and from AI > Review..., selects with 3 and the arrows, compares 1 and 2,
 picks with Enter and the confirmation in a child `factoria` (the manifest records number 3, the other three files are in the drop folder), checks History
 and opens the answered sheet read-only, then makes a Sheet of seeds from the Level generator in a child `factoria` and picks one,
 which sets that seed. Last, `assets.generate_image` with `count` 2 and the offline `fake` provider makes a sheet of candidates for a

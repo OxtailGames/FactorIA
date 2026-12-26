@@ -1,4 +1,4 @@
-// The World Map panel (View > World Map; docs/BIG_WORLDS_WORLDMAP.md "The World Map panel"): paint the elevation, the rainfall and a
+// The World Map panel (Panels > World Map; docs/BIG_WORLDS_WORLDMAP.md "The World Map panel"): paint the elevation, the rainfall and a
 // hand-sculpt layer of a `*.worldmap.json` with a brush, in a 2D view of the map or on the 3D terrain in the viewport, and watch the
 // terrain follow (a stroke rebuilds only the tiles it touched). The data is world_map_model.h (the painted grids, the strokes, the history, the files) and the work is
 // world_map_job.h (the terrain rebuild on a worker thread, the whole-map overlays); this file is the user interface and the glue to the

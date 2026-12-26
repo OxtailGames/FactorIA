@@ -11,7 +11,7 @@ is "off" or "as before".
 | [Streaming](BIG_WORLDS_STREAMING.md#streaming-m753) | M75.3 | cells loaded and unloaded around `StreamingAnchor`s; cells that are not loaded draw their HLOD proxy (`StreamedWorld.hlodDistance`, `world.bake_cell_hlods`, [HLOD proxies](BIG_WORLDS_STREAMING.md#hlod-proxies)) |
 | [Floating origin](BIG_WORLDS_STREAMING.md#floating-origin) | M75.4 | positions stay exact far from the origin (works: the world, physics, audio and the renderer follow a rebase) |
 | [Terrain](BIG_WORLDS_TERRAIN.md#terrain-m755) | M75.5 | heightmap terrain: drawn with a GPU level of detail and collision; the `terrain.*` commands sculpt, paint, cut holes and generate it, up to 8 layers blended by splat maps and holes |
-| [Foliage](BIG_WORLDS_TERRAIN.md#foliage) | M75.6 | instanced vegetation and rocks: drawn from an instances file with chunk culling, fade, LOD, wind and thinning; `foliage.scatter`, `foliage.paint` and `foliage.clear` fill it (the editor's foliage brush: View > Foliage tool, [Editing foliage in the editor](BIG_WORLDS_TERRAIN.md#editing-foliage-in-the-editor)) |
+| [Foliage](BIG_WORLDS_TERRAIN.md#foliage) | M75.6 | instanced vegetation and rocks: drawn from an instances file with chunk culling, fade, LOD, wind and thinning; `foliage.scatter`, `foliage.paint` and `foliage.clear` fill it (the editor's foliage brush: Panels > Foliage tool, [Editing foliage in the editor](BIG_WORLDS_TERRAIN.md#editing-foliage-in-the-editor)) |
 
 `renderer.supports` (the `render.supports` command) lists a row per renderer feature: `impostors`, `occlusionCpu`, `occlusionPortals`, `terrain` and
 `foliage` are `true` on every backend and `occlusionGpu` where the GPU has compute shaders (D3D11, Metal, OpenGL 4.3). Ask

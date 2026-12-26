@@ -61,12 +61,10 @@ void Editor::at_section_T(AtScript& at) {
 
 void Editor::at_section_A(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ----------------------------------------------------------------------------------- A. Audio panel (View menu)
-    click("menu:view");
-    step(3, [] {});
-    click("menu:audio");
+    // ----------------------------------------------------------------------------------- A. Audio panel (Panels button)
+    open_panel_by_name("Audio");
     step(4, [this] {
-        at_check(showAudio_, "View > Audio shows the Audio panel");
+        at_check(showAudio_, "Panels > Audio shows the Audio panel");
         pendingFocus_ = "Audio";
         play();
     });
@@ -123,8 +121,8 @@ void Editor::at_section_A(AtScript& at) {
 
 void Editor::at_section_A2(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ----------------------------------------------------------------------------------- A2. Profiler panel (View menu)
-    // A behaviour on the player, then View > Profiler while the game plays: its class must show up as a row with time and calls.
+    // ----------------------------------------------------------------------------------- A2. Profiler panel (Panels button)
+    // A behaviour on the player, then Panels > Profiler while the game plays: its class must show up as a row with time and calls.
     step(2, [this, project_file] {
         write_file(project_file("scripts/autotest_spinner.js"),
                    "import { Behaviour } from \"factoria\";\n"
@@ -135,11 +133,9 @@ void Editor::at_section_A2(AtScript& at) {
             "scene.set_component "
             "{\"id\":\"player\",\"component\":\"Script\",\"fields\":{\"path\":\"scripts/autotest_spinner.js\"}}");
     });
-    click("menu:view");
-    step(3, [] {});
-    click("menu:profiler");
+    open_panel_by_name("Profiler");
     step(4, [this] {
-        at_check(showProfiler_, "View > Profiler shows the Profiler panel");
+        at_check(showProfiler_, "Panels > Profiler shows the Profiler panel");
         pendingFocus_ = "Profiler";
         play();
     });

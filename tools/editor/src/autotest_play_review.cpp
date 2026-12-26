@@ -45,7 +45,7 @@ namespace stdfs = std::filesystem;
 void Editor::at_section_R3(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ----------------------------------------------------------------------------------------- R3. Level generator
-    // View > Level generator (docs/EDITOR.md, "Level generator"): a drawn level is the sample, Generate makes a level, Next / Previous seed
+    // Panels > Level generator (docs/EDITOR.md, "Level generator"): a drawn level is the sample, Generate makes a level, Next / Previous seed
     // walk the seeds (the same seed gives the same rows again), Keep builds the preview in the open scene as ONE undo step, Save writes a
     // level file. Every wait is a state, not a number of frames.
     {
@@ -78,11 +78,9 @@ void Editor::at_section_R3(AtScript& at) {
                              "\"....#.......\",\"............\"],\"legend\":{\"#\":0},\"entity\":\"at_sample\","
                              "\"tilemap\":{\"tileSize\":[16,16],\"solidTiles\":[0]}}");
         });
-        click("menu:view");
-        step(3, [] {});
-        click("menu:levelgen");
+        open_panel_by_name("Level generator");
         step(4, [this] {
-            at_check(showLevelGen_, "View > Level generator shows the Level generator window");
+            at_check(showLevelGen_, "Panels > Level generator shows the Level generator window");
             pendingFocus_ = "Level generator";
             levelGenKeepName_ = "at_generated";
             levelGenSavePath_ = "levels/at-generated.json";
@@ -853,7 +851,7 @@ void Editor::at_section_S3(AtScript& at) {
 
 void Editor::at_section_R4(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // View > Review (docs/EDITOR.md, "Review window"): a sheet of four pictures made by a command (the way the AI makes one) is offered
+    // AI > Review... (docs/EDITOR.md, "Review window"): a sheet of four pictures made by a command (the way the AI makes one) is offered
     // in a toast without taking the focus; its button opens the window on that sheet. The digit 3 selects number 3, the arrows move,
     // Compare shows 1 and 2 side by side, Enter and the confirmation pick it through review.pick (the other three files move to the
     // drop folder), History shows the pick, and the Level generator's "Sheet of seeds" makes a sheet of its seeds in a child factoria
@@ -942,12 +940,12 @@ void Editor::at_section_R4(AtScript& at) {
             at_check(review_.rows.size() == 1 && review_.rows[0].picked == 0,
                      "...as the one sheet waiting for an answer");
         });
-        // View > Review closes and opens it again on the same sheet.
-        click("menu:view");
+        // AI > Review... closes and opens it again on the same sheet.
+        click("menu:ai");
         step(3, [] {});
         click("menu:review");
-        step(3, [this] { at_check(!review_.show, "View > Review closes the window"); });
-        click("menu:view");
+        step(3, [this] { at_check(!review_.show, "AI > Review... closes the window"); });
+        click("menu:ai");
         step(3, [] {});
         click("menu:review");
         wait_for(sheet_ready);

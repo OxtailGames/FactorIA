@@ -1,4 +1,4 @@
-// Audio panel (View > Audio): the live play log of the engine (command audio.log). Every audio.play / audio.music from scripts,
+// Audio panel (Panels > Audio): the live play log of the engine (command audio.log). Every audio.play / audio.music from scripts,
 // AudioSource component and scene music shows up with the frame it was requested on, the clip, bus, volume and the entity that
 // started it. A clip that failed to load (ok: false) is highlighted: a typo in a path is silent in the game but loud here.
 // While the game runs the panel asks only for plays newer than the last one it saw (`after`).

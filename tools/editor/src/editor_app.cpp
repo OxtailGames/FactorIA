@@ -1791,7 +1791,7 @@ void Editor::on_frame(double dt) {
         } else if (slicing) {
             // a sliced game.step/project.test owns the simulation: extra frames would change its result
         } else {
-            // The viewport's debug view (View > Viewport view) holds for this frame only: a capture outside it is the lit picture.
+            // The viewport's debug view (View button > Viewport view) holds for this frame only: a capture outside it is the lit picture.
             const ViewportViewScope viewScope(engine_->renderer(),
                                               viewport_view_effective(viewportView_, play_ == PlayState::Edit));
             // The layers the Tilemap tool hides (its eye toggle): this frame's viewport only, never Play or a capture.

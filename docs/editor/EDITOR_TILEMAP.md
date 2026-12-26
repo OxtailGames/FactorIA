@@ -4,7 +4,7 @@ Part of [EDITOR.md](../EDITOR.md): The Tilemap tool: painting the tiles and the 
 
 ## Tilemap tool
 
-View > Tilemap tool opens a panel (a tab next to Inspector). While a mode is on, the camera is 2D (orthographic) and an entity with a
+Panels > Tilemap tool opens a panel (a tab next to Inspector). While a mode is on, the camera is 2D (orthographic) and an entity with a
 `Tilemap` component is selected, the viewport paints that layer instead of selecting and moving: the gizmo is off and a click and drag is a
 stroke. It is the editor's face of `tilemap.set_tiles`, `tilemap.fill`, `tilemap.stamp`, `tilemap.copy` and `tilemap.paint_terrain`
 (docs/ai-guide/AI_GUIDE_TILEMAPS.md). Edit mode only. Only one brush tool is on at a time (turning on a mode here turns the terrain and foliage tools off, and

@@ -285,7 +285,7 @@ turn `TimeOfDay.tint2D` off) when you want only the ambient light to move.
 
 ## Previewing the day in the editor
 
-When the scene has a `TimeOfDay`, the editor's **Scene settings** window (View > Scene settings) starts with a **Time of
+When the scene has a `TimeOfDay`, the editor's **Scene settings** window (Panels > Scene settings) starts with a **Time of
 day** section: an **Hour** slider (0 to 24, with the hour as text), **Play the day** with a speed in game hours per real
 second, **Set as start time** and **Stop preview**. Moving the hour poses the sun, the moon, the sky, the ambient light,
 the fog and the 2D tint of the editor's viewport, by running the same `TimeOfDay` evaluation as the game.

@@ -1,4 +1,4 @@
-// The state of the foliage tool (foliage_tool.cpp; View > Foliage tool): the mode and brush the user picked, the cursor under the
+// The state of the foliage tool (foliage_tool.cpp; Panels > Foliage tool): the mode and brush the user picked, the cursor under the
 // mouse and the stroke being drawn. The brush itself (settings, stamps, ring, ray) is in brush.h and is shared with the terrain
 // tool; this file only adds what is the foliage's: the arguments of a foliage.paint piece and how often a piece may be sent.
 // Lives inside the Editor.

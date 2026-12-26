@@ -1,4 +1,4 @@
-// The state of the terrain tool (terrain_tool.cpp; View > Terrain tool): the mode and brush the user picked, the cursor under the mouse
+// The state of the terrain tool (terrain_tool.cpp; Panels > Terrain tool): the mode and brush the user picked, the cursor under the mouse
 // and the stroke being drawn. The brush itself (settings, stamps, ring, ray) is in brush.h and is shared with the other brush tools;
 // this file only adds what is the terrain's: which command a stamp goes to and with which arguments. Lives inside the Editor.
 #pragma once

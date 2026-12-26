@@ -4,7 +4,7 @@ Part of [EDITOR.md](../EDITOR.md): The Dress-up window: dressing an entity from 
 
 ## Dress-up window
 
-View > Dress-up opens a window (it floats; drag it to dock it) that dresses the selected entity's `CharacterAppearance` from its character
+Panels > Dress-up opens a window (it floats; drag it to dock it) that dresses the selected entity's `CharacterAppearance` from its character
 kit ([ANIMATION_KITS.md](../animation/ANIMATION_KITS.md)). It is the editor's face of the component and of `kit.compose`: every change is a
 `scene.set_component` on the component with one undo step, and the viewport is the preview, because the engine dresses the entity in the
 edit view (the layers appear as soon as the component changes; they are never saved and never listed in the Hierarchy). The window does not

@@ -28,7 +28,7 @@ valid values and a "did you mean", and changes nothing.
 ## Where to set it
 
 - **Project file:** `render.latency` in `factoria.json`, or the command `project.graphics {"latency":{"mode":"auto"}}` (it writes only that key).
-- **Editor:** View > Graphics, group **Low latency**: the **Mode** combo (off, auto, reflex, antilag2, xell), a **Boost** checkbox and a line
+- **Editor:** Panels > Graphics, group **Low latency**: the **Mode** combo (off, auto, reflex, antilag2, xell), a **Boost** checkbox and a line
   that says what the mode does on this machine. A mode that `render.supports` says cannot run here (`reflex`, `antilag2` or `xell`, with the
   row's reason) is greyed out in the combo and its reason is the tooltip; **Boost** is greyed out for the modes without one (off,
   antilag2). **Save** writes `render.latency` (removed again when the mode is off with no boost), **Revert** reads the file. A project that
@@ -161,7 +161,7 @@ The tests use fake SDKs; these need a machine with the hardware:
 
 ## What the number is
 
-The profiler (`perf.profile`, `play.report`'s `profile`, the editor's View > Profiler) shows **input to present**: the time from the
+The profiler (`perf.profile`, `play.report`'s `profile`, the editor's Panels > Profiler) shows **input to present**: the time from the
 input sample to the end of the present call, in milliseconds, per frame: `avgMs`, `p95Ms` and `maxMs` over the frames measured. It is
 what the CPU sees: after the present call the frame still waits for the display's refresh, so this is a measure to compare settings
 (`off` against `auto`), not the photon latency of a screen. `render.latency` returns the same in `report` (`lastMs`, `avgMs`, `p95Ms`,

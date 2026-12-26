@@ -1,4 +1,4 @@
-// The Animation panel (View > Animation): the clips of the selected entity's Animator as a dopesheet (one row per part and
+// The Animation panel (Panels > Animation): the clips of the selected entity's Animator as a dopesheet (one row per part and
 // field) or as curves, a time ruler to scrub, event markers, record mode and the onion skin switch. Everything it changes goes
 // through anim.* commands (anim_edit in anim_edit.cpp), so an AI can make the same edit, and a drag of keys is ONE command.
 #include <algorithm>

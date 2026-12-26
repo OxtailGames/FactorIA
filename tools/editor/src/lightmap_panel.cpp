@@ -1,4 +1,4 @@
-// The Lightmap panel (View > Lightmap): bakes the open scene's baked lights, its sky and its lit meshes into lightmaps, with a progress bar
+// The Lightmap panel (Panels > Lightmap): bakes the open scene's baked lights, its sky and its lit meshes into lightmaps, with a progress bar
 // and Cancel. Nothing here bakes: every action is a command (lightmap.bake_start, lightmap.bake_status, lightmap.bake_cancel) that the
 // CLI and MCP run the same way. The job runs on a job thread of the engine, so the editor never waits for it: lightmap_poll (called once per frame by
 // Editor::build_ui, panel open or not) asks for the state a few times a second, and the only work it does on the UI thread is the JSON of one small answer.
@@ -270,7 +270,7 @@ void Editor::draw_lightmap_panel() {
     at_track("lm:showprobes");
     tip("Draw the probes of every LightProbeGroup in the 3D viewport: a sphere coloured by the light it baked, grey "
         "before the first bake or after the group was edited, a red cross for a probe inside geometry. "
-        "LightProbeGroup.showGizmo hides one group; View > Show light probes is the same switch.");
+        "LightProbeGroup.showGizmo hides one group; View button > Show light probes is the same switch.");
     if (Renderer* pr = engine_->renderer(); pr && pr->initialized()) {
         refresh_probe_cache(*pr);
         if (probeStaleGroups_ > 0)

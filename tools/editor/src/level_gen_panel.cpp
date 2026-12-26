@@ -1,4 +1,4 @@
-// Level generator window (View > Level generator): make a level from an example you drew, try other seeds, keep one.
+// Level generator window (Panels > Level generator): make a level from an example you drew, try other seeds, keep one.
 // The sample is the selected entity's Tilemap or an ASCII level file; the window builds the arguments of `tilemap.generate`,
 // runs the generator in small pieces (`tilemap.generate_start` / `generate_step`, about 4 ms a frame, so the window keeps
 // drawing), shows the result as a plan of coloured cells and keeps it on request: Keep builds it in the open scene with

@@ -667,7 +667,7 @@ void Editor::at_section_U(AtScript& at) {
             at_check(showViewport_ && showHierarchy_ && showInspector_ && !showConsole_ && !showProject_ && !showAi_ &&
                          !showFeedback_,
                      "no layout file: the scene and the right column, and nothing else");
-            showConsole_ = showProject_ = showFeedback_ = true;  // as the View menu opens them
+            showConsole_ = showProject_ = showFeedback_ = true;  // as the Panels button opens them
         });
         auto group = [this](const char* id) {
             const toolui::DockNode* g = shell_->layout().group_of(id);
@@ -694,7 +694,7 @@ void Editor::at_section_U(AtScript& at) {
             if (const std::uint32_t column = column_of(layout.root()))
                 layout.set_sizes({{column, panel_width("Hierarchy") + 200.0f}});
             atLayoutWidth_ = panel_width("Hierarchy");
-            showFeedback_ = false;  // a panel closed with its X, and one opened from the View menu
+            showFeedback_ = false;  // a panel closed with its X, and one opened from the Panels button
             showAudio_ = true;
         });
         step(6, [this, group] {

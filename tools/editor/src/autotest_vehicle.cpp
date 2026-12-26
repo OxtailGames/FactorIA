@@ -1,4 +1,4 @@
-// Autotest section VH: the Vehicle window (vehicle_panel.cpp) and the vehicle overlay of the viewport. View > Vehicle opens
+// Autotest section VH: the Vehicle window (vehicle_panel.cpp) and the vehicle overlay of the viewport. Panels > Vehicle opens
 // it on the selected car; playing records it and the graphs, wheels and curves show it; a value dragged on the Tune tab while
 // the car drives is kept and, after Stop, Apply writes it to the scene as one undo step; Check vehicle runs
 // vehicle.tune_report; closing the window stops what it was recording.
@@ -78,11 +78,9 @@ void Editor::at_section_VH(AtScript& at) {
         showColliders_ = true;
         dirty_ = false;
     });
-    click("menu:view");
-    step(3, [] {});
-    click("menu:vehicle");
+    open_panel_by_name("Vehicle");
     step(3, [this] {
-        at_check(showVehicle_, "View > Vehicle shows the Vehicle window");
+        at_check(showVehicle_, "Panels > Vehicle shows the Vehicle window");
         pendingFocus_ = "Vehicle";
     });
     wait_until([this] { return at_visible("vehicle:combo") && at_visible("vehicle:tab:report"); },

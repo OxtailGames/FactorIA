@@ -1,4 +1,4 @@
-// Autotest section Q4: the Graphics settings window (View > Graphics, graphics_settings_panel.cpp). It opens the window from
+// Autotest section Q4: the Graphics settings window (Panels > Graphics, graphics_settings_panel.cpp). It opens the window from
 // the menu, picks an upscaler mode and a preset with real clicks on the combos (the popups' items), Saves, and checks
 // factoria.json on disk (only the keys of the window change), a wrong value (set as a script would) that disables Save and
 // is named with its pointer, and Revert. The Low latency group is driven on a fixed render.supports table: a mode the renderer cannot run is greyed out
@@ -30,11 +30,9 @@ void Editor::at_section_Q4(AtScript& at) {
         showGraphics_ = false;
         graphicsDir_.clear();
     });
-    click("menu:view");
-    step(3, [] {});
-    click("menu:graphics");
+    open_panel_by_name("Graphics");
     step(5, [this] {
-        at_check(showGraphics_, "View > Graphics shows the Graphics settings window");
+        at_check(showGraphics_, "Panels > Graphics shows the Graphics settings window");
         pendingFocus_ = "Graphics";
     });
     step(4, [this] {

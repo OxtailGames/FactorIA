@@ -1,4 +1,4 @@
-// Autotest section T3: the terrain tool (View > Terrain tool, terrain_tool.cpp). A 3D scene with a camera and a Terrain3D with two layers;
+// Autotest section T3: the terrain tool (Panels > Terrain tool, terrain_tool.cpp). A 3D scene with a camera and a Terrain3D with two layers;
 // the mouse is injected over the viewport at the screen points of ground points, so the tool finds the ground under it the way a user's
 // mouse does. A sculpt stroke, a paint stroke and a holes stroke each change the terrain, are ONE undo step of the editor and ONE step of
 // the terrain's own history, and Undo / Redo give back the exact samples (a checksum); an undo of an unrelated edit (a scene snapshot) keeps

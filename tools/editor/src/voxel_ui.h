@@ -1,4 +1,4 @@
-// The state of the Voxel panel (voxel_panel.cpp; View > Voxel): the open document, what is picked in it and the stroke being drawn.
+// The state of the Voxel panel (voxel_panel.cpp; Panels > Voxel): the open document, what is picked in it and the stroke being drawn.
 // Lives inside the Editor; closing the project replaces it with a new one. The viewport tools (package 107.4b) read `doc`, `sel` and
 // `path` from here and send their edits through Editor::voxel_run, which gives them the undo entry and the reload.
 #pragma once

@@ -4,7 +4,7 @@ Part of [EDITOR.md](../EDITOR.md): The model, particles and animation panels and
 
 ## Model panel
 
-View > Model opens the Model panel; double-clicking a `*.model.json` in the Project panel opens that document in it. It opens as a tab over the scene
+Panels > Model opens the Model panel; double-clicking a `*.model.json` in the Project panel opens that document in it. It opens as a tab over the scene
 and edits ONE document at a time. The document is the source ([MODELING.md](../MODELING.md)): every edit that is kept runs the command an AI would
 call (`model.edit` with `set`, `add` and `remove`), so a person and an AI can take turns on the same file and an edit is ONE step of the editor's Undo.
 Edits are written to the document as they happen and **do not bake**; **Save** (Ctrl+S while the panel has the keyboard) runs `model.bake`. The viewport draws
@@ -69,7 +69,7 @@ A change a command refuses (a value out of range, an unknown field) is shown in 
 
 ### Model compare window
 
-View > Model compare shows two models side by side, an original and its export, a LOD, a simplified or a compressed copy. Each side is a project-relative `.glb`, `.gltf` or
+Panels > Model compare shows two models side by side, an original and its export, a LOD, a simplified or a compressed copy. Each side is a project-relative `.glb`, `.gltf` or
 `*.model.json`: type the path or pick it from the list of the project's models, then **Compare**; the Model panel's **Compare with exported .glb** and **Compare with LOD 1** fill the
 two paths for you. The two models are read in the background (a document is evaluated, a `.glb` parsed; the same function `assets.compare_models` uses, so it reads a quantised or
 compressed `.glb` as the game does, and a side may have up to 2,000,000 triangles); a failure shows the command's message and hint, and a request replaced while it loads is dropped.
@@ -100,7 +100,7 @@ parameter shown with the knob and Unbind as one undo step, a knob added with the
 
 ## Particles panel
 
-View > Particles opens the Particles panel; double-clicking a `*.vfx.json` in the Project panel opens that effect in it. It edits ONE effect document at a
+Panels > Particles opens the Particles panel; double-clicking a `*.vfx.json` in the Project panel opens that effect in it. It edits ONE effect document at a
 time ([PARTICLES.md](../PARTICLES.md), "Effect documents") and is a tab over the scene. Every edit that is kept runs the command an AI would call
 (`vfx.edit` with `set`, `add`, `remove` and `move`; **New** runs `vfx.create`), so a person and an AI can take turns on one file, and an edit is ONE step of the
 editor's Undo. Edits are written to the file as they happen; there is nothing to bake, so Ctrl+S does nothing here. A change the commands refuse (a part that
@@ -142,7 +142,7 @@ at the macOS CI window size too (`FA_EDITOR_AUTOTEST_SIZE=1024x642`). It is in t
 
 Its **Graph** tab, the diagram of an animation graph, has its own page: [Animation graph](EDITOR_ANIMATION_GRAPH.md).
 
-View > Animation (a tab next to Console; the View menu reopens it) edits the 2D clips of an entity's `Animator`
+Panels > Animation (a tab next to Console; the Panels button reopens it) edits the 2D clips of an entity's `Animator`
 (`*.anim.json`, [ANIMATION.md](../ANIMATION.md), "2D clips"). Select the entity that has the Animator, or any part below it: the
 panel edits the nearest `Animator` up the tree and keeps it while you select other parts of the same character. An entity with
 no Animator offers **Add an Animator to it**. The panel works in edit mode only; while the game runs it says so.
@@ -290,7 +290,7 @@ checkbox hides them. While editing it only says the matcher runs while the game 
 
 ## Timeline panel
 
-View > Timeline (a tab next to Animation, or Console, the first time) edits a `*.timeline.json` ([animation-timeline](../animation/ANIMATION_TIMELINE.md)):
+Panels > Timeline (a tab next to Animation, or Console, the first time) edits a `*.timeline.json` ([animation-timeline](../animation/ANIMATION_TIMELINE.md)):
 the tracks of a trailer or a cut-scene on one ruler. The file it shows follows the selection: choosing an entity with a `Timeline`
 component (or a child of one) shows the file in `Timeline.path`. The file box lists every `*.timeline.json` of the project; a double
 click on one in the Project panel opens it too, and **New** makes `assets/timelines/<name>.timeline.json` (`timeline.create`).
@@ -345,7 +345,7 @@ posed (the panel starts over). It is in the fifth shard.
 
 ## Bone tools
 
-View > Bone tools (a tab next to Inspector) is for the 2D view: with a perspective main camera it says so. Pick one tool; while it
+Panels > Bone tools (a tab next to Inspector) is for the 2D view: with a perspective main camera it says so. Pick one tool; while it
 is on the viewport clicks belong to it and the gizmo handles are off (click the tool again to leave it). Every edit is one command
 with one Undo step.
 
@@ -404,7 +404,7 @@ view, with no Play, no change to the saved scene, no undo step and no changed ma
 - **SpriteFx** needs no button. The effects drawn from their own numbers (outline, flash, shine, glow, dissolve, burn, shadow:
   `flashAmount`, `outlineWidth`, `shineProgress`, `dissolveAmount`, ...) show in the edit view as you drag the field. The ones that
   move on their own (wave, wobble, glitch, hologram, wind) read a clock, and the world's clock stands still in the edit view, so
-  the editor gives the renderer a clock of its own for them (`Renderer::set_fx_clock`): they move while you tune them. **View >
+  the editor gives the renderer a clock of its own for them (`Renderer::set_fx_clock`): they move while you tune them. **View button >
   Animate effects in edit view** (on by default) switches it off, and then they stand at time 0 until Play. It changes only what is
   drawn: the world clock, the scene, the undo history and Play are untouched, and with the system's reduce motion on the moving
   effects stay still as in the game (the editor clock is not used). A screenshot of the edit view therefore shows the effects at the
@@ -421,4 +421,4 @@ view, with no Play, no change to the saved scene, no undo step and no changed ma
 **Autotest.** Section U3 of `fa_editor_autotest` selects a button with a `UiMotion`, clicks Preview and checks that the element is
 posed, the scene is not marked changed, no undo step was added and its Transform is the authored one; a second click and a new
 selection put it back. It does the same with Preview all appear on a panel with two rows, and with Preview reveal on a Text
-(mid-preview `Text.revealElapsed` is above 0, a second click, a Copy, a command that writes files and a save each stop it before they read the Text, the pasted copy and the saved file hold the scene's own value, and a short reveal ends by itself), and checks that View > Animate effects in edit view sets the renderer's fx clock.
+(mid-preview `Text.revealElapsed` is above 0, a second click, a Copy, a command that writes files and a save each stop it before they read the Text, the pasted copy and the saved file hold the scene's own value, and a short reveal ends by itself), and checks that View button > Animate effects in edit view sets the renderer's fx clock.

@@ -1,4 +1,4 @@
-// The Devices panel (View > Devices, docs/EDITOR.md): project.live on and off, the linked and the attached devices with
+// The Devices panel (Panels > Devices, docs/EDITOR.md): project.live on and off, the linked and the attached devices with
 // their last result and script errors, and "Run on this device". The logic is devices_model.h.
 #include <algorithm>
 #include <cmath>

@@ -1,4 +1,4 @@
-// The Particle panel (View > Particles): an effect document (*.vfx.json, docs/PARTICLES.md "Effect documents") played by the engine's own
+// The Particle panel (Panels > Particles): an effect document (*.vfx.json, docs/PARTICLES.md "Effect documents") played by the engine's own
 // timeline with a time scrubber, a parts list, an inspector built from the reflected fields of ParticleEmitter (their descriptions are the
 // tooltips) and editors for gradients and curves. Everything it keeps is a vfx.edit call made by ParticleModel, so the Console and an AI make
 // the same edit, and each edit is ONE entry of the editor's undo stack. The rules are in particle_model.h; the playback in particle_preview.h.

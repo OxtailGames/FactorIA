@@ -148,7 +148,7 @@ reads the simulation: it changes no physics result, replay or state hash.
 - **Create.** Right-click in the Hierarchy > **Create soft body** > Jelly, Slime, Balloon or Tyre: an entity with a
   `SoftBody2D` and a `Shape2D`, ready to Play with no asset. One Undo step.
 - **See and pick.** **Show colliders** draws the outline; a click inside the outline selects the entity.
-- **Soft body tool** (View > Soft body tool), in edit mode with a `SoftBody2D` selected. Drag a point to move it;
+- **Soft body tool** (Panels > Soft body tool), in edit mode with a `SoftBody2D` selected. Drag a point to move it;
   Ctrl+click (Cmd on macOS) an edge to add one; Delete, Backspace or **Delete point** removes the selected one (3 to 64
   points). A drag is one Undo step and Esc takes it back. **P** turns viewport editing off and on, and W, E, R or Q give
   the viewport back to the transform gizmos. Editing a `circle`, `box` or `capsule` turns it into a `polygon`. The

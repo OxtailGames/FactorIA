@@ -317,7 +317,7 @@ Json run_report(const std::string& projectDir, const RunSpec& spec, HeadlessRunO
                            "This process already uses the graphics card (the editor, a window or an engine with "
                            "graphics), and a measured run needs a second engine with its own.",
                            "Run it from a terminal: factoria call --no-graphics perf.measure (perf.profile, "
-                           "perf.check...; plain 'factoria call perf.*' does that by itself). In the editor use View > "
+                           "perf.check...; plain 'factoria call perf.*' does that by itself). In the editor use Panels > "
                            "Profiler or play.report's profile instead.");
     EngineConfig cfg = tooling_detail::headless_engine_config(projectDir, spec.scene, true, RenderMode::Always);
     if (!spec.input.empty()) ho.inputReplayPath = abs_path(projectDir, spec.input);
@@ -479,7 +479,7 @@ void register_perf_commands(CommandRegistry& registry, const std::string& projec
         "onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames "
         "load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only "
         "measures: game.state, replays and saves are identical with it on. The editor's play sessions record "
-        "the same section in play.report, and View > Profiler shows it live. profile also has overBudget: "
+        "the same section in play.report, and Panels > Profiler shows it live. profile also has overBudget: "
         "[{name:\"scripts\", limitMs, frames, maxMs}], the frames of the run whose script time went over "
         "runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are "
         "not counted; [] when none). With the profiler off the same frames only log one warning in the category "

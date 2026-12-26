@@ -1,4 +1,4 @@
-// Autotest section SB: soft bodies in the editor (soft_body_tool.cpp, View > Soft body tool, and the Hierarchy's "Create soft
+// Autotest section SB: soft bodies in the editor (soft_body_tool.cpp, Panels > Soft body tool, and the Hierarchy's "Create soft
 // body"). The mouse is injected over the viewport at the screen points of the outline. A drag of a point is ONE undo step that
 // leaves the other points where they are on screen, Undo / Redo restore exactly, Esc puts the start back with no step,
 // Ctrl+click on an edge adds a point, Delete removes it, a ready circle becomes a polygon with its first edit, the panel

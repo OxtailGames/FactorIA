@@ -1,4 +1,4 @@
-// Autotest section V1: the Voxel panel's viewport tool (View > Voxel, voxel_tool.cpp). A 4 x 4 x 4 document made by voxel.create and
+// Autotest section V1: the Voxel panel's viewport tool (Panels > Voxel, voxel_tool.cpp). A 4 x 4 x 4 document made by voxel.create and
 // opened in the panel. The tool is driven through its entry points with rays (voxel_tool_press / drag / release, the calls the mouse
 // handler of the viewport makes): an Add stroke over two ground cells, a Paint, a Remove, a Box and an Extrude, each ONE undo entry and
 // ONE command; the file is read again after each and compared with the cells the rays aim at. Undo and Redo give the same file back.

@@ -1,4 +1,4 @@
-// The Vector panel (View > Vector): an SVG as a canvas with a pen, node editing, shape tools and boolean buttons (the canvas is in
+// The Vector panel (Panels > Vector): an SVG as a canvas with a pen, node editing, shape tools and boolean buttons (the canvas is in
 // vector_canvas.cpp), a layer list of the groups and elements of the drawing, and an inspector. Everything it changes goes through
 // vector.* commands (vector_model.cpp), so the Console and an AI make the same edit, and each edit is ONE entry of the editor's undo stack.
 #include <algorithm>

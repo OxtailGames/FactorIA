@@ -1,4 +1,4 @@
-// Painting on a model in the scene viewport (View > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene").
+// Painting on a model in the scene viewport (Panels > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene").
 // The brush, the stroke, the command and the undo steps are the Model panel's (model_paint_tool.h, model_paint_panel.cpp): one
 // tool, held by this window while it is open. What is here is the entity: its transform against the model's space, what is in
 // front of it, and the window.

@@ -1,4 +1,4 @@
-// The Model panel (View > Model): a model document (*.model.json, docs/MODELING.md) as its operation tree, the parameters of the picked node as
+// The Model panel (Panels > Model): a model document (*.model.json, docs/MODELING.md) as its operation tree, the parameters of the picked node as
 // sliders, and a live view of the mesh it evaluates to, with the part picked in the tree or the part list drawn in an accent colour. Everything it
 // keeps is a model.edit call made by ModelerModel, so the Console and an AI make the same edit, and each edit is ONE entry of the editor's undo
 // stack. A slider being dragged only shows its value in the viewport (the document is evaluated again from a copy); letting go writes it. The view

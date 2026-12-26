@@ -1,4 +1,4 @@
-// The Scene settings panel (View > Scene settings): the SceneSettings of the open scene (the scene file's "settings":
+// The Scene settings panel (Panels > Scene settings): the SceneSettings of the open scene (the scene file's "settings":
 // sky, fog, ambient light, gravity, music, colour space) drawn from the reflection, the way the Inspector draws a
 // component, but for the scene itself. A sky material (skyMaterial) shows its params typed by material.info, through
 // the Inspector's own draw_material_params. Nothing here writes the world directly: every edit is a scene.set_component

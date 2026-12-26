@@ -1,4 +1,4 @@
-// Table panel (View > Table; a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md) as a grid with one
+// Table panel (Panels > Table; a double click on a *.table.json in the Project panel): a data table (docs/DATA_TABLES.md) as a grid with one
 // typed editor per column, frozen id column and header, and a clipper so 20000 rows scroll like 20. Click a header to sort (Shift adds a
 // key), type in the filter box, select rows with the id cell (Ctrl toggles, Shift extends) and cells with Alt+click, and change many cells
 // at once with Bulk set. A problem found by data.check (or by reading a computed cell) is drawn on its cell with the message and the fix

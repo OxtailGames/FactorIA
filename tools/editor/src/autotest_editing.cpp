@@ -1560,7 +1560,7 @@ void Editor::at_section_M(AtScript& at) {
 
 void Editor::at_section_N(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ------------------------------------------------------------------------------------------ N. Project panel (View > Project)
+    // ------------------------------------------------------------------------------------------ N. Project panel (Panels > Project)
     // The acceptance of the file browser: the panel lists the project's files, the type filter and the search narrow the list, a
     // prefab dragged onto the Viewport spawns an entity at the point under the mouse (one undo step, Ctrl+Z removes it), a picture
     // dragged onto a Sprite's texture field sets the field (and a sound dragged there does nothing), Delete goes through fs.delete,

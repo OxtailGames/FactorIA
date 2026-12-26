@@ -1,4 +1,4 @@
-// Autotest section L4: the Lightmap panel (View > Lightmap, lightmap_panel.cpp). It opens the panel from the menu, clicks Start on a scene
+// Autotest section L4: the Lightmap panel (Panels > Lightmap, lightmap_panel.cpp). It opens the panel from the menu, clicks Start on a scene
 // with nothing to light (a teaching error and no job), adds a floor, a box and a baked sun, starts a bake too big to finish and cancels it
 // (nothing is written), then bakes a small one to the end with a LightProbeGroup: the panel shows its pages, its probes and sets SceneSettings.lightmaps as one undo step, which
 // Undo takes back. Then the Device choice: an Auto bake and a GPU bake, which end done (the result names the device and where it ran) or, on a machine
@@ -40,11 +40,9 @@ void Editor::at_section_L4(AtScript& at) {
         *depth0 = undo_depth();
         remove_lightmap_files(projectDir_);
     });
-    click("menu:view");
-    step(3, [] {});
-    click("menu:lightmap");
+    open_panel_by_name("Lightmap");
     step(4, [this] {
-        at_check(showLightmap_, "View > Lightmap shows the Lightmap panel");
+        at_check(showLightmap_, "Panels > Lightmap shows the Lightmap panel");
         pendingFocus_ = "Lightmap";
     });
     step(4, [this] {

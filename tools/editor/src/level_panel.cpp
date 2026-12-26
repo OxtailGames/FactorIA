@@ -1,4 +1,4 @@
-// The Level panel (View > Level): a level document (*.level.json, docs/modeling/MODELING_LEVELS.md) as a list of brushes, a list of
+// The Level panel (Panels > Level): a level document (*.level.json, docs/modeling/MODELING_LEVELS.md) as a list of brushes, a list of
 // groups, the material slots and the edits that act on the selection (hollow, mirror, array, clip). The panel never writes the file:
 // every edit is a level.* command (Editor::level_run), so an AI can make the same edit, and each edit is ONE entry of the editor's
 // undo stack, {"$level": the `restore` the command returned}, run as level.restore. The viewport tool (M113.2b) sends its edits

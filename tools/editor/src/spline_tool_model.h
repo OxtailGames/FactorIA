@@ -1,4 +1,4 @@
-// The math behind the spline tool (View > Spline tool): what the curve looks like on screen, which point, handle or piece of the curve
+// The math behind the spline tool (Panels > Spline tool): what the curve looks like on screen, which point, handle or piece of the curve
 // the mouse is over, what a drag does to a point or a tangent handle, and the edits of the `Spline.points` list (insert a point that
 // keeps the shape, remove one, change its mode, extend the end). No ImGui, renderer or window: the same projection function as the
 // transform gizmos (gizmo_model.h) maps local points to panel pixels, so an orthographic 2D camera and a perspective 3D camera share the

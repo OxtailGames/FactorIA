@@ -1,6 +1,6 @@
 // Autotest, second half (FA_EDITOR_AUTOTEST=1): what is left of the editor's UI, driven through the REAL window.
 //
-// The editor has no manual editing tools (the AI edits), so this half covers the Audio panel (View > Audio), commands that rebuild
+// The editor has no manual editing tools (the AI edits), so this half covers the Audio panel (Panels > Audio), commands that rebuild
 // the open scene file (the Console and the AI call them), picking and the selection outline against the real renderer, and bloom in
 // the viewport. Widgets publish where they are (Editor::at_track); the script moves, presses and releases the injected mouse over
 // them exactly as a person would. After each action it checks the effect on disk, in the world and in the editor state, and takes
@@ -131,6 +131,17 @@ void Editor::at_build_tools_script() {
         step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name)); });
         step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name)); });
     };
+    auto panel = [this, &step, &click](const std::string& name) {
+        click("toolbar:panels");
+        step(4, [this, name] {
+            for (char c : name) inject_char(unsigned(static_cast<unsigned char>(c)));
+        });
+        step(4, [this] {
+            inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ENTER);
+            inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ENTER);
+        });
+        step(2, [] {});
+    };
     // A screenshot: first the mouse is parked on the status bar (no hover tooltip) and the toasts are cleared, three frames
     // later the window is captured (after the UI of that frame was drawn).
     auto snap = [this, &step](const std::string& file) {
@@ -210,6 +221,7 @@ void Editor::at_build_tools_script() {
     at.scroll_until = scroll_until;
     at.window_middle = window_middle;
     at.scroll_to = scroll_to;
+    at.panel = panel;
 
     // FA_EDITOR_AUTOTEST_REAL_CMAKE=1 (a manual end-to-end check, never set by ctest): the editor's setup context is the real
     // one, so this script does only one thing, press the CMake button of the Set Up window and let it install CMake for real

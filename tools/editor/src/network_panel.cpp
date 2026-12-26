@@ -1,4 +1,4 @@
-// The Profiler's Network tab (docs/editor/EDITOR_REVIEW.md, "View > Profiler"). What it shows is made by
+// The Profiler's Network tab (docs/editor/EDITOR_REVIEW.md, "Panels > Profiler"). What it shows is made by
 // network_model.h from net.info and net.stats; this file only asks and draws.
 #include <algorithm>
 

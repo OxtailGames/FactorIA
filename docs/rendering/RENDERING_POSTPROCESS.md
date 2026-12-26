@@ -222,7 +222,7 @@ Things to know:
   applies, and the answer says so: `notDrawn` lists them and `note` explains that their fields are stored and show where
   the renderer can draw them. `drawnChecked` is false when there is no renderer to ask
   (`graphics=false`).
-- **View > Post-processing** (docs/EDITOR.md) is the same stack on screen: a camera chooser, each effect in the order it runs with its
+- **Panels > Post-processing** (docs/EDITOR.md) is the same stack on screen: a camera chooser, each effect in the order it runs with its
   switch, a "running" or "off" mark, whether this renderer draws it (`unsupported` with the reason on hover), its fields
   with the source of each value, one button per look and a **Stack off (A/B)** check that draws the game without any post-processing
   to compare (`Renderer::set_post_bypass`: it changes no data and ends when the panel closes, collapses or is hidden behind another tab; while it is on, every capture of the game shows the picture without the stack too). Every edit goes through

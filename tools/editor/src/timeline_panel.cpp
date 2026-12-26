@@ -1,4 +1,4 @@
-// Timeline panel (View > Timeline): the *.timeline.json of the selected entity's Timeline component, or of a file opened by hand, as a
+// Timeline panel (Panels > Timeline): the *.timeline.json of the selected entity's Timeline component, or of a file opened by hand, as a
 // ruler with a playhead and one row per track: the keys of a property track, the items of a card, fade, sound, music, event, command or
 // animation track. Select, drag, add and delete here; the inspector below edits the fields of the selected key or item; Check runs
 // timeline.check and lists what is wrong. Nothing here writes the file itself: every edit is a timeline.* command run by

@@ -1,4 +1,4 @@
-// The math behind the soft body tool (View > Soft body tool): which point or edge of a SoftBody2D's outline the mouse is over, the
+// The math behind the soft body tool (Panels > Soft body tool): which point or edge of a SoftBody2D's outline the mouse is over, the
 // edits of the outline (move, add, remove a point) and what else moves so that nothing jumps on screen. The outline is drawn centred
 // on the mean of its points, so an edit that moves the mean also moves the entity by the same amount (and the Sprite's pivot and the
 // children back). No ImGui, renderer or window: soft_body_tool.cpp draws and calls these; soft_body_tool_tests.cpp covers them.

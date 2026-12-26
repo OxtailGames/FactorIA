@@ -108,7 +108,7 @@ upscaler is not put back by itself: applying the preset again does.
   tests) answers the times too, for tools that tune the thresholds.
 - Saving for tools: `project.graphics` (CLI, MCP) reads, and with `preset`, `upscaler` {mode, quality, sharpness} or
   `dynamicResolution` writes, the keys `render.graphicsPreset`, `render.upscaler` and `render.dynamicResolution` of `factoria.json`,
-  the same code the editor's View > Graphics window saves with: only the keys given are written (a number the call does not name stays as the file spells it, `16.67` is not rounded to the
+  the same code the editor's Panels > Graphics window saves with: only the keys given are written (a number the call does not name stays as the file spells it, `16.67` is not rounded to the
   editor's `16.7`), a value at its default removes its key, the rest of the file stays byte for byte, and a wrong value is named with its JSON pointer and a "did you mean" before anything is
   written. `graphics.preset` and `render.upscaler` change only the running game. Example: `factoria call project.graphics
   '{"preset":"medium"}'`.
@@ -133,7 +133,7 @@ upscaler is not put back by itself: applying the preset again does.
   `window.dynamicResolution` on or off with that `targetMs` and keeps the game's own `minScale` and `maxScale`, and is saved as
   `settings.graphics.dynamicResolution` (`null` until the player chooses: an older save changes nothing, and the row shows what the
   game set, "Custom" for a target that is none of the three).
-- **Editor.** View > Graphics edits `render.graphicsPreset`, `render.upscaler` (`mode`, `quality`, `sharpness`) and
+- **Editor.** Panels > Graphics edits `render.graphicsPreset`, `render.upscaler` (`mode`, `quality`, `sharpness`) and
   `render.dynamicResolution` (`enabled`, `targetMs`, `minScale`, `maxScale`) of `factoria.json` with Save and Revert; the values are
   checked by the code that loads the project and the `render.upscaler` and `render.dynamic_resolution` commands, so a wrong one is
   named with its JSON pointer and a "did you mean", and Save writes only those three keys (a value at its default removes its key). It does not preview: press Play after Save, or use the game's own menu, to see a preset or a mode.

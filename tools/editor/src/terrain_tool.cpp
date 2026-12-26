@@ -1,4 +1,4 @@
-// The terrain tool (View > Terrain tool): sculpt, paint and cut holes in the Terrain of the selected entity with a brush in the
+// The terrain tool (Panels > Terrain tool): sculpt, paint and cut holes in the Terrain of the selected entity with a brush in the
 // viewport (docs/EDITOR.md, "Terrain tool"). The brush (settings, stamps along the mouse path, ring, ray against the ground) is the
 // shared one of brush.h; this file adds the terrain's own: which command a stamp is sent to and the panel.
 //

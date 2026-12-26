@@ -1,4 +1,4 @@
-// The Music panel (View > Music): a song document (*.song.json) as a piano roll, a drum grid, an arrangement and a mixer, with a transport that
+// The Music panel (Panels > Music): a song document (*.song.json) as a piano roll, a drum grid, an arrangement and a mixer, with a transport that
 // plays it the way a game's entity.music does (an intensity slider fades the layers, a section can be looped). Everything it keeps is a command
 // call made by MusicModel (music.edit, music.arpeggio, music.bassline, music.drums, music.render), so the Console and an AI make the same edit,
 // and each edit is ONE entry of the editor's undo stack. The rules are in music_model.h; the playback in music_preview.h. This file holds the

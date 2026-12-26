@@ -776,7 +776,7 @@ void Editor::draw_viewport() {
         if (!sel.is_null()) draw_outline(sel, true);  // last: on top of the others
     }
     // Bones (Bone2D) of the selection: the selected entity's own bone and the ones below it, and the bones of its SpriteSkin. A thin
-    // kite from each bone's origin to its tip, the selected bone in yellow (View > Bone tools draws and edits them).
+    // kite from each bone's origin to its tip, the selected bone in yellow (Panels > Bone tools draws and edits them).
     bone_.bonesDrawn = 0;
     if (showOverlay_ && !sel.is_null() && view_is_flat()) {  // the 2D view; a 3D camera does not show bones
         std::vector<Entity> bones;
@@ -819,7 +819,7 @@ void Editor::draw_viewport() {
     }
     anim_draw_record_frame(dl, imgMin, sz);
     timeline_draw_overlay(dl, imgMin, sz);
-    // The viewport's debug view (View > Viewport view): its name in the bottom left corner (the counting views paint their own legend in
+    // The viewport's debug view (View button > Viewport view): its name in the bottom left corner (the counting views paint their own legend in
     // the top left one), with the note of the RGBA8 fallback.
     if (const DebugView shownView = viewport_view_shown(); shownView != DebugView::None) {
         const std::string label = viewport_view_label(shownView, r->debug_view_precision());

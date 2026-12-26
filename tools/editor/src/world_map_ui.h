@@ -1,4 +1,4 @@
-// The state of the World Map panel (world_map_panel.cpp; View > World Map): the painted map being edited (WorldMapModel), the jobs that
+// The state of the World Map panel (world_map_panel.cpp; Panels > World Map): the painted map being edited (WorldMapModel), the jobs that
 // turn it into terrain heights and overlays (WorldMapJob, WorldMapOverlayJob), the brush the user picked and the stroke being drawn, in
 // the 2D view or on the 3D terrain. Lives inside the Editor; closing the project replaces it with a new one, which joins the job
 // threads.

@@ -697,7 +697,7 @@ void Editor::at_section_M6(AtScript& at) {
         modeler_.figure = pt->figure;
     });
 
-    // ---- paint in the scene viewport (View > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene"): the same
+    // ---- paint in the scene viewport (Panels > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene"): the same
     // brush on the selected entity, whose transform and neighbours it respects
     struct ScenePaint {
         std::string scene, before;
@@ -737,7 +737,7 @@ void Editor::at_section_M6(AtScript& at) {
     step(4, [this] { pendingFocus_ = "Model paint"; });
     step(3, [this] {
         ImGuiWindow* w = ImGui::FindWindowByName("Model paint");
-        at_check(w != nullptr, "View > Model paint opens its window");
+        at_check(w != nullptr, "Panels > Model paint opens its window");
     });
     wait_until(scene_ready, 4);
     step(2, [this, on_screen] {

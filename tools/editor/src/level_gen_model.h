@@ -1,4 +1,4 @@
-// The Level generator window's model (View > Level generator): the arguments of `tilemap.generate` built from the window's fields, a
+// The Level generator window's model (Panels > Level generator): the arguments of `tilemap.generate` built from the window's fields, a
 // generation run in small pieces by `tilemap.generate_start` / `generate_step` (so the window keeps drawing), the preview it ends
 // with, and the two ways to keep a level: `scene.import_ascii` into the open scene (an undo step, markers become entities) or an
 // ASCII level file. No ImGui, no Editor: tests/level_gen_tests.cpp drives it against a headless Engine. The editor never

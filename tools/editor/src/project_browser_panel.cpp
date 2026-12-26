@@ -1,4 +1,4 @@
-// Project panel (View > Project): the project's files. A folder tree on the left, the files of the chosen folder on the right
+// Project panel (Panels > Project): the project's files. A folder tree on the left, the files of the chosen folder on the right
 // (thumbnails for pictures, a badge for the rest), a type filter and a search box. The listing is cached (project_browser_model.h)
 // and rescanned on Refresh, when the window gains focus and after the editor writes or deletes a file; never per frame.
 //

@@ -1,4 +1,4 @@
-// The Image panel (View > Image): a layered image document (*.image.json) as a canvas with brushes, selections and a transform (the
+// The Image panel (Panels > Image): a layered image document (*.image.json) as a canvas with brushes, selections and a transform (the
 // canvas is in image_canvas.cpp), a layer list with an inspector, adjustments and effects with live previews, a palette bar for indexed
 // layers and a frame strip. Everything it changes goes through image.* commands (image_model.cpp), so an AI can make the same edit,
 // and each edit is ONE entry of the editor's undo stack.

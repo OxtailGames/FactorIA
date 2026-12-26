@@ -1,4 +1,4 @@
-// Autotest section TM: the Tilemap tool (View > Tilemap tool, tilemap_tool.cpp) and its palette (tilemap_palette.cpp). A 2D scene with a
+// Autotest section TM: the Tilemap tool (Panels > Tilemap tool, tilemap_tool.cpp) and its palette (tilemap_palette.cpp). A 2D scene with a
 // map of three layers under one parent (a ground layer with a tileset picture, a logic layer whose rules dress its own tiles, an
 // isometric layer); the mouse is injected over the viewport at the screen points of cells, so the tool finds the cell the way a user's
 // mouse does. A brush stroke, a line, a rectangle, a flood fill, a stamp copied from the map and turned, the eraser and the picker each

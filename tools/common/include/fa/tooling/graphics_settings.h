@@ -1,4 +1,4 @@
-// The graphics settings of the project file (the Graphics window of the editor, View > Graphics, and the command project.graphics): the project's `render.graphicsPreset`,
+// The graphics settings of the project file (the Graphics window of the editor, Panels > Graphics, and the command project.graphics): the project's `render.graphicsPreset`,
 // `render.upscaler` (mode, quality, sharpness), `render.dynamicResolution` (enabled, targetMs, minScale, maxScale) (M76, docs/UPSCALING.md) and `render.latency` (mode, boost; M78, docs/LATENCY.md) and `render.frameGeneration` (mode, minBaseFps; M78, docs/FRAME_GENERATION.md), `render.rayTracing` and `render.pathTracer` (M79, docs/RAY_TRACING.md), `render.lowRes` and `render.screen` (M80) in factoria.json, read, checked and saved. No
 // ImGui here, so the tests of the editor (tools/common/tests/graphics_settings_test.cpp) run it without a window;
 // tools/editor/src/graphics_settings_panel.cpp only draws it.

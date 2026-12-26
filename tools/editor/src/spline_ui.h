@@ -1,4 +1,4 @@
-// What the spline tool (spline_tool.cpp; View > Spline tool) keeps between frames: the picked point, the drag in progress, the
+// What the spline tool (spline_tool.cpp; Panels > Spline tool) keeps between frames: the picked point, the drag in progress, the
 // curves it built (one per spline entity, rebuilt when the component's data changes) and counters the autotest reads.
 #pragma once
 

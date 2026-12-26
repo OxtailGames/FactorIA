@@ -1,4 +1,4 @@
-// Autotest section W2: editing a streamed world (View > Cells, cells_panel.cpp and cell_edit.cpp). A 2D world of three cells is written
+// Autotest section W2: editing a streamed world (Panels > Cells, cells_panel.cpp and cell_edit.cpp). A 2D world of three cells is written
 // into the project (the cell under the camera, the one to its right and one far away). The scene is opened in Edit mode: nothing streams.
 // "Load around the view" loads the cell under the camera and not the far one; an entity edited through a command marks its cell dirty;
 // Save writes that cell's file and neither the other cell's file nor the index; an entity moved across the border is written into the
@@ -138,11 +138,9 @@ void Editor::at_section_W2(AtScript& at) {
                  "Edit mode streams nothing by distance, though an anchor stands in the first cell");
     });
 
-    click("menu:view");
-    step(3, [] {});
-    click("menu:cells");
+    open_panel_by_name("Cells");
     step(4, [this] {
-        at_check(showCells_, "View > Cells shows the Cells panel");
+        at_check(showCells_, "Panels > Cells shows the Cells panel");
         pendingFocus_ = "Cells";
     });
     step(4, [this] {

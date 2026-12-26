@@ -1,4 +1,4 @@
-// Post-processing panel (View > Post-processing): the stack a camera draws, in the order its effects run. Every effect shows whether it
+// Post-processing panel (Panels > Post-processing): the stack a camera draws, in the order its effects run. Every effect shows whether it
 // runs, what this renderer draws of it (the render.supports table: unsupported, with the reason), and its fields with the source of
 // each value (the camera's own PostProcess, or a volume). Nothing here edits the world directly: an
 // edit is a postprocess.set call and a preset button a postprocess.apply_preset call, both through Editor::edit_command (the path of

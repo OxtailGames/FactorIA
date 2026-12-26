@@ -1,4 +1,4 @@
-// View > Viewport view (viewport_view.h, main_menu.cpp): the list the menu reads, what the viewport draws while editing and playing, the
+// View button > Viewport view (viewport_view.h, main_menu.cpp): the list the menu reads, what the viewport draws while editing and playing, the
 // corner label with the RGBA8 note, the scope that leaves the renderer as it was, and the saved name. The frame itself (the viewport
 // differs from Lit, Play resets, a screenshot is lit) is the editor autotest's section V2.
 #include <filesystem>
@@ -133,7 +133,7 @@ TEST_CASE("viewport view: a scope on a started renderer sets the view and gives 
     std::filesystem::remove_all(dir, ec);
 }
 
-TEST_CASE("viewport view: View > Viewport view lists the renderer's views as radio items and a click chooses one") {
+TEST_CASE("viewport view: View button > Viewport view lists the renderer's views as radio items and a click chooses one") {
     Editor ed{EditorOptions{}};
     const auto find_submenu = [&ed]() -> const menu::Item* {
         for (const menu::Item& i : ed.view_items())

@@ -13,7 +13,7 @@ marked where a later package of the milestone adds them.
 | [`*.biomes.json`](#the-biomesjson-document) | the biomes: a box of height, moisture and latitude, a terrain layer, a tilemap terrain, scatter rules | document, parser, `biomes.create` and validation built |
 | [The algorithms](#the-algorithms-and-their-conventions) | detail, flow, rivers, lakes, rain shadow, biomes on plain grids | built (pure functions on grids, `fa/core/world_map.h`) |
 | [Commands](#commands) | `terrain.from_map`, `tilemap.from_map`, `biomes.create`, `worldmap.create` | `terrain.from_map`, `tilemap.from_map`, `biomes.create` and `worldmap.create` built |
-| [The World Map panel](#the-world-map-panel) | paint height and rain in the editor (View > World Map); the terrain rebuilds under the brush; hand sculpting stays on top | built |
+| [The World Map panel](#the-world-map-panel) | paint height and rain in the editor (Panels > World Map); the terrain rebuilds under the brush; hand sculpting stays on top | built |
 
 ## The pictures
 
@@ -172,7 +172,7 @@ The World Map panel writes this file (Save) when you sculpt with its Sculpt laye
 
 ## The World Map panel
 
-The panel is View > World Map (`tools/editor/src/world_map_panel.cpp`), on top of `WorldMapModel` (`world_map_model.h`) and
+The panel is Panels > World Map (`tools/editor/src/world_map_panel.cpp`), on top of `WorldMapModel` (`world_map_model.h`) and
 `WorldMapJob` (`world_map_job.h`). What you do in it:
 
 - **Open or make a map.** Type the project path of a `*.worldmap.json` (or pick one from the Maps list) and press Open, or fill

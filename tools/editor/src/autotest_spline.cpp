@@ -1,4 +1,4 @@
-// Autotest section SP: the spline tool (View > Spline tool, spline_tool.cpp). A 3D scene (perspective camera, a Spline of four smooth points)
+// Autotest section SP: the spline tool (Panels > Spline tool, spline_tool.cpp). A 3D scene (perspective camera, a Spline of four smooth points)
 // and a 2D one (orthographic camera, a "2d" Spline); the mouse is injected over the viewport at the screen points of the handles and of
 // the curve. In each: a drag of a point is ONE undo step (several mouse moves, one entry) and Undo / Redo give back the exact component
 // JSON; Esc puts the start back with no undo step; Ctrl+click on the curve inserts a point on it; Delete removes the picked point; M

@@ -5,7 +5,7 @@ panels are on [Editor: panels](EDITOR_PANELS.md).
 
 ## Lightmap panel
 
-View > Lightmap bakes the open scene's lightmaps: the same bake as the `lightmap.bake_start`, `lightmap.bake_status` and
+Panels > Lightmap bakes the open scene's lightmaps: the same bake as the `lightmap.bake_start`, `lightmap.bake_status` and
 `lightmap.bake_cancel` commands (docs/rendering/RENDERING_LIGHTING.md, "Baking"), on a job thread, so the editor keeps
 drawing and you can keep working.
 
@@ -29,7 +29,7 @@ drawing and you can keep working.
   how many probes there are and how many lie inside geometry (ignored). **Show probes** draws them in the 3D viewport: a
   sphere per probe coloured by the light it baked (grey before the first bake or after the group was edited, a red cross
   for a probe inside geometry); `LightProbeGroup.showGizmo` hides one group (docs/rendering/RENDERING_LIGHT_PROBES.md).
-  View > Show light probes is the same switch. At most 2048 probes are drawn in all (a stride over every group, so a big
+  View button > Show light probes is the same switch. At most 2048 probes are drawn in all (a stride over every group, so a big
   scene shows a sample) and probes behind the camera are not drawn. When groups were edited after the bake, the panel
   shows an orange line "N light probe groups changed since the last bake" (the same groups are grey in the viewport):
   bake again to refresh them.
@@ -42,7 +42,7 @@ drawing and you can keep working.
 
 ## Terrain tool
 
-View > Terrain tool opens a panel (a tab next to Inspector) and, while one of its three modes is on and an entity with a
+Panels > Terrain tool opens a panel (a tab next to Inspector) and, while one of its three modes is on and an entity with a
 `Terrain` component is selected, the viewport paints on the terrain instead of selecting and moving: the gizmo is off
 and a click and drag is a brush stroke. Click the mode again to leave it. It works in edit mode only (the brush changes
 the scene; Stop the game first). The tool is the editor's face of `terrain.sculpt`, `terrain.paint` and `terrain.holes`
@@ -96,7 +96,7 @@ The brush itself (settings, stamps along the mouse path, the ring, the ray to th
 
 ## Spline tool
 
-View > Spline tool opens a panel and turns on the viewport editing of the selected entity's `Spline` component (`fa/scene/spline.h`;
+Panels > Spline tool opens a panel and turns on the viewport editing of the selected entity's `Spline` component (`fa/scene/spline.h`;
 the maths is `tools/editor/src/spline_tool_model.h`, the viewport and the panel `spline_tool.cpp`). It works in 2D (orthographic
 camera, `space: "2d"`: points drag in x and y, positions keep two numbers) and in 3D (a point drags on the plane through it that
 faces the camera). Everything is written with `scene.set_component` on `Spline.points` (or `closed` / `space`) through the editor's
@@ -104,7 +104,7 @@ command path, so the Inspector, the Console and the AI see the same values, the 
 edits only in Edit mode (stop the game first: the panel says so); while the game is paused the curves are still drawn but no handle
 can be grabbed, and while it plays nothing is drawn.
 
-What is drawn (Edit and Paused, View > Overlays on): the curve of every `Spline` entity as a thin blue line, the selected ones in
+What is drawn (Edit and Paused, View button > Overlays on): the curve of every `Spline` entity as a thin blue line, the selected ones in
 orange and the primary in yellow with its **width** as two side lines (the frame's right in 3D, the clockwise in-plane normal in 2D), small arrows
 for the **direction**, a green dot at the start and a red one at the end of an open curve, and for a closed one a magenta tick at the
 **seam** (point 0) and the closing piece back to it. With the tool on, the primary's points are markers (a circle for `smooth`, a
@@ -134,7 +134,7 @@ entry that has no position, or more than 1024 entries, is not edited here (the p
 
 ## World Map panel
 
-View > World Map paints a world on a picture and builds the terrain from it: you edit a `*.worldmap.json` (elevation, rainfall and a
+Panels > World Map paints a world on a picture and builds the terrain from it: you edit a `*.worldmap.json` (elevation, rainfall and a
 hand-sculpt layer) and the target `Terrain` follows, rebuilding only the 128-sample tiles a stroke touched, on a worker. The panel
 has the map (Open, Create, Save), the target terrain, the brush (layer Elevation, Rainfall or Sculpt; tool Raise, Lower, Smooth or
 Set; radius, strength, falloff, amount or value, widgets `wm:*`), a 96 x 96 cell 2D view with rain, biome, river and lake overlays,
@@ -159,7 +159,7 @@ The details of the model and the files are in [Big worlds: the world map](../BIG
 
 ## Cells panel
 
-View > Cells edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). It works
+Panels > Cells edits the cells of a streamed world (docs/BIG_WORLDS_STREAMING.md, "Editing a streamed world"). It works
 when the open scene has a `StreamedWorld` whose index can be read, in Edit mode: while the game plays it only says so.
 
 - **Nothing streams in Edit mode.** The engine is paused, so no anchor loads or unloads a cell: a cell is in the scene
@@ -198,7 +198,7 @@ distance) and stops (the same cells are back, clean).
 
 ## Scene settings panel
 
-View > Scene settings opens a window with the settings of the open scene, the ones the file keeps under `settings` and
+Panels > Scene settings opens a window with the settings of the open scene, the ones the file keeps under `settings` and
 the Inspector never shows because they belong to no entity (`SceneSettings`, listed by `docs.components`). The fields
 come from the component's reflection, in groups (Sky, Fog, Lighting, Physics, Music, Output; a field added to
 `SceneSettings` later lands in "Other" and is never hidden), each with its doc as a tooltip, drawn by the same widgets
@@ -232,7 +232,7 @@ time and undoes it, calls the two commands and checks that the authored sun come
 
 ## Graphics settings window
 
-View > Graphics opens a window with the graphics settings a run of the project starts with, the keys
+Panels > Graphics opens a window with the graphics settings a run of the project starts with, the keys
 `render.graphicsPreset`, `render.upscaler` (`mode`, `quality`, `sharpness`), `render.dynamicResolution` (`enabled`,
 `targetMs`, `minScale`, `maxScale`), `render.latency` (`mode`, `boost`) and `render.frameGeneration` (`mode`,
 `minBaseFps`), `render.rayTracing` and `render.pathTracer` of `factoria.json` ([UPSCALING.md](../UPSCALING.md),
@@ -304,7 +304,7 @@ The rules (`fa/tooling/graphics_settings.h`, shared with the command `project.gr
 
 ## Graph panel
 
-View > Graph opens the Graph panel, which edits the node graph of ONE `*.material.json` ([SHADERS.md](../SHADERS.md),
+Panels > Graph opens the Graph panel, which edits the node graph of ONE `*.material.json` ([SHADERS.md](../SHADERS.md),
 "Node graphs"). Open a material in it by double-clicking a `.material.json` that has a `graph` in the Project panel, by
 **Edit graph** under a material field of the Inspector, or with the file menu in its toolbar. **New graph material**
 writes `assets/materials/graph.material.json` (or the next free `graphN`) with an empty graph (just the output node),
@@ -453,7 +453,7 @@ is neither outlined nor marquee-selected (the click still hits it).
 
 ## Vehicle window
 
-View > Vehicle shows what a [vehicle](../VEHICLES.md) does and tunes it. It follows the selection (a vehicle or one of
+Panels > Vehicle shows what a [vehicle](../VEHICLES.md) does and tunes it. It follows the selection (a vehicle or one of
 its parts); the list at the top picks another.
 
 While the game runs, the window records the shown vehicle (the last 30 s) and stops its own recording when it is
@@ -474,6 +474,6 @@ scene (n)** writes those values into the scene as one undo step, and **Discard..
 changes of another scene wait until it is open again, and closing the project asks about them like any unsaved work.
 Values of entities a script spawned are not remembered.
 
-**Viewport.** With View > Show colliders on, the viewport also draws each active vehicle's suspension rays,
+**Viewport.** With View button > Show colliders on, the viewport also draws each active vehicle's suspension rays,
 centre of mass and, when steered, the circle its steering asks for (the tyres slip, so it runs a little wide of it).
 While the game runs it adds the contact points, the load on each and the force the tyre pushes with.
