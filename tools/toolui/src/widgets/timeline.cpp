@@ -33,14 +33,14 @@ struct Clip {
 // What was read from the model: made again when its revision changes.
 struct Data {
     std::vector<TimelineTrack> tracks;
-    std::vector<Clip> clips;           // by track, then start
-    std::vector<std::uint32_t> first;  // of each track in clips, and the end
+    std::vector<Clip> clips;                              // by track, then start
+    std::vector<std::uint32_t> first;                     // of each track in clips, and the end
     std::vector<TimelineMarker> markers;                  // by time
     std::vector<std::pair<double, std::uint32_t>> edges;  // the ends of every clip, sorted
     std::unordered_map<std::string_view, std::uint32_t> byKey;
     double duration = 0.0;
-    double last = 0.0;     // the latest end of anything
-    std::size_t over = 0;  // the tracks the model has, when they are more than are shown
+    double last = 0.0;                  // the latest end of anything
+    std::size_t over = 0;               // the tracks the model has, when they are more than are shown
     bool doubled = false, cut = false;  // a clip was left out for its key; for being one too many
 
     std::optional<std::uint32_t> find(std::string_view key) const {
@@ -189,8 +189,8 @@ public:
         }
         const std::size_t top = std::size_t(std::max(0.0, from.y / kTimelineRow));
         const std::size_t bottom = std::size_t(std::max(0.0, from.bottom() / kTimelineRow));
-        int tracks = int(std::clamp(std::round(delta.y / kTimelineRow), -double(kMaxTimelineTracks),
-                                    double(kMaxTimelineTracks)));
+        int tracks = int(
+            std::clamp(std::round(delta.y / kTimelineRow), -double(kMaxTimelineTracks), double(kMaxTimelineTracks)));
         settle(seconds, tracks, from.x, top, bottom);
         if (tracks != moveTracks || !refusal) refusal = refused(movingItems, tracks);
         moveSeconds = seconds;
@@ -247,9 +247,7 @@ public:
         const Theme& theme = painter.theme();
         const float unit = painter.scale();
         Rect r = painter.transform().to_px(where);
-        const ColorRole fill = state.selected ? ColorRole::Selected
-                               : state.hot    ? ColorRole::Hover
-                                              : ColorRole::Raised;
+        const ColorRole fill = state.selected ? ColorRole::Selected : state.hot ? ColorRole::Hover : ColorRole::Raised;
         const ColorRole edge = refusedHere ? ColorRole::Danger : ColorRole::LineStrong;
         const float line = refusedHere ? 2.0f : 1.0f;
         const float radius = theme.radius(Radius::Small);
@@ -715,9 +713,7 @@ TimelineViewResult timeline_view(Ui& ui, std::string_view key, const TimelineVie
         timeline.constrain(v, sizePx);
     };
     canvas.snapMove = [&](std::span<const std::uint32_t> items, const CanvasRect& from, CanvasPoint delta, bool free,
-                          std::optional<double>& guide) {
-        return timeline.snap_move(items, from, delta, free, guide);
-    };
+                          std::optional<double>& guide) { return timeline.snap_move(items, from, delta, free, guide); };
     canvas.underlay = [&](CanvasPainter& painter) { timeline.underlay(painter); };
     canvas.overlay = [&](CanvasPainter& painter) { timeline.overlay(painter); };
     canvas.drawRevision = 1;  // what they draw is told by the tool's drawn()
@@ -765,8 +761,8 @@ TimelineViewResult timeline_view(Ui& ui, std::string_view key, const TimelineVie
     };
 
     const CanvasViewResult on = canvas_view(ui, key, canvas);
-    static_cast<WidgetResult&>(result) = WidgetResult{on.clicked, on.changed || timeline.selected, false, false,
-                                                      on.hovered, on.focused, on.node};
+    static_cast<WidgetResult&>(result) =
+        WidgetResult{on.clicked, on.changed || timeline.selected, false, false, on.hovered, on.focused, on.node};
     result.viewChanged = on.viewChanged;
     result.visible = on.visible;
     result.remove = on.remove;

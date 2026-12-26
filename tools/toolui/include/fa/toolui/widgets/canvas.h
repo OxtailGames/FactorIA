@@ -94,8 +94,8 @@ void canvas_zoom_at(CanvasView& view, Vec2 px, double factorX, double factorY, V
                     CanvasAxes axes, const CanvasLimits& limits);
 // Moves what is seen with the pointer: by (10, 0) pixels, the content goes 10 pixels to the right.
 void canvas_pan(CanvasView& view, Vec2 px, float scale, bool yUp);
-// Shows `content` with `margin` logical units around it, at no more than 100 % unless it is a handful of units (with
-// CanvasAxes::X the y position stays; an empty content puts (0, 0) in the middle at 100 %).
+// Shows `content` with `margin` logical units around it: with CanvasAxes::Locked at no more than 100 %, with X and Both
+// filling the area (with X the y position stays). An empty content puts (0, 0) in the middle at 100 %.
 void canvas_fit(CanvasView& view, const std::optional<CanvasRect>& content, Vec2 sizePx, float scale, bool yUp,
                 CanvasAxes axes, const CanvasLimits& limits, float margin = 24.0f);
 // Moves the view, not the zoom, so that `r` is in the middle.
