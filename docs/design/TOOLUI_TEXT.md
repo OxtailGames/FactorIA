@@ -57,6 +57,7 @@ const TextEditorResult r = text_editor(ui, "code", editor, props);
 if (r.changed) save_later(editor.text());
 ```
 
+The editor writes in `Ui::mono_font()`, which is the interface's font until the host calls `set_mono_font`.
 `text_editor` takes the room of its parent (a `layout.height` or `maxRows` changes that). The widget writes
 `editor.options.readOnly` from its props. Its result also says: `submitted`, `marginClicked` (a line), `hover` (the
 word under the pointer and its rectangle, with `props.hover`), `contextMenu`, the caret's `line` and `column`. A tool

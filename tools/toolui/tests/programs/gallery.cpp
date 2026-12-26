@@ -454,6 +454,7 @@ int run(const std::filesystem::path& out) {
             const int height = int(float(toolui_gallery::kTextHeight) * factor);
             Ui ui("text", strings);
             ui.set_font(font);
+            ui.set_mono_font(render::UiFont::system(SystemFontRole::Monospace));
             toolui_gallery::text_page_states(ui, theme, width, height, factor);
             if (!ui.errors().empty()) return fail("text", ui.errors()[0].to_string());
             icons.begin_frame();
