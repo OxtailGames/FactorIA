@@ -89,9 +89,30 @@ struct RtCustomPixel {
     uint k;     // the rays the recorded hit stands for
 };
 
-// Writes the record of hit `s` (seen along `dir`) at `at` words.
-void rt_custom_store(uint at, RtSurface s, float3 dir, uint paramRow, RtCustomPixel px) {
-    const RtSurfaceFull f = s.full;
+// The one hit of a pixel that phase 0 keeps for the material's pass: what is needed to load it again, not what was loaded (a
+// whole surface carried through the trace loop cost every pixel of the kernel, hit or not).
+struct RtCustomHit {
+    float3 dir;
+    float t;
+    float2 bary;
+    uint record;
+    uint prim;
+    bool front;
+};
+
+// Loads hit `k` of a ray from `origin` again and writes its record at `at` words.
+void rt_custom_store(uint at, float3 origin, RtRayCone cone, RtCustomHit k, uint paramRow, RtCustomPixel px) {
+    RtHit h;
+    h.origin = origin;
+    h.dir = k.dir;
+    h.t = k.t;
+    h.record = k.record;
+    h.prim = k.prim;
+    h.bary = k.bary;
+    const RtSurfaceFull f = load_surface(h, cone);
+    RtSurface s = (RtSurface)0;
+    rt_surface_from_full(s, f, k.dir);
+    const float3 dir = k.dir;
     g_customHits[at + 0] = asuint(s.position.x);
     g_customHits[at + 1] = asuint(s.position.y);
     g_customHits[at + 2] = asuint(s.position.z);
@@ -110,8 +131,8 @@ void rt_custom_store(uint at, RtSurface s, float3 dir, uint paramRow, RtCustomPi
     g_customHits[at + 15] = rt_custom_half2(s.emissive.b, 0.0);
     g_customHits[at + 16] = asuint(f.lod);
     g_customHits[at + 17] = asuint(f.area);
-    g_customHits[at + 18] = asuint(s.t);
-    g_customHits[at + 19] = (s.record & 0x00ffffffu) | (s.front ? kRtCustomFront : 0u) | (s.unlit ? kRtCustomUnlit : 0u) |
+    g_customHits[at + 18] = asuint(k.t);
+    g_customHits[at + 19] = (k.record & 0x00ffffffu) | (k.front ? kRtCustomFront : 0u) | (s.unlit ? kRtCustomUnlit : 0u) |
                             (f.tangentSign < 0.0 ? kRtCustomTangentNegative : 0u) | (s.faceFront ? kRtCustomFaceFront : 0u);
     g_customHits[at + 20] = px.k | (px.hits << 16);
     g_customHits[at + 21] = paramRow;

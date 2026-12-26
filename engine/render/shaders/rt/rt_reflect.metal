@@ -122,8 +122,7 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
     uint loops = count;
 #ifdef FA_RT_CUSTOM
     // Phase 0 keeps one of the rays that met a custom material, each with the same chance; phase 1 lights that one.
-    RtSurface kept = RtSurface();
-    float3 keptDir = r;
+    RtCustomHit kept = RtCustomHit();
     uint keptCount = 0;
     uint pick = pcg(state ^ 0x9e3779b9u);  // its own sequence: the rays stay those of a kernel without custom materials
     RtCustomPixel px = RtCustomPixel();
@@ -167,8 +166,12 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
             ++keptCount;
             pick = pcg(pick);
             if (unit(pick) * float(keptCount) < 1.0) {
-                kept = s;
-                keptDir = dir;
+                kept.dir = dir;
+                kept.t = s.t;
+                kept.bary = s.bary;
+                kept.record = s.record;
+                kept.prim = s.prim;
+                kept.front = s.front;
             }
             continue;
         }
@@ -195,7 +198,7 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
         px.partialDist = distSum;
         px.hits = hits;
         px.k = keptCount;
-        rt_custom_store(customHits, recordAt, kept, keptDir, uint(customRows[kept.record].y), px);
+        rt_custom_store(customHits, recordAt, res, origin, cone, kept, uint(customRows[kept.record].y), px);
         customHits[slotAt] = rt_custom_slot(customRows, kept.record);
         return;
     }

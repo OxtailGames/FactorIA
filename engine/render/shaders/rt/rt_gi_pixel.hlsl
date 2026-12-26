@@ -130,8 +130,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint loops = count;
 #ifdef FA_RT_CUSTOM
     // Phase 0 keeps one of the rays that met a custom material, each with the same chance; phase 1 lights that one.
-    RtSurface kept = (RtSurface)0;
-    float3 keptDir = n;
+    RtCustomHit kept = (RtCustomHit)0;
     uint keptCount = 0;
     uint pick = pcg(state ^ 0x9e3779b9u);  // its own sequence: the rays stay those of a kernel without custom materials
     RtCustomPixel px = (RtCustomPixel)0;
@@ -175,8 +174,12 @@ void main(uint3 id : SV_DispatchThreadID) {
             ++keptCount;
             pick = pcg(pick);
             if (unit(pick) * float(keptCount) < 1.0) {
-                kept = s;
-                keptDir = dir;
+                kept.dir = dir;
+                kept.t = s.t;
+                kept.bary = s.bary;
+                kept.record = s.record;
+                kept.prim = s.prim;
+                kept.front = s.front;
             }
             continue;
         }
@@ -216,7 +219,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     } else if (keptCount > 0) {
         px.partial = sum;
         px.k = keptCount;
-        rt_custom_store(recordAt, kept, keptDir, rt_custom_row(kept.record), px);
+        rt_custom_store(recordAt, origin, cone, kept, rt_custom_row(kept.record), px);
         g_customHits[slotAt] = rt_custom_slot(kept.record);
         return;
     }

@@ -50,9 +50,31 @@ struct RtCustomPixel {
     uint k;           // the rays the recorded hit stands for
 };
 
-// Writes the record of hit `s` (seen along `dir`) at `at` words.
-void rt_custom_store(device uint* out, uint at, const thread RtSurface& s, float3 dir, uint paramRow, RtCustomPixel px) {
-    const thread RtSurfaceFull& f = s.full;
+// The one hit of a pixel that phase 0 keeps for the material's pass: what is needed to load it again, not what was loaded (a
+// whole surface carried through the trace loop cost every pixel of the kernel, hit or not).
+struct RtCustomHit {
+    float3 dir;
+    float t;
+    float2 bary;
+    uint record;
+    uint prim;
+    bool front;
+};
+
+// Loads hit `k` of a ray from `origin` again and writes its record at `at` words.
+void rt_custom_store(device uint* out, uint at, FA_RT_RES_T res, float3 origin, RtRayCone cone, RtCustomHit k, uint paramRow,
+                     RtCustomPixel px) {
+    RtHit h;
+    h.origin = origin;
+    h.dir = k.dir;
+    h.t = k.t;
+    h.record = k.record;
+    h.prim = k.prim;
+    h.bary = k.bary;
+    const RtSurfaceFull f = load_surface(res.records, res.surfaces, res.geometry, res.table, h, cone);
+    RtSurface s = RtSurface();
+    rt_surface_from_full(s, f, k.dir);
+    const float3 dir = k.dir;
     device uint* w = out + at;
     device float* wf = (device float*)w;
     wf[0] = s.position.x;
@@ -73,8 +95,8 @@ void rt_custom_store(device uint* out, uint at, const thread RtSurface& s, float
     w[15] = rt_custom_half2(s.emissive.b, 0.0);
     wf[16] = f.lod;
     wf[17] = f.area;
-    wf[18] = s.t;
-    w[19] = (s.record & 0x00ffffffu) | (s.front ? kRtCustomFront : 0u) | (s.unlit ? kRtCustomUnlit : 0u) |
+    wf[18] = k.t;
+    w[19] = (k.record & 0x00ffffffu) | (k.front ? kRtCustomFront : 0u) | (s.unlit ? kRtCustomUnlit : 0u) |
             (f.tangentSign < 0.0 ? kRtCustomTangentNegative : 0u) | (s.faceFront ? kRtCustomFaceFront : 0u);
     w[20] = px.k | (px.hits << 16);
     w[21] = paramRow;

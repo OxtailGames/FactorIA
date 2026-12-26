@@ -84,7 +84,8 @@ struct RtSurface {
     bool faceFront;  // the ray came from the side the triangle's winding faces (a mirrored instance counted)
 #endif
 #ifdef FA_RT_CUSTOM
-    RtSurfaceFull full;  // all that was loaded at the hit, for a material's record (rt_custom.hlsli)
+    uint prim;  // with record, bary and t the whole hit: rt_custom.hlsli loads it again for the one it records
+    float2 bary;
 #endif
 };
 
@@ -166,6 +167,25 @@ float3 rt_shading_normal(float3 n, float3 ng, float3 v) {
 }
 
 // The closest surface of the instances `mask` selects (the translucency kernel asks for kRtMaskRefractive); rt_trace_surface is the mask of every surface.
+#ifdef FA_RT_SURFACES
+// The fields of a hit that come from its loaded surface.
+void rt_surface_from_full(inout RtSurface s, RtSurfaceFull f, float3 dir) {
+    s.position = f.position;
+    s.geomNormal = f.geomNormal;
+    s.normal = rt_shading_normal(f.normal, f.geomNormal, -dir);
+    s.albedo = f.albedo;
+    s.roughness = f.roughness;
+    s.metalness = f.metalness;
+    s.emissive = f.emissive;
+    s.occlusion = saturate(f.occlusion);
+    s.unlit = f.unlit;
+#ifdef FA_RT_SCENE_LIGHT
+    s.area = f.area;
+    s.faceFront = f.front;
+#endif
+}
+#endif
+
 bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, uint mask, RtRayCone cone, out RtSurface s) {
     s = (RtSurface)0;
     float t0;
@@ -185,21 +205,10 @@ bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, ui
     h.prim = prim0;
     h.bary = bary0;
     const RtSurfaceFull f = load_surface(h, cone);
-    s.position = f.position;
-    s.geomNormal = f.geomNormal;
-    s.normal = rt_shading_normal(f.normal, f.geomNormal, -dir);
-    s.albedo = f.albedo;
-    s.roughness = f.roughness;
-    s.metalness = f.metalness;
-    s.emissive = f.emissive;
-    s.occlusion = saturate(f.occlusion);
-    s.unlit = f.unlit;
-#ifdef FA_RT_SCENE_LIGHT
-    s.area = f.area;
-    s.faceFront = f.front;
-#endif
+    rt_surface_from_full(s, f, dir);
 #ifdef FA_RT_CUSTOM
-    s.full = f;
+    s.prim = prim0;
+    s.bary = bary0;
 #endif
 #else
     const RtInstanceRecord r = g_records[rec0];
