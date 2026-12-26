@@ -231,6 +231,8 @@ void ToolWindows::sync() {
     } else {
         std::erase_if(panes_, [&](const std::unique_ptr<ToolPane>& p) { return !layout_.window(p->id); });
         if (visiting_ && *visiting_ != 0 && !pane(*visiting_)) visiting_.reset();
+        // A drag whose window went, or that its own build gave up, leaves the window it was over too.
+        if (const Ui* from = ui_of(source_); visiting_ && (!from || !from->drag_data())) end_visit();
         std::vector<std::uint32_t> ids;
         for (const DockWindow& window : layout_.windows())
             if (window.id != 0) ids.push_back(window.id);
@@ -372,7 +374,15 @@ DockWindow ToolWindows::placement_near(std::string_view panel, float x, float y)
     return out;
 }
 
+// Escape gives up a drag shown in another window, whichever window has the keyboard.
+void ToolWindows::escape_visit(std::uint32_t window, const InputEvent& event) {
+    if (!visiting_ || window == source_ || event.type != EventType::KeyDown || event.key != UiKey::Escape) return;
+    if (Ui* from = ui_of(source_)) from->cancel_drag();
+    end_visit();
+}
+
 InputResult ToolWindows::feed_main(const InputEvent& event) {
+    escape_visit(0, event);
     const InputResult out = main_.feed(route_drag(0, event));
     // A drag given up where it began (Escape) leaves the window it was over too.
     if (visiting_ && source_ == 0 && !main_.drag_data()) end_visit();
@@ -396,6 +406,7 @@ void ToolWindows::pump(double now) {
             }
             const std::optional<InputEvent> input = tool_input(event, now);
             if (!input) continue;
+            escape_visit(p->id, *input);
             const InputResult result = p->ui->feed(route_drag(p->id, *input));
             if (visiting_ && source_ == p->id && !p->ui->drag_data()) end_visit();
             // The shortcuts of the program work from every window; what a panel or the game took stays there.

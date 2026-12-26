@@ -101,6 +101,8 @@ struct App {
     bool unsaved = false;  // the profiler has work that would be lost
     std::string typed;
     int saves = 0, frames = 0;
+    bool dialog = false;  // the main window has one up
+    int answers = 0;
     double now = 0.0;
     std::function<void(std::uint32_t)> more;  // run once, by the next build of any window
 
@@ -125,6 +127,16 @@ struct App {
             save.input.shortcut = parse_shortcut("F").value();
             ui.leaf("save", save);
             saves += ui.response("test/save").clicks;
+            if (dialog) {
+                NodeDesc box;
+                box.input.modal = true;
+                ui.open("box", box);
+                NodeDesc ok = button();
+                ok.input.shortcut = parse_shortcut("Enter").value();
+                ui.leaf("ok", ok);
+                answers += ui.response("test/box/ok").clicks;
+                ui.close();
+            }
         }
         DockProps props;
         props.window = window;
@@ -425,6 +437,85 @@ TEST_CASE("tool windows: the shortcuts of the program work from every window, th
     app.settle();
     CHECK(app.saves == 1);
     CHECK(app.typed == "f");
+}
+
+TEST_CASE("tool windows: a key of a tool window does not answer a dialog of the main one") {
+    App app;
+    REQUIRE(app.layout.open(app.panels, "console"));
+    REQUIRE(app.tools->float_out("console", "", 0));
+    app.settle();
+    app.dialog = true;
+    app.main.invalidate();
+    app.settle();
+    FakeWindow& window = app.window_of("console");
+    window.events = {pressed(Key::Enter), pressed(Key::F)};
+    app.settle();
+    CHECK(app.answers == 0);
+    CHECK(app.saves == 0);
+    app.dialog = false;
+    app.main.invalidate();
+    app.settle();
+    window.events = {pressed(Key::F)};
+    app.settle();
+    CHECK(app.saves == 1);
+}
+
+TEST_CASE("tool windows: a drag leaves no picture and no hover behind, whatever ends it") {
+    App app;
+    REQUIRE(app.layout.open(app.panels, "console"));
+    REQUIRE(app.layout.open(app.panels, "profiler"));
+    REQUIRE(app.tools->float_out("profiler", "", 0));
+    app.settle();
+    FakeWindow& other = app.window_of("profiler");
+    Ui& there = app.ui_of("profiler");
+    const float x = float(other.now.rect.x) + 100.0f, y = float(other.now.rect.y) + 100.0f;
+
+    // Over the other window and off it again.
+    app.take("console");
+    app.carry(x, y, &other, true);
+    REQUIRE(there.drag_data() != nullptr);
+    app.carry(3000, 1000, nullptr, false);
+    CHECK(there.drag_data() == nullptr);
+    CHECK_FALSE(there.pointer());
+    CHECK(there.hot().empty());
+
+    // Escape, in the window the drag is over.
+    app.carry(x, y, &other, true);
+    REQUIRE(there.drag_data() != nullptr);
+    other.events = {pressed(Key::Escape)};
+    app.settle();
+    CHECK(app.main.drag_data() == nullptr);
+    CHECK(there.drag_data() == nullptr);
+    CHECK_FALSE(there.pointer());
+    app.let_go(x, y);
+    CHECK(app.layout.window_of("console") == 0);
+
+    // Dropped there: nothing stays hovered.
+    app.take("console");
+    app.carry(x, y, &other, true);
+    app.let_go(x, y);
+    CHECK(app.layout.window_of("console") == app.layout.window_of("profiler"));
+    CHECK(there.drag_data() == nullptr);
+    CHECK_FALSE(there.pointer());
+
+    // The window it comes from goes halfway.
+    const Vec2 tab = app.middle_of("console", "dock/tab/console");
+    app.point(float(other.now.rect.x) + tab.x, float(other.now.rect.y) + tab.y, &other, true);
+    other.events = {pointer(ToolEvent::Type::PointerMove, tab.x, tab.y),
+                    pointer(ToolEvent::Type::PointerDown, tab.x, tab.y)};
+    app.turn();
+    other.events = {pointer(ToolEvent::Type::PointerMove, tab.x + 40, tab.y + 40)};
+    app.turn();
+    app.point(300, 300, nullptr, true);
+    other.events = {pointer(ToolEvent::Type::PointerMove, -500, -100)};
+    app.turn();
+    REQUIRE(app.main.drag_data() != nullptr);
+    REQUIRE(app.layout.close(app.panels, "console") == DockClose::Closed);
+    REQUIRE(app.layout.close(app.panels, "profiler") == DockClose::Closed);
+    app.settle();
+    CHECK(app.tools->panes().empty());
+    CHECK(app.main.drag_data() == nullptr);
+    CHECK_FALSE(app.main.pointer());
 }
 
 TEST_CASE("tool windows: unsaved work keeps its window, and a system without windows folds them into the main one") {

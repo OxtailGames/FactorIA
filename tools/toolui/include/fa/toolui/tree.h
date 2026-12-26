@@ -338,8 +338,8 @@ public:
     // ---- Input (input.cpp) ----------------------------------------------------------------------------------------------
     // Routes one event on the nodes of the last build. Not between begin() and end().
     InputResult feed(const InputEvent& event);
-    // A key pressed in another window of the same program (tool_windows.h): only the shortcuts that belong to no panel.
-    // True: one was pressed.
+    // A key pressed in another window of the same program (tool_windows.h): only the shortcuts that belong to no panel,
+    // and nothing while a modal is up here. True: one was pressed.
     bool press_shortcut(const InputEvent& event);
     void set_input_settings(const InputSettings& settings);
     const InputSettings& input_settings() const;
@@ -496,6 +496,7 @@ private:
     void place_error(std::string_view key, const std::string& message);
     void lay_out();  // layout.cpp
     // drag.cpp: around a build and at the end of a press.
+    void forget_pointer();
     void drag_begin();
     void drag_picture();
     void drag_end();

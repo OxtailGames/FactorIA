@@ -115,6 +115,7 @@ private:
     void changed(ToolPane& pane);
     InputEvent route_drag(std::uint32_t source, const InputEvent& event);
     void end_visit();
+    void escape_visit(std::uint32_t window, const InputEvent& event);
     DockWindow placement_near(std::string_view panel, float x, float y) const;  // desktop units
 
     DockLayout& layout_;

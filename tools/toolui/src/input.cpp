@@ -381,6 +381,8 @@ NodeIndex Ui::dialog_focus(NodeIndex modal) const {
 
 bool Ui::press_shortcut(const InputEvent& event) {
     if (building_ || count_ == 0 || event.type != EventType::KeyDown) return false;
+    // A dialog waits for its answer in its own window: a key of another one does not give it.
+    if (top_modal() != kNoNode) return false;
     if (std::isfinite(event.time) && event.time > io_->now) io_->now = event.time;
     return run_shortcut(event, kNoNode);
 }

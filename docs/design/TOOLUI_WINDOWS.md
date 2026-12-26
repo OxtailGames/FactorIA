@@ -63,7 +63,8 @@ app's loop:
   bar could not be taken hold of where it was saved goes to the middle of the monitor of that name, or of the primary
   one, no larger than the space there (`tool_window_place`). Windows opened by loading a file do not take the keyboard.
 - **Shortcuts** work in every window: a key no widget of another window took is given to the main window's `Ui`
-  (`Ui::press_shortcut`), so a shortcut is declared once, in the main window. A field keeps its own keys.
+  (`Ui::press_shortcut`), so a shortcut is declared once, in the main window. A field keeps its own keys, and while a
+  dialog is up in the main window a key of another one presses nothing there.
 - **The game's view** (a `foreign` node) may stand in another window: its input arrives at `hooks.host` with the
   window's id. The host gives Play only the input of the window that shows the view.
 - **Menus, lists, tooltips and dialogs** belong to the window that opened them and are kept inside it, so a small window
