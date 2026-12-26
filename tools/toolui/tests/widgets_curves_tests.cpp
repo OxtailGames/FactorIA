@@ -10,6 +10,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -124,15 +125,28 @@ struct EngineCurves : CurveModel {
                          [](const CurveKeyPoint& a, const CurveKeyPoint& b) { return a.t < b.t; });
         ++curves[c].revision;
     }
-    void apply(const CurveEditorResult& r) {
-        if (r.edit)
-            for (const CurveKeyState& s : r.edit->keys) {
-                for (CurveKeyPoint& p : curves[s.curve].keys)
-                    if (p.id == s.key.id) p = s.key;
-                if (particle)
-                    for (CurveKeyPoint& p : curves[s.curve].keys) p.segment = s.key.segment;
-                sort(s.curve);
+    // Each curve an edit touches is looked through once and sorted once, however many of its keys the edit holds.
+    void put(std::span<const CurveKeyState> states) {
+        std::map<std::size_t, std::unordered_map<std::uint32_t, std::size_t>> touched;  // id to place, by curve
+        for (const CurveKeyState& s : states) {
+            std::vector<CurveKeyPoint>& keys = curves[s.curve].keys;
+            auto [curve, fresh] = touched.try_emplace(s.curve);
+            if (fresh)
+                for (std::size_t k = 0; k < keys.size(); ++k) curve->second.emplace(keys[k].id, k);
+            if (const auto at = curve->second.find(s.key.id); at != curve->second.end()) keys[at->second] = s.key;
+        }
+        for (const auto& [c, ids] : touched) {
+            if (particle) {
+                const CurveSegment segment = std::find_if(states.rbegin(), states.rend(), [&](const CurveKeyState& s) {
+                                                 return s.curve == c;
+                                             })->key.segment;
+                for (CurveKeyPoint& p : curves[c].keys) p.segment = segment;
             }
+            sort(c);
+        }
+    }
+    void apply(const CurveEditorResult& r) {
+        if (r.edit) put(r.edit->keys);
         if (r.add) {
             CurveKeyPoint p = r.add->key;
             p.id = ++nextId;
@@ -275,9 +289,14 @@ bool still(Stage& s) {
 // A host that keeps the engine's tracks: what a panel does, so that the measure is of the widget.
 struct KeptCurves : EngineCurves {
     mutable std::vector<std::pair<std::uint64_t, ClipTrack>> kept;
+    mutable double hostSeconds = 0.0;  // what the host spent: its edits and its own copy of the tracks
     const ClipTrack& of(std::size_t i) const {
         if (kept.size() <= i) kept.resize(curves.size());
-        if (kept[i].first != curves[i].revision) kept[i] = {curves[i].revision, track(i)};
+        if (kept[i].first != curves[i].revision) {
+            const double from = fa::thread_cpu_seconds();
+            kept[i] = {curves[i].revision, track(i)};
+            hostSeconds += fa::thread_cpu_seconds() - from;
+        }
         return kept[i].second;
     }
     CurveKeyPoint key(std::size_t i, std::size_t k) const override {
@@ -1100,6 +1119,124 @@ TEST_CASE("curves: what 20 curves and 2,000 keys cost") {
     s.frame();
     drag("all selected and dragged", key_px(10, 50), 0.5f, -0.25f);
     CHECK(still(s));
+}
+
+// The limit: a motion clip of 100,000 keys, the host's share of each frame apart from the widget's. It takes minutes in
+// a Debug build, so it runs only when asked for: fa_test_toolui -tc="curves: what 100,000 keys cost" -ns, on Release.
+TEST_CASE("curves: what 100,000 keys cost" * doctest::skip()) {
+    constexpr int kCount = 30;
+    KeptCurves model;
+    for (int c = 0; c < 100; ++c) {
+        std::vector<std::pair<double, double>> at;
+        for (int k = 0; k < 1000; ++k) at.emplace_back(double(k) * 0.01, double(c) + std::sin(double(k + c)) * 0.4);
+        model.add_curve("c" + std::to_string(c), at, CurveSegment::Bezier, c % 7);
+    }
+    CanvasView view;
+    Selection selection;
+    CurveEditorResult last;
+    Stage s([&](Ui& ui) {
+        CurveEditorProps props;
+        props.name = literal_text("Curves");
+        props.model = &model;
+        props.view = &view;
+        props.selection = &selection;
+        props.layout.width = 760;
+        props.layout.height = 560;
+        last = curve_editor(ui, "c", props);
+        const double from = fa::thread_cpu_seconds();
+        model.apply(last);
+        model.hostSeconds += fa::thread_cpu_seconds() - from;
+    });
+    IconAtlas icons;
+    icons.attach(5);
+    fa::render::UiGlyphAtlas glyphs;
+    std::vector<fa::render::UiGlyphQuad> scratch;
+    DrawList list;
+    const auto painted = [&] {
+        glyphs.begin_frame();
+        icons.begin_frame();
+        list.begin({s.width, s.height, s.scale}, icons.white());
+        paint(s.ui, list, icons, glyphs, scratch);
+        CHECK(list.dropped() == 0);
+    };
+    struct Cost {
+        double widget = 0.0, host = 0.0;
+    };
+    const auto frame = [&] {
+        const double from = fa::thread_cpu_seconds(), host = model.hostSeconds;
+        s.frame();
+        painted();
+        const double held = model.hostSeconds - host;
+        return Cost{(fa::thread_cpu_seconds() - from - held) * 1000.0, held * 1000.0};
+    };
+    const auto frames = [&](const std::string& what, const std::function<void(int)>& step) {
+        std::vector<double> widget, host;
+        for (int i = 1; i <= kCount; ++i) {
+            step(i);
+            const Cost cost = frame();
+            widget.push_back(cost.widget);
+            host.push_back(cost.host);
+        }
+        std::sort(widget.begin(), widget.end());
+        std::sort(host.begin(), host.end());
+        MESSAGE(what << ": widget median " << widget[kCount / 2] << " ms, worst " << widget.back() << " ms; host median "
+                     << host[kCount / 2] << " ms, worst " << host.back() << " ms; " << last.visible << " keys on screen");
+        CHECK(widget[kCount / 2] < 5000.0);
+    };
+    frame();
+    frame();
+    const CanvasView all = view;
+    CanvasView near_view = all;
+    near_view.zoomX *= 5.0;
+    near_view.zoomY *= 4.0;
+    const Rect r = s.at("c/view").rect;
+    const auto pointer = [&](const std::string& what) {
+        frames(what, [&](int i) { s.ui.feed(InputEvent::move(r.x + 100.0f + float(i) * 7.0f, r.y + 30.0f)); });
+    };
+    const auto pan = [&](const std::string& what, const CanvasView& base) {
+        view = base;
+        frames(what, [&](int i) { view.x = base.x + i * 3.0 / base.zoomX; });
+        view = base;
+        frame();
+    };
+    pointer("nothing selected, pointer moving");
+    pan("nothing selected, panning", all);
+    pan("zoomed in, panning", near_view);
+    frames("nothing selected, zooming", [&](int i) {
+        view.zoomX = all.zoomX * std::pow(1.02, i);
+        view.zoomY = all.zoomY * std::pow(1.02, i);
+    });
+    view = all;
+    frame();
+    selection.select("c50:500");
+    frame();
+    pointer("one selected, pointer moving");
+    const auto key_px = [&](std::size_t c, std::uint32_t id) {
+        const CurveKeyPoint& p = model.find(c, id);
+        const Vec2 px = canvas_transform(view, {r.w, r.h}, s.scale, true).to_px(CanvasPoint{p.t, p.value});
+        return Vec2{r.x + px.x, r.y + px.y};
+    };
+    const auto drag = [&](const std::string& what) {
+        const Vec2 from = key_px(50, 500);
+        s.ui.feed(InputEvent::move(from.x, from.y));
+        s.ui.feed(InputEvent::down(from.x, from.y));
+        frame();
+        frames(what, [&](int i) { s.ui.feed(InputEvent::move(from.x + float(i) * 2.0f, from.y - float(i))); });
+        s.ui.feed(InputEvent::up(from.x + kCount * 2.0f, from.y - float(kCount)));
+        const Cost released = frame();
+        MESSAGE(what << ": the release, widget " << released.widget << " ms, host " << released.host << " ms");
+        frame();
+    };
+    drag("one key dragged");
+    s.ui.set_focus("test/c/view");
+    s.press(UiKey::A, s.mod());
+    CHECK(selection.keys.size() == 100000);
+    view = all;
+    frame();
+    frame();
+    pointer("all selected, pointer moving");
+    pan("all selected, panning", all);
+    drag("all selected and dragged");
 }
 
 TEST_CASE("curves: the host draws the strip, Delete asks to remove and a secondary click names the key") {
