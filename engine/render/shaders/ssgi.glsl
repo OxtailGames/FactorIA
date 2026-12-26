@@ -166,6 +166,11 @@ void main() {
         dir /= max(length(dir), 0.000001);
 
         uint occ = 0u;
+        // The surface found by the step before on each side: xyz = where, w = the front angle (100: none).
+        vec4 last[2];
+        vec3 last_n[2];
+        last[0] = last[1] = vec4(0.0, 0.0, 0.0, 100.0);
+        last_n[0] = last_n[1] = vec3(0.0, 0.0, 1.0);
         vec3 slice_light = vec3(0.0);
         float slice_cover = 0.0;
         for (int j = 0; j < 12; j++) {
@@ -173,7 +178,7 @@ void main() {
                 break;
             }
             float t = (float(j) + noise_step) / float(steps);
-            float r = max(t * t * rpx, 1.0 + float(j));
+            float r = max(t * sqrt(t) * rpx, 1.0 + float(j));  // denser near the texel
             for (int k = 0; k < 2; k++) {
                 float side = k == 0 ? 1.0 : -1.0;
                 vec2 at = floor(pix + 0.5 + dir * (side * r));
@@ -183,24 +188,52 @@ void main() {
                 vec2 suv = (at + 0.5) / psz;
                 vec4 s = textureLod(sampler2D(pre_tex, smp), ssgi_tex(suv, cam), 0.0);
                 if (s.a < 0.5) {
+                    last[k].w = 100.0;
                     continue;
                 }
                 vec3 Q = ssgi_view_pos(suv, s.r, cam, lean);
                 vec3 delta = Q - P;
                 float dist = length(delta);
-                if (dist > p.x || dist < 0.0001) {
+                if (dist < 0.0001) {
+                    last[k].w = 100.0;
                     continue;
+                }
+                // Two steps that lie on one plane found one surface: what is between them is covered too (without this a wall seen
+                // at an angle has gaps between the steps).
+                vec3 sn = ssgi_oct_decode(s.gb);
+                bool joined = last[k].w < 99.0 && dot(sn, last_n[k]) > 0.9 && abs(dot(Q - last[k].xyz, sn)) < 0.25 * p.w &&
+                              abs(dot(Q - last[k].xyz, last_n[k])) < 0.25 * p.w;
+                bool beyond = dist > p.x;
+                if (beyond) {
+                    if (!joined) {
+                        last[k].w = 100.0;
+                        continue;
+                    }
+                    // The surface goes on past the radius: take it up to there (without this the outer part of the radius is
+                    // missed by half a step on average).
+                    float near_dist = length(last[k].xyz - P);
+                    Q = mix(last[k].xyz, Q, clamp((p.x - near_dist) / max(dist - near_dist, 0.0001), 0.0, 1.0));
+                    delta = Q - P;
+                    dist = length(delta);
                 }
                 vec3 back = delta + (cam.z > 0.5 ? vec3(0.0, 0.0, -1.0) : normalize(Q)) * p.w;
                 float back_len = max(length(back), 0.0001);
                 // Behind the plane of the surface (a coplanar floor too): nothing of it is in the hemisphere.
                 if (dot(delta, n) <= 0.02 * dist && dot(back, n) <= 0.02 * back_len) {
+                    last[k].w = 100.0;
                     continue;
                 }
                 float a0 = side * acos(clamp(dot(delta / dist, V), -1.0, 1.0));
                 float a1 = side * acos(clamp(dot(back / back_len, V), -1.0, 1.0));
-                float lo = clamp(min(a0, a1), g - SSGI_PI * 0.5, g + SSGI_PI * 0.5);
-                float hi = clamp(max(a0, a1), g - SSGI_PI * 0.5, g + SSGI_PI * 0.5);
+                float lo = min(a0, a1), hi = max(a0, a1);
+                if (joined) {
+                    lo = min(lo, last[k].w);
+                    hi = max(hi, last[k].w);
+                }
+                last[k] = vec4(Q, beyond ? 100.0 : a0);
+                last_n[k] = sn;
+                lo = clamp(lo, g - SSGI_PI * 0.5, g + SSGI_PI * 0.5);
+                hi = clamp(hi, g - SSGI_PI * 0.5, g + SSGI_PI * 0.5);
                 int b0 = int(clamp((ssgi_cdf(lo, g) - first) / total * 32.0 + noise_sector, 0.0, 32.0));
                 int b1 = int(clamp((ssgi_cdf(hi, g) - first) / total * 32.0 + noise_sector, 0.0, 32.0));
                 int count = b1 - b0;
@@ -211,7 +244,7 @@ void main() {
                 uint fresh = mask & ~occ;
                 occ |= mask;
                 // A surface seen from behind covers the light of what is farther and gives none of its own.
-                if (fresh != 0u && dot(ssgi_oct_decode(s.gb), delta) < 0.0) {
+                if (fresh != 0u && dot(sn, delta) < 0.0) {
                     float share = ssgi_bits(fresh) / 32.0;
                     vec2 cuv = (rect.xy + at + 0.5) / rect.zw;
                     vec3 L = textureLod(sampler2D(scene_tex, smp), ssgi_tex(cuv, cam), 0.0).rgb;
@@ -268,10 +301,28 @@ void main() {
     vec3 n = ssgi_oct_decode(c.gb);
     vec4 cur = textureLod(sampler2D(cur_tex, smp), ssgi_tex((texel + 0.5) / sz.xy, cam), 0.0);
 
+    // Where this texel's surface was in the picture of the history.
+    float len = 1.0;
+    vec4 result = cur;
+    vec3 Pp = (to_prev * vec4(P, 1.0)).xyz;
+    float zexp = -Pp.z;
+    vec3 np = mat3(to_prev) * n;
+    float ps = pcam.z > 0.5 ? 1.0 : max(zexp, 0.0001);
+    vec2 ndc = vec2((Pp.x - plean.x * ps) / (pcam.x * ps), (Pp.y - plean.y * ps) / (pcam.y * ps));
+    vec2 prev = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (m.x > 0.5) {
+        vec2 vel = textureLod(sampler2D(vel_tex, smp), ssgi_tex(puv, cam), 0.0).rg;
+        if (abs(vel.x) < 512.0 && abs(vel.y) < 512.0) {
+            prev = puv + vel;
+        }
+    }
+    vec2 motion = (prev - puv) * psz / p.x;  // texels of this image
+
     // What the current frame shows of the same surface around this texel: the history must lie within it.
     vec4 m1 = vec4(0.0);
     vec4 m2 = vec4(0.0);
     float count = 0.0;
+    vec3 before = vec3(0.0);  // the history's average over the same texels
     for (int j = -2; j <= 2; j++) {
         for (int i = -2; i <= 2; i++) {
             vec2 t = texel + vec2(float(i), float(j));
@@ -287,6 +338,8 @@ void main() {
             m1 += v;
             m2 += v * v;
             count += 1.0;
+            vec2 was = clamp(t + motion, vec2(0.0), sz.xy - 1.0);
+            before += textureLod(sampler2D(hist_tex, smp), ssgi_tex((floor(was + 0.5) + 0.5) / sz.xy, cam), 0.0).rgb;
         }
     }
     vec4 mean = m1 / max(count, 1.0);
@@ -295,21 +348,7 @@ void main() {
         mean = cur;
     }
 
-    float len = 1.0;
-    vec4 result = cur;
     if (p.w > 0.5) {
-        vec3 Pp = (to_prev * vec4(P, 1.0)).xyz;
-        float zexp = -Pp.z;
-        vec3 np = mat3(to_prev) * n;
-        float ps = pcam.z > 0.5 ? 1.0 : max(zexp, 0.0001);
-        vec2 ndc = vec2((Pp.x - plean.x * ps) / (pcam.x * ps), (Pp.y - plean.y * ps) / (pcam.y * ps));
-        vec2 prev = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-        if (m.x > 0.5) {
-            vec2 vel = textureLod(sampler2D(vel_tex, smp), ssgi_tex(puv, cam), 0.0).rg;
-            if (abs(vel.x) < 512.0 && abs(vel.y) < 512.0) {
-                prev = puv + vel;
-            }
-        }
         if (prev.x >= 0.0 && prev.x <= 1.0 && prev.y >= 0.0 && prev.y <= 1.0 && (pcam.z > 0.5 || zexp > 0.0)) {
             vec2 h = (prev * psz - 0.5) / p.x;
             vec2 i0 = floor(h);
@@ -338,6 +377,13 @@ void main() {
                 vec4 reach = dev * 1.5 + mean * 0.02;
                 vec4 hist = clamp(sum / wsum, mean - reach, mean + reach);
                 len = min(floor(slen / wsum + 0.5) + 1.0, p.y);
+                // The light around changed (a lamp that arrived): a short history again. The clamp alone lets a sparse light in
+                // over many frames.
+                float was_light = dot(before / max(count, 1.0), vec3(0.3333));
+                float is_light = dot(mean.rgb, vec3(0.3333));
+                if (abs(was_light - is_light) > 0.5 * max(was_light, is_light) + 0.01) {
+                    len = min(len, 4.0);
+                }
                 result = mix(hist, cur, 1.0 / len);
             }
         }

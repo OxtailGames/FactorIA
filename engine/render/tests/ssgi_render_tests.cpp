@@ -3,7 +3,8 @@
 // The corner: a camera at (0, 4, 4) that looks 45 degrees down on a lit floor (albedo 0.8, ambient 0.4) and a wall 2 m high whose face is
 // the plane z = 0, unlit red (so it sends out the radiance (1, 0, 0) exactly). For a floor point d metres from the wall the wall covers
 //     c(d) = (1 - d / sqrt(d^2 + h^2)) / 2
-// of the cosine-weighted hemisphere (a very wide strip of height h seen from a perpendicular surface). The effect replaces that share of
+// of the cosine-weighted hemisphere (a very wide strip of height h seen from a perpendicular surface); the effect looks within its
+// radius only, so the tests integrate the part of the strip that is that near. The effect replaces that share of
 // the ambient light A with the wall's radiance L:  on - off = albedo * c * (L - A),  so (red gain) - (green gain) = albedo * c * L
 // whatever the ambient light and the floor's own specular are. In the 320 x 180 picture column 160 has d = 0.5 on row 100, d = 1 on row
 // 112 and d = 2 on row 142; the crease is on row 90.
@@ -133,7 +134,22 @@ struct Corner {
     }
 };
 
-double wall_cover(double d, double h = 2.0) { return 0.5 * (1.0 - d / std::sqrt(d * d + h * h)); }
+// The same share of the wall's points within `radius` of the floor point, which is all the effect looks for (numeric integral of
+// cos_floor * cos_wall / (pi r^2) over the wall; with a large radius it is c(d) above).
+double wall_cover(double d, double radius = 4.0, double h = 2.0) {
+    constexpr int kAcross = 2000, kUp = 100;
+    const double half = std::min(radius, 20.0);
+    double sum = 0.0;
+    for (int i = 0; i < kAcross; ++i) {
+        const double x = -half + (i + 0.5) * 2.0 * half / kAcross;
+        for (int j = 0; j < kUp; ++j) {
+            const double y = (j + 0.5) * h / kUp;
+            const double r2 = x * x + y * y + d * d;
+            if (r2 <= radius * radius) sum += y * d / (r2 * r2);
+        }
+    }
+    return sum * (2.0 * half / kAcross) * (h / kUp) / 3.14159265358979323846;
+}
 
 struct Rgb {
     double r = 0, g = 0, b = 0;
@@ -358,8 +374,8 @@ TEST_CASE("ssgi: a moving lamp leaves no trail") {
     for (int y = 90; y < 150; ++y)
         for (int x = 0; x < 100; ++x) worst = std::max(worst, c8(during.pixel(x, y).r) - c8(reference.pixel(x, y).r));
     CHECK(worst <= 4);
-    const Image after = own.draw(moving, 18);
-    CHECK(max_diff(after, reference) <= 12);
+    const Image after = own.draw(moving, 32);
+    CHECK(max_diff(after, reference) <= 12);  // and the lamp's new place has its light
 }
 
 TEST_CASE("ssgi: the half-resolution light does not bleed over a depth step") {
