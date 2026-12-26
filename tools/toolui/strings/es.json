@@ -12,6 +12,8 @@
     "mixed": "Varios",
     "notNumber": "No es un número",
     "link": "Vincular valores",
+    "moreTabs": "{count} más",
+    "unsaved": "Cambios sin guardar",
     "search": "Buscar",
     "noResults": "Sin resultados",
     "recent": "Recientes",

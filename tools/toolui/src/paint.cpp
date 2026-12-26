@@ -218,6 +218,11 @@ struct Painter {
                 break;
             case Skin::Popup: popup(node); break;
             case Skin::Slider: slider(node, own); break;
+            case Skin::Tabs:
+                list.rect({node.rect.x, node.rect.y + node.rect.h - line(), node.rect.w, line()},
+                          color(ColorRole::Line));
+                break;
+            case Skin::Tab: tab(node, own); break;
             case Skin::Choice: choice(node, own); break;
             case Skin::Plain:
             case Skin::Link:
@@ -238,6 +243,19 @@ struct Painter {
         const float grown = own.enabled && (own.hot || own.pressed) ? pixels(1.0f) : 0.0f;
         list.circle({x + knob * 0.5f, node.rect.y + node.rect.h * 0.5f}, knob * 0.5f - pixels(1.0f) + grown,
                     color(own.enabled ? ColorRole::Text : ColorRole::TextOff));
+    }
+
+    void tab(const Node& node, const Node& own) {
+        if (own.enabled && (own.hot || own.pressed) && !own.selected)
+            list.rounded_rect(node.rect, radii(Radius::Small),
+                              color(own.pressed ? ColorRole::Pressed : ColorRole::Hover));
+        const float bar = pixels(2.0f);
+        if (own.selected)
+            list.rect({node.rect.x, node.rect.y + node.rect.h - bar, node.rect.w, bar},
+                      color(own.enabled ? ColorRole::Selected : ColorRole::LineStrong));
+        if (node.decor.lit) list.rect({node.rect.x, node.rect.y, bar, node.rect.h}, color(ColorRole::Focus));
+        if (node.decor.fraction >= 1.0f)
+            list.rect({node.rect.x + node.rect.w - bar, node.rect.y, bar, node.rect.h}, color(ColorRole::Focus));
     }
 
     // A row or a tile of a list. Amber while it is selected; the cursor of the list that has the keyboard is outlined.

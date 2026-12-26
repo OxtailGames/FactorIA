@@ -15,7 +15,8 @@ to one never edits another:
 | `layout` | form row, section, scroll area, splitter |
 | `lists` | list, tree, table, grid of pictures ("Views of many rows", "Drag and drop") |
 | `menus` | menu, menu button, context menu, drop-down, search box, dialog, popover, sheet, tooltip ([what opens over the window](TOOLUI_OVERLAYS.md)) |
-| `tabs`, `feedback` | none yet |
+| `tabs` | tabs ("Tabs") |
+| `feedback` | none yet |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
 
@@ -88,7 +89,7 @@ A widget that changes a value of what is being edited reports the edit (`take_ed
 | text field | `begin` at the first character, `change`, then `commit` (Enter, leaving, the registry) or `cancel` (Escape, or its own undo back to the text it began with) |
 | text field, its clear button | one whole step to `""` |
 | number field, slider, vector field | a drag is `begin` at its first change, `change`, then `commit` or `cancel` (Escape); a value typed, set or stepped with a key is one whole step. A vector field's value is the list, under its own id |
-| section, scroll area, splitter, width of the name column | none: that is how a window is arranged, not what it edits |
+| section, scroll area, splitter, tabs, width of the name column | none: that is how a window is arranged, not what it edits |
 
 A change replaces the change before it while the host has not read it (`take_edits()`). What a password field
 holds is in its edits and events, since the host needs it, and they are marked `secret`: whatever writes them out leaves
@@ -172,6 +173,22 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
   which components were given a value, so that of a multiple selection only those are written.
 - The registry's `set` takes a number (also as text, for a number field) or the vector's list, where `null` leaves a
   component as it is.
+
+## Tabs
+
+`fa/toolui/widgets/tabs.h`. The host keeps the list and which one is chosen; the widget says what the user asked for.
+`value` is the chosen key (`changed`: it is another), `closeRequested` the tab to close (ask first if it is `unsaved`),
+and `moved` with `movedTo` the tab to put somewhere else: its index once taken out of the list and put back.
+
+- A press chooses. The row is one stop of the keyboard, on the chosen tab: Left, Right, Home and End choose another, and
+  `set` on the tabs takes a key.
+- A tab that is `closable` has a close button; Delete on it and the middle button ask the same.
+- With `reorderable`, a drag shows a line where the tab would go, and Escape gives it up; Shift with the four keys moves
+  it one place or to an end.
+- `unsaved` is a dot before the name, read as "Unsaved changes".
+- Only the tabs that fit are declared. The rest are in the menu at the end ("3 more"), and the chosen one is always on
+  screen. A tab is never narrower than about half the name column: a long name is cut, and hovering shows it.
+- A row of tabs takes the width it is given, never that of its tabs.
 
 ## Layout widgets
 
@@ -424,6 +441,16 @@ Two to four numbers in a row.
 | `unit` | string | none | Written after the number: "px", "s". |
 | `linkable` | bool | `false` | A button that keeps the proportion between them. |
 | `linked` | bool | `false` | That button is on. |
+
+### `tabs`
+
+A row of tabs; choosing tells "choose" with the id, closing with {"close": id}, moving with {"move": id, "to": index}.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `tabs` | tabs | none | The tabs: an id each, or {"id", "name", "icon", "tooltip", "closable", "unsaved"}. |
+| `value` | string | none | The id of the chosen one; the first when not given. |
+| `reorderable` | bool | `false` | A drag or Shift and the arrows move them. |
 
 ### `formRow`
 

@@ -12,6 +12,8 @@
     "mixed": "Mixed",
     "notNumber": "Not a number",
     "link": "Link values",
+    "moreTabs": "{count} more",
+    "unsaved": "Unsaved changes",
     "search": "Search",
     "noResults": "No results",
     "recent": "Recent",

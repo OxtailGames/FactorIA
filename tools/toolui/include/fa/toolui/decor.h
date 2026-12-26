@@ -42,6 +42,8 @@ enum class Skin : std::uint8_t {
     Choice,     // a row of a menu or of a list that opened: filled while the pointer or the keyboard is on it
     Dialog,     // a Popup with the window dimmed behind it
     Slider,     // the track of a slider, filled up to `fraction`, with its knob
+    Tabs,       // the line under a row of tabs
+    Tab,        // one of them: underlined while selected; `lit` and `fraction` 1 mark where a dragged one would go
 };
 
 // The states a preview shows (Ui::set_preview).
@@ -57,6 +59,7 @@ struct Decor {
     bool located = false;    // the next build can ask where the text was (Ui::last_text)
     bool error = false;      // a field whose value is refused
     float fraction = -1.0f;  // of a Slider or a progress bar, 0 to 1; negative: none to show (a mixed value)
+    bool measured = false;   // another build follows when its size is not the one the last build saw
     bool lit = false;        // a Choice the keyboard is on while the focus is elsewhere, or whose submenu is open
     bool tip = false;        // the pointer can rest on it, for its tooltip, when its text was cut
     bool cursor = false;     // of a Row: where the keyboard is inside its list

@@ -36,6 +36,7 @@ enum class PropType : std::uint8_t {
     // "tooltip", "items"}.
     MenuItems,
     Numbers,  // a list of 2 to 4 numbers or null (a mixed one), each within min and max
+    Tabs,     // Options of tabs: id, name, icon, tooltip, closable, unsaved
 };
 std::string_view prop_type_name(PropType type);
 
