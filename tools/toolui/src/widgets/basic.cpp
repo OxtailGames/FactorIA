@@ -210,7 +210,7 @@ ChoiceResult choice_group(Ui& ui, std::string_view key, const ChoiceProps& props
         item.input.arrows = true;
         item.selected = i == chosen;
         item.enabled = choice.enabled;
-        item.reason = choice.reason.empty() ? props.reason : choice.reason;
+        item.reason = choice.reason.empty() && !props.enabled ? props.reason : choice.reason;
         item.tooltip = choice.tooltip.empty() ? props.tooltip : choice.tooltip;
         if (segments) {
             item.layout.gap = Space::X4;
