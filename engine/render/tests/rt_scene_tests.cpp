@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "fa/core/log.h"
+#include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/animation.h"
@@ -2312,6 +2313,61 @@ TEST_CASE("rt renderer: skins of 257 and 512 joints cast the traced shadow of th
     CHECK(diff_images(straight, two, 2.0f / 255.0f).meanError > 2e-3);  // the bend and its shadow are in the picture
     CHECK(diff_images(two, many, 2.0f / 255.0f).meanError < 2e-4);
     CHECK(diff_images(two, most, 2.0f / 255.0f).meanError < 2e-4);
+}
+
+TEST_CASE("rt renderer: a morph glTF from disk keeps its normal deltas for the ray kernel") {
+    // A quad with one morph target that moves positions and normals. The draw's delta image takes them from the upload;
+    // the ray tracing kernel reads the CPU copy that stays, which has to hold both.
+    const std::vector<float> floats = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0,   // positions
+                                       0,  0,  1, 0, 0,  1, 0, 0, 1, 0,  0, 1,   // normals
+                                       0,  0,  1, 0, 0,  1, 0, 0, 0, 0,  0, 0,   // position deltas
+                                       1,  0,  0, 1, 0,  0, 0, 0, 0, 0,  0, 0};  // normal deltas
+    const std::vector<std::uint16_t> indices = {0, 1, 2, 0, 2, 3};
+    std::vector<std::uint8_t> bin(floats.size() * sizeof(float) + indices.size() * sizeof(std::uint16_t));
+    std::memcpy(bin.data(), floats.data(), floats.size() * sizeof(float));
+    std::memcpy(bin.data() + floats.size() * sizeof(float), indices.data(), indices.size() * sizeof(std::uint16_t));
+    Json views = Json::array(), accessors = Json::array();
+    for (int i = 0; i < 4; ++i) {
+        views.push_back({{"buffer", 0}, {"byteOffset", i * 48}, {"byteLength", 48}});
+        accessors.push_back({{"bufferView", i}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}});
+    }
+    accessors[0]["min"] = Json::array({-1, -1, 0});
+    accessors[0]["max"] = Json::array({1, 1, 0});
+    views.push_back({{"buffer", 0}, {"byteOffset", 192}, {"byteLength", 12}});
+    accessors.push_back({{"bufferView", 4}, {"componentType", 5123}, {"count", 6}, {"type", "SCALAR"}});
+    const Json prim = {{"attributes", {{"POSITION", 0}, {"NORMAL", 1}}},
+                       {"indices", 4},
+                       {"targets", Json::array({Json{{"POSITION", 2}, {"NORMAL", 3}}})}};
+    const Json doc = {{"asset", {{"version", "2.0"}}},
+                      {"scene", 0},
+                      {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
+                      {"nodes", Json::array({Json{{"mesh", 0}}})},
+                      {"meshes", Json::array({Json{{"primitives", Json::array({prim})}}})},
+                      {"accessors", accessors},
+                      {"bufferViews", views},
+                      {"buffers", Json::array({Json{{"byteLength", bin.size()},
+                                                    {"uri", "data:application/octet-stream;base64," +
+                                                                base64_encode(bin.data(), bin.size())}}})}};
+    RtRenderer r;  // sets the project root the file is written under
+    REQUIRE(fs::write_text("assets/morph_normals.gltf", doc.dump()).ok());
+    r.rays();
+    World w;
+    add_camera(w, {0, 1, 8});
+    Entity e = make(w, "quad", {0, 0, 0});
+    w.add<MeshRenderer>(e).mesh = "assets/morph_normals.gltf";
+    w.add<MorphWeights>(e).weights = {1.0f};
+    r.frame(w);
+    r.frame(w);
+    INFO(joined(r.dev->errors()));
+    CHECK(r.dev->errors().empty());
+    CHECK(r.scene().stats().morphedInstances == 1);
+    // What the kernel's delta buffer is made from (this device has no texture table, so the scene's own holds positions).
+    const render::MeshAsset* mesh = RendererTestAccess::find_mesh(r.renderer, "assets/morph_normals.gltf");
+    REQUIRE(mesh);
+    REQUIRE(mesh->parts.size() == 1);
+    REQUIRE(mesh->parts[0].morph);
+    CHECK(mesh->parts[0].morph->positions.size() == 12);
+    CHECK(mesh->parts[0].morph->normals.size() == 12);  // 4 vertices, one target
 }
 
 TEST_CASE("rt renderer: ray tracing turned on after a mesh was loaded from disk reloads it in place and traces it") {

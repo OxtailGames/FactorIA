@@ -24,8 +24,8 @@
 // g and b = 0, a = 1 where a mesh was drawn (0 for the sky), the prepass's own convention.
 //
 // What occludes: the opaque and the alpha-tested instances (mask 0x03). A blended surface (glass, water) lets the ambient light through. A
-// cutout (alpha-tested) instance is NOT alpha tested here (the kernel binds no texture): the ray is forced opaque, so a cutout occludes as a
-// solid surface of its whole triangle.
+// cutout (alpha-tested) instance is alpha tested by rt_ao_full (FA_RT_SURFACES). The flat kernel binds no texture: its ray is forced
+// opaque, so there a cutout occludes as a solid surface of its whole triangle.
 //
 // The sequence: a PCG hash of (pixel, the frame's seed) gives the pixel's state, and every ray takes two draws of it (u1, u2 in [0, 1), 24
 // bits each); the rays are stratified (ray i of n takes u1 in [i / n, (i + 1) / n)). No clock, no rand(): the frame's seed is a hash of the

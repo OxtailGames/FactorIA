@@ -19,7 +19,7 @@
 // to points of its emitter (a rectangle, a disc, a tube), its half sizes scaled by kind.z (Light.shadowSoftness). Both are the R2 sequence shifted by
 // the pixel's interleaved gradient noise and the frame's seed, never the clock.
 //
-// What casts: the instances with the CastsShadow bit, as in rt_shadow.hlsl (a cutout casts none: the renderer keeps those casters' maps).
+// What casts: the instances with the CastsShadow bit, as in rt_shadow.hlsl (a cutout casts only in rt_shadow_local_full; in the flat kernel the renderer keeps those casters' maps).
 #ifndef FA_RT_SURFACE_HLSLI  // a `_full` variant has them from rt_surface.hlsli
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure g_tlas : register(t0);
 #endif

@@ -178,8 +178,9 @@ TEST_CASE("rt surfaces: a traced shadow has the holes of a cutout, and needs no 
         for (int x = under.x0; x < under.x1; ++x)
             agree +=
                 (luma(full, x, y) < 0.5f * (lit + darkest)) == (luma(mapped, x, y) < 0.5f * (lit + darkest)) ? 1 : 0;
-    MESSAGE("dark share under the fence: ", float(dark) / total, "; agreeing with the shadow map: ",
-            float(agree) / total, " (flat hits against it: ", change(flatHits, mapped, under), ")");
+    MESSAGE("dark share under the fence: ", float(dark) / total,
+            "; agreeing with the shadow map: ", float(agree) / total,
+            " (flat hits against it: ", change(flatHits, mapped, under), ")");
     CHECK(float(agree) / total > 0.85f);
 }
 

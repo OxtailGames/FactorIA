@@ -25,7 +25,8 @@
 //     the denoised visibility in the hard layout for the lit pass.
 //
 // What casts: the instances with the CastsShadow bit (MeshRenderer.castShadows). The instances of a cutout (alpha-tested) material are
-// not forced opaque, so their triangles are only candidates, and the loop below never commits one: a cutout casts no ray traced shadow. The
+// not forced opaque, so their triangles are only candidates. rt_shadow_full (FA_RT_SURFACES) alpha tests them. In the flat kernel the loop
+// below never commits one: there a cutout casts no ray traced shadow. The flat
 // kernels see no UVs and no texture of a mesh (the record has neither, docs/design/ARCHITECTURE_RT_EFFECTS.md "Alpha-tested casters"), so the
 // alpha cannot be tested here; the renderer keeps the cascade shadow of those casters instead (it counts them: RtSceneStats::untracedCasters).
 // A blended mesh is opaque to the ray and casts the shadow of its whole surface, as it does in the shadow map.

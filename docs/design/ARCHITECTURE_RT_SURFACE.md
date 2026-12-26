@@ -54,14 +54,15 @@ sokol has no bindless textures, so the choice was measured against what it can b
 
 ## The geometry a hit reads
 
-`RtScene::set_surfaces(true)` (off by default, and off in every frame until something that shades with it turns it on;
-off there is no buffer and no copy) makes the scene keep, for the parts of its TLAS, a copy of their geometry in one
+`RtScene::set_surfaces(true)` (off by default; off there is no buffer and no copy; the renderer turns it on in a frame that traces when
+`rayTracing.surfaces` is `full`, the device has the texture table and the `_full` kernels have code for the backend) makes the scene keep, for the parts of its TLAS, a copy of their geometry in one
 storage buffer of 32-bit words (`rt_surfaces.h`):
 
 - the vertices as the mesh has them (13 words each: position, normal, UV, tangent, colour), the indices of the part and
   its second UVs when it has them;
-- for a skinned or morphed instance, its deformed positions, copied every frame after the skinning dispatches (its
-  normals are still those of the base shape);
+- for a skinned or morphed instance, what its BLAS is built from, copied every frame after the skinning dispatches: the
+  deformed position, normal and tangent of every vertex, 10 words (the position alone when a storage view of this
+  GPU cannot see the larger buffer: that part is then shaded with its face normal and no normal map);
 - one block for every part and instance that reads the same bytes of the same mesh buffer.
 
 A part that leaves the TLAS gives its room back that frame. The buffer starts at 256 KiB and is made again, twice as big,
@@ -110,8 +111,8 @@ primitive and barycentrics) and calls `load_surface(hit, cone)`, which returns a
 - the level of detail it sampled at, the distance and the record's index.
 
 Without geometry for the instance (a record of zeros, an index out of range) `full` is false and the surface is the flat
-one of the 128-byte record, facing the ray. A skinned or morphed instance has its deformed positions but the normals of
-its base shape, so it gets the face normal and no normal map. The kernel declares nothing for this: the include
+one of the 128-byte record, facing the ray. The shading normal is kept on the side of the triangle the ray came from;
+ray offsets use the face normal. The kernel declares nothing for this: the include
 declares the bindings written at its top (the MSL takes the buffers and the table as arguments). Binding the textures is
 `use_texture_table(RtSurfaces::texture_views())`, and the Vulkan and D3D12 versions also bind four samplers (linear
 repeat, nearest repeat, linear clamp, nearest clamp).
@@ -129,6 +130,50 @@ in the world, `n` its face normal and `d` the ray's direction:
 The floor of `|n . d|` keeps a ray that grazes the triangle from reading the smallest level. Sampling is trilinear
 (nearest for a material that asks for nearest filtering), without anisotropy.
 
+## The kernels that use it
+
+Each kernel that traces has a twin `<name>_full`, the same source compiled with `FA_RT_SURFACES` (`rt_ao`, `rt_shadow`,
+`rt_shadow_local`, `rt_reflect`, `rt_refract`, `rt_gi`, `rt_gi_pixel`, `rt_pathtrace`). `RtEffect` (and `RtGiProbes`) run
+the twin when `RtScene::surfaces().readable()`, with the records, the two buffers and the texture table bound; a backend
+whose driver refuses the twin keeps the flat kernel and says so once. So `surfaces: flat` costs exactly what the kernels
+cost before, and a flat kernel declares none of the new bindings. `rt_bake` (the GPU lightmap bake) has no twin.
+
+- **One query site.** Apple's GPU compiler service fails on a kernel with a second `intersection_query` of other parameters,
+  so each MSL kernel keeps its one: the alpha test is a loop over the candidates of that query (`RT_ALPHA_PROCEED`).
+- **Alpha.** A candidate of a part that is not opaque is committed when `albedo.a * vertex alpha * texture alpha` reaches the
+  cutoff (`rt_alpha_passes`, which reads only what that needs). A ray tests at most `kRtMaxCandidates` (64) candidates and
+  commits the next as solid: a count, so the picture does not depend on the GPU's speed. Its mip level uses a spread of at most
+  `kRtAlphaSpread` (0.01 rad): a wide bounced ray would read a level whose averaged alpha is under the cutoff and a far
+  canopy would vanish.
+- **Cones** (`rt_cone.hlsli`, `.msli`). A kernel starts from the cone of the pixel (width 0 at the eye, the angle of a pixel
+  as spread), carries the width along the path and widens the spread at each bounce: a glossy one by a share of the
+  roughness squared, a diffuse one by `kRtDiffuseSpread` (0.2 rad; 0.1 in the path tracer).
+- **Shadows of cutouts.** With surfaces the shadow rays test them, so `RtSceneStats::untracedCasters` does not count them
+  and the lit pass does not take the cascade beside the ray for them ([ARCHITECTURE_RT_EFFECTS.md](ARCHITECTURE_RT_EFFECTS.md),
+  "No caster loses its shadow").
+- **Skinned normals** (`rt_skin.glsl`, twin `rt_skin_frame` in `rt_skin.h`): the normal goes with the cofactor of the blended
+  3x3 times the sign of its determinant, not normalized per vertex, as the vertex shader does it.
+
+## What it costs
+
+Apple M5, Metal, a Release build, 1920 x 1080, vsync off; milliseconds per **whole frame** (median of three runs, `factoria call perf.measure` for
+60 and 260 frames timed from outside, the difference over 200), `surfaces: flat` to `full`, one effect at a time. The crate scene is the comparison
+fixture below; the forest is its ground and 220 trees of three crossed alpha-clipped cards under the sun.
+
+| effect | crate scene | forest |
+|---|---|---|
+| raster alone | 13.3 | 8.0 |
+| shadows hard | 16.3 to 8.4 | 10.7 to 9.5 |
+| shadows soft | 24.5 to 20.1 | 13.9 to 14.2 |
+| ambient occlusion | 15.9 to 15.9 | 12.3 to 13.0 |
+| reflections | 30.4 to 29.2 | 19.8 to 27.1 |
+| translucency (the forest has no glass) | 14.4 to 14.0 | 7.6 to 8.2 |
+| GI per pixel | 20.2 to 19.9 | 31.4 to 23.2 |
+| path tracer | 36.5 to 27.6 | 30.9 to 48.7 |
+
+A flat hit traces two more rays to find its normal and passes through cutouts; a full one reads buffers and textures and tests each cutout it
+crosses. With a fence in view, flat shadows also draw the cascade maps beside the rays, which full ones do not.
+
 ## The probe kernel
 
 `rt_surface_probe` (`shaders/rt/`, no effect uses it) casts one primary ray per pixel and writes one attribute of what
@@ -144,6 +189,6 @@ alpha-clipped fence, glass, metal, a skinned mesh, a sun, a point, a spot and an
 `engine/runtime/tests/rt_compare.h` draws it both ways and measures each region of the picture: the difference of the region's
 average colour, which the noise of the path tracer averages out of, and the average difference per pixel. Each region has its
 own tolerances, set from what was measured; `rt_compare_tests.cpp` also checks that two seeds of the reference agree and that a
-light taken out of the scene is seen. The tolerances of the textured regions are wide because the path tracer and the effects
-shade a hit with the material's flat colour: what teaches them `load_surface` narrows those numbers. On a device that cannot
+light taken out of the scene is seen. With `surfaces: full` the two ways read the same surfaces, so the textured regions
+are held as tight as the flat ones (the measured values are in the test's comment). On a device that cannot
 trace rays the pictures are skipped. The scene is also the baseline for what ray tracing costs (no budget file yet).

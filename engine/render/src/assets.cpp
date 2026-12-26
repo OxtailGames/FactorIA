@@ -1108,8 +1108,9 @@ std::uint64_t Assets::upload_morph(SubMesh& sm, const char* what) {
 std::uint64_t Assets::trim_morph(SubMesh& sm) {
     if (!sm.morph) return 0;
     // The deltas now live in the GPU image (the packing's texel array was a temporary, gone with upload_morph). The names, counts and
-    // default weights stay: the weights' resolution and the culling box read them. The ray tracing scene's morph kernel reads the position
-    // deltas of the targets the image holds, so those stay while it can run (accelInput_), and are counted; the rest goes.
+    // default weights stay: the weights' resolution and the culling box read them. The ray tracing scene's morph kernel reads the position,
+    // normal and tangent deltas of the targets the image holds, so those stay while it can run (accelInput_), and are counted; the
+    // rest goes.
     auto kept = std::make_shared<MorphData>();
     kept->names = sm.morph->names;
     kept->targets = sm.morph->targets;
@@ -1119,10 +1120,14 @@ std::uint64_t Assets::trim_morph(SubMesh& sm) {
     kept->defaultWeights = sm.morph->defaultWeights;
     std::uint64_t bytes = 0;
     if (accelInput_ && sm.morphTargets > 0 && gpu_.device().features().compute) {
-        const std::size_t n =
-            std::min(sm.morph->positions.size(), std::size_t(sm.morphTargets) * std::size_t(sm.morph->vertices) * 3u);
-        kept->positions.assign(sm.morph->positions.begin(), sm.morph->positions.begin() + std::ptrdiff_t(n));
-        bytes = std::uint64_t(n) * sizeof(float);
+        const std::size_t n = std::size_t(sm.morphTargets) * std::size_t(sm.morph->vertices) * 3u;
+        const auto keep = [n, &bytes](const std::vector<float>& from, std::vector<float>& to) {
+            to.assign(from.begin(), from.begin() + std::ptrdiff_t(std::min(from.size(), n)));
+            bytes += std::uint64_t(to.size()) * sizeof(float);
+        };
+        keep(sm.morph->positions, kept->positions);
+        keep(sm.morph->normals, kept->normals);
+        keep(sm.morph->tangents, kept->tangents);
     }
     sm.morph = std::move(kept);
     return bytes;

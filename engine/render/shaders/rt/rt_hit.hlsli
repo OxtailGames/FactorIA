@@ -17,13 +17,16 @@
 // Outputs:
 //   rt_trace_surface(origin, dir, tmin, tmax, s)  the closest surface of the scene (instance masks Opaque | Cutout | Blended) along the ray,
 //       as an RtSurface: position, normal, albedo, roughness, metalness, emissive, the unlit flag, the distance and the record's index.
-//       A cutout (alpha-tested) material is never hit: its triangles are only candidates and the kernels never commit one. A blended mesh
-//       is a solid surface to the ray.
+//       In a flat kernel a cutout (alpha-tested) material is never hit: its triangles are only candidates and nothing commits one. A
+//       blended mesh is a solid surface to the ray.
 //   rt_shade_hit(s, toViewer)   the colour of that surface seen from `toViewer` (the unit vector from the surface toward whoever looks: the
 //       negative ray direction): the sun (Lambert + GGX) when the surface is not in the shadow of an opaque or blended surface (a shadow
 //       ray with the mask 0x08, the instances that cast a shadow), the ambient light times the diffuse colour, the environment's
 //       reflection weighted by the environment BRDF, and the emission; an unlit surface (MeshRenderer.unlit) is its albedo plus its emission.
 //   rt_miss_color(dir)   what a ray that leaves the scene sees: the environment's gradient in that direction.
+//
+// With FA_RT_SURFACES (the `_full` kernels) the same surface is filled by load_surface (rt_surface.hlsli): textures, smooth and mapped
+// normals, occlusion, alpha tested cutouts, one ray per hit. The first two limits below are the flat kernels' only.
 //
 // Limits (what this version does not have, so a kernel does not rely on it):
 //   * No textures. A hit has the constants of the instance's record (the material's base colour, roughness, metalness and emission
