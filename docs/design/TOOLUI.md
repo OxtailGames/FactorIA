@@ -440,3 +440,71 @@ its popups draw above. ImGui's DockSpace is not used.
 - **Dragging between the two.** `panel_payload` and `drag_from_payload` translate what is dragged
   ([TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop"). The editor's toolkit parts neither drag nor take drops, so
   its host passes nothing on yet: the first one that does has to.
+
+## Panels and windows, and where each goes
+
+Every panel of the dock and every window outside it: what draws it today and the place it has in the interface the
+editor is moving to, of a few places and nothing loose. `fa_test_editor` makes this table from `shell_panels()`, the
+sources and its own list of places (`tools/editor/tests/panel_table_tests.cpp`), and fails when it says otherwise: a
+panel that is ported, comes or goes changes both.
+
+| Panel or window | Drawn today as | Its place |
+|---|---|---|
+| Scene | ImGui panel | always at hand |
+| Hierarchy | ImGui panel | always at hand |
+| Inspector | ImGui panel | always at hand |
+| Console | ImGui panel | always at hand |
+| Project | ImGui panel | always at hand |
+| AI Assistant | ImGui panel | always at hand |
+| Engine Feedback | ImGui panel | Help |
+| Audio | ImGui panel | Log |
+| Profiler | ImGui panel | try and publish |
+| Animation | ImGui panel | opens with its file or the selection |
+| Bone tools | ImGui panel | right panel, with the selection |
+| Image | ImGui panel | opens with its file or the selection |
+| Vector | ImGui panel | opens with its file or the selection |
+| Sound | ImGui panel | opens with its file or the selection |
+| Music | ImGui panel | opens with its file or the selection |
+| Model | ImGui panel | opens with its file or the selection |
+| Particles | ImGui panel | opens with its file or the selection |
+| Level generator | ImGui panel | right panel, with the selection |
+| Post-processing | ImGui panel | right panel, with the selection |
+| Graph | ImGui panel | opens with its file or the selection |
+| Scene settings | ImGui panel | right panel, on the level's name |
+| Lightmap | ImGui panel | right panel, on the level's name |
+| Terrain tool | ImGui panel | right panel, with the selection |
+| Cells | ImGui panel | right panel, with the selection |
+| Foliage tool | ImGui panel | right panel, with the selection |
+| Graphics | ImGui panel | Settings |
+| Timeline | ImGui panel | opens with its file or the selection |
+| Model compare | ImGui panel | Model |
+| Tilemap tool | ImGui panel | right panel, with the selection |
+| Dialogue | ImGui panel | opens with its file or the selection |
+| Table | ImGui panel | opens with its file or the selection |
+| Dress-up | ImGui panel | right panel, with the selection |
+| Spline tool | ImGui panel | right panel, with the selection |
+| World Map | ImGui panel | right panel, with the selection |
+| Voxel | ImGui panel | opens with its file or the selection |
+| Level | ImGui panel | opens with its file or the selection |
+| Model paint | ImGui panel | right panel, with the selection |
+| Soft body tool | ImGui panel | right panel, with the selection |
+| Devices | ImGui panel | try and publish |
+| Vehicle | ImGui panel | right panel, with the selection |
+| Export | ImGui window | try and publish |
+| Play sessions | ImGui window | try and publish |
+| Interface settings | toolkit dialog | Settings |
+| Platform settings | ImGui window | Settings |
+| AI Settings | ImGui window | Settings |
+| Memory | ImGui window | Settings |
+| Feedback Settings | ImGui window | Settings |
+| Set Up This Computer | ImGui window | Settings |
+| Project Trust | ImGui dialog | Settings |
+| Documentation | ImGui window | Help |
+| Validation report | ImGui window | Log |
+| AI reviews | ImGui window | Play sessions |
+| Play on phone | ImGui window | Devices |
+| Art check | ImGui window | Image |
+| Animation sheets | ImGui window | Animation |
+| Review | ImGui window | AI Assistant |
+
+25 places of their own, with Settings and Help; 33 panels and windows join one of them or another panel. The toolkit draws 1 of the 56.
