@@ -156,6 +156,7 @@ public:
     void px_line(Vec2 a, Vec2 b, Color color, float width = 1.0f);
     void px_curve(Vec2 a, Vec2 b, Vec2 c, Vec2 d, Color color, float width = 1.0f);
     void px_dot(Vec2 center, float radius, Color color);
+    void px_path(std::span<const Vec2> points, Color color, float width = 1.0f);  // one line through them all
     // `clip`: what of the node it may draw in, empty for all of it.
     Vec2 px_text(Vec2 at, std::string_view utf8, const CanvasTextLook& look = {}, const Rect& clip = {});
     // The size the text would have, in pixels.

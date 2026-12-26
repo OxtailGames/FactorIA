@@ -64,6 +64,25 @@
       "stopped": "Esta búsqueda cuesta demasiado: no se ha cambiado nada",
       "tooMany": "Demasiadas coincidencias: no se ha cambiado nada"
     },
+    "curves": {
+        "time": "Tiempo",
+        "value": "Valor",
+        "in": "Entrada",
+        "out": "Salida",
+        "mode": "Modo de la clave",
+        "auto": "Auto",
+        "free": "Libre",
+        "broken": "Partida",
+        "linear": "Lineal",
+        "step": "Escalón",
+        "smooth": "Suave",
+        "none": "Ninguna clave seleccionada",
+        "several": { "one": "{count} clave", "other": "{count} claves" },
+        "one_only": "Hay varias claves seleccionadas: no tienen un solo tiempo",
+        "locked": "Esta curva no se puede editar",
+        "no_slopes": "Solo un tramo bezier tiene pendiente",
+        "mode_off": "Esta curva no tiene claves de este tipo"
+    },
     "graph": {
       "sameNode": "Un nodo no se puede unir consigo mismo",
       "twoOutputs": "Una salida alimenta una entrada, no otra salida",

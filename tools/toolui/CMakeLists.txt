@@ -11,6 +11,8 @@ fa_embed_files(fa_toolui fa::toolui_strings embedded_toolui_strings
 
 fa_add_tests(toolui)
 if(TARGET fa_test_toolui)
+    # The curve editor is checked against the curves the engine evaluates.
+    target_link_libraries(fa_test_toolui PRIVATE fa_scene)
     # fa_toolui_gallery: everything the helpers draw, dark and light at 1x and 2x, as PNG files (tests/programs/). It
     # reads the picture back with the painter's private headers, as the renderer's own tests do.
     add_executable(fa_toolui_gallery tests/programs/gallery.cpp tests/programs/gallery_widgets.cpp

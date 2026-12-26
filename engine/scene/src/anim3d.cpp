@@ -446,13 +446,8 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
             if (comps != 4) {
                 for (std::size_t i = 0; i < tr.keys.size(); ++i) {
                     if (hasIn[i] && hasOut[i]) continue;
-                    std::array<float, 4> slope{};
-                    if (i > 0 && i + 1 < tr.keys.size()) {
-                        const float dt = tr.keys[i + 1].t - tr.keys[i - 1].t;
-                        for (std::size_t c = 0; c < 3; ++c)
-                            slope[c] = dt > 1e-9f ? (tr.keys[i + 1].value[c] - tr.keys[i - 1].value[c]) / dt : 0.0f;
-                    }
-                    if (!hasIn[i]) tr.keys[i].inTan = slope;
+                    const std::array<float, 4> slope = clip_auto_slope(tr.keys, i, 3);
+                if (!hasIn[i]) tr.keys[i].inTan = slope;
                     if (!hasOut[i]) tr.keys[i].outTan = slope;
                 }
             }

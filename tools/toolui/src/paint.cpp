@@ -419,6 +419,14 @@ struct Painter {
                     list.cubic(moved(op.p[0]), moved(op.p[1]), moved(op.p[2]), moved(op.p[3]), op.color, op.width);
                     break;
                 case CanvasOp::Kind::Dot: list.circle(moved(op.p[0]), op.radius, op.color); break;
+                case CanvasOp::Kind::Path: {
+                    if (std::size_t(op.run) + op.count > c.points.size()) break;
+                    thread_local std::vector<Vec2> path;  // kept: no allocation in a frame like the one before
+                    path.clear();
+                    for (std::uint32_t k = 0; k < op.count; ++k) path.push_back(moved(c.points[op.run + k]));
+                    list.polyline(path, op.color, op.width);
+                    break;
+                }
                 case CanvasOp::Kind::Run:
                     if (op.run < c.runs.size()) run(c.runs[op.run]);
                     break;

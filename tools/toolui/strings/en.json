@@ -64,6 +64,25 @@
       "stopped": "This search costs too much: nothing was changed",
       "tooMany": "Too many matches: nothing was changed"
     },
+    "curves": {
+        "time": "Time",
+        "value": "Value",
+        "in": "In",
+        "out": "Out",
+        "mode": "Key mode",
+        "auto": "Auto",
+        "free": "Free",
+        "broken": "Broken",
+        "linear": "Linear",
+        "step": "Step",
+        "smooth": "Smooth",
+        "none": "No key selected",
+        "several": { "one": "{count} key", "other": "{count} keys" },
+        "one_only": "Several keys are selected: they have no one time",
+        "locked": "This curve cannot be edited",
+        "no_slopes": "Only a bezier segment has a slope",
+        "mode_off": "This curve has no keys of this kind"
+    },
     "graph": {
       "sameNode": "A node cannot be linked to itself",
       "twoOutputs": "An output feeds an input, not another output",

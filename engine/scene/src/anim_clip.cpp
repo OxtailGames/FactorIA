@@ -501,12 +501,7 @@ void parse_track(Parser& p, const Json& j, const std::string& ptr, float duratio
     if (!tr.stepped) {
         for (std::size_t i = 0; i < tr.keys.size(); ++i) {
             if (hasIn[i] && hasOut[i]) continue;
-            std::array<float, 4> slope{};
-            if (i > 0 && i + 1 < tr.keys.size()) {
-                const float dt = tr.keys[i + 1].t - tr.keys[i - 1].t;
-                for (std::size_t c = 0; c < 4; ++c)
-                    slope[c] = dt > 1e-9f ? (tr.keys[i + 1].value[c] - tr.keys[i - 1].value[c]) / dt : 0.0f;
-            }
+            const std::array<float, 4> slope = clip_auto_slope(tr.keys, i, 4);
             if (!hasIn[i]) tr.keys[i].inTan = slope;
             if (!hasOut[i]) tr.keys[i].outTan = slope;
         }
@@ -952,6 +947,15 @@ std::vector<ClipIssue> check_clip_paths(const World& world, Entity root, const C
 }
 
 // ================================================================================================== sampling ======
+
+std::array<float, 4> clip_auto_slope(const std::vector<ClipKey>& keys, std::size_t i, std::size_t channels) {
+    std::array<float, 4> slope{};
+    if (i == 0 || i + 1 >= keys.size()) return slope;
+    const float dt = keys[i + 1].t - keys[i - 1].t;
+    for (std::size_t c = 0; c < channels && c < 4; ++c)
+        slope[c] = dt > 1e-9f ? (keys[i + 1].value[c] - keys[i - 1].value[c]) / dt : 0.0f;
+    return slope;
+}
 
 void sample_clip_track(const ClipTrack& tr, float time, std::array<float, 4>& out, const Json** raw) {
     const std::vector<ClipKey>& K = tr.keys;

@@ -1,0 +1,619 @@
+// The curve editor: the picture against the engine's own evaluation, each mode of a key, one edit as one step, Escape,
+// keys that cross, the handles, the fields and hostile values.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "fa/scene/anim_clip.h"
+#include "fa/scene/curve.h"
+#include "fa/toolui/registry.h"
+#include "fa/toolui/widgets/curves.h"
+#include "widgets_test_support.h"
+
+using namespace fa;
+using namespace fa::toolui;
+using toolui_test::Stage;
+
+namespace {
+
+// Curves evaluated by the engine: tracks of an animation clip, or (particle) fa::Curve.
+struct EngineCurves : CurveModel {
+    struct One {
+        CurveInfo info;
+        std::vector<CurveKeyPoint> keys;  // rising in t
+        std::uint64_t revision = 1;
+    };
+    std::vector<One> curves;
+    std::uint64_t set = 1;
+    bool particle = false;  // fa::Curve: one interpolation for the whole curve, the one of its first key
+    double gap = 0.01, last = kCanvasLimit;
+    std::uint32_t nextId = 100;
+
+    std::size_t curve_count() const override { return curves.size(); }
+    CurveInfo curve(std::size_t i) const override { return curves[i].info; }
+    std::uint64_t revision() const override { return set; }
+    std::uint64_t curve_revision(std::size_t i) const override { return curves[i].revision; }
+    std::size_t key_count(std::size_t i) const override { return curves[i].keys.size(); }
+    double min_time(std::size_t) const override { return 0.0; }
+    double max_time(std::size_t) const override { return last; }
+    double min_gap(std::size_t) const override { return gap; }
+
+    ClipTrack track(std::size_t i) const {
+        ClipTrack t;
+        for (const CurveKeyPoint& p : curves[i].keys) {
+            ClipKey k;
+            k.t = float(p.t);
+            k.value[0] = float(p.value);
+            k.interp = p.segment == CurveSegment::Bezier ? ClipInterp::Bezier
+                       : p.segment == CurveSegment::Step ? ClipInterp::Step
+                                                         : ClipInterp::Linear;
+            t.keys.push_back(k);
+        }
+        for (std::size_t k = 0; k < t.keys.size(); ++k) {
+            const CurveKeyPoint& p = curves[i].keys[k];
+            const bool isAuto = p.handles == CurveHandles::Auto;
+            const float slope = clip_auto_slope(t.keys, k, 1)[0];
+            t.keys[k].inTan[0] = isAuto ? slope : float(p.in);
+            t.keys[k].outTan[0] = isAuto ? slope : float(p.out);
+        }
+        return t;
+    }
+    CurveKeyPoint key(std::size_t i, std::size_t k) const override {
+        CurveKeyPoint p = curves[i].keys[k];
+        if (p.handles == CurveHandles::Auto && !particle) {
+            const ClipTrack t = track(i);
+            p.in = double(t.keys[k].inTan[0]);
+            p.out = double(t.keys[k].outTan[0]);
+        }
+        return p;
+    }
+    void sample(std::size_t i, std::span<const double> times, std::span<double> values) const override {
+        if (particle) {
+            fa::Curve c;
+            for (const CurveKeyPoint& p : curves[i].keys) c.keys.push_back({float(p.t), float(p.value)});
+            if (!curves[i].keys.empty())
+                c.interp = curves[i].keys.front().segment == CurveSegment::Smooth ? CurveInterp::Smooth
+                           : curves[i].keys.front().segment == CurveSegment::Step ? CurveInterp::Step
+                                                                                  : CurveInterp::Linear;
+            for (std::size_t k = 0; k < times.size(); ++k) values[k] = double(c.eval(float(times[k])));
+            return;
+        }
+        const ClipTrack t = track(i);
+        std::array<float, 4> out{};
+        for (std::size_t k = 0; k < times.size(); ++k) {
+            if (!t.keys.empty()) sample_clip_track(t, float(times[k]), out, nullptr);
+            values[k] = double(out[0]);
+        }
+    }
+
+    void add_curve(const std::string& name, std::vector<std::pair<double, double>> at,
+                   CurveSegment segment = CurveSegment::Linear, int palette = -1) {
+        One one;
+        one.info = {name, name, palette, true, kAllCurveModes};
+        std::uint32_t id = 0;
+        for (const auto& [t, v] : at) {
+            CurveKeyPoint p;
+            p.id = ++id;
+            p.t = t;
+            p.value = v;
+            p.segment = segment;
+            one.keys.push_back(p);
+        }
+        curves.push_back(std::move(one));
+        ++set;
+    }
+    const CurveKeyPoint& find(std::size_t c, std::uint32_t id) const {
+        for (const CurveKeyPoint& p : curves[c].keys)
+            if (p.id == id) return p;
+        static const CurveKeyPoint none;
+        return none;
+    }
+    void sort(std::size_t c) {
+        std::stable_sort(curves[c].keys.begin(), curves[c].keys.end(),
+                         [](const CurveKeyPoint& a, const CurveKeyPoint& b) { return a.t < b.t; });
+        ++curves[c].revision;
+    }
+    void apply(const CurveEditorResult& r) {
+        if (r.edit)
+            for (const CurveKeyState& s : r.edit->keys) {
+                for (CurveKeyPoint& p : curves[s.curve].keys)
+                    if (p.id == s.key.id) p = s.key;
+                if (particle)
+                    for (CurveKeyPoint& p : curves[s.curve].keys) p.segment = s.key.segment;
+                sort(s.curve);
+            }
+        if (r.add) {
+            CurveKeyPoint p = r.add->key;
+            p.id = ++nextId;
+            curves[r.add->curve].keys.push_back(p);
+            sort(r.add->curve);
+        }
+        for (const CurveRemove& gone : r.remove) {
+            std::erase_if(curves[gone.curve].keys, [&](const CurveKeyPoint& p) { return p.id == gone.id; });
+            ++curves[gone.curve].revision;
+        }
+    }
+};
+
+// The editor over the model, 700 by 400, applying what it reports as a host does.
+struct Bench {
+    EngineCurves model;
+    CanvasView view;
+    Selection selection;
+    CurveEditorProps props;
+    CurveEditorResult last;
+    std::vector<CurveEdit> edits;
+    std::vector<std::vector<CurveKeyState>> states;  // of each of `edits`
+    std::vector<CurveAdd> adds;
+    std::vector<CurveRemove> removed;
+    std::unique_ptr<Stage> stage;
+
+    Bench() {
+        props.name = literal_text("Curves");
+        props.model = &model;
+        props.view = &view;
+        props.selection = &selection;
+        props.layout.width = 700;
+        props.layout.height = 400;
+    }
+    Stage& start() {
+        stage = std::make_unique<Stage>([this](Ui& ui) {
+            last = curve_editor(ui, "c", props);
+            if (last.edit) {
+                edits.push_back(*last.edit);
+                states.emplace_back(last.edit->keys.begin(), last.edit->keys.end());
+            }
+            if (last.add) adds.push_back(*last.add);
+            removed.insert(removed.end(), last.remove.begin(), last.remove.end());
+            model.apply(last);
+        });
+        stage->frame();
+        stage->frame();
+        return *stage;
+    }
+    int count(bool CurveEdit::*flag) const {
+        return int(std::count_if(edits.begin(), edits.end(), [&](const CurveEdit& e) { return e.*flag; }));
+    }
+    void forget() {
+        edits.clear();
+        states.clear();
+        adds.clear();
+        removed.clear();
+    }
+    // A key is not a node: it is in the registry under the canvas.
+    bool has(const std::string& key) { return registry_find(stage->ui, "test/c/view/" + key).is_object(); }
+    Vec2 at(const std::string& key) {
+        const Json found = registry_find(stage->ui, "test/c/view/" + key);
+        REQUIRE_MESSAGE(found.is_object(), "no key " << key);
+        const Json& r = found.at("rect");
+        return {r.at(0).get<float>() + r.at(2).get<float>() * 0.5f, r.at(1).get<float>() + r.at(3).get<float>() * 0.5f};
+    }
+    // The transform of the picture, and where the canvas is in the window.
+    CanvasTransform transform() {
+        const Rect r = stage->at("c/view").rect;
+        return canvas_transform(view, {r.w, r.h}, stage->scale, true);
+    }
+    Vec2 px(double t, double v) {
+        const Rect r = stage->at("c/view").rect;
+        const Vec2 p = transform().to_px(CanvasPoint{t, v});
+        return {p.x + r.x, p.y + r.y};
+    }
+    void click(Vec2 p, std::uint8_t modifiers = 0, double when = -1.0) {
+        Ui& ui = stage->ui;
+        const double t = when < 0.0 ? ui.now() + 1.0 : when;
+        ui.feed(InputEvent::move(p.x, p.y, t, modifiers));
+        ui.feed(InputEvent::down(p.x, p.y, t, PointerButton::Primary, modifiers));
+        ui.feed(InputEvent::up(p.x, p.y, t, PointerButton::Primary, modifiers));
+        stage->frame();
+    }
+    // Every path of the picture, as points in canvas units.
+    std::vector<std::vector<CanvasPoint>> paths(const Color& color) {
+        const Canvas& picture = *stage->at("c/view").canvas;
+        const CanvasTransform t = transform();
+        std::vector<std::vector<CanvasPoint>> out;
+        for (const CanvasOp& op : picture.ops) {
+            if (op.kind != CanvasOp::Kind::Path || !(op.color == color) || op.count <= 5) continue;
+            std::vector<CanvasPoint> line;
+            for (std::uint32_t k = 0; k < op.count; ++k) line.push_back(t.to_canvas(picture.points[op.run + k]));
+            out.push_back(std::move(line));
+        }
+        return out;
+    }
+    // The curve of the given palette colour.
+    std::vector<CanvasPoint> drawn(int palette) {
+        Color color = stage->ui.theme().syntax[std::size_t(palette)];
+        color.a = static_cast<decltype(color.a)>(float(color.a) * 0.9f);
+        auto all = paths(color);
+        return all.size() == 1 ? all.front() : std::vector<CanvasPoint>{};
+    }
+};
+
+// How far, in pixels, the picture of curve `c` is from what the engine gives at the same times; a time at a jump is
+// taken from either side.
+double worst_error(Bench& b, std::size_t c, const std::vector<CanvasPoint>& line) {
+    const CanvasTransform t = b.transform();
+    double worst = 0.0;
+    for (const CanvasPoint& p : line) {
+        const std::array<double, 3> times{p.x - 2e-3, p.x, p.x + 2e-3};
+        std::array<double, 3> values{};
+        b.model.sample(c, times, values);
+        double best = 1e30;
+        for (const double v : values) best = std::min(best, std::abs(v - p.y) * std::abs(t.sy));
+        worst = std::max(worst, best);
+    }
+    return worst;
+}
+
+bool still(Stage& s) {
+    double now = s.ui.now();
+    for (int i = 0; i < 100; ++i) {
+        const FrameNeed need = s.ui.next_frame(now, {s.width, s.height, s.scale});
+        if (need.build) {
+            s.frame();
+            now += 1.0 / 60.0;
+        } else if (need.wakeIn >= 0.0) {
+            now += need.wakeIn + 1e-6;
+        } else {
+            const FrameNeed later = s.ui.next_frame(now + 3600.0, {s.width, s.height, s.scale});
+            return !later.build && !later.draw && later.wakeIn < 0.0;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("curves: what is drawn is what the engine computes, for every kind of segment") {
+    for (const CurveSegment segment : {CurveSegment::Linear, CurveSegment::Step, CurveSegment::Bezier}) {
+        Bench b;
+        b.model.add_curve("a", {{0, 0}, {1, 3}, {2, -1}, {4, 2}, {5, 2.5}}, segment, 1);
+        Stage& s = b.start();
+        CHECK(s.ui.errors().empty());
+        const auto line = b.drawn(1);
+        REQUIRE(line.size() >= 5);
+        CHECK(worst_error(b, 0, line) < 0.6);
+        // A curve that bends has points between its keys.
+        if (segment == CurveSegment::Bezier) CHECK(line.size() > 50);
+        CHECK(b.has("a:3"));
+    }
+    // fa::Curve, with its smooth interpolation and its flat ends.
+    for (const CurveSegment segment : {CurveSegment::Smooth, CurveSegment::Step}) {
+        Bench b;
+        b.model.particle = true;
+        b.model.add_curve("p", {{0.2, 0}, {0.5, 1}, {0.8, 0.25}}, segment, 2);
+        b.start();
+        b.view = {-0.1, -0.5, 500.0, 150.0};
+        b.stage->frame();
+        const auto line = b.drawn(2);
+        REQUIRE(line.size() >= 4);
+        CHECK(worst_error(b, 0, line) < 0.6);
+        CHECK(line.front().x < 0.0);  // flat before the first key
+        CHECK(line.back().x > 0.8);
+    }
+}
+
+TEST_CASE("curves: the number keys pick each mode, and a curve takes only the modes it has") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {1, 3}, {2, -1}});
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    REQUIRE(b.selection.contains("a:2"));
+    const auto key = [&]() -> const CurveKeyPoint& { return b.model.find(0, 2); };
+    const auto pick = [&](UiKey k, CurveSegment segment, CurveHandles handles) {
+        b.forget();
+        s.press(k);
+        REQUIRE(b.edits.size() == 1);
+        CHECK(b.edits[0].started);
+        CHECK(b.edits[0].ended);
+        CHECK(key().segment == segment);
+        CHECK(key().handles == handles);
+        s.frame();
+    };
+    pick(UiKey::Num1, CurveSegment::Bezier, CurveHandles::Auto);
+    pick(UiKey::Num2, CurveSegment::Bezier, CurveHandles::Free);
+    CHECK(key().in == doctest::Approx(key().out));
+    pick(UiKey::Num3, CurveSegment::Bezier, CurveHandles::Broken);
+    pick(UiKey::Num5, CurveSegment::Step, CurveHandles::Broken);
+    pick(UiKey::Num6, CurveSegment::Smooth, CurveHandles::Broken);
+    pick(UiKey::Num4, CurveSegment::Linear, CurveHandles::Broken);
+
+    b.model.curves[0].info.modes = curve_mode_bit(CurveMode::Linear) | curve_mode_bit(CurveMode::Step);
+    ++b.model.set;
+    s.frame();
+    b.forget();
+    s.press(UiKey::Num2);
+    CHECK(b.edits.empty());
+    CHECK(s.at("c/fields/mode/free").enabled == false);
+    CHECK(s.at("c/fields/mode/step").enabled);
+}
+
+TEST_CASE("curves: a drag is one step, Escape puts everything back, and keys cross each other") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {1, 3}, {2, -1}, {3, 1}});
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    b.forget();
+    const Vec2 from = b.at("a:2");
+    s.drag(from, b.px(2.5, 2.0));
+    CHECK(b.count(&CurveEdit::started) == 1);
+    CHECK(b.count(&CurveEdit::ended) == 1);
+    CHECK(b.count(&CurveEdit::cancelled) == 0);
+    CHECK(b.model.find(0, 2).t == doctest::Approx(2.5).epsilon(0.02));
+    CHECK(b.model.find(0, 2).value == doctest::Approx(2.0).epsilon(0.05));
+    // Past the third key: the order is another, the ids are the same.
+    CHECK(b.model.curves[0].keys[1].id == 3);
+    CHECK(b.model.curves[0].keys[2].id == 2);
+    CHECK(b.selection.contains("a:2"));
+
+    // Right onto another key: they keep the least distance apart.
+    s.frame();
+    b.forget();
+    s.drag(b.at("a:2"), b.at("a:3"));
+    CHECK(b.model.find(0, 2).t - b.model.find(0, 3).t == doctest::Approx(0.01));
+    const ClipTrack track = b.model.track(0);
+    for (std::size_t k = 1; k < track.keys.size(); ++k) CHECK(track.keys[k].t > track.keys[k - 1].t);
+
+    // Escape in the middle of a drag.
+    s.frame();
+    b.forget();
+    b.click(b.at("a:1"));
+    s.frame();
+    b.forget();
+    const CurveKeyPoint was = b.model.find(0, 1);
+    const Vec2 start = b.at("a:1"), to = b.px(0.5, -0.5);
+    s.ui.feed(InputEvent::move(start.x, start.y, s.ui.now() + 1.0));
+    s.ui.feed(InputEvent::down(start.x, start.y, s.ui.now()));
+    s.frame();
+    s.ui.feed(InputEvent::move(to.x, to.y));
+    s.frame();
+    CHECK(b.model.find(0, 1).t != doctest::Approx(was.t));
+    s.press(UiKey::Escape);
+    s.ui.feed(InputEvent::up(to.x, to.y));
+    s.frame();
+    CHECK(b.count(&CurveEdit::cancelled) == 1);
+    CHECK(b.count(&CurveEdit::ended) == 0);
+    CHECK(b.model.find(0, 1) == was);
+}
+
+TEST_CASE("curves: many keys move and scale together, by the box, its handles and the keyboard") {
+    Bench b;
+    b.model.add_curve("a", {{1, 1}, {2, 2}, {3, 3}, {6, 0}});
+    b.model.add_curve("z", {{1.5, -1}, {2.5, -2}});
+    Stage& s = b.start();
+    // A box around the first two keys of "a".
+    s.drag(b.px(0.9, 2.4), b.px(2.3, 0.6));
+    REQUIRE(b.selection.size() == 2);
+    b.forget();
+    s.press(UiKey::Right);
+    REQUIRE(b.edits.size() == 1);
+    CHECK(b.model.find(0, 1).t > 1.0);
+    CHECK(b.model.find(0, 2).t - b.model.find(0, 1).t == doctest::Approx(1.0));
+    CHECK(b.model.find(0, 3).t == 3.0);
+
+    // The handle at the right of the box scales the times about the left.
+    s.frame();
+    b.forget();
+    const double left = b.model.find(0, 1).t, right = b.model.find(0, 2).t;
+    const Vec2 a = b.px(left, 1.0), z = b.px(right, 2.0);
+    const Vec2 handle{z.x + 10.0f, (a.y + z.y) * 0.5f};
+    const Vec2 to{handle.x + (b.px(1.0, 0).x - b.px(0.0, 0).x) * 2.0f, handle.y};
+    s.drag(handle, to);
+    CHECK(b.count(&CurveEdit::started) == 1);
+    CHECK(b.count(&CurveEdit::ended) == 1);
+    CHECK(b.model.find(0, 1).t == doctest::Approx(left).epsilon(0.02));
+    CHECK(b.model.find(0, 2).t == doctest::Approx(right + 2.0).epsilon(0.02));
+    CHECK(b.model.find(0, 2).value == 2.0);
+
+    // Brackets: the times, with Shift the values, about the middle.
+    s.frame();
+    const double mid = (b.model.find(0, 1).t + b.model.find(0, 2).t) * 0.5;
+    const double span = b.model.find(0, 2).t - b.model.find(0, 1).t;
+    s.press(UiKey::RightBracket);
+    CHECK(b.model.find(0, 2).t - b.model.find(0, 1).t == doctest::Approx(span * 1.1));
+    CHECK((b.model.find(0, 2).t + b.model.find(0, 1).t) * 0.5 == doctest::Approx(mid));
+    s.press(UiKey::LeftBracket, mods::kShift);
+    CHECK(b.model.find(0, 2).value - b.model.find(0, 1).value == doctest::Approx(1.0 / 1.1));
+
+    // All of them, both curves; Delete asks for all.
+    s.frame();
+    s.press(UiKey::A, s.mod());
+    CHECK(b.selection.size() == 6);
+    b.forget();
+    s.press(UiKey::Delete);
+    CHECK(b.removed.size() == 6);
+    s.frame();
+    CHECK(b.model.curves[0].keys.empty());
+    CHECK(s.ui.errors().empty());
+}
+
+TEST_CASE("curves: a move lands on frames and on lines, Shift keeps to one axis and Alt to nothing") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {1, 1}, {4, 4}});
+    b.props.fps = 10.0;
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    s.drag(b.at("a:2"), b.px(2.234, 2.0));
+    CHECK(b.model.find(0, 2).t == doctest::Approx(2.2));
+    s.frame();
+    const auto drag_with = [&](Vec2 to, std::uint8_t held) {
+        const Vec2 from = b.at("a:2");
+        const double t = s.ui.now() + 1.0;
+        s.ui.feed(InputEvent::move(from.x, from.y, t, held));
+        s.ui.feed(InputEvent::down(from.x, from.y, t, PointerButton::Primary, held));
+        s.frame();
+        s.ui.feed(InputEvent::move(to.x, to.y, t, held));
+        s.frame();
+        s.ui.feed(InputEvent::up(to.x, to.y, t, PointerButton::Primary, held));
+        s.frame();
+        s.frame();
+    };
+    drag_with(b.px(1.2345, 2.1), mods::kAlt);
+    CHECK(b.model.find(0, 2).t != doctest::Approx(1.2).epsilon(0.001));
+    const double value = b.model.find(0, 2).value;
+    // Shift adds to the selection on a press, and a drag along the times keeps the value.
+    drag_with(b.px(3.0, value + 0.2), mods::kShift);
+    CHECK(b.model.find(0, 2).value == value);
+    CHECK(b.model.find(0, 2).t == doctest::Approx(3.0).epsilon(0.02));
+    // Past the time of the first there is: held.
+    drag_with(b.px(-1.0, value), 0);
+    CHECK(b.model.find(0, 2).t >= 0.0);
+}
+
+TEST_CASE("curves: a handle sets both slopes of a free key, one with Alt") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 0}}, CurveSegment::Bezier);
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    s.frame();
+    // The slope at the middle key is flat: its handles go straight to the sides.
+    const Vec2 key = b.px(2, 1);
+    const Vec2 out{key.x + 40.0f * s.scale, key.y};
+    b.forget();
+    s.drag(out, b.px(3.0, 2.0));
+    CHECK(b.count(&CurveEdit::started) == 1);
+    CHECK(b.count(&CurveEdit::ended) == 1);
+    CHECK(b.model.find(0, 2).handles == CurveHandles::Free);
+    CHECK(b.model.find(0, 2).out == doctest::Approx(1.0).epsilon(0.05));
+    CHECK(b.model.find(0, 2).in == b.model.find(0, 2).out);
+    CHECK(b.model.find(0, 2).t == 2.0);
+    s.frame();
+    // The arriving handle is now at 1 per second: with Alt it goes alone.
+    const Vec2 a = b.px(1.0, 0.0);
+    const float dx = key.x - a.x, dy = key.y - a.y, length = std::hypot(dx, dy);
+    const Vec2 in{key.x - dx / length * 40.0f * s.scale, key.y - dy / length * 40.0f * s.scale};
+    const Vec2 to = b.px(1.0, 2.0);
+    const double t = s.ui.now() + 1.0;
+    s.ui.feed(InputEvent::move(in.x, in.y, t, mods::kAlt));
+    s.ui.feed(InputEvent::down(in.x, in.y, t, PointerButton::Primary, mods::kAlt));
+    s.frame();
+    s.ui.feed(InputEvent::move(to.x, to.y, t, mods::kAlt));
+    s.frame();
+    s.ui.feed(InputEvent::up(to.x, to.y, t, PointerButton::Primary, mods::kAlt));
+    s.frame();
+    CHECK(b.model.find(0, 2).handles == CurveHandles::Broken);
+    CHECK(b.model.find(0, 2).in == doctest::Approx(-1.0).epsilon(0.05));
+    CHECK(b.model.find(0, 2).out == doctest::Approx(1.0).epsilon(0.05));
+}
+
+TEST_CASE("curves: a double click and N add a key on the curve, and the fields set the selected ones") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {4, 4}});
+    b.props.playhead = 1.0;
+    Stage& s = b.start();
+    const Vec2 on = b.px(3.0, 3.0);
+    b.click(on, 0, 100.0);
+    b.click(on, 0, 100.05);
+    REQUIRE(b.adds.size() == 1);
+    CHECK(b.adds[0].key.t == doctest::Approx(3.0).epsilon(0.02));
+    CHECK(b.adds[0].key.value == doctest::Approx(b.adds[0].key.t));  // on the line
+    s.frame();
+    s.focus("c/view");
+    s.press(UiKey::N);
+    REQUIRE(b.adds.size() == 2);
+    CHECK(b.adds[1].key.t == 1.0);
+    CHECK(b.adds[1].key.value == doctest::Approx(1.0));
+    s.frame();
+    s.press(UiKey::N);
+    CHECK(b.adds.size() == 2);  // there is one there
+
+    b.click(b.at("a:2"));
+    s.frame();
+    b.forget();
+    s.focus("c/fields/value");
+    s.press(UiKey::Enter);
+    s.press(UiKey::A, s.mod());
+    s.type("7");
+    s.press(UiKey::Enter);
+    CHECK(b.model.find(0, 2).value == 7.0);
+    CHECK(b.count(&CurveEdit::started) == 1);
+    CHECK(b.count(&CurveEdit::ended) == 1);
+
+    // With nothing selected they say why they are off.
+    b.selection.clear();
+    s.ui.invalidate();
+    s.frame();
+    CHECK_FALSE(s.at("c/fields/value").enabled);
+    CHECK(s.at("c/fields/value").reason == "No key selected");
+}
+
+TEST_CASE("curves: values that make no sense draw something sensible and report what is wrong") {
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    Bench b;
+    b.model.add_curve("none", {});
+    b.model.add_curve("one", {{1, 1}});
+    b.model.add_curve("same", {{2, 0}, {2, 5}, {2, -5}});
+    b.model.add_curve("wild", {{nan, inf}, {-inf, nan}, {1e300, -1e300}, {3, 1e-300}}, CurveSegment::Bezier);
+    Stage& s = b.start();
+    CHECK(s.ui.errors().empty());
+    CHECK(std::isfinite(b.view.x));
+    CHECK(std::isfinite(b.view.y));
+    CHECK(b.view.zoomX > 0.0);
+    CHECK(b.view.zoomY > 0.0);
+    for (const CanvasOp& op : s.at("c/view").canvas->ops)
+        for (const Vec2& p : op.p) CHECK(std::isfinite(p.x + p.y));
+    for (const Vec2& p : s.at("c/view").canvas->points) CHECK(std::isfinite(p.x + p.y));
+    s.focus("c/view");
+    s.press(UiKey::A, s.mod());
+    s.press(UiKey::Right);
+    s.press(UiKey::RightBracket);
+    s.press(UiKey::F);
+    s.frame();
+    CHECK(std::isfinite(b.view.zoomX));
+
+    // Two keys with one id, and two curves with one key.
+    Bench twice;
+    twice.model.add_curve("a", {{0, 0}, {1, 1}});
+    twice.model.curves[0].keys[1].id = 1;
+    twice.model.add_curve("a", {{0, 2}});
+    Stage& w = twice.start();
+    REQUIRE_FALSE(w.ui.errors().empty());
+    CHECK(w.ui.errors()[0].path == "test/c/c-keys");
+
+    // No keys at all, then some: they are shown.
+    Bench empty;
+    empty.props.placeholder = literal_text("No curves");
+    Stage& e = empty.start();
+    CHECK(e.ui.errors().empty());
+    empty.model.add_curve("a", {{100, 50}, {200, 60}});
+    e.ui.invalidate();
+    e.frame();
+    e.frame();
+    CHECK(empty.has("a:1"));
+    const Rect r = e.at("c/view").rect;
+    const Vec2 p = empty.at("a:1");
+    CHECK(p.x > r.x);
+    CHECK(p.x < r.x + r.w);
+}
+
+TEST_CASE("curves: the cost follows what is on screen, and a still editor asks for no frame") {
+    const auto many = [](Bench& b, int keys) {
+        for (int c = 0; c < 4; ++c) {
+            std::vector<std::pair<double, double>> at;
+            for (int k = 0; k < keys; ++k) at.emplace_back(double(k), double((k + c) % 7));
+            b.model.add_curve("c" + std::to_string(c), at, CurveSegment::Bezier);
+        }
+        b.view = {0.0, -1.0, 40.0, 40.0};
+    };
+    Bench few, big;
+    many(few, 100);
+    many(big, 2000);
+    Stage& a = few.start();
+    Stage& z = big.start();
+    CHECK(few.last.visible > 0);
+    CHECK(few.last.visible == big.last.visible);
+    const auto cost = [](Stage& s) {
+        const std::uint64_t before = s.ui.work();
+        s.frame();
+        return s.ui.work() - before;
+    };
+    CHECK(cost(a) == cost(z));
+    CHECK(still(a));
+    CHECK(still(z));
+    CHECK(z.at("c/view").canvas->points.size() == a.at("c/view").canvas->points.size());
+}

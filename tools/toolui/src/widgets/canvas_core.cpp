@@ -279,6 +279,18 @@ void CanvasPainter::px_curve(Vec2 a, Vec2 b, Vec2 c, Vec2 d, Color color, float 
     out_.ops.push_back(op);
 }
 
+void CanvasPainter::px_path(std::span<const Vec2> points, Color color, float width) {
+    if (!room() || points.size() < 2) return;
+    CanvasOp op;
+    op.kind = CanvasOp::Kind::Path;
+    op.color = color;
+    op.width = std::max(1.0f, width * scale_);
+    op.run = std::uint32_t(out_.points.size());
+    op.count = std::uint32_t(std::min(points.size(), DrawList::kMaxPathPoints));
+    out_.points.insert(out_.points.end(), points.begin(), points.begin() + std::ptrdiff_t(op.count));
+    out_.ops.push_back(op);
+}
+
 void CanvasPainter::px_dot(Vec2 center, float radius, Color color) {
     if (!room() || !(radius > 0.0f)) return;
     CanvasOp op;
