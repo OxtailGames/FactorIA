@@ -218,7 +218,8 @@ the id before the node is declared. After an action the window is built once mor
 
 ### Pointer, wheel and touch
 
-- Only the top-most node under the pointer is hovered. A `passThrough` node (a tooltip) does not count.
+- Only the top-most node under the pointer is hovered. A `passThrough` node (a tooltip) does not count, nor does a
+  `hollow` one (the margin around the toasts), whose content still does.
 - A press holds the node until the release: it is clicked when released over it. The keyboard follows the press to the
   nearest focusable node; a press on nothing focusable drops it, one on a node that is off leaves it.
 - `used` belongs to the press: its moves and its release answer what the press answered, wherever the pointer goes and
@@ -306,7 +307,8 @@ An idle window is not built or drawn. Each turn of its loop the host calls `next
 (below 0: only an event or a wake). A build is needed after an event that changed something, a new size, scale or
 language, `invalidate()`, the time set with `wake_in(seconds)`, or while an animation runs. `invalidate()` may be called
 from any thread and calls the callback of `set_wake`; a new theme needs it too. A caret blinks without a build (draw
-only, every 0.53 s, and it stays on after 10 s with no input), and a `live` node (a running game view) draws every frame.
+only, every 0.53 s, and it stays on after 10 s with no input), a `live` node (a running game view) draws every frame,
+and a node that `spins` (a busy arc) is drawn 30 times a second while some of it can be seen.
 
 A loop that paces its frames with `fa::FrameRequest` maps `work` to `work` (something changed: a frame now, also while the
 window is hidden), `animate` to `animate` (an animation or a live view alone, which a hidden window slows down) and

@@ -423,31 +423,39 @@ int run(const std::filesystem::path& out) {
     std::vector<render::UiGlyphQuad> scratch;
     const Strings strings;
     const render::UiFont font = render::UiFont::system(SystemFontRole::Interface);
-    for (const Theme& theme : {Theme::graphite(), Theme::light()}) {
-        for (const int factor : {1, 2}) {
-            const int width = toolui_gallery::kWidgetsWidth * factor;
-            const int height = toolui_gallery::kWidgetsHeight * factor;
-            Ui ui("widgets", strings);
-            ui.set_font(font);
-            for (int pass = 0; pass < 2; ++pass) {
-                ui.begin({width, height, float(factor)}, theme);
-                toolui_gallery::widgets_page(ui);
-                ui.end();
-                ui.set_focus(toolui_gallery::kTypedIn);
+    for (const bool controls : {false, true}) {
+        for (const Theme& theme : {Theme::graphite(), Theme::light()}) {
+            for (const int factor : {1, 2}) {
+                const int width = toolui_gallery::kWidgetsWidth * factor;
+                const int height = toolui_gallery::kWidgetsHeight * factor;
+                // Every widget, and then the numbers, tabs and feedback ones on a page of their own.
+                const std::string page = controls ? "controls" : "widgets";
+                Ui ui(page, strings);
+                ui.set_font(font);
+                for (int pass = 0; pass < 3; ++pass) {
+                    ui.begin({width, height, float(factor)}, theme);
+                    if (controls)
+                        toolui_gallery::controls_page(ui, artTexture.view);
+                    else
+                        toolui_gallery::widgets_page(ui);
+                    ui.end();
+                    if (!controls) ui.set_focus(toolui_gallery::kTypedIn);
+                    if (controls && pass == 0) toolui_gallery::controls_act(ui);
+                }
+                if (!ui.errors().empty()) return fail("widgets", ui.errors()[0].to_string());
+                icons.begin_frame();
+                glyphs.begin_frame();
+                list.begin({width, height, float(factor)}, icons.white());
+                list.rect({0, 0, float(width), float(height)}, theme.color(ColorRole::Surface));
+                paint(ui, list, icons, glyphs, scratch);
+                if (list.dropped()) return fail("draw list", std::to_string(list.dropped()) + " shapes were dropped");
+                if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
+                if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
+                list.resolve_pages([&](int page) { return glyphs.view(page); });
+                const std::string name =
+                    "toolui_" + page + (theme.dark ? "_dark_" : "_light_") + std::to_string(factor) + "x.png";
+                if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
             }
-            if (!ui.errors().empty()) return fail("widgets", ui.errors()[0].to_string());
-            icons.begin_frame();
-            glyphs.begin_frame();
-            list.begin({width, height, float(factor)}, icons.white());
-            list.rect({0, 0, float(width), float(height)}, theme.color(ColorRole::Surface));
-            paint(ui, list, icons, glyphs, scratch);
-            if (list.dropped()) return fail("draw list", std::to_string(list.dropped()) + " shapes were dropped");
-            if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
-            if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
-            list.resolve_pages([&](int page) { return glyphs.view(page); });
-            const std::string name = std::string("toolui_widgets_") + (theme.dark ? "dark" : "light") + "_" +
-                                     std::to_string(factor) + "x.png";
-            if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }
     }
     // The views of many rows.

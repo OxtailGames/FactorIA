@@ -47,6 +47,9 @@ struct VirtualRows {
     RowCheck check;
 };
 
+// The pictures a second of what turns (a busy arc).
+inline constexpr double kSpinSteps = 30.0;
+
 struct InputState {
     InputSettings settings;
     double now = 0.0;
@@ -59,6 +62,8 @@ struct InputState {
     bool animating = false;
     bool caretDrawn = true;
     bool hasLive = false;
+    bool spinning = false;  // something that turns can be seen
+    double spinDrawn = 0;   // the step of it the last picture shows
     double blinkFrom = 0.0;
     DrawSize frame;
     std::uint64_t stringsGeneration = 0;

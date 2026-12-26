@@ -90,6 +90,14 @@ FrameNeed Ui::next_frame(double now, const DrawSize& frame) {
             wake = std::min(wake, std::min(next, kBlinkStops) - since);
         }
     }
+    if (io.spinning) {  // painted again at each step, without a build
+        const double step = std::floor(io.now * kSpinSteps);
+        if (step != io.spinDrawn) {
+            io.spinDrawn = step;
+            need.draw = true;
+        }
+        wake = std::min(wake, std::max(0.001, (step + 1.0) / kSpinSteps - io.now));
+    }
     if (need.build || need.animate) wake = 0.0;
     need.wakeIn = std::isfinite(wake) ? std::max(0.0, wake) : -1.0;
     return need;
