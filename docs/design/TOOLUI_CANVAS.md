@@ -121,17 +121,26 @@ and neither has the editor.
 
 **Edits** are states, not deltas: `CurveEdit` holds, for each key it changes, all of what that key is to be. `started`
 opens one step of Undo and `ended` closes it; `cancelled` (Escape in a drag or a field) comes with the states from
-before. Nudges, modes and `[` `]` are started and ended at once. A key keeps its `id` when it passes another one; two
-keys of a curve are never put at one time (the moved one goes on to the next free one, `min_gap` apart).
-`add` asks for a key (with the slopes the curve has there) and `remove` for keys to go.
+before. Nudges, modes and `[` `]` are started and ended at once, and a step that changes nothing is not reported. A key
+keeps its `id` when it passes another one; two keys of a curve are never put at one time (the moved one goes on to the
+next free one, `min_gap` apart). `add` asks for a key (with the slopes the curve has there) and `remove` for keys to go.
+
+A gesture follows its keys by curve and `id` while the model changes under it (a live edit, recording): keys added leave
+it going, and one that is taken out cancels it, once. What is typed in a field goes to the keys that were selected when
+the typing began, whatever is selected when it is committed.
 
 - **Keys** are canvas items named `curve_key_name(curve, id)` (`"<curve>:<id>"`), so selection, the box, moves and the
   registry are the canvas's. A diamond is a linear key, a square a step, a dot a smooth or bezier one.
-- **Moving**: Shift keeps to one axis; with `fps` moved keys land on frames and with `snapValues` on lines of the grid;
+- **Fields**: a drag or an arrow on the time moves by a frame (by the grid's step at this zoom without `fps`), on the
+  value and the slopes by a step taken from what is seen, whatever the limits are.
+- **Moving**: a vertical move leaves every time as it is, also of a key past `min_time` or `max_time`. Shift keeps to one
+  axis; with `fps` moved keys land on frames and with `snapValues` on lines of the grid;
   Alt lets go of both.
-- **Handles** of selected bezier keys set the slopes (the first 64 selected keys have them): a free key keeps both sides
-  as one, Alt breaks them. The box around several selected keys has handles that scale them about the opposite side.
-- **A double click** adds a key on the curve under it, or on the active curve where the pointer is.
+- **Handles** of selected bezier keys set the slopes (the first 64 selected keys near what is seen have them): a free
+  key keeps both sides as one, Alt breaks them, only into the modes the curve has. A press on a handle is the handle's
+  unless a key is nearer to the pointer than its tip. The box around several selected keys has handles that scale them about the opposite side.
+- **A double click** adds a key on the curve under it, or on the active curve where the pointer is; on a curve that
+  cannot be edited it adds nothing.
 - **Keyboard**: the canvas's, and 1 to 6 for the mode (auto, free, broken, linear, step, smooth), N or Insert for a key
   at the playhead or the middle, `[` and `]` to scale the times of the selection (Shift: the values). F, Home and Mod+1
   fit.
@@ -139,6 +148,9 @@ keys of a curve are never put at one time (the moved one goes on to the next fre
   waveform), and `stripRevision` says when it changes.
 - Limits: 256 curves and 100,000 keys; what is over them is left out and reported through `Ui::error`, and so are curves
   without a key of their own and two keys of a curve with one id.
+
+- **The picture**: every stretch wider than two pixels is evaluated and drawn; only the keys of one column of two pixels
+  are reduced to their first, least, most and last value. Lines are cut to what is seen before they become pixels.
 
 ## What it costs
 

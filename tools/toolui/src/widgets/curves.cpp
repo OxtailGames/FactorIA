@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -38,6 +39,8 @@ constexpr int kMostSamples = 256;      // of one segment
 constexpr std::size_t kMostHandles = 64;
 constexpr float kNearCurve = 8.0f;  // a double click this near a curve adds a key on it
 constexpr float kSnapPixels = 16.0f;
+constexpr double kClipMargin = 16.0;      // pixels past what is seen at which the curves are cut
+constexpr double kFrameError = 0.6e-3;    // a time this near a frame is that frame: three decimals round it off
 
 double clean_slope(double v) { return canvas_clean(v); }
 
@@ -69,14 +72,40 @@ struct Line {
 // What a gesture of the widget changes: the keys as they were and as they are now.
 struct Change {
     std::vector<std::uint32_t> items;
+    std::vector<std::string> names;  // of the items: they are followed by them when the model changes
     std::vector<CurveKeyState> before, now;
+    std::uint64_t read = 0;  // the reading of the model the items are of
 
     void clear() {
         items.clear();
+        names.clear();
         before.clear();
         now.clear();
     }
 };
+
+// What the fields and the box say of the selected keys.
+struct Summary {
+    std::size_t count = 0, editable = 0;
+    std::uint32_t first = 0, modes = 0;
+    int mode = -1;                       // of all of them, -1 when they differ
+    std::array<double, 4> value{};       // of the first: time, value, in, out
+    std::array<bool, 4> mixed{};         // another one has another
+    std::array<bool, 2> sloped{};        // in, out: one has a slope that can be set
+    std::array<bool, 2> refused{};       // in, out: one has a slope and its curve takes no kind that sets it
+    std::optional<CanvasRect> scalable;  // around the editable ones
+};
+
+int mode_of(const CurveKeyPoint& p) {
+    switch (p.segment) {
+        case CurveSegment::Linear: return 3;
+        case CurveSegment::Step: return 4;
+        case CurveSegment::Smooth: return 5;
+        case CurveSegment::Bezier: return int(p.handles);
+        case CurveSegment::Ease: break;
+    }
+    return -1;
+}
 
 enum class Gesture : std::uint8_t { None, Handle, Scale };
 
@@ -265,6 +294,10 @@ public:
         line.dense = false;
         const std::size_t n = line.order.size();
         if (n == 0) return;
+        const auto value = [&](std::size_t k) { return items[line.order[k]].point.value; };
+        const auto column = [&](std::size_t k) {
+            return std::floor((t.originX + items[line.order[k]].point.t * t.sx) * 0.5);
+        };
         const auto time = [&](std::size_t k) { return items[line.order[k]].point.t; };
         const auto index_after = [&](double at) {
             return std::size_t(std::upper_bound(line.order.begin(), line.order.end(), at,
@@ -278,43 +311,30 @@ public:
         const double pps = std::abs(t.sx);
         line.dense = double(last - first + 1) > double(size.x) / double(8.0f * scale);
 
-        if (double(last - first) > double(size.x) * 0.5) {
-            // More keys than pixels: of each column of two pixels, the first, the least, the most and the last.
-            double column = 0.0;
-            float a = 0.0f, lo = 0.0f, hi = 0.0f, b = 0.0f, x = 0.0f;
-            bool any = false;
-            const auto flush = [&] {
-                if (!any) return;
-                for (const float y : {a, lo, hi, b}) path.push_back({x, y});
-            };
-            for (std::size_t k = first; k <= last; ++k) {
-                const CurveKeyPoint& p = items[line.order[k]].point;
-                const Vec2 px = t.to_px(CanvasPoint{p.t, p.value});
-                const double here = std::floor(double(px.x) * 0.5);
-                if (!any || here != column) {
-                    flush();
-                    column = here;
-                    x = px.x;
-                    a = lo = hi = b = px.y;
-                    any = true;
-                } else {
-                    lo = std::min(lo, px.y);
-                    hi = std::max(hi, px.y);
-                    b = px.y;
-                }
-            }
-            flush();
-            return;
-        }
-
-        // Each point: a time to ask for, or (given) a key; `hold` repeats the value of the point before.
+        // The times to ask for, and the values already known (the others are NaN).
         times_.clear();
-        const auto ask = [&](double at) { times_.push_back(at); };
+        given_.clear();
+        const auto ask = [&](double at, double known = std::numeric_limits<double>::quiet_NaN()) {
+            times_.push_back(at);
+            given_.push_back(known);
+        };
         if (from < time(first)) ask(from);
         steps_.clear();
         for (std::size_t k = first; k <= last; ++k) {
-            ask(time(k));
+            // The keys of one column of two pixels are its first, its least, its most and its last value.
+            std::size_t end = k;
+            const double here = column(k);
+            while (end < last && column(end + 1) == here) ++end;
+            if (end == k) {
+                ask(time(k));
+            } else {
+                double lo = value(k), hi = lo;
+                for (std::size_t j = k + 1; j <= end; ++j) lo = std::min(lo, value(j)), hi = std::max(hi, value(j));
+                for (const double v : {value(k), lo, hi, value(end)}) ask(time(k), v);
+                k = end;
+            }
             if (k == last) break;
+            // Every stretch to the next column is drawn as it is evaluated.
             const CurveSegment segment = items[line.order[k]].point.segment;
             const double a = time(k), b = time(k + 1);
             if (!(b > a)) continue;
@@ -335,30 +355,72 @@ public:
         if (to > time(last) && last + 1 == n) ask(to);
         values_.assign(times_.size(), 0.0);
         model->sample(line.source, times_, values_);
+
+        // In pixels as doubles, and cut to what is seen: a point far outside would bend the line that reaches it.
+        const auto x_of = [&](double at) { return t.originX + at * t.sx; };
+        double px = 0.0, py = 0.0;
+        bool started_ = false, open = false;
+        const auto to_point = [&](double x, double y) {
+            if (started_) open = clip(px, py, x, y, open, path);
+            px = x, py = y;
+            started_ = true;
+        };
         std::size_t step = 0;
         for (std::size_t k = 0; k < times_.size(); ++k) {
-            const Vec2 px = t.to_px(CanvasPoint{times_[k], canvas_clean(values_[k])});
+            const double v = std::isnan(given_[k]) ? canvas_clean(values_[k]) : given_[k];
+            const double x = x_of(times_[k]), y = t.originY + v * t.sy;
             if (step < steps_.size() && steps_[step] == k) {
                 // Flat across the whole segment, at the value the engine holds there, then up or down at its end.
-                const float end = k + 1 < times_.size() ? t.to_px(CanvasPoint{times_[k + 1], 0.0}).x : px.x;
-                path.push_back({path.empty() ? px.x : path.back().x, px.y});
-                path.push_back({end, px.y});
+                to_point(started_ ? px : x, y);
+                to_point(k + 1 < times_.size() ? x_of(times_[k + 1]) : x, y);
                 ++step;
                 continue;
             }
-            path.push_back(px);
+            to_point(x, y);
         }
+    }
+
+    // Adds what is seen of a stretch of a line, a new piece when it does not go on from the last one. True: the next
+    // stretch can go on from its end.
+    bool clip(double ax, double ay, double bx, double by, bool open, std::vector<Vec2>& path) {
+        const double dx = bx - ax, dy = by - ay;
+        double t0 = 0.0, t1 = 1.0;
+        const std::array<double, 4> p{-dx, dx, -dy, dy};
+        const std::array<double, 4> q{ax + kClipMargin, double(size.x) + kClipMargin - ax, ay + kClipMargin,
+                                      double(size.y) + kClipMargin - ay};
+        for (std::size_t i = 0; i < 4; ++i) {
+            if (p[i] == 0.0) {
+                if (q[i] < 0.0) return false;
+                continue;
+            }
+            const double r = q[i] / p[i];
+            if (p[i] < 0.0)
+                t0 = std::max(t0, r);
+            else
+                t1 = std::min(t1, r);
+        }
+        if (!(t0 <= t1)) return false;
+        if (!open || t0 > 0.0) {
+            breaks_.push_back(path.size());
+            path.push_back({float(ax + dx * t0), float(ay + dy * t0)});
+        }
+        path.push_back({float(ax + dx * t1), float(ay + dy * t1)});
+        return t1 >= 1.0;
     }
 
     void underlay(CanvasPainter& painter) {
         const CanvasTransform& t = painter.transform();
         const CanvasRect seen = painter.visible();
         for (Line& line : lines) {
+            breaks_.clear();
             curve_path(line, t, seen, path_);
             const Color color = ink(painter, line, line.info.editable && props->enabled ? 0.9f : 0.5f);
-            for (std::size_t from = 0; from + 1 < path_.size(); from += DrawList::kMaxPathPoints - 1) {
-                const std::size_t take = std::min(path_.size() - from, DrawList::kMaxPathPoints);
-                painter.px_path(std::span<const Vec2>(path_).subspan(from, take), color, 1.5f);
+            for (std::size_t piece = 0; piece < breaks_.size(); ++piece) {
+                const std::size_t end = piece + 1 < breaks_.size() ? breaks_[piece + 1] : path_.size();
+                for (std::size_t from = breaks_[piece]; from + 1 < end; from += DrawList::kMaxPathPoints - 1) {
+                    const std::size_t take = std::min(end - from, DrawList::kMaxPathPoints);
+                    painter.px_path(std::span<const Vec2>(path_).subspan(from, take), color, 1.5f);
+                }
             }
         }
     }
@@ -397,12 +459,74 @@ public:
         return {at.x + float(x) * l, at.y + float(y) * l};
     }
 
-    // The items that are selected, in the order of the set.
+    // The items that are selected, in the order of the set. Found again when the canvas says the selection has other
+    // keys, when the model is read anew, and for a press or a key, which may follow a change in the same build.
     const std::vector<std::uint32_t>& picked() {
+        if (pickedSelection_ == selectionVersion_ && pickedRead_ == revision_ && !stale_) return picked_;
         picked_.clear();
+        bits_.assign(items.size(), 0);
         for (const std::string& k : selection->keys)
-            if (const auto it = byName.find(k); it != byName.end()) picked_.push_back(it->second);
+            if (const auto it = byName.find(k); it != byName.end()) picked_.push_back(it->second), bits_[it->second] = 1;
+        pickedSelection_ = selectionVersion_;
+        pickedRead_ = revision_;
+        stale_ = false;
+        summed_ = false;
         return picked_;
+    }
+
+    Summary summarize(const std::vector<std::uint32_t>& of) const {
+        Summary s;
+        s.count = of.size();
+        if (of.empty()) return s;
+        s.first = of.front();
+        const CurveKeyPoint& one = items[s.first].point;
+        s.value = {one.t, one.value, one.in, one.out};
+        s.mode = mode_of(one);
+        for (const std::uint32_t i : of) {
+            const CurveKeyPoint& p = items[i].point;
+            const std::array<double, 4> v{p.t, p.value, p.in, p.out};
+            for (std::size_t f = 0; f < 4; ++f) s.mixed[f] = s.mixed[f] || v[f] != s.value[f];
+            if (mode_of(p) != s.mode) s.mode = -1;
+            if (!movable(i)) continue;
+            ++s.editable;
+            const CurveInfo& info = lines[items[i].curve].info;
+            s.modes |= info.modes;
+            s.scalable = s.scalable ? s.scalable->united(rect(i)) : rect(i);
+            for (std::size_t side_ = 0; side_ < 2; ++side_) {
+                if (!has_slopes(i, side_ == 0)) continue;
+                (sets_slopes(info) ? s.sloped : s.refused)[side_] = true;
+            }
+        }
+        return s;
+    }
+
+    // Of the selection, kept until it or the keys change.
+    const Summary& summary() {
+        picked();
+        if (!summed_ || summedKeys_ != generation_) {
+            summary_ = summarize(picked_);
+            summed_ = true;
+            summedKeys_ = generation_;
+        }
+        return summary_;
+    }
+
+    // The selected keys that have handles: the editable ones near what is seen, the first kMostHandles.
+    template <class Fn>
+    void for_handles(const CanvasTransform& t, Fn&& fn) {
+        picked();
+        const float reach = kHandleLength * scale;
+        const double from = t.to_canvas(Vec2{-reach, 0.0f}).x, to = t.to_canvas(Vec2{size.x + reach, 0.0f}).x;
+        std::size_t shown = 0;
+        for (const Line& line : lines) {
+            if (!line.info.editable || picked_.empty()) continue;
+            auto it = std::lower_bound(line.order.begin(), line.order.end(), from,
+                                       [&](std::uint32_t i, double at) { return items[i].point.t < at; });
+            for (; it != line.order.end() && items[*it].point.t <= to; ++it) {
+                if (!bits_[*it]) continue;
+                if (shown++ == kMostHandles || !fn(*it)) return;
+            }
+        }
     }
 
     // The box around several selected keys, with the handles that scale them: left, right, bottom, top.
@@ -413,23 +537,18 @@ public:
         std::array<bool, 4> there;
     };
     std::optional<ScaleBox> scale_box(const CanvasTransform& t) {
-        std::size_t editable = 0;
-        std::optional<CanvasRect> all;
-        for (const std::uint32_t i : picked()) {
-            if (!movable(i)) continue;
-            ++editable;
-            all = all ? all->united(rect(i)) : rect(i);
-        }
-        if (editable < 2) return std::nullopt;
+        const Summary& s = summary();
+        if (s.editable < 2) return std::nullopt;
+        const CanvasRect all = *s.scalable;
         ScaleBox box;
-        box.keys = *all;
-        box.px = t.to_px(*all);
+        box.keys = all;
+        box.px = t.to_px(all);
         const float out_ = 10.0f * scale;
         box.px = {box.px.x - out_, box.px.y - out_, box.px.w + 2.0f * out_, box.px.h + 2.0f * out_};
         const float midX = box.px.x + box.px.w * 0.5f, midY = box.px.y + box.px.h * 0.5f;
         box.at = {Vec2{box.px.x, midY}, Vec2{box.px.x + box.px.w, midY}, Vec2{midX, box.px.y + box.px.h},
                   Vec2{midX, box.px.y}};
-        box.there = {all->w > 0.0, all->w > 0.0, all->h > 0.0, all->h > 0.0};
+        box.there = {all.w > 0.0, all.w > 0.0, all.h > 0.0, all.h > 0.0};
         return box;
     }
 
@@ -437,20 +556,16 @@ public:
         const CanvasTransform& t = painter.transform();
         const float unit = painter.scale(), hair = 1.0f / unit;
         if (props->enabled) {
-            std::size_t shown = 0;
-            for (const std::uint32_t i : picked()) {
-                if (!movable(i)) continue;
+            for_handles(t, [&](std::uint32_t i) {
                 const Vec2 at = t.to_px(CanvasPoint{items[i].point.t, items[i].point.value});
-                if (at.x < -kHandleLength * unit || at.x > size.x + kHandleLength * unit) continue;
-                if (shown == kMostHandles) break;
-                ++shown;
                 for (const bool in : {true, false}) {
                     if (!has_slopes(i, in)) continue;
                     const Vec2 end = handle_px(t, i, in);
                     painter.px_line(at, end, painter.color(ColorRole::TextDim), 1.0f);
                     painter.px_dot(end, 3.0f, painter.color(ColorRole::Selected));
                 }
-            }
+                return true;
+            });
             if (const auto box = scale_box(t)) {
                 painter.px_border(box->px, painter.color(ColorRole::SelectedLine, 0.6f), 0.0f, hair);
                 for (std::size_t k = 0; k < 4; ++k)
@@ -481,24 +596,51 @@ public:
             const Item& item = items[i];
             if (!lines[item.curve].info.editable) continue;
             change.items.push_back(i);
+            change.names.push_back(item.name);
             change.before.push_back({lines[item.curve].source, item.point});
         }
         change.now = change.before;
+        change.read = revision_;
     }
 
-    // False: the model changed under the gesture, and the items it holds are others.
-    bool holds() const {
+    // Finds the keys of the gesture again, by curve and id, after the model was read anew. False: some are gone, and
+    // only those still there are left in it.
+    bool follow() {
+        gone_ = false;
+        if (change.read == revision_) return true;
+        change.read = revision_;
+        std::size_t kept = 0;
         for (std::size_t k = 0; k < change.items.size(); ++k) {
-            const std::uint32_t i = change.items[k];
-            if (i >= items.size() || items[i].point.id != change.before[k].key.id ||
-                lines[items[i].curve].source != change.before[k].curve)
-                return false;
+            const auto found = byName.find(change.names[k]);
+            if (found == byName.end()) {
+                gone_ = true;
+                continue;
+            }
+            const std::size_t source = lines[items[found->second].curve].source;
+            change.items[kept] = found->second;
+            change.names[kept] = change.names[k];
+            change.before[kept] = {source, change.before[k].key};
+            change.now[kept] = {source, change.now[k].key};
+            ++kept;
         }
+        change.items.resize(kept);
+        change.names.resize(kept);
+        change.before.resize(kept);
+        change.now.resize(kept);
+        return !gone_;
+    }
+
+    bool unchanged() const {
+        for (std::size_t k = 0; k < change.now.size(); ++k)
+            if (change.now[k].key != change.before[k].key) return false;
         return true;
     }
 
     void report(bool begins, bool ends, bool cancelled) {
-        if (change.items.empty()) return;
+        // A gesture whose keys are all gone is still cancelled.
+        if (change.items.empty() && !(cancelled && gone_)) return;
+        // A step that changes nothing is none: no Undo step of the host's for it.
+        if (begins && ends && !cancelled && !out->edit && unchanged()) return;
         // A copy: the gesture ends, and what the host reads stays until the next build.
         reported_ = cancelled ? change.before : change.now;
         CurveEdit edit{begins, ends, cancelled, reported_};
@@ -564,13 +706,15 @@ public:
             low = std::max(low, line.minTime - change.before[k].key.t);
             high = std::min(high, line.maxTime - change.before[k].key.t);
         }
-        dt = std::max(low, std::min(high, dt));
+        // A key already past a limit does not push the others: only what is asked moves them, towards the limits.
+        dt = std::max(std::min(low, 0.0), std::min(std::max(high, 0.0), dt));
         for (std::size_t k = 0; k < change.items.size(); ++k) {
             const CurveKeyPoint& was = change.before[k].key;
             change.now[k].key.t = canvas_clean(was.t + dt);
             change.now[k].key.value = canvas_clean(was.value + dv);
         }
-        separate();
+        // A vertical move leaves every time as it is.
+        if (dt != 0.0) separate();
     }
 
     void scale_by(double pivotT, double pivotV, double factorT, double factorV) {
@@ -582,12 +726,12 @@ public:
         for (std::size_t k = 0; k < change.items.size(); ++k) {
             const CurveKeyPoint& was = change.before[k].key;
             CurveKeyPoint& p = change.now[k].key;
-            p.t = canvas_clean(pivotT + (was.t - pivotT) * ft);
+            p.t = ft == 1.0 ? was.t : canvas_clean(pivotT + (was.t - pivotT) * ft);
             p.value = canvas_clean(pivotV + (was.value - pivotV) * fv);
             p.in = clean_slope((ft < 0.0 ? was.out : was.in) * fv / ft);
             p.out = clean_slope((ft < 0.0 ? was.in : was.out) * fv / ft);
         }
-        separate();
+        if (ft != 1.0) separate();
     }
 
     static bool allows(const CurveInfo& info, CurveMode m) { return (info.modes & curve_mode_bit(m)) != 0; }
@@ -616,9 +760,16 @@ public:
         change.clear();
     }
 
-    // Sets one slope of a key: a free key keeps both the same, an automatic one becomes free.
+    static bool sets_slopes(const CurveInfo& info) {
+        return allows(info, CurveMode::Free) || allows(info, CurveMode::Broken);
+    }
+
+    // Sets one slope of a key: a free key keeps both the same, an automatic one becomes free. Only the kinds its curve
+    // has are picked: where there is no free one, a side of a broken key.
     static void set_slope(CurveKeyPoint& p, bool in, double slope, bool oneSide, const CurveInfo& info) {
-        const bool broken = (oneSide || p.handles == CurveHandles::Broken) && allows(info, CurveMode::Broken);
+        if (!sets_slopes(info)) return;
+        const bool broken = allows(info, CurveMode::Broken) &&
+                            (oneSide || p.handles == CurveHandles::Broken || !allows(info, CurveMode::Free));
         p.handles = broken ? CurveHandles::Broken : CurveHandles::Free;
         if (broken)
             (in ? p.in : p.out) = slope;
@@ -676,51 +827,69 @@ public:
         out->add = wanted;
     }
 
-    // The editable curve within a few pixels of a point.
+    // The curve within a few pixels of a point; of two as near, the one that can be edited.
     std::optional<std::uint32_t> curve_near(CanvasPoint at) const {
         const double sy = std::abs(transform().sy);
         std::optional<std::uint32_t> found;
         double away = double(kNearCurve * scale);
         for (std::uint32_t c = 0; c < lines.size(); ++c) {
-            if (!lines[c].info.editable || lines[c].order.empty()) continue;
+            if (lines[c].order.empty()) continue;
             const double d = std::abs(value_at(lines[c], at.x) - at.y) * sy;
-            if (d <= away) found = c, away = d;
+            const bool nearer = d < away || (d <= away && (!found || lines[c].info.editable));
+            if (nearer) found = c, away = d;
         }
         return found;
     }
 
+    // How far the nearest key is from `px`, among those the canvas would take a press for.
+    double key_distance(const CanvasTransform& t, Vec2 px) const {
+        const float reach = kKeyHit * 0.5f * scale;
+        const double from = t.to_canvas(Vec2{px.x - reach, px.y}).x, to = t.to_canvas(Vec2{px.x + reach, px.y}).x;
+        double best = std::numeric_limits<double>::infinity();
+        for (const Line& line : lines) {
+            auto it = std::lower_bound(line.order.begin(), line.order.end(), from,
+                                       [&](std::uint32_t i, double at) { return items[i].point.t < at; });
+            for (; it != line.order.end() && items[*it].point.t <= to; ++it) {
+                const Vec2 k = t.to_px(CanvasPoint{items[*it].point.t, items[*it].point.value});
+                if (std::abs(k.x - px.x) <= reach && std::abs(k.y - px.y) <= reach)
+                    best = std::min(best, double(std::hypot(k.x - px.x, k.y - px.y)));
+            }
+        }
+        return best;
+    }
+
     // ---- CanvasTool -------------------------------------------------------------------------------------------------
-    bool press(CanvasPoint at, std::uint8_t modifiers, int presses) override {
+    // However many times it was pressed: a double click on a handle is the handle's too.
+    bool press(CanvasPoint at, std::uint8_t modifiers, int) override {
         const CanvasTransform t = transform();
         const Vec2 px = t.to_px(at);
         if (px.x < wide_px() || px.y < thick_px() + strip_px()) return true;  // a ruler or the strip
-        if (presses != 1) return false;
+        stale_ = true;
         const float reach = kHandleHit * scale;
-        const auto near_px = [&](Vec2 end) { return std::hypot(px.x - end.x, px.y - end.y) <= reach; };
-        std::size_t shown = 0;
-        for (const std::uint32_t i : picked()) {
-            if (!movable(i)) continue;
-            const Vec2 k = t.to_px(CanvasPoint{items[i].point.t, items[i].point.value});
-            if (k.x < -kHandleLength * scale || k.x > size.x + kHandleLength * scale) continue;
-            if (shown++ == kMostHandles) break;
+        const auto from_px = [&](Vec2 end) { return std::hypot(px.x - end.x, px.y - end.y); };
+        const double key = key_distance(t, px);  // a key nearer than the tip of a handle takes the press
+        const auto takes = [&](Vec2 end) { return from_px(end) <= reach && double(from_px(end)) <= key; };
+        bool taken = false;
+        for_handles(t, [&](std::uint32_t i) {
+            if (!sets_slopes(lines[items[i].curve].info)) return true;
             for (const bool in : {false, true}) {
-                if (!has_slopes(i, in) || !near_px(handle_px(t, i, in))) continue;
-                const CurveInfo& info = lines[items[i].curve].info;
-                if (!allows(info, CurveMode::Free) && !allows(info, CurveMode::Broken)) continue;
+                if (!has_slopes(i, in) || !takes(handle_px(t, i, in))) continue;
                 begin({i});
                 gesture = Gesture::Handle;
                 handleIn = in;
                 alone = (modifiers & mods::kAlt) != 0;
                 pressAt = at;
                 started = false;
-                return true;
+                taken = true;
+                return false;
             }
-        }
+            return true;
+        });
+        if (taken) return true;
         if (const auto box = scale_box(t)) {
             for (std::size_t k = 0; k < 4; ++k) {
-                if (!box->there[k] || !near_px(box->at[k])) continue;
-                const std::vector<std::uint32_t> which = picked_;
-                begin(which);
+                if (!box->there[k] || !takes(box->at[k])) continue;
+                begin(picked());
                 gesture = Gesture::Scale;
                 side = k;
                 scaled = box->keys;
@@ -734,7 +903,7 @@ public:
 
     void drag(CanvasPoint at, bool ended, bool cancelled) override {
         if (gesture == Gesture::None) return;
-        if (!holds()) cancelled = true;
+        if (!follow()) cancelled = true;
         if (cancelled) {
             if (started) report(false, false, true);
         } else if (at.x != pressAt.x || at.y != pressAt.y || started) {
@@ -761,8 +930,11 @@ public:
                 }
                 scale_by(pt, pv, ft, fv);
             }
-            report(!started, ended, false);
-            started = true;
+            // A first step that changes nothing is not reported: the gesture has not begun.
+            if (started || !unchanged()) {
+                report(!started, ended, false);
+                started = true;
+            }
         }
         if (ended || cancelled) {
             gesture = Gesture::None;
@@ -776,6 +948,7 @@ public:
     bool first_key(const FieldInput& in) override {
         if (in.modifiers != 0 || in.key < UiKey::Num1 || in.key > UiKey::Num6 || moving || gesture != Gesture::None)
             return false;
+        stale_ = true;
         pick_mode(CurveMode(int(in.key) - int(UiKey::Num1)));
         return true;
     }
@@ -784,6 +957,7 @@ public:
         const std::uint8_t primary = ui->input_settings().mac ? mods::kSuper : mods::kCtrl;
         if ((in.modifiers & (mods::kAlt | primary)) != 0 || moving || gesture != Gesture::None) return false;
         const bool shift = (in.modifiers & mods::kShift) != 0;
+        stale_ = true;
         if ((in.key == UiKey::N || in.key == UiKey::Insert) && !shift) {
             if (const auto c = active_line()) {
                 const CanvasTransform t = transform();
@@ -794,13 +968,17 @@ public:
             return true;
         }
         if (in.key == UiKey::LeftBracket || in.key == UiKey::RightBracket) {
-            const std::vector<std::uint32_t> which = picked();
-            begin(which);
+            begin(picked());
             if (change.items.empty()) return true;
             double lo = kCanvasLimit, hi = -kCanvasLimit, vlo = kCanvasLimit, vhi = -kCanvasLimit;
             for (const CurveKeyState& s : change.before) {
                 lo = std::min(lo, s.key.t), hi = std::max(hi, s.key.t);
                 vlo = std::min(vlo, s.key.value), vhi = std::max(vhi, s.key.value);
+            }
+            // Keys with no extent along the axis have nothing to scale.
+            if (shift ? !(vhi > vlo) : !(hi > lo)) {
+                change.clear();
+                return true;
             }
             const double f = in.key == UiKey::LeftBracket ? 1.0 / 1.1 : 1.1;
             scale_by((lo + hi) * 0.5, (vlo + vhi) * 0.5, shift ? 1.0 : f, shift ? f : 1.0);
@@ -810,26 +988,27 @@ public:
         }
         const bool across = in.key == UiKey::Left || in.key == UiKey::Right;
         if (!across && in.key != UiKey::Up && in.key != UiKey::Down) return false;
-        const std::vector<std::uint32_t> which = picked();
-        if (std::none_of(which.begin(), which.end(), [&](std::uint32_t i) { return movable(i); })) return false;
+        if (summary().editable == 0) return false;
         // A key held down is one build of several repeats.
         const CanvasTransform t = transform();
         const double step =
             across && fps > 0.0 ? 1.0 / fps : canvas_grid_step(std::abs(across ? t.sx : t.sy), 8.0 * double(scale));
         const double way = in.key == UiKey::Left || in.key == UiKey::Down ? -1.0 : 1.0;
         (across ? nudge.x : nudge.y) += way * step * (shift ? 10.0 : 1.0);
-        begin(which);
+        begin(picked());
         shift_by(nudge.x, nudge.y);
         report(true, true, false);
         return true;
     }
+
+    void selection_is(std::uint64_t version) override { selectionVersion_ = version; }
 
     std::uint64_t drawn() const override {
         Stamp s;
         s.add(generation_).add(fps).add(std::uint64_t(props->enabled ? 1 : 0));
         s.add(props->playhead ? *props->playhead : 0.5).add(std::uint64_t(props->playhead ? 1 : 0));
         s.add(props->stripRevision).add(double(strip_px()));
-        for (const std::string& k : selection->keys) s.add(k);
+        s.add(selectionVersion_);
         return s.value();
     }
 
@@ -928,6 +1107,12 @@ private:
     MoveLog log_;
     std::vector<CurveKeyState> reported_;
     std::vector<std::uint32_t> scratch_, picked_, sorted_, steps_;
+    std::vector<std::size_t> breaks_;  // where each piece of path_ begins
+    std::vector<std::uint8_t> bits_;   // by item: is selected
+    std::uint64_t selectionVersion_ = 0, pickedSelection_ = 0, pickedRead_ = 0, summedKeys_ = 0;
+    bool stale_ = true, summed_ = false, gone_ = false;
+    Summary summary_;
+    std::vector<double> given_;
     std::vector<std::uint8_t> changed_;
     std::vector<double> times_, values_, rest_;
     std::vector<Vec2> path_;
@@ -938,19 +1123,47 @@ struct CurveState {
     CanvasView view;
     Selection selection;
     std::optional<CanvasView> onNothing;  // the view of a model with no keys: fitted again when it gets some
-    Change field;                         // what a number field being dragged or typed in changes
-    std::vector<std::uint32_t> fieldItems;
+    // Of each number field, while it is dragged or typed in: the keys it changes, whatever is selected meanwhile,
+    // whether the host was told of the gesture, and whether its keys went away under it.
+    std::array<Change, 4> held;
+    std::array<bool, 4> told{};
+    std::array<std::uint8_t, 4> lost{};  // 1: while typed in, 2: while dragged
 };
 
 enum class Field : std::uint8_t { Time, Value, In, Out };
 
+// A grid for what a number field changes, from what is seen.
+double field_step(const CurveCanvas& curves, Field what) {
+    const CanvasTransform t = curves.transform();
+    const double sx = std::abs(t.sx), sy = std::abs(t.sy), px = 8.0 * double(curves.scale);
+    if (what == Field::Time) return curves.fps > 0.0 ? 1.0 / curves.fps : canvas_grid_step(sx, px);
+    if (what == Field::Value) return canvas_grid_step(sy, px);
+    // The tip of a handle moves a couple of pixels.
+    return canvas_grid_step(double(kHandleLength * curves.scale) * sy / sx, 2.0 * double(curves.scale));
+}
+
 // The number fields and the mode of the selected keys.
 void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
     CurveCanvas& curves = *state.canvas;
-    const std::vector<std::uint32_t> picked = curves.picked();
-    const bool none = picked.empty(), several = picked.size() > 1;
-    const bool locked = std::none_of(picked.begin(), picked.end(), [&](std::uint32_t i) { return curves.movable(i); });
-    const Item* one = none ? nullptr : &curves.items[picked.front()];
+
+    // The keys a field holds are followed through the model, and its gesture ends when some are gone.
+    for (std::size_t f = 0; f < state.held.size(); ++f) {
+        if (state.held[f].items.empty()) continue;
+        curves.change = std::move(state.held[f]);
+        const bool there = curves.follow();
+        if (!there && state.told[f]) curves.report(false, false, true);
+        if (!there && (state.told[f] || curves.change.items.empty())) {
+            state.lost[f] = state.told[f] ? 2 : 1;
+            state.told[f] = false;
+            curves.change.clear();
+        }
+        state.held[f] = std::move(curves.change);
+        curves.change.clear();
+    }
+
+    const Summary& all = curves.summary();
+    const bool none = all.count == 0, several = all.count > 1;
+    const bool locked = all.editable == 0;
 
     Layout across;
     across.direction = Direction::Row;
@@ -966,37 +1179,44 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
     if (none)
         which.text = "toolui.curves.none"_k;
     else if (several)
-        which.text = Text("toolui.curves.several"_k, Json{{"count", picked.size()}});
+        which.text = Text("toolui.curves.several"_k, Json{{"count", all.count}});
     else
-        which.text = literal_text(curves.lines[one->curve].info.name);
+        which.text = literal_text(curves.lines[curves.items[all.first].curve].info.name);
     label(ui, "which", which);
 
     const auto field = [&](const char* key, Field what, Text name, Text reason) {
+        const std::size_t f = std::size_t(what);
+        Change& held = state.held[f];
+        const bool holding = !held.items.empty();
+        // Of the keys the field holds, or of the selected ones.
+        Summary own;
+        if (holding) own = curves.summarize(held.items);
+        const Summary& s = holding ? own : curves.summary();
+        const bool slope = what == Field::In || what == Field::Out;
+        const std::size_t way = what == Field::Out ? 1 : 0;
+
         NumberFieldProps number;
         number.name = name;
         number.layout.width = 80.0f;
+        number.step = field_step(curves, what);
         number.decimals = 3;
-        const auto of = [&](const CurveKeyPoint& p) {
-            return what == Field::Time ? p.t : what == Field::Value ? p.value : what == Field::In ? p.in : p.out;
-        };
-        const bool slope = what == Field::In || what == Field::Out;
-        bool sloped = false;
-        if (one) number.value = of(one->point);
-        for (const std::uint32_t i : picked) {
-            number.mixed = number.mixed || of(curves.items[i].point) != number.value;
-            if (slope && curves.movable(i) && curves.has_slopes(i, what == Field::In)) sloped = true;
-        }
-        if (what == Field::Time && one) {
-            const Line& line = curves.lines[one->curve];
+        for (double covered = number.step * 1000.0; number.decimals < 9 && covered < 1.0 - 1.0e-9; covered *= 10.0)
+            ++number.decimals;
+        if (s.count) number.value = s.value[f];
+        number.mixed = s.mixed[f];
+        if (what == Field::Time && s.count) {
+            const Line& line = curves.lines[curves.items[s.first].curve];
             number.min = line.minTime;
             number.max = line.maxTime;
         }
-        number.enabled = props.enabled && !none && !locked && !(what == Field::Time && several) && (!slope || sloped);
+        number.enabled = props.enabled && s.editable > 0 && !(what == Field::Time && s.count > 1) &&
+                         (!slope || s.sloped[way]);
         if (!number.enabled)
-            number.reason = !props.enabled ? props.reason
-                            : none         ? Text("toolui.curves.none"_k)
-                            : locked       ? Text("toolui.curves.locked"_k)
-                                           : std::move(reason);
+            number.reason = !props.enabled            ? props.reason
+                            : s.count == 0            ? Text("toolui.curves.none"_k)
+                            : s.editable == 0         ? Text("toolui.curves.locked"_k)
+                            : slope && s.refused[way] ? Text("toolui.curves.mode_off"_k)
+                                                      : std::move(reason);
         // The name is written beside the field, and the two wrap to the next line together.
         Layout pair;
         pair.direction = Direction::Row;
@@ -1010,23 +1230,36 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
         label(ui, "label", beside);
         const NumberFieldResult got = number_field(ui, key, number);
         ui.close();
-        if (!got.changed && !got.committed && !got.cancelled) return;
-        const bool begun = !state.field.items.empty();
-        curves.change = state.field;
-        if (!begun) {
-            std::vector<std::uint32_t> taken;
-            for (const std::uint32_t i : picked)
-                if (!slope || curves.has_slopes(i, what == Field::In)) taken.push_back(i);
-            curves.begin(taken);
-        } else if (!curves.holds()) {
-            state.field.clear();
-            curves.change.clear();
+
+        const bool news = got.changed || got.committed || got.cancelled;
+        if (state.lost[f]) {
+            // What is left of the gesture that was cancelled changes nothing.
+            if (got.committed || got.cancelled || (state.lost[f] == 1 && !got.typing)) state.lost[f] = 0;
             return;
         }
-        if (got.cancelled) {
-            curves.report(false, false, true);
+        if (!news && (holding || !got.typing)) {
+            if (!got.typing && !state.told[f]) held.clear();  // the typing ended with nothing
+            return;
+        }
+        if (holding) {
+            curves.change = std::move(held);
         } else {
-            const double v = canvas_clean(got.value);
+            std::vector<std::uint32_t> taken;
+            for (const std::uint32_t i : curves.picked())
+                if (!slope || (curves.has_slopes(i, what == Field::In) &&
+                               CurveCanvas::sets_slopes(curves.lines[curves.items[i].curve].info)))
+                    taken.push_back(i);
+            curves.begin(taken);
+        }
+        bool& told = state.told[f];
+        if (got.cancelled) {
+            if (told) curves.report(false, false, true);
+        } else if (news) {
+            double v = canvas_clean(got.value);
+            if (what == Field::Time && curves.fps > 0.0) {
+                const double frame = std::round(v * curves.fps) / curves.fps;
+                if (std::abs(v - frame) <= kFrameError) v = frame;
+            }
             for (std::size_t k = 0; k < curves.change.items.size(); ++k) {
                 CurveKeyPoint p = curves.change.before[k].key;
                 const Line& line = curves.lines[curves.items[curves.change.items[k]].curve];
@@ -1039,12 +1272,17 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
                 curves.change.now[k].key = p;
             }
             if (what == Field::Time) curves.separate();
-            curves.report(!begun, got.committed, false);
+            if (told || got.committed || !curves.unchanged()) {
+                curves.report(!told, got.committed, false);
+                told = true;
+            }
         }
-        if (got.committed || got.cancelled)
-            state.field.clear();
-        else
-            state.field = curves.change;
+        if (got.committed || got.cancelled) {
+            held.clear();
+            told = false;
+        } else {
+            held = std::move(curves.change);
+        }
         curves.change.clear();
     };
     field("time", Field::Time, "toolui.curves.time"_k, "toolui.curves.one_only"_k);
@@ -1060,31 +1298,13 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
                                                              {"linear", "toolui.curves.linear"_k},
                                                              {"step", "toolui.curves.step"_k},
                                                              {"smooth", "toolui.curves.smooth"_k}}};
-    std::uint32_t some = 0;
-    for (const std::uint32_t i : picked)
-        if (curves.movable(i)) some |= curves.lines[curves.items[i].curve].info.modes;
     for (std::size_t m = 0; m < kinds.size(); ++m) {
         Choice choice{kinds[m].first, kinds[m].second, std::nullopt};
-        choice.enabled = none || (some & curve_mode_bit(CurveMode(m))) != 0;
+        choice.enabled = none || (all.modes & curve_mode_bit(CurveMode(m))) != 0;
         if (!choice.enabled) choice.reason = "toolui.curves.mode_off"_k;
         mode.choices.push_back(std::move(choice));
     }
-    const auto mode_of = [](const CurveKeyPoint& p) {
-        switch (p.segment) {
-            case CurveSegment::Linear: return 3;
-            case CurveSegment::Step: return 4;
-            case CurveSegment::Smooth: return 5;
-            case CurveSegment::Bezier: return int(p.handles);
-            case CurveSegment::Ease: break;
-        }
-        return -1;
-    };
-    if (one) {
-        const int first = mode_of(one->point);
-        if (first >= 0 && std::all_of(picked.begin(), picked.end(),
-                                      [&](std::uint32_t i) { return mode_of(curves.items[i].point) == first; }))
-            mode.value = kinds[std::size_t(first)].first;
-    }
+    if (all.mode >= 0) mode.value = kinds[std::size_t(all.mode)].first;
     mode.enabled = props.enabled && !none && !locked;
     if (!mode.enabled)
         mode.reason = !props.enabled ? props.reason
@@ -1193,10 +1413,11 @@ CurveEditorResult curve_editor(Ui& ui, std::string_view key, const CurveEditorPr
             for (const std::string& k : move.keys)
                 if (const auto it = curves.byName.find(k); it != curves.byName.end()) which.push_back(it->second);
             curves.begin(which);
-            state.field = {};
             curves.moving = !move.ended;
         }
-        if (!curves.holds()) {
+        if (!curves.follow()) {
+            // Keys of the move are gone: it is over, and what is left of it goes back.
+            curves.report(false, false, true);
             curves.change.clear();
             curves.moving = false;
         } else if (move.cancelled) {
@@ -1221,7 +1442,8 @@ CurveEditorResult curve_editor(Ui& ui, std::string_view key, const CurveEditorPr
             auto c = curves.curve_near(*on.doubleClicked);
             const bool onCurve = c.has_value();
             if (!c) c = curves.active_line();
-            if (c)
+            // On a curve that cannot be edited it is that curve's: no other one gets a key.
+            if (c && curves.lines[*c].info.editable)
                 curves.add(*c, on.doubleClicked->x,
                            onCurve ? std::nullopt : std::optional<double>(on.doubleClicked->y));
         }

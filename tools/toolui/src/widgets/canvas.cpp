@@ -224,6 +224,7 @@ struct State {
 
     Gesture gesture = Gesture::None;
     Vec2 pressAt;                     // logical units from the node's top left
+    std::uint64_t selectionVersion = 1;
     std::string narrow;               // a press on one of several selected: released without a drag, only it stays
     std::vector<std::string> moving;  // the keys of the drag
     std::vector<std::uint32_t> movingItems;  // where they are in the index, rising
@@ -726,6 +727,15 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         return s;
     };
 
+    // The copy of the selection the registry reads; what changes in it is told to the tool, so that it need not look.
+    if (model) {
+        if (!state.items) state.items = std::make_shared<CanvasItems>();
+        CanvasItems& items = *state.items;
+        if (!items.selection) items.selection = std::make_shared<Selection>();
+        if (canvasui::match_keys(items.selection->keys, selection.keys)) ++state.selectionVersion;
+        if (props.tool) props.tool->selection_is(state.selectionVersion);
+    }
+
     Stamp stamp;
     stamp.add(std::uint64_t(reinterpret_cast<std::uintptr_t>(state.index.get()))).add(index().moves);
     stamp.add(view.x).add(view.y).add(view.zoomX).add(view.zoomY);
@@ -808,12 +818,9 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
 
     // ---- The registry ---------------------------------------------------------------------------------------------
     if (model) {
-        if (!state.items) state.items = std::make_shared<CanvasItems>();
         CanvasItems& items = *state.items;
         items.node = id;
         items.index = state.index;
-        if (!items.selection) items.selection = std::make_shared<Selection>();
-        canvasui::match_keys(items.selection->keys, selection.keys);
         items.transform = t;
         items.origin = {last.x, last.y};
         items.scale = scale;

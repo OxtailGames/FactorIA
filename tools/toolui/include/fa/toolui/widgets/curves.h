@@ -73,13 +73,16 @@ struct CurveKeyState {
 
 // One edit of one or many keys. A host keeps what is there at `started`, gives the keys these states at every report,
 // makes one step of Undo at `ended`; at `cancelled` the states are the ones from before. A step typed, nudged or picked
-// is started and ended at once.
+// is started and ended at once. A step that changes nothing is not reported. A gesture whose keys are taken out of the
+// model is cancelled once, with the states of those still there.
 struct CurveEdit {
     bool started = false, ended = false, cancelled = false;
     std::span<const CurveKeyState> keys;  // good until the next build of the widget
 };
 
-// A key asked for. The slopes are those the curve has there, so that a bezier curve keeps its shape.
+// A key asked for. The slopes are those the curve has there, so that between neighbours whose handles are free or
+// broken a bezier curve keeps its shape. A neighbour with automatic handles takes its slope from the keys beside it,
+// this one included, so its side of the curve may change.
 struct CurveAdd {
     std::size_t curve = 0;
     CurveKeyPoint key;  // without an id: the host gives one

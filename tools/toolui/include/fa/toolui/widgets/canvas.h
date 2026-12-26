@@ -303,6 +303,8 @@ public:
     virtual bool first_key(const FieldInput&) { return false; }
     // Whether Escape is the tool's now, though nothing is selected.
     virtual bool wants_escape() const { return false; }
+    // Told before each picture: another number whenever the selection has other keys than at the last one.
+    virtual void selection_is(std::uint64_t) {}
     // Another value whenever what the underlay, the overlay or the items draw of the tool's state is another.
     virtual std::uint64_t drawn() const { return 0; }
 };

@@ -37,7 +37,7 @@ struct EngineCurves : CurveModel {
     std::vector<One> curves;
     std::uint64_t set = 1;
     bool particle = false;  // fa::Curve: one interpolation for the whole curve, the one of its first key
-    double gap = 0.01, last = kCanvasLimit;
+    double gap = 0.01, first = 0.0, last = kCanvasLimit;
     std::uint32_t nextId = 100;
 
     std::size_t curve_count() const override { return curves.size(); }
@@ -45,7 +45,7 @@ struct EngineCurves : CurveModel {
     std::uint64_t revision() const override { return set; }
     std::uint64_t curve_revision(std::size_t i) const override { return curves[i].revision; }
     std::size_t key_count(std::size_t i) const override { return curves[i].keys.size(); }
-    double min_time(std::size_t) const override { return 0.0; }
+    double min_time(std::size_t) const override { return first; }
     double max_time(std::size_t) const override { return last; }
     double min_gap(std::size_t) const override { return gap; }
 
@@ -647,6 +647,353 @@ TEST_CASE("curves: the cost follows what is on screen, and a still editor asks f
     CHECK(still(a));
     CHECK(still(z));
     CHECK(z.at("c/view").canvas->points.size() == a.at("c/view").canvas->points.size());
+}
+
+// A drag held over several builds, to change the model under it.
+struct Held {
+    Stage& s;
+    Vec2 at;
+    double time;
+    Held(Stage& stage, Vec2 from) : s(stage), at(from), time(stage.ui.now() + 1.0) {
+        s.ui.feed(InputEvent::move(at.x, at.y, time));
+        s.ui.feed(InputEvent::down(at.x, at.y, time));
+        s.frame();
+    }
+    void to(Vec2 p) {
+        at = p;
+        s.ui.feed(InputEvent::move(at.x, at.y, time));
+        s.frame();
+    }
+    void up() {
+        s.ui.feed(InputEvent::up(at.x, at.y, time));
+        s.frame();
+    }
+};
+
+// Types `text` in a field and leaves it being typed.
+void type_in(Stage& s, const std::string& field, const std::string& text) {
+    s.focus(field);
+    s.press(UiKey::Enter);
+    s.press(UiKey::A, s.mod());
+    s.type(text);
+}
+
+Vec2 centre(Stage& s, const std::string& id) {
+    const Rect r = s.at(id).rect;
+    return {r.x + r.w * 0.5f, r.y + r.h * 0.5f};
+}
+
+void insert(Bench& b, std::uint32_t id, double t, double value) {
+    CurveKeyPoint p = b.model.curves[0].keys.front();
+    p.id = id;
+    p.t = t;
+    p.value = value;
+    b.model.curves[0].keys.push_back(p);
+    b.model.sort(0);
+}
+
+void erase(Bench& b, std::uint32_t id) {
+    std::erase_if(b.model.curves[0].keys, [&](const CurveKeyPoint& p) { return p.id == id; });
+    ++b.model.curves[0].revision;
+}
+
+TEST_CASE("curves: what is typed in a field goes to the key it was typed for") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 2}});
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    s.frame();
+    type_in(s, "c/fields/value-box/value", "7");
+    b.click(b.at("a:3"));
+    s.frame();
+    CHECK(b.model.find(0, 2).value == 7.0);
+    CHECK(b.model.find(0, 3).value == 2.0);
+    CHECK(b.selection.contains("a:3"));
+
+    // A click on nothing keeps the text too.
+    type_in(s, "c/fields/value-box/value", "5");
+    b.click(b.px(1.0, 1.8));
+    s.frame();
+    CHECK(b.selection.keys.empty());
+    CHECK(b.model.find(0, 3).value == 5.0);
+}
+
+TEST_CASE("curves: a drag and an arrow on a field move by a frame or by the grid, whatever its limits") {
+    for (const double fps : {0.0, 24.0}) {
+        CAPTURE(fps);
+        Bench b;
+        b.model.add_curve("a", {{2, 1}, {60, 2}});
+        b.model.first = -kCanvasLimit;
+        b.props.fps = fps;
+        b.view = {0.0, -1.0, 100.0, 100.0};
+        Stage& s = b.start();
+        b.click(b.at("a:1"));
+        s.frame();
+        // Without frames: the grid's step at 100 pixels a second.
+        const double step = fps > 0.0 ? 1.0 / fps : 0.1;
+        const Vec2 time = centre(s, "c/fields/time-box/time");
+        s.drag(time, {time.x + 40.0f * s.scale, time.y});
+        const double moved = b.model.find(0, 1).t;
+        CHECK(moved == doctest::Approx(2.0 + 10.0 * step).epsilon(0.001));
+        if (fps > 0.0) CHECK(moved * fps == doctest::Approx(std::round(moved * fps)).epsilon(1e-9));
+        s.focus("c/fields/time-box/time");
+        s.press(UiKey::Right);
+        CHECK(b.model.find(0, 1).t == doctest::Approx(moved + step).epsilon(0.001));
+        const Vec2 value = centre(s, "c/fields/value-box/value");
+        s.drag(value, {value.x + 40.0f * s.scale, value.y});
+        CHECK(b.model.find(0, 1).value == doctest::Approx(2.0));
+    }
+}
+
+TEST_CASE("curves: keys added under a gesture leave it going, and a removed one cancels it once") {
+    const auto two = [](Bench& b) {
+        b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 0}});
+        return &b.start();
+    };
+    for (const bool gone : {false, true}) {
+        CAPTURE(gone);
+        {
+            INFO("a move of the canvas");
+            Bench b;
+            Stage& s = *two(b);
+            b.click(b.at("a:2"));
+            s.frame();
+            b.forget();
+            const Vec2 from = b.at("a:2");
+            Held held(s, from);
+            held.to({from.x, from.y - 30.0f});
+            if (gone)
+                erase(b, 2);
+            else
+                insert(b, 50, 1.0, -1.0);
+            s.frame();
+            held.to({from.x, from.y - 60.0f});
+            held.up();
+            CHECK(b.count(&CurveEdit::cancelled) == (gone ? 1 : 0));
+            CHECK(b.count(&CurveEdit::ended) == (gone ? 0 : 1));
+            CHECK(b.count(&CurveEdit::started) == 1);
+            if (!gone) CHECK(b.model.find(0, 2).value > 1.2);
+            CHECK(b.model.find(0, 3).value == 0.0);
+        }
+        {
+            INFO("a drag of a field");
+            Bench b;
+            Stage& s = *two(b);
+            b.click(b.at("a:2"));
+            s.frame();
+            b.forget();
+            const Vec2 from = centre(s, "c/fields/value-box/value");
+            Held held(s, from);
+            held.to({from.x + 30.0f, from.y});
+            if (gone)
+                erase(b, 2);
+            else
+                insert(b, 50, 1.0, -1.0);
+            s.frame();
+            held.to({from.x + 60.0f, from.y});
+            held.up();
+            CHECK(b.count(&CurveEdit::started) == 1);
+            CHECK(b.count(&CurveEdit::cancelled) == (gone ? 1 : 0));
+            CHECK(b.count(&CurveEdit::ended) == (gone ? 0 : 1));
+            if (!gone) CHECK(b.model.find(0, 2).value > 1.0);
+            CHECK(b.model.find(0, 50).value == (gone ? 0.0 : -1.0));
+        }
+        {
+            INFO("a field being typed in");
+            Bench b;
+            Stage& s = *two(b);
+            b.click(b.at("a:2"));
+            s.frame();
+            b.forget();
+            type_in(s, "c/fields/value-box/value", "7");
+            if (gone)
+                erase(b, 2);
+            else
+                insert(b, 50, 1.0, -1.0);
+            s.frame();
+            s.press(UiKey::Enter);
+            s.frame();
+            CHECK(b.count(&CurveEdit::ended) == (gone ? 0 : 1));
+            if (!gone) CHECK(b.model.find(0, 2).value == 7.0);
+            CHECK(b.model.find(0, 1).value == 0.0);
+            CHECK(b.model.find(0, 3).value == 0.0);
+        }
+    }
+}
+
+TEST_CASE("curves: every stretch wider than a column is drawn as it is evaluated, however many keys there are") {
+    Bench b;
+    std::vector<std::pair<double, double>> at;
+    for (int k = 0; k < 400; ++k) at.emplace_back(double(k) / 399.0, (k % 2) ? 0.2 : 0.0);
+    at.emplace_back(4.0, 3.0);
+    at.emplace_back(10.0, 1.0);
+    b.model.add_curve("a", at, CurveSegment::Bezier, 1);
+    for (CurveKeyPoint& p : b.model.curves[0].keys) p.segment = CurveSegment::Linear;
+    b.model.curves[0].keys[399].segment = CurveSegment::Step;
+    b.model.curves[0].keys[400].segment = CurveSegment::Bezier;
+    b.view = {-2.0, -1.0, 50.0, 60.0};
+    Stage& s = b.start();
+    const auto line = b.drawn(1);
+    std::vector<CanvasPoint> after;
+    int before = 0, past = 0;
+    for (const CanvasPoint& p : line) {
+        if (p.x > 1.05) after.push_back(p);
+        if (p.x < -0.01) {
+            ++before;
+            CHECK(std::abs(p.y) < 0.02);
+        }
+        if (p.x > 10.01) {
+            ++past;
+            CHECK(std::abs(p.y - 1.0) < 0.02);
+        }
+    }
+    CHECK(after.size() > 20);
+    CHECK(worst_error(b, 0, after) < 0.6);
+    CHECK(before > 0);
+    CHECK(past > 0);
+    CHECK(s.ui.errors().empty());
+}
+
+TEST_CASE("curves: a press on a handle is the handle's, and a key nearer than its tip takes it") {
+    Bench b;
+    b.model.add_curve("a", {{0, 1}, {2, 1}, {2.44, 1}}, CurveSegment::Bezier);
+    b.view = {-1.0, -1.0, 100.0, 100.0};
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    s.frame();
+    b.forget();
+    const Vec2 key = b.px(2, 1);
+    // A double click on the tip of the handle that goes left.
+    const Vec2 tip{key.x - 40.0f * s.scale, key.y};
+    const double t = s.ui.now() + 1.0;
+    b.click(tip, 0, t);
+    b.click(tip, 0, t + 0.05);
+    s.frame();
+    CHECK(b.adds.empty());
+    CHECK(b.selection.contains("a:2"));
+    CHECK(b.edits.empty());
+    // A pixel from the next key and three from the tip of the other handle: the key's.
+    b.click({key.x + 43.0f * s.scale, key.y}, 0, t + 2.0);
+    s.frame();
+    CHECK(b.selection.contains("a:3"));
+    CHECK_FALSE(b.selection.contains("a:2"));
+}
+
+TEST_CASE("curves: what changes nothing is no step") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {2, 1}});
+    Stage& s = b.start();
+    b.click(b.at("a:1"));
+    s.frame();
+    b.forget();
+    s.focus("c/view");
+    s.press(UiKey::Num4);  // linear already
+    s.press(UiKey::Left);  // at the first time there is
+    s.press(UiKey::RightBracket);
+    s.press(UiKey::RightBracket, mods::kShift);
+    CHECK(b.edits.empty());
+    s.focus("c/fields/time-box/time");
+    s.press(UiKey::Left);
+    CHECK(b.edits.empty());
+    const Vec2 at = b.at("a:1");
+    Held held(s, at);
+    held.to({at.x - 30.0f, at.y});
+    held.up();
+    // A move of the canvas reports that it began and ended; nothing in it is another value.
+    CHECK(b.model.find(0, 1).t == 0.0);
+}
+
+TEST_CASE("curves: the slope fields pick only the kinds their curve has") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 0}}, CurveSegment::Bezier);
+    b.model.curves[0].info.modes = curve_mode_bit(CurveMode::Auto) | curve_mode_bit(CurveMode::Linear);
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    s.frame();
+    CHECK_FALSE(s.at("c/fields/out-box/out").enabled);
+    CHECK(s.at("c/fields/out-box/out").reason == "This curve has no keys of this kind");
+
+    b.model.curves[0].info.modes |= curve_mode_bit(CurveMode::Broken);
+    ++b.model.set;
+    s.ui.invalidate();
+    s.frame();
+    s.frame();
+    type_in(s, "c/fields/out-box/out", "3");
+    s.press(UiKey::Enter);
+    CHECK(b.model.find(0, 2).handles == CurveHandles::Broken);
+    CHECK(b.model.find(0, 2).out == 3.0);
+    CHECK(b.model.find(0, 2).in == doctest::Approx(0.0));
+}
+
+TEST_CASE("curves: far into a curve the lines are cut to what is seen, not bent") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {10, 1}}, CurveSegment::Linear, 1);
+    const double zoom = 1.0e6;
+    b.view = {5.0 - 200.0 / zoom, 0.5 - 150.0 / zoom, zoom, zoom};
+    Stage& s = b.start();
+    const Canvas& picture = *s.at("c/view").canvas;
+    const Rect r = s.at("c/view").rect;
+    Color color = s.ui.theme().syntax[1];
+    color.a = static_cast<decltype(color.a)>(float(color.a) * 0.9f);
+    std::vector<CanvasPoint> line;
+    for (const CanvasOp& op : picture.ops) {
+        if (op.kind != CanvasOp::Kind::Path || !(op.color == color)) continue;
+        for (std::uint32_t k = 0; k < op.count; ++k) {
+            const Vec2 p = picture.points[op.run + k];
+            CHECK(std::abs(p.x) < r.w * s.scale + 40.0f);
+            CHECK(std::abs(p.y) < r.h * s.scale + 40.0f);
+            line.push_back(b.transform().to_canvas(p));
+        }
+    }
+    REQUIRE(line.size() >= 2);
+    CHECK(worst_error(b, 0, line) < 0.6);
+}
+
+TEST_CASE("curves: a selection the host changes is shown, handles and fields") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 2}});
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    s.frame();
+    CHECK(s.at("c/fields/value-box/value").value == 1.0);
+    b.selection.select("a:3");  // as many keys as before
+    s.ui.invalidate();
+    s.frame();
+    CHECK(s.at("c/fields/value-box/value").value == 2.0);
+}
+
+TEST_CASE("curves: a vertical move leaves the times, of a key past a limit too") {
+    Bench b;
+    b.model.add_curve("a", {{-2, 0}, {1, 1}});
+    Stage& s = b.start();
+    s.focus("c/view");
+    s.press(UiKey::A, s.mod());
+    s.press(UiKey::Up);
+    CHECK(b.model.find(0, 1).t == -2.0);
+    CHECK(b.model.find(0, 2).t == 1.0);
+    CHECK(b.model.find(0, 1).value > 0.0);
+    s.frame();
+    const double was = b.model.find(0, 2).value;
+    const Vec2 at = b.at("a:2");
+    s.drag(at, {at.x, at.y - 40.0f});
+    CHECK(b.model.find(0, 2).value > was);
+    CHECK(b.model.find(0, 1).t == -2.0);
+    CHECK(b.model.find(0, 2).t == 1.0);
+    s.press(UiKey::RightBracket, mods::kShift);
+    CHECK(b.model.find(0, 1).t == -2.0);
+}
+
+TEST_CASE("curves: a double click on a curve that cannot be edited adds nothing anywhere") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {4, 0}});
+    b.model.add_curve("fixed", {{0, 4}, {4, 4}});
+    b.model.curves[1].info.editable = false;
+    Stage& s = b.start();
+    const Vec2 on = b.px(2.0, 4.0);
+    b.click(on, 0, 100.0);
+    b.click(on, 0, 100.05);
+    s.frame();
+    CHECK(b.adds.empty());
 }
 
 // The times are written out; the checks on them are safety nets far above what they take.
