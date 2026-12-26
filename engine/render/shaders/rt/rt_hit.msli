@@ -75,6 +75,9 @@ struct RtSurface {
     float area;      // of the hit triangle, in the world
     bool faceFront;  // the ray came from the side the triangle's winding faces (a mirrored instance counted)
 #endif
+#ifdef FA_RT_CUSTOM
+    RtSurfaceFull full;  // all that was loaded at the hit, for a material's record (rt_custom.msli)
+#endif
 };
 
 // `front`: the query's front-face flag of the committed triangle (false when nothing was hit). rt_closest_hit below is the same call without it.
@@ -177,6 +180,9 @@ bool rt_trace_surface_mask(instance_acceleration_structure tlas, FA_RT_RES_T res
 #ifdef FA_RT_SCENE_LIGHT
     s.area = f.area;
     s.faceFront = f.front;
+#endif
+#ifdef FA_RT_CUSTOM
+    s.full = f;
 #endif
 #else
     const device RtInstanceRecord& r = res[rec0];

@@ -89,7 +89,18 @@ float unit(uint h) { return float(h >> 8u) * kInv24; }
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
+#ifdef FA_RT_CUSTOM
+    // One band of rows at a time: the record and the pass's id of this pixel (rt_custom.hlsli, "The phases").
+    const uint slotAt = id.y * (uint)g_params.e.image.x + id.x;
+    const uint recordAt = g_customBand.capacity + slotAt * kRtCustomRecordWords;
+    const bool resolve = g_customBand.phase == 1u;
+    id.y += g_customBand.rowStart;
+#endif
     if (id.x >= (uint)g_params.e.image.x || id.y >= (uint)g_params.e.image.y) return;
+#ifdef FA_RT_CUSTOM
+    if (resolve && g_customHits[slotAt] == 0u) return;
+    if (!resolve) g_customHits[slotAt] = 0u;
+#endif
     const float4 pre = g_prepass.Load(int3(id.xy, 0));
     if (pre.a < 0.5) {  // the sky: no surface to light
         g_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
@@ -116,18 +127,62 @@ void main(uint3 id : SV_DispatchThreadID) {
     const RtRayCone cone =
         rt_cone_at(rt_pixel_cone(g_params.e.rayOY.xyz, g_params.e.rayDY.xyz, depth, g_params.e.image.w), 0.0, kRtDiffuseSpread);
     float3 sum = float3(0.0, 0.0, 0.0);
-    for (uint i = 0; i < count; ++i) {
+    uint loops = count;
+#ifdef FA_RT_CUSTOM
+    // Phase 0 keeps one of the rays that met a custom material, each with the same chance; phase 1 lights that one.
+    RtSurface kept = (RtSurface)0;
+    float3 keptDir = n;
+    uint keptCount = 0;
+    uint pick = pcg(state ^ 0x9e3779b9u);  // its own sequence: the rays stay those of a kernel without custom materials
+    RtCustomPixel px = (RtCustomPixel)0;
+    if (resolve) loops = 1u;
+#endif
+    for (uint i = 0; i < loops; ++i) {
         state = pcg(state);
         const float u1 = (float(i) + unit(state)) * invCount;
         state = pcg(state);
         const float u2 = unit(state);
         const float r = sqrt(u1);  // cosine-weighted: the density is cos(theta) / pi
         const float phi = kTwoPi * u2;
-        const float3 dir = normalize(tx * (r * cos(phi)) + ty * (r * sin(phi)) + n * sqrt(1.0 - u1));
-        RtSurface s;
+        float3 dir = normalize(tx * (r * cos(phi)) + ty * (r * sin(phi)) + n * sqrt(1.0 - u1));
+        RtSurface s = (RtSurface)0;
         float3 color;
-        if (rt_trace_surface(origin, dir, g_params.e.user0.w, g_params.e.user0.x, cone, s)) {
-            color = rt_shade_hit(s, -dir, cone);
+        bool found = true;
+        bool traced = true;
+        float3 from = origin;
+        float tmin = g_params.e.user0.w;
+        float travelled = 0.0;
+        RtRayCone rayCone = cone;
+#ifdef FA_RT_CUSTOM
+        if (resolve) {
+            bool discarded;
+            s = rt_custom_load(recordAt, dir, discarded, px);
+            traced = discarded;  // surface() let the ray through: it goes on from there, and what it meets is lit as it is
+            if (discarded) {
+                travelled = s.t;
+                from = s.position + dir * (g_params.e.user0.y + g_params.e.user0.z * depth);
+                tmin = 0.0;
+                rayCone = rt_cone_at(cone, travelled, 0.0);
+            }
+        }
+#endif
+        if (traced) {
+            found = rt_trace_surface(from, dir, tmin, g_params.e.user0.x, rayCone, s);
+            if (found) s.t += travelled;
+        }
+#ifdef FA_RT_CUSTOM
+        if (!resolve && found && rt_custom_slot(s.record) != 0u) {
+            ++keptCount;
+            pick = pcg(pick);
+            if (unit(pick) * float(keptCount) < 1.0) {
+                kept = s;
+                keptDir = dir;
+            }
+            continue;
+        }
+#endif
+        if (found) {
+            color = rt_shade_hit(s, -dir, rayCone);
             if (grids > 0 && !s.unlit) {
                 // The light of the ready grids at the hit replaces the ambient there, as the lit pass does where a grid covers: the first grid that reaches
                 // the point takes its cover, the next ones what is left (fa_gi_light).
@@ -155,5 +210,16 @@ void main(uint3 id : SV_DispatchThreadID) {
         // thousands): the denoiser cannot remove what has no neighbour like it, and one such value would flash over the pixel.
         sum += all(isfinite(color)) ? min(color, float3(kRayLightCap, kRayLightCap, kRayLightCap)) : float3(0.0, 0.0, 0.0);
     }
+#ifdef FA_RT_CUSTOM
+    if (resolve) {  // the recorded ray stands for `px.k` of them
+        sum = px.partial + sum * float(px.k);
+    } else if (keptCount > 0) {
+        px.partial = sum;
+        px.k = keptCount;
+        rt_custom_store(recordAt, kept, keptDir, rt_custom_row(kept.record), px);
+        g_customHits[slotAt] = rt_custom_slot(kept.record);
+        return;
+    }
+#endif
     g_out[id.xy] = float4(sum * invCount, 1.0);
 }

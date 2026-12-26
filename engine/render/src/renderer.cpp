@@ -98,6 +98,11 @@ Json RenderStats::to_json() const {
         out["uiCanvases"] = uiCanvases;
         out["uiCanvasRedraws"] = uiCanvasRedraws;
     }
+    if (rtCustomMaterials > 0 || rtCustomMaterialsDropped > 0 || rtCustomMaterialsFailed > 0) {
+        out["rtCustomMaterials"] = rtCustomMaterials;
+        out["rtCustomMaterialsDropped"] = rtCustomMaterialsDropped;
+        out["rtCustomMaterialsFailed"] = rtCustomMaterialsFailed;
+    }
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;
@@ -817,7 +822,8 @@ void Renderer::shutdown() {
                 im.gpu);  // the effects' shaders and images (the pass reads the scene's records buffer): before the scene's buffers go
             im.rtGi.release(im.gpu);  // its band image and kernel (the pass reads the scene's records buffer too)
             im.rtDenoiser.release();
-            im.lightGrid.release();  // its buffers, while the device is open
+            im.rtCustom.release(im.gpu);  // the hit buffer and the material passes' shaders
+            im.lightGrid.release();       // its buffers, while the device is open
             im.rtScene
                 .release();  // its BLASes, TLAS and buffers, while the device is open and before the assets that its BLASes read
             im.rt_release_skin_shader();

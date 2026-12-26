@@ -507,6 +507,28 @@ processor, texel by texel, into the model's texture (docs/modeling/MODELING_EDIT
 the snippet, so a snippet edited by hand changes nothing there; nodes that need the camera, the clock, a sprite or a post
 pass stop the bake with an error that names them.
 
+## `surface()` at a ray hit
+
+With ray traced reflections or per-pixel GI ([RAY_TRACING.md](RAY_TRACING.md)) and `surfaces: "full"`, the same `surface()` (hand-written
+or from a graph) runs where the rays hit, so the material looks in a mirror like on screen. It runs in a compute shader there, one per
+material, built by itself from your snippet; `render.rayTracing.maxCustomMaterials` (default 8, the nearest to the camera first) says how
+many materials of a scene may have one. Only `mesh` materials: a `full` shader and a material with buffers keep their constants.
+
+| what | at a hit |
+|---|---|
+| `i.world_pos`, `uv`, normals, tangent, `vertex_color`, `view_dir` (towards where the ray came from), `front_facing` | of the point hit, from the mesh as it is: **what `vertex()` moves or writes is not there** |
+| `fa_time`, `fa_camera_pos`, params, instance params, textures | as on screen |
+| `fa_weather`, `fa_weather2` | the scene's values, **not** multiplied by `weatherResponse` |
+| `texture(s, uv)` and with a bias | the mip level comes from the width of the ray's cone; `textureLod`, `textureGrad` and `texelFetch` as written |
+| `dFdx`, `dFdy`, `fwidth` | **the size of the cone's footprint in UV units, whatever their argument** (right for anti-aliasing something drawn over `uv`) |
+| `discard`, `alphaMode: "clip"` | the hit is transparent and the ray goes on. The lines after `discard` still run |
+| `lighting: "custom"` | `light()` and `ambient()` do not run: the hit is lit by the engine's standard lighting. Decals and the weather's wet and snowy look are not applied |
+| screen things: `gl_FragCoord`, scene colour and depth, other fragment built-ins | **not there**: the material gets one warning with its file and line and keeps its constants in hits |
+
+The path tracer, the refraction through glass, the GI probes and Direct3D 12 show custom materials with their constants. A rays' alpha test
+of a cutout reads the material's first texture, as before; shadows and ambient occlusion do not run `surface()`. `game.render_stats`
+counts `rtCustomMaterials`, `rtCustomMaterialsDropped` (over the limit) and `rtCustomMaterialsFailed` (cannot run there).
+
 ## Errors you will see
 
 Every error says where, what is wrong and how to fix it.

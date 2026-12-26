@@ -48,6 +48,8 @@ inline constexpr int kRtMinLightRays = 1;
 inline constexpr int kRtMaxLightRays = 4;
 inline constexpr int kRtMinMaxInstances = 1;
 inline constexpr int kRtMaxMaxInstances = 1 << 20;
+inline constexpr int kRtDefaultMaxCustomMaterials = 8;
+inline constexpr int kRtMaxCustomMaterials = 32;
 
 struct RayTracingSettings {
     // The master switch. false (the default): nothing below is read, nothing is built, nothing is paid.
@@ -67,6 +69,9 @@ struct RayTracingSettings {
         kRtDefaultMaxInstances;  // the most instances the TLAS holds (1 to 1048576); the nearest to the camera first
     int lightRays =
         kRtDefaultLightRays;  // shadow rays a hit casts towards the lights of the light grid (1 to 4), surfaces full
+    // Custom materials whose surface() runs where reflection and per-pixel GI rays hit, a compute pass each per frame
+    // (0 to 32, 0 = none); the rest show their constants. Surfaces full only.
+    int maxCustomMaterials = kRtDefaultMaxCustomMaterials;
     bool operator==(const RayTracingSettings&) const = default;
 };
 
@@ -120,11 +125,13 @@ constexpr bool rt_any_effect(const RayTracingSettings& s) {
     return s.enabled && (s.shadows != RtShadows::Off || s.ao || s.reflections || s.translucency || s.gi != RtGi::Off);
 }
 
-// {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "surfaces", "raysPerPixel", "maxInstances", "lightRays"} (every key always present).
+// {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "surfaces", "raysPerPixel", "maxInstances", "lightRays",
+// "maxCustomMaterials"} (every key always present).
 Json ray_tracing_to_json(const RayTracingSettings& s);
 // Reads the keys of `j` that are present over `base`. An error names the place (`where` + "/key", e.g.
 // "factoria.json#/render/rayTracing/shadows"), what is wrong, the valid values and a "did you mean" for a misspelt name or key. A whole
-// number outside its range is clamped (raysPerPixel 1 to 16, maxInstances 1 to 1048576), never wrapped. Nothing is stored.
+// number outside its range is clamped (raysPerPixel 1 to 16, maxInstances 1 to 1048576, maxCustomMaterials 0 to 32),
+// never wrapped. Nothing is stored.
 Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string_view where,
                                                       const RayTracingSettings& base);
 

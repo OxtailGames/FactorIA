@@ -83,6 +83,9 @@ struct RtSurface {
     float area;      // of the hit triangle, in the world
     bool faceFront;  // the ray came from the side the triangle's winding faces (a mirrored instance counted)
 #endif
+#ifdef FA_RT_CUSTOM
+    RtSurfaceFull full;  // all that was loaded at the hit, for a material's record (rt_custom.hlsli)
+#endif
 };
 
 // The closest committed triangle of `mask` along the ray: its distance, the instance's custom index (the record) and the triangle.
@@ -194,6 +197,9 @@ bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, ui
 #ifdef FA_RT_SCENE_LIGHT
     s.area = f.area;
     s.faceFront = f.front;
+#endif
+#ifdef FA_RT_CUSTOM
+    s.full = f;
 #endif
 #else
     const RtInstanceRecord r = g_records[rec0];

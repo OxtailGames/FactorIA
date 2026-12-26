@@ -1764,6 +1764,8 @@ public:
     // null when the material has none (a twin without them, mode "full") or the driver rejected it (said once). The clip material's
     // are made with it (renderer_clip.cpp).
     const MaterialProgram* morph_program(MaterialAsset& m, int slot);
+    // The twin of the compute shader of a material's surface() at a ray hit (rt_custom.h), read or compiled for this device.
+    Result<Json> rt_material_twin(const std::string& materialPath);
     // The bytes of twin data the materials hold for their morph variants between draws (a few words per material: the twin text itself is
     // read again by morph_program, never kept). The tests of "no twin text stays in memory" read it.
     std::size_t morph_twin_bytes() const;

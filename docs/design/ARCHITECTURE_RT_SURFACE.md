@@ -85,7 +85,8 @@ the emissive texture multiplies, and the sampler and colour-space bits. A record
 
 The textures and factors are the ones the mesh draw uses: the renderer's override before the model's own, none for the
 error material, and no texture slot at all on a device without the texture table. A custom material is opaque to a hit
-except with `alphaMode` "clip", which is tested against half: what its shader does is not known here.
+except with `alphaMode` "clip", which is tested against half: what its shader does is not known to the alpha test (its `surface()` runs
+afterwards where reflections and per-pixel GI hit it, ARCHITECTURE_RT_SCENE.md, "Custom materials at a hit").
 
 A texture that gets no number (the table is full) leaves its factor alone, with one warning; a device without the table
 (no descriptor indexing, or a runtime that refuses it) warns once when something turns the surfaces on, and

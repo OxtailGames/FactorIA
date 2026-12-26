@@ -1,0 +1,120 @@
+// Metal twin of rt_custom.hlsli (M125): the hit records of the materials whose surface() runs at ray hits. The layout, the
+// phases and the contract are written there. Included by the `_custom` wrappers after rt_surface.msli and rt_hit.msli, built
+// with FA_RT_CUSTOM.
+#ifndef FA_RT_CUSTOM_MSLI
+#define FA_RT_CUSTOM_MSLI
+
+// BEGIN RtCustomBand
+struct RtCustomBand {
+    uint rowStart;  // the first image row of this band
+    uint rowCount;  // its rows
+    uint phase;     // 0: trace and record, 1: light the records
+    uint capacity;  // records of the buffer in use: width x rowCount
+};
+// END RtCustomBand
+
+#define FA_RT_CUSTOM_ARGS                                                                     \
+    constant RtCustomBand& band [[buffer(4)]], device uint* customHits [[buffer(15)]],        \
+        const device float4* customRows [[buffer(16)]],
+
+constant uint kRtCustomRecordWords = 26u;
+// Bits of word 19 above the record's index (the low 24).
+constant uint kRtCustomFront = 1u << 24;
+constant uint kRtCustomUnlit = 1u << 25;
+constant uint kRtCustomTangentNegative = 1u << 26;
+constant uint kRtCustomDiscarded = 1u << 27;  // set by the material's pass: the ray goes on behind the hit
+constant uint kRtCustomFaceFront = 1u << 28;
+
+// The pass of the material of instance record `record` (0: none, its hits are lit as they are).
+uint rt_custom_slot(const device float4* rows, uint record) { return uint(rows[record].x); }
+
+uint rt_custom_oct(float3 n) {
+    float2 e = n.xy / max(abs(n.x) + abs(n.y) + abs(n.z), 1.0e-8);
+    if (n.z < 0.0) e = (1.0 - abs(e.yx)) * float2(e.x >= 0.0 ? 1.0 : -1.0, e.y >= 0.0 ? 1.0 : -1.0);
+    return pack_float_to_snorm2x16(e);
+}
+float3 rt_custom_dir(uint word) {
+    const float2 e = unpack_snorm2x16_to_float(word);
+    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return normalize(n);
+}
+uint rt_custom_half2(float a, float b) { return as_type<uint>(half2(half(min(a, 65000.0)), half(min(b, 65000.0)))); }
+float2 rt_custom_unhalf2(uint word) { return float2(as_type<half2>(word)); }
+
+// What the kernel keeps of a pixel's traced rays while the material's pass works on the one hit it records.
+struct RtCustomPixel {
+    float3 partial;   // the sum of the rays already lit
+    float partialDist;
+    uint hits;        // the rays that hit something, the recorded one's group included
+    uint k;           // the rays the recorded hit stands for
+};
+
+// Writes the record of hit `s` (seen along `dir`) at `at` words.
+void rt_custom_store(device uint* out, uint at, const thread RtSurface& s, float3 dir, uint paramRow, RtCustomPixel px) {
+    const thread RtSurfaceFull& f = s.full;
+    device uint* w = out + at;
+    device float* wf = (device float*)w;
+    wf[0] = s.position.x;
+    wf[1] = s.position.y;
+    wf[2] = s.position.z;
+    wf[3] = f.uv.x;
+    wf[4] = f.uv.y;
+    w[5] = rt_custom_oct(f.vertexNormal);
+    w[6] = rt_custom_oct(f.tangent);
+    w[7] = rt_custom_oct(-dir);
+    w[8] = rt_custom_oct(s.geomNormal);
+    w[9] = rt_custom_oct(f.normal);
+    w[10] = pack_float_to_unorm4x8(saturate(f.vertexColor));
+    w[11] = rt_custom_half2(s.albedo.r, s.albedo.g);
+    w[12] = rt_custom_half2(s.albedo.b, f.alpha);
+    w[13] = pack_float_to_unorm4x8(saturate(float4(s.metalness, s.roughness, s.occlusion, 0.0)));
+    w[14] = rt_custom_half2(s.emissive.r, s.emissive.g);
+    w[15] = rt_custom_half2(s.emissive.b, 0.0);
+    wf[16] = f.lod;
+    wf[17] = f.area;
+    wf[18] = s.t;
+    w[19] = (s.record & 0x00ffffffu) | (s.front ? kRtCustomFront : 0u) | (s.unlit ? kRtCustomUnlit : 0u) |
+            (f.tangentSign < 0.0 ? kRtCustomTangentNegative : 0u) | (s.faceFront ? kRtCustomFaceFront : 0u);
+    w[20] = px.k | (px.hits << 16);
+    w[21] = paramRow;
+    wf[22] = px.partial.x;
+    wf[23] = px.partial.y;
+    wf[24] = px.partial.z;
+    wf[25] = px.partialDist;
+}
+
+// Reads the record at `at` words as the material's pass left it: the surface to light, the direction it was seen along,
+// whether surface() discarded it, and the pixel's other rays.
+RtSurface rt_custom_load(const device uint* in, uint at, thread float3& dir, thread bool& discarded,
+                         thread RtCustomPixel& px) {
+    const device uint* w = in + at;
+    const device float* wf = (const device float*)w;
+    RtSurface s = RtSurface();
+    const uint meta = w[19];
+    dir = -rt_custom_dir(w[7]);
+    s.position = float3(wf[0], wf[1], wf[2]);
+    s.geomNormal = rt_custom_dir(w[8]);
+    s.normal = rt_shading_normal(rt_custom_dir(w[9]), s.geomNormal, -dir);
+    const float2 rg = rt_custom_unhalf2(w[11]);
+    s.albedo = float3(rg, rt_custom_unhalf2(w[12]).x);
+    const float4 mro = unpack_unorm4x8_to_float(w[13]);
+    s.metalness = mro.x;
+    s.roughness = mro.y;
+    s.occlusion = mro.z;
+    s.emissive = float3(rt_custom_unhalf2(w[14]), rt_custom_unhalf2(w[15]).x);
+    s.area = wf[17];
+    s.t = wf[18];
+    s.record = meta & 0x00ffffffu;
+    s.front = (meta & kRtCustomFront) != 0u;
+    s.unlit = (meta & kRtCustomUnlit) != 0u;
+    s.faceFront = (meta & kRtCustomFaceFront) != 0u;
+    discarded = (meta & kRtCustomDiscarded) != 0u;
+    px.k = w[20] & 0xffffu;
+    px.hits = w[20] >> 16;
+    px.partial = float3(wf[22], wf[23], wf[24]);
+    px.partialDist = wf[25];
+    return s;
+}
+
+#endif

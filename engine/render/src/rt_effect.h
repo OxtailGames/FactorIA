@@ -42,6 +42,7 @@
 namespace fa::render {
 
 class RtScene;
+class RtCustomMaterials;
 struct RtEffectImage;
 
 // The constants block of every effect kernel: 25 float4, 400 bytes, the same struct in rt_*.hlsl and rt_*.metal between
@@ -183,6 +184,9 @@ struct RtEffectBindings {
     // The `_full` kernels that shade a hit (RtSceneLight::declare): the four buffers of the light grid, the light atlas and
     // the probe atlas, and their constants.
     static constexpr int kViewGrid = 8, kViewLightAtlas = 12, kViewProbes = 13;
+    // The `_custom` kernels (rt_custom.h): the hit buffer (u1 / binding 23 / buffer(15)) and the rows (t14 / binding
+    // 24 / buffer(16)); the band's constants are at kUniformLights (only the path tracer reads lights there).
+    static constexpr int kViewCustomHits = 14, kViewCustomRows = 15;
     static constexpr int kUniformSceneLight = 3;  // b3 / binding 22 / buffer(5)
     static constexpr int kUniformParams = 0;      // set_uniforms(0, RtEffectParams)
     static constexpr int kUniformHit =
@@ -231,6 +235,9 @@ struct RtEffectKernelSpec {
     bool usesSurfaces = false;
     // The `_full` twin of a kernel that shades what it hits (usesHit, and rt_gi): RtSceneLight::declare. Set as usesSurfaces.
     bool usesSceneLight = false;
+    // The `_custom` twin of a `_full` kernel (rt_custom.h): the band's constants at uniform kUniformLights, the hit
+    // buffer (written) and the rows of the custom materials. Set as usesSurfaces.
+    bool usesCustom = false;
 };
 
 // Does every `_full` kernel have code for `backend`? (the DXIL and SPIR-V of a new kernel come after its MSL.) `why`
@@ -316,6 +323,9 @@ struct RtEffectRequest {
     // those of this frame's upload only then. Empty: no lights of the grid, no sky entry, no fog.
     std::function<void(RtSceneLightFrame&)> sceneLight;
     RtScene* scene = nullptr;
+    // The material passes of the frame (rt_custom_passes.h): with them, a kernel that has a `_custom` twin lights the
+    // custom materials its rays hit by their surface(). Null: constants.
+    RtCustomMaterials* custom = nullptr;
     int* drawCalls = nullptr;  // each dispatch adds one when it runs (may be null)
 };
 

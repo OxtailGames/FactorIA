@@ -192,7 +192,8 @@ void RtScene::release() {
     // source view of a skinned mesh. A scene that never built anything (ray tracing turned on and off before a frame, a device
     // that failed to make its objects) has nothing to wait for.
     bool anyAlive = tlas_.id || !blas_.empty() || !graveyard_.empty() || recordsBuffer_.id || scratch_.id ||
-                    sizeBuffer_.id || paletteBuffer_.id || paletteView_.id || readTicket_.valid() || surfaces_.alive();
+                    sizeBuffer_.id || paletteBuffer_.id || paletteView_.id || readTicket_.valid() || surfaces_.alive() ||
+                    customRows_.id;
     for (const auto& [mesh, e] : meshes_) anyAlive = anyAlive || !e.sources.empty();
     if (device_ && anyAlive) {
         // The frames in flight may still trace the TLAS and the BLASes: wait for the GPU once (turning ray tracing off, a new device, the
@@ -214,6 +215,8 @@ void RtScene::release() {
             if (b->id) device_->destroy_buffer(*b);
     }
     surfaces_.configure(nullptr, false);
+    release_custom_rows();
+    customPasses_ = 0;
     blas_.clear();
     meshes_.clear();
     pending_.clear();
@@ -441,6 +444,8 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                       bool linear) {
     items_.clear();
     collected_ = true;
+    customPasses_ = 0;
+    customValues_.clear();
     stats_.candidates = stats_.instances = stats_.droppedOverCap = 0;
     stats_.skippedSkinned = stats_.skippedImpostor = stats_.skippedTerrain = stats_.skippedFading =
         stats_.skippedBaked = 0;
@@ -648,6 +653,11 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 it.instance.opaque = !cutout;
                 it.instance.cullDisable = twoSided || refractive;
                 if (surfaces_.enabled()) it.surface = surfaces_.describe(mi, part, linear);
+                if (surfaces_.enabled() && matOk && !mat->full && mi.material->kind == MaterialKind::Mesh) {
+                    it.customMaterial = mi.material;
+                    it.overrides = &mr.materialParams;
+                    it.paramsHash = mi.paramsHash;
+                }
                 // A cutout's shadow stays with the cascades unless the shadow rays can test its alpha (M125 surfaces; the
                 // last record() says whether the geometry fitted).
                 if (cutout && mr.castShadows &&
@@ -768,9 +778,87 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     items_.resize(out);
     prepare_skinned(camera);
     release_idle_morph();
+    plan_custom();
     lastTraceable_ = std::uint32_t(items_.size());  // items_ is final for the frame (the skin trim ran)
     untracedCollected_ = stats_.untracedCasters;    // record_frame adds the instances whose BLAS is not ready
     stats_.blasLive = std::uint32_t(blas_.size());
+}
+
+// ---- the custom materials (rt_custom_passes.h) -------------------------------------------------------------------------------
+
+void RtScene::plan_custom() {
+    if (!planCustom) return;
+    std::vector<RtCustomUse> uses;
+    std::vector<std::size_t> owner;
+    for (std::size_t i = 0; i < items_.size(); ++i) {
+        const Item& it = items_[i];
+        if (!it.customMaterial) continue;
+        uses.push_back({it.customMaterial, it.overrides, it.paramsHash, it.dist});
+        owner.push_back(i);
+    }
+    planCustom(uses, customValues_);  // with none too: its counts are this frame's
+    for (std::size_t u = 0; u < uses.size(); ++u) {
+        if (uses[u].slot < 0) continue;
+        Item& it = items_[owner[u]];
+        it.customSlot = uses[u].slot;
+        it.customRow = uses[u].firstRow;
+        it.record.flags |= kRtFlagCustomPass;
+        customPasses_ = std::max(customPasses_, uses[u].slot + 1);
+    }
+}
+
+// One header row per instance record {x: its pass + 1 (0: none), y: the first row of its values}, then the values.
+void RtScene::write_custom_rows(gpu::CommandList& list, const std::vector<const Item*>& kept) {
+    if (customPasses_ <= 0) return;
+    const std::uint32_t count = std::uint32_t(kept.size());
+    const std::uint32_t total = count + std::uint32_t(customValues_.size() / 4);
+    std::vector<float> rows(std::size_t(count) * 4, 0.0f);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const Item& it = *kept[i];
+        if (it.customSlot < 0) continue;
+        rows[i * 4 + 0] = float(it.customSlot + 1);
+        rows[i * 4 + 1] = float(count + it.customRow);
+    }
+    rows.insert(rows.end(), customValues_.begin(), customValues_.end());
+    if (total > customRowsCapacity_ || !customRows_.id || device_->state(customRows_) != gpu::ResourceState::Valid) {
+        release_custom_rows();
+        const std::uint32_t capacity = std::max(kMinRecordCapacity, next_pow2(total));
+        gpu::BufferDesc bd;
+        bd.size = std::size_t(capacity) * 16;
+        bd.usage.storageBuffer = true;
+        bd.usage.writeTransient = true;
+        bd.label = "rt custom material rows";
+        customRows_ = device_->make_buffer(bd);
+        gpu::ViewDesc vd{};
+        vd.storageBuffer.buffer = customRows_;
+        vd.storageBuffer.structureStride = 16;
+        vd.label = "rt custom material rows view";
+        if (device_->state(customRows_) == gpu::ResourceState::Valid) customRowsView_ = device_->make_view(vd);
+        if (!customRowsView_.id || device_->state(customRowsView_) != gpu::ResourceState::Valid) {
+            release_custom_rows();
+            warn_once(warnedBuffers_, "a buffer of the scene could not be made",
+                      std::format("the rows of the custom materials ({} bytes): their hits keep the constants.",
+                                  bd.size));
+            return;
+        }
+        customRowsCapacity_ = capacity;
+    }
+    gpu::BufferWrite w;
+    w.data = gpu::Range{rows.data(), rows.size() * sizeof(float)};
+    w.buffer = customRows_;
+    w.dstOffset = 0;
+    w.size = rows.size() * sizeof(float);
+    list.write_buffer(w);
+    customRowsReady_ = true;
+}
+
+void RtScene::release_custom_rows() {
+    if (device_ && customRowsView_.id) device_->destroy_view(customRowsView_);
+    if (device_ && customRows_.id) device_->destroy_buffer(customRows_);
+    customRowsView_ = {};
+    customRows_ = {};
+    customRowsCapacity_ = 0;
+    customRowsReady_ = false;
 }
 
 // ---- the pass --------------------------------------------------------------------------------------------------------------------
@@ -884,6 +972,7 @@ void RtScene::record_frame(gpu::CommandList& list) {
     tlasBuilt_ = false;
     tlasInstances_ = 0;
     frame_.clear();
+    customRowsReady_ = false;
     contentHash_ = 0;
     stats_.instances = stats_.blasBuilt = stats_.blasCompacted = 0;
     stats_.surfaceInstances = 0;
@@ -1059,6 +1148,7 @@ void RtScene::record_frame(gpu::CommandList& list) {
         f.entityId = it.entityId;
         frame_.push_back(f);
     }
+    write_custom_rows(list, kept);
     gpu::BufferWrite w;
     w.data = gpu::Range{records.data(), std::size_t(count) * sizeof(RtInstanceRecord)};
     w.buffer = recordsBuffer_;

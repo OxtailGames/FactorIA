@@ -389,6 +389,10 @@ struct RenderStats {
     // WorldCanvases of the frame (with their images and widgets gathered), and how many of them were drawn again because
     // something in them changed. 0 and absent from to_json without any.
     int uiCanvases = 0, uiCanvasRedraws = 0;
+    // Custom materials at ray hits (render.rayTracing.maxCustomMaterials, docs/RAY_TRACING.md), of the last scene the
+    // rays were given: those with a surface() pass, those the limit left out (the farthest) and those whose surface()
+    // cannot run there (a warning names each): the last two show their constants. Absent from to_json while all are 0.
+    int rtCustomMaterials = 0, rtCustomMaterialsDropped = 0, rtCustomMaterialsFailed = 0;
     // A frame of two eyes (set_stereo): "onePass" or "twoPass", and why. Both empty in a flat frame.
     std::string stereoPasses, stereoWhy;
     int stereoSamples = 0;  // the MSAA samples of the eyes' images (0 in a flat frame)

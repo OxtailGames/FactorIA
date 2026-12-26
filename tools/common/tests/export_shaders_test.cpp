@@ -496,3 +496,57 @@ TEST_CASE("real sokol-shdc: the spirv_vk twin is SPIR-V with the descriptor numb
         CHECK(second->twins.at("spirv_vk") == twin);
     }
 }
+
+TEST_CASE("real sokol-shdc: a project with ray tracing also ships each material's surface() for a ray hit") {
+    FA_SKIP_WITHOUT_SHDC(SetupContext{}, "sokol-shdc is not installed (SOKOL_SHDC, next to factoria, or `factoria "
+                                         "setup shaders`): skipped here, runs in CI");
+    Fixture f;
+    f.setup = SetupContext{};
+    // Line 2 reads a fragment built-in: fine on screen, nothing a ray hit has.
+    testing::write_all(stdfs::path(f.proj) / "materials/screen.material.json",
+                       R"({"format": "factoria.material/1", "shader": "shaders/screen.surface.glsl"})");
+    testing::write_all(stdfs::path(f.proj) / "shaders/screen.surface.glsl",
+                       "void surface(in SurfaceInput i, inout Surface s) {\n"
+                       "    s.albedo = vec3(gl_FragCoord.x);\n}\n");
+    ExportOptions o = f.options("linux");
+    o.vulkan = true;
+    const stdfs::path game = f.tmp.sub("out/shader-test-linux/game");
+    const auto rt_twins = [&] {
+        std::vector<std::string> out;
+        for (const std::string& name : shader_files(files_below(game)))
+            if (name.ends_with(".rt.shader")) out.push_back(name);
+        return out;
+    };
+
+    // Ray tracing off (the default): the export of before.
+    auto off = export_project(o);
+    REQUIRE_MESSAGE(off.ok(), (off.ok() ? "" : off.error().to_string()));
+    CHECK(rt_twins().empty());
+
+    const stdfs::path file = stdfs::path(f.proj) / "factoria.json";
+    auto project = parse_json(testing::read_all(file));
+    REQUIRE(project.ok());
+    (*project)["render"]["rayTracing"]["enabled"] = true;
+    testing::write_all(file, project->dump(2));
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(rt_twins() == std::vector<std::string>{"gem.material.json.spirv_vk.rt.shader",
+                                                 "screen.material.json.spirv_vk.rt.shader"});
+
+    auto gem = parse_json(testing::read_all(game / "materials/gem.material.json.spirv_vk.rt.shader"));
+    REQUIRE(gem.ok());
+    CHECK((*gem)["rtSurface"] == 1);
+    CHECK((*gem)["binary"] == "base64");
+    CHECK((*gem)["programs"]["cs"].contains("cs"));
+
+    // The one that cannot run there ships why, and the export says it with the author's own file and line.
+    auto screen = parse_json(testing::read_all(game / "materials/screen.material.json.spirv_vk.rt.shader"));
+    REQUIRE(screen.ok());
+    CHECK((*screen)["rtSurface"] == 0);
+    CHECK((*screen)["reason"].get<std::string>().find("shaders/screen.surface.glsl:2") != std::string::npos);
+    const auto warned = std::find_if(r->warnings.begin(), r->warnings.end(), [](const std::string& w) {
+        return w.find("materials/screen.material.json cannot run at a ray hit") != std::string::npos;
+    });
+    REQUIRE(warned != r->warnings.end());
+    CHECK(warned->find("shaders/screen.surface.glsl:2") != std::string::npos);
+}

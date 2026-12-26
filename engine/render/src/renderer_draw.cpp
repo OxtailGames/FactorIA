@@ -2288,7 +2288,21 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     // The ray tracing scene (rt_scene.h): the main camera's items, every one of them (the ones outside the view too: a ray may hit them).
     if (raytracing_on() && lodMainJob && rtScene.active() && !rtScene.collected()) {
         rtScene.set_surface_look(ctx.retroScene);
+        RtCustomFrame frame;
+        frame.time = fr.time;
+        for (int c = 0; c < 4; ++c) {
+            frame.weather[c] = fr.weather[c];
+            frame.weather2[c] = fr.weather2[c];
+        }
+        frame.camera[0] = fr.cam.position.x;
+        frame.camera[1] = fr.cam.position.y;
+        frame.camera[2] = fr.cam.position.z;
+        frame.linear = fr.linear;
+        rtCustom.set_frame(frame);
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
+        stats.rtCustomMaterials = rtScene.custom_passes();
+        stats.rtCustomMaterialsDropped = rtScene.planCustom ? rtCustom.dropped() : 0;
+        stats.rtCustomMaterialsFailed = rtScene.planCustom ? rtCustom.failed() : 0;
         collect_light_grid(world, fr, opaque, blended);
         ctx.rtCollected = true;
     }
@@ -8056,6 +8070,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.user1[0] =
             kRtReflectLimit;  // the roughest pixel that is traced (above it: the screen-space march and the probes)
         req.scene = &rtScene;
+        req.custom = &rtCustom;
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
         if (out.valid) {
@@ -8182,6 +8197,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.user0[3] = 10000.0f;
         req.user1[0] = kRtReflectSharp;  // every pixel is a mirror: no glossy rays
         req.scene = &rtScene;
+        req.custom = &rtCustom;
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
         if (out.valid) {
@@ -8328,6 +8344,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             };
         }
         req.scene = &rtScene;
+        req.custom = &rtCustom;
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
         if (out.valid) {

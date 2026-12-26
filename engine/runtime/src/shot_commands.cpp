@@ -1678,8 +1678,9 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "(off, hard, soft), `ao`, `reflections`, `translucency` (booleans), `gi` (off, probes, perPixel), "
          "`surfaces` (flat, full: what a ray sees where it hits; default full), "
          "`raysPerPixel` "
-         "(a whole number of 1 to 16, clamped), `maxInstances` (1 to 1048576, clamped) and `lightRays` (1 to 4, "
-         "clamped: shadow rays a hit casts towards the lights, surfaces full). With no argument it returns "
+         "(a whole number of 1 to 16, clamped), `maxInstances` (1 to 1048576, clamped), `lightRays` (1 to 4, "
+         "clamped: shadow rays a hit casts towards the lights, surfaces full) and `maxCustomMaterials` (0 to 32, "
+         "clamped: custom materials whose surface() runs where reflection and GI rays hit). With no argument it returns "
          "the setting; with any key it changes those and keeps the rest. Returns the setting plus {supported, active, "
          "reason, localShadows, giProbes, giPixel, denoiser, presetCap, changed}: `supported` is "
          "renderer.supports(\"raytracing\") of this device, `active` whether any effect is traced and `reason` says "
@@ -1720,12 +1721,13 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                "surfaces":{"type":"string","enum":["flat","full"],"description":"What a ray sees where it hits: full (smooth and mapped normals, textures, factors and alpha test holes) or flat (one colour and the face's normal per part, cheaper). Default full."},
                "raysPerPixel":{"type":"integer","description":"Rays of each effect per pixel and frame, clamped to 1..16. Default 1."},
                "maxInstances":{"type":"integer","description":"The most instances the top-level structure holds, clamped to 1..1048576. Default 65536."},
-               "lightRays":{"type":"integer","description":"Shadow rays each hit casts towards the point, spot, area and extra directional lights (the sun has its own), clamped to 1..4; surfaces full only. Default 1."}}})"),
+               "lightRays":{"type":"integer","description":"Shadow rays each hit casts towards the point, spot, area and extra directional lights (the sun has its own), clamped to 1..4; surfaces full only. Default 1."},
+               "maxCustomMaterials":{"type":"integer","description":"The most custom materials whose surface() reflections and per-pixel GI run where their rays hit (a compute pass each per frame, nearest first), clamped to 0..32; the rest show their constants. Surfaces full only. Default 8."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a,
                              {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "surfaces",
-                              "raysPerPixel", "maxInstances", "lightRays"},
+                              "raysPerPixel", "maxInstances", "lightRays", "maxCustomMaterials"},
                              "render.ray_tracing");
             const render::RayTracingSettings before = I.self->ray_tracing();
             bool changed = false;

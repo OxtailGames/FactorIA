@@ -70,6 +70,7 @@
 #include "mesh_batch.h"
 #include "mesh_buffer_draw.h"
 #include "hiz.h"
+#include "rt_custom_passes.h"
 #include "rt_denoise.h"
 #include "rt_effect.h"
 #include "rt_gi.h"
@@ -869,6 +870,7 @@ struct Renderer::Impl {
     PathTraceState ptState;
     bool rtWarnedPathTrace = false;  // the one-time message of the kernel
     RtScene rtScene;
+    RtCustomMaterials rtCustom;  // the surface() passes of custom materials at ray hits (rt_custom_passes.h)
     // The grid of lights in world space (light_grid_scene.h, renderer_light_grid.cpp): what a traced hit asks for its lights.
     // Filled by the job whose meshes are the ray tracing scene's, from every Light of the world and the meshes that glow.
     render::LightGridScene lightGrid;

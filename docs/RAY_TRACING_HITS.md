@@ -16,8 +16,9 @@ overrides before the model's own). Skinned and morphed meshes turn their normals
 clip) is tested against its alpha texture, so shadows, occlusion, reflections and the bounces of light have its holes; one ray tests at
 most 64 cutout triangles and takes the next one as solid. The texture's mip level follows the width of the ray (wider after a rough
 bounce), so a far textured floor seen in a mirror does not shimmer; there is no anisotropic filter, so a surface seen at a grazing angle
-in a reflection is softer than in the picture. A custom material (`material`) is **not evaluated**: the rays see the textures and factors
-of the `MeshRenderer` and the model, and treat it as opaque unless its `alphaMode` is "clip" (tested against 0.5).
+in a reflection is softer than in the picture. A custom material (`material`) is **not evaluated** by the alpha test, the shadows or the path tracer: they see the textures and
+factors of the `MeshRenderer` and the model, and treat it as opaque unless its `alphaMode` is "clip" (tested against 0.5). Where
+reflections and per-pixel GI hit it, its `surface()` does run ([SHADERS.md](SHADERS.md), "`surface()` at a ray hit").
 
 With `surfaces` `flat` a hit has the flat colour, roughness and metallic of its material and the faceted normal of its triangle, and the
 rays do not alpha test: they **pass through** a cutout (its sun shadow is the shadow map's), except the ambient occlusion's, for which it
@@ -74,7 +75,8 @@ finds an emissive surface by hitting it.
 
 - **Baked lightmaps and baked light probes are not read.** Where a scene is lit by them and has no `RealtimeGI` probes, a surface seen
   in a mirror has the ambient or the sky for indirect light and looks different (usually darker) than on screen.
-- **A custom material's shader never runs.** Decals, particles, terrain and impostor cards are not traced ("Which objects are traced"
+- **A custom material's `surface()` runs only for reflections and per-pixel GI** (up to `maxCustomMaterials` of them); its `vertex()` and
+  `light()` never do. Decals, particles, terrain and impostor cards are not traced ("Which objects are traced"
   in [RAY_TRACING.md](RAY_TRACING.md)).
 - **Emissive surfaces** light other surfaces only in the path tracer and through global illumination: a reflection's hit does not sample
   them, it gets their light from the `RealtimeGI` probes if the scene has some. The probes catch a small bright surface poorly.

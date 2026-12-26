@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 
 namespace fa::render {
 
@@ -18,5 +19,23 @@ inline constexpr std::uint32_t kRtCustomRecordWords = 26;
 // The threads of a group of a material pass, and the groups of one row of its dispatch.
 inline constexpr std::uint32_t kRtCustomGroupSize = 64;
 inline constexpr std::uint32_t kRtCustomGroupsPerRow = 1024;
+// The `_custom` kernels trace a band of image rows at a time, so the hit buffer holds no more than this.
+inline constexpr std::uint64_t kRtCustomBandBytes = 32ull << 20;
+// The constants of a band (rt_custom.hlsli and .msli, `// BEGIN RtCustomBand`).
+struct RtCustomBand {
+    std::uint32_t rowStart = 0;  // the first image row of the band
+    std::uint32_t rowCount = 0;  // its rows: a multiple of 8 except in the last band
+    std::uint32_t phase = 0;     // 0: trace and record, 1: light the records
+    std::uint32_t capacity = 0;  // records of the buffer in use: width x rowCount
+};
+static_assert(sizeof(RtCustomBand) == 16);
+inline constexpr std::string_view kRtCustomBandNames[] = {"rowStart", "rowCount", "phase", "capacity"};
+// The rows of a band of an image `width` x `height`.
+constexpr std::uint32_t rt_custom_band_rows(std::uint32_t width, std::uint32_t height) {
+    const std::uint64_t recordBytes = (1 + std::uint64_t(kRtCustomRecordWords)) * 4;
+    std::uint64_t rows = kRtCustomBandBytes / (recordBytes * (width ? width : 1)) / 8 * 8;
+    rows = rows < 8 ? 8 : rows;
+    return std::uint32_t(rows < height ? rows : height);
+}
 
 }  // namespace fa::render

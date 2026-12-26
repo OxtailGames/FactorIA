@@ -12,6 +12,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/render/rt_custom.h"
 #include "render_features.h"
 #include "render_internal.h"
 #include "shader_cache.h"
@@ -1146,6 +1147,10 @@ Result<Json> Assets::read_material_twin(const std::string& materialPath, const s
     auto r = load_json_file(file);
     if (!r.ok()) return make_error("shader '" + file + "' could not be read: " + r.error().message, kReexportHint);
     return std::move(*r);
+}
+
+Result<Json> Assets::rt_material_twin(const std::string& materialPath) {
+    return read_material_twin(materialPath, backend_dialect(gpu_.device().info()) + kRtCustomDialectSuffix);
 }
 
 void Assets::build_material(MaterialAsset& m) {
