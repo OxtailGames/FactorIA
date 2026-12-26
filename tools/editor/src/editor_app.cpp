@@ -1291,6 +1291,16 @@ void Editor::on_event(const sapp_event* e) {
             }
             break;
         }
+        case SAPP_EVENTTYPE_TOUCHES_CANCELLED:  // a press given up halfway: the game's button is let go of too
+            for (int b = 0; b < 3; ++b) {
+                if (!vpMouseCaptured_[b]) continue;
+                engine_->input().on_mouse_button(b == 0   ? MouseButton::Left
+                                                 : b == 1 ? MouseButton::Right
+                                                          : MouseButton::Middle,
+                                                 false);
+                vpMouseCaptured_[b] = false;
+            }
+            break;
         case SAPP_EVENTTYPE_MOUSE_SCROLL:
             if (gameActive && forPanels && vpHovered_) engine_->input().on_mouse_wheel(e->scroll_y);
             break;

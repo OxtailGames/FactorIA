@@ -2,6 +2,7 @@
 // by hand stands in for the editor.
 #include <doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -432,10 +433,10 @@ TEST_CASE("editor.ui.type: the field takes the keyboard and then the characters"
     CHECK(submitted == 1);
     CHECK(e.ok("editor.ui.list", {{"id", "editor/name"}})["items"][0].value("value", "") == "h\u00e9ros");
 
-    CHECK_EQ(f.host.modifiedDowns, 0);  // a toolkit field is clicked as a person clicks it
+    CHECK_EQ(e.host.modifiedDowns, 0);  // a toolkit field is clicked as a person clicks it
     e.ok("editor.ui.type", {{"id", "insp:name"}, {"text", " more"}});
-    CHECK_GT(f.host.modifiedDowns, 0);  // a panel's is clicked with the key that opens a slider for typing
-    CHECK_FALSE(f.host.modifier);       // and let go of
+    CHECK_GT(e.host.modifiedDowns, 0);  // a panel's is clicked with the key that opens a slider for typing
+    CHECK_FALSE(e.host.modifier);       // and let go of
     CHECK(e.host.panels[0].text == "was more");
     e.ok("editor.ui.type", {{"id", "insp:name"}, {"text", "new\n"}, {"clear", true}});
     CHECK(e.host.panels[0].text == "new<enter>");
@@ -675,6 +676,15 @@ TEST_CASE("editor.ui: every rule of the person's names a widget of the editor") 
     const std::vector<std::string_view> patterns = agent_person_patterns();
     CHECK(patterns.size() > 60);
     for (const std::string_view pattern : patterns) {
+        if (pattern.starts_with("editor/")) {  // a node of the frame: each part of its path is a name of its own
+            std::string_view rest = pattern.substr(7);
+            while (!rest.empty()) {
+                const std::string part(rest.substr(0, rest.find('/')));
+                CHECK_MESSAGE(sources.find('"' + part + '"') != std::string::npos, "no node is named " << pattern);
+                rest.remove_prefix(std::min(rest.size(), part.size() + 1));
+            }
+            continue;
+        }
         // A name the code builds from parts ("aiset:" + what) is there as its stem.
         const std::string stem(pattern.substr(0, pattern.find('*')));
         const bool wild = stem.size() != pattern.size();

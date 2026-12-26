@@ -399,7 +399,8 @@ void Editor::draw_vector_toolbar(VectorModel& m) {
             }
         }
         at_track("vec:new:create");
-        agent_replaces(fs::exists(projectDir_ + "/assets/" + u.newDocName + ".svg"));  // fs.write does
+        if (agent_listening())  // fs.write replaces a file that is there
+            agent_replaces(fs::exists(projectDir_ + "/assets/" + u.newDocName + ".svg"));
         ImGui::EndPopup();
     }
     if (!m.is_open()) return;

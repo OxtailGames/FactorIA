@@ -283,7 +283,10 @@ void Editor::agent_build_ui() {
     if (!r) return;
     std::vector<std::string> files;
     for (const std::filesystem::path& p : written) {
-        std::string rel = project_relative(fs::path_to_utf8(p), projectDir_);
+        std::string name = fs::path_to_utf8(p);
+        // The form Windows takes a long path in (fs::os_path) is not the one the project's folder is written in.
+        if (name.starts_with("//?/") || name.starts_with("\\\\?\\")) name.erase(0, 4);
+        std::string rel = project_relative(name, projectDir_);
         // .factoria holds the editor's own state: no checkpoint takes it, and no run owns it.
         if (!rel.empty() && !rel.starts_with("..") && !rel.starts_with(".factoria/")) files.push_back(std::move(rel));
     }

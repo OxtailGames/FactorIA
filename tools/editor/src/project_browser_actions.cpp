@@ -361,7 +361,7 @@ void Editor::draw_browser_action_popup() {
     // A file of the project that the run writes over: the person ticked the box, or the command does so by itself.
     bool replaces = act == BrowserAction::Retopologise ? a.retopo.overwrite
                                                        : a.trace.overwrite && act == BrowserAction::TraceToVector;
-    if (act == BrowserAction::SheetFromVideo || act == BrowserAction::FixSheet) {
+    if (agent_listening() && (act == BrowserAction::SheetFromVideo || act == BrowserAction::FixSheet)) {
         const bool video = act == BrowserAction::SheetFromVideo;
         std::string out = video ? a.video.out : a.fix.out;
         if (out.empty()) out = a.path.substr(0, a.path.find_last_of('.')) + (video ? "_sheet.png" : "_fixed.png");

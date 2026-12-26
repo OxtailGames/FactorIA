@@ -90,6 +90,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
     double savedTime = 0;
     UndoEntry::Kind savedKind = lastEditKind_;
     bool savedDirty = false, pushed = false;
+    const std::uint64_t savedEdits = sceneEdits_;  // a call that changed nothing is no edit of an agent's run either
     const std::optional<bool> outerUnsaved = unsavedBeforeEdit_;
     const std::uint64_t swaps = sceneSwaps_;
     if (snapshot) {
@@ -126,6 +127,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         lastEditKey_ = savedKey;
         lastEditTime_ = savedTime;
         lastEditKind_ = savedKind;
+        sceneEdits_ = savedEdits;
         dirty_ = savedDirty;
     } else if (r.ok && name == "script.eval" && pushed && sceneSwaps_ == swaps && !undo_.empty() &&
                undo_.back().kind == UndoEntry::Kind::Snapshot && snapshot_state() == undo_.back().data) {
@@ -136,6 +138,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         lastEditKey_ = savedKey;
         lastEditTime_ = savedTime;
         lastEditKind_ = savedKind;
+        sceneEdits_ = savedEdits;
         dirty_ = dirty_ && savedDirty;
     }
     if (!outerUnsaved) {
