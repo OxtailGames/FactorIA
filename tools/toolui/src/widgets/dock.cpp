@@ -787,7 +787,17 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
             ui, "maximize",
             alone_here(layout, props.window) ? Text("toolui.dock.restore"_k) : Text("toolui.dock.maximize"_k), true));
         if (props.window != 0) menu.items.push_back(menu_entry(ui, "join", "toolui.dock.join"_k, moves));
-        if (props.canFloat) menu.items.push_back(menu_entry(ui, "float", "toolui.dock.float"_k, moves));
+        if (props.canFloat) {
+            menus::Item item = menu_entry(ui, "float", "toolui.dock.float"_k, moves);
+            // A panel already alone in a window of its own is only moved: that takes no window more.
+            const DockWindow* mine = props.window != 0 ? layout.window(props.window) : nullptr;
+            const bool alone = mine && mine->root.kind == DockNode::Kind::Group && mine->root.tabs.size() == 1;
+            if (moves && !alone && layout.windows().size() >= kMaxDockWindows) {
+                item.enabled = false;
+                item.reason = ui.strings().resolve(Text("toolui.dock.noMoreWindows"_k, Json{{"max", kMaxDockWindows}}));
+            }
+            menu.items.push_back(std::move(item));
+        }
         menu.items.push_back(menu_entry(ui, "left", "toolui.dock.moveLeft"_k, moves));
         menu.items.push_back(menu_entry(ui, "right", "toolui.dock.moveRight"_k, moves));
         menu.items.push_back(menu_entry(ui, "top", "toolui.dock.moveUp"_k, moves));

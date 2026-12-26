@@ -25,6 +25,7 @@ struct Docked {
     std::vector<PanelTab> refused;
     bool changed = false;
     std::function<void(Ui&, const PanelTab&)> inside;
+    bool canFloat = false;
     Stage stage;
 
     explicit Docked(int width = 1200, int height = 800)
@@ -38,6 +39,7 @@ struct Docked {
 
     void declare(Ui& ui) {
         DockProps props;
+        props.canFloat = canFloat;
         props.body = [this, &ui](const PanelTab& tab) {
             ++bodies[tab.panel + tab.file];
             if (inside) inside(ui, tab);
@@ -570,6 +572,26 @@ TEST_CASE(
     CHECK(main.layout.join(main.panels, "console"));
     main.settle();
     CHECK(main.has(Docked::tab("console")));
+}
+
+TEST_CASE("dock widget: with as many windows as there can be, the menu says why a panel gets no other") {
+    Docked d(1280, 800);
+    REQUIRE(d.layout.open(d.panels, "console"));
+    for (std::size_t i = 1; i < kMaxDockWindows; ++i) {
+        const std::string name = "extra" + std::to_string(i);
+        REQUIRE(d.panels.add(dock_test::panel(name.c_str(), DockPlace::Bottom)));
+        REQUIRE(d.layout.open(d.panels, name));
+        REQUIRE(d.layout.float_panel(d.panels, name, "", {}) != 0);
+    }
+    REQUIRE(d.layout.windows().size() == kMaxDockWindows);
+    d.canFloat = true;
+    d.settle();
+    d.stage.focus("dock/tab/console");
+    d.press(UiKey::Menu);
+    REQUIRE(d.has("dock/menu/list/float"));
+    CHECK(told(d.stage, "dock/menu/list/float").find("8 windows at most") != std::string::npos);
+    d.click("dock/menu/list/float");
+    CHECK_FALSE(d.said.floatAsked);
 }
 
 TEST_CASE("dock widget: a splitter held still stays, writes only its side, and Escape puts every size back") {

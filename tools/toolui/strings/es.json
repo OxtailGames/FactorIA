@@ -32,6 +32,7 @@
       "splitDown": "Dividir debajo",
       "nextGroup": "Mover al grupo siguiente",
       "float": "Abrir en su propia ventana",
+      "noMoreWindows": "Hay {max} ventanas como mucho, contando la principal: lleva antes un panel a ella",
       "join": "Llevar a la ventana principal",
       "more": { "one": "{count} panel más", "other": "{count} paneles más" }
     },
