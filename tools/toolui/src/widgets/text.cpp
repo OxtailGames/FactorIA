@@ -36,10 +36,11 @@ enum class Drag : std::uint8_t { None, Text, Column, Thumb };
 // What is kept of a view from build to build: where it is scrolled to and what it has worked out.
 struct ViewState {
     const TextEditor* editor = nullptr;
-    std::size_t top = 0;   // the first line on screen
-    float offset = 0.0f;   // pixels of it above the view
-    float scrollX = 0.0f;  // without wrap
-    float widest = 0.0f;   // of the lines seen
+    std::uint64_t text = 0;  // the buffer's identity: another text may come to stand where one was
+    std::size_t top = 0;     // the first line on screen
+    float offset = 0.0f;     // pixels of it above the view
+    float scrollX = 0.0f;    // without wrap
+    float widest = 0.0f;     // of the lines seen
     std::uint64_t seenMoves = 0;
     TextViewCache cache;
     TextHighlight highlight;
@@ -772,6 +773,10 @@ std::size_t byte_of_code_point(std::string_view text, int index) {
     return at;
 }
 
+bool shows(const ViewState& s, const TextEditor& editor) {
+    return s.editor == &editor && s.text == editor.buffer().id();
+}
+
 // Declares the node of the text and does on `editor` what reached it. `node` brings its name, its value and its
 // interaction flags of the widget.
 void text_node(Ui& ui, std::string_view nodeKey, TextEditor& editor, const TextEditorProps& props, ViewState& s,
@@ -780,9 +785,10 @@ void text_node(Ui& ui, std::string_view nodeKey, TextEditor& editor, const TextE
     const Response response = ui.response(id);
     widget::note_response(out, response);
     out.contextMenu = response.context;
-    if (s.editor != &editor) {
+    if (!shows(s, editor)) {
         s = ViewState{};
         s.editor = &editor;
+        s.text = editor.buffer().id();
         s.seenMoves = editor.moves() + 1;  // the first build shows the caret, wherever the caller put it
     }
     editor.options.readOnly = props.readOnly || !props.enabled;
@@ -1197,6 +1203,8 @@ bool find_bar(Ui& ui, TextEditor& editor, const TextEditorProps& props, ViewStat
             say(Text("toolui.text.replaced"_k, Json{{"count", s.finder.replaced()}}), ColorRole::TextDim);
         else if (s.finder.state() == TextFind::OutOfSteps)
             say("toolui.text.stopped"_k, ColorRole::Danger);
+        else if (s.finder.state() == TextFind::Changed)
+            say("toolui.text.changing"_k, ColorRole::Danger);
         else if (s.finder.state() == TextFind::TooMany)
             say("toolui.text.tooMany"_k, ColorRole::Danger);
     }
@@ -1299,7 +1307,7 @@ TextEditorResult text_editor(Ui& ui, std::string_view key, TextEditor& editor, c
     const std::uint64_t start = editor.buffer().revision();
     ViewState& s = ui.state<ViewState>(id + "/view");
     bool closed = false;
-    if (props.find && s.bar != Bar::None && s.editor == &editor) closed = find_bar(ui, editor, props, s);
+    if (props.find && s.bar != Bar::None && shows(s, editor)) closed = find_bar(ui, editor, props, s);
 
     NodeDesc node;
     node.kind = "textView";

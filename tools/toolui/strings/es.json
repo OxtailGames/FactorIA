@@ -27,6 +27,7 @@
       "goToLine": "Número de línea",
       "notFound": "No se encuentra",
       "replaced": { "one": "{count} sustituida", "other": "{count} sustituidas" },
+      "changing": "El texto no ha dejado de cambiar: no se ha cambiado nada",
       "stopped": "Esta búsqueda cuesta demasiado: no se ha cambiado nada",
       "tooMany": "Demasiadas coincidencias: no se ha cambiado nada"
     }

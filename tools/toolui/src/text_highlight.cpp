@@ -12,7 +12,7 @@ constexpr std::size_t kRecentLines = 2000;  // their spans are kept, a few scree
 void TextHighlight::set_tokenizer(std::shared_ptr<const TextTokenizer> tokenizer) {
     if (tokenizer == tokenizer_) return;
     tokenizer_ = std::move(tokenizer);
-    buffer_ = nullptr;
+    revision_ = 0;
     recent_.clear();
 }
 
@@ -23,9 +23,10 @@ void TextHighlight::reset(const TextBuffer& buffer) {
 }
 
 void TextHighlight::follow(const TextBuffer& buffer) {
-    if (buffer_ == &buffer && revision_ == buffer.revision()) return;
+    // A revision says which text it is, wherever the buffer stands.
+    if (revision_ == buffer.revision()) return;
     std::vector<TextChange> changes;
-    if (buffer_ != &buffer || !buffer.changes_since(revision_, changes)) {
+    if (!buffer.changes_since(revision_, changes)) {
         reset(buffer);
     } else {
         recent_.clear();
@@ -53,7 +54,6 @@ void TextHighlight::follow(const TextBuffer& buffer) {
         }
         if (ends_.size() != buffer.line_count()) reset(buffer);
     }
-    buffer_ = &buffer;
     revision_ = buffer.revision();
 }
 

@@ -51,6 +51,43 @@ private:
     std::vector<std::ptrdiff_t> before_;
 };
 
+// Bytes [begin, end) to be replaced with `with`.
+struct Splice {
+    std::size_t begin = 0, end = 0;
+    std::string_view with;
+};
+
+constexpr std::size_t kJoinGap = 4096;  // pieces this near are worth one copy of what is between them
+
+// Replaces pieces that are in order and apart, all in the text as it is. Those near one another or on the same line are
+// made as one, so a line is copied a few times and not once for every piece on it. `removed` takes what each one took.
+void splice(TextBuffer& buffer, const std::vector<Splice>& pieces, std::vector<std::string>* removed) {
+    std::size_t grown = 0;
+    for (const Splice& p : pieces) grown += p.with.size() - std::min(p.with.size(), p.end - p.begin);
+    // Near the limit, one piece alone could be refused that the others make room for.
+    const bool whole = buffer.size() + grown > TextBuffer::kMaxBytes;
+    // From the end: what stands before a group keeps its place.
+    for (std::size_t last = pieces.size(); last > 0;) {
+        std::size_t first = last - 1;
+        while (first > 0 && (whole || pieces[first].begin - pieces[first - 1].end <= kJoinGap ||
+                             buffer.line_of(pieces[first].begin) == buffer.line_of(pieces[first - 1].end)))
+            --first;
+        const std::size_t begin = pieces[first].begin, end = pieces[last - 1].end;
+        const std::string old = buffer.slice(begin, end);
+        std::string made;
+        std::size_t at = begin;
+        for (std::size_t i = first; i < last; ++i) {
+            const Splice& p = pieces[i];
+            made.append(old, at - begin, p.begin - at);
+            made += p.with;
+            if (removed) (*removed)[i] = old.substr(p.begin - begin, p.end - p.begin);
+            at = p.end;
+        }
+        buffer.replace(begin, end, made);
+        last = first;
+    }
+}
+
 }  // namespace
 
 TextLanguage text_language(std::string_view name) {
@@ -95,6 +132,17 @@ std::size_t TextEditor::snap(std::size_t at) const {
     const std::string_view text = buffer_.line(line);
     if (at - start >= text.size()) return start + text.size();  // between "\r" and "\n": before both
     return start + te::grapheme_start(text, at - start);
+}
+
+std::size_t TextEditor::snap_after(std::size_t at) const {
+    const std::size_t before = snap(at);
+    if (before >= at) return before;
+    const std::size_t line = buffer_.line_of(before);
+    const std::size_t start = buffer_.line_start(line);
+    const std::string_view text = buffer_.line(line);
+    // Between "\r" and "\n" the next place is the start of the next line.
+    if (before - start >= text.size()) return std::min(buffer_.size(), before + buffer_.line_end(line).size());
+    return start + te::next_grapheme(text, before - start);
 }
 
 // Sorts and merges: two selections that overlap, or a caret on the edge of one, become one.
@@ -276,10 +324,12 @@ bool TextEditor::add_next_occurrence() {
     // After the last selection, then from the start, a piece at a time: what it costs is how far the next one is. A
     // place that is selected already is passed by.
     constexpr std::size_t kPiece = 64 * 1024;
+    // A piece is at least as long as what is looked for, so no byte is copied more than twice.
+    const std::size_t step = std::max(kPiece, what.size());
     std::size_t from = carets_.back().end();
     for (int round = 0; round < 2; ++round, from = 0) {
-        for (; from < buffer_.size(); from += kPiece) {
-            const std::string piece = buffer_.slice(from, from + kPiece + what.size() - 1);
+        for (; from < buffer_.size(); from += step) {
+            const std::string piece = buffer_.slice(from, from + step + what.size() - 1);
             for (std::size_t at = piece.find(what); at != std::string::npos; at = piece.find(what, at + 1)) {
                 if (!free_place(from + at)) continue;
                 std::vector<TextCaret> carets = carets_;
@@ -505,18 +555,26 @@ bool TextEditor::commit(std::vector<TextEdit>& edits, std::vector<TextCaret> aft
     step.before = carets_;
     step.primaryBefore = primary_;
     step.kind = kind;
-    step.subs.reserve(edits.size());
-    for (std::size_t i = edits.size(); i-- > 0;) {
-        TextEdit& e = edits[i];
+    std::vector<Splice> pieces;
+    pieces.reserve(edits.size());
+    bool wrote = false;
+    for (const TextEdit& e : edits) {
         if (e.begin == e.end && e.text.empty()) continue;
-        Sub sub{e.begin, buffer_.slice(e.begin, e.end), e.text};
-        buffer_.replace(e.begin, e.end, e.text);
-        step.subs.push_back(std::move(sub));
+        pieces.push_back({e.begin, e.end, e.text});
+        wrote = wrote || !e.text.empty();
     }
-    if (step.subs.empty()) return false;
+    if (pieces.empty()) return false;
+    std::vector<std::string> removed(pieces.size());
+    splice(buffer_, pieces, &removed);
+    // Kept from the end of the text to its start: each one's place then holds for the text the ones before left.
+    step.subs.reserve(pieces.size());
+    for (std::size_t i = pieces.size(); i-- > 0;)
+        step.subs.push_back({pieces[i].begin, std::move(removed[i]), std::string(pieces[i].with)});
+    // What was written may join what follows into one grapheme: the caret goes past it, never back.
+    const auto place = [&](std::size_t at) { return wrote ? snap_after(at) : snap(at); };
     for (TextCaret& c : after) {
-        c.anchor = snap(c.anchor);
-        c.head = snap(c.head);
+        c.anchor = place(c.anchor);
+        c.head = place(c.head);
         c.goal = -1;
     }
     last_ = primary;
@@ -906,15 +964,42 @@ bool TextEditor::has_room(const Step& step, bool back) const {
     return total <= TextBuffer::kMaxBytes;
 }
 
+void TextEditor::play(const std::vector<Sub>& subs, bool back) {
+    // The replaces come one after the other; the ones that go one way through the text are made together, each at its
+    // place in the text as the run found it.
+    std::vector<Splice> run;
+    int way = 0;                // -1 towards the start, 1 towards the end, 0 not known yet
+    std::size_t end = 0;        // after what the last one towards the end wrote, in the text as it is by then
+    std::ptrdiff_t longer = 0;  // how much longer the run has made the text
+    const auto flush = [&] {
+        if (way < 0) std::reverse(run.begin(), run.end());
+        splice(buffer_, run, nullptr);
+        run.clear();
+        way = 0;
+        longer = 0;
+    };
+    for (std::size_t k = 0; k < subs.size(); ++k) {
+        const Sub& s = subs[back ? subs.size() - 1 - k : k];
+        const std::size_t length = back ? s.added.size() : s.removed.size();
+        const std::string& with = back ? s.removed : s.added;
+        const bool earlier = !run.empty() && way <= 0 && s.at + length <= run.back().begin;
+        const bool later = !run.empty() && way >= 0 && s.at >= end;
+        if (!earlier && !later) flush();
+        if (!run.empty()) way = later ? 1 : -1;
+        const std::size_t at = later ? std::size_t(std::ptrdiff_t(s.at) - longer) : s.at;
+        run.push_back({at, at + length, with});
+        end = s.at + with.size();
+        longer += std::ptrdiff_t(with.size()) - std::ptrdiff_t(length);
+    }
+    flush();
+}
+
 bool TextEditor::undo() {
     if (options.readOnly || undo_.empty() || !has_room(undo_.back(), true)) return false;
     Step step = std::move(undo_.back());
     undo_.pop_back();
     historyBytes_ -= std::min(historyBytes_, step.bytes);
-    for (std::size_t i = step.subs.size(); i-- > 0;) {
-        const Sub& s = step.subs[i];
-        buffer_.replace(s.at, s.at + s.added.size(), s.removed);
-    }
+    play(step.subs, true);
     last_ = step.primaryBefore;
     set(step.before, step.primaryBefore);
     ++moves_;
@@ -928,7 +1013,7 @@ bool TextEditor::redo() {
     if (options.readOnly || redo_.empty() || !has_room(redo_.back(), false)) return false;
     Step step = std::move(redo_.back());
     redo_.pop_back();
-    for (const Sub& s : step.subs) buffer_.replace(s.at, s.at + s.removed.size(), s.added);
+    play(step.subs, false);
     last_ = step.primaryAfter;
     set(step.after, step.primaryAfter);
     ++moves_;

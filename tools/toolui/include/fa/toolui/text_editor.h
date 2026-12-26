@@ -116,7 +116,8 @@ public:
 
     std::size_t column_of(std::size_t at) const;
     std::size_t offset_at(std::size_t line, std::size_t column) const;
-    std::size_t snap(std::size_t at) const;  // the caret place at or before `at`
+    std::size_t snap(std::size_t at) const;        // the caret place at or before `at`
+    std::size_t snap_after(std::size_t at) const;  // at or after it: where a caret stands once something was written
 
     // The bracket at `at` or just before it and its partner, in that order. `skip` says which places do not count (in a
     // string or a comment). At most `limit` places are looked at.
@@ -172,6 +173,7 @@ private:
     void record(Step step);
     void trim_history();
     bool has_room(const Step& step, bool back) const;
+    void play(const std::vector<Sub>& subs, bool back);  // made again, or taken back from the newest
     void rebase(const TextEdit& edit);
     std::vector<std::size_t> selected_lines() const;
     std::string indent_unit() const;

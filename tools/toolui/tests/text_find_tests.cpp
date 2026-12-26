@@ -316,3 +316,138 @@ TEST_CASE("toolui text highlight: a far line is reached a slice at a time") {
         CHECK((slices == 1) == (lines == 100));
     }
 }
+
+TEST_CASE("toolui text search: a line longer than a window with others after it") {
+    TextEditor editor;
+    const std::string as(20000, 'a'), bs(20000, 'b');
+    REQUIRE(editor.set_text(as + "\nfoo\n" + bs + "\nfoo"));
+    editor.set_caret(0);
+    const TextPattern p = pattern("foo", false);
+    TextFinder finder;
+    const auto run = [&] {
+        TextFind state = TextFind::Busy;
+        for (int slice = 0; state == TextFind::Busy; ++slice) {
+            REQUIRE(slice < 1000);
+            state = finder.step(editor);
+        }
+        return state;
+    };
+    finder.find(p, editor, false);
+    CHECK(run() == TextFind::Found);
+    CHECK(editor.caret().begin() == 20001);
+    finder.find(p, editor, false);
+    CHECK(run() == TextFind::Found);
+    CHECK(editor.caret().begin() == 40006);
+    finder.find(p, editor, true);
+    CHECK(run() == TextFind::Found);
+    CHECK(editor.caret().begin() == 20001);
+    finder.replace_all(p, "bar");
+    CHECK(run() == TextFind::Replaced);
+    CHECK(finder.replaced() == 2);
+    CHECK(editor.text() == as + "\nbar\n" + bs + "\nbar");
+}
+
+TEST_CASE("toolui text highlight: another text at the same address is read from the start") {
+    TextHighlight highlight;
+    highlight.set_tokenizer(std::make_shared<Comments>());
+    std::vector<TextEditor> editors(2);
+    REQUIRE(editors[0].set_text("a\nb"));
+    REQUIRE(editors[1].set_text("/* one\ntwo\nthree"));
+    CHECK(editors[0].buffer().revision() != editors[1].buffer().revision());
+    CHECK(highlight.line(editors[0].buffer(), 1).empty());
+    editors.erase(editors.begin());
+    CHECK(highlight.line(editors[0].buffer(), 2).size() == 1);  // inside the comment
+    editors[0] = TextEditor{};
+    REQUIRE(editors[0].set_text("x\ny\nz\n/*\nw"));
+    CHECK(highlight.line(editors[0].buffer(), 4).size() == 1);
+    CHECK(highlight.line(editors[0].buffer(), 0).empty());
+}
+
+TEST_CASE("toolui text search: replace all in a long line copies the line a few times and not once a match") {
+    TextEditor editor;
+    std::string text;
+    for (int i = 0; i < 50000; ++i) text += "ab";
+    REQUIRE(editor.set_text(text));
+    editor.set_caret(0);
+    TextFinder finder;
+    finder.replace_all(pattern("a", false), "cc");
+    std::uint64_t before = editor.buffer().copied();
+    TextFind state = TextFind::Busy;
+    for (int slice = 0; state == TextFind::Busy && slice < 100000; ++slice) state = finder.step(editor);
+    REQUIRE(state == TextFind::Replaced);
+    CHECK(finder.replaced() == 50000);
+    CHECK(editor.buffer().copied() - before < 8 * editor.buffer().size());
+    before = editor.buffer().copied();
+    REQUIRE(editor.undo());
+    CHECK(editor.text() == text);
+    CHECK(editor.buffer().copied() - before < 8 * editor.buffer().size());
+    before = editor.buffer().copied();
+    REQUIRE(editor.redo());
+    CHECK(editor.buffer().size() == 150000);
+    CHECK(editor.buffer().copied() - before < 8 * editor.buffer().size());
+}
+
+TEST_CASE("toolui text search: what is copied of the text is a few times its size and previous stops at the caret") {
+    TextEditor editor;
+    const auto copied = [&](const TextPattern& p, bool backwards, TextFind expected, int most) {
+        TextFinder finder;
+        finder.find(p, editor, backwards);
+        const std::uint64_t before = editor.buffer().copied();
+        TextFind state = TextFind::Busy;
+        int slices = 0;
+        while (state == TextFind::Busy && slices < most) {
+            state = finder.step(editor);
+            ++slices;
+        }
+        CHECK(state == expected);
+        return editor.buffer().copied() - before;
+    };
+    // One long line that holds no match, and many matches one after the other.
+    REQUIRE(editor.set_text(std::string(100000, 'x')));
+    editor.set_caret(0);
+    CHECK(copied(pattern("[yz]", true), false, TextFind::NotFound, 1000) < 3 * editor.buffer().size());
+    REQUIRE(editor.set_text(std::string(20000, 'e')));
+    editor.set_caret(0);
+    CHECK(copied(pattern("e", false), true, TextFind::Found, 1000) < 3 * editor.buffer().size());
+    CHECK(editor.caret().begin() == 19999);  // round the end
+
+    // With a match behind the caret, what comes after it is not read.
+    std::string text = "needle ";
+    for (int i = 0; i < 100000; ++i) text += "needle\n";
+    REQUIRE(editor.set_text(text));
+    editor.set_caret(7);
+    CHECK(copied(pattern("needle", false), true, TextFind::Found, 1) <= 2 * 16 * 1024 + 64);
+    CHECK(editor.caret().begin() == 0);
+}
+
+TEST_CASE("toolui text search: replace all in a text that keeps changing says so") {
+    const auto state_of = [&](bool typing) {
+        TextEditor editor;
+        REQUIRE(editor.set_text(std::string(200000, '.')));
+        TextFinder finder;
+        finder.replace_all(pattern("end", false), "END", 2000);
+        TextFind state = TextFind::Busy;
+        for (int slice = 0; state == TextFind::Busy && slice < 1000; ++slice) {
+            state = finder.step(editor, 100);
+            if (typing && slice % 3 == 2) REQUIRE(editor.insert("."));
+        }
+        return state;
+    };
+    CHECK(state_of(false) == TextFind::OutOfSteps);
+    CHECK(state_of(true) == TextFind::Changed);
+}
+
+TEST_CASE("toolui text search: the ranges of a class count as steps") {
+    std::string many = "[";
+    for (int i = 0; i < 100; ++i) many += "0-1";
+    many += "]";
+    const std::string text(1000, 'a');
+    const auto spent = [&](const std::string& what) {
+        TextSearchBudget budget;
+        CHECK_FALSE(pattern(what).find(text, 0, budget).has_value());
+        CHECK_FALSE(budget.out);
+        return TextSearchBudget::kSteps - budget.steps;
+    };
+    CHECK(spent(many) >= spent("[0-1]") + 20 * text.size());
+    CHECK(marked(pattern("(?:[a-c0-9]x){3}"), "axbx1x axbx") == "<axbx1x> axbx");
+}

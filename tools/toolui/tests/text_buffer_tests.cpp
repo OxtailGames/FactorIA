@@ -166,6 +166,17 @@ TEST_CASE("toolui text buffer: the changes kept are bounded, and too long a text
     CHECK_FALSE(buffer.changes_since(start, changes));
     CHECK(buffer.changes_since(buffer.revision(), changes));
     CHECK(changes.empty());
+    // What another text has had is not a place in this one's history, and a copy goes its own way.
+    TextBuffer other;
+    CHECK(other.revision() != start);
+    CHECK_FALSE(buffer.changes_since(other.revision(), changes));
+    TextBuffer copy = buffer;
+    CHECK(copy.revision() == buffer.revision());
+    REQUIRE(copy.replace(0, 0, "b"));
+    REQUIRE(buffer.replace(0, 0, "c"));
+    CHECK(copy.revision() != buffer.revision());
+    CHECK_FALSE(buffer.changes_since(copy.revision(), changes));
+    REQUIRE(buffer.replace(0, 1, ""));
 
     const std::string big(TextBuffer::kMaxBytes - 1, 'x');
     CHECK_FALSE(buffer.replace(0, 0, big));

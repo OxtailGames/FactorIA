@@ -76,7 +76,9 @@ public:
     TextScan(TextScan&&) noexcept;
     TextScan& operator=(TextScan&&) noexcept;
 
-    // Reads on, taking what it does off `steps`. True when there is nothing more to do: match() has the answer. A buffer
+    // Looks again, from `from`: what it has copied of the text is kept.
+    void restart(std::size_t from);
+    // Reads on, taking what it does off `steps`, the bytes it has to copy of the text among it. True when there is nothing more to do: match() has the answer. A buffer
     // that changed since the last call is read again from the start.
     bool step(const TextBuffer& buffer, std::uint64_t& steps);
     const std::optional<TextMatch>& match() const;
@@ -96,6 +98,7 @@ enum class TextFind : std::uint8_t {
     Replaced,    // every match was, in one undo step
     OutOfSteps,  // the pattern costs too much; nothing was changed
     TooMany,     // more than kMaxReplacements; nothing was changed
+    Changed,     // the text changed so often that the steps went into starting again; nothing was changed
 };
 
 // "Find next", "find previous" and "replace all" on an editor, a slice at a time. The editor changes only at the end.
@@ -103,8 +106,11 @@ class TextFinder {
 public:
     static constexpr std::uint64_t kSliceSteps = 10'000;  // about half a millisecond in a Release build
 
-    void find(const TextPattern& pattern, const TextEditor& editor, bool backwards);  // from the caret, round the ends
-    void replace_all(const TextPattern& pattern, std::string replacement);
+    // Both may take `steps` in all, over as many slices as that is.
+    void find(const TextPattern& pattern, const TextEditor& editor, bool backwards,
+              std::uint64_t steps = TextSearchBudget::kSteps);  // from the caret, round the ends
+    void replace_all(const TextPattern& pattern, std::string replacement,
+                     std::uint64_t steps = TextSearchBudget::kSteps);
     void cancel();
     TextFind step(TextEditor& editor, std::uint64_t slice = kSliceSteps);
     TextFind state() const { return state_; }
@@ -112,7 +118,7 @@ public:
 
 private:
     enum class Mode : std::uint8_t { Next, Previous, ReplaceAll };
-    void start();
+    void start(std::uint64_t steps);
     TextFind finish(TextFind state);
 
     std::optional<TextPattern> pattern_;
@@ -122,6 +128,7 @@ private:
     std::optional<TextMatch> before_, last_;
     std::size_t anchor_ = 0, emptyAt_ = 0, replaced_ = 0;
     std::uint64_t left_ = 0, revision_ = 0;
+    std::uint64_t budget_ = 0, pass_ = 0, wasted_ = 0;  // of the steps: all, since the last change, thrown away
     Mode mode_ = Mode::Next;
     TextFind state_ = TextFind::Idle;
     bool wrapped_ = false;

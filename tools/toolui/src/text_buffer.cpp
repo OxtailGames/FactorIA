@@ -3,6 +3,7 @@
 #include "fa/toolui/text_buffer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 #include <utility>
 
@@ -22,6 +23,12 @@ std::size_t end_bytes(std::string_view line) {
     return line.size() > 1 && line[line.size() - 2] == '\r' ? 2 : 1;
 }
 
+// One count for the revisions and the identities of every buffer; 0 is none.
+std::uint64_t next_number() {
+    static std::atomic<std::uint64_t> count{0};
+    return ++count;
+}
+
 // Calls `f` with every line of `text` and its end; the last one has none and may be empty.
 template <class F>
 void split_lines(std::string_view text, F&& f) {
@@ -37,6 +44,8 @@ void split_lines(std::string_view text, F&& f) {
 }
 
 }  // namespace
+
+TextIdentity::TextIdentity() : value_(next_number()) {}
 
 TextBuffer::TextBuffer() { set_text({}); }
 
@@ -64,7 +73,7 @@ bool TextBuffer::set_text(std::string_view bytes) {
         ++lines_;
     });
     indexed_ = 0;
-    ++revision_;
+    revision_ = next_number();
     changes_.clear();
     logStart_ = revision_;
     return true;
@@ -143,6 +152,7 @@ std::string TextBuffer::slice(std::size_t begin, std::size_t end) const {
     std::string out;
     if (begin == end) return out;
     out.reserve(end - begin);
+    copied_ += end - begin;
     const std::size_t first = line_of(begin);
     std::size_t start = line_start(first);
     Place p = place(first);
@@ -181,6 +191,7 @@ bool TextBuffer::replace(std::size_t begin, std::size_t end, std::string_view wi
         joined += at(++last).bytes;
     }
 
+    copied_ += joined.size();
     std::vector<Line> added;
     split_lines(joined,
                 [&](std::string_view line) { added.push_back({std::string(line), std::uint32_t(utf8_length(line))}); });
@@ -245,20 +256,24 @@ void TextBuffer::splice_lines(std::size_t first, std::size_t removed, std::vecto
 }
 
 void TextBuffer::log(const TextChange& change) {
-    ++revision_;
-    changes_.push_back(change);
+    revision_ = next_number();
+    changes_.push_back({change, revision_});
     if (changes_.size() > kMaxChanges) {
+        logStart_ = changes_.front().revision;
         changes_.pop_front();
-        ++logStart_;
     }
 }
 
 bool TextBuffer::changes_since(std::uint64_t since, std::vector<TextChange>& out) const {
     out.clear();
-    if (since < logStart_) return false;
-    for (std::size_t i = std::size_t(std::min<std::uint64_t>(since - logStart_, changes_.size())); i < changes_.size();
-         ++i)
-        out.push_back(changes_[i]);
+    auto from = changes_.begin();
+    if (since != logStart_) {
+        from = std::lower_bound(changes_.begin(), changes_.end(), since,
+                                [](const Logged& l, std::uint64_t r) { return l.revision < r; });
+        if (from == changes_.end() || from->revision != since) return false;
+        ++from;
+    }
+    for (; from != changes_.end(); ++from) out.push_back(from->change);
     return true;
 }
 

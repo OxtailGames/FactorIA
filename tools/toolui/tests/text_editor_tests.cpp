@@ -429,3 +429,76 @@ TEST_CASE("toolui text editor: random changes from outside among the user's own 
         REQUIRE(bytes == e.buffer().size());
     }
 }
+
+TEST_CASE("toolui text editor: what is written before a combining mark leaves the caret past both") {
+    TextEditor e = editor("|\xCC\x81x");
+    REQUIRE(e.insert("e"));
+    CHECK(e.caret().head == 3);  // e and its accent are one now
+    REQUIRE(e.insert("f"));
+    CHECK(e.text() == "e\xCC\x81"
+                      "fx");
+    CHECK(e.caret().head == 4);
+    check_carets(e);
+    REQUIRE(e.undo());
+    CHECK(e.text() == "\xCC\x81x");
+    CHECK(e.caret().head == 0);
+}
+
+TEST_CASE("toolui text editor: the next occurrence of megabytes is found without copying them over and over") {
+    std::string block;
+    while (block.size() < (1u << 20)) block += std::to_string(block.size()) + ' ';
+    TextEditor e;
+    REQUIRE(e.set_text(block + std::string(2u << 20, '.') + block));
+    e.select(0, block.size());
+    const std::uint64_t before = e.buffer().copied();
+    REQUIRE(e.add_next_occurrence());
+    CHECK(e.carets().size() == 2);
+    CHECK(e.carets().back().begin() == block.size() + (2u << 20));
+    CHECK(e.buffer().copied() - before < 3 * e.buffer().size());
+}
+
+TEST_CASE("toolui text editor: edits made together are undone and redone as one by one, near and far") {
+    std::mt19937 rng(5);
+    for (int round = 0; round < 60; ++round) {
+        CAPTURE(round);
+        std::string text;
+        const char* const pieces[] = {"a", "bb", " ", "\n", "\r\n", "\r", "0123456789", "x"};
+        for (int i = int(rng() % 3000); i > 0; --i) text += pieces[rng() % std::size(pieces)];
+        if (round % 4 == 0) text += std::string(20000, 'y') + "\nz";
+        TextEditor e;
+        REQUIRE(e.set_text(text));
+        std::vector<std::string> states{text};
+        for (int step = 0; step < 8; ++step) {
+            std::vector<TextEdit> edits;
+            std::string expected = states.back();
+            std::size_t at = 0;
+            const std::size_t apart = rng() % 2 ? 40 : 9000;
+            while ((at += 1 + rng() % apart) < e.buffer().size()) {
+                const std::size_t begin = e.snap(at);
+                const std::size_t end = e.snap(std::min(e.buffer().size(), begin + rng() % 4));
+                if (begin < (edits.empty() ? 0 : edits.back().end + 1)) continue;
+                std::string with = rng() % 3 == 0 ? "" : rng() % 2 ? "new\nlines" : "Q";
+                edits.push_back({begin, end, with});
+                at = end;
+            }
+            std::string newline(e.buffer().newline());
+            for (auto it = edits.rbegin(); it != edits.rend(); ++it) {
+                std::string with = it->text;
+                const std::size_t n = with.find('\n');
+                if (n != std::string::npos) with.replace(n, 1, newline);
+                expected.replace(it->begin, it->end - it->begin, with);
+            }
+            if (!e.replace(edits)) continue;
+            REQUIRE(e.text() == expected);
+            states.push_back(expected);
+        }
+        for (std::size_t i = states.size(); i-- > 1;) {
+            REQUIRE(e.undo());
+            REQUIRE(e.text() == states[i - 1]);
+        }
+        for (std::size_t i = 1; i < states.size(); ++i) {
+            REQUIRE(e.redo());
+            REQUIRE(e.text() == states[i]);
+        }
+    }
+}

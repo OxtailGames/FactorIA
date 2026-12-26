@@ -27,6 +27,7 @@
       "goToLine": "Line number",
       "notFound": "Not found",
       "replaced": { "one": "{count} replaced", "other": "{count} replaced" },
+      "changing": "The text kept changing: nothing was changed",
       "stopped": "This search costs too much: nothing was changed",
       "tooMany": "Too many matches: nothing was changed"
     }

@@ -71,8 +71,7 @@ private:
     // Lines [0, clean_) are right. Lines [dirty_, known_) were right before a change and are again from the first one,
     // at or past dirty_, that ends in the state it ended in.
     std::size_t clean_ = 0, dirty_ = 0, known_ = 0;
-    const TextBuffer* buffer_ = nullptr;
-    std::uint64_t revision_ = 0;
+    std::uint64_t revision_ = 0;  // of the text the states are of, 0 for none
     std::unordered_map<std::size_t, std::vector<TextToken>> recent_;
     std::uint64_t tokenized_ = 0;
 };

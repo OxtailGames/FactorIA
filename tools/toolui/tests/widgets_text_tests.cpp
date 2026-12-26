@@ -425,6 +425,17 @@ TEST_CASE("toolui text editor: diagnostics, marks, hints and the word under the 
     CHECK(c.result.hover->rect.w > 0);
 }
 
+TEST_CASE("toolui text editor: a new editor at the same address starts the view again") {
+    Code c(lines_of(20));
+    c.s.press(UiKey::F, c.s.mod());
+    c.rest();
+    REQUIRE(c.s.has("code/bar"));
+    c.editor = TextEditor{};
+    REQUIRE(c.editor.set_text(lines_of(300)));
+    c.rest();
+    CHECK_FALSE(c.s.has("code/bar"));
+}
+
 TEST_CASE("toolui text editor: a tree of another editor starts again") {
     TextEditor first, second;
     first.set_text(lines_of(300));

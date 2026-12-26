@@ -58,6 +58,10 @@ char32_t fold(char32_t c) {
     return c;
 }
 
+// What matching a character against a class costs: its ranges are looked through one by one, several times over when
+// the case does not count.
+std::uint64_t class_steps(const CharClass& set, bool caseless) { return set.ranges.size() / (caseless ? 4 : 16); }
+
 bool in_ranges(const CharClass& set, char32_t c) {
     return std::any_of(set.ranges.begin(), set.ranges.end(),
                        [c](const auto& r) { return c >= r.first && c <= r.second; });
@@ -319,8 +323,14 @@ private:
     }
 
     void add_class(CharClass set) {
-        program_.classes.push_back(std::move(set));
-        emit(Op::Class, std::uint32_t(program_.classes.size() - 1));
+        // A repeated atom is written again: one copy of its class does for every time.
+        std::vector<CharClass>& classes = program_.classes;
+        const auto same = std::find_if(classes.begin(), classes.end(), [&](const CharClass& c) {
+            return c.negated == set.negated && c.ranges == set.ranges;
+        });
+        const std::size_t at = std::size_t(same - classes.begin());
+        if (same == classes.end()) classes.push_back(std::move(set));
+        emit(Op::Class, std::uint32_t(at));
     }
 
     static bool class_letter(char c) { return c != 0 && std::strchr("dwsDWS", c) != nullptr; }
@@ -437,6 +447,8 @@ private:
 
 // ---- Running --------------------------------------------------------------------------------------------------------
 
+void spend(std::uint64_t& steps, std::uint64_t cost) { steps -= std::min(steps, cost); }
+
 struct Thread {
     std::uint32_t pc = 0;
     std::array<std::size_t, kSlots> slots{};
@@ -454,8 +466,10 @@ struct Run {
     std::size_t at = 0;
 
     void start(const TextProgram& program, std::size_t from) {
-        now = {{}, std::vector<std::uint64_t>(program.code.size(), 0)};
-        then = now;
+        for (Threads* threads : {&now, &then}) {
+            threads->list.clear();
+            threads->seen.assign(program.code.size(), 0);
+        }
         found.reset();
         at = from;
     }
@@ -497,8 +511,11 @@ public:
                         reads = c == in.x;
                     else if (in.op == Op::Any)
                         reads = u.c != U'\n';
-                    else if (in.op == Op::Class)
-                        reads = in_class(program_.classes[in.x], u.c, program_.caseless);
+                    else if (in.op == Op::Class) {
+                        const CharClass& set = program_.classes[in.x];
+                        spend(steps_, class_steps(set, program_.caseless));
+                        reads = in_class(set, u.c, program_.caseless);
+                    }
                 }
                 if (!reads) continue;
                 Thread next = t;
@@ -525,7 +542,7 @@ private:
         const char one = char(program_.first), other = char(program_.firstOther);
         const std::size_t from = run.at;
         while (run.at < stop && byte(run.at) != one && byte(run.at) != other) ++run.at;
-        steps_ -= std::min(steps_, std::uint64_t(run.at - from) / 64);
+        spend(steps_, std::uint64_t(run.at - from) / 64);
         return run.at < stop;
     }
 
@@ -599,6 +616,8 @@ private:
 };
 
 constexpr std::size_t kWindowBytes = 16 * 1024;
+// Read on each side of a window: a character before a place and after it, which may be of four bytes or "\r\n".
+constexpr std::size_t kMargin = 16;
 
 // The match an empty match must be followed from: one place further on.
 std::size_t past(const TextBuffer& buffer, const TextMatch& m) {
@@ -663,6 +682,10 @@ struct TextScan::State {
     std::size_t from = 0;
     std::uint64_t revision = 0;
     bool started = false;
+    // A copy of the text from windowBase on, kept from match to match: the places [windowAt, windowStop) are read in it.
+    std::string window;
+    std::size_t windowBase = 0, windowAt = 0, windowStop = 0;
+    std::uint64_t windowRevision = 0;
 };
 
 TextScan::TextScan(const TextPattern& pattern, std::size_t from) : state_(std::make_unique<State>()) {
@@ -674,26 +697,37 @@ TextScan::~TextScan() = default;
 TextScan::TextScan(TextScan&&) noexcept = default;
 TextScan& TextScan::operator=(TextScan&&) noexcept = default;
 
+void TextScan::restart(std::size_t from) {
+    state_->from = from;
+    state_->started = false;
+}
+
 bool TextScan::step(const TextBuffer& buffer, std::uint64_t& steps) {
     State& s = *state_;
-    if (!s.program || s.from > buffer.size()) return true;
+    const std::size_t total = buffer.size();
+    if (!s.program || s.from > total) return true;
     // A text that changed under the scan is scanned again.
     if (!s.started || s.revision != buffer.revision()) {
         s.run.start(*s.program, s.from);
         s.revision = buffer.revision();
         s.started = true;
+        // Clearing what a run keeps costs as much as the program is long.
+        spend(steps, 1 + s.program->code.size() / 64);
     }
-    std::string window;
+    // Every turn reads a place or copies a window, and a copy costs steps: the loop ends.
     while (steps > 0) {
-        // Whole lines: the one before the place being read, and on until there is enough of them.
-        const std::size_t first = buffer.line_of(std::min(s.run.at, buffer.size()));
-        const std::size_t base = buffer.line_start(first > 0 ? first - 1 : 0);
-        std::size_t stop = buffer.line_start(first);
-        for (std::size_t line = first; line < buffer.line_count() && stop - base < kWindowBytes; ++line)
-            stop += buffer.line(line).size() + buffer.line_end(line).size();
-        window = buffer.slice(base, stop);
-        Machine machine(*s.program, window, base, buffer.size(), steps);
-        if (machine.feed(s.run, stop)) return true;
+        if (s.windowRevision != s.revision || s.run.at < s.windowAt ||
+            (s.run.at >= s.windowStop && s.windowStop < total)) {
+            s.windowAt = s.run.at;
+            s.windowBase = s.run.at - std::min(s.run.at, kMargin);
+            s.windowStop = s.run.at + std::min(total - s.run.at, kWindowBytes);
+            s.window = buffer.slice(s.windowBase, s.windowStop + std::min(total - s.windowStop, kMargin));
+            s.windowRevision = s.revision;
+            spend(steps, 1 + s.window.size() / 64);
+            if (steps == 0) break;  // the window is there for the next call
+        }
+        Machine machine(*s.program, s.window, s.windowBase, total, steps);
+        if (machine.feed(s.run, s.windowStop)) return true;
     }
     return false;
 }
@@ -702,7 +736,7 @@ const std::optional<TextMatch>& TextScan::match() const { return state_->run.fou
 
 // ---- Find and replace on an editor ----------------------------------------------------------------------------------
 
-void TextFinder::find(const TextPattern& pattern, const TextEditor& editor, bool backwards) {
+void TextFinder::find(const TextPattern& pattern, const TextEditor& editor, bool backwards, std::uint64_t steps) {
     pattern_ = pattern;
     const TextCaret& caret = editor.caret();
     mode_ = backwards ? Mode::Previous : Mode::Next;
@@ -712,21 +746,22 @@ void TextFinder::find(const TextPattern& pattern, const TextEditor& editor, bool
     wrapped_ = false;
     last_.reset();
     before_.reset();
-    start();
+    start(steps);
 }
 
-void TextFinder::replace_all(const TextPattern& pattern, std::string replacement) {
+void TextFinder::replace_all(const TextPattern& pattern, std::string replacement, std::uint64_t steps) {
     pattern_ = pattern;
     replacement_ = std::move(replacement);
     mode_ = Mode::ReplaceAll;
     matches_.clear();
     scan_.emplace(*pattern_, 0);
-    start();
+    start(steps);
 }
 
-void TextFinder::start() {
+void TextFinder::start(std::uint64_t steps) {
     state_ = TextFind::Busy;
-    left_ = TextSearchBudget::kSteps;
+    left_ = budget_ = steps;
+    pass_ = wasted_ = 0;
     replaced_ = 0;
     revision_ = 0;
 }
@@ -751,7 +786,9 @@ TextFind TextFinder::step(TextEditor& editor, std::uint64_t slice) {
         matches_.clear();
         last_.reset();
         before_.reset();
-        scan_.emplace(*pattern_, mode_ == Mode::Next && !wrapped_ ? std::min(anchor_, buffer.size()) : 0);
+        wasted_ += pass_;
+        pass_ = 0;
+        scan_->restart(mode_ == Mode::Next && !wrapped_ ? std::min(anchor_, buffer.size()) : 0);
     }
     revision_ = buffer.revision();
     std::uint64_t steps = std::min(slice, left_);
@@ -762,7 +799,7 @@ TextFind TextFinder::step(TextEditor& editor, std::uint64_t slice) {
         if (mode_ == Mode::Next) {
             // An empty match where the caret already is would never move on.
             if (m && m->begin == m->end && m->begin == emptyAt_ && !wrapped_ && m->begin < buffer.size()) {
-                scan_.emplace(*pattern_, past(buffer, *m));
+                scan_->restart(past(buffer, *m));
                 continue;
             }
             if (m) {
@@ -771,10 +808,11 @@ TextFind TextFinder::step(TextEditor& editor, std::uint64_t slice) {
             }
             if (wrapped_) return finish(TextFind::NotFound);
             wrapped_ = true;
-            scan_.emplace(*pattern_, 0);
+            scan_->restart(0);
             continue;
         }
-        if (m) {
+        // Past the caret with a match behind it, "previous" has its answer.
+        if (m && !(mode_ == Mode::Previous && m->begin >= anchor_ && before_)) {
             if (mode_ == Mode::Previous) {
                 if (m->begin < anchor_) before_ = m;
                 last_ = m;
@@ -784,7 +822,7 @@ TextFind TextFinder::step(TextEditor& editor, std::uint64_t slice) {
             }
             const std::size_t next = past(buffer, *m);
             if (next <= buffer.size()) {
-                scan_.emplace(*pattern_, next);
+                scan_->restart(next);
                 continue;
             }
         }
@@ -799,6 +837,8 @@ TextFind TextFinder::step(TextEditor& editor, std::uint64_t slice) {
         std::vector<TextEdit> edits;
         edits.reserve(matches_.size());
         std::size_t total = 0;
+        // What the pattern matched is only read when the replacement may ask for it.
+        const bool reads = replacement_.find('$') != std::string::npos;
         for (const TextMatch& found : matches_) {
             // The groups are places of the whole text: read the piece the match covers and count from its start.
             TextMatch local = found;
@@ -806,7 +846,7 @@ TextFind TextFinder::step(TextEditor& editor, std::uint64_t slice) {
             local.end -= found.begin;
             for (auto& [a, b] : local.groups)
                 if (b > a) a -= found.begin, b -= found.begin;
-            const std::string piece = buffer.slice(found.begin, found.end);
+            const std::string piece = reads ? buffer.slice(found.begin, found.end) : std::string();
             edits.push_back({found.begin, found.end, pattern_->expand(piece, local, replacement_)});
             total += edits.back().text.size();
             if (total > TextBuffer::kMaxBytes) return finish(TextFind::TooMany);
@@ -816,8 +856,10 @@ TextFind TextFinder::step(TextEditor& editor, std::uint64_t slice) {
         replaced_ = count;
         return finish(TextFind::Replaced);
     }
-    left_ -= std::min(left_, given - steps);
-    if (left_ == 0) return finish(TextFind::OutOfSteps);
+    spend(left_, given - steps);
+    pass_ += given - steps;
+    // Most of the steps lost to changes: it is not the pattern that is to blame.
+    if (left_ == 0) return finish(wasted_ > budget_ / 2 ? TextFind::Changed : TextFind::OutOfSteps);
     return state_;
 }
 
