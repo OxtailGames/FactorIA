@@ -378,8 +378,8 @@ its popups draw above. ImGui's DockSpace is not used.
   something that shows in it can have changed; otherwise the renderer's target keeps its picture
   (`Engine::keep_picture`). Code that changes the world past `World::revision()` has to do it from an input, a command,
   a job, a panel's timed wake or something that animates, which all draw.
-- **Other windows of the system** would attach in `Shell`: the dock offers no "own window" action while its host gives
-  it none.
+- **Other windows of the system.** The editor opens none: the dock lives in the main window. `Shell` is the dock's
+  only host, so that is where a panel in a window of its own would be attached.
 - **Dragging between the two.** `panel_payload` and `drag_from_payload` translate what is dragged
   ([TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop"). The editor's toolkit parts neither drag nor take drops, so
   its host passes nothing on yet: the first one that does has to.
