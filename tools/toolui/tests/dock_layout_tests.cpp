@@ -579,8 +579,49 @@ TEST_CASE("dock windows: random changes across windows lose no panel and leave n
         } else if (pick(2) == 0) {
             layout.maximize(one.panel, one.file);
         } else {
-            layout.restore();
+            layout.restore(some);
         }
         check_invariants(layout, registry, window(int(400 + pick(1500)), int(300 + pick(900))));
     }
+}
+
+TEST_CASE("dock layout: each window has its own panel alone, and only what happens in it takes it away") {
+    const PanelRegistry registry = dock_test::panels();
+    DockLayout layout = DockLayout::standard(registry);
+    for (const char* panel : {"console", "profiler", "ai"}) REQUIRE(layout.open(registry, panel));
+    const std::uint32_t other = layout.float_panel(registry, "ai", "", {});
+    REQUIRE(other != 0);
+    REQUIRE(layout.move(registry, "profiler", "", {layout.group_of("ai")->id, DockZone::Into}));
+
+    REQUIRE(layout.maximize("console"));
+    REQUIRE(layout.activate("ai"));  // a click on a tab of the other window
+    CHECK(layout.maximized().has_value());
+    REQUIRE(layout.maximize("ai"));
+    REQUIRE(layout.maximized().has_value());
+    CHECK(layout.maximized()->panel == "console");
+    CHECK(layout.maximized(other)->panel == "ai");
+    check_invariants(layout, registry, window(1000, 700));
+
+    REQUIRE(layout.activate("hierarchy"));  // the main one gives its own up, the other keeps its
+    CHECK_FALSE(layout.maximized());
+    REQUIRE(layout.maximized(other).has_value());
+    REQUIRE(layout.maximize("console"));
+    REQUIRE(layout.activate("profiler"));
+    CHECK_FALSE(layout.maximized(other));
+    CHECK(layout.maximized().has_value());
+
+    // Closing, moving or restoring in one window leaves the other's.
+    REQUIRE(layout.maximize("profiler"));
+    layout.restore(other);
+    CHECK(layout.maximized().has_value());
+    REQUIRE(layout.maximize("profiler"));
+    CHECK(layout.close(registry, "profiler") == DockClose::Closed);
+    CHECK_FALSE(layout.maximized(other));
+    CHECK(layout.maximized().has_value());
+    REQUIRE(layout.maximize("ai"));
+    REQUIRE(layout.close(registry, "console") == DockClose::Closed);
+    CHECK(layout.maximized(other).has_value());
+    REQUIRE(layout.join(registry, "ai"));
+    CHECK_FALSE(layout.maximized());
+    CHECK_FALSE(layout.maximized(other));
 }

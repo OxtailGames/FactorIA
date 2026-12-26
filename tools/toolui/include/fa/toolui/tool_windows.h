@@ -56,7 +56,7 @@ struct ToolPane {
     bool build = false;         // due: describe it again
     bool draw = false;          // due: paint it again
     bool missed = false;        // the last draw had no surface to go to
-    std::uint64_t stamp = 0;    // of the tree it shows
+    std::uint64_t stamp = 0;    // of what it shows
 };
 
 // The ToolEvent of a window as the event a Ui takes; none for what is not input (close, changed).
@@ -88,7 +88,8 @@ public:
     // changed. invalidate() does it for every window.
     Ui* ui_showing(std::string_view panel, std::string_view file = {});
     void invalidate();
-    // Brings a panel to the front, and its window with it (a quit that finds unsaved work, a search).
+    // Brings a panel to the front, and its window with it (a quit that finds unsaved work, a search). May be called from
+    // a build or a hook: the windows are then opened, closed and raised once none of them is being walked.
     bool reveal(std::string_view panel, std::string_view file = {});
 
     void set_above_main(bool above);
@@ -125,9 +126,11 @@ private:
     std::vector<std::unique_ptr<ToolPane>> panes_;
     std::vector<std::uint8_t> icon_;
     int iconWidth_ = 0, iconHeight_ = 0;
-    std::uint64_t revision_ = 0, strings_generation_ = 0, mainStamp_ = 0;
+    std::uint64_t serial_ = 0, strings_generation_ = 0, mainStamp_ = 0;
     std::optional<std::uint32_t> visiting_;  // the window a drag of another is over
     std::uint32_t source_ = 0;               // whose drag that is
+    std::optional<PanelTab> revealed_;       // whose window the next sync raises
+    int walking_ = 0;                        // the panes are being walked: a sync asked for now waits
     bool aboveMain_ = false;
     bool started_ = false;  // the windows of a loaded layout do not take the keyboard
 };

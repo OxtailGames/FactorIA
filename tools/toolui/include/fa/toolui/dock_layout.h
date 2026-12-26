@@ -187,10 +187,10 @@ public:
     void replace(const PanelRegistry& panels, DockLayout next);
     void reset(const PanelRegistry& panels) { replace(panels, standard(panels)); }
 
-    // One panel alone over the whole dock and back. Not saved.
+    // One panel alone over its window and back: each window has its own. Not saved.
     bool maximize(std::string_view panel, std::string_view file = {});
-    void restore();
-    const std::optional<PanelTab>& maximized() const { return maximized_; }
+    void restore(std::uint32_t window = 0);
+    std::optional<PanelTab> maximized(std::uint32_t window = 0) const;
 
     // Another number after every change that a file would keep, so a store sees that there is something to write.
     std::uint64_t revision() const { return revision_; }
@@ -209,10 +209,11 @@ private:
     void tidy();  // empty groups go, a split of one becomes it, splits of one direction are one
 
     void number_windows();
+    void not_maximized(std::string_view panel, std::string_view file);  // it is leaving its place
 
     std::vector<DockWindow> windows_;
     std::uint32_t nextWindow_ = 1;
-    std::optional<PanelTab> maximized_;
+    std::vector<PanelTab> maximized_;  // at most one of each window
     std::uint32_t nextId_ = 1;
     std::uint64_t stamp_ = 0;
     std::uint64_t revision_ = 1;

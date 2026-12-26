@@ -36,6 +36,22 @@ std::uint64_t tree_stamp(const DockNode& node, std::uint64_t h = 146959810393466
     return mix(h, node.children.size());
 }
 
+// What a window shows: its tree, and the panel that is alone over it.
+std::uint64_t window_stamp(const DockLayout& layout, const DockWindow& window) {
+    std::uint64_t h = tree_stamp(window.root);
+    if (const auto alone = layout.maximized(window.id)) h = mix_text(mix_text(h, alone->panel), alone->file);
+    return h;
+}
+
+// While one lives, ToolWindows opens and closes no window.
+struct Walk {
+    explicit Walk(int& count) : walking(++count) {}
+    ~Walk() { --walking; }
+    Walk(const Walk&) = delete;
+    Walk& operator=(const Walk&) = delete;
+    int& walking;
+};
+
 const PanelTab* first_front(const DockNode& node) {
     if (node.kind == DockNode::Kind::Group)
         return node.tabs.empty() ? nullptr
@@ -137,9 +153,9 @@ ToolWindows::ToolWindows(DockLayout& layout, const PanelRegistry& panels, const 
     : layout_(layout), panels_(panels), strings_(strings), main_(main), system_(std::move(system)),
       hooks_(std::move(hooks)) {
     if (!system_) layout_.fold_windows(panels_);
-    revision_ = layout_.revision();
+    serial_ = layout_.serial();
     strings_generation_ = strings_.generation();
-    mainStamp_ = tree_stamp(layout_.root());
+    mainStamp_ = window_stamp(layout_, layout_.windows().front());
 }
 
 ToolWindows::~ToolWindows() = default;
@@ -196,7 +212,7 @@ bool ToolWindows::open_pane(const DockWindow& window) {
     out->title = desc.title;
     out->placed = window;
     out->placed.root = {};
-    out->stamp = tree_stamp(window.root);
+    out->stamp = window_stamp(layout_, window);
     out->ui = std::make_unique<Ui>("tool" + std::to_string(id), strings_);
     out->ui->set_wake([] { app_wake("toolwindow"); });
     out->ui->set_clipboard(&system_clipboard());
@@ -208,6 +224,8 @@ bool ToolWindows::open_pane(const DockWindow& window) {
 }
 
 void ToolWindows::sync() {
+    if (walking_ > 0) return;  // whoever walks syncs after, or the next turn does
+    const Walk walk(walking_);
     if (!system_) {
         if (layout_.windows().size() > 1) layout_.fold_windows(panels_);
     } else {
@@ -233,18 +251,26 @@ void ToolWindows::sync() {
         }
         started_ = true;
     }
-    if (layout_.revision() == revision_ && strings_.generation() == strings_generation_) return;
+    if (revealed_) {
+        const std::uint32_t window = layout_.window_of(revealed_->panel, revealed_->file);
+        if (ToolPane* there = pane(window))
+            there->window->raise();
+        else if (system_)
+            system_->raise_main();
+        revealed_.reset();
+    }
+    if (layout_.serial() == serial_ && strings_.generation() == strings_generation_) return;
     const bool words = strings_.generation() != strings_generation_;
-    revision_ = layout_.revision();
+    serial_ = layout_.serial();
     strings_generation_ = strings_.generation();
-    if (const std::uint64_t now = tree_stamp(layout_.root()); now != mainStamp_) {
+    if (const std::uint64_t now = window_stamp(layout_, layout_.windows().front()); now != mainStamp_) {
         mainStamp_ = now;
         main_.invalidate();
     }
     for (const std::unique_ptr<ToolPane>& p : panes_) {
         const DockWindow* window = layout_.window(p->id);
         if (!window) continue;
-        if (const std::uint64_t now = tree_stamp(window->root); now != p->stamp) {
+        if (const std::uint64_t now = window_stamp(layout_, *window); now != p->stamp) {
             p->stamp = now;
             p->ui->invalidate();
         }
@@ -356,6 +382,7 @@ InputResult ToolWindows::feed_main(const InputEvent& event) {
 void ToolWindows::pump(double now) {
     sync();
     std::vector<std::uint32_t> closing;
+    std::optional<Walk> walk(walking_);
     for (const std::unique_ptr<ToolPane>& p : panes_) {
         const std::vector<ToolEvent> events = p->window->take_events();
         for (const ToolEvent& event : events) {
@@ -377,6 +404,7 @@ void ToolWindows::pump(double now) {
         }
         if (!events.empty()) text_input(*p);
     }
+    walk.reset();
     for (const std::uint32_t id : closing) {
         const std::vector<PanelTab> refused = layout_.close_window(panels_, id);
         if (refused.empty()) continue;
@@ -397,14 +425,11 @@ bool ToolWindows::float_out(std::string_view panel, std::string_view file, std::
 }
 
 bool ToolWindows::reveal(std::string_view panel, std::string_view file) {
-    const std::string id(panel), name(file);
-    if (!layout_.activate(id, name)) return false;
+    PanelTab asked{std::string(panel), std::string(file), {}, 0};
+    if (!layout_.activate(asked.panel, asked.file)) return false;
+    revealed_ = std::move(asked);
     sync();
-    const std::uint32_t window = layout_.window_of(id, name);
-    if (ToolPane* there = pane(window))
-        there->window->raise();
-    else if (system_)
-        system_->raise_main();
+    if (revealed_) main_.invalidate();  // asked for while walking: the loop comes round to sync
     return true;
 }
 
@@ -450,7 +475,8 @@ void ToolWindows::request_frames(double now, FrameRequest& request) {
 
 std::vector<ToolPane*> ToolWindows::build_due(double now, const Theme& theme) {
     sync();  // what the app's own build changed
-    std::vector<ToolPane*> out;
+    std::vector<std::uint32_t> built;
+    std::optional<Walk> walk(walking_);
     for (const std::unique_ptr<ToolPane>& p : panes_) {
         const ToolWindowState state = p->window->state();
         if (!can_show(state)) continue;
@@ -470,10 +496,15 @@ std::vector<ToolPane*> ToolWindows::build_due(double now, const Theme& theme) {
         }
         p->draw = false;
         p->missed = false;
-        out.push_back(p.get());
+        built.push_back(p->id);
     }
-    // A build changed the layout: the next turn syncs (not this one, `out` points into the panes).
-    if (layout_.revision() != revision_) app_wake("toolwindow");
+    walk.reset();
+    if (revealed_) sync();  // a build asked for a window: now, and what it closed is not painted
+    std::vector<ToolPane*> out;
+    for (const std::uint32_t id : built)
+        if (ToolPane* there = pane(id)) out.push_back(there);
+    // A build changed the layout: the next turn syncs.
+    if (layout_.serial() != serial_) app_wake("toolwindow");
     return out;
 }
 

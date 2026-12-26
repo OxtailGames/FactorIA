@@ -56,7 +56,8 @@ panel is, so a scroll, a selection or an open section moves with it.
 - **Drag a tab**: a thin frame shows where it would stand. In the middle of a group or on its tabs it joins it (on the
   tabs, at that place); near a side of a group it splits it; at the left, right or bottom edge of the dock it takes the
   whole side. Escape leaves it where it was. A panel shown alone goes back among the others as soon as its tab is taken.
-- **Twice on a tab**: that panel alone over the whole dock, and back. It is not saved.
+- **Twice on a tab**: that panel alone over the whole dock of its window, and back. Each window has its own, and only
+  what happens in that window takes it away. It is not saved.
 - **Close**: the X of the tab, the middle button or Delete. The centre's own panel has none. If the keyboard was in
   what closed (a press on a tab takes it there), it goes to the panel now in front of that group or of one beside it.
 - **Splitters**: dragged, or moved with the arrows, Home and End; twice on one, the two beside it go back to the sizes

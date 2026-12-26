@@ -118,7 +118,9 @@ inline DockShown check_invariants(const DockLayout& layout, const PanelRegistry&
     Tabs known;
     for (const PanelTab* tab : layout.tabs())
         if (registry.find(tab->panel)) known.insert({tab->panel, tab->file});
-    if (!layout.maximized()) CHECK(seen == known);
+    bool alone = false;
+    for (const DockWindow& window : layout.windows()) alone = alone || layout.maximized(window.id).has_value();
+    if (!alone) CHECK(seen == known);
     int centres = 0;
     const auto count = [&](auto&& self, const DockNode& n) -> void {
         if (n.kind == DockNode::Kind::Group) {

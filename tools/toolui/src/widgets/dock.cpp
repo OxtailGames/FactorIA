@@ -63,8 +63,7 @@ std::string body_key(std::string_view panel, std::string_view file) {
 
 // A panel of this window is alone over it.
 bool alone_here(const DockLayout& layout, std::uint32_t window) {
-    const auto& alone = layout.maximized();
-    return alone && layout.window_of(alone->panel, alone->file) == window;
+    return layout.maximized(window).has_value();
 }
 
 // The panel `step` places from this one in its group, round both ends; only the ones the registry knows.
@@ -558,8 +557,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
                 data.label = title_of(ui, props, *def, open);
                 data.icon = def->icon;
                 ui.start_drag(ids.tab, std::move(data));
-                if (layout.maximized()) {  // the places it can go to are those of the whole layout
-                    layout.restore();
+                if (alone_here(layout, props.window)) {  // the places it can go to are those of the whole window
+                    layout.restore(props.window);
                     ui.invalidate();
                 }
             }
@@ -873,7 +872,7 @@ Json dock_registry(const DockLayout& layout, const PanelRegistry& panels, const 
                     tab->panel, tab->file);
             if (!tab->file.empty()) one["file"] = tab->file;
             actions.push_back("activate");
-            const auto& alone = layout.maximized();
+            const auto alone = layout.maximized(layout.window_of(tab->panel, tab->file));
             actions.push_back(alone && alone->is(tab->panel, tab->file) ? "restore" : "maximize");
             if (!def.permanent) actions.push_back("close");
         }
@@ -913,8 +912,14 @@ Result<void> dock_press(DockLayout& layout, const PanelRegistry& panels, std::st
     if (action != "close" && action != "activate" && action != "maximize" && action != "restore")
         return Error{"a panel has no action '" + std::string(action) + "'",
                      "The actions are open, close, activate, maximize and restore."};
-    if (action == "restore") {
-        layout.restore();
+    if (action == "restore") {  // the window of the panel; every window when it is not open
+        if (layout.contains(panel, file)) {
+            layout.restore(layout.window_of(panel, file));
+        } else {
+            std::vector<std::uint32_t> windows;
+            for (const DockWindow& window : layout.windows()) windows.push_back(window.id);
+            for (const std::uint32_t window : windows) layout.restore(window);
+        }
         return {};
     }
     if (!layout.contains(panel, file)) return Error{"the panel '" + name + "' is not open", "Use \"open\" first."};

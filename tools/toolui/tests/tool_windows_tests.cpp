@@ -1,6 +1,7 @@
 // The windows of a layout beside the app's own, over a system that only remembers what it was told: opening and closing
 // them, a tab dragged out and back, the keys that are the whole program's and when each asks to be drawn. No GPU.
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -101,6 +102,7 @@ struct App {
     std::string typed;
     int saves = 0, frames = 0;
     double now = 0.0;
+    std::function<void(std::uint32_t)> more;  // run once, by the next build of any window
 
     explicit App(bool windows = true) {
         desktop.main.rect = {100, 100, 1200, 800};
@@ -136,6 +138,7 @@ struct App {
         };
         const DockResult said = dock(ui, "dock", layout, panels, props);
         if (said.floatAsked) tools->float_out(said.floatAsked->panel, said.floatAsked->file, window);
+        if (more && window != 0) std::exchange(more, {})(window);
     }
 
     // One turn of the loop: the events, what needs a frame, the main window and the others.
@@ -478,6 +481,78 @@ TEST_CASE("tool windows: a window kept on a monitor that is gone opens where it 
     CHECK(at.x + at.width <= 2560);
     CHECK(at.y >= 0);
     CHECK(at.y + at.height <= 1440);
+}
+
+TEST_CASE("tool windows: the panel alone over one window stays so whatever happens in the others") {
+    App app;
+    REQUIRE(app.layout.open(app.panels, "console"));
+    REQUIRE(app.tools->float_out("console", "", 0));
+    app.settle();
+    const std::uint32_t other = app.layout.window_of("console");
+    REQUIRE(app.layout.open(app.panels, "profiler"));
+    const std::uint32_t group = app.layout.group_of("console")->id;
+    REQUIRE(app.layout.move(app.panels, "profiler", "", {group, DockZone::Into}));
+
+    REQUIRE(app.layout.maximize("hierarchy"));
+    app.settle();
+    CHECK(app.main.find("test/dock/panel/viewport") == nullptr);
+    REQUIRE(app.layout.activate("console"));
+    app.settle();
+    CHECK(app.main.find("test/dock/panel/viewport") == nullptr);
+    CHECK(app.layout.maximized().has_value());
+
+    REQUIRE(app.layout.maximize("console"));
+    app.settle();
+    CHECK(app.ui_of("console").find(app.prefix("console") + "dock/tab/profiler") == nullptr);
+    CHECK(app.main.find("test/dock/panel/viewport") == nullptr);
+    app.layout.restore();
+    app.settle();
+    CHECK(app.main.find("test/dock/panel/viewport") != nullptr);
+    CHECK(app.layout.maximized(other).has_value());
+    CHECK(app.ui_of("console").find(app.prefix("console") + "dock/tab/profiler") == nullptr);
+    REQUIRE(app.layout.activate("profiler"));
+    app.settle();
+    CHECK_FALSE(app.layout.maximized(other));
+    CHECK(app.ui_of("console").find(app.prefix("console") + "dock/tab/console") != nullptr);
+}
+
+TEST_CASE("tool windows: a build that opens or closes windows and reveals a panel does it once none is walked") {
+    App app;
+    REQUIRE(app.layout.open(app.panels, "console"));
+    REQUIRE(app.tools->float_out("console", "", 0));
+    app.settle();
+
+    // A button of a floating panel that opens another window and shows it.
+    bool done = false;
+    app.more = [&](std::uint32_t window) {
+        REQUIRE(app.layout.open(app.panels, "profiler"));
+        REQUIRE(app.tools->float_out("profiler", "", window));
+        CHECK(app.tools->reveal("profiler"));
+        CHECK(app.tools->panes().size() == 1);
+        done = true;
+    };
+    app.ui_of("console").invalidate();
+    app.settle();
+    REQUIRE(done);
+    REQUIRE(app.tools->panes().size() == 2);
+    CHECK(app.window_of("profiler").raised == 1);
+
+    // A button of a floating panel that joins itself to the main window and shows itself: the window that is being
+    // built goes only after its build.
+    done = false;
+    app.more = [&](std::uint32_t window) {
+        const std::string panel = window == app.layout.window_of("console") ? "console" : "profiler";
+        REQUIRE(app.layout.join(app.panels, panel));
+        CHECK(app.tools->reveal(panel));
+        CHECK(app.tools->pane(window) != nullptr);
+        done = true;
+    };
+    app.ui_of("console").invalidate();
+    app.settle();
+    REQUIRE(done);
+    CHECK(app.layout.window_of("console") == 0);
+    CHECK(app.tools->panes().size() == 1);
+    CHECK(app.desktop.mainRaised == 1);
 }
 
 TEST_CASE("tool windows: the events of a window of the system as the events of a Ui") {
