@@ -566,7 +566,10 @@ public:
     }
 
     // The frame's command buffer presents and holds the drawable since its pass ended (sokol_gfx).
-    void present(bool) override { drawable_ = nil; }
+    bool present(bool) override {
+        drawable_ = nil;
+        return true;  // the display link paces the loop
+    }
 
     std::size_t surface_bytes() const override {
         return drawableBytes_ * static_cast<std::size_t>(layer_.maximumDrawableCount) +

@@ -217,8 +217,6 @@ struct Demo {
             painter->draw(swapchain, shown);
             Renderer::end_window_pass();
             ++mainFrames;
-        } else {
-            app_keep_window_picture();
         }
         std::string error;
         if (!others->draw(*windows, now, theme, draws, &error)) return stop(1, "draw: " + error);

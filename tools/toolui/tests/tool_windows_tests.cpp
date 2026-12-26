@@ -53,7 +53,7 @@ struct FakeWindow : ToolWindow {
     ToolWindowState state() const override { return now; }
     std::vector<ToolEvent> take_events() override { return std::exchange(events, {}); }
     bool acquire(GfxSwapchain&) override { return false; }
-    void present(bool) override {}
+    bool present(bool wait) override { return wait; }
     std::size_t surface_bytes() const override { return 0; }
     void set_title(std::string_view text) override { title = text; }
     void set_rect(const DesktopRect& rect) override { moved = now.rect = rect; }

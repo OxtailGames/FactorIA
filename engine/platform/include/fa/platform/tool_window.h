@@ -97,8 +97,10 @@ public:
     // minimized, no size, or the system gives no image now); draw nothing and do not present.
     virtual bool acquire(GfxSwapchain& out) = 0;
     // After the frame's commit, for an acquired surface. `wait`: this present paces the loop (waits for the display);
-    // only when the app's window presents nothing this frame. Ignored where the loop is paced otherwise (macOS).
-    virtual void present(bool wait) = 0;
+    // only when the app's window presents nothing this frame. True when the loop needs no other wait this frame: it
+    // waited, or it is paced otherwise (macOS, where `wait` is ignored). False too for a window the system shows
+    // nothing of, whose present returns at once.
+    virtual bool present(bool wait) = 0;
     // Bytes of graphics memory the surface takes now (its images and depth buffer).
     virtual std::size_t surface_bytes() const = 0;
 

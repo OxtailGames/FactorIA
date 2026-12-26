@@ -42,8 +42,9 @@ app's loop:
 - every event of its own window goes to `windows->feed_main(event)`, which calls `main.feed()` itself;
 - the callback that answers what the loop must do (`needs_frame`) calls `windows->pump(now)` and then
   `windows->request_frames(now, request)`, which adds to what the app asks for;
-- the frame paints its own window, or leaves it as it was, then `painter.draw(*windows, now, theme, mainDrew)`, then
-  `Renderer::commit_context()`, then `painter.present(mainDrew)`.
+- every frame paints its own window, or leaves it alone, then `painter.draw(*windows, now, theme, mainDrew)`, then
+  `Renderer::commit_context()`, then `painter.present(mainDrew)`. The host calls all three also when nothing is due:
+  `present(false)` keeps the main window's picture and, on Windows, waits for the display when no window did.
 
 `tools/toolui/tests/programs/tool_windows.cpp` is a whole host in one file.
 

@@ -102,6 +102,7 @@ struct AppState {
     bool presenterRefusalLogged = false;  // app_gfx_environment() while a device has the window: said once
     bool vsyncRefusalLogged = false;      // app_set_vsync() while a device has the window: said once
     bool keepPicture = false;             // app_keep_window_picture(), for the frame that runs
+    bool keepPaced = false;               // and whether it said something else waited for the display
 };
 AppState g;
 
@@ -292,14 +293,18 @@ void run_frame(double dt) {
     // (valid()).
     if (d3d11::Presenter* live = d3d11::window_presenter_live()) live->resize(sapp_width(), sapp_height());
 #endif
-    g.keepPicture = false;
+    g.keepPicture = g.keepPaced = false;
     if (g.desc.frame) g.desc.frame(dt);
 #if defined(FA_D3D11_PRESENTER)
     // Asked again: the frame may have made it (its first app_gfx_environment()) or released it (a D3D12 or Vulkan
     // renderer claimed the window).
-    if (d3d11::Presenter* presenter = d3d11::window_presenter(); presenter && !g.keepPicture) {
-        const int interval = g.vsync ? std::max(1, sapp_query_desc().swap_interval) : 0;
-        presenter->present(interval, d3d11::in_modal_move_size_loop());
+    if (d3d11::Presenter* presenter = d3d11::window_presenter()) {
+        if (!g.keepPicture) {
+            const int interval = g.vsync ? std::max(1, sapp_query_desc().swap_interval) : 0;
+            presenter->present(interval, d3d11::in_modal_move_size_loop());
+        } else if (!g.keepPaced && g.vsync && !d3d11::in_modal_move_size_loop()) {
+            presenter->wait_for_vblank();
+        }
     }
 #endif
 }
@@ -819,7 +824,10 @@ bool app_read_window_back_buffer(int width, int height, std::uint8_t* rgba) {
 int app_framebuffer_width() { return sapp_isvalid() ? sapp_width() : g.fbW; }
 int app_framebuffer_height() { return sapp_isvalid() ? sapp_height() : g.fbH; }
 float app_dpi_scale() { return sapp_isvalid() ? sapp_dpi_scale() : 1.0f; }
-void app_keep_window_picture() { g.keepPicture = true; }
+void app_keep_window_picture(bool paced) {
+    g.keepPicture = true;
+    g.keepPaced = paced;
+}
 void app_request_quit() {
 #if defined(__ANDROID__)
     // sokol_app never reads a quit request on Android: finish the activity instead (once; the call only posts to

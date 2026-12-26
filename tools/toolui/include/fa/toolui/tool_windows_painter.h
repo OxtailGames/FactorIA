@@ -33,8 +33,10 @@ public:
     // its own window this frame, so the atlases had their begin_frame(). False with `error` when the device refused
     // something; the other windows are still drawn.
     bool draw(ToolWindows& windows, double now, const Theme& theme, bool mainDrew, std::string* error = nullptr);
-    // After the commit: puts the pictures on screen. Only one presentation waits for the display in a frame: the app's
-    // own when it drew, else the first of these. Returns how many windows were presented.
+    // After the commit, every frame, also when draw() had nothing to paint: puts the pictures on screen. Only one
+    // presentation waits for the display in a frame: the app's own when it drew, else the first of these that can.
+    // When the app's window did not draw it is told to keep its picture (app_keep_window_picture), and the platform
+    // waits for the display itself if none of these did. Returns how many windows were presented.
     int present(bool mainDrew);
     // Frees what the device holds (the context is going, or was lost). draw() makes it again.
     void release();

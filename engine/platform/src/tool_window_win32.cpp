@@ -233,8 +233,9 @@ public:
         return true;
     }
 
-    void present(bool wait) override {
-        if (swapchain_) swapchain_->Present(wait ? 1u : 0u, 0);
+    bool present(bool wait) override {
+        // S_OK and nothing else: DXGI_STATUS_OCCLUDED returns at once.
+        return swapchain_ && swapchain_->Present(wait ? 1u : 0u, 0) == S_OK && wait;
     }
 
     std::size_t surface_bytes() const override {

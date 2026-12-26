@@ -98,14 +98,11 @@ bool ToolWindowsPainter::draw(ToolWindows& windows, double now, const Theme& the
 }
 
 int ToolWindowsPainter::present(bool mainDrew) {
-    bool wait = !mainDrew;
-    for (ToolWindow* window : drawn_) {
-        window->present(wait);
-        wait = false;
-    }
+    bool waited = mainDrew;
+    for (ToolWindow* window : drawn_) waited = window->present(!waited) || waited;
     const int out = int(drawn_.size());
     // The app's own window shows what it showed: without a pass of its own its new surface would be shown empty.
-    if (!mainDrew && out > 0) app_keep_window_picture();
+    if (!mainDrew) app_keep_window_picture(waited);
     drawn_.clear();
     return out;
 }
