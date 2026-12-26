@@ -1,0 +1,178 @@
+// The world-space grid of lights (M125, engine/render/src/light_grid.h, docs/design/ARCHITECTURE_LIGHT_GRID.md): the lights
+// that reach a point, and one of them chosen at random with a known probability. rt_light_grid.msli is the Metal twin and
+// light_grid.cpp the C++ one: change the three together. The caller declares the four buffers and passes them in.
+#ifndef FA_RT_LIGHT_GRID_HLSLI
+#define FA_RT_LIGHT_GRID_HLSLI
+
+#define RT_LIGHT_GRID_LEVELS 15
+#define RT_LIGHT_GRID_FOUND 16  // one cell per level and the list of the lights larger than any cell
+
+// BEGIN RtGridLight
+struct RtGridLight {
+    float4 posRange;
+    float4 colorType;
+    float4 dirCos;
+    float4 axisU;
+    float4 axisV;
+    float cosInner;
+    float extent;
+    float shape;
+    float power;
+    uint id;
+    uint flags;
+    uint first;
+    uint count;
+};
+// END RtGridLight
+
+// BEGIN RtGridTriangle
+struct RtGridTriangle {
+    float4 v0Area;
+    float4 e1Cdf;
+    float4 e2;
+};
+// END RtGridTriangle
+
+// BEGIN RtGridCell
+struct RtGridCell {
+    int x;
+    int y;
+    int z;
+    uint level;
+    uint first;
+    uint count;
+    uint total;
+    float weight;
+};
+// END RtGridCell
+
+// BEGIN RtGridEntry
+struct RtGridEntry {
+    uint light;
+    float cdf;
+};
+// END RtGridEntry
+
+// BEGIN RtGridParams
+struct RtGridParams {
+    float4 anchor;
+    uint levelMask;
+    uint tableMask;
+    uint maxProbe;
+    uint directionalCount;
+    uint globalFirst;
+    uint globalCount;
+    uint globalTotal;
+    float globalWeight;
+    uint lightCount;
+    uint triangleCount;
+    uint pad0;
+    uint pad1;
+};
+// END RtGridParams
+
+// A cell that holds the point: its list is entries [first, first + count), every light of it [first, first + total).
+struct RtGridFound {
+    uint first;
+    uint count;
+    uint total;
+    float weight;
+};
+
+struct RtGridPick {
+    int light;  // -1: no light reaches the point (the directional ones are apart: lights [0, directionalCount))
+    float pdf;
+};
+
+uint rt_light_grid_hash(int x, int y, int z, uint level) {
+    uint h = asuint(x) * 73856093u ^ asuint(y) * 19349663u ^ asuint(z) * 83492791u ^ level * 2654435761u;
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    return h;
+}
+
+// The lookup: the cells that hold `p`, each with its list, the lights that contribute most to it first. Returns how many.
+uint rt_light_grid_cells(RtGridParams params, StructuredBuffer<RtGridCell> table, float3 p,
+                         out RtGridFound found[RT_LIGHT_GRID_FOUND]) {
+    for (uint k = 0; k < RT_LIGHT_GRID_FOUND; ++k) {
+        found[k].first = 0;
+        found[k].count = 0;
+        found[k].total = 0;
+        found[k].weight = 0.0;
+    }
+    uint n = 0;
+    // A NaN or infinite point is in no cell (by the bits: a compiler may assume there are none).
+    if (any((asuint(p) & 0x7f800000u) == 0x7f800000u)) return 0;
+    for (uint level = 0; level < RT_LIGHT_GRID_LEVELS; ++level) {
+        if ((params.levelMask & (1u << level)) == 0) continue;
+        const float inv = asfloat((129u - level) << 23);  // 2^(2 - level)
+        const int3 c = int3(clamp(floor((p + params.anchor.xyz) * inv), -1.0e9, 1.0e9));
+        uint s = rt_light_grid_hash(c.x, c.y, c.z, level) & params.tableMask;
+        for (uint i = 0; i < params.maxProbe; ++i, s = (s + 1) & params.tableMask) {
+            const RtGridCell cell = table[s];
+            if (cell.total == 0) break;
+            if (cell.x == c.x && cell.y == c.y && cell.z == c.z && cell.level == level) {
+                found[n].first = cell.first;
+                found[n].count = cell.count;
+                found[n].total = cell.total;
+                found[n].weight = cell.weight;
+                ++n;
+                break;
+            }
+        }
+    }
+    if (params.globalTotal != 0) {
+        found[n].first = params.globalFirst;
+        found[n].count = params.globalCount;
+        found[n].total = params.globalTotal;
+        found[n].weight = params.globalWeight;
+        ++n;
+    }
+    return n;
+}
+
+// One light of the point, chosen by `u` in [0, 1): a cell by its weight, then a light of the cell by its own.
+RtGridPick rt_light_grid_pick(RtGridParams params, StructuredBuffer<RtGridCell> table,
+                              StructuredBuffer<RtGridEntry> entries, float3 p, float u) {
+    RtGridPick result;
+    result.light = -1;
+    result.pdf = 0.0;
+    RtGridFound found[RT_LIGHT_GRID_FOUND];
+    const uint n = rt_light_grid_cells(params, table, p, found);
+    if (n == 0) return result;
+    float best = 0.0;
+    for (uint a = 0; a < n; ++a) best = max(best, found[a].weight);
+    const float least = best * (1.0 / 64.0);
+    float total = 0.0;
+    for (uint b = 0; b < n; ++b) total += max(found[b].weight, least);
+    const float t = u * total;
+    uint chosen = 0;
+    float before = 0.0;
+    float share = 0.0;
+    float sum = 0.0;
+    for (uint c = 0; c < n; ++c) {
+        chosen = c;
+        before = sum;
+        share = max(found[c].weight, least);
+        sum += share;
+        if (t < sum) break;
+    }
+    const float v = clamp((t - before) / share, 0.0, 0.99999994);
+    uint lo = found[chosen].first;
+    uint hi = found[chosen].first + found[chosen].total - 1;
+    while (lo < hi) {
+        const uint mid = lo + (hi - lo) / 2;
+        if (entries[mid].cdf > v)
+            hi = mid;
+        else
+            lo = mid + 1;
+    }
+    float prev = 0.0;
+    if (lo > found[chosen].first) prev = entries[lo - 1].cdf;
+    result.light = int(entries[lo].light);
+    result.pdf = share / total * (entries[lo].cdf - prev);
+    return result;
+}
+
+#endif

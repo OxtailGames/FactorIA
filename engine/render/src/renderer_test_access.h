@@ -28,6 +28,7 @@ struct PreparedMesh;
 struct MeshAsset;
 class RtScene;
 class RtEffects;
+class LightGridScene;
 class RtGiProbes;
 class RtDenoiser;
 class WaterRenderer;
@@ -123,6 +124,8 @@ struct RendererTestAccess {
     static render::ShellsRenderer* shells(Renderer& r);
     // M79-P2a-1: the shaders and images of the ray traced effects (rt_effect.h); null before init.
     static render::RtEffects* rt_effects(Renderer& r);
+    // M125: the grid of lights (light_grid_scene.h); null before init.
+    static render::LightGridScene* light_grid(Renderer& r);
     // M79-P4a: the GI probes updated by rays (rt_gi.h); null before init.
     static render::RtGiProbes* rt_gi(Renderer& r);
     // M79 POLISH-RA: the "the kernel reads the atlas" flag (RtGiParams::grid3[2]) of each dispatch the last frame
@@ -251,6 +254,10 @@ struct RendererTestAccess {
     static bool adopt_mesh(Renderer& r, const std::string& key, render::PreparedMesh& mesh);
     // M108.1: the uploaded mesh `key` (null when not loaded): its parts' morph images (SubMesh::morphTargets / morphMaxDelta).
     static const render::MeshAsset* find_mesh(Renderer& r, const std::string& key);
+    // Loads the texture and gives its average colour (three floats; null before init).
+    static const float* texture_average(Renderer& r, const std::string& path);
+    // The same for a mesh made at run time ("mesh:N"; null when it was not drawn).
+    static const render::MeshAsset* find_procedural(Renderer& r, const std::string& id);
     // M108.1: the bytes of twin data the custom materials hold for their morph variants (a few words each: the twin text is read again at
     // the first morphed draw, never kept).
     static std::size_t material_morph_twin_bytes(Renderer& r);

@@ -76,6 +76,7 @@
 #include "rt_pathtrace.h"
 #include "rt_local_shadows.h"
 #include "rt_scene.h"
+#include "light_grid_scene.h"
 #include "occlusion.h"
 #include "render_scene.h"
 #include "renderer_ssao.h"
@@ -868,6 +869,11 @@ struct Renderer::Impl {
     PathTraceState ptState;
     bool rtWarnedPathTrace = false;  // the one-time message of the kernel
     RtScene rtScene;
+    // The grid of lights in world space (light_grid_scene.h, renderer_light_grid.cpp): what a traced hit asks for its lights.
+    // Filled by the job whose meshes are the ray tracing scene's, from every Light of the world and the meshes that glow.
+    render::LightGridScene lightGrid;
+    void collect_light_grid(World& world, const Frame& fr, const std::vector<MeshItem>& opaque,
+                            const std::vector<MeshItem>& blended);
     bool rtWarnedUnsupported = false;
     // M79-P2a-1 (rt_effect.h): the effects' shaders and images, and the one-time message (a device that traces but cannot run an effect).
     RtEffects rtEffects;

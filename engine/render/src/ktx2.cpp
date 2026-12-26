@@ -214,6 +214,21 @@ Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_
                               "Export the project again.");
         out.levels.push_back(std::move(bytes));
     }
+    // A file with all its mips ends in 1x1; one with a single level may be large, and is read back only if that fits.
+    const std::uint32_t last = ktx.get_levels() - 1;
+    const std::uint64_t lastWidth = std::max<std::uint64_t>(width >> last, 1),
+                        lastHeight = std::max<std::uint64_t>(height >> last, 1);
+    if (check_import_limit(limits, ImportLimit::DecompressedBytes, total + lastWidth * lastHeight * 4, name, "").ok()) {
+        std::vector<std::uint8_t> pixels = out.levels.back();
+        const std::uint32_t count = std::uint32_t(lastWidth * lastHeight);
+        if (target) pixels.resize(std::size_t(count) * 4);
+        if (!target ||
+            ktx.transcode_image_level(last, 0, 0, pixels.data(), count, basist::transcoder_texture_format::cTFRGBA32)) {
+            out.smallest.width = int(lastWidth);
+            out.smallest.height = int(lastHeight);
+            out.smallest.rgba = std::move(pixels);
+        }
+    }
     return out;
 }
 

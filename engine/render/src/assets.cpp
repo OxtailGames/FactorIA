@@ -232,6 +232,9 @@ SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, co
     m.vertexCount = int(v.size());
     m.indexCount = int(idx.size());
     compute_bounds(v, m.bmin, m.bmax);
+    if (accel)
+        m.emitter = std::make_shared<const EmitterGeometry>(
+            make_emitter_geometry(v.data(), sizeof(MeshVertex), v.size(), idx.data(), idx.size()));
     return m;
 }
 
@@ -1481,6 +1484,20 @@ const ProbeBakeAsset* Assets::probe_bake(const std::string& pathIn) {
     return &b;
 }
 
+namespace {
+
+// What the picture glows with on average (light_grid.h), as it is stored: the 1x1 end of the mips of `last`, its smallest level
+// at hand. An empty `last` leaves it white.
+void set_average(TextureAsset& t, Image last, bool srgb) {
+    std::fill(std::begin(t.average), std::end(t.average), 1.0f);
+    if (last.width < 1 || last.height < 1 || last.rgba.size() < std::size_t(last.width) * std::size_t(last.height) * 4)
+        return;
+    const std::vector<Image> chain = mip_chain(std::move(last), srgb);
+    for (std::size_t c = 0; c < 3; ++c) t.average[c] = float(chain.back().rgba[c]) / 255.0f;
+}
+
+}  // namespace
+
 void Assets::upload_texture(TextureAsset& t, const Image& img, bool mips, bool data) {
     // In a linear scene a colour image is made as sRGB (upload_rgba): the mips average in linear light, as the GPU filters
     // it. Data is made as it is stored, and its mips average the stored values.
@@ -1505,6 +1522,7 @@ void Assets::upload_rgba(TextureAsset& t, const Image& img, const std::vector<Im
         t.bytes += chain[i].rgba.size();
     }
     d.label = t.path.c_str();
+    set_average(t, data ? Image() : chain.size() > 1 ? chain.back() : img, format != gpu::PixelFormat::Rgba8);
     const gpu::Image image = gpu_.device().make_image(d);
     t.image = image;
     gpu::ViewDesc vd;
@@ -1590,6 +1608,7 @@ bool Assets::upload_transcoded(TextureAsset& t, const TranscodedTexture& tex, bo
         t.bytes += tex.levels[i].size();
     }
     d.label = t.path.c_str();
+    set_average(t, data ? Image() : tex.smallest, format != tex.format);
     const gpu::Image image = gpu_.device().make_image(d);
     t.image = image;
     if (gpu_.device().state(image) == gpu::ResourceState::Valid) {
@@ -2447,6 +2466,8 @@ MeshAsset* Assets::mesh_subset(MeshAsset& src, const std::vector<int>& parts) {
         found = &list.emplace_back();
         found->parts = parts;
         found->asset = std::make_unique<MeshAsset>();
+        found->asset->origin = &src;
+        found->asset->originParts = parts;
     }
     MeshAsset& out = *found->asset;
     bool current = out.parts.size() == parts.size() && out.geometryVersion == src.geometryVersion;
@@ -2841,6 +2862,27 @@ MeshAsset* Assets::procedural_mesh(const std::string& id) {
         part.emissiveTex = look(MeshMap::Emissive);
     }
     return pm.asset.get();
+}
+
+const EmitterGeometry* Assets::emitter_of(MeshAsset& mesh, std::size_t part) {
+    if (part >= mesh.parts.size()) return nullptr;
+    SubMesh& sm = mesh.parts[part];
+    if (sm.emitter) return sm.emitter.get();  // a file's are made when it is loaded (upload_submesh)
+    if (mesh.origin && part < mesh.originParts.size())
+        return emitter_of(*mesh.origin, std::size_t(mesh.originParts[part]));
+    if (!accelInput_) return nullptr;
+    // A mesh made at run time: from the data its parts were uploaded from.
+    const MeshData* d = nullptr;
+    if (const auto p = procedural_.find(mesh.key); p != procedural_.end() && p->second.asset.get() == &mesh) {
+        const MeshStore::Entry* e = meshStore_ ? meshStore_->find(mesh.key) : nullptr;
+        if (e && e->version == p->second.version) d = &e->data;
+    }
+    if (!d || part >= d->submeshes.size()) return nullptr;
+    const auto& s = d->submeshes[part];
+    if (s.start > d->indices.size() || s.count > d->indices.size() - s.start) return nullptr;
+    sm.emitter = std::make_shared<const EmitterGeometry>(make_emitter_geometry(
+        d->positions.data(), 3 * sizeof(float), d->vertex_count(), d->indices.data() + s.start, s.count));
+    return sm.emitter.get();
 }
 
 void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {

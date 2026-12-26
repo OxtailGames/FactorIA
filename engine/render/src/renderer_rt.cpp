@@ -158,6 +158,7 @@ void Renderer::Impl::rt_begin_frame() {
     ptState.purge(frameSerial + 1);  // the cameras that drew no path traced frame for two frames
     // The effects' own shaders and images exist only while ray tracing is on and traces here (rt_effect.h): free when off.
     if (!on) {
+        lightGrid.release();
         rtLocalSlots.clear();
         if (gpu.has_device() && !rtEffects.empty()) rtEffects.release(gpu);
         if (gpu.has_device() && !rtGi.empty()) rtGi.release(gpu);

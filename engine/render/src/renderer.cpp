@@ -50,6 +50,12 @@ Json RenderStats::to_json() const {
              {"lightClusterEntries", lightClusterEntries},
              {"lightClusterClipped", lightClusterClipped},
              {"lightMaxPerCluster", lightMaxPerCluster},
+             {"lightGridLights", lightGridLights},
+             {"lightGridEmitters", lightGridEmitters},
+             {"lightGridCells", lightGridCells},
+             {"lightGridDropped", lightGridDropped},
+             {"lightGridRefused", lightGridRefused},
+             {"lightGridOverCap", lightGridOverCap},
              {"volumetricCameras", volumetricCameras},
              {"volumetricLights", volumetricLights},
              {"volumetricLightsDropped", volumetricLightsDropped},
@@ -811,6 +817,7 @@ void Renderer::shutdown() {
                 im.gpu);  // the effects' shaders and images (the pass reads the scene's records buffer): before the scene's buffers go
             im.rtGi.release(im.gpu);  // its band image and kernel (the pass reads the scene's records buffer too)
             im.rtDenoiser.release();
+            im.lightGrid.release();  // its buffers, while the device is open
             im.rtScene
                 .release();  // its BLASes, TLAS and buffers, while the device is open and before the assets that its BLASes read
             im.rt_release_skin_shader();
@@ -1740,6 +1747,7 @@ render::WaterRenderer* RendererTestAccess::waters(Renderer& r) { return r.impl_ 
 render::ShellsRenderer* RendererTestAccess::shells(Renderer& r) { return r.impl_ ? &r.impl_->shells : nullptr; }
 render::RtScene* RendererTestAccess::rt_scene(Renderer& r) { return r.impl_ ? &r.impl_->rtScene : nullptr; }
 render::RtEffects* RendererTestAccess::rt_effects(Renderer& r) { return r.impl_ ? &r.impl_->rtEffects : nullptr; }
+render::LightGridScene* RendererTestAccess::light_grid(Renderer& r) { return r.impl_ ? &r.impl_->lightGrid : nullptr; }
 render::RtGiProbes* RendererTestAccess::rt_gi(Renderer& r) { return r.impl_ ? &r.impl_->rtGi : nullptr; }
 std::vector<float> RendererTestAccess::gi_rt_bounce_flags(Renderer& r) {
     return r.impl_ ? r.impl_->probes.gi.rtBounceLog : std::vector<float>{};
@@ -1909,6 +1917,12 @@ bool RendererTestAccess::adopt_mesh(Renderer& r, const std::string& key, render:
 }
 const render::MeshAsset* RendererTestAccess::find_mesh(Renderer& r, const std::string& key) {
     return r.impl_ && r.impl_->assets ? r.impl_->assets->find_mesh(key) : nullptr;
+}
+const float* RendererTestAccess::texture_average(Renderer& r, const std::string& path) {
+    return r.impl_ && r.impl_->assets ? r.impl_->assets->texture(path)->average : nullptr;
+}
+const render::MeshAsset* RendererTestAccess::find_procedural(Renderer& r, const std::string& id) {
+    return r.impl_ && r.impl_->assets ? r.impl_->assets->find_procedural(id) : nullptr;
 }
 std::size_t RendererTestAccess::material_morph_twin_bytes(Renderer& r) {
     return r.impl_ && r.impl_->assets ? r.impl_->assets->morph_twin_bytes() : 0;

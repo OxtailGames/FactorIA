@@ -1,0 +1,131 @@
+// What fills the grid of lights (light_grid.h): the Light components of the world, on screen or not, and the meshes of the
+// ray tracing scene that glow. Runs only for the job whose meshes are that scene's, so with no traced effect it does not run.
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "color_space.h"
+#include "renderer_impl.h"
+
+namespace fa {
+
+namespace {
+
+// The meshes RtScene::collect takes into the acceleration structure (rt_scene.cpp), without the skinned ones: the grid holds
+// their triangles as they are placed, not as a pose deforms them.
+bool traced_mesh(const MeshItem& mi) {
+    if (!mi.mesh || !mi.mr || mi.water || mi.terrain || mi.shell || mi.baked || mi.geoCache || mi.impostor)
+        return false;
+    if (mi.lodFade < 0.0f && !mi.foliage) return false;
+    if (mi.material && (!mi.material->buffers.empty() || !mi.material->ok)) return false;
+    return !mi.mesh->placeholder;
+}
+
+void gather_glows(Assets& assets, const std::vector<MeshItem>& items, const Vec3& camera, bool linear,
+                  std::vector<render::GridGlow>& out) {
+    for (const MeshItem& mi : items) {
+        if (!traced_mesh(mi)) continue;
+        const MeshRenderer& mr = *mi.mr;
+        const float strength = mr.emissiveStrength > 0.0f ? std::min(mr.emissiveStrength, 1000.0f) : 0.0f;
+        if (strength == 0.0f) continue;
+        const Color own = to_scene(mr.emissive, linear);
+        for (std::size_t i = 0; i < mi.mesh->parts.size(); ++i) {
+            const SubMesh& part = mi.mesh->parts[i];
+            if (mi.anim && part.skinVb.id) continue;
+            // `map` is what the emission texture gives the triangles of `geometry`.
+            auto add = [&](const Color& map, const render::EmitterGeometry* geometry) {
+                const Vec3 radiance{(own.r + part.emissiveFactor.r * map.r) * strength,
+                                    (own.g + part.emissiveFactor.g * map.g) * strength,
+                                    (own.b + part.emissiveFactor.b * map.b) * strength};
+                if (!(std::max({radiance.x, radiance.y, radiance.z}) > 0.0f)) return;
+                if (!geometry || geometry->triangles.empty()) return;
+                const float distance = length(mi.model.transform_point((part.bmin + part.bmax) * 0.5f) - camera);
+                render::GridGlow g;
+                g.entity = mi.entity.bits();
+                g.part = std::uint32_t(i);
+                g.twoSided = part.doubleSided || (mi.material && mi.material->doubleSided);
+                g.radiance = radiance;
+                g.distance = std::isfinite(distance) ? distance : 1e30f;
+                g.geometry = geometry;
+                g.model = mi.model;
+                out.push_back(g);
+            };
+            // A voxel chunk's emission texture is the whole palette of its volume: what glows is told triangle by triangle.
+            if (const std::vector<render::VoxelGlow>* glows = assets.voxel_glows(*mi.mesh, i)) {
+                for (const render::VoxelGlow& glow : *glows) add(to_scene(glow.emission, linear), glow.geometry.get());
+                continue;
+            }
+            Color map{1.0f, 1.0f, 1.0f, 1.0f};
+            if (part.emissiveTex) {
+                const float* a = part.emissiveTex->average;
+                map = to_scene(Color{a[0], a[1], a[2], 1.0f}, linear);
+            }
+            // The triangles are asked for only when the part glows: a mesh made at run time gets them then.
+            const float brightest =
+                std::max({own.r + part.emissiveFactor.r * map.r, own.g + part.emissiveFactor.g * map.g,
+                          own.b + part.emissiveFactor.b * map.b});
+            if (brightest > 0.0f) add(map, assets.emitter_of(*mi.mesh, i));
+        }
+    }
+}
+
+}  // namespace
+
+void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std::vector<MeshItem>& opaque,
+                                        const std::vector<MeshItem>& blended) {
+    render::LightGridInput& in = lightGrid.input;
+    in.lights.clear();
+    in.glows.clear();
+    if (fr.wantWorld && !fr.cam.studio)
+        world.each<Light>([&](Entity e, Light& l) {
+            if (!entity_active(world, e)) return;
+            const Mat4 m = world.world_matrix(e);
+            const Color c = to_scene(l.color, fr.linear);
+            render::GridLight g;
+            g.id = e.bits();
+            g.color = Vec3{c.r, c.g, c.b} * l.intensity;
+            g.position = m.translation();
+            g.range = l.range;
+            g.direction = normalize(m.transform_dir(kForward));
+            g.flags = l.mode == LightMode::Baked ? render::kGridLightBaked : 0u;
+            if (l.castShadows && !(qualityOn && !quality.localShadows && l.type != LightType::Directional))
+                g.flags |= render::kGridLightCastsShadow;
+            if (l.type == LightType::Directional) {
+                g.type = render::GridLightType::Directional;
+            } else if (l.type == LightType::Spot) {
+                g.type = render::GridLightType::Spot;
+                g.cosOuter = std::cos(radians(l.spotAngle));
+                if (l.innerAngle > 0.0f)
+                    g.cosInner = std::min(
+                        std::max(std::cos(radians(std::min(l.innerAngle, l.spotAngle))), g.cosOuter + 1e-3f), 1.0f);
+            } else if (l.type == LightType::Area) {
+                // The same axes and half sizes as the raster's table (collect_lights).
+                g.type = render::GridLightType::Area;
+                g.axisU = normalize(m.transform_dir(Vec3{1, 0, 0}));
+                g.axisV = normalize(m.transform_dir(Vec3{0, 1, 0}));
+                g.halfWidth = std::max(l.size.x, 0.001f) * 0.5f;
+                const float halfHeight = std::max(l.size.y, 0.001f) * 0.5f;
+                const bool disc = l.shape == LightShape::Disc;
+                g.halfHeight = disc ? g.halfWidth : halfHeight;
+                g.extent = disc ? g.halfWidth * 1.06f : std::sqrt(g.halfWidth * g.halfWidth + halfHeight * halfHeight);
+                g.shape = float(int(l.shape));
+            } else {
+                g.type = render::GridLightType::Point;
+            }
+            in.lights.push_back(g);
+        });
+
+    gather_glows(*assets, opaque, fr.cam.position, fr.linear, in.glows);
+    gather_glows(*assets, blended, fr.cam.position, fr.linear, in.glows);
+
+    lightGrid.submit(world.origin(), fr.cam.position);
+    const render::LightGridStats& s = lightGrid.grid.stats();
+    stats.lightGridLights = int(s.lights);
+    stats.lightGridEmitters = int(s.emitters);
+    stats.lightGridCells = int(s.cells);
+    stats.lightGridDropped = int(std::min<std::uint64_t>(s.dropped, 2147483647u));
+    stats.lightGridRefused = int(s.refused);
+    stats.lightGridOverCap = int(s.overCap + lightGrid.left_out());
+}
+
+}  // namespace fa

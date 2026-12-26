@@ -2202,6 +2202,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     if (raytracing_on() && lodMainJob && rtScene.active() && !rtScene.collected()) {
         rtScene.set_surface_look(ctx.retroScene);
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
+        collect_light_grid(world, fr, opaque, blended);
         ctx.rtCollected = true;
     }
 }
@@ -7419,7 +7420,11 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         add(
             "rt-accel", {}, {},
             [this](const PassContext& c) {
-                if (gpu::CommandList* list = c.commands()) rtScene.record(*list);
+                if (gpu::CommandList* list = c.commands()) {
+                    rtScene.record(*list);
+                    gpu.begin_transient_writes();  // before the first write of the frame (render_internal.h)
+                    lightGrid.record(gpu.device(), *list, gpu.frame());
+                }
             },
             true);
     // The ocean's FFT tile (M109-W4b): made before any pass that draws the water (the shadow map's casters read it in the vertex stage too). Only the
