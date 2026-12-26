@@ -180,3 +180,5 @@ under 8 ms.
 The curve editor, with 20 curves and 2,000 keys (`widgets_curves_tests.cpp`, the same size and machine): panning and
 zooming take 0.1 / 0.6 with all keys on screen and 0.1 / 0.12 zoomed in on 75, a box over the keys 0.3 / 0.7, one key
 dragged 0.12 / 0.14, and all 2,000 selected and panned or dragged 1.1 / 1.6. A still editor asks for no frame.
+At the limit, 100,000 keys all on screen and all selected, a frame takes about 9 ms with the pointer moving and 14 ms
+panning, and one that drags them all takes about half a second: such a drag is not fluid.
