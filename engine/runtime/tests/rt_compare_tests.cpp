@@ -15,6 +15,8 @@
 #include "fa/render/renderer.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/foliage.h"
+#include "fa/scene/voxel_doc.h"
+#include "fa/scene/voxel_volume.h"
 #include "rt_compare.h"
 
 using namespace fa;
@@ -283,7 +285,8 @@ Json placed(const std::string& name, const Json& position, const Json& scale, co
 // off): the same light twice, so a point of an emitter that the bounces leave to sampling and sampling cannot give shows as a
 // darker first average.
 void check_sampled_and_found(const std::string& name, const Json& entities,
-                             const std::function<void(const rt_compare::Project&)>& files = {}) {
+                             const std::function<void(const rt_compare::Project&)>& files = {},
+                             const std::function<void(World&)>& setup = {}) {
     rt_compare::Project project(name, 160, 90);
     Json all = Json::array({floor_of(1.0, 0.0)});
     for (const Json& e : entities) all.push_back(e);
@@ -297,6 +300,7 @@ void check_sampled_and_found(const std::string& name, const Json& entities,
         e.shutdown();
         return;
     }
+    if (setup) setup(e.world());
     Image sampled, found;
     REQUIRE_MESSAGE(rt_compare::reference(e, 256, 0, project.dir / "sampled.png", sampled, err), err);
     REQUIRE_MESSAGE(e.set_path_tracer(Json::object({{"lights", false}}), "rt_compare").empty(), "lights off");
@@ -308,6 +312,24 @@ void check_sampled_and_found(const std::string& name, const Json& entities,
                  << b[0] << " " << b[1] << " " << b[2]);
     CHECK_MESSAGE(b[0] > 12.0, name << ": the emitters do not light the floor");
     for (std::size_t c = 0; c < 3; ++c) CHECK(a[c] == doctest::Approx(b[c]).epsilon(0.05));
+}
+
+// assets/glow.voxel.json: a slab of 2 by 1.5 m, three cells of 0.1 m high. Palette 1 glows green, 2 glows red, 3 is black.
+void write_voxels(const rt_compare::Project& project, const std::function<void(VoxelGrid&)>& fill) {
+    VoxelDoc doc = *make_voxel_doc({20, 3, 15});
+    doc.frames = {VoxelFrame{}};
+    VoxelGrid grid(20, 3, 15);
+    fill(grid);
+    doc.grids = {grid};
+    doc.voxelSize = 0.1f;
+    doc.palette[1] = VoxelColor{0, 255, 0, 255};
+    doc.palette[2] = VoxelColor{255, 0, 0, 255};
+    doc.palette[3] = VoxelColor{0, 0, 0, 255};
+    doc.materials[1].emissive = 1.0f;
+    doc.materials[2].emissive = 1.0f;
+    std::ofstream(project.dir / "assets" / "glow.voxel.json", std::ios::binary | std::ios::trunc)
+        << voxel_doc_to_json(doc).dump(2);
+    clear_voxel_doc_cache();
 }
 
 }  // namespace
@@ -425,6 +447,64 @@ TEST_CASE("rt compare: instances of one emissive mesh past the light grid's cap 
         std::ofstream(project.dir / "assets" / "glow.foliage", std::ios::binary | std::ios::trunc)
             .write(reinterpret_cast<const char*>(bytes.value().data()), std::streamsize(bytes.value().size()));
     });
+}
+
+TEST_CASE("rt compare: a voxel chunk whose colours are not all under the light grid's cap keeps their light") {
+    // Green on top and red underneath, which is what lights the floor: with 1023 glows nearer to the camera the grid's
+    // 1024 take one colour of the chunk, the first of the palette, and leave the other.
+    const Json foliage =
+        entity("foliage",
+               {{"Transform", Json::object()},
+                {"Foliage",
+                 {{"meshes", {"assets/glow.gltf"}}, {"instances", "assets/glow.foliage"}, {"castShadows", false}}}});
+    const Json slab = entity("slab", {{"Transform", {{"position", {-1.0, 2.6, -1.5}}}},
+                                      {"VoxelVolume", {{"document", "assets/glow.voxel.json"}}}});
+    check_sampled_and_found("emittersplit", Json::array({foliage, slab}), [](const rt_compare::Project& project) {
+        write_voxels(project, [](VoxelGrid& grid) {
+            for (int x = 0; x < 20; ++x)
+                for (int z = 0; z < 15; ++z) {
+                    grid.set(x, 0, z, 2);
+                    grid.set(x, 1, z, 3);
+                    grid.set(x, 2, z, 1);
+                }
+        });
+        write_glow(project, "glow", 1);
+        std::vector<FoliageInstance> instances;
+        for (int i = 0; i < 1023; ++i) {
+            FoliageInstance speck;
+            speck.position = {float(i % 40) * 0.01f - 0.2f, 2.9f, 2.8f + float(i / 40) * 0.01f};
+            speck.scale = 0.001f;
+            instances.push_back(speck);
+        }
+        const auto bytes = encode_foliage(instances, 1);
+        REQUIRE(bytes.ok());
+        std::ofstream(project.dir / "assets" / "glow.foliage", std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(bytes.value().data()), std::streamsize(bytes.value().size()));
+    });
+}
+
+TEST_CASE("rt compare: a voxel chunk drawn by a MeshRenderer that glows itself keeps its light") {
+    // The black cells give off the MeshRenderer's own light and are in none of the palette's colours (one green cell is).
+    // The volume stays under the floor; the MeshRenderer that names its chunk is the slab above it.
+    const Json volume = entity("volume", {{"Transform", {{"position", {0.0, -5.0, 0.0}}}},
+                                          {"VoxelVolume", {{"document", "assets/glow.voxel.json"}}}});
+    const Json copy = placed("copy", {-1.0, 2.6, -1.5}, {1.0, 1.0, 1.0},
+                             {{"mesh", "cube"}, {"emissive", {1, 1, 1, 1}}, {"emissiveStrength", 2.0}});
+    check_sampled_and_found(
+        "emittervoxelown", Json::array({volume, copy}),
+        [](const rt_compare::Project& project) {
+            write_voxels(project, [](VoxelGrid& grid) {
+                for (int x = 0; x < 20; ++x)
+                    for (int z = 0; z < 15; ++z) grid.set(x, 0, z, 3);
+                grid.set(10, 1, 7, 2);
+            });
+        },
+        [](World& world) {
+            VoxelVolume& v = *world.get<VoxelVolume>(world.find("volume"));
+            voxel_volume_ensure_built(v);
+            world.get<MeshRenderer>(world.find("copy"))->mesh =
+                "voxel:" + std::to_string(voxel_volume_info(v).id) + ":0:0:o";
+        });
 }
 
 TEST_CASE("rt compare: a morphed emissive surface lights a floor the same sampled or found") {

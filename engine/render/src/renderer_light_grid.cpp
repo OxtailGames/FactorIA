@@ -59,7 +59,11 @@ void gather_glows(Assets& assets, const std::vector<MeshItem>& items, const Vec3
                 if (!std::all_of(glows->begin(), glows->end(),
                                  [](const render::VoxelGlow& g) { return g.geometry && g.geometry->whole; }))
                     continue;
+                // Its own emission is that of the triangles no palette entry lights too, which are in none of the colours.
+                if (std::max({own.r, own.g, own.b}) > 0.0f) continue;
+                const std::size_t first = out.size();
                 for (const render::VoxelGlow& glow : *glows) add(to_scene(glow.emission, linear), glow.geometry.get());
+                for (std::size_t k = first; k < out.size(); ++k) out[k].made = std::uint32_t(out.size() - first);
                 continue;
             }
             Color map{1.0f, 1.0f, 1.0f, 1.0f};
@@ -137,8 +141,11 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
             in.lights.push_back(g);
         });
 
-    gather_glows(*assets, opaque, fr.cam.position, fr.linear, in.glows);
-    gather_glows(*assets, blended, fr.cam.position, fr.linear, in.glows);
+    // Only the path tracer samples what glows: without it the triangles are not asked for, placed or uploaded.
+    if (ptSettings.enabled) {
+        gather_glows(*assets, opaque, fr.cam.position, fr.linear, in.glows);
+        gather_glows(*assets, blended, fr.cam.position, fr.linear, in.glows);
+    }
     gridOrigin = world.origin();
     gridCamera = fr.cam.position;
 }

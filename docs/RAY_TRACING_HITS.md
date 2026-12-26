@@ -80,8 +80,8 @@ finds an emissive surface by hitting it.
   them, it gets their light from the `RealtimeGI` probes if the scene has some. The probes catch a small bright surface poorly.
 - **The emitters the path tracer aims at** are the grid's: at most 1024 emissive parts and 65,536 of their triangles, the nearest to
   the camera, each of at most 1024 triangles and not deformed by a skeleton or morph targets. The grid chooses among them by their
-  average colour and gives each a reach by its brightness and size. Every other emissive surface, and a point past the reach of one, is
-  lit when a path finds it by bouncing.
+  average colour and gives each a reach by its brightness and size. Every other emissive surface, one whose colours those limits would
+  split (a voxel chunk) and a point past the reach of one are lit when a path finds them by bouncing.
 - The sun's shadow at a hit is hard, and contact shadows and light shafts do not exist there.
 - An area light is integrated by random points of its surface; the raster uses an approximation, so the two are close, not equal.
 

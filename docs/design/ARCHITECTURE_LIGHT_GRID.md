@@ -37,12 +37,14 @@ point gets the same lights.
 
 ## A cell's list and the random choice
 
-A cell holds an entry for EVERY light that reaches it, sorted by what the light can contribute there (its luminance times
-the falloff, measured from the cell; an emitter by power over distance squared), ties by entity id. The first 32 are the
-cell's short list (`count`); the rest are counted as dropped (`lightGridDropped`) and are still chosen by `pick`
-(`total`). Each entry carries the cumulative probability inside its cell, and no light weighs less than 1/64 of the
-heaviest, so every light that can reach the point has a probability above zero: an estimator that divides by it stays
-unbiased when a cell is full.
+A cell holds an entry for EVERY light that reaches it: the lamps first, then the emitters, each sorted by what the light
+can contribute there (its luminance times the falloff, measured from the cell; an emitter by power over distance squared),
+ties by entity id. The first 32 are the cell's short list (`count`); the rest are counted as dropped (`lightGridDropped`)
+and are still chosen by `pick` (`total`). Each entry carries the cumulative probability inside its cell. No lamp weighs
+less than 1/64 of the heaviest lamp and no emitter less than 1/64 of the heaviest light, so every light that can reach the
+point has a probability above zero: an estimator that divides by it stays unbiased when a cell is full. Since the lamps
+come first, the shaders can also choose among them alone (`rt_light_grid_pick_found` with `lamps`): the hits that sample
+no emitter spend no ray on one.
 
 `pick(point, u)` takes one `u` in [0, 1): it chooses a cell (one per level, plus the global list) by the cells' weights,
 then binary-searches the cell's entries with what is left of `u`. The pdf it returns is the product of the two. Directional
@@ -59,12 +61,18 @@ shader emits, `MeshRenderer.emissive` plus the glTF `emissiveFactor`, times `emi
 AVERAGE of the emissive texture (its smallest mip; a picture without mips, or a KTX2 file of one level, is averaged when
 it is loaded). It reaches as far as `sqrt(luminance * area * 256 / pi)` past its own
 size. The triangles of a part are picked only while ray tracing is on: a model file's when it is loaded, those of a mesh
-made at run time (`mesh.create`, a voxel chunk) the first time it glows after each change.
+made at run time (`mesh.create`, a voxel chunk) the first time it glows with the path tracer drawing after each change.
+Only the path tracer samples emitters, so only while it draws are the glows gathered, placed and uploaded.
+
+A hit on an instance counts as a hit on a light only when every glow the instance made is in the grid
+(`GridGlow::made`): where the caps keep some colours of a voxel chunk and leave others, the bounces alone light it.
 
 A chunk of a voxel volume is told triangle by triangle instead: its emission texture is the whole palette, so what glows
 is what the palette entries its triangles read give off (the colour times the material's `emissive`; a smooth triangle
 takes the mean of its three corners). Its triangles are grouped by that colour, each group a light of its own (at most 8
-per part: past it the dimmest become one, of their mean by area), and a chunk with no glowing entry adds nothing.
+per part: past it the dimmest become one, of their mean by area), and a chunk with no glowing entry adds nothing. A chunk
+drawn by a `MeshRenderer` whose own `emissive` is not black is left out: the triangles no entry lights give off that
+colour and are in no group.
 
 What the grid does not see, so it lights nothing through it:
 

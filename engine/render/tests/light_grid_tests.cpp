@@ -706,6 +706,18 @@ TEST_CASE("light grid: the Metal lookup and pick answer what the C++ ones do, fr
     scene.update({5000.0, -3000.0, 123.0}, {0, 0, 0});
     REQUIRE(scene.grid.stats().dropped > 0);
 
+    // The same lamps with bright emitters among them (ids past the lamps', so that a lamp has the same index in both): what
+    // is uploaded. A pick among lamps alone must answer what the pick of the grid without emitters does.
+    LightGridScene mixed;
+    mixed.grid.begin();
+    for (const GridLight& l : lights) mixed.grid.add(l);
+    for (std::uint64_t i = 0; i < 8; ++i) {
+        const float at = i % 2 ? 3.0f : -12.0f + float(i);
+        const GridTriangle t{{at, at, at}, {at + 2.0f, at, at}, {at, at + 2.0f, at}, 1.0f};
+        REQUIRE(mixed.grid.add_emitter(9000 + i, {500, 500, 500}, true, {&t, 1}) >= 0);
+    }
+    mixed.update({5000.0, -3000.0, 123.0}, {0, 0, 0});
+
     constexpr std::uint32_t kPoints = 4096;
     std::vector<float> points(kPoints * 4);
     for (std::uint32_t i = 0; i < kPoints; ++i) {
@@ -732,7 +744,9 @@ kernel void grid_test(constant RtGridParams& params [[buffer(0)]], device const 
     // The probability asked for the light picked is the pick's own (a bit of `listed` says when it is not).
     if (picked.light >= 0 && !(abs(rt_light_grid_pdf(entries, found, n, uint(picked.light)) - picked.pdf) <= 1.0e-3f * picked.pdf))
         listed |= 0x80000000u;
-    answers[i] = uint4(as_type<uint>(picked.light), as_type<uint>(picked.pdf), listed, sum);
+    answers[2 * i] = uint4(as_type<uint>(picked.light), as_type<uint>(picked.pdf), listed, sum);
+    const RtGridPick lamp = rt_light_grid_pick_found(entries, found, n, points[i].w, true);
+    answers[2 * i + 1] = uint4(as_type<uint>(lamp.light), as_type<uint>(lamp.pdf), 0, 0);
 }
 )";
     gpu::ShaderDesc sd;
@@ -765,14 +779,14 @@ kernel void grid_test(constant RtGridParams& params [[buffer(0)]], device const 
     bd.label = "grid test points";
     const gpu::Buffer in = dev.make_buffer(bd);
     bd = {};
-    bd.size = kPoints * 4 * sizeof(std::uint32_t);
+    bd.size = kPoints * 8 * sizeof(std::uint32_t);
     bd.usage.storageBuffer = true;
     bd.label = "grid test answers";
     const gpu::Buffer out = dev.make_buffer(bd);
 
     gpu::CommandList& cl = dev.begin_commands("light grid test");
-    REQUIRE(scene.record(dev, cl, 1));
-    const gpu::Buffer buffers[4] = {scene.cells_buffer(), scene.entries_buffer(), in, out};
+    REQUIRE(mixed.record(dev, cl, 1));
+    const gpu::Buffer buffers[4] = {mixed.cells_buffer(), mixed.entries_buffer(), in, out};
     gpu::Bindings bindings;
     for (int v = 0; v < 4; ++v) {
         gpu::ViewDesc vd;
@@ -783,39 +797,48 @@ kernel void grid_test(constant RtGridParams& params [[buffer(0)]], device const 
     cl.begin_compute_pass("light grid test");
     cl.set_pipeline(pipeline);
     cl.set_bindings(bindings);
-    cl.set_uniforms(0, gpu::Range{&scene.params(), sizeof(RtGridParams)});
+    cl.set_uniforms(0, gpu::Range{&mixed.params(), sizeof(RtGridParams)});
     cl.dispatch(int(kPoints / 64), 1, 1);
     cl.end_pass();
     dev.submit(cl);
     dev.commit();
 
     std::vector<std::uint8_t> bytes;
-    const Result<void> read = dev.read_buffer(out, 0, kPoints * 4 * sizeof(std::uint32_t), bytes);
+    const Result<void> read = dev.read_buffer(out, 0, kPoints * 8 * sizeof(std::uint32_t), bytes);
     REQUIRE_MESSAGE(read.ok(), read.error().message);
-    REQUIRE(bytes.size() == std::size_t(kPoints) * 16);
-    int differ = 0, lit = 0;
+    REQUIRE(bytes.size() == std::size_t(kPoints) * 32);
+    int differ = 0, lit = 0, lampsDiffer = 0, lampsLit = 0;
     std::vector<std::uint32_t> list;
     for (std::uint32_t i = 0; i < kPoints; ++i) {
-        std::uint32_t a[4];
-        std::memcpy(a, bytes.data() + std::size_t(i) * 16, sizeof a);
+        std::uint32_t a[8];
+        std::memcpy(a, bytes.data() + std::size_t(i) * 32, sizeof a);
         const Vec3 p{points[i * 4], points[i * 4 + 1], points[i * 4 + 2]};
-        const GridPick want = scene.grid.pick(p, points[i * 4 + 3]);
-        scene.grid.lookup(p, list);
+        const GridPick want = mixed.grid.pick(p, points[i * 4 + 3]);
+        mixed.grid.lookup(p, list);
         std::uint32_t listed = 0, sum = 0;
-        for (std::size_t k = scene.params().directionalCount; k < list.size(); ++k) sum += (list[k] + 1) * ++listed;
+        for (std::size_t k = mixed.params().directionalCount; k < list.size(); ++k) sum += (list[k] + 1) * ++listed;
         float pdf = 0.0f;
         std::memcpy(&pdf, &a[1], sizeof pdf);
         lit += want.light >= 0 ? 1 : 0;
         const bool same = std::int32_t(a[0]) == want.light &&
                           std::fabs(pdf - want.pdf) <= 1.0e-5f * want.pdf + 1.0e-9f && a[2] == listed && a[3] == sum;
         differ += same ? 0 : 1;
+        const GridPick lamp = scene.grid.pick(p, points[i * 4 + 3]);
+        std::memcpy(&pdf, &a[5], sizeof pdf);
+        lampsLit += lamp.light >= 0 ? 1 : 0;
+        const bool alike = std::int32_t(a[4]) == lamp.light &&
+                           (lamp.light < 0 || std::fabs(pdf - lamp.pdf) <= 1.0e-3f * lamp.pdf + 1.0e-9f);
+        lampsDiffer += alike ? 0 : 1;
     }
     CHECK(lit > int(kPoints) / 2);
     CHECK(differ <= 2);  // a `u` within a rounding of the border between two lights may fall on either side
+    CHECK(lampsLit > int(kPoints) / 2);
+    CHECK(lampsDiffer <= 4);
     for (int v = 0; v < 4; ++v) dev.destroy_view(bindings.views[v]);
     dev.destroy_buffer(in);
     dev.destroy_buffer(out);
     dev.destroy_pipeline(pipeline);
     dev.destroy_shader(pd.shader);
     scene.release();
+    mixed.release();
 }

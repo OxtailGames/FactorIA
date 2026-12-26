@@ -215,15 +215,25 @@ std::uint32_t LightGrid::build_cell(std::int32_t x, std::int32_t y, std::int32_t
 }
 
 float LightGrid::write_entries(std::uint32_t first) {
-    std::sort(ranked_.begin(), ranked_.end(), [](const Ranked& a, const Ranked& b) {
+    // The lamps first, then the emitters: a hit that samples the lamps alone picks in the first part of the list.
+    const auto emits = [this](const Ranked& r) {
+        return lights_[r.light].colorType[3] == float(std::uint32_t(GridLightType::Emitter));
+    };
+    std::sort(ranked_.begin(), ranked_.end(), [&](const Ranked& a, const Ranked& b) {
+        if (emits(a) != emits(b)) return emits(b);
         return a.weight > b.weight || (a.weight == b.weight && a.light < b.light);  // lights are in id order
     });
-    const float least = ranked_.front().weight * kWeightFloor;
+    // The least weight: a lamp's by the strongest lamp, so that among lamps the emitters change nothing; an emitter's by
+    // the strongest of all.
+    const auto emitters = std::find_if(ranked_.begin(), ranked_.end(), emits);
+    const float lamp = emitters == ranked_.begin() ? 0.0f : ranked_.front().weight;
+    const float best = emitters == ranked_.end() ? lamp : std::max(lamp, emitters->weight);
+    const auto weight_of = [&](const Ranked& r) { return std::max(r.weight, (emits(r) ? best : lamp) * kWeightFloor); };
     double total = 0.0;
-    for (const Ranked& r : ranked_) total += double(std::max(r.weight, least));
+    for (const Ranked& r : ranked_) total += double(weight_of(r));
     double sum = 0.0;
     for (std::size_t i = 0; i < ranked_.size(); ++i) {
-        sum += double(std::max(ranked_[i].weight, least));
+        sum += double(weight_of(ranked_[i]));
         entries_[first + i] = {ranked_[i].light, i + 1 == ranked_.size() ? 1.0f : float(sum / total)};
     }
     return float(total);

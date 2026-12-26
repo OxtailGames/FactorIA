@@ -842,6 +842,7 @@ void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
         Key key;
         std::int32_t light;
         std::uint64_t serial;
+        std::uint32_t made;
     };
     const auto key_of = [](std::uint64_t entity, std::uint32_t part, const void* mesh, const float* rows) {
         std::array<std::uint32_t, 12> bits{};
@@ -854,7 +855,7 @@ void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
         float rows[12];
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 4; ++c) rows[r * 4 + c] = g.model.at(c, r);
-        marks.push_back({key_of(g.entity, g.part, g.mesh, rows), g.light, g.geometry->serial});
+        marks.push_back({key_of(g.entity, g.part, g.mesh, rows), g.light, g.geometry->serial, g.made});
     }
     std::sort(marks.begin(), marks.end(),
               [](const Glow& a, const Glow& b) { return a.key < b.key || (a.key == b.key && a.light < b.light); });
@@ -865,13 +866,14 @@ void RtScene::mark_grid_emitters(const std::vector<render::GridGlow>& glows) {
         const auto from =
             std::lower_bound(marks.begin(), marks.end(), key, [](const Glow& g, const Key& k) { return g.key < k; });
         auto to = from;
-        // Its lights have to be a run of the grid, each of other triangles (one left out, or one surface twice: not marked).
+        // Its lights have to be all the instance made (the caps may leave one out before the grid sees it), a run of the grid,
+        // each of other triangles (one left out, or one surface twice: not marked).
         bool whole = true;
         for (; to != marks.end() && to->key == key; ++to) {
             whole = whole && to->light >= 0 && to->light == from->light + std::int32_t(to - from);
             for (auto other = from; other != to; ++other) whole = whole && other->serial != to->serial;
         }
-        if (to == from || !whole) continue;
+        if (to == from || std::uint32_t(to - from) != from->made || !whole) continue;
         it.record.flags |= kRtFlagGridEmitter;
         it.record.emissive[3] = float(from->light + 1);
         it.record.attenuation[3] = float(to - from);

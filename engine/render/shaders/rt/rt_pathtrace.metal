@@ -203,7 +203,7 @@ __attribute__((noinline)) float3 pt_emitters(instance_acceleration_structure tla
     float3 chosenNormal = float3(0.0, 1.0, 0.0);
     float weights = 0.0;
     for (uint k = 0u; k < 4u; ++k) {
-        const RtGridPick pick = rt_light_grid_pick_found(res.entries, found, cells, rnd(rng));
+        const RtGridPick pick = rt_light_grid_pick_found(res.entries, found, cells, rnd(rng), false);
         if (pick.light < 0 || !(pick.pdf > 0.0)) continue;
         const RtGridLight light = res.lights[pick.light];
         if (uint(light.colorType.w) != 4u || light.count == 0u) continue;

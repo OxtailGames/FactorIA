@@ -21,6 +21,7 @@ struct GridGlow {
     float distance = 0;          // of its centre to the camera: which stay when there are more than the grid takes
     const void* mesh = nullptr;  // the mesh it is of: with entity, part and model, the instance a ray hits
     std::int32_t light = -1;     // set by submit(): which of the grid's lights it became (-1: none)
+    std::uint32_t made = 1;      // glows its instance part made: a hit on it is told from a light only with all of them
     const EmitterGeometry* geometry = nullptr;
     Mat4 model;  // to renderer space
 };

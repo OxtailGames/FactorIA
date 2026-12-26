@@ -389,6 +389,11 @@ struct Rig {
         s.shadows = shadows;
         renderer.set_ray_tracing(s);
     }
+    void path_tracer() {  // only while it draws does the light grid take what glows
+        render::PathTracerSettings s;
+        s.enabled = true;
+        renderer.set_path_tracer(s);
+    }
     void frame(World& w) {
         renderer.update(w);
         renderer.begin_frame();
@@ -595,7 +600,14 @@ TEST_CASE("rt effect: the grid of lights is built and uploaded only while someth
     CHECK(r.errors().empty());
     CHECK(uploads() > 0);
     CHECK(grid.lights_buffer().id != 0);
-    CHECK(r.renderer.stats().lightGridLights == 4);  // the sun, the lamp, the one off screen, the cube that glows
+    CHECK(r.renderer.stats().lightGridLights == 3);    // the sun, the lamp, the one off screen
+    CHECK(r.renderer.stats().lightGridEmitters == 0);  // only the path tracer samples what glows
+    CHECK(grid.grid.triangles().empty());
+
+    r.path_tracer();  // turned on later in the same scene: the cube that glows is there in the first frame
+    r.frame(w);
+    CHECK(r.errors().empty());
+    CHECK(r.renderer.stats().lightGridLights == 4);
     CHECK(r.renderer.stats().lightGridEmitters == 1);
     CHECK(r.renderer.stats().lightGridRefused == 1);
     CHECK(r.renderer.stats().lightGridCells > 0);
@@ -676,6 +688,7 @@ TEST_CASE("rt effect: a mesh made at run time gets the triangles of the grid onl
     voxel_volume_ensure_built(*w.get<VoxelVolume>(block));
 
     r.rays(render::RtShadows::Hard);
+    r.path_tracer();
     for (int i = 0; i < 3; ++i) r.frame(w);
     CHECK(r.errors().empty());
     const render::MeshAsset* litAsset = RendererTestAccess::find_procedural(r.renderer, lit.value());
@@ -742,6 +755,7 @@ TEST_CASE("rt effect: a voxel volume lights the grid only with the triangles of 
         w.add<VoxelVolume>(block).document = file;
         voxel_volume_ensure_built(*w.get<VoxelVolume>(block));
         r.rays(render::RtShadows::Hard);
+        r.path_tracer();
         for (int i = 0; i < 3; ++i) r.frame(w);
         CHECK(r.errors().empty());
         return RendererTestAccess::light_grid(r.renderer);
@@ -802,6 +816,7 @@ TEST_CASE("rt effect: a run time mesh drawn as subsets by MeshRenderer.materials
     // Part "a" takes a material that cannot load: it is not traced, and the subset of "b" alone is, with its own triangle.
     mr.materials = Json{{"a", "no_such.material.json"}};
     r.rays(render::RtShadows::Hard);
+    r.path_tracer();
     for (int i = 0; i < 3; ++i) r.frame(w);
     CHECK(r.errors().empty());
     CHECK(r.renderer.stats().lightGridEmitters == 1);

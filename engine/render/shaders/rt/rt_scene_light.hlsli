@@ -340,30 +340,24 @@ float3 rt_scene_direct_found(RtShadeInput s, float hitT, float width, RtGridFoun
     const uint directional = min(g_scene.grid.directionalCount, 8u);
     const uint sun = g_scene.cfg.w;  // the sun's index + 1: it has its own term
     const uint others = directional - ((sun > 0u && sun <= directional) ? 1u : 0u);
-    uint total = 0u;
-    uint emitters = 0u;
-    for (uint c = 0u; c < cells; ++c) {
-        total += found[c].total;
-        emitters += found[c].emitters;
-    }
-    const uint lamps = total - min(emitters, total);
+    uint lamps = 0u;  // what glows is no light here
+    for (uint c = 0u; c < cells; ++c) lamps += rt_light_grid_lamps(found[c]);
     if (lamps == 0u && others == 0u) return float3(0.0, 0.0, 0.0);
     const uint rays = clamp(g_scene.cfg.x, 1u, 4u);
     float3 sum = float3(0.0, 0.0, 0.0);
     if (lamps + others <= rays) {
-        for (uint d = 0u; d < directional + total; ++d) {
+        for (uint d = 0u; d < directional + lamps; ++d) {
             uint index = d;
             if (d < directional) {
                 if (d + 1u == sun) continue;
             } else {
                 uint k = d - directional;
                 uint c = 0u;
-                while (c + 1u < cells && k >= found[c].total) {
-                    k -= found[c].total;
+                while (c + 1u < cells && k >= rt_light_grid_lamps(found[c])) {
+                    k -= rt_light_grid_lamps(found[c]);
                     ++c;
                 }
                 index = g_gridEntries[found[c].first + k].light;
-                if (uint(g_gridLights[index].colorType.w) == 4u) continue;  // before its random numbers are drawn
             }
             const float u1 = rt_scene_random(state);
             const float u2 = rt_scene_random(state);
@@ -385,7 +379,7 @@ float3 rt_scene_direct_found(RtShadeInput s, float hitT, float width, RtGridFoun
             float share;
             if (k < 4u) {
                 if (lamps == 0u) continue;
-                const RtGridPick pick = rt_light_grid_pick_found(g_gridEntries, found, cells, rt_scene_random(state));
+                const RtGridPick pick = rt_light_grid_pick_found(g_gridEntries, found, cells, rt_scene_random(state), true);
                 if (pick.light < 0 || !(pick.pdf > 0.0)) continue;
                 index = uint(pick.light);
                 share = 0.25 / pick.pdf;

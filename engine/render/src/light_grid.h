@@ -68,7 +68,7 @@ struct RtGridCell {
     std::int32_t x, y, z;
     std::uint32_t level;  // bits 0-7 the level; bits 8 and up how many of the cell's lights are emitters
     std::uint32_t first;  // into the entries
-    std::uint32_t count;  // the list: the first `count` entries, the lights that contribute most
+    std::uint32_t count;  // the list: the first `count` entries (lamps first, then emitters, each the biggest first)
     std::uint32_t total;  // every light that reaches the cell (0: an empty slot); pick() chooses among all of them
     float weight;         // the sum of the selection weights
 };

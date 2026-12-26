@@ -168,9 +168,9 @@ The `_full` kernels that shade hits (`rt_reflect`, `rt_refract`, `rt_gi`, `rt_gi
   (no sampler), and one constants block (`RtSceneLightParams`: the grid's numbers, the sky's tile, the camera's fog, up to four
   realtime GI grids). `rt_scene_light_of` (`renderer_draw.cpp`) fills it for the camera; `renderer_light_grid.cpp` asks the atlas for
   the cookie and IES tiles of the grid's lights, only while rays shade full surfaces.
-- **Lights** (`rt_scene_direct`): the emitters are not lights here (a cell tells how many of its entries are emitters). With
+- **Lights** (`rt_scene_direct`): the emitters are not lights here (a cell lists them after its lamps and tells how many). With
   at most `lightRays` lights on the point, one shadow ray each; else each ray resamples one among
-  four picks of the grid and the directional lights by what it gives unshadowed, and divides by that probability. The formulas are the
+  four picks among the grid's lamps and the directional lights by what it gives unshadowed, and divides by that probability. The formulas are the
   raster's (`light_loop.glsl`). The random state is a hash of the hit's position and the frame, so it needs no pixel.
 - **Emitters** (`pt_emitters`, path tracer only): one point of one emitter, resampled the same way, then a ray that must find that
   surface first, whose own emission is what counts. A bounce that finds an emitter the grid holds weighs what it sees with the power
@@ -178,7 +178,7 @@ The `_full` kernels that shade hits (`rt_reflect`, `rt_refract`, `rt_gi`, `rt_gi
   `emissive.w` and `attenuation.w`, set by `RtScene::mark_grid_emitters`), and both sides weigh with one function,
   `pt_emitter_pdf`: the chance that the picks at THAT vertex give that point, from the pick probabilities of the vertex's cells
   and the emitter's area. It is 0 for a back face of a one-sided emitter and where no cell of the vertex holds one of the
-  instance's lights (past its reach); then only the bounce counts.
+  instance's lights (past its reach); then only the bounce counts. The grid holds emitters only while the path tracer draws.
 - **The next bounce** (`rt_hit_ambient`): the GI grids by their coverage, else the sky's spherical harmonics, else the flat ambient.
   The GI kernels pass no grids here and add their own on top. Baked lightmaps and baked probes are not read at a hit.
 - **Fog** (`rt_scene_fog_transmit`): the raster's distance and height fog over a segment, with the distances along the whole path, so
