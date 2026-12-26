@@ -160,8 +160,8 @@ struct SearchBoxProps {
     // nothing is typed, and goes back to the first row when they change unless the user moved.
     bool ranked = false;
     bool choosesDisabled = false;  // a row that is off can be chosen too: the host says why
-    int visibleRows = 0;         // rows in sight at most, 0: 12
-    std::uint64_t reset = 0;     // another number empties what is typed and closes the results
+    int visibleRows = 0;           // rows in sight at most, 0: 12
+    std::uint64_t reset = 0;       // another number empties what is typed and closes the results
 };
 struct SearchBoxResult : WidgetResult {
     std::string query;   // what is typed in it

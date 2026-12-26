@@ -60,12 +60,9 @@ InterfaceSettings read_interface_settings(const Json& settings, std::vector<std:
 }
 
 Json interface_settings_json(const InterfaceSettings& settings) {
-    return Json{{"theme", theme_choice_name(settings.theme)},
-                {"uiScale", settings.scale},
-                {"buttonNames", settings.buttonNames},
-                {"reduceMotion", settings.reduceMotion},
-                {"playFullWindow", settings.playFullWindow},
-                {"drawOnDemand", settings.drawOnDemand}};
+    return Json{{"theme", theme_choice_name(settings.theme)}, {"uiScale", settings.scale},
+                {"buttonNames", settings.buttonNames},        {"reduceMotion", settings.reduceMotion},
+                {"playFullWindow", settings.playFullWindow},  {"drawOnDemand", settings.drawOnDemand}};
 }
 
 namespace {

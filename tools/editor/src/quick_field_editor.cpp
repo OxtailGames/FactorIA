@@ -33,7 +33,9 @@ std::vector<menus::Item> Editor::quick_actions() {
     };
     add(
         "editor.play"_k, "F5", [this] { play(); }, editing && !aiEditing,
-        !editing ? say("editor.ask.running"_k) : aiEditing ? ai_editing_note() : std::string());
+        !editing    ? say("editor.ask.running"_k)
+        : aiEditing ? ai_editing_note()
+                    : std::string());
     add("editor.pause"_k, "F6", [this] { pause(); }, play_ == PlayState::Playing, notRunning);
     add("editor.stop"_k, "F5", [this] { stop(); }, !editing, notRunning);
     const std::pair<GizmoMode, toolui::TextKey> modes[] = {{GizmoMode::Select, "editor.select"_k},
@@ -42,8 +44,7 @@ std::vector<menus::Item> Editor::quick_actions() {
                                                            {GizmoMode::Scale, "editor.size"_k}};
     const char* const keys[] = {"Q", "W", "E", "R"};
     for (std::size_t i = 0; i < std::size(modes); ++i)
-        add(
-            modes[i].second, keys[i],
+        add(modes[i].second, keys[i],
             [this, mode = modes[i].first] {
                 gizmo_end_drag(true);
                 gizmoMode_ = mode;

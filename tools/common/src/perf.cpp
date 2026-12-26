@@ -313,12 +313,13 @@ std::string abs_path(const std::string& projectDir, const std::string& p) {
 Json run_report(const std::string& projectDir, const RunSpec& spec, HeadlessRunOptions ho, const char* needKey) {
     // The run starts its own engine with its own GPU, and a process has one graphics device: asking sokol for a second one aborts.
     if (gfx_device_active())
-        throw CommandError("gpu_busy",
-                           "This process already uses the graphics card (the editor, a window or an engine with "
-                           "graphics), and a measured run needs a second engine with its own.",
-                           "Run it from a terminal: factoria call --no-graphics perf.measure (perf.profile, "
-                           "perf.check...; plain 'factoria call perf.*' does that by itself). In the editor use Panels > "
-                           "Profiler or play.report's profile instead.");
+        throw CommandError(
+            "gpu_busy",
+            "This process already uses the graphics card (the editor, a window or an engine with "
+            "graphics), and a measured run needs a second engine with its own.",
+            "Run it from a terminal: factoria call --no-graphics perf.measure (perf.profile, "
+            "perf.check...; plain 'factoria call perf.*' does that by itself). In the editor use Panels > "
+            "Profiler or play.report's profile instead.");
     EngineConfig cfg = tooling_detail::headless_engine_config(projectDir, spec.scene, true, RenderMode::Always);
     if (!spec.input.empty()) ho.inputReplayPath = abs_path(projectDir, spec.input);
     Json report;

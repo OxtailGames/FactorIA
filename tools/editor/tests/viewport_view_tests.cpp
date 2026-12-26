@@ -133,7 +133,8 @@ TEST_CASE("viewport view: a scope on a started renderer sets the view and gives 
     std::filesystem::remove_all(dir, ec);
 }
 
-TEST_CASE("viewport view: View button > Viewport view lists the renderer's views as radio items and a click chooses one") {
+TEST_CASE(
+    "viewport view: View button > Viewport view lists the renderer's views as radio items and a click chooses one") {
     Editor ed{EditorOptions{}};
     const auto find_submenu = [&ed]() -> const menu::Item* {
         for (const menu::Item& i : ed.view_items())

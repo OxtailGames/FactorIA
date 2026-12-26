@@ -25,7 +25,7 @@ struct AtScript {
     std::function<void(const std::string&, float, Vec2, float)> scroll_until;
     std::function<Vec2(const char*)> window_middle;  // the visible middle of a window
     std::function<void(const std::string&, const std::string&, float)>
-        scroll_to;  // scroll a window until a widget is shown
+        scroll_to;                                  // scroll a window until a widget is shown
     std::function<void(const std::string&)> panel;  // the Panels button, the panel's name typed, Enter
 };
 

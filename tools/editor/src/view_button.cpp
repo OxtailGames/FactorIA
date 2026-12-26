@@ -33,8 +33,8 @@ const std::vector<menus::Item>& Editor::view_items() {
     const bool selected = editing && !selection_peek().ids().empty();
     const int preset = v.free ? int(v.camera.preset()) : -1;
     std::uint64_t key = 1;
-    for (const bool b : {editing, flat, selected, v.hud, v.trackpad, showColliders_, showJoints_, showProbes_,
-                         showNav_, showOverlay_, animateFx_, drawOnDemand_})
+    for (const bool b : {editing, flat, selected, v.hud, v.trackpad, showColliders_, showJoints_, showProbes_, showNav_,
+                         showOverlay_, animateFx_, drawOnDemand_})
         key = key * 2u + (b ? 1u : 0u);
     key = key * 8u + std::uint64_t(preset + 1);
     key = key * 256u + std::uint64_t(viewportView_);
@@ -70,38 +70,41 @@ const std::vector<menus::Item>& Editor::view_items() {
         if (!flat) {
             constexpr CameraPreset kPresets[] = {CameraPreset::Perspective, CameraPreset::Front, CameraPreset::Side,
                                                  CameraPreset::Top};
-            const toolui::TextKey names[] = {"editor.view.perspective"_k, "editor.view.front"_k,
-                                             "editor.view.side"_k, "editor.view.top"_k};
+            const toolui::TextKey names[] = {"editor.view.perspective"_k, "editor.view.front"_k, "editor.view.side"_k,
+                                             "editor.view.top"_k};
             const char* const ids[] = {"perspective", "front", "side", "top"};
             for (int k = 0; k < 4; ++k) {
                 const CameraPreset p = kPresets[k];
-                item(ids[k], say(names[k]), [this, p] { view_camera_preset(p); },
-                     std::string("viewport:camera-") + preset_name(p))
+                item(
+                    ids[k], say(names[k]), [this, p] { view_camera_preset(p); },
+                    std::string("viewport:camera-") + preset_name(p))
                     ->checked = preset == int(p);
             }
             line();
         }
-        menus::Item* frame = item("frameSelection", say("editor.view.frameSelection"_k),
-                                  [this] { view_camera_frame(true); }, "viewport:camera-frame-selection");
+        menus::Item* frame = item(
+            "frameSelection", say("editor.view.frameSelection"_k), [this] { view_camera_frame(true); },
+            "viewport:camera-frame-selection");
         frame->shortcut = "F";
         frame->enabled = selected;
         if (!selected) frame->reason = say("editor.view.nothingSelected"_k);
-        item("frameScene", say("editor.view.frameScene"_k), [this] { view_camera_frame(false); },
-             "viewport:camera-frame-scene");
+        item(
+            "frameScene", say("editor.view.frameScene"_k), [this] { view_camera_frame(false); },
+            "viewport:camera-frame-scene");
         line();
         item("hud", say("editor.view.hud"_k), [this] { viewCam_.hud = !viewCam_.hud; }, "viewport:camera-hud");
         viewItems_.back().checked = v.hud;
         viewItems_.back().tooltip = say("editor.view.hudTip"_k);
-        item("trackpad", say("editor.view.trackpad"_k), [this] { view_camera_set_trackpad(!viewCam_.trackpad); },
-             "viewport:camera-trackpad");
+        item(
+            "trackpad", say("editor.view.trackpad"_k), [this] { view_camera_set_trackpad(!viewCam_.trackpad); },
+            "viewport:camera-trackpad");
         viewItems_.back().checked = v.trackpad;
         viewItems_.back().tooltip = say("editor.view.trackpadTip"_k);
         line();
     }
     toggle("colliders", say("editor.view.colliders"_k), showColliders_, "menu:colliders");
     toggle("joints", say("editor.view.joints"_k), showJoints_, "menu:joints");
-    toggle("probes", say("editor.view.probes"_k), showProbes_, "menu:probes")->tooltip =
-        say("editor.view.probesTip"_k);
+    toggle("probes", say("editor.view.probes"_k), showProbes_, "menu:probes")->tooltip = say("editor.view.probesTip"_k);
     toggle("navmesh", say("editor.view.navmesh"_k), showNav_, "menu:navmesh")->tooltip =
         say("editor.view.navmeshTip"_k);
     toggle("overlay", say("editor.view.overlay"_k), showOverlay_, "menu:overlay");
@@ -165,8 +168,8 @@ void Editor::declare_view_header() {
         toolui::ButtonProps place;
         place.name = "editor.view.putCamera"_k;
         const Entity game = game_camera();
-        place.tooltip = !game.is_null() && world().has<FollowCamera>(game) ? "editor.view.putTipFollow"_k
-                                                                            : "editor.view.putTip"_k;
+        place.tooltip =
+            !game.is_null() && world().has<FollowCamera>(game) ? "editor.view.putTipFollow"_k : "editor.view.putTip"_k;
         viewIds_[1] = ui.child_id("place");
         if (toolui::button(ui, "place", place).clicked) view_camera_place_game();
     }

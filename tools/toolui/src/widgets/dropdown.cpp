@@ -33,8 +33,8 @@ struct ListState {
     bool open = false;
     bool refocus = false;  // the keyboard goes back to the box
     std::string query;
-    std::string active;  // the key of the row that Enter chooses
-    bool moved = false;  // the user chose it, by the arrows or the pointer, since the query changed
+    std::string active;       // the key of the row that Enter chooses
+    bool moved = false;       // the user chose it, by the arrows or the pointer, since the query changed
     std::uint64_t reset = 0;  // SearchBoxProps::reset
     Vec2 pointer{-1.0f, -1.0f};
     std::uint64_t atOpen = 0;  // Ui::pointer_stirred() when it opened
@@ -388,7 +388,9 @@ int SearchQuery::rank(std::string_view in, std::string_view more) const {
     };
     if (every(inOrder)) return 4;
     if (more.empty()) return -1;
-    const auto anywhere = [&](std::string_view word) { return inName(word) || more.find(word) != std::string_view::npos; };
+    const auto anywhere = [&](std::string_view word) {
+        return inName(word) || more.find(word) != std::string_view::npos;
+    };
     return every(anywhere) ? 5 : -1;
 }
 
@@ -853,7 +855,8 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     if (dismissed) state.open = false;
     if (inl) {
         state.open = usable;
-    } else if (out.chosen.empty() && (asked || (changedQuery && !state.query.empty()))) state.open = true;
+    } else if (out.chosen.empty() && (asked || (changedQuery && !state.query.empty())))
+        state.open = true;
     if (props.ranked && state.query.empty()) state.open = false;
     if (changedQuery) state.moved = false;
     if (state.open && !wasOpen) state.atOpen = ui.pointer_stirred();
@@ -939,24 +942,28 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     }
     const bool icons = cache.icons;
     state.shown = 0;
-    declare_rows(ui, popup, rows.size(), false, [&](std::size_t i) {
-        const Row& row = rows[i];
-        if (row.item < 0) {
-            heading_row(ui, i, row.heading);
-            return;
-        }
-        const SearchEntry& entry = entries[std::size_t(row.item)];
-        const bool off = !entry.enabled;
-        NodeDesc desc = option_row(ui, entry.name, !off || props.choosesDisabled, entry.reason, int(i) == active);
-        desc.tooltip = off && props.choosesDisabled ? entry.reason : entry.detail;
-        see(ui, state, ui.open(row_key(entry.key), desc), row.item, entry.key);
-        if (icons) widget::icon_cell(ui, "icon", entry.icon);
-        widget::text_cell(ui, "name", entry.name, off ? ColorRole::TextDim : ColorRole::Text, 1.0f);
-        if (off && props.choosesDisabled) widget::text_cell(ui, "why", entry.reason, ColorRole::TextDim);
-        if (!entry.shortcut.empty()) widget::text_cell(ui, "keys", literal_text(entry.shortcut), ColorRole::TextDim);
-        if (entry.marked) mark_cell(ui, entry.closable);
-        ui.close();
-    }, props.visibleRows > 0 ? std::size_t(props.visibleRows) : kVisibleRows);
+    declare_rows(
+        ui, popup, rows.size(), false,
+        [&](std::size_t i) {
+            const Row& row = rows[i];
+            if (row.item < 0) {
+                heading_row(ui, i, row.heading);
+                return;
+            }
+            const SearchEntry& entry = entries[std::size_t(row.item)];
+            const bool off = !entry.enabled;
+            NodeDesc desc = option_row(ui, entry.name, !off || props.choosesDisabled, entry.reason, int(i) == active);
+            desc.tooltip = off && props.choosesDisabled ? entry.reason : entry.detail;
+            see(ui, state, ui.open(row_key(entry.key), desc), row.item, entry.key);
+            if (icons) widget::icon_cell(ui, "icon", entry.icon);
+            widget::text_cell(ui, "name", entry.name, off ? ColorRole::TextDim : ColorRole::Text, 1.0f);
+            if (off && props.choosesDisabled) widget::text_cell(ui, "why", entry.reason, ColorRole::TextDim);
+            if (!entry.shortcut.empty())
+                widget::text_cell(ui, "keys", literal_text(entry.shortcut), ColorRole::TextDim);
+            if (entry.marked) mark_cell(ui, entry.closable);
+            ui.close();
+        },
+        props.visibleRows > 0 ? std::size_t(props.visibleRows) : kVisibleRows);
     if (rows.empty()) widget::text_cell(ui, "empty", "toolui.noResults"_k, ColorRole::TextDim);
     ui.close();
     return out;

@@ -81,7 +81,8 @@ void Editor::at_section_FR(AtScript& at) {
     });
     type(" now");
     step(8, [this] {
-        at_check(chat_.current().input == "zzz make it rain now", "...and the keys that follow go after it, in its box");
+        at_check(chat_.current().input == "zzz make it rain now",
+                 "...and the keys that follow go after it, in its box");
     });
     snap("editor_frame_ask.png");
     step(2, [this] { chat_.current().input.clear(); });

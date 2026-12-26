@@ -557,9 +557,9 @@ public:
     void drop_shell();  // writes the layout file and lets go of the frame (before the painter goes)
     void panel_closed(std::size_t panel);
     void declare_toolbar();
-    ToolbarState toolbar_;          // the Panels button's list (frame_toolbar.h)
-    InterfaceSettings interface_;   // theme, scale, names, motion; the two other switches are the members below
-    bool showInterface_ = false;    // the dialog of those settings is open
+    ToolbarState toolbar_;         // the Panels button's list (frame_toolbar.h)
+    InterfaceSettings interface_;  // theme, scale, names, motion; the two other switches are the members below
+    bool showInterface_ = false;   // the dialog of those settings is open
     void apply_interface();
     void declare_interface_dialog();
     void open_interface_settings() { showInterface_ = true, wake_in(0.0, "panels"); }
@@ -583,7 +583,7 @@ public:
     std::uint64_t viewItemsKey_ = 0;
     std::array<std::uint64_t, 3> flatKey_{};
     bool flat_ = true;
-    std::array<std::string, 3> viewIds_;  // the nodes of the row's camera, place and View buttons
+    std::array<std::string, 3> viewIds_;   // the nodes of the row's camera, place and View buttons
     void open_panel(std::string_view id);  // opens it or brings it to the front
     // Play takes the whole window (the Play menu's switch): the scene and, over it, Pause and Stop.
     bool full_play() const { return shell_ && playFullWindow_ && play_ != PlayState::Edit; }

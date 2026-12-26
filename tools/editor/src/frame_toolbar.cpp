@@ -25,7 +25,7 @@ struct Step {
     Item item;
     bool toMore;
 };
-constexpr Step kSteps[] = {{kExport, false}, {kSize, false}, {kTurn, false}, {kMove, false}, {kSelect, false},
+constexpr Step kSteps[] = {{kExport, false}, {kSize, false},  {kTurn, false}, {kMove, false}, {kSelect, false},
                            {kPanels, false}, {kExport, true}, {kSize, true},  {kTurn, true},  {kMove, true},
                            {kSelect, true},  {kStop, false},  {kRun, false}};
 
@@ -200,8 +200,7 @@ ToolbarResult declare_toolbar(toolui::Ui& ui, const ToolbarModel& model, Toolbar
         state.focusFind = state.panelsOpen;
         ui.invalidate();
     }
-    if (!plan.inMore[kExport] &&
-        button(kExport, [&](toolui::ButtonProps& props) { props.enabled = model.have; }))
+    if (!plan.inMore[kExport] && button(kExport, [&](toolui::ButtonProps& props) { props.enabled = model.have; }))
         out.exporting = true;
 
     if (plan.more) {

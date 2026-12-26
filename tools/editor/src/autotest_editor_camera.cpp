@@ -162,7 +162,8 @@ void Editor::at_section_CM(AtScript& at) {
     step(3, [] {});
     click("viewport:camera-Top");
     step(4, [this] {
-        at_check(viewCam_.camera.preset() == CameraPreset::Top && !view_is_perspective(), "View button > Top looks down");
+        at_check(viewCam_.camera.preset() == CameraPreset::Top && !view_is_perspective(),
+                 "View button > Top looks down");
     });
     click("viewport:camera-menu");
     step(3, [] {});

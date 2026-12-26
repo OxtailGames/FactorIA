@@ -897,9 +897,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
 
 std::vector<SearchEntry> dock_panel_entries(const PanelRegistry& panels) {
     // The order the groups are listed in: what is always at hand first, the settings and the help last.
-    constexpr PanelGroup kOrder[] = {PanelGroup::Always,    PanelGroup::File,  PanelGroup::Publish,
-                                     PanelGroup::Selection, PanelGroup::Level, PanelGroup::Help,
-                                     PanelGroup::Own};
+    constexpr PanelGroup kOrder[] = {PanelGroup::Always, PanelGroup::File, PanelGroup::Publish, PanelGroup::Selection,
+                                     PanelGroup::Level,  PanelGroup::Help, PanelGroup::Own};
     std::vector<SearchEntry> out;
     bool grouped = false;  // some are of another group: the list says the groups
     for (const PanelDef& def : panels.all()) grouped = grouped || def.group != PanelGroup::Always;
@@ -912,9 +911,9 @@ std::vector<SearchEntry> dock_panel_entries(const PanelRegistry& panels) {
             entry.icon = def.icon;
             entry.detail = def.detail;
             if (grouped) {
-                static constexpr TextKey kNames[] = {"toolui.dock.group.always"_k,    "toolui.dock.group.file"_k,
-                                                     "toolui.dock.group.publish"_k,   "toolui.dock.group.help"_k,
-                                                     "toolui.dock.group.own"_k,       "toolui.dock.group.selection"_k,
+                static constexpr TextKey kNames[] = {"toolui.dock.group.always"_k,  "toolui.dock.group.file"_k,
+                                                     "toolui.dock.group.publish"_k, "toolui.dock.group.help"_k,
+                                                     "toolui.dock.group.own"_k,     "toolui.dock.group.selection"_k,
                                                      "toolui.dock.group.level"_k};
                 entry.section = kNames[std::size_t(group)];
             }

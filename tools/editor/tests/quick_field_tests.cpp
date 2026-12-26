@@ -65,8 +65,7 @@ struct Window {
     double time = 0.0;
     static constexpr float kWidth = 1024.0f, kHeight = 642.0f;
 
-    explicit Window(const char* name)
-        : dir(fresh_folder(name)), shell(dir / "layout.json", dir / "missing.ini", {}) {
+    explicit Window(const char* name) : dir(fresh_folder(name)), shell(dir / "layout.json", dir / "missing.ini", {}) {
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
         touch(dir / "project" / "assets" / "player.png");
         touch(dir / "project" / "scripts" / "player.js");

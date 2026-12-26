@@ -131,7 +131,8 @@ void Editor::save_shell() {
     if (savedPrefs_ != now) {  // the file's Json is made only when a switch changed
         savedPrefs_ = now;
         const Json iface = interface_settings_json(interface_);
-        for (const char* key : {"theme", "uiScale", "buttonNames", "reduceMotion"}) store.set_setting(key, iface.at(key));
+        for (const char* key : {"theme", "uiScale", "buttonNames", "reduceMotion"})
+            store.set_setting(key, iface.at(key));
         store.set_setting("drawOnDemand", drawOnDemand_);
         store.set_setting("playFullWindow", playFullWindow_);
         store.set_setting("aiInputHeight", now.aiInputHeight);
@@ -505,8 +506,8 @@ bool Editor::route_event(const sapp_event& e) {
     }
     // Cmd/Ctrl+K: the field at the bottom, from wherever the keyboard is. Escape there gives it back.
     if (e.type == SAPP_EVENTTYPE_KEY_DOWN && quick_ && !full_play()) {
-        const auto mods = e.modifiers & (SAPP_MODIFIER_SHIFT | SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT |
-                                         SAPP_MODIFIER_SUPER);
+        const auto mods =
+            e.modifiers & (SAPP_MODIFIER_SHIFT | SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT | SAPP_MODIFIER_SUPER);
         if (e.key_code == SAPP_KEYCODE_K && mods == (menu::kApple ? SAPP_MODIFIER_SUPER : SAPP_MODIFIER_CTRL) &&
             !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
             ImGui::ClearActiveID();

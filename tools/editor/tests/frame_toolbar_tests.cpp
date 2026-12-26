@@ -77,9 +77,7 @@ struct Bar {
         send(InputEvent::down(x, y, time, toolui::PointerButton::Primary));
         send(InputEvent::up(x, y, time, toolui::PointerButton::Primary));
     }
-    const toolui::Node* item(const char* key) {
-        return shell.ui().find(std::string("editor/toolbar/") + key);
-    }
+    const toolui::Node* item(const char* key) { return shell.ui().find(std::string("editor/toolbar/") + key); }
     void click(const toolui::Node* node) {
         REQUIRE(node);
         click_at(node->rect.x + node->rect.w * 0.5f, node->rect.y + node->rect.h * 0.5f);

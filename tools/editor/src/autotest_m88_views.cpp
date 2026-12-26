@@ -102,7 +102,8 @@ void Editor::at_section_V2(AtScript& at) {
     // ---- Overdraw from the menu
     pick_view("overdraw");
     step(3, [this] {
-        at_check(viewportView_ == DebugView::Overdraw, "View button > Viewport view > Overdraw chooses the overdraw view");
+        at_check(viewportView_ == DebugView::Overdraw,
+                 "View button > Viewport view > Overdraw chooses the overdraw view");
         at_check(viewport_view_shown() == DebugView::Overdraw, "...and the viewport shows it while editing");
         at_check(engine_->renderer() && engine_->renderer()->debug_view() == DebugView::None,
                  "...but the renderer keeps no debug view between frames: only the editor's own frame draws it");

@@ -46,7 +46,7 @@ struct QuickFile {
 struct QuickFiles {
     std::vector<QuickFile> list;
     std::unordered_map<std::string, std::size_t> at;  // of each path in `list`
-    bool truncated = false;                          // there are more than the limit
+    bool truncated = false;                           // there are more than the limit
 };
 
 inline constexpr std::size_t kMaxQuickFiles = 200'000;
