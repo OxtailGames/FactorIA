@@ -709,6 +709,41 @@ private:
         ui_.close();
     }
 
+    // Of a row that a change of the model cut short: only the cell being renamed, if it is this one.
+    void renamed_cell(const std::string& key, std::size_t c) {
+        const std::string& column = shown_[c].spec->key;
+        if (mem_.renaming != key || mem_.renameColumn != column) return;
+        NodeDesc d;
+        d.layout.direction = Direction::Row;
+        d.layout.alignSelf = Align::Stretch;
+        d.layout.width = d.layout.minWidth = shown_[c].width;
+        d.layout.shrink = 0.0f;
+        d.layout.paddingX = Space::X6;
+        ui_.open(row_node_key(column), d);
+        rename_field(std::string(key), column, std::string(mem_.renameValue));
+        ui_.close();
+    }
+
+    void declare_renamed() override {
+        const auto c = column_at(mem_.renameColumn);
+        if (!c) return;
+        const std::string key = mem_.renaming;
+        NodeDesc desc;
+        desc.layout.direction = Direction::Row;
+        desc.layout.height = desc.layout.minHeight = lineHeight_;
+        desc.layout.shrink = 0.0f;
+        ui_.open(row_node_key(key), desc);
+        if (*c < frozen_) {
+            renamed_cell(key, *c);
+        } else {
+            ui_.open("~scroll", scrolled_box());
+            renamed_cell(key, *c);
+            ui_.close();
+            ui_.set_scroll(row_id(bodyId_, key) + "/~scroll", {table_.given, 0.0f});
+        }
+        ui_.close();
+    }
+
     void declare_row(std::size_t row, const std::string& nodeKey) override {
         NodeDesc desc;
         const RowInfo info = row_desc(row, desc);
@@ -722,9 +757,10 @@ private:
         const auto range = column_range();
         const std::string rowId = row_id(bodyId_, info.key);
         // A cell's callback may change the model: then the row's place is not this one's any more.
-        for (std::size_t c = 0; c < frozen_ && !changed(); ++c) cell(row, info, c, range);
+        for (std::size_t c = 0; c < frozen_; ++c) changed() ? renamed_cell(info.key, c) : cell(row, info, c, range);
         ui_.open("~scroll", scrolled_box());
-        for (std::size_t c = frozen_; c < shown_.size() && !changed(); ++c) cell(row, info, c, range);
+        for (std::size_t c = frozen_; c < shown_.size(); ++c)
+            changed() ? renamed_cell(info.key, c) : cell(row, info, c, range);
         ui_.close();
         ui_.set_scroll(rowId + "/~scroll", {table_.given, 0.0f});
         ui_.close();

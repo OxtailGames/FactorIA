@@ -1,14 +1,17 @@
 #include <algorithm>
-#include <chrono>
+#include <cstddef>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "fa/core/perf.h"
 #include "fa/platform/clipboard.h"
 #include "fa/toolui/paint.h"
 #include "fa/toolui/widgets/lists.h"
@@ -1359,20 +1362,17 @@ struct Deep : TreeModel {
     std::string text(std::string_view key) const override { return std::string(key); }
 };
 
-// The first build, then what a frame (built and painted) takes on average while the view jumps down a few screenfuls
-// at a time.
+// The CPU a list takes on `rows` rows: the first build, then the median and the 99th percentile of a frame (built and
+// painted) while the view jumps down a few screenfuls at a time.
 void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) {
     std::size_t declared = 0, shown = 0;
-    const auto start = std::chrono::steady_clock::now();
+    const double start = fa::thread_cpu_seconds();
     Stage s([&](Ui& ui) {
         const ListResult r = declare(ui);
         declared = r.declared;
         shown = r.first;
     });
-    const auto between = [](std::chrono::steady_clock::time_point a) {
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
-    };
-    const double first = between(start);
+    const double first = (fa::thread_cpu_seconds() - start) * 1000.0;
     IconAtlas icons;
     icons.attach(5);
     fa::render::UiGlyphAtlas glyphs;
@@ -1386,23 +1386,44 @@ void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) 
     };
     s.frame();
     painted();
-    constexpr int kFrames = 100;
-    const auto scrolling = std::chrono::steady_clock::now();
+    constexpr int kFrames = 300;
+    std::vector<double> frames;
     for (int i = 1; i <= kFrames; ++i) {
-        s.ui.set_scroll("test/x/view/rows", {0.0f, float(i) * 517.0f});
+        const double from = fa::thread_cpu_seconds();
+        s.ui.set_scroll("test/x/view/rows", {0.0f, float(i) * 173.0f});
         s.frame();
         painted();
+        frames.push_back((fa::thread_cpu_seconds() - from) * 1000.0);
     }
     CHECK(shown > 500);  // the frames did scroll
-    const double frame = between(scrolling) / kFrames;
-    MESSAGE(std::string(what) << ", 100,000 rows: first build " << first << " ms, then " << frame << " ms a frame ("
+    std::sort(frames.begin(), frames.end());
+    const double median = frames[kFrames / 2], high = frames[kFrames * 99 / 100];
+    MESSAGE(std::string(what) << ", 100,000 rows: first build " << first << " ms; a frame scrolling, median " << median
+                              << " ms, 99th percentile " << high << " ms, worst " << frames.back() << " ms ("
                               << declared << " rows declared)");
     CHECK(s.ui.errors().empty());
     CHECK(declared > 4);
     CHECK(declared < 80);
     CHECK(s.ui.nodes().size() < 1500);
     CHECK(first < 20000);  // safety nets far above what it takes
-    CHECK(frame < 100);
+    CHECK(median < 100);
+}
+
+// What is done once, on an action of the user, to a list of 100,000 rows.
+void time_actions() {
+    const Counted rows;
+    Selection selection;
+    Stage s([&](Ui& ui) { list(ui, "x", {.name = literal_text("L"), .model = &rows, .selection = &selection}); });
+    s.focus("x");
+    const auto took = [&](const char* what, const std::function<void()>& act) {
+        const double from = fa::thread_cpu_seconds();
+        act();
+        MESSAGE(std::string(what) << ", 100,000 rows: " << (fa::thread_cpu_seconds() - from) * 1000.0 << " ms");
+    };
+    took("a typed letter that finds no row", [&] { s.type("z"); });
+    took("selecting every row", [&] { s.press(UiKey::A, s.mod()); });
+    CHECK(selection.keys.size() == kMany);
+    took("a frame with every row selected", [&] { s.frame(); });
 }
 
 }  // namespace
@@ -1440,6 +1461,225 @@ TEST_CASE("lists: what a hundred thousand rows cost") {
     } uneven;
     time_view("list of rows of two heights",
               [&](Ui& ui) { return list(ui, "x", {.name = literal_text("L"), .model = &uneven}); });
+    time_actions();
+}
+
+// ---- Still, and the same work for a model of any size ----------------------------------------------------------------
+
+namespace {
+
+// Rows made when they are asked for; every question about one of them is counted.
+struct Tally : TableModel {
+    std::size_t n = 0;
+    mutable std::size_t asked = 0;
+
+    explicit Tally(std::size_t rows) : n(rows) {}
+    std::size_t count() const override { return n; }
+    std::string key(std::size_t i) const override { return ++asked, "k" + std::to_string(i); }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        ++asked;
+        if (key.size() < 2 || key[0] != 'k') return std::nullopt;
+        const unsigned long i = std::strtoul(std::string(key.substr(1)).c_str(), nullptr, 10);
+        return i < n ? std::optional<std::size_t>(i) : std::nullopt;
+    }
+    std::string text(std::size_t i) const override { return ++asked, "Row number " + std::to_string(i); }
+    std::optional<Icon> icon(std::size_t i) const override { return ++asked, TableModel::icon(i); }
+    std::string cell(std::size_t i, std::string_view column) const override {
+        return ++asked, std::string(column) + " " + std::to_string(i);
+    }
+};
+
+struct UnevenTally : Tally {
+    using Tally::Tally;
+    bool mixed_heights() const override { return true; }
+    float height(std::size_t i) const override { return ++asked, i % 3 == 0 ? 48.0f : 24.0f; }
+};
+
+// Folders of a hundred files, every question counted.
+struct TallyTree : TreeModel {
+    std::size_t folders = 0;
+    mutable std::size_t asked = 0;
+
+    explicit TallyTree(std::size_t rows) : folders(rows / 100) {}
+    std::size_t child_count(std::string_view key) const override {
+        ++asked;
+        return key.empty() ? folders : key.find('.') == std::string_view::npos ? 100 : 0;
+    }
+    std::string child(std::string_view key, std::size_t i) const override {
+        ++asked;
+        return key.empty() ? "d" + std::to_string(i) : std::string(key) + "." + std::to_string(i);
+    }
+    std::optional<std::string> parent(std::string_view key) const override {
+        ++asked;
+        const std::size_t dot = key.find('.');
+        return std::string(dot == std::string_view::npos ? std::string_view{} : key.substr(0, dot));
+    }
+    std::string text(std::string_view key) const override { return ++asked, std::string(key); }
+};
+
+// What one build does.
+struct Work {
+    std::size_t nodes = 0, declared = 0, asked = 0;
+    bool operator==(const Work&) const = default;
+};
+
+// Nothing is left to do: a loop that draws on demand sleeps until the next event.
+void check_still(Stage& s, double from) {
+    for (int i = 0; i < 4; ++i) {
+        const FrameNeed need = s.ui.next_frame(from + 10.0 * i, {s.width, s.height, s.scale});
+        CHECK_FALSE(need.work);
+        CHECK_FALSE(need.build);
+        CHECK_FALSE(need.draw);
+        CHECK(need.wakeIn < 0.0);
+    }
+}
+
+// A view with the keyboard, everything selected and the cursor on its fourth row: a build while nothing of it changes,
+// and the builds while it goes down a page.
+std::pair<Work, Work> work_of(const std::function<ListResult(Ui&)>& declare, const std::size_t& asked) {
+    std::size_t declared = 0, first = 0;
+    Stage s([&](Ui& ui) {
+        const ListResult r = declare(ui);
+        declared = r.declared;
+        first = r.first;
+    });
+    s.frame();
+    s.focus("x");
+    s.frame();
+    const auto build = [&] {
+        const std::size_t before = asked;
+        s.frame();
+        return Work{s.ui.nodes().size(), declared, asked - before};
+    };
+    const Work still = build();
+    CHECK(s.ui.errors().empty());
+    CHECK(s.ui.focus() == "test/x");
+    check_still(s, 100.0);
+
+    const fa::Vec2 at = toolui_test::middle(s, "x/view/rows");
+    s.ui.feed(InputEvent::wheel(at.x, at.y, 0, 6));  // 6 notches of 40: the height of the view
+    const Work moved = build();
+    CHECK(first > 0);
+    s.frame();
+    check_still(s, 200.0);
+    return {still, moved};
+}
+
+}  // namespace
+
+TEST_CASE("lists: still, a view asks for no frame and does the same for a thousand rows as for a million") {
+    struct Sizes {
+        std::size_t rows;
+        Selection all, branches;
+        OpenKeys open;
+    };
+    const auto of = [](std::size_t rows) {
+        Sizes s{rows, {}, {}, {}};
+        for (std::size_t i = 0; i < rows; ++i) s.all.keys.insert(s.all.keys.end(), "k" + std::to_string(i));
+        s.all.cursor = "k3";
+        for (std::size_t i = 0; i < rows / 100; ++i) {
+            const std::string folder = "d" + std::to_string(i);
+            s.open.set(folder, true, false);
+            s.branches.keys.insert(folder);
+            for (int j = 0; j < 100; ++j) s.branches.keys.insert(folder + "." + std::to_string(j));
+        }
+        s.branches.cursor = "d0.2";
+        return s;
+    };
+    Sizes small = of(1000), huge = of(1000000);
+
+    const auto same = [&](const char* what, const std::function<std::pair<Work, Work>(Sizes&)>& measure) {
+        INFO(std::string(what));
+        const auto [still, moved] = measure(small);
+        const auto [stillHuge, movedHuge] = measure(huge);
+        INFO("still " << still.nodes << " nodes, " << still.declared << " rows, " << still.asked << " asked; huge "
+                      << stillHuge.nodes << ", " << stillHuge.declared << ", " << stillHuge.asked);
+        INFO("moved " << moved.nodes << " nodes, " << moved.declared << " rows, " << moved.asked << " asked; huge "
+                      << movedHuge.nodes << ", " << movedHuge.declared << ", " << movedHuge.asked);
+        CHECK(still.declared > 4);
+        CHECK(still == stillHuge);
+        CHECK(moved == movedHuge);
+    };
+    const ListProps listed{.name = literal_text("L"), .layout = toolui_test::sized(300, 240)};
+    const auto listOf = [&](const ListModel& model, Selection& selection, const std::size_t& asked) {
+        ListProps props = listed;
+        props.model = &model;
+        props.selection = &selection;
+        return work_of([&](Ui& ui) { return list(ui, "x", props); }, asked);
+    };
+    same("list", [&](Sizes& s) {
+        const Tally model(s.rows);
+        return listOf(model, s.all, model.asked);
+    });
+    same("list of rows of two heights", [&](Sizes& s) {
+        const UnevenTally model(s.rows);
+        return listOf(model, s.all, model.asked);
+    });
+    same("tree", [&](Sizes& s) {
+        const TallyTree model(s.rows);
+        return work_of(
+            [&](Ui& ui) {
+                return tree(ui, "x",
+                            {.name = literal_text("T"),
+                             .model = &model,
+                             .selection = &s.branches,
+                             .open = &s.open,
+                             .layout = toolui_test::sized(300, 240)});
+            },
+            model.asked);
+    });
+    const auto tableOf = [&](Sizes& s, TableState& state) {
+        const Tally model(s.rows);
+        return work_of(
+            [&](Ui& ui) -> ListResult {
+                return table(ui, "x",
+                             {.name = literal_text("Ta"),
+                              .model = &model,
+                              .columns = {{"name", literal_text("Name")}, {"size", literal_text("Size")}},
+                              .state = &state,
+                              .selection = &s.all,
+                              .layout = toolui_test::sized(300, 240)});
+            },
+            model.asked);
+    };
+    same("table", [&](Sizes& s) {
+        TableState state;
+        return tableOf(s, state);
+    });
+    same("table sorted by a column", [&](Sizes& s) {
+        TableState state;
+        state.sort = "size";
+        return tableOf(s, state);
+    });
+    same("grid", [&](Sizes& s) {
+        const Tally model(s.rows);
+        return work_of(
+            [&](Ui& ui) {
+                return grid(ui, "x",
+                            {.name = literal_text("G"),
+                             .model = &model,
+                             .selection = &s.all,
+                             .tile = 48,
+                             .layout = toolui_test::sized(300, 240)});
+            },
+            model.asked);
+    });
+}
+
+TEST_CASE("lists: at rest under the pointer and after the keyboard, a view asks for no frame") {
+    VectorModel model = numbered(50);
+    Selection selection;
+    Stage s([&](Ui& ui) { list(ui, "x", {.name = literal_text("L"), .model = &model, .selection = &selection}); });
+    s.focus("x");
+    s.press(UiKey::Down);
+    s.press(UiKey::Down, mods::kShift);
+    const fa::Vec2 at = toolui_test::middle(s, "x/view/rows/k3");
+    s.ui.feed(InputEvent::move(at.x, at.y));
+    s.frame();
+    // Whatever waits for the pointer to rest (a tooltip) has its time, and then nothing does.
+    for (int i = 1; i <= 3; ++i)
+        if (s.ui.next_frame(10.0 * i, {s.width, s.height, s.scale}).build) s.frame();
+    check_still(s, 100.0);
 }
 
 // ---- Renaming that ends ----------------------------------------------------------------------------------------------
@@ -1556,7 +1796,7 @@ struct Strict : VectorModel {
     }
     std::string key(std::size_t row) const override { return has(row) ? items[row].key : std::string("?"); }
     std::string text(std::size_t row) const override { return has(row) ? items[row].text : std::string(); }
-    std::optional<Icon> icon(std::size_t) const override { return std::nullopt; }
+    std::optional<Icon> icon(std::size_t row) const override { return has(row), std::nullopt; }
     void erase(const std::string& k) {
         if (const auto i = index_of(k)) items.erase(items.begin() + std::ptrdiff_t(*i));
         changed();
@@ -1862,4 +2102,221 @@ TEST_CASE("list: rows of a height that is no whole number of pixels stay where t
         const Node& last = s.at(Listed::row("k999"));
         CHECK(std::abs(last.rect.y + last.rect.h - rows.rect.y - rows.rect.h) <= 0.5f);
     }
+}
+
+// ---- What a change of the model in the middle of a build leaves ------------------------------------------------------
+
+namespace {
+
+// Types a new name in the field of a row, then has a callback of a row before it change the model once (`bump`): the
+// field stays, with its text and the keyboard, and Enter gives the name.
+void rename_outlives_a_cut(Stage& s, const std::string& field, bool& bump, const std::optional<Rename>& renamed) {
+    REQUIRE(s.has(field));
+    s.type("Door");
+    bump = true;
+    s.frame();  // the one that is cut
+    CHECK_FALSE(bump);
+    CHECK(s.has(field));
+    s.frame();
+    s.frame();
+    CHECK_FALSE(renamed);
+    CHECK(s.ui.focus() == "test/" + field);
+    CHECK(s.at(field + "/box/text").text == "Door");
+    s.press(UiKey::Enter);
+    REQUIRE(renamed);
+    CHECK(renamed->value == "Door");
+    CHECK(s.ui.errors().empty());
+}
+
+}  // namespace
+
+TEST_CASE("list: a rename outlives a build that a callback of another row cuts") {
+    VectorModel model = numbered(10);
+    Selection selection;
+    selection.select("k5");
+    selection.cursor = "k5";
+    bool bump = false;
+    std::optional<Rename> renamed;
+    Stage s([&](Ui& ui) {
+        ListProps props{.name = literal_text("Things"), .model = &model, .selection = &selection, .renamable = true};
+        props.tail = [&](Ui&, const RowInfo& row) {
+            if (row.key == "k2" && std::exchange(bump, false)) model.changed();
+        };
+        if (const ListResult r = list(ui, "l", props); r.renamed) renamed = r.renamed;
+    });
+    s.focus("l");
+    s.press(UiKey::F2);
+    rename_outlives_a_cut(s, "l/view/rows/k5/rename", bump, renamed);
+}
+
+TEST_CASE("tree: a rename outlives a build that a callback of another row cuts") {
+    Folders model = project();
+    Selection selection;
+    selection.select("readme");
+    selection.cursor = "readme";
+    bool bump = false;
+    std::optional<Rename> renamed;
+    Stage s([&](Ui& ui) {
+        TreeProps props{.name = literal_text("Project"), .model = &model, .selection = &selection, .renamable = true};
+        props.tail = [&](Ui&, const RowInfo& row) {
+            if (row.key == "art" && std::exchange(bump, false)) ++model.changes;
+        };
+        if (const ListResult r = tree(ui, "t", props); r.renamed) renamed = r.renamed;
+    });
+    s.focus("t");
+    s.press(UiKey::F2);
+    rename_outlives_a_cut(s, "t/view/rows/readme/rename", bump, renamed);
+}
+
+TEST_CASE("table: a rename outlives a build that a cell of another row, or of its own, cuts") {
+    for (const bool sameRow : {false, true}) {
+        CAPTURE(sameRow);
+        Files model;
+        Selection selection;
+        bool bump = false;
+        std::optional<Rename> renamed;
+        Stage s([&](Ui& ui) {
+            TableProps props{
+                .name = literal_text("Files"),
+                .model = &model,
+                .columns = {{"name", literal_text("Name"), 150, 60}, {"size", literal_text("Size"), 80, 40}},
+                .selection = &selection,
+                .cells = true,
+                .renamable = true};
+            props.cell = [&](Ui&, const CellInfo& cell) {
+                if (cell.key == (sameRow ? "delta.png" : "beta.png") && cell.column == "name" &&
+                    std::exchange(bump, false))
+                    ++model.changes;
+            };
+            if (const TableResult r = table(ui, "t", props); r.renamed) renamed = r.renamed;
+        });
+        selection.select("delta.png");
+        selection.cursor = "delta.png";
+        selection.column = "size";
+        s.focus("t");
+        s.press(UiKey::F2);
+        rename_outlives_a_cut(s, Tabled::cell("delta.png", "size") + "/rename", bump, renamed);
+    }
+}
+
+TEST_CASE("grid: a rename outlives a build that the thumbnail of another tile cuts, and no picture is dropped") {
+    struct Bumping : Pictures {
+        VectorModel* model = nullptr;
+        bool bump = false;
+        int drops = 0;
+        std::optional<Thumbnail> thumbnail(const std::string& key) override {
+            if (key == "k1" && std::exchange(bump, false)) model->changed();
+            return Pictures::thumbnail(key);
+        }
+        void dropped(const std::string& key) override {
+            ++drops;
+            Pictures::dropped(key);
+        }
+    } pictures;
+    VectorModel model = numbered(10);
+    pictures.model = &model;
+    Selection selection;
+    selection.select("k5");
+    selection.cursor = "k5";
+    std::optional<Rename> renamed;
+    Stage s([&](Ui& ui) {
+        const ListResult r = grid(ui, "g",
+                                  {.name = literal_text("Assets"),
+                                   .model = &model,
+                                   .selection = &selection,
+                                   .thumbnails = &pictures,
+                                   .renamable = true,
+                                   .layout = toolui_test::sized(400, 300)});
+        if (r.renamed) renamed = r.renamed;
+    });
+    s.focus("g");
+    s.press(UiKey::F2);
+    rename_outlives_a_cut(s, "g/view/rows/k5/rename", pictures.bump, renamed);
+    CHECK(pictures.drops == 0);
+}
+
+TEST_CASE("list: what a drag source does to the rows does not change what the drag is called") {
+    Strict model;
+    model.items = numbered(5).items;
+    std::string label;
+    Stage s([&](Ui& ui) {
+        ListProps props{.name = literal_text("Things"), .model = &model};
+        props.drag = [&](const std::vector<std::string>&) -> std::optional<DragData> {
+            while (!model.items.empty()) model.erase(model.items.back().key);
+            return DragData{"row", {}, {}};
+        };
+        props.layout = toolui_test::sized(200, 240);
+        list(ui, "l", props);
+        if (const DragData* data = ui.drag_data()) label = data->label;
+    });
+    s.frame();
+    const fa::Vec2 from = toolui_test::middle(s, "l/view/rows/k4");
+    s.drag(from, {from.x + 40, from.y + 40});
+    CHECK(model.count() == 0);
+    CHECK_FALSE(model.outside);
+    CHECK(label == "Row 4");
+}
+
+TEST_CASE("list: a model that changes at every build is asked for no more builds, and says so") {
+    VectorModel model = numbered(8);
+    bool restless = true;
+    Stage s([&](Ui& ui) {
+        ListProps props{.name = literal_text("Things"), .model = &model};
+        props.content = [&](Ui&, const RowInfo&) {
+            if (restless) model.changed();
+        };
+        props.layout = toolui_test::sized(200, 240);
+        list(ui, "l", props);
+    });
+    int builds = 0;
+    for (double now = 1.0; builds < 100 && s.ui.next_frame(now, {s.width, s.height, s.scale}).build; now += 1.0) {
+        s.frame();
+        ++builds;
+    }
+    CHECK(builds < 8);
+    check_still(s, 200.0);
+    CHECK(s.has("l/view/rows/k7"));  // with what there is
+    REQUIRE(s.ui.errors().size() == 1);
+    CHECK(s.first_error().find("test/l") != std::string::npos);
+    CHECK(s.first_error().find("changes in every build") != std::string::npos);
+    restless = false;
+    s.frame();
+    s.frame();
+    CHECK(s.ui.errors().empty());
+}
+
+TEST_CASE("toolui input: what a scroll area further in used of a diagonal wheel is not given again") {
+    Response took;
+    Stage s([&](Ui& ui) {
+        const auto scroller = [](ScrollAxis axis, float width, float height) {
+            NodeDesc d;
+            d.layout = toolui_test::sized(width, height);
+            d.layout.scroll = axis;
+            d.layout.shrink = 0.0f;
+            return d;
+        };
+        ui.open("outer", scroller(ScrollAxis::Y, 200, 200));
+        NodeDesc wheel;
+        wheel.layout = toolui_test::sized(200, 150);
+        wheel.layout.shrink = 0.0f;
+        wheel.input.wheel = true;
+        wheel.input.wheelAxes = ScrollAxis::Both;
+        ui.open("wheel", wheel);
+        ui.open("inner", scroller(ScrollAxis::Y, 200, 100));
+        ui.leaf("tall", toolui_test::box(200, 1000));
+        ui.close();
+        ui.close();
+        ui.leaf("below", toolui_test::box(200, 1000));
+        ui.close();
+        const Response r = ui.response("test/outer/wheel");
+        if (r.wheel.x != 0.0f || r.wheel.y != 0.0f) took = r;
+    });
+    s.frame();
+    const fa::Vec2 at = toolui_test::middle(s, "outer/wheel/inner");
+    s.ui.feed(InputEvent::wheel(at.x, at.y, 1, 1));
+    s.frame();
+    CHECK(s.ui.scroll_offset("test/outer/wheel/inner").y == 40.0f);
+    CHECK(took.wheel.x == 1.0f);
+    CHECK(took.wheel.y == 0.0f);
+    CHECK(s.ui.scroll_offset("test/outer").y == 0.0f);
 }

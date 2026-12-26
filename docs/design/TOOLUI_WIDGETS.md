@@ -193,7 +193,12 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
   end.
 - **A callback may change the model** while the rows are declared (`content`, `tail`, a table's `cell`, a thumbnail): a
   button of a row may erase it. The change must give the model another `count()` or `revision()` (a tree: another
-  `revision()`). The view declares no more rows in that build and asks for one more.
+  `revision()`). The view declares no more rows in that build and asks for one more; a rename in another row stays open.
+  After three such builds in a row (a model that changes at every one) it asks for no more, declares the rows there are
+  and says so in `Ui::errors()`, so that a window at rest never spins.
+- **Cost** follows what is on screen: a still view asks for no frame, and a build declares and asks the same of 1,000
+  rows as of 1,000,000. What walks the model is done when it changes (the line of each row of mixed heights, the open
+  nodes of a tree, a sort) or on an action (typing to find a row, a range or select all, fitting a column).
 
 A **tree** keeps what is open by key (`OpenKeys`; `flipped()` and `restore()` save it). Left closes a node or goes to
 its parent, Right opens it or goes to its first child. `filter` shows the nodes whose text holds it (the case of A to Z

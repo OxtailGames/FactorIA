@@ -49,7 +49,9 @@ public:
     // Rows of different heights: then height() of every row is read once per revision() and count().
     virtual bool mixed_heights() const { return false; }
     virtual float height(std::size_t) const { return kAuto; }  // logical units; kAuto: a control's
-    // Another value whenever the rows, their order or their heights are others.
+    // Another value whenever the rows, their order or their heights are others, and only then: a view reads it during
+    // its build. A callback that changes the model at every build stops being given another one after three in a row,
+    // and the view says so in Ui::errors().
     virtual std::uint64_t revision() const { return 0; }
 };
 

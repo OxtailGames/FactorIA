@@ -353,13 +353,14 @@ void View::start_drag() {
     const auto i = item_at(x, y);
     if (!i) return;
     const std::string key = model_->key(*i);
+    std::string name = clipped(model_->text(*i), 128);  // before drag(), which may change the rows
     if (!selection_->contains(key)) select_only(key);
     selection_->cursor = key;
     const std::vector<std::string> keys = selected_in_order();
     std::optional<DragData> data = (*spec_.drag)(keys);
     if (!data) return;
     if (data->label.empty()) {
-        data->label = clipped(model_->text(*i), 128);
+        data->label = std::move(name);
         if (keys.size() > 1) data->label += " +" + std::to_string(keys.size() - 1);
     }
     ui_.start_drag(id_, std::move(*data));
@@ -394,7 +395,7 @@ void View::begin_rename(std::size_t row) {
     if (!spec_.renamable || row >= count_ || !can_rename(row)) return;
     mem_.renaming = model_->key(row);
     mem_.renameColumn = rename_column();
-    mem_.renameText = rename_value(row, mem_.renameColumn);
+    mem_.renameValue = mem_.renameText = rename_value(row, mem_.renameColumn);
     mem_.renameNew = true;
     mem_.renameStamp = source_stamp();
     show(row);
@@ -628,6 +629,7 @@ bool View::rename_field(const std::string& key, const std::string& column, const
     const std::string field = ui_.child_id("rename");
     const TextFieldResult r = text_field(ui_, "rename", props);
     fieldSeen_ = true;
+    mem_.renameValue = value;
     mem_.renameText = r.value;
     const bool left = !mem_.renameNew && ui_.focus() != field;
     mem_.renameNew = false;
@@ -677,6 +679,19 @@ void View::declare_row(std::size_t row, const std::string& nodeKey) {
     ui_.open(nodeKey, desc);
     row_content(row, info);
     if (!changed()) row_tail(info);
+    ui_.close();
+}
+
+void View::declare_renamed() {
+    NodeDesc desc;
+    desc.layout.direction = Direction::Row;
+    desc.layout.align = Align::Center;
+    desc.layout.height = desc.layout.minHeight = lineHeight_;
+    desc.layout.paddingX = desc.layout.gap = Space::X6;
+    desc.layout.shrink = 0.0f;
+    ui_.open(row_node_key(mem_.renaming), desc);
+    // Copies: a field that ends its rename clears what mem_ holds.
+    rename_field(std::string(mem_.renaming), std::string(mem_.renameColumn), std::string(mem_.renameValue));
     ui_.close();
 }
 
@@ -788,6 +803,7 @@ void View::declare() {
         mem_.rows.reserve(to - from);
         // Until a callback changes the model (or a drop's check did): the places of its rows are not these any more.
         for (std::size_t i = from; i < to && !ui_.full() && !changed(); ++i) {
+            if (capped_ && row_lost(i)) continue;
             const std::string key = model_->key(i);
             const std::string nodeKey = row_node_key(key);
             mem_.rows.push_back({key, row_id(bodyId_, key)});
@@ -795,6 +811,13 @@ void View::declare() {
         }
         out_.first = from;
         out_.declared = mem_.rows.size();
+        partial_ = mem_.rows.size() < to - from;
+        // A field that is not declared commits or closes: the one of a row that is still there stays.
+        if (changed() && !mem_.renaming.empty() && !fieldSeen_ &&
+            std::none_of(mem_.rows.begin(), mem_.rows.end(),
+                         [&](const Declared& d) { return d.key == mem_.renaming; }) &&
+            model_->index_of(mem_.renaming))
+            declare_renamed();
     }
 
     // Where a drop would go: drawn over the rows, above all of them.
@@ -825,17 +848,24 @@ void View::declare() {
     declare_bar();
     ui_.close();  // view
     after_rows();
+    if (capped_ && !(source_stamp() == stamp_))
+        ui_.error("~model", "the model of '" + id_ + "' changes in every build",
+                  "revision() and count() change only when the rows do, and a callback of the view must not change "
+                  "them at every build");
     ui_.close();  // the view's root
     ui_.expect_size(bodyId_, {body_.w, body_.h});
 }
 
 Stamp View::source_stamp() const { return model_ ? Stamp{model_->count(), model_->revision()} : Stamp{}; }
 
-RowCheck View::row_check() const {
+RowCheck View::row_check() {
     const ListModel* rows = checked_rows();
     if (!rows) return {};
-    return [watch = rows->watch(), model = rows](std::string_view key) -> std::optional<NoRow> {
-        if (watch.expired()) return std::nullopt;  // nothing to ask
+    mem_.checkedLife = rows->watch();
+    mem_.checked = rows;
+    const auto check = [at = &mem_](std::string_view key) -> std::optional<NoRow> {
+        if (at->checkedLife.expired()) return std::nullopt;  // nothing to ask
+        const ListModel* model = at->checked;
         if (model->index_of(key)) return std::nullopt;
         const std::size_t count = model->count();
         if (key.find('~') != std::string_view::npos)
@@ -850,11 +880,15 @@ RowCheck View::row_check() const {
         }
         return none;
     };
+    // One pointer: std::function holds it without an allocation, at every build.
+    static_assert(sizeof(check) <= sizeof(void*) && std::is_trivially_copyable_v<decltype(check)>);
+    return check;
 }
 
 void View::run() {
     const Response own = ui_.response(id_);
     widget::note_response(out_, own);
+    capped_ = mem_.cuts >= kMostCuts;
     measure();
     read_input();
     if (refresh()) measure();
@@ -912,11 +946,14 @@ void View::run() {
     }
     declare();
     mem_.renameStamp = stamp_;
-    // A callback changed the model: the rows are read again, and another build shows them.
-    if (changed()) {
+    // A callback changed the model: the rows are read again, and another build shows them. Not for ever: one that
+    // changes it at every build would never let the window rest.
+    const bool cut = !(source_stamp() == stamp_);
+    mem_.cuts = cut ? std::min(mem_.cuts + 1, kMostCuts) : 0;
+    if (cut) {
         refresh();
         measure();
-        ui_.invalidate();
+        if (!capped_) ui_.invalidate();
         if (!mem_.renaming.empty() && !model_->index_of(mem_.renaming)) cancel_rename();
     }
     // Scrolled out of sight while its name was typed: what was typed is given. (The same when its row was one of those a

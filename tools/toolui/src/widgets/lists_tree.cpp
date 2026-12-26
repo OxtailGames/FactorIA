@@ -137,6 +137,10 @@ struct TreeState {
     const OpenKeys* open = nullptr;
     std::string filter;
     bool startOpen = false, built = false;
+    // What the row check of the last build asks: kept here so that the check is one pointer (RowCheck).
+    std::weak_ptr<const void> checkedLife;
+    const TreeModel* checked = nullptr;
+    bool filtered = false;
 };
 
 class TreeView : public View {
@@ -171,12 +175,19 @@ private:
     // A tree has no count of its nodes: its revision() says it.
     Stamp source_stamp() const override { return {0, props_.model ? props_.model->revision() : 0}; }
 
-    RowCheck row_check() const override {
+    bool row_lost(std::size_t i) const override { return !props_.model->parent(tree_.rows.rows[i].key); }
+
+    RowCheck row_check() override {
         if (!props_.model) return {};
         // tree_ is state of this view, which lives at least until the next build.
-        return [watch = props_.model->watch(), model = props_.model, rows = &tree_.rows,
-                filtered = !props_.filter.empty()](std::string_view asked) -> std::optional<NoRow> {
-            if (watch.expired()) return std::nullopt;  // nothing to ask
+        tree_.checkedLife = props_.model->watch();
+        tree_.checked = props_.model;
+        tree_.filtered = !props_.filter.empty();
+        const auto check = [tree = &tree_](std::string_view asked) -> std::optional<NoRow> {
+            if (tree->checkedLife.expired()) return std::nullopt;  // nothing to ask
+            const TreeModel* model = tree->checked;
+            const TreeRows* rows = &tree->rows;
+            const bool filtered = tree->filtered;
             std::string key(asked);
             std::vector<std::string> keys;  // for the suggestion, while they are few
             const bool hashed = asked.find('~') != std::string_view::npos;
@@ -201,6 +212,8 @@ private:
                 return NoRow{"the filter hides the node '" + clipped(key, 256) + "'", "Clear the filter first."};
             return std::nullopt;
         };
+        static_assert(sizeof(check) <= sizeof(void*) && std::is_trivially_copyable_v<decltype(check)>);
+        return check;
     }
 
     void open_parents(const std::string& key) {

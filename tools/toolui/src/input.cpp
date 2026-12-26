@@ -771,16 +771,18 @@ void Ui::wheel_event(const InputEvent& event, InputResult& out) {
         const Node& n = nodes_[i];
         if (n.input.wheel && n.enabled) {
             const ScrollAxis axes = n.input.wheelAxes;
-            const Vec2 taken{axes == ScrollAxis::X || axes == ScrollAxis::Both ? by.x : 0.0f,
-                             axes == ScrollAxis::Y || axes == ScrollAxis::Both ? by.y : 0.0f};
+            // Of what is left: a scroll area further in may have used one of the two ways.
+            const Vec2 taken{
+                (axes == ScrollAxis::X || axes == ScrollAxis::Both) && rest.x != 0.0f ? rest.x / step : 0.0f,
+                (axes == ScrollAxis::Y || axes == ScrollAxis::Both) && rest.y != 0.0f ? rest.y / step : 0.0f};
             if (taken.x != 0.0f || taken.y != 0.0f) {
                 Response& r = io.pending[std::string(n.id)];
                 r.wheel = r.wheel + taken;
                 r.preciseWheel = event.precise;
                 io.again = true;
                 out.used = true;
-                by = by - taken;
-                rest = by * step;
+                if (taken.x != 0.0f) rest.x = 0.0f;
+                if (taken.y != 0.0f) rest.y = 0.0f;
             }
         }
         if (n.layout.scroll != ScrollAxis::None && !n.layout.ownScroll && scroll_by(i, rest)) out.used = true;

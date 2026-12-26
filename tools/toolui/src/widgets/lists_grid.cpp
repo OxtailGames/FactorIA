@@ -105,6 +105,8 @@ private:
     }
 
     void picture(std::size_t row, const std::string& key) {
+        // Before thumbnail(), which may change the rows.
+        const Icon icon = model_->icon(row).value_or(Icon::File);
         std::optional<Thumbnail> thumb;
         if (props_.thumbnails && spec_.shown) {
             thumb = props_.thumbnails->thumbnail(key);
@@ -121,10 +123,21 @@ private:
             d.decor.uv1 = thumb->uv1;
             d.decor.nearest = thumb->nearest;
         } else {
-            d.decor.icon = model_->icon(row).value_or(Icon::File);
+            d.decor.icon = icon;
             d.decor.ink = ColorRole::TextDim;
         }
         ui_.leaf("picture", d);
+    }
+
+    void declare_renamed() override {
+        NodeDesc desc;
+        desc.layout.direction = Direction::Column;
+        desc.layout.width = desc.layout.minWidth = tile_width();
+        desc.layout.height = desc.layout.minHeight = float(line_size(0));
+        desc.layout.paddingX = desc.layout.paddingY = Space::X4;
+        ui_.open(row_node_key(mem_.renaming), desc);
+        rename_field(std::string(mem_.renaming), "", std::string(mem_.renameValue));
+        ui_.close();
     }
 
     void declare_row(std::size_t row, const std::string& nodeKey) override {
@@ -180,6 +193,11 @@ ListResult grid(Ui& ui, std::string_view key, const GridProps& props) {
     lists::GridMem& mem = ui.state<lists::GridMem>(ui.child_id(key));
     lists::GridView view(ui, key, std::move(spec), props, out);
     view.run();
+    // Tiles a build left out are not tiles that went: their pictures are kept until a whole build.
+    if (view.partial()) {
+        mem.seen.merge(view.seen);
+        return out;
+    }
     if (props.thumbnails)
         for (const std::string& was : mem.seen)
             if (!view.seen.count(was)) props.thumbnails->dropped(was);

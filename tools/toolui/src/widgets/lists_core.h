@@ -4,9 +4,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include "fa/toolui/widgets/lists.h"
@@ -14,6 +16,7 @@
 namespace fa::toolui::lists {
 
 inline constexpr std::size_t kOverscan = 1;         // lines declared past each end of what is seen
+inline constexpr int kMostCuts = 3;                 // builds in a row cut by a change of the model, then no more
 inline constexpr std::size_t kMaxRowName = 1024;    // bytes of a row's text that are shown
 inline constexpr std::size_t kMaxRowKey = 100;      // a longer key is hashed in the row's id
 inline constexpr std::size_t kMaxFind = 128;        // bytes typed to find a row
@@ -52,7 +55,12 @@ struct ViewState {
     double findAt = -1.0e9;
     std::string renaming, renameColumn, renameText;
     bool renameNew = false;
-    Stamp renameStamp;  // of the model when the row being renamed was last declared
+    Stamp renameStamp;        // of the model when the row being renamed was last declared
+    std::string renameValue;  // the name the field was given
+    int cuts = 0;             // builds in a row during which the model changed, up to kMostCuts
+    // What the row check of the last build asks: kept here so that the check is one pointer (RowCheck).
+    std::weak_ptr<const void> checkedLife;
+    const ListModel* checked = nullptr;
     // Where each line of mixed heights starts.
     std::vector<double> tops;
     const void* topsModel = nullptr;
@@ -88,6 +96,7 @@ public:
     View(Ui& ui, std::string_view key, ViewSpec spec, const ListModel* model, ListResult& out);
     virtual ~View() = default;
     void run();
+    bool partial() const { return partial_; }  // the last run() left rows it would have declared
 
 protected:
     // ---- What a kind of view changes ----------------------------------------------------------------------------------
@@ -103,6 +112,11 @@ protected:
     virtual void row_input(std::size_t /*row*/, const Declared&) {}
     virtual bool refresh() { return false; }  // the model is another after the input
     virtual void declare_row(std::size_t row, const std::string& nodeKey);
+    // The row being renamed, its field alone: for a build that a change of the model cut before it. Nothing is asked of
+    // the model, whose rows may be in other places.
+    virtual void declare_renamed();
+    // Of a model that changes at every build: the row is not in it any more.
+    virtual bool row_lost(std::size_t /*row*/) const { return false; }
     virtual std::optional<std::size_t> item_at(double x, double y) const;  // logical, from the top left of the rows
     virtual DropPlace place_at(double x, double y) const;
     virtual Rect mark_of(const DropPlace& place) const;  // of the drop indicator, logical, from the top of the rows
@@ -120,13 +134,17 @@ protected:
     // The model the caller gave, or what stands for it: its stamp, and whether it has a row for the key of a node.
     virtual Stamp source_stamp() const;
     virtual const ListModel* checked_rows() const { return model_; }
-    virtual RowCheck row_check() const;
+    virtual RowCheck row_check();
 
     // ---- What they use --------------------------------------------------------------------------------------------------
     Selection& selection() const { return *selection_; }
     std::size_t count() const { return count_; }
-    // The model is not the one that was measured: no row of it may be asked for by its place.
-    bool changed() const { return !(source_stamp() == stamp_); }
+    // The model is not the one that was measured: no row of it may be asked for by its place. Of one that changes at
+    // every build (kMostCuts) only another count says so: the places up to it are still there.
+    bool changed() const {
+        const Stamp now = source_stamp();
+        return capped_ ? now.count != stamp_.count : !(now == stamp_);
+    }
     std::size_t line_count() const { return lines_; }
     double line_top(std::size_t line) const;
     double line_size(std::size_t line) const;
@@ -188,6 +206,7 @@ private:
     std::size_t count_ = 0, lines_ = 0, cols_ = 1;
     bool mixed_ = false, fieldSeen_ = false;
     bool scrolled_ = false;  // the user moved the rows in this build
+    bool capped_ = false, partial_ = false;
     float lineGap_ = 0.0f;
     Stamp stamp_;  // of the last measure
     std::optional<DropPlace> mark_;
