@@ -253,6 +253,7 @@ void act(Ui& ui, const PopupMenuProps& props, const std::string& root, MenuState
                 keep = true;
             } else {
                 state.cut(d);
+                levels.resize(d + 1);  // the items of a lazy submenu that closed are gone
             }
         }
         if (keep) return;

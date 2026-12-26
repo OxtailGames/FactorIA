@@ -179,6 +179,46 @@ TEST_CASE("menus: the pointer opens a submenu by resting, and a press outside is
     CHECK_FALSE(m.open());
 }
 
+// The items of a lazy submenu live while it is open: what closes it must not read them afterwards (AddressSanitizer
+// sees it).
+TEST_CASE("menus: a lazy submenu closes when the pointer goes to another item of its parent") {
+    int built = 0;
+    const std::vector<menus::Item> items{
+        menus::lazy_submenu("Recent",
+                            [&] {
+                                ++built;
+                                return std::vector<menus::Item>{menus::action("alpha", [] {}),
+                                                                menus::action("beta", [] {})};
+                            }),
+        menus::action("Plain", [] {}), menus::action("Off", [] {}, false)};
+    Stage stage([&](Ui& ui) {
+        PopupMenuProps props;
+        props.items = items;
+        props.where.rect = Rect{10.0f, 10.0f, 0.0f, 0.0f};
+        popup_menu(ui, "m", props);
+    });
+    const auto point = [&](const std::string& id) {
+        const Vec2 at = middle(stage, id);
+        stage.ui.feed(InputEvent::move(at.x, at.y, stage.ui.now()));
+        stage.frame();
+        stage.ui.next_frame(stage.ui.now() + 1.0, {800, 600, 1.0f});
+        stage.frame();
+        stage.frame();
+    };
+    stage.frame();
+    int opened = 0;
+    for (const char* other : {"m/list/Plain", "m/list/Off"}) {
+        CAPTURE(other);
+        point("m/list/Recent");
+        REQUIRE(stage.has("m/sub:Recent/list/alpha"));
+        CHECK(built == ++opened);
+        point(other);
+        CHECK_FALSE(stage.has("m/sub:Recent"));
+        CHECK(stage.has("m/list/Plain"));
+    }
+    CHECK(stage.ui.errors().empty());
+}
+
 TEST_CASE("menus: on the way to a submenu the items crossed do not close it") {
     const Rect submenu{200.0f, 100.0f, 160.0f, 200.0f};
     CHECK(menu_heading_to({100.0f, 120.0f}, {130.0f, 140.0f}, submenu));
