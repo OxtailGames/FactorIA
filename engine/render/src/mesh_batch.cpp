@@ -246,6 +246,25 @@ const float* InstanceParamCache::get(Entity entity, const MeshRenderer& mr, Mate
     return e.floats.data();
 }
 
+void append_instance_extra(std::vector<float>& data, const MeshItem& mi, MaterialAsset& mat, InstanceParamCache* cache) {
+    const std::size_t floats = std::size_t(mat.instanceVec4) * 4;
+    // A node of a terrain, a card of an impostor or a layer of a Shells: its own vec4.
+    if (mi.terrain || mi.impostor || mi.shell) {
+        const std::size_t at = data.size();
+        data.resize(at + floats);
+        std::memcpy(data.data() + at, mi.terrainNode.data(), std::min(floats, mi.terrainNode.size()) * sizeof(float));
+        return;
+    }
+    // The values of an entity: from the cache, or packed straight into the buffer that needs them.
+    const float* packed = cache ? cache->get(mi.entity, *mi.mr, mat) : nullptr;
+    const std::size_t at = data.size();
+    data.resize(at + floats);
+    if (packed)
+        std::memcpy(data.data() + at, packed, floats * sizeof(float));
+    else
+        pack_instance_params(mat, mi.mr->materialParams, data.data() + at);
+}
+
 void pack_instance_extras(const std::vector<MeshItem>& items, std::vector<MeshBatch>& batches,
                           std::vector<float>& mainData, std::vector<float>& shadowData, InstanceParamCache* cache,
                           std::vector<ShadowRun>* runs) {
@@ -254,35 +273,17 @@ void pack_instance_extras(const std::vector<MeshItem>& items, std::vector<MeshBa
         MaterialAsset* mat = items[b.rep].material;
         if (!mat || !mat->ok || mat->instanceVec4 <= 0) continue;
         const std::size_t end = bi + 1 < batches.size() ? batches[bi + 1].rep : items.size();
-        const std::size_t floats = std::size_t(mat->instanceVec4) * 4;
         b.instanceVec4 = std::uint32_t(mat->instanceVec4);
         b.mainExtra = std::uint32_t(mainData.size());
-        // The values of an entity: from the cache, or packed straight into the buffer that needs them.
-        auto append = [&](std::vector<float>& data, const MeshItem& mi) {
-            if (mi.terrain || mi.impostor ||
-                mi.shell) {  // a node of a terrain, a card of an impostor or a layer of a Shells: its own vec4
-                const std::size_t at = data.size();
-                data.resize(at + floats);
-                std::memcpy(data.data() + at, mi.terrainNode.data(),
-                            std::min(floats, mi.terrainNode.size()) * sizeof(float));
-                return;
-            }
-            const float* packed = cache ? cache->get(mi.entity, *mi.mr, *mat) : nullptr;
-            const std::size_t at = data.size();
-            data.resize(at + floats);
-            if (packed)
-                std::memcpy(data.data() + at, packed, floats * sizeof(float));
-            else
-                pack_instance_params(*mat, mi.mr->materialParams, data.data() + at);
-        };
         for (std::size_t i = b.rep; i < end; ++i)
-            if (items[i].visible) append(mainData, items[i]);
+            if (items[i].visible) append_instance_extra(mainData, items[i], *mat, cache);
         if (!runs) continue;
         for (std::uint32_t k = 0; k < b.runCount; ++k) {
             ShadowRun& r = (*runs)[b.runFirst + k];
             r.extra = std::uint32_t(shadowData.size());
             for (std::size_t i = b.rep; i < b.shadowEnd; ++i)
-                if (items[i].casts && ((items[i].castMask >> r.view) & 1u)) append(shadowData, items[i]);
+                if (items[i].casts && ((items[i].castMask >> r.view) & 1u))
+                    append_instance_extra(shadowData, items[i], *mat, cache);
         }
     }
 }

@@ -166,6 +166,8 @@ struct MeshItem {
     // M76: where the previous model matrix of this item is, in the rows fill_prev_models made (DrawContext::prevRows), for a camera that
     // asks for the velocity image; build_batches copies that row next to the item's instance.
     std::uint32_t prevIdx = 0;
+    // Virtual shadow maps (renderer_vsm.cpp): its box on the light's plane in the job's list, -1 = it casts nothing there.
+    int vsmBox = -1;
 };
 
 // Whether the triangles of `item` wind the other way round on a camera with this view: one of the two mirrors, not both. The card of
@@ -434,6 +436,9 @@ private:
 // batch: the values are not part of the batch key (MaterialHashCache::refresh). Batches of other materials are left
 // alone. `cache` (null = none) keeps the packed values of each entity between frames. `runs` is the vector build_batches filled: each
 // run of a batch gets its `extra`.
+// The values of one item's instance for its material's "instance" params (mat.instanceVec4 vec4s), appended to `data`:
+// what pack_instance_extras writes per instance.
+void append_instance_extra(std::vector<float>& data, const MeshItem& item, MaterialAsset& mat, InstanceParamCache* cache);
 void pack_instance_extras(const std::vector<MeshItem>& items, std::vector<MeshBatch>& batches,
                           std::vector<float>& mainData, std::vector<float>& shadowData,
                           InstanceParamCache* cache = nullptr, std::vector<ShadowRun>* runs = nullptr);

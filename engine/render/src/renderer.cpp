@@ -44,6 +44,11 @@ Json RenderStats::to_json() const {
              {"views", views},
              {"renderTargets", renderTargets},
              {"shadowCasters", shadowCasters},
+             {"shadowPages", Json{{"resident", shadowPagesResident},
+                                  {"asked", shadowPagesAsked},
+                                  {"drawn", shadowPagesDrawn},
+                                  {"missing", shadowPagesMissing},
+                                  {"bias", std::round(double(shadowPagesBias) * 100.0) / 100.0}}},
              {"lights", lights},
              {"lightsDropped", lightsDropped},
              {"lightsCulled", lightsCulled},
@@ -812,6 +817,7 @@ void Renderer::shutdown() {
         im.skyEnv.release();
         im.probes_release();
         im.hiz_release();
+        im.vsm_release();
         im.release_canvases();
         if (feature_on(player_features(), Feature::RayTracing)) {
             im.rtEffects.release(
@@ -1054,6 +1060,7 @@ void Renderer::begin_frame() {
     // before sokol's frame begins: the copy of the last depth pyramid is queued after the frame that made it (Terrain: the
     // occlusion and the depth pyramid are part of the big-world feature, the slim player has none)
     if (feature_on(player_features(), Feature::Terrain)) impl_->hiz_submit();
+    impl_->vsm_submit();  // the same for the marks of the shadow pages
     if (feature_on(player_features(), Feature::RayTracing))
         impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
@@ -1694,6 +1701,7 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::Normals, "normals", "Normals"},
     {DebugView::Ao, "ao", "Ambient occlusion"},
     {DebugView::Cascades, "cascades", "Shadow cascades"},
+    {DebugView::ShadowPages, "shadowPages", "Shadow pages"},
     {DebugView::Occlusion, "occlusion", "Occlusion culling"},
     {DebugView::MotionVectors, "motionVectors", "Motion vectors"},
     {DebugView::Albedo, "albedo", "Albedo"},
@@ -2200,6 +2208,10 @@ render::TextureStreamingStats Renderer::texture_streaming_stats() const {
 }
 
 int Renderer::complete_texture_streaming() { return impl_->assets ? impl_->assets->complete_streaming() : 0; }
+
+int Renderer::complete_shadow_pages() {
+    return impl_ && initialized() && impl_->vsm ? render::vsm_complete(*impl_->vsm, impl_->gpu) : 0;
+}
 
 void Renderer::set_scale_mode(ScaleMode mode) {
     if (!impl_) return;

@@ -34,6 +34,8 @@ struct TerrainDraw {
     TextureAsset* holes =
         nullptr;  // the R8 holes texture (a 1 x 1 one when there are none): the VERTEX stage's copy of the control slot
     std::size_t hash = 0;  // of everything above: items of two draws never share a batch
+    // Counts changes of the terrain's heights and holes, which change texels and not the handles above (renderer_vsm.cpp).
+    std::uint64_t contents = 0;
 };
 
 // What the job that decodes the pictures of one kind of layer texture (albedo or normal) leaves for the render thread: the mip chain of

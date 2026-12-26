@@ -1305,6 +1305,7 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
         for (const TextureAsset* tex : d.textures) hash = mix(hash, tex->gpu_view().id);
         hash = mix(hash, d.holes->gpu_view().id);
         d.hash = std::size_t(hash);
+        d.contents = mix(en->seenVersion, en->holesSeen);
         j.draw = &d;
         jobs.push_back(std::move(j));
     });

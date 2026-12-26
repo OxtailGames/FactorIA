@@ -195,8 +195,15 @@ struct Renderer::Impl::DrawContext {
     int sunViews = 0;
     std::vector<render::ShadowRun> shadowRuns;  // the runs of every batch (MeshBatch::runFirst)
     long long localShadowBase = -1;             // upload_lights: the shadow region in the light data texture
+    long long pageTableBase = -1;               // upload_lights: the first texel of the sun's page table there
     Target shadowTgt;
     mesh_fa_shadows_t shadowU{};
+    // The sun in pages (SceneSettings.shadowMethod "virtual"; shadow_bounds): no cascades, its maps are vsmJob->atlas.
+    // shadowSample is the image the lit passes read: the pages' atlas for such a job, else shadowTgt. noVsm: the pages could
+    // not be planned, the job takes cascades.
+    bool vsm = false, noVsm = false;
+    render::VsmJob* vsmJob = nullptr;
+    Target shadowSample;
     // plan_prepass: this job declares the prepass (its image is a transient of the graph, PostPlan::prepass) and, with a debug view on,
     // the pass that paints it over the game image.
     bool doPrepass = false, debugPrepass = false;
@@ -491,13 +498,13 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
     u.fa_shadow_eye[1] = cam.position.y;
     u.fa_shadow_eye[2] = cam.position.z;
     u.fa_shadow_eye[3] = debug ? 1.0f : 0.0f;
-    if (!ctx.doShadows || !ctx.shadowTgt.color.id) return;
+    if (!ctx.doShadows || !ctx.shadowSample.color.id) return;
     const int count = ctx.cascades;
-    const int w = ctx.shadowTgt.w, h = ctx.shadowTgt.h;
+    const int w = ctx.shadowSample.w, h = ctx.shadowSample.h;
     // The texel size of the atlas: the filters of the sun and of the local lights both read it.
     u.fa_shadow_bias[2] = 1.0f / float(w);
     u.fa_shadow_bias[3] = 1.0f / float(h);
-    if (count <= 0)
+    if (count <= 0 && !ctx.vsm)
         return;  // no sun cascade (fa_shadow_cfg.x = 0: the sun is lit); the local lights' base is set with the light texture
     for (int c = 0; c < render::kMaxShadowCascades; ++c) {
         const std::size_t i = std::size_t(c);
@@ -516,7 +523,10 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
         u.fa_shadow_info[c][1] = ctx.fits[i].depthRange;
     }
     const float soft = std::clamp(ctx.sun.softness, 0.0f, 10.0f);
-    u.fa_shadow_cfg[0] = float(count);
+    // With pages cfg.x counts the clipmap levels and split.x says how far the sun casts; the levels' places are in the light
+    // data texture (upload_lights).
+    u.fa_shadow_cfg[0] = float(ctx.vsm ? ctx.vsmJob->coarsest + 1 : count);
+    if (ctx.vsm) u.fa_shadow_split[0] = ctx.vsmJob->distance;
     u.fa_shadow_cfg[1] = std::clamp(ctx.ss.shadowCascadeBlend, 0.0f, 0.5f);
     u.fa_shadow_cfg[2] = ctx.sun.filter == ShadowFilter::Hard   ? 1.0f
                          : ctx.sun.filter == ShadowFilter::Pcss ? 2.0f
@@ -527,7 +537,38 @@ void fill_shadow_block(const Renderer::Impl::DrawContext& ctx, bool isGl, bool d
     u.fa_shadow_fwd[0] = cam.forward.x;
     u.fa_shadow_fwd[1] = cam.forward.y;
     u.fa_shadow_fwd[2] = cam.forward.z;
-    u.fa_shadow_fwd[3] = ctx.splits[0];
+    u.fa_shadow_fwd[3] = ctx.vsm ? 0.0f : ctx.splits[0];
+}
+
+// The sun in pages: the page table and, in the header row, what the shader needs to find a pixel's page (shadow_common.glsl,
+// fa_vsm_*), as rows after the light texture's own. Texels 0..11 of the header are the levels' windows (write_page_table);
+// 12..14 the light's axes, 15 the choice of a level, 16 the atlas.
+long long append_page_table(const render::VsmState& state, const render::VsmJob& job, bool debug,
+                            render::LightTexture& tex) {
+    const std::size_t base = std::size_t(tex.height) * render::kLightTextureWidth;
+    tex.texels.resize((base + std::size_t(render::kShadowPageTableTexels)) * 4);
+    float* table = tex.texels.data() + base * 4;
+    render::write_page_table(state.pool, job.basis, job.origin, job.windows, table);
+    if (debug)  // the pages drawn by this picture stand out
+        for (std::size_t i = std::size_t(render::kLightTextureWidth) * 4;
+             i < std::size_t(render::kShadowPageTableTexels) * 4; ++i)
+            if (table[i] > 0.0f) {
+                const std::size_t slot = std::size_t(table[i]) - 1;
+                if (slot < job.drawnNow.size() && job.drawnNow[slot]) table[i] += 8192.0f;
+            }
+    const Vec3 r = job.basis.right, u = job.basis.up, f = job.basis.forward;
+    const double along = job.origin.x * double(f.x) + job.origin.y * double(f.y) + job.origin.z * double(f.z);
+    const double range = std::max(job.depthFar - job.depthNear, 1e-3);
+    const float head[5][4] = {
+        {r.x, r.y, r.z, float(job.depthNear - along)},
+        {u.x, u.y, u.z, float(1.0 / range)},
+        {f.x, f.y, f.z, float(job.perRow)},
+        {job.footprint, job.footprintBase, job.bias, float(job.coarsest)},
+        {float(job.atlas.w), float(job.atlas.h), float(range), float(job.pageRow0)},
+    };
+    std::memcpy(table + std::size_t(render::kShadowSunLevels) * 4, head, sizeof head);
+    tex.height += render::kShadowPageTableRows;
+    return static_cast<long long>(base);
 }
 
 // The key of the palette of skin `skin` of `a` (its slot, skin_slot in mesh_batch.h) in DrawContext::skinPalBase.
@@ -883,7 +924,7 @@ void Renderer::Impl::begin_frame_graph(bool countPost) {
     free_retired_shadow_targets();  // the frame before has run its graph
     lightAtlas.free_retired(gpu.device());
     free_retired_decal_atlases();
-    sharedGame = sharedLight = sharedShadow = sharedEnv = sharedSkyLut = sharedCookie = ResourceId{};
+    sharedGame = sharedLight = sharedShadow = sharedShadowPages = sharedEnv = sharedSkyLut = sharedCookie = ResourceId{};
     gi2d.begin_frame(!countPost);
 }
 
@@ -1353,7 +1394,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
             vss.volumetricQuality = std::min(vss.volumetricQuality, quality.volumetricQuality);
         }
         ctx.postPlan.vol = make_vol_plan(vss, fr.cam, ctx.lights, fr.linear, ctx.camPx.w, ctx.camPx.h, ctx.doShadows,
-                                         ctx.doShadows && ctx.cascades > 0 && ctx.haveShadowCaster);
+                                         ctx.doShadows && (ctx.cascades > 0 || ctx.vsm) && ctx.haveShadowCaster);
         // An absolute height like the fog's (its +-10000 range is on the authored value); subtracted in double (M75.4b).
         ctx.postPlan.vol.heightBase = float(double(ctx.postPlan.vol.heightBase) - world.origin().y);
         // Only a camera that can draw it asks for the prepass: on a GPU without RGBA16F, or after a shader failure, no prepass is made for it.
@@ -1397,7 +1438,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // A camera that cannot make the prepass keeps the cascades.
     // A frame without shadows or without cascades takes no mask (the lit pass ignores it), so it asks for no rays either.
     const bool wantRtShadow = rtView && draws && !fr.cam.studio && ctx.rtCollected && ctx.haveShadowCaster &&
-                              ctx.doShadows && ctx.cascades > 0 && rtSettings.shadows != render::RtShadows::Off;
+                              ctx.doShadows && (ctx.cascades > 0 || ctx.vsm) && rtSettings.shadows != render::RtShadows::Off;
     if (wantRtShadow) ctx.postPlan.needsDepth = true;
     // Ray traced shadows of point, spot and area lights (M79-P2a-3) read the prepass too. They need no sun: the lights the maps were planned for (shadow_bounds)
     // are the candidates, and a frame whose shadows are off (no map placed: nothing receives) traces none.
@@ -2573,6 +2614,9 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     ctx.localInputs.clear();
     ctx.localFits.clear();
     ctx.viewProj.clear();
+    ctx.shadowSample = Target{};
+    ctx.vsm = false;
+    ctx.vsmJob = nullptr;
     bool anyLocal = false;
     for (const LightData& ld : ctx.lights) anyLocal = anyLocal || (ld.rank == 2 && ld.shadow.casts);
     if (!haveSun && !anyLocal) return;
@@ -2633,7 +2677,10 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     const SceneSettings& settings = ctx.world.settings();
     // The sun's tiles: texels per side of a cascade's map: the light's shadowResolution, else 2048 for one cascade and 1024 for several
     // (the atlas stays 2048 x 2048 for four).
-    int want = haveSun ? std::clamp(int(settings.shadowCascades), 1, render::kMaxShadowCascades) : 0;
+    // The sun in pages (SceneSettings.shadowMethod "virtual"): no cascades, the atlas of the tiles keeps the point and spot
+    // lights alone. A graphics preset without cascades has no sun shadow with either method.
+    const bool paged = haveSun && !(qualityOn && quality.shadowCascades <= 0) && vsm_wanted(ctx);
+    int want = haveSun && !paged ? std::clamp(int(settings.shadowCascades), 1, render::kMaxShadowCascades) : 0;
     if (qualityOn)
         want = std::min(want, std::max(quality.shadowCascades, 0));  // the graphics preset's cap on the cascades
     int tile = ctx.sun.resolution > 0 ? std::clamp(render::pow2_floor(std::max(ctx.sun.resolution, 128)), 128, 4096)
@@ -2684,7 +2731,7 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
         in.shadowDistance = ld.shadow.distance;
         ctx.localInputs.push_back(in);
     }
-    if (want == 0 && ctx.localInputs.empty()) return;
+    if (want == 0 && ctx.localInputs.empty() && !paged) return;
     int atlasMax = std::min(std::clamp(int(settings.shadowAtlasSize), 512, 8192),
                             std::max(64, gpu.device().limits().maxImageSize2d));
     if (qualityOn) atlasMax = std::max(64, std::min(atlasMax, quality.shadowAtlasSize));
@@ -2722,14 +2769,17 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
             ctx.cascades = count;
         }
     }
-    if (ctx.cascades == 0 && ctx.localPlan.lights.empty()) return;
+    const bool tiles = ctx.cascades > 0 || !ctx.localPlan.lights.empty();
+    if (!tiles && !paged) return;
     // The atlas is the used part of the layout; a placed tile is inside it by construction.
-    if (!create_shadow_targets(atlas.width, atlas.height)) {
+    if (tiles && create_shadow_targets(atlas.width, atlas.height)) {
+        ctx.shadowTgt = shadowTarget;
+    } else {
         ctx.cascades = 0;
         ctx.localPlan = render::LocalShadowPlan{};
-        return;
+        ctx.atlas = render::ShadowAtlasLayout{};
+        if (!paged) return;
     }
-    ctx.shadowTgt = shadowTarget;
     // One matrix per view: the cascades, then the tile of every local light (spots look along their axis, a point light's faces
     // along the six axes).
     ctx.sunViews = want;
@@ -2758,6 +2808,128 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
         }
     }
     doShadows = true;
+    ctx.shadowSample = ctx.shadowTgt;
+    if (!paged) return;
+    render::VsmPlanIn in;
+    in.camera = &fr.cam;
+    in.pixelsHigh = float(ctx.camPx.h);
+    in.lightDir = ctx.lightDirForShadow;
+    in.distance = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
+    in.boxMin = bmin;
+    in.boxMax = bmax;
+    if (!ctx.localPlan.lights.empty()) {
+        in.localW = ctx.atlas.width;
+        in.localH = ctx.atlas.height;
+        in.localSourceH = ctx.shadowTgt.h;
+        in.localSource = ctx.shadowTgt.texView;
+    }
+    in.budget = settings.shadowPageBudget;
+    if (qualityOn) in.budget = std::min(in.budget, quality.shadowPageBudget);
+    in.bias = settings.shadowPageBias;
+    render::vsm_new_frame(*vsm, gpu, &ctx.world, ctx.world.scene_generation(), frameSerial);
+    std::string why;
+    render::VsmJob* job = render::vsm_plan(*vsm, gpu, ctx.plan.name, frameSerial, ctx.world.origin(), in, why);
+    if (!job) {
+        if (!warnedVsmViews) {
+            warnedVsmViews = true;
+            FA_WARN("render",
+                    "SceneSettings.shadowMethod \"virtual\": {} draws the sun with cascades: {}. Hint: lower "
+                    "SceneSettings.shadowPageBudget, or set shadowMethod to \"cascades\".",
+                    ctx.plan.name, why);
+        }
+        doShadows = false;
+        ctx.noVsm = true;
+        shadow_bounds(ctx);
+        return;
+    }
+    ctx.vsm = true;
+    ctx.vsmJob = job;
+    ctx.shadowSample = job->atlas;
+}
+
+bool Renderer::Impl::vsm_wanted(DrawContext& ctx) {
+    if (ctx.noVsm || !mesh3d_on() || ctx.world.settings().shadowMethod != ShadowMethod::Virtual) return false;
+    // The game's own picture only: a render texture, a probe face, a headset's eyes and the HUD draw cascades.
+    if (ctx.plan.view || ctx.plan.gi || ctx.plan.hudOnly || ctx.plan.eye >= 0 || !ctx.fr.wantWorld) return false;
+    if (vsmSupport == 0) {
+        std::string why;
+        const gpu::Backend backend = gpu.device().backend();
+        bool ok = false;
+        if (backend == gpu::Backend::D3d12 || backend == gpu::Backend::Vulkan) {
+            ok = gpu.device().features().compute;
+            if (!ok) why = "this device has no compute shaders";
+        } else {
+            const render::FeatureEnv env = render::feature_env_from_device(gpu.device());
+            ok = render::feature_supported(env, render::find_feature("virtualShadows"), &why);
+        }
+        if (ok && !gpu.device().async_read_supported()) {
+            ok = false;
+            why = "this backend cannot read a storage buffer back without waiting";
+        }
+        if (ok) {
+            vsm = std::make_unique<render::VsmState>();
+            ok = render::vsm_shaders(*vsm, gpu, why);
+        }
+        vsmSupport = ok ? 1 : -1;
+        vsmWhy = why;
+    }
+    if (vsmSupport > 0) return true;
+    if (!warnedVsm) {
+        warnedVsm = true;
+        FA_WARN("render",
+                "SceneSettings.shadowMethod \"virtual\" is not available here ({}): the sun is drawn with cascades and "
+                "the point and spot lights with the atlas. Hint: render.supports {{\"feature\": \"virtualShadows\"}} "
+                "says what it needs.",
+                vsmWhy);
+    }
+    return false;
+}
+
+void Renderer::Impl::vsm_submit() {
+    if (vsm && vsmSupport > 0) render::vsm_submit(*vsm, gpu, desc.headless || vsm->exact);
+}
+
+void Renderer::Impl::vsm_release() {
+    if (vsm) render::vsm_release(*vsm, gpu);
+    vsm.reset();
+    vsmSupport = 0;
+}
+
+// The dirty pages of a job are drawn as rectangles into the scratch target, round after round, and copied to their slots of the
+// atlas; the first round also brings the tiles of the point and spot lights (the "shadow" pass drew them into shadowTgt).
+void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
+    render::VsmJob& job = *ctx.vsmJob;
+    const int rounds = job.rects.rounds;
+    if (job.rects.rects.empty() && !job.clearAtlas && job.localW == 0) return;
+    gpu::CommandList& cl = gpu.commands();
+    mesh_fa_mesh_vs_params_t u = ctx.vuScene;
+    for (int round = 0; round < std::max(rounds, 1); ++round) {
+        if (round < rounds) {
+            PassDesc sp = pass_into(job.scratch, "shadow-pages-draw");
+            sp.colorLoad = gpu::LoadAction::Clear;
+            sp.clearColor = {1, 1, 1, 1};
+            sp.colorStore = gpu::StoreAction::Store;
+            sp.depthLoad = gpu::LoadAction::Clear;
+            sp.clearDepth = 1.0f;
+            cl.begin_pass(sp);
+            for (std::size_t r = 0; r < job.rects.rects.size(); ++r) {
+                const render::PageRect& rect = job.rects.rects[r];
+                if (rect.round != round) continue;
+                cl.set_viewport(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
+                cl.set_scissor(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
+                copy_mat(u.fa_light_vp, render::vsm_page_matrix(job, rect, ctx.z01, gpu.is_gl()));
+                for (const render::VsmRun& run : job.runs) {
+                    if (run.rect != int(r)) continue;
+                    const bool blend = run.list != 0;
+                    draw_shadow_run(ctx, cl, u, blend ? ctx.blended : ctx.opaque,
+                                    (blend ? ctx.blendedBatches : ctx.opaqueBatches)[run.batch], run.first, run.count,
+                                    run.extra, job.inst, job.extraBuf);
+                }
+            }
+            cl.end_pass();
+        }
+        render::vsm_copy(*vsm, gpu, job, round);
+    }
 }
 
 // ---- cull, then group into instanced batches ----
@@ -2812,6 +2984,10 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                           "nothing to fix in the project; update the graphics driver.");
     }
     ctx.prevMats.clear();
+    // Pages: which casters changed since the last frame, which pages are drawn now and which casters reach them.
+    if (ctx.vsm)
+        render::vsm_casters(*vsm, *ctx.vsmJob, opaque, blended, quality.vegetationQuality != VegetationQuality::Off,
+                            frameSerial);
     for (auto* list : {&opaque, &blended}) {
         if (doShadows)
             rjobs::run("render.shadow_cull", rjobs::split(list->size(), kMeshGrain, kParallelMeshes),
@@ -2839,7 +3015,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                                            mi.castMask |= std::uint64_t(1) << v;
                                    }
                                }
-                               mi.casts = mi.castMask != 0;
+                               mi.casts = mi.castMask != 0 || (ctx.vsm && render::vsm_caster_drawn(*ctx.vsmJob, mi));
                            }
                        });
         for (auto& mi : *list) {
@@ -2871,6 +3047,15 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
                          &ctx.shadowRuns);
     pack_instance_extras(blended, blendedBatches, ctx.mainExtraData, ctx.shadowExtraData, &instanceParams,
                          &ctx.shadowRuns);
+    if (ctx.vsm)
+        render::vsm_gather(*ctx.vsmJob, opaque, blended, opaqueBatches, blendedBatches, &instanceParams, gpu.is_gl());
+    if (ctx.vsm) {
+        stats.shadowPagesResident = vsm->pool.resident();
+        stats.shadowPagesAsked = vsm->asked;
+        stats.shadowPagesDrawn = vsm->drawn;
+        stats.shadowPagesMissing = vsm->missing;
+        stats.shadowPagesBias = vsm->demand.bias;
+    }
 }
 
 // ---- the previous model matrices (M76 motion vectors) ----
@@ -3592,6 +3777,11 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
     };
     walk(opaque, opaqueBatches, true);
     walk(blended, blendedBatches, false);
+    if (!vsm) return;
+    for (std::size_t k = 0; k < vsmJob->refs.size() && k < vsmJob->mats.size(); ++k) {
+        const render::VsmRef& ref = vsmJob->refs[k];
+        fill(vsmJob->mats[k], ref.list == 0 ? opaque : blended, ref.item, ref.list == 0);
+    }
 }
 
 // ---- instance data: one model matrix per drawn mesh, written before any pass binds the buffers ----
@@ -3621,6 +3811,12 @@ void Renderer::Impl::upload_instances(DrawContext& ctx) {
     ctx.shadowInst = upload(ctx.shadowMats.data(), ctx.shadowMats.size() * kMeshInstanceBytes);
     ctx.mainExtra = upload(ctx.mainExtraData.data(), ctx.mainExtraData.size() * sizeof(float));
     ctx.shadowExtra = upload(ctx.shadowExtraData.data(), ctx.shadowExtraData.size() * sizeof(float));
+    if (ctx.vsm) {
+        render::VsmJob& job = *ctx.vsmJob;
+        job.inst = upload(job.mats.data(), job.mats.size() * kMeshInstanceBytes);
+        job.extraBuf = upload(job.extra.data(), job.extra.size() * sizeof(float));
+        job.quadBuf = upload(job.quads.data(), job.quads.size() * sizeof(float));
+    }
 }
 
 // ---- both eyes in one pass (M124, docs/design/XR.md) ----
@@ -3863,8 +4059,10 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     // The shadow records of the point and spot lights that got maps this frame (local_shadows.h): where each tile is in the atlas, its
     // matrix and its depth convention.
     std::vector<LocalShadowRecord> records;
-    if (ctx.doShadows && ctx.shadowTgt.color.id) {
-        const int aw = ctx.shadowTgt.w, ah = ctx.shadowTgt.h;
+    if (ctx.doShadows && ctx.shadowSample.color.id) {
+        // With the sun in pages the lights' tiles are copied under them in the pages' atlas (VsmJob::localY rows down).
+        const int aw = ctx.shadowSample.w, ah = ctx.shadowSample.h;
+        const int tilesY = ctx.vsm ? ctx.vsmJob->localY : 0;
         const float tu = 1.0f / float(aw), tv = 1.0f / float(ah);
         for (const render::LocalShadowLight& l : ctx.localPlan.lights) {
             const LightData& ld = lights[std::size_t(l.light)];
@@ -3882,7 +4080,8 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
             rec.normalBias = std::clamp(ld.shadow.normalBias, 0.0f, 1.0f);
             for (int f = 0; f < l.tiles; ++f) {
                 const std::size_t view = std::size_t(l.firstTile + f);
-                const render::ShadowTile& tile = ctx.atlas.tiles[view];
+                render::ShadowTile tile = ctx.atlas.tiles[view];
+                tile.y += tilesY;
                 const render::LocalTileFit& fit = ctx.localFits[view - std::size_t(ctx.sunViews)];
                 LocalShadowTileRecord t;
                 t.sample = render::local_sample_matrix(fit, tile, aw, ah, gpu.is_gl());
@@ -3901,6 +4100,8 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
                        records.empty() ? nullptr : &records, haveDecals ? &decalPack : nullptr,
                        giCount > 0 ? gis.records.data() : nullptr, giCount, haveCover ? fr.cover : nullptr);
     ctx.localShadowBase = tex.shadowBase;
+    ctx.pageTableBase =
+        ctx.vsm ? append_page_table(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages, tex) : -1;
     ctx.lightView = gpu.write_light_image(tex.height, tex.texels.data()).view;
     ctx.fuScene.fa_counts[1] = tex.uniforms.decalBase;
     mesh_fa_mesh_fs_params_t& fu = ctx.fuScene;
@@ -3972,7 +4173,10 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     ctx.decalView = ctx.white->view;
     copy_mat(vuScene.fa_view_proj, fr.cam.drawViewProj);
     copy_mat(vuScene.fa_light_vp, ctx.doShadows && ctx.cascades > 0 ? ctx.fits[0].viewProj : Mat4::identity());
-    if (mesh3d_on()) fill_shadow_block(ctx, gpu.is_gl(), debugView == DebugView::Cascades, ctx.shadowU);
+    if (mesh3d_on()) {
+        fill_shadow_block(ctx, gpu.is_gl(), debugView == DebugView::Cascades, ctx.shadowU);
+        if (ctx.vsm && debugView == DebugView::ShadowPages) ctx.shadowU.fa_shadow_eye[3] = 2.0f;
+    }
     if (mesh3d_on() && ctx.plan.eye >= 0) {  // both eyes pick a point's cascade from the head
         const CameraInfo& head = stereoFrame->cull;
         ctx.shadowU.fa_shadow_eye[0] = head.position.x;
@@ -4027,6 +4231,7 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     for (int c = 0; c < 4; ++c) lastClusterInfo[c] = fuScene.fa_cl_info[c];
     // The point and spot lights' shadow records are in the light texture (upload_lights): the shadows block says where (0 = none).
     if (ctx.localShadowBase >= 0) ctx.shadowU.fa_shadow_lcfg[0] = float(ctx.localShadowBase + 1);
+    if (ctx.pageTableBase >= 0) ctx.shadowU.fa_shadow_lcfg[1] = float(ctx.pageTableBase + 1);
     fuScene.fa_counts[2] = gpu.is_gl() ? 1.0f : 0.0f;
     // The contact shadows' view of the camera (M73.2c; shaders/light_loop.glsl, fa_contact): three rows of the view-projection matrix and the
     // forward axis, the prepass's size and the distance where the shadows are gone. fa_ct_a.x, which turns them on, is set per draw (fill_fs). The
@@ -4800,7 +5005,7 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
     TextureAsset* white = ctx.white;
     const bool doShadows = ctx.doShadows;
     b.views[VIEW_mesh_fa_tex] = d.tex->gpu_view();
-    b.views[VIEW_mesh_fa_shadow_tex] = (doShadows && !shadowPass) ? ctx.shadowTgt.texView : white->view;
+    b.views[VIEW_mesh_fa_shadow_tex] = (doShadows && !shadowPass) ? ctx.shadowSample.texView : white->view;
     b.views[VIEW_mesh_fa_normal_tex] = (d.normal ? d.normal : white)->gpu_view();
     b.views[VIEW_mesh_fa_mr_tex] = d.mr->gpu_view();
     b.views[VIEW_mesh_fa_occlusion_tex] = d.occlusion->gpu_view();
@@ -5211,83 +5416,88 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                 while (cur < batch.runCount && runs[batch.runFirst + cur].view < std::uint32_t(view)) ++cur;
                 if (cur >= batch.runCount || runs[batch.runFirst + cur].view != std::uint32_t(view)) continue;
                 const ShadowRun& run = runs[batch.runFirst + cur];
-                const std::uint32_t count = run.count, first = run.first;
-                if (count == 0) continue;
-                const MeshItem& rep = items[batch.rep];
-                u.fa_uv_scale[0] = rep.mr->uvScale.x;
-                u.fa_uv_scale[1] = rep.mr->uvScale.y;
-                MaterialAsset* mat = rep.material && rep.material->ok ? rep.material : nullptr;
-                MaterialInputs inputs{};
-                if (mat && (mat->programs[kProgShadow].shader.id || mat->programs[kProgShadowSkin].shader.id))
-                    material_inputs(rep, mat, inputs);
-                if (mat && mat->full && mat->shadow == FullShadow::None) continue;      // casts no shadow
-                const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, rep);  // mesh_buffer_draw.h
-                if (mbu.skip) continue;
-                for (auto& p : rep.mesh->parts) {
-                    const bool skinned = rep.anim && p.skinVb.id;
-                    const PartDraw pd = part_draw(ctx, rep, p);
-                    const int slot = skinned ? kProgShadowSkin : kProgShadow;
-                    const MaterialProgram* prog = pd.mat ? &pd.mat->programs[slot] : nullptr;
-                    if (prog && !prog->shader.id) prog = nullptr;
-                    if (mbu.active && !prog)
-                        continue;  // the engine's shadow program cannot place what the buffers place
-                    // Morph targets (M108.1): the shadow of the shape the main pass draws: the material's own shadow program's variant, or
-                    // the engine's (a material without a shadow program of its own is cast by the engine's).
-                    int morphBase = part_morph_base(ctx, rep, p);
-                    if (morphBase >= 0) {
-                        const MaterialProgram* mp = prog ? material_morph_program(*assets, pd, slot) : nullptr;
-                        if (mp)
-                            prog = mp;
-                        else if (prog || !gpu.shadow_morph_ready(skinned))
-                            morphBase = -1;
-                    }
-                    const bool morphed = morphBase >= 0;
-                    // The wind (M111.2b): the plant's shadow moves with the plant; its wind program needs the part's channel.
-                    const int windLvl = prog || mbu.active ? 0
-                                                           : wind_level(quality.vegetationQuality, rep, p,
-                                                                        pd.mat != nullptr, skinned, morphed);
-                    const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
-                    u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
-                    // A light's view never mirrors. The engine's shadow program culls nothing and does not ask which side it
-                    // draws; a material's own may (gl_FrontFacing).
-                    const render::Gpu::MirroredDraw winding(gpu, prog && rep.mirrored);
-                    cl.set_pipeline(
-                        prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
-                             : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
-                    gpu::Bindings b;
-                    b.vertexBuffers[0] = p.vb;
-                    b.vertexBuffers[1] = shadowInst;
-                    b.vertexBufferOffsets[1] = int(first * kMeshInstanceBytes);
-                    if (skinned) b.vertexBuffers[2] = p.skinVb;
-                    if (wind) b.vertexBuffers[kUv1Buffer] = p.windVb;
-                    if (prog) bind_extras(b, *pd.mat, p, ctx.shadowExtra, run.extra);
-                    b.indexBuffer = p.ib;
-                    b.indexBufferOffset = p.ibOffset;
-                    if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
-                    if (morphed) b.views[kMorphView] = p.morphView;
-                    if (prog) bind_textures(ctx, b, pd, prog, inputs, true);
-                    if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
-                    cl.set_bindings(b);
-                    if (mbu.active) apply_mesh_base_model(cl, *prog, rep.model);
-                    if (declares(prog, UB_mesh_fa_mesh_vs_params)) apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, u);
-                    if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin))
-                        apply_uniforms(cl, UB_mesh_fa_skin,
-                                       pack_skin_morph(ctx, skinned ? rep.anim : nullptr, p, morphBase));
-                    if (prog) {
-                        if (prog->has_ub(UB_mesh_fa_mesh_fs_params)) {
-                            mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
-                            fu.fa_env_horizon[3] =
-                                0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
-                            apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fu);
-                        }
-                        if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
-                        apply_material_params(cl, *prog, inputs);
-                    }
-                    cl.draw(0, p.indexCount, mbu.active ? mbu.instances : int(count));
-                    ++stats.drawCalls;
-                }
+                draw_shadow_run(ctx, cl, u, items, batch, run.first, run.count, run.extra, shadowInst, ctx.shadowExtra);
             }
         }
+    }
+}
+
+void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mesh_fa_mesh_vs_params_t& u,
+                                     const std::vector<MeshItem>& items, const MeshBatch& batch, std::uint32_t first,
+                                     std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf) {
+    if (count == 0) return;
+    const MeshItem& rep = items[batch.rep];
+    u.fa_uv_scale[0] = rep.mr->uvScale.x;
+    u.fa_uv_scale[1] = rep.mr->uvScale.y;
+    MaterialAsset* mat = rep.material && rep.material->ok ? rep.material : nullptr;
+    MaterialInputs inputs{};
+    if (mat && (mat->programs[kProgShadow].shader.id || mat->programs[kProgShadowSkin].shader.id))
+        material_inputs(rep, mat, inputs);
+    if (mat && mat->full && mat->shadow == FullShadow::None) return;  // casts no shadow
+    const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, rep);  // mesh_buffer_draw.h
+    if (mbu.skip) return;
+    for (auto& p : rep.mesh->parts) {
+        const bool skinned = rep.anim && p.skinVb.id;
+        const PartDraw pd = part_draw(ctx, rep, p);
+        const int slot = skinned ? kProgShadowSkin : kProgShadow;
+        const MaterialProgram* prog = pd.mat ? &pd.mat->programs[slot] : nullptr;
+        if (prog && !prog->shader.id) prog = nullptr;
+        if (mbu.active && !prog)
+            continue;  // the engine's shadow program cannot place what the buffers place
+        // Morph targets (M108.1): the shadow of the shape the main pass draws: the material's own shadow program's variant, or
+        // the engine's (a material without a shadow program of its own is cast by the engine's).
+        int morphBase = part_morph_base(ctx, rep, p);
+        if (morphBase >= 0) {
+            const MaterialProgram* mp = prog ? material_morph_program(*assets, pd, slot) : nullptr;
+            if (mp)
+                prog = mp;
+            else if (prog || !gpu.shadow_morph_ready(skinned))
+                morphBase = -1;
+        }
+        const bool morphed = morphBase >= 0;
+        // The wind (M111.2b): the plant's shadow moves with the plant; its wind program needs the part's channel.
+        const int windLvl = prog || mbu.active ? 0
+                                               : wind_level(quality.vegetationQuality, rep, p,
+                                                            pd.mat != nullptr, skinned, morphed);
+        const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
+        u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
+        // A light's view never mirrors. The engine's shadow program culls nothing and does not ask which side it
+        // draws; a material's own may (gl_FrontFacing).
+        const render::Gpu::MirroredDraw winding(gpu, prog && rep.mirrored);
+        cl.set_pipeline(
+            prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
+                 : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
+        gpu::Bindings b;
+        b.vertexBuffers[0] = p.vb;
+        b.vertexBuffers[1] = inst;
+        b.vertexBufferOffsets[1] = int(first * kMeshInstanceBytes);
+        if (skinned) b.vertexBuffers[2] = p.skinVb;
+        if (wind) b.vertexBuffers[kUv1Buffer] = p.windVb;
+        if (prog) bind_extras(b, *pd.mat, p, extraBuf, extra);
+        b.indexBuffer = p.ib;
+        b.indexBufferOffset = p.ibOffset;
+        if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);
+        if (morphed) b.views[kMorphView] = p.morphView;
+        if (prog) bind_textures(ctx, b, pd, prog, inputs, true);
+        if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
+        cl.set_bindings(b);
+        if (mbu.active) apply_mesh_base_model(cl, *prog, rep.model);
+        if (declares(prog, UB_mesh_fa_mesh_vs_params)) apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, u);
+        if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin))
+            apply_uniforms(cl, UB_mesh_fa_skin,
+                           pack_skin_morph(ctx, skinned ? rep.anim : nullptr, p, morphBase));
+        if (prog) {
+            if (prog->has_ub(UB_mesh_fa_mesh_fs_params)) {
+                mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
+                fu.fa_env_horizon[3] =
+                    0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
+                apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fu);
+            }
+            if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+            apply_material_params(cl, *prog, inputs);
+        }
+        cl.draw(0, p.indexCount, mbu.active ? mbu.instances : int(count));
+        ++stats.drawCalls;
     }
 }
 
@@ -5315,12 +5525,13 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     // The velocity alone (or its debug view) is worth a prepass only where collectPrev says the GPU can make the image.
     // The counting views (M88: overdraw, cost, uvDensity) draw an image of their own (plan_debug_view), never the prepass.
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
-                           debugView != DebugView::Occlusion && !is_counting_view(debugView) &&
+                           debugView != DebugView::Occlusion && debugView != DebugView::ShadowPages &&
+                           !is_counting_view(debugView) &&
                            (debugView != DebugView::MotionVectors || ctx.collectPrev);
     // An eye whose depth a headset's runtime was promised (xr.depthLayer "prepass").
     const bool eyeDepthAsked = ctx.plan.eye >= 0 && stereoView && stereoView->depth == render::EyeDepth::Prepass;
-    if (!(ctx.plan.gi || ctx.hiz || pp.needsDepth || pp.needsNormals || (pp.needsVelocity && ctx.collectPrev) ||
-          pp.needsGbuffer || debugPass || eyeDepthAsked))
+    if (!(ctx.plan.gi || ctx.hiz || ctx.vsm || pp.needsDepth || pp.needsNormals ||
+          (pp.needsVelocity && ctx.collectPrev) || pp.needsGbuffer || debugPass || eyeDepthAsked))
         return false;
     bool anyMesh = false;
     for (const MeshBatch& b : ctx.opaqueBatches) anyMesh = anyMesh || b.mainCount > 0;
@@ -7569,10 +7780,22 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         add("light-buffer", std::move(lightReads), {lightRes}, [this, &ctx](const PassContext&) { light_pass(ctx); });
     }
     if (mesh3d_on() && ctx.doShadows) {  // no shadow caster, no pass
-        shadowRes = shared(sharedShadow, "shadow-map", ctx.shadowTgt.color.id,
-                           import_desc(ctx.shadowTgt.w, ctx.shadowTgt.h, ctx.shadowTgt.format, "shadow-map"));
-        if (ctx.plan.eye != 1)  // the first eye's map holds what both see
-            add("shadow", {}, {shadowRes}, [this, &ctx](const PassContext&) { shadow_pass(ctx); });
+        std::vector<ResourceId> tileRes;
+        if (ctx.shadowTgt.color.id && (!ctx.vsm || !ctx.localPlan.lights.empty())) {
+            shadowRes = shared(sharedShadow, "shadow-map", ctx.shadowTgt.color.id,
+                               import_desc(ctx.shadowTgt.w, ctx.shadowTgt.h, ctx.shadowTgt.format, "shadow-map"));
+            tileRes.push_back(shadowRes);
+            if (ctx.plan.eye != 1)  // the first eye's map holds what both see
+                add("shadow", {}, {shadowRes}, [this, &ctx](const PassContext&) { shadow_pass(ctx); });
+        }
+        if (ctx.vsm) {
+            const Target& pages = ctx.shadowSample;
+            shadowRes = shared(sharedShadowPages, "shadow-pages", pages.color.id,
+                               import_desc(pages.w, pages.h, pages.format, "shadow-pages"));
+            add(
+                "shadow-pages", std::move(tileRes), {shadowRes},
+                [this, &ctx](const PassContext&) { vsm_pages_pass(ctx); }, true);
+        }
     }
     // The 2D GI field (gi2d_plan): its passes run before the camera's main pass, which P3b's cascades will read it in.
     if (ctx.gi2d.active) {
@@ -7652,6 +7875,19 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 if (t) prepass_pass(ctx, *t, false, v);
             },
             true);
+        // The pages the pixels of this picture need (renderer_vsm.cpp): a compute pass marks them, the CPU reads them later.
+        if (ctx.vsm) {
+            add(
+                "shadow-pages-mark", {prepassRes}, {},
+                [this, &ctx, prepassRes](const PassContext& c) {
+                    const Target* t = transient_targets().get(c.handle(prepassRes));
+                    if (t)
+                        render::vsm_mark(*vsm, gpu, *ctx.vsmJob, t->texView, t->w, t->h, ctx.fr.cam,
+                                         ctx.sun.filter == ShadowFilter::Pcss,
+                                         std::clamp(ctx.ss.shadowCascadeBlend, 0.0f, 0.5f));
+                },
+                true);
+        }
         // The depth pyramid of the camera (renderer_hiz.cpp): a compute pass reduces the image to a small grid the CPU reads back a frame later.
         if (terrain_on() && ctx.hiz) {
             HizCamera* hc = ctx.hiz;
@@ -7743,7 +7979,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             const Target* pt = transient_targets().get(c.handle(prepassRes));
             if (!vt || !pt) return;
             const gpu::View shadowTex =
-                ctx.doShadows && ctx.shadowTgt.texView.id ? ctx.shadowTgt.texView : ctx.white->view;
+                ctx.doShadows && ctx.shadowSample.texView.id ? ctx.shadowSample.texView : ctx.white->view;
             volFx.march(gpu, ctx.postPlan.vol, *vt, pt->texView, shadowTex, ctx.lightView, ctx.shadowU,
                         &stats.drawCalls);
         });

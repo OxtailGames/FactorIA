@@ -16,7 +16,10 @@ std::uint64_t mix(std::uint64_t h, std::uint64_t v) {
     return h * 0x100000001b3ull;
 }
 bool same_box(const LightBox& a, const LightBox& b) {
-    return a.x0 == b.x0 && a.y0 == b.y0 && a.z0 == b.z0 && a.x1 == b.x1 && a.y1 == b.y1 && a.z1 == b.z1;
+    // 2 mm: a floating-origin shift rounds the local coordinates a box was made from in another last bit, and that moves nothing.
+    constexpr double kSame = 0.002;
+    return std::fabs(a.x0 - b.x0) <= kSame && std::fabs(a.y0 - b.y0) <= kSame && std::fabs(a.z0 - b.z0) <= kSame &&
+           std::fabs(a.x1 - b.x1) <= kSame && std::fabs(a.y1 - b.y1) <= kSame && std::fabs(a.z1 - b.z1) <= kSame;
 }
 }  // namespace
 
@@ -419,8 +422,9 @@ void CasterTracker::end(std::vector<LightBox>& changed) {
             changed.push_back(c.nextBox);
             if (moved) changed.push_back(c.box);
         }
+        // The box the pages were drawn with stays until something is dirtied, so a slow creep adds up.
+        if (c.fresh || moved || c.signature != c.next || c.always) c.box = c.nextBox;
         c.signature = c.next;
-        c.box = c.nextBox;
         c.fresh = false;
         ++it;
     }

@@ -2887,6 +2887,8 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
     }
     // Texture streaming: the picture asked for has every level of what it shows, the same whatever was resident.
     if (canDraw && I.renderer->complete_texture_streaming() > 0) I.draw(0.0);
+    // Virtual shadow maps: the picture asked for has every page its pixels ask for.
+    for (int round = 0; canDraw && round < 4 && I.renderer->complete_shadow_pages() > 0; ++round) I.draw(0.0);
     std::string cerr;
     if (!(linear ? I.renderer->capture_linear(*linear, &cerr) : I.renderer->capture(*display, &cerr)))
         return fail("Screenshot capture failed: " + cerr);
