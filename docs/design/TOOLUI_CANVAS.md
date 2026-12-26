@@ -26,7 +26,15 @@ Headers: `fa/toolui/widgets/canvas.h`, `node_graph.h`, `timeline.h`, `curves.h`.
   canvas then reads those and no others. `VectorCanvasModel::moved(i)` does it, and `MoveLog` helps a model of a host's
   own. `GraphModel` has the same pair for nodes and groups (`VectorGraphModel::moved_node`, `moved_group`).
 - **The picture is kept** while nothing that is drawn changes. With an `underlay` or an `overlay`, `drawRevision` tells
-  when what they draw did; at 0 the picture is made again at every build.
+  when what they draw did; at 0 the picture is made again at every build. What the pointer does looks at no item, and
+  the items on screen are asked for again only when the view, the model or what moves changes.
+- **A selection revision**: without `selectionRevision` every build compares the whole selection with the one it had.
+  A host that keeps a number beside the selection, as `revision()` is beside the model, and changes it whenever its own
+  code changes the keys, passes it, and builds compare nothing until it differs. What the canvas itself changes needs no
+  step of the number.
+- **Over the picture**: a model whose `draws_over()` is true has the item under the pointer and the cursor in a second
+  picture, so that another item under the pointer draws nothing else again. A `quiet(i)` item is asked to draw only
+  there; whatever else it shows, the model's underlay draws in one walk of its own.
 - **Snapping**: a move lands on the edges and middles of the items around, or with `snapGrid` on the grid; Alt turns
   both off. `snapMove` replaces it.
 - **Moves** are reported as `CanvasMove` with the whole distance from where the drag began. Its `keys` come at `started`,
@@ -150,8 +158,8 @@ the typing began, whatever is selected when it is committed.
   without a key of their own and two keys of a curve with one id.
 
 - **The picture**: every stretch wider than two pixels is evaluated and drawn; only the keys of one column of two pixels
-  are reduced to their first, least, most and last value. Lines are cut to what is seen before they become pixels.
-  Where the keys of a curve are too close to be marked, only the selected ones are, one mark for those it would cover.
+  are reduced to their least and most value. Lines are cut to what is seen before they become pixels. Where the keys
+  of a curve are too close to be marked, only the selected ones are, as dots, one for those it would cover.
 
 ## What it costs
 
@@ -177,8 +185,23 @@ report (the timeline's clips are applied when let go).
 The worst frame of these is under 4 ms; letting a drag of 20,000 clips go takes 4.5 ms. The first builds of each take
 under 8 ms.
 
-The curve editor, with 20 curves and 2,000 keys (`widgets_curves_tests.cpp`, the same size and machine): panning and
-zooming take 0.1 / 0.6 with all keys on screen and 0.1 / 0.12 zoomed in on 75, a box over the keys 0.3 / 0.7, one key
-dragged 0.12 / 0.14, and all 2,000 selected and panned or dragged 1.1 / 1.6. A still editor asks for no frame.
-At the limit, 100,000 keys all on screen and all selected, a frame takes about 9 ms with the pointer moving and 14 ms
-panning, and one that drags them all takes about half a second: such a drag is not fluid.
+The curve editor (`widgets_curves_tests.cpp`, the same size and machine, `selectionRevision` passed): with 20 curves
+and 2,000 keys every gesture measured stays under 1.5 ms a frame, all keys selected and dragged included.
+
+At its limit, 100 curves of 1,000 keys, it was measured over three runs of 30 frames a gesture with the machine's load
+average between 2 and 3.5; a load of 7 doubled the times. The range is of the medians, and the worst is the longest
+frame of the three runs. The host's own work is timed apart and is in none of these figures.
+
+| 100,000 keys | Median, ms | Worst, ms |
+| --- | --- | --- |
+| Pointer moving | 0.8 to 0.9 | 0.9 |
+| The same, all selected | 1.9 | 2.2 |
+| Panning | 1.7 | 2.1 |
+| Panning, all selected | 3.2 to 3.5 | 4.6 |
+| Zooming | 1.5 | 2.0 |
+| One key dragged | 1.8 to 1.9 | 2.5 |
+| All dragged | 5.9 to 6.2 | 16 |
+
+The frame that lets go of a drag of all of them takes about 8.5 ms, and the longest frame of that drag is near 16 ms:
+both walk every selected key. Panning with all of them selected is over the 2 ms of the others, mostly in painting some
+thousands of selected marks. To measure again: `fa_test_toolui -tc="curves: what 100\,000 keys cost" -ns -s`.

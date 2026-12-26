@@ -719,8 +719,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     // ---- The picture ----------------------------------------------------------------------------------------------
     if (size.x > 0.0f && size.y > 0.0f) {
         const float margin = index().maxMinSize * scale + 2.0f * scale;
-        const CanvasRect area =
-            t.to_canvas(Rect{-margin, -margin, size.x + 2.0f * margin, size.y + 2.0f * margin});
+        const CanvasRect area = t.to_canvas(Rect{-margin, -margin, size.x + 2.0f * margin, size.y + 2.0f * margin});
         // Found again only when the items, a rect of one or the area is another one: not for the pointer.
         if (state.visibleIndex != state.indexVersion || state.visibleMoves != index().moves ||
             !(state.visibleArea == area)) {

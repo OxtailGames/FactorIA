@@ -1248,8 +1248,9 @@ TEST_CASE("curves: what 100,000 keys cost" * doctest::skip()) {
         }
         std::sort(widget.begin(), widget.end());
         std::sort(host.begin(), host.end());
-        MESSAGE(what << ": widget median " << widget[kCount / 2] << " ms, worst " << widget.back() << " ms; host median "
-                     << host[kCount / 2] << " ms, worst " << host.back() << " ms; " << last.visible << " keys on screen");
+        MESSAGE(what << ": widget median " << widget[kCount / 2] << " ms, worst " << widget.back()
+                     << " ms; host median " << host[kCount / 2] << " ms, worst " << host.back() << " ms; "
+                     << last.visible << " keys on screen");
         CHECK(widget[kCount / 2] < 5000.0);
     };
     frame();

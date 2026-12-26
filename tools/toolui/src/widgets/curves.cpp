@@ -32,7 +32,7 @@ using canvasui::Stamp;
 constexpr double kMinZoomT = 0.001, kMaxZoomT = 1.0e6;
 constexpr double kMinZoomV = 1.0e-6, kMaxZoomV = 1.0e6;
 constexpr float kKeyHit = 10.0f;        // logical units: a key keeps this size to be pressed
-constexpr float kMarkCell = 8.0f;  // of the marks of a dense curve: one a cell, and it is 10 across
+constexpr float kMarkCell = 8.0f;       // of the marks of a dense curve: one a cell, and it is 10 across
 constexpr float kHandleLength = 40.0f;  // of a tangent handle
 constexpr float kHandleHit = 6.0f;
 constexpr float kSamplePixels = 4.0f;  // a segment that is not a line is sampled this often
@@ -81,7 +81,7 @@ struct Change {
     std::vector<std::string> names;  // of the items: they are followed by them when the model changes
     std::vector<CurveKeyState> before, now;
     std::vector<std::uint32_t> order;  // of them: by curve and time, kept while a move leaves it so
-    std::uint64_t read = 0;  // the reading of the model the items are of
+    std::uint64_t read = 0;            // the reading of the model the items are of
 
     void clear() {
         items.clear();
@@ -453,9 +453,8 @@ public:
         for (const Line& line : lines) {
             if (!line.dense) continue;
             picked();
-            const auto first =
-                std::lower_bound(line.at.begin(), line.at.end(), seen.x - margin,
-                                 [](const Line::At& k, double at) { return k.t < at; });
+            const auto first = std::lower_bound(line.at.begin(), line.at.end(), seen.x - margin,
+                                                [](const Line::At& k, double at) { return k.t < at; });
             for (auto k = std::size_t(first - line.at.begin()); k < line.at.size(); ++k) {
                 if (line.at[k].t > seen.right() + margin) break;
                 if (!bits_[line.order[k]]) continue;
