@@ -1,0 +1,387 @@
+// The CPU side of the virtual shadow maps (src/shadow_pages.h). No GPU: the clipmap's absolute page grid, the toroidal table, the
+// pool and its eviction order, the budget's steps, the rectangles of dirty pages and what turns a page dirty.
+#include <doctest.h>
+
+#include <cmath>
+#include <limits>
+#include <set>
+#include <tuple>
+#include <vector>
+
+#include "shadow_pages.h"
+
+using namespace fa;
+using namespace fa::render;
+
+namespace {
+ShadowPageKey key_at(int level, int x, int y) { return ShadowPageKey{0, std::uint8_t(level), 0, x, y}; }
+LightBox box(double x0, double y0, double x1, double y1) { return LightBox{x0, y0, 0, x1, y1, 1}; }
+constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
+constexpr float kInf = std::numeric_limits<float>::infinity();
+
+// Requests and draws a page.
+int resident(ShadowPagePool& pool, const ShadowPageKey& k, std::uint64_t frame) {
+    const int s = pool.request(k, frame);
+    if (s >= 0) pool.set_drawn(s);
+    return s;
+}
+}  // namespace
+
+TEST_CASE("shadow pages: levels, pages and the toroidal slot") {
+    CHECK(page_metres(0) == doctest::Approx(0.125));
+    CHECK(page_metres(3) == doctest::Approx(1.0));
+    CHECK(page_texel_metres(0) == doctest::Approx(0.125 / 128));
+    CHECK(page_index(0.0, 3) == 0);
+    CHECK(page_index(-0.001, 3) == -1);
+    CHECK(page_index(5.5, 3) == 5);
+    // Floats at the limits: clamped, never an overflow.
+    CHECK(page_index(1e300, 0) == 1073741824);
+    CHECK(page_index(-1e300, 0) == -1073741824);
+    CHECK(page_index(double(kNan), 0) == 0);
+
+    CHECK(wrap_page(0) == 0);
+    CHECK(wrap_page(65) == 1);
+    CHECK(wrap_page(-1) == 63);
+    CHECK(wrap_page(-64) == 0);
+    for (const std::int32_t origin : {0, 17, -40, 1000000, -1000001}) {
+        std::set<int> slots;
+        for (int i = 0; i < kShadowPageGrid; ++i) {
+            const std::int32_t page = origin + i;
+            slots.insert(wrap_page(page));
+            CHECK(unwrap_page(origin, wrap_page(page)) == page);
+        }
+        CHECK(slots.size() == std::size_t(kShadowPageGrid));
+    }
+
+    CHECK(coarsest_page_level(1.0f) == 2);
+    CHECK(coarsest_page_level(200.0f) == 10);  // 128 m pages: 200 m around the camera are 4 pages and the one straddling
+    CHECK(coarsest_page_level(1e30f) == kShadowSunLevels - 1);
+    CHECK(coarsest_page_level(kInf) == kShadowSunLevels - 1);
+    const float texel0 = float(page_texel_metres(0));
+    CHECK(page_level(texel0, 0.0f, 11) == 0);
+    CHECK(page_level(texel0 * 2.5f, 0.0f, 11) == 1);
+    CHECK(page_level(texel0 * 2.5f, 1.0f, 11) == 2);
+    CHECK(page_level(texel0 * 1e6f, 0.0f, 10) == 10);
+    CHECK(page_level(0.0f, 0.0f, 10) == 0);
+    CHECK(page_level(kNan, 0.0f, 10) == 0);
+    CHECK(page_level(kInf, 0.0f, 10) == 10);
+}
+
+TEST_CASE("shadow pages: the grid is fixed in absolute space, at 100 km and across a floating origin") {
+    const ClipmapBasis b = clipmap_basis(Vec3{0.3f, -1.0f, 0.2f});
+    CHECK(dot(b.right, b.up) == doctest::Approx(0.0f));
+    CHECK(dot(b.right, b.forward) == doctest::Approx(0.0f));
+    CHECK(dot(b.up, b.forward) == doctest::Approx(0.0f));
+    CHECK(dot(b.right, b.right) == doctest::Approx(1.0f));
+    // A direction that says nothing: straight down -z, no NaN.
+    CHECK(clipmap_basis(Vec3{0, 0, 0}).forward.z == -1.0f);
+    CHECK(clipmap_basis(Vec3{kNan, 0, 0}).forward.z == -1.0f);
+    CHECK(clipmap_basis(Vec3{0, -1, 0}).right.x != 0.0f);
+
+    for (const DVec3 camera : {DVec3{3, 2, 5}, DVec3{100000.25, 40, -100000.75}, DVec3{-100000.0, -3, -7}}) {
+        const PageWindows w = page_windows(b, camera);
+        // The camera's own page is in the middle of every window.
+        for (int level = 0; level < kShadowSunLevels; ++level) {
+            const double u = camera.x * double(b.right.x) + camera.y * double(b.right.y) + camera.z * double(b.right.z);
+            CHECK(page_index(u, level) - w[std::size_t(level)].x == kShadowPageGrid / 2);
+        }
+        // Less than a page of movement moves no window by more than one page, and the pages that stay keep their index.
+        const PageWindows moved = page_windows(b, camera + DVec3{0.1, 0, 0});
+        CHECK(std::abs(moved[0].x - w[0].x) <= 1);
+        CHECK(moved[5] == page_windows(b, camera + DVec3{0.1, 0, 0})[5]);
+    }
+    // The same absolute camera through another origin is the same window (the origin is only a split of the number).
+    const DVec3 local{12.5, 1, -3}, origin{65536, 0, -131072};
+    CHECK(page_windows(b, local + origin) == page_windows(b, DVec3{65548.5, 1, -131075}));
+}
+
+TEST_CASE("shadow pages: the pool gives slots, keeps what is asked and evicts the oldest first") {
+    ShadowPagePool pool;
+    pool.reset(4);
+    CHECK(pool.size() == 4);
+    CHECK(resident(pool, key_at(2, 0, 0), 1) == 0);
+    CHECK(resident(pool, key_at(2, 1, 0), 1) == 1);
+    CHECK(resident(pool, key_at(5, 0, 0), 2) == 2);
+    CHECK(resident(pool, key_at(2, 2, 0), 2) == 3);
+    CHECK(pool.resident() == 4);
+    CHECK(pool.find(key_at(2, 1, 0)) == 1);
+    CHECK(pool.find(key_at(2, 1, 1)) == -1);
+    // Asked again: the same slot, still drawn.
+    CHECK(pool.request(key_at(2, 1, 0), 3) == 1);
+    CHECK(pool.pages()[1].drawn);
+    CHECK_FALSE(pool.pages()[1].dirty);
+    CHECK(pool.asked_in(3) == 1);
+    // Full: slot 0 was asked longest ago (frame 1).
+    CHECK(pool.request(key_at(2, 9, 9), 3) == 0);
+    CHECK(pool.pages()[0].dirty);
+    CHECK_FALSE(pool.pages()[0].drawn);
+    CHECK(pool.find(key_at(2, 0, 0)) == -1);
+    // Among pages of the same age the finest goes first: the level 2 page of frame 2 before the level 5 one.
+    CHECK(pool.request(key_at(2, 8, 8), 3) == 3);
+    CHECK(pool.request(key_at(2, 7, 7), 3) == 2);
+    // Every slot is asked for in this frame: nothing is evicted.
+    CHECK(pool.request(key_at(2, 6, 6), 3) == -1);
+    CHECK(pool.resident() == 4);
+    // The next frame they can go again, the last in page order first.
+    CHECK(pool.request(key_at(2, 6, 6), 4) >= 0);
+
+    pool.release_light(0);
+    CHECK(pool.resident() == 0);
+    CHECK(pool.request(key_at(1, 0, 0), 5) >= 0);
+    pool.reset(100000);
+    CHECK(pool.size() == kShadowPageBudgetMax);
+    pool.reset(-3);
+    CHECK(pool.size() == 1);
+}
+
+TEST_CASE("shadow pages: dirty_all keeps the pictures readable, lose_all does not") {
+    ShadowPagePool pool;
+    pool.reset(8);
+    resident(pool, key_at(3, 0, 0), 1);
+    pool.dirty_all();
+    CHECK(pool.pages()[0].dirty);
+    CHECK(pool.pages()[0].drawn);
+    pool.lose_all();
+    CHECK_FALSE(pool.pages()[0].drawn);
+    CHECK(pool.resident() == 1);
+}
+
+TEST_CASE("shadow pages: the budget grows the least important bias in steps, with hysteresis") {
+    std::array<PageDemand, 2> d{PageDemand{600, 10.0f, 0.0f}, PageDemand{500, 1.0f, 0.0f}};  // the sun, a lamp
+    int cooldown = 0;
+    CHECK(step_page_bias(d, 900, cooldown));
+    CHECK(d[0].bias == 0.0f);
+    CHECK(d[1].bias == kShadowPageBiasStep);
+    CHECK(cooldown == 3);
+    // The marks of the new bias have not arrived: wait.
+    for (int i = 0; i < 3; ++i) CHECK_FALSE(step_page_bias(d, 900, cooldown));
+    CHECK(step_page_bias(d, 900, cooldown));
+    CHECK(d[1].bias == 2 * kShadowPageBiasStep);
+    // The lamp at the most: then the sun.
+    d[1].bias = kShadowPageBiasMax;
+    cooldown = 0;
+    CHECK(step_page_bias(d, 900, cooldown));
+    CHECK(d[0].bias == kShadowPageBiasStep);
+    // Between 40 % and the budget nothing moves (no flapping).
+    cooldown = 0;
+    d[0].asked = 300;
+    d[1].asked = 100;
+    CHECK_FALSE(step_page_bias(d, 900, cooldown));
+    // Under 40 %: the most important one comes back first, then the other.
+    d[0].asked = 100;
+    d[1].asked = 100;
+    CHECK(step_page_bias(d, 900, cooldown));
+    CHECK(d[0].bias == 0.0f);
+    cooldown = 0;
+    CHECK(step_page_bias(d, 900, cooldown));
+    CHECK(d[1].bias == kShadowPageBiasMax - kShadowPageBiasStep);
+    // Everything at the most and still over: no change, no loop.
+    std::array<PageDemand, 1> full{PageDemand{5000, 1.0f, kShadowPageBiasMax}};
+    cooldown = 0;
+    CHECK_FALSE(step_page_bias(full, 64, cooldown));
+}
+
+TEST_CASE("shadow pages: dirty pages become filled rectangles, coarse first, up to the bound") {
+    ShadowPagePool pool;
+    pool.reset(256);
+    for (int y = 0; y < 3; ++y)
+        for (int x = 0; x < 4; ++x) pool.request(key_at(1, x - 2, y - 1), 1);
+    pool.request(key_at(1, 2, -1), 1);  // a tail on the first row
+    pool.request(key_at(9, 0, 0), 1);
+    PageRects rects;
+    build_page_rects(pool, 1, 1000, rects);
+    REQUIRE(rects.rects.size() == 3);
+    CHECK(rects.rects[0].level == 9);  // coarse first
+    CHECK(rects.rects[1].x == -2);
+    CHECK(rects.rects[1].y == -1);
+    CHECK(rects.rects[1].w == 5);
+    CHECK(rects.rects[1].h == 1);  // the next row is one page shorter: no hole inside a rectangle
+    CHECK(rects.rects[2].w == 4);  // ... so the rows above form their own
+    CHECK(rects.rects[2].h == 2);
+    CHECK(rects.slots.size() == 14);
+
+    // Every page of every rectangle is the page its place says, none twice, and all 14 come in the end.
+    std::set<int> seen;
+    int rounds = 0;
+    for (; rounds < 10; ++rounds) {
+        build_page_rects(pool, 1, 4, rects);
+        if (rects.rects.empty()) break;
+        int pages = 0;
+        for (const PageRect& r : rects.rects) {
+            for (int j = 0; j < r.h; ++j)
+                for (int i = 0; i < r.w; ++i) {
+                    const int s = rects.slots[std::size_t(r.first + j * r.w + i)];
+                    CHECK(pool.pages()[std::size_t(s)].key == key_at(r.level, r.x + i, r.y + j));
+                    CHECK(seen.insert(s).second);
+                    ++pages;
+                    pool.set_drawn(s);
+                }
+        }
+        CHECK(pages <= 4);
+    }
+    CHECK(seen.size() == 14);
+    CHECK(rounds == 4);
+
+    // A rectangle is no wider than the scratch allows.
+    pool.reset(256);
+    for (int x = 0; x < 30; ++x) pool.request(key_at(2, x, 0), 1);
+    build_page_rects(pool, 1, 1000, rects);
+    for (const PageRect& r : rects.rects) CHECK(r.w <= kShadowPageMaxRect);
+    CHECK(rects.slots.size() == 30);
+
+    // A dirty page nobody asked for any more is dropped: its old picture must not be there to fall back to.
+    pool.reset(8);
+    resident(pool, key_at(2, 0, 0), 1);
+    pool.set_dirty(0);
+    build_page_rects(pool, 2, 100, rects);
+    CHECK(rects.rects.empty());
+    CHECK(pool.resident() == 0);
+}
+
+TEST_CASE("shadow pages: the rectangles are placed in the scratch target in rounds") {
+    PageRects rects;
+    for (int i = 0; i < 5; ++i) {
+        PageRect r;
+        r.w = r.h = 7;  // 904 texels
+        rects.rects.push_back(r);
+    }
+    pack_page_rects(rects, 1920);
+    CHECK(rects.rounds == 2);
+    for (std::size_t a = 0; a < rects.rects.size(); ++a) {
+        const PageRect& p = rects.rects[a];
+        CHECK(p.sx + p.texels_w() <= 1920);
+        CHECK(p.sy + p.texels_h() <= 1920);
+        for (std::size_t c = a + 1; c < rects.rects.size(); ++c) {
+            const PageRect& q = rects.rects[c];
+            const bool apart = p.round != q.round || p.sx + p.texels_w() <= q.sx || q.sx + q.texels_w() <= p.sx ||
+                               p.sy + p.texels_h() <= q.sy || q.sy + q.texels_h() <= p.sy;
+            CHECK(apart);
+        }
+    }
+    rects.rects.clear();
+    pack_page_rects(rects, 1920);
+    CHECK(rects.rounds == 0);
+}
+
+TEST_CASE("shadow pages: a changed box dirties the pages it touches, guard border included") {
+    ShadowPagePool pool;
+    pool.reset(512);
+    for (int y = -4; y < 4; ++y)
+        for (int x = -4; x < 4; ++x) resident(pool, key_at(3, x, y), 1);  // 1 m pages
+    const int coarse = resident(pool, key_at(9, 0, 0), 1);             // a 64 m page
+    const LightBox inside[] = {box(0.4, 0.4, 0.6, 0.6)};
+    CHECK(dirty_pages(pool, 0, inside) == 2);  // its own 1 m page and the 64 m one
+    CHECK(pool.pages()[std::size_t(pool.find(key_at(3, 0, 0)))].dirty);
+    CHECK_FALSE(pool.pages()[std::size_t(pool.find(key_at(3, 1, 0)))].dirty);
+    CHECK(pool.pages()[std::size_t(coarse)].dirty);
+    for (int s = 0; s < pool.size(); ++s)
+        if (pool.pages()[std::size_t(s)].used) pool.set_drawn(s);
+    // Within the guard of the next page: both.
+    const LightBox near_edge[] = {box(0.4, 0.4, 0.98, 0.6)};
+    CHECK(dirty_pages(pool, 0, near_edge) == 3);
+    for (int s = 0; s < pool.size(); ++s)
+        if (pool.pages()[std::size_t(s)].used) pool.set_drawn(s);
+    // A caster larger than a level dirties all of it (the pages are looked at instead of every index of the box).
+    const LightBox huge[] = {box(-1e9, -1e9, 1e9, 1e9)};
+    CHECK(dirty_pages(pool, 0, huge) == 65);
+    CHECK(dirty_pages(pool, 0, huge) == 0);  // already dirty
+    CHECK(dirty_pages(pool, 7, huge) == 0);  // another light's pages are not there
+}
+
+TEST_CASE("shadow pages: boxes in light space, and what is not a box") {
+    const ClipmapBasis b = clipmap_basis(Vec3{0, 0, -1});  // right +x, up +y
+    LightBox out;
+    REQUIRE(light_box(b, DVec3{100000, 0, 0}, Vec3{1, 2, 3}, Vec3{2, 4, 6}, out));
+    CHECK(out.x0 == doctest::Approx(100001.0));
+    CHECK(out.x1 == doctest::Approx(100002.0));
+    CHECK(out.y0 == doctest::Approx(2.0));
+    CHECK(out.y1 == doctest::Approx(4.0));
+    CHECK(out.z0 == doctest::Approx(-6.0));
+    CHECK(out.z1 == doctest::Approx(-3.0));
+    CHECK_FALSE(light_box(b, DVec3{}, Vec3{1, 1, 1}, Vec3{0, 2, 2}, out));  // inside out
+    CHECK_FALSE(light_box(b, DVec3{}, Vec3{kNan, 0, 0}, Vec3{1, 1, 1}, out));
+    CHECK_FALSE(light_box(b, DVec3{}, Vec3{0, 0, 0}, Vec3{kInf, 1, 1}, out));
+}
+
+TEST_CASE("shadow pages: the depth range keeps still until the casters leave it") {
+    PageDepthRange r;
+    CHECK(update_depth_range(r, -5.0, 40.0));
+    CHECK(r.near <= -5.0);
+    CHECK(r.far >= 40.0);
+    CHECK(std::fmod(r.near, 16.0) == 0.0);
+    CHECK_FALSE(update_depth_range(r, -6.0, 41.0));
+    CHECK(update_depth_range(r, -6.0, 90.0));
+    CHECK(update_depth_range(r, -6.0, 400.0));
+    CHECK(update_depth_range(r, 0.0, 1.0));  // four times too long
+    CHECK_FALSE(update_depth_range(r, double(kNan), 1.0));
+    CHECK_FALSE(update_depth_range(r, 2.0, 1.0));
+}
+
+TEST_CASE("shadow pages: only what changed is a changed box") {
+    CasterTracker t;
+    std::vector<LightBox> changed;
+    const auto frame = [&](std::uint64_t sigA, const LightBox& boxA, bool withB, bool alwaysB) {
+        changed.clear();
+        t.begin();
+        t.add(1, sigA, boxA, false);
+        if (withB) t.add(2, 7, box(5, 5, 6, 6), alwaysB);
+        t.end(changed);
+        return changed.size();
+    };
+    CHECK(frame(1, box(0, 0, 1, 1), true, false) == 2);  // both new
+    CHECK(frame(1, box(0, 0, 1, 1), true, false) == 0);  // still
+    CHECK(frame(1, box(0.5, 0, 1.5, 1), true, false) == 2);  // moved: where it was and where it is
+    CHECK(frame(2, box(0.5, 0, 1.5, 1), true, false) == 1);  // another material: the same place
+    CHECK(frame(2, box(0.5, 0, 1.5, 1), false, false) == 1);  // gone
+    CHECK(changed[0].x0 == 5.0);
+    CHECK(t.size() == 1);
+    CHECK(frame(2, box(0.5, 0, 1.5, 1), true, true) == 1);  // back, one that always changes
+    CHECK(frame(2, box(0.5, 0, 1.5, 1), true, true) == 1);
+    // Two casters under one id are one shadow.
+    changed.clear();
+    t.clear();
+    t.begin();
+    t.add(9, 1, box(0, 0, 1, 1), false);
+    t.add(9, 2, box(3, 3, 4, 4), false);
+    t.end(changed);
+    REQUIRE(changed.size() == 1);
+    CHECK(changed[0].x1 == 4.0);
+}
+
+TEST_CASE("shadow pages: the table holds the drawn pages of the window, the marks name pages") {
+    const ClipmapBasis b = clipmap_basis(Vec3{0, 0, -1});
+    const DVec3 camera{100000.3, -20.2, 0};
+    const DVec3 origin{65536, 0, 0};
+    const PageWindows w = page_windows(b, camera);
+    ShadowPagePool pool;
+    pool.reset(16);
+    const ShadowPageKey here = key_at(3, w[3].x + 32, w[3].y + 5);
+    const int slot = resident(pool, here, 1);
+    pool.request(key_at(3, w[3].x + 33, w[3].y + 5), 1);      // asked, not drawn
+    resident(pool, key_at(3, w[3].x + 200, w[3].y), 1);       // drawn, outside the window
+    std::vector<float> texels(std::size_t(kShadowPageTableTexels) * 4, -1.0f);
+    write_page_table(pool, b, origin, w, texels.data());
+    const std::size_t row = 4 * 1024 * 4;  // row 1 + level 3
+    int entries = 0;
+    for (std::size_t i = 1024 * 4; i < texels.size(); ++i) entries += texels[i] != 0.0f ? 1 : 0;
+    CHECK(entries == 1);
+    CHECK(texels[row + std::size_t(wrap_page(here.y) * 64 + wrap_page(here.x))] == float(slot + 1));
+    // The header gives the shader the window's corner relative to the origin, in float range.
+    CHECK(double(texels[12]) == doctest::Approx(double(w[3].x) * 1.0 - 65536.0));
+    CHECK(texels[14] == float(wrap_page(w[3].x)));
+
+    std::vector<std::uint32_t> marks(std::size_t(kShadowPageMarkWords), 0u);
+    const int bit = 3 * kShadowPageLevelEntries + wrap_page(here.y) * 64 + wrap_page(here.x);
+    marks[std::size_t(bit / 32)] |= 1u << (bit % 32);
+    std::vector<ShadowPageKey> asked;
+    decode_page_marks(marks, w, asked);
+    REQUIRE(asked.size() == 1);
+    CHECK(asked[0] == here);
+
+    asked.clear();
+    const int f = coarsest_page_level(200.0f);
+    range_pages(b, camera, f, 200.0f, asked);
+    CHECK(asked.size() >= 9);
+    CHECK(asked.size() <= 25);
+    for (const ShadowPageKey& k : asked) CHECK(w[std::size_t(f)].holds(k.x, k.y));
+}
