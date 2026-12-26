@@ -165,9 +165,10 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
 - `decimals` digits are shown; negative: up to three, more for a finer step or a short range.
 - `mixed` (several objects with different values) shows a dash and `null` in the registry: nothing drags or steps it,
   and what is typed is for all of them.
-- The slider's number is a number field beside the track, and the whole is one stop of the keyboard. A press on the
-  track goes there, a drag from the knob moves it from where it is, and a double click brings `reset` back. Mixed, it
-  has no knob until a press or a typed value gives one.
+- The slider's number is a number field beside the track, and the whole is one stop of the keyboard. It is as wide as
+  the longest number the range and its decimals can write (up to a limit, past which it is cut), so the track does not
+  move under a drag. A press on the track goes there, a drag from the knob moves it from where it is, and a double
+  click brings `reset` back. Mixed, it has no knob until a press or a typed value gives one.
 - The vector field has 2 to 4 numbers with X, Y, Z, W before them. `linkable` adds a button; while `linked`, a change
   of one scales the others by the same factor (one at 0 takes those at 0 with it, and mixed ones stay). `edited` says
   which components were given a value, so that of a multiple selection only those are written.
