@@ -19,6 +19,7 @@
 #include "fa/toolui/icons.h"
 #include "fa/toolui/paint.h"
 #include "fa/toolui/theme.h"
+#include "gallery_text.h"
 #include "gallery_widgets.h"
 #include "ui_painter_internal.h"
 
@@ -443,6 +444,29 @@ int run(const std::filesystem::path& out) {
             list.resolve_pages([&](int page) { return glyphs.view(page); });
             const std::string name = std::string("toolui_widgets_") + (theme.dark ? "dark" : "light") + "_" +
                                      std::to_string(factor) + "x.png";
+            if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
+        }
+    }
+    // The editor of several lines, also between the whole scales.
+    for (const Theme& theme : {Theme::graphite(), Theme::light()}) {
+        for (const float factor : {1.0f, 1.25f, 1.5f, 2.0f}) {
+            const int width = int(float(toolui_gallery::kTextWidth) * factor);
+            const int height = int(float(toolui_gallery::kTextHeight) * factor);
+            Ui ui("text", strings);
+            ui.set_font(font);
+            toolui_gallery::text_page_states(ui, theme, width, height, factor);
+            if (!ui.errors().empty()) return fail("text", ui.errors()[0].to_string());
+            icons.begin_frame();
+            glyphs.begin_frame();
+            list.begin({width, height, factor}, icons.white());
+            list.rect({0, 0, float(width), float(height)}, theme.color(ColorRole::Surface));
+            paint(ui, list, icons, glyphs, scratch);
+            if (list.dropped()) return fail("draw list", std::to_string(list.dropped()) + " shapes were dropped");
+            if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
+            if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
+            list.resolve_pages([&](int page) { return glyphs.view(page); });
+            const char* size = factor == 1.0f ? "1x" : factor == 2.0f ? "2x" : factor == 1.5f ? "1_5x" : "1_25x";
+            const std::string name = std::string("toolui_text_") + (theme.dark ? "dark" : "light") + "_" + size + ".png";
             if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }
     }

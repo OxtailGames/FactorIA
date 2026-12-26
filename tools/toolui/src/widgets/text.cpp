@@ -619,7 +619,9 @@ struct Painting {
                 add(from, to, ink);
             }
         }
-        for (const Selected& sel : selected) add(sel.from, sel.to, onSelected);
+        // Without the keyboard the box is the pale one: the text keeps the ink of the rest.
+        for (const Selected& sel : selected)
+            add(sel.from, sel.to, focused ? onSelected : theme.color(ColorRole::Text).to_rgba8());
         std::sort(out.begin(), out.end(),
                   [](const render::UiColorSpan& a, const render::UiColorSpan& b) { return a.begin < b.begin; });
     }
@@ -722,7 +724,7 @@ struct Painting {
             const std::size_t from = view.to_shown(i, std::max(d->begin, start) - start);
             const std::size_t to = view.to_shown(i, std::min(d->end, stop) - start);
             if (to > from) {
-                over_bytes(canvas.over, i, y, from, to, under, line * 2.0f, m.row - line * 2.0f);
+                over_bytes(canvas.over, i, y, from, to, under, line, m.row - line);
             } else {  // at the end of a line, or of no width: a mark as wide as a character
                 const auto at = view.place(i, from);
                 box(canvas.over, at.second, at.second + m.advance, y + float(at.first + 1) * m.row - line * 2.0f,
@@ -1281,7 +1283,9 @@ TextEditorResult text_editor(Ui& ui, std::string_view key, TextEditor& editor, c
     NodeDesc root;
     root.kind = "textEditor";
     root.layout.direction = Direction::Column;
-    root.layout.grow = props.maxRows > 0 ? 0.0f : 1.0f;
+    // A height of the caller's is taken as it is, and the text fills it.
+    const bool sized = props.layout.height != kAuto;
+    root.layout.grow = props.maxRows > 0 || sized ? 0.0f : 1.0f;
     root.layout.minWidth = 0.0f;
     root.shown = props.shown;
     widget::apply_common(root, props);
@@ -1302,6 +1306,7 @@ TextEditorResult text_editor(Ui& ui, std::string_view key, TextEditor& editor, c
     ViewOwner owner;
     TextEditorProps inner = props;
     inner.layout = {};
+    if (sized) inner.maxRows = 0;
     const std::string viewId = ui.child_id("view");
     if (closed) ui.set_focus(viewId);
     const Bar was = s.bar;

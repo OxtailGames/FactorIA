@@ -58,7 +58,7 @@ struct TextEditorProps {
     bool tabIndents = true;     // Tab indents; Escape and then Tab leaves. Off: Tab moves the keyboard on
     bool submitOnEnter = false;  // Enter submits, Shift+Enter is a new line
     std::size_t rows = 3;        // the least height, in rows
-    std::size_t maxRows = 0;     // it grows with its text up to so many rows; 0: the layout says its height
+    std::size_t maxRows = 0;     // it grows with its text up to so many rows; 0, or a layout height: the layout says
     std::shared_ptr<const TextTokenizer> tokenizer;  // colours; keep the same one from build to build
     std::span<const TextDiagnostic> diagnostics;
     std::span<const TextMark> marks;  // in the order of their lines
