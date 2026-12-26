@@ -1,5 +1,6 @@
 # Writes checker.png, fence.png and fence.gltf next to this file (standard library only). skinned.gltf is a copy of
-# engine/render/tests/data/skinned_two_bone_uv.gltf.
+# engine/render/tests/data/skinned_two_bone_uv.gltf with its
+# triangles wound outwards (the original's face inwards, so a rasteriser shows the far walls of the column).
 import base64
 import json
 import pathlib
