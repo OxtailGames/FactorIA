@@ -81,15 +81,15 @@ void QuickSearch::set_objects(std::uint64_t key, std::vector<std::uint64_t> ids,
     refreshedAt_ = now;
     ids_ = std::move(ids);
     nextKey_ = key;
-    next_.clear();
     next_.reserve(ids_.size());
-    indexed_ = 0;
+    indexed_ = nextCount_ = 0;
     indexing_ = true;
 }
 
 void QuickSearch::stop_index() {
     indexing_ = false;
     next_ = {};
+    nextCount_ = 0;
     ids_ = {};
 }
 
@@ -131,9 +131,9 @@ void QuickSearch::change_file(const std::string& path, bool exists) {
         files_.list.pop_back();
         // The pass under way knows files by their place, and the last one has moved.
         std::vector<Best>& best = best_[std::size_t(QuickKind::File)];
-        std::erase_if(best, [at](const Best& found) { return found.index == at; });
-        for (Best& found : best)
-            if (found.index == files_.list.size()) found.index = at;
+        std::erase_if(best, [at](const Best& b) { return b.index == at; });
+        for (Best& moved : best)
+            if (moved.index == files_.list.size()) moved.index = at;
         file_ = std::min(file_, files_.list.size());
         const auto gone = std::erase_if(hits_, [this, &path](const QuickHit& hit) {
             return hit.kind == QuickKind::File && foundFiles_[hit.index].path == path;
@@ -230,14 +230,18 @@ void QuickSearch::index_slice(const NameOf& name_of) {
         std::string name = name_of(ids_[indexed_]);
         if (name.empty()) continue;
         if (name.size() > kMaxQuickNameBytes) name = one_line(name);
-        QuickObject object{ids_[indexed_], std::move(name), {}};
-        object.folded = toolui::fold_for_search(object.name);
-        next_.push_back(std::move(object));
+        // In the place of what the index before the last one had there: a scene that changes all the time is indexed
+        // twice a second, and freeing 100,000 names at once would be felt.
+        if (nextCount_ == next_.size()) next_.emplace_back();
+        QuickObject& object = next_[nextCount_++];
+        object.id = ids_[indexed_];
+        object.folded = toolui::fold_for_search(name);
+        object.name = std::move(name);
     }
     if (indexed_ < ids_.size()) return;
-    objects_ = std::move(next_);
-    next_ = {};
-    ids_ = {};
+    next_.resize(nextCount_);
+    std::swap(objects_, next_);
+    ids_.clear();
     objectsKey_ = nextKey_;
     hasObjects_ = true;
     indexing_ = false;

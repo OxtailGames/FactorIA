@@ -155,8 +155,11 @@ void Editor::save_shell() {
                                          {"memoryMB", timebarPrefs_.memoryMB}});
     }
     if (const std::pair person{interface_.theme, interface_.scale}; person != savedPerson_) {
+        InterfaceSettings was;
+        was.theme = savedPerson_.first;
+        was.scale = savedPerson_.second;
         savedPerson_ = person;
-        if (const Result<void> wrote = write_person_settings(person_settings_file(), interface_); !wrote.ok())
+        if (const Result<void> wrote = write_person_settings(person_settings_file(), interface_, &was); !wrote.ok())
             notify("Cannot save the theme and the scale: " + wrote.error().message, 1);
     }
     if (const std::optional<double> in = store.tick(time_)) wake_in(*in, "layout");
@@ -579,7 +582,9 @@ bool Editor::route_event(const sapp_event& e) {
     const bool inField = quick_ && quick_->focused(shell_->ui());
     const Routed to = shell_->router().route(shell_->ui(), *event, side);
     // A click in the field at the bottom takes the keyboard from a panel's text field as Ctrl+K does.
-    if (e.type == SAPP_EVENTTYPE_MOUSE_DOWN && !to.toPanels && !inField) note_panel_field();
+    // Tab can bring the keyboard to it as well: a panel's field of an earlier visit is not the one to go back to.
+    const bool tab = e.type == SAPP_EVENTTYPE_KEY_DOWN && e.key_code == SAPP_KEYCODE_TAB;
+    if ((e.type == SAPP_EVENTTYPE_MOUSE_DOWN || tab) && !to.toPanels && !inField) note_panel_field();
     if (to.dropPanelFocus) ImGui::ClearActiveID();
     if (to.leavePanels) {
         sapp_event away = e;

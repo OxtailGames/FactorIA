@@ -129,7 +129,8 @@ private:
 
     std::vector<QuickFixed> fixed_;
     std::vector<std::pair<std::string, std::string>> fixedFolded_;  // name, detail
-    std::vector<QuickObject> objects_, next_;
+    std::vector<QuickObject> objects_, next_;  // next_: the index being made, over the names of an older one
+    std::size_t nextCount_ = 0;                // how many of next_ are of this index
     std::vector<std::uint64_t> ids_;
     std::uint64_t objectsKey_ = 0, nextKey_ = 0;
     bool hasObjects_ = false, indexing_ = false;

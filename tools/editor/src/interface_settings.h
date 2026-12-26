@@ -43,7 +43,9 @@ inline constexpr const char* kPersonSettingsFile = "editor_interface.json";
 void read_person_settings(const std::filesystem::path& file, InterfaceSettings& settings,
                           std::vector<std::string>& warnings);
 // Writes the two; what else the file holds stays.
-Result<void> write_person_settings(const std::filesystem::path& file, const InterfaceSettings& settings);
+// `was`: writes only what differs from it, so two editors open at once do not undo each other's choice.
+Result<void> write_person_settings(const std::filesystem::path& file, const InterfaceSettings& settings,
+                                   const InterfaceSettings* was = nullptr);
 
 struct InterfaceDialogResult {
     bool changed = false;  // `settings` has another value

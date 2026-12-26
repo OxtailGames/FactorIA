@@ -443,6 +443,17 @@ TEST_CASE("the editor's theme and scale are the person's: one file for every pro
     CHECK_FALSE(other.buttonNames);
     CHECK(warnings.empty());
 
+    // Two editors: the second one changes its scale only, and the theme the first one has just saved stays.
+    fa::editor::InterfaceSettings second = other, secondWas = other;
+    settings.theme = fa::editor::ThemeChoice::Dark;
+    REQUIRE(fa::editor::write_person_settings(file, settings).ok());
+    second.scale = 0.75;
+    REQUIRE(fa::editor::write_person_settings(file, second, &secondWas).ok());
+    fa::editor::InterfaceSettings both;
+    fa::editor::read_person_settings(file, both, warnings);
+    CHECK(both.theme == fa::editor::ThemeChoice::Dark);
+    CHECK(both.scale == 0.75);
+
     std::ofstream(file) << R"({"theme": "purple", "uiScale": 1e99, "later": 1})";
     fa::editor::InterfaceSettings read;
     fa::editor::read_person_settings(file, read, warnings);
