@@ -65,7 +65,8 @@ inline RegionError region_error(const Image& picture, const Image& reference, co
 
 // Every region inside its tolerances. `report` gets one line per region with what was measured, inside or not. Pictures of
 // different sizes and a region without pixels fail: they compare nothing.
-inline bool compare(const Image& picture, const Image& reference, std::span<const Region> regions, std::string& report) {
+inline bool compare(const Image& picture, const Image& reference, std::span<const Region> regions,
+                    std::string& report) {
     bool all = true;
     for (const Region& r : regions) {
         const RegionError e = region_error(picture, reference, r);
@@ -88,10 +89,9 @@ struct Project {
         REQUIRE(made.ok());
         dir = made.value();
         std::error_code ec;
-        std::filesystem::copy(fs::path_from_utf8(FA_REPO_ROOT) / "tools/cli/tests/fixtures/rt_compare", dir,
-                              std::filesystem::copy_options::recursive |
-                                  std::filesystem::copy_options::overwrite_existing,
-                              ec);
+        std::filesystem::copy(
+            fs::path_from_utf8(FA_REPO_ROOT) / "tools/cli/tests/fixtures/rt_compare", dir,
+            std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
         REQUIRE_MESSAGE(!ec, ec.message());
         Json project;
         {
@@ -129,7 +129,8 @@ inline bool picture(Engine& e, int frames, Image& out, std::string& why) {
 }
 
 // The reference: render.pathtrace with `samples` paths per pixel and the noise of `seed`, written to `png` and read back.
-inline bool reference(Engine& e, int samples, int seed, const std::filesystem::path& png, Image& out, std::string& why) {
+inline bool reference(Engine& e, int samples, int seed, const std::filesystem::path& png, Image& out,
+                      std::string& why) {
     why = e.set_path_tracer(Json::object({{"seed", seed}}), "rt_compare");
     if (!why.empty()) return false;
     const CommandResult r =

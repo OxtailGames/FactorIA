@@ -90,17 +90,13 @@ TEST_CASE("rt compare: the fixture scene by its ray traced effects and by the pa
     // The effects against the reference, as measured on an Apple M5 with some room. The sky is the raster's in both and the
     // emissive panel agrees. The rest is far apart, mostly because the reference shades a hit with the material's flat colour:
     // the checker floor and crate are white to it and light everything around them.
-    const std::vector<Region> regions{{"sky", 0.02f, 0.00f, 0.98f, 0.06f, 1.0, 1.0},
-                                      {"wall", 0.36f, 0.12f, 0.62f, 0.30f, 80.0, 72.0},
-                                      {"floor", 0.10f, 0.80f, 0.90f, 0.98f, 150.0, 120.0},
-                                      {"crate", 0.24f, 0.37f, 0.34f, 0.45f, 168.0, 130.0},
-                                      {"fence", 0.29f, 0.48f, 0.45f, 0.62f, 80.0, 70.0},
-                                      {"mirror", 0.47f, 0.41f, 0.53f, 0.50f, 46.0, 52.0},
-                                      {"glass", 0.52f, 0.47f, 0.61f, 0.63f, 86.0, 76.0},
-                                      {"skinned", 0.675f, 0.35f, 0.72f, 0.55f, 158.0, 100.0},
-                                      {"panel", 0.745f, 0.30f, 0.79f, 0.35f, 8.0, 8.0},
-                                      {"spot", 0.74f, 0.62f, 0.83f, 0.68f, 110.0, 74.0},
-                                      {"picture", 0.00f, 0.00f, 1.00f, 1.00f, 90.0, 77.0}};
+    const std::vector<Region> regions{
+        {"sky", 0.02f, 0.00f, 0.98f, 0.06f, 1.0, 1.0},       {"wall", 0.36f, 0.12f, 0.62f, 0.30f, 80.0, 72.0},
+        {"floor", 0.10f, 0.80f, 0.90f, 0.98f, 150.0, 120.0}, {"crate", 0.24f, 0.37f, 0.34f, 0.45f, 168.0, 130.0},
+        {"fence", 0.29f, 0.48f, 0.45f, 0.62f, 80.0, 70.0},   {"mirror", 0.47f, 0.41f, 0.53f, 0.50f, 46.0, 52.0},
+        {"glass", 0.52f, 0.47f, 0.61f, 0.63f, 86.0, 76.0},   {"skinned", 0.675f, 0.35f, 0.72f, 0.55f, 158.0, 100.0},
+        {"panel", 0.745f, 0.30f, 0.79f, 0.35f, 8.0, 8.0},    {"spot", 0.74f, 0.62f, 0.83f, 0.68f, 110.0, 74.0},
+        {"picture", 0.00f, 0.00f, 1.00f, 1.00f, 90.0, 77.0}};
     report.clear();
     CHECK_MESSAGE(rt_compare::compare(effects, traced, regions, report), report);
     MESSAGE("effects against the path tracer:\n" << report);
@@ -112,8 +108,8 @@ TEST_CASE("rt compare: the fixture scene by its ray traced effects and by the pa
     Image without;
     REQUIRE_MESSAGE(rt_compare::picture(e, 8, without, err), err);
     report.clear();
-    CHECK_FALSE(rt_compare::compare(without, effects, std::vector<Region>{{"spot", 0.74f, 0.62f, 0.83f, 0.68f, 5.0, 10.0}},
-                                    report));
+    CHECK_FALSE(rt_compare::compare(without, effects,
+                                    std::vector<Region>{{"spot", 0.74f, 0.62f, 0.83f, 0.68f, 5.0, 10.0}}, report));
     MESSAGE("without the spot light:\n" << report);
     e.shutdown();
 }
