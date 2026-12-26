@@ -299,8 +299,8 @@ struct RenderStats {
     int lightGridEmitters = 0;  // ... of those, the meshes that glow
     int lightGridCells = 0;     // cells of the grid that lights reach
     int lightGridDropped = 0;  // light and cell pairs over the 32 of a cell's list (still picked at random, less often)
-    int lightGridRefused = 0;  // lights refused: a NaN or infinite value, a range of 0 or less, or a position past 1e7 units
-    int lightGridOverCap = 0;  // lights left out because the grid holds no more (the farthest; directional ones by the highest id)
+    int lightGridRefused = 0;  // refused: a NaN or infinite value, a range of 0 or less, or a position past 1e7
+    int lightGridOverCap = 0;  // left out, the grid holds no more: the farthest (directional: the highest ids)
     // Volumetric fog (M73.5), summed over the cameras of the frame.
     int volumetricCameras = 0;        // cameras that drew the volumetric fog (SceneSettings.volumetricFog)
     int volumetricLights = 0;         // lights (Light.volumetric above 0) whose shafts those cameras drew

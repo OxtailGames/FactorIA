@@ -176,9 +176,11 @@ bool LightGridScene::record(gpu::Device& device, gpu::CommandList& list, std::ui
     published_ = ok ? grid.params() : RtGridParams{};
     if (!ok && !warned_) {
         warned_ = true;
-        FA_WARN("render",
-                "Light grid: a GPU buffer could not be made, so ray traced effects take no light from the grid until it "
-                "can (it is tried again every frame). Free GPU memory: fewer lights and emissive meshes, smaller textures.");
+        FA_WARN(
+            "render",
+            "Light grid: a GPU buffer could not be made, so ray traced effects take no light from the grid until it "
+            "can (it is tried again every frame). Free GPU memory: fewer lights and emissive meshes, smaller "
+            "textures.");
     }
     return ok;
 }

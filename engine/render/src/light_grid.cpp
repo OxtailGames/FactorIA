@@ -9,8 +9,8 @@
 namespace fa::render {
 namespace {
 
-constexpr float kBiggestCell = 4096.0f;  // the side of the cells of the last level
-constexpr float kFarthest = 1.0e7f;      // a light farther than this from the renderer's origin is refused
+constexpr float kBiggestCell = 4096.0f;        // the side of the cells of the last level
+constexpr float kFarthest = 1.0e7f;            // a light farther than this from the renderer's origin is refused
 constexpr float kReachMargin = 1.0f / 128.0f;  // a light is listed this far past its radius at least
 constexpr float kWeightFloor =
     1.0f / 64.0f;  // no light of a cell, and no level, is chosen less than this fraction of the best

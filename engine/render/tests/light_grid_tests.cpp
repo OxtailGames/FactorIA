@@ -766,8 +766,7 @@ kernel void grid_test(constant RtGridParams& params [[buffer(0)]], device const 
         const GridPick want = scene.grid.pick(p, points[i * 4 + 3]);
         scene.grid.lookup(p, list);
         std::uint32_t listed = 0, sum = 0;
-        for (std::size_t k = scene.params().directionalCount; k < list.size(); ++k)
-            sum += (list[k] + 1) * ++listed;
+        for (std::size_t k = scene.params().directionalCount; k < list.size(); ++k) sum += (list[k] + 1) * ++listed;
         float pdf = 0.0f;
         std::memcpy(&pdf, &a[1], sizeof pdf);
         lit += want.light >= 0 ? 1 : 0;

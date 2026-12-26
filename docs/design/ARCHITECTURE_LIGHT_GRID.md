@@ -69,17 +69,29 @@ Cookies and IES profiles are not in the structs: a light in the grid has its pla
 ## When it is built, and what it costs
 
 Only the job whose meshes are the ray tracing scene's fills it, right after `RtScene::collect`. With no effect tracing
-nothing is gathered, built, allocated or copied, and the six `lightGrid*` numbers of `game.render_stats` are 0. The input
-is hashed: when nothing moved or changed, nothing is rebuilt or uploaded. When something did, the WHOLE grid is rebuilt
-(there is no update in place) and the four buffers are copied through staging buffers in the `rt-accel` pass.
+nothing is gathered, built, allocated or copied, and the six `lightGrid*` numbers of `game.render_stats` are 0. Each frame
+the renderer gathers the lights and the glowing parts (the part, its transform, what it emits and which version of its
+triangles it has) and hashes them: when nothing moved or changed, no triangle is transformed, nothing is built or uploaded
+and nothing is allocated, so the cost follows the number of lights and parts, not of triangles. When something did, the
+WHOLE grid is rebuilt (there is no update in place) and the four buffers are copied through staging buffers in the
+`rt-accel` pass. The caps on emissive parts and triangles are applied before any of that work. Past 16,384 lights the
+camera decides which stay: it moving fills the grid again, and only a different choice rebuilds and uploads it.
 
-Grid build on an Apple M5, `clang -O2`, lights in a city-like layout, all of them moved every frame:
+Grid build alone on an Apple M5, `clang -O2`, lights in a city-like layout, all of them moved every frame:
 
 | Lights | Moved | Unchanged | Buffers |
 |---|---|---|---|
 | 10 | 0.004 ms | | |
 | 1,000 | 0.30 to 0.37 ms | 0.05 ms | 0.7 MB |
 | 10,000 | 2.8 ms | 0.5 ms | 2.5 MB |
+
+The whole gathering of a frame on the main thread (the grid build included) with 1,000 lights and 500 emissive parts, the
+renderer's grid files at `-O2`:
+
+| Emissive parts | All of them moved | Unchanged, or only the camera turned | Buffers |
+|---|---|---|---|
+| 500 cubes (6,000 triangles) | 0.66 ms | 0.05 ms | 0.9 MB |
+| 500 spheres (256 kept: 16,384 triangles) | 0.97 ms | 0.05 ms | 1.3 MB |
 
 ## Limits
 

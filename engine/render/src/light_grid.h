@@ -115,7 +115,7 @@ struct GridTriangle {
 // few, else kLightGridTrianglesPerEmitter of them picked at even steps of cumulative area, each standing for its step(s).
 struct EmitterGeometry {
     std::vector<GridTriangle> triangles;
-    std::uint64_t serial = 0;  // a number of its own for each one make_emitter_geometry fills: tells that a part changed
+    std::uint64_t serial = 0;  // its own for each one make_emitter_geometry fills: tells that a part changed
 };
 // `vertices`: `stride` bytes per vertex, each starting with three floats x, y, z. Triangles with a bad index, a non-finite
 // corner or no area are left out.
