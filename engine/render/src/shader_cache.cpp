@@ -307,7 +307,13 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
     } else if (backend == gpu::Backend::Metal && desc.fragmentFunc.source) {
         gpu::ShaderDesc copy = desc;
         std::string fragment;
-        const bool changed = metal_out_of_line(desc.fragmentFunc.source, "fa_vsm_lookup", fragment);
+        bool changed = metal_out_of_line(desc.fragmentFunc.source, "fa_vsm_lookup", fragment);
+        std::string lights;  // the page look-up of the point and spot lights, the same way
+        if (metal_out_of_line(changed ? std::string_view(fragment) : std::string_view(desc.fragmentFunc.source),
+                              "fa_vsm_light_lookup", lights)) {
+            fragment = std::move(lights);
+            changed = true;
+        }
         if (changed) copy.fragmentFunc.source = fragment.c_str();
         shader = make(changed ? &copy : nullptr);  // the backend compiles the text during this call
     } else {

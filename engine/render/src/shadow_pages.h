@@ -112,6 +112,8 @@ public:
     // Forgets the picture of every page (the atlas was made again): nothing is readable until drawn.
     void lose_all();
     void lose_view(std::uint32_t view);
+    // The pages of one light in a view: dirty (the picture stays readable until it is drawn again) or, with `lose`, forgotten.
+    void dirty_light(std::uint32_t light, std::uint32_t view, bool lose);
     void release(int slot);
     void release_light(std::uint32_t light);
     void release_view(std::uint32_t view);
@@ -133,6 +135,7 @@ struct PageDemand {
     int asked = 0;         // distinct pages it asked for
     float importance = 0;  // higher = keeps its sharpness longer
     float bias = 0;        // levels coarser than the pixel asks for (grown here when the pool is short)
+    int floor = 0;  // pages no bias takes away (the coarsest ones): with no more than these it is not made coarser
 };
 // The deterministic budget step: over the budget, the least important demand (ties: the first) that can still grow gets coarser by
 // kShadowPageBiasStep; under 40 % of it, the most important one with a bias gets sharper again. `cooldown` counts the calls to
@@ -159,8 +162,8 @@ struct PageRects {
     std::vector<int> service;  // ... and places of `order`, in the order they are served
     int rounds = 0;
 };
-// The dirty pages of `view` that were asked for since `since`, at most `maxPages` of them: the levels from `coarsest` up
-// first, then the pages with no picture, then the ones drawn longest ago (ties: page_order), so with more changing pages than
+// The dirty pages of `view` that were asked for since `since`, at most `maxPages` of them: the sun's levels from `coarsest`
+// up and the coarsest page of a light's face first, then the pages with no picture, then the ones drawn longest ago (ties: page_order), so with more changing pages than
 // the limit every one has its turn. A dirty page of the view that was not asked for since then is released: nothing keeps its
 // old picture.
 void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, PageRects& out,

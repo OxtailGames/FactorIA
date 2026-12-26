@@ -1,5 +1,7 @@
 #include "shadow_pages.h"
 
+#include "shadow_light_pages.h"
+
 #include <algorithm>
 #include <bitset>
 #include <cmath>
@@ -196,6 +198,14 @@ void ShadowPagePool::lose_view(std::uint32_t view) {
         }
 }
 
+void ShadowPagePool::dirty_light(std::uint32_t light, std::uint32_t view, bool lose) {
+    for (ShadowPage& p : pages_)
+        if (p.used && p.key.light == light && p.key.view == view) {
+            p.dirty = true;
+            if (lose) p.drawn = false;
+        }
+}
+
 void ShadowPagePool::release_view(std::uint32_t view) {
     for (int s = 0; s < size(); ++s)
         if (pages_[std::size_t(s)].used && pages_[std::size_t(s)].key.view == view) release(s);
@@ -233,7 +243,8 @@ bool step_page_bias(std::span<PageDemand> demands, int budget, int& cooldown) {
     PageDemand* pick = nullptr;
     if (total > budget) {
         for (PageDemand& d : demands)
-            if (d.bias < kShadowPageBiasMax && (!pick || d.importance < pick->importance)) pick = &d;
+            if (d.asked > d.floor && d.bias < kShadowPageBiasMax && (!pick || d.importance < pick->importance))
+                pick = &d;
         if (!pick) return false;
         pick->bias += kShadowPageBiasStep;
         cooldown = 3;
@@ -288,7 +299,10 @@ void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, P
     std::sort(out.service.begin(), out.service.end(), [&](int a, int b) {
         const ShadowPage &p = pages[std::size_t(out.order[std::size_t(a)])],
                          &q = pages[std::size_t(out.order[std::size_t(b)])];
-        const bool pc = int(p.key.level) >= coarsest, qc = int(q.key.level) >= coarsest;
+        const auto wide = [coarsest](const ShadowPageKey& k) {
+            return int(k.level) >= (k.light == 0 ? coarsest : kShadowFaceMips - 1);
+        };
+        const bool pc = wide(p.key), qc = wide(q.key);
         if (pc != qc) return pc;
         if (p.drawn != q.drawn) return q.drawn;
         if (p.drawn && p.drawnAt != q.drawnAt) return p.drawnAt < q.drawnAt;

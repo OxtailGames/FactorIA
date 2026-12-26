@@ -1,17 +1,20 @@
-// The renderer's side of the virtual shadow maps of the sun (SceneSettings.shadowMethod "virtual"): what it keeps between
-// frames and what a camera job hands from one phase to the next. The pages, their pool and their table are shadow_pages.h
-// (no GPU); the passes are renderer_vsm.cpp. docs/design/ARCHITECTURE_SHADOWS_DECALS.md, "Virtual shadow maps".
+// The renderer's side of the virtual shadow maps (SceneSettings.shadowMethod "virtual") of the sun and of the point, spot
+// and area lights: what it keeps between frames and what a camera job hands from one phase to the next. The pages, their
+// pool and their tables are shadow_pages.h and shadow_light_pages.h (no GPU); the passes are renderer_vsm.cpp. docs/design/ARCHITECTURE_SHADOWS_DECALS.md, "Virtual shadow maps".
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/math.h"
 #include "render_internal.h"
+#include "shadow_light_pages.h"
 #include "shadow_pages.h"
 
 namespace fa::render {
@@ -31,6 +34,52 @@ inline constexpr int kVsmPagesPerFrame = 196;
 inline constexpr int kVsmPagesPerViewMin = 32;
 // A camera that has not drawn for this many frames is forgotten, its pages with it; when none has, the images go too.
 inline constexpr std::uint64_t kVsmViewLife = 120;
+
+// The words the marking pass writes: the sun's, then kShadowLightMarkWords per light.
+inline constexpr int kVsmMarkWords = kShadowPageMarkWords + kShadowPagedLights * kShadowLightMarkWords;
+
+// A point, spot or area light that asks for shadow pages this frame (the most important first).
+struct VsmLightIn {
+    std::uint64_t id = 0;  // its entity's: the same from frame to frame
+    int index = 0;         // in the frame's light table
+    Vec3 position{}, direction{0, -1, 0};
+    float range = 1.0f, spotAngle = 0.0f;
+    bool cube = true;
+    float importance = 0;
+    int resolution = 0;  // Light.shadowResolution: the face is no finer than that (0 = no limit)
+    bool fog = false;    // it lights the volumetric fog
+};
+
+// What is kept per light of any camera: the number its pages carry and its share of the budget.
+struct VsmLight {
+    std::uint64_t id = 0;
+    std::uint32_t number = 0;  // in the key of its pages: never given twice, never 0
+    std::uint64_t lastUsed = 0;
+    PageDemand demand;
+    int rank = 0;  // this frame's: 1 = the most important
+};
+// What a camera's pages of a light were last drawn for.
+struct VsmViewLight {
+    std::uint32_t number = 0;
+    ShadowLightShape shape;
+};
+
+// One light of a camera's frame.
+struct VsmJobLight {
+    std::uint32_t number = 0;
+    int state = 0;  // in VsmState::lights
+    int index = 0;  // in the frame's light table
+    bool cube = true;
+    bool fog = false;
+    std::array<LightFace, 6> faces{};
+    int faceCount = 1;
+    int finestCap = 0;    // the finest mip its shadowResolution allows
+    float bias = 0;       // levels: the camera's and the budget's
+    unsigned inView = 0;  // one bit per face the camera can see
+    // Its faces' tables in VsmJob::tables (vsm_light_tables): the finest level (-1 = no page), where and how many floats.
+    std::array<int, 6> finest{-1, -1, -1, -1, -1, -1};
+    std::array<int, 6> tableAt{}, tableCount{};
+};
 
 // What is kept per camera: its clipmap window, the read back of what its pixels asked for and the casters it saw.
 struct VsmView {
@@ -53,6 +102,9 @@ struct VsmView {
     std::vector<ShadowPageKey> asked;
     CasterTracker casters;
     std::uint32_t castersBasis = 0;
+    CasterTracker lightCasters;  // the same casters in world boxes: what dirties the pages of the lights
+    std::vector<VsmViewLight> lights;
+    std::vector<std::uint32_t> markLights, readLights;  // the number of the light of each slot of the marks
 };
 
 // One instanced draw of the casters of a rectangle of pages: `count` matrices of the job from `first`.
@@ -97,10 +149,15 @@ struct VsmJob {
     gpu::Buffer inst, extraBuf, quadBuf;
     Target atlas, scratch;
     bool clearAtlas = false;
-    int perRow = 1, localY = 0, pageRow0 = 0;
-    int localW = 0, localH = 0;  // the tiles of the point and spot lights, copied into the atlas below the pages
-    int localSourceH = 0;        // ... from this image, of that height
-    gpu::View localSource;
+    int perRow = 1;
+    bool sun = true;  // false: only the lights of the scene use pages
+    DVec3 worldOrigin{};
+    std::vector<VsmJobLight> lights;   // most important first; their place is their slot in the marks
+    std::vector<float> tables;         // the tables of their faces
+    std::vector<LightFace> rectFaces;  // per rectangle of `rects`: its light's face
+    std::vector<Vec3> localBoxes;      // per extent: the caster's box, minimum and maximum
+    std::vector<FacePage> facePages;   // scratch of vsm_light_tables
+    std::vector<std::pair<std::uint32_t, int>> facePageOrder;
 };
 
 struct VsmPlanIn {
@@ -109,17 +166,24 @@ struct VsmPlanIn {
     Vec3 lightDir{0, -1, 0};  // the direction the light travels
     float distance = 0;       // how far from the camera the sun casts (metres; 0 = as far as the casters go)
     Vec3 boxMin{}, boxMax{};  // every caster, in local coordinates
-    int localW = 0, localH = 0, localSourceH = 0;
-    gpu::View localSource;
     int budget = kShadowPageBudgetDefault;
     float bias = 0;
+    bool sun = true;
+    std::span<const VsmLightIn> lights;  // most important first; past kShadowPagedLights they are not shadowed
 };
 
 struct VsmState {
     ShadowPagePool pool;
     std::uint32_t viewIds = 0;
     bool cut = false;  // this frame drew a camera with nothing to go by: a load, a new scene, a new camera
-    PageDemand demand{0, 1.0f, 0.0f};
+    PageDemand demand{0, 1e30f, 0.0f};  // the sun's: the last to lose detail
+    std::vector<VsmLight> lights;
+    std::uint32_t lightNumbers = 0;
+    std::vector<PageDemand> demands;                     // scratch of the budget step
+    std::vector<std::pair<int, ShadowPageKey>> ordered;  // ... and of the order of the requests: (rank, page)
+    std::vector<VsmLightIn> lightIn;                     // the caller's scratch of VsmPlanIn::lights
+
+    std::vector<Vec3> changedLocal;
     int cooldown = 0;
     bool haveLight = false;
     Vec3 lightDir{};
@@ -141,7 +205,6 @@ struct VsmState {
     Target atlas, scratch;
     std::vector<Target> retired;
     int perRow = 0;
-    int localW = 0, localH = 0;
     bool atlasFresh = false;
     int shaderState = 0;  // 0 not tried, 1 made, -1 refused
     gpu::Shader clearShader, markShader, copyShader;
@@ -155,6 +218,10 @@ struct VsmState {
     std::uint64_t generation = 0;  // World::scene_generation()
 };
 
+// Whether a caster's box (job.extents and job.localBoxes, place `box`) reaches the rectangle `rect` of job.rects.
+bool vsm_reaches(const VsmJob& job, std::size_t rect, int box);
+// The tables of the faces of the job's lights, from the pages that are drawn: VsmJobLight::finest, tableAt, tableCount.
+void vsm_light_tables(const VsmState& s, VsmJob& job, bool debug);
 // Whether a box on the light's plane reaches a rectangle of pages or its border.
 inline bool vsm_touches(const PageRect& rect, const VsmExtent& e) {
     const double page = page_metres(rect.level);
@@ -185,13 +252,21 @@ bool vsm_caster_drawn(const VsmJob& job, const MeshItem& item);
 void vsm_gather(VsmJob& job, const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended,
                 const std::vector<MeshBatch>& opaqueBatches, const std::vector<MeshBatch>& blendedBatches,
                 InstanceParamCache* cache, bool isGl);
-// The light's view-projection of one rectangle of pages (its viewport is the rectangle of the scratch target).
-Mat4 vsm_page_matrix(const VsmJob& job, const PageRect& rect, bool z01, bool isGl);
+// The light's view-projection of one rectangle of pages of job.rects (its viewport is the rectangle of the scratch target).
+Mat4 vsm_page_matrix(const VsmJob& job, std::size_t rect, bool z01, bool isGl);
 // The pass that copies the pages drawn in `round` (and, in round 0, the tiles of the local lights) into the atlas.
 void vsm_copy(VsmState& s, Gpu& gpu, VsmJob& job, int round);
 // The compute passes that mark the pages the pixels of the prepass need.
+// What the mark pass reads to ask for the lights' pages: the light data texture and the camera's clusters.
+struct VsmMarkLights {
+    gpu::View table;
+    const float *vpx = nullptr, *vpy = nullptr, *vpw = nullptr, *fwd = nullptr, *grid = nullptr,
+                *info = nullptr;  // 4 each
+    int shadowBase = -1;          // the first texel of the shadow region, -1 = no light has pages
+    int stride = 4;               // texels per light
+};
 void vsm_mark(VsmState& s, Gpu& gpu, VsmJob& job, gpu::View prepass, int width, int height, const CameraInfo& camera,
-              bool pcss, float blend);
+              bool pcss, float blend, const VsmMarkLights& lights);
 // Frame start: asks for the marks of the frame before and takes the ones that have arrived.
 void vsm_submit(VsmState& s, Gpu& gpu, bool wait);
 // Waits for the marks of the last frame and returns how many asked pages are not drawn yet (an exact picture draws again).

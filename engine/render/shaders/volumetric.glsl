@@ -142,6 +142,7 @@ float local_atten(int k, vec3 p, out vec3 l) {
 
 // The light of a point or spot light that its shadow lets through at p (1 lit): the record of fa_shadow_local (shadow_common.glsl) read with
 // one tap, whatever filter the light has: a fog sample does not need the soft edge and takes a few of them per pixel. `l` points to the light.
+// A light in pages is read the same way from its pages of mip 4 or coarser.
 float vol_shadow_local(int li, vec3 lp, vec3 world, vec3 l) {
     if (fa_shadow_lcfg.x < 0.5) { return 1.0; }
     float at = fa_light_texel(int(fa_shadow_lcfg.x + 0.5) - 1 + li).x;
@@ -155,23 +156,49 @@ float vol_shadow_local(int li, vec3 lp, vec3 world, vec3 l) {
         if (fade <= 0.0) { return 1.0; }
     }
     int face = 0;
-    if (h0.x > 1.5) {  // a cube: the face of the major axis of the direction from the light
+    if (h0.x > 3.5 || (h0.x < 2.5 && h0.x > 1.5)) {  // a cube: the face of the major axis of the direction from the light
         face = fa_cube_face(world - lp);
     }
-    int t = rec + 2 + face * 6;
-    vec4 r0 = fa_light_texel(t);
-    vec4 r1 = fa_light_texel(t + 1);
-    vec4 r3 = fa_light_texel(t + 3);
-    vec4 rect = fa_light_texel(t + 4);
-    vec4 tinfo = fa_light_texel(t + 5);  // x = metres per texel at distance 1, y = near plane, z = far plane
-    vec4 wp = vec4(world, 1.0);
-    float pw = dot(r3, wp);  // the distance along the tile's axis, in metres
-    if (pw < tinfo.y) { return 1.0; }
-    float texel_m = tinfo.x * max(pw, 1e-3);
-    vec2 suv = vec2(dot(r0, wp), dot(r1, wp)) / pw;
-    if (suv.x < rect.x || suv.x > rect.z || suv.y < rect.y || suv.y > rect.w) { return 1.0; }
-    float bias_m = (h1.x > 0.0 ? h1.x : 1.5 * texel_m) * 1.5;
-    float s = fa_shadow_filter(suv, rect, pw - bias_m, texel_m, 1.0, 0.0, 0.0, vec3(1.0, tinfo.y, tinfo.z), 1, 0.0);
+    vec2 suv = vec2(0.0);
+    vec4 rect = vec4(0.0);
+    vec4 z = vec4(0.0);
+    vec2 planes = vec2(0.0);
+    if (h0.x > 2.5) {  // pages: the whole fog reads mip 4 (2 x 2 pages a face) or what the light draws instead
+        vec4 h2 = fa_light_texel(rec + 2);
+        vec4 held = fa_light_texel(rec + 3 + face);
+        if (held.y < -0.5) { return 1.0; }
+        vec3 v = world - lp;
+        vec3 q;
+        if (h0.x > 3.5) {
+            q = fa_vsm_face_coords(face, v);
+        } else {
+            q = vec3(dot(v, fa_light_texel(rec + 4).xyz), dot(v, fa_light_texel(rec + 5).xyz),
+                     dot(v, fa_light_texel(rec + 6).xyz));
+        }
+        planes = h2.xy;
+        if (q.z < planes.x || q.z > planes.y || abs(q.x) > h2.w * q.z || abs(q.y) > h2.w * q.z) { return 1.0; }
+        if (fa_vsm_light_lookup(4, vec4(held.x, held.y, h2.w, 0.0), q, vec3(0.0), vec4(h1.x, h1.y, 1.0, 0.0), suv, rect,
+                                z) < 0) {
+            return 1.0;
+        }
+    } else {
+        int t = rec + 2 + face * 6;
+        vec4 r0 = fa_light_texel(t);
+        vec4 r1 = fa_light_texel(t + 1);
+        vec4 r3 = fa_light_texel(t + 3);
+        rect = fa_light_texel(t + 4);
+        vec4 tinfo = fa_light_texel(t + 5);  // x = metres per texel at distance 1, y = near plane, z = far plane
+        vec4 wp = vec4(world, 1.0);
+        float pw = dot(r3, wp);  // the distance along the tile's axis, in metres
+        if (pw < tinfo.y) { return 1.0; }
+        float texel_m = tinfo.x * max(pw, 1e-3);
+        suv = vec2(dot(r0, wp), dot(r1, wp)) / pw;
+        if (suv.x < rect.x || suv.x > rect.z || suv.y < rect.y || suv.y > rect.w) { return 1.0; }
+        float bias_m = (h1.x > 0.0 ? h1.x : 1.5 * texel_m) * 1.5;
+        z = vec4(pw - bias_m, texel_m, 0.0, 0.0);
+        planes = tinfo.yz;
+    }
+    float s = fa_shadow_filter(suv, rect, z.x, z.y, 1.0, 0.0, 0.0, vec3(1.0, planes.x, planes.y), 1, 0.0);
     return mix(1.0, s, fade);
 }
 
