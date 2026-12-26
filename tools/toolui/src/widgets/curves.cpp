@@ -332,7 +332,8 @@ public:
         steps_.clear();
         for (std::size_t k = first; k <= last; ++k) {
             // The keys of one column of two pixels are drawn as its least and its most value, in the order the curve
-            // goes through the column.
+            // goes through the column; the line comes in at the first key and leaves from the last one, which only
+            // shows when the column beside it is not the next one.
             std::size_t end = k;
             const double here = column(k);
             while (end < last && column(end + 1) == here) ++end;
@@ -342,8 +343,10 @@ public:
                 double lo = value(k), hi = lo;
                 for (std::size_t j = k + 1; j <= end; ++j) lo = std::min(lo, value(j)), hi = std::max(hi, value(j));
                 const bool rises = value(k) <= value(end);
+                if (k == first || here - column(k - 1) > 1.0) ask(time(k), value(k));
                 ask(time(k), rises ? lo : hi);
                 ask(time(k), rises ? hi : lo);
+                if (end == last || column(end + 1) - here > 1.0) ask(time(end), value(end));
                 k = end;
             }
             if (k == last) break;
@@ -549,18 +552,29 @@ public:
     }
 
     // Of the selection, kept until it or the keys change.
-    // While the keys are being moved or scaled, what kind they are stays: only where they are is read again.
+    // While the keys are being moved or scaled, what kind they are stays: only where they are is read again. The handle
+    // of one key changes its slopes and its mode, never where it is.
     const Summary& summary() {
         picked();
-        const bool gesturing = moving || gesture == Gesture::Scale;
+        const bool turning = gesture == Gesture::Handle;
+        const bool gesturing = moving || gesture == Gesture::Scale || turning;
         if (!summed_ || summedKeys_ != generation_ || (partial_ && !gesturing)) {
             partial_ = summed_ && gesturing && !change.items.empty() && summary_.count > 1 &&
                        summedRevision_ == revision_ && summedSelection_ == selectionVersion_;
             if (partial_) {
                 ui->note_work(change.items.size());
                 const CurveKeyPoint& one = items[summary_.first].point;
+                if (turning) {
+                    for (const std::uint32_t i : change.items) {
+                        const CurveKeyPoint& p = items[i].point;
+                        if (p.in != summary_.value[2]) summary_.mixed[2] = true;
+                        if (p.out != summary_.value[3]) summary_.mixed[3] = true;
+                        if (mode_of(p) != summary_.mode) summary_.mode = -1;
+                    }
+                } else {
+                    summary_.scalable = bounds(change.items);
+                }
                 summary_.value = {one.t, one.value, one.in, one.out};
-                summary_.scalable = bounds(change.items);
             } else {
                 ui->note_work(picked_.size());
                 summary_ = summarize(picked_);

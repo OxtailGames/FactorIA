@@ -940,6 +940,54 @@ TEST_CASE("curves: every stretch wider than a column is drawn as it is evaluated
     CHECK(s.ui.errors().empty());
 }
 
+TEST_CASE("curves: a long line leaves a crowded column from its last key and comes in at its first one") {
+    Bench b;
+    b.model.add_curve("a", {{0, 2}, {4, 2}, {4.003, 4}, {4.006, 0}, {4.009, 2}, {8, 2}}, CurveSegment::Linear, 1);
+    b.view = {-2.0, -1.0, 50.0, 60.0};
+    b.start();
+    const auto line = b.drawn(1);
+    REQUIRE(line.size() > 5);
+    int stretches = 0;
+    double least = 2.0, most = 2.0;
+    for (std::size_t k = 0; k < line.size(); ++k) {
+        least = std::min(least, line[k].y), most = std::max(most, line[k].y);
+        if (k == 0 || line[k].x - line[k - 1].x < 0.5) continue;
+        ++stretches;
+        CHECK(std::abs(line[k].y - 2.0) < 0.02);
+        CHECK(std::abs(line[k - 1].y - 2.0) < 0.02);
+    }
+    CHECK(stretches >= 2);
+    CHECK(least < 0.1);
+    CHECK(most > 3.9);
+}
+
+TEST_CASE("curves: turning the handle of one key does not read all the selected ones again") {
+    std::array<std::uint64_t, 2> moved{};
+    std::size_t n = 0;
+    for (const std::size_t selected : {std::size_t(100), std::size_t(2'000)}) {
+        Bench b;
+        std::vector<std::pair<double, double>> at;
+        for (int k = 0; k < 2'000; ++k) at.emplace_back(double(k), 1.0);
+        b.model.add_curve("a", at, CurveSegment::Bezier);
+        for (std::size_t k = 0; k < selected; ++k) b.selection.keys.insert("a:" + std::to_string(k + 1));
+        b.props.selectionRevision = 1;
+        b.view = {-1.0, -1.0, 200.0, 100.0};
+        Stage& s = b.start();
+        s.frame();
+        const Vec2 key = b.px(2, 1);
+        Held held(s, {key.x + 40.0f * s.scale, key.y});
+        held.to({key.x + 40.0f * s.scale, key.y - 20.0f});
+        const std::uint64_t before = s.ui.work();
+        held.to({key.x + 40.0f * s.scale, key.y - 30.0f});
+        moved[n++] = s.ui.work() - before;
+        held.up();
+        s.frame();
+        CHECK(b.model.find(0, 3).out > 0.0);
+        CHECK(b.model.find(0, 4).out == 0.0);
+    }
+    CHECK(moved[0] == moved[1]);
+}
+
 TEST_CASE("curves: a press on a handle is the handle's, and a key nearer than its tip takes it") {
     Bench b;
     b.model.add_curve("a", {{0, 1}, {2, 1}, {2.44, 1}}, CurveSegment::Bezier);

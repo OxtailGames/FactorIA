@@ -538,7 +538,8 @@ TEST_CASE("canvas: a model that says which rects moved has only those read") {
     // A reader too far behind reads everything, and no more than that.
     for (int k = 0; k < 2; ++k)
         for (std::size_t i = 0; i < board.model.items.size(); ++i) board.model.moved(i);
-    CHECK(work() == unchanged + 5000);
+    // And the key that is selected now, compared in every build by a host that gives no revision.
+    CHECK(work() == unchanged + 5000 + 1);
 }
 
 TEST_CASE("canvas: a box that shrinks gives up what it no longer touches") {

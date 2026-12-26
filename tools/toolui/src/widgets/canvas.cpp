@@ -757,8 +757,8 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         // With a revision, only when the host says the keys are others or this build changed them.
         if (props.selectionRevision == 0 || props.selectionRevision != state.seenRevision ||
             state.seenSelection != &selection || result.changed) {
-            // With a revision nothing is expected here, so what is compared is counted as work.
-            if (props.selectionRevision != 0) ui.note_work(selection.keys.size());
+            // Counted as work also without a revision: a host that forgets it pays this in every build.
+            ui.note_work(selection.keys.size());
             if (canvasui::match_keys(items.selection->keys, selection.keys)) ++state.selectionVersion;
             state.seenRevision = props.selectionRevision;
             state.seenSelection = &selection;
@@ -777,14 +777,14 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
 
     // Scalars alone: nothing here is looked at item by item.
     const bool layered = model && model->draws_over();
-    Stamp items;
-    items.add(state.indexVersion).add(index().moves).add(state.selectionVersion);
-    items.add(state.gesture == Gesture::Move ? state.movingVersion : std::uint64_t(0));
-    items.add(view.x).add(view.y).add(view.zoomX).add(view.zoomY);
-    items.add(double(size.x)).add(double(size.y)).theme(ui.theme(), scale);
-    items.add(std::uint64_t((props.grid ? 1 : 0) | (props.rulers ? 2 : 0) | (yUp ? 4 : 0) | (enabled ? 8 : 0)));
-    items.add(props.gridUnit).add(props.drawRevision).add(props.tool ? props.tool->drawn() : std::uint64_t(0));
-    Stamp stamp = items;
+    Stamp layerStamp;
+    layerStamp.add(state.indexVersion).add(index().moves).add(state.selectionVersion);
+    layerStamp.add(state.gesture == Gesture::Move ? state.movingVersion : std::uint64_t(0));
+    layerStamp.add(view.x).add(view.y).add(view.zoomX).add(view.zoomY);
+    layerStamp.add(double(size.x)).add(double(size.y)).theme(ui.theme(), scale);
+    layerStamp.add(std::uint64_t((props.grid ? 1 : 0) | (props.rulers ? 2 : 0) | (yUp ? 4 : 0) | (enabled ? 8 : 0)));
+    layerStamp.add(props.gridUnit).add(props.drawRevision).add(props.tool ? props.tool->drawn() : std::uint64_t(0));
+    Stamp stamp = layerStamp;
     stamp.add(hot ? std::uint64_t(*hot) + 1 : std::uint64_t(0)).add(at ? std::uint64_t(*at) + 1 : std::uint64_t(0));
     if (state.gesture == Gesture::Box)
         stamp.add(state.boxFrom.x).add(state.boxFrom.y).add(state.boxTo.x).add(state.boxTo.y);
@@ -793,7 +793,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
 
     const bool always =
         ((props.underlay || props.overlay) && props.drawRevision == 0) || state.texts.behind || !state.picture;
-    const bool under = layered && (always || !state.under || state.underStamp != items.value());
+    const bool under = layered && (always || !state.under || state.underStamp != layerStamp.value());
     if (!layered) state.under.reset();
     if (always || under || state.stamp != stamp.value()) {
         state.texts.begin_frame();
@@ -851,7 +851,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 below(painter);
             }
             state.under = std::move(picture);
-            state.underStamp = items.value();
+            state.underStamp = layerStamp.value();
         }
         auto picture = made();
         picture->below = state.under;
