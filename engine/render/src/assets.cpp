@@ -835,8 +835,8 @@ public:
                 bytes += part.skin_bytes();
             }
             if (!part.uv1.empty()) {
-                sm.uv1Vb = make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float), "uv1",
-                                            false, assets_.accelInput_);
+                sm.uv1Vb = make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float),
+                                            "uv1", false, assets_.accelInput_);
                 bytes += part.uv1.size() * sizeof(float);
             }
             if (!part.color1.empty()) {

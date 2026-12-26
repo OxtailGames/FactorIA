@@ -1,0 +1,295 @@
+// Metal twin of rt_surface.hlsli (M125): the same functions, the same numbers; the bindings and the contract are written
+// there. MSL has no global resources, so the buffers and the texture table are arguments, in the order
+// `records, surfaces, geometry, table`, bound at buffer(8), buffer(13), buffer(12) and buffer(24). It needs <metal_stdlib>
+// and <metal_raytracing> with `using namespace metal; using namespace metal::raytracing;` before it; a kernel that also
+// includes rt_hit.msli includes it FIRST.
+#ifndef FA_RT_SURFACE_MSLI
+#define FA_RT_SURFACE_MSLI
+
+#ifndef FA_RT_HIT_MSLI
+constant uint kRtFlagUnlit = 1u << 4;
+
+struct RtInstanceRecord {
+    float4 objectToWorldRow0;
+    float4 objectToWorldRow1;
+    float4 objectToWorldRow2;
+    float4 albedo;
+    float4 emissive;
+    float roughness;
+    float metalness;
+    uint flags;
+    uint blasId;
+    float4 volume;
+    float4 attenuation;
+};
+#endif
+
+struct RtSurfaceRecord {
+    uint vertexOffset;
+    uint indexOffset;
+    uint positionOffset;
+    uint positionStride;
+    uint uv1Offset;
+    uint vertexCount;
+    uint triangleCount;
+    uint texInfo;
+    uint baseColorTex;
+    uint normalTex;
+    uint metalRoughTex;
+    uint emissiveTex;
+    uint occlusionTex;
+    float alphaCutoff;
+    float normalScale;
+    float occlusionStrength;
+    float4 uvTransform;
+    float4 modelEmissive;
+};
+
+constant uint kRtTexNearest = 1u << 0;
+constant uint kRtTexClamp = 1u << 1;
+constant uint kRtTexBaseFixShift = 2;
+constant uint kRtTexEmissiveFixShift = 4;
+constant uint kRtTexNormalFixShift = 6;
+constant uint kRtTexMetalRoughFixShift = 8;
+constant uint kRtTexOcclusionFixShift = 10;
+constant uint kRtVertexWords = 13;
+
+// One entry of the texture table (gpu/types.h, kMslTextureTableIndex).
+struct FaTexture {
+    texture2d<float> t;
+};
+
+struct RtHit {
+    float3 origin;
+    float3 dir;
+    float t;
+    uint record;
+    uint prim;
+    float2 bary;
+};
+
+struct RtRayCone {
+    float width;
+    float spread;
+};
+
+struct RtSurfaceFull {
+    float3 position;
+    float3 geomNormal;
+    float3 normal;
+    float3 tangent;
+    float3 bitangent;
+    float2 uv;
+    float2 uv1;
+    float4 vertexColor;
+    float3 albedo;
+    float alpha;
+    float alphaCutoff;
+    float roughness;
+    float metalness;
+    float3 emissive;
+    float occlusion;
+    float lod;
+    bool unlit;
+    bool front;
+    bool full;
+    float t;
+    uint record;
+};
+
+bool rt_trace_hit(instance_acceleration_structure tlas, float3 origin, float3 dir, float tmin, float tmax, uint mask,
+                  bool forceOpaque, thread RtHit& hit) {
+    hit = RtHit();
+    hit.origin = origin;
+    hit.dir = dir;
+    ray r;
+    r.origin = origin;
+    r.min_distance = tmin;
+    r.direction = dir;
+    r.max_distance = tmax;
+    intersection_query<instancing, triangle_data> q;
+    intersection_params ip;
+    ip.force_opacity(forceOpaque ? forced_opacity::opaque : forced_opacity::none);
+    q.reset(r, tlas, mask, ip);
+    while (q.next()) {}  // a non-opaque candidate is never committed
+    if (q.get_committed_intersection_type() != intersection_type::triangle) return false;
+    hit.t = q.get_committed_distance();
+    hit.record = q.get_committed_user_instance_id();
+    hit.prim = q.get_committed_primitive_id();
+    hit.bary = q.get_committed_triangle_barycentric_coord();
+    return true;
+}
+
+float rt_word_float(const device uint* g, uint at) { return as_type<float>(g[at]); }
+float2 rt_word_float2(const device uint* g, uint at) { return float2(rt_word_float(g, at), rt_word_float(g, at + 1)); }
+float3 rt_word_float3(const device uint* g, uint at) {
+    return float3(rt_word_float(g, at), rt_word_float(g, at + 1), rt_word_float(g, at + 2));
+}
+
+float3 rt_to_world(const device RtInstanceRecord& r, float3 p) {
+    const float4 q = float4(p, 1.0);
+    return float3(dot(r.objectToWorldRow0, q), dot(r.objectToWorldRow1, q), dot(r.objectToWorldRow2, q));
+}
+
+float3 rt_unit_or(float3 v, float3 fallback) {
+    const float len2 = dot(v, v);
+    return len2 > 1.0e-20 ? v * rsqrt(len2) : fallback;
+}
+
+float3 rt_any_tangent(float3 n) {
+    const float3 a = abs(n.x) < 0.9 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
+    return normalize(a - n * dot(n, a));
+}
+
+float3 rt_tex_fix(float3 c, uint mode) {
+    if (mode == 1) {
+        c = max(c, float3(0.0, 0.0, 0.0));
+        return mix(pow((c + 0.055) / 1.055, float3(2.4, 2.4, 2.4)), c / 12.92, step(c, float3(0.04045, 0.04045, 0.04045)));
+    }
+    if (mode == 2) {
+        c = max(c, float3(0.0, 0.0, 0.0));
+        return mix(1.055 * pow(c, float3(1.0 / 2.4, 1.0 / 2.4, 1.0 / 2.4)) - 0.055, c * 12.92,
+                   step(c, float3(0.0031308, 0.0031308, 0.0031308)));
+    }
+    return c;
+}
+
+float4 rt_sample(device const FaTexture* table, uint slot, uint texInfo, float2 uv, float lod) {
+    constexpr sampler linearRepeat(filter::linear, mip_filter::linear, address::repeat);
+    constexpr sampler nearestRepeat(filter::nearest, mip_filter::nearest, address::repeat);
+    constexpr sampler linearClamp(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    constexpr sampler nearestClamp(filter::nearest, mip_filter::nearest, address::clamp_to_edge);
+    const texture2d<float> t = table[slot - 1].t;
+    const float l = clamp(lod + 0.5 * log2(float(t.get_width()) * float(t.get_height())), 0.0, 16.0);
+    const uint kind = texInfo & (kRtTexNearest | kRtTexClamp);
+    if (kind == kRtTexNearest) return t.sample(nearestRepeat, uv, level(l));
+    if (kind == kRtTexClamp) return t.sample(linearClamp, uv, level(l));
+    if (kind == (kRtTexNearest | kRtTexClamp)) return t.sample(nearestClamp, uv, level(l));
+    return t.sample(linearRepeat, uv, level(l));
+}
+
+RtSurfaceFull load_surface(const device RtInstanceRecord* records, const device RtSurfaceRecord* surfaces,
+                           const device uint* geometry, device const FaTexture* table, RtHit hit, RtRayCone cone) {
+    const device RtInstanceRecord& r = records[hit.record];
+    const device RtSurfaceRecord& s = surfaces[hit.record];
+    RtSurfaceFull o = RtSurfaceFull();
+    o.record = hit.record;
+    o.t = hit.t;
+    o.position = hit.origin + hit.dir * hit.t;
+    o.geomNormal = -hit.dir;
+    o.normal = -hit.dir;
+    o.tangent = rt_any_tangent(o.normal);
+    o.bitangent = cross(o.normal, o.tangent);
+    o.vertexColor = float4(1.0, 1.0, 1.0, 1.0);
+    o.albedo = r.albedo.rgb;
+    o.alpha = r.albedo.a;
+    o.alphaCutoff = s.alphaCutoff;
+    o.roughness = saturate(r.roughness);
+    o.metalness = saturate(r.metalness);
+    o.emissive = r.emissive.rgb;
+    o.occlusion = 1.0;
+    o.lod = -32.0;
+    o.unlit = (r.flags & kRtFlagUnlit) != 0;
+    o.front = true;
+    if (s.vertexOffset == 0 || hit.prim >= s.triangleCount) return o;
+    const uint first = s.indexOffset + hit.prim * 3;
+    const uint i0 = geometry[first];
+    const uint i1 = geometry[first + 1];
+    const uint i2 = geometry[first + 2];
+    if (max(i0, max(i1, i2)) >= s.vertexCount) return o;
+    o.full = true;
+    const float3 w = float3(1.0 - hit.bary.x - hit.bary.y, hit.bary.x, hit.bary.y);
+    const uint v0 = s.vertexOffset + i0 * kRtVertexWords;
+    const uint v1 = s.vertexOffset + i1 * kRtVertexWords;
+    const uint v2 = s.vertexOffset + i2 * kRtVertexWords;
+
+    const float3 p0 = rt_to_world(r, rt_word_float3(geometry, s.positionOffset + i0 * s.positionStride));
+    const float3 p1 = rt_to_world(r, rt_word_float3(geometry, s.positionOffset + i1 * s.positionStride));
+    const float3 p2 = rt_to_world(r, rt_word_float3(geometry, s.positionOffset + i2 * s.positionStride));
+    o.position = p0 * w.x + p1 * w.y + p2 * w.z;
+
+    // The instance's axes. A normal goes with their cofactor matrix, which a mirrored instance (det < 0) turns round.
+    const float3 c0 = float3(r.objectToWorldRow0.x, r.objectToWorldRow1.x, r.objectToWorldRow2.x);
+    const float3 c1 = float3(r.objectToWorldRow0.y, r.objectToWorldRow1.y, r.objectToWorldRow2.y);
+    const float3 c2 = float3(r.objectToWorldRow0.z, r.objectToWorldRow1.z, r.objectToWorldRow2.z);
+    const float mirror = dot(c0, cross(c1, c2)) < 0.0 ? -1.0 : 1.0;
+    const float3 across = cross(p1 - p0, p2 - p0) * mirror;  // towards the front face, twice the triangle's area long
+    const float3 face = rt_unit_or(across, -hit.dir);
+    o.front = dot(face, hit.dir) <= 0.0;
+    o.geomNormal = o.front ? face : -face;
+
+    // A deformed part keeps the vertex normals and tangents of its bind pose: it has its face normal and no normal map.
+    const bool deformed = s.positionStride != kRtVertexWords;
+    float3 n = face;
+    if (!deformed) {
+        const float3 no = rt_word_float3(geometry, v0 + 3) * w.x + rt_word_float3(geometry, v1 + 3) * w.y +
+                          rt_word_float3(geometry, v2 + 3) * w.z;
+        n = rt_unit_or((cross(c1, c2) * no.x + cross(c2, c0) * no.y + cross(c0, c1) * no.z) * mirror, face);
+    }
+
+    const float4 tangentWords =
+        float4(rt_word_float3(geometry, v0 + 8), rt_word_float(geometry, v0 + 11)) * w.x +
+        float4(rt_word_float3(geometry, v1 + 8), rt_word_float(geometry, v1 + 11)) * w.y +
+        float4(rt_word_float3(geometry, v2 + 8), rt_word_float(geometry, v2 + 11)) * w.z;
+    const float3 along = c0 * tangentWords.x + c1 * tangentWords.y + c2 * tangentWords.z;
+    o.tangent = rt_unit_or(along - n * dot(n, along), rt_any_tangent(n));
+    o.bitangent = cross(n, o.tangent) * (tangentWords.w * mirror < 0.0 ? -1.0 : 1.0);
+
+    const float2 t0 = rt_word_float2(geometry, v0 + 6);
+    const float2 t1 = rt_word_float2(geometry, v1 + 6);
+    const float2 t2 = rt_word_float2(geometry, v2 + 6);
+    o.uv = (t0 * w.x + t1 * w.y + t2 * w.z) * s.uvTransform.xy + s.uvTransform.zw;
+    if (s.uv1Offset != 0)
+        o.uv1 = rt_word_float2(geometry, s.uv1Offset + i0 * 2) * w.x +
+                rt_word_float2(geometry, s.uv1Offset + i1 * 2) * w.y +
+                rt_word_float2(geometry, s.uv1Offset + i2 * 2) * w.z;
+    const uint k0 = geometry[v0 + 12];
+    const uint k1 = geometry[v1 + 12];
+    const uint k2 = geometry[v2 + 12];
+    o.vertexColor = (float4(k0 & 255, (k0 >> 8) & 255, (k0 >> 16) & 255, k0 >> 24) * w.x +
+                     float4(k1 & 255, (k1 >> 8) & 255, (k1 >> 16) & 255, k1 >> 24) * w.y +
+                     float4(k2 & 255, (k2 >> 8) & 255, (k2 >> 16) & 255, k2 >> 24) * w.z) / 255.0;
+
+    // The ray cone (docs: "The mip level"): the triangle's UV area per world area, and the cone's width where it meets it.
+    const float2 e1 = (t1 - t0) * s.uvTransform.xy;
+    const float2 e2 = (t2 - t0) * s.uvTransform.xy;
+    const float uvArea = abs(e1.x * e2.y - e1.y * e2.x);
+    const float worldArea = length(across);
+    const float width = cone.width + cone.spread * hit.t;
+    if (uvArea > 0.0 && worldArea > 0.0 && width > 0.0)
+        o.lod = 0.5 * log2(uvArea / worldArea) + log2(width / max(abs(dot(face, hit.dir)), 0.0625));
+
+    o.albedo *= o.vertexColor.rgb;
+    o.alpha *= o.vertexColor.a;
+    if (s.baseColorTex != 0) {
+        const float4 c = rt_sample(table, s.baseColorTex, s.texInfo, o.uv, o.lod);
+        o.albedo *= rt_tex_fix(c.rgb, (s.texInfo >> kRtTexBaseFixShift) & 3);
+        o.alpha *= c.a;
+    }
+    if (s.metalRoughTex != 0) {
+        const float3 c = rt_tex_fix(rt_sample(table, s.metalRoughTex, s.texInfo, o.uv, o.lod).rgb,
+                                    (s.texInfo >> kRtTexMetalRoughFixShift) & 3);
+        o.roughness = saturate(r.roughness * c.g);
+        o.metalness = saturate(r.metalness * c.b);
+    }
+    if (s.occlusionTex != 0) {
+        const float3 c = rt_tex_fix(rt_sample(table, s.occlusionTex, s.texInfo, o.uv, o.lod).rgb,
+                                    (s.texInfo >> kRtTexOcclusionFixShift) & 3);
+        o.occlusion = 1.0 + s.occlusionStrength * (c.r - 1.0);
+    }
+    if (s.emissiveTex != 0) {
+        const float3 c = rt_tex_fix(rt_sample(table, s.emissiveTex, s.texInfo, o.uv, o.lod).rgb,
+                                    (s.texInfo >> kRtTexEmissiveFixShift) & 3);
+        o.emissive = r.emissive.rgb + s.modelEmissive.rgb * (c - 1.0);
+    }
+    if (s.normalTex != 0 && !deformed) {
+        float3 m = rt_tex_fix(rt_sample(table, s.normalTex, s.texInfo, o.uv, o.lod).xyz,
+                              (s.texInfo >> kRtTexNormalFixShift) & 3) * 2.0 - 1.0;
+        m.xy *= s.normalScale;
+        n = rt_unit_or(o.tangent * m.x + o.bitangent * m.y + n * m.z, n);
+    }
+    o.normal = o.front ? n : -n;
+    return o;
+}
+
+#endif

@@ -85,3 +85,45 @@ the emissive texture multiplies, and the sampler and colour-space bits. A record
 The textures and factors are the ones the mesh draw uses: the renderer's override before the model's own, none for the
 error material, and no texture slot at all on a device without the texture table. A custom material is opaque to a hit
 except with `alphaMode` "clip", which is tested against half: what its shader does is not known here.
+
+## load_surface
+
+`shaders/rt/rt_surface.hlsli` and its twin `rt_surface.msli` put the above together. A kernel traces with
+`rt_trace_hit` (or fills an `RtHit` from a query of its own: origin, direction, distance, instance custom index,
+primitive and barycentrics) and calls `load_surface(hit, cone)`, which returns an `RtSurfaceFull`:
+
+- position, face normal, shading normal, tangent and bitangent in world space. Normals go with the cofactor matrix of
+  the instance's axes, so a non-uniform scale does not skew them and a mirrored instance is not turned inside out. The
+  two normals point to the side the ray came from; `front` says whether that is the side the mesh calls its front;
+- the UVs (the first ones with the material's scale applied), the vertex colour;
+- albedo, alpha and the alpha cutoff (the kernel does the test), roughness, metalness, emission and occlusion: the
+  record's factors times the textures, as the mesh shader combines them; `unlit`;
+- the level of detail it sampled at, the distance and the record's index.
+
+Without geometry for the instance (a record of zeros, an index out of range) `full` is false and the surface is the flat
+one of the 128-byte record, facing the ray. A skinned or morphed instance has its deformed positions but the normals of
+its base shape, so it gets the face normal and no normal map. The kernel declares nothing for this: the include
+declares the bindings written at its top (the MSL takes the buffers and the table as arguments). Binding the textures is
+`use_texture_table(RtSurfaces::texture_views())`, and the Vulkan and D3D12 versions also bind four samplers (linear
+repeat, nearest repeat, linear clamp, nearest clamp).
+
+## The mip level
+
+A hit has no screen derivatives, so the level comes from the ray's cone: its width `w` at the origin and how much it
+grows per unit of distance, `s` (an angle in radians, for the small ones). For a camera ray `w` is 0 and `s` the angle of
+one pixel. With `A_uv` twice the area of the triangle in UV space (after the material's scale), `A_world` twice its area
+in the world, `n` its face normal and `d` the ray's direction:
+
+    lod = 0.5 * log2(A_uv / A_world) + log2((w + s * t) / max(|n . d|, 1/16))
+    level of a texture of W x H texels = clamp(lod + 0.5 * log2(W * H), 0, 16)
+
+The floor of `|n . d|` keeps a ray that grazes the triangle from reading the smallest level. Sampling is trilinear
+(nearest for a material that asks for nearest filtering), without anisotropy.
+
+## The probe kernel
+
+`rt_surface_probe` (`shaders/rt/`, no effect uses it) casts one primary ray per pixel and writes one attribute of what
+`load_surface` returned, chosen by number (the list is at the top of `rt_surface_probe.hlsl`). The comparison in
+`tests/rt_surface_probe_harness.h` runs it against a CPU ray caster that shares no code with it, over six panels:
+non-uniformly scaled, mirrored, seen from behind, textured, nearest-filtered and skinned. Metal runs it in the `render`
+tests of a Mac, Vulkan in `render_vulkan_raytracing` and D3D12 (WARP) in `render_d3d12_raytracing`.

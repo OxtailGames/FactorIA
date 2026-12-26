@@ -287,10 +287,11 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
         for (const Source& s : sources) all = acquire(s, copies) && all;
         if (!all && !warnedBudget_) {
             warnedBudget_ = true;
-            FA_WARN("render",
-                    "Ray tracing scene: the geometry of the traced meshes needs {} KiB and a ray hit can read {} KiB of "
-                    "it; the rest is shaded with flat colours. Hint: fewer or lighter meshes in view.",
-                    (need * 4 + 1023) >> 10, (most * 4) >> 10);
+            FA_WARN(
+                "render",
+                "Ray tracing scene: the geometry of the traced meshes needs {} KiB and a ray hit can read {} KiB of "
+                "it; the rest is shaded with flat colours. Hint: fewer or lighter meshes in view.",
+                (need * 4 + 1023) >> 10, (most * 4) >> 10);
         }
     }
     for (const Copy& c : copies) {

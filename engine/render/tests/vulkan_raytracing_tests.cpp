@@ -34,6 +34,8 @@ bool contains(const std::string& s, const std::string& part) { return s.find(par
 
 #if defined(FA_VULKAN_BACKEND)
 
+#include "rt_surface_probe_harness.h"
+
 using fa::gpu::vk::VulkanDevice;
 
 namespace {
@@ -744,6 +746,20 @@ TEST_CASE("vulkan rt: builds the backend cannot run are refused with teaching er
     const std::string bad = first_difference(read_t(rt), cpu_trace({quad_of(kLeft, 0)}));
     CHECK_MESSAGE(bad.empty(), bad);
     CHECK_MESSAGE(layer_errors(dev).empty(), layer_errors(dev));
+}
+
+// What a hit reads (M125): the comparison of rt_surface_probe_harness.h on this device.
+TEST_CASE("vulkan rt: every attribute a hit reads matches the CPU ray caster") {
+    auto dev = make_rt();
+    if (!dev) return;
+    std::string why;
+    if (!dev->texture_table_supported(&why)) {
+        if (ray_tracing_required()) FAIL("vulkan ray tracing: FA_VULKAN_REQUIRE_RT=1, but " << why);
+        MESSAGE("vulkan surface probe: skipped, " << why);
+        return;
+    }
+    fa::test::surface_probe::check(*dev);
+    CHECK_MESSAGE(layer_errors(*dev).empty(), layer_errors(*dev));
 }
 
 #endif  // FA_VULKAN_BACKEND

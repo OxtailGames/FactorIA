@@ -63,7 +63,8 @@ version; any other `dxc` is ignored so a contributor's bytes equal CI's), compil
 writes the headers. `--check` writes nothing and exits 1 when a committed header differs. **Without DXC (a Mac)** the script keeps the
 `dxil` and `spirv` blobs of the committed header, regenerates the `msl` blob, and reports a `.hlsl` that changed since those blobs
 were made as `STALE` (`--check` exits 2). So a Mac never fails for lack of DXC: you edit the HLSL and the MSL, commit, and the Linux
-job below hands back the blobs. The header records `dxc-version`, `hlsl-sha256` and `msl-sha256` and each blob's own SHA-256; the
+job below hands back the blobs. A new kernel written there gets empty `dxil` and `spirv` blobs (`sha256=missing bytes=0`), so it runs
+on Metal only and the tests that ask every kernel for its three blobs fail until those of the Linux job are committed. The header records `dxc-version`, `hlsl-sha256` and `msl-sha256` and each blob's own SHA-256; the
 tooling test `rt_shaders_test.cpp` (it needs no DXC, so it runs on every host) fails when an `.hlsl` or `.metal` changed without its
 header, when a blob was edited by hand, and when the DXC pin moved without a regeneration. `tools/shaders/compile_rt_shaders.sh`
 is the only writer of the headers; `scripts/ci-preflight.sh` reminds you when a kernel changed.

@@ -105,7 +105,8 @@ struct Table {
     }
 
     // Runs the kernel over `slots` with the table bound for `used`; what it wrote, 4 floats per row.
-    std::vector<float> run(const std::vector<std::uint32_t>& slots, const std::vector<View>& used, bool bindTable = true) {
+    std::vector<float> run(const std::vector<std::uint32_t>& slots, const std::vector<View>& used,
+                           bool bindTable = true) {
         BufferDesc in;
         in.size = slots.size() * sizeof(std::uint32_t);
         in.usage.storageBuffer = true;

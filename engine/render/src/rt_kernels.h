@@ -32,6 +32,7 @@
 #include "shaders/rt/rt_shadow_local.rt.h"
 #include "shaders/rt/rt_shadow_local_pack.rt.h"
 #include "shaders/rt/rt_shadow_pack.rt.h"
+#include "shaders/rt/rt_surface_probe.rt.h"
 #endif
 
 namespace fa::rt_kernels {
@@ -90,6 +91,10 @@ inline std::span<const RtKernel> all_rt_kernels() {
         {"rt_pathtrace", kRtPathtraceDxil, kRtPathtraceSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtPathtraceMsl), sizeof(kRtPathtraceMsl) - 1),
          kRtPathtraceDxcVersion, kRtPathtraceHlslSha256, kRtPathtraceMslSha256},
+        // No effect uses it: the tests read through it what a ray hit sees (M125).
+        {"rt_surface_probe", kRtSurfaceProbeDxil, kRtSurfaceProbeSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtSurfaceProbeMsl), sizeof(kRtSurfaceProbeMsl) - 1),
+         kRtSurfaceProbeDxcVersion, kRtSurfaceProbeHlslSha256, kRtSurfaceProbeMslSha256},
     };
     return kernels;
 #endif

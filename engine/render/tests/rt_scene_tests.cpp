@@ -1186,8 +1186,7 @@ TEST_CASE("rt surfaces: the textures, factors and sampler of a part, as its draw
     CHECK(rig.dev->errors().empty());
     REQUIRE(rig.scene.frame_instances().size() == 2);
     render::RtSurfaceRecord full{}, over{};
-    for (const RtScene::FrameInstance& f : rig.scene.frame_instances())
-        (f.surface.normalTex ? full : over) = f.surface;
+    for (const RtScene::FrameInstance& f : rig.scene.frame_instances()) (f.surface.normalTex ? full : over) = f.surface;
     CHECK(full.baseColorTex == 12);  // slot + 1
     CHECK(full.normalTex == 13);
     CHECK(full.metalRoughTex == 14);
@@ -1280,6 +1279,54 @@ TEST_CASE("rt records: the HLSL twin has the same fields, flags and masks as the
     CHECK(offsetof(render::RtInstanceRecord, blasId) == 92);
     CHECK(offsetof(render::RtInstanceRecord, volume) == 96);
     CHECK(offsetof(render::RtInstanceRecord, attenuation) == 112);
+}
+
+TEST_CASE("rt surfaces: the HLSL and MSL twins of the surface record have the C++ fields and flags") {
+    static_assert(sizeof(render::RtSurfaceRecord) == 96);
+    const std::array<const char*, 18> members = {
+        "uint vertexOffset",  "uint indexOffset",    "uint positionOffset", "uint positionStride",
+        "uint uv1Offset",     "uint vertexCount",    "uint triangleCount",  "uint texInfo",
+        "uint baseColorTex",  "uint normalTex",      "uint metalRoughTex",  "uint emissiveTex",
+        "uint occlusionTex",  "float alphaCutoff",   "float normalScale",   "float occlusionStrength",
+        "float4 uvTransform", "float4 modelEmissive"};
+    const std::array<std::pair<const char*, std::uint32_t>, 8> constants = {{
+        {"kRtTexNearest", render::kRtTexNearest},
+        {"kRtTexClamp", render::kRtTexClamp},
+        {"kRtTexBaseFixShift", render::kRtTexBaseFixShift},
+        {"kRtTexEmissiveFixShift", render::kRtTexEmissiveFixShift},
+        {"kRtTexNormalFixShift", render::kRtTexNormalFixShift},
+        {"kRtTexMetalRoughFixShift", render::kRtTexMetalRoughFixShift},
+        {"kRtTexOcclusionFixShift", render::kRtTexOcclusionFixShift},
+        {"kRtVertexWords", render::kRtVertexWords},
+    }};
+    for (const char* file : {"rt_surface.hlsli", "rt_surface.msli"}) {
+        CAPTURE(file);
+        std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/shaders/rt/" + file, std::ios::binary);
+        REQUIRE(in.good());
+        std::string text, line;
+        while (std::getline(in, line)) text += line.substr(0, line.find("//")) + "\n";  // without the comments
+        for (const auto& [name, value] : constants) {
+            CAPTURE(name);
+            const std::size_t at = text.find(std::string("uint ") + name + " =");
+            REQUIRE(at != std::string::npos);
+            const std::size_t eq = text.find('=', at);
+            const std::string expr = text.substr(eq + 1, text.find(';', eq) - eq - 1);
+            const std::size_t shift = expr.find("<<");
+            const long got = shift != std::string::npos ? 1L << std::stol(expr.substr(shift + 2)) : std::stol(expr);
+            CHECK(got == long(value));
+        }
+        const std::size_t body = text.find("struct RtSurfaceRecord");
+        REQUIRE(body != std::string::npos);
+        const std::string record = text.substr(body, text.find("};", body) - body);
+        std::size_t at = 0, fields = 0;
+        for (const char* m : members) {
+            const std::size_t found = record.find(std::string(m) + ";", at);
+            CHECK_MESSAGE(found != std::string::npos, m);
+            if (found != std::string::npos) at = found;
+        }
+        for (const char c : record) fields += c == ';' ? 1 : 0;
+        CHECK(fields == members.size());  // no field the C++ record lacks
+    }
 }
 
 TEST_CASE("recording device: a geometry's vertex and index offsets must be aligned, and the error names the field") {

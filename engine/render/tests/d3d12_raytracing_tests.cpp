@@ -23,6 +23,7 @@
 #if defined(_WIN32)
 #include "fa/core/fs.h"
 #include "gpu/d3d12_device.h"
+#include "rt_surface_probe_harness.h"
 #endif
 
 using namespace fa::gpu;
@@ -748,6 +749,24 @@ TEST_CASE(
     dev->destroy_accel_structure(tlas.value());
     dev->destroy_accel_structure(blas.value());
     CHECK(dev->wait_idle());
+}
+
+// What a hit reads (M125): the comparison of rt_surface_probe_harness.h on WARP. The case above already fails under
+// FA_D3D12_REQUIRE_RT=1 when WARP cannot trace rays.
+TEST_CASE("d3d12 ray tracing: every attribute a hit reads matches the CPU ray caster on WARP") {
+    WarpLoad load;
+    auto dev = make_warp(load);
+    if (!dev) {
+        if (env_is_1(L"FA_D3D12_REQUIRE_RT")) FAIL("FA_D3D12_REQUIRE_RT=1 and this Windows made no WARP device");
+        return;
+    }
+    std::string why;
+    if (!dev->ray_tracing_status(&why) || !dev->texture_table_supported(&why)) {
+        MESSAGE("d3d12 surface probe: skipped, " << why);
+        return;
+    }
+    fa::test::surface_probe::check(*dev);
+    CHECK_MESSAGE(dev->errors().empty(), all_errors(*dev));
 }
 
 #endif  // _WIN32

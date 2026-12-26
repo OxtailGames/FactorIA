@@ -96,9 +96,11 @@ static_assert(std::is_standard_layout_v<RtInstanceRecord> && std::is_trivially_c
 // flat: a record of zeros is a surface shaded with the colours of the first record.
 struct RtSurfaceRecord {
     // Words (4 bytes) into the geometry buffer (rt_surfaces.h). vertexOffset 0: no geometry, the hit is shaded flat.
-    std::uint32_t vertexOffset;    // vertexCount vertices of 13 words each (MeshVertex: position, normal, uv, tangent, colour)
-    std::uint32_t indexOffset;     // triangleCount * 3 indices, one word each, relative to the first vertex
-    std::uint32_t positionOffset;  // the first position: the vertex block, or the deformed positions of a skinned instance
+    std::uint32_t
+        vertexOffset;  // vertexCount vertices of 13 words each (MeshVertex: position, normal, uv, tangent, colour)
+    std::uint32_t indexOffset;  // triangleCount * 3 indices, one word each, relative to the first vertex
+    std::uint32_t
+        positionOffset;  // the first position: the vertex block, or the deformed positions of a skinned instance
     std::uint32_t positionStride;  // words from a position to the next: 13 in the vertex block, 3 deformed
     std::uint32_t uv1Offset;       // the second UVs, 2 words a vertex; 0 = the mesh has none
     std::uint32_t vertexCount;
@@ -114,8 +116,9 @@ struct RtSurfaceRecord {
     float normalScale;
     float occlusionStrength;
     float uvTransform[4];  // uv * xy + zw is what every texture is sampled at
-    float modelEmissive[4];  // rgb: the part's emissive factor * strength, the share of the record's emission the emissive
-                             // texture multiplies; w: 0, reserved
+    float modelEmissive
+        [4];  // rgb: the part's emissive factor * strength, the share of the record's emission the emissive
+              // texture multiplies; w: 0, reserved
 };
 
 static_assert(sizeof(RtSurfaceRecord) == 96, "RtSurfaceRecord is 96 bytes: rt_surface.hlsli has the same layout");
