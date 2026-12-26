@@ -1,9 +1,12 @@
 // M127.1 on a GPU: the sun's virtual shadow maps (SceneSettings.shadowMethod "virtual"). The pages themselves (the grid, the
 // pool, the budget, the dirty rectangles) are tested without a GPU in shadow_pages_tests.cpp.
+#include "fa/scene/animation.h"
 #include "test_util.h"
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 
 using namespace fa;
 using namespace fa::test;
@@ -310,4 +313,29 @@ TEST_CASE("virtual shadows: camera.capture draws every page its picture needs, t
     REQUIRE_MESSAGE(g.renderer.capture_camera(y.w, spec, second, &error), error);
     CHECK(differing(first, second, 0.0f) == 0);
     CHECK(differing(first, frame) <= 60);
+}
+
+TEST_CASE("virtual shadows: a skinned caster that bends leaves no shadow of the pose before") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/skinned_two_bone.gltf", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    REQUIRE(fs::write_text("assets/rig.gltf", text).ok());
+    World w;
+    add_camera(w, {0.5f, 2.5f, 3.5f}, {-28, 0, 0});
+    w.settings().ambientLight = Color{0.12f, 0.12f, 0.14f, 1};
+    w.settings().shadowMethod = ShadowMethod::Virtual;
+    w.settings().shadowDistance = 30;
+    add_mesh(w, "plane", {0, -0.01f, 0}, Color::hex(0xb0b0b0), {20, 1, 20});
+    add_sun(w, {-40, 25, 0});
+    Entity rig = make(w, "rig", {0, 0, 0});
+    w.add<MeshRenderer>(rig).mesh = "assets/rig.gltf";
+    w.add<Animator>(rig).clip = "Bend";
+    update_animators(w, 0.0f);
+    const Image straight = settle(g, w);
+    update_animators(w, 0.5f);  // the tip turns 45 degrees: the box of the model may stay, its pose does not
+    const Image bent = settle(g, w);
+    CHECK(differing(straight, bent) > 50);
+    CHECK(differing(bent, fresh(g, w)) <= 4);
 }
