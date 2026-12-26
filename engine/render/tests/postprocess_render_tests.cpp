@@ -236,6 +236,12 @@ TEST_CASE("post stack: the full stack is bloom, exposure, the final pass, the HU
     CHECK(hud > post);
     CHECK(filter > hud);
     CHECK(int(order.size()) == filter + 1);  // the colour filter is the last pass of the frame
+    CHECK(g.renderer.still_work().exposure ==
+          render::still_frames(std::exp(-double(p.exposureAdaptationSpeed) / 60.0)));
+    CHECK(g.renderer.still_work().exposure > 0);
+    g.render(s.world, 0.0f);  // no time passes: the exposure does not move, so it owes nothing
+    CHECK(g.renderer.still_work().exposure == 0);
+    g.render(s.world, 1.0f / 60.0f);
     // Each pass that ran is in RenderStats::passes, in the same order.
     const RenderStats st = g.renderer.stats();
     REQUIRE(st.passes.size() == order.size());

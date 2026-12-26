@@ -1597,6 +1597,12 @@ FrameRequest Editor::needs_frame() {
         a.moving = true;
         a.movingBy = "preview";
     }
+    // What the renderer spreads over frames (histories, probes, samples) finishes after the last change, in a window that
+    // can be seen; it has an end (Renderer::still_work).
+    if (scenePicture_.settling() && play_ == PlayState::Edit && !app_window_hidden()) {
+        a.moving = true;
+        a.movingBy = "scene";
+    }
     if (uiUp_ && focused_) {
         const ImGuiContext& g = *ImGui::GetCurrentContext();
         if (g.IO.WantTextInput && g.IO.ConfigInputTextCursorBlink && g.ActiveId != 0 &&
@@ -1662,11 +1668,6 @@ void Editor::note_motion() {
         world().each<SpriteFx>([&](Entity, SpriteFx& fx) {
             if (sprite_fx_moves(fx, windy)) keep_previewing();
         });
-    }
-    if (Renderer* r = engine_->renderer()) {  // the path tracer's picture gets better with every frame, up to its limit
-        const render::PathTracerStatus path = r->path_tracer_status();
-        if (path.active && path.samples != pathSamples_) keep_animating();
-        pathSamples_ = path.active ? path.samples : 0;
     }
     if (showAudio_ && !engine_->audio().active_voices().empty()) keep_previewing();  // a sound plays in the editor
 }
@@ -1799,7 +1800,10 @@ void Editor::on_frame(double dt) {
             engine_->keep_picture(!draws);
             engine_->frame(dt);
             engine_->keep_picture(false);
-            if (draws) scenePicture_.drawn(scene_key());
+            if (draws) {
+                const Renderer* r = engine_->renderer();
+                scenePicture_.drawn(scene_key(), r ? r->still_work().frames() : 0);
+            }
             sync_scene_path();  // a command of the next frame must not see the scene from before a change this one made
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);
         }

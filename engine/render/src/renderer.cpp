@@ -2324,6 +2324,9 @@ void Renderer::Impl::render(World& world, float dt) {
         gpuFrames.clear();
     }
     stats = RenderStats{};
+    stillWork = {};
+    stillDenoiserPasses = rtDenoiser.passes();
+    stillCustomPasses = customPost.history_passes();
     lodFades.begin_frame(&world, cut_view_histories(world));
     materialsCounted.clear();
     anyFrameRendered = true;

@@ -74,17 +74,29 @@ public:
     void touch() { left_ = kTouchedFrames; }
     // True: this frame draws the world. `moving`: whatever the key says (a preview, a held button, the game).
     bool wants(const SceneKey& key, bool moving) {
-        if (!moving && left_ == 0 && key == last_) return false;
-        if (left_ > 0) --left_;
+        changed_ = moving || left_ > 0 || !(key == last_);
+        if (!changed_ && still_ == 0) return false;
+        if (left_ > 0)
+            --left_;
+        else if (!changed_)
+            --still_;
         return true;
     }
-    // The world was drawn: `key` as it is after the draw.
-    void drawn(const SceneKey& key) { last_ = key; }
+    // The world was drawn: `key` as it is after the draw, `still` what the renderer says is left to do if nothing else
+    // changes (Renderer::still_work().frames()). It counts from the last change: the frames drawn for it count it down.
+    void drawn(const SceneKey& key, int still = 0) {
+        last_ = key;
+        if (changed_) still_ = still;
+    }
+    // Frames the renderer still owes a world that no longer changes: the editor asks for them while there are any.
+    bool settling() const { return still_ > 0; }
 
 private:
     static constexpr int kTouchedFrames = 3;
     SceneKey last_;
     int left_ = kTouchedFrames;
+    int still_ = 0;
+    bool changed_ = true;
 };
 // Whether a frame that ran for this cause draws the world: a wake from another thread or a panel's timer may bring or
 // pose something, a caret or a message going away does not.

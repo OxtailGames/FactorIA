@@ -72,6 +72,34 @@ render::PathTracerStatus Renderer::path_tracer_status() const {
     return s;
 }
 
+render::StillWork Renderer::still_work() const {
+    if (!impl_) return {};
+    const Impl& I = *impl_;
+    render::StillWork w = I.stillWork;
+    if (I.temporalFrame) {  // the temporal upscaler (or MetalFX, or a vendor's) resolved a jittered frame
+        const int own = I.upscaleTaa.on ? render::still_frames(double(I.upscaleTaa.feedback)) : 0;
+        w.antialiasing = std::max({w.antialiasing, own, 4 * I.temporalPhases, render::kStillUpscaleFrames});
+    }
+    if (I.rtDenoiser.passes() != I.stillDenoiserPasses) {
+        const double kept = 1.0 - 1.0 / std::max(2.0, double(render::DenoiseSettings{}.maxHistory));
+        w.rayTracing = render::still_frames(kept);
+    }
+    if (I.customPost.history_passes() != I.stillCustomPasses)
+        w.history = std::max(w.history, render::kStillCustomFrames);
+    const render::PathTracerStatus& pt = I.ptState.status;
+    if (I.ptSettings.enabled && pt.active && pt.failure.empty()) {
+        const int end = I.ptSettings.maxSamples > 0 ? std::min(I.ptSettings.maxSamples, render::kPtMaxMaxSamples)
+                                                    : render::kStillPathSamples;
+        const int asked =
+            std::clamp(I.ptSettings.samplesPerFrame, render::kPtMinSamplesPerFrame, render::kPtMaxSamplesPerFrame);
+        const int each = int(std::max<std::uint32_t>(
+            1u, render::path_trace_samples_cap(std::uint32_t(asked), pt.width, pt.height, I.ptSettings.maxBounces)));
+        const int left = end - int(std::min<std::uint32_t>(pt.samples, std::uint32_t(end)));
+        w.pathTracer = std::min((left + each - 1) / each, render::kStillFramesMax);
+    }
+    return w;
+}
+
 std::string Renderer::ray_tracing_failure() const { return impl_ ? impl_->rtEffects.failure() : std::string(); }
 
 void Renderer::ray_tracing_local_shadows(int& candidates, int& traced) const {

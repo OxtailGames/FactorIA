@@ -504,3 +504,33 @@ TEST_CASE("realtime GI: a grid that is wrong says what is wrong, and a GPU witho
         CHECK(report["atlas"]["height"] == kProbeAtlasSize);  // no band of blocks where no grid can use it
     }
 }
+
+TEST_CASE("still work: realtime GI counts the captures its hysteresis needs") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!half_float_gi(g)) {
+        MESSAGE("this GPU has no half-float render targets: not run");
+        return;
+    }
+    Own o(g);
+    REQUIRE(o.ok);
+    World w;
+    const Entity gi = build_walls(w);  // three probes, hysteresis 0.9
+    run_frames(o, w, 2);
+    const Json report = o.r.gi_report();
+    const Json* grid = grid_json(report, w.id_of(gi));
+    REQUIRE(grid != nullptr);
+    if ((*grid)["state"] == "unsupported") {
+        MESSAGE("this GPU cannot blend into RGBA16F: not run");
+        return;
+    }
+    const int captures = 1 + render::still_frames(0.9);
+    CHECK(captures == 48);
+    CHECK(o.r.still_work().gi == captures);  // all three in one frame
+    w.get<RealtimeGI>(gi)->probesPerFrame = 1;
+    run_frames(o, w, 1);
+    CHECK(o.r.still_work().gi == 3 * captures);
+    w.remove<RealtimeGI>(gi);
+    run_frames(o, w, 1);
+    CHECK(o.r.still_work().frames() == 0);
+}

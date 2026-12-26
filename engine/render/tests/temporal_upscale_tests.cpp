@@ -333,6 +333,7 @@ TEST_CASE("temporal upscaler: the stage draws at the render size with the jitter
         }
     }
     CHECK(jittered);
+    CHECK(own.r.still_work().antialiasing >= render::kStillUpscaleFrames);
     const Image img = own.capture();
     CHECK(img.width == kOutW);
     CHECK(img.height == kOutH);

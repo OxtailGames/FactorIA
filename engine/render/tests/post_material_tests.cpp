@@ -757,6 +757,7 @@ TEST_CASE("post history: a trail stays where the sprite was, fades by keep each 
     CHECK(render::renderer_post_history_images(g.renderer) == 0);
     Image img = g.render(s.w);  // the first frame: no history, the picture as it is
     CHECK(render::renderer_post_history_images(g.renderer) == 2);
+    CHECK(g.renderer.still_work().history == render::kStillCustomFrames);
     const int oy = img.pixel(160, 50).r > 0.9f ? 50 : 130;  // where the sprite is on the picture (y up in the world)
     REQUIRE(img.pixel(160, oy).r > 0.9f);
     near(img.pixel(160, 180 - oy), 0, 0, 0);

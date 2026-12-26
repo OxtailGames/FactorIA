@@ -405,6 +405,16 @@ its popups draw above. ImGui's DockSpace is not used.
   something that shows in it can have changed; otherwise the renderer's target keeps its picture
   (`Engine::keep_picture`). A write that does not raise `World::revision()` (a pose, a preview taken back, a renderer
   switch, a reloaded asset) calls `ScenePicture::touch()` unless an input, a command or a job makes it.
+- **Work the renderer spreads over frames.** After a draw the editor asks `Renderer::still_work()`
+  (`fa/render/still_work.h`) how many more frames a still scene needs, draws that many, then none. What each technique
+  asks for, with its default settings: temporal antialiasing 47 frames (until an old picture weighs 1/128); temporal
+  upscaling at least 64; realtime reflection probes twice round the six faces of every probe waiting, at the budget of
+  faces a frame (one probe at 2 faces: 7); realtime GI 48 captures of each probe (hysteresis 0.9), `probesPerFrame` at
+  a time; 2D GI with a bounce, its history; the denoiser of the ray traced effects 153; the path tracer the samples
+  missing up to `maxSamples`, or up to 1024 when it sets no end; screen persistence and LCD ghosting until the light
+  has faded (persistence 0.5: 8); a custom post effect that reads its last frame 120. Auto exposure adapts only while
+  time passes, and none passes in the edit view, so it asks for nothing there. No count passes 7200 frames. Textures
+  load and shaders compile where they are first needed, so neither leaves frames owed.
 - **Other windows of the system.** The editor opens none: the dock lives in the main window. `Shell` is the dock's
   only host, so that is where a panel in a window of its own would be attached.
 - **Dragging between the two.** `panel_payload` and `drag_from_payload` translate what is dragged

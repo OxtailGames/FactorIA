@@ -369,6 +369,35 @@ void settle_picture(Editor& ed) {
 
 // Writes that raise no revision of the world: the key does not move, so the writer says so. The frame in which a preview
 // stops by itself (the end of its length) is the last one anybody would draw.
+TEST_CASE("frame policy: a renderer that still has work is asked for exactly those frames, then none") {
+    ScenePicture picture;
+    const SceneKey key;
+    int draws = 0;
+    // The first frame and the touched ones; each draw answers with what the renderer owes.
+    for (int i = 0; i < 20; ++i)
+        if (picture.wants(key, false)) {
+            picture.drawn(key, 5);
+            ++draws;
+        }
+    const int settled = draws;
+    CHECK_FALSE(picture.settling());
+    CHECK_FALSE(picture.wants(key, false));
+    picture.touch();
+    draws = 0;
+    int frames = 0;
+    do {
+        if (picture.wants(key, false)) {
+            picture.drawn(key, 5);  // a temporal technique says the same every time: it does not count itself down
+            ++draws;
+        }
+        ++frames;
+    } while ((picture.settling() || frames < 2) && frames < 100);
+    CHECK(draws == settled);
+    CHECK(draws <= 9);  // the touched frames and the five owed
+    CHECK(draws >= 6);
+    CHECK_FALSE(picture.wants(key, false));
+}
+
 TEST_CASE("frame policy: what writes the scene without an edit draws the picture again") {
     Editor ed{EditorOptions{}};
     ed.engine_ = std::make_unique<Engine>();

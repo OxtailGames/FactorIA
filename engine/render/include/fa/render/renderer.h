@@ -50,6 +50,7 @@
 #include "fa/render/latency.h"
 #include "fa/render/lowres.h"
 #include "fa/render/raytracing.h"
+#include "fa/render/still_work.h"
 #include "fa/render/screen.h"
 #include "fa/render/upscaler.h"
 #include "fa/render/view_camera.h"
@@ -724,6 +725,10 @@ public:
     void set_path_tracer(const render::PathTracerSettings& settings);
     const render::PathTracerSettings& path_tracer() const;
     render::PathTracerStatus path_tracer_status() const;
+    // What the last drawn frame has left to do if the world stays as it is, technique by technique (fa/render/still_work.h).
+    // A host that draws only on change asks right after the first frame of a change and draws that many more. Call it from
+    // the thread that draws.
+    render::StillWork still_work() const;
     // M79-P2a-3: the point, spot and area lights of the last whole frame: how many asked for a shadow (`candidates`, the lights the shadow maps were
     // planned for) and how many of them the rays shadowed (`traced`, at most the cap `render::kRtLocalShadowMaxLights` (raytracing.h); the rest kept their maps).
     // 0 and 0 while ray tracing is off, no camera traced them or the device refused the kernel. Thread-safe.
