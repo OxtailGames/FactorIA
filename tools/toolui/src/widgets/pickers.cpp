@@ -640,15 +640,15 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
         if (parse_color(response.setValue->get_ref<const std::string&>(), given)) {
             if (!props.alpha) given.a = s.alpha;
             s.opened = s.open ? s.opened : s.made;
+            const Color was = s.made;
             p.choose(given, true);
-            change(s.made);
-            if (!s.open) {
-                out.committed = true;
+            if (s.open) {
+                change(s.made);
+            } else if (!near_color(was, s.made)) {
+                out.changed = out.committed = true;
                 remember(ui, s.made);
-                if (s.editing) ui.edit_commit(id, color_value(s.made));
-                s.editing = false;
+                if (props.reportsEdits) ui.edit_set(id, color_value(was), color_value(s.made));
             }
-            before = s.made;
         }
     }
     if (s.drop && s.drop->done) {
@@ -753,12 +753,10 @@ PadMove pad_input(Ui& ui, const std::string& id, Vec2& at, bool flat, float step
     };
     PadMove out;
     const Response response = ui.response(id);
-    const Node* node = ui.find(id);
-    if (!node || !node->enabled) return out;
     const Rect rect = ui.last_rect(id);
     const Vec2 size{rect.w / ui.scale(), rect.h / ui.scale()};
     if (size.x <= 0.0f || size.y <= 0.0f) return out;
-    Held& held = ui.state_while_declared<Held>(id + "/~pad");
+    Held& held = ui.state<Held>(id + "/~pad");
     const Vec2 was = at;
     const auto go = [&](Vec2 to) { at = {unit(to.x / size.x), flat ? was.y : unit(to.y / size.y)}; };
     for (const FieldInput& input : response.input) {

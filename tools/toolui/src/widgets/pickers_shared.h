@@ -30,7 +30,7 @@ std::shared_ptr<const Canvas> picture(Ui& ui, const std::string& id, const std::
     PictureKey key{};
     key = {rect.w, rect.h, ui.scale(), ink.r, well.r, well.g, well.b, ink.b};
     for (std::size_t i = 0; i < what.size(); ++i) key[8 + i] = what[i];
-    Picture& kept = ui.state_while_declared<Picture>(id + "/~picture");
+    Picture& kept = ui.state<Picture>(id + "/~picture");
     if (!kept.canvas || kept.made != key) {
         auto made = std::make_shared<Canvas>();
         made->width = rect.w;
