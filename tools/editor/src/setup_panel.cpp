@@ -286,7 +286,7 @@ void Editor::draw_setup_window() {
         char overlay[16] = {};
         if (fraction >= 0.0) std::snprintf(overlay, sizeof overlay, "%d%%", int(fraction * 100.0 + 0.5));
         // A known percentage fills the bar; between downloads (unpacking, looking something up) it keeps moving.
-        keep_animating();
+        wake_in(0.1, "set up");
         ImGui::ProgressBar(fraction >= 0.0 ? float(fraction) : float(-1.0 * ImGui::GetTime()), ImVec2(-FLT_MIN, 0),
                            fraction >= 0.0 ? overlay : "working...");
         at_track("setup:progress");

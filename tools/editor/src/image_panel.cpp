@@ -280,8 +280,7 @@ void Editor::draw_image_panel() {
         return;
     }
     // The files may have changed behind our back (the Console, an AI, another editor): look a few times a second.
-    if (uiFrame_ - u.lastPoll >= 20 && u.drag == ImageUi::Drag::None) {
-        u.lastPoll = uiFrame_;
+    if (u.drag == ImageUi::Drag::None && files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll_external()) {
             u.selectedOp = -1;
             m.set_status("The document changed on disk and was read again.");
@@ -1018,7 +1017,7 @@ void Editor::draw_image_frames(ImageModel& m) {
         if (count < 2 || m.stroking() || m.moving() || m.transforming()) {
             u.playing = false;
         } else {
-            keep_animating();
+            keep_previewing();
             u.playClock += double(ImGui::GetIO().DeltaTime) * 1000.0;
             for (int guard = 0; guard < count && u.playClock >= double(std::max(1, m.frame_duration(m.frame())));
                  ++guard) {

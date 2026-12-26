@@ -100,7 +100,7 @@ void Editor::draw_export_window() {
     // not read each time: the playable row walks the shipped files and stats them (it reads them only when the key changes),
     // and the check of their fa.call names is reused for ten seconds at most, and dropped at once by a save or a change the editor made to the project files (project_files_changed), by opening
     // this window, a project reload and an export (forget_script_check); factoria.json changing drops it too.
-    if (time_ - exportChecked_ > 2.0) refresh_export_status();
+    if (files_due(exportChecked_, exportSeen_, 2.0)) refresh_export_status();
     const bool busy = exportJob_.running();
     ImGui::PushTextWrapPos(0);
 

@@ -196,7 +196,8 @@ void Editor::draw_sound_panel() {
     // One tick per frame: collects a finished render, starts the next one, tops the player's queue up.
     if (m.is_open()) m.tick();
     u.player->update(double(ImGui::GetIO().DeltaTime));
-    if (u.player->playing() || (m.is_open() && m.busy())) keep_animating();
+    if (u.player->playing()) keep_animating();
+    if (m.is_open() && m.busy()) wake_in(m.rendering() ? 0.1 : 0.0, "sound render");  // its debounce counts frames
     if (!u.player->playing() && u.heard != 0) u.heard = 0;
 
     first_floating_window(ImVec2(200, 90), ImVec2(1080, 760));
@@ -224,9 +225,8 @@ void Editor::draw_sound_panel() {
         ImGui::End();
         return;
     }
-    if (uiFrame_ - u.lastPoll >= 20 && !m.macro_previewing() && !m.field_previewing() && !m.loop_previewing() &&
-        u.drag == SoundUi::Drag::None) {
-        u.lastPoll = uiFrame_;
+    if (!m.macro_previewing() && !m.field_previewing() && !m.loop_previewing() && u.drag == SoundUi::Drag::None &&
+        files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll_external()) m.set_status("The file changed on disk and was read again.");
     }
     if (!m.valid()) {

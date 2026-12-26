@@ -30,6 +30,7 @@ struct VoxelUi {
     std::uint64_t drawnFrame = ~std::uint64_t{0};  // Editor::uiFrame_ of the last frame the panel window was visible
     double lastPollAt = -100.0;  // Editor::time_ of the last look at the file (the panel looks about every 0.3 s)
     // the slice view
+    std::uint64_t seen = 0;
     float cellPx = 12.0f;
     int strokeButton = -1;  // the mouse button of the stroke in progress (0 left, 1 right), -1 none
     bool hasHover = false;

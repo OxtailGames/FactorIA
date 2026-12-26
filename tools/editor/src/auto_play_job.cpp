@@ -8,6 +8,7 @@
 #include <format>
 
 #include "fa/core/fs.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/play_auto.h"
 
 namespace fa::editor {
@@ -115,6 +116,7 @@ bool AutoPlayJob::start(const AutoPlayRequest& request) {
     };
     running_ = true;
     thread_ = std::thread([this, po = std::move(po)]() mutable {
+        const AppWakeOnExit wake("auto play");
         AutoPlayOutcome out;
         auto run = run_process(po);
         if (!run.ok()) {

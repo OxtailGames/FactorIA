@@ -12,6 +12,7 @@
 #include "editor_internal.h"
 #include "level_guides.h"
 #include "surface_pick.h"
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -115,6 +116,7 @@ void Editor::level_check_start() {
     LevelCheckJob* raw = job.get();
     try {
         raw->thread = std::thread([raw] {
+            const AppWakeOnExit wake("level check");
             try {
                 auto r = level_check(*raw->doc, raw->options);
                 if (r.ok()) {

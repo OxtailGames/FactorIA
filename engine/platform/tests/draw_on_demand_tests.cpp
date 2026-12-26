@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -204,4 +205,68 @@ TEST_CASE("draw on demand: without a window a wake and an event do nothing") {
     app_wake();
     CHECK(app_loop_waker().take());
     CHECK(app_skipped_turns() == 0);
+}
+
+TEST_CASE("draw on demand: every frame says why it ran and for whom") {
+    FramePacer pacer;
+    pacer.event(0.0, "mouse");
+    FramePacer::Step step = pacer.step(0.0, {}, false, false);
+    CHECK(step.cause == FrameCause::Settle);
+    CHECK(std::string(step.owner) == "mouse");
+
+    FramePacer quiet;
+    FrameRequest request;
+    request.work = true;
+    request.workOwner = "command";
+    step = quiet.step(0.0, request, false, false);
+    CHECK(step.cause == FrameCause::Work);
+    CHECK(std::string(step.owner) == "command");
+
+    step = quiet.step(1.0, {}, true, false, "watcher");
+    CHECK(step.cause == FrameCause::Wake);
+    CHECK(std::string(step.owner) == "watcher");
+    step = quiet.step(1.1, {}, false, false);  // the frames it leaves behind are its own
+    CHECK(step.cause == FrameCause::Settle);
+    CHECK(std::string(step.owner) == "watcher");
+
+    FramePacer moving;
+    request = {};
+    request.animate = true;
+    request.animateOwner = "play";
+    step = moving.step(0.0, request, false, false);
+    CHECK(step.cause == FrameCause::Animate);
+    CHECK(std::string(step.owner) == "play");
+
+    FramePacer timed;
+    request = {};
+    request.wakeIn = 1.0;
+    request.wakeOwner = "toast";
+    CHECK_FALSE(timed.step(0.0, request, false, false).draw);
+    step = timed.step(1.0, {}, false, false);
+    CHECK(step.cause == FrameCause::Deadline);
+    CHECK(std::string(step.owner) == "toast");
+    CHECK(std::string(frame_cause_name(step.cause)) == "deadline");
+}
+
+TEST_CASE("draw on demand: a glance is two frames, and ends the linger when it says so") {
+    FramePacer pacer;
+    pacer.glance(0.0, "focus");
+    CHECK(frames_in(pacer, 0.0, 5.0, {}) == 2);
+    pacer.event(10.0, "mouse");
+    pacer.glance(10.0, "pointer");  // a glance after input does not cut it short
+    CHECK(frames_in(pacer, 10.0, 5.0, {}) > 2);
+    pacer.event(20.0, "mouse");
+    pacer.glance(20.0, "leave", true);  // the pointer left: what lingered for it ends
+    CHECK(frames_in(pacer, 20.0, 5.0, {}) == 2);
+}
+
+TEST_CASE("draw on demand: a worker's scope wakes the loop when it ends, under its name") {
+    (void)app_loop_waker().take();
+    const std::uint64_t before = app_wake_counts()["test worker"];
+    std::thread([] {
+        const AppWakeOnExit wake("test worker");
+        CHECK(app_wake_counts()["test worker"] == 0);
+    }).join();
+    CHECK(app_wake_counts()["test worker"] == before + 1);
+    CHECK(app_loop_waker().take());
 }

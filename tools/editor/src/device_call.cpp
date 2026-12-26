@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "fa/live/protocol.h"
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -52,6 +53,7 @@ void DeviceConsoleCalls::start(const CommandInfo& info, CommandHandler handler, 
     one->add(info, std::move(handler));
     calls_.emplace_back(info.name,
                         std::async(std::launch::async, [this, one, name = info.name, args = std::move(args)] {
+                            const AppWakeOnExit wake("device console");
                             const CommandCancelScope scope(&stop_);
                             return one->call(name, args);
                         }));

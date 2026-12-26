@@ -57,7 +57,8 @@ struct SoundUi {
     std::string newStepType = "gain";
     std::string newEffectType = "filter";
     bool focused = false;
-    std::uint64_t lastPoll = 0;
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
     std::string textKey;  // the text field being typed in (its JSON pointer / step field) and what it holds
     std::string text;
     int openStep = -1;  // the chain step whose fields show

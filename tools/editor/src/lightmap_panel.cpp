@@ -133,6 +133,7 @@ void Editor::lightmap_poll() {
         lightmap_.hint = "Open the project and bake again.";
         return;
     }
+    wake_in(0.1, "lightmap bake");
     if (lightmap_.lastPoll >= 0 && time_ - lightmap_.lastPoll < 0.1) return;
     lightmap_.lastPoll = time_;
     const CommandResult r =

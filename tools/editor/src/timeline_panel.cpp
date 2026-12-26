@@ -693,7 +693,7 @@ void Editor::draw_timeline_panel() {
         return;
     }
     timeline_refresh_file();
-    if (u.reload || time_ - u.checkedAt > 0.5) timeline_reload();
+    if (u.reload || files_due(u.checkedAt, u.seen, 0.5)) timeline_reload();
 
     // The preview plays by moving the playhead; nothing runs in the engine (the sounds and music go through the mixer).
     bool endedNow = false;  // the timeline reached its end this frame: the sounds it started finish, the music stops

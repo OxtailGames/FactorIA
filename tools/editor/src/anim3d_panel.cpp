@@ -318,9 +318,8 @@ void Editor::draw_animation_panel_3d() {
             "The game is running. Stop it to edit clips (a clip file is not part of the running scene).");
         return;
     }
-    if (m.is_open() && uiFrame_ - u.lastPoll >= 20 && u.drag == Anim3DUi::Drag::None &&
-        u.sheetDrag == Anim3DUi::SheetDrag::None) {
-        u.lastPoll = uiFrame_;
+    if (m.is_open() && u.drag == Anim3DUi::Drag::None && u.sheetDrag == Anim3DUi::SheetDrag::None &&
+        files_due(u.lastPoll, u.seen, 0.33)) {
         if (m.poll()) u.status = "The file changed on disk and was read again.";
     }
     if (m.is_open() && m.revision() != u.selRevision) {  // keys that are no longer in the clip leave the selection
@@ -352,11 +351,11 @@ void Editor::draw_animation_panel_3d() {
         const Entity me = anim3d_morph_entity();
         if (!me.is_null())
             if (const MeshRenderer* mr = world().get<MeshRenderer>(me)) path = mr->mesh;
-        // The file's time and size are part of the key (looked at twice a second): a reimport, or a file that was not there at
-        // the first look, gives the node again.
+        // The file's time and size are part of the key (looked at after a change, and twice a second while frames are drawn):
+        // a reimport, or a file that was not there at the first look, gives the node again.
         std::int64_t stamp = u.morphMeshStamp;
-        if (path != u.morphMeshPath || uiFrame_ - u.morphMeshLook >= 30) {
-            u.morphMeshLook = uiFrame_;
+        const bool look = files_due(u.morphMeshAt, u.morphMeshSeen, 0.5);
+        if (path != u.morphMeshPath || look) {
             stamp = 0;
             std::error_code ec;
             if (!path.empty()) {
@@ -396,7 +395,7 @@ void Editor::draw_animation_panel_3d() {
     // Playback: the playhead moves with the UI clock (nothing runs in the engine).
     const double dur = double(m.clip()->duration);
     if (u.playing) {
-        keep_animating();
+        keep_previewing();
         u.playhead += double(ImGui::GetIO().DeltaTime) * double(u.speed);
         if (dur <= 0) {
             u.playing = false;

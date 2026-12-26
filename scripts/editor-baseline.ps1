@@ -1,6 +1,6 @@
 # Windows twin of scripts/editor-baseline.sh: measures the editor's window and writes the numbers as JSON (start-up to
 # the first frame, idle processor time over 30 s with an empty scene and with an example game, frames a second,
-# milliseconds a frame, resident memory after a minute, size of the program). See docs/design/TOOLUI_BASELINE.md.
+# milliseconds a frame and why those frames ran, resident memory after a minute, size of the program). See docs/design/TOOLUI_BASELINE.md.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\editor-baseline.ps1 [-Factoria PATH] [-Example NAME] [-Out FILE]
 #
@@ -104,11 +104,23 @@ function Measure-Scene([string]$name, [string]$path) {
         $spent = $state1.frameMsTotal - $state0.frameMsTotal
         $frameMs = $null
         if ($frames) { $frameMs = [Math]::Round($spent / $frames, 2) }
+        # What was counted during the measured time, by who.
+        $more = @{}
+        foreach ($key in "causes", "wakes") {
+            $counted = [ordered]@{}
+            foreach ($p in $state1.$key.PSObject.Properties) {
+                $before = $state0.$key.($p.Name)
+                if ($p.Value -gt $before) { $counted[$p.Name] = $p.Value - $before }
+            }
+            $more[$key] = $counted
+        }
         return [ordered]@{
             name = $name
             cpuPercent = [Math]::Round(($cpu1 - $cpu0) / $seconds * 100, 1)
             framesPerSecond = [Math]::Round($frames / $seconds, 1)
             frameMs = $frameMs
+            causes = $more["causes"]
+            wakes = $more["wakes"]
             residentMB = [Math]::Round($editor.process.WorkingSet64 / 1MB, 1)
             onDemand = $state1.onDemand
             hidden = ($state0.hidden -or $state1.hidden)

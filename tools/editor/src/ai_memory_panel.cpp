@@ -83,12 +83,9 @@ void Editor::draw_ai_memory_window() {
     AiMemoryModel& m = *aiMemory_;
     AiMemoryUi& ui = aiMemoryUi_;
     m.poll_tidy();
-    const double now = ImGui::GetTime();
+    const double now = time_;
     // An agent (or a Tidy of the automatic pass) may have written the file: one stat per second, never a read per frame.
-    if (now - ui.lastCheck > 1.0) {
-        ui.lastCheck = now;
-        if (!m.tidy_running() && m.changed_on_disk()) m.refresh();
-    }
+    if (files_due(ui.lastCheck, ui.seen, 1.0) && !m.tidy_running() && m.changed_on_disk()) m.refresh();
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowSize(fit_work_area(ImVec2(760, 640)), ImGuiCond_FirstUseEver);
@@ -280,6 +277,7 @@ void Editor::draw_ai_memory_window() {
             ImGui::PushID(e.id.c_str());
             const ImVec2 top = ImGui::GetCursorScreenPos();
             const bool highlighted = ui.highlight == e.id && now < ui.highlightUntil;
+            if (highlighted) wake_in(ui.highlightUntil - now, "highlight");
             if (ui.scrollTo == e.id) {
                 ImGui::SetScrollHereY(0.25f);
                 ui.scrollTo.clear();

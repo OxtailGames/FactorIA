@@ -38,6 +38,10 @@ add_custom_target(fa_build_fingerprint
     COMMENT "Build fingerprint" VERBATIM)
 add_dependencies(fa_core fa_build_fingerprint)
 target_include_directories(fa_core PRIVATE ${FA_BUILD_FINGERPRINT_DIR})
+# FSEvents (file_watch_apple.cpp).
+if(FA_PLATFORM STREQUAL "macos")
+    target_link_libraries(fa_core PRIVATE "-framework CoreServices")
+endif()
 if(FA_PLATFORM STREQUAL "android")
     target_link_libraries(fa_core PRIVATE android log)
 endif()

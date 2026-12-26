@@ -78,6 +78,7 @@ struct TableUi {
     TableModel model;
     bool reload = true;         // read the file again (after an edit, an undo, a file change)
     double checkedAt = -100.0;  // Editor time of the last look at the file on disk
+    std::uint64_t seen = 0;
     std::uint64_t version = 0;  // counts the documents read: a new one needs its check and its computed values again
     std::uint64_t valuesVersion = ~std::uint64_t(0);  // the version data.check and data.query were last read for
     std::string loadError;                            // why the file could not be read or parsed ("" when it was)

@@ -292,7 +292,7 @@ void Editor::draw_level_panel() {
             "level.create: make an empty level document at the path (an existing file is never overwritten).");
     // The file may change behind our back (the Console, an AI): look at it a few times a second, also when it did not load (a
     // fixed file then opens by itself).
-    if (!u.openPath.empty() && time_ - u.lastPollAt >= kLevelPollSeconds) level_reload(false);
+    if (!u.openPath.empty() && files_due(u.lastPollAt, u.seen, kLevelPollSeconds)) level_reload(false);
     if (!u.doc) {
         ImGui::TextDisabled("Type the path of a *.level.json, or double click one in the Project panel. New makes an "
                             "empty one.");

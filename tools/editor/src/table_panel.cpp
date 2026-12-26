@@ -21,6 +21,7 @@
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/platform/app.h"
 #include "fa/tooling/project_graph.h"
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
@@ -35,6 +36,7 @@ void TableUsedByHandle::start(const std::string& projectDir, const std::string& 
     state_ = std::make_shared<TableUsedByScan>();
     state_->path = path;
     std::thread([state = state_, dir = projectDir, path] {
+        const AppWakeOnExit wake("table");
         auto graph = build_project_graph(dir, &state->cancel);
         if (graph.ok()) {
             for (const GraphEdge& e : graph_used_by(*graph, path)) {
@@ -313,6 +315,7 @@ bool Editor::table_edit(const std::string& key, const std::string& command, cons
 bool Editor::stop_used_by_scan() {
     TableUi& u = table_;
     u.usedByHoldUntil = time_ + 0.5;
+    wake_in(0.5, "table");
     if (!u.usedBy.running()) return true;
     u.usedByAsked = false;
     return u.usedBy.stop();
@@ -1393,7 +1396,7 @@ void Editor::draw_table_panel() {
         ImGui::End();
         return;
     }
-    if (!u.path.empty() && (u.reload || time_ - u.checkedAt > 0.5)) table_reload(false);
+    if (!u.path.empty() && (u.reload || files_due(u.checkedAt, u.seen, 0.5))) table_reload(false);
     if (u.model.loaded() && u.valuesVersion != u.version) table_read_values();
     table_validate_edit_state();
     // Ctrl+A selects every shown row while the panel has the keyboard and no text is being typed.

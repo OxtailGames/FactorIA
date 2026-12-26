@@ -478,9 +478,13 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         view_camera_rest();
     }
     // A scroll ends when nothing more came for half a second.
-    if (v.unsaved && v.drag == Drag::None && time_ - v.changedAt > 0.5) {
-        view_camera_save();
-        view_camera_rest();
+    if (v.unsaved && v.drag == Drag::None) {
+        if (time_ - v.changedAt > 0.5) {
+            view_camera_save();
+            view_camera_rest();
+        } else {
+            wake_in(0.51 - (time_ - v.changedAt), "camera save");
+        }
     }
     return owns;
 }

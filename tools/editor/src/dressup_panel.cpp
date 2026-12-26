@@ -15,7 +15,8 @@ namespace {
 
 const ImVec4 kBad(1, 0.45f, 0.4f, 1);
 
-constexpr std::uint64_t kViewRefreshFrames = 30;  // the kit file is looked at again about twice a second
+constexpr double kViewRefreshSeconds =
+    0.5;  // the kit file is looked at again in a frame this long after, or on a change
 
 bool ends_with_kit(const std::string& path) {
     constexpr const char* kSuffix = ".kit.json";
@@ -38,19 +39,19 @@ DressupCaller Editor::dressup_caller() {
     };
 }
 
-// The view of `c` (the selected entity's component): made again when the entity or the component changed, and every few frames so a
+// The view of `c` (the selected entity's component): made again when the entity or the component changed, or a file did, so a
 // kit file edited on disk shows its new slots.
 void Editor::dressup_refresh(const std::string& id, const CharacterAppearance& c) {
     DressupUi& d = dressup_;
     const std::string key =
         id + "\n" + c.kit + "\n" + c.items.dump() + "\n" + c.ramps.dump() + "\n" + std::to_string(c.seed);
-    if (d.viewValid && key == d.viewKey && uiFrame_ - d.viewFrame < kViewRefreshFrames) return;
+    const bool look = files_due(d.viewAt, d.viewSeen, kViewRefreshSeconds);
+    if (d.viewValid && key == d.viewKey && !look) return;
     Result<std::shared_ptr<const KitDoc>> kit = Error{"", ""};
     if (!c.kit.empty()) kit = load_kit(c.kit);
     d.view = dressup_view(c, kit);
     d.kit = kit.ok() ? kit.value() : nullptr;
     d.viewKey = key;
-    d.viewFrame = uiFrame_;
     d.viewValid = true;
     d.entity = id;
 }

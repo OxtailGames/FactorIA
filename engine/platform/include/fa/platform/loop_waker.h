@@ -14,7 +14,10 @@ public:
     LoopWaker& operator=(const LoopWaker&) = delete;
 
     // Any thread. True when no wake was pending: only that call signals the loop, the others are folded into it.
-    bool wake();
+    // `owner` (a static string) names who woke it; the name of the first of a folded group is kept.
+    bool wake(const char* owner = "app");
+    // The loop's thread, after take() answered true: who woke it.
+    const char* owner() const;
     // The loop's thread: true when wake() was called since the last take().
     bool take();
     // The loop's thread: returns when a wake is pending, when `inputFd` can be read (Linux, macOS; -1: none), when a
@@ -23,6 +26,7 @@ public:
 
 private:
     std::atomic<bool> pending_{false};
+    std::atomic<const char*> owner_{"app"};
 #if defined(_WIN32)
     void* event_ = nullptr;
 #else

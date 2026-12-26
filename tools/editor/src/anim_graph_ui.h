@@ -174,8 +174,9 @@ private:
     std::filesystem::file_time_type fileTime_{};
     std::uintmax_t fileSize_ = 0;
     bool fileKnown_ = false, fileThere_ = false;
-    std::string entityStamp_;  // the fields of an inline Animator at the last look
-    double nextPoll_ = 0;
+    std::string entityStamp_;   // the fields of an inline Animator at the last look
+    double polledAt_ = -100.0;  // Editor time of the last look for a change from outside
+    std::uint64_t seen_ = 0;
     bool readOnly_ = false;
 
     // checks

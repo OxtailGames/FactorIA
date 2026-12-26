@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include "fa/platform/app.h"
 
 namespace fa::editor {
 
@@ -228,6 +229,7 @@ bool ExportJob::start(ExportOptions options) {
     platform_ = normalize_export_platform(options.platform);
     running_ = true;
     thread_ = std::thread([this, o = std::move(options)] {
+        const AppWakeOnExit wake("export");
         ExportOutcome out = run_export(o);
         {
             std::lock_guard<std::mutex> lock(mu_);

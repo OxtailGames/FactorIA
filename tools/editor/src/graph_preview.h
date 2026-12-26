@@ -155,6 +155,8 @@ public:
     std::uint64_t image_serial() const { return cur_.serial; }  // changes whenever image() does
     int compiles() const { return compiles_; }                  // how many compiles finished (the autotest waits on it)
     bool busy() const { return cur_.state == PreviewState::Waiting || cur_.state == PreviewState::Compiling; }
+    // A newer document waits for its debounce, which is counted in ticks: frames are needed until it starts.
+    bool debouncing() const { return (cur_.pending || (compare_ && saved_.pending)) && !cur_.job && !saved_.job; }
     std::uint64_t shown_revision() const { return cur_.shownRevision; }  // the revision the picture shows
     // The nodes whose generated lines the compiler refused (empty after the next edit, and when the error is not on a
     // node's line).

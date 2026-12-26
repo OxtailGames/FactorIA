@@ -329,6 +329,8 @@ void Editor::graph_pre_frame() {
     GraphUi& u = graph_;
     if (!u.preview || !showGraph_ || !u.model || !u.model->is_open()) return;
     u.preview->tick(engine_ ? engine_->renderer() : nullptr);
+    if (u.preview->debouncing()) wake_in(0.0, "material preview");
+    if (u.preview->animated()) preview_in(1.0 / 30.0);
 }
 
 Vec2 Editor::graph_screen_pos(float graphX, float graphY) const {
@@ -374,8 +376,7 @@ void Editor::draw_graph_panel() {
     }
     u.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
-    if (m.is_open() && !m.gesture_open() && uiFrame_ - u.lastPoll >= 20) {
-        u.lastPoll = uiFrame_;
+    if (m.is_open() && !m.gesture_open() && files_due(u.lastPoll, u.seen, 0.33)) {
         m.poll_external();  // says by itself what it found (status), once per change of the file
     }
     draw_graph_toolbar(m);

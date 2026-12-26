@@ -45,7 +45,7 @@ struct ImageProviderJob {
     std::string doc;  // the document the picture is for: the answer is dropped if another one is open by then
     std::shared_ptr<ImageProviderShared> shared;
     std::thread thread;
-    double startedAt = 0;  // ImGui time, for the elapsed seconds
+    double startedAt = 0;  // the editor's time, for the elapsed seconds
     ImageProviderJob() = default;
     ImageProviderJob(const ImageProviderJob&) = delete;
     ImageProviderJob& operator=(const ImageProviderJob&) = delete;
@@ -145,7 +145,8 @@ struct ImageUi {
     std::string noGenerate, noInpaint;                // why each action is off ("" = a provider is ready)
     int layersBefore = 0;                             // autotest bookkeeping
     std::size_t providerUndo = 0;                     // autotest bookkeeping
-    std::uint64_t providerChecked = ~std::uint64_t(0);
+    double providerAt = -100.0;                       // files_due (a negative time: ask again in the next frame)
+    std::uint64_t providerSeen = 0;
 
     // ---- the light preview (a normal-map layer lighting the picture; nothing is saved)
     bool lit = false;                        // the canvas shows the picture lit by the layer `litLayer`
@@ -192,7 +193,8 @@ struct ImageUi {
           toolbarLimit =
               0;           // last frame's right edge of the toolbar's widest item and of the panel (autotest: it fits)
     bool focused = false;  // the panel's window had the keyboard last frame (Ctrl+S saves the image)
-    std::uint64_t lastPoll = 0;  // uiFrame_ of the last look at the files on disk
+    double lastPoll = -100.0;  // Editor::time_ of the last look at the file on disk
+    std::uint64_t seen = 0;
     double antsPhase = 0;
 };
 
