@@ -1724,7 +1724,7 @@ constexpr const char* kSchemaText =
               "minimum": 0,
               "maximum": 32,
               "default": 8,
-              "description": "The most custom materials (a material with a surface() shader or graph) that reflections and per-pixel GI run where their rays hit, one compute pass each per frame, the nearest to the camera first; the others, and all of them with 0, show their constants there. Only with surfaces \"full\". A value outside 0 to 32 is clamped. Default 8."
+              "description": "The most custom materials (a material with a surface() shader or graph) that reflections and per-pixel GI run where their rays hit, one compute pass each per frame and per set of textures it is used with, the nearest to the camera first; the others, and all of them with 0, show their constants there. Only with surfaces \"full\". A value outside 0 to 32 is clamped. Default 8."
             }
           }
         },

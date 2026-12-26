@@ -27,10 +27,12 @@ static_assert(sizeof(RtCustomUniforms) == 96);
 
 const RtCustomMaterials::Twin& RtCustomMaterials::twin_of(MaterialAsset& material, Assets& assets, Gpu& gpu) {
     Twin& t = twins_[material.path];
-    if (t.generation == material.generation) return t;
-    if (t.program.shader.id) gpu.destroy_shader(t.program.shader);
-    t = Twin{};
-    t.generation = material.generation;
+    if (t.generation == material.generation && !t.pending) return t;
+    if (t.generation != material.generation) {
+        if (t.program.shader.id) gpu.destroy_shader(t.program.shader);
+        t = Twin{};
+        t.generation = material.generation;
+    }
     auto warn = [&](const std::string& why) {
         t.broken = true;
         FA_WARN("render",
@@ -38,15 +40,17 @@ const RtCustomMaterials::Twin& RtCustomMaterials::twin_of(MaterialAsset& materia
                 "show it with its constants. {}",
                 material.path, why);
     };
-    const Result<Json> read = assets.rt_material_twin(material.path);
-    if (!read.ok()) {
+    const std::optional<Result<Json>> read = assets.rt_material_twin(material.path, material.generation);
+    t.pending = !read;
+    if (!read) return t;  // still compiling: the hits keep the constants until a later frame
+    if (!read->ok()) {
         // A compile error's text already ends with its hint.
-        const std::string& hint = read.error().hint;
-        const bool said = hint.empty() || read.error().message.find(hint) != std::string::npos;
-        warn(read.error().message + (said ? "" : " Hint: " + hint));
+        const Error& error = read->error();
+        const bool said = error.hint.empty() || error.message.find(error.hint) != std::string::npos;
+        warn(error.message + (said ? "" : " Hint: " + error.hint));
         return t;
     }
-    const Json& twin = *read;
+    const Json& twin = **read;
     const auto version = twin.find("rtSurface");
     if (version != twin.end() && *version == 0) {  // no surface(), or an export that could not compile it
         const auto reason = twin.find("reason");
@@ -102,14 +106,19 @@ void RtCustomMaterials::plan(std::vector<RtCustomUse>& uses, std::vector<float>&
         g.dist = std::min(g.dist, use.dist);
         g.uses.push_back(u);
     }
-    // The nearest first; ties by path, then by order.
+    // The nearest first, with the margin of those that had a pass; ties by path, then by order.
     std::vector<std::size_t> order(groups.size());
-    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::vector<float> rank(groups.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+        const Group& g = groups[i];
+        const float dist = g.dist == g.dist ? g.dist : 0.0f;
+        rank[i] = rt_custom_rank(dist, had_.count({g.material, g.textures}) > 0);
+    }
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        const float da = groups[a].dist == groups[a].dist ? groups[a].dist : 0.0f;
-        const float db = groups[b].dist == groups[b].dist ? groups[b].dist : 0.0f;
-        return std::tie(da, groups[a].material->path) < std::tie(db, groups[b].material->path);
+        return std::tie(rank[a], groups[a].material->path) < std::tie(rank[b], groups[b].material->path);
     });
+    had_.clear();
     std::unordered_map<std::size_t, std::uint32_t> rowsOf;  // by the hash of the overrides, within one group
     for (const std::size_t i : order) {
         const Group& g = groups[i];
@@ -127,6 +136,7 @@ void RtCustomMaterials::plan(std::vector<RtCustomUse>& uses, std::vector<float>&
         }
         const int slot = int(slots_.size());
         slots_.push_back({&m, &twin, g.textures});
+        had_.insert({&m, g.textures});
         rowsOf.clear();
         const std::size_t params = std::min<std::size_t>(m.params.size(), kMaxMaterialParams);
         for (const std::size_t u : g.uses) {
@@ -153,9 +163,10 @@ void RtCustomMaterials::plan(std::vector<RtCustomUse>& uses, std::vector<float>&
     if (dropped_ > 0 && !warnedLimit_) {
         warnedLimit_ = true;
         FA_WARN("render",
-                "Ray tracing: render.rayTracing.maxCustomMaterials is {}, so {} more custom material(s) in the scene "
-                "show their constants in reflections and per-pixel GI (the farthest from the main camera). Hint: raise "
-                "it, or set it to 0 to run none.",
+                "Ray tracing: render.rayTracing.maxCustomMaterials is {}, so {} more pass(es) the scene's custom "
+                "materials need are left out and show the constants in reflections and per-pixel GI (the farthest from "
+                "the main camera; a material used with other textures is a pass of its own). Hint: raise it, or set it "
+                "to 0 to run none.",
                 maxPasses, dropped_);
     }
 }
@@ -171,6 +182,7 @@ gpu::View RtCustomMaterials::hits(Gpu& gpu, std::uint64_t bytes) {
     gpu::BufferDesc bd{};
     bd.size = std::size_t(bytes);
     bd.usage.storageBuffer = true;
+    bd.usage.indirect = true;  // the group counts the kernel writes
     bd.usage.copyDst = true;  // no initial data: the kernel writes it before anything reads it
     bd.label = "rt custom material hits";
     hits_ = device.make_buffer(bd);
@@ -186,6 +198,14 @@ gpu::View RtCustomMaterials::hits(Gpu& gpu, std::uint64_t bytes) {
         if (hits_.id) device.destroy_buffer(hits_);
         hitsView_ = {};
         hits_ = {};
+        if (!warnedHits_) {
+            warnedHits_ = true;
+            FA_WARN("render",
+                    "Ray tracing: the {} MB hit buffer of the custom materials could not be reserved (out of graphics "
+                    "memory), so reflections and per-pixel GI show their constants. Hint: lower the render resolution, "
+                    "or set render.rayTracing.maxCustomMaterials to 0.",
+                    (bytes + (1u << 20) - 1) >> 20);
+        }
         return {};
     }
     hitsBytes_ = bytes;
@@ -193,9 +213,8 @@ gpu::View RtCustomMaterials::hits(Gpu& gpu, std::uint64_t bytes) {
 }
 
 int RtCustomMaterials::dispatch(Gpu& gpu, gpu::CommandList& list, gpu::View hits, gpu::View rows,
-                                std::uint32_t capacity, const std::string& name) const {
+                                std::uint32_t capacity, const std::string& name, const Vec3& camera) const {
     int recorded = 0;
-    const std::uint32_t groups = (capacity + kRtCustomGroupSize - 1) / kRtCustomGroupSize;
     for (std::size_t s = 0; s < slots_.size(); ++s) {
         const Slot& slot = slots_[s];
         const MaterialProgram& prog = slot.twin->program;
@@ -217,7 +236,9 @@ int RtCustomMaterials::dispatch(Gpu& gpu, gpu::CommandList& list, gpu::View hits
             u.weather[c] = frame_.weather[c];
             u.weather2[c] = frame_.weather2[c];
         }
-        for (int c = 0; c < 3; ++c) u.camera[c] = frame_.camera[c];
+        u.camera[0] = camera.x;
+        u.camera[1] = camera.y;
+        u.camera[2] = camera.z;
         u.retro[2] = frame_.linear ? 1.0f : 0.0f;
         u.info[0] = std::int32_t(s + 1);
         u.info[1] = std::int32_t(capacity);
@@ -225,8 +246,8 @@ int RtCustomMaterials::dispatch(Gpu& gpu, gpu::CommandList& list, gpu::View hits
         list.set_pipeline(pip);
         list.set_bindings(b);
         if (prog.has_ub(0)) list.set_uniforms(0, gpu::Range{&u, sizeof u});
-        list.dispatch(int(std::min(groups, kRtCustomGroupsPerRow)),
-                      int((groups + kRtCustomGroupsPerRow - 1) / kRtCustomGroupsPerRow), 1);
+        // The groups the kernel counted for this pass: none where no ray met its material.
+        list.dispatch_indirect(hits_, std::size_t(rt_custom_args_offset(capacity, std::uint32_t(s + 1))));
         list.end_pass();
         ++recorded;
     }
@@ -238,8 +259,9 @@ void RtCustomMaterials::release(Gpu& gpu) {
         if (t.program.shader.id) gpu.destroy_shader(t.program.shader);
     twins_.clear();
     slots_.clear();
+    had_.clear();
     dropped_ = failed_ = 0;
-    warnedLimit_ = false;
+    warnedLimit_ = warnedHits_ = false;
     if (hitsView_.id) gpu.device().destroy_view(hitsView_);
     if (hits_.id) gpu.device().destroy_buffer(hits_);
     hitsView_ = {};

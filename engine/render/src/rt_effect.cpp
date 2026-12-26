@@ -509,12 +509,13 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     const gpu::Shader shader = kn->shader;
     const gpu::Shader customShader = custom ? custom->shader : gpu::Shader{};
     RtCustomMaterials* materials = req.custom;
+    const Vec3 cameraPos = req.camera->position;  // the view's own: a second view has another
     RtEffectImage* out = &img;
     Gpu* gpuPtr = &gpu;
     pass.execute = [this, gpuPtr, scene, drawCalls, shader, out, prepass, albedo, material, aux, srcImage, auxImage,
                     usesRecords, usesGbuffer, usesHit, usesTlas, usesAux, usesLocal, usesLights, usesAtlas,
                     usesSurfaces, usesSceneLight, sceneLight, needsSampler, params, hit, local, lights, giTail,
-                    atlasView, prepare, key, customShader, materials, name = pass.name](const PassContext& c) {
+                    atlasView, prepare, key, customShader, materials, cameraPos, name = pass.name](const PassContext& c) {
         out->ran = false;
         gpu::CommandList* list = c.commands();
         if (!list) return;
@@ -599,10 +600,9 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         if (customShader.id) {
             customRows = scene->custom_rows_view();
             if (customRows.id)
-                customHits = materials->hits(*gpuPtr, std::uint64_t(width) * bandRows *
-                                                          (1 + std::uint64_t(kRtCustomRecordWords)) * 4);
+                customHits = materials->hits(*gpuPtr, rt_custom_hit_bytes(std::uint64_t(width) * bandRows));
         }
-        const bool runsCustom = customHits.id != 0;
+        const bool runsCustom = customHits.id != 0 && gpuPtr->device().features().dispatchIndirect;
         const gpu::Pipeline pip = gpuPtr->compute_pipeline(runsCustom ? customShader : shader);
         if (gpuPtr->device().state(pip) != gpu::ResourceState::Valid) {
             note_failure(key, "the graphics driver refused the compute pipeline of the kernel " + name);
@@ -618,6 +618,8 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
                 return;
             }
         }
+        // One dispatch of the kernel over `rows` rows of the image; in the custom materials' phases 2 (one group) and 1
+        // (indirect, over the list) `band` says which.
         const auto run_kernel = [&](const RtCustomBand* band, int rows) {
             list->begin_compute_pass(name.c_str());
             list->set_pipeline(pip);
@@ -635,22 +637,31 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             if (usesSceneLight)
                 list->set_uniforms(RtEffectBindings::kUniformSceneLight, gpu::Range{&lit.params, sizeof lit.params});
             if (band) list->set_uniforms(RtEffectBindings::kUniformLights, gpu::Range{band, sizeof *band});
-            list->dispatch((out->width + 7) / 8, (rows + 7) / 8, 1);
+            if (band && band->phase == 1)
+                list->dispatch_indirect(materials->hit_buffer(),
+                                        std::size_t(rt_custom_args_offset(band->capacity, 0)));
+            else if (band && band->phase == 2)
+                list->dispatch(1, 1, 1);
+            else
+                list->dispatch((out->width + 7) / 8, (rows + 7) / 8, 1);
             list->end_pass();
             if (drawCalls) ++*drawCalls;
         };
         if (!runsCustom) {
             run_kernel(nullptr, out->height);
         } else {
-            // Band by band (rt_custom.hlsli, "The phases"): trace and record, the material passes, light the records.
+            // Band by band (rt_custom.hlsli, "The phases"): empty the list, trace and record, the material passes, light
+            // the records. Where no ray met a custom material the last two run no thread group.
             b.views[RtEffectBindings::kViewCustomHits] = customHits;
             b.views[RtEffectBindings::kViewCustomRows] = customRows;
             for (std::uint32_t row = 0; row < height; row += bandRows) {
-                RtCustomBand band{row, std::min(bandRows, height - row), 0, 0};
+                RtCustomBand band{row, std::min(bandRows, height - row), 2, 0};
                 band.capacity = width * band.rowCount;
                 run_kernel(&band, int(band.rowCount));
-                const int passes =
-                    materials->dispatch(*gpuPtr, *list, customHits, customRows, band.capacity, name + "-materials");
+                band.phase = 0;
+                run_kernel(&band, int(band.rowCount));
+                const int passes = materials->dispatch(*gpuPtr, *list, customHits, customRows, band.capacity,
+                                                       name + "-materials", cameraPos);
                 if (drawCalls) *drawCalls += passes;
                 band.phase = 1;
                 run_kernel(&band, int(band.rowCount));

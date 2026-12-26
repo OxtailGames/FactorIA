@@ -2294,9 +2294,6 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             frame.weather[c] = fr.weather[c];
             frame.weather2[c] = fr.weather2[c];
         }
-        frame.camera[0] = fr.cam.position.x;
-        frame.camera[1] = fr.cam.position.y;
-        frame.camera[2] = fr.cam.position.z;
         frame.linear = fr.linear;
         rtCustom.set_frame(frame);
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);

@@ -73,15 +73,19 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
                        uint2 id [[thread_position_in_grid]]) {
     FA_RT_RES_DECL
 #ifdef FA_RT_CUSTOM
-    // One band of rows at a time: the record and the pass's id of this pixel (rt_custom.hlsli, "The phases").
-    const uint slotAt = id.y * uint(params.image.x) + id.x;
-    const uint recordAt = band.capacity + slotAt * kRtCustomRecordWords;
+    // One band of rows at a time (rt_custom.hlsli, "The phases"). The resolve takes its pixel from the list of hits.
+    if (band.phase == 2u) {
+        if (id.x == 0u && id.y == 0u) rt_custom_reset(customHits, band.capacity);
+        return;
+    }
     const bool resolve = band.phase == 1u;
+    if (resolve && !rt_custom_listed(customHits, band.capacity, uint(params.image.x), id)) return;
+    const uint slotAt = id.y * uint(params.image.x) + id.x;  // the record and the pass's id of this pixel
+    const uint recordAt = band.capacity + slotAt * kRtCustomRecordWords;
     id.y += band.rowStart;
 #endif
     if (id.x >= uint(params.image.x) || id.y >= uint(params.image.y)) return;
 #ifdef FA_RT_CUSTOM
-    if (resolve && customHits[slotAt] == 0u) return;
     if (!resolve) customHits[slotAt] = 0u;
 #endif
     const float4 pre = prepass.read(id);
@@ -200,6 +204,7 @@ kernel void rt_reflect(instance_acceleration_structure tlas [[buffer(0)]],
         px.k = keptCount;
         rt_custom_store(customHits, recordAt, res, origin, cone, kept, uint(customRows[kept.record].y), px);
         customHits[slotAt] = rt_custom_slot(customRows, kept.record);
+        rt_custom_append(customHits, band.capacity, slotAt, customHits[slotAt]);
         return;
     }
 #endif

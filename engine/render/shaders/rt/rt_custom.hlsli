@@ -8,14 +8,16 @@
 //   binding 23  g_customHits  RWStructuredBuffer<uint>: ids, records u1    (Metal: buffer(15))
 //   binding 24  g_customRows  StructuredBuffer<float4>               t14   (Metal: buffer(16))
 //
-// The phases, one band of image rows at a time:
+// The phases, one band of image rows at a time, the passes and phase 1 dispatched indirectly (no hit: no groups):
+//   2  one group empties the list.
 //   0  the kernel traces as ever. A ray that meets an instance with a pass is not lit: of those of a pixel one is kept (each
 //      with the same chance) and recorded with the sum of the others, and the pixel's id is that pass's slot + 1.
 //   -  one dispatch per pass runs the material's surface() on the records with its id and writes what it says over them.
-//   1  the same kernel lights the recorded hit, weighs it by the rays it stands for and writes the pixel. Where surface()
+//   1  the same kernel, over the list of the pixels with a hit alone, lights the recorded hit, weighs it by the rays it stands for and writes the pixel. Where surface()
 //      discarded it the ray goes on from there, and what it meets then is lit as it is.
 //
-// g_customHits: `capacity` ids (0: nothing recorded), then `capacity` records of 26 words.
+// g_customHits: `capacity` ids (0: nothing recorded), `capacity` records of 26 words, `capacity` words of the list of
+// pixels with a hit and the arguments of the indirect dispatches (rt_custom_args_at).
 //   0-2 position, 3-4 uv, 5 vertex normal, 6 tangent, 7 direction to the viewer, 8 geometric normal, 9 shading normal (all
 //   octahedral, snorm 2x16), 10 vertex colour (unorm 4x8), 11 albedo.rg, 12 albedo.b and alpha (half), 13 metallic,
 //   roughness, occlusion (unorm 4x8), 14 emission.rg, 15 emission.b (half), 16 the mip level of a 1 x 1 texel texture,
@@ -40,6 +42,7 @@ struct RtCustomBand {
 [[vk::binding(24, 0)]] StructuredBuffer<float4> g_customRows : register(t14);
 
 static const uint kRtCustomRecordWords = 26u;
+static const uint kRtCustomMaxSlots = 32u;
 // Bits of word 19 above the record's index (the low 24).
 static const uint kRtCustomFront = 1u << 24;
 static const uint kRtCustomUnlit = 1u << 25;
@@ -49,6 +52,39 @@ static const uint kRtCustomFaceFront = 1u << 28;
 
 // The pass of the material of instance record `record` (0: none, its hits are lit as they are).
 uint rt_custom_slot(uint record) { return uint(g_customRows[NonUniformResourceIndex(record)].x); }
+
+// The hit buffer's parts, in words (rt_custom.h): `capacity` ids, the records, the list of the pixels with a hit, then
+// four words for the resolve (index 0) and for each pass (its slot + 1): thread groups x, y, z, and in the first the
+// pixels in the list.
+uint rt_custom_list_at(uint capacity) { return capacity * (1u + kRtCustomRecordWords); }
+uint rt_custom_args_at(uint capacity) { return capacity * (2u + kRtCustomRecordWords); }
+// Phase 2: the list is empty, and every dispatch over it runs no groups until a pixel joins.
+void rt_custom_reset(uint capacity) {
+    const uint args = rt_custom_args_at(capacity);
+    for (uint s = 0u; s <= kRtCustomMaxSlots; ++s) {
+        g_customHits[args + s * 4u] = 0u;
+        g_customHits[args + s * 4u + 1u] = 1u;
+        g_customHits[args + s * 4u + 2u] = 1u;
+        g_customHits[args + s * 4u + 3u] = 0u;
+    }
+}
+// Adds pixel `slotAt` to the list, with groups of 64 for the resolve and for pass `slot` to reach it.
+void rt_custom_append(uint capacity, uint slotAt, uint slot) {
+    const uint args = rt_custom_args_at(capacity);
+    uint at = 0u;
+    InterlockedAdd(g_customHits[args + 3u], 1u, at);
+    g_customHits[rt_custom_list_at(capacity) + at] = slotAt;
+    InterlockedMax(g_customHits[args], at / 64u + 1u);
+    InterlockedMax(g_customHits[args + slot * 4u], at / 64u + 1u);
+}
+// Phase 1: the pixel of the band (`width` wide) that thread `id` lights, of 8 x 8 groups in one row. False past the list.
+bool rt_custom_listed(uint capacity, uint width, inout uint2 id) {
+    const uint at = (id.x >> 3u) * 64u + id.y * 8u + (id.x & 7u);
+    if (at >= g_customHits[rt_custom_args_at(capacity) + 3u]) return false;
+    const uint slotAt = g_customHits[rt_custom_list_at(capacity) + at];
+    id = uint2(slotAt % width, slotAt / width);
+    return true;
+}
 uint rt_custom_row(uint record) { return uint(g_customRows[NonUniformResourceIndex(record)].y); }
 
 // The packings of GLSL (packSnorm2x16, packUnorm4x8, packHalf2x16), which the material's pass reads and writes.

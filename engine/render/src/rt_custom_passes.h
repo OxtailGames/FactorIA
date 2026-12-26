@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,7 +22,6 @@ struct RtCustomFrame {
     float time = 0.0f;
     float weather[4]{};
     float weather2[4]{};
-    float camera[3]{};
     bool linear = false;
 };
 
@@ -38,8 +38,11 @@ public:
     // The storage view of the hit buffer, made or grown to `bytes`; invalid when the device could not make it.
     gpu::View hits(Gpu& gpu, std::uint64_t bytes);
     // One compute pass per material over the `capacity` records of the band in `hits`. Returns the passes recorded.
+    // `camera`: the position of the view that traced (fa_camera_pos of the materials).
     int dispatch(Gpu& gpu, gpu::CommandList& list, gpu::View hits, gpu::View rows, std::uint32_t capacity,
-                 const std::string& name) const;
+                 const std::string& name, const Vec3& camera) const;
+    // The buffer behind hits(): also the arguments of the indirect dispatches.
+    gpu::Buffer hit_buffer() const { return hits_; }
     void release(Gpu& gpu);
     bool empty() const { return !hits_.id && twins_.empty(); }
 
@@ -49,6 +52,7 @@ private:
         int generation = -1;
         bool ok = false;
         bool broken = false;  // it has a surface() that cannot run here
+        bool pending = false;  // its compile is still running
         MaterialProgram program{};
     };
     struct Slot {
@@ -61,9 +65,12 @@ private:
     RtCustomFrame frame_{};
     std::map<std::string, Twin> twins_;  // by material path
     std::vector<Slot> slots_;
+    // What had a pass in the last plan (rt_custom_rank). Only compared, never read through.
+    std::set<std::pair<const MaterialAsset*, std::vector<TextureAsset*>>> had_;
     TextureAsset* white_ = nullptr;  // for a texture that has no image
     int dropped_ = 0, failed_ = 0;
     bool warnedLimit_ = false;
+    bool warnedHits_ = false;
     gpu::Buffer hits_{};
     gpu::View hitsView_{};
     std::uint64_t hitsBytes_ = 0;

@@ -154,21 +154,27 @@ invalid handles.
 ## Custom materials at a hit
 
 Inline ray queries run no shader per hit, and a material's `surface()` is compiled by sokol-shdc, not with the kernels. So the hit is
-written down, shaded by the material in a compute pass of its own and lit afterwards. The contract (bindings, phases, the 26-word record)
-is at the top of `rt_custom.hlsli`; what `surface()` may use is in docs/SHADERS.md ("`surface()` at a ray hit").
+written down, shaded by the material in a compute pass of its own and lit afterwards. The contract (bindings, phases, the buffer) is at
+the top of `rt_custom.hlsli`; what `surface()` may use is in docs/SHADERS.md ("`surface()` at a ray hit").
 
 - **Kernels.** `rt_reflect` and `rt_gi_pixel` have a `_custom` twin of their `_full` kernel (`FA_RT_CUSTOM`). Phase 0 traces; a ray that
   meets an instance with a pass is not lit: per pixel one of those hits is kept (each with the same chance) with the sum of the others,
-  and the pixel's id is that pass's slot + 1. One dispatch per pass runs `surface()` on the records with its id and writes the surface
-  over them. Phase 1 lights the record, weighs it by the rays it stands for and writes the pixel; where `surface()` discarded, the ray
-  goes on and what it meets then is lit as it is. The image is done a band of rows at a time, so the hit buffer holds at most
+  the pixel's id is that pass's slot + 1, and the pixel joins a list. One dispatch per pass walks the list, runs `surface()` on the
+  records with its id and writes the surface over them. Phase 1 walks the list too: it lights the record, weighs it by the rays it
+  stands for and writes the pixel; where `surface()` discarded, the ray goes on and what it meets then is lit as it is.
+- **Indirect.** The kernel counts, in the hit buffer itself, the thread groups of each pass and of phase 1, and both are dispatched
+  from those words (`CommandList::dispatch_indirect`): a pass whose material no ray met, and phase 1 with no pixel listed, run no thread
+  group. A one-group phase (2) empties the list first. The image is done a band of rows at a time, so the hit buffer holds at most
   `kRtCustomBandBytes` (32 MiB).
 - **Planning** (`RtCustomMaterials::plan`, `rt_custom_passes.cpp`, once per collected scene): the instances of mesh materials (not `full`
   ones) are grouped by material and texture set; the groups, nearest to the camera first, then by path, get slots up to
-  `render.rayTracing.maxCustomMaterials`. Each instance's parameter values go to the rows buffer: one header row per record
+  `render.rayTracing.maxCustomMaterials` (so the limit counts passes: a material used with two texture sets takes two, because a
+  generated compute shader binds its textures one by one). A group that had a pass keeps it unless a newcomer is clearly nearer
+  (`rt_custom_rank`). Each instance's parameter values go to the rows buffer: one header row per record
   `{slot + 1, first row}`, then the material's param rows and, with `instanceParams`, its instance rows.
 - **The compute shader** (`shaders_generate_rt.cpp`): the twin `<material>.<dialect>.rt`, built from the same snippet as the mesh shader,
-  compiled when a pass first needs it (kept until the material reloads) and shipped by an export of a project with `rayTracing` on. A
+  compiled when a pass first needs it (kept until the material reloads; in a window on a job, the hits showing the constants until it is
+  ready, `Renderer::set_shader_compile_wait`) and shipped by an export of a project with `rayTracing` on. A
   snippet that cannot compile as one gets a single warning with its file and line, and the material keeps its constants.
 - **Cost.** Without `rayTracing` there is no buffer, pass or shader, and the export ships no `.rt` twin. With no custom material in the
   scene the `_full` kernel runs as before. With one, each effect runs twice (trace, light) plus one dispatch per material

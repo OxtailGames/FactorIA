@@ -106,6 +106,10 @@ public:
     virtual void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) = 0;
     // Runs the compute pipeline on x * y * z thread groups.
     virtual void dispatch(int x, int y, int z) = 0;
+    // The same with the three group counts (uint32 each) read by the GPU when the dispatch runs, at `offset` bytes
+    // (a multiple of 4) of `args`, a buffer made with BufferUsage::indirect that an earlier pass may have written; a
+    // count of 0 runs nothing. Features::dispatchIndirect; a backend without it records nothing.
+    virtual void dispatch_indirect(Buffer args, std::size_t offset) = 0;
     // The sampled views the next dispatches read through the texture table (Device::texture_table_index), in a compute
     // pass after set_pipeline of a ShaderDesc::usesTextureTable pipeline: D3D12 and Vulkan put them in a readable state,
     // Metal binds the table and makes them resident. Call it even with no views. The default does nothing.

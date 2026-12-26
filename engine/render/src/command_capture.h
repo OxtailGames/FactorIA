@@ -40,6 +40,7 @@ public:
     void draw(int base, int count, int instances = 1) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
+    void dispatch_indirect(gpu::Buffer args, std::size_t offset) override;
     void use_texture_table(std::span<const gpu::View> views) override;
     void write_buffer(const gpu::BufferWrite& write) override;
     void write_image(const gpu::ImageWrite& write) override;
@@ -81,6 +82,7 @@ private:
         Draw,
         DrawEx,
         Dispatch,
+        DispatchIndirect,
         WriteBuffer,
         WriteImage,
         CopyBufferToBuffer,

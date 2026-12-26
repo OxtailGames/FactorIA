@@ -41,7 +41,7 @@ default) writes nothing to `factoria.json`.
 | `raysPerPixel` | whole number, 1 to 16 | `1` | Rays of each effect per pixel and frame; the denoiser makes up the rest. A value outside the range is **clamped**, not an error. |
 | `lightRays` | whole number, 1 to 4 | `1` | Shadow rays at every hit towards the point, spot and area lights (`surfaces` `full`; [RAY_TRACING_HITS.md](RAY_TRACING_HITS.md)). More = less noise where many lights overlap, more cost. Clamped. |
 | `maxInstances` | whole number, 1 to 1048576 | `65536` | The most instances the top-level acceleration structure holds; when a scene has more, the nearest to the camera come first. Clamped like `raysPerPixel`. |
-| `maxCustomMaterials` | whole number, 0 to 32 | `8` | Custom materials whose `surface()` runs where reflections and per-pixel GI hit ([SHADERS.md](SHADERS.md)); the rest show their constants. Clamped. |
+| `maxCustomMaterials` | whole number, 0 to 32 | `8` | Passes of custom materials whose `surface()` runs where reflections and per-pixel GI hit ([SHADERS.md](SHADERS.md)): one per material and set of textures; the rest show their constants. Clamped. |
 
 Rays are asked for only when `enabled` is true **and** at least one effect is on (`shadows` other than `off`, `ao`, `reflections`,
 `translucency`, or `gi` other than `off`). The master switch alone, or an effect with the switch off, asks for nothing.

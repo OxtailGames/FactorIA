@@ -1593,6 +1593,7 @@ void VulkanDevice::init_caps() {
     f.originTopLeft = true;
     f.imageClampToBorder = true;
     f.compute = true;
+    f.dispatchIndirect = true;
     f.msaaTextureBindings = true;
     f.separateBufferTypes = false;
     f.drawBaseVertex = true;

@@ -33,6 +33,7 @@ enum class CommandKind : std::uint8_t {
     SetFullRate,  // set_full_rate: args 1 (every pixel) or 0 (the rate image again)
     Draw,
     Dispatch,
+    DispatchIndirect,
     WriteBuffer,
     WriteImage,
     CopyBufferToBuffer,
@@ -96,6 +97,7 @@ public:
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
+    void dispatch_indirect(Buffer args, std::size_t offset) override;
     void write_buffer(const BufferWrite& write) override;
     void write_image(const ImageWrite& write) override;
     void copy_buffer_to_buffer(const BufferCopy& copy) override;

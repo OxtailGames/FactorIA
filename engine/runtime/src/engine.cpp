@@ -2070,6 +2070,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_path_tracer(I.pathTracer);     // the same
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
             I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
+            I.renderer->set_shader_compile_wait(!I.windowed);  // no frame of a window, the editor's neither, waits for one
             // The low-latency setting: a window the game draws into only (the editor's own loop and a headless run have no display to pace).
             if (I.windowed && !config.editorMode) I.renderer->set_latency(I.latency);
             if (I.windowed && !config.editorMode) I.renderer->set_frame_generation(I.frameGeneration);

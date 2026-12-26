@@ -1135,6 +1135,9 @@ void Renderer::set_shader_compiler(ShaderCompiler compiler) {
 std::string Renderer::shader_dialect() const {
     return initialized() ? backend_dialect(impl_->gpu.device().info()) : std::string();
 }
+void Renderer::set_shader_compile_wait(bool wait) {
+    if (impl_ && impl_->assets) impl_->assets->set_shader_compile_wait(wait);
+}
 void Renderer::set_geometry_cache_wait(bool wait) {
     if (impl_ && impl_->assets) impl_->assets->set_geometry_cache_wait(wait);
 }

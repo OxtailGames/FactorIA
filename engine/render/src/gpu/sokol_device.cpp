@@ -958,6 +958,9 @@ Features from_sg(const sg_features& f) {
     o.copyBufferToImageRelaxedBufferType = f.copy_buffer_to_image_relaxed_buffer_type;
     o.copyBufferToImageRelaxedBytesPerRow = f.copy_buffer_to_image_relaxed_bytes_per_row;
     o.glTextureViews = f.gl_texture_views;
+#if defined(SOKOL_METAL)
+    o.dispatchIndirect = true;
+#endif
     return o;
 }
 
@@ -1205,6 +1208,7 @@ void SokolCommandList::set_pipeline(Pipeline pipeline) {
     accelSlots_ = it == device_.pipelineAccel_.end() ? nullptr : &it->second;
     tableWanted_ = device_.tablePipelines_.count(pipeline.id) != 0;
     tableBound_ = false;
+    pipelineId_ = pipeline.id;
 #endif
 }
 
@@ -1288,6 +1292,19 @@ void SokolCommandList::dispatch(int x, int y, int z) {
     }
 #endif
     sg_dispatch(x, y, z);
+}
+
+void SokolCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
+    device_.check_thread("CommandList::dispatch_indirect");
+#if defined(SOKOL_METAL)
+    if (accelSkip_ || (tableWanted_ && !tableBound_)) return;  // as dispatch(), which says why
+    // sokol_gfx has no indirect dispatch: encoded on its open compute encoder, after its pipeline and bindings.
+    const auto it = device_.pipelineGroups_.find(pipelineId_);
+    if (it != device_.pipelineGroups_.end()) metal_dispatch_indirect(args, offset, it->second.data());
+#else
+    (void)args;
+    (void)offset;
+#endif
 }
 
 void SokolCommandList::use_texture_table(std::span<const View> views) {
@@ -1864,6 +1881,9 @@ Shader SokolDevice::make_shader(const ShaderDesc& desc) {
     const sg_shader_desc d = to_sg(desc);
     const Shader shader = from_sg(sg_make_shader(&d));
 #if defined(SOKOL_METAL)
+    if (desc.mtlThreadsPerThreadgroup[0] > 0)
+        shaderGroups_[shader.id] = {desc.mtlThreadsPerThreadgroup[0], desc.mtlThreadsPerThreadgroup[1],
+                                    desc.mtlThreadsPerThreadgroup[2]};
     if (desc.usesTextureTable && sg_query_shader_state(to_sg(shader)) == SG_RESOURCESTATE_VALID)
         tableShaders_.insert(shader.id);
     if (desc.usesRayQuery && sg_query_shader_state(to_sg(shader)) == SG_RESOURCESTATE_VALID) {
@@ -1880,6 +1900,8 @@ Pipeline SokolDevice::make_pipeline(const PipelineDesc& desc) {
     const Pipeline pipeline = from_sg(sg_make_pipeline(&d));
 #if defined(SOKOL_METAL)
     if (desc.compute) {
+        const auto groups = shaderGroups_.find(desc.shader.id);
+        if (groups != shaderGroups_.end()) pipelineGroups_[pipeline.id] = groups->second;
         auto it = shaderAccel_.find(desc.shader.id);
         if (it != shaderAccel_.end() && sg_query_pipeline_state(to_sg(pipeline)) == SG_RESOURCESTATE_VALID)
             pipelineAccel_[pipeline.id] = it->second;
@@ -1920,6 +1942,7 @@ void SokolDevice::destroy_shader(Shader shader) {
     check_thread("Device::destroy_shader");
 #if defined(SOKOL_METAL)
     shaderAccel_.erase(shader.id);
+    shaderGroups_.erase(shader.id);
     tableShaders_.erase(shader.id);
 #endif
     sg_destroy_shader(to_sg(shader));
@@ -1934,6 +1957,7 @@ void SokolDevice::destroy_pipeline(Pipeline pipeline) {
         pipelineAccel_.erase(it);
     }
     tablePipelines_.erase(pipeline.id);
+    pipelineGroups_.erase(pipeline.id);
 #endif
     sg_destroy_pipeline(to_sg(pipeline));
 }

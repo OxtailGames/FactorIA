@@ -1157,6 +1157,7 @@ void Assets::clear() {
     spriteCutMemo_.clear();
     for (auto& [k, v] : videoTextures_) destroy_texture(*v.tex);
     videoTextures_.clear();
+    rtTwinJobs_.clear();  // a job still running keeps what it writes
     for (auto& [k, t] : textures_) destroy_texture(*t);
     textures_.clear();
     for (auto& [k, t] : dataTextures_) destroy_texture(*t);  // a borrower destroys nothing

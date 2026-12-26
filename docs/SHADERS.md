@@ -512,7 +512,9 @@ pass stop the bake with an error that names them.
 With ray traced reflections or per-pixel GI ([RAY_TRACING.md](RAY_TRACING.md)) and `surfaces: "full"`, the same `surface()` (hand-written
 or from a graph) runs where the rays hit, so the material looks in a mirror like on screen. It runs in a compute shader there, one per
 material, built by itself from your snippet; `render.rayTracing.maxCustomMaterials` (default 8, the nearest to the camera first) says how
-many materials of a scene may have one. Only `mesh` materials: a `full` shader and a material with buffers keep their constants.
+many of them a scene may run. A material that entities use with other textures (overrides) takes one for each set of textures. In a game
+or editor window they compile in the background, and hits show the constants until then. Only `mesh` materials: a `full` shader and a
+material with buffers keep their constants.
 
 | what | at a hit |
 |---|---|

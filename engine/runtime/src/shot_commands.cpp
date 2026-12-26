@@ -1723,7 +1723,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                "raysPerPixel":{"type":"integer","description":"Rays of each effect per pixel and frame, clamped to 1..16. Default 1."},
                "maxInstances":{"type":"integer","description":"The most instances the top-level structure holds, clamped to 1..1048576. Default 65536."},
                "lightRays":{"type":"integer","description":"Shadow rays each hit casts towards the point, spot, area and extra directional lights (the sun has its own), clamped to 1..4; surfaces full only. Default 1."},
-               "maxCustomMaterials":{"type":"integer","description":"The most custom materials whose surface() reflections and per-pixel GI run where their rays hit (a compute pass each per frame, nearest first), clamped to 0..32; the rest show their constants. Surfaces full only. Default 8."}}})"),
+               "maxCustomMaterials":{"type":"integer","description":"The most custom materials whose surface() reflections and per-pixel GI run where their rays hit (a compute pass each per frame, one per material and set of textures, nearest first), clamped to 0..32; the rest show their constants. Surfaces full only. Default 8."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a,

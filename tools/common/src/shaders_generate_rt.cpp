@@ -110,7 +110,11 @@ uint fa_rt_oct(vec3 n) {
 )";
 
 constexpr const char* kMainBegin = R"(void main() {
-    uint fa_index = gl_WorkGroupID.x * 64u + gl_LocalInvocationID.x + gl_WorkGroupID.y * 65536u;
+    // The pixels with a hit, listed after the records of the fa_rt_info.y pixels (rt_custom.h): ids, records, list, then
+    // the arguments, whose fourth word is how many are listed.
+    uint fa_list = gl_GlobalInvocationID.x;
+    if (fa_list >= fa_rt_hits.data[uint(fa_rt_info.y) * 28u + 3u].v) return;
+    uint fa_index = fa_rt_hits.data[uint(fa_rt_info.y) * 27u + fa_list].v;
     if (fa_index >= uint(fa_rt_info.y) || fa_rt_hits.data[fa_index].v != uint(fa_rt_info.x)) return;
     uint fa_at = uint(fa_rt_info.y) + fa_index * 26u;
     uint fa_meta = FA_RT_W(19);

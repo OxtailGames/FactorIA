@@ -90,15 +90,21 @@ float unit(uint h) { return float(h >> 8u) * kInv24; }
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
 #ifdef FA_RT_CUSTOM
-    // One band of rows at a time: the record and the pass's id of this pixel (rt_custom.hlsli, "The phases").
-    const uint slotAt = id.y * (uint)g_params.e.image.x + id.x;
-    const uint recordAt = g_customBand.capacity + slotAt * kRtCustomRecordWords;
+    // One band of rows at a time (rt_custom.hlsli, "The phases"). The resolve takes its pixel from the list of hits.
+    if (g_customBand.phase == 2u) {
+        if (id.x == 0u && id.y == 0u) rt_custom_reset(g_customBand.capacity);
+        return;
+    }
     const bool resolve = g_customBand.phase == 1u;
+    uint2 cell = id.xy;
+    if (resolve && !rt_custom_listed(g_customBand.capacity, (uint)g_params.e.image.x, cell)) return;
+    id.xy = cell;
+    const uint slotAt = id.y * (uint)g_params.e.image.x + id.x;  // the record and the pass's id of this pixel
+    const uint recordAt = g_customBand.capacity + slotAt * kRtCustomRecordWords;
     id.y += g_customBand.rowStart;
 #endif
     if (id.x >= (uint)g_params.e.image.x || id.y >= (uint)g_params.e.image.y) return;
 #ifdef FA_RT_CUSTOM
-    if (resolve && g_customHits[slotAt] == 0u) return;
     if (!resolve) g_customHits[slotAt] = 0u;
 #endif
     const float4 pre = g_prepass.Load(int3(id.xy, 0));
@@ -221,6 +227,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         px.k = keptCount;
         rt_custom_store(recordAt, origin, cone, kept, rt_custom_row(kept.record), px);
         g_customHits[slotAt] = rt_custom_slot(kept.record);
+        rt_custom_append(g_customBand.capacity, slotAt, g_customHits[slotAt]);
         return;
     }
 #endif

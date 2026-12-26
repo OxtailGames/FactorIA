@@ -1071,6 +1071,12 @@ void D3d12CommandList::dispatch(int x, int y, int z) {
     empty_ = false;
 }
 
+void D3d12CommandList::dispatch_indirect(Buffer, std::size_t) {
+    FA_D3D12_REQUIRE_OPEN("dispatch_indirect");
+    // Features::dispatchIndirect is false here: no kernel of this backend asks for it.
+    fail("dispatch_indirect", "Direct3D 12 has no indirect dispatch in the engine (hint: ask Features::dispatchIndirect)");
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // States and barriers
 // ---------------------------------------------------------------------------------------------------------------------
