@@ -1577,11 +1577,7 @@ FrameRequest Editor::needs_frame() {
             a.caretIn = caret_change_in(double(g.InputTextState.CursorAnim), idle);
         }
     }
-    // The editor's clock now: time_ is that of the last frame, and the deadlines count from here.
-    const double now =
-        time_ + (lastFrameAt_ == std::chrono::steady_clock::time_point{}
-                     ? 0.0
-                     : std::chrono::duration<double>(std::chrono::steady_clock::now() - lastFrameAt_).count());
+    const double now = clock_now();  // the deadlines count from here
     if (const auto [at, owner] = wakes_.next(); owner) {
         a.wakeIn = std::max(0.0, at - now);
         a.wakeOwner = owner;
@@ -1599,6 +1595,11 @@ FrameRequest Editor::needs_frame() {
         a.toastIn = a.toastIn < 0.0 ? in : std::min(a.toastIn, in);
     }
     return frame_request(a);
+}
+
+double Editor::clock_now() const {
+    if (lastFrameAt_ == std::chrono::steady_clock::time_point{}) return time_;
+    return time_ + std::chrono::duration<double>(std::chrono::steady_clock::now() - lastFrameAt_).count();
 }
 
 bool Editor::in_view() const { return focused_ && !app_window_hidden(); }
@@ -2582,7 +2583,8 @@ void Editor::set_window_title(const std::string& title) {
 }
 
 void Editor::notify(const std::string& text, int level) {
-    toasts_.push_back(Toast{text, level, time_ + (level >= 2 ? 6.0 : 3.5)});
+    const double seconds = level >= 2 ? 6.0 : 3.5;
+    toasts_.push_back(Toast{text, level, time_ + seconds, seconds});
     if (toasts_.size() > 6) toasts_.erase(toasts_.begin());
     if (level >= 2)
         FA_ERROR("editor", "{}", text);
@@ -2594,7 +2596,7 @@ void Editor::notify(const std::string& text, int level) {
 
 void Editor::notify_action(const std::string& text, const std::string& label, std::function<void()> action,
                            const std::string& id) {
-    Toast t{text, 0, time_ + 8.0};
+    Toast t{text, 0, time_ + 8.0, 8.0};
     t.actionLabel = label;
     t.action = std::move(action);
     t.actionId = id;

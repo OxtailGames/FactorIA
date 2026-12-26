@@ -38,7 +38,7 @@ std::unique_ptr<Notifier> make_notifier(const std::filesystem::path& root, const
 // True for a top-level folder name that is not looked at.
 bool skipped_folder(const std::string& name, const std::vector<std::string>& skipTop);
 
-// Seconds between two walks of a tree that is polled: `base` at least, 20 times what the last walk took, 10 s at most.
+// Seconds between two walks of a tree that is polled: `base` at least, 200 times what the last walk took, two minutes at most.
 double poll_interval(double base, double lastScanSeconds);
 
 // For tests: a watcher that is told of changes by `notifier`, and the folders it has listed so far (`watcher` is one of

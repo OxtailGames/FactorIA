@@ -186,6 +186,9 @@ struct Toast {
     std::string text;
     int level = 0;  // 0 info, 1 warn, 2 error
     double expires = 0;
+    double seconds =
+        0;  // how long it stays, counted from the first frame that shows it (a long operation may come first)
+    bool shown = false;
     std::string actionLabel;       // optional button in the toast (empty: none)
     std::function<void()> action;  // what the button does
     std::string actionId;          // autotest widget name of the button
@@ -1994,6 +1997,7 @@ public:
     void cancel_wake(const char* owner) { wakes_.cancel(owner); }
     // What only shows something moving (marching ants, a clip or particle preview) does so while the window has the
     // focus and shows.
+    double clock_now() const;  // time_ (the last frame's start) plus the real time since
     bool in_view() const;
     int logSink_ = 0;  // wakes the loop for a line another thread logs (the Console shows it)
     void keep_previewing() {

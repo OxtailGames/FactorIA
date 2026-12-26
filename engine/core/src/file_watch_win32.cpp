@@ -36,9 +36,10 @@ public:
         dir_ = CreateFileW(fs::os_path(root).c_str(), FILE_LIST_DIRECTORY,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+        if (dir_ == INVALID_HANDLE_VALUE) return false;  // (before anything else changes GetLastError)
         io_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         stop_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        return dir_ != INVALID_HANDLE_VALUE && io_ && stop_ && read();
+        return io_ && stop_ && read();
     }
 
     bool wait(double seconds, std::vector<Dirty>& out) override {

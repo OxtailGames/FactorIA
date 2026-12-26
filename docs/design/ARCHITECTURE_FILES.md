@@ -205,7 +205,8 @@ still writes format 2 byte for byte and the reader reads 1, 2 and 3. The full la
 `FileWatcher` tells that files changed without its caller looking at them: FSEvents (macOS), inotify (Linux),
 ReadDirectoryChangesW (Windows) on a thread of its own, and a poll on that same thread where there is none (web, mobile,
 a network drive, the inotify watch limit, any failure). The poll says why once in the log, walks the tree again after at
-least 20 times what the last walk took (0.25 s to 10 s), and asks for the notifications again every few seconds, so a
+least 200 times what the last walk took (0.25 s to 2 minutes: 0.5 % of one CPU), and asks for the notifications again
+after 5 s, then twice as long after each refusal (5 minutes at most), so a
 root deleted and made again is watched again. Closing stops a walk at the next folder. The caller takes the changes (`take()`: one per path, sorted) and
 `WatchOptions::wake` is called once per batch: a batch ends after 0.1 s of quiet, at the latest after 1 s.
 

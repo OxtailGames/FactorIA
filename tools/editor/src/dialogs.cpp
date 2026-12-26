@@ -649,8 +649,13 @@ void Editor::draw_update_popup() {
 }
 
 void Editor::draw_toasts() {
-    for (Toast& t : toasts_)  // a toast with a button stays while the mouse is over it
+    for (Toast& t : toasts_) {
+        // Its time counts from when it is seen: what raised it may have held this frame for longer than it lasts.
+        if (!t.shown) t.expires = std::max(t.expires, clock_now() + t.seconds);
+        t.shown = true;
+        // A toast with a button stays while the mouse is over it.
         if (!t.actionLabel.empty() && t.expires < time_ && toastHover_) t.expires = time_ + 1.0;
+    }
     toasts_.erase(std::remove_if(toasts_.begin(), toasts_.end(), [&](const Toast& t) { return t.expires < time_; }),
                   toasts_.end());
     toastHover_ = false;

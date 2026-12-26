@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <set>
@@ -25,7 +26,8 @@ bool skipped_folder(const std::string& name, const std::vector<std::string>& ski
 }
 
 double poll_interval(double base, double lastScanSeconds) {
-    return std::min(std::max(base, 20.0 * lastScanSeconds), std::max(base, 10.0));
+    // 0.5 % of one CPU; two minutes at most, however slow the disk.
+    return std::min(std::max(base, 200.0 * lastScanSeconds), std::max(base, 120.0));
 }
 }  // namespace watch
 
@@ -389,14 +391,20 @@ private:
         double retryAfter = o_.retrySeconds;
         Clock::time_point tried{};
         bool told = false;  // why it polls is said once
+        int refusals = 0;   // in a row
         auto try_notifier = [&] {
             const Clock::time_point began = Clock::now();
             std::string why;
             std::unique_ptr<watch::Notifier> n = open_notifier(why);
             tried = Clock::now();
-            retryAfter =
-                std::clamp(20.0 * seconds_between(began, tried), o_.retrySeconds, std::max(o_.retrySeconds, 60.0));
+            // Twice as long after each refusal, five minutes at most: a try walks the tree, and on Linux it takes the
+            // watches that are left from every other program meanwhile.
+            ++refusals;
+            retryAfter = std::clamp(std::max(o_.retrySeconds * std::pow(2.0, std::min(refusals - 1, 16)),
+                                             200.0 * seconds_between(began, tried)),
+                                    o_.retrySeconds, std::max(o_.retrySeconds, 300.0));
             if (n) {
+                refusals = 0;
                 set_notifier(std::move(n));
                 return true;
             }
@@ -436,6 +444,7 @@ private:
                 }
                 const std::size_t before = dirty.size();
                 if (!notifier_->wait(timeout, dirty)) {
+                    if (stopping()) break;
                     FA_WARN("watch", "The system's file notifications stopped for {}: looking at the files instead",
                             fs::path_to_utf8(o_.root));
                     set_notifier(nullptr);

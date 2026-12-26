@@ -41,7 +41,8 @@ struct WatchOptions {
     double maxSeconds = 1.0;     // and at the latest this long after its first change
     double pollSeconds = 0.25;   // the poll of the whole tree where there are no notifications, at its fastest
     double filePollSeconds = 0.25;
-    double retrySeconds = 5.0;  // without notifications they are asked for again this often
+    double retrySeconds =
+        5.0;  // without notifications they are asked for again after this, then twice as long each time
 };
 
 class FileWatcher {

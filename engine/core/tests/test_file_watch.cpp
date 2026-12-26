@@ -347,7 +347,7 @@ TEST_CASE("file watcher: a root deleted and made again is watched again") {
 
 TEST_CASE("file watcher: a polled tree is walked less often the longer a walk takes") {
     CHECK(watch::poll_interval(0.25, 0.0) == doctest::Approx(0.25));
-    CHECK(watch::poll_interval(0.25, 0.1) == doctest::Approx(2.0));
-    CHECK(watch::poll_interval(0.25, 30.0) == doctest::Approx(10.0));
-    CHECK(watch::poll_interval(30.0, 1.0) == doctest::Approx(30.0));  // a slower base is kept
+    CHECK(watch::poll_interval(0.25, 0.01) == doctest::Approx(2.0));
+    CHECK(watch::poll_interval(0.25, 30.0) == doctest::Approx(120.0));
+    CHECK(watch::poll_interval(30.0, 0.1) == doctest::Approx(30.0));  // a slower base is kept
 }

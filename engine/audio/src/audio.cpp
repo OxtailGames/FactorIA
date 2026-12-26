@@ -571,16 +571,19 @@ struct Audio::Impl {
     // moment a sound asks for it `device` is true, so commands are staged exactly as with an open device, and the mixer
     // is not armed until the device runs: nothing advances, and the first sound starts at its first sample.
     struct OnDemand {
-        double idleSeconds = 0.0;  // 0: off
-        std::mutex mu;             // guards request and stop
+        double idleSeconds = 0.0;   // 0: off
+        double retrySeconds = 5.0;  // after a failed open, the least time before a new sound tries again
+        std::mutex mu;              // guards request and stop
         std::condition_variable cv;
         bool request = false, stop = false;
+        bool asked = false;  // under apiMu: a try after a failure is on its way
         std::thread thread;
         std::function<bool(int&, int&)> open;  // tests only; empty: sokol_audio
         std::function<void()> close;
     } demand;
     bool held = false;        // hold_device()
-    bool openFailed = false;  // on demand: the last open failed (the null device runs), and the next sound tries again
+    bool openFailed = false;  // on demand: the last open failed (the null device runs until one opens)
+    std::chrono::steady_clock::time_point failedAt{};  // when it did
 
     bool wants_sound() const {
         if (recording) return true;
@@ -591,18 +594,34 @@ struct Audio::Impl {
         });
     }
 
-    // Under apiMu. Asks the thread for the device; returns at once.
-    void want_device() {
-        if (demand.idleSeconds <= 0.0 || !inited || device || manual || web || (autoAdvance && !openFailed)) return;
-        if (autoAdvance && recording) {  // what the null device has recorded stays at its rate
-            drain_recorder();
-            if (!rec.empty()) return;
-        }
+    // Under apiMu: what the null device has recorded stays at its rate.
+    bool null_recording() {
+        if (!autoAdvance || !recording) return false;
+        drain_recorder();
+        return !rec.empty();
+    }
+
+    // Under apiMu: from here on the commands are staged for a device, which mixes once it is armed.
+    void leave_null_device() {
         autoAdvance = false;
         mixer.armed.store(false, std::memory_order_release);
         mixer.set_sync_fill(false);
         device = true;
         streamLogged = false;
+    }
+
+    // Under apiMu. Asks the thread for the device; returns at once. After an open that failed only a new sound asks again,
+    // some seconds later at the soonest, and the null device goes on playing meanwhile: a machine without an output keeps
+    // its voices and its music moving.
+    void want_device(bool newSound = false) {
+        if (demand.idleSeconds <= 0.0 || !inited || device || manual || web || (autoAdvance && !openFailed)) return;
+        if (openFailed) {
+            const std::chrono::duration<double> since = std::chrono::steady_clock::now() - failedAt;
+            if (!newSound || demand.asked || since.count() < demand.retrySeconds || null_recording()) return;
+            demand.asked = true;
+        } else {
+            leave_null_device();
+        }
         {
             std::lock_guard<std::mutex> lk(demand.mu);
             demand.request = true;
@@ -633,12 +652,16 @@ struct Audio::Impl {
         const auto before = std::chrono::steady_clock::now();
         int rate = 0, channels = 0;
         const bool opened = demand.open ? demand.open(rate, channels) : open_sokol(rate, channels);
+        bool refused = false;
         {
             Call call(*this);
+            demand.asked = false;
             if (!opened) {
                 if (!openFailed)
                     FA_WARN("audio", "no audio output device available; running with a silent null device until one "
                                      "opens (it is tried again at the next sound)");
+                failedAt = std::chrono::steady_clock::now();
+                if (openFailed) return;  // a new try: the null device never stopped
                 openFailed = true;
                 autoAdvance = true;
                 device = false;
@@ -646,6 +669,19 @@ struct Audio::Impl {
                 settle();
                 return;
             }
+            refused = openFailed && null_recording();  // it began while the device was opening
+            if (refused) failedAt = std::chrono::steady_clock::now();
+        }
+        if (refused) {
+            if (demand.close)
+                demand.close();
+            else
+                close_sokol();
+            return;
+        }
+        {
+            Call call(*this);
+            if (openFailed) leave_null_device();
             openFailed = false;
             const int before_rate = deviceRate;
             deviceRate = std::max(rate, 8000);
@@ -1178,7 +1214,7 @@ struct Audio::Impl {
     // Takes a new voice into the mirror and fills the mixer's copy of it; 0 when the pool refuses it (`*rejected` set). The
     // caller sends the play.
     VoiceId new_voice(GameVoice gv, const PlayParams& p, MixVoice& mv, bool* rejected) {
-        want_device();
+        want_device(true);
         int b = bus_index(p.bus);
         if (b < 0) {
             FA_ERROR("audio", "Unknown audio bus '{}'. {} (using 'sfx')", p.bus,
@@ -1915,6 +1951,7 @@ bool Audio::init(bool device, std::string* error) {
     im.streamLogged = false;
     im.held = false;
     im.openFailed = false;
+    im.demand.asked = false;
 #if defined(__EMSCRIPTEN__)
     im.demand.idleSeconds = 0.0;  // the web's device is opened at once (the browser keeps it quiet)
 #endif
@@ -3161,7 +3198,7 @@ void Audio::start_recording() {
     Impl& im = *impl_;
     im.rec.clear();
     im.recording = true;
-    im.want_device();
+    im.want_device(true);
     im.recWarned = false;
     im.recLostWarned = false;
     im.recRate = im.deviceRate;
@@ -5083,6 +5120,11 @@ void AudioTestAccess::use_device_backend(Audio& audio, std::function<bool(int&, 
     Audio::Impl::Call call(*audio.impl_);
     audio.impl_->demand.open = std::move(open);
     audio.impl_->demand.close = std::move(close);
+}
+
+void AudioTestAccess::set_device_retry(Audio& audio, double seconds) {
+    Audio::Impl::Call call(*audio.impl_);
+    audio.impl_->demand.retrySeconds = seconds;
 }
 
 void AudioTestAccess::render(Audio& audio, float* out, int frames, int channels) {

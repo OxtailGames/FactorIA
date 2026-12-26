@@ -420,6 +420,7 @@ void Editor::feedback_share_tick() {
     if (retryDue) {
         s.queueRetryAt = 0;
         s.tickAt = time_;
+        s.docStamp = INT64_MIN;  // the file did not change: read it again, or there is nothing to queue
     }
     const ShareKeyCacheScope folderFacts(
         s.folderCache);                   // the per-item stat calls of the outbox are not repeated every second

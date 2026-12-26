@@ -45,7 +45,7 @@ struct ImageProviderJob {
     std::string doc;  // the document the picture is for: the answer is dropped if another one is open by then
     std::shared_ptr<ImageProviderShared> shared;
     std::thread thread;
-    double startedAt = 0;  // ImGui time, for the elapsed seconds
+    double startedAt = 0;  // the editor's time, for the elapsed seconds
     ImageProviderJob() = default;
     ImageProviderJob(const ImageProviderJob&) = delete;
     ImageProviderJob& operator=(const ImageProviderJob&) = delete;

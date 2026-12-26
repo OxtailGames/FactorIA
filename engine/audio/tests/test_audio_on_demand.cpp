@@ -123,6 +123,7 @@ TEST_CASE("audio on demand: a device that cannot be opened leaves the null devic
     {
         OnDemand d(60.0);
         d.backend.fail = true;
+        AudioTestAccess::set_device_retry(d.audio, 0.0);
         REQUIRE(d.audio.play("a.wav") != 0);
         REQUIRE(eventually([&] { return d.backend.opens == 1 && !d.audio.has_device(); }));
         d.backend.fail = false;  // headphones plugged in: the next sound tries again
@@ -138,6 +139,43 @@ TEST_CASE("audio on demand: a device that cannot be opened leaves the null devic
     REQUIRE(eventually([&] { return d.backend.opens == 1; }));
     d.audio.shutdown();
     CHECK(d.backend.closes == 1);
+}
+
+TEST_CASE("audio on demand: with no device to open, Play keeps its sounds moving and does not ask at every frame") {
+    OnDemand d(60.0);
+    d.backend.fail = true;
+    World world;
+    d.audio.hold_device(true);
+    REQUIRE(eventually([&] { return d.backend.opens == 1 && !d.audio.has_device(); }));
+    const VoiceId voice = d.audio.play("a.wav");  // too soon to try again
+    REQUIRE(voice != 0);
+    for (int frame = 0; frame < 60; ++frame) {
+        d.audio.hold_device(true);
+        d.audio.update(world, 1.0f / 60.0f);
+    }
+    CHECK(d.audio.is_playing(voice));
+    AudioTestAccess::set_device_retry(d.audio, 0.0);
+    for (int frame = 0; frame < 90; ++frame) {  // holding it is not a new sound
+        d.audio.hold_device(true);
+        d.audio.update(world, 1.0f / 60.0f);
+    }
+    CHECK_FALSE(d.audio.is_playing(voice));  // two seconds long: it ended
+    CHECK(d.backend.opens == 1);
+
+    // A new sound tries again, and the null device plays it while the system answers.
+    d.backend.hold = true;
+    PlayParams loop;
+    loop.loop = true;
+    const VoiceId next = d.audio.play("a.wav", loop);
+    const VoiceId once = d.audio.play("a.wav");
+    for (int frame = 0; frame < 150; ++frame) d.audio.update(world, 1.0f / 60.0f);
+    CHECK_FALSE(d.audio.is_playing(once));
+    d.backend.fail = false;
+    d.backend.hold = false;
+    REQUIRE(eventually([&] { return d.audio.has_device(); }));
+    CHECK(d.backend.opens == 2);  // one try for both sounds
+    CHECK(d.audio.is_playing(next));
+    CHECK(eventually([&] { return peak_of_render(d.audio) > 0.05f; }));
 }
 
 TEST_CASE("audio on demand: a recording asked for before the device opens has the device's rate") {
