@@ -1072,8 +1072,8 @@ bool is_post_pass(std::string_view passName) {
     if (n == "post" || n == "post-base" || n.substr(0, 9) == "post-part")
         return true;  // a camera's final pass (or a piece of it, cut by a custom pass), and the pass under the cameras' rectangles
     // A pass is an effect's when its name is the effect's or `<effect>-<what>`; "fogbank" or "taaa" are not.
-    for (std::string_view effect : {"bloom", "exposure", "ssao", "ssgi", "dof", "ssr", "motion", "fog", "shafts", "radial",
-                                    "taa", "color-filter", "custom"})
+    for (std::string_view effect : {"bloom", "exposure", "ssao", "ssgi", "dof", "ssr", "motion", "fog", "shafts",
+                                    "radial", "taa", "color-filter", "custom"})
         if (n == effect ||
             (n.size() > effect.size() && n.substr(0, effect.size()) == effect && n[effect.size()] == '-'))
             return true;

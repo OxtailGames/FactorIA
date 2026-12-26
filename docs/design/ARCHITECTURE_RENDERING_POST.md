@@ -92,6 +92,20 @@ each.
   there too (a pixel `p` lies at `p / 2` in texel units; `(p + 0.5) / 2 - 0.5` would have put it half a pixel off, towards the lower
   right, on every backend). `DebugView::Ao` makes the same draw write the grey (`SsaoStage::View`) instead. The
   effect is skipped, with one warning, where the GPU has no RGBA16F target that blends and filters.
+- **Screen-space global illumination (M126.1; `src/renderer_ssgi.{h,cpp}`, `shaders/ssgi.glsl`; docs/rendering/RENDERING_EFFECTS.md).**
+  `PostPlan::ssgi` (`ssgi_from_stack`) asks for the prepass, the velocity image and the thin G-buffer. It reads THIS frame's lit opaque
+  picture (SSR does too, later in the stack), which needs the main pass in two: `build_graph` passes `Ssgi::add_passes` a callback that
+  declares `<job>/game-opaque` (`main_pass` phase 1: clear, sky, opaque meshes, all stored) right before the first pass of the effect,
+  and the job's usual main pass becomes phase 2 (load, apply, the rest). The callback runs only when the passes are declared, so a
+  frame that does not run the effect is unchanged. Passes: `ssgi-trace` (slices with a 32-bit sector mask, half size below ultra;
+  consecutive samples on one plane are joined and clipped at the radius; it writes the light `E` and the covered share `c`),
+  `ssgi-temporal` (MRT: accumulated value, and depth, normal and length for the next frame), `ssgi-blur-h`/`-v` and `ssgi-upsample`,
+  which writes the signed change `albedo * (1 - metalness) * intensity * (E - A c)` at full size; the apply is two draws inside the
+  main pass before the ambient occlusion's (add, then reverse subtract). `A` comes from the uniforms of the lit shader and the sky tile
+  of the probe atlas (`fill_ssgi_ambient`). The history (two sides of two RGBA16F images) is per camera and eye (`history_key`), at
+  most 384 MB together; it is invalid after a skipped frame, a size or scene change, a camera cut or an origin shift. A frame that is
+  not the game's (`framePost` false) reads it and writes transients. It reuses no code of the ray tracing denoiser
+  (`rt_denoise.glsl` needs the ray tracing features and keeps moments this signal does not need).
 - **Depth and normal prepass** (`Renderer::Impl::plan_prepass`, `prepass_pass`, `prepass_view_pass` in `renderer_draw.cpp`). A pass
   of every camera job's graph that needs one, declared before "main" as `<job>/prepass`, with a transient of its own (`PostPlan::prepass`, a `PrepassRef` the effects that read
   it list in their reads; the pass is `GraphPass::sideEffect` because nothing reads it until an effect or the debug view does). One

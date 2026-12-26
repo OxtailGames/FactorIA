@@ -268,8 +268,8 @@ TEST_CASE("graphics presets: a limit lowers the post stack of a camera and never
     REQUIRE(full.has(PostEffect::Ssao));
     PostStack low = full;
     apply_quality_limits(low, graphics_preset_table(GraphicsPreset::Low).limits);
-    for (PostEffect e : {PostEffect::Ssao, PostEffect::Ssgi, PostEffect::Ssr, PostEffect::MotionBlur, PostEffect::DepthOfField,
-                         PostEffect::TemporalAA, PostEffect::SunShafts})
+    for (PostEffect e : {PostEffect::Ssao, PostEffect::Ssgi, PostEffect::Ssr, PostEffect::MotionBlur,
+                         PostEffect::DepthOfField, PostEffect::TemporalAA, PostEffect::SunShafts})
         CHECK_FALSE(low.has(e));
     PostStack medium = full;
     apply_quality_limits(medium, graphics_preset_table(GraphicsPreset::Medium).limits);

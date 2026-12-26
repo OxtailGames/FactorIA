@@ -236,7 +236,7 @@ struct PostPlan {
     VelocityRef velocity;
     // The thin G-buffer of this camera (M79-P0c), valid for the passes after the "gbuffer" pass; invalid when nothing asked, the GPU cannot make the images or the
     // camera drew no prepass. Both have the size of the prepass and are only ever read by the pixel: gbufferAlbedo rgb = the albedo (linear 0..1),
-    // a = 1 where a mesh was drawn; gbufferMaterial r = roughness, g = metalness, b = 0, a = 1 where a mesh was drawn. RGBA8 (Gpu::gbuffer_format()).
+    // a = 1 where a mesh was drawn; gbufferMaterial r = roughness, g = metalness, b = 1 on an unlit surface, a = 1 where a mesh was drawn. RGBA8 (Gpu::gbuffer_format()).
     PrepassRef gbufferAlbedo, gbufferMaterial;
     // The camera's reactive mask (M76-P1d, R8 at the size of the prepass, 0..1): where the 2D quads of the world that are not an opaque surface
     // (blended particles, the quads flagged reactive) are, so the temporal resolve trusts the current frame there (taa_resolve lowers the

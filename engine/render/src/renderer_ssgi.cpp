@@ -12,20 +12,31 @@
 #include "shader_cache.h"
 #include "shaders/ssgi.glsl.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 namespace fa::render {
 
 namespace {
+
+// A build for a phone or for the web.
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+constexpr bool kSmallDevice = true;
+#else
+constexpr bool kSmallDevice = false;
+#endif
 
 float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
 
 constexpr float kMaxIntensity = 4.0f;
 constexpr float kMinRadius = 0.01f;
 constexpr float kMaxRadius = 50.0f;
-constexpr float kMaxLight = 32.0f;       // the most one sample of light may be (a firefly of an emissive or a highlight)
-constexpr float kMaxHistory = 32.0f;     // frames
-constexpr float kDepthTolerance = 0.05f; // of the depth: how far a history texel may be from where the surface was
-constexpr float kPlaneTolerance = 0.02f; // of the depth: the blur and the upsample
-constexpr int kPhases = 8;               // the noise pattern repeats after this many frames
+constexpr float kMaxLight = 32.0f;    // the most one sample of light may be (a firefly of an emissive or a highlight)
+constexpr float kMaxHistory = 32.0f;  // frames
+constexpr float kDepthTolerance = 0.05f;  // of the depth: how far a history texel may be from where the surface was
+constexpr float kPlaneTolerance = 0.02f;  // of the depth: the blur and the upsample
+constexpr int kPhases = 8;                // the noise pattern repeats after this many frames
 constexpr std::uint64_t kBudgetBytes = 384ull << 20;  // every camera's history together
 constexpr gpu::PixelFormat kFormat = gpu::PixelFormat::Rgba16F;
 
@@ -113,9 +124,10 @@ bool Ssgi::ready(Gpu& gpu) {
             sh = {};
         }
         state_ = -1;
-        FA_ERROR("render", "Screen-space global illumination is unavailable: this GPU has no RGBA16F targets that blend, "
-                           "or its shaders failed to compile (see the sokol log lines above). The game renders without "
-                           "it. Hint: update the graphics driver, or turn ssgiEnabled off.");
+        FA_ERROR("render",
+                 "Screen-space global illumination is unavailable: this GPU has no RGBA16F targets that blend, "
+                 "or its shaders failed to compile (see the sokol log lines above). The game renders without "
+                 "it. Hint: update the graphics driver, or turn ssgiEnabled off.");
         return false;
     }
     state_ = 1;
@@ -144,7 +156,7 @@ gpu::Pipeline Ssgi::pipeline(Prog prog, const TargetFormat& format) {
         d.colors[0].blend.dstFactorRgb = gpu::BlendFactor::One;
         d.colors[0].blend.opRgb =
             prog == Prog::ApplyAdd ? gpu::BlendOp::Add : gpu::BlendOp::ReverseSubtract;  // dst - src
-        d.colors[0].blend.srcFactorAlpha = gpu::BlendFactor::Zero;  // the picture's alpha stays
+        d.colors[0].blend.srcFactorAlpha = gpu::BlendFactor::Zero;                       // the picture's alpha stays
         d.colors[0].blend.dstFactorAlpha = gpu::BlendFactor::One;
         d.sampleCount = format.samples;
         d.faceWinding = gpu::FaceWinding::Ccw;
@@ -203,11 +215,12 @@ std::shared_ptr<Ssgi::Slot> Ssgi::slot_for(std::uint64_t key, int w, int h, int 
         slots_.erase(key);
         if (!warned_) {
             warned_ = true;
-            FA_ERROR("render",
-                     "Screen-space global illumination: camera '{}' needs a history of {}x{} and the renderer cannot hold "
-                     "it (the histories take at most {} MB, or the GPU refused the images). The camera renders without it. "
-                     "Hint: lower the render scale or ssgiQuality.",
-                     job, w, h, kBudgetBytes >> 20);
+            FA_ERROR(
+                "render",
+                "Screen-space global illumination: camera '{}' needs a history of {}x{} and the renderer cannot hold "
+                "it (the histories take at most {} MB, or the GPU refused the images). The camera renders without it. "
+                "Hint: lower the render scale or ssgiQuality.",
+                job, w, h, kBudgetBytes >> 20);
         }
         return nullptr;
     }
@@ -236,7 +249,6 @@ void Ssgi::forget_targets() {
     for (auto& e : slots_) destroy(*e.second);
     slots_.clear();
     warned_ = false;
-    refused_ = false;
 }
 
 void Ssgi::release() {
@@ -260,15 +272,16 @@ void Ssgi::release() {
 int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, const SsgiSettings& s, const SsgiFrame& f,
                      int* drawCalls, const std::string& job, SsgiApply* out, const std::function<void()>& before) {
     if (out) *out = SsgiApply{};
-    if (!s.enabled || !out || !f.prepass.valid() || !f.albedo.valid() || !f.material.valid() || !f.ambient || !f.scene.id)
+    if (!s.enabled || !out || !f.prepass.valid() || !f.albedo.valid() || !f.material.valid() || !f.ambient ||
+        !f.scene.id)
         return 0;
     const bool whole = f.rect.whole(f.picW, f.picH);
     const int fullW = whole ? f.picW : f.rect.w, fullH = whole ? f.picH : f.rect.h;
     const int originX = whole ? 0 : f.rect.x, originY = whole ? 0 : f.rect.y;
     if (fullW < 1 || fullH < 1 || !ready(gpu)) return 0;
-    // GLES3 and WebGL2 (phones, the web): half resolution and fewer steps whatever the quality asked for.
+    // Phones, the web and GLES3: half resolution and fewer steps whatever the quality asked for.
     const gpu::Backend backend = gpu.device().backend();
-    const bool light = backend == gpu::Backend::Gles3 || backend == gpu::Backend::WebGl2;
+    const bool light = kSmallDevice || backend == gpu::Backend::Gles3 || backend == gpu::Backend::WebGl2;
     const QualityInfo q = quality_info(light ? std::min(s.quality, 1) : s.quality);
     const int w = (fullW + q.scale - 1) / q.scale, h = (fullH + q.scale - 1) / q.scale;
 
@@ -277,8 +290,9 @@ int Ssgi::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
     if (before) before();
     // The history is of use when it is the frame before's (the last frame's own for a capture) and nothing changed what the images mean.
     const std::uint64_t wanted = f.keep ? f.serial - 1 : f.serial;
-    const bool history = (slot->last == 0 || slot->last == 1) && slot->serial == wanted && slot->sceneKey == f.sceneKey &&
-                         slot->originShifts == f.originShifts && (f.prevValid || !f.keep);
+    const bool history = (slot->last == 0 || slot->last == 1) && slot->serial == wanted &&
+                         slot->sceneKey == f.sceneKey && slot->originShifts == f.originShifts &&
+                         (f.prevValid || !f.keep);
     if (!history && slot->last >= 0 && f.keep) ++resets_;
     if (f.keep) slot->planned = f.serial;
     const std::uint64_t frames = history ? slot->frames : 0;

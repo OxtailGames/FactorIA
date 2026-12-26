@@ -6774,7 +6774,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
         ctx.fuScene.fa_env_sky[3] = 0.0f;
         ctx.fuBlend.fa_env_sky[3] = 0.0f;
     }
-    const bool opaqueOnly = phase == 1, goesOn = phase == 2;  // the two halves around the bounced light (renderer_ssgi.h)
+    const bool opaqueOnly = phase == 1,
+               goesOn = phase == 2;  // the two halves around the bounced light (renderer_ssgi.h)
     if (opaqueOnly) fill_ssgi_ambient(ctx);
     // Both eyes in one pass (M124): the first eye's job draws the two side by side into stereoWide, the second takes its half.
     const bool shared = plan.eye >= 0 && one_pass_frame();
@@ -6885,7 +6886,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
         if (partial) apply_view(cl, camPx);
 
         // clear of a camera that shares the target with others
-        if (clearByQuad && !goesOn) draw_group(ctx, gClear.batches, Mat4::ortho(0, 1, 1, 0, -1.0f, 1.0f, z01), false, camPx);
+        if (clearByQuad && !goesOn)
+            draw_group(ctx, gClear.batches, Mat4::ortho(0, 1, 1, 0, -1.0f, 1.0f, z01), false, camPx);
 
         // sky. Not for a studio camera (Camera.lighting = studio paints its clearColor). The editor's Viewport has no
         // camera of its own: it shows what the scene's cameras draw, so it draws the sky exactly when the game does.

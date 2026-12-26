@@ -100,13 +100,13 @@ static_assert(effect_rows_in_order(),
 // An effect added to the order without a drawing pass is left out here and is listed as
 // planned (effect_planned_in) until it is drawn.
 constexpr bool effect_drawn(PostEffect e) {
-    return e == PostEffect::Ssao || e == PostEffect::Ssgi || e == PostEffect::Exposure || e == PostEffect::Bloom || e == PostEffect::Tonemap ||
-           e == PostEffect::ColorFilter || e == PostEffect::LensDistortion || e == PostEffect::ChromaticAberration ||
-           e == PostEffect::ColorGrading || e == PostEffect::Vignette || e == PostEffect::Sharpen ||
-           e == PostEffect::RadialBlur || e == PostEffect::Outline || e == PostEffect::Pixelate ||
-           e == PostEffect::Posterize || e == PostEffect::FilmGrain || e == PostEffect::Palette ||
-           e == PostEffect::DepthOfField || e == PostEffect::MotionBlur || e == PostEffect::Ssr ||
-           e == PostEffect::Fog || e == PostEffect::SunShafts || e == PostEffect::TemporalAA ||
+    return e == PostEffect::Ssao || e == PostEffect::Ssgi || e == PostEffect::Exposure || e == PostEffect::Bloom ||
+           e == PostEffect::Tonemap || e == PostEffect::ColorFilter || e == PostEffect::LensDistortion ||
+           e == PostEffect::ChromaticAberration || e == PostEffect::ColorGrading || e == PostEffect::Vignette ||
+           e == PostEffect::Sharpen || e == PostEffect::RadialBlur || e == PostEffect::Outline ||
+           e == PostEffect::Pixelate || e == PostEffect::Posterize || e == PostEffect::FilmGrain ||
+           e == PostEffect::Palette || e == PostEffect::DepthOfField || e == PostEffect::MotionBlur ||
+           e == PostEffect::Ssr || e == PostEffect::Fog || e == PostEffect::SunShafts || e == PostEffect::TemporalAA ||
            e == PostEffect::Underwater;
 }
 

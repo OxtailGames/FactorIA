@@ -230,7 +230,8 @@ TEST_CASE("ssgi: an emissive panel lights the floor of a dark room") {
     for (const Spot& spot : kSpots) {
         const Rgb a = window(off, 160, spot.row), b = window(on, 160, spot.row);
         const double expected = kAlbedo * wall_cover(spot.d) * 255.0;
-        INFO("d " << spot.d << ": off " << a.r << " on " << b.r << "," << b.g << "," << b.b << " expected " << expected);
+        INFO("d " << spot.d << ": off " << a.r << " on " << b.r << "," << b.g << "," << b.b << " expected "
+                  << expected);
         CHECK(a.r < 4.0);
         CHECK(b.r - a.r > kLow * expected);
         CHECK(b.r - a.r < kHigh * expected);
@@ -399,7 +400,9 @@ TEST_CASE("ssgi: the half-resolution light does not bleed over a depth step") {
     int pixels = 0, worst = 0, around = 0;
     for (int y = 1; y < 179; ++y)
         for (int x = 1; x < 319; ++x) {
-            const auto green = [&](int px, int py) { return c8(mask.pixel(px, py).g) > 250 && c8(mask.pixel(px, py).r) < 5; };
+            const auto green = [&](int px, int py) {
+                return c8(mask.pixel(px, py).g) > 250 && c8(mask.pixel(px, py).r) < 5;
+            };
             if (green(x, y)) {
                 ++pixels;
                 worst = std::max(worst, c8(on.pixel(x, y).r));

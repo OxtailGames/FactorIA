@@ -98,11 +98,30 @@ inline constexpr int kPostEffectCount = int(PostEffect::Count);
 
 // The name of each effect, in canonical order: the prefix of its PostProcess fields and the name `render.supports` and the
 // postprocess.* commands use.
-inline constexpr std::array<std::string_view, kPostEffectCount> kPostEffectOrder = {
-    "ssao",           "ssgi",     "ssr",        "fog",          "sunShafts",    "underwater",
-    "exposure",       "temporalAA", "depthOfField", "motionBlur", "radialBlur",   "lensDistortion",
-    "chromaticAberration", "bloom", "tonemap",    "colorGrading", "vignette",     "sharpen",
-    "outline",        "pixelate", "posterize",    "filmGrain",    "palette",      "colorFilter"};
+inline constexpr std::array<std::string_view, kPostEffectCount> kPostEffectOrder = {"ssao",
+                                                                                    "ssgi",
+                                                                                    "ssr",
+                                                                                    "fog",
+                                                                                    "sunShafts",
+                                                                                    "underwater",
+                                                                                    "exposure",
+                                                                                    "temporalAA",
+                                                                                    "depthOfField",
+                                                                                    "motionBlur",
+                                                                                    "radialBlur",
+                                                                                    "lensDistortion",
+                                                                                    "chromaticAberration",
+                                                                                    "bloom",
+                                                                                    "tonemap",
+                                                                                    "colorGrading",
+                                                                                    "vignette",
+                                                                                    "sharpen",
+                                                                                    "outline",
+                                                                                    "pixelate",
+                                                                                    "posterize",
+                                                                                    "filmGrain",
+                                                                                    "palette",
+                                                                                    "colorFilter"};
 
 constexpr std::string_view post_effect_name(PostEffect e) { return kPostEffectOrder[std::size_t(e)]; }
 // True for the effects that run on scene-linear HDR colour (up to and including the bloom), false after the tonemap.

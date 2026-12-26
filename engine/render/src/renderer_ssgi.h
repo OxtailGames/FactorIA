@@ -39,23 +39,24 @@ struct SsgiAmbient {
     float skyTileX = 0.0f, skyTileY = 0.0f;
     bool rgba8 = false;
     bool sky = false;  // the sky's spherical harmonics replace the constant
-    bool occluded = false;  // the screen-space ambient occlusion darkens this camera: the covered ambient light is its job
+    bool occluded =
+        false;  // the screen-space ambient occlusion darkens this camera: the covered ambient light is its job
 };
 
 // What the passes of one camera need, on top of the settings.
 struct SsgiFrame {
     SsaoCamera camera;
-    Mat4 view;                  // world -> view of this frame
-    PrepassRef prepass;         // depth and normals, the size of the camera's rectangle
-    PrepassRef velocity;        // invalid: the camera's own motion alone
+    Mat4 view;                    // world -> view of this frame
+    PrepassRef prepass;           // depth and normals, the size of the camera's rectangle
+    PrepassRef velocity;          // invalid: the camera's own motion alone
     PrepassRef albedo, material;  // the thin G-buffer
-    ResourceId game;            // the picture, with the opaque geometry drawn
-    gpu::View scene{};          // its texture view
-    PostRect rect;              // the camera's rectangle of the picture
+    ResourceId game;              // the picture, with the opaque geometry drawn
+    gpu::View scene{};            // its texture view
+    PostRect rect;                // the camera's rectangle of the picture
     int picW = 0, picH = 0;
     std::uint64_t camKey = 0, serial = 0, sceneKey = 0, originShifts = 0;
-    bool prevValid = false;  // false: a cut; the history is not read
-    bool keep = false;       // a frame of the game: the history moves on; else it is only read
+    bool prevValid = false;                // false: a cut; the history is not read
+    bool keep = false;                     // a frame of the game: the history moves on; else it is only read
     const SsgiAmbient* ambient = nullptr;  // read when the passes execute; must outlive the graph
 };
 
@@ -78,8 +79,8 @@ public:
     // Declares the passes of one camera; `out` says what the main pass applies. Returns the number of passes declared (0: nothing is drawn:
     // no effect, an input is missing, or shaders or images the GPU cannot make; logged once). `before` is called once, just before the
     // first pass is declared and only then: the caller declares there the pass that draws what the trace reads.
-    int add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, const SsgiSettings& s, const SsgiFrame& f, int* drawCalls,
-                   const std::string& job, SsgiApply* out, const std::function<void()>& before);
+    int add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, const SsgiSettings& s, const SsgiFrame& f,
+                   int* drawCalls, const std::string& job, SsgiApply* out, const std::function<void()>& before);
     // Inside the main pass, over the camera's viewport: adds the positive part of the change and subtracts the negative one.
     void draw_apply(gpu::CommandList& list, Gpu& gpu, const SsgiApply& apply, gpu::View delta, float glFlip,
                     const TargetFormat& format, int* drawCalls);
@@ -123,7 +124,6 @@ private:
     std::map<std::uint64_t, std::shared_ptr<Slot>> slots_;
     int state_ = 0;  // 0 = shaders not made yet, 1 = ready, -1 = failed (logged)
     bool warned_ = false;
-    bool refused_ = false;
     int resets_ = 0;
 };
 

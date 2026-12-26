@@ -80,7 +80,8 @@ void register_postprocess_component(TypeRegistry& r) {
          "switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, "
          "vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named "
          "`<effect><Parameter>`. "
-         "The effects run in a fixed order: ssao, ssgi, ssr, fog, sunShafts, underwater, exposure, temporalAA, depthOfField, "
+         "The effects run in a fixed order: ssao, ssgi, ssr, fog, sunShafts, underwater, exposure, temporalAA, "
+         "depthOfField, "
          "motionBlur, "
          "radialBlur, "
          "lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, "
@@ -494,18 +495,20 @@ void register_postprocess_component(TypeRegistry& r) {
         .range(0.01f, 20)
 
         // ssgi
-        .field("ssgiEnabled", &PostProcess::ssgiEnabled,
-               "Switches the screen-space global illumination on: one diffuse bounce of light taken from what the camera "
-               "shows, so lit and emissive surfaces colour the ones near them. Needs the depth prepass and the thin "
-               "G-buffer (3D) and RGBA16F targets; it does not need compute or ray tracing. Only what is on screen "
-               "gives light (docs/rendering/RENDERING_SCREEN_GI.md).")
+        .field(
+            "ssgiEnabled", &PostProcess::ssgiEnabled,
+            "Switches the screen-space global illumination on: one diffuse bounce of light taken from what the camera "
+            "shows, so lit and emissive surfaces colour the ones near them. Needs the depth prepass and the thin "
+            "G-buffer (3D) and RGBA16F targets; it does not need compute or ray tracing. Only what is on screen "
+            "gives light (docs/rendering/RENDERING_EFFECTS.md, \"Screen-space global illumination\").")
         .enum_field(
             "ssgiQuality", &PostProcess::ssgiQuality, {"low", "medium", "high", "ultra"},
-            "Only used when ssgiEnabled. The number of slices and steps of the search: each level costs about twice "
+            "Only used when ssgiEnabled. The number of slices and steps of the search: each level costs more than "
             "the one before. low, medium and high trace at half the resolution of the camera's rectangle, ultra at "
-            "full resolution.")
-        .field("ssgiIntensity", &PostProcess::ssgiIntensity,
-               "Only used when ssgiEnabled. 0..4: the strength of the bounce. 1 is the physical value; 0 draws nothing.")
+            "full resolution and costs several times as much as high. Phones, the web and GLES3 stop at medium.")
+        .field(
+            "ssgiIntensity", &PostProcess::ssgiIntensity,
+            "Only used when ssgiEnabled. 0..4: the strength of the bounce. 1 is the physical value; 0 draws nothing.")
         .range(0, 4)
         .field("ssgiRadius", &PostProcess::ssgiRadius,
                "Only used when ssgiEnabled. World units: how far from a point the surfaces that light it are searched. "
