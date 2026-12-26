@@ -149,7 +149,7 @@ void Editor::scene_paint_tick() {
         s.why.clear();
         s.behind.clear();
         s.manifestTime = -1;
-        s.collectedFrame = 0;
+        s.collectedAt = -1.0;
         s.place.reset();
         u.paintHit.reset();
         u.paintArmed = false;
@@ -186,6 +186,7 @@ void Editor::scene_paint_tick() {
             (void)load_mesh_surface(w.meshes(), m->mesh, limits);
             s.warmed.insert(m->mesh);
         }
+        if (!s.ready) wake_in(0.0, "scene paint");  // the rest is read in the next frames
     }
 
     if (s.doc.empty() && !u.paint) return;
@@ -222,13 +223,13 @@ bool Editor::scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     s.place = PaintPlacement::of(w.world_matrix(e), session->origin_offset());
 
     if (!hovered && !t.stroking()) {
-        s.collectedFrame = 0;
-    } else if (s.collectedFrame == 0 || (!t.stroking() && uiFrame_ - s.collectedFrame >= 10)) {
+        s.collectedAt = -1.0;
+    } else if (s.collectedAt < 0.0 || (!t.stroking() && time_ - s.collectedAt >= 0.15)) {
         // what can be in front: kept while a stroke lasts
         s.occluders = collect_surface_scene(w, kNullEntity);
         std::erase_if(s.occluders.items,
                       [&](const SurfaceItem& item) { return item.entity == e || !mask.draws(w, item.entity); });
-        s.collectedFrame = uiFrame_;
+        s.collectedAt = time_;
     }
 
     std::string behind;

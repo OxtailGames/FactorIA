@@ -18,7 +18,8 @@ struct DressupUi {
     std::shared_ptr<const KitDoc> kit;  // the kit `view` was made from (null when it did not load)
     bool viewValid = false;
     std::string viewKey;          // the entity and the component values `view` is for
-    std::uint64_t viewFrame = 0;  // the editor frame it was made on (the kit file is looked at again every few frames)
+    double viewAt = -100.0;  // files_due: when the kit file was last looked at
+    std::uint64_t viewSeen = 0;
     std::string entity;  // the entity the window showed last (`view` is of it when it has a CharacterAppearance)
     std::string newKit;  // Dress this entity: the kit file typed or picked
     int bakeAs = 0;      // 0 = sheet, 1 = prefab

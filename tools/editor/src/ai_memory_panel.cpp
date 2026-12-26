@@ -83,7 +83,7 @@ void Editor::draw_ai_memory_window() {
     AiMemoryModel& m = *aiMemory_;
     AiMemoryUi& ui = aiMemoryUi_;
     m.poll_tidy();
-    const double now = ImGui::GetTime();
+    const double now = time_;
     // An agent (or a Tidy of the automatic pass) may have written the file: one stat per second, never a read per frame.
     if (files_due(ui.lastCheck, ui.seen, 1.0) && !m.tidy_running() && m.changed_on_disk()) m.refresh();
 

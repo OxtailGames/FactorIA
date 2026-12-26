@@ -59,7 +59,7 @@ void Editor::draw_profiler_network(ImGuiTableFlags flags) {
     }
 
     netFeed_.tick(
-        ImGui::GetTime(),
+        time_,
         [this](const std::string& command) {
             if (netSource_ >= 0) return live_host().call(netSource_, command, Json::object());
             auto call = std::make_shared<DeviceCall>();
@@ -71,6 +71,8 @@ void Editor::draw_profiler_network(ImGuiTableFlags flags) {
             return call;
         },
         netModel_);
+    // A linked device's numbers come in on their own time: a still editor asks for the frame that takes them.
+    if (netSource_ >= 0) wake_in(netFeed_.until_next(time_), "network");
     if (!netFeed_.error().empty()) ImGui::TextColored(kStatusWarn, "%s", netFeed_.error().c_str());
 
     const std::string role = netModel_.role();

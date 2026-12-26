@@ -23,11 +23,15 @@ constexpr const char* kOfflineRoute = "Offline and free: assets.generate_texture
 
 }  // namespace
 
-// Why the two actions are off, from the configuration: asked a few times a second at most.
+// Why the two actions are off, from the configuration: asked twice a second at most.
 void Editor::image_provider_refresh() {
     ImageUi& u = image_;
-    if (u.providerChecked != ~std::uint64_t(0) && uiFrame_ - u.providerChecked < 30) return;
-    u.providerChecked = uiFrame_;
+    // ai.json is outside the project: a change there shows in the next frame, which the focus coming back draws.
+    if (u.providerAt >= 0.0 && !files_due(u.providerAt, u.providerSeen, 0.5)) return;
+    if (u.providerAt < 0.0) {
+        u.providerAt = time_;
+        u.providerSeen = files_revision();
+    }
     // The project's AI settings may route images to another provider.
     ai::AiConfig cfg;
     if (auto resolved = ai_project_config()) {
@@ -141,7 +145,7 @@ void Editor::image_provider_start(ImageModel& m) {
     job->inpaint = inpaint;
     job->doc = m.path();
     job->shared = std::make_shared<ImageProviderShared>();
-    job->startedAt = ImGui::GetTime();
+    job->startedAt = time_;
     // "Make it" in a popup that showed the estimate is the user's yes (no second question); the limits still hold. The cost check takes
     // the cross-process lock of the day total, so it runs on this thread and not on the UI thread.
     job->thread = std::thread([shared = job->shared, env, inpaint, args] {
@@ -301,7 +305,7 @@ void Editor::draw_image_provider(ImageModel& m) {
         const std::string layer =
             u.job->shared->planned.load() ? " for '" + u.job->shared->plan->layerName + "'" : std::string();
         ImGui::TextDisabled("%s", std::format("{}{} ({} s)...", u.job->inpaint ? "Inpainting" : "Generating", layer,
-                                              int(ImGui::GetTime() - u.job->startedAt))
+                                              int(time_ - u.job->startedAt))
                                       .c_str());
         wake_in(1.0, "image edit");  // the seconds it has taken
         ImGui::SameLine();
