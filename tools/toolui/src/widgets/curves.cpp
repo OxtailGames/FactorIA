@@ -82,6 +82,7 @@ struct Change {
     std::vector<CurveKeyState> before, now;
     std::vector<std::uint32_t> order;  // of them: by curve and time, kept while a move leaves it so
     std::uint64_t read = 0;            // the reading of the model the items are of
+    std::string target;                // Ui::edit_target() when it began
 
     void clear() {
         items.clear();
@@ -139,6 +140,11 @@ public:
 
     Change change;        // of the gesture that goes on
     bool moving = false;  // a move of the canvas
+    bool typed = false;   // a number field holds a value that is being typed
+    // A press that found one: the field commits it, the host has it after this build, and the gesture begins in the next
+    // one. `late` is where one that was let go in the same build had been taken.
+    bool waits = false;
+    std::optional<CanvasPoint> late;
     // ---- CanvasModel ------------------------------------------------------------------------------------------------
     std::size_t count() const override { return items.size(); }
     std::string key(std::size_t i) const override { return items[i].name; }
@@ -688,6 +694,7 @@ public:
         }
         change.now = change.before;
         change.read = revision_;
+        change.target.assign(ui->edit_target());
     }
 
     // A gesture that has not begun: a value that was being typed has reached the keys since the press, and is what
@@ -740,9 +747,19 @@ public:
         if (begins && ends && !cancelled && !out->edit && unchanged()) return;
         // A copy: the gesture ends, and what the host reads stays until the next build.
         reported_ = cancelled ? change.before : change.now;
-        CurveEdit edit{begins, ends, cancelled, reported_};
+        reportedTarget_ = change.target;
+        CurveEdit edit{begins, ends, cancelled, reported_, reportedTarget_};
         if (out->edit) edit.started = edit.started || out->edit->started;
         out->edit = edit;
+    }
+
+    // The curves are another object's now (Ui::edit_retarget()): `held`, a gesture that goes on, is cancelled with the
+    // keys as they were. The model, which is the new one, is not asked.
+    void give_up(Change& held) {
+        change = std::move(held);
+        held.clear();
+        report(false, false, true);
+        change.clear();
     }
 
     // Keeps the changed keys of each curve apart from each other and from the rest, and inside its times: one that
@@ -967,6 +984,8 @@ public:
         const Vec2 px = t.to_px(at);
         if (px.x < wide_px() || px.y < thick_px() + strip_px()) return true;  // a ruler or the strip
         stale_ = true;
+        waits = typed;
+        late.reset();
         const float reach = kHandleHit * scale;
         const auto from_px = [&](Vec2 end) { return std::hypot(px.x - end.x, px.y - end.y); };
         const double key = key_distance(t, px);  // a key nearer than the tip of a handle takes the press
@@ -1005,10 +1024,16 @@ public:
 
     void drag(CanvasPoint at, bool ended, bool cancelled) override {
         if (gesture == Gesture::None) return;
+        const bool sameBuild = std::exchange(waits, false);  // the first call is in the build of the press
         if (!follow()) cancelled = true;
         if (cancelled) {
             if (started) report(false, false, true);
         } else if (at.x != pressAt.x || at.y != pressAt.y || started) {
+            if (!started && sameBuild) {
+                if (ended) late = at;
+                ui->invalidate();
+                return;
+            }
             if (!started) read_again();
             if (gesture == Gesture::Handle) {
                 const CurveKeyPoint& was = change.before.front().key;
@@ -1218,6 +1243,7 @@ private:
     std::size_t curves_ = 0;
     MoveLog log_;
     std::vector<CurveKeyState> reported_;
+    std::string reportedTarget_;
     std::vector<std::uint32_t> scratch_, picked_, steps_;
     std::vector<std::size_t> breaks_;  // where each piece of path_ begins
     std::vector<std::uint8_t> bits_;   // by item: is selected
@@ -1476,6 +1502,19 @@ CurveEditorResult curve_editor(Ui& ui, std::string_view key, const CurveEditorPr
     curves.scale = ui.scale();
     curves.fps = std::isfinite(props.fps) ? std::clamp(props.fps, 0.0, 1000.0) : 0.0;
     curves.nudge = {};
+    // Another object: what was being done to the keys of the one before is given up, before its curves are read.
+    if (ui.edit_retarget(id)) {
+        if (curves.moving) curves.give_up(curves.change);
+        for (std::size_t f = 0; f < state.held.size(); ++f)
+            if (state.told[f]) curves.give_up(state.held[f]);
+        curves.change.clear();
+        curves.moving = false;
+        curves.gesture = Gesture::None;
+        state.held = {};
+        state.told = {};
+        state.lost = {};
+        state.picked.reset();
+    }
     ui.note_work(curves.sync());
 
     const std::string name(key);
@@ -1523,6 +1562,8 @@ CurveEditorResult curve_editor(Ui& ui, std::string_view key, const CurveEditorPr
     canvas.movable = props.enabled;
     canvas.layout.grow = 1.0f;
 
+    if (curves.late) curves.drag(*std::exchange(curves.late, std::nullopt), true, false);
+    curves.typed = std::any_of(state.held.begin(), state.held.end(), [](const Change& c) { return !c.items.empty(); });
     const CanvasViewResult on = canvas_view(ui, "view", canvas);
     if (fits && view.request == CanvasRequest::None) state.onNothing = view;
     static_cast<WidgetResult&>(result) =

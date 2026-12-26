@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <memory>
 #include <numeric>
 #include <utility>
 
@@ -81,15 +82,82 @@ constexpr std::size_t kMaxSorted = std::size_t(1) << 22;  // rows that are sorte
 constexpr std::size_t kMaxCopy = std::size_t(16) << 20;   // bytes put on the clipboard at once
 constexpr std::size_t kFitLongest = 20;                   // the longest texts measured to fit a column
 
-// The model's rows in the order of the sort.
+// The order of a sort being made: the keys are collected once, then sorted in short runs that are merged two by two,
+// all of it cut wherever a build has had enough.
+struct SortJob {
+    static constexpr std::size_t kRun = 32;
+
+    const TableModel* model = nullptr;
+    std::size_t rows = 0;
+    std::size_t still = 0;  // of those rows, the ones the model still has; the rest go to the end, never asked about
+    bool stale = false;     // the model changed meanwhile: this order is shown, and then another is made
+    std::string by;
+    bool down = false;
+    std::vector<std::string> keys;
+    std::vector<std::uint32_t> order, spare;
+    std::size_t width = 0;                      // of the runs being merged; 0: the short runs are being sorted
+    std::size_t lo = 0, i = 0, j = 0, out = 0;  // where it is: of the pair from lo, the next of each run
+    bool merging = false;
+
+    bool less(std::uint32_t a, std::uint32_t b) const {
+        if (a >= still || b >= still) return a < b;
+        const int way = model->compare(a, b, by);
+        if (way != 0) return down ? way > 0 : way < 0;
+        return keys[a] < keys[b];
+    }
+
+    // True: `order` is the order of all the rows.
+    bool step(Slice& slice) {
+        if (keys.capacity() < rows) keys.reserve(rows);
+        while (keys.size() < rows) {
+            keys.push_back(keys.size() < still ? model->key(keys.size()) : std::string());
+            if (!slice.more()) return false;
+        }
+        if (order.empty()) {
+            order.resize(rows);
+            spare.resize(rows);
+            std::iota(order.begin(), order.end(), 0u);
+        }
+        const auto before = [this](std::uint32_t a, std::uint32_t b) { return less(a, b); };
+        while (width == 0) {
+            const std::size_t end = std::min(rows, lo + kRun);
+            std::stable_sort(order.begin() + std::ptrdiff_t(lo), order.begin() + std::ptrdiff_t(end), before);
+            lo = end;
+            if (lo == rows) width = kRun, lo = 0;
+            if (!slice.more(4 * kRun)) return false;
+        }
+        while (width < rows) {
+            while (lo < rows) {
+                const std::size_t mid = std::min(rows, lo + width), end = std::min(rows, lo + 2 * width);
+                if (!merging) i = lo, j = mid, out = lo, merging = true;
+                while (out < end) {
+                    const bool right = j < end && (i >= mid || less(order[j], order[i]));
+                    spare[out++] = order[right ? j++ : i++];
+                    if (!slice.more() && out < end) return false;
+                }
+                merging = false;
+                lo = end;
+            }
+            order.swap(spare);
+            lo = 0;
+            width *= 2;
+        }
+        return true;
+    }
+};
+
+// The model's rows in the order of the sort. A large one is sorted over several builds: until then the order it had is
+// shown (the model's, the first time), and it is replaced whole.
 class TableRows : public ListModel {
 public:
     const TableModel* model = nullptr;
     std::vector<std::uint32_t> from, to;  // shown -> model and back; empty: the model's order
-    std::string sort;
-    bool descending = false, built = false;
+    std::string sort, shownSort;          // the one asked for, and the one of `from`
+    bool descending = false, shownDescending = false, built = false;
+    bool resorted = false;  // the rows are shown by another sort than before
     std::uint64_t source = 0, revisions = 0;
     std::size_t rows = 0;
+    std::unique_ptr<SortJob> job;  // the order of `sort`, while it is being made
 
     std::size_t at(std::size_t i) const { return i < from.size() ? from[i] : i; }
     std::size_t count() const override { return rows; }
@@ -107,33 +175,84 @@ public:
     float height(std::size_t i) const override { return model->height(at(i)); }
     std::uint64_t revision() const override { return revisions; }
 
-    // False: they are as they were.
+    // Takes what the model and the sort are now. False: they are as they were.
     bool build(const TableModel* of, const std::string& by, bool down) {
         const std::uint64_t revision = of ? of->revision() : 0;
         const std::size_t n = of ? of->count() : 0;
-        if (built && model == of && source == revision && rows == n && sort == by && descending == down) return false;
+        const bool same = built && model == of && source == revision && rows == n;
+        if (same && sort == by && descending == down) return false;
+        const bool another = model != of;
+        const bool resort = sort != by || descending != down;
         model = of;
         source = revision;
         rows = n;
         sort = by;
         descending = down;
         built = true;
-        ++revisions;
-        from.clear();
-        to.clear();
-        if (by.empty() || n < 2 || n > kMaxSorted) return true;
-        std::vector<std::string> keys(n);
-        for (std::size_t i = 0; i < n; ++i) keys[i] = of->key(i);
-        from.resize(n);
-        std::iota(from.begin(), from.end(), 0u);
-        std::stable_sort(from.begin(), from.end(), [&](std::uint32_t a, std::uint32_t b) {
-            const int way = of->compare(a, b, by);
-            if (way != 0) return down ? way > 0 : way < 0;
-            return keys[a] < keys[b];
-        });
-        to.resize(n);
-        for (std::size_t i = 0; i < n; ++i) to[from[i]] = static_cast<std::uint32_t>(i);
+        const bool sorted = !by.empty() && n >= 2 && n <= kMaxSorted;
+        bool moved = !same;
+        if (!sorted || another) {
+            moved = moved || !from.empty();
+            resorted = resorted || (!another && shownSort != by);
+            from.clear();
+            to.clear();
+            shownSort.clear();
+        } else if (!same && !from.empty()) {  // the order had, of the rows there are now
+            from.erase(std::remove_if(from.begin(), from.end(), [n](std::uint32_t i) { return i >= n; }), from.end());
+            for (std::size_t i = from.size(); i < n; ++i) from.push_back(static_cast<std::uint32_t>(i));
+            back();
+        }
+        if (!sorted) {
+            job.reset();
+        } else if (job && !another && !resort && n > kSyncRows) {
+            // The model changed while its order is being made: that goes on, or one that keeps changing would never be
+            // sorted. What comes out is nearly right, and the next one starts from the model as it is then.
+            job->still = std::min(job->still, n);
+            job->stale = true;
+        } else {
+            begin();
+            if (n <= kSyncRows) {
+                Slice all = Slice::whole();
+                moved = step(all) || moved;
+            }
+        }
+        if (moved) ++revisions;
+        return moved;
+    }
+
+    // Goes on with the sort. True: the rows are shown in the new order.
+    bool step(Slice& slice) {
+        if (!job || !job->step(slice)) return false;
+        from = std::move(job->order);
+        if (job->stale) {
+            const auto still = static_cast<std::uint32_t>(job->still);
+            from.erase(std::remove_if(from.begin(), from.end(), [still](std::uint32_t i) { return i >= still; }),
+                       from.end());
+            for (std::size_t i = still; i < rows; ++i) from.push_back(static_cast<std::uint32_t>(i));
+        }
+        back();
+        resorted = resorted || (!shownSort.empty() || rows > kSyncRows ? shownSort != job->by : true);
+        resorted = resorted || shownDescending != job->down;
+        shownSort = job->by;
+        shownDescending = job->down;
+        if (job->stale)
+            begin();
+        else
+            job.reset();
         return true;
+    }
+
+private:
+    void begin() {
+        job = std::make_unique<SortJob>();
+        job->model = model;
+        job->rows = job->still = rows;
+        job->by = sort;
+        job->down = descending;
+    }
+    void back() {
+        to.resize(from.size());
+        for (std::size_t i = 0; i < from.size(); ++i) to[from[i]] = static_cast<std::uint32_t>(i);
     }
 };
 
@@ -214,12 +333,19 @@ private:
         const bool sortable = std::any_of(props_.columns.begin(), props_.columns.end(),
                                           [&](const TableColumn& c) { return c.key == state_.sort && c.sortable; });
         const std::string by = sortable ? state_.sort : std::string();
+        bool moved = table_.rows.build(props_.model, by, state_.descending);
+        if (!stepped_ && table_.rows.job) {  // one part of a long sort in each build
+            stepped_ = true;
+            Slice slice;
+            if (table_.rows.step(slice)) ++table_.rows.revisions, moved = true;
+        }
         // Another order is not followed: the view stays where it is.
-        if (table_.rows.built && (table_.rows.sort != by || table_.rows.descending != state_.descending))
-            mem_.anchorKey.clear();
-        return table_.rows.build(props_.model, by, state_.descending);
+        if (table_.rows.resorted) mem_.anchorKey.clear();
+        table_.rows.resorted = false;
+        return moved;
     }
     bool refresh() override { return rebuild(); }
+    bool settled() const override { return !table_.rows.job; }
 
     double across_view() const {
         return measured_ ? std::max(0.0, double(body_.w / scale_) - double(frozenWidth_)) : 0.0;
@@ -439,6 +565,7 @@ private:
             if (r.context) {
                 if (!selection().contains(declared.key)) select_only(declared.key);
                 selection().cursor = declared.key;
+                mem_.cursorRow = i;
                 selection().column = selection().anchorColumn = column;
                 out_.context = declared.key;
             }
@@ -755,7 +882,7 @@ private:
         desc.layout.height = desc.layout.minHeight = float(line_size(row));
         ui_.open(nodeKey, desc);
         const auto range = column_range();
-        const std::string rowId = row_id(bodyId_, info.key);
+        const std::string rowId = row_id(bodyId_, nodeKey);
         // A cell's callback may change the model: then the row's place is not this one's any more.
         for (std::size_t c = 0; c < frozen_; ++c) changed() ? renamed_cell(info.key, c) : cell(row, info, c, range);
         ui_.open("~scroll", scrolled_box());
@@ -820,6 +947,7 @@ private:
     std::vector<Column> shown_;
     std::size_t frozen_ = 0;
     float frozenWidth_ = 0.0f, restWidth_ = 0.0f;
+    bool stepped_ = false;  // this build has done its part of a long sort
 };
 
 }  // namespace

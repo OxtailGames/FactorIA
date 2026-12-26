@@ -223,7 +223,8 @@ struct State {
     std::shared_ptr<CanvasItems> items;
 
     Gesture gesture = Gesture::None;
-    Vec2 pressAt;  // logical units from the node's top left
+    std::string target;  // Ui::edit_target() when the gesture began
+    Vec2 pressAt;        // logical units from the node's top left
     std::uint64_t selectionVersion = 1;
     std::vector<std::uint8_t> picked;          // one per item: it is selected
     std::shared_ptr<const Index> pickedIndex;  // the index and the selection `picked` was made for
@@ -237,7 +238,7 @@ struct State {
     double dx = 0.0, dy = 0.0;         // as last reported
     std::vector<double> snapX, snapY;  // the edges and middles of the items around, sorted
     std::optional<double> guideX, guideY;
-    std::set<std::string, std::less<>> before;  // selected when the box began, to add to or to put back
+    KeySet before;  // selected when the box began, to add to or to put back
     bool toggles = false;
     CanvasPoint boxFrom, boxTo;
     std::vector<std::uint32_t> boxed;  // what the box holds, rising: only what enters or leaves it is named
@@ -317,6 +318,9 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     CanvasViewResult result;
     const std::string id = ui.child_id(key);
     State& state = ui.state<State>(id);
+    // Another object: a gesture on the one before is cancelled.
+    const bool retargeted = ui.edit_retarget(id);
+    if (state.gesture == Gesture::None) state.target.assign(ui.edit_target());
     const Response response = ui.response(id);
     CanvasView& view = props.view ? *props.view : state.view;
     Selection& selection = props.selection ? *props.selection : state.selection;
@@ -336,7 +340,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     canvas_sanitize(view, props.axes, props.limits);
 
     bool rebuilt = false;
-    std::optional<std::set<std::string, std::less<>>> wasSelected;  // before a box began again on other items
+    std::optional<KeySet> wasSelected;  // before a box began again on other items
     const auto refresh = [&] {
         if (state.index && state.index->fits(model)) {
             if (model) ui.note_work(reread(*state.index));
@@ -434,7 +438,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 if (!selection.keys.erase(k)) selection.keys.insert(k);
                 result.changed = true;
             } else if (shift && props.multiple) {
-                if (selection.keys.insert(k).second) result.changed = true;
+                if (selection.keys.insert(k)) result.changed = true;
             } else if (!selection.contains(k)) {
                 select_only(k);
             } else if (selection.keys.size() > 1) {
@@ -486,7 +490,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             if (const auto to = next_item(index(), from, point, seen, wayX, wayY, yUp)) {
                 const std::string& k = index().keys[*to];
                 if (shift && props.multiple) {
-                    if (selection.keys.insert(k).second) result.changed = true;
+                    if (selection.keys.insert(k)) result.changed = true;
                 } else {
                     select_only(k);
                 }
@@ -508,7 +512,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             case UiKey::A:
                 if (mod && props.multiple) {
                     for (const std::string& k : index().keys)
-                        if (selection.keys.insert(k).second) result.changed = true;
+                        if (selection.keys.insert(k)) result.changed = true;
                 }
                 break;
             case UiKey::Escape:
@@ -593,7 +597,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     const Vec2 dragged = (state.pressAt + response.dragTotal) * scale;
 
     if (state.gesture == Gesture::Tool && props.tool) {
-        const bool cancelled = response.dragCancelled;
+        const bool cancelled = response.dragCancelled || retargeted;
         // Over: the drag ended, or it was never one and the button is up.
         const bool ended =
             !cancelled && (response.dragEnded || (!response.pressed && !response.dragging && !response.dragStarted));
@@ -665,7 +669,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 const std::string& k = index().keys[i];
                 const bool was = state.before.contains(k);
                 if (state.toggles ? was != inside : was || inside) {
-                    if (selection.keys.insert(k).second) changed = true;
+                    if (selection.keys.insert(k)) changed = true;
                 } else if (selection.keys.erase(k)) {
                     changed = true;
                 }
@@ -682,11 +686,11 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             }
             state.boxed = state.scratch;
         }
-        if (response.dragCancelled && selection.keys != state.before) {
+        if (response.dragCancelled && !(selection.keys == state.before)) {
             selection.keys = state.before;
             changed = true;
         }
-        if (wasSelected) changed = selection.keys != *wasSelected;
+        if (wasSelected) changed = !(selection.keys == *wasSelected);
         if (changed) result.changed = true;
         if (over || (!response.dragging && !response.dragStarted)) state.gesture = Gesture::None;
     }
@@ -695,6 +699,8 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         select_only(state.narrow);
         state.narrow.clear();
     }
+
+    if (result.move) result.move->target = state.target;
 
     // ---- Drops ----------------------------------------------------------------------------------------------------
     if (props.accept) {
@@ -861,8 +867,10 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 below(painter);
             } else if (fits()) {
                 // The cursor, then the item under the pointer: once when they are one.
+                // A canvas that is off shows neither, and a second coat of its half transparent ink would show: only
+                // what was left out under is drawn.
                 for (const std::optional<std::uint32_t>& i : {at, at == hot ? std::nullopt : hot})
-                    if (i) draw(painter, *i, item_state(*i));
+                    if (i && (enabled || model->quiet(*i))) draw(painter, *i, item_state(*i));
             }
             above(painter);
         }

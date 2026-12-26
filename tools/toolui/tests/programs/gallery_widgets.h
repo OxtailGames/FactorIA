@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 #include "fa/toolui/tree.h"
 #include "fa/toolui/widgets/menus.h"
@@ -25,9 +26,10 @@ void controls_act(fa::toolui::Ui& ui);
 // What opens over the window, one picture each: Ui's window "overlays", declared and driven kOverlayPasses times.
 constexpr int kOverlaysWidth = 720, kOverlaysHeight = 440, kOverlayPasses = 9;
 struct OverlayScene {
-    enum class Scene { Menu, DropDown, Search, Panels, Dialog };
+    enum class Scene { Menu, DropDown, Search, Panels, Dialog, TabMenu, StackedDialog };
     Scene scene = Scene::Menu;
     fa::toolui::Dialogs dialogs;
+    std::string menuTab;  // the node of the tab whose menu is open (Scene::TabMenu)
 
     void declare(fa::toolui::Ui& ui);
     void drive(fa::toolui::Ui& ui, int pass);  // the events after build number `pass`

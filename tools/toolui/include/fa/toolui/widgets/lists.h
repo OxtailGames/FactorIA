@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -14,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "fa/toolui/widgets/common.h"
@@ -103,12 +106,110 @@ public:
 
 // ---- What is kept by the caller --------------------------------------------------------------------------------------
 
+// The selected keys: a std::set of them, except for a range of thousands of rows, which is kept as the list of their
+// keys in the order of the model (made in about a millisecond; a set of 100,000 takes twenty) plus what was added and
+// taken out since. Iterating gives each key once; in the order of the keys only while no such range is held.
+class KeySet {
+public:
+    using Set = std::set<std::string, std::less<>>;
+    // A range of rows. Shared between copies and never changed once a set holds it.
+    struct Rows {
+        std::vector<std::string> keys;
+        const void* model = nullptr;  // with the next four: which rows of which model they are
+        std::weak_ptr<const void> life;
+        std::size_t count = 0, first = 0;
+        std::uint64_t revision = 0;
+        mutable std::unordered_set<std::string_view> index;  // made the first time a key is looked for
+        bool holds(std::string_view key) const;
+    };
+
+    class const_iterator {
+    public:
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = std::string;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const std::string*;
+        using reference = const std::string&;
+
+        const_iterator() = default;
+        reference operator*() const { return row_ < rows() ? of_->rows_->keys[row_] : *at_; }
+        pointer operator->() const { return &**this; }
+        const_iterator& operator++() {
+            if (row_ < rows()) {
+                ++row_;
+                skip();
+            } else {
+                ++at_;
+            }
+            return *this;
+        }
+        const_iterator operator++(int) {
+            const_iterator was = *this;
+            ++*this;
+            return was;
+        }
+        bool operator==(const const_iterator& other) const { return row_ == other.row_ && at_ == other.at_; }
+
+    private:
+        friend class KeySet;
+        const_iterator(const KeySet* of, std::size_t row, Set::const_iterator at) : of_(of), row_(row), at_(at) {}
+        std::size_t rows() const { return of_->rows_ ? of_->rows_->keys.size() : 0; }
+        void skip() {
+            while (row_ < rows() && of_->removed_.count(of_->rows_->keys[row_])) ++row_;
+        }
+        const KeySet* of_ = nullptr;
+        std::size_t row_ = 0;
+        Set::const_iterator at_{};
+    };
+
+    KeySet() = default;
+    KeySet(std::initializer_list<std::string> keys) : set_(keys) {}
+    KeySet(Set keys) : set_(std::move(keys)) {}
+    // The keys of a range, and others that are not in it.
+    KeySet(std::shared_ptr<const Rows> rows, Set others) : set_(std::move(others)), rows_(std::move(rows)) {}
+
+    bool contains(std::string_view key) const {
+        if (set_.find(key) != set_.end()) return true;
+        return rows_ && removed_.find(key) == removed_.end() && rows_->holds(key);
+    }
+    std::size_t count(std::string_view key) const { return contains(key) ? 1 : 0; }
+    std::size_t size() const { return set_.size() + (rows_ ? rows_->keys.size() - removed_.size() : 0); }
+    bool empty() const { return size() == 0; }
+    bool insert(const std::string& key);                                         // false: it was there
+    void insert(const const_iterator&, const std::string& key) { insert(key); }  // as a std::set takes it
+    std::size_t erase(std::string_view key);
+    void clear() {
+        set_.clear();
+        removed_.clear();
+        rows_.reset();
+    }
+    const_iterator begin() const {
+        const_iterator out(this, 0, set_.begin());
+        out.skip();
+        return out;
+    }
+    const_iterator end() const { return const_iterator(this, rows_ ? rows_->keys.size() : 0, set_.end()); }
+    bool operator==(const KeySet& other) const;
+
+    // The set itself, or null while a range is held.
+    const Set* plain() const { return rows_ ? nullptr : &set_; }
+    Set* plain() { return rows_ ? nullptr : &set_; }
+    // The range held, or null; whole(): nothing was added to it nor taken out.
+    const Rows* rows() const { return rows_.get(); }
+    bool whole() const { return rows_ && set_.empty() && removed_.empty(); }
+
+private:
+    Set set_;  // without a range the keys; with one, those added to it
+    Set removed_;
+    std::shared_ptr<const Rows> rows_;
+};
+
 struct Selection {
-    std::set<std::string, std::less<>> keys;
+    KeySet keys;
     std::string cursor, anchor;        // where the keyboard is, and where a range starts
     std::string column, anchorColumn;  // of a table whose cells are selected
 
-    bool contains(std::string_view key) const { return keys.find(key) != keys.end(); }
+    bool contains(std::string_view key) const { return keys.contains(key); }
     std::size_t size() const { return keys.size(); }
     void clear() {
         keys.clear();
@@ -184,6 +285,9 @@ struct ListResult : WidgetResult {
     std::optional<Rename> renamed;         // a new name was typed: the model is the caller's to change
     std::optional<Drop> dropped;           // let go over it, and accepted
     std::size_t first = 0, declared = 0;   // the rows this build declared
+    // false while a slow operation on many rows goes on over several builds: the sort of a table (the old order is
+    // shown), the reading of a tree (the old rows, or the first ones) or the search for a typed name.
+    bool settled = true;
 };
 
 // ---- List ------------------------------------------------------------------------------------------------------------

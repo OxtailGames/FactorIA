@@ -26,13 +26,20 @@ constexpr int kFirstShown = 8;
 // More than these that do not fit are searched for: a menu of them would be made again at every build.
 constexpr int kMostInMenu = 50;
 
+// The strings of one tab on screen, made when another one takes its place.
+struct SlotIds {
+    std::string node, close;  // the key of its node, and the id of its close button
+};
+
 struct TabsState {
     int first = 0;
-    std::vector<std::string> shown;  // the keys declared by the last build
-    std::string selected;            // the chosen one the last build saw
-    int selectedAt = -1;             // and where it was in the list
-    std::string dragging;            // the key of the tab being dragged
-    int dropAt = -1;                 // the index of the list it would go before
+    std::vector<TabPlace> places;  // the tabs declared by the last build
+    std::vector<SlotIds> slots;    // and the strings of each
+    std::string scope;             // what their ids are under
+    std::string selected;          // the chosen one the last build saw
+    int selectedAt = -1;           // and where it was in the list
+    std::string dragging;          // the key of the tab being dragged
+    int dropAt = -1;               // the index of the list it would go before
     bool moreOpen = false;
     std::vector<SearchEntry> others;  // of the search field: the tabs that do not fit
     std::uint64_t othersRevision = 1;
@@ -48,8 +55,11 @@ int index_of(std::span<const TabItem> tabs, std::string_view key) {
 std::string tab_key(std::string_view key) { return widget::node_key("tab:", key); }
 
 // The id of the node of a tab, as Ui::open writes it.
-std::string tab_id(const std::string& strip, std::string_view key) {
-    return strip + "/" + menus::escaped_key(valid_utf8(tab_key(key)));
+std::string tab_id(std::string_view scope, std::string_view key) {
+    std::string out(scope);
+    out += '/';
+    out += menus::escaped_key(valid_utf8(tab_key(key)));
+    return out;
 }
 
 bool same_text(const Text& a, const Text& b) {
@@ -92,6 +102,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
     TabsResult out;
     const std::string id = ui.child_id(key);
     const std::string strip = id + "/strip";
+    const std::string_view scope = props.tabScope.empty() ? std::string_view(strip) : props.tabScope;
     const Response response = ui.response(id);
     widget::note_response(out, response);
     TabsState& state = ui.state_while_declared<TabsState>(id);
@@ -105,10 +116,11 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
     // ---- What was done to the tabs that were on screen ------------------------------------------------------------
     int focusTo = -1;
     bool dragSeen = false;
-    for (const std::string& shownKey : state.shown) {
+    for (std::size_t n = 0; n < state.places.size(); ++n) {
+        const std::string& shownKey = state.places[n].key;
         const int at = index_of(list, shownKey);
         if (at < 0 || !on) continue;
-        const std::string tab = tab_id(strip, shownKey);
+        const std::string& tab = state.places[n].id;
         const Response r = ui.response(tab);
         out.hovered = out.hovered || r.hovered;
         out.focused = out.focused || r.focused;
@@ -118,7 +130,12 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
         }
         if (r.doubleClicked) out.doubleClicked = shownKey;
         if (r.middle && list[std::size_t(at)].closable) out.closeRequested = shownKey;
-        if (list[std::size_t(at)].closable && ui.response(tab + "/close").clicked()) out.closeRequested = shownKey;
+        if (list[std::size_t(at)].closable && ui.response(state.slots[n].close).clicked())
+            out.closeRequested = shownKey;
+        if (r.context && props.menu) {
+            out.menuAsked = shownKey;
+            out.menuTarget = tab;
+        }
         for (const FieldInput& input : r.input) {
             if (input.kind != FieldInput::Kind::Key || (input.modifiers & ~mods::kShift) != 0) continue;
             if (input.key == UiKey::Delete && list[std::size_t(at)].closable && !input.repeat)
@@ -160,10 +177,10 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
             }
             // Before the first tab whose middle is past the pointer; after the last one shown when none is.
             int before = -1, last = at;
-            for (const std::string& other : state.shown) {
-                const int i = index_of(list, other);
+            for (const TabPlace& other : state.places) {
+                const int i = index_of(list, other.key);
                 if (i < 0) continue;
-                const Rect rect = ui.last_rect(tab_id(strip, other));
+                const Rect rect = ui.last_rect(other.id);
                 last = i;
                 if (before < 0 && x < rect.x + rect.w * 0.5f) before = i;
             }
@@ -235,7 +252,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
     };
     // Only when another one is chosen, the chosen one moved or the room changed: else the window stays where it is.
     const bool follow = selected < 0 || list[std::size_t(selected)].key != state.selected ||
-                        selected != state.selectedAt || int(state.shown.size()) != fit;
+                        selected != state.selectedAt || int(state.places.size()) != fit;
     if (follow) keep_in_sight();
 
     out.value = selected < 0 ? props.value : list[std::size_t(selected)].key;
@@ -252,10 +269,21 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
     row.input.group = FocusGroup::Horizontal;
     row.input.groupAtSelected = true;
     ui.open("strip", row);
-    state.shown.resize(std::size_t(fit));
+    state.places.resize(std::size_t(fit));
+    state.slots.resize(std::size_t(fit));
+    const bool rescoped = state.scope != scope;
+    if (rescoped) state.scope.assign(scope);
     for (int i = first; i < first + fit && !ui.full(); ++i) {
         const TabItem& item = list[std::size_t(i)];
-        state.shown[std::size_t(i - first)] = item.key;
+        TabPlace& place = state.places[std::size_t(i - first)];
+        SlotIds& ids = state.slots[std::size_t(i - first)];
+        if (rescoped || ids.node.empty() || place.key != item.key) {
+            place.key = item.key;
+            place.id = tab_id(scope, item.key);
+            ids.node = tab_key(item.key);
+            ids.close = place.id + "/close";
+        }
+        place.rect = ui.last_rect(place.id);
         const bool chosen = i == selected;
         NodeDesc tab;
         tab.kind = "tab";
@@ -268,6 +296,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
         tab.tooltip = item.tooltip.empty() ? props.tooltip : item.tooltip;
         tab.input.click = tab.input.focus = tab.input.arrows = tab.input.hover = true;
         tab.input.drag = props.reorderable || props.detachable;
+        tab.input.context = props.menu;
         tab.decor.skin = Skin::Tab;
         tab.decor.ring = true;
         tab.decor.lit = state.dropAt == i;  // it would go before this one
@@ -279,7 +308,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
         tab.layout.paddingX = Space::X8;
         tab.layout.minWidth = least;
         tab.layout.maxWidth = most;
-        ui.open(tab_key(item.key), tab);
+        ui.open_rooted(scope, ids.node, tab);
         const ColorRole ink = chosen ? ColorRole::Text : ColorRole::TextDim;
         if (item.unsaved) {
             NodeDesc dot;
@@ -319,6 +348,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
         ui.close();
     }
     ui.close();
+    out.places = state.places;
 
     int picked = -1;  // among those that do not fit, in the list
     if (overflows && searched) {
@@ -386,7 +416,7 @@ TabsResult tabs(Ui& ui, std::string_view key, const TabsProps& props) {
     state.selectedAt = selected;
     out.changed = selected != was;
     out.committed = out.changed;
-    if (focusTo >= 0) ui.set_focus(tab_id(strip, list[std::size_t(focusTo)].key));
+    if (focusTo >= 0) ui.set_focus(tab_id(scope, list[std::size_t(focusTo)].key));
     return out;
 }
 
@@ -467,6 +497,8 @@ void declare_tabs(DataNode& node) {
     props.tabs = held.items;
     props.value = held.value;
     props.reorderable = widget::bool_prop(node.props, "reorderable", false);
+    props.detachable = widget::bool_prop(node.props, "detachable", false);
+    props.menu = widget::bool_prop(node.props, "menu", false);
     widget::common_from_data(props, node);
     const std::string id = node.ui.child_id(node.key);
     const TabsResult result = tabs(node.ui, node.key, props);
@@ -476,6 +508,11 @@ void declare_tabs(DataNode& node) {
         node.ui.note_choice(id, result.value);
     }
     if (!result.closeRequested.empty()) node.ui.note_choice(id, Json{{"close", result.closeRequested}});
+    if (!result.doubleClicked.empty()) node.ui.note_choice(id, Json{{"doubleClick", result.doubleClicked}});
+    if (!result.menuAsked.empty())
+        node.ui.note_choice(id, Json{{"menu", result.menuAsked}, {"source", result.menuTarget}});
+    if (!result.draggedOut.empty())
+        node.ui.note_choice(id, Json{{"dragOut", result.draggedOut}, {"source", result.dragSource}});
     if (!result.moved.empty()) {
         const int from = index_of(held.items, result.moved);
         if (from >= 0 && result.movedTo >= 0 && result.movedTo < int(held.items.size())) {
@@ -496,9 +533,13 @@ void register_tabs_kinds(KindTable& table) {
         {{"tabs", PropType::Tabs, 0, 0, "", "",
           "The tabs: an id each, or {\"id\", \"name\", \"icon\", \"tooltip\", \"closable\", \"unsaved\"}."},
          {"value", PropType::String, 0, 0, "", "", "The id of the chosen one; the first when not given."},
-         {"reorderable", PropType::Bool, 0, 0, "", "false", "A drag or Shift and the arrows move them."}},
+         {"reorderable", PropType::Bool, 0, 0, "", "false", "A drag or Shift and the arrows move them."},
+         {"detachable", PropType::Bool, 0, 0, "", "false", "A tab dragged out of the row is told with \"dragOut\"."},
+         {"menu", PropType::Bool, 0, 0, "", "false",
+          "A right click, Shift+F10 or the menu key on a tab is told with \"menu\"."}},
         "A row of tabs; choosing tells \"choose\" with the id, closing with {\"close\": id}, moving with "
-        "{\"move\": id, \"to\": index}.",
+        "{\"move\": id, \"to\": index}, a double press with {\"doubleClick\": id}, a menu or a drag out with "
+        "{\"menu\" or \"dragOut\": id, \"source\": the tab's node}.",
         declare_tabs));
 }
 

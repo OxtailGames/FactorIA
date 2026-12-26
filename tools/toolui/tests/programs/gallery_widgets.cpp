@@ -540,6 +540,20 @@ void OverlayScene::declare(Ui& ui) {
     search.layout.width = 220.0f;
     search_box(ui, "search", search);
     ui.close();
+    if (scene == Scene::TabMenu) {
+        const std::vector<TabItem> open = three_tabs();
+        const TabsResult strip =
+            tabs(ui, "open", {.name = literal_text("Open"), .tabs = open, .value = "b", .menu = true});
+        if (!strip.menuTarget.empty()) menuTab = strip.menuTarget;
+        if (!menuTab.empty()) {
+            ContextMenuProps menu;
+            menu.target = menuTab;
+            menu.name = literal_text("Tab");
+            menu.items = {menus::action("Close", [] {}), menus::action("Close others", [] {}), menus::separator(),
+                          menus::action("Show in Project", [] {})};
+            context_menu(ui, "tabMenu", menu);
+        }
+    }
     NodeDesc view = column_of(kAuto);
     view.layout.height = kOverlaysHeight - 90;
     view.layout.alignSelf = Align::Stretch;
@@ -581,6 +595,19 @@ void OverlayScene::drive(Ui& ui, int pass) {
             press_on(ui, "overlays/page/tools/search");
             ui.feed(InputEvent::typed("sa"));
         }
+        if (scene == Scene::TabMenu) {
+            if (const Node* n = ui.find("overlays/page/open/strip/tab:b")) {
+                const float x = n->rect.x + n->rect.w * 0.5f, y = n->rect.y + n->rect.h * 0.5f;
+                ui.feed(InputEvent::move(x, y));
+                ui.feed(InputEvent::down(x, y, 0.0, PointerButton::Secondary));
+                ui.feed(InputEvent::up(x, y, 0.0, PointerButton::Secondary));
+            }
+        }
+        if (scene == Scene::StackedDialog)
+            dialogs.confirm(
+                "unused", literal_text("Eliminar el nivel y sus archivos?"),
+                literal_text("Los archivos que solo usa este nivel van a la papelera junto con su escena."),
+                literal_text("Eliminar el nivel y todos los archivos que usa"), [](bool) {}, true);
         if (scene == Scene::Dialog)
             dialogs.confirm(
                 "delete", literal_text("Delete level_one?"),

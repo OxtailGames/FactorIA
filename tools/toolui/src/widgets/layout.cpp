@@ -290,6 +290,7 @@ WidgetResult scroll_area_begin(Ui& ui, std::string_view key, const ScrollAreaPro
         desc.input.focus = desc.input.arrows = desc.input.click = true;
         desc.decor.ring = true;
     }
+    desc.input.hover = desc.input.hover || widget::says_something(props);  // else its tooltip never shows
     widget::apply_common(desc, props);
     out.node = ui.open(key, desc);
     return out;

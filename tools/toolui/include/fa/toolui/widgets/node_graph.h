@@ -172,6 +172,7 @@ struct GraphMove {
     std::vector<std::pair<std::string, CanvasPoint>> nodes, groups;  // key and new top left
     bool started = false, ended = false;
     bool cancelled = false;  // given up: the places are those they had
+    std::string target{};    // Ui::edit_target() when it began
 };
 
 struct GraphCreate {

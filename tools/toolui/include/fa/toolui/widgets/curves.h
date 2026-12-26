@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fa/toolui/widgets/canvas.h"
@@ -78,6 +79,7 @@ struct CurveKeyState {
 struct CurveEdit {
     bool started = false, ended = false, cancelled = false;
     std::span<const CurveKeyState> keys;  // good until the next build of the widget
+    std::string_view target{};            // Ui::edit_target() when the gesture began, as long as `keys`
 };
 
 // A key asked for. The slopes are those the curve has there, so that between neighbours whose handles are free or

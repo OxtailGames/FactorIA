@@ -589,6 +589,7 @@ ColorFieldResult color_field(Ui& ui, std::string_view key, const ColorFieldProps
     ColorFieldResult out;
     const std::string id = ui.child_id(key);
     PickerState& s = ui.state_while_declared<PickerState>(id);
+    if (ui.edit_retarget(id)) s = {};  // the picker of another object's colour closes
     Picker p{ui, props, s};
     const Color value = widget::finite_color(props.value);
 

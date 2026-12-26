@@ -96,6 +96,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     TextFieldResult out;
     const std::string id = ui.child_id(key);
     const std::string textId = id + "/box/text";
+    if (ui.edit_retarget(id)) widget::forget_text_field(ui, id);  // nothing typed for another object goes to this one
     const Response response = ui.response(id);
     const Response clear = props.search ? ui.response(id + "/box/clear") : Response{};
     widget::note_response(out, response);

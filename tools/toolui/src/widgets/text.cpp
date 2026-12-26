@@ -1337,6 +1337,8 @@ TextAreaResult text_area(Ui& ui, std::string_view key, const TextAreaProps& prop
     AreaState& s = ui.state<AreaState>(id);
     ViewState& view = ui.state<ViewState>(id);
     AreaOwner owner(ui, id, s, out);
+    // Another object: the value is read again, and the undo steps of the one before go with it.
+    if (ui.edit_retarget(id)) s.editing = s.active = s.loaded = false;
     s.editor.options.maxLength = std::min(props.maxLength ? props.maxLength : kMaxAreaText, kMaxAreaText);
     // The Ui ended the edit while the field was away: what it held then is the caller's to say now.
     if (s.editing && !ui.editing(id)) s.editing = s.active = false;

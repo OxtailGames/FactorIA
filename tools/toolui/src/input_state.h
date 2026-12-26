@@ -30,6 +30,7 @@ inline constexpr double kBlinkStops = 10.0;  // after this long without input th
 struct OpenEdit {
     Json before, last;
     bool secret = false;  // kept here too: the node may be gone when the edit ends
+    std::string target;   // Ui::edit_target() when it began
 };
 
 // What is dragged, and the nodes that take drops (fa/toolui/drag.h).
@@ -78,10 +79,11 @@ struct InputState {
     std::string capture;     // the node that is held, "" when the press was on nothing
     PointerButton button = PointerButton::Primary;
     bool captureForeign = false, captureContext = false, dragging = false, panning = false, touch = false;
-    std::uint8_t pressModifiers = 0, dragHeld = 0;  // held at the press; at the drag's last movement
-    Vec2 pressAt, lastAt;                           // pixels
-    std::string panArea;                            // the scroll area a finger would move
-    std::string barArea;                            // the scroll area whose bar is held
+    std::uint8_t pressModifiers = 0, dragHeld = 0;            // held at the press; at the drag's last movement
+    double holdAt = std::numeric_limits<double>::infinity();  // when a finger held still asks for the context menu
+    Vec2 pressAt, lastAt;                                     // pixels
+    std::string panArea;                                      // the scroll area a finger would move
+    std::string barArea;                                      // the scroll area whose bar is held
     bool barVertical = true;
     float barGrab = 0.0f;  // pixels from the start of the thumb to the pointer
     double hotSince = 0.0;

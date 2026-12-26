@@ -515,16 +515,17 @@ int run(const std::filesystem::path& out) {
             if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }
     }
-    // What opens over the window: a menu, a drop-down, the search box, a popover with a sheet and a tooltip, a dialog.
-    constexpr const char* kScenes[] = {"menu", "dropdown", "search", "panels", "dialog"};
+    // What opens over the window: a menu, a drop-down, the search box, a popover with a sheet and a tooltip, a dialog,
+    // the menu of a tab, a dialog whose buttons take two rows.
+    constexpr const char* kScenes[] = {"menu", "dropdown", "search", "panels", "dialog", "tabmenu", "stacked"};
     for (const Theme& theme : {Theme::graphite(), Theme::light()}) {
         for (const int factor : {1, 2}) {
-            for (int scene = 0; scene < 5; ++scene) {
+            for (int scene = 0; scene < int(std::size(kScenes)); ++scene) {
                 const int width = toolui_gallery::kOverlaysWidth * factor;
                 const int height = toolui_gallery::kOverlaysHeight * factor;
                 Ui ui("overlays", strings);
                 ui.set_font(font);
-                toolui_gallery::OverlayScene overlay{toolui_gallery::OverlayScene::Scene(scene), {}};
+                toolui_gallery::OverlayScene overlay{toolui_gallery::OverlayScene::Scene(scene), {}, {}};
                 for (int pass = 0; pass < toolui_gallery::kOverlayPasses; ++pass) {
                     ui.next_frame(double(pass), {width, height, float(factor)});  // a second apart: tooltips come
                     ui.begin({width, height, float(factor)}, theme);

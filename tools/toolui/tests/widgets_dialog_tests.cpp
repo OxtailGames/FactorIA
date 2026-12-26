@@ -496,3 +496,28 @@ TEST_CASE("dialog: a press beside it closes nothing under it") {
     CHECK_FALSE(closed);
     CHECK(stage.has("dialogs/ask"));
 }
+
+TEST_CASE("dialog: buttons that do not fit side by side keep their text and go to another row") {
+    DialogStage t;
+    t.stage.width = 320;
+    t.stage.frame();
+    t.dialogs.confirm(
+        "delete", literal_text("Eliminar los objetos seleccionados"),
+        literal_text("Esta operación no se puede deshacer desde el historial."),
+        literal_text("Eliminar definitivamente los objetos"), [](bool) {}, true);
+    t.show();
+    const Rect panel = t.stage.at("dialogs/delete").rect;
+    const Rect cancel = t.stage.at("dialogs/delete/buttons/cancel").rect;
+    const Rect ok = t.stage.at("dialogs/delete/buttons/ok").rect;
+    CHECK((cancel.y + cancel.h <= ok.y || ok.y + ok.h <= cancel.y));
+    for (const Rect& b : {cancel, ok}) {
+        CHECK(b.x >= panel.x);
+        CHECK(b.x + b.w <= panel.x + panel.w);
+        CHECK(b.y + b.h <= panel.y + panel.h);
+    }
+    for (const Node& n : t.stage.ui.nodes()) {
+        if (n.textLayout && std::string_view(n.id).find("/buttons/") != std::string_view::npos) {
+            CHECK_FALSE(n.textLayout->elided());
+        }
+    }
+}

@@ -307,7 +307,8 @@ struct Edit {
     std::string id;
     EditPhase phase = EditPhase::Begin;
     Json value;  // Begin: before the edit; Change and Commit: the value; Cancel: the value of Begin, to put back
-    bool secret = false;  // a password: `value` is for the host and is never to be written out
+    bool secret = false;   // a password: `value` is for the host and is never to be written out
+    std::string target{};  // what it is of: Ui::edit_target() when it began, "": not said
 };
 
 // What a node of a tree that came from data did (docs/design/TOOLUI.md, "A tree from data").
@@ -316,10 +317,11 @@ struct UiEvent {
     // "press", "doubleClick", "middle", "context", "dismiss", "set", "submit", "choose", "begin", "change", "commit" or
     // "cancel"
     std::string event;
-    Json value;           // of "set", "submit", "choose" and the steps of an edit, else null
-    bool secret = false;  // of a password: `value` is for the host and is never to be written out
+    Json value;            // of "set", "submit", "choose" and the steps of an edit, else null
+    bool secret = false;   // of a password: `value` is for the host and is never to be written out
+    std::string target{};  // of the steps of an edit, "submit" and "choose": Ui::edit_target(), "": not said
 };
-// [{"id", "event", "value" (when it has one)}]; of a secret node "secret": true in the place of "value"
+// [{"id", "event", "value" (when it has one), "target" (when said)}]; of a secret node "secret": true in the place of "value"
 Json events_json(const std::vector<UiEvent>& events);
 
 // ---- Settings and the frame loop ----------------------------------------------------------------------------------------
@@ -331,10 +333,11 @@ struct InputSettings {
     bool mac = false;
 #endif
     double doubleClickSeconds = 0.5;
-    float clickSlop = 4.0f;      // logical units a double click may move
-    float dragThreshold = 4.0f;  // logical units before a press becomes a drag
-    float wheelStep = 40.0f;     // logical units of one notch of the wheel
-    bool reduceMotion = false;   // no animations
+    double longPressSeconds = 0.5;  // a finger held still this long asks for the context menu
+    float clickSlop = 4.0f;         // logical units a double click may move
+    float dragThreshold = 4.0f;     // logical units before a press becomes a drag
+    float wheelStep = 40.0f;        // logical units of one notch of the wheel
+    bool reduceMotion = false;      // no animations
 };
 
 // What a loop that draws on demand has to do. As an fa::FrameRequest: `work` is work (a frame now, also while the window

@@ -1011,7 +1011,7 @@ private:
     std::uint64_t seen_ = 0, revision_ = 0, seenMoves_ = 0, moves_ = 0;
     std::size_t nodeCount_ = 0, linkCount_ = 0, groupCount_ = 0;  // what the model had when it was read
     std::vector<std::uint32_t> movedItems_;                       // of the last move
-    mutable std::set<std::string, std::less<>> shownKeys_;        // the selection the minimap was drawn with
+    mutable KeySet shownKeys_;                                    // the selection the minimap was drawn with
     mutable std::vector<std::uint8_t> selectedNode_;              // by node
     mutable std::uint64_t selections_ = 0, selectedRead_ = ~std::uint64_t(0), selectedOf_ = 0;
 };
@@ -1032,7 +1032,7 @@ struct GraphState {
 };
 
 // The new places a move of the canvas means: of the nodes and groups it named, and of what the groups hold.
-GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& move) {
+GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& move, bool foreign) {
     const Graph& graph = *canvas.graph;
     const auto group_of = [&](std::string_view key) -> std::optional<std::uint32_t> {
         for (std::size_t i = 0; i < graph.groups.size(); ++i)
@@ -1056,8 +1056,8 @@ GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& 
                 std::vector<std::uint32_t> inside;
                 canvas.carried(*g, inside);
                 for (const std::uint32_t item : inside) {
-                    const auto n = std::uint32_t(item - graph.groups.size());
-                    if (graph.nodes[n].movable) take(n);
+                    const auto held = std::uint32_t(item - graph.groups.size());
+                    if (graph.nodes[held].movable) take(held);
                 }
             }
         }
@@ -1066,9 +1066,17 @@ GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& 
     out.started = move.started;
     out.ended = move.ended;
     out.cancelled = move.cancelled;
+    out.target = move.target;
     out.nodes.reserve(state.origin.size());
     for (Origin& o : state.origin) {
         const CanvasPoint to = move.cancelled ? o.at : CanvasPoint{o.at.x + move.dx, o.at.y + move.dy};
+        if (foreign) {  // cancelled because another graph is shown, which is not asked
+            if (o.group)
+                out.groups.emplace_back(o.key.substr(kGroupKey.size()), to);
+            else
+                out.nodes.emplace_back(o.key, to);
+            continue;
+        }
         if (o.group) {
             if (o.index >= graph.groups.size() ||
                 std::string_view(o.key).substr(kGroupKey.size()) != graph.groups[o.index].key) {
@@ -1112,11 +1120,15 @@ void report(Ui& ui, std::string_view key, const LeftOut& left) {
         ui.error(name + "-keys",
                  "a node, a group or a socket of the graph has no key, or the key of another one, and is left out",
                  "Give every node and group its own key, and every input and output of a node its own.");
+    // With nodes or sockets cut off, an end that is not found may well be in the model.
+    const bool cut = left.nodes || left.sockets;
     if (left.loose)
         ui.error(name + "-ends",
-                 std::to_string(left.loose) +
-                     " links of the graph name a node or a socket that is not there, the first " + left.firstLoose,
-                 "Take those links out, or add what they name.");
+                 std::to_string(left.loose) + " links of the graph name a node or a socket that is " +
+                     (cut ? "not among those shown" : "not there") + ", the first " + left.firstLoose,
+                 cut ? "Only the first " + std::to_string(kMaxGraphNodes) + " nodes, and " +
+                           std::to_string(kMaxGraphSockets) + " inputs and outputs of each, are shown."
+                     : std::string("Take those links out, or add what they name."));
 }
 
 }  // namespace
@@ -1353,7 +1365,7 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
         else if (k.starts_with(kGroupKey))
             result.removeGroups.push_back(k.substr(kGroupKey.size()));
     }
-    if (on.move) result.move = moved(state, graph, *on.move);
+    if (on.move) result.move = moved(state, graph, *on.move, on.move->target != ui.edit_target());
     if (!selection.keys.empty()) graph.selected.reset();
     if (on.context) {
         result.context = on.context;

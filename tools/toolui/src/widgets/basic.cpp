@@ -135,6 +135,7 @@ int neighbour(const std::vector<Choice>& choices, int from, UiKey key) {
 ChoiceResult choice_group(Ui& ui, std::string_view key, const ChoiceProps& props, bool segments) {
     ChoiceResult out;
     const std::string id = ui.child_id(key);
+    ui.edit_retarget(id);
     const int count = int(props.choices.size());
     std::vector<std::string> ids;
     ids.reserve(props.choices.size());
@@ -296,6 +297,7 @@ WidgetResult separator(Ui& ui, std::string_view key, const SeparatorProps& props
 ToggleResult button(Ui& ui, std::string_view key, const ButtonProps& props) {
     ToggleResult out;
     const std::string id = ui.child_id(key);
+    ui.edit_retarget(id);
     const Response response = ui.response(id);
     widget::note_response(out, response);
     const bool toggle = props.style == ButtonStyle::Toggle;
@@ -340,6 +342,7 @@ ToggleResult button(Ui& ui, std::string_view key, const ButtonProps& props) {
 CheckResult checkbox(Ui& ui, std::string_view key, const CheckboxProps& props) {
     CheckResult out;
     const std::string id = ui.child_id(key);
+    ui.edit_retarget(id);
     const Response response = ui.response(id);
     widget::note_response(out, response);
     CheckState state = props.value;
@@ -369,6 +372,7 @@ CheckResult checkbox(Ui& ui, std::string_view key, const CheckboxProps& props) {
 ToggleResult toggle_switch(Ui& ui, std::string_view key, const SwitchProps& props) {
     ToggleResult out;
     const std::string id = ui.child_id(key);
+    ui.edit_retarget(id);
     const Response response = ui.response(id);
     widget::note_response(out, response);
     bool on = props.value;

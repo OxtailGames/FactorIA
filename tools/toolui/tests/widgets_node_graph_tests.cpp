@@ -525,6 +525,12 @@ TEST_CASE("node graph: what is left out is said, with where and what to do") {
             node("m" + std::to_string(i), double(i % 100) * 200, double(i / 100) * 100, {}, {}));
     board.model.changed();
     CHECK(said(1, "nodes"));
+    // A link to a node past the ones shown is not said to name one that is not there.
+    board.model.links.push_back({"a", "out", "m" + std::to_string(kMaxGraphNodes), "x"});
+    board.model.changed();
+    s.frame();
+    REQUIRE(s.ui.errors().size() == 2);
+    CHECK(s.ui.errors()[1].message.find("not among those shown") != std::string::npos);
     reset();
     board.model.changed();
     CHECK(said(0, ""));

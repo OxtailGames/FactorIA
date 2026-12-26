@@ -24,7 +24,7 @@ constexpr double kMaxSize = 100000.0;           // logical units
 constexpr std::size_t kMaxDataSamples = 20000;  // of a series of a plot
 constexpr std::size_t kMaxLanguages = 32;
 
-constexpr std::array<PropSpec, 14> kCommonProps{{
+constexpr std::array<PropSpec, 15> kCommonProps{{
     {"width", PropType::Number, 0, kMaxSize, "", "", "Width in logical units; the content's when not given."},
     {"height", PropType::Number, 0, kMaxSize, "", "", "Height in logical units; the content's when not given."},
     {"minWidth", PropType::Number, 0, kMaxSize, "", "", "The smallest width; as small as the content allows."},
@@ -40,6 +40,8 @@ constexpr std::array<PropSpec, 14> kCommonProps{{
     {"tooltip", PropType::Text, 0, 0, "", "", "What its tooltip says."},
     {"shown", PropType::Bool, 0, 0, "", "true", "false leaves it out of the layout."},
     {"selected", PropType::Bool, 0, 0, "", "false", "Marked as the chosen one."},
+    {"target", PropType::String, 0, 0, "", "",
+     "What it and its children edit (an entity, a file): another one cancels what was being done."},
 }};
 
 constexpr std::array<PropSpec, 7> kContainerProps{{
@@ -603,6 +605,18 @@ struct Builder {
                         "Write \"children\": [ ... ].", "/children");
 
         common(*spec, given, desc);
+        // What this node and those in it are of, for as long as they are declared.
+        const Json* target = find_prop(*spec, "target") ? member(given, "target") : nullptr;
+        const bool targets = target && target->is_string();
+        const std::string outer(targets ? ui.edit_target() : std::string_view());
+        if (targets) ui.edit_target(target->get_ref<const std::string&>());
+        declare(*spec, given, desc, key, children, pointer);
+        if (targets) ui.edit_target(outer);
+    }
+
+    void declare(const KindSpec& kindSpec, const Props& given, NodeDesc& desc, std::string_view key,
+                 const Json* children, const std::string& pointer) {
+        const KindSpec* spec = &kindSpec;
         if (spec->declare) {
             const std::size_t count = children ? children->size() : 0;
             DataNode data{ui, key, desc.name, given, desc, count, {}, revision};

@@ -481,6 +481,17 @@ public:
     void edit_cancel(std::string_view id, const Json& now);
     void edit_set(std::string_view id, const Json& before, const Json& value);  // one step: begin and commit
     bool editing(std::string_view id) const;
+    // What the values declared from here on are of (an entity, a file), until the close() of the container that is
+    // open; "": nothing said. An edit keeps the one it began with (Edit::target), and a widget declared with another
+    // one gives up what was being done in it: the host that moves to another object cancels the edit of the first.
+    void edit_target(std::string_view target);
+    std::string_view edit_target() const {
+        return targetsUsed_ ? std::string_view(targets_[targetsUsed_ - 1].second) : std::string_view();
+    }
+    // For a widget that edits, before it reads its response: true in the build where it is declared with another target
+    // than the last time. By then the open edits of `id` and of what it holds are cancelled, and what was done on them
+    // since the last build is dropped; the widget drops what it keeps of the edit.
+    bool edit_retarget(std::string_view id);
     // Enter in a field: the event "submit" of a node from data (it is no step of an edit).
     void note_submit(std::string_view id, const Json& value);
     // For a widget that reports edits before it declares its node: NodeDesc::secret, ahead of it.
@@ -513,6 +524,7 @@ private:
         Vec2 scroll;             // logical
         float textShift = 0.0f;  // of a text with a caret, pixels
         PlacedText placed;
+        std::string target;  // of the widget, as edit_retarget() saw it
         std::vector<Slot> slots;
     };
     struct Hash {
@@ -562,6 +574,8 @@ private:
     void text_event(const InputEvent& event, InputResult& out);
     void set_event(const InputEvent& event, InputResult& out);
     void release(bool cancelled);
+    void finger_held();  // asks for the context menu under a finger that has been still for long enough
+    void retarget_input(std::string_view id);
     void deliver(const InputEvent& event, FieldInput::Kind kind);
     NodeIndex focused_node() const;
     NodeIndex dialog_focus(NodeIndex modal) const;  // where a dialog that takes the keyboard puts it
@@ -601,6 +615,9 @@ private:
     std::vector<NodeIndex> paint_;
     std::shared_ptr<LayoutScratch> scratch_;  // layout's working memory, kept between builds
     std::vector<Open> stack_;
+    // The targets of the open containers: the depth each was said at. The strings are reused.
+    std::vector<std::pair<std::size_t, std::string>> targets_;
+    std::size_t targetsUsed_ = 0;
     std::unordered_map<std::string, Entry, Hash, std::equal_to<>> retained_;
     std::string path_;  // reused
     std::vector<UiError> errors_;
