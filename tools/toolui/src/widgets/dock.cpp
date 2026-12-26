@@ -255,7 +255,10 @@ struct Declare {
             body.value = Json{{"panel", copy.panel}, {"maximized", layout.maximized().has_value()}};
             if (!copy.file.empty()) body.value["file"] = copy.file;
             sized(body, shown.rect.width, height);
-            if (front->scrolls) body.layout.scroll = ScrollAxis::Y;
+            if (front->scrolls) {
+                body.layout.scroll = ScrollAxis::Y;
+                body.layout.paddingX = body.layout.paddingY = Space::X8;
+            }
             const std::string key = body_key(copy.panel, copy.file);
             state.bodies.push_back(key);
             ui.open_rooted(panelScope, key, body);
@@ -321,7 +324,7 @@ struct Declare {
         const Theme& theme = ui.theme();
         const float least = theme.size(Size::Name) * 0.6f;
         const float gap = theme.space(Space::X2);
-        const float total = logical(shown.rect.width);
+        const float total = logical(shown.rect.width) - 2.0f * gap;
         int fit = count;
         if (float(count) * (least + gap) - gap > total)
             fit = std::clamp(int((total - theme.size(Size::Name) * 0.5f) / (least + gap)), 1, count);
@@ -334,6 +337,7 @@ struct Declare {
         row.layout.direction = Direction::Row;
         row.layout.gap = Space::X2;
         row.layout.align = Align::Stretch;
+        row.layout.paddingX = row.layout.paddingY = Space::X2;
         sized(row, shown.rect.width, metrics.strip);
         row.input.group = FocusGroup::Horizontal;
         row.input.groupAtSelected = true;
