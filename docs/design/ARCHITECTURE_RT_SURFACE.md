@@ -51,3 +51,37 @@ sokol has no bindless textures, so the choice was measured against what it can b
 - **A GPU without argument buffers tier 2** (or an OS before macOS 13 / iOS 16, which gave textures a
   `gpuResourceID`) has no table: `texture_table_supported` is false with that reason and hits are shaded with flat
   colours, as before. Every Apple silicon Mac has tier 2.
+
+## The geometry a hit reads
+
+`RtScene::set_surfaces(true)` (off by default, and off in every frame until something that shades with it turns it on;
+off there is no buffer and no copy) makes the scene keep, for the parts of its TLAS, a copy of their geometry in one
+storage buffer of 32-bit words (`rt_surfaces.h`):
+
+- the vertices as the mesh has them (13 words each: position, normal, UV, tangent, colour), the indices of the part and
+  its second UVs when it has them;
+- for a skinned or morphed instance, its deformed positions, copied every frame after the skinning dispatches (its
+  normals are still those of the base shape);
+- one block for every part and instance that reads the same bytes of the same mesh buffer.
+
+A part that leaves the TLAS gives its room back that frame. The buffer starts at 256 KiB and is made again, twice as big,
+when what the frame traces does not fit; it never passes 512 MiB or the device's storage buffer range. What does not fit
+is traced all the same and shaded with its flat colours, with one warning. The mesh buffers gain `copySrc` only while ray
+tracing is on.
+
+The other choice was to reach the mesh buffers themselves through a second bindless table. It takes no memory, but needs a
+table of buffers beside the one of textures on three backends. What the copy takes, measured on larkspur-lodge (41,696
+vertices and 39,822 indices in its 77 models, no second UVs): 1.32 MiB for its ground floor (42 models), 0.65 MiB
+upstairs, 0.42 MiB for the cellar and 2.22 MiB for all 77 models at once.
+
+## The surface record
+
+Beside the 128 bytes of `RtInstanceRecord` (which keep their layout, so a kernel that only needs them is as it was) a
+second buffer has one `RtSurfaceRecord` of 96 bytes per instance, at the same index (`rt_records.h`): where its geometry
+is in the buffer above, the slots of its base colour, normal, metal-rough, emissive and occlusion textures in the texture
+table (slot + 1; 0 = none), the UV scale, the alpha cutoff, the normal and occlusion strengths, the share of the emission
+the emissive texture multiplies, and the sampler and colour-space bits. A record of zeros is a flat surface.
+
+The textures and factors are the ones the mesh draw uses: the renderer's override before the model's own, none for the
+error material, and no texture slot at all on a device without the texture table. A custom material is opaque to a hit
+except with `alphaMode` "clip", which is tested against half: what its shader does is not known here.

@@ -1,0 +1,352 @@
+// The geometry and the surface records a ray hit reads (rt_surfaces.h; docs/design/ARCHITECTURE_RT_SURFACE.md).
+#include "rt_surfaces.h"
+
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+#include "fa/core/log.h"
+#include "mesh_batch.h"
+#include "render_internal.h"
+
+namespace fa::render {
+
+namespace {
+
+float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
+
+}  // namespace
+
+// ---- the free list ------------------------------------------------------------------------------------------------
+
+void RtWordAllocator::reset(std::uint64_t limit) {
+    free_.clear();
+    end_ = kFirstWord;
+    limit_ = limit;
+}
+
+std::uint64_t RtWordAllocator::alloc(std::uint64_t words) {
+    if (words == 0) return 0;
+    for (auto it = free_.begin(); it != free_.end(); ++it) {
+        if (it->second < words) continue;
+        const std::uint64_t at = it->first, rest = it->second - words;
+        free_.erase(it);
+        if (rest) free_.emplace(at + words, rest);
+        return at;
+    }
+    if (words > limit_ || end_ > limit_ - words) return 0;
+    const std::uint64_t at = end_;
+    end_ += words;
+    return at;
+}
+
+void RtWordAllocator::free(std::uint64_t at, std::uint64_t words) {
+    if (at == 0 || words == 0) return;
+    auto next = free_.lower_bound(at);
+    if (next != free_.end() && at + words == next->first) {
+        words += next->second;
+        next = free_.erase(next);
+    }
+    if (next != free_.begin()) {
+        auto before = std::prev(next);
+        if (before->first + before->second == at) {
+            at = before->first;
+            words += before->second;
+            free_.erase(before);
+        }
+    }
+    if (at + words == end_)
+        end_ = at;
+    else
+        free_.emplace(at, words);
+}
+
+// ---- the records -------------------------------------------------------------------------------------------------
+
+void RtSurfaces::configure(gpu::Device* device, bool on) {
+    gpu::Device* wanted = on ? device : nullptr;
+    if (wanted == device_) return;
+    release();
+    device_ = wanted;
+}
+
+RtSurfaceRecord RtSurfaces::describe(const MeshItem& mi, const SubMesh& part, bool linear) {
+    RtSurfaceRecord r{};
+    if (!device_) return r;
+    const MeshRenderer& mr = *mi.mr;
+    const MaterialAsset* mat = mi.material;
+    r.uvTransform[0] = finite_or(mr.uvScale.x, 1.0f);
+    r.uvTransform[1] = finite_or(mr.uvScale.y, 1.0f);
+    if (mat && !mat->ok) return r;  // the error material: flat magenta, as the first record says
+    if (resolve_retro3d(mr, look_).nearest) r.texInfo |= kRtTexNearest;
+    if (mi.canvas) r.texInfo |= kRtTexClamp;
+    // The factors, as fill_fs gives them to the mesh shader.
+    r.normalScale = finite_or(mi.normalTex ? mr.normalScale : part.normalScale, 1.0f);
+    r.occlusionStrength = finite_or(part.occlusionStrength, 1.0f);
+    const float strength = mr.emissiveStrength > 0.0f ? std::min(mr.emissiveStrength, 1000.0f) : 0.0f;
+    r.modelEmissive[0] = finite_or(part.emissiveFactor.r * strength, 0.0f);
+    r.modelEmissive[1] = finite_or(part.emissiveFactor.g * strength, 0.0f);
+    r.modelEmissive[2] = finite_or(part.emissiveFactor.b * strength, 0.0f);
+    // A custom material with alphaMode "clip" tests an alpha of its own, unknown here: half is the usual one.
+    if (mat && mat->alphaMode == "clip")
+        r.alphaCutoff = 0.5f;
+    else if (!mat && part.alphaClip)
+        r.alphaCutoff = std::clamp(finite_or(part.alphaCutoff, 0.5f), 0.0f, 1.0f);
+    if (!device_->texture_table_supported()) return r;  // flat colour: no kernel could sample them
+    // The textures, as part_draw picks them.
+    const auto slot = [&](const TextureAsset* texture, bool colour, std::uint32_t shift) -> std::uint32_t {
+        if (!texture) return 0;
+        const gpu::View view = texture->gpu_view();
+        const std::uint32_t index = view.id ? device_->texture_table_index(view) : gpu::kNoBindlessIndex;
+        if (index == gpu::kNoBindlessIndex) return 0;  // no image, or the table is full: the factor alone
+        views_.push_back(view);
+        r.texInfo |= std::uint32_t(texture->tex_fix(linear, colour)) << shift;
+        return index + 1;
+    };
+    r.baseColorTex = slot(mi.tex ? mi.tex : part.texture, true, kRtTexBaseFixShift);
+    r.normalTex = slot(mi.normalTex ? mi.normalTex : part.normalTex, false, kRtTexNormalFixShift);
+    r.metalRoughTex = slot(part.mrTex, false, kRtTexMetalRoughFixShift);
+    r.occlusionTex = slot(part.occlusionTex, false, kRtTexOcclusionFixShift);
+    if (r.modelEmissive[0] > 0.0f || r.modelEmissive[1] > 0.0f || r.modelEmissive[2] > 0.0f)
+        r.emissiveTex = slot(part.emissiveTex, true, kRtTexEmissiveFixShift);
+    return r;
+}
+
+// ---- the geometry ------------------------------------------------------------------------------------------------
+
+bool RtSurfaces::keys_of(const Source& s, Use& out) {
+    const SubMesh& part = *s.part;
+    const std::uint64_t vertices = std::uint64_t(std::max(part.vertexCount, 0));
+    const std::uint64_t indices = std::uint64_t(std::max(part.indexCount - part.indexCount % 3, 0));
+    if (!part.vb.id || !part.ib.id || vertices == 0 || indices == 0) return false;
+    out = Use{};
+    out.vertex = {part.vb.id, 0, vertices * kRtVertexWords * 4};
+    out.index = {part.ib.id, std::uint64_t(std::max(part.ibOffset, 0)), indices * 4};
+    if (part.uv1Vb.id) out.uv1 = {part.uv1Vb.id, 0, vertices * 8};
+    if (s.positions.id) out.positionWords = vertices * 3;
+    return true;
+}
+
+std::uint64_t RtSurfaces::words_needed(std::span<const Source> sources) const {
+    std::set<Key> seen;
+    std::uint64_t words = RtWordAllocator::kFirstWord;
+    for (const Source& s : sources) {
+        Use u;
+        if (!keys_of(s, u)) continue;
+        for (const Key& k : {u.vertex, u.index, u.uv1})
+            if (k.buffer && seen.insert(k).second) words += k.bytes / 4;
+        words += u.positionWords;
+    }
+    return words;
+}
+
+std::uint64_t RtSurfaces::take(const Key& key, gpu::Buffer source, std::vector<Copy>& copies) {
+    if (auto f = shared_.find(key); f != shared_.end()) {
+        ++f->second.users;
+        return f->second.at;
+    }
+    const std::uint64_t at = words_.alloc(key.bytes / 4);
+    if (!at) return 0;
+    shared_.emplace(key, Shared{at, 1});
+    copies.push_back({source, key.offset, at, key.bytes});
+    return at;
+}
+
+void RtSurfaces::give_back(const Key& key) {
+    const auto f = shared_.find(key);
+    if (f == shared_.end() || --f->second.users > 0) return;
+    words_.free(f->second.at, key.bytes / 4);
+    shared_.erase(f);
+}
+
+bool RtSurfaces::acquire(const Source& s, std::vector<Copy>& copies) {
+    Use u;
+    if (!keys_of(s, u)) return true;  // nothing to hold: flat
+    if (const auto f = uses_.find(s.blasId); f != uses_.end()) {
+        const Use& old = f->second;
+        if (old.vertex == u.vertex && old.index == u.index && old.uv1 == u.uv1 && old.positionWords == u.positionWords)
+            return true;
+        forget_blas(s.blasId);
+    }
+    u.vertexAt = take(u.vertex, s.part->vb, copies);
+    u.indexAt = u.vertexAt ? take(u.index, s.part->ib, copies) : 0;
+    u.uv1At = u.indexAt && u.uv1.buffer ? take(u.uv1, s.part->uv1Vb, copies) : 0;
+    u.positionsAt = u.indexAt && u.positionWords ? words_.alloc(u.positionWords) : 0;
+    const bool whole = u.indexAt && (!u.uv1.buffer || u.uv1At) && (!u.positionWords || u.positionsAt);
+    if (!whole) {
+        if (u.vertexAt) give_back(u.vertex);
+        if (u.indexAt) give_back(u.index);
+        if (u.uv1At) give_back(u.uv1);
+        words_.free(u.positionsAt, u.positionWords);
+        // The copies into blocks just given back must not run: another part may get that room.
+        std::erase_if(copies, [&](const Copy& c) {
+            return std::none_of(shared_.begin(), shared_.end(), [&](const auto& e) { return e.second.at == c.at; });
+        });
+        return false;
+    }
+    uses_.emplace(s.blasId, u);
+    return true;
+}
+
+void RtSurfaces::forget_blas(std::uint32_t id) {
+    const auto f = uses_.find(id);
+    if (f == uses_.end()) return;
+    const Use& u = f->second;
+    give_back(u.vertex);
+    give_back(u.index);
+    if (u.uv1.buffer) give_back(u.uv1);
+    words_.free(u.positionsAt, u.positionWords);
+    uses_.erase(f);
+}
+
+void RtSurfaces::drop_regions() {
+    shared_.clear();
+    uses_.clear();
+    words_.reset(capacity_);
+}
+
+bool RtSurfaces::make_geometry(std::uint64_t words) {
+    if (geometry_.id) device_->destroy_buffer(geometry_);
+    geometry_ = {};
+    capacity_ = 0;
+    gpu::BufferDesc bd;
+    bd.size = std::size_t(words * 4);
+    bd.usage.storageBuffer = true;
+    bd.usage.copyDst = true;
+    bd.label = "rt surface geometry";
+    geometry_ = device_->make_buffer(bd);
+    if (device_->state(geometry_) == gpu::ResourceState::Valid)
+        capacity_ = words;
+    else {
+        if (geometry_.id) device_->destroy_buffer(geometry_);
+        geometry_ = {};
+        if (!warnedBuffer_) {
+            warnedBuffer_ = true;
+            FA_WARN("render",
+                    "Ray tracing scene: the {} MiB buffer of the geometry a ray hit reads could not be made; hits are "
+                    "shaded with flat colours.",
+                    (words * 4) >> 20);
+        }
+    }
+    drop_regions();
+    return capacity_ != 0;
+}
+
+bool RtSurfaces::ensure_records(std::uint32_t count) {
+    if (records_.id && count <= recordsCapacity_) return true;
+    if (records_.id) device_->destroy_buffer(records_);
+    records_ = {};
+    recordsCapacity_ = 0;
+    std::uint32_t capacity = kMinRecords;
+    while (capacity < count && capacity < (1u << 31)) capacity <<= 1;
+    gpu::BufferDesc bd;
+    bd.size = std::size_t(capacity) * sizeof(RtSurfaceRecord);
+    bd.usage.storageBuffer = true;
+    bd.usage.writeTransient = true;
+    bd.label = "rt surface records";
+    records_ = device_->make_buffer(bd);
+    if (device_->state(records_) != gpu::ResourceState::Valid) {
+        if (records_.id) device_->destroy_buffer(records_);
+        records_ = {};
+        return false;
+    }
+    recordsCapacity_ = capacity;
+    return true;
+}
+
+void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources) {
+    if (!device_) return;
+    // Only what is in this frame's TLAS keeps its geometry here: the rest gives its room back.
+    std::set<std::uint32_t> named;
+    for (const Source& s : sources) named.insert(s.blasId);
+    std::vector<std::uint32_t> gone;
+    for (const auto& [id, use] : uses_)
+        if (!named.contains(id)) gone.push_back(id);
+    std::sort(gone.begin(), gone.end());
+    for (std::uint32_t id : gone) forget_blas(id);
+    if (sources.empty()) return;
+    if (!ensure_records(std::uint32_t(sources.size()))) return;
+    const std::uint64_t range = device_->limits().maxStorageBufferRange;
+    const std::uint64_t most = (range ? std::min(range, budget_) : budget_) / 4;
+    const std::uint64_t need = words_needed(sources);
+    if (!geometry_.id || (need > capacity_ && capacity_ < most)) {
+        std::uint64_t words = kMinGeometryBytes / 4;
+        while (words < need + need / 4 && words < most) words *= 2;
+        make_geometry(std::min(words, most));
+    }
+    std::vector<Copy> copies;
+    bool fit = geometry_.id != 0;
+    for (const Source& s : sources) fit = fit && acquire(s, copies);
+    if (!fit && geometry_.id) {
+        // The free room is in pieces too small: start over.
+        if (need <= capacity_) {
+            drop_regions();
+            copies.clear();
+        }
+        bool all = true;
+        for (const Source& s : sources) all = acquire(s, copies) && all;
+        if (!all && !warnedBudget_) {
+            warnedBudget_ = true;
+            FA_WARN("render",
+                    "Ray tracing scene: the geometry of the traced meshes needs {} KiB and a ray hit can read {} KiB of "
+                    "it; the rest is shaded with flat colours. Hint: fewer or lighter meshes in view.",
+                    (need * 4 + 1023) >> 10, (most * 4) >> 10);
+        }
+    }
+    for (const Copy& c : copies) {
+        gpu::BufferCopy copy;
+        copy.src = c.source;
+        copy.srcOffset = std::size_t(c.sourceOffset);
+        copy.dst = geometry_;
+        copy.dstOffset = std::size_t(c.at * 4);
+        copy.size = std::size_t(c.bytes);
+        list.copy_buffer_to_buffer(copy);
+    }
+    std::vector<RtSurfaceRecord> out;
+    out.reserve(sources.size());
+    std::set<std::uint64_t> posed;  // a skinned BLAS several instances name is copied once
+    for (const Source& s : sources) {
+        RtSurfaceRecord& r = *s.record;
+        if (const auto f = uses_.find(s.blasId); f != uses_.end()) {
+            const Use& u = f->second;
+            r.vertexOffset = std::uint32_t(u.vertexAt);
+            r.indexOffset = std::uint32_t(u.indexAt);
+            r.uv1Offset = std::uint32_t(u.uv1At);
+            r.vertexCount = std::uint32_t(u.vertex.bytes / (kRtVertexWords * 4));
+            r.triangleCount = std::uint32_t(u.index.bytes / 12);
+            r.positionOffset = std::uint32_t(u.positionsAt ? u.positionsAt : u.vertexAt);
+            r.positionStride = u.positionsAt ? 3u : kRtVertexWords;
+            if (u.positionsAt && posed.insert(u.positionsAt).second) {
+                gpu::BufferCopy copy;
+                copy.src = s.positions;
+                copy.dst = geometry_;
+                copy.dstOffset = std::size_t(u.positionsAt * 4);
+                copy.size = std::size_t(u.positionWords * 4);
+                list.copy_buffer_to_buffer(copy);
+            }
+        }
+        out.push_back(r);
+    }
+    gpu::BufferWrite w;
+    w.data = gpu::Range{out.data(), out.size() * sizeof(RtSurfaceRecord)};
+    w.buffer = records_;
+    w.size = out.size() * sizeof(RtSurfaceRecord);
+    list.write_buffer(w);
+}
+
+std::uint64_t RtSurfaces::used_bytes() const { return geometry_.id ? words_.end() * 4 : 0; }
+
+void RtSurfaces::release() {
+    if (device_) {
+        if (geometry_.id) device_->destroy_buffer(geometry_);
+        if (records_.id) device_->destroy_buffer(records_);
+    }
+    geometry_ = {};
+    records_ = {};
+    capacity_ = 0;
+    recordsCapacity_ = 0;
+    drop_regions();
+    views_.clear();
+}
+
+}  // namespace fa::render

@@ -30,6 +30,7 @@
 #include "mesh_batch.h"
 #include "morph.h"
 #include "rt_records.h"
+#include "rt_surfaces.h"
 
 namespace fa::render {
 
@@ -74,6 +75,10 @@ struct RtSceneStats {
     std::uint32_t morphedInstances =
         0;  // BLASes of the last record() that blend morph targets (counted after every budget, plan_skin)
     std::uint64_t morphBytes = 0;  // memory of the morph delta buffers alive (kMaxMorphBytes at most)
+    // What hits can read (M125, set_surfaces; 0 while it is off):
+    std::uint32_t surfaceInstances = 0;  // surface records written
+    std::uint64_t surfaceBytes = 0;      // the geometry buffer
+    std::uint64_t surfaceUsedBytes = 0;  // of it, up to the last word in use
 };
 
 class RtScene {
@@ -160,6 +165,15 @@ public:
     void set_morph_idle_frames_for_test(std::uint64_t frames) { morphIdleFrames_ = frames; }
     void set_storage_range_for_test(std::uint64_t bytes) { storageRangeTest_ = bytes; }
     void set_track_changes(bool on) { trackChanges_ = on; }
+    // M125: what hits can read (rt_surfaces.h): the surface records and the geometry buffer beside the records above, for a
+    // kernel that shades with the surface's own data. Off by default; while off there is no buffer and no copy.
+    void set_surfaces(bool on) {
+        wantSurfaces_ = on;
+        surfaces_.configure(device_, on);
+    }
+    const RtSurfaces& surfaces() const { return surfaces_; }
+    void set_surface_look(const Retro3dLook& scene) { surfaces_.set_look(scene); }
+    void set_surface_budget_for_test(std::uint64_t bytes) { surfaces_.set_budget_for_test(bytes); }
     std::uint64_t content_hash() const { return contentHash_; }
 
     // The compute pipeline of the skinning kernel (rt_skin.glsl: slots in rt_skin.h), asked for in every frame that skins (the handle is never
@@ -171,6 +185,7 @@ public:
     struct FrameInstance {
         gpu::AccelInstance instance;
         RtInstanceRecord record;
+        RtSurfaceRecord surface{};  // with set_surfaces
         std::uint32_t blasId = 0;
         std::uint32_t entityId = 0;  // Entity::bits() truncated, for a test to find its entity
     };
@@ -283,6 +298,7 @@ private:
         Vec3 boneMin{0, 0, 0}, boneMax{0, 0, 0};  // skinned: the extent of the bones' boxes of the part
         gpu::AccelInstance instance;
         RtInstanceRecord record;
+        RtSurfaceRecord surface{};  // with set_surfaces
     };
 
     std::uint32_t blas_for(const MeshAsset& mesh, std::size_t part, const std::string& key, bool& failed);
@@ -389,6 +405,8 @@ private:
     gpu::Buffer scratch_{};
     std::uint64_t scratchSize_ = 0;
     RtSceneStats stats_;
+    RtSurfaces surfaces_;
+    bool wantSurfaces_ = false;
     struct Retired {
         gpu::AccelStructure structure{};
         std::uint64_t frame = 0;  // frameCounter_ when it was retired

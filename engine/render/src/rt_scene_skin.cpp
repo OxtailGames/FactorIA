@@ -174,6 +174,7 @@ std::uint32_t RtScene::skinned_blas(MeshEntry& entry, const MeshAsset& mesh, std
     bd.size = std::size_t(b.vertexCount) * 3 * sizeof(float);
     bd.usage.storageBuffer = true;    // the kernel writes it
     bd.usage.accelBuildInput = true;  // the build reads it
+    bd.usage.copySrc = true;          // a ray hit reads a copy of it (rt_surfaces.h)
     bd.usage.copyDst =
         true;  // sokol: a storage buffer with no initial data is made with copy_dst (the shader fills it)
     bd.label = b.label.c_str();

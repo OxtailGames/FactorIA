@@ -90,4 +90,53 @@ static_assert(offsetof(RtInstanceRecord, volume) == 96);
 static_assert(offsetof(RtInstanceRecord, attenuation) == 112);
 static_assert(std::is_standard_layout_v<RtInstanceRecord> && std::is_trivially_copyable_v<RtInstanceRecord>);
 
+// What a hit reads of the surface beyond the record above (M125; docs/design/ARCHITECTURE_RT_SURFACE.md, "The surface
+// record"): a second buffer, record i of the same instance as RtInstanceRecord i, written only while something asks for it
+// (RtScene::set_surfaces). The first buffer keeps its layout, so a kernel that only needs it is as it was. Unused = 0 =
+// flat: a record of zeros is a surface shaded with the colours of the first record.
+struct RtSurfaceRecord {
+    // Words (4 bytes) into the geometry buffer (rt_surfaces.h). vertexOffset 0: no geometry, the hit is shaded flat.
+    std::uint32_t vertexOffset;    // vertexCount vertices of 13 words each (MeshVertex: position, normal, uv, tangent, colour)
+    std::uint32_t indexOffset;     // triangleCount * 3 indices, one word each, relative to the first vertex
+    std::uint32_t positionOffset;  // the first position: the vertex block, or the deformed positions of a skinned instance
+    std::uint32_t positionStride;  // words from a position to the next: 13 in the vertex block, 3 deformed
+    std::uint32_t uv1Offset;       // the second UVs, 2 words a vertex; 0 = the mesh has none
+    std::uint32_t vertexCount;
+    std::uint32_t triangleCount;
+    std::uint32_t texInfo;  // kRtTex*: the sampler and the colour fix of each texture
+    // The textures: the slot in the texture table + 1 (gpu::Device::texture_table_index); 0 = none.
+    std::uint32_t baseColorTex;
+    std::uint32_t normalTex;
+    std::uint32_t metalRoughTex;
+    std::uint32_t emissiveTex;
+    std::uint32_t occlusionTex;
+    float alphaCutoff;  // the alpha below which an alpha-tested surface is not there; 0 = no test
+    float normalScale;
+    float occlusionStrength;
+    float uvTransform[4];  // uv * xy + zw is what every texture is sampled at
+    float modelEmissive[4];  // rgb: the part's emissive factor * strength, the share of the record's emission the emissive
+                             // texture multiplies; w: 0, reserved
+};
+
+static_assert(sizeof(RtSurfaceRecord) == 96, "RtSurfaceRecord is 96 bytes: rt_surface.hlsli has the same layout");
+static_assert(alignof(RtSurfaceRecord) == 4);
+static_assert(offsetof(RtSurfaceRecord, vertexOffset) == 0);
+static_assert(offsetof(RtSurfaceRecord, uv1Offset) == 16);
+static_assert(offsetof(RtSurfaceRecord, baseColorTex) == 32);
+static_assert(offsetof(RtSurfaceRecord, uvTransform) == 64);
+static_assert(offsetof(RtSurfaceRecord, modelEmissive) == 80);
+static_assert(std::is_standard_layout_v<RtSurfaceRecord> && std::is_trivially_copyable_v<RtSurfaceRecord>);
+
+// RtSurfaceRecord::texInfo. Bits 0 and 1 are the sampler (none set: linear, repeating), then two bits per texture with its
+// colour fix (TextureAsset::tex_fix: 0 none, 1 sRGB to linear, 2 linear to sRGB).
+inline constexpr std::uint32_t kRtTexNearest = 1u << 0;
+inline constexpr std::uint32_t kRtTexClamp = 1u << 1;
+inline constexpr std::uint32_t kRtTexBaseFixShift = 2;
+inline constexpr std::uint32_t kRtTexEmissiveFixShift = 4;
+inline constexpr std::uint32_t kRtTexNormalFixShift = 6;
+inline constexpr std::uint32_t kRtTexMetalRoughFixShift = 8;
+inline constexpr std::uint32_t kRtTexOcclusionFixShift = 10;
+// The words of one vertex of the geometry buffer (MeshVertex, 52 bytes).
+inline constexpr std::uint32_t kRtVertexWords = 13;
+
 }  // namespace fa::render

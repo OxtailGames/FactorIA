@@ -217,6 +217,7 @@ gpu::Buffer make_data_buffer(gpu::Device& device, const void* data, std::size_t 
         !index;  // said, not implied: a backend that checks the usage of a bound buffer reads the flag
     d.usage.indexBuffer = index;
     d.usage.accelBuildInput = accel;
+    d.usage.copySrc = accel;  // a ray hit reads a copy of it (rt_surfaces.h)
     d.usage.storageBuffer = storage;
     d.data = gpu::Range{data, bytes};
     d.label = label;
@@ -834,8 +835,8 @@ public:
                 bytes += part.skin_bytes();
             }
             if (!part.uv1.empty()) {
-                sm.uv1Vb =
-                    make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float), "uv1");
+                sm.uv1Vb = make_data_buffer(assets_.gpu_.device(), part.uv1.data(), part.uv1.size() * sizeof(float), "uv1",
+                                            false, assets_.accelInput_);
                 bytes += part.uv1.size() * sizeof(float);
             }
             if (!part.color1.empty()) {
@@ -941,7 +942,7 @@ Assets::Assets(Gpu& gpu) : gpu_(gpu) {
     placeholderMesh_ = std::make_unique<MeshAsset>();
     placeholderMesh_->key = "<missing>";
     placeholderMesh_->placeholder = true;
-    SubMesh sm = upload_submesh(gpu_.device(), v, idx, "placeholder-cube");
+    SubMesh sm = upload_submesh(gpu_.device(), v, idx, "placeholder-cube", accelInput_);
     sm.texture = placeholderTex_.get();
     placeholderMesh_->bmin = sm.bmin;
     placeholderMesh_->bmax = sm.bmax;
@@ -2889,6 +2890,7 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
             bd.usage.vertexBuffer = true;
             bd.usage.copyDst = true;
             bd.usage.accelBuildInput = accelInput_;
+            bd.usage.copySrc = accelInput_;
             bd.label = "procedural-vb";
             pm.vb = gpu_.device().make_buffer(bd);
             bd = {};
@@ -2896,6 +2898,7 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
             bd.usage.indexBuffer = true;
             bd.usage.copyDst = true;
             bd.usage.accelBuildInput = accelInput_;
+            bd.usage.copySrc = accelInput_;
             bd.label = "procedural-ib";
             pm.ib = gpu_.device().make_buffer(bd);
             bd = {};

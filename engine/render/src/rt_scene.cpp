@@ -84,6 +84,7 @@ bool RtScene::configure(gpu::Device* device, bool on, std::uint32_t maxInstances
     }
     if (device_ != device) release();
     device_ = device;
+    surfaces_.configure(device_, wantSurfaces_);
     maxInstances_ = maxInstances;
     std::uint32_t cap = std::max<std::uint32_t>(1, maxInstances);
     const std::uint32_t limit = device->limits().maxAccelInstances;
@@ -141,6 +142,7 @@ void RtScene::drain_graveyard(bool all) {
 void RtScene::free_blas(std::uint32_t id) {
     auto it = blas_.find(id);
     if (it == blas_.end()) return;
+    surfaces_.forget_blas(id);
     Blas& b = it->second;
     if (b.skinned) {  // its own buffer and view go with it; the structure waits for the frames in flight
         skinned_.erase(SkinKey{b.entity, b.mesh, b.part});
@@ -188,7 +190,7 @@ void RtScene::release() {
     // source view of a skinned mesh. A scene that never built anything (ray tracing turned on and off before a frame, a device
     // that failed to make its objects) has nothing to wait for.
     bool anyAlive = tlas_.id || !blas_.empty() || !graveyard_.empty() || recordsBuffer_.id || scratch_.id ||
-                    sizeBuffer_.id || paletteBuffer_.id || paletteView_.id || readTicket_.valid();
+                    sizeBuffer_.id || paletteBuffer_.id || paletteView_.id || readTicket_.valid() || surfaces_.alive();
     for (const auto& [mesh, e] : meshes_) anyAlive = anyAlive || !e.sources.empty();
     if (device_ && anyAlive) {
         // The frames in flight may still trace the TLAS and the BLASes: wait for the GPU once (turning ray tracing off, a new device, the
@@ -209,6 +211,7 @@ void RtScene::release() {
         for (gpu::Buffer* b : {&recordsBuffer_, &scratch_, &sizeBuffer_})
             if (b->id) device_->destroy_buffer(*b);
     }
+    surfaces_.configure(nullptr, false);
     blas_.clear();
     meshes_.clear();
     pending_.clear();
@@ -444,6 +447,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     stats_.skinnedInstances = stats_.morphedInstances = 0;
     stats_.cap = cap_;
     if (!device_) return;
+    surfaces_.begin_frame();
     paletteRows_.clear();
     morphLists_.clear();
     morph_evict_names(morphNames_, frameCounter_, kMorphNameCacheMax);
@@ -643,6 +647,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 it.instance.mask = mask;
                 it.instance.opaque = !cutout;
                 it.instance.cullDisable = twoSided || refractive;
+                if (surfaces_.enabled()) it.surface = surfaces_.describe(mi, part, linear);
                 items_.push_back(std::move(it));
             }
         }
@@ -819,6 +824,8 @@ void RtScene::record(gpu::CommandList& list) {
     for (const auto& [id, b] : blas_) bytes += b.state == State::Failed ? 0 : b.size;
     stats_.blasBytes = bytes;
     stats_.blasLive = std::uint32_t(blas_.size());
+    stats_.surfaceBytes = surfaces_.geometry_bytes();
+    stats_.surfaceUsedBytes = surfaces_.used_bytes();
     if (!tlas_.id) stats_.tlasBytes = 0;
 }
 
@@ -828,6 +835,7 @@ void RtScene::record_frame(gpu::CommandList& list) {
     frame_.clear();
     contentHash_ = 0;
     stats_.instances = stats_.blasBuilt = stats_.blasCompacted = 0;
+    stats_.surfaceInstances = 0;
     if (!device_ || !collected_) return;
     // The builds of the frame: the first kMaxBuildsPerFrame BLASes waiting (creation order). An instance of one that waits joins the TLAS
     // when it is built, a frame or more later.
@@ -894,6 +902,7 @@ void RtScene::record_frame(gpu::CommandList& list) {
         tsizes = ts.value();
         scratchNeed = std::max(scratchNeed, tsizes.buildScratch);
     }
+    if (n == 0) surfaces_.record(list, {});  // nothing in the TLAS: a hit has nothing to read
     if (building.empty() && n == 0) return;
     if (!ensure_buffers(scratchNeed, n)) return;
     if (n > 0 && (capacity != tlasCapacity_ || !tlas_.id)) {
@@ -979,6 +988,7 @@ void RtScene::record_frame(gpu::CommandList& list) {
         std::uint32_t(std::count_if(kept.begin(), kept.end(), [](const Item* it) { return it->skinned; }));
     const std::uint32_t count = std::uint32_t(kept.size());
     if (count == 0) {
+        surfaces_.record(list, {});
         previous_.clear();
         return;
     }
@@ -1004,6 +1014,19 @@ void RtScene::record_frame(gpu::CommandList& list) {
     w.dstOffset = 0;
     w.size = std::size_t(count) * sizeof(RtInstanceRecord);
     list.write_buffer(w);
+    if (surfaces_.enabled()) {
+        std::vector<RtSurfaceRecord> surfaces(count);
+        std::vector<RtSurfaces::Source> sources(count);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const Item& it = *kept[i];
+            const Blas& b = blas_.at(it.blasId);
+            surfaces[i] = it.surface;
+            sources[i] = {it.blasId, &it.mesh->parts[it.part], b.skinned ? b.positions : gpu::Buffer{}, &surfaces[i]};
+        }
+        surfaces_.record(list, sources);
+        for (std::uint32_t i = 0; i < count; ++i) frame_[i].surface = surfaces[i];
+        stats_.surfaceInstances = count;
+    }
     gpu::TlasBuild tb;
     tb.dst = tlas_;
     tb.instances = std::span<const gpu::AccelInstance>(instances.data(), instances.size());

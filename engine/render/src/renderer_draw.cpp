@@ -2200,6 +2200,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     rjobs::stable_sort("render.sort_blended", blended, farther, kParallelMeshes * 4, kMeshGrain * 4);
     // The ray tracing scene (rt_scene.h): the main camera's items, every one of them (the ones outside the view too: a ray may hit them).
     if (raytracing_on() && lodMainJob && rtScene.active() && !rtScene.collected()) {
+        rtScene.set_surface_look(ctx.retroScene);
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
         ctx.rtCollected = true;
     }
