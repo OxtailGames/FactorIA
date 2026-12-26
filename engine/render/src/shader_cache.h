@@ -52,6 +52,12 @@ struct ShaderBuildStats {
 using StageCompiler =
     std::function<bool(const gpu::ShaderFunction& fn, std::vector<std::uint8_t>& bytecode, std::string& error)>;
 
+// Metal: `source` with `function` kept out of line, in `out`; false (and `out` untouched) when the text does not define it the way
+// SPIRV-Cross writes a function (`static inline __attribute__((always_inline))` on the line before). The generated shaders force
+// every function into main0, and Apple's GPU compiler stops while it emits the code of some lit programs that hold both kinds of
+// sun shadow that way; with fa_shadow_sun as a call they all build (make_shader_via does it for every Metal program).
+bool metal_out_of_line(std::string_view source, std::string_view function, std::string& out);
+
 // The bytecode of one stage through the cache: a Hit returns the cached bytes; a Miss, Stale or Damaged file compiles with
 // `compile` and stores the result. `keyBase` says what every blob of this run depends on ("d3d11|<version>|<flags>"); the
 // source, entry and target are added to it. Returns false when the stage could not be compiled. `cache` may be disabled

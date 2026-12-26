@@ -193,7 +193,7 @@ CPU: `engine/render/src/local_shadows.{h,cpp}` (no GPU; `tests/local_shadows_tes
 `SceneSettings.shadowMethod "virtual"`, the sun only; point and spot lights keep their tiles. User page:
 `docs/rendering/RENDERING_VIRTUAL_SHADOWS.md`. Code: `engine/render/src/shadow_pages.{h,cpp}` (no GPU: levels, keys, the
 toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shadow_pages_tests.cpp`), `renderer_vsm.{h,cpp}`
-(the passes), `shaders/vsm.glsl` and `fa_vsm_sun` in `shaders/shadow_common.glsl`; `tests/shadow_pages_render_tests.cpp`.
+(the passes), `shaders/vsm.glsl` and `fa_shadow_sun` / `fa_vsm_page_at` in `shaders/shadow_common.glsl`; `tests/shadow_pages_render_tests.cpp`.
 
 - **Grid.** 12 levels of 64 x 64 pages of 128 texels; a page of level L is `0.125 * 2^L` m wide. The grid is fixed in absolute
   light space (origin + local, in double) from an anchor that moves only when the light turns, so camera steps and
@@ -213,3 +213,11 @@ toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shad
   what was asked for before it.
 - **Limits.** 8 cameras, 196 pages a normal frame, an atlas of at most 512 MB; past them the job takes cascades and warns once.
   The table travels with the light data texture, which is uploaded whole.
+
+- **One filter call, and a real call on Metal.** `fa_shadow_sun` reads cascades and pages in one loop with one
+  `fa_shadow_filter` call (D3D inlines every call). SPIRV-Cross forces every function into `main0`, and Apple's GPU compiler
+  then stops while it emits some lit programs that hold both paths (`METAL_CREATE_RPS_FAILED`, an interrupted connection to
+  the compiler service), so `make_shader_via` keeps `fa_shadow_sun` out of line in the Metal text (`metal_out_of_line`,
+  `shader_cache.h`; custom materials go through it too). A change to the sun's lookup that renames that function must keep
+  the name there.
+
