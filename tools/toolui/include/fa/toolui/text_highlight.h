@@ -50,7 +50,12 @@ public:
     void set_tokenizer(std::shared_ptr<const TextTokenizer> tokenizer);
     const TextTokenizer* tokenizer() const { return tokenizer_.get(); }
 
-    // The spans of line `i`, bringing the states up to it first. Valid until the next call.
+    static constexpr std::size_t kSliceBytes = 64 * 1024;  // about a millisecond
+
+    // Brings the states up towards line `i`, reading at most `bytes` more (a line costs its bytes and 64) and taking
+    // them off. True when line `i` can be asked for without reading the ones before it.
+    bool advance(const TextBuffer& buffer, std::size_t i, std::size_t& bytes);
+    // The spans of line `i`, bringing the states up to it first, however far that is. Valid until the next call.
     const std::vector<TextToken>& line(const TextBuffer& buffer, std::size_t i);
     bool in_comment_or_string(const TextBuffer& buffer, std::size_t offset);
 

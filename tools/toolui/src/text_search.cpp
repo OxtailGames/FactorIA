@@ -439,10 +439,98 @@ struct Threads {
     std::vector<std::uint64_t> seen;  // the place each instruction was last added at, plus one
 };
 
+// Where a run is: the threads waiting at `at`, and the match that leads so far.
+struct Run {
+    Threads now, then;
+    std::optional<TextMatch> found;
+    std::size_t at = 0;
+
+    void start(const TextProgram& program, std::size_t from) {
+        now = {{}, std::vector<std::uint64_t>(program.code.size(), 0)};
+        then = now;
+        found.reset();
+        at = from;
+    }
+};
+
+// Runs a program over a window of the text: the bytes from `base` on, with the line before and after what is read.
 class Machine {
 public:
-    Machine(const TextProgram& program, std::string_view text, TextSearchBudget& budget)
-        : program_(program), text_(text), budget_(budget) {}
+    Machine(const TextProgram& program, std::string_view window, std::size_t base, std::size_t total,
+            std::uint64_t& steps)
+        : program_(program), text_(window), base_(base), total_(total), steps_(steps) {}
+
+    // Reads the places before `stop` (and the end of the text, when `stop` is it). True when the run is over: run.found
+    // has the match, if there is one. False when it wants more of the text, or ran out of steps.
+    bool feed(Run& run, std::size_t stop) {
+        while (steps_ > 0) {
+            if (run.at >= stop && !(run.at == total_ && stop == total_)) return false;
+            if (!run.found) {
+                if (run.now.list.empty() && program_.first >= 0 && !jump(run, stop)) return stop == total_;
+                // A search that starts here has the least say of all.
+                Thread start;
+                start.slots.fill(std::string_view::npos);
+                add(run.now, start, run.at);
+            }
+            if (run.now.list.empty() && run.found) return true;
+            const bool end = run.at >= total_;
+            const Unit u = end ? Unit{0, run.at + 1} : unit(run.at);
+            const char32_t c = program_.caseless ? fold(u.c) : u.c;
+            run.then.list.clear();
+            for (const Thread& t : run.now.list) {
+                const Instruction& in = program_.code[t.pc];
+                if (in.op == Op::Match) {
+                    take(run, t);
+                    break;  // the threads after this one have less say
+                }
+                bool reads = false;
+                if (!end) {
+                    if (in.op == Op::Char)
+                        reads = c == in.x;
+                    else if (in.op == Op::Any)
+                        reads = u.c != U'\n';
+                    else if (in.op == Op::Class)
+                        reads = in_class(program_.classes[in.x], u.c, program_.caseless);
+                }
+                if (!reads) continue;
+                Thread next = t;
+                ++next.pc;
+                add(run.then, next, u.next);
+            }
+            std::swap(run.now, run.then);
+            if (end) return true;
+            run.at = u.next;
+        }
+        return false;
+    }
+
+private:
+    char byte(std::size_t at) const { return text_[at - base_]; }
+    Unit unit(std::size_t at) const {
+        Unit u = unit_at(text_, at - base_);
+        u.next += base_;
+        return u;
+    }
+
+    // On to the next place a match can start; false when there is none before `stop`.
+    bool jump(Run& run, std::size_t stop) {
+        const char one = char(program_.first), other = char(program_.firstOther);
+        const std::size_t from = run.at;
+        while (run.at < stop && byte(run.at) != one && byte(run.at) != other) ++run.at;
+        steps_ -= std::min(steps_, std::uint64_t(run.at - from) / 64);
+        return run.at < stop;
+    }
+
+    void take(Run& run, const Thread& t) const {
+        TextMatch m;
+        m.begin = t.slots[0];
+        m.end = t.slots[1];
+        for (std::size_t g = 0; g < m.groups.size(); ++g) {
+            const std::size_t a = t.slots[2 * g + 2], b = t.slots[2 * g + 3];
+            if (a != std::string_view::npos && b != std::string_view::npos && a <= b) m.groups[g] = {a, b};
+        }
+        run.found = m;
+    }
 
     // Follows the instructions that read nothing from `start`, adding the threads that wait for a character.
     void add(Threads& into, const Thread& start, std::size_t at) {
@@ -453,12 +541,14 @@ public:
             stack_.pop_back();
             if (into.seen[t.pc] == at + 1) continue;
             into.seen[t.pc] = at + 1;
-            if (!spend()) return;
+            if (steps_ > 0) --steps_;
             const Instruction& in = program_.code[t.pc];
             const auto next = [&](std::uint32_t pc) {
                 t.pc = pc;
                 stack_.push_back(t);
             };
+            const auto wordBefore = [&] { return word_before(text_, at - base_); };
+            const auto wordAfter = [&] { return at < total_ && word_after(text_, at - base_); };
             switch (in.op) {
                 case Op::Jump: next(in.x); break;
                 case Op::Split: {
@@ -473,50 +563,45 @@ public:
                     next(t.pc + 1);
                     break;
                 case Op::LineStart:
-                    if (at == 0 || text_[at - 1] == '\n' ||
-                        (text_[at - 1] == '\r' && (at >= text_.size() || text_[at] != '\n')))
+                    if (at == 0 || byte(at - 1) == '\n' || (byte(at - 1) == '\r' && (at >= total_ || byte(at) != '\n')))
                         next(t.pc + 1);
                     break;
                 case Op::LineEnd:
-                    if (at >= text_.size() || text_[at] == '\r' ||
-                        (text_[at] == '\n' && (at == 0 || text_[at - 1] != '\r')))
+                    if (at >= total_ || byte(at) == '\r' || (byte(at) == '\n' && (at == 0 || byte(at - 1) != '\r')))
                         next(t.pc + 1);
                     break;
                 case Op::WordEdge:
                 case Op::NotWordEdge:
-                    if ((word_before(text_, at) != word_after(text_, at)) == (in.op == Op::WordEdge)) next(t.pc + 1);
+                    if ((wordBefore() != wordAfter()) == (in.op == Op::WordEdge)) next(t.pc + 1);
                     break;
                 case Op::WholeStart:
-                    if (!word_before(text_, at) || !word_after(text_, at)) next(t.pc + 1);
-                    break;
                 case Op::WholeEnd:
-                    if (!word_after(text_, at) || !word_before(text_, at)) next(t.pc + 1);
+                    if (!wordBefore() || !wordAfter()) next(t.pc + 1);
                     break;
                 default: into.list.push_back(t); break;
             }
         }
     }
 
-    bool spend() {
-        if (budget_.steps == 0) {
-            budget_.out = true;
-            return false;
-        }
-        --budget_.steps;
-        if ((budget_.steps & 0xFFFF) == 0 && std::chrono::steady_clock::now() > budget_.deadline) {
-            budget_.steps = 0;
-            budget_.out = true;
-            return false;
-        }
-        return true;
-    }
-
-private:
     const TextProgram& program_;
     std::string_view text_;
-    TextSearchBudget& budget_;
+    std::size_t base_, total_;
+    std::uint64_t& steps_;
     std::vector<Thread> stack_;
 };
+
+constexpr std::size_t kWindowBytes = 16 * 1024;
+
+// The match an empty match must be followed from: one place further on.
+std::size_t past(const TextBuffer& buffer, const TextMatch& m) {
+    if (m.end > m.begin) return m.end;
+    if (m.end >= buffer.size()) return buffer.size() + 1;
+    const std::size_t line = buffer.line_of(m.end);
+    const std::size_t start = buffer.line_start(line);
+    const std::string_view text = buffer.line(line);
+    if (m.end - start >= text.size()) return m.end + buffer.line_end(line).size() - (m.end - start - text.size());
+    return start + text_edit::next_grapheme(text, m.end - start);
+}
 
 }  // namespace
 
@@ -554,64 +639,178 @@ Result<TextPattern> TextPattern::compile(const TextFindQuery& query) {
 
 std::optional<TextMatch> TextPattern::find(std::string_view text, std::size_t from, TextSearchBudget& budget) const {
     if (!program_ || from > text.size() || budget.out) return std::nullopt;
-    const TextProgram& program = *program_;
-    Machine machine(program, text, budget);
-    Threads now, then;
-    now.seen.assign(program.code.size(), 0);
-    then.seen.assign(program.code.size(), 0);
-    std::optional<TextMatch> found;
-    std::size_t at = from;
-    while (true) {
-        if (!found) {
-            if (now.list.empty() && program.first >= 0) {
-                const char one = char(program.first), other = char(program.firstOther);
-                while (at < text.size() && text[at] != one && text[at] != other) ++at;
-                if (at >= text.size()) break;
-            }
-            // A search that starts here has the least say of all.
-            Thread start;
-            start.slots.fill(std::string_view::npos);
-            machine.add(now, start, at);
-        }
-        if (budget.out) return std::nullopt;
-        if (now.list.empty() && found) break;
-        const bool end = at >= text.size();
-        const Unit u = end ? Unit{0, at + 1} : unit_at(text, at);
-        const char32_t c = program.caseless ? fold(u.c) : u.c;
-        then.list.clear();
-        for (const Thread& t : now.list) {
-            const Instruction& in = program.code[t.pc];
-            if (in.op == Op::Match) {
-                TextMatch m;
-                m.begin = t.slots[0];
-                m.end = t.slots[1];
-                for (std::size_t g = 0; g < m.groups.size(); ++g) {
-                    const std::size_t a = t.slots[2 * g + 2], b = t.slots[2 * g + 3];
-                    if (a != std::string_view::npos && b != std::string_view::npos && a <= b) m.groups[g] = {a, b};
-                }
-                found = m;
-                break;  // the threads after this one have less say
-            }
-            bool reads = false;
-            if (!end) {
-                if (in.op == Op::Char)
-                    reads = c == in.x;
-                else if (in.op == Op::Any)
-                    reads = u.c != U'\n';
-                else if (in.op == Op::Class)
-                    reads = in_class(program.classes[in.x], u.c, program.caseless);
-            }
-            if (!reads) continue;
-            Thread next = t;
-            ++next.pc;
-            machine.add(then, next, u.next);
-        }
-        std::swap(now, then);
-        if (end) break;
-        at = u.next;
-    }
+    Run run;
+    run.start(*program_, from);
+    Machine machine(*program_, text, 0, text.size(), budget.steps);
+    if (!machine.feed(run, text.size())) budget.out = true;
     if (budget.out) return std::nullopt;
-    return found;
+    return run.found;
+}
+
+// ---- A scan of a buffer in slices ------------------------------------------------------------------------------------
+
+struct TextScan::State {
+    std::shared_ptr<const TextProgram> program;
+    Run run;
+    std::size_t from = 0;
+    std::uint64_t revision = 0;
+    bool started = false;
+};
+
+TextScan::TextScan(const TextPattern& pattern, std::size_t from) : state_(std::make_unique<State>()) {
+    state_->program = pattern.program_;
+    state_->from = from;
+}
+
+TextScan::~TextScan() = default;
+TextScan::TextScan(TextScan&&) noexcept = default;
+TextScan& TextScan::operator=(TextScan&&) noexcept = default;
+
+bool TextScan::step(const TextBuffer& buffer, std::uint64_t& steps) {
+    State& s = *state_;
+    if (!s.program || s.from > buffer.size()) return true;
+    // A text that changed under the scan is scanned again.
+    if (!s.started || s.revision != buffer.revision()) {
+        s.run.start(*s.program, s.from);
+        s.revision = buffer.revision();
+        s.started = true;
+    }
+    std::string window;
+    while (steps > 0) {
+        // Whole lines: the one before the place being read, and on until there is enough of them.
+        const std::size_t first = buffer.line_of(std::min(s.run.at, buffer.size()));
+        const std::size_t base = buffer.line_start(first > 0 ? first - 1 : 0);
+        std::size_t stop = buffer.line_start(first);
+        for (std::size_t line = first; line < buffer.line_count() && stop - base < kWindowBytes; ++line)
+            stop += buffer.line(line).size() + buffer.line_end(line).size();
+        window = buffer.slice(base, stop);
+        Machine machine(*s.program, window, base, buffer.size(), steps);
+        if (machine.feed(s.run, stop)) return true;
+    }
+    return false;
+}
+
+const std::optional<TextMatch>& TextScan::match() const { return state_->run.found; }
+
+// ---- Find and replace on an editor ----------------------------------------------------------------------------------
+
+void TextFinder::find(const TextPattern& pattern, const TextEditor& editor, bool backwards) {
+    pattern_ = pattern;
+    const TextCaret& caret = editor.caret();
+    mode_ = backwards ? Mode::Previous : Mode::Next;
+    anchor_ = backwards ? caret.begin() : caret.end();
+    emptyAt_ = caret.empty() ? caret.head : std::string::npos;
+    scan_.emplace(*pattern_, backwards ? 0 : anchor_);
+    wrapped_ = false;
+    last_.reset();
+    before_.reset();
+    start();
+}
+
+void TextFinder::replace_all(const TextPattern& pattern, std::string replacement) {
+    pattern_ = pattern;
+    replacement_ = std::move(replacement);
+    mode_ = Mode::ReplaceAll;
+    matches_.clear();
+    scan_.emplace(*pattern_, 0);
+    start();
+}
+
+void TextFinder::start() {
+    state_ = TextFind::Busy;
+    left_ = TextSearchBudget::kSteps;
+    replaced_ = 0;
+    revision_ = 0;
+}
+
+void TextFinder::cancel() {
+    scan_.reset();
+    matches_.clear();
+    state_ = TextFind::Idle;
+}
+
+TextFind TextFinder::finish(TextFind state) {
+    scan_.reset();
+    matches_.clear();
+    return state_ = state;
+}
+
+TextFind TextFinder::step(TextEditor& editor, std::uint64_t slice) {
+    if (state_ != TextFind::Busy || !scan_) return state_;
+    const TextBuffer& buffer = editor.buffer();
+    // The places found so far are no good once the text changes.
+    if (revision_ != 0 && revision_ != buffer.revision()) {
+        matches_.clear();
+        last_.reset();
+        before_.reset();
+        scan_.emplace(*pattern_, mode_ == Mode::Next && !wrapped_ ? std::min(anchor_, buffer.size()) : 0);
+    }
+    revision_ = buffer.revision();
+    std::uint64_t steps = std::min(slice, left_);
+    const std::uint64_t given = steps;
+    while (steps > 0) {
+        if (!scan_->step(buffer, steps)) break;
+        const std::optional<TextMatch> m = scan_->match();
+        if (mode_ == Mode::Next) {
+            // An empty match where the caret already is would never move on.
+            if (m && m->begin == m->end && m->begin == emptyAt_ && !wrapped_ && m->begin < buffer.size()) {
+                scan_.emplace(*pattern_, past(buffer, *m));
+                continue;
+            }
+            if (m) {
+                editor.select(m->begin, m->end);
+                return finish(TextFind::Found);
+            }
+            if (wrapped_) return finish(TextFind::NotFound);
+            wrapped_ = true;
+            scan_.emplace(*pattern_, 0);
+            continue;
+        }
+        if (m) {
+            if (mode_ == Mode::Previous) {
+                if (m->begin < anchor_) before_ = m;
+                last_ = m;
+            } else {
+                if (matches_.size() >= kMaxReplacements) return finish(TextFind::TooMany);
+                matches_.push_back(*m);
+            }
+            const std::size_t next = past(buffer, *m);
+            if (next <= buffer.size()) {
+                scan_.emplace(*pattern_, next);
+                continue;
+            }
+        }
+        // The text has been read to its end.
+        if (mode_ == Mode::Previous) {
+            const std::optional<TextMatch> found = before_ ? before_ : last_;
+            if (!found) return finish(TextFind::NotFound);
+            editor.select(found->begin, found->end);
+            return finish(TextFind::Found);
+        }
+        if (matches_.empty()) return finish(TextFind::NotFound);
+        std::vector<TextEdit> edits;
+        edits.reserve(matches_.size());
+        std::size_t total = 0;
+        for (const TextMatch& found : matches_) {
+            // The groups are places of the whole text: read the piece the match covers and count from its start.
+            TextMatch local = found;
+            local.begin -= found.begin;
+            local.end -= found.begin;
+            for (auto& [a, b] : local.groups)
+                if (b > a) a -= found.begin, b -= found.begin;
+            const std::string piece = buffer.slice(found.begin, found.end);
+            edits.push_back({found.begin, found.end, pattern_->expand(piece, local, replacement_)});
+            total += edits.back().text.size();
+            if (total > TextBuffer::kMaxBytes) return finish(TextFind::TooMany);
+        }
+        const std::size_t count = edits.size();
+        if (!editor.replace(std::move(edits))) return finish(TextFind::NotFound);
+        replaced_ = count;
+        return finish(TextFind::Replaced);
+    }
+    left_ -= std::min(left_, given - steps);
+    if (left_ == 0) return finish(TextFind::OutOfSteps);
+    return state_;
 }
 
 std::string TextPattern::expand(std::string_view text, const TextMatch& match, std::string_view replacement) const {
@@ -656,63 +855,55 @@ std::vector<TextMatch> find_all(const TextPattern& pattern, std::string_view tex
     return out;
 }
 
-bool find_next(TextEditor& editor, const TextPattern& pattern, bool backwards, TextSearchBudget& budget) {
-    const std::string text = editor.buffer().slice(0, editor.buffer().size());
-    const TextCaret caret = editor.caret();
-    std::optional<TextMatch> found;
-    if (!backwards) {
-        found = pattern.find(text, caret.end(), budget);
-        // An empty match where the caret already is would never move on.
-        if (found && found->begin == found->end && caret.empty() && found->begin == caret.head &&
-            caret.head < text.size())
-            found = pattern.find(text, unit_at(text, caret.head).next, budget);
-        if (!found) found = pattern.find(text, 0, budget);
-    } else {
-        std::size_t from = 0;
-        std::optional<TextMatch> last;
-        while (const std::optional<TextMatch> m = pattern.find(text, from, budget)) {
-            if (m->begin < caret.begin()) found = m;
-            last = m;
-            from = m->end;
-            if (m->end == m->begin) {
-                if (from >= text.size()) break;
-                from = unit_at(text, from).next;
-            }
-        }
-        if (!found) found = last;
+namespace {
+
+TextFind run_to_the_end(TextFinder& finder, TextEditor& editor, TextSearchBudget& budget) {
+    TextFind state = TextFind::Busy;
+    while (state == TextFind::Busy && budget.steps > 0) {
+        const std::uint64_t slice = std::min<std::uint64_t>(budget.steps, TextFinder::kSliceSteps);
+        budget.steps -= slice;
+        state = finder.step(editor, slice);
     }
-    if (!found || budget.out) return false;
-    editor.select(found->begin, found->end);
-    return true;
+    if (state == TextFind::Busy || state == TextFind::OutOfSteps) budget.out = true;
+    return state;
+}
+
+}  // namespace
+
+bool find_next(TextEditor& editor, const TextPattern& pattern, bool backwards, TextSearchBudget& budget) {
+    TextFinder finder;
+    finder.find(pattern, editor, backwards);
+    return run_to_the_end(finder, editor, budget) == TextFind::Found;
 }
 
 bool replace_current(TextEditor& editor, const TextPattern& pattern, std::string_view replacement,
                      TextSearchBudget& budget) {
-    const std::string text = editor.buffer().slice(0, editor.buffer().size());
-    const TextCaret caret = editor.caret();
-    const std::optional<TextMatch> m = pattern.find(text, caret.begin(), budget);
-    bool done = false;
-    if (m && m->begin == caret.begin() && m->end == caret.end())
-        done = editor.replace({{m->begin, m->end, pattern.expand(text, *m, replacement)}});
-    if (done) editor.set_caret(editor.caret().end());  // past what was written
+    const bool done = replace_selection(editor, pattern, replacement, budget);
     find_next(editor, pattern, false, budget);
     return done;
 }
 
+bool replace_selection(TextEditor& editor, const TextPattern& pattern, std::string_view replacement,
+                       TextSearchBudget& budget) {
+    const TextCaret caret = editor.caret();
+    const TextBuffer& buffer = editor.buffer();
+    // The lines around the selection say whether it is a match ("^", "\b" and the like look past it).
+    const std::size_t first = buffer.line_of(caret.begin()), last = buffer.line_of(caret.end());
+    const std::size_t base = buffer.line_start(first > 0 ? first - 1 : 0);
+    const std::size_t after = std::min(last + 1, buffer.line_count() - 1);
+    const std::string window = buffer.slice(base, buffer.line_stop(after));
+    const std::optional<TextMatch> m = pattern.find(window, caret.begin() - base, budget);
+    if (!m || m->begin != caret.begin() - base || m->end != caret.end() - base) return false;
+    if (!editor.replace({{caret.begin(), caret.end(), pattern.expand(window, *m, replacement)}})) return false;
+    editor.set_caret(editor.caret().end());  // past what was written
+    return true;
+}
+
 std::size_t replace_all(TextEditor& editor, const TextPattern& pattern, std::string_view replacement,
                         TextSearchBudget& budget) {
-    const std::string text = editor.buffer().slice(0, editor.buffer().size());
-    const std::vector<TextMatch> matches = find_all(pattern, text, kMaxReplacements + 1, budget);
-    if (budget.out || matches.size() > kMaxReplacements) return 0;
-    std::vector<TextEdit> edits;
-    edits.reserve(matches.size());
-    std::size_t total = 0;
-    for (const TextMatch& m : matches) {
-        edits.push_back({m.begin, m.end, pattern.expand(text, m, replacement)});
-        total += edits.back().text.size();
-        if (total > TextBuffer::kMaxBytes) return 0;
-    }
-    return editor.replace(std::move(edits)) ? matches.size() : 0;
+    TextFinder finder;
+    finder.replace_all(pattern, std::string(replacement));
+    return run_to_the_end(finder, editor, budget) == TextFind::Replaced ? finder.replaced() : 0;
 }
 
 }  // namespace fa::toolui

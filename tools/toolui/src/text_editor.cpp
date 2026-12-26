@@ -271,21 +271,28 @@ bool TextEditor::add_next_occurrence() {
     }
     if (carets_.size() >= kMaxCarets) return false;
     const std::string what = buffer_.slice(current.begin(), current.end());
-    const std::string all = buffer_.slice(0, buffer_.size());
-    // After the last selection, then from the start; a place that is selected already is passed by.
+    const auto free_place = [&](std::size_t at) {
+        const bool taken = std::any_of(carets_.begin(), carets_.end(), [&](const TextCaret& c) {
+            return at < c.end() && at + what.size() > c.begin();
+        });
+        return !taken && snap(at) == at && snap(at + what.size()) == at + what.size();
+    };
+    // After the last selection, then from the start, a piece at a time: what it costs is how far the next one is. A
+    // place that is selected already is passed by.
+    constexpr std::size_t kPiece = 64 * 1024;
     std::size_t from = carets_.back().end();
     for (int round = 0; round < 2; ++round, from = 0) {
-        for (std::size_t at = all.find(what, from); at != std::string::npos; at = all.find(what, at + what.size())) {
-            const bool taken = std::any_of(carets_.begin(), carets_.end(), [&](const TextCaret& c) {
-                return at < c.end() && at + what.size() > c.begin();
-            });
-            if (taken || snap(at) != at || snap(at + what.size()) != at + what.size()) continue;
-            std::vector<TextCaret> carets = carets_;
-            carets.push_back({at, at + what.size()});
-            last_ = carets.size() - 1;
-            set(std::move(carets), last_);
-            moved();
-            return true;
+        for (; from < buffer_.size(); from += kPiece) {
+            const std::string piece = buffer_.slice(from, from + kPiece + what.size() - 1);
+            for (std::size_t at = piece.find(what); at != std::string::npos; at = piece.find(what, at + 1)) {
+                if (!free_place(from + at)) continue;
+                std::vector<TextCaret> carets = carets_;
+                carets.push_back({from + at, from + at + what.size()});
+                last_ = carets.size() - 1;
+                set(std::move(carets), last_);
+                moved();
+                return true;
+            }
         }
     }
     return false;

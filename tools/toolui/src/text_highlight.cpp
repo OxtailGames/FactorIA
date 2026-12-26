@@ -65,13 +65,14 @@ int TextHighlight::read(const TextBuffer& buffer, std::size_t i, int state, std:
     return tokenizer_->tokenize(text, state, out);
 }
 
-const std::vector<TextToken>& TextHighlight::line(const TextBuffer& buffer, std::size_t i) {
+bool TextHighlight::advance(const TextBuffer& buffer, std::size_t i, std::size_t& bytes) {
     follow(buffer);
-    static const std::vector<TextToken> kNone;
-    if (!tokenizer_ || i >= buffer.line_count()) return kNone;
+    if (!tokenizer_) return true;
+    i = std::min(i, buffer.line_count() - 1);
     std::vector<TextToken> spans;
-    while (clean_ < i) {
+    while (clean_ < i && bytes > 0) {
         const std::size_t at = clean_;
+        bytes -= std::min(bytes, buffer.line(at).size() + 64);
         const int state = read(buffer, at, at == 0 ? 0 : ends_[at - 1], spans);
         const bool same = state == ends_[at];
         ends_[at] = state;
@@ -80,6 +81,14 @@ const std::vector<TextToken>& TextHighlight::line(const TextBuffer& buffer, std:
         if (same && at >= dirty_ && at < known_) clean_ = known_;
         known_ = std::max(known_, clean_);
     }
+    return clean_ >= i;
+}
+
+const std::vector<TextToken>& TextHighlight::line(const TextBuffer& buffer, std::size_t i) {
+    static const std::vector<TextToken> kNone;
+    std::size_t bytes = std::size_t(-1);
+    advance(buffer, i, bytes);
+    if (!tokenizer_ || i >= buffer.line_count()) return kNone;
     const auto it = recent_.find(i);
     if (it != recent_.end()) return it->second;
     if (recent_.size() >= kRecentLines) recent_.clear();
@@ -97,6 +106,8 @@ const std::vector<TextToken>& TextHighlight::line(const TextBuffer& buffer, std:
 
 bool TextHighlight::in_comment_or_string(const TextBuffer& buffer, std::size_t offset) {
     const std::size_t at = buffer.line_of(offset);
+    std::size_t none = 0;
+    if (!advance(buffer, at, none)) return false;  // not read that far yet
     const std::size_t in = offset - buffer.line_start(at);
     const std::vector<TextToken>& spans = line(buffer, at);
     return std::any_of(spans.begin(), spans.end(), [in](const TextToken& t) {

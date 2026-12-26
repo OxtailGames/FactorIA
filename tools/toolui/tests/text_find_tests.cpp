@@ -219,3 +219,100 @@ TEST_CASE("toolui text highlight: random changes give the same spans as reading 
         }
     }
 }
+
+TEST_CASE("toolui text search: a big text is searched a slice at a time, and what a slice does is bounded") {
+    // The same work for every slice, whatever the size of the file: only the number of slices grows.
+    for (const int lines : {100, 100000}) {
+        CAPTURE(lines);
+        std::string text;
+        for (int i = 0; i < lines; ++i) text += "nothing to see on this line\n";
+        text += "the needle";
+        TextEditor editor;
+        REQUIRE(editor.set_text(text));
+        editor.set_caret(0);
+        const TextPattern p = pattern("needle", false);
+        TextFinder finder;
+        finder.find(p, editor, false);
+        int slices = 0;
+        TextFind state = TextFind::Busy;
+        while (state == TextFind::Busy) {
+            state = finder.step(editor, TextFinder::kSliceSteps);
+            REQUIRE(++slices < 1000);
+        }
+        CHECK(state == TextFind::Found);
+        CHECK(editor.selected_text() == "needle");
+        if (lines == 100) CHECK(slices == 1);
+        if (lines == 100000) CHECK(slices > 1);
+    }
+}
+
+TEST_CASE("toolui text search: slices give what one search gives, and a change starts it again") {
+    std::mt19937 rng(21);
+    static const char* const kPieces[] = {"a", "b", " ", "\n", "\r\n", "ab", "1", "_"};
+    static const char* const kQueries[] = {"a+b", "^b.*$", "\\bab\\b", "(a|b)1", "b\nb", "x*", "\\d\\w"};
+    for (int round = 0; round < 40; ++round) {
+        CAPTURE(round);
+        std::string text;
+        for (int i = int(rng() % 4000); i > 0; --i) text += kPieces[rng() % std::size(kPieces)];
+        const TextPattern p = pattern(kQueries[rng() % std::size(kQueries)]);
+        TextBuffer buffer;
+        REQUIRE(buffer.set_text(text));
+        std::size_t from = rng() % (text.size() + 1);
+        while (from > 0 && from < text.size() && text[from] == '\n' && text[from - 1] == '\r') --from;
+        TextSearchBudget budget;
+        const std::optional<TextMatch> whole = p.find(text, from, budget);
+        TextScan scan(p, from);
+        for (int slice = 0;; ++slice) {
+            REQUIRE(slice < 100000);
+            std::uint64_t steps = 200;
+            if (scan.step(buffer, steps)) break;
+        }
+        REQUIRE(scan.match().has_value() == whole.has_value());
+        if (whole) {
+            CHECK(scan.match()->begin == whole->begin);
+            CHECK(scan.match()->end == whole->end);
+            CHECK(scan.match()->groups == whole->groups);
+        }
+    }
+
+    TextEditor editor;
+    REQUIRE(editor.set_text(std::string(200000, '.') + "end"));
+    editor.set_caret(0);
+    TextFinder finder;
+    finder.replace_all(pattern("end", false), "END");
+    CHECK(finder.step(editor, 100) == TextFind::Busy);
+    editor.set_caret(0);
+    REQUIRE(editor.insert("end "));
+    TextFind state = TextFind::Busy;
+    for (int slice = 0; state == TextFind::Busy && slice < 100000; ++slice) state = finder.step(editor);
+    CHECK(state == TextFind::Replaced);
+    CHECK(finder.replaced() == 2);
+    CHECK(editor.text().substr(0, 4) == "END ");
+}
+
+TEST_CASE("toolui text highlight: a far line is reached a slice at a time") {
+    for (const int lines : {100, 100000}) {
+        CAPTURE(lines);
+        std::string text = "/*\n";
+        for (int i = 0; i < lines; ++i) text += "code;\n";
+        TextBuffer buffer;
+        REQUIRE(buffer.set_text(text));
+        TextHighlight highlight;
+        highlight.set_tokenizer(std::make_shared<Comments>());
+        const std::size_t last = buffer.line_count() - 2;
+        int slices = 0;
+        for (;;) {
+            const std::uint64_t before = highlight.tokenized();
+            std::size_t bytes = TextHighlight::kSliceBytes;
+            const bool there = highlight.advance(buffer, last, bytes);
+            // A line costs its bytes and 64.
+            CHECK(highlight.tokenized() - before <= TextHighlight::kSliceBytes / 64 + 1);
+            ++slices;
+            if (there) break;
+            REQUIRE(slices < 1000);
+            CHECK_FALSE(highlight.in_comment_or_string(buffer, buffer.line_start(last)));
+        }
+        REQUIRE(highlight.line(buffer, last).size() == 1);
+        CHECK((slices == 1) == (lines == 100));
+    }
+}

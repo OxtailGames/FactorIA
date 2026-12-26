@@ -4,7 +4,6 @@
 #pragma once
 
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -30,15 +29,13 @@ struct TextMatch {
     std::array<std::pair<std::size_t, std::size_t>, 9> groups{};  // $1 to $9 of a regular expression
 };
 
-// What a search may still do. `out` says it ran out: what it found until then is not the whole answer.
+// What a search may still do, counted in steps of the machine so it is the same on every computer. `out` says it ran
+// out: what it found until then is not the whole answer.
 struct TextSearchBudget {
-    // Steps of the machine: far more than a search through 10 MB for an ordinary pattern takes.
-    static constexpr std::uint64_t kSteps = 400'000'000;
-    static constexpr std::chrono::seconds kTime{10};  // only a safety net
+    static constexpr std::uint64_t kSteps = 400'000'000;  // far past a search through 10 MB for an ordinary pattern
 
     std::uint64_t steps = kSteps;
     bool out = false;
-    std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + kTime;
 };
 
 struct TextProgram;
@@ -61,6 +58,7 @@ public:
     std::string expand(std::string_view text, const TextMatch& match, std::string_view replacement) const;
 
 private:
+    friend class TextScan;
     std::shared_ptr<const TextProgram> program_;
 };
 
@@ -68,17 +66,80 @@ private:
 std::vector<TextMatch> find_all(const TextPattern& pattern, std::string_view text, std::size_t limit,
                                 TextSearchBudget& budget);
 
-// ---- On an editor -----------------------------------------------------------------------------------------------------
+// ---- In slices -------------------------------------------------------------------------------------------------------
+
+// The first match of a buffer from a place on, looked for a bit at a time so that no frame waits for a big file.
+class TextScan {
+public:
+    TextScan(const TextPattern& pattern, std::size_t from);
+    ~TextScan();
+    TextScan(TextScan&&) noexcept;
+    TextScan& operator=(TextScan&&) noexcept;
+
+    // Reads on, taking what it does off `steps`. True when there is nothing more to do: match() has the answer. A buffer
+    // that changed since the last call is read again from the start.
+    bool step(const TextBuffer& buffer, std::uint64_t& steps);
+    const std::optional<TextMatch>& match() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+constexpr std::size_t kMaxReplacements = 100'000;
+
+enum class TextFind : std::uint8_t {
+    Idle,
+    Busy,        // call step() again
+    Found,       // the match is selected
+    NotFound,    // nothing to select or replace
+    Replaced,    // every match was, in one undo step
+    OutOfSteps,  // the pattern costs too much; nothing was changed
+    TooMany,     // more than kMaxReplacements; nothing was changed
+};
+
+// "Find next", "find previous" and "replace all" on an editor, a slice at a time. The editor changes only at the end.
+class TextFinder {
+public:
+    static constexpr std::uint64_t kSliceSteps = 100'000;  // about a millisecond
+
+    void find(const TextPattern& pattern, const TextEditor& editor, bool backwards);  // from the caret, round the ends
+    void replace_all(const TextPattern& pattern, std::string replacement);
+    void cancel();
+    TextFind step(TextEditor& editor, std::uint64_t slice = kSliceSteps);
+    TextFind state() const { return state_; }
+    std::size_t replaced() const { return replaced_; }
+
+private:
+    enum class Mode : std::uint8_t { Next, Previous, ReplaceAll };
+    void start();
+    TextFind finish(TextFind state);
+
+    std::optional<TextPattern> pattern_;
+    std::optional<TextScan> scan_;
+    std::string replacement_;
+    std::vector<TextMatch> matches_;
+    std::optional<TextMatch> before_, last_;
+    std::size_t anchor_ = 0, emptyAt_ = 0, replaced_ = 0;
+    std::uint64_t left_ = 0, revision_ = 0;
+    Mode mode_ = Mode::Next;
+    TextFind state_ = TextFind::Idle;
+    bool wrapped_ = false;
+};
+
+// ---- On an editor, at once (for short texts and tests) ---------------------------------------------------------------
 
 // Selects the next match after the caret's selection (before it when `backwards`), around the ends of the text. False
 // when there is none.
 bool find_next(TextEditor& editor, const TextPattern& pattern, bool backwards, TextSearchBudget& budget);
-// Replaces the selection when it is a match, then selects the next one. False when there was nothing to replace.
+// Replaces the selection when it is a match; false when it is not.
+bool replace_selection(TextEditor& editor, const TextPattern& pattern, std::string_view replacement,
+                       TextSearchBudget& budget);
+// replace_selection, then find_next.
 bool replace_current(TextEditor& editor, const TextPattern& pattern, std::string_view replacement,
                      TextSearchBudget& budget);
 // Replaces every match in one undo step; how many. Nothing changes when the budget runs out (budget.out) or past
 // kMaxReplacements matches.
-constexpr std::size_t kMaxReplacements = 100'000;
 std::size_t replace_all(TextEditor& editor, const TextPattern& pattern, std::string_view replacement,
                         TextSearchBudget& budget);
 
