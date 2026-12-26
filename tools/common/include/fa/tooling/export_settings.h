@@ -103,8 +103,16 @@ struct AndroidExportSettings {
     // Ship the Vulkan variant (libfactoria_player_vulkan.so, the launcher activity) with the GL player as its fallback;
     // false = only the GL player (docs/EXPORTING.md, "Android").
     bool vulkanPlayer = true;
+    // The headset the APK is made for: "" (phones and tablets, the default), "quest", "pico" or "androidxr". A headset
+    // build has the manifest and, for "quest", the SDK levels that headset's shop asks for (docs/EXPORTING.md,
+    // "Android headsets").
+    std::string headset;
     bool operator==(const AndroidExportSettings&) const = default;
 };
+
+// The values of export.android.headset and of `factoria export --headset`: "none" (phones and tablets), "quest", "pico"
+// and "androidxr".
+const std::vector<std::string>& android_headsets();
 
 // One required-reason API category of the privacy manifest (PrivacyInfo.xcprivacy) with the reason codes the app gives for
 // it, e.g. {"DiskSpace", {"E174.1"}} (the NSPrivacyAccessedAPICategory prefix is left out).
@@ -143,6 +151,17 @@ struct IosExportSettings {
     bool usesNonExemptEncryption = false;    // ITSAppUsesNonExemptEncryption in Info.plist
     IosPrivacySettings privacy;
     bool operator==(const IosExportSettings&) const = default;
+};
+
+// export.visionos (Apple Vision Pro); the rest of that export's settings are export.ios's. Edited in factoria.json only:
+// save_export_settings leaves it as it is.
+struct VisionosExportSettings {
+    std::string immersion = "full";  // "full" | "mixed": the immersive space of a game for the headset
+    // The sentences of the system's permission sheets, for a game that uses each thing; "" = the engine's, in English.
+    std::string handsPurpose;        // NSHandsTrackingUsageDescription
+    std::string roomPurpose;         // NSWorldSensingUsageDescription: the room, anchors and the light
+    std::string controllersPurpose;  // NSAccessoryTrackingUsageDescription
+    bool operator==(const VisionosExportSettings&) const = default;
 };
 
 // export.pack of factoria.json: how a --release export (desktop and web) builds game.pak (fa/core/pack.h,
@@ -207,6 +226,20 @@ struct SteamExportSettings {
     bool operator==(const SteamExportSettings&) const = default;
 };
 
+// export.web.xr of factoria.json: the headset session of a web export (docs/XR.md, "On the web"). What is not set
+// keeps the player's own choice. The player reads it with fa::web_xr_rules (fa/core/web_host.h).
+struct WebXrExportSettings {
+    std::string mode;                        // "vr" (the default) or "ar"
+    std::string buttonText;                  // the words of the page's button ("Enter VR", or "Enter AR")
+    std::string buttonKey;                   // a key of the project's translations for them
+    std::string buttonColor;                 // CSS colour of its words
+    std::string buttonBackground;            // CSS colour behind them
+    std::string buttonPosition;              // "bottom" (the default) or "center"
+    std::optional<double> framebufferScale;  // 0.25 to 2: times the size the browser recommends
+    std::optional<double> foveation;         // 0 to 1: how much the edges of each eye lose
+    bool operator==(const WebXrExportSettings&) const = default;
+};
+
 // export.web of factoria.json: where a web export may run (docs/exporting/EXPORTING_WEB.md, "Where the game may run").
 struct WebExportSettings {
     // Hosts the player runs on, each an exact host ("example.com", "games.example.com:8080") or "*.example.com" (any
@@ -218,6 +251,7 @@ struct WebExportSettings {
     // Origins that may frame the page ("https://itch.io", "https://*.itch.zone"); written as the frame-ancestors of the
     // host headers the export generates. Empty (the default) = only the page's own origin ('self').
     std::vector<std::string> frameAncestors;
+    WebXrExportSettings xr;
     bool operator==(const WebExportSettings&) const = default;
 };
 
@@ -285,6 +319,7 @@ struct ProjectExportSettings {
     LinuxExportSettings linux;
     AndroidExportSettings android;
     IosExportSettings ios;
+    VisionosExportSettings visionos;
     std::string projectVersion;  // "version" of factoria.json as read (not written back); derived defaults use it
     std::vector<std::string> projectLanguages;  // localization.languages of factoria.json as read (not written back)
 

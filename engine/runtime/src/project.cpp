@@ -213,9 +213,14 @@ Json ProjectSettings::to_json() const {
     else
         input.erase("schemes");
     j["input"] = input;
-    if (uiScale != 1.0f || !uiMirrorRtl || (j.contains("ui") && j["ui"].is_object())) {
+    if (uiScale != 1.0f || !uiMirrorRtl || uiVirtualKeyboard != "headset" ||
+        (j.contains("ui") && j["ui"].is_object())) {
         Json ui = j.contains("ui") && j["ui"].is_object() ? j["ui"] : Json::object();
         ui["scale"] = uiScale;
+        if (uiVirtualKeyboard != "headset")
+            ui["virtualKeyboard"] = uiVirtualKeyboard;
+        else
+            ui.erase("virtualKeyboard");
         if (!uiMirrorRtl)
             ui["mirrorRtl"] = false;
         else
@@ -387,14 +392,18 @@ template <class At>
 Result<void> check_net_server(const Json& server, const At& where) {
     const std::string base = "/net/server";
     if (!server.is_object()) return field_error(base, "an object like {\"port\": 7777, \"maxPeers\": 16}", server);
-    static const std::vector<std::string> keys = {"port",     "address", "radius", "maxPeers", "kilobytesPerSecond",
-                                                  "sendRate", "scene",   "keep"};
+    static const std::vector<std::string> keys = {"port",        "address",     "radius",   "grabReach",
+                                                  "rigMaxSpeed", "rigMaxReach", "maxPeers", "kilobytesPerSecond",
+                                                  "sendRate",    "scene",       "keep"};
     static constexpr struct {
         const char* key;
         double min, max;
         bool whole;
     } numbers[] = {{"port", 0, 65535, true},
                    {"radius", 0, 1'000'000, false},
+                   {"grabReach", 0, 1'000'000, false},
+                   {"rigMaxSpeed", 0, 1'000'000, false},
+                   {"rigMaxReach", 0, 1'000'000, false},
                    {"maxPeers", 1, 256, true},
                    {"kilobytesPerSecond", 1, 100'000, true},
                    {"sendRate", 1, 120, true}};
@@ -495,10 +504,10 @@ Result<void> read_floating_origin(const Json& fo, FloatingOriginSettings& out) {
 // names scripts already use.
 const std::vector<std::string>& reserved_plugin_names() {
     static const std::vector<std::string> names = {
-        "ai",      "api",      "app",      "assets",  "audio",    "debug",  "docs",    "editor",   "engine",
-        "fa",      "factoria", "feedback", "fs",      "game",     "i18n",   "input",   "jobs",     "level",
-        "math",    "mcp",      "nav",      "physics", "play",     "plugin", "plugins", "platform", "prefab",
-        "project", "scene",    "script",   "session", "settings", "setup",  "test",    "ui",       "world"};
+        "ai",       "api",      "app",   "assets", "audio",   "debug",    "docs",   "editor",  "engine", "fa",
+        "factoria", "feedback", "fs",    "game",   "i18n",    "input",    "jobs",   "level",   "math",   "mcp",
+        "nav",      "physics",  "play",  "plugin", "plugins", "platform", "prefab", "project", "scene",  "script",
+        "session",  "settings", "setup", "test",   "ui",      "world",    "xr"};
     return names;
 }
 
@@ -775,6 +784,105 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
     FA_TRY(read_string(j, "feedbackFile", "", s.feedbackFile));
     FA_TRY(read_string(j, "icon", "", s.icon));
     FA_TRY(read_bool(j, "pauseOnSuspend", "", s.pauseOnSuspend));
+
+    if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
+        if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
+        const std::vector<std::string> keys = {"start",     "pauseUnfocused", "handsAsControllers",
+                                               "eyeGaze",   "stereo",         "room",
+                                               "anchors",   "depth",          "light",
+                                               "msaa",      "renderScale",    "refreshRate",
+                                               "cpuLevel",  "gpuLevel",       "foveation",
+                                               "depthLayer"};
+        for (auto e = it->begin(); e != it->end(); ++e)
+            if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
+                return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
+                                  did_you_mean(e.key(), keys) +
+                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, room, "
+                                      "anchors, depth, light, msaa, renderScale, refreshRate, cpuLevel, gpuLevel, "
+                                      "foveation and depthLayer.");
+        if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
+            const std::vector<std::string> modes = {"off", "auto", "required"};
+            const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
+            if (std::find(modes.begin(), modes.end(), mode) == modes.end())
+                return st->is_string()
+                           ? make_error(at("/xr/start") + ": there is no start '" + mode + "'",
+                                        did_you_mean(mode, modes) + " \"off\" (the default), \"auto\" or \"required\".")
+                           : field_error("/xr/start", "\"off\", \"auto\" or \"required\"", *st);
+            s.xr.start = mode;
+        }
+        FA_TRY(read_bool(*it, "pauseUnfocused", "/xr", s.xr.pauseUnfocused));
+        FA_TRY(read_bool(*it, "handsAsControllers", "/xr", s.xr.handsAsControllers));
+        FA_TRY(read_bool(*it, "eyeGaze", "/xr", s.xr.eyeGaze));
+        FA_TRY(read_bool(*it, "room", "/xr", s.xr.room));
+        FA_TRY(read_bool(*it, "anchors", "/xr", s.xr.anchors));
+        FA_TRY(read_bool(*it, "depth", "/xr", s.xr.depth));
+        FA_TRY(read_bool(*it, "light", "/xr", s.xr.light));
+        if (auto st = it->find("stereo"); st != it->end() && !st->is_null()) {
+            const std::vector<std::string> modes = {"auto", "onePass", "twoPass"};
+            const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
+            if (std::find(modes.begin(), modes.end(), mode) == modes.end())
+                return make_error(at("/xr/stereo") + ": expected \"auto\", \"onePass\" or \"twoPass\", got " +
+                                      st->dump(),
+                                  did_you_mean(mode, modes) + " \"auto\" draws both eyes in one pass where it can.");
+            s.xr.stereo = mode;
+        }
+        if (auto ms = it->find("msaa"); ms != it->end() && !ms->is_null()) {
+            const double samples = ms->is_number() ? ms->get<double>() : 0.0;
+            if (samples != 1.0 && samples != 2.0 && samples != 4.0)
+                return make_error(at("/xr/msaa") + ": expected 1, 2 or 4, got " + ms->dump(),
+                                  "4 is what a headset's GPU does well; 1 turns multisampling off.");
+            s.xr.msaa = int(samples);
+        }
+        if (auto rs = it->find("renderScale"); rs != it->end() && !rs->is_null()) {
+            const double scale = rs->is_number() ? rs->get<double>() : 0.0;
+            if (!(scale >= 0.5 && scale <= 1.5))
+                return make_error(at("/xr/renderScale") + ": expected a number from 0.5 to 1.5, got " + rs->dump(),
+                                  "1 is the size the headset recommends; 0.8 draws 64% of its pixels.");
+            s.xr.renderScale = scale;
+        }
+        if (auto fv = it->find("foveation"); fv != it->end() && !fv->is_null()) {
+            const std::vector<std::string> levels = {"off", "low", "medium", "high", "dynamic"};
+            const std::string level = fv->is_string() ? fv->get<std::string>() : std::string();
+            if (std::find(levels.begin(), levels.end(), level) == levels.end())
+                return make_error(at("/xr/foveation") +
+                                      ": expected \"off\", \"low\", \"medium\", \"high\" or "
+                                      "\"dynamic\", got " +
+                                      fv->dump(),
+                                  did_you_mean(level, levels) + " \"dynamic\" follows the GPU's load.");
+            s.xr.foveation = level;
+        }
+        if (auto dl = it->find("depthLayer"); dl != it->end() && !dl->is_null()) {
+            const std::vector<std::string> modes = {"auto", "off", "prepass"};
+            const std::string mode = dl->is_string() ? dl->get<std::string>() : std::string();
+            if (std::find(modes.begin(), modes.end(), mode) == modes.end())
+                return make_error(at("/xr/depthLayer") + ": expected \"auto\", \"off\" or \"prepass\", got " +
+                                      dl->dump(),
+                                  did_you_mean(mode, modes) + " \"auto\" sends the depth when the frame has one.");
+            s.xr.depthLayer = mode;
+        }
+        if (auto rr = it->find("refreshRate"); rr != it->end() && !rr->is_null()) {
+            const bool automatic = rr->is_string() && rr->get<std::string>() == "auto";
+            const double rate = automatic ? 0.0 : rr->is_number() ? rr->get<double>() : -1.0;
+            if (!(rate == 0.0 || (rate >= 30.0 && rate <= 240.0)))
+                return make_error(at("/xr/refreshRate") + ": expected \"auto\" or a rate from 30 to 240, got " +
+                                      rr->dump(),
+                                  "\"auto\" keeps the headset's own; xr.info lists the rates its display takes.");
+            s.xr.refreshRate = rate;
+        }
+        for (const char* key : {"cpuLevel", "gpuLevel"}) {
+            const auto lv = it->find(key);
+            if (lv == it->end() || lv->is_null()) continue;
+            const std::vector<std::string> levels = {"powerSavings", "sustainedLow", "sustainedHigh", "boost"};
+            const std::string level = lv->is_string() ? lv->get<std::string>() : std::string();
+            if (std::find(levels.begin(), levels.end(), level) == levels.end())
+                return make_error(at(std::string("/xr/") + key) +
+                                      ": expected \"powerSavings\", \"sustainedLow\", \"sustainedHigh\" or "
+                                      "\"boost\", got " +
+                                      lv->dump(),
+                                  did_you_mean(level, levels) + " Remove the key to leave the headset's choice.");
+            (std::string_view(key) == "cpuLevel" ? s.xr.cpuLevel : s.xr.gpuLevel) = level;
+        }
+    }
 
     if (auto it = j.find("display"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/display", "an object like {\"width\": 1280, \"height\": 720}", *it);
@@ -1128,6 +1236,12 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                     "(docs/TEXT.md, \"Interface size\"). The Options menu and scripts change it with ui.scale.");
             s.uiScale = float(v);
         }
+        if (auto vk = it->find("virtualKeyboard"); vk != it->end() && !vk->is_null()) {
+            const std::string mode = vk->is_string() ? vk->get<std::string>() : std::string();
+            if (mode != "headset" && mode != "gamepad" && mode != "always" && mode != "off")
+                return field_error("/ui/virtualKeyboard", "\"headset\", \"gamepad\", \"always\" or \"off\"", *vk);
+            s.uiVirtualKeyboard = mode;
+        }
         if (auto mr = it->find("mirrorRtl"); mr != it->end() && !mr->is_null()) {
             if (!mr->is_boolean()) return field_error("/ui/mirrorRtl", "true or false", *mr);
             s.uiMirrorRtl = mr->get<bool>();
@@ -1246,6 +1360,85 @@ constexpr const char* kSchemaText =
       "type": "boolean",
       "description": "Default true. While the app is in the background (a phone's home button or an incoming call) the engine freezes the game (game.paused becomes true, unless a game.on(\"suspend\") handler paused it already) and silences the music and every sound, and unfreezes both when the app comes back. Set false to decide yourself in game.on(\"suspend\") and game.on(\"resume\") handlers. A window that merely loses the focus is never paused (use game.on(\"blur\")). docs/MOBILE.md, Lifecycle."
     },
+    "xr": {
+      "type": "object",
+      "description": "A headset (VR or AR), docs/XR.md. The scene's XROrigin says where the player stands.",
+      "properties": {
+        "start": {
+          "enum": ["off", "auto", "required"],
+          "description": "Default \"off\": nothing of a headset is loaded until a script or a command asks (xr.start). \"auto\": the game looks for one at its first frame and runs on the screen when there is none. \"required\": without one the game closes and says why. Only a game with a window starts one (never the editor, factoria test or a headless run)."
+        },
+        "pauseUnfocused": {
+          "type": "boolean",
+          "description": "Default true. While a headset is on and the game is not focused (taken off, a system menu over it) the game clock stands still; time.scale is not touched and game.on(\"xrState\") says what happened. Set false to decide in that handler."
+        },
+        "handsAsControllers": {
+          "type": "boolean",
+          "description": "Default true. A tracked bare hand presses the controllers' controls: its pinch is the trigger and its fist the grip, so a game made for controllers plays with hands. Set false when the game reads the hands itself (game.xr)."
+        },
+        "eyeGaze": {
+          "type": "boolean",
+          "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
+        },
+        "room": {
+          "type": "boolean",
+          "description": "Default false. The game uses the player's room (the RealRoom component): a headset is asked for its planes and a browser for plane and mesh detection, and the system may ask the player. The room stays on the device."
+        },
+        "anchors": {
+          "type": "boolean",
+          "description": "Default false. The game keeps anchors (game.xr.anchors): a headset or browser is asked for them, and the system may ask the player. Without it only xr.simulate keeps anchors."
+        },
+        "depth": {
+          "type": "boolean",
+          "description": "Default false. Real things hide virtual ones in mixed reality (XROrigin.realOcclusion): a headset or browser is asked for the depth of the surroundings, and the system may ask the player. The depth stays on the device. Without it only xr.simulate measures any."
+        },
+        "light": {
+          "type": "boolean",
+          "description": "Default false. The light of the player's room lights the scene in mixed reality (XROrigin.lightEstimation): a browser is asked for its estimate. Without it only xr.simulate gives one."
+        },
+        "stereo": {
+          "type": "string",
+          "enum": ["auto", "onePass", "twoPass"],
+          "description": "How a headset's two eyes are drawn. Default auto. auto and onePass draw both in one pass wherever the graphics backend and the camera's effects allow it (Metal, Direct3D 11 and 12, Vulkan) and in two otherwise; twoPass always draws one eye after the other. render stats and xr.info say which one a frame used and why."
+        },
+        "msaa": {
+          "type": "integer",
+          "enum": [1, 2, 4],
+          "description": "Samples per pixel of a headset's eye images (multisample antialiasing). Default 1 (off). With 2 or 4 the post effects that read the depth of the scene (ambient occlusion, reflections, the fog and outline of PostProcess, sun shafts, depth of field, motion blur, temporal antialiasing) are not drawn in the eyes. A GPU that cannot multisample the scene's format draws with 1."
+        },
+        "renderScale": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1.5,
+          "description": "Size of a headset's eye images against the size it recommends. Default 1; 0.8 draws 64% of the pixels."
+        },
+        "refreshRate": {
+          "anyOf": [{ "type": "number" }, { "const": "auto" }],
+          "description": "Display refreshes per second asked of the headset (30 to 240), where its runtime can (XR_FB_display_refresh_rate). Default \"auto\" (or 0): the headset's own. xr.info lists the rates the display takes and says when this one is not among them."
+        },
+        "foveation": {
+          "type": "string",
+          "enum": ["off", "low", "medium", "high", "dynamic"],
+          "description": "Shade the edges of each eye's picture more coarsely, where the lenses blur it anyway (variable rate shading: Vulkan and Direct3D 12 GPUs that have it; xr.info says whether it is on and why not). Default off. dynamic follows the GPU's load. With eyeGaze on a headset that follows the eyes, the sharp part follows the look."
+        },
+        "depthLayer": {
+          "type": "string",
+          "enum": ["auto", "off", "prepass"],
+          "description": "Hand the depth of each eye to a headset's runtime with the picture (XR_KHR_composition_layer_depth), which corrects the picture for the head's movement with it. Default auto: when the runtime takes it and the frame draws a depth prepass anyway. prepass draws one for it (the opaque meshes once more per eye, and two passes for the eyes); off never. xr.info says whether it is sent and why not."
+        },
+        "cpuLevel": {
+          "type": "string",
+          "enum": ["powerSavings", "sustainedLow", "sustainedHigh", "boost"],
+          "description": "Processor level asked of the headset (XR_EXT_performance_settings). Default: the headset's own choice. boost is for short moments: a headset that stays there heats up and lowers it."
+        },
+        "gpuLevel": {
+          "type": "string",
+          "enum": ["powerSavings", "sustainedLow", "sustainedHigh", "boost"],
+          "description": "Graphics processor level asked of the headset, as cpuLevel."
+        }
+      },
+      "additionalProperties": false
+    },
     "ui": {
       "type": "object",
       "description": "Screen-space interface settings.",
@@ -1255,6 +1448,11 @@ constexpr const char* kSchemaText =
           "minimum": 0.5,
           "maximum": 3,
           "description": "The interface scale the game starts with (default 1): the size, offset, padding, spacing, margins and font size of every screen-space widget (Panel, Button, Label, Text with space \"screen\"...) are multiplied by it, on top of the text size option (ui.textScale). Scripts and the Options menu change it while the game runs (ui.scale = 1.25, the ui.set_scale command); tests start from this value. docs/TEXT.md, \"Interface size\"."
+        },
+        "virtualKeyboard": {
+          "type": "string",
+          "enum": ["headset", "gamepad", "always", "off"],
+          "description": "When the engine's on-screen keyboard opens by itself for a focused TextField (default \"headset\": with a headset only). \"gamepad\": also when the player is on a pad and the platform has no keyboard of its own. \"always\": for every player, mouse and touch too. docs/UI_WORLD.md, \"Virtual keyboard\"."
         },
         "mirrorRtl": {
           "type": "boolean",
@@ -1994,6 +2192,9 @@ constexpr const char* kSchemaText =
             "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "UDP port (default 7777, 0 takes a free one)."},
             "address": {"type": "string", "description": "Address to listen on (default \"*\", every address; \"127.0.0.1\" this machine only)."},
             "radius": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "How far from a client's entities an entity with relevance distance still travels (0: no limit, or the camera load radius of a streamed world)."},
+            "grabReach": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "How far (m) a grabbable may be from something a client owns for it to take it in an XR hand (default 6, 0: no limit)."},
+            "rigMaxSpeed": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "The speed (m/s) a client may move its XROrigin at, with 1.5 seconds of it saved up for a teleport (default 20, 0: no limit)."},
+            "rigMaxReach": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "How far (m) from its XROrigin a client may say its head and hands are (default 5, 0: no limit)."},
             "maxPeers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Clients at once (default 32)."},
             "kilobytesPerSecond": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "State sent to each client at most (default 64)."},
             "sendRate": {"type": "integer", "minimum": 1, "maximum": 120, "description": "State packets per second at most (default 30)."},
@@ -3086,6 +3287,32 @@ constexpr const char* kSchemaText =
                 "description": "An origin: \"https://itch.io\", or with a wildcard \"https://*.itch.zone\". No path."
               },
               "description": "Origins that may show the game in an iframe; written as the frame-ancestors of the host headers the export generates (Netlify and Cloudflare Pages _headers, vercel.json). Default: empty, only the page's own origin."
+            },
+            "xr": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "The headset session of the web player (docs/XR.md, \"On the web\"). A browser enters it only from a click: the page shows a button for it when the game asks for a headset (xr.start, or the xr.start command) and the browser has one.",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": ["vr", "ar"],
+                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session, where XROrigin.background \"passthrough\" shows the player's surroundings (docs/XR_MIXED_REALITY.md)."
+                },
+                "button": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "The page's button.",
+                  "properties": {
+                    "text": {"type": "string", "description": "Its words. Default: \"Enter VR\", or \"Enter AR\"."},
+                    "key": {"type": "string", "description": "A key of the project's translations for its words; it wins over text when it is translated."},
+                    "color": {"type": "string", "description": "CSS colour of its words. Default \"#ffffff\"."},
+                    "background": {"type": "string", "description": "CSS colour behind them. Default \"#000000c0\"."},
+                    "position": {"type": "string", "enum": ["bottom", "center"], "description": "Where on the page it is. Default \"bottom\"."}
+                  }
+                },
+                "framebufferScale": {"type": "number", "minimum": 0.25, "maximum": 2, "description": "Times the image size the browser recommends; less is faster. Default 1."},
+                "foveation": {"type": "number", "minimum": 0, "maximum": 1, "description": "Fixed foveation: how much resolution the edges of each eye lose, where the browser can. Default: the browser's own."}
+              }
             }
           }
         },
@@ -3289,6 +3516,12 @@ constexpr const char* kSchemaText =
               },
               "description": "Extra <uses-permission> entries of the manifest, for permissions the game's scripts or features need (the engine itself needs none). Default: none."
             },
+            "headset": {
+              "type": "string",
+              "enum": ["none", "quest", "pico", "androidxr"],
+              "default": "none",
+              "description": "The headset the app is made for: its manifest, processors, SDK levels and shop checks, and its own export folder (build/export/<game>-android-<headset>). none = phones and tablets. The --headset option wins over it. A quest build takes minSdk 32 and targetSdk 34 where those are not written (docs/EXPORTING.md, \"Android headsets\")."
+            },
             "vulkanPlayer": {
               "type": "boolean",
               "default": true,
@@ -3409,6 +3642,33 @@ constexpr const char* kSchemaText =
                   }
                 }
               }
+            }
+          }
+        },
+        "visionos": {
+          "type": "object",
+          "description": "Apple Vision Pro export (factoria export --platform visionos), edited here in factoria.json. The export also takes export.ios's iconBackground, teamId, buildNumber, usesNonExemptEncryption and privacy. See docs/EXPORTING.md, \"Apple Vision Pro\".",
+          "properties": {
+            "immersion": {
+              "type": "string",
+              "enum": ["full", "mixed"],
+              "default": "full",
+              "description": "Immersion style of a game for the headset (xr.start not \"off\"). full: the game is all the player sees. mixed: the real room shows where the game draws no opaque surface and no screen UI; with xr.depthLayer \"off\" the picture covers the whole view and the room is never seen."
+            },
+            "handsPurpose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What the system's sheet says when it asks the player for their hands (NSHandsTrackingUsageDescription); without it, a sentence in English. Used when the game reads hands: xr.handsAsControllers, a XRHand or game.xr.hand."
+            },
+            "roomPurpose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The same for the room (NSWorldSensingUsageDescription): asked with xr.room, xr.anchors or xr.light."
+            },
+            "controllersPurpose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The same for spatial controllers (NSAccessoryTrackingUsageDescription): asked once one is connected."
             }
           }
         }

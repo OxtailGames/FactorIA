@@ -1530,12 +1530,15 @@
   // The lifecycle methods the engine calls by name (script_behaviours.cpp, script_system.cpp).
   const HOOKS = ["onStart", "onEnable", "onDisable", "onUpdate", "onFixedUpdate", "onLateUpdate", "onDestroy",
     "onCollisionEnter", "onCollisionExit", "onTriggerEnter", "onTriggerExit", "onEvent", "onSpawnRemote", "onOwnerChanged",
-    "onReplicated"];
+    "onReplicated", "onHover", "onGrab", "onRelease", "onSocket", "onUnsocket", "onValue", "onPress", "onTeleport"];
   const HOOK_ARGS = { onStart: 0, onEnable: 0, onDisable: 0, onUpdate: 1, onFixedUpdate: 1, onLateUpdate: 1, onDestroy: 0,
     onCollisionEnter: 2, onCollisionExit: 1, onTriggerEnter: 1, onTriggerExit: 1, onEvent: 3, onSpawnRemote: 0, onOwnerChanged: 1,
-    onReplicated: 1 };
+    onReplicated: 1, onHover: 2, onGrab: 1, onRelease: 1, onSocket: 1, onUnsocket: 1, onValue: 2, onPress: 2, onTeleport: 2 };
+  // The hooks of the XR interaction kit: without their `on` they are everyday method names (press(), value(), grab()).
+  const XR_HOOKS = ["onHover", "onGrab", "onRelease", "onSocket", "onUnsocket", "onValue", "onPress", "onTeleport"];
   // Methods that were meant to be hooks but are never called: a hook without its `on` (update, fixedUpdate, Start) or a
-  // near-miss of a name that starts with `on` (onupdate, onStrat). Helpers (loadLevel, clickCell) are not near a hook.
+  // near-miss of a name that starts with `on` (onupdate, onStrat). Helpers (loadLevel, clickCell) are not near a hook,
+  // and the XR hooks are only looked for among names that start with `on`.
   // `factoria validate`: the same, plus the fields that shadow a Behaviour member (needs a throw-away instance).
   function checkHooks(Cls) {
     if (!isBehaviourClass(Cls)) return [];
@@ -1552,7 +1555,7 @@
     for (const m of Object.getOwnPropertyNames(Cls.prototype)) {
       const fn = Object.getOwnPropertyDescriptor(Cls.prototype, m).value;
       if (HOOKS.includes(m) || typeof fn !== "function") continue;
-      const bare = HOOKS.find((h) => h.toLowerCase() === "on" + m.toLowerCase());
+      const bare = HOOKS.find((h) => !XR_HOOKS.includes(h) && h.toLowerCase() === "on" + m.toLowerCase());
       const hook = bare || (/^on/i.test(m) ? closest(m, HOOKS) : "");
       // A hook-without-`on` is only a lookalike when it takes no more arguments than the hook: start(seconds) is a method of
       // the game (onStart takes none), update(dt) is a misspelt onUpdate(dt).
@@ -1781,16 +1784,29 @@
     // reaches the pad), loses the focus, changes scene or quits. A pad that is not there or cannot rumble (input.gamepad(pad).canRumble) ignores it; a headless run or test
     // records it (game.rumbles()).
     rumble(pad, low, high, seconds) {
+      // A headset's controller: rumble("left"|"right", amplitude, seconds, frequency?).
+      if (pad === "left" || pad === "right") {
+        const hand = pad === "left" ? 0 : 1;
+        if (typeof low !== "number" || typeof high !== "number" || (seconds !== undefined && typeof seconds !== "number"))
+          throw new Error(`input.rumble(hand, amplitude, seconds, frequency?) expects "left" or "right" and numbers, e.g. input.rumble("right", 0.6, 0.1), but got (${inspect(pad)}, ${inspect(low)}, ${inspect(high)}, ${inspect(seconds)})`);
+        N.inHaptic(hand, low, high, seconds === undefined ? 0 : seconds);
+        return;
+      }
       for (const [name, v] of [["pad", pad], ["low", low], ["high", high], ["seconds", seconds]])
         if (typeof v !== "number")
-          throw new Error(`input.rumble(pad, low, high, seconds) expects four numbers, e.g. input.rumble(0, 0.6, 0.2, 0.15) for a thump on pad 0, but ${name} is ${inspect(v)}`);
+          throw new Error(`input.rumble(pad, low, high, seconds) expects four numbers, e.g. input.rumble(0, 0.6, 0.2, 0.15) for a thump on pad 0, but ${name} is ${inspect(v)}${typeof v === "string" ? ' (a headset\'s hand is "left" or "right")' : ""}`);
       N.inRumble(pad, low, high, seconds);
     },
     // Stops the rumble of gamepad `pad` now; without an argument it stops every pad. A pad outside 0..3 (-1 too) throws.
     stopRumble(pad) {
+      if (pad === "left" || pad === "right") {
+        N.inStopHaptics(pad === "left" ? 0 : 1);
+        return;
+      }
       if (pad !== undefined && typeof pad !== "number")
-        throw new Error(`input.stopRumble(pad) expects a pad number from 0 to 3 (or nothing for every pad), but got ${inspect(pad)}`);
+        throw new Error(`input.stopRumble(pad) expects a pad number from 0 to 3, "left" or "right" (or nothing for every pad and hand), but got ${inspect(pad)}`);
       N.inStopRumble(pad);
+      if (pad === undefined) N.inStopHaptics(-1);
     },
     // Rebinding. rebind() replaces an action's bindings and validates the names (an unknown action or binding throws with
     // a suggestion); resetBindings() goes back to factoria.json (one action, or all of them).
@@ -3028,7 +3044,7 @@
     kick(member) { return netLobbyAsk("net.lobby.kick", "kick", { member }); },
     chat(text) { return netLobbyAsk("net.lobby.chat", "chat", { text }); },
     start(options) {
-      return netLobbyAsk("net.lobby.start", "start", netOptions(options, ["relay", "token", "code", "port", "address", "advertise", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds"], "net.lobby.start"));
+      return netLobbyAsk("net.lobby.start", "start", netOptions(options, ["relay", "token", "code", "port", "address", "advertise", "radius", "grabReach", "rigMaxSpeed", "rigMaxReach", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds"], "net.lobby.start"));
     },
     info() { return netRequest("net.lobby.info", "lobby", { method: "info" }, null); },
   };
@@ -3110,7 +3126,7 @@
         netOptions(options, ["data", "players", "player", "memberData", "server", "token"], "net.quickMatch"));
     },
     host(options) {
-      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds", "migration"], "net.host")), null);
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "grabReach", "rigMaxSpeed", "rigMaxReach", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds", "migration"], "net.host")), null);
     },
     discover(options) {
       const o = netOptions(options, ["seconds"], "net.discover");
@@ -3185,7 +3201,7 @@
     },
   };
 
-  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", ...NET_EVENTS];
+  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", "xrState", "xrRecentred", "roomAdded", "roomChanged", "roomRemoved", "anchorFound", "anchorLost", "anchorSaved", "anchorNotFound", "anchorFailed", "anchorRemoved", "xrPermission", ...NET_EVENTS];
   const graphicsResult = (r) => {
     if (!r.ok) throw new Error(r.error);
     return r.value;
@@ -3284,7 +3300,215 @@
     return new SecureNumber(value, name === undefined ? "" : name);
   };
 
+  // game.xr: the headset as this step knows it (docs/XR.md, "Controllers and hands").
+  const XR_HANDS = ["left", "right"];
+  function xrSide(side, what) {
+    const index = XR_HANDS.indexOf(side);
+    if (index < 0)
+      throw new Error(`game.xr.${what} expects the hand "left" or "right", but got ${inspect(side)}`);
+    return index;
+  }
+  // The interaction kit (docs/XR_INTERACTION.md): requests are written to the components and taken at the next step.
+  const XR_COMFORT = ["move", "direction", "moveHand", "speed", "teleport", "teleportHand", "turn", "turnHand", "snapAngle", "turnSpeed", "wall", "vignette"];
+  const XR_COMFORT_KEY = "xr.comfort";
+  function xrMover(what) {
+    const e = entityOf(N.xrMover());
+    if (e === null) throw new Error(`game.xr.${what}: no entity has XRLocomotion; add it to the player's XROrigin (docs/XR_INTERACTION.md)`);
+    return e;
+  }
+  function xrGrabber(side, what) {
+    const e = entityOf(N.xrGrabber(xrSide(side, what)));
+    if (e === null) throw new Error(`game.xr.${what}: no active XRGrabber is the ${side} hand (its "hand" field, or an XRTracked or XRHand on it or above it says which)`);
+    return e;
+  }
+  function xrComfortOptions(options, what) {
+    if (!isObj(options) || Array.isArray(options)) throw new Error(`game.xr.${what} expects an object such as { turn: "smooth", vignette: 0.3 }, but got ${inspect(options)}`);
+    for (const k of Object.keys(options)) {
+      if (XR_COMFORT.includes(k)) continue;
+      const sug = closest(k, XR_COMFORT);
+      throw new Error(`game.xr.${what}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are ${XR_COMFORT.join(", ")}.`);
+    }
+    return options;
+  }
+  function xrComfort(mover) {
+    const view = mover.get("XRLocomotion");
+    const out = {};
+    for (const k of XR_COMFORT) out[k] = view[k];
+    return out;
+  }
+  // A piece of the player's room as scripts read it: its entity as an entity.
+  function xrPiece(p) {
+    return Object.freeze(Object.assign({}, p, { entity: p.entity === null ? null : world.find(p.entity) }));
+  }
+  // game.xr.anchors (docs/XR_MIXED_REALITY.md, "Anchors"). What the headset keeps for later sessions is in the save
+  // data, under this key: {name: what the headset calls it}.
+  const ANCHOR_KEY = "xr.anchors";
+  function anchorName(name, what) {
+    if (typeof name !== "string" || name.length === 0 || utf8Length(name) > 64)
+      throw new Error(`game.xr.anchors.${what} expects a name of 1 to 64 bytes, but got ${inspect(name)}`);
+    return name;
+  }
+  function anchorRecord() {
+    const stored = storage.get(ANCHOR_KEY, {});
+    return isObj(stored) ? stored : {};
+  }
+  function anchorAsk(what, kind, name, position, rotation, id) {
+    if (!N.xrAnchorRequest(kind, name, position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], id))
+      throw new Error(`game.xr.anchors.${what}: there is no headset session (game.xr.state is "${N.xrState()}"); in a test, xr.simulate {} starts a simulated one`);
+  }
+  function anchorOf(a) {
+    return Object.freeze(Object.assign({}, a, { entity: a.entity === null ? null : world.find(a.entity) }));
+  }
+  const ZERO = [0, 0, 0];
+  const anchorsApi = Object.freeze({
+    create(name, pose) {
+      const what = "create(name, {position, rotation?})";
+      anchorName(name, what);
+      if (!isObj(pose)) throw new Error(`game.xr.anchors.${what} expects where to make it, but got ${inspect(pose)}`);
+      for (const k of Object.keys(pose)) {
+        if (k === "position" || k === "rotation") continue;
+        const sug = closest(k, ["position", "rotation"]);
+        throw new Error(`game.xr.anchors.${what}: unknown field '${k}'${sug ? `; did you mean '${sug}'?` : ""}`);
+      }
+      const position = vecArr(pose.position, 3, `game.xr.anchors.${what}`);
+      const rotation = pose.rotation === undefined || pose.rotation === null ? ZERO : vecArr(pose.rotation, 3, `game.xr.anchors.${what}`);
+      anchorAsk(what, 0, name, position, rotation, "");
+    },
+    save(name) {
+      anchorName(name, "save(name)");
+      const before = anchorRecord()[name];  // the headset forgets what this name was saved as
+      anchorAsk("save(name)", 2, name, ZERO, ZERO, typeof before === "string" ? before : "");
+    },
+    load(name) {
+      anchorName(name, "load(name)");
+      const id = anchorRecord()[name];
+      if (typeof id !== "string") return false;
+      anchorAsk("load(name)", 1, name, ZERO, ZERO, id);
+      return true;
+    },
+    remove(name) {
+      anchorName(name, "remove(name)");
+      const record = anchorRecord();
+      const before = record[name];
+      // Asked first: with no session it throws, and the save data still says what the headset keeps.
+      anchorAsk("remove(name)", 3, name, ZERO, ZERO, typeof before === "string" ? before : "");
+      if (Object.prototype.hasOwnProperty.call(record, name)) {
+        delete record[name];
+        storage.set(ANCHOR_KEY, record);
+      }
+    },
+    get(name) {
+      anchorName(name, "get(name)");
+      const a = N.xrAnchors().find((x) => x.name === name);
+      return a === undefined ? null : anchorOf(a);
+    },
+    list() { return N.xrAnchors().map(anchorOf); },
+    saved() { return Object.keys(anchorRecord()).sort(); },
+  });
+  function anchorsStore(list) {
+    const record = anchorRecord();
+    for (const a of list) record[a.name] = a.id;
+    storage.set(ANCHOR_KEY, record);
+  }
+  const xrApi = Object.freeze({
+    get state() { return N.xrState(); },
+    anchors: anchorsApi,
+    permission(feature) {
+      const needs = ["room", "anchors"];
+      const need = needs.indexOf(feature);
+      if (need < 0) {
+        const sug = closest(String(feature), needs);
+        throw new Error(`game.xr.permission(feature): there is no feature ${inspect(feature)}${sug ? ` (did you mean "${sug}"?)` : ""}; it takes "room" and "anchors"`);
+      }
+      return N.xrPermission(need);
+    },
+    room() {
+      const pieces = N.xrRoom();
+      return pieces === null ? null : pieces.map((p) => xrPiece(p));
+    },
+    get head() { return N.xrPose(0); },
+    get gaze() { return N.xrPose(1); },
+    get jointNames() { return N.xrJointNames(); },
+    hand(side) { return N.xrHand(xrSide(side, "hand(side)")); },
+    joint(side, name) {
+      const index = xrSide(side, "joint(side, name)");
+      const names = N.xrJointNames();
+      const joint = names.indexOf(name);
+      if (joint < 0) {
+        const sug = closest(String(name), names);
+        throw new Error(`game.xr.joint(side, name): there is no joint ${inspect(name)}${sug ? ` (did you mean "${sug}"?)` : ""}; game.xr.jointNames lists them`);
+      }
+      return N.xrJoint(index, joint);
+    },
+    get player() { return entityOf(N.xrMover()); },
+    grabber(side) { return entityOf(N.xrGrabber(xrSide(side, "grabber(side)"))); },
+    holding(side) {
+      const e = entityOf(N.xrGrabber(xrSide(side, "holding(side)")));
+      return e === null ? null : e.get("XRGrabber").held;
+    },
+    grab(side, target) {
+      const hand = xrGrabber(side, "grab(side, entity)");
+      hand.set("XRGrabber", { give: entityOf(entityHandle(target, "game.xr.grab(side, entity)")) });
+    },
+    release(side) { xrGrabber(side, "release(side)").set("XRGrabber", { drop: true }); },
+    teleport(position, yaw) {
+      const to = vecArr(position, 3, "game.xr.teleport(position, yaw?)");
+      const turn = yaw !== undefined && yaw !== null;
+      if (turn && !Number.isFinite(yaw)) throw new Error(`game.xr.teleport(position, yaw?): yaw is degrees, but got ${inspect(yaw)}`);
+      xrMover("teleport(position, yaw?)").set("XRLocomotion", { teleportRequest: true, teleportTo: to, teleportYaw: turn ? yaw : 0, teleportTurn: turn });
+    },
+    turn(degrees) {
+      if (!Number.isFinite(degrees)) throw new Error(`game.xr.turn(degrees) expects a finite number, but got ${inspect(degrees)}`);
+      const e = xrMover("turn(degrees)");
+      e.set("XRLocomotion", { turnBy: e.get("XRLocomotion").turnBy + degrees });
+    },
+    move(delta) {
+      const by = vecArr(delta, 3, "game.xr.move(delta)");
+      const e = xrMover("move(delta)");
+      const was = e.get("XRLocomotion").moveBy;
+      e.set("XRLocomotion", { moveBy: [was.x + by[0], was.y + by[1], was.z + by[2]] });
+    },
+    recenter() { xrMover("recenter()").set("XRLocomotion", { recentre: true }); },
+    calibrate(eyeHeight = 1.6) {
+      if (!Number.isFinite(eyeHeight) || eyeHeight < 0 || eyeHeight > 3) throw new Error(`game.xr.calibrate(eyeHeight) expects meters from 0 to 3, but got ${inspect(eyeHeight)}`);
+      const e = xrMover("calibrate(eyeHeight)");
+      const origin = e.get("XROrigin"), head = N.xrPose(0);
+      if (origin === null || head === null) return false;
+      // heightOffset is in the player's own metres: a scaled origin (a giant, an ant) measures them differently.
+      let scale = 1;
+      for (let p = e; p !== null; p = p.parent) scale *= Math.abs(p.get("Transform")?.scale.y ?? 1);
+      const offset = origin.heightOffset + eyeHeight - (head.position.y - e.worldPosition.y) / (scale || 1);
+      origin.heightOffset = Math.round(Math.min(3, Math.max(-3, offset)) * 1000) / 1000;
+      return true;
+    },
+    get comfort() {
+      const e = entityOf(N.xrMover());
+      return e === null ? null : xrComfort(e);
+    },
+    setComfort(options) {
+      xrComfortOptions(options, "setComfort(options)");
+      const e = xrMover("setComfort(options)");
+      e.set("XRLocomotion", options);
+      const saved = storage.get(XR_COMFORT_KEY, {});
+      storage.set(XR_COMFORT_KEY, { ...(isObj(saved) ? saved : {}), ...options });
+    },
+    restoreComfort() {
+      const saved = storage.get(XR_COMFORT_KEY, null);
+      const e = entityOf(N.xrMover());
+      if (e === null || !isObj(saved)) return false;
+      const known = {};  // a save of another version of the game may hold what this one does not have
+      for (const k of XR_COMFORT) if (saved[k] !== undefined) known[k] = saved[k];
+      e.set("XRLocomotion", known);
+      return true;
+    },
+    haptic(side, amplitude, seconds, frequency) {
+      xrSide(side, "haptic(side, amplitude, seconds, frequency?)");
+      input.rumble(side, amplitude, seconds, frequency);
+    },
+  });
+
   const game = {
+    get xr() { return xrApi; },
     quit() { N.quit(); },
     get paused() { return N.timeInfo()[4] === 0; },
     set paused(v) {
@@ -3359,6 +3583,7 @@
     // physical pad every time (use it to give a player their pad back), the name is what the OS calls it and the type is
     // "xbox" | "playstation" | "nintendo" | "steamdeck" | "generic". A pad that comes back takes the slot it had when that is
     // free. Pads that are already plugged in when the first scene starts are not announced: read input.gamepad(i).connected.
+    // "xrState" (the headset changed state, docs/XR.md) gets { state, previous, closed }; "xrRecentred" no arguments.
     on(event, fn) {
       if (!APP_EVENTS.includes(event)) {
         const sug = closest(String(event), APP_EVENTS);
@@ -3373,6 +3598,12 @@
           fn(ev);
         }, null);
       }
+      if (event === "roomAdded" || event === "roomChanged" || event === "roomRemoved") {
+        N.xrWantRoom();
+        return addListener(`app.${event}`, (data) => fn(xrPiece(data)), null);
+      }
+      if (typeof event === "string" && event.startsWith("anchor") && APP_EVENTS.includes(event))
+        return addListener(`app.${event}`, (data) => fn(Object.freeze({ name: data.name, error: data.error, entity: data.entity === null ? null : world.find(data.entity) })), null);
       if (event === "originShifted")
         return addListener("app.originShifted", (data) => fn(Object.freeze({ offset: Object.freeze(data.offset.slice()), origin: Object.freeze(data.origin.slice()) })), null);
       if (event === "restored")
@@ -3381,6 +3612,10 @@
         return addListener("app.tampered", (data) => fn(Object.freeze({ kind: data.kind, detail: data.detail })), null);
       if (event === "gamepadConnected" || event === "gamepadDisconnected")
         return addListener("app." + event, (data) => fn(Object.freeze({ slot: data.slot, id: data.id, name: data.name, type: data.type })), null);
+      if (event === "xrPermission")
+        return addListener("app.xrPermission", (data) => fn(Object.freeze({ feature: data.feature, state: data.state })), null);
+      if (event === "xrState")
+        return addListener("app.xrState", (data) => fn(Object.freeze({ state: data.state, previous: data.previous, closed: data.closed })), null);
       if (NET_EVENTS.includes(event)) return addListener("app." + event, (data) => fn(data), null);
       return addListener("app." + event, () => (event === "dayChanged" ? fn(game.today()) : fn()), null);
     },
@@ -6320,6 +6555,7 @@
       const why = what === "game.mouseMove" || !check ? null : N.uiUnclickable(h);
       if (why) throw new Error(`${what}: ${inspect(p)} cannot be clicked: ${why}`);
       const aim = N.uiAim(h);  // an Interactable that only a render-target page shows: a point of the mesh that shows it
+      if (typeof aim === "string") throw new Error(`${what}: ${inspect(p)} has no place on the screen: ${aim}`);
       if (aim !== null) return aim;
       const r = N.screenRect(h);
       if (r === null) throw new Error(`${what}: ${inspect(p)} has no screen rectangle: pass a UI widget or a screen-space Text, or a position {x, y}`);
@@ -6818,6 +7054,7 @@
     // The requests input.rumble() and input.stopRumble() made since the test started (cleared before each test), oldest first:
     // { pad, low, high, seconds } with the strengths clamped to 0..1 and seconds 0 for a stop.
     rumbles() { return N.testRumbles(); },
+    haptics() { return N.testHaptics(); },
     // What the motors of pad `pad` do now: { low, high, seconds } with seconds the time left, all 0 when the pad is not
     // connected or its rumble ended, was stopped, or was cut by pause, a scene change or focus loss.
     rumbleState(pad = 0) { return N.testRumbleState(pad); },
@@ -7276,7 +7513,7 @@
   return {
     applyDeprecations,
     tooltipFor, worldTooltip, dropAccepts, worldDropAccepts,
-    factoria, test: testApi,
+    factoria, test: testApi, anchorsStore,
     isBehaviourClass, instantiate, assignField, netDeliver, netSpec, netCommandCall, checkProps, checkHooks, resetSession, makeInfo, serialize, platformDeliver, websocketDeliver, preloadDeliver, generateTick, storageDeliver, back: deliverBack,
     tick: (dt) => { timers.tick(dt); tickTweens(dt); tickVoices(); },
     // runtime.scriptClock "fixed": the same, split between the fixed step and the frame.

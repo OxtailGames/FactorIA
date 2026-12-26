@@ -36,7 +36,7 @@ std::string ProjectExportSettings::icon_for(const std::string& platform) const {
         own = &linux.icon;
     else if (platform == "android")
         own = &android.icon;
-    else if (platform == "ios")
+    else if (platform == "ios" || platform == "visionos")  // the two Apple apps of one game share it
         own = &ios.icon;
     return own && !own->empty() ? *own : icon;
 }
@@ -52,7 +52,7 @@ bool mesh_step_enabled(const std::string& mode, bool quantizeStep, const std::st
     // auto: compression is lossless, so every platform has it; quantisation loses a little and saves memory the phones and
     // browsers are short of, so only those get it.
     if (!quantizeStep) return true;
-    return platform == "android" || platform == "ios" || platform == "web";
+    return platform == "android" || platform == "ios" || platform == "visionos" || platform == "web";
 }
 
 int android_version_code_from(const std::string& v) {
@@ -71,6 +71,11 @@ int android_version_code_from(const std::string& v) {
     }
     const long code = parts[0] * 10000 + parts[1] * 100 + parts[2];
     return int(code < 1 ? 1 : code);
+}
+
+const std::vector<std::string>& android_headsets() {
+    static const std::vector<std::string> list = {"none", "quest", "pico", "androidxr"};
+    return list;
 }
 
 int ProjectExportSettings::android_version_code() const {
@@ -893,7 +898,59 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
                               if (why.empty()) v = to_lower(v);
                               return why;
                           });
-        unknown_keys(o, base, names_of({"allowedHosts", "fallbackUrl", "frameAncestors"}));
+        if (const Json* x = object_member(o, base, "xr", "{\"mode\": \"vr\", \"button\": {\"text\": \"Enter VR\"}}"))
+            web_xr(*x, base + "/xr", s.xr);
+        unknown_keys(o, base, names_of({"allowedHosts", "fallbackUrl", "frameAncestors", "xr"}));
+    }
+
+    // One of `allowed`, or "" when it is not set.
+    void take_choice(const Json& o, const std::string& base, const char* key, std::string& out,
+                     const std::vector<std::string>& allowed) {
+        std::string hint = "Write \"" + allowed[0] + "\" (the default)";
+        for (std::size_t i = 1; i < allowed.size(); ++i) hint += " or \"" + allowed[i] + "\"";
+        hint += ".";
+        std::string v;
+        if (!take_string(o, base, key, v, hint)) return;
+        if (std::find(allowed.begin(), allowed.end(), v) == allowed.end())
+            error(base + "/" + key, "unknown value '" + v + "'", did_you_mean(v, allowed) + " " + hint);
+        else
+            out = v;
+    }
+
+    // A number in [lowest, highest].
+    void take_range(const Json& o, const std::string& base, const char* key, std::optional<double>& out, double lowest,
+                    double highest, const std::string& hint) {
+        const auto it = o.find(key);
+        if (it == o.end() || it->is_null()) return;
+        if (!it->is_number()) {
+            error(base + "/" + key, "expected a number, got " + describe_json_value(*it), hint);
+            return;
+        }
+        const double v = it->get<double>();
+        if (!(v >= lowest && v <= highest))
+            error(base + "/" + key, "value " + it->dump() + " is out of range", hint);
+        else
+            out = v;
+    }
+
+    void web_xr(const Json& o, const std::string& base, WebXrExportSettings& s) {
+        take_choice(o, base, "mode", s.mode, names_of({"vr", "ar"}));
+        if (const Json* b = object_member(o, base, "button", "{\"text\": \"Enter VR\", \"position\": \"center\"}")) {
+            const std::string at = base + "/button";
+            take_nonempty(*b, at, "text", s.buttonText,
+                          "Write the button's words, or remove the key for \"Enter VR\".");
+            take_nonempty(*b, at, "key", s.buttonKey,
+                          "Write a key of the project's translations, or remove it to show \"text\".");
+            take_nonempty(*b, at, "color", s.buttonColor, "Write a CSS colour, e.g. \"#ffffff\".");
+            take_nonempty(*b, at, "background", s.buttonBackground, "Write a CSS colour, e.g. \"#000000c0\".");
+            take_choice(*b, at, "position", s.buttonPosition, names_of({"bottom", "center"}));
+            unknown_keys(*b, at, names_of({"text", "key", "color", "background", "position"}));
+        }
+        take_range(o, base, "framebufferScale", s.framebufferScale, 0.25, 2.0,
+                   "Write a number from 0.25 to 2: 1 is the size the browser recommends, less is faster.");
+        take_range(o, base, "foveation", s.foveation, 0.0, 1.0,
+                   "Write a number from 0 (none) to 1 (the most), or remove the key to keep the browser's own.");
+        unknown_keys(o, base, names_of({"mode", "button", "framebufferScale", "foveation"}));
     }
 
     void meshes(const Json& o, const std::string& base, MeshExportSettings& s) {
@@ -1005,11 +1062,34 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
                 return std::string();
             });
         take_vulkan_player(o, base, s.vulkanPlayer);
+        std::string headset;
+        if (take_string(o, base, "headset", headset, "Use \"none\", \"quest\", \"pico\" or \"androidxr\".")) {
+            const std::vector<std::string>& allowed = android_headsets();
+            if (std::find(allowed.begin(), allowed.end(), headset) == allowed.end())
+                error(base + "/headset", "unknown headset '" + headset + "'", did_you_mean(headset, allowed));
+            else
+                s.headset = headset == "none" ? std::string() : headset;
+        }
         unknown_keys(o, base,
                      names_of({"icon", "format", "adaptiveIcon", "versionCode", "minSdk", "targetSdk", "permissions",
-                               "signing", "signingCerts", "vulkanPlayer"}));
+                               "signing", "signingCerts", "vulkanPlayer", "headset"}));
     }
 
+    void visionos(const Json& o, const std::string& base, VisionosExportSettings& s) {
+        std::string immersion;
+        if (take_string(o, base, "immersion", immersion, "Use \"full\" or \"mixed\".")) {
+            if (immersion == "full" || immersion == "mixed")
+                s.immersion = immersion;
+            else
+                error(base + "/immersion", "'" + immersion + "' is not an immersion style",
+                      "Use \"full\" (the game is all the player sees) or \"mixed\" (the room shows behind).");
+        }
+        const std::string hint = "Say in one sentence, to the player, what the game does with it.";
+        take_nonempty(o, base, "handsPurpose", s.handsPurpose, hint);
+        take_nonempty(o, base, "roomPurpose", s.roomPurpose, hint);
+        take_nonempty(o, base, "controllersPurpose", s.controllersPurpose, hint);
+        unknown_keys(o, base, names_of({"immersion", "handsPurpose", "roomPurpose", "controllersPurpose"}));
+    }
     void ios(const Json& o, const std::string& base, IosExportSettings& s) {
         take_path(o, base, "icon", s.icon);
         take_hex_color(o, base, "iconBackground", s.iconBackground);
@@ -1230,6 +1310,7 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     known.push_back("meshes");
     known.push_back("keepAssetSource");
     known.push_back("licenseCheck");
+    known.push_back("visionos");
     r.unknown_keys(exp, "/export", known);
     if (auto b = exp.find("scriptBytecode"); b != exp.end() && !b->is_null()) {
         if (!b->is_boolean())
@@ -1489,6 +1570,8 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
         r.android(*o, "/export/android", s.android);
     if (const Json* o = r.object_member(exp, "/export", "ios", "{\"teamId\": \"ABCDE12345\"}"))
         r.ios(*o, "/export/ios", s.ios);
+    if (const Json* o = r.object_member(exp, "/export", "visionos", "{\"immersion\": \"mixed\"}"))
+        r.visionos(*o, "/export/visionos", s.visionos);
     return r.result;
 }
 
@@ -1653,8 +1736,14 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
         sync_field(o, "versionCode", b.versionCode, n.versionCode, d.versionCode);
         sync_field(o, "minSdk", b.minSdk, n.minSdk, d.minSdk);
         sync_field(o, "targetSdk", b.targetSdk, n.targetSdk, d.targetSdk);
+        // A Quest build has defaults of its own (headset_sdk()): there the engine's default is a choice to write down.
+        if (n.headset == "quest") {
+            if (b.minSdk != n.minSdk) o["minSdk"] = n.minSdk;
+            if (b.targetSdk != n.targetSdk) o["targetSdk"] = n.targetSdk;
+        }
         sync_field(o, "permissions", b.permissions, n.permissions, d.permissions);
         sync_field(o, "signingCerts", b.signingCerts, n.signingCerts, d.signingCerts);
+        sync_field(o, "headset", b.headset, n.headset, d.headset);
         if (!(b.signing == n.signing)) {
             Json& s = object_at(o, "signing");
             sync_field(s, "keystore", b.signing.keystore, n.signing.keystore, d.signing.keystore);
@@ -1695,6 +1784,29 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
         sync_field(o, "allowedHosts", before.web.allowedHosts, now.web.allowedHosts, def.web.allowedHosts);
         sync_field(o, "fallbackUrl", before.web.fallbackUrl, now.web.fallbackUrl, def.web.fallbackUrl);
         sync_field(o, "frameAncestors", before.web.frameAncestors, now.web.frameAncestors, def.web.frameAncestors);
+        if (!(before.web.xr == now.web.xr)) {
+            const WebXrExportSettings &b = before.web.xr, &n = now.web.xr, &d = def.web.xr;
+            Json& x = object_at(o, "xr");
+            sync_field(x, "mode", b.mode, n.mode, d.mode);
+            Json& button = object_at(x, "button");
+            sync_field(button, "text", b.buttonText, n.buttonText, d.buttonText);
+            sync_field(button, "key", b.buttonKey, n.buttonKey, d.buttonKey);
+            sync_field(button, "color", b.buttonColor, n.buttonColor, d.buttonColor);
+            sync_field(button, "background", b.buttonBackground, n.buttonBackground, d.buttonBackground);
+            sync_field(button, "position", b.buttonPosition, n.buttonPosition, d.buttonPosition);
+            if (button.empty()) x.erase("button");
+            const auto number = [&](const char* key, const std::optional<double>& was,
+                                    const std::optional<double>& is) {
+                if (was == is) return;
+                if (is)
+                    x[key] = *is;
+                else
+                    x.erase(key);
+            };
+            number("framebufferScale", b.framebufferScale, n.framebufferScale);
+            number("foveation", b.foveation, n.foveation);
+            if (x.empty()) o.erase("xr");
+        }
         finish("web");
     }
     if (!(before.meshes == now.meshes)) {

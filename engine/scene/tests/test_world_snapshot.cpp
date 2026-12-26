@@ -331,7 +331,9 @@ TEST_CASE("snapshot: every member of World is one a snapshot knows about") {
         "groundFx_",
         // the machine's or the watcher's, not the simulation's
         "importLimits_", "importLimitsGeneration_", "safeInsets_", "uiScale_", "tooltipSettings_", "warnedSpriteClips_",
-        "rtl_", "uiMirrorRtl_", "language_", "originObservers_", "nextOriginObserver_", "lifetime_"};
+        "rtl_", "uiMirrorRtl_", "language_", "originObservers_", "nextOriginObserver_", "lifetime_", "netPeer_",
+        // of the picture only: a headset's frame sets it again before anything is drawn (World::set_drawn_pose)
+        "drawnPoses_"};
     const std::vector<std::string> impl = {// copied
                                            "slots", "freeIndices", "aliveCount", "pools", "ids", "autoId", "pending",
                                            "layoutOffsets", "motionPoses", "boneFrames", "boneDependents",
@@ -340,6 +342,8 @@ TEST_CASE("snapshot: every member of World is one a snapshot knows about") {
                                            "transformPool",
                                            // whoever watches the World
                                            "observers", "removalObservers", "nextObserver", "flushing",
+                                           // set only while World::unedited runs, never when a snapshot is taken
+                                           "unedited",
                                            // how new entities take slots, set by a rollback or lockstep match
                                            "slotFloor", "slotFloorFresh"};
     const auto check = [](const std::vector<std::string>& found, const std::vector<std::string>& known,

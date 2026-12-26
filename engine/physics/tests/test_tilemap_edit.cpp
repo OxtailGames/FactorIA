@@ -1,6 +1,7 @@
 // Single-tile writes (set_tilemap_tile / entity.tilemap.setTile): 2D physics patches only the colliders that changed.
 #include <doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -178,17 +179,24 @@ TEST_CASE("tilemap: 1000 single-tile writes cost less than rewriting the whole a
     for (int i = 0; i < 256 * 256; ++i) tiles.push_back(i % 7 == 0 ? 1 : -1);
     set_tilemap_tiles(tm, tiles);
     using Clock = std::chrono::steady_clock;
-    const auto t0 = Clock::now();
-    for (int i = 0; i < 1000; ++i) REQUIRE(set_tilemap_tile(tm, (i * 37) % 256, (i * 11) % 256, i % 5));
-    const auto t1 = Clock::now();
-    Json copy = Json::array();  // what a script pays for one whole-array write: the array copied out, changed, set back
-    for (std::size_t i = 0; i < tm.tiles.size(); ++i) copy.push_back(std::as_const(tm.tiles)[i]);
-    copy[0] = 3;
-    set_tilemap_tiles(tm, copy);
-    const auto t2 = Clock::now();
+    // The best of five rounds of each: a machine that stops the program for some milliseconds spoils one round, not all.
+    auto writes = Clock::duration::max(), rewrite = Clock::duration::max();
+    for (int round = 0; round < 5; ++round) {
+        const auto t0 = Clock::now();
+        for (int i = 0; i < 1000; ++i) REQUIRE(set_tilemap_tile(tm, (i * 37) % 256, (i * 11) % 256, (i + round) % 5));
+        const auto t1 = Clock::now();
+        // What a script pays for one whole-array write: the array copied out, changed, set back.
+        Json copy = Json::array();
+        for (std::size_t i = 0; i < tm.tiles.size(); ++i) copy.push_back(std::as_const(tm.tiles)[i]);
+        copy[0] = 3;
+        set_tilemap_tiles(tm, copy);
+        const auto t2 = Clock::now();
+        CHECK(tm.edits.size() <= 1000 * (std::size_t(round) + 1));
+        writes = std::min(writes, t1 - t0);
+        rewrite = std::min(rewrite, t2 - t1);
+    }
     // 1000 in-place writes against ONE copy-and-set of the array: a wide margin even on a slow, loaded machine.
-    CHECK(t1 - t0 < t2 - t1);
-    CHECK(tm.edits.size() <= 1000);
+    CHECK(writes < rewrite);
 }
 
 TEST_CASE("2d: an isometric map collides as diamonds, and single writes patch one diamond") {

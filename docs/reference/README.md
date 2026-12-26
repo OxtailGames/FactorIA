@@ -153,11 +153,28 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [UiMeter](components/ui.md#uimeter): A display-only bar (health, energy, progress) with a trailing segment: the engine animates it, a game needs no tween code (docs/UI.md, "Meters"). _Since 0.60.0._
 - [UiMotion](components/ui.md#uimotion): Declared transitions of a UI element: the engine plays them, a game needs no tweens. _Since 0.60.0._
 - [Video](components/ui.md#video): A video on the screen (docs/menus/MENUS_RECIPES.md, "A studio intro"): plays an .mpg file (MPEG-1 video with MP2 sound, the same decoder on every platform) in this entity's rectangle, the way an image fills a widget. _Since 0.3.0._
+- [VirtualKeyboard](components/ui.md#virtualkeyboard): An on-screen keyboard that types into a TextField: the keys are built below this entity, which is a WorldCanvas or a Panel. _Since 0.82.0._
+- [WorldCanvas](components/ui.md#worldcanvas): A rectangle in the world that shows the UI widgets below this entity (Panel, Button, Slider, ...): a menu on a wall, a watch, a computer screen. _Since 0.82.0._
 
 ### [World](components/world.md)
 
 - [StreamedWorld](components/world.md#streamedworld): Turns this scene into a streamed world: `world` names an index file (<name>.world.json: the cell size and, for each cell, its bounds and its scene file). _Since 0.35.0._
 - [StreamingAnchor](components/world.md#streaminganchor): Makes the world around this entity load and unload as it moves: a streamed scene is cut into cells (the `world.cells` command lists them), and the cells nearer than loadRadius to any enabled anchor are loaded, those farther than unloadRadius from all of them are unloaded. _Since 0.35.0._
+
+### [XR](components/xr.md)
+
+- [RealAnchor](components/xr.md#realanchor): Puts the entity where an anchor is (game.xr.anchors.create or load): it takes the anchor's position and rotation while the headset tracks it, so it stays on the same spot of the real room when the headset corrects itself, and keeps its last pose while it does not. _Since 0.82.0._
+- [RealPiece](components/xr.md#realpiece): Written by the engine on the entity of one piece of the player's room (RealRoom): read it, do not set it. _Since 0.82.0._
+- [RealRoom](components/xr.md#realroom): On the XROrigin: makes an entity under the origin for every piece of the player's real room (floor, walls, table, ...; a headset that knows the room, or xr.simulate {room}), moves it when the device corrects itself and destroys it when the piece is gone. _Since 0.82.0._
+- [RealSurface](components/xr.md#realsurface): Shows the real world where this entity's mesh is, for a headset that can see through (or xr.simulate): the mesh of its MeshRenderer is used as a shape only, its material is not seen. _Since 0.82.0._
+- [XRGrabbable](components/xr.md#xrgrabbable): A thing that XRGrabber hands can take. _Since 0.82.0._
+- [XRGrabber](components/xr.md#xrgrabber): Lets this entity grab XRGrabbable and XRMechanism things: on a hand of the headset (an XRTracked or XRHand child of the XROrigin) or, in a flat game, on a camera or player with a mouse or forward ray. _Since 0.82.0._
+- [XRHand](components/xr.md#xrhand): Shows a hand of the headset's player: give it to a child of the XROrigin, one for each hand. _Since 0.82.0._
+- [XRLocomotion](components/xr.md#xrlocomotion): Moving the player, on the XROrigin entity: teleport, smooth movement, snap or smooth turn, climbing and the comfort vignette. _Since 0.82.0._
+- [XRMechanism](components/xr.md#xrmechanism): A lever, wheel, slider, door, push button or dial that hands move within real limits: put it on a body with a Joint3D (hinge for lever, wheel, door and dial; slider for slider and button). _Since 0.82.0._
+- [XROrigin](components/xr.md#xrorigin): Where the player of a headset stands: the entity's place is the headset's tracking origin, and its Transform (and its parents') moves, turns and scales the player (the same number in x, y, z: 10 makes a giant, whose eyes are also ten times as far apart). _Since 0.82.0._
+- [XRSocket](components/xr.md#xrsocket): A place that takes a thing: a holster, a slot, a lock for a key. _Since 0.82.0._
+- [XRTracked](components/xr.md#xrtracked): Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and put a controller model, a tool or a pointer on it. _Since 0.82.0._
 
 ## Commands
 
@@ -1097,4 +1114,13 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`world.rebase`](commands/world.md#worldrebase-modifies-state): Move the floating origin now, shifting every entity so the camera is near (0, 0, 0) again. _Since 0.35.0._
 - [`world.split_cells`](commands/world.md#worldsplit_cells-modifies-state): Cut a scene into a streamed world: an index, one scene per cell and a persistent scene. _Since 0.35.0._
 - [`world.stream_status`](commands/world.md#worldstream_status): Read what the world streaming is doing: loads in flight, budget, cells loaded. _Since 0.35.0._
+
+### [xr](commands/xr.md)
+
+- [`xr.anchor`](commands/xr.md#xranchor-modifies-state): The game's anchors: list them, or create, save, load and remove one. _Since 0.82.0._
+- [`xr.info`](commands/xr.md#xrinfo): Whether a headset runtime (OpenXR) is installed, what it and the headset offer, and the game's session. _Since 0.82.0._
+- [`xr.recenter`](commands/xr.md#xrrecenter-modifies-state): Make where the player stands and looks the centre. _Since 0.82.0._
+- [`xr.simulate`](commands/xr.md#xrsimulate-modifies-state): A headset without a headset: put its head somewhere, walk it, change its state. _Since 0.82.0._
+- [`xr.start`](commands/xr.md#xrstart-modifies-state): Start a session with the machine's headset. _Since 0.82.0._
+- [`xr.stop`](commands/xr.md#xrstop-modifies-state): End the headset session (real or simulated). _Since 0.82.0._
 

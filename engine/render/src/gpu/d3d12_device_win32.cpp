@@ -246,6 +246,10 @@ Result<void> D3d12Device::init_adapter(const D3d12Options& options) {
             DXGI_ADAPTER_DESC1 ad{};
             candidate->GetDesc1(&ad);
             if (ad.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;  // WARP only when asked for
+            const AdapterRequest* const wanted = options.init.adapter.get();
+            if (wanted && wanted->luidSet &&  // the card a headset is on
+                (ad.AdapterLuid.LowPart != wanted->luidLow || ad.AdapterLuid.HighPart != wanted->luidHigh))
+                continue;
             Com<ID3D12Device> dev;
             if (!hooks_.empty()) hooks_before_device(candidate.get(), false);
             deviceHr =
@@ -260,6 +264,9 @@ Result<void> D3d12Device::init_adapter(const D3d12Options& options) {
         if (!device_)
             return make_error(
                 "gpu d3d12: no hardware adapter makes a Direct3D 12 device at feature level 11.0" +
+                    (options.init.adapter && options.init.adapter->luidSet
+                         ? std::string(" (only the card the headset is on was tried)")
+                         : std::string()) +
                     (tried.empty() ? std::string(" (no hardware adapter was found)") : ": tried " + tried),
                 "update the GPU driver, use the D3D11 backend, or WARP (D3d12Options::warp) for tests");
     }
@@ -514,6 +521,7 @@ Result<void> D3d12Device::init(const D3d12Options& options) {
 void D3d12Device::init_caps() {
     Features& f = features_;
     f.originTopLeft = true;
+    f.clipDistance = true;
     f.imageClampToBorder = true;
     f.mrtIndependentBlendState = true;
     f.mrtIndependentWriteMask = true;
@@ -586,6 +594,15 @@ void D3d12Device::init_caps() {
         caps_[i] = c;
     }
     init_ray_tracing();
+    // A shading rate image (foveated rendering, M124) is variable rate shading tier 2.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6{};
+    features_.shadingRateImage = false;
+    if (SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof o6)) &&
+        o6.VariableShadingRateTier >= D3D12_VARIABLE_SHADING_RATE_TIER_2 && o6.ShadingRateImageTileSize > 0) {
+        features_.shadingRateImage = true;
+        limits_.shadingRateTile = int(o6.ShadingRateImageTileSize);
+        limits_.shadingRateMaxSide = o6.AdditionalShadingRatesSupported ? 4 : 2;
+    }
 }
 
 // After the device hooks (init): a hook may have replaced device_, and these are its answers.

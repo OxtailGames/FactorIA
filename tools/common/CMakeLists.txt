@@ -195,7 +195,8 @@ if(FA_BUILD_TESTS)
     endif()
 endif()
 
-# The playable ad wrapper's logic (platforms/web/playable.html) runs in Node against a fake `mraid`, with Node's own test runner:
+# The playable ad wrapper's logic (platforms/web/playable.html) runs in Node against a fake `mraid`, with Node's own test runner
+# (the web player's headset glue, webxr.js, against a fake browser):
 # ctest runs it when Node.js 20 or newer is found and skips it quietly when it is not (the C++ tests of export_playable_test.cpp
 # check the page the export writes either way).
 if(FA_BUILD_TESTS)
@@ -211,6 +212,7 @@ if(FA_BUILD_TESTS)
     if(_fa_playable_node_ok)
         add_test(NAME playable_wrapper
             COMMAND ${FA_NODE_EXECUTABLE} --test ${FA_ROOT}/platforms/web/playable.test.mjs ${FA_ROOT}/platforms/web/inflate.test.mjs
+                ${FA_ROOT}/platforms/web/webxr.test.mjs
             WORKING_DIRECTORY ${FA_ROOT})
         set_tests_properties(playable_wrapper PROPERTIES TIMEOUT 120 LABELS "tooling")
     else()

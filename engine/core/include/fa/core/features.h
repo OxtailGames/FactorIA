@@ -42,10 +42,11 @@ enum class Feature : std::uint8_t {
     Mp3,              // MP3 decoding; WAV and OGG stay
     Video,            // MPEG video playback
     DevCommands,      // the development commands (wfc, shot, play.auto, test runners, validators, plugins)
-    PlatformServices  // achievements, purchases and cloud saves
+    PlatformServices,  // achievements, purchases and cloud saves
+    XR                 // headsets: OpenXR runtimes and their sessions
 };
 
-inline constexpr std::size_t kFeatureCount = 17;
+inline constexpr std::size_t kFeatureCount = 18;
 
 // A set of features: a bit mask in feature order.
 class FeatureSet {

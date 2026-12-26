@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Generated from platforms/visionos/Info.plist.in by player/CMakeLists.txt (@VARS@ come from CMake). -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>@FA_GAME_BUNDLE_ID@</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>@FA_GAME_NAME_XML@</string>
+	<key>CFBundleDisplayName</key>
+	<string>@FA_GAME_NAME_XML@</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@FA_GAME_VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@FA_GAME_BUILD_VALUE@</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	@FA_VISIONOS_NON_EXEMPT_ENCRYPTION@
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>MinimumOSVersion</key>
+	<string>@FA_VISIONOS_MINIMUM@</string>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>metal</string>
+	</array>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>7</integer>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+		<key>UIApplicationPreferredDefaultSceneSessionRole</key>
+		<string>@FA_VISIONOS_SCENE_ROLE@</string>
+		<key>UISceneConfigurations</key>
+		<dict>@FA_VISIONOS_SCENES@</dict>
+	</dict>
+	<key>FAImmersionStyle</key>
+	<string>@FA_VISIONOS_IMMERSION@</string>
+	<key>FAFoveation</key>
+	@FA_VISIONOS_FOVEATION@
+@FA_VISIONOS_PLIST_EXTRA@</dict>
+</plist>

@@ -353,6 +353,9 @@ Image VulkanDevice::make_image(const ImageDesc& desc) {
         error = "a depth image is a 2D, cube or array depth attachment (not storage, colour or 3D)";
     else if (u.depthStencilAttachment && !depth)
         error = std::string("a depth attachment needs a depth format, not ") + pixel_format_name(rec.format);
+    else if (u.shadingRate && (rec.format != PixelFormat::R8Ui || rec.type != ImageType::Tex2d || rec.mips != 1 ||
+                               rec.samples != 1 || attachment || u.storageImage))
+        error = "a shading rate image is a 2D R8Ui image of 1 mip level and 1 sample, not an attachment or storage";
 
     VkImageCreateInfo ci{};
     if (error.empty()) {
@@ -363,6 +366,8 @@ Image VulkanDevice::make_image(const ImageDesc& desc) {
         if (u.colorAttachment || u.resolveAttachment) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         if (u.depthStencilAttachment) usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         if (u.storageImage) usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        if (u.shadingRate && features_.shadingRateImage)
+            usage |= VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
         ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         if (rec.type == ImageType::Cube) ci.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
         // a colour attachment view is a 2D view of one depth slice of a 3D image (not on every portability device)
@@ -499,6 +504,58 @@ void VulkanDevice::upload_initial_image(const ImageRecord& rec, const ImageDesc&
         p.upload_region(rec.tracked, rec.format, is3d, std::uint32_t(m), 0, count, 0, 0, w, h,
                         static_cast<const std::uint8_t*>(data.ptr), rowPitch, slicePitch);
     }
+}
+
+Image VulkanDevice::import_image(const ImageImport& import) {
+    const std::string label = label_of(import.label);
+    if (const std::string why = import_problem(import, pixel_format_caps(import.format)); !why.empty()) {
+        report("gpu vulkan: import_image '" + label + "': " + why);
+        return {};
+    }
+    auto t = std::make_shared<TrackedResource>();
+    t->device = this;
+#if VK_USE_64_BIT_PTR_DEFINES == 1
+    t->image = reinterpret_cast<VkImage>(static_cast<std::uintptr_t>(import.handle));
+#else
+    t->image = static_cast<VkImage>(import.handle);
+#endif
+    t->external = true;  // the owner's: never destroyed here
+    const bool depth = pixel_format_caps(import.format).depth;
+    const bool read = import.layers > 1;  // a depth to sample, not to draw into
+    t->format = import.nativeFormat ? static_cast<VkFormat>(import.nativeFormat) : vk_format(import.format);
+    t->layers = static_cast<std::uint32_t>(import.layers);
+    t->aspects = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    t->usage = depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (read) t->usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    // How the owner hands each kind over, and wants it back.
+    SubState state{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                   VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
+    if (read)
+        state = SubState{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+    else if (depth)
+        state = SubState{VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+    t->states.assign(t->layers, state);
+    ImageRecord rec;
+    rec.tracked = std::move(t);
+    rec.type = read ? ImageType::Array : ImageType::Tex2d;
+    rec.usage.colorAttachment = !depth;
+    rec.usage.depthStencilAttachment = depth;
+    rec.slices = import.layers;
+    rec.format = import.format;
+    rec.width = import.width;
+    rec.height = import.height;
+    rec.label = label;
+    std::lock_guard<std::mutex> lock(resMutex_);
+    const std::uint32_t id = images_.add(std::move(rec));
+    if (id == 0) {
+        report("gpu vulkan: import_image '" + label + "': the image pool is full (" +
+               std::to_string(images_.capacity()) + " images)");
+        return {};
+    }
+    count_make(stats_.images, true);
+    return Image{id};
 }
 
 void VulkanDevice::destroy_image(Image image) {
@@ -682,7 +739,9 @@ View VulkanDevice::make_view(const ViewDesc& desc) {
                 VkImageViewCreateInfo vi{};
                 vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
                 vi.image = im->tracked->image;
-                vi.format = vk_format(im->format);
+                // An imported depth image may have another depth format than the one `format` stands for.
+                vi.format = im->tracked->external && pixel_format_depth(im->format) ? im->tracked->format
+                                                                                    : vk_format(im->format);
                 vi.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
                                  VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY};
                 vi.subresourceRange.aspectMask = im->tracked->aspects;

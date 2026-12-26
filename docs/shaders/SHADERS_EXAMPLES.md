@@ -281,6 +281,9 @@ File `materials/hatch.material.json`:
 }
 ```
 
+A pattern tied to the screen reads `FA_FRAG_XY` and not `gl_FragCoord.xy`: in a headset drawn in one pass the right
+eye's pixels start where the left eye's end, and `FA_FRAG_XY` is the pixel within the eye's own picture.
+
 File `shaders/hatch.surface.glsl`:
 
 ```glsl
@@ -288,7 +291,7 @@ void surface(in SurfaceInput i, inout Surface s) {}
 
 vec3 light(in SurfaceInput i, in Surface s, in LightSample l) {
     float ndl = clamp(dot(s.normal, l.direction), 0.0, 1.0);
-    vec2 p = gl_FragCoord.xy / spacing;
+    vec2 p = FA_FRAG_XY / spacing;
     float paper = 1.0;
     if (ndl < 0.6) paper = min(paper, step(0.3, fract(p.x + p.y)));    // first set of strokes
     if (ndl < 0.3) paper = min(paper, step(0.3, fract(p.x - p.y)));    // crossing set

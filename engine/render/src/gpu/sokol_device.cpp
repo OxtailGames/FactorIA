@@ -1261,6 +1261,9 @@ void SokolCommandList::set_scissor(int x, int y, int width, int height, bool ori
     sg_apply_scissor_rect(x, y, width, height, originTopLeft);
 }
 
+// sokol_gfx draws no pass at a shading rate (Features::shadingRateImage is off).
+void SokolCommandList::set_full_rate(bool) {}
+
 void SokolCommandList::draw(int base, int count, int instances) {
     device_.check_thread("CommandList::draw");
     sg_draw(base, count, instances);
@@ -1430,6 +1433,8 @@ SokolDevice::SokolDevice(bool ownsContext) : ownsContext_(ownsContext), thread_(
     info_.name = backend_name(info_.backend);
     info_.gpu = native_gpu_identity(info_.backend, sokol_native_device(), &adapter_);
     features_ = from_sg(sg_query_features());
+    features_.clipDistance = b == SG_BACKEND_D3D11 || b == SG_BACKEND_METAL_MACOS || b == SG_BACKEND_METAL_IOS ||
+                             b == SG_BACKEND_METAL_SIMULATOR;
     limits_ = from_sg(sg_query_limits());
 #if defined(SOKOL_METAL)
     // Metal ray tracing (gpu/metal_accel.h): on when this GPU and this OS can trace, else the reason is kept for
@@ -1745,6 +1750,41 @@ Image SokolDevice::make_image(const ImageDesc& desc) {
     // The per-backend fix (image_gl.cpp: the last mip level on OpenGL ES, on the image's own GL target).
     native_finish_image(*this, image, desc.numMipmaps);
     return image;
+}
+
+Image SokolDevice::import_image(const ImageImport& import) {
+    check_thread("Device::import_image");
+    if (const std::string why = import_problem(import, pixel_format_caps(import.format)); !why.empty()) {
+        FA_ERROR("render", "gpu: import_image '{}': {}", import.label, why);
+        return {};
+    }
+    sg_image_desc d{};
+    // sokol takes a depth format only for an image made as an attachment; a depth that is read is never one here.
+    const bool depth = pixel_format_caps(import.format).depth;
+    d.usage.color_attachment = !depth;
+    d.usage.depth_stencil_attachment = depth;
+    if (import.layers > 1) {
+        d.type = SG_IMAGETYPE_ARRAY;
+        d.num_slices = import.layers;
+    }
+    d.width = import.width;
+    d.height = import.height;
+    d.pixel_format = static_cast<sg_pixel_format>(import.format);
+    d.sample_count = 1;
+    d.label = import.label;
+    const auto pointer = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(import.handle));
+#if defined(SOKOL_D3D11)
+    d.d3d11_texture = pointer;
+#elif defined(SOKOL_METAL)
+    d.mtl_texture = pointer;
+#else
+    (void)pointer;
+    d.gl_texture = static_cast<std::uint32_t>(import.handle);
+#endif
+    const sg_image image = sg_make_image(&d);
+    if (sg_query_image_state(image) == SG_RESOURCESTATE_VALID) return from_sg(image);
+    sg_destroy_image(image);
+    return {};
 }
 
 View SokolDevice::make_view(const ViewDesc& desc) {

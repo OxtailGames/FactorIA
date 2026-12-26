@@ -132,6 +132,7 @@ std::uint64_t storage_buffer_range(std::uint64_t bufferBytes, std::uint64_t offs
 #include <atomic>
 #include <deque>
 #include <map>
+#include <functional>
 #include <mutex>
 #include <type_traits>
 #include <unordered_map>
@@ -244,6 +245,7 @@ std::string prepare_validation_layer();
     X(vkDestroyPipelineCache)                                                                                          \
     X(vkGetPipelineCacheData)                                                                                          \
     X(vkCreateRenderPass)                                                                                              \
+    X(vkCreateRenderPass2)                                                                                             \
     X(vkDestroyRenderPass)                                                                                             \
     X(vkCreateFramebuffer)                                                                                             \
     X(vkDestroyFramebuffer)                                                                                            \
@@ -798,6 +800,12 @@ struct PipelineState {
     float blendColor[4]{};
     std::uint32_t stencilRef = 0;
     TargetFormat format{};
+    // A render pipeline on a device with a shading rate attachment: the same pipeline made for a pass that has one
+    // (another render pass, to Vulkan), shading at the image's rate or, with `full`, at every pixel. Each made on
+    // first use in such a pass; null with `error` when it cannot be.
+    std::function<std::shared_ptr<const PipelineObject>(bool full, std::string& error)> makeShadingRate;
+    mutable std::mutex shadingRateMutex;
+    mutable std::shared_ptr<const PipelineObject> shadingRateObject[2];  // [1]: at every pixel (set_full_rate)
     int colorCount = 0;
     std::string label;
 };
@@ -816,6 +824,7 @@ struct RenderPassKey {
     VkAttachmentStoreOp depthStore = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     VkAttachmentLoadOp stencilLoad = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     VkAttachmentStoreOp stencilStore = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    std::uint32_t shadingRateTexel = 0;  // > 0: a last attachment of shading rates, one texel per that many pixels
     std::string text() const;
 };
 
@@ -844,6 +853,7 @@ public:
     void set_viewport(int x, int y, int width, int height, bool originTopLeft) override;
     void set_viewport_f(float x, float y, float width, float height, bool originTopLeft) override;
     void set_scissor(int x, int y, int width, int height, bool originTopLeft) override;
+    void set_full_rate(bool full) override;
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
@@ -909,6 +919,9 @@ private:
     std::string accel_command_problem(std::string& fix) const;
     // Forgets the pipeline, uniforms and bindings (a new pass or pipeline).
     void reset_bind_state();
+    // The VkPipeline of a render or compute pipeline for the open pass: its variant where the pass has a shading rate
+    // attachment (at the image's rate, or at every pixel after set_full_rate); null with `error` set.
+    VkPipeline pass_pipeline(const PipelineState& st, std::string& error);
     // A command of the open pass needs mips [mip, mip + mipCount) of layers [layer, layer + layerCount) of `t` in
     // `state`. In a render pass the needs are merged and applied before the pass begins (no barrier can go inside
     // one); in a compute pass they are kept for every dispatch. False with `error` set when the render pass already
@@ -999,6 +1012,8 @@ private:
     bool drawsFailed_ = false;  // a pipeline, bindings or uniforms failed: draws are skipped until the next pipeline
     TargetFormat passFormat_{};
     int passColors_ = 0;
+    bool passShadingRate_ = false;  // the pass has a shading rate attachment: pipelines bind their variant for it
+    bool fullRate_ = false;         // set_full_rate: the variant that shades every pixel
     std::uint32_t passWidth_ = 0, passHeight_ = 0;
     bool viewportEmpty_ = false;            // the viewport has no area: draws are skipped
     VkCommandBuffer rec_ = VK_NULL_HANDLE;  // the render pass's secondary command buffer (null outside one)
@@ -1113,6 +1128,9 @@ public:
 
     Buffer make_buffer(const BufferDesc& desc) override;
     Image make_image(const ImageDesc& desc) override;
+    Image import_image(const ImageImport& import) override;
+    std::unique_lock<std::mutex> lock_queue() override { return std::unique_lock<std::mutex>(queueMutex_); }
+    std::vector<std::string> native_extensions() const override { return extensionsInUse_; }
     View make_view(const ViewDesc& desc) override;
     Sampler make_sampler(const SamplerDesc& desc) override;
     Shader make_shader(const ShaderDesc& desc) override;
@@ -1617,6 +1635,8 @@ private:
     bool syncValidation_ = false;
     bool debugUtils_ = false;
     bool portability_ = false;
+    bool shadingRate_ = false;                  // VK_KHR_fragment_shading_rate with attachment rates was turned on
+    std::vector<std::string> extensionsInUse_;  // instance and device (native_extensions)
     bool imageView2DOn3D_ = true;
     bool imageView2DOn3DReal_ = true;  // what the device has (imageView2DOn3D_ may be turned off by a test)
     bool anisotropy_ = false;
@@ -1859,6 +1879,10 @@ private:
 // to draw a point list: a store to a variable decorated BuiltIn PointSize, to that member of gl_PerVertex or to the whole
 // block. A declaration alone does not count (glslang declares the member in every vertex shader). vulkan_pipelines.cpp.
 bool spirv_writes_point_size(const std::vector<std::uint32_t>& words);
+
+// Removes gl_ClipDistance (capability, access chains, stores) from a stage's SPIR-V (words checked by make_shader), for a
+// device without shaderClipDistance. A module without the capability comes back as it was. vulkan_pipelines.cpp.
+void strip_clip_distance(std::vector<std::uint32_t>& words);
 
 // Moves the descriptor sets of a ray-query kernel's bindings where the backend's layout has them: `moves` maps a
 // (set << 8 | binding) the SPIR-V declares (OpDecorate DescriptorSet and Binding) to the set it goes to; the binding

@@ -1257,6 +1257,14 @@ void Physics3D::sync(World& world) {
         for (std::size_t i = 0; i < bodies_.size(); ++i) index_[bodies_[i].e.bits()] = i;
     }
     sync_joints(world, stamp, ents);
+    // What a hand or a socket holds does not collide with its holder (set_ignored_pairs); written after the joints'
+    // own, which start from empty lists.
+    for (const auto& [a, b] : ignored_) {
+        const auto ia = index_.find(a.bits()), ib = index_.find(b.bits());
+        if (ia == index_.end() || ib == index_.end()) continue;
+        bodies_[ia->second].noCollide.push_back(bodies_[ib->second].seq);
+        bodies_[ib->second].noCollide.push_back(bodies_[ia->second].seq);
+    }
     bp_sync_update();
     for (const auto& [key, edit] : fieldEdits)  // (the tree knows the new boxes now)
         if (auto it = index_.find(key); it != index_.end()) wake_near_edit(bodies_[it->second], edit);

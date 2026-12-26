@@ -17,6 +17,9 @@
 #include "gpu/types.h"
 
 namespace fa {
+namespace gpu {
+class Device;
+}
 namespace render {
 
 class Gpu;
@@ -96,6 +99,9 @@ struct RendererTestAccess {
     static void geo_cache_anim_limits(Renderer& r, std::uint64_t total, std::uint64_t keepBuilds);
     static bool geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi);
     static render::Gpu* gpu(Renderer& r);
+    static gpu::Device* device(Renderer& r);  // null before init
+    // Where eye `eye` of the last frame drawn in two eyes was: position and view direction in the world. False without one.
+    static bool eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward);
     // M109-W4b: the ocean's FFT detail (renderer_ocean_fft.h): its state, and the switch that makes the frames behave as on a GPU without compute shaders.
     static render::OceanFft* ocean_fft(Renderer& r);
     static const render::FrameGraph* frame_graph(Renderer& r);
@@ -264,6 +270,8 @@ struct RendererTestAccess {
     // blended with its history, how often a history was started, the format of the histories (sg_pixel_format as an
     // int), whether the renderer gave the effect up, and 8-bit histories as a GPU without half-float targets has.
     static int taa_images(Renderer& r);
+    // M124: whether the image of both eyes side by side (one pass) is held now.
+    static bool stereo_wide(Renderer& r);
     static bool taa_used_history(Renderer& r, Entity camera);
     static int taa_resets(Renderer& r);
     static int taa_format(Renderer& r);

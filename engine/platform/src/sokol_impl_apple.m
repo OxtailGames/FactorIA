@@ -1,6 +1,18 @@
-// sokol implementation translation unit for macOS and iOS (Objective-C, ARC).
+// sokol implementation translation unit for macOS, iOS and visionOS (Objective-C, ARC).
 // UNTESTED: cannot be compiled on the Linux development machine.
 #include <TargetConditionals.h>
+
+#if TARGET_OS_VISION
+// visionOS: sokol_app does not build there (no UIScreen, no window of its own). Only its declarations: app_visionos.mm
+// implements the sapp_* and fa_sapp_* functions the engine calls.
+#include "sokol_app.h"
+#define SOKOL_IMPL
+#include "sokol_gfx.h"
+#include "sokol_glue.h"
+#include "sokol_log.h"
+#include "sokol_time.h"
+#include "sokol_audio.h"
+#else
 
 #define SOKOL_IMPL
 
@@ -430,6 +442,8 @@ bool fa_sapp_set_class_name(const char* name) {
     return false;
 }
 
+#endif  // !TARGET_OS_VISION
+
 #if defined(SOKOL_METAL)
 // The command buffer sokol records the next passes into (the one sg_commit() submits), made now when there is none yet. sokol hands
 // out the encoder of a pass but never the buffer; the MetalFX scaler (engine/render/src/metalfx_apple.mm) needs it to order its own
@@ -439,4 +453,9 @@ const void* fa_sg_mtl_command_buffer(void) {
     _sg_mtl_acquire_cmd_buffer();
     return (__bridge const void*)_sg.mtl.cmd_buffer;
 }
+#endif
+
+#if !TARGET_OS_VISION
+// Windows only (sokol_impl.c): a minimised window waits for nothing here.
+void fa_sapp_set_minimised_wait(bool on) { (void)on; }
 #endif

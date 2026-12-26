@@ -196,6 +196,112 @@ void Editor::hierarchy_soft_body_menu(const std::string& parentId) {
     ImGui::EndMenu();
 }
 
+// A panel standing in the world (docs/UI_WORLD.md): ordinary widgets on a WorldCanvas.
+void Editor::create_world_panel(const std::string& parentId) {
+    Json spec = Json::parse(
+        R"({"name":"World panel","components":{"Transform":{"position":[0,1.4,0]},"WorldCanvas":{"size":[0.6,0.4]}},
+            "children":[
+            {"name":"Back","components":{"Panel":{"anchor":[0.5,0.5],"pivot":[0.5,0.5],"size":[600,400],"fit":false}}},
+            {"name":"Title","components":{"Text":{"space":"screen","anchor":[0.5,0.22],"pivot":[0.5,0.5],
+                "align":"center","text":"Title","fontSize":48,"layer":210}}},
+            {"name":"Button","components":{"Button":{"anchor":[0.5,0.65],"pivot":[0.5,0.5],"size":[360,100],
+                "text":"OK","fontSize":36}}}]})");
+    // A 2D scene has no depth: without it the world's sprites are drawn over the panel.
+    if (primary_is_ortho()) spec["components"]["WorldCanvas"]["onTop"] = true;
+    Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
+    if (!parentId.empty()) args["parent"] = parentId;
+    std::string err;
+    CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
+    if (!r.ok)
+        notify("Could not create the entity: " + err, 2);
+    else
+        select_id(r.result.value("id", std::string()));
+}
+
+void Editor::hierarchy_world_panel_item(const std::string& parentId) {
+    if (ImGui::MenuItem("Create world panel")) create_world_panel(parentId);
+    ImGui::SetItemTooltip("Widgets on a rectangle of the world, that a mouse, a ray or a finger can press");
+    at_track("tree:ctx:worldpanel");
+}
+
+// The interaction kit as entities that work as they are (docs/XR_INTERACTION.md).
+void Editor::hierarchy_interaction_menu(const std::string& parentId) {
+    if (!TypeRegistry::global().find("XRGrabbable")) return;  // a build or a project without XR
+    struct Ready {
+        const char *label, *key, *entity;
+    };
+    static constexpr Ready kReady[] = {
+        {"XR player", "player",
+         R"({"components":{"Transform":{},"XROrigin":{},"XRLocomotion":{},
+             "CharacterController3D":{"radius":0.25,"height":1.7,"center":[0,0.85,0]}},"children":[
+             {"name":"Head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+             {"name":"Right hand","components":{"Transform":{},"XRTracked":{"track":"rightHand"},"XRGrabber":{}}},
+             {"name":"Left hand","components":{"Transform":{},"XRTracked":{"track":"leftHand"},"XRGrabber":{}}},
+             {"name":"Right hand model","components":{"Transform":{},"XRHand":{"hand":"right"}}},
+             {"name":"Left hand model","components":{"Transform":{},"XRHand":{"hand":"left"}}}]})"},
+        {"Grabbable box", "box",
+         R"({"components":{"Transform":{"position":[0,1,0],"scale":[0.2,0.2,0.2]},"MeshRenderer":{"mesh":"cube"},
+             "Collider3D":{},"RigidBody3D":{"mass":1},"XRGrabbable":{}}})"},
+        {"Socket", "socket", R"({"components":{"Transform":{"position":[0,1,0]},"XRSocket":{}}})"},
+        {"Lever", "lever",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.06,0.4,0.06]},
+             "RigidBody3D":{"mass":1},"XRMechanism":{"kind":"lever"},
+             "Joint3D":{"type":"hinge","anchor":[0,-0.2,0],"axis":[1,0,0],"useLimits":true,"lowerLimit":-45,
+                        "upperLimit":45}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.06,0.4,0.06]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Wheel", "wheel",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.4,0.4,0.05]},
+             "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"wheel"},
+             "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-180,"upperLimit":180}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.4,0.4,0.05]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Drawer", "drawer",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.3,0.15,0.3]},
+             "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"slider"},
+             "Joint3D":{"type":"slider","axis":[0,0,1],"useLimits":true,"lowerLimit":0,"upperLimit":0.3}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.3,0.15,0.3]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Door", "door",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.9,2,0.05]},
+             "RigidBody3D":{"mass":10},"XRMechanism":{"kind":"door"},
+             "Joint3D":{"type":"hinge","anchor":[-0.45,0,0],"axis":[0,1,0],"useLimits":true,"lowerLimit":0,
+                        "upperLimit":110}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.9,2,0.05]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Push button", "button",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.04,0.1]},
+             "RigidBody3D":{"mass":0.2},"XRMechanism":{"kind":"button"},
+             "Joint3D":{"type":"slider","axis":[0,-1,0],"useLimits":true,"lowerLimit":0,"upperLimit":0.03}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.1,0.04,0.1]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Dial", "dial",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.1,0.04]},
+             "RigidBody3D":{"mass":0.3},"XRMechanism":{"kind":"dial","steps":5},
+             "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-135,"upperLimit":135}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.1,0.1,0.04]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"}};
+    const bool open = ImGui::BeginMenu("Create interaction");
+    at_track("tree:ctx:interaction");
+    if (!open) return;
+    for (const Ready& ready : kReady) {
+        if (ImGui::MenuItem(ready.label)) {
+            Json spec = Json::parse(ready.entity);
+            spec["name"] = ready.label;
+            Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
+            if (!parentId.empty()) args["parent"] = parentId;
+            std::string err;
+            CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
+            if (!r.ok)
+                notify("Could not create the entity: " + err, 2);
+            else
+                select_id(r.result.value("id", std::string()));
+        }
+        at_track(std::string("tree:ctx:interaction:") + ready.key);
+    }
+    ImGui::EndMenu();
+}
+
 void Editor::hierarchy_destroy_selection() {
     const std::vector<std::string> ids = selection_roots();  // a destroyed entity takes its children with it
     if (ids.empty()) return;
@@ -341,6 +447,8 @@ void Editor::draw_hierarchy_node(Entity e, const std::string& filter) {
         if (ImGui::MenuItem("Create empty child")) hierarchy_spawn(id, "New Entity");
         at_track("tree:ctx:child");
         hierarchy_soft_body_menu(id);
+        hierarchy_interaction_menu(id);
+        hierarchy_world_panel_item(id);
         const std::string many = selection_.size() > 1 ? " (" + std::to_string(selection_.size()) + ")" : std::string();
         if (ImGui::MenuItem(("Duplicate" + many).c_str())) hierarchy_duplicate_selection();
         at_track("tree:ctx:duplicate");
@@ -459,6 +567,8 @@ void Editor::draw_hierarchy_panel() {
         ImGui::SetItemTooltip("An entity with a GeometryCache: choose its .fageo in the Inspector");
         at_track("tree:ctx:geocache");
         hierarchy_soft_body_menu("");
+        hierarchy_interaction_menu("");
+        hierarchy_world_panel_item("");
         ImGui::EndPopup();
     }
     ImGui::EndChild();

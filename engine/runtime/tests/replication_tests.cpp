@@ -465,7 +465,7 @@ TEST_CASE("replication: a hostile client is dropped and harms nobody") {
     BitWriter giant;
     giant.u8(1);
     giant.bits(0x46414E52, 32);
-    giant.varuint(2);  // the protocol: with another one the hello is refused before the count is read
+    giant.varuint(kNetProtocol);  // with another one the hello is refused before the count is read
     giant.str("0.1.0");
     giant.varuint(1ull << 40);  // components
     send(giant.data());

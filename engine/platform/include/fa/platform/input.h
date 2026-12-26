@@ -49,6 +49,9 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/anchors.h"
+#include "fa/platform/room.h"
+#include "fa/platform/xr_types.h"
 
 namespace fa {
 
@@ -210,6 +213,17 @@ struct GamepadInfo {
 // slots in plugging order.
 std::string make_gamepad_id(std::uint16_t vendor, std::uint16_t product, std::string_view name,
                             std::string_view unique);
+// The headset changed state, or the player recentred: what game.on("xrState" / "xrRecentred") hands to scripts.
+struct XrEvent {
+    bool recentred = false;  // else a change of state
+    xr::SessionState state = xr::SessionState::Off;
+    xr::SessionState previous = xr::SessionState::Off;
+    bool closedByRuntime = false;  // ended from the headset's menu
+    bool permission = false;       // else: what the player allows changed
+    xr::Need need{};
+    xr::Access access{};
+};
+
 // A pad that came or went: what game.on("gamepadConnected" / "gamepadDisconnected") hands to scripts.
 struct GamepadEvent {
     bool connected = false;
@@ -246,6 +260,19 @@ struct RumbleState {
 // kMaxRumbleSeconds. A request that is valid for a pad nobody holds is still valid: it does nothing.
 Result<RumbleRequest> make_rumble_request(std::string_view who, double pad, double low, double high, double seconds);
 
+// -------- the headset's controllers' vibration: game input, like the pads' rumble, and nothing without a headset.
+struct HapticRequest {
+    int hand = 0;         // 0 left, 1 right
+    float amplitude = 0;  // 0..1, already clamped
+    float seconds = 0;    // 0 = a stop request
+    float frequency = 0;  // Hz; 0: the runtime's choice
+    bool operator==(const HapticRequest&) const = default;
+};
+inline constexpr float kMaxHapticFrequency = 1000.0f;
+// make_rumble_request for a hand (0 left, 1 right): an amplitude outside 0..1 is clamped and 0 is a stop.
+Result<HapticRequest> make_haptic_request(std::string_view who, double hand, double amplitude, double seconds,
+                                          double frequency);
+
 // What a local player reads (Input::use_player_device): a gamepad, a key scheme, both or neither.
 inline constexpr int kMaxPlayers = kMaxGamepads;
 struct PlayerDevice {
@@ -256,8 +283,8 @@ struct PlayerDevice {
 };
 
 // The kind of device that produced input last (Input::last_device()), for showing the matching button prompts.
-enum class InputDevice : std::uint8_t { Keyboard, Mouse, Gamepad, Touch };
-const char* input_device_name(InputDevice d);  // "keyboard", "mouse", "gamepad", "touch"
+enum class InputDevice : std::uint8_t { Keyboard, Mouse, Gamepad, Touch, Xr };
+const char* input_device_name(InputDevice d);  // "keyboard", "mouse", "gamepad", "touch", "xr"
 
 struct Touch {
     std::uint64_t id = 0;
@@ -288,6 +315,12 @@ public:
     // An action forced down or released with set_action_override (game.input by action name); only real changes.
     virtual void observe_action(const std::string& /*action*/, bool /*down*/) {}
     virtual void observe_release_all() {}
+    // What the game knows of the headset changed (on_xr_tracking).
+    virtual void observe_xr(const xr::Tracking&) {}
+    // What the game knows of the real room changed (on_xr_room).
+    virtual void observe_xr_room(const real_room::RoomPtr& /*previous*/, const real_room::RoomPtr& /*next*/) {}
+    // What the headset says of the game's anchors changed (on_xr_anchors).
+    virtual void observe_xr_anchors(const anchors::SetPtr& /*previous*/, const anchors::SetPtr& /*next*/) {}
 };
 
 class Input {
@@ -418,6 +451,32 @@ public:
     // per real plug: the disconnect release_all() does when the window loses the focus is not one, and the pad coming
     // back after it is not a new connection. The script host calls this once a frame.
     std::vector<GamepadEvent> take_gamepad_events();
+
+    // What the game knows of the headset (fa/platform/xr_types.h). The engine feeds it once per frame, before the
+    // frame's fixed steps; a replay feeds what was recorded. A change is told to the observer and, for a new state or
+    // a recentre, kept for take_xr_events (at most 64), which the script host calls once a frame.
+    void on_xr_tracking(const xr::Tracking& tracking);
+    const xr::Tracking& xr_tracking() const { return xr_; }
+    std::vector<XrEvent> take_xr_events();
+    // The player's real room, in the tracking origin's space (fa/platform/room.h); null while nothing is known of it,
+    // which a session that ends or is lost goes back to. Game input like the tracking: the simulation reads it here,
+    // so a recording replays it. Each piece that comes, changes or goes is kept for take_room_events (at most 512).
+    void on_xr_room(real_room::RoomPtr room);
+    const real_room::RoomPtr& xr_room() const { return room_; }
+    // The game has used the room itself (game.xr.room(), a room event listener): the headset is asked for it, as for a
+    // RealRoom. Like anchor_request this is output: it is not recorded.
+    void want_room() { roomWanted_ = true; }
+    bool room_wanted() const { return roomWanted_; }
+    std::vector<real_room::Change> take_room_events();
+    // The game's anchors as the headset has them (fa/platform/anchors.h), in the tracking origin's space: game input
+    // like the room, cleared when the session ends. What changed is kept for take_anchor_events (at most 256).
+    void on_xr_anchors(anchors::SetPtr set);
+    const anchors::SetPtr& xr_anchors() const { return anchors_; }
+    std::vector<anchors::Change> take_anchor_events();
+    // What the game asks of its anchors: queued for the headset (the engine drains it each frame; at most 256 wait).
+    // A request is output, not input: it is not recorded, and a replay drops it.
+    void anchor_request(anchors::Request request);
+    std::vector<anchors::Request> take_anchor_requests();
     // Test isolation (and nothing else): bindings back to the project's, the mouse back at (0, 0) with no delta or wheel
     // (as in a fresh process), cursor visible and unlocked, on-screen keyboard
     // hidden, last device the keyboard, every pad generic, no pending Back press, no recorded vibration, and no tap that
@@ -564,6 +623,15 @@ public:
     RumbleState rumble_state(int pad) const;  // all zero for an out-of-range pad or a pad that is not connected
     const std::vector<RumbleRequest>& rumble_requests() const { return rumbleLog_; }
     void clear_rumble_requests() { rumbleLog_.clear(); }
+
+    // -------- controller haptics (see HapticRequest above)
+    // Asks the controller of one hand to vibrate. Logged as rumble() does (haptic_requests()), and queued for the headset
+    // (take_haptics(), which the engine drains each frame), whether or not there is one.
+    void haptic(const HapticRequest& r);
+    void stop_haptics(int hand);  // -1: both hands. Logs a request of 0 seconds each, what input.stopRumble() does
+    std::vector<HapticRequest> take_haptics();
+    const std::vector<HapticRequest>& haptic_requests() const { return hapticLog_; }
+    void clear_haptic_requests() { hapticLog_.clear(); }
     // Whether the pad in this slot has motors the platform can drive; false for a slot with no pad. The backend tells it
     // (set_gamepad_rumble_support, from refresh_gamepad_rumble_support and apply_gamepad_rumble, so it is known in the frame
     // the pad connects); `why` is what it says when the answer is no ("" when yes). A pad that disconnects forgets it, and
@@ -710,7 +778,8 @@ public:
     // player's scheme are not listed (they do not count either).
     std::vector<std::string> player_bindings(int player, std::string_view action, std::string_view family = {}) const;
     // Replaces one family's list of an action for this player. `family` is "keys" or "pad", or "" to take it from the
-    // names (they must all be of one family; an empty list with no family unbinds both). All or nothing: problems for an
+    // names (they must all be of one family; an empty list with no family unbinds both). The "pad" family holds a
+    // gamepad's and a headset's bindings, and only the kind the names are of is replaced. All or nothing: problems for an
     // unknown action or binding (with "did you mean"), a mouse or touch binding, a key outside the player's scheme (outside
     // "all" while the player has no keys device), a name of the other family than `family`.
     std::vector<std::string> player_rebind(int player, std::string_view action,
@@ -772,7 +841,16 @@ private:
     int observerDepth_ = 0;
     struct Binding {
         // Mod: a modifier by itself ("Shift": either Shift key); `modBit` says which one.
-        enum class Kind : std::uint8_t { Key, Mouse, Touch, PadButton, PadAxis, Mod } kind = Kind::Key;
+        enum class Kind : std::uint8_t {
+            Key,
+            Mouse,
+            Touch,
+            PadButton,
+            PadAxis,
+            XrButton,
+            XrAxis,
+            Mod
+        } kind = Kind::Key;
         std::uint8_t mods = 0;    // modifier:: bits that must be held too (a chord); 0 for a plain binding
         std::uint8_t modBit = 0;  // Kind::Mod: the modifier
         Key key = Key::Unknown;
@@ -780,7 +858,18 @@ private:
         GamepadButton button = GamepadButton::A;
         GamepadAxis axis = GamepadAxis::LeftX;  // PadAxis: the axis and the direction (+1/-1) that counts
         int sign = 1;
+        std::uint8_t xr = 0;  // XrButton, XrAxis: which headset control (input.cpp, xr_binding_names)
     };
+    // The buttons of the headset's two controllers, what one view remembers of them (as PadEdges of a pad).
+    struct XrEdges {
+        static constexpr size_t kButtons = size_t(xr::kHandCount) * size_t(xr::Button::Count);
+        std::array<xr::ControllerState, xr::kHandCount> prev{};
+        std::array<bool, kButtons> pressed{}, released{};
+    };
+    // What a headset binding reads now (previous: as of the last advance of the view being read), 0..1.
+    float xr_value(const Binding& b, bool previous) const;
+    // The headset belongs to whoever reads every pad, and to the first local player.
+    static bool reads_headset(bool anyPad, int player) { return anyPad || player == 0; }
     struct PadEdges {  // what one view remembers of a pad: its state at the last advance and the edges since
         std::array<bool, size_t(GamepadButton::Count)> prevButtons{}, pressed{}, released{};
         std::array<float, size_t(GamepadAxis::Count)> prevAxes{};
@@ -821,6 +910,12 @@ private:
     std::string lone_modifier_release(const View& view) const;
     static bool same_input(const Binding& a, const Binding& b);
     static bool is_key_family(const Binding& b) { return b.kind == Binding::Kind::Key || b.kind == Binding::Kind::Mod; }
+    static bool is_xr(const Binding& b) { return b.kind == Binding::Kind::XrButton || b.kind == Binding::Kind::XrAxis; }
+    // Held in the hands: a gamepad's or a headset controller's (the "pad" family of a player's bindings).
+    static bool is_held(const Binding& b) {
+        return b.kind == Binding::Kind::PadButton || b.kind == Binding::Kind::PadAxis || is_xr(b);
+    }
+    std::string xr_last_pressed() const;
     static bool in_key_set(const Binding& b,
                            const KeySet& set);  // the keys (and modifiers' keys) of `b` are all in `set`
     float binding_value_in(const Binding& b, bool previous, const View& view) const;
@@ -917,6 +1012,15 @@ private:
     // queries stop before it.
     std::array<Pad, kMaxGamepads + 1> pads_;
     std::vector<GamepadEvent> padEvents_;
+    xr::Tracking xr_;
+    real_room::RoomPtr room_;
+    bool roomWanted_ = false;
+    std::vector<real_room::Change> roomEvents_;
+    anchors::SetPtr anchors_;
+    std::vector<anchors::Change> anchorEvents_;
+    std::vector<anchors::Request> anchorRequests_;
+    std::array<XrEdges, 3> xrEdges_;  // per layer
+    std::vector<XrEvent> xrEvents_;
     std::vector<std::pair<std::string, int>> padSlotMemory_;  // id -> the slot it last held, newest last
     std::vector<TouchControl> touchControls_;
     float deadzone_ = 0.2f;
@@ -927,6 +1031,8 @@ private:
     std::vector<float> vibrations_;
     std::vector<PlayableEvent> playableEvents_;
     std::vector<RumbleRequest> rumbleLog_;
+    std::vector<HapticRequest> hapticLog_, hapticPending_;
+    bool hapticsLive_ = false;  // something may still vibrate: stop_all_rumble() has to stop it
     // What the last set_actions() was given (reset_bindings). Shared and never changed in place: copying an Input, which
     // a game snapshot does every time, then allocates nothing for it.
     std::shared_ptr<const Json> projectActions_ = std::make_shared<const Json>();

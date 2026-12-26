@@ -57,6 +57,17 @@ const std::vector<SettingsChoice>& android_formats() {
     return list;
 }
 
+const std::vector<SettingsChoice>& android_headsets_choices() {
+    static const std::vector<SettingsChoice> list = {
+        {"", "None (phones and tablets)", "The app for a phone or a tablet."},
+        {"quest", "Meta Quest",
+         "An APK for Meta's headsets: 64-bit ARM, the manifest and SDK levels their store asks."},
+        {"pico", "Pico", "An APK for Pico's headsets: 64-bit ARM and their manifest entry."},
+        {"androidxr", "Android XR", "An app for Android XR headsets."},
+    };
+    return list;
+}
+
 const std::vector<SettingsChoice>& windows_formats() {
     static const std::vector<SettingsChoice> list = {
         {"folder", "Folder", "A folder with the game's .exe and files, ready to zip and share."},
@@ -221,6 +232,7 @@ Json settings_json(const ProjectExportSettings& s) {
         const AndroidExportSettings& a = s.android;
         put(o, "icon", a.icon);
         o["format"] = a.format;
+        put(o, "headset", a.headset);
         Json ad = Json::object();
         put(ad, "foreground", a.adaptiveIcon.foreground);
         ad["background"] = a.adaptiveIcon.background;

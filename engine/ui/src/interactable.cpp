@@ -6,6 +6,7 @@
 
 #include "fa/core/log.h"
 #include "fa/scene/camera_query.h"
+#include "fa/scene/world_canvas.h"
 #include "ui_internal.h"
 
 namespace fa {
@@ -108,10 +109,10 @@ Geometry geometry_of(const World& w, Entity e, const Interactable& ia, Vec2 desi
                 base = &f;
                 break;
             }
-        const Vec2 a =
-            base ? anchor_point(base->anchor, base->safeArea, ui_layout_screen(w, design), ui_layout_insets(w))
-                 : Vec2{0, 0};
-        Mat4 m = w.world_matrix(e);
+        const Vec2 a = base ? anchor_point(base->anchor, base->safeArea,
+                                           ui_layout_screen(w, ui_design_size(w, e, design)), ui_layout_insets(w, e))
+                            : Vec2{0, 0};
+        Mat4 m = ui_surface_matrix(w, e);
         if (base && base->mirrored) m.at(3, 0) = -m.at(3, 0);
         const Rect local = Rect::from_center(ia.offset, ia.size);
         const auto to_screen = [&](Vec2 p) {
@@ -325,6 +326,10 @@ std::optional<std::array<Vec2, 4>> UiSystem::interactable_quad(const World& w, E
 
 UiClickAim UiSystem::click_aim(const World& w, Entity e, Vec2 design, const VisualMeasure& measure) const {
     UiClickAim out;
+    // A widget of a WorldCanvas has its rectangle in the canvas's pixels: the click goes where the main view shows it.
+    if (const Entity canvas = canvas_of(w, e);
+        canvas != kNullEntity && ui_kind(w, e) != UiKind::None && project_ && canvasRay_)
+        return canvas_click_aim(w, e, canvas, design);
     if (!ui_detail::is_custom(w, e)) return out;
     if (!w.active_in_hierarchy(e)) {
         out.problem = "it or one of its parents is inactive (active = false), so it is not drawn and takes no clicks";

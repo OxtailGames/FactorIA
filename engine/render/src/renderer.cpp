@@ -1,4 +1,5 @@
 #include "material_cost.h"
+#include "renderer_comfort.h"
 #include "renderer_impl.h"
 #include "renderer_test_access.h"
 #include "fa/render/compute.h"
@@ -28,65 +29,75 @@ namespace fa {
 // RenderStats / DebugDraw
 // ---------------------------------------------------------------------------
 Json RenderStats::to_json() const {
-    return Json{{"drawCalls", drawCalls},
-                {"sprites", sprites},
-                {"stacks", stacks},
-                {"stackSlices", stackSlices},
-                {"shapes", shapes},
-                {"textGlyphs", textGlyphs},
-                {"particles", particles},
-                {"meshes", meshes},
-                {"meshesCulled", meshesCulled},
-                {"meshBatches", meshBatches},
-                {"triangles", triangles},
-                {"views", views},
-                {"renderTargets", renderTargets},
-                {"shadowCasters", shadowCasters},
-                {"lights", lights},
-                {"lightsDropped", lightsDropped},
-                {"lightsCulled", lightsCulled},
-                {"lightClusters", lightClusters},
-                {"lightClusterEntries", lightClusterEntries},
-                {"lightClusterClipped", lightClusterClipped},
-                {"lightMaxPerCluster", lightMaxPerCluster},
-                {"volumetricCameras", volumetricCameras},
-                {"volumetricLights", volumetricLights},
-                {"volumetricLightsDropped", volumetricLightsDropped},
-                {"contactShadowLights", contactShadowLights},
-                {"subsurfaceCameras", subsurfaceCameras},
-                {"subsurfaceDraws", subsurfaceDraws},
-                {"decals", decals},
-                {"decalsDropped", decalsDropped},
-                {"decalClusterClipped", decalClusterClipped},
-                {"lights2d", lights2d},
-                {"lights2dDropped", lights2dDropped},
-                {"lights2dShadowed", lights2dShadowed},
-                {"sceneCopies", sceneCopies},
-                {"occluders", occluders},
-                {"occlusionTests", occlusionTests},
-                {"meshesOccluded", meshesOccluded},
-                {"portalsVisited", portalsVisited},
-                {"meshesCulledByArea", meshesCulledByArea},
-                {"lodCrossFades", lodCrossFades},
-                {"hlodProxies", hlodProxies},
-                {"impostors", impostors},
-                {"terrainTiles", terrainTiles},
-                {"terrainTriangles", terrainTriangles},
-                {"foliageInstances", foliageInstances},
-                {"foliageInstancesCulled", foliageInstancesCulled},
-                {"crowdFull", crowdFull},
-                {"crowdBaked", crowdBaked},
-                {"crowdImpostors", crowdImpostors},
-                {"crowdDropped", crowdDropped},
-                {"crowdDrawCalls", crowdDrawCalls},
-                {"geometryCaches", geometryCaches},
-                {"geometryCacheVertices", geometryCacheVertices},
-                {"geometryCacheBytes", geometryCacheBytes},
-                {"materials", materials},
-                {"materialFallbacks", materialFallbacks},
-                {"materialResolves", materialResolves},
-                {"sortKeyFallbacks", sortKeyFallbacks},
-                {"cpuMs", std::round(cpuMs * 1000.0) / 1000.0}};
+    Json out{{"drawCalls", drawCalls},
+             {"sprites", sprites},
+             {"stacks", stacks},
+             {"stackSlices", stackSlices},
+             {"shapes", shapes},
+             {"textGlyphs", textGlyphs},
+             {"particles", particles},
+             {"meshes", meshes},
+             {"meshesCulled", meshesCulled},
+             {"meshBatches", meshBatches},
+             {"triangles", triangles},
+             {"views", views},
+             {"renderTargets", renderTargets},
+             {"shadowCasters", shadowCasters},
+             {"lights", lights},
+             {"lightsDropped", lightsDropped},
+             {"lightsCulled", lightsCulled},
+             {"lightClusters", lightClusters},
+             {"lightClusterEntries", lightClusterEntries},
+             {"lightClusterClipped", lightClusterClipped},
+             {"lightMaxPerCluster", lightMaxPerCluster},
+             {"volumetricCameras", volumetricCameras},
+             {"volumetricLights", volumetricLights},
+             {"volumetricLightsDropped", volumetricLightsDropped},
+             {"contactShadowLights", contactShadowLights},
+             {"subsurfaceCameras", subsurfaceCameras},
+             {"subsurfaceDraws", subsurfaceDraws},
+             {"decals", decals},
+             {"decalsDropped", decalsDropped},
+             {"decalClusterClipped", decalClusterClipped},
+             {"lights2d", lights2d},
+             {"lights2dDropped", lights2dDropped},
+             {"lights2dShadowed", lights2dShadowed},
+             {"sceneCopies", sceneCopies},
+             {"occluders", occluders},
+             {"occlusionTests", occlusionTests},
+             {"meshesOccluded", meshesOccluded},
+             {"portalsVisited", portalsVisited},
+             {"meshesCulledByArea", meshesCulledByArea},
+             {"lodCrossFades", lodCrossFades},
+             {"hlodProxies", hlodProxies},
+             {"impostors", impostors},
+             {"terrainTiles", terrainTiles},
+             {"terrainTriangles", terrainTriangles},
+             {"foliageInstances", foliageInstances},
+             {"foliageInstancesCulled", foliageInstancesCulled},
+             {"crowdFull", crowdFull},
+             {"crowdBaked", crowdBaked},
+             {"crowdImpostors", crowdImpostors},
+             {"crowdDropped", crowdDropped},
+             {"crowdDrawCalls", crowdDrawCalls},
+             {"geometryCaches", geometryCaches},
+             {"geometryCacheVertices", geometryCacheVertices},
+             {"geometryCacheBytes", geometryCacheBytes},
+             {"materials", materials},
+             {"materialFallbacks", materialFallbacks},
+             {"materialResolves", materialResolves},
+             {"sortKeyFallbacks", sortKeyFallbacks},
+             {"cpuMs", std::round(cpuMs * 1000.0) / 1000.0}};
+    if (uiCanvases > 0) {  // as above: a game without a WorldCanvas answers as before
+        out["uiCanvases"] = uiCanvases;
+        out["uiCanvasRedraws"] = uiCanvasRedraws;
+    }
+    if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
+        out["stereoPasses"] = stereoPasses;
+        out["stereoWhy"] = stereoWhy;
+        out["stereoSamples"] = stereoSamples;
+    }
+    return out;
 }
 
 DebugDraw::DebugDraw() : impl_(std::make_unique<Impl>()) {}
@@ -137,6 +148,8 @@ void DebugDraw::clear() {
 // programs the first time (a sokol resource creation, valid outside a pass), but only for a camera whose stack has TemporalAA that the
 // renderer draws, and on the thread that owns the GPU context (update and the frame run on it); a game without the effect never compiles them.
 int Renderer::Impl::jitter_phases(const CameraInfo& ci, bool mainFrameCamera) {
+    // M124: an eye that sees the real world has its coverage from the unresolved picture, so nothing of it is jittered.
+    if (see_through()) return 0;
     // M76-P4: the temporal upscaler jitters the frame's one camera by the sequence render() chose for the upscale ratio, whatever its stack.
     // M89: without Upscalers no frame is planned for it (temporalPhases stays 0); without PostFx3D no temporal antialiasing resolves a
     // jitter, so a sprite is never moved by half a pixel for nothing and the TAA programs are not compiled.
@@ -169,7 +182,7 @@ float Renderer::Impl::mip_bias(const CameraInfo& ci, bool mainFrameCamera, int p
 }
 
 CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* viewSize, bool renderTarget,
-                                        bool blended) {
+                                        bool blended, const Mat4* place) {
     CameraTarget target;
     target.width = targetW;
     target.height = targetH;
@@ -179,7 +192,7 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
     target.zeroToOne = gpu.depth_zero_to_one();
     CameraInfo ci;
     static_cast<CameraGeometry&>(ci) =
-        camera_geometry(world, best, target, warnedViewport, viewSize, renderTarget, blended);
+        camera_geometry(world, best, target, warnedViewport, viewSize, renderTarget, blended, place);
     Camera cam;  // defaults when no camera exists
     if (best) {
         cam = *world.get<Camera>(best);
@@ -208,6 +221,8 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
             stack->sources > 0 && (!stack->has(PostEffect::Underwater) || stack->fx.underwaterDistortion != 1.0f);
         if (!onlyUnderwater || says) ci.postStack = std::move(stack);
     }
+    // A moving player's tunnel vision: comfort, not a look, so no preset and no A/B switch takes it away.
+    if (!renderTarget) apply_comfort_vignette(world, best, ci.postStack, Vec2{0.5f, 0.5f});
     // The sub-pixel jitter of the temporal passes, on the DRAWN matrices only (CameraGeometry::apply_jitter): the frame index is the count of
     // the game's frames, so a run draws the same jitter on every machine. The size is the camera's image in render pixels.
     if (const int phases = jitter_phases(ci, viewSize == nullptr); phases > 0) {
@@ -485,7 +500,7 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
         const bool mesh3d = feature_on(player_features(), Feature::Mesh3D);
         bool meshes = false;
         if (mesh3d) world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
-        if (mesh3d && world.any<GeometryCache>()) meshes = true;
+        if (mesh3d && (world.any<GeometryCache>() || world.any<WorldCanvas>())) meshes = true;
         const bool billboards =
             mesh3d &&
             world.any<Billboard>();  // M109: a sprite drawn as a mesh with an alpha cutout (the clip programs)
@@ -652,6 +667,7 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
         } else {
             gpu::DeviceInit init;
             init.environment.defaults = gpu::environment_defaults_of(env);
+            init.adapter = desc.gpuAdapter;
             // NVIDIA Streamline (DLSS) takes part in making a Direct3D 12 or Vulkan device: its hook must be registered before the device
             // exists. It does nothing where the GPU is not NVIDIA or the library is not installed (Windows only).
             // Upscalers (M89): the vendor SDKs, frame generation and low latency take part in making a device only where the player has them.
@@ -786,6 +802,7 @@ void Renderer::shutdown() {
         im.skyEnv.release();
         im.probes_release();
         im.hiz_release();
+        im.release_canvases();
         if (feature_on(player_features(), Feature::RayTracing)) {
             im.rtEffects.release(
                 im.gpu);  // the effects' shaders and images (the pass reads the scene's records buffer): before the scene's buffers go
@@ -1578,6 +1595,17 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
+    if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
+    const CameraInfo& c = r.impl_->stereoFrame->eyes[std::size_t(eye)];
+    position = c.position;
+    forward = c.forward;
+    return true;
+}
+
+gpu::Device* RendererTestAccess::device(Renderer& r) {
+    return r.impl_ && r.impl_->gpu.has_device() ? &r.impl_->gpu.device() : nullptr;
+}
 void RendererTestAccess::geo_cache_limits(Renderer& r, std::uint64_t perCache, std::uint64_t total) {
     if (!r.impl_ || !r.impl_->assets) return;
     if (auto* geo = r.impl_->assets->geo_caches()) geo->stream().set_limits(perCache, total);
@@ -1937,6 +1965,7 @@ void RendererTestAccess::set_before_frame_graph(Renderer& r, std::function<void(
 }
 
 int RendererTestAccess::taa_images(Renderer& r) { return r.impl_ ? r.impl_->taa.history_image_count() : 0; }
+bool RendererTestAccess::stereo_wide(Renderer& r) { return r.impl_ && r.impl_->stereoWide.color.id != 0; }
 bool RendererTestAccess::taa_used_history(Renderer& r, Entity camera) {
     return r.impl_ && r.impl_->taa.last_used_history(camera.bits());
 }
@@ -2118,7 +2147,8 @@ void Renderer::update(World& world) {
     im.watch_world(world);  // before the cameras: a rebase between two frames has already moved them
     // The display screen (render.screen) of this frame: decided before the cameras are built (they hand the colour filter to it) and before the
     // picture is placed (the screen places the low-resolution picture itself).
-    im.screenLive = im.screen.mode != render::ScreenMode::None && !im.screenBroken && im.gpu.screen_ready();
+    im.screenLive =
+        !im.stereoView && im.screen.mode != render::ScreenMode::None && !im.screenBroken && im.gpu.screen_ready();
     // Its images are made now, not when the picture is drawn: the cameras hand their colour filter to the screen pass, and a screen that cannot be
     // made leaves the filter with them (the picture is drawn without the screen, the filter included).
     if (im.screenLive && !im.screen_reserve()) im.screenLive = false;
@@ -2300,6 +2330,8 @@ void Renderer::Impl::render(World& world, float dt) {
     // the spatial upscaler: each would need a history of its rectangle). The frame is decided here, before the cameras are built: the
     // cameras are collected with the jitter the last frame's count says (none after a several-camera frame), and collected again when
     // this frame's count says otherwise (a change of camera count, not every frame).
+    // Two eyes (set_stereo): decided first, since a head camera that cannot be drawn so makes the targets flat again.
+    const bool twoEyes = stereoView && stereo_prepare(world);
     temporalPhases = 0;
     temporalFrame = false;
     upscaleTaa = TaaPlan{};
@@ -2370,7 +2402,7 @@ void Renderer::Impl::render(World& world, float dt) {
     // Occlusion, areas and the depth pyramid are the Terrain feature: the slim player runs none of them.
     const bool bigWorld = feature_on(player_features(), Feature::Terrain);
     if (bigWorld) occlusion_overlay();
-    if (bigWorld) {
+    if (bigWorld && !twoEyes) {  // a depth pyramid is one eye's
         hiz_begin_frame(world);  // the mode, and the pictures of a world that is gone
     } else {
         // Terrain turned off while running (a test switching the profile): hiz_submit no longer runs, so the cameras' pictures and
@@ -2409,8 +2441,13 @@ void Renderer::Impl::render(World& world, float dt) {
         bool world = true, screen = true;
     };
     std::vector<JobSpec> specs;
-    const bool split = !(lastCams.size() == 1 && lastCams.front().fullViewport());
-    if (!split) {
+    const bool split = twoEyes || !(lastCams.size() == 1 && lastCams.front().fullViewport());
+    if (twoEyes) {
+        // The world once, from the head with the frustum that holds both eyes; the other cameras of the scene are not on
+        // the eyes. Then the screen-space items.
+        specs.push_back({stereoFrame->cull, true, false});
+        specs.push_back({stereoFrame->head, false, true});
+    } else if (!split) {
         specs.push_back({lastCams.front(), true, true});
     } else {
         for (const CameraInfo& c : lastCams) specs.push_back({c, true, false});
@@ -2436,6 +2473,11 @@ void Renderer::Impl::render(World& world, float dt) {
         outputIdleFrames = 0;
     }
 
+    // The WorldCanvases (renderer_canvas.cpp): their images exist before the gathers and the scene of meshes. A world without
+    // any costs this one check.
+    std::vector<CanvasWork> canvasWork;
+    if (world.any<WorldCanvas>() || !canvases.empty()) canvasWork = prepare_canvases(world);
+    std::vector<Frame> canvasFrames;  // one per canvasWork, in order: its widgets, laid out in its pixels
     std::vector<Frame> frames(specs.size());
     std::vector<Frame> targetFrames;        // one per Camera.renderTarget, in targetCams order
     std::vector<std::set<int>> targetDeps;  // targetDeps[i]: the targets that the frame of target i shows
@@ -2461,12 +2503,37 @@ void Renderer::Impl::render(World& world, float dt) {
             fr.wantWorld = specs[i].world;
             fr.wantScreen = specs[i].screen && screenItems;
             setup(fr);
+            if (twoEyes && fr.wantWorld) {  // the eyes' design size is their own pixels
+                fr.targetW = stereoView->width;
+                fr.targetH = stereoView->height;
+                fr.screenScale = renderScale;
+            }
             // Once per rendered frame: it writes what each animator's `frame` says into Sprite.region, the same for every camera.
             if (attempt == 0 && i == 0) apply_sprite_frames(world, fr);
             scene2d.gather(world, fr);
             if (fr.wantScreen) gather_ui(world, fr);
             scene2d.gather_particles(world, fr);
             gather_debug(*debug.impl(), fr);
+            add_on_top_canvases(world, fr, canvasWork);
+        }
+        canvasFrames.clear();
+        canvasFrames.reserve(canvasWork.size());
+        for (const CanvasWork& cw : canvasWork) {
+            Frame& fr = canvasFrames.emplace_back();
+            fr.cam = lastCams.front();
+            fr.wantWorld = false;
+            // A panel stands in the world: a capture without the screen's items (linear, .exr) keeps what it shows.
+            fr.wantScreen = true;
+            setup(fr);
+            fr.canvas = cw.entity;
+            fr.targetW = cw.image->w;
+            fr.targetH = cw.image->h;
+            fr.screenScale = fr.renderScale = 1.0f;
+            Scene2D items;  // its own: nothing under a canvas is shared with a camera's gather
+            items.set_single_destination(true);
+            items.gather(world, fr);
+            gather_ui_canvas(world, fr);
+            items.gather_particles(world, fr);
         }
         // One job per CameraView the UI met: a world gather of its camera at the size of its rectangle.
         // One job per render target: a world gather of its camera at the size of its texture. Its own texture is the checker meanwhile.
@@ -2493,14 +2560,19 @@ void Renderer::Impl::render(World& world, float dt) {
                 fr.shadowKey = 0;
             }
             scene2d.gather_particles(world, fr);
+            add_on_top_canvases(world, fr, canvasWork);
             set_target_self({});
         }
         viewFrames.clear();
         std::size_t viewCount = 0;
         for (const Frame& main : frames) viewCount += main.views.size();
+        for (const Frame& canvas : canvasFrames) viewCount += canvas.views.size();
         viewFrames.reserve(viewCount);
-        for (const Frame& main : frames)
-            for (const ViewRequest& rq : main.views) {
+        std::vector<const std::vector<ViewRequest>*> requests;
+        for (const Frame& main : frames) requests.push_back(&main.views);
+        for (const Frame& canvas : canvasFrames) requests.push_back(&canvas.views);
+        for (const std::vector<ViewRequest>* views : requests)
+            for (const ViewRequest& rq : *views) {
                 bool seen = false;
                 for (const auto& v : viewFrames) seen = seen || v.first == rq.key;
                 if (seen) continue;
@@ -2525,6 +2597,7 @@ void Renderer::Impl::render(World& world, float dt) {
                     fr.shadowKey = 0;
                 }
                 scene2d.gather_particles(world, fr);
+                add_on_top_canvases(world, fr, canvasWork);
             }
         if (fonts->atlas_epoch() == atlasEpoch) break;
     }
@@ -2748,7 +2821,32 @@ void Renderer::Impl::render(World& world, float dt) {
     stats.views = int(viewFrames.size());
 
     const CameraInfo post = specs.front().cam;
-    for (std::size_t i = 0; i < frames.size(); ++i) {
+    // The canvases whose pictures changed, after the images they show and before the cameras that see them.
+    stats.uiCanvases = int(canvasFrames.size());
+    stats.uiCanvasRedraws = 0;
+    for (std::size_t i = 0; i < canvasFrames.size(); ++i) {
+        CanvasImage& ci = *canvasWork[i].image;
+        bool always = false;
+        const std::uint64_t hash = canvas_hash(canvasFrames[i], fonts->atlas_epoch(), always);
+        if (ci.drawn && !always && hash == ci.hash) continue;
+        ci.hash = hash;
+        std::vector<std::uint64_t> shows;
+        for (const ViewRequest& rq : canvasFrames[i].views) shows.push_back(rq.key);
+        for (const TargetCam& tc : targetCams) shows.push_back(tc.key);
+        plan_canvas(world, canvasFrames[i], ci, post, std::move(shows), int(i));
+        ++stats.uiCanvasRedraws;
+    }
+    Frame eyeLeft, eyeRight;  // the gathered world, seen by each eye; they live until the graph has run
+    if (twoEyes) {
+        eyeLeft = frames[0];
+        eyeLeft.cam = stereoFrame->eyes[0];
+        eyeRight = std::move(frames[0]);
+        eyeRight.cam = stereoFrame->eyes[1];
+        std::vector<std::uint64_t> shows = keys_of(mainShows[0]);
+        for (const ViewRequest& rq : eyeLeft.views) shows.push_back(rq.key);
+        plan_stereo(world, eyeLeft, eyeRight, frames.size() > 1 ? &frames[1] : nullptr, shows);
+    }
+    for (std::size_t i = twoEyes ? frames.size() : 0; i < frames.size(); ++i) {
         JobPlan plan;
         plan.name = frames[i].wantWorld ? "camera:" + std::to_string(i) : "screen";
         plan.first = i == 0;
@@ -2783,6 +2881,20 @@ void Renderer::Impl::render(World& world, float dt) {
     gpuTimer.end();  // closes the query begun above even if the profiler was switched off meanwhile
     auto t1 = std::chrono::steady_clock::now();
     stats.cpuMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
+
+void Renderer::set_window_vsync(bool on) {
+    if (!initialized() || !impl_->windowManaged || impl_->windowDesc.vsync == on) return;
+    Impl& im = *impl_;
+    if (feature_on(player_features(), Feature::Upscalers))
+        im.framegen.set_swapchain(render::FrameGenSwapchain{im.gpu.device().backend(), 0, 0, on});
+    im.gpu.device().destroy_swapchain();
+    im.windowDesc.vsync = on;
+    im.windowRemakeFailed = false;  // present() makes the swapchain again
+}
+
+void Renderer::set_window_held(bool held) {
+    if (initialized()) impl_->windowHeld = held;
 }
 
 void Renderer::set_native_window(const void* window) {

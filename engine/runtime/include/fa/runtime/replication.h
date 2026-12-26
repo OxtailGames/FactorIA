@@ -123,6 +123,14 @@ struct ServerOptions {
     // How long the place of a client whose connection was lost is kept, its entities with it (0..600; 0 = not at all).
     int reconnectSeconds = 20;
     Migration migration = Migration::Off;  // Replicate only
+    // How far, in metres, a grabbable may be from something a client owns for that client to take it in an XR hand.
+    // 0: no limit.
+    float grabReach = 6.0f;
+    // What a client may say of its rig (XROrigin with Networked), checked by the server. The origin's speed in metres
+    // a second, with a second and a half of it saved up for a teleport; and how far from the origin, in the player's
+    // room, the head and the hands may be, in metres. 0: no limit.
+    float rigMaxSpeed = 20.0f;
+    float rigMaxReach = 5.0f;
 };
 
 // Makes a connecting transport to the same server again (Replication::join).
@@ -301,6 +309,7 @@ public:
     bool replaying() const override;
     bool match_steps(double dt, int steps) override;
     bool match_running() const override;
+    bool in_match() const override;
     bool holds_scene_change() const override;
     Input* input_after_await(Input& local) override;
     void spawned(Entity e, Entity by) override;

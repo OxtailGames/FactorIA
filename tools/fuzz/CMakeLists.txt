@@ -43,6 +43,7 @@ fa_add_fuzz_target(table DEPS fa_scene)
 fa_add_fuzz_target(dialogue DEPS fa_scene)
 fa_add_fuzz_target(geocache DEPS fa_scene)
 fa_add_fuzz_target(udp_transport DEPS fa_platform)
+fa_add_fuzz_target(xr_manifest DEPS fa_platform)
 fa_add_fuzz_target(net_codec DEPS fa_scene)
 fa_add_fuzz_target(net_session DEPS fa_runtime)
 fa_add_fuzz_target(relay_protocol DEPS fa_platform)
@@ -58,6 +59,8 @@ target_include_directories(fa_fuzz_script_storage PRIVATE ${FA_ROOT}/engine/scri
 target_include_directories(fa_fuzz_net_session PRIVATE ${FA_ROOT}/engine/runtime/src)
 # The wire format and the connection of the transport are private to the platform module (engine/platform/src/net).
 target_include_directories(fa_fuzz_udp_transport PRIVATE ${FA_ROOT}/engine/platform/src)
+# The manifest reader of the headsets (xr/xr_discovery.h) is private to the platform module too.
+target_include_directories(fa_fuzz_xr_manifest PRIVATE ${FA_ROOT}/engine/platform/src)
 foreach(rtc_target stun dtls_record dtls_handshake sctp signalling)  # engine/platform/src/net/rtc
     target_include_directories(fa_fuzz_${rtc_target} PRIVATE ${FA_ROOT}/engine/platform/src)
 endforeach()

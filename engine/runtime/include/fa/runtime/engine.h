@@ -51,10 +51,15 @@
 
 namespace fa {
 
+namespace render {
+enum class XrApi : std::uint8_t;  // fa/render/xr_graphics.h
+}
+
 struct ImageF;
 namespace net {
 class NetHub;
 }
+class XrOwnership;
 
 // When Engine::step/frame draws the world.
 //   Always:   every frame is drawn (windowed play, the editor).
@@ -233,6 +238,13 @@ struct EngineConfig {
     // sets it from fa::project_trusted (tools/common/include/fa/tooling/project_trust.h); the exported player sets it to return true (its
     // plugins come from the export: only the game next to the player's own executable). Empty: the project is not trusted.
     std::function<bool()> projectTrusted;
+    // Tests: factoria.json "xr": {"start"} also starts a headset session in a game without a window.
+    bool xrWithoutWindow = false;
+    // Tests: the headset gets the renderer's images through the structures of this API, also in a game without a window
+    // (the simulated runtime takes the images of any backend).
+    std::optional<render::XrApi> xrImagesApi;
+    // Engine::set_replay_headset from the start of init, so that no script of the game runs before it holds.
+    std::optional<bool> replayHeadset;
     // This engine is a dedicated server: nobody plays at it (scripts read it as net.dedicated). run_server sets it.
     bool dedicatedServer = false;
 };
@@ -354,6 +366,12 @@ public:
     // Applies one input-replay entry ({"press":[..],"release":[..],"keys":{..},"mouse":{..}}, format in
     // HeadlessRunOptions below) to the input state; problems (unknown names...) are appended to `problems`.
     void apply_input_entry(const Json& entry, std::vector<std::string>& problems, int frame = 0);
+    // The input of the next frames comes from a replay, until a call with nullopt: the headset is the recording's, so
+    // xr.start, xr.stop, xr.recenter and xr.simulate touch none. `xrEntries`: the file has "xr" entries
+    // (replay_has_xr, fa/runtime/input_recorder.h).
+    void set_replay_headset(std::optional<bool> xrEntries);
+    // Asked before a hand takes a thing (fa/runtime/xr_interaction.h); null = every thing may be taken. Not owned.
+    void set_xr_ownership(XrOwnership* ownership);
 
     // Draws the current state now when it has not been drawn yet (RenderMode::OnDemand); no-op otherwise.
     void render_now();
@@ -384,6 +402,9 @@ public:
     // items, before exposure, tone mapping and grading, so values go above 1. What an .exr screenshot holds. False + message in
     // gamma colour space, on a GPU without float render targets, and from inside a frame.
     bool capture_linear(ImageF& out, double scale, std::string* error);
+    // The two eyes of a headset in the frame capture_scaled draws at `scale` (their own size times it). Either pointer may
+    // be null. False + message when that frame was not drawn in two eyes.
+    bool capture_eyes(Image* left, Image* right, double scale, std::string* error);
     // The picture now, or the part of it inside `region` ({x, y, w, h} in design pixels; w or h <= 0 = the whole view),
     // magnified `zoom` times (0.25 .. 32, the result at most 8192 px per side). Up to 4x the frame is drawn again at that
     // render scale and cropped, so lines, text and shapes stay sharp (HUD and visible area as in a normal screenshot).
@@ -415,6 +436,7 @@ public:
     HeadlessGpu* headless_gpu();
 
     // ScriptHost
+    void reset_simulated_headset() override;
     World& world() override;
     Input& input() override;
     Audio& audio() override;
@@ -575,6 +597,9 @@ public:
     // The frame generation readout of the profile (ProfileSummary::set_frame_generation): the renderer's report, or a "off" block that says why
     // nothing was generated (the setting is off, a headless run, no provider).
     Json profile_frame_generation();
+    // What one frame has with a headset on, in ms (its display's period: xr.info timing); 0 without one or before the
+    // first frame it showed. The editor's Profiler panel draws its frame graph's budget line there.
+    double profile_headset_budget_ms() const;
 
     // Loading trace (EngineConfig::traceLoads, fa/core/load_trace.h). begin_load_trace starts a new one (a play session of the
     // editor starts here; a trace already running is ended first, its order handed to loadOrderSink); loading_report is the
@@ -620,7 +645,8 @@ private:
     // hold_render_scale (player false) and set_render_scale (player true): validate, set the held scale and the player flag, and apply once;
     // nothing happens when both are as they were.
     bool hold(double scale, bool player, std::string* error);
-    bool capture_picture(double scale, Image* display, ImageF* linear, std::string* error);
+    bool capture_picture(double scale, Image* display, ImageF* linear, std::string* error, Image* left = nullptr,
+                         Image* right = nullptr);
     std::unique_ptr<Impl> impl_;
 };
 

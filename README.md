@@ -28,7 +28,7 @@ It builds for Windows, macOS, Linux, iOS and Android from a single codebase.
 
 ## Status
 
-Version 0.81 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
+Version 0.82 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
 hub and the editor work, and the 13 example games in `examples/` (counted on 2026-12-25) were built by AI agents through
 the public interface; their tests run with the test suite on a Release build (`ctest -L example`). Six are reference
 games: Lantern Keep (a 2D platformer with menus, save slots, store services, accessibility options and four languages),
@@ -168,6 +168,7 @@ Topics, one page each:
 - Floating on water: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (a RigidBody3D with a Buoyancy floats on Water: float points, lift, drag, the current).
 - Multiplayer: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) (host and join, the `Networked` component, prediction, remote calls, lobbies, host migration), [docs/multiplayer/MULTIPLAYER_MATCH.md](docs/multiplayer/MULTIPLAYER_MATCH.md) (rollback and lockstep), [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md) (the connections, the relay, web players).
 - Vehicles: [docs/VEHICLES.md](docs/VEHICLES.md) (`Vehicle` and `Wheel` components, tyres and ground surfaces).
+- Headsets (VR/AR): [docs/XR.md](docs/XR.md) (the OpenXR runtime and `xr.info`; what works on each platform, so far only tried with a simulated runtime; nothing is drawn to a headset yet). Mixed reality: [docs/XR_MIXED_REALITY.md](docs/XR_MIXED_REALITY.md).
 - Soft bodies in 2D: [docs/SOFT_BODIES_2D.md](docs/SOFT_BODIES_2D.md) (`SoftBody2D`: jelly, slime, balloons and tyres that squash, push and are pushed).
 - Outdoors: [docs/OUTDOORS.md](docs/OUTDOORS.md) (a time of day: sun, moon and stars from a clock, `*.daycycle.json` curves over the hours, hour events; one scene wind for foliage, sprites, particles, hair and clouds; weather states that blend over the day: rain, storm, snow, fog).
 - Dialogue and data: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversations written like a script: nodes, choices, conditions, line ids, localization, voice; the expression language), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (typed tables of game data in `*.table.json`, with computed columns and CSV).
@@ -204,6 +205,7 @@ Read [CLAUDE.md](CLAUDE.md) and [docs/design/ARCHITECTURE.md](docs/design/ARCHIT
 - [docs/design/NETWORK_PREDICTION.md](docs/design/NETWORK_PREDICTION.md): design of client prediction, correction and judging hits in the past (using it: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_MATCH.md](docs/design/NETWORK_MATCH.md): design of rollback and lockstep matches, spectators and the sync test (using them: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): wire format and rules of the real-time transport over UDP (using it: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
+- [docs/design/XR.md](docs/design/XR.md): how the engine talks to an OpenXR runtime: discovery, the session, frames and graphics bindings (using it: [docs/XR.md](docs/XR.md)).
 - [CHANGELOG.md](CHANGELOG.md): what shipped in each version (the roadmap is kept outside this repository).
 
 ## License

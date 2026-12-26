@@ -34,7 +34,8 @@ enum class Msg : std::uint8_t {
     View = 4,
     Call = 5,
     Input = 6,      // the last frames of what the client's player does (net_input.h)
-    CallsSeen = 8,  // how many reliable calls of the server's it has had; 7 is free
+    CallsSeen = 8,  // how many reliable calls of the server's it has had
+    Grab = 7,       // a thing in an XR hand: may I have it, where it is, I let it be (net_grab.h)
     Welcome = 16,
     Reject = 17,
     World = 18,  // structure, reliable: layouts, spawns, updates, despawns
@@ -46,13 +47,19 @@ enum class Msg : std::uint8_t {
     // Of a rollback or lockstep match (net_match.h), both ways.
     Match = 9,
     MatchData = 24,
-    Heirs = 25,  // who takes the server's place if it goes, and what they need for it (net_migrate.cpp)
+    Heirs = 25,        // who takes the server's place if it goes, and what they need for it (net_migrate.cpp)
+    GrabRefused = 26,  // the answer to a Grab that is no; a yes is the entity's new owner
+    // A player's headset and hands (net_rig.h): where its owner has its rig, where each rig's parts are and where the
+    // server placed the one of the peer it is sent to.
+    Rig = 10,
+    RigPose = 27,
+    RigPlace = 28,
 };
 enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5, Gone = 6 };
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
-inline constexpr std::uint32_t kNetProtocol = 2;
+inline constexpr std::uint32_t kNetProtocol = 3;
 inline constexpr std::size_t kStatePacketBytes = 1100;         // fits a datagram: a lost fragment loses no more
 inline constexpr std::size_t kMaxClientMessage = 128u * 1024;  // anything longer from a client is hostile
 inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;  // a structural message is closed beyond this
@@ -122,11 +129,17 @@ struct Place {
     TokenHash hash{};
     std::optional<TokenHash> previous;
 };
+// A thing in a player's hand or still flying from it (net_grab.h): who has it again when that ends.
+struct Loan {
+    std::uint32_t netId = 0;
+    std::int32_t before = 0;
+};
 struct Estate {
     std::uint32_t nextPeer = 1;
     std::uint32_t nextNetId = 1;  // rounded up: told again only when the server passes it
     ServerOptions options;
     std::vector<Place> places;
+    std::vector<Loan> loans;
 };
 struct HeirList {
     std::uint32_t version = 0;
@@ -299,6 +312,10 @@ struct Peer {
     std::uint64_t lastStateTick = 0;
     std::map<std::string, Bucket, std::less<>> buckets;
     Bucket allCalls;  // every call it sends, whatever its name
+    Bucket grabAsks;  // Msg::Grab
+    Bucket grabMoves;
+    Bucket rigMessages;       // Msg::Rig
+    bool warnedGrab = false;  // told why it may take nothing
     int violations = 0;
     std::uint64_t refusedCalls = 0;
     std::uint64_t stateBytes = 0;
@@ -336,6 +353,7 @@ struct ServerState {
     std::vector<MigrationHeir> heirs;
     std::uint32_t heirList = 0;  // its number
     std::uint64_t heirUs = 0;    // when the order was last worked out
+    bool heirsDue = false;       // a hand was just lent something: the heirs are told at once
     PrefabBaseCache prefabs;
     std::size_t predicted = 0;  // entities with Networked.predict, as of the latest send
     bool warnedActions = false;
@@ -513,6 +531,9 @@ Json host_session(Engine& engine, const Json& args);
 Json join_session(Engine& engine, const Json& args);
 Json discover_session(Engine& engine, const Json& args);  // returns at once: the scripts get the list later
 
+// Why this engine cannot be in a rollback or lockstep match while a headset session is on; nullopt: none is.
+std::optional<Error> headset_forbids_match(const Engine::Impl& game);
+
 struct Replication::State {
     Engine& engine;
     Engine::Impl& game;
@@ -541,6 +562,8 @@ struct Replication::State {
     std::unique_ptr<ClientState> client;
     std::unique_ptr<class ClientPrediction> prediction;  // of a client session
     std::unique_ptr<class NetMatch> match;               // of a rollback or lockstep session, on both ends
+    std::unique_ptr<class NetGrab> grab;                 // who has what in an XR hand (net_grab.h), of both ends
+    std::unique_ptr<class NetRig> rig;                   // where the players' heads and hands are (net_rig.h)
     std::unique_ptr<Input> noInput;                      // what an entity of another player reads
     Input& no_input(const Input& local);                 // that, made when first asked for
     bool saidAwait = false;                              // input after an await was warned about
@@ -580,6 +603,8 @@ struct Replication::State {
     // else the fallback; null when there is none.
     const CallEntry* find_call(std::string_view name, Entity e, CallEntry& scratch);
     void run_call(const CallEntry& entry, const std::string& name, const Json& args, std::uint32_t from, Entity e);
+    // Makes `rig`, and `grab`, which the engine gets unless the game has its own XrOwnership.
+    void join_hands();
     bool allow(Bucket& bucket, double perSecond);
 };
 

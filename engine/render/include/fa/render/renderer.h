@@ -25,6 +25,7 @@
 //   sg_commit() is done by end_frame()/present() as appropriate.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -41,6 +42,7 @@
 #include "fa/core/math.h"
 #include "fa/platform/app.h"
 #include "fa/platform/hdr_output.h"
+#include "fa/platform/real_sense.h"
 #include "fa/render/gpu_info.h"
 #include "fa/render/graphics_preset.h"
 #include "fa/render/ui_painter.h"
@@ -53,6 +55,15 @@
 #include "fa/scene/rich_text.h"
 #include "fa/scene/text_fit.h"
 #include "fa/scene/world.h"
+
+namespace fa::xr {
+struct PageLayer;  // fa/platform/xr.h
+struct EyeImages;
+}  // namespace fa::xr
+
+namespace fa::gpu {
+struct AdapterRequest;  // what a headset runtime asks of the device (RendererDesc::gpuAdapter)
+}
 
 namespace fa {
 
@@ -221,6 +232,9 @@ struct RendererDesc {
     bool asyncCompute = true;
     bool multiThreadRecording = true;
     NativeWindowHandle nativeWindow;  // D3d12 and Vulkan without `headless`: the window to make the swapchain on
+    // D3d12 and Vulkan: what the device has to be made like for a headset runtime (XrGraphics::adapter_request,
+    // fa/render/xr_graphics.h). Null: the usual device.
+    std::shared_ptr<const gpu::AdapterRequest> gpuAdapter;
     // D3d12 and Vulkan without `headless`: the present mode of their swapchain (true: FIFO / sync interval 1). The
     // sokol backends follow the platform's (app_set_vsync).
     bool vsync = true;
@@ -364,6 +378,13 @@ struct RenderStats {
     // magenta. A post material of PostProcess.customPasses that did not build, is not a "post" material or cannot be
     // drawn is here too, and its pass is skipped (the picture is drawn without it).
     std::vector<std::string> materialFallbacks;
+    // WorldCanvases of the frame (with their images and widgets gathered), and how many of them were drawn again because
+    // something in them changed. 0 and absent from to_json without any.
+    int uiCanvases = 0, uiCanvasRedraws = 0;
+    // A frame of two eyes (set_stereo): "onePass" or "twoPass", and why. Both empty in a flat frame.
+    std::string stereoPasses, stereoWhy;
+    int stereoSamples = 0;  // the MSAA samples of the eyes' images (0 in a flat frame)
+    int foveation = 0;      // StereoView::foveation as the eyes' passes were shaded with it (0: every pixel)
     // How many times, since the renderer was made, the 3D scene it builds (one per frame, and one per capture_world of an
     // entity's subtree) had more distinct meshes, textures, materials or pipelines than a sort key holds, so its opaque meshes
     // were sorted by the slower comparator instead. The picture is the same; 0 is normal. Unlike the other counters this one is
@@ -434,6 +455,78 @@ private:
 // into `draw` for one frame: a thin kite from each bone's origin to its tip (scene/bones2d.h, bone_kite), and a small circle at
 // its origin. The editor's bone overlay and `debug.bones()` both call it. Returns the number of bones drawn.
 int debug_draw_bones(DebugDraw& draw, const World& world, Entity root, Color color = Color{0.2f, 0.9f, 1.0f, 1.0f});
+
+// ---- Two eyes (XR; docs/design/XR.md) -----------------------------------------------------------------------------------------
+namespace render {
+// How the two eyes are drawn (docs/design/XR.md, "One pass for both eyes"). Auto and One draw both in one pass wherever the
+// backend and the camera allow it, else in two; Two always draws them one after the other. RenderStats says which one a frame
+// used and why.
+enum class StereoPasses { Auto, One, Two };
+
+// One eye of a stereo frame, seen from the head camera: the offset in the camera's own axes (x right, y up, z back), in world
+// units; the turn from the camera; and the lens, four angles from the view axis in radians (`left` and `down` negative).
+struct StereoEye {
+    Vec3 offset{};
+    Quat turn{};
+    float left = -0.785398f, right = 0.785398f, up = 0.785398f, down = -0.785398f;
+};
+// The depth of the eyes for a headset's runtime: none, the one the frame's effects have it draw anyway (the depth
+// prepass), or that prepass drawn for it.
+enum class EyeDepth : std::uint8_t { None, IfThere, Prepass };
+
+// What stands for the real world in the window's picture of a stereo frame the player sees through: nothing (black: a
+// headset shows the real one by itself), a test pattern, one colour or a picture (xr.simulate).
+enum class RealWorld { None, Pattern, Color, Picture };
+
+// Seeing the real world through the eyes' pictures (XROrigin.background, RealSurface; docs/XR_MIXED_REALITY.md).
+struct SeeThrough {
+    bool on = false;          // the eyes' alpha says how much they cover of the real world (premultiplied)
+    bool background = false;  // nothing is painted behind the scene: no sky, a transparent clear
+    RealWorld realWorld = RealWorld::None;
+    Vec4 color{0, 0, 0, 1};  // RealWorld::Color, display values
+    std::string picture;     // RealWorld::Picture, a project texture
+    // What the headset, browser or phone measures of the surroundings (fa/platform/real_sense.h). With a picture in
+    // `depth`, real things hide what the scene draws behind them; its views' poses are from the head, in the head's
+    // axes and in world units.
+    real_depth::Frame depth;
+    float depthScale = 1.0f;  // world units per measured metre (the player's size)
+    // The room's light in place of the scene's own, by lightWeight (0: the scene's). light.toMain is in the world.
+    real_light::Estimate light;
+    float lightWeight = 0.0f;
+};
+
+struct StereoView {
+    Entity head = kNullEntity;  // the camera the two eyes are (XROrigin.camera); perspective
+    int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
+    std::array<StereoEye, 2> eyes{};
+    float nearClip = 0, farClip = 0;  // 0: the head camera's own
+    // The head's world matrix for this frame, used instead of the head camera's: a headset's picture is drawn with the
+    // pose it is handed back with. Without it, the camera's own Transform.
+    bool hasHeadPlace = false;
+    Mat4 headPlace;
+    bool hasPanel = false;
+    // Where the screen-space items are on the eyes: x in -1..1 is the panel's width, and its height follows the window's
+    // shape. To world space.
+    Mat4 panel;
+    // Draw those items as a picture of their own for a headset's runtime to show on that plane (a quad layer), not into
+    // the eyes. Where the items need what is behind them they stay in the eyes (Renderer::panel_why).
+    bool panelLayer = false;
+    // From the headset's tracking space, in which a runtime takes the pose of a layer, to the world.
+    Mat4 tracking = Mat4::identity();
+    EyeDepth depth = EyeDepth::None;
+    float unitsPerMetre = 1.0f;  // the player's size: a runtime takes the planes of the depth in metres
+    bool screenEffects = false;  // keep the post effects that are off in two eyes (design/XR.md)
+    StereoPasses passes = StereoPasses::Auto;
+    // MSAA of the eyes' images, 1, 2 or 4. Above 1 the post effects that read the depth of the scene are not drawn.
+    int samples = 1;
+    // Foveated shading of the eyes' scene passes: 0 off, 1 low, 2 medium, 3 high (docs/XR.md, "Foveation"). Only on a
+    // GPU with a shading rate image (Renderer::foveation_block says why not). `gaze`: where the player looks, a direction
+    // in the head camera's axes; unset, each eye's lens straight ahead.
+    int foveation = 0;
+    std::optional<Vec3> gaze;
+    SeeThrough seeThrough;
+};
+}  // namespace render
 
 class Renderer {
 public:
@@ -548,6 +641,36 @@ public:
     // The size of the picture the renderer draws now (the GPU images): the design size times the render scale, or the low resolution. 0 x 0 before init().
     int render_width() const;
     int render_height() const;
+
+    // Two eyes (XR; docs/design/XR.md). While set, render() draws `view->head` twice, once per eye, each into an image of its
+    // own: render_width and render_height are an eye's pixels, the window's size (set_target_size) stays what queries, input
+    // and the screen-space items use, and capture() reads what the window shows (the left eye cropped to its shape, the
+    // screen-space items over it). nullptr: back to one picture, as before.
+    void set_stereo(const render::StereoView* view);
+    // A browser's headset (WebGL only): the two eyes of the last frame into the parts of the page layer's framebuffer
+    // that are theirs. After end_frame() and before present(); nothing without two eyes drawn or on another backend.
+    void present_layer(const xr::PageLayer& layer);
+    // A headset whose compositor takes the eyes from the engine (xr::Session::takes_eye_images; Metal): ends the frame,
+    // which is not presented to a window, and hands out the textures of the last stereo frame's eyes and, when kept,
+    // their depth. After end_frame(), instead of present(). False without two eyes drawn (the frame still ends).
+    bool eye_images(xr::EyeImages& out);
+    bool stereo() const;
+    // "" when this renderer's GPU layer can shade a picture at a coarser rate away from a point (StereoView::foveation);
+    // else why not.
+    std::string foveation_block() const;
+    // Where the last stereo frame's screen-space items are for the headset: nowhere, in the two eyes, or in a picture of
+    // their own that is a layer of the runtime's. panel_why: why they are in the eyes although a layer was asked ("" else).
+    enum class PanelDrawn : std::uint8_t { None, Eyes, Layer };
+    PanelDrawn panel_drawn() const;
+    std::string panel_why() const;
+    // "" when the last stereo frame kept the depth of both eyes that StereoView::depth asked for; else why it has none.
+    std::string depth_why() const;
+    // That depth of eye 0 (left) or 1 (right) as window depth, 0 at the near plane and 1 at the far plane and where
+    // nothing opaque was drawn, one value per pixel of the eye's picture, rows as the backend stores them. Needs compute
+    // (the readback of a float image). False + `error` without one.
+    bool capture_eye_depth(int eye, std::vector<float>& out, int& width, int& height, std::string* error = nullptr);
+    // What eye 0 (left) or 1 (right) showed in the last stereo frame, as display values. False + `error` without one.
+    bool capture_eye(int eye, Image& out, std::string* error = nullptr);
     // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING_PRESETS.md "Graphics presets"): limits the renderer applies
     // to what the scene, its cameras' PostProcess and its lights ask for, from the next frame on. The default (QualityLimits{}) limits nothing.
     // Nothing of the scene is changed, so setting the default again brings the game's own look back unchanged; the simulation never reads it.
@@ -719,6 +842,13 @@ public:
     // swapchain the device destroyed itself (Vulkan: VK_ERROR_SURFACE_LOST_KHR) is made again the same way on the window
     // it had. Nothing on the sokol backends (sokol_app owns their swapchain) or headless.
     void set_native_window(const void* window);
+    // D3D12 and Vulkan in a window: the present mode of the window's swapchain from the next present(), which makes it
+    // again. A headset that paces the game turns vsync off, so that the window's present waits for no monitor. Nothing
+    // on the sokol backends (app_set_vsync) or headless.
+    void set_window_vsync(bool on);
+    // While held, present() only ends the frame and nothing reaches the window: a headset paces the game, and waiting
+    // for the flat window's display would slow it (Android, app_set_headset_frames).
+    void set_window_held(bool held);
     // Letterbox mapping used by present(): framebuffer pixel -> design pixel.
     Vec2 framebuffer_to_design(Vec2 fbPos, int framebufferWidth, int framebufferHeight, ScaleMode mode) const;
     // The same mapping the other way: design pixel -> framebuffer (window) pixel.

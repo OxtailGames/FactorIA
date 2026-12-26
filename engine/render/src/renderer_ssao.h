@@ -41,6 +41,7 @@ SsaoQualityInfo ssao_quality_info(int quality);
 // perspective camera) or at any depth (an orthographic one).
 struct SsaoCamera {
     float halfX = 1.0f, halfY = 1.0f;
+    float leanX = 0.0f, leanY = 0.0f;  // the middle of the picture at depth 1: a frustum with unequal sides
     bool ortho = false;
 };
 SsaoCamera ssao_camera(const CameraGeometry& cam);
@@ -57,6 +58,7 @@ struct SsaoApply {
     float scale = 1.0f;  // prepass pixels per texel of the occlusion image (1 or 2)
     float sz[4]{};       // xy = size of the occlusion image, zw = size of the prepass image
     float cam[4]{};      // SsaoCamera and the flip of OpenGL, as shaders/ssao.glsl reads it
+    float lean[4]{};     // SsaoCamera::leanX, leanY
     bool view = false;   // the debug view: the occlusion as a grey
 };
 

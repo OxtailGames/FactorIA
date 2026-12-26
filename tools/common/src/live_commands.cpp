@@ -164,12 +164,14 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
       "properties":{
         "device":{"type":"string","description":"Which attached device: an adb serial, a UDID or an iOS device's name. Left out: the only one attached."},
         "platform":{"type":"string","enum":["android","ios"],"description":"Only devices of this platform. Left out: whatever the chosen device is."},
+        "headset":{"type":"string","enum":["none","quest","pico","androidxr"],"description":"Android: the headset the development app is made for, as `headset` of project.export; none = the phone app. Left out: export.android.headset of factoria.json. An iOS device ignores it."},
         "lan":{"type":"boolean","description":"The device reaches this computer over the network. An iPhone needs it; an Android device without it uses the cable. true needs the publish capability.","default":false},
         "dryRun":{"type":"boolean","description":"Check what the export checks and return the steps, without asking any device for anything (needs platform).","default":false}
       }})");
     registry.add(deploy, [projectDir](const Json& args) {
         DeployOptions o;
         o.build.projectDir = projectDir;
+        o.build.headset = tooling_detail::arg_string(args, "headset", false);
         o.platform = tooling_detail::arg_string(args, "platform", false);
         o.device = tooling_detail::arg_string(args, "device", false);
         o.lan = tooling_detail::arg_bool(args, "lan", false);

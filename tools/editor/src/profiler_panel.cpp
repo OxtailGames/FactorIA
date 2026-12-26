@@ -126,6 +126,7 @@ void Editor::profile_tick(std::uint64_t frameBefore) {
     engine_->profile_gpu(gpu, &supported, &why);
     profView_.gpuSupported = supported;
     profView_.gpuReason = why;
+    profView_.headsetBudgetMs = engine_->profile_headset_budget_ms();
     run_.profile.set_gpu_status(supported, why);
     engine_->profile_latency(&profView_.latencyDriver, &profView_.latencyReason);
     run_.profile.set_latency_status(profView_.latencyDriver, profView_.latencyReason);
@@ -170,11 +171,23 @@ void Editor::draw_profiler_panel() {
             ImGui::TextDisabled("(not running)");
         ImGui::SameLine();
         ImGui::TextDisabled("engine time per frame, wall clock; the editor's own drawing is not included");
-        float top = 16.7f;
+        const float budget = float(v.headsetBudgetMs);
+        float top = std::max(16.7f, budget);
         for (float f : v.frameMs) top = std::max(top, f);
         ImGui::PlotLines("##frames", v.frameMs.data(), int(v.frameMs.size()), 0, nullptr, 0.0f, top * 1.1f,
                          ImVec2(-1, 56));
-        ImGui::SetItemTooltip("Milliseconds of the last %zu frames", ProfilerView::kHistory);
+        if (budget > 0.0f)
+            ImGui::SetItemTooltip("Milliseconds of the last %zu frames; the line is the headset's budget, %.2f ms",
+                                  ProfilerView::kHistory, v.headsetBudgetMs);
+        else
+            ImGui::SetItemTooltip("Milliseconds of the last %zu frames", ProfilerView::kHistory);
+        if (budget > 0.0f) {  // where PlotLines puts that value: inside the frame's padding, scaled 0 .. top * 1.1
+            const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax(),
+                         pad = ImGui::GetStyle().FramePadding;
+            const float y = hi.y - pad.y - budget / (top * 1.1f) * (hi.y - lo.y - 2.0f * pad.y);
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(lo.x + pad.x, y), ImVec2(hi.x - pad.x, y),
+                                                IM_COL32(255, 191, 77, 200));
+        }
     }
     if (v.framesOverScriptBudget > 0) {
         ImGui::TextColored(

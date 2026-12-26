@@ -108,7 +108,7 @@ skills/            the engine's AI skills (one SKILL.md per folder), baked into 
 schemas/           JSON Schemas (project, feedback, AI config); scene schema is generated
 docs/              documentation in English (embedded into the binary); translations in docs/i18n/<lang>/ (some are behind the English text: each says so at its top)
 examples/          sample games (also used as integration tests: the `example_*` ctest tests, run in Release builds)
-platforms/         android/ (Gradle), ios/, web/ and plugins/ (the store and ads backend plugins) packaging; windows/ (installer script) and linux/ (AppImage files) for the downloads
+platforms/         android/ (Gradle), ios/, visionos/ (plist and Swift app), web/ and plugins/ (the store and ads backend plugins) packaging; windows/ (installer script) and linux/ (AppImage files) for the downloads
 cmake/             CMake functions, platform selection and toolchain files
 scripts/           build, test, CI and packaging scripts for each operating system (docs/design/BUILDING.md)
 feedback/          how the feedback of the examples is collected and triaged (the roadmap is kept outside the repository, in `private/` of a maintainer's checkout)

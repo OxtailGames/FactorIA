@@ -431,6 +431,7 @@ public:
     void apply_force_at_point(World& world, Entity e, Vec3 force, Vec3 worldPoint);
     void apply_torque(World& world, Entity e, Vec3 torque);
     void set_wheels(std::span<const WheelConstraint> wheels);  // physics3d_wheels.cpp
+    void set_ignored_pairs(std::vector<std::pair<Entity, Entity>> pairs) { ignored_ = std::move(pairs); }
     const std::vector<WheelState>& wheel_states() const;
     void set_velocity(World& world, Entity e, Vec3 velocity);
     bool has_body(Entity e) const { return index_.count(e.bits()) != 0; }
@@ -847,6 +848,7 @@ private:
     bool chainsMarked_ = false;  // some body has chain iterations / drag from a previous step
     Broadphase3D bp_;  // fat boxes of the bodies with a shape; payload = index in bodies_ (renumbered every step)
     std::unordered_map<std::uint64_t, std::size_t> index_;  // entity bits -> index in bodies_
+    std::vector<std::pair<Entity, Entity>> ignored_;        // set_ignored_pairs: derived from the world, not state
     std::uint64_t nextSeq_ = 1;
     Vec3 lastGravity_{1e30f, 1e30f, 1e30f};  // a changed scene gravity wakes every body
     const World* lastWorld_ = nullptr;

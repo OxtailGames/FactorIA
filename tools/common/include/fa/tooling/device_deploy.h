@@ -25,8 +25,8 @@
 namespace fa {
 
 struct DeployOptions {
-    // The export the app comes from: projectDir (native), engineRoot, mobileDir, cancel, progress and androidSearch are
-    // used; platform, format, live and outDir are set by the deploy (<project>/build/live).
+    // The export the app comes from: projectDir (native), engineRoot, mobileDir, headset, cancel, progress and
+    // androidSearch are used; platform, format, live and outDir are set by the deploy (<project>/build/live).
     ExportOptions build;
     std::string platform;  // "android" | "ios" | "" (the one of the device)
     std::string device;    // an adb serial, a UDID, or an iOS device's name; "" = the only one attached

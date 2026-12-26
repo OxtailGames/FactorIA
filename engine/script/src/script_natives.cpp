@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <span>
 #include <sstream>
 
@@ -33,10 +34,13 @@
 #include "fa/platform/system_language.h"
 #include "fa/platform/websocket.h"
 #include "fa/platform/websocket_codec.h"
+#include "fa/platform/xr_hands.h"
+#include "fa/platform/xr_types.h"
 #include "fa/physics/physics.h"
 #include "fa/render/renderer.h"
 #include "fa/render/text_measure.h"
 #include "fa/render/text_reveal.h"
+#include "fa/scene/world_canvas.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/floating_origin.h"
 #include "fa/scene/camera_query.h"
@@ -51,6 +55,9 @@
 #include "fa/scene/text_fit.h"
 #include "fa/scene/timeline.h"
 #include "fa/scene/ui_rect.h"
+#include "fa/scene/xr_interaction.h"
+#include "fa/scene/real_world.h"
+#include "fa/scene/xr_origin.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/autotile.h"
 #include "fa/scene/tilemap.h"
@@ -1349,7 +1356,7 @@ NATIVE(timeInfo) {
     JSValue a = JS_NewArray(ctx);
     JS_SetPropertyUint32(
         ctx, a, 0,
-        JS_NewFloat64(ctx, I->lastDt * I->timeScale * W.feel().hit_stop_factor()));  // time.dt: a hit-stop slows it too
+        JS_NewFloat64(ctx, I->xrHold ? 0.0 : I->lastDt * I->timeScale * W.feel().hit_stop_factor()));  // time.dt
     JS_SetPropertyUint32(ctx, a, 1, JS_NewFloat64(ctx, I->host->fixed_dt()));
     JS_SetPropertyUint32(ctx, a, 2, JS_NewFloat64(ctx, W.time()));
     JS_SetPropertyUint32(ctx, a, 3, JS_NewFloat64(ctx, static_cast<double>(W.frame())));
@@ -1492,6 +1499,16 @@ NATIVE(idOf) {
 NATIVE(destroyedId) {
     SETUP;
     return JS_NewString(ctx, I->destroyed_id(ent_from(ctx, argc > 0 ? argv[0] : JS_NULL)).c_str());
+}
+
+NATIVE(xrGrabber) {  // (0 left, 1 right): the hand's XRGrabber
+    SETUP;
+    return ent_val(ctx, xr_grabber_of(W, arg_num(ctx, argc, argv, 0, 0) == 0 ? 0 : 1));
+}
+
+NATIVE(xrMover) {
+    SETUP;
+    return ent_val(ctx, xr_mover(W));
 }
 
 NATIVE(find) {
@@ -2772,17 +2789,25 @@ NATIVE(
         if (!(clip->w > 0) || !(clip->h > 0) || !clip->overlaps(*r))
             return JS_NewString(ctx, "it is scrolled out of its ScrollList, so it is clipped away: scroll it into view "
                                      "first (ui.focus(widget) scrolls to it)");
+    if (UiSystem* U = I->host->ui(); U && canvas_of(W, e) != kNullEntity) {  // a WorldCanvas: through the camera
+        const UiClickAim aim = U->click_aim(W, e, design, script_measure(I, "ui.unclickable()"));
+        if (!aim.point && !aim.problem.empty()) return JS_NewString(ctx, aim.problem.c_str());
+    }
     return JS_NULL;
 }
 
 NATIVE(
-    uiAim) {  // (entity) -> [x, y] | null: where the mouse goes to click an Interactable (through a mesh that shows its page, if need be)
+    uiAim) {  // (entity) -> [x, y] | null | string: where the mouse goes to click an Interactable (through a mesh that shows its page, if need be) or a widget of a WorldCanvas; the string says why the latter has no place on the screen
     SETUP;
     ENTITY(e, 0);
     UiSystem* U = I->host->ui();
-    if (!U || !ui_is_interactable(W, e)) return JS_NULL;
+    if (!U || (!ui_is_interactable(W, e) && canvas_of(W, e) == kNullEntity)) return JS_NULL;
     const UiClickAim aim = U->click_aim(W, e, I->host->design_size(), script_measure(I, "game.click()"));
-    if (!aim.point) return JS_NULL;
+    if (!aim.point) {  // a canvas widget's rectangle is in the canvas's pixels: there is nothing to fall back to
+        if (canvas_of(W, e) != kNullEntity && ui_kind(W, e) != UiKind::None)
+            return JS_NewString(ctx, aim.problem.c_str());
+        return JS_NULL;
+    }
     JSValue a = JS_NewArray(ctx);
     JS_SetPropertyUint32(ctx, a, 0, float_to_js(ctx, aim.point->x));
     JS_SetPropertyUint32(ctx, a, 1, float_to_js(ctx, aim.point->y));
@@ -4005,12 +4030,242 @@ NATIVE(inStopRumble) {  // (pad | undefined = every pad); a pad outside 0..3, -1
     return JS_UNDEFINED;
 }
 
+NATIVE(inHaptic) {  // (hand 0|1, amplitude, seconds, frequency)
+    SETUP;
+    auto r = make_haptic_request("input.rumble", arg_num(ctx, argc, argv, 0, -1), arg_num(ctx, argc, argv, 1, 0),
+                                 arg_num(ctx, argc, argv, 2, 0), arg_num(ctx, argc, argv, 3, 0));
+    if (!r.ok()) return throw_err(ctx, r.error().message + " " + r.error().hint);
+    I->host->input().haptic(*r);
+    return JS_UNDEFINED;
+}
+
+NATIVE(inStopHaptics) {  // (hand 0|1, -1 both)
+    SETUP;
+    const double hand = arg_num(ctx, argc, argv, 0, -1);
+    I->host->input().stop_haptics(hand == 0 ? 0 : hand == 1 ? 1 : -1);
+    return JS_UNDEFINED;
+}
+
+NATIVE(testHaptics) {  // every controller vibration asked for since the test started
+    SETUP;
+    Json out = Json::array();
+    for (const HapticRequest& r : I->host->input().haptic_requests())
+        out.push_back(Json::object({{"hand", r.hand == 0 ? "left" : "right"},
+                                    {"amplitude", std::round(r.amplitude * 1e4) / 1e4},
+                                    {"seconds", std::round(r.seconds * 1e6) / 1e6},
+                                    {"frequency", std::round(r.frequency * 1e3) / 1e3}}));
+    return I->from_json(out);
+}
+
 NATIVE(inPadCanRumble) {  // (index)
     SETUP;
     int i = 0;
     JSValue exc = JS_UNDEFINED;
     if (!pad_index(ctx, argc, argv, 0, i, exc)) return exc;
     return JS_NewBool(ctx, I->host->input().gamepad_can_rumble(i));
+}
+
+// ---------------- game.xr: what the step knows of the headset (the input's, so a replay says the same), in the world
+
+namespace {
+
+struct XrSpaceOfWorld {
+    Mat4 place = Mat4::identity();  // from the tracking space to the world
+    Quat turn;
+};
+
+XrSpaceOfWorld xr_space(const World& world, const xr::Tracking& tracking) {
+    XrSpaceOfWorld out;
+    const Entity origin = xr_active_origin(world);
+    if (origin == kNullEntity) return out;
+    out.place = xr_tracking_to_world(world, origin, tracking.floorOrigin);
+    for (Entity e = origin; e != kNullEntity; e = world.parent(e))
+        if (const Transform* t = world.get<Transform>(e)) out.turn = Quat::from_euler_deg(t->rotation) * out.turn;
+    return out;
+}
+
+Json xr_vec(const Vec3& v) {
+    const auto n = [](float x) { return std::round(static_cast<double>(x) * 1e5) / 1e5; };
+    return Json::object({{"x", n(v.x)}, {"y", n(v.y)}, {"z", n(v.z)}});
+}
+
+// A pose in the world, null while the headset does not know where it is.
+Json xr_pose_json(const XrSpaceOfWorld& space, const xr::Pose& pose, const Vec3& velocity = {},
+                  const Vec3& angular = {}) {
+    if (!pose.positionValid || !pose.orientationValid) return Json();
+    const Quat q = normalize(space.turn * pose.orientation);
+    return Json::object({{"position", xr_vec(space.place.transform_point(pose.position))},
+                         {"rotation", xr_vec(q.to_euler_deg())},
+                         {"forward", xr_vec(q.rotate(Vec3{0, 0, -1}))},
+                         {"tracked", pose.tracked},
+                         {"velocity", xr_vec(space.place.transform_dir(velocity))},
+                         {"angularVelocity", xr_vec(space.turn.rotate(angular) * (180.0f / 3.14159265358979f))}});
+}
+
+}  // namespace
+
+NATIVE(xrState) {
+    SETUP;
+    const std::string_view state = xr::to_string(I->host->input().xr_tracking().state);
+    return JS_NewStringLen(ctx, state.data(), state.size());
+}
+
+NATIVE(xrWantRoom) {  // the game listens for the room: the headset is asked for it
+    SETUP;
+    I->host->input().want_room();
+    return JS_UNDEFINED;
+}
+
+NATIVE(xrRoom) {  // the pieces of the player's room as this step knows them, or null
+    SETUP;
+    I->host->input().want_room();
+    const real_room::RoomPtr& room = I->host->input().xr_room();
+    if (!room) return JS_NULL;
+    const XrSpaceOfWorld space = xr_space(W, I->host->input().xr_tracking());
+    std::map<std::string, std::string> entities;  // piece id -> entity id
+    for (Entity e : std::as_const(W).entities_with<RealPiece>())
+        if (std::as_const(W).info(e).streamedProxy && !W.pending_destroy(e))
+            entities.emplace(std::as_const(W).get<RealPiece>(e)->piece, W.id_of(e));
+    Json pieces = Json::array();
+    for (const real_room::PiecePtr& p : room->pieces) {
+        const Quat q = normalize(space.turn * p->orientation);
+        const auto it = entities.find(p->id);
+        pieces.push_back({{"id", p->id},
+                          {"label", std::string(real_room::to_string(p->label))},
+                          {"position", xr_vec(space.place.transform_point(p->position))},
+                          {"rotation", xr_vec(q.to_euler_deg())},
+                          {"size", xr_vec(real_room::extents(*p))},
+                          {"entity", it != entities.end() ? Json(it->second) : Json()}});
+    }
+    return I->from_json(pieces);
+}
+
+NATIVE(xrAnchors) {  // the game's anchors as this step knows them, in the world
+    SETUP;
+    const anchors::SetPtr& set = I->host->input().xr_anchors();
+    Json out = Json::array();
+    if (!set) return I->from_json(out);
+    const XrSpaceOfWorld space = xr_space(W, I->host->input().xr_tracking());
+    for (const anchors::Anchor& a : set->anchors) {
+        Json entity;
+        for (Entity e : std::as_const(W).entities_with<RealAnchor>())
+            if (!W.pending_destroy(e) && std::as_const(W).get<RealAnchor>(e)->anchor == a.name) {
+                entity = W.id_of(e);
+                break;
+            }
+        out.push_back({{"name", a.name},
+                       {"state", std::string(anchors::to_string(a.state))},
+                       {"position", xr_vec(space.place.transform_point(a.position))},
+                       {"rotation", xr_vec(normalize(space.turn * a.orientation).to_euler_deg())},
+                       {"saved", !a.saved.empty()},
+                       {"error", a.error.empty() ? Json() : Json(a.error)},
+                       {"entity", entity}});
+    }
+    return I->from_json(out);
+}
+
+// (kind 0 create, 1 load, 2 save, 3 remove; name; position x, y, z; rotation x, y, z; saved id): false with no headset.
+NATIVE(xrAnchorRequest) {
+    SETUP;
+    const xr::Tracking& t = I->host->input().xr_tracking();
+    if (t.state == xr::SessionState::Off || t.state == xr::SessionState::Lost || t.state == xr::SessionState::Error)
+        return JS_FALSE;
+    anchors::Request r;
+    const int kind = static_cast<int>(std::clamp(arg_num(ctx, argc, argv, 0, 0), 0.0, 3.0));
+    r.kind = static_cast<anchors::Request::Kind>(kind);
+    r.name = arg_str(ctx, argc, argv, 1);
+    if (r.kind == anchors::Request::Kind::Create) {
+        const auto n = [&](int i) { return static_cast<float>(std::clamp(arg_num(ctx, argc, argv, i, 0), -1e6, 1e6)); };
+        const XrSpaceOfWorld space = xr_space(W, t);
+        r.position = space.place.inverse().transform_point(Vec3{n(2), n(3), n(4)});
+        r.orientation = normalize(space.turn.conjugate() * Quat::from_euler_deg({n(5), n(6), n(7)}));
+    }
+    if (r.kind != anchors::Request::Kind::Create) r.id = arg_str(ctx, argc, argv, 8);
+    I->host->input().anchor_request(std::move(r));
+    return JS_TRUE;
+}
+
+NATIVE(xrPermission) {  // (xr::Need) where the player's permission stands, as this step knows it
+    SETUP;
+    const auto need = static_cast<std::size_t>(std::clamp(arg_num(ctx, argc, argv, 0, 0), 0.0, 1.0));
+    return I->from_json(std::string(xr::to_string(I->host->input().xr_tracking().access[need])));
+}
+
+NATIVE(xrPose) {  // (0 head, 1 gaze)
+    SETUP;
+    const xr::Tracking& t = I->host->input().xr_tracking();
+    if (t.state == xr::SessionState::Off) return JS_NULL;
+    xr::Pose pose = arg_num(ctx, argc, argv, 0, 0) == 0 ? t.head : t.gaze;
+    // A headset that only turns has its eyes at standing height, as its camera does.
+    if (pose.orientationValid && !pose.positionValid) {
+        const Entity origin = xr_active_origin(W);
+        const XROrigin* o = origin != kNullEntity ? std::as_const(W).get<XROrigin>(origin) : nullptr;
+        pose.position = {0, o && o->space != XrSpace::Local && t.floorOrigin ? o->heightWithoutFloor : 0.0f, 0};
+        pose.positionValid = true;
+    }
+    return I->from_json(xr_pose_json(xr_space(W, t), pose));
+}
+
+NATIVE(xrHand) {  // (0 left, 1 right)
+    SETUP;
+    const xr::Tracking& t = I->host->input().xr_tracking();
+    const xr::HandState& hand = t.hands[arg_num(ctx, argc, argv, 0, 0) == 0 ? 0 : 1];
+    const XrSpaceOfWorld space = xr_space(W, t);
+    const auto moving = [&](const xr::MovingPose& m) {
+        return xr_pose_json(space, m.pose, m.velocityValid ? m.velocity : Vec3{},
+                            m.angularValid ? m.angularVelocity : Vec3{});
+    };
+    const bool bare = hand.joints.active;
+    xr::Pose palm = hand.grip.pose, poke = hand.aim.pose;
+    if (bare) {
+        const xr::Joint& joint = hand.joints.joints[0];
+        palm = xr::Pose{joint.position, joint.orientation, true, true, true};
+        poke = xr::hand_poke(hand.joints);
+    }
+    const auto amount = [](float v) { return std::round(static_cast<double>(v) * 1e4) / 1e4; };
+    Json buttons = Json::array();
+    for (int b = 0; b < static_cast<int>(xr::Button::Count); ++b)
+        if (hand.controls.down(static_cast<xr::Button>(b)))
+            buttons.push_back(std::string(xr::to_string(static_cast<xr::Button>(b))));
+    const auto flat = [&](const Vec2& v) { return Json::object({{"x", amount(v.x)}, {"y", amount(v.y)}}); };
+    return I->from_json(Json::object(
+        {{"source", std::string(xr::to_string(hand.source))},
+         {"grip", moving(hand.grip)},
+         {"aim", moving(hand.aim)},
+         {"palm", xr_pose_json(space, palm)},
+         {"poke", xr_pose_json(space, poke)},
+         {"trigger", amount(hand.controls.trigger)},
+         {"gripValue", amount(hand.controls.grip)},
+         {"stick", flat(hand.controls.stick)},
+         {"pad", flat(hand.controls.pad)},
+         {"buttons", buttons},
+         {"pinch", Json::object({{"index", amount(bare ? xr::pinch_strength(hand.joints, 1) : hand.controls.trigger)},
+                                 {"middle", amount(bare ? xr::pinch_strength(hand.joints, 2) : 0.0f)}})},
+         {"grab", amount(bare ? xr::grab_strength(hand.joints) : hand.controls.grip)}}));
+}
+
+NATIVE(xrJoint) {  // (0 left, 1 right, joint)
+    SETUP;
+    const xr::Tracking& t = I->host->input().xr_tracking();
+    const xr::HandState& hand = t.hands[arg_num(ctx, argc, argv, 0, 0) == 0 ? 0 : 1];
+    const double index = arg_num(ctx, argc, argv, 1, -1);
+    if (!hand.joints.active || !(index >= 0 && index < xr::kHandJoints)) return JS_NULL;
+    const xr::Joint& joint = hand.joints.joints[static_cast<std::size_t>(index)];
+    const XrSpaceOfWorld space = xr_space(W, t);
+    const Quat q = normalize(space.turn * joint.orientation);
+    return I->from_json(Json::object(
+        {{"position", xr_vec(space.place.transform_point(joint.position))},
+         {"rotation", xr_vec(q.to_euler_deg())},
+         {"radius",
+          std::round(static_cast<double>(joint.radius * length(space.place.transform_dir(Vec3{1, 0, 0}))) * 1e5) /
+              1e5}}));
+}
+
+NATIVE(xrJointNames) {
+    SETUP;
+    Json names = Json::array();
+    for (int i = 0; i < xr::kHandJoints; ++i) names.push_back(std::string(xr::hand_joint_name(i)));
+    return I->from_json(names);
 }
 
 NATIVE(screenInsets) {  // [left, top, right, bottom] of the safe area, in design pixels
@@ -6813,6 +7068,7 @@ NATIVE(resetInput) {
         if (it != ps["input"].end() && it->is_number()) dz = it->get<double>();
     }
     in.set_gamepad_deadzone(static_cast<float>(dz));
+    I->host->reset_simulated_headset();
     W.set_safe_insets({});  // a test that pretended to be a notched phone starts the next one on a plain screen
     in.reset_options();  // a test that rebound an action, hid the cursor or showed the keyboard starts the next one clean
     return JS_UNDEFINED;
@@ -6955,6 +7211,20 @@ const Reg kRegs[] = {
     R(playableInstall, 0),
     R(inRumble, 4),
     R(inStopRumble, 1),
+    R(inHaptic, 4),
+    R(inStopHaptics, 1),
+    R(xrState, 0),
+    R(xrRoom, 0),
+    R(xrWantRoom, 0),
+    R(xrAnchors, 0),
+    R(xrAnchorRequest, 9),
+    R(xrPermission, 1),
+    R(xrPose, 1),
+    R(xrHand, 1),
+    R(xrGrabber, 1),
+    R(xrMover, 0),
+    R(xrJoint, 2),
+    R(xrJointNames, 0),
     R(inPadCanRumble, 1),
     R(screenInsets, 0),
     R(testSafeInsets, 4),
@@ -6974,6 +7244,7 @@ const Reg kRegs[] = {
     R(testVibrations, 0),
     R(testPlayableEvents, 0),
     R(testRumbles, 0),
+    R(testHaptics, 0),
     R(testRumbleState, 1),
     R(inKeyEvent, 2),
     R(inMouseMove, 2),
@@ -7289,8 +7560,9 @@ constexpr std::string_view kWritingCommands[] = {"anim.filmstrip",
 bool leaves_game(ScriptSystem::Impl& I, std::string_view command) {
     const CommandInfo* info = I.host->commands().info(command);
     if (!info) return false;  // refused alike both times
+    // platform.* and xr.* talk to a service or a device outside the game: a step played again is told what they answered.
     return !capability_sets::changes_state().has_all(info->capabilities) || command.starts_with("platform.") ||
-           std::ranges::find(kWritingCommands, command) != std::end(kWritingCommands);
+           command.starts_with("xr.") || std::ranges::find(kWritingCommands, command) != std::end(kWritingCommands);
 }
 
 std::string stringify(JSContext* ctx, JSValueConst value) {

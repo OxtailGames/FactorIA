@@ -79,6 +79,7 @@ struct Physics3D::Image {
     std::vector<WarmEntry> warm;
     std::map<std::uint64_t, JointState> joints;
     std::vector<std::uint64_t> jointOrder;  // jointOrder_ as keys of `joints`
+    std::vector<std::pair<Entity, Entity>> ignored;
     std::vector<WheelConstraint> wheelInput;
     bool wheelsHanded = false;
     std::vector<Wheel3D> wheels;
@@ -144,6 +145,7 @@ void Physics3D::capture(Image& out) const {
     assign_map(out.joints, joints_);
     out.jointOrder.clear();
     for (const JointState* j : jointOrder_) out.jointOrder.push_back(j->e.bits());
+    out.ignored = ignored_;
     out.wheelInput = wheelInput_;
     out.wheelsHanded = wheelsHanded_;
     out.wheels = wheels_;
@@ -204,6 +206,7 @@ void Physics3D::restore(const Image& img) {
     for (const std::uint64_t key : img.jointOrder) jointOrder_.push_back(&joints_.find(key)->second);
     wheelInput_ = img.wheelInput;
     wheelsHanded_ = img.wheelsHanded;
+    ignored_ = img.ignored;
     wheels_ = img.wheels;
     wheelStates_ = img.wheelStates;
     wheelSeen_ = img.wheelSeen;
@@ -235,6 +238,8 @@ void Physics3D::hash_state(StateHasher& out) const {
     out.add(nextSeq_, lastGravity_, syncCounter_, stepCounter_, layoutGen_);
     out.add(bpDirty_, awakeStale_, chainsMarked_, frozenDirty_, frozenLayout_);
     out.add(lastDt_, skipped_, shapesLimitsGen_, voxelRevision_, bp_.size(), bp_.writes(), bp_.height());
+    out.add(ignored_.size());
+    for (const auto& [a, b] : ignored_) out.add(a.bits(), b.bits());
 
     for (const Body& b : bodies_) {
         const std::string name = "3d body " + b.id + " (entity " + std::to_string(b.e.index) + ")";

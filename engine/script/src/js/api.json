@@ -55,7 +55,7 @@
     {
      "kind": "alias",
      "name": "InputDevice",
-     "type": "\"keyboard\" | \"mouse\" | \"gamepad\" | \"touch\"",
+     "type": "\"keyboard\" | \"mouse\" | \"gamepad\" | \"touch\" | \"xr\"",
      "doc": "The kind of device that produced input last (input.lastDevice): choose keyboard or gamepad button prompts with it."
     },
     {
@@ -774,6 +774,38 @@
        "doc": ""
       },
       {
+       "sig": "onHover?(by: Entity | null, on: boolean): void",
+       "doc": "A free hand begins or ends to point at or touch this entity (XRGrabbable), or this hand what it would take."
+      },
+      {
+       "sig": "onGrab?(other: Entity | null): void",
+       "doc": "A hand takes this entity (other: the hand), or this hand takes something."
+      },
+      {
+       "sig": "onRelease?(other: Entity | null): void",
+       "doc": "A hand lets this entity go, or this hand lets something go."
+      },
+      {
+       "sig": "onSocket?(other: Entity | null): void",
+       "doc": "A thing goes into a socket; on both entities."
+      },
+      {
+       "sig": "onUnsocket?(other: Entity | null): void",
+       "doc": "A thing leaves a socket; on both entities."
+      },
+      {
+       "sig": "onValue?(by: Entity | null, value: number): void",
+       "doc": "This XRMechanism's value changed."
+      },
+      {
+       "sig": "onPress?(by: Entity | null, pressed: boolean): void",
+       "doc": "This XRMechanism button went down or came up."
+      },
+      {
+       "sig": "onTeleport?(by: null, point: [number, number, number]): void",
+       "doc": "This XRLocomotion player was teleported to point (its feet, world metres)."
+      },
+      {
        "sig": "onEvent?(name: string, data: any, source: Entity | null): void",
        "doc": "Any world.emit event."
       },
@@ -1143,8 +1175,16 @@
        "doc": "Shakes the motors of gamepad pad (0..3, the slot input.gamepad(i) reads): low is the heavy, low-frequency motor (the left one of an Xbox pad) and high the light, high-frequency one, each 0..1 (a value outside is clamped), for seconds above 0 and up to 10 (0.05 to 0.15 is a tap, 0.3 a hit, 1 an explosion). A new call on the same pad replaces the one playing; both strengths 0 is a stop. It ends by itself when the seconds run out, counted in the frames' own duration (not scaled by time.scale); to go on, ask again before. The engine also stops every pad when the game pauses itself (game.paused = true or time.scale 0, the editor's pause), loses the window focus, changes scene or quits, so a pad never keeps shaking: a rumble asked in the same frame that pauses never reaches the pad, one asked while the game stays paused plays, and one asked in a scene's onStart plays. The editor's Game view reads no physical pad, so nothing rumbles there; run the game on its own (factoria run, an export). A pad that is not connected or cannot rumble (input.gamepad(pad).canRumble) ignores it; on the web a browser may refuse it until the player clicked the page or pressed a key (a button of the pad may not count). Phones vibrate with input.vibrate(), a different motor. Throws for a pad outside 0..3, a strength or seconds that is not a number, and seconds outside 0..10; a headless run or test records the request (game.rumbles(), game.rumbleState(pad)). Example: input.rumble(0, 0.7, 0.3, 0.2) when the player is hit."
       },
       {
+       "sig": "rumble(hand: \"left\" | \"right\", amplitude: number, seconds: number, frequency?: number): void",
+       "doc": "Vibrates the headset's controller of one hand: amplitude 0..1 (a value outside is clamped, 0 stops it), for seconds above 0 and up to 10, at frequency Hz (0 or left out: the controller's own; most ignore it or round it). A new call on the same hand replaces the one playing. The engine stops it when the game pauses itself, changes scene or quits, and while the headset's session has no focus nothing vibrates. Without a headset, and with a tracked bare hand, it does nothing; a headless run or test records the request (game.haptics()). Example: input.rumble(\"right\", 0.6, 0.05) when the trigger clicks."
+      },
+      {
        "sig": "stopRumble(pad?: number): void",
-       "doc": "Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad. Does nothing for a pad that is not rumbling. A pad outside 0..3 throws."
+       "doc": "Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad and both hands. Does nothing for one that is not rumbling. A pad outside 0..3 throws."
+      },
+      {
+       "sig": "stopRumble(hand: \"left\" | \"right\"): void",
+       "doc": "Stops the vibration of the headset's controller of one hand now. Does nothing when it is not vibrating."
       },
       {
        "sig": "vibrate(seconds?: number): void",
@@ -3280,8 +3320,346 @@
     },
     {
      "kind": "interface",
+     "name": "XrRoomPiece",
+     "members": [
+      {
+       "sig": "readonly id: string",
+       "doc": "The same while the device follows the same thing."
+      },
+      {
+       "sig": "readonly label: \"unknown\" | \"floor\" | \"ceiling\" | \"wall\" | \"table\" | \"seat\" | \"bed\" | \"storage\" | \"door\" | \"window\" | \"screen\" | \"lamp\" | \"plant\" | \"art\" | \"mesh\"",
+       "doc": "What it is."
+      },
+      {
+       "sig": "readonly position: { x: number; y: number; z: number }",
+       "doc": "The middle of its surface in the world, metres."
+      },
+      {
+       "sig": "readonly rotation: { x: number; y: number; z: number }",
+       "doc": "Degrees. The piece's local +Y is the normal of its surface."
+      },
+      {
+       "sig": "readonly size: { x: number; y: number; z: number }",
+       "doc": "Metres: x width and z depth of the surface, y how far the thing goes below it (0: not known)."
+      },
+      {
+       "sig": "readonly entity: Entity | null",
+       "doc": "The entity RealRoom made for it, or null."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrAnchor",
+     "members": [
+      {
+       "sig": "readonly name: string",
+       "doc": "The name the game gave it."
+      },
+      {
+       "sig": "readonly state: \"pending\" | \"tracked\" | \"lost\" | \"notFound\" | \"failed\"",
+       "doc": "Where it stands: \"tracked\" the headset sees where it is, \"lost\" it does not for now (the pose stays the last one)."
+      },
+      {
+       "sig": "readonly position: { x: number; y: number; z: number }",
+       "doc": "In the world, metres."
+      },
+      {
+       "sig": "readonly rotation: { x: number; y: number; z: number }",
+       "doc": "In the world, degrees."
+      },
+      {
+       "sig": "readonly saved: boolean",
+       "doc": "The headset keeps it for later runs."
+      },
+      {
+       "sig": "readonly error: string | null",
+       "doc": "Why it failed, or null."
+      },
+      {
+       "sig": "readonly entity: Entity | null",
+       "doc": "The first entity whose RealAnchor names it, or null."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrAnchorsAPI",
+     "members": [
+      {
+       "sig": "create(name: string, pose: { position: Vec3Like; rotation?: Vec3Like }): void",
+       "doc": "Keeps a place of the real room under a name (1 to 64 bytes), given in the world; an anchor of that name moves there. anchorFound or anchorFailed follows, also when it was there already (with 64 anchors a new name fails). It takes factoria.json \"xr\": {\"anchors\": true} and a headset session (xr.simulate {} in a test). docs/XR_MIXED_REALITY.md, \"Anchors\". Example: game.xr.anchors.create(\"poster\", { position: [0, 1.5, -2] });"
+      },
+      {
+       "sig": "save(name: string): void",
+       "doc": "Keeps a tracked anchor for later runs: anchorSaved or anchorFailed follows."
+      },
+      {
+       "sig": "load(name: string): boolean",
+       "doc": "Asks for an anchor an earlier run saved; false when the save data holds none of that name. anchorFound or anchorNotFound follows."
+      },
+      {
+       "sig": "remove(name: string): void",
+       "doc": "The headset and the save data forget it: anchorRemoved follows, also when there is no anchor of that name here. With no headset session it throws and nothing is forgotten."
+      },
+      {
+       "sig": "get(name: string): XrAnchor | null",
+       "doc": "The anchor as this step knows it, or null."
+      },
+      {
+       "sig": "list(): XrAnchor[]",
+       "doc": "Every anchor of this session."
+      },
+      {
+       "sig": "saved(): string[]",
+       "doc": "The names the save data holds."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrPose",
+     "members": [
+      {
+       "sig": "readonly position: { x: number; y: number; z: number }",
+       "doc": "Where it is in the world, metres: the tracked place below the scene's XROrigin, as the last fixed step knows it."
+      },
+      {
+       "sig": "readonly rotation: { x: number; y: number; z: number }",
+       "doc": "How it is turned in the world, degrees, like Transform.rotation."
+      },
+      {
+       "sig": "readonly forward: { x: number; y: number; z: number }",
+       "doc": "The unit vector it points along (-Z of the pose): the ray of an aim or a gaze."
+      },
+      {
+       "sig": "readonly tracked: boolean",
+       "doc": "False while the headset is guessing (a hand behind the back): good to draw, not to judge a hit by."
+      },
+      {
+       "sig": "readonly velocity: { x: number; y: number; z: number }",
+       "doc": "Metres per second in the world (all 0 when the runtime does not say): what a thrown object gets."
+      },
+      {
+       "sig": "readonly angularVelocity: { x: number; y: number; z: number }",
+       "doc": "Degrees per second around the world's axes, like RigidBody3D.angularVelocity."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrHand",
+     "members": [
+      {
+       "sig": "readonly source: \"none\" | \"controller\" | \"hand\"",
+       "doc": "What gives this hand its controls now: a controller, the tracked bare hand, or nothing (no controller in it, asleep, or the session has no focus)."
+      },
+      {
+       "sig": "readonly grip: XrPose | null",
+       "doc": "Where the hand holds: the pose of an object in the fist. null while unknown."
+      },
+      {
+       "sig": "readonly aim: XrPose | null",
+       "doc": "Where the hand points: a ray from position along forward. null while unknown."
+      },
+      {
+       "sig": "readonly palm: XrPose | null",
+       "doc": "The palm: the tracked joint, or the grip with a controller."
+      },
+      {
+       "sig": "readonly poke: XrPose | null",
+       "doc": "The point that presses a button in the air: the tip of the index finger, or the aim with a controller."
+      },
+      {
+       "sig": "readonly trigger: number",
+       "doc": "0..1. A bare hand's pinch (unless factoria.json xr.handsAsControllers is false)."
+      },
+      {
+       "sig": "readonly gripValue: number",
+       "doc": "0..1, how hard the grip button or the bare hand's fist is closed."
+      },
+      {
+       "sig": "readonly stick: { x: number; y: number }",
+       "doc": "The thumbstick, -1..1, +y away from the player."
+      },
+      {
+       "sig": "readonly pad: { x: number; y: number }",
+       "doc": "The trackpad, -1..1, +y away from the player."
+      },
+      {
+       "sig": "readonly buttons: string[]",
+       "doc": "The buttons held or touched: \"primary\" (A or X), \"secondary\" (B or Y), \"menu\", \"stickClick\", \"triggerTouch\", \"stickTouch\", \"padClick\", \"padTouch\", \"primaryTouch\", \"secondaryTouch\", \"thumbrestTouch\". Actions bound to XR... names (input.pressed) are the usual way to read them."
+      },
+      {
+       "sig": "readonly pinch: { index: number; middle: number }",
+       "doc": "0..1, how near the thumb tip is to the index and middle tips of a bare hand; with a controller, index is the trigger."
+      },
+      {
+       "sig": "readonly grab: number",
+       "doc": "0..1, how closed a bare hand is; with a controller, the grip."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrComfort",
+     "members": [
+      {
+       "sig": "move: \"none\" | \"smooth\"",
+       "doc": "Stick movement (XRLocomotion.move)."
+      },
+      {
+       "sig": "direction: \"head\" | \"hand\"",
+       "doc": "What forward is for the stick."
+      },
+      {
+       "sig": "moveHand: \"left\" | \"right\"",
+       "doc": "The stick that moves."
+      },
+      {
+       "sig": "speed: number",
+       "doc": "Meters a second."
+      },
+      {
+       "sig": "teleport: boolean",
+       "doc": "Whether the stick teleports."
+      },
+      {
+       "sig": "teleportHand: \"left\" | \"right\"",
+       "doc": "The stick that teleports."
+      },
+      {
+       "sig": "turn: \"none\" | \"snap\" | \"smooth\"",
+       "doc": "How the stick turns."
+      },
+      {
+       "sig": "turnHand: \"left\" | \"right\"",
+       "doc": "The stick that turns."
+      },
+      {
+       "sig": "snapAngle: number",
+       "doc": "Degrees of one snap turn."
+      },
+      {
+       "sig": "turnSpeed: number",
+       "doc": "Degrees a second of smooth turning."
+      },
+      {
+       "sig": "wall: \"push\" | \"fade\"",
+       "doc": "What happens when the head leans into a wall."
+      },
+      {
+       "sig": "vignette: number",
+       "doc": "0 none .. 1: how much the view closes while moved."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrAPI",
+     "members": [
+      {
+       "sig": "readonly state: \"off\" | \"waiting\" | \"visible\" | \"focused\" | \"stopping\" | \"lost\" | \"error\"",
+       "doc": "The headset's session as this step knows it; \"off\" without a headset. game.on(\"xrState\") says when it changes."
+      },
+      {
+       "sig": "room(): XrRoomPiece[] | null",
+       "doc": "The pieces of the player's real room (floor, walls, a table) as this step knows them, or null when nothing is known of it (no headset, one that does not know the room, or the first frames: calling this, a room* listener or a RealRoom asks the headset, and the player, for it). Place things on them after game.on(\"roomAdded\") or at the start of a scene. docs/XR_MIXED_REALITY.md, \"The room\". Example: const table = game.xr.room()?.find((p) => p.label === \"table\");"
+      },
+      {
+       "sig": "readonly anchors: XrAnchorsAPI",
+       "doc": "Places of the real room the headset keeps track of, by name (docs/XR_MIXED_REALITY.md, \"Anchors\")."
+      },
+      {
+       "sig": "permission(feature: \"room\" | \"anchors\"): \"notAsked\" | \"asking\" | \"granted\" | \"refused\" | \"unavailable\"",
+       "doc": "What the player answered about the room or the anchors; \"notAsked\" until the game uses it. game.on(\"xrPermission\") says each change. docs/XR_MIXED_REALITY.md, \"Permissions\". Example: if (game.xr.permission(\"room\") === \"refused\") playWithoutTheRoom();"
+      },
+      {
+       "sig": "readonly head: XrPose | null",
+       "doc": "The player's head; null without a headset."
+      },
+      {
+       "sig": "readonly gaze: XrPose | null",
+       "doc": "Where the eyes look (factoria.json xr.eyeGaze, on a headset that follows them), from the eyes along forward; null otherwise. It is personal data: recordings do not keep it, so a game whose rules depend on it does not replay."
+      },
+      {
+       "sig": "readonly jointNames: string[]",
+       "doc": "The 26 joints of a hand: \"palm\", \"wrist\", \"thumbMetacarpal\" ... \"littleTip\"."
+      },
+      {
+       "sig": "hand(side: \"left\" | \"right\"): XrHand",
+       "doc": "One hand of this step, a fresh object. Example: const right = game.xr.hand(\"right\"); if (right.aim) world.raycast(right.aim.position, right.aim.forward, 5);"
+      },
+      {
+       "sig": "joint(side: \"left\" | \"right\", name: string): { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; radius: number } | null",
+       "doc": "One joint of a tracked bare hand, in the world; null with a controller or no hand."
+      },
+      {
+       "sig": "readonly player: Entity | null",
+       "doc": "The entity with XRLocomotion (the player's XROrigin), or null."
+      },
+      {
+       "sig": "grabber(side: \"left\" | \"right\"): Entity | null",
+       "doc": "The entity whose XRGrabber is that hand, or null."
+      },
+      {
+       "sig": "holding(side: \"left\" | \"right\"): Entity | null",
+       "doc": "What that hand holds (XRGrabber.held), or null. Example: const tool = game.xr.holding(\"right\");"
+      },
+      {
+       "sig": "grab(side: \"left\" | \"right\", entity: Entity | string): void",
+       "doc": "Puts an entity with XRGrabbable in that hand at the next step, from any distance."
+      },
+      {
+       "sig": "release(side: \"left\" | \"right\"): void",
+       "doc": "Makes that hand let go at the next step, with the velocity it has."
+      },
+      {
+       "sig": "teleport(position: Vec3Like, yaw?: number): void",
+       "doc": "Moves the player at the next step so that the feet are at `position`, facing `yaw` degrees if given, with the fade of XRLocomotion. Example: game.xr.teleport([4, 0, -2], 90);"
+      },
+      {
+       "sig": "turn(degrees: number): void",
+       "doc": "Turns the player about the head at the next step; positive is to the left."
+      },
+      {
+       "sig": "move(delta: Vec3Like): void",
+       "doc": "Moves the player by `delta` at the next step, stopped by walls when the player has a CharacterController."
+      },
+      {
+       "sig": "recenter(): void",
+       "doc": "At the next step turns and moves the origin so that the head is over it, facing its forward."
+      },
+      {
+       "sig": "calibrate(eyeHeight?: number): boolean",
+       "doc": "Sets XROrigin.heightOffset so that the eyes are now `eyeHeight` meters (1.6) above the origin: for seated play, or a height that reads wrong. False without a head pose."
+      },
+      {
+       "sig": "readonly comfort: XrComfort | null",
+       "doc": "The movement and comfort options in use, for an options menu; null without XRLocomotion."
+      },
+      {
+       "sig": "setComfort(options: Partial<XrComfort>): void",
+       "doc": "Applies options to the player and saves them in the player's storage. Example: game.xr.setComfort({ turn: \"smooth\", vignette: 0.3 });"
+      },
+      {
+       "sig": "restoreComfort(): boolean",
+       "doc": "Applies the options setComfort saved, e.g. in the onStart of a behaviour of the player; false when there are none."
+      },
+      {
+       "sig": "haptic(side: \"left\" | \"right\", amplitude: number, seconds: number, frequency?: number): void",
+       "doc": "input.rumble(side, amplitude, seconds, frequency): vibrates that hand's controller."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "GameAPI",
      "members": [
+      {
+       "sig": "readonly xr: XrAPI",
+       "doc": "The headset: its state, the head, the hands and the gaze, and the controllers' vibration (docs/XR.md, \"Controllers and hands\"). Simulation reads it from the step's input, so a replay says the same with no headset."
+      },
       {
        "sig": "quit(): void",
        "doc": "Ends the game: the analytics events that wait are sent first (up to 3 seconds for the request), then the window closes (desktop) or the activity finishes (Android: the system destroys it and the process ends). Does not raise game.on(\"quit\"). In a test it only sets game.quitRequested. Example: if (input.pressed(\"quit\")) game.quit();"
@@ -3329,6 +3707,26 @@
       {
        "sig": "on(event: \"gamepadConnected\" | \"gamepadDisconnected\", fn: (pad: { readonly slot: number; readonly id: string; readonly name: string; readonly type: GamepadType }) => void): () => void",
        "doc": "Listens for a pad being plugged in or out (or paired or lost over Bluetooth). fn gets { slot, id, name, type }: slot is the number input.gamepad(slot) answers for (0 to 3), id is the same for the same physical pad every time (the vendor and product ids, the name and, where the platform has one, a serial number, GUID or device path: use it to give a player their pad back), name is what the OS calls it and type is \"xbox\", \"playstation\", \"nintendo\", \"steamdeck\" or \"generic\". A pad that comes back takes the slot it had when that is free (Windows, macOS, iOS, Android and the web; on Linux the kernel's joystick number is the slot). What each platform can put in the id: Windows XInput has no ids, so an XInput pad is \"an Xbox pad in XInput slot N\" (its id ends with \"#xinputN\"), while the other Windows pads (HID) give the vendor and product, the name and the serial number when the pad has one (a Bluetooth pad's address); Linux adds the kernel's serial (uniq) when the pad has one; macOS and iOS (GameController) and the web (Gamepad.id, no serial: browsers hide it) give the name and, on the web, the vendor and product; Android adds the InputDevice descriptor. Two pads of one model without a serial share an id. Losing the window focus does not disconnect a pad that is still plugged in. Pads already plugged in when the first scene starts are not announced: read input.gamepad(i).connected and .id at the start. Listeners end with the scene, like world.on. Example: game.on(\"gamepadConnected\", (pad) => hud.toast(`${pad.name} is player ${pad.slot + 1}`));"
+      },
+      {
+       "sig": "on(event: \"xrState\", fn: (event: { readonly state: \"off\" | \"waiting\" | \"visible\" | \"focused\" | \"stopping\" | \"lost\" | \"error\"; readonly previous: string; readonly closed: boolean }) => void): () => void",
+       "doc": "Listens to the headset changing state (docs/XR.md): \"focused\" the game is on the display and has the input, \"visible\" it is on the display under a system menu, \"waiting\" the headset shows nothing of it (taken off, asleep), \"lost\" the runtime or the headset went away, \"off\" no session (closed is true when the player ended it from the headset's menu). With factoria.json \"xr\": {\"pauseUnfocused\": true} (the default) the game clock already stands still while the state is not \"focused\". Listeners end with the scene, like world.on. Example: game.on(\"xrState\", (e) => { if (e.state === \"off\" && e.closed) game.quit(); });"
+      },
+      {
+       "sig": "on(event: \"xrRecentred\", fn: () => void): () => void",
+       "doc": "Listens for the player recentring the headset (from its menu, or xr.recenter): what was in front of them is now what they look at, so re-place a menu panel that followed the old centre. Returns a function that stops listening. Example: game.on(\"xrRecentred\", () => placeMenu());"
+      },
+      {
+       "sig": "on(event: \"roomAdded\" | \"roomChanged\" | \"roomRemoved\", fn: (piece: { readonly id: string; readonly label: string; readonly entity: Entity | null }) => void): () => void",
+       "doc": "Listens for a piece of the player's real room being found, changing or going away. entity is the one RealRoom made for it (null without a RealRoom, and in roomRemoved). A scene that starts when the room is already known gets no roomAdded: read game.xr.room() too. Listeners end with the scene, like world.on. Example: game.on(\"roomAdded\", (piece) => { if (piece.label === \"table\" && piece.entity) spawnOn(piece.entity); });"
+      },
+      {
+       "sig": "on(event: \"anchorFound\" | \"anchorLost\" | \"anchorSaved\" | \"anchorNotFound\" | \"anchorFailed\" | \"anchorRemoved\", fn: (anchor: { readonly name: string; readonly entity: Entity | null; readonly error: string | null }) => void): () => void",
+       "doc": "Listens for what happens to an anchor of game.xr.anchors: found or seen again, lost, saved, not found when loading, failed (error says why) or removed. Listeners end with the scene, like world.on. Example: game.on(\"anchorFound\", (a) => game.xr.anchors.save(a.name));"
+      },
+      {
+       "sig": "on(event: \"xrPermission\", fn: (event: { readonly feature: \"room\" | \"anchors\"; readonly state: \"asking\" | \"granted\" | \"refused\" | \"unavailable\" }) => void): () => void",
+       "doc": "Listens for the player's answer about the room or the anchors (docs/XR_MIXED_REALITY.md, \"Permissions\"). Refused or unavailable, the feature is off and nothing else happens. Example: game.on(\"xrPermission\", (p) => { if (p.state === \"refused\") playWithoutTheRoom(); });"
       },
       {
        "sig": "on(event: \"restored\", fn: (event: { readonly step: number; readonly time: number; readonly name?: string }) => void): () => void",
@@ -6458,7 +6856,7 @@
        "doc": "Says something to every member."
       },
       {
-       "sig": "start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>",
+       "sig": "start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; grabReach?: number; rigMaxSpeed?: number; rigMaxReach?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>",
        "doc": "Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened."
       },
       {
@@ -6508,7 +6906,7 @@
        "doc": "Enters the first public lobby that fits, or makes one. Two who ask at once meet."
       },
       {
-       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: \"stop\" | \"continue\"; spectatorDelay?: number; dropSeconds?: number; migration?: \"off\" | \"known\" | \"full\" }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
+       "sig": "host(options?: { port?: number; address?: string; radius?: number; grabReach?: number; rigMaxSpeed?: number; rigMaxReach?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: \"stop\" | \"continue\"; spectatorDelay?: number; dropSeconds?: number; migration?: \"off\" | \"known\" | \"full\" }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
        "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode \"rollback\" or \"lockstep\" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, \"Games that run the same on every machine\"). migration (\"known\" or \"full\"; default network.migration of factoria.json) lets a player take this server's place when it leaves (netHost)."
       },
       {
@@ -8220,6 +8618,10 @@
       {
        "sig": "rumbles(): { pad: number; low: number; high: number; seconds: number }[]",
        "doc": "The requests input.rumble() and input.stopRumble() made since the test started, oldest first (cleared before each test, at most 256): pad, the strengths low and high already clamped to 0..1, and seconds (0 for a stop). They are recorded for any pad, connected or not; what a pad does is rumbleState(pad)."
+      },
+      {
+       "sig": "haptics(): { hand: \"left\" | \"right\"; amplitude: number; seconds: number; frequency: number }[]",
+       "doc": "The requests input.rumble(\"left\" | \"right\", ...) and input.stopRumble() made of the headset's controllers since the test started, oldest first (at most 256): the hand, the amplitude clamped to 0..1, seconds (0 for a stop) and the frequency (0: the controller's own)."
       },
       {
        "sig": "rumbleState(pad?: number): { low: number; high: number; seconds: number }",

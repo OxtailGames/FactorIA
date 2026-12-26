@@ -334,6 +334,9 @@ Image D3d12Device::make_image(const ImageDesc& desc) {
         error = "a depth image is a 2D, cube or array depth attachment (not storage, colour or 3D)";
     else if (u.depthStencilAttachment && !depth)
         error = std::string("a depth attachment needs a depth format, not ") + pixel_format_name(rec.format);
+    else if (u.shadingRate && (rec.format != PixelFormat::R8Ui || rec.type != ImageType::Tex2d || rec.mips != 1 ||
+                               rec.samples != 1 || attachment || u.storageImage))
+        error = "a shading rate image is a 2D R8Ui image of 1 mip level and 1 sample, not an attachment or storage";
     else if (u.storageImage && !caps_[std::size_t(rec.format)].write)
         error = std::string("pixel format ") + pixel_format_name(rec.format) +
                 " cannot be a storage image on this GPU (usage storageImage needs typed UAV stores) (hint: " +
@@ -416,6 +419,35 @@ void D3d12Device::upload_initial_image(const ImageRecord& rec, const ImageDesc& 
         p.upload_region(rec.tracked, rec.format, is3d, std::uint32_t(m), 0, count, 0, 0, w, h,
                         static_cast<const std::uint8_t*>(data.ptr), rowPitch, slicePitch);
     }
+}
+
+Image D3d12Device::import_image(const ImageImport& import) {
+    const std::string label = label_of(import.label);
+    if (const std::string why = import_problem(import, pixel_format_caps(import.format)); !why.empty()) {
+        report("gpu d3d12: import_image '" + label + "': " + why);
+        return {};
+    }
+    if (import.format == PixelFormat::Depth) {
+        report("gpu d3d12: import_image '" + label + "': a depth texture cannot be imported on this backend");
+        return {};
+    }
+    auto* const resource = reinterpret_cast<ID3D12Resource*>(static_cast<std::uintptr_t>(import.handle));
+    auto t = std::make_shared<TrackedResource>();
+    resource->AddRef();  // released with the record; the owner keeps its own reference
+    *t->resource.put() = resource;
+    const bool depth = pixel_format_caps(import.format).depth;
+    t->states.assign(1, StateBits(depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET));
+    t->label = "image '" + label + "'";
+    ImageRecord rec;
+    rec.tracked = std::move(t);
+    rec.type = ImageType::Tex2d;
+    rec.usage.colorAttachment = !depth;
+    rec.usage.depthStencilAttachment = depth;
+    rec.format = import.format;
+    rec.width = import.width;
+    rec.height = import.height;
+    rec.label = label;
+    return adopt_image(std::move(rec));
 }
 
 void D3d12Device::destroy_image(Image image) {

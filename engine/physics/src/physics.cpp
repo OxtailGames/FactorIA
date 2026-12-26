@@ -369,6 +369,10 @@ void Physics::set_wheels(std::span<const WheelConstraint> wheels) {
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) p3->set_wheels(wheels);
 }
+void Physics::set_ignored_pairs3d(std::vector<std::pair<Entity, Entity>> pairs) {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) p3->set_ignored_pairs(std::move(pairs));
+}
 const std::vector<WheelState>& Physics::wheel_states() const {
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) return p3->wheel_states();

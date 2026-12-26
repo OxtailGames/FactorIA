@@ -236,8 +236,28 @@ stop anyone downloading `game.pak` and the player from your host (they are publi
 `factoria.json` inside the pack: in an export without `--release`, or with `export.protect.sign` off, anyone can edit the pack to
 change or remove `export.web`, and a copy that edits the wasm or the page can skip the check. A `--release` export signs the pack,
 and an edited one is refused without the project's key, but the key is in the wasm the page loads
-(see "Protecting the game" above), so this is a deterrent, not DRM. `factoria validate` checks the three keys and
+(see "Protecting the game" above), so this is a deterrent, not DRM. `factoria validate` checks these keys and
 `save_export_settings` keeps them.
+
+### Headsets in the browser: `export.web.xr`
+
+A web export plays in a browser's headset (WebXR) with nothing more than the game's own `"xr": {"start": "auto"}`: the
+page shows an "Enter VR" button where the browser has a headset. [XR.md](../XR.md#on-the-web) (repository only, not in
+the binary) has what the player does and the optional `export.web.xr` (the button's words and colours, `"mode": "ar"`, `framebufferScale`, `foveation`).
+
+What the place that serves the page has to do:
+
+- serve it over `https`: a browser gives no headset to a page that is not a secure context (`http://localhost` counts
+  while you develop; a phone or a headset on your Wi-Fi reaching your computer over plain `http` does not);
+- where the game is in an iframe, the page around it gives the frame the permission:
+
+  ```html
+  <iframe src="https://games.example.com/play/" allow="xr-spatial-tracking; fullscreen"></iframe>
+  ```
+
+- send no `Permissions-Policy` header that turns `xr-spatial-tracking` off.
+
+The playable ad (platform `playable`) has no XR.
 
 ### One HTML file: `singleFile`
 

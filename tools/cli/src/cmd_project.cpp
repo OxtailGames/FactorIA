@@ -43,13 +43,14 @@ Command make_new_command() {
         "(types/factoria.d.ts) and a .mcp.json that connects\n"
         "Claude Code to 'factoria mcp'.";
     c.maxPositional = 1;
-    c.flags = {{"template", "NAME",
-                "Template: 2d-empty (default), 2d-platformer, 3d-empty, 3d-racing, retro-2d, retro-3d, diorama. "
-                "See 'factoria templates'."},
-               {"name", "NAME", "Display name (default: the folder name)."},
-               {"id", "ID", "Reverse-DNS id, e.g. com.example.mygame (default: com.example.<slug>)."},
-               {"force", "", "Allow a non-empty target folder (overwrites template files, keeps the rest)."},
-               {"json", "", "Print the created files as JSON."}};
+    c.flags = {
+        {"template", "NAME",
+         "Template: 2d-empty (default), 2d-platformer, 3d-empty, 3d-racing, retro-2d, retro-3d, diorama, xr-room. "
+         "See 'factoria templates'."},
+        {"name", "NAME", "Display name (default: the folder name)."},
+        {"id", "ID", "Reverse-DNS id, e.g. com.example.mygame (default: com.example.<slug>)."},
+        {"force", "", "Allow a non-empty target folder (overwrites template files, keeps the rest)."},
+        {"json", "", "Print the created files as JSON."}};
     c.examples = {"factoria new my-game", "factoria new platformer --template 2d-platformer --name \"Pixel Hop\"",
                   "factoria new space --template 3d-empty --id com.acme.space --json"};
     c.run = [](Context& ctx) {
@@ -289,7 +290,8 @@ Command make_export_command() {
     c.flags = {
         {"project", "DIR", "Project folder (alternative to the positional argument)."},
         {"platform", "P",
-         "linux, windows, macos, android, ios, web or playable (default: this machine). web writes <out>/<slug>-web/ "
+         "linux, windows, macos, android, ios, visionos, web or playable (default: this machine). web writes "
+         "<out>/<slug>-web/ "
          "(index.html, the web player, game.pak) and <out>/<slug>-web.zip, the file to upload to itch.io as an HTML5 "
          "game. playable writes a playable ad for an ad network to <out>/<slug>-playable/: one html page with the game "
          "and the ad wrapper (a zip for --network google or tiktok); see --network and "
@@ -304,6 +306,10 @@ Command make_export_command() {
          "appimage`). Windows: msix also writes <slug>-windows.msix, the Microsoft Store package (any host; identity "
          "in export.windows.msix of factoria.json); folder writes only the export folder. Default: "
          "export.windows.format, else folder."},
+        {"headset", "TARGET",
+         "Android: the headset the app is made for, none, quest, pico or androidxr: its manifest, processors, SDK "
+         "levels and shop checks (docs/EXPORTING.md, Android headsets). Default: export.android.headset of "
+         "factoria.json, else none (phones and tablets)."},
         {"release", "",
          "Release build. Android: the release APK/AAB, signed with export.android.signing (passwords from "
          "FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json); without a "
@@ -372,8 +378,8 @@ Command make_export_command() {
         {"no-install-button", "",
          "playable: no small Install button after the first touch (the end card keeps its own)."},
         {"engine-root", "DIR",
-         "Android/iOS: compile the engine from this source checkout (\"source\" mode; default: $FACTORIA_ENGINE_DIR, "
-         "else the prebuilt players, else the build-time source root)."},
+         "Android/iOS/visionOS: compile the engine from this source checkout (\"source\" mode; default: "
+         "$FACTORIA_ENGINE_DIR, else the prebuilt players (visionOS has none), else the build-time source root)."},
         {"mobile-dir", "DIR",
          "Android/iOS: the prebuilt players (\"prebuilt\" mode; default: the mobile/ folder next to factoria)."},
         {"player", "PATH",
@@ -396,8 +402,8 @@ Command make_export_command() {
         if (!platform.empty()) {
             std::string norm = normalize_export_platform(platform);
             if (norm.empty()) {
-                const std::vector<std::string> platforms = {"linux", "windows", "macos",   "android",
-                                                            "ios",   "web",     "playable"};
+                const std::vector<std::string> platforms = {"linux", "windows", "macos",    "android",
+                                                            "ios",   "web",     "playable", "visionos"};
                 throw UsageError("Unknown platform '" + platform + "'.", fa::did_you_mean(platform, platforms));
             }
             platform = norm;
@@ -414,6 +420,15 @@ Command make_export_command() {
             if (std::find(formats.begin(), formats.end(), f) == formats.end())
                 throw UsageError("Unknown format '" + eo.format + "'.", fa::did_you_mean(eo.format, formats));
             eo.format = f;
+        }
+        eo.headset = ctx.args.str("headset");
+        if (!eo.headset.empty()) {
+            std::string h;
+            for (char ch : eo.headset) h += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            const std::vector<std::string> headsets = {"none", "quest", "pico", "androidxr"};
+            if (std::find(headsets.begin(), headsets.end(), h) == headsets.end())
+                throw UsageError("Unknown headset '" + eo.headset + "'.", fa::did_you_mean(eo.headset, headsets));
+            eo.headset = h;
         }
         eo.outDir = ctx.args.has("out") ? absolute_path(ctx.args.str("out")) : "";
         eo.release = ctx.args.has("release");

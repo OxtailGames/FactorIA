@@ -124,6 +124,8 @@ SsaoApply ssao_apply_for_image(const SsaoSettings& s, const SsaoCamera& cam, boo
     const float cam4[4] = {cam.halfX, cam.halfY, cam.ortho ? 1.0f : 0.0f, gl ? 1.0f : 0.0f};
     std::copy(sizes, sizes + 4, a.sz);
     std::copy(cam4, cam4 + 4, a.cam);
+    a.lean[0] = cam.leanX;
+    a.lean[1] = cam.leanY;
     a.view = s.view;
     return a;
 }
@@ -134,6 +136,10 @@ SsaoCamera ssao_camera(const CameraGeometry& cam) {
     c.halfX = p00 > 1e-9f ? 1.0f / p00 : 1.0f;
     c.halfY = p11 > 1e-9f ? 1.0f / p11 : 1.0f;
     c.ortho = !cam.perspective;
+    if (cam.perspective) {
+        c.leanX = cam.proj.at(2, 0) * c.halfX;
+        c.leanY = cam.proj.at(2, 1) * c.halfY;
+    }
     return c;
 }
 
@@ -229,6 +235,8 @@ int Ssao::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
     {
         ssao_ssao_ao_params_t u{};
         std::copy(cam4, cam4 + 4, u.cam);
+        u.lean[0] = cam.leanX;
+        u.lean[1] = cam.leanY;
         u.p[0] = std::clamp(s.radius, kMinRadius, kMaxRadius);
         u.p[1] = float(q.slices);
         u.p[2] = float(q.steps);
@@ -252,6 +260,8 @@ int Ssao::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
         u.q[0] = float(scale);
         u.q[1] = kPlaneTolerance;
         std::copy(cam4, cam4 + 4, u.cam);
+        u.lean[0] = cam.leanX;
+        u.lean[1] = cam.leanY;
         const ResourceId from = pass == 0 ? a : b, to = pass == 0 ? b : a;
         const char* name = pass == 0 ? "ssao-blur-h" : "ssao-blur-v";
         add(name, {from, pre}, {to}, [=](const PassContext& c) {
@@ -275,6 +285,8 @@ int Ssao::add_passes(FrameGraph& graph, TransientTargets& targets, Gpu& gpu, con
         apply->scale = float(scale);
         std::copy(sizes, sizes + 4, apply->sz);
         std::copy(cam4, cam4 + 4, apply->cam);
+        apply->lean[0] = cam.leanX;
+        apply->lean[1] = cam.leanY;
         apply->view = s.view;
     }
     return declared;
@@ -301,6 +313,7 @@ void Ssao::draw_apply(gpu::CommandList& list, Gpu& gpu, const SsaoApply& apply, 
     u.a[2] = kPlaneTolerance;
     std::copy(apply.sz, apply.sz + 4, u.sz);
     std::copy(apply.cam, apply.cam + 4, u.cam);
+    std::copy(apply.lean, apply.lean + 4, u.lean);
     apply_uniforms(list, UB_ssao_ssao_apply_params, u);
     list.draw(0, 3, 1);
 }

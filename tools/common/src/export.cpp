@@ -144,7 +144,8 @@ std::string safe_version_name(const std::string& v) {
 Result<Image> load_platform_icon(const Project& p, const std::string& platform, std::vector<std::string>& warnings) {
     const std::string rel = p.settings.icon_for(platform);
     if (rel.empty()) return Image{};
-    const std::string pointer = rel == p.settings.icon ? "/icon" : "/export/" + platform + "/icon";
+    const std::string section = platform == "visionos" ? std::string("ios") : platform;  // it has no icon of its own
+    const std::string pointer = rel == p.settings.icon ? "/icon" : "/export/" + section + "/icon";
     std::vector<ExportSettingsIssue> issues;
     auto icon = load_icon_image(generic(p.dir), rel, pointer, &issues);
     if (!icon.ok()) return icon.error();
@@ -304,7 +305,7 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
         if (!j["id"].is_string()) return err(generic(file) + "#/id: expected a string");
         p.id = j["id"].get<std::string>();
     }
-    const bool mobile = platform == "android" || platform == "ios";
+    const bool mobile = platform == "android" || platform == "ios" || platform == "visionos";
     if (p.id.empty()) {
         if (mobile)
             return err(generic(file) + "#/id: missing (required for " + platform + " bundles)",
@@ -351,7 +352,9 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
         for (auto& e : j["platforms"])
             if (e.is_string()) p.platforms.push_back(e.get<std::string>());
         // "platforms" lists the stores and operating systems of a game; the web is a way to put it on a page, not a store.
-        if (platform != "web" && std::find(p.platforms.begin(), p.platforms.end(), platform) == p.platforms.end())
+        // visionOS is not one of its values: a game that lists "ios" is not told to add it.
+        if (platform != "web" && platform != "visionos" &&
+            std::find(p.platforms.begin(), p.platforms.end(), platform) == p.platforms.end())
             warnings.push_back("factoria.json \"platforms\" does not list '" + platform +
                                "'; exporting anyway (add it to silence this warning)");
     }
@@ -422,7 +425,7 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
         warnings.push_back("No icon is set for " + platform +
                            ", so the app gets the platform's default icon. Set \"icon\" in "
                            "factoria.json (a square PNG or JPG, 1024x1024 recommended), or \"export." +
-                           platform + ".icon\" for this platform only");
+                           (platform == "visionos" ? std::string("ios") : platform) + ".icon\" for this platform only");
     return p;
 }
 
@@ -962,15 +965,45 @@ bool ios_libs_present(const stdfs::path& libs) {
     return true;
 }
 
-Result<stdfs::path> engine_checkout(const std::string& root, const char* need, const std::string& requestedBy) {
+Result<stdfs::path> engine_checkout(const std::string& root, const char* need, const std::string& requestedBy,
+                                    bool prebuilt = true) {
     std::error_code ec;
     stdfs::path r = stdfs::weakly_canonical(root, ec);
     if (!stdfs::exists(r / "CMakeLists.txt", ec) || !stdfs::exists(r / need, ec))
         return err("export: engine checkout not found at '" + generic(r) + "' (missing " + need +
                        (requestedBy.empty() ? "" : "; requested with " + requestedBy) + ")",
-                   "point it at the FactorIA repository folder (the one with CMakeLists.txt and platforms/), or leave "
-                   "--engine-root and $FACTORIA_ENGINE_DIR unset to use the prebuilt players of the FactorIA download");
+                   std::string("point it at the FactorIA repository folder (the one with CMakeLists.txt and "
+                               "platforms/)") +
+                       (prebuilt ? ", or leave --engine-root and $FACTORIA_ENGINE_DIR unset to use the prebuilt "
+                                   "players of the FactorIA download"
+                                 : ": there are no prebuilt visionOS players, the engine is compiled from it"));
     return r;
+}
+
+// visionOS has no prebuilt players: the engine checkout that was asked for, else the one factoria was built from.
+Result<MobileSetup> resolve_visionos(const ExportOptions& o) {
+    constexpr const char* kNeed = "platforms/visionos/Info.plist.in";
+    std::string root = o.engineRoot, via = "--engine-root";
+    if (root.empty()) {
+        if (const char* env = std::getenv("FACTORIA_ENGINE_DIR"); env && *env) root = env, via = "$FACTORIA_ENGINE_DIR";
+    }
+    MobileSetup s;
+    if (!root.empty()) {
+        auto engine = engine_checkout(root, kNeed, via, false);
+        if (!engine.ok()) return engine.error();
+        s.engine = *engine;
+        return s;
+    }
+    const std::string builtFrom = o.buildSourceRoot.empty() ? std::string(FA_SOURCE_ROOT) : o.buildSourceRoot;
+    if (auto engine = engine_checkout(builtFrom, kNeed, {}); engine.ok()) {
+        s.engine = *engine;
+        return s;
+    }
+    return err(
+        "export: cannot export for visionos: there are no prebuilt visionOS players, the engine is compiled from "
+        "source, and no engine checkout was found (the one factoria was built from, '" +
+            builtFrom + "', has no " + kNeed + ")",
+        "set FACTORIA_ENGINE_DIR (or pass --engine-root) to a FactorIA source checkout");
 }
 
 // Picks the mode. In order:
@@ -980,6 +1013,7 @@ Result<stdfs::path> engine_checkout(const std::string& root, const char* need, c
 //   4. otherwise an error that says what to do.
 Result<MobileSetup> resolve_mobile(const ExportOptions& o, const std::string& platform) {
     const bool android = platform == "android";
+    if (platform == "visionos") return resolve_visionos(o);
     const char* need = android ? "platforms/android/settings.gradle" : "platforms/ios/Info.plist.in";
     const std::string sub = android ? "android" : "ios";
     const stdfs::path mobile = o.mobileDir.empty() ? executable_dir() / "mobile" : stdfs::path(o.mobileDir);
@@ -1043,7 +1077,7 @@ Result<MobileSetup> resolve_mobile(const ExportOptions& o, const std::string& pl
 stdfs::path notices_dir(const Project& p, const std::string& platform, const stdfs::path& outRoot) {
     if (platform == "macos") return outRoot / (fs_safe_name(p.name) + ".app") / "Contents" / "Resources";
     if (platform == "android") return outRoot / "app" / "src" / "main" / "assets";
-    if (platform == "ios") {
+    if (platform == "ios" || platform == "visionos") {
         // An iOS export with export.protect has game.pak and no game/ folder: the notices sit next to it.
         std::error_code ec;
         return stdfs::exists(os_path(outRoot / "game.pak"), ec) ? outRoot : outRoot / "game";
@@ -1171,7 +1205,7 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
     plan.platform = normalize_export_platform(requested.platform);
     if (plan.platform.empty())
         return err("export: unknown platform '" + requested.platform + "'",
-                   "use one of: linux, windows, macos, android, ios, web, playable");
+                   "use one of: linux, windows, macos, android, ios, visionos, web, playable");
     plan.playable = plan.platform == "playable";
     {
         auto target =
@@ -1212,8 +1246,14 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
     const stdfs::path outParent = options.outDir.empty() ? p.dir / "build" / "export" : stdfs::path(options.outDir);
     plan.outParent = stdfs::weakly_canonical(stdfs::absolute(outParent, ec), ec);
     const std::string slug = slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-');
-    plan.outRoot = plan.outParent / (slug + "-" + (plan.playable ? std::string("playable") : plan.platform) +
-                                     (options.server ? "-server" : ""));
+    std::string folder = plan.playable ? std::string("playable") : plan.platform;
+    // Each headset's app has a folder of its own: with one folder, an export would delete the app of the other.
+    if (folder == "android")
+        if (const std::string headset = export_detail::android_headset_of(options, p.settings.android);
+            std::find(android_headsets().begin(), android_headsets().end(), headset) != android_headsets().end())
+            folder += "-" + headset;
+    if (options.server) folder += "-server";
+    plan.outRoot = plan.outParent / (slug + "-" + folder);
     if (is_inside(p.dir, plan.outRoot) || plan.outRoot == p.dir)
         return err("export: output folder '" + generic(plan.outRoot) + "' would contain the project",
                    "choose another --out folder");
@@ -1254,7 +1294,7 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
         plan.appimage = std::move(image.value());
     }
 
-    if (plan.platform == "android" || plan.platform == "ios") {
+    if (plan.platform == "android" || plan.platform == "ios" || plan.platform == "visionos") {
         auto setup = resolve_mobile(options, plan.platform);
         if (!setup.ok()) return setup.error();
         plan.mobile = std::move(setup.value());
@@ -1418,6 +1458,7 @@ std::string normalize_export_platform(const std::string& name) {
     if (n == "linux") return "linux";
     if (n == "android") return "android";
     if (n == "ios" || n == "iphone") return "ios";
+    if (n == "visionos" || n == "xros" || n == "visionpro" || n == "vision-pro") return "visionos";
     if (n == "web" || n == "html5" || n == "browser" || n == "wasm") return "web";
     if (n == "playable" || n == "playable-ad" || n == "playable_ad" || n == "ad") return "playable";
     return {};
@@ -1531,6 +1572,7 @@ Json ExportReport::to_json() const {
     j["outputDir"] = outputDir;
     if (!mode.empty()) j["mode"] = mode;
     if (!format.empty()) j["format"] = format;
+    if (!headset.empty()) j["headset"] = headset;
     if (!artifact.empty()) j["artifact"] = artifact;
     if (!platform.empty()) j["platform"] = platform;
     if (playable.is_object() && !playable.empty()) j["playable"] = playable;
@@ -1627,6 +1669,7 @@ Json ExportPlan::to_json() const {
     if (!appId.empty()) j["appId"] = appId;
     if (!mode.empty()) j["mode"] = mode;
     if (!format.empty()) j["format"] = format;
+    if (!headset.empty()) j["headset"] = headset;
     if (!artifact.empty()) j["artifact"] = artifact;
     if (!toolchain.jdk.empty() || !toolchain.sdk.empty())
         j["toolchain"] = Json::object({{"jdk", toolchain.jdk},
@@ -1676,7 +1719,7 @@ static ExportPlan export_plan_of(const ExportOptions& requested, const Plan& pla
     out.platform = plan.playable ? "playable" : plan.platform;
     out.outputDir = generic(plan.outRoot);
     if (options.live) out.appId = plan.project.id;  // live is android and ios only
-    if (plan.platform == "android" || plan.platform == "ios")
+    if (plan.platform == "android" || plan.platform == "ios" || plan.platform == "visionos")
         out.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
     else if (plan.platform == "web") {
         out.mode = plan.web.from;
@@ -1697,6 +1740,7 @@ static ExportPlan export_plan_of(const ExportOptions& requested, const Plan& pla
     }
     if (plan.platform == "android") {
         out.format = plan.android.format;
+        out.headset = plan.android.headset;
         out.artifact = generic(plan.android.artifact);
         if (plan.android.format != "gradle") out.toolchain = plan.android.toolchain;
         out.toolchain.problems.clear();
@@ -1855,9 +1899,9 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     report_tool_only_calls(p, projectFiles, report);
     Result<void> r;
     bool keepOutput = false;  // a failed Gradle build leaves its project in place, so that it can be opened and fixed
-    if (platform == "android" || platform == "ios") {
+    if (platform == "android" || platform == "ios" || platform == "visionos") {
         // export.protect: an Android export packs the game into a protected game.pak and puts the keys in the player
-        // here; an iOS export does the same inside export_ios (its keys reach the app through its build).
+        // here; an iOS or visionOS export does the same inside its own function (its keys reach the app through its build).
         ExportProtection androidProtection;
         if (platform == "android") {
             auto prepared = prepare_protection(options, p, report);
@@ -1871,12 +1915,17 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
         // The models over the skin budgets of this phone, as project.validate lists them.
         std::vector<ValidationIssue> heavy;
         const std::string root = fs::path_to_utf8(p.dir);
-        assets_detail::check_skin_budgets(root, assets_detail::project_skin_budgets(root, {platform}), projectFiles,
-                                          heavy);
+        // A headset on visionOS is held to the phones' budgets: factoria.json has none of its own.
+        const std::string budgetPlatform = platform == "visionos" ? std::string("ios") : platform;
+        assets_detail::check_skin_budgets(root, assets_detail::project_skin_budgets(root, {budgetPlatform}),
+                                          projectFiles, heavy);
         for (const ValidationIssue& issue : heavy) report.warnings.push_back(issue.to_string());
-        r = platform == "android"
-                ? export_android(p, plan.mobile, plan.android, outRoot, files, androidProtection, report)
-                : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);
+        if (platform == "android")
+            r = export_android(p, plan.mobile, plan.android, outRoot, files, androidProtection, report);
+        else if (platform == "ios")
+            r = export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);
+        else
+            r = export_visionos(options, p, plan.mobile, outRoot, files, plan.icon, report);
     } else if (platform == "web") {
         r = export_web(options, p, plan.web, outRoot, files, report, plan.playable);
     } else {
@@ -2019,7 +2068,8 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "engine is compiled from a source checkout, chosen by $FACTORIA_ENGINE_DIR or when factoria runs "
         "from a development build); with no players and no checkout the error says what to do. A failed "
         "Gradle build is an error that quotes what went wrong and where the log is "
-        "(<out>/<slug>-android/build.log); the Gradle project stays on disk. linux with `format` "
+        "(<out>/<slug>-android/build.log, <slug>-android-<headset>/build.log for a headset); the Gradle project stays "
+        "on disk. linux with `format` "
         "\"appimage\" also builds the whole game as one <out>/<slug>-linux/<slug>-x86_64.AppImage (reported "
         "as `artifact`; needs Linux x86_64 or WSL and the tools of `setup.install` component appimage; the "
         "folder export stays). web: <slug>-web/ holds index.html (the loading page), factoria_player.js and "
@@ -2060,8 +2110,9 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
     info.inputSchema = Json::parse(R"({
       "type":"object",
       "properties":{
-        "platform":{"type":"string","description":"linux, windows, macos, android, ios, web or playable (aliases win, mac, osx, html5, playable-ad, ad also work). playable: a playable ad for an ad network: ONE html page (a zip with index.html for network google or tiktok) with the game inside and the ad wrapper around it (MRAID start and pause, the network's Install call, end card, Install button, hint hand; docs/exporting/EXPORTING_PLAYABLE.md); built like web with singleFile (a threaded player is refused, the size limit is singleFileMaxMb). Its options: network, storeUrl, iosUrl, androidUrl, endCard, maxSeconds, hintHand, hintPosition, installButton. web: a folder with index.html, the web player and game.pak, plus <slug>-web.zip next to it for itch.io. Default: the machine running factoria."},
+        "platform":{"type":"string","description":"linux, windows, macos, android, ios, visionos, web or playable (aliases win, mac, osx, html5, xros, visionpro, playable-ad, ad also work). visionos (Apple Vision Pro): the game plus build_visionos.sh, an Xcode project compiled from a FactorIA source checkout (there are no prebuilt players): an immersive space for a game with xr.start, a window otherwise; export.visionos.immersion, and export.ios for signing and the icon (docs/EXPORTING.md, Apple Vision Pro). playable: a playable ad for an ad network: ONE html page (a zip with index.html for network google or tiktok) with the game inside and the ad wrapper around it (MRAID start and pause, the network's Install call, end card, Install button, hint hand; docs/exporting/EXPORTING_PLAYABLE.md); built like web with singleFile (a threaded player is refused, the size limit is singleFileMaxMb). Its options: network, storeUrl, iosUrl, androidUrl, endCard, maxSeconds, hintHand, hintPosition, installButton. web: a folder with index.html, the web player and game.pak, plus <slug>-web.zip next to it for itch.io. Default: the machine running factoria."},
         "out":{"type":"string","x-fa-path":"write","description":"Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export."},
+        "headset":{"type":"string","enum":["none","quest","pico","androidxr"],"description":"Android: the headset the app is made for (export.android.headset when absent; none = phones and tablets): its manifest, processors, SDK levels and shop checks (docs/EXPORTING.md, Android headsets). Other platforms ignore it."},
         "format":{"type":"string","enum":["apk","aab","gradle","appimage","msix","folder"],"description":"Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it."},
         "release":{"type":"boolean","description":"Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script.","default":false},
         "server":{"type":"boolean","description":"linux, windows and macos only: export a dedicated server into <out>/<slug>-<platform>-server/, a plain folder whose player starts with no window, graphics or sound and hosts the game at once (factoria.json \"net\": {\"server\": {...}}; its command line takes --port, --address, --max-peers and --scene). A console program on Windows. Pictures and sounds become stand-ins of the same size and length, except the pictures a Terrain reads; the report's `server` {standIns, leftOut, keptForSimulation, savedBytes} lists them. Export the client separately, without it.","default":false},
@@ -2089,8 +2140,8 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         o.projectDir = projectDir;
         o.platform = tooling_detail::arg_string(args, "platform", false);
         if (!o.platform.empty() && normalize_export_platform(o.platform).empty()) {
-            const std::vector<std::string> platforms = {"linux", "windows", "macos",   "android",
-                                                        "ios",   "web",     "playable"};
+            const std::vector<std::string> platforms = {"linux", "windows", "macos",    "android",
+                                                        "ios",   "web",     "playable", "visionos"};
             throw CommandError("invalid_argument", "Unknown platform '" + o.platform + "'.",
                                did_you_mean(o.platform, platforms));
         }
@@ -2101,6 +2152,11 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
             if (!dir) throw CommandError("invalid_argument", dir.error().message, dir.error().hint);
             o.outDir = dir->string();
         }
+        o.headset = tooling_detail::arg_string(args, "headset", false);
+        if (!o.headset.empty() &&
+            std::find(android_headsets().begin(), android_headsets().end(), o.headset) == android_headsets().end())
+            throw CommandError("invalid_argument", "Unknown headset '" + o.headset + "'.",
+                               did_you_mean(o.headset, android_headsets()));
         o.format = tooling_detail::arg_string(args, "format", false);
         if (!o.format.empty() &&
             std::find(all_export_formats().begin(), all_export_formats().end(), o.format) == all_export_formats().end())

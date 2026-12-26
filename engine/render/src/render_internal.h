@@ -35,6 +35,7 @@
 #include "fa/scene/voxel_doc.h"
 #include "fa/scene/screen_fx.h"
 #include "fa/scene/world.h"
+#include "fa/scene/world_canvas.h"
 #include "gpu/device.h"
 #include "gpu_types.h"
 #include "postprocess_resolve.h"
@@ -1694,6 +1695,11 @@ public:
     // shows it (at most kMaxSpriteQuads: past that the sprite gets the quad of the whole texture and one warning). Never null.
     // Render thread only, like mesh().
     MeshAsset* sprite_quad(const TextureAsset* tex, const Rect& region, bool flipX, bool flipY, float cutoff);
+    // The rectangle of a WorldCanvas in the entity's local space (flat, or bent; with the back face of a doubleSided one,
+    // whose u is mirrored so that it reads), blended and with v = 0 at the top. The caller owns it and gives it back with
+    // release_canvas_mesh.
+    std::unique_ptr<MeshAsset> canvas_mesh(const WorldCanvas& canvas);
+    void release_canvas_mesh(MeshAsset& mesh) { destroy_mesh(mesh); }
     static constexpr std::size_t kMaxSpriteQuads = 4096;
     // The procedural meshes ("mesh:N" ids of MeshRenderer.mesh, fa/scene/mesh_store.h) are looked up in `store`, the store of the
     // world being drawn: call this before mesh() once per frame. It frees the GPU copy of every mesh that left the store (destroyed,
@@ -2306,7 +2312,11 @@ public:
     // scene_format(), the depth-stencil format and the game target's sample count. A change of scene_format() (the
     // RGBA16F fallback) or of the sample count only makes this return another key: the pipelines of the old one stay in
     // the cache until they go idle.
-    TargetFormat scene_target_format() const { return {scene_format(), kSceneDepthFormat, sampleCount_}; }
+    TargetFormat scene_target_format() const {
+        return {scene_format(), kSceneDepthFormat, sceneSamples_ > 0 ? sceneSamples_ : sampleCount_};
+    }
+    // The samples of the image the scene is drawn into now: the game target's, which two eyes with MSAA change.
+    void set_scene_samples(int samples) { sceneSamples_ = samples; }
     // The shadow map pass: an R32F colour attachment and a DEPTH one, never multisampled.
     static TargetFormat shadow_target_format() { return {gpu::PixelFormat::R32F, gpu::PixelFormat::Depth, 1}; }
 
@@ -2490,6 +2500,12 @@ public:
     // read back as the 8-bit picture the screen shows (Renderer::Impl::read_rgba8).
     gpu::Pipeline blit_keep_pipeline(const TargetFormat& format);
     gpu::Pipeline blit_keep_pipeline() { return blit_keep_pipeline(blit_keep_target_format()); }
+    // The depth of a headset's eyes (renderer_xr_layers.cpp): the prepass's view depth as window depth into an R32F
+    // image, and that image written as the depth of a depth-only pass. Their shaders are made on first use.
+    gpu::Pipeline xr_depth_convert_pipeline(const TargetFormat& format);
+    gpu::Pipeline xr_depth_write_pipeline();
+    // The screen UI panel's distance into the same R32F image, where the panel's flat picture covers.
+    gpu::Pipeline xr_depth_panel_pipeline(const TargetFormat& format);
     // The same copy, blended over the target as a premultiplied image (One, OneMinusSrcAlpha): the path tracer's picture over the raster's.
     gpu::Pipeline blit_keep_over_pipeline(const TargetFormat& format);
     static TargetFormat blit_keep_target_format() { return {gpu::PixelFormat::Rgba8, gpu::PixelFormat::None, 1}; }
@@ -2518,6 +2534,9 @@ public:
     // cache under their own format key; the ones for the new format are made on first use, and nothing is flushed.
     bool linear() const { return linear_; }
     bool set_linear(bool on);
+    // An eye that sees the real world (M124) keeps its coverage in the picture's alpha: while `on`, the chain skips the formats
+    // without one (R11G11B10). Returns true when scene_format() changed, like set_linear.
+    bool set_need_alpha(bool on);
     // Renderer::Impl::create_targets, when the GPU accepted a format but could not make the game target's images in it (GLES3/
     // WebGL2 with multisampling and no EXT_color_buffer_float, a framebuffer the driver finds incomplete): next_scene_format()
     // moves to the next format of the chain (false at its end) and scene_pick() / set_scene_pick() save and restore the position.
@@ -2667,7 +2686,7 @@ public:
     bool shadows_supported() const { return shadowsSupported_; }
 
     gpu::Shader quad_shader_{}, quadPlainShader_{}, mesh_shader_{}, sky_shader_{}, shadow_shader_{}, blit_shader_{},
-        blitKeepShader_{}, blitKeepOverShader_{};
+        blitKeepShader_{}, blitKeepOverShader_{}, xrDepthConvertShader_{}, xrDepthWriteShader_{}, xrDepthPanelShader_{};
     bool blitKeepOverFailed_ =
         false;  // the shader of blit_keep_over_pipeline could not be made: said once, not tried again
     gpu::Shader meshSkinShader_{}, shadowSkinShader_{};
@@ -2730,6 +2749,7 @@ private:
     void sweep_pipelines();
 
     int sampleCount_ = 1;
+    int sceneSamples_ = 0;  // set_scene_samples; 0 = sampleCount_
     bool zeroToOne_ = false, isGl_ = true, shadowsSupported_ = false;
     int postReadyCalls_ = 0;
     int bloomState_ = 0;                   // 0 = shaders not created yet, 1 = ready, -1 = creation failed
@@ -2762,6 +2782,7 @@ private:
     };
     SceneChain sceneChain_[2];  // [0] gamma, [1] linear
     bool linear_ = false, srgbTextures_ = false;
+    bool needAlpha_ = false;  // set_need_alpha
     void refresh_scene_format();
     gpu::Sampler samplers_[int(SamplerKind::Count)]{};
     gpu::Buffer quadIndices_{}, fsTriangle_{};
@@ -2949,6 +2970,14 @@ struct DebugDrawData {
 
 inline std::uint32_t pack_color(const Color& c) { return c.to_rgba8(); }
 
+// A picture a headset's runtime shows as a layer of its own over the eyes (xr_layers.h).
+struct XrQuad {
+    gpu::View texture;  // display values, premultiplied by alpha
+    int width = 0, height = 0;
+    Mat4 place;           // the picture's unit square, x and y in -1..1 with its front +Z, in the tracking space
+    float radius = 0.0f;  // > 0: bent round a cylinder of this radius (metres), where the runtime has cylinders
+};
+
 }  // namespace fa::render
 
 namespace fa {
@@ -2962,5 +2991,28 @@ struct RendererDeviceAccess {
     // with the default options (a Vulkan device with VulkanOptions::queues OtherFamilies, so MoltenVK has a compute queue
     // of its own). Kept until such an init takes it; null forgets it. Render thread.
     static void set_next_device(std::unique_ptr<gpu::Device> device);
+    // Two eyes, for xr_graphics.cpp (render thread). The pictures of the last frame drawn in two eyes: `serial` grows
+    // with each such frame (0: there is none), and the size is the one an image of an eye takes.
+    struct EyePictures {
+        std::uint64_t serial = 0;
+        int width = 0, height = 0;
+        std::vector<render::XrQuad> quads;  // the layers over them, the first one lowest
+        bool depth = false;                 // both eyes have their depth, between these planes in metres
+        float nearZ = 0, farZ = 0;
+    };
+    static EyePictures eye_pictures(const Renderer& renderer);
+    // Records in the frame's list a copy of eye `eye` (0 left, 1 right) over the whole of `image`, of an sRGB format,
+    // through its colour attachment view `dst`, and leaves it in the state a headset runtime takes it back in. False
+    // when there is no eye picture.
+    static bool copy_eye(Renderer& renderer, int eye, gpu::Image image, gpu::View dst, gpu::PixelFormat format,
+                         int width, int height);
+    // The same for the picture of a layer: premultiplied in linear light, as a compositor blends it.
+    static bool copy_layer(Renderer& renderer, const render::XrQuad& quad, gpu::Image image, gpu::View dst,
+                           gpu::PixelFormat format, int width, int height);
+    // The depth of eye `eye` into a runtime's depth image (32-bit float), of any size, through its depth attachment view
+    // `dst`; leaves it in the state a runtime takes a depth image back in. False when the frame kept no depth.
+    static bool copy_depth(Renderer& renderer, int eye, gpu::Image image, gpu::View dst, int width, int height);
+    // Submits what copy_eye, copy_layer and copy_depth recorded (as capture() does).
+    static void commit(Renderer& renderer);
 };
 }  // namespace fa

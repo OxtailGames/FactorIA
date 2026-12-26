@@ -10,6 +10,7 @@
 #include "fa/scene/lod.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <unordered_set>
 
@@ -25,6 +27,7 @@
 #include "fa/core/strings.h"
 #include "fa/core/load_trace.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/core/profiler.h"
 #include "fa/scene/text_fit.h"
@@ -40,6 +43,7 @@
 #include "baked_animation.h"
 #include "renderer_foliage.h"
 #include "renderer_clip.h"
+#include "renderer_canvas.h"
 #include "renderer_impostor.h"
 #include "renderer_crowd.h"
 #include "renderer_shells.h"
@@ -53,6 +57,7 @@
 #include "renderer_dof.h"
 #include "renderer_fog.h"
 #include "renderer_underwater.h"
+#include "renderer_see_through.h"
 #include "renderer_volumetric.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
@@ -92,6 +97,7 @@
 #include "shader_cache.h"
 #include "transient_targets.h"
 #include "shaders/blit.glsl.h"
+#include "shaders/xr_depth.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
 #include "shaders/quad.glsl.h"
@@ -191,6 +197,7 @@ struct Renderer::Impl {
     gpu::SwapchainDesc windowDesc;
     bool windowManaged = false;       // init made the device's own swapchain on a native window (D3D12, Vulkan)
     bool windowRemakeFailed = false;  // create_swapchain on the window's new surface failed (logged once per window)
+    bool windowHeld = false;          // set_window_held: present() shows nothing
     std::unique_ptr<Assets> assets;
     Compute* compute =
         nullptr;  // the renderer's Compute (set at init): the buffers a mesh material with "buffers" reads
@@ -1112,6 +1119,158 @@ struct Renderer::Impl {
     void release_view(ViewTarget& t);
     void release_unused_views();
 
+    // ---- Two eyes (renderer_stereo.cpp; docs/design/XR.md) ----
+    // What set_stereo asked for. While set, the images of the game target are one eye's size times the render scale;
+    // targetW / targetH stay the window's design size (queries, input and the screen-space items are the window's).
+    std::optional<render::StereoView> stereoView;
+    struct StereoFrame {
+        CameraInfo head;                 // as build_camera made it
+        CameraInfo cull;                 // one frustum that holds both eyes: the gather and the shadows use it
+        std::array<CameraInfo, 2> eyes;  // eyes[0] is also the camera whose bloom and colour filter the frame gets
+        // Both eyes in one pass (decided by the first eye's job): its main pass draws them side by side into stereoWide, and
+        // each eye's job takes its half from there before its own effects, which so never read across the middle.
+        bool onePass = false;
+    };
+    std::optional<StereoFrame> stereoFrame;  // this frame's, while it draws two eyes
+    std::array<Target, 2> eyeImage;          // what each eye shows, display values
+    Target stereoWide;  // one pass: the scene of both eyes side by side, as the game target but twice as wide
+    static constexpr int kStereoWideIdleFrames = 60;  // two-eye frames without one pass before stereoWide is freed
+    int stereoWideIdle = 0;
+    // This frame draws both eyes in one pass. A build without XR folds it to false and drops what only one pass reaches.
+    bool one_pass_frame() const { return player_features().has(Feature::XR) && stereoFrame && stereoFrame->onePass; }
+    bool warnedStereoPerEye = false;  // one note: a material that one pass draws once per eye
+    bool warnedStereoSamples = false, warnedStereoEffects = false;  // one note each about "xr": {"msaa"}
+    // The samples of the game target: the renderer's own, or the eyes' MSAA where the GPU can multisample the scene.
+    int game_samples();
+    void drop_depth_effects(PostStack& stack);
+    // Why the eyes of the first eye's job `ctx` cannot share a pass ("" = they can; then stereoWide is made).
+    std::string one_pass_block(const DrawContext& ctx, const World& world);
+    // The instance data of the job with every instance twice in a row, the eye the parity of the instance.
+    void upload_stereo_instances(DrawContext& ctx);
+    // The half of stereoWide that is eye `eye`'s, over the whole game target.
+    void split_eye(int eye);
+    Target mirrorImage;  // what the window shows in a stereo frame
+    // The layers of a headset (renderer_xr_layers.cpp): this frame's, and the picture of the screen-space items.
+    std::vector<render::XrQuad> xrQuads;
+    Target panelImage;
+    int panelFailedW = 0, panelFailedH = 0;  // the size that could not be made: not asked for again every frame
+    // The depth of each eye for a runtime (renderer_xr_layers.cpp): window depth, copied inside the frame's graph from
+    // the prepass of the eye's job, a transient the two eyes share.
+    std::array<Target, 2> eyeDepth;
+    int eyeDepthFailedW = 0, eyeDepthFailedH = 0;  // as panelFailedW
+    bool eyeDepthDrawn = false;                    // both hold the last stereo frame's
+    float eyeDepthNear = 0, eyeDepthFar = 0;       // the planes, in metres
+    std::string depthWhy;
+    ResourceId jobPrepass;  // the prepass image of the camera job planned last (invalid: it draws none)
+    // One full-screen pass of xr_depth.glsl reading `from` (fromW x fromH) into a picture of toW x toH.
+    void draw_depth_copy(const PassDesc& pass, gpu::Pipeline pipeline, gpu::View from, int fromW, int fromH, int toW,
+                         int toH, float nearP, float farP);
+    // Declares the pass that keeps the depth of eye `eye` from `prepass`; false when its image cannot be made.
+    bool plan_eye_depth(int eye, ResourceId prepass, float nearP, float farP);
+    Renderer::PanelDrawn panelDrawn = Renderer::PanelDrawn::None;
+    std::string panelWhy;
+    // A picture of display values premultiplied by alpha as a layer of this frame: `place` puts its unit square, x and y
+    // in -1..1 with its front +Z, in the world; radius > 0 bends it round a cylinder.
+    void add_quad_layer(gpu::View source, int width, int height, const Mat4& place, float radius = 0.0f);
+    // Leaves an image of a headset's runtime, just drawn into, in the state the runtime takes it back in.
+    void hand_to_runtime(gpu::Image image, gpu::NativeState state = gpu::NativeState::RenderTarget);
+    // Of the screen-space items made ready in `ctx`: whether there are any, why they need what is behind them (""
+    // = they can be drawn on their own), and the size they are laid out in.
+    struct HudFacts {
+        bool any = false;
+        std::string readsBehind;
+        int width = 1, height = 1;
+    };
+    HudFacts hud_facts(const DrawContext& ctx) const;
+    void hud_picture(DrawContext& ctx, const Target& into);  // the items alone, over transparent, filling `into`
+    // The screen-space items of `hud` as a layer on the panel. False: they stay in the eyes, panelWhy says why.
+    bool plan_panel_layer(DrawContext& hud, const HudFacts& facts, const std::vector<ResourceId>& reads);
+    // panelImage at the size the panel's flat picture has; false when it cannot be made.
+    bool make_panel_image(const HudFacts& facts);
+    // Declares the passes that add the panel the eyes show to their depth (eyeDepth): `toClip` takes the panel's
+    // picture, -1..1, into each eye's clip space.
+    void plan_panel_depth(DrawContext& hud, const HudFacts& facts, const std::array<Mat4, 2>& toClip,
+                          const std::vector<ResourceId>& reads);
+    bool eyesDrawn = false;        // eyeImage holds pictures
+    std::uint64_t eyesSerial = 0;  // grows with each frame drawn in two eyes (RendererDeviceAccess)
+    bool mirrorActive = false;     // the finished picture of the frame is mirrorImage
+    bool warnedStereoHead = false;
+    // Foveation (renderer_foveation.cpp): the rate images of eye 0, eye 1 and both eyes in one pass.
+    struct RateImage {
+        gpu::Image image;
+        gpu::View view;
+        int w = 0, h = 0;       // in texels
+        std::uint64_t key = 0;  // of what was last written into it
+    };
+    std::array<RateImage, 3> rateImages;
+    // The shading rate image of a pass of eye `eye` over an image of width x height (`shared`: of both eyes side by
+    // side), written through `cl` when it changed, so before that list's pass begins. None (id 0) when it is not foveated.
+    gpu::View foveation_view(gpu::CommandList& cl, int eye, bool shared, int width, int height);
+    void free_rate_images();
+    struct StereoExposure {  // the first eye's adapted exposure, used by both
+        AutoExposure* exposure = nullptr;
+        ResourceId ev;
+    };
+    StereoExposure stereoExposure;
+    ResourceId frameShown;          // build_graph, the last job: the resource that holds its finished picture
+    DrawContext* hudJob = nullptr;  // plan_job with JobPlan::hudOnly
+    bool stereo_prepare(World& world);
+    void plan_stereo(World& world, Frame& left, Frame& right, Frame* hudFrame, const std::vector<std::uint64_t>& shows);
+    bool make_stereo_images(int mirrorW, int mirrorH);
+    void free_stereo_images();
+    // `decode`: `dst` is an sRGB format, which encodes what it is given; `premultiplied` (with it): `src` holds display
+    // values premultiplied by its alpha, and `dst` gets them premultiplied in linear light.
+    void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label, bool decode = false,
+                   bool premultiplied = false);
+
+    // ---- Seeing the real world (renderer_see_through.cpp; design/XR.md, "Seeing through") ----
+    SeeThroughFx seeThroughFx;
+    bool see_through() const { return player_features().has(Feature::XR) && stereoView && stereoView->seeThrough.on; }
+    // How much of the room's light (SeeThrough::light) lights what eye `eye` draws; 0 for every other camera.
+    float room_light_weight(int eye) const {
+        if (eye < 0 || !see_through() || !stereoView->seeThrough.background) return 0.0f;
+        return std::clamp(stereoView->seeThrough.lightWeight, 0.0f, 1.0f);
+    }
+    // The room's light over the scene's: its ambient colour, and its main direction, colour and strength in the sun of
+    // `lights` (the shadow caster, else the brightest directional light, else one of its own). `shadowDir` follows the
+    // sun where it is the one that casts the shadows.
+    Color room_ambient(const Color& scene, float weight, bool linear) const;
+    void room_sun(std::vector<LightData>& lights, Vec3& shadowDir, float weight, bool linear) const;
+    // The RealSurfaces among `items`, drawn for `cam` into the pass that is open.
+    void see_through_surfaces(World& world, const std::vector<MeshItem>& items, const SeeThroughShadows& shadows,
+                              const TargetFormat& format, const CameraInfo& cam);
+    // Keeps the alpha of eye `eye`'s scene, which the effects after the main pass do not.
+    void see_through_cover(int eye);
+    // Real things nearer than what an eye drew hide it, where their depth is measured (SeeThrough::depth).
+    void see_through_unpack();  // a headset's own depth image into what see_through_depth reads; outside any pass
+    void see_through_depth(const TargetFormat& format, int eye, const CameraInfo& cam);
+    // The screen-space items of `ctx` over `into`, in a pass of their own: flat, or on the plane `panel` (clip space from
+    // the panel's own plane), which has no clip rectangles.
+    // `clear`: over a transparent picture instead of what `into` holds.
+    void hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label, bool clear = false);
+
+    // ---- WorldCanvas (renderer_canvas.cpp; docs/UI_WORLD.md) ----
+    // By world and entity: the world being drawn decides, and another one's (the editor's views) are kept for a while.
+    std::map<std::pair<const World*, std::uint64_t>, std::unique_ptr<CanvasImage>> canvases;
+    std::uint64_t canvasSerial = 0;
+    std::set<std::pair<const World*, std::uint64_t>> canvasBudgetWarned;  // the canvases already named
+    // This frame's canvases, with their images and meshes made and the mesh scene told what to draw.
+    std::vector<CanvasWork> prepare_canvases(World& world);
+    bool make_canvas_images(CanvasImage& ci, int w, int h);
+    // Declares the pass that draws `fr`, the gather of one canvas, into its image.
+    void plan_canvas(World& world, Frame& fr, CanvasImage& ci, const CameraInfo& post, std::vector<std::uint64_t> shows,
+                     int index);
+    void draw_canvas(DrawContext& ctx, CanvasImage& ci);
+    void canvas_blit(const Target& dst, gpu::View src, bool flip, float mode, const char* label);
+    // The WorldCanvas.onTop canvases `fr`'s camera sees, as quads drawn over its world.
+    void add_on_top_canvases(World& world, Frame& fr, const std::vector<CanvasWork>& work);
+    void release_canvas(CanvasImage& ci);
+    void release_canvases();
+    // The histories of a camera's job (TAA, motion, 2D GI, custom passes) are one per eye.
+    static std::uint64_t history_key(const Frame& fr, int eye) {
+        return fr.cam.entity.bits() | (eye == 1 ? std::uint64_t(1) << 63 : 0);
+    }
+
     // ---- Camera.renderTarget (docs/RENDERING.md, "Render targets") ----
     struct TargetCam {
         Entity entity;
@@ -1170,6 +1329,7 @@ struct Renderer::Impl {
     // The picture of the render resolution (what the upscale stage reads), else the image of the output size the stage made.
     const Target& scene_target() const { return filterActive ? filterTarget : hudActive ? hudTarget : gameTarget; }
     const Target& final_target() const {
+        if (mirrorActive) return mirrorImage;
         return screenActive ? screenTarget : outFilterActive ? outFilterTarget : outActive ? outTarget : scene_target();
     }
     int final_w() const { return final_target().w > 0 ? final_target().w : physW; }  // the size of the finished picture
@@ -1203,7 +1363,7 @@ struct Renderer::Impl {
     void destroy_light_resources();
     // `view` (a CameraView's rectangle in design pixels) makes the camera fill an image of that size instead of its viewport.
     CameraInfo build_camera(World& world, Entity entity, const Vec2* viewSize = nullptr, bool renderTarget = false,
-                            bool blended = true);
+                            bool blended = true, const Mat4* place = nullptr);
     std::vector<CameraInfo> collect_cameras(World& world, bool blended = true);
     void refresh_logic_cameras(World& world);
     Vec2 logic_camera_xy() const;  // the first camera's real position: lastCams, or logicCams while a camera is blended
@@ -1234,6 +1394,9 @@ struct Renderer::Impl {
         bool customPost = false;
         const Target* target = nullptr;
         CustomHistoryFrame history;
+        int eye = -1;  // 0 (left) or 1 (right): this camera job draws one eye of a stereo frame
+        bool hudOnly =
+            false;  // no passes: only the screen-space items are made ready (the panel and the mirror of a stereo frame)
         // A face of a realtime GI capture (renderer_gi.cpp): the job also draws the depth prepass of its camera twice (the front faces, the back
         // faces) and the "gi-distance" pass turns both into the distance picture `gi->distIndex` of the probe system. `gi->drawn` tells
         // whether it did (a face with no opaque mesh has no picture: every ray of it is maxDistance long).
@@ -1347,6 +1510,7 @@ struct Renderer::Impl {
     struct JobEnv {
         int targetW = 0, targetH = 0, physW = 0, physH = 0;
         gpu::View colorAtt{}, resolveAtt{}, depthAtt{};
+        int samples = 1;  // of those attachments
     };
     JobEnv job_env() const;
     void set_job_env(const JobEnv& env);

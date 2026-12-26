@@ -14,6 +14,8 @@
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/weather.h"
 #include "fa/scene/world_snapshot.h"
+#include "fa/scene/xr_interaction.h"
+#include "fa/scene/xr_origin.h"
 #include "snapshot_structs.h"
 
 namespace fa {
@@ -95,6 +97,10 @@ ComponentStates register_states() {
         .member<&EntityInfo::prefab>("prefab")
         .member<&EntityInfo::fromPrefab>("fromPrefab");
     Registration<SpriteAnimator>(s, "SpriteAnimator").member<&SpriteAnimator::eventStep>("eventStep");
+    Registration<XRSocket>(s, "XRSocket")
+        .member<&XRSocket::away>("away")
+        .member<&XRSocket::wasAt>("wasAt")
+        .member<&XRSocket::went>("went");
     Registration<Networked>(s, "Networked").member<&Networked::netId>("netId").member<&Networked::remote>("remote");
     Registration<SpriteSkin>(s, "SpriteSkin").member<&SpriteSkin::warned>("warned");
     Registration<IK2D>(s, "IK2D")
@@ -102,6 +108,19 @@ ComponentStates register_states() {
         .member<&IK2D::groundHit>("groundHit")
         .member<&IK2D::warnedGround>("warnedGround")
         .member<&IK2D::groundMisses>("groundMisses");
+    // What the capsule hand's mesh was built from: it stays with the mesh, which no snapshot holds.
+    Registration<XRHand>(s, "XRHand")
+        .keep<&XRHand::laid>("laid")
+        .keep<&XRHand::meshVersion>("meshVersion")
+        .keep<&XRHand::checkedBones>("checkedBones")
+        .member<&XRHand::warned>("warned")
+        .member<&XRHand::placed>("placed")
+        .member<&XRHand::hiddenByXr>("hiddenByXr")
+        .member<&XRHand::madeRenderer>("madeRenderer")
+        .member<&XRHand::ownMesh>("ownMesh");
+    Registration<XRTracked>(s, "XRTracked")
+        .member<&XRTracked::placed>("placed")
+        .member<&XRTracked::hiddenByXr>("hiddenByXr");
     Registration<Text>(s, "Text")
         .member<&Text::revealSeen>("revealSeen")
         .member<&Text::revealAnnounced>("revealAnnounced")

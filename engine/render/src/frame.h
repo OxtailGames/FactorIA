@@ -51,6 +51,9 @@ struct Frame {
     // whole screen after every camera (Sprite/Shape2D/Text/ParticleEmitter with space "screen", UI, debug text). A game with
     // one camera and the whole screen as its viewport gathers both in one frame.
     bool wantWorld = true, wantScreen = true;
+    // The WorldCanvas this frame draws (renderer_canvas.cpp): its screen-space items are those under that entity, laid out
+    // in the canvas's pixels (targetW x targetH). kNullEntity: the screen, which draws nothing that is under a canvas.
+    Entity canvas{};
     // A reflection probe's capture face (Renderer::Impl::probe_face_frame): its meshes reflect the sky only, never another probe
     // (no bounce: a capture would depend on the order the probes were captured in).
     bool noProbes = false;
@@ -227,9 +230,14 @@ void gather_2d(World& world, Frame& f);
 void assign_shadow_rows(World& world, Frame& f);
 // Panel, Button, Toggle, Slider, TextField and ScrollList (ui2d.cpp): screen space, after gather_2d.
 void gather_ui(World& world, Frame& f);
+// The widgets under f.canvas (not those under a canvas nested in it). No tooltip: that is the screen's.
+void gather_ui_canvas(World& world, Frame& f);
 // The scissor rectangle of a screen-space item of entity `e`: the ScrollLists around it (`clip` stays empty, w = 0,
 // when there are none). False when they clip it away entirely, so there is nothing to draw.
 bool screen_clip(const World& world, Entity e, const Frame& f, Rect& clip);
+// True when the screen-space visual `e` is not on the surface `f` draws: it is under a canvas and `f` draws the screen or
+// another canvas, or `f` draws a canvas and `e` is not under it.
+bool other_surface(const World& world, Entity e, const Frame& f);
 
 // The renderer's text layout as a TextExtent for fit_text (text_fit.h): size of text at a final font size `px`, so a fit
 // decided here is the one `Renderer::measure_text(Text)` and `ui.overflowed` decide.

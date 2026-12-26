@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <map>
 #include <sstream>
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -29,6 +30,7 @@
 #include "fa/platform/accessibility.h"
 #include "fa/platform/input.h"
 #include "fa/scene/components.h"
+#include "fa/scene/real_world.h"
 #include "fa/script/bytecode.h"
 #include "fa/script/module_path.h"
 #include "fa/script/script_budget.h"
@@ -1905,6 +1907,87 @@ void ScriptSystem::dispatch_gamepads() {
     dispatch_events();
 }
 
+void ScriptSystem::dispatch_xr() {
+    Impl& I = *impl_;
+    if (!I.host) return;
+    const std::vector<XrEvent> events = I.host->input().take_xr_events();
+    if (!I.initialized || events.empty()) return;
+    for (const XrEvent& e : events) {
+        Json data = Json::object();
+        const char* name = e.permission ? "app.xrPermission" : e.recentred ? "app.xrRecentred" : "app.xrState";
+        if (e.permission)
+            data = Json::object(
+                {{"feature", std::string(xr::to_string(e.need))}, {"state", std::string(xr::to_string(e.access))}});
+        else if (!e.recentred)
+            data = Json::object({{"state", std::string(xr::to_string(e.state))},
+                                 {"previous", std::string(xr::to_string(e.previous))},
+                                 {"closed", e.closedByRuntime}});
+        I.host->world().events().game.push_back(GameEvent{name, std::move(data), kNullEntity});
+    }
+    dispatch_events();
+}
+
+void ScriptSystem::dispatch_anchors() {
+    Impl& I = *impl_;
+    if (!I.host) return;
+    const std::vector<anchors::Change> changes = I.host->input().take_anchor_events();
+    if (!I.initialized || changes.empty()) return;
+    const World& world = I.host->world();
+    Json saved = Json::array();
+    for (const anchors::Change& c : changes) {
+        const char* name = "app.anchorFound";
+        switch (c.kind) {
+            case anchors::Change::Kind::Found: break;
+            case anchors::Change::Kind::Lost: name = "app.anchorLost"; break;
+            case anchors::Change::Kind::Saved:
+                name = "app.anchorSaved";
+                saved.push_back({{"name", c.name}, {"id", c.saved}});
+                break;
+            case anchors::Change::Kind::NotFound: name = "app.anchorNotFound"; break;
+            case anchors::Change::Kind::Failed: name = "app.anchorFailed"; break;
+            case anchors::Change::Kind::Removed: name = "app.anchorRemoved"; break;
+        }
+        Json data = {{"name", c.name}, {"error", c.error.empty() ? Json() : Json(c.error)}};
+        for (Entity e : world.entities_with<RealAnchor>())
+            if (!world.pending_destroy(e) && world.get<RealAnchor>(e)->anchor == c.name) {
+                data["entity"] = world.id_of(e);
+                break;
+            }
+        if (!data.contains("entity")) data["entity"] = Json();
+        I.host->world().events().game.push_back(GameEvent{name, std::move(data), kNullEntity});
+    }
+    if (saved.empty()) return;
+    JSValue list = I.from_json(saved);
+    I.call_hook("saving anchors", "anchorsStore", {list});
+    JS_FreeValue(I.ctx, list);
+}
+
+void ScriptSystem::dispatch_room() {
+    Impl& I = *impl_;
+    if (!I.host) return;
+    const std::vector<real_room::Change> changes = I.host->input().take_room_events();
+    if (!I.initialized || changes.empty()) return;
+    const World& world = I.host->world();
+    std::map<std::string, std::string> entities;  // piece id -> entity id
+    for (Entity e : world.entities_with<RealPiece>())
+        if (world.info(e).streamedProxy && !world.pending_destroy(e))
+            entities.emplace(world.get<RealPiece>(e)->piece, world.id_of(e));
+    for (const real_room::Change& c : changes) {
+        const auto it = entities.find(c.id);
+        Json data = {
+            {"id", c.id},
+            {"label", std::string(real_room::to_string(c.label))},
+            {"entity", it != entities.end() && c.kind != real_room::Change::Kind::Removed ? Json(it->second) : Json()}};
+        const char* name = c.kind == real_room::Change::Kind::Added     ? "app.roomAdded"
+                           : c.kind == real_room::Change::Kind::Changed ? "app.roomChanged"
+                                                                        : "app.roomRemoved";
+        I.host->world().events().game.push_back(GameEvent{name, std::move(data), kNullEntity});
+    }
+    dispatch_events();
+}
+
+void ScriptSystem::set_xr_hold(bool held) { impl_->xrHold = held; }
+
 void ScriptSystem::update(float dt) {
     if (!impl_->initialized) return;
     const Impl::FrameScope frameScope(*impl_);
@@ -2133,9 +2216,11 @@ std::string ScriptSystem::typescript_declarations(const SinceFn& since) const {
 }
 std::vector<std::string> ScriptSystem::script_api_keys() const { return impl_->script_api_keys(); }
 
-double ScriptSystem::time_scale() const { return impl_->timeScale * impl_->host->world().feel().hit_stop_factor(); }
+double ScriptSystem::time_scale() const {
+    return impl_->xrHold ? 0.0 : impl_->timeScale * impl_->host->world().feel().hit_stop_factor();
+}
 
-double ScriptSystem::user_time_scale() const { return impl_->timeScale; }
+double ScriptSystem::user_time_scale() const { return impl_->xrHold ? 0.0 : impl_->timeScale; }
 double ScriptSystem::take_time_scale() {
     impl_->end_suspend_pause();
     return std::exchange(impl_->timeScale, 1.0);

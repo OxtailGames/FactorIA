@@ -152,7 +152,7 @@ element, with no copy to the CPU. Declare `buffers` in the mesh material exactly
 here; `readWrite` is refused at `/buffers/<name>/access`), and read `<name>.data[i].<field>` in `vertex()`, in a helper and in
 `surface()` (a `mode: "full"` shader reads it in `@vertex` and `@fragment`). `vertex()` gets the instance number as
 `fa_instance_index` (an `int`, 0 to `instances` - 1; in a mesh material without buffers it is only the position of the entity in
-its automatic batch, which is no stable id) and moves each instance itself; `v.world_pos` starts as the mesh vertex
+its automatic batch, which is no stable id; `gl_InstanceIndex` counts two per object in a headset's one pass) and moves each instance itself; `v.world_pos` starts as the mesh vertex
 placed by the entity's Transform, which is the base all instances share.
 
 On the entity: `MeshRenderer.instances` = N (0 is a normal draw of one mesh; vertex() still runs once, with index 0), and

@@ -37,6 +37,8 @@ struct FeatureEnv {
     bool r11g11b10 = false;     // RG11B10F renders and filters
     bool sampledDepth = false;  // a depth buffer can be sampled as a texture by a later pass
     bool compute = false;       // storage buffers and compute shaders
+    bool clipDistance = false;  // the vertex stage can clip: the two eyes of a headset in one pass (singlePassStereo)
+    bool shadingRateImage = false;  // a pass can be shaded at a rate read from an image (xrFoveation)
     bool float32 = false;  // R32F and RGBA32F render and can be sampled (the shadow atlas of M73.2 is an R32F target)
     // hdrOutput: whether the window can show HDR now (the display the window is on offers an encoding the renderer writes), and
     // why not. Renderer::supports fills both with set_hdr_env() from the display of the last frame; a FeatureEnv made by hand

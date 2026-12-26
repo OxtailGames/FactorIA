@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"{{MANIFEST_ATTRS}}>
 
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <!-- input.vibrate(): Android Vibrator. A normal permission, granted at install, no prompt. -->
@@ -9,7 +9,7 @@
     <queries>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
-        </intent>
+        </intent>{{HEADSET_QUERIES}}
     </queries>
     <!-- hasCode: the engine's one Java class (factoria.engine.Ime: the input method connection that lets a keyboard compose
          into a TextField) and any Java / Kotlin code or .aar / .jar files of a native plugin (docs/MOBILE.md). -->
@@ -19,7 +19,7 @@
         android:hasCode="true"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="false"
-        android:supportsRtl="true">
+        android:supportsRtl="true">{{HEADSET_APPLICATION}}
 
         <!-- sokol_app implements ANativeActivity_onCreate in libfactoria_player.so (the GL player) and in
              libfactoria_player_vulkan.so (the Vulkan player, the launcher of an export with export.android.vulkanPlayer;
@@ -41,11 +41,11 @@
             android:configChanges="mcc|mnc|locale|layoutDirection|fontScale|fontWeightAdjustment|colorMode|orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|smallestScreenSize|uiMode|density"
             android:stateNotNeeded="true"
             android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"{{ACTIVITY_ATTRS}}>
             <meta-data android:name="android.app.lib_name" android:value="{{LAUNCHER_LIB}}" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />{{LAUNCH_CATEGORIES}}
             </intent-filter>
         </activity>{{GL_ACTIVITY}}
     </application>
