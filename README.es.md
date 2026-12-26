@@ -1,4 +1,4 @@
-<!-- follows README.md sha256:60651e4891fe11bf -->
+<!-- follows README.md sha256:55c36d35e868a55d -->
 # FactorIA
 
 [English](README.md) | **Español**
