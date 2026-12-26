@@ -96,6 +96,7 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     TextFieldResult out;
     const std::string id = ui.child_id(key);
     const std::string textId = id + "/box/text";
+    if (ui.edit_retarget(id)) widget::forget_text_field(ui, id);  // nothing typed for another object goes to this one
     const Response response = ui.response(id);
     const Response clear = props.search ? ui.response(id + "/box/clear") : Response{};
     widget::note_response(out, response);
@@ -105,7 +106,6 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     text_edit::Options options;
     options.maxLength = std::int32_t(std::min(props.maxLength ? props.maxLength : kMaxFieldText, kMaxTextBytes / 8));
     ui.set_secret(id, props.password);
-    if (ui.edit_retarget(id)) widget::forget_text_field(ui, id);  // nothing typed for another object goes to this one
     FieldState& state = ui.state<FieldState>(id);
     TextHistory& history = ui.state_while_declared<TextHistory>(id);  // the undo steps go when the field does
     text_edit::State& edit = state.edit;
