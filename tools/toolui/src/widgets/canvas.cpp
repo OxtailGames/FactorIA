@@ -116,27 +116,28 @@ public:
         const CanvasModel* model = current();
         if (!model) return;
         out.reserve(out.size() + index->count);
-        for (std::uint32_t i = 0; i < index->count; ++i) out.push_back(made(*model, i));
+        for (std::uint32_t i = 0; i < index->count; ++i) {
+            out.push_back(made(*model, i));
+            const std::size_t parts = std::min<std::size_t>(model->part_count(i), 4096);
+            const std::string owner = out.back().id;
+            for (std::size_t k = 0; k < parts; ++k) out.push_back(made_part(*model, owner, i, k));
+        }
     }
     std::optional<NodeItem> item(std::string_view id) const override {
         const CanvasModel* model = current();
         if (!model || id.size() <= node.size() + 1 || !id.starts_with(node) || id[node.size()] != '/')
             return std::nullopt;
         const std::string_view rest = id.substr(node.size() + 1);
-        std::string key;
-        for (std::size_t k = 0; k < rest.size(); ++k) {
-            if (rest.substr(k, 3) == "%2F")
-                key += '/', k += 2;
-            else if (rest.substr(k, 3) == "%25")
-                key += '%', k += 2;
-            else if (rest[k] == '/')
-                return std::nullopt;
-            else
-                key += rest[k];
-        }
-        const std::optional<std::uint32_t> i = index->find(key);
+        const std::size_t slash = rest.find('/');
+        const std::optional<std::uint32_t> i = index->find(unescaped(rest.substr(0, slash)));
         if (!i) return std::nullopt;
-        return made(*model, *i);
+        if (slash == std::string_view::npos) return made(*model, *i);
+        const std::string part = unescaped(rest.substr(slash + 1));
+        const std::size_t parts = std::min<std::size_t>(model->part_count(*i), 4096);
+        for (std::size_t k = 0; k < parts; ++k)
+            if (model->part(*i, k).key == part)
+                return made_part(*model, node + "/" + std::string(rest.substr(0, slash)), *i, k);
+        return std::nullopt;
     }
     std::string at(Vec2 point) const override {
         const CanvasModel* model = current();
@@ -147,6 +148,29 @@ public:
     }
 
 private:
+    static std::string unescaped(std::string_view text) {
+        std::string out;
+        for (std::size_t k = 0; k < text.size(); ++k) {
+            if (text.substr(k, 3) == "%2F")
+                out += '/', k += 2;
+            else if (text.substr(k, 3) == "%25")
+                out += '%', k += 2;
+            else
+                out += text[k];
+        }
+        return out;
+    }
+    NodeItem made_part(const CanvasModel& model, const std::string& owner, std::uint32_t i, std::size_t k) const {
+        const CanvasPart part = model.part(i, k);
+        NodeItem out;
+        out.id = owner + "/" + menus::escaped_key(part.key);
+        out.name = part.name;
+        out.role = part.role;
+        out.rect = transform.to_px(canvas_clean(part.rect));
+        out.rect.x += origin.x;
+        out.rect.y += origin.y;
+        return out;
+    }
     const CanvasModel* current() const {
         return index && index->model && index->fits(index->model) ? index->model : nullptr;
     }
@@ -162,7 +186,7 @@ private:
     }
 };
 
-enum class Gesture : std::uint8_t { None, Move, Box };
+enum class Gesture : std::uint8_t { None, Move, Box, Tool };
 
 struct State {
     CanvasView view;
@@ -309,6 +333,11 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             state.pressAt = in->at;
             state.narrow.clear();
             const Vec2 at = in->at * scale;
+            if (props.tool && props.enabled && props.tool->press(t.to_canvas(at), in->modifiers, in->presses)) {
+                state.gesture = Gesture::Tool;
+                refresh();
+                continue;
+            }
             const auto hit = item_at(index(), *model, t, at, scale, state.scratch);
             const bool mod = (in->modifiers & primary) != 0, shift = (in->modifiers & mods::kShift) != 0;
             if (!hit) {
@@ -335,6 +364,10 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
             continue;
         }
         if (in->kind != FieldInput::Kind::Key) continue;
+        if (props.tool && props.enabled && props.tool->key(*in)) {
+            refresh();
+            continue;
+        }
         const bool mod = (in->modifiers & primary) != 0, shift = (in->modifiers & mods::kShift) != 0;
         const bool alt = (in->modifiers & mods::kAlt) != 0;
         const bool arrow =
@@ -425,7 +458,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
 
     // ---- The drag -------------------------------------------------------------------------------------------------
     const bool own = !response.panDrag;
-    if (own && response.dragStarted && model && !response.dragCancelled) {
+    if (own && response.dragStarted && model && !response.dragCancelled && state.gesture != Gesture::Tool) {
         state.narrow.clear();
         const Vec2 at = state.pressAt * scale;
         const auto hit = item_at(index(), *model, t, at, scale, state.scratch);
@@ -467,7 +500,17 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
     const bool going = own && (response.dragging || response.dragStarted || over);
     const Vec2 dragged = (state.pressAt + response.dragTotal) * scale;
 
-    if (state.gesture == Gesture::Move) {
+    if (state.gesture == Gesture::Tool && props.tool) {
+        const bool cancelled = response.dragCancelled;
+        // Over: the drag ended, or it was never one and the button is up.
+        const bool ended =
+            !cancelled && (response.dragEnded || (!response.pressed && !response.dragging && !response.dragStarted));
+        const Vec2 at =
+            response.dragging || response.dragStarted || response.dragEnded ? dragged : state.pressAt * scale;
+        props.tool->drag(t.to_canvas(at), ended, cancelled);
+        if (ended || cancelled) state.gesture = Gesture::None;
+        refresh();
+    } else if (state.gesture == Gesture::Move) {
         if (going && !response.dragCancelled) {
             const CanvasPoint now = t.to_canvas(dragged);
             double dx = now.x - state.grab.x, dy = now.y - state.grab.y;
@@ -512,9 +555,11 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         if (going && !response.dragCancelled) {
             state.boxTo = t.to_canvas(dragged);
             state.scratch.clear();
-            index().boxes.query(CanvasRect::between(state.boxFrom, state.boxTo), state.scratch);
+            const CanvasRect area = CanvasRect::between(state.boxFrom, state.boxTo);
+            index().boxes.query(area, state.scratch);
             std::set<std::string, std::less<>> keys = state.before;
             for (const std::uint32_t i : state.scratch) {
+                if (model && !model->boxed(i, area)) continue;
                 const std::string& k = index().keys[i];
                 if (!state.toggles)
                     keys.insert(k);
@@ -551,7 +596,7 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         }
     }
 
-    const bool dragging = state.gesture != Gesture::None;
+    const bool dragging = state.gesture != Gesture::None && state.gesture != Gesture::Tool;
     std::optional<std::uint32_t> hot;
     if (response.hovered && !dragging && !ui.space_held() && model)
         hot = item_at(index(), *model, t, pointerPx, scale, state.scratch);
@@ -643,7 +688,13 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
         desc.look.wrap = true;
         desc.look.align = render::UiTextAlign::Center;
     }
-    result.node = ui.leaf(key, desc);
+    if (props.content) {
+        result.node = ui.open(key, desc);
+        props.content(ui, t);
+        ui.close();
+    } else {
+        result.node = ui.leaf(key, desc);
+    }
     widget::note_response(result, response);
     result.viewChanged = view.x != was.x || view.y != was.y || view.zoomX != was.zoomX || view.zoomY != was.zoomY;
     if (scale > 0.0f) result.size = size * (1.0f / scale);

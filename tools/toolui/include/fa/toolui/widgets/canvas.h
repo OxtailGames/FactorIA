@@ -180,6 +180,12 @@ struct CanvasItemState {
 
 // The items of a canvas, in the order they are painted: the last one is on top. Keys are the model's own and not empty;
 // two items never share one.
+struct CanvasPart {
+    std::string key, name;  // the key is the item's own, not one of the canvas
+    CanvasRect rect;
+    Role role = Role::Button;
+};
+
 class CanvasModel : public ModelLife {
 public:
     virtual ~CanvasModel() = default;
@@ -193,6 +199,11 @@ public:
     // Never drawn or hit smaller than this, in logical units: a handle that keeps its size at every zoom. 0: none.
     virtual float min_size(std::size_t) const { return 0.0f; }
     virtual bool movable(std::size_t) const { return true; }
+    // Whether a selection box over `area` takes it. As shipped: they overlap.
+    virtual bool boxed(std::size_t i, const CanvasRect& area) const;
+    // Named places inside an item (the sockets of a graph node): the registry lists them under it.
+    virtual std::size_t part_count(std::size_t) const { return 0; }
+    virtual CanvasPart part(std::size_t, std::size_t) const { return {}; }
     // Whether the pointer at `at` is on the item; `tolerance` is a few pixels in canvas units, for thin shapes (a curve).
     // Asked of those whose rect is near. As shipped: inside the rect. An item with a min_size is hit inside that square.
     virtual bool hit(std::size_t i, CanvasPoint at, double tolerance) const;
@@ -228,6 +239,18 @@ private:
 // The most items a canvas shows; the ones past it are left out and it says so in Ui::errors().
 inline constexpr std::size_t kMaxCanvasItems = 100000;
 
+// What a widget written on the canvas does with the pointer and the keyboard before the canvas does anything.
+class CanvasTool {
+public:
+    virtual ~CanvasTool() = default;
+    // A press of the main button at `at`. True: it is the tool's, and selects, moves and boxes nothing.
+    virtual bool press(CanvasPoint at, std::uint8_t modifiers, int presses) = 0;
+    // While a press it took goes on, and once when it is over (`ended`, or `cancelled` with nothing done).
+    virtual void drag(CanvasPoint at, bool ended, bool cancelled) = 0;
+    // A key; true: it is the tool's.
+    virtual bool key(const FieldInput&) { return false; }
+};
+
 struct CanvasViewProps {
     Text name;  // what it is, for the registry and for tools
     const CanvasModel* model = nullptr;
@@ -248,6 +271,9 @@ struct CanvasViewProps {
     // they draw changed; 0: it may at every build, and the picture is made again at every build.
     std::function<void(CanvasPainter&)> underlay, overlay;
     std::uint64_t drawRevision = 0;
+    CanvasTool* tool = nullptr;
+    // Widgets on the canvas: declared inside its node, each in a node with NodeDesc::placed.
+    std::function<void(Ui&, const CanvasTransform&)> content;
     // Whether what is dragged from elsewhere can be dropped at a canvas point, and why not.
     std::function<DropVerdict(const DragData& data, CanvasPoint at)> accept;
     Text placeholder;  // shown while there are no items

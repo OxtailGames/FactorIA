@@ -547,6 +547,11 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         move_hot(id);
     }
     const float scale = scale_;
+    // Logical units of a node are of its own size (NodeDesc::placed).
+    const auto logical_of = [this](std::string_view key) {
+        const auto found = retained_.find(key);
+        return 1.0f / (found == retained_.end() ? scale_ : scale_ * found->second.lastZoom);
+    };
 
     if (event.type == EventType::PointerDown) {
         io.blinkFrom = io.now;
@@ -647,7 +652,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             press.kind = FieldInput::Kind::Press;
             press.modifiers = event.modifiers;
             press.presses = io.pressCount;
-            press.at = (p - Vec2{r.x, r.y}) * (1.0f / scale);
+            press.at = (p - Vec2{r.x, r.y}) * logical_of(id);
             std::vector<FieldInput>& into = io.pending[id].input;
             if (into.size() < kMaxFieldInputs) into.push_back(std::move(press));
         }
@@ -705,15 +710,15 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         }
         if (io.dragging) {
             Response& r = io.pending[io.capture];
-            r.dragDelta = r.dragDelta + (p - io.lastAt) * (1.0f / scale);
-            r.dragTotal = (p - io.pressAt) * (1.0f / scale);
+            r.dragDelta = r.dragDelta + (p - io.lastAt) * logical_of(io.capture);
+            r.dragTotal = (p - io.pressAt) * logical_of(io.capture);
             r.held = event.modifiers;
             r.panDrag = io.panDrag;
             io.again = true;
         }
         if (io.panning) {
             if (const Node* area = find(io.panArea)) {
-                Vec2 by = (io.lastAt - p) * (1.0f / scale);
+                Vec2 by = (io.lastAt - p) * logical_of(io.panArea);
                 scroll_by(NodeIndex(area - nodes_.data()), by);
             }
         }
@@ -741,8 +746,8 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         const Node* n = io.capture.empty() ? nullptr : find(io.capture);
         if (io.dragging) {
             Response& r = io.pending[io.capture];
-            r.dragDelta = r.dragDelta + (p - io.lastAt) * (1.0f / scale);
-            r.dragTotal = (p - io.pressAt) * (1.0f / scale);
+            r.dragDelta = r.dragDelta + (p - io.lastAt) * logical_of(io.capture);
+            r.dragTotal = (p - io.pressAt) * logical_of(io.capture);
         } else if (!io.panning && !io.panDrag && n && n->enabled && !io.captureContext && id == io.capture) {
             if (io.button == PointerButton::Primary && n->input.click) {
                 ++io.pending[io.capture].clicks;
@@ -773,9 +778,10 @@ bool Ui::press_bar(NodeIndex hit, Vec2 p) {
     InputState& io = *io_;
     for (NodeIndex i = hit; i != kNoNode; i = nodes_[i].overlay ? kNoNode : nodes_[i].parent) {
         for (const bool vertical : {true, false}) {
-            const Rect track = scroll_track(nodes_[i], theme_, scale_, vertical);
+            const float scale = scale_ * nodes_[i].zoom;
+            const Rect track = scroll_track(nodes_[i], theme_, scale, vertical);
             if (p.x < track.x || p.y < track.y || p.x >= track.x + track.w || p.y >= track.y + track.h) continue;
-            const Rect thumb = scroll_thumb(nodes_[i], theme_, scale_, vertical);
+            const Rect thumb = scroll_thumb(nodes_[i], theme_, scale, vertical);
             const float at = vertical ? p.y : p.x;
             const float start = vertical ? thumb.y : thumb.x;
             const float length = vertical ? thumb.h : thumb.w;
@@ -797,13 +803,14 @@ void Ui::drag_bar(Vec2 p) {
     if (!n) return;
     const NodeIndex area = NodeIndex(n - nodes_.data());
     const bool vertical = io.barVertical;
-    const Rect thumb = scroll_thumb(*n, theme_, scale_, vertical);
+    const float scale = scale_ * n->zoom;
+    const Rect thumb = scroll_thumb(*n, theme_, scale, vertical);
     const float length = vertical ? n->rect.h : n->rect.w;
     const float content = vertical ? n->contentSize.y : n->contentSize.x;
     const float room = length - (vertical ? thumb.h : thumb.w);
     if (room <= 0.0f || content <= length) return;
     const float start = (vertical ? p.y - n->rect.y : p.x - n->rect.x) - io.barGrab;
-    const float to = std::clamp(start / room, 0.0f, 1.0f) * (content - length) / scale_;
+    const float to = std::clamp(start / room, 0.0f, 1.0f) * (content - length) / scale;
     Entry& entry = *entries_[area];
     float& offset = vertical ? entry.scroll.y : entry.scroll.x;
     if (offset == to) return;
@@ -816,7 +823,7 @@ bool Ui::scroll_by(NodeIndex area, Vec2& logical) {
     Entry& entry = *entries_[area];
     bool moved = false;
     const auto axis = [&](float& offset, float& by, float content, float size) {
-        const float most = std::max(0.0f, content - size) / scale_;
+        const float most = std::max(0.0f, content - size) / (scale_ * n.zoom);
         const float at = std::clamp(offset, 0.0f, most);
         if (!((by > 0.0f && at < most) || (by < 0.0f && at > 0.0f))) return;
         offset = std::clamp(at + by, 0.0f, most);
@@ -919,13 +926,14 @@ bool Ui::scroll_into_view(std::string_view id, NodeIndex* clippedBy) {
                 by = start - areaStart;
             else if (start + length > areaStart + areaLength)
                 by = std::min(start + length - (areaStart + areaLength), start - areaStart);
-            const float most = std::max(0.0f, content - areaLength) / scale_;
+            const float scale = scale_ * area.zoom;
+            const float most = std::max(0.0f, content - areaLength) / scale;
             const float at = std::clamp(offset, 0.0f, most);
-            const float to = std::clamp(at + by / scale_, 0.0f, most);
+            const float to = std::clamp(at + by / scale, 0.0f, most);
             if (to == at) return;
             offset = to;
-            start -= (to - at) * scale_;
-            seenStart -= (to - at) * scale_;
+            start -= (to - at) * scale;
+            seenStart -= (to - at) * scale;
             io_->again = true;
         };
         axis(entry.scroll.x, r.x, seen.x, r.w, area.rect.x, area.rect.w, area.contentSize.x);
@@ -1331,11 +1339,13 @@ Response Ui::response(std::string_view id) const {
     out.focused = key == focus_ || (shown & preview::kFocused) != 0;
     out.hoveredFor = out.hovered ? io.now - io.hotSince : 0.0;
     out.dragging = io.captured && io.dragging && io.capture == key;
-    if (out.dragging) out.dragTotal = (io.pointer - io.pressAt) * (1.0f / scale_);
+    const auto entry = retained_.find(id);
+    const float scale = entry == retained_.end() ? scale_ : scale_ * entry->second.lastZoom;
+    if (out.dragging) out.dragTotal = (io.pointer - io.pressAt) * (1.0f / scale);
     if (out.dragging) out.panDrag = io.panDrag;
     if (io.pointerKnown) {
         const Rect r = last_rect(id);
-        out.pointer = (io.pointer - Vec2{r.x, r.y}) * (1.0f / scale_);
+        out.pointer = (io.pointer - Vec2{r.x, r.y}) * (1.0f / scale);
     }
     return out;
 }

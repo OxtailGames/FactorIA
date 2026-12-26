@@ -101,6 +101,13 @@ struct UiError {
 };
 
 // What a node is declared with.
+// A node of its own place and size of things: not in the flow of its parent, at `at` pixels from its parent's top left, as
+// large as it asks to be, with every size in it (and in what it holds, overlays apart) times `zoom`. What a canvas holds.
+struct Placed {
+    Vec2 at;
+    float zoom = 1.0f;
+};
+
 struct NodeDesc {
     std::string_view kind = "box";
     Role role = Role::None;
@@ -122,6 +129,7 @@ struct NodeDesc {
     bool fromData = false;  // what happens to it also comes out as Ui::take_events() (build_from_data sets it)
     // What it draws by itself, over its shape. end() asks for one more build when the node got another size than it.
     std::shared_ptr<const Canvas> canvas;
+    std::optional<Placed> placed;
 };
 
 // A node of the last build, in the order of the declarations (a parent before its children).
@@ -157,6 +165,8 @@ struct Node {
     std::shared_ptr<const render::UiTextLayout> textLayout;  // the text at the width it got
     float textShift = 0.0f;                                  // pixels a text with a caret is moved left to show it
     std::shared_ptr<const Canvas> canvas;                    // NodeDesc::canvas
+    std::optional<Vec2> placedAt;                            // NodeDesc::placed
+    float zoom = 1.0f;                                       // what its sizes are multiplied by, on top of the scale
 
     NodeIndex parent = kNoNode, firstChild = kNoNode, nextSibling = kNoNode;
     int depth = 0;
@@ -279,7 +289,8 @@ public:
     const std::string& window() const { return window_; }
     const Strings& strings() const { return strings_; }
     const Theme& theme() const { return theme_; }  // of the build
-    float scale() const { return scale_; }
+    // Pixels per logical unit: of the window, and in a build, inside a placed node, times its zoom.
+    float scale() const { return stack_.empty() ? scale_ : scale_ * nodes_[stack_.back().node].zoom; }
     std::uint64_t builds() const { return build_; }
     bool building() const { return building_; }
 
@@ -482,6 +493,7 @@ private:
         bool keep = false;
         bool fromData = false, foreign = false, secret = false;
         Rect lastRect;
+        float lastZoom = 1.0f;   // Node::zoom
         Vec2 scroll;             // logical
         float textShift = 0.0f;  // of a text with a caret, pixels
         PlacedText placed;

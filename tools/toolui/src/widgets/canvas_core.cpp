@@ -348,6 +348,8 @@ void CanvasPainter::grid(bool vertical, bool horizontal, double unit) {
 
 bool CanvasModel::hit(std::size_t i, CanvasPoint at, double) const { return canvas_clean(rect(i)).contains(at); }
 
+bool CanvasModel::boxed(std::size_t i, const CanvasRect& area) const { return canvas_clean(rect(i)).overlaps(area); }
+
 void CanvasModel::draw(std::size_t i, CanvasPainter& painter, const CanvasItemState& state) const {
     const CanvasTransform& t = painter.transform();
     Rect r = t.to_px(canvas_clean(rect(i)));

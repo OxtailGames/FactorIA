@@ -504,6 +504,7 @@ void paint(const Ui& ui, DrawList& list, IconAtlas& icons, render::UiGlyphAtlas&
         while (!scrolling.empty() && (next == kNoNode || !inside(next, scrolling.back()))) {
             const Node& area = nodes[scrolling.back()];
             list.set_layer(area.layer == 0 ? Layer::Content : Layer::Overlay);
+            painter.scale = ui.scale() * area.zoom;
             painter.scroll_bars(area);
             scrolling.pop_back();
         }
@@ -513,6 +514,7 @@ void paint(const Ui& ui, DrawList& list, IconAtlas& icons, render::UiGlyphAtlas&
         close(index);
         if (painter.hidden(node)) continue;
         list.set_layer(node.layer == 0 ? Layer::Content : Layer::Overlay);
+        painter.scale = ui.scale() * node.zoom;
         painter.node(node);
         if (node.layout.scroll != ScrollAxis::None) scrolling.push_back(index);
     }

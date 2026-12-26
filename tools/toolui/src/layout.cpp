@@ -58,7 +58,7 @@ bool scrolls_down(const Node& n) { return n.layout.scroll == ScrollAxis::Y || n.
 
 bool scrolls_sideways(const Node& n) { return n.layout.scroll == ScrollAxis::X || n.layout.scroll == ScrollAxis::Both; }
 
-bool in_flow(const Node& n) { return n.shown && !n.overlay; }
+bool in_flow(const Node& n) { return n.shown && !n.overlay && !n.placedAt; }
 
 int weight_of(float factor) {
     if (!std::isfinite(factor) || factor <= 0.0f) return 0;
@@ -122,10 +122,13 @@ struct Pass {
     const render::UiFont& font;
     LayoutScratch& scratch;
 
-    int step(const std::optional<Space>& space) const { return space ? px(theme.space(*space), scale) : 0; }
-    int pad_x(const Node& n) const { return step(n.layout.paddingX); }
-    int pad_y(const Node& n) const { return step(n.layout.paddingY); }
-    int gap(const Node& n) const { return step(n.layout.gap); }
+    float scale_of(const Node& n) const { return scale * n.zoom; }
+    int step(const Node& n, const std::optional<Space>& space) const {
+        return space ? px(theme.space(*space), scale_of(n)) : 0;
+    }
+    int pad_x(const Node& n) const { return step(n, n.layout.paddingX); }
+    int pad_y(const Node& n) const { return step(n, n.layout.paddingY); }
+    int gap(const Node& n) const { return step(n, n.layout.gap); }
 
     Align align_of(const Node& parent, const Node& child) const {
         const Align own = child.layout.alignSelf != Align::Auto ? child.layout.alignSelf : parent.layout.align;
@@ -148,7 +151,7 @@ struct Pass {
     render::UiTextStyle text_style(const Node& n) const {
         render::UiTextStyle style;
         style.font = font;
-        style.size = theme.font(n.look.font) * scale;
+        style.size = theme.font(n.look.font) * scale_of(n);
         style.bold = n.look.bold;
         style.tabularFigures = n.look.tabular;
         return style;
@@ -219,7 +222,7 @@ struct Pass {
             const auto one = lay_text(n, 0, false);
             width = ceil_px(one->width());
             height = ceil_px(one->height());
-            const long long em = static_cast<long long>(std::ceil(theme.font(n.look.font) * scale));
+            const long long em = static_cast<long long>(std::ceil(theme.font(n.look.font) * scale_of(n)));
             minWidth = n.look.wrap                                 ? std::min(width, 4 * em)
                        : n.look.elide != render::UiTextElide::None ? std::min(width, 2 * em)
                                                                    : width;
@@ -246,9 +249,9 @@ struct Pass {
         // smaller than what it holds.
         const auto resolve = [&](float asked, float least, float most, bool scrolls, int content, int contentMin,
                                  int& pref, int& min, int& explicitMin, int& max) {
-            const int fixed = asked_px(asked, scale);
-            explicitMin = std::max(0, asked_px(least, scale));
-            const int limit = asked_px(most, scale);
+            const int fixed = asked_px(asked, scale_of(n));
+            explicitMin = std::max(0, asked_px(least, scale_of(n)));
+            const int limit = asked_px(most, scale_of(n));
             max = std::max(limit < 0 ? kMaxPx : limit, explicitMin);  // a minimum wins over a maximum
             pref = std::clamp(fixed >= 0 ? fixed : content, explicitMin, max);
             min = scrolls ? 0 : fixed >= 0 ? pref : std::min(contentMin, pref);
@@ -257,15 +260,15 @@ struct Pass {
                 m.prefWidth, m.minWidth, m.explicitMinWidth, m.maxWidth);
         resolve(n.layout.height, n.layout.minHeight, n.layout.maxHeight, down, m.contentHeight, saturate_px(minHeight),
                 m.prefHeight, m.minHeight, m.explicitMinHeight, m.maxHeight);
-        m.heightByWidth = byWidth && asked_px(n.layout.height, scale) < 0;
+        m.heightByWidth = byWidth && asked_px(n.layout.height, scale_of(n)) < 0;
     }
 
     // -1 when neither its height nor a maximum says how tall it is.
     int columns_width(const Node& n) {
-        const int fixed = asked_px(n.layout.height, scale), most = asked_px(n.layout.maxHeight, scale);
+        const int fixed = asked_px(n.layout.height, scale_of(n)), most = asked_px(n.layout.maxHeight, scale_of(n));
         int tall = fixed >= 0 && most >= 0 ? std::min(fixed, most) : std::max(fixed, most);
         if (tall < 0) return -1;
-        tall = std::max(tall, asked_px(n.layout.minHeight, scale));
+        tall = std::max(tall, asked_px(n.layout.minHeight, scale_of(n)));
         const long long room = std::max(0, tall - 2 * pad_y(n));
         long long before = 0, used = 0;
         int widest = 0;
@@ -449,6 +452,25 @@ struct Pass {
     // Places the children of `i` in its rect; `scrollAt` is the offset kept by a scroll area, in pixels, and is moved
     // back inside the content.
     void arrange(NodeIndex i, Vec2& scrollAt) {
+        arrange_flow(i, scrollAt);
+        arrange_placed(nodes[i]);
+    }
+
+    // The placed children: where they say, as large as they ask to be.
+    void arrange_placed(Node& n) {
+        const auto sane = [](float v) { return std::isfinite(v) ? std::clamp(std::round(v), -1e7f, 1e7f) : 0.0f; };
+        for (NodeIndex c = n.firstChild; c != kNoNode; c = nodes[c].nextSibling) {
+            Node& child = nodes[c];
+            if (!child.shown || !child.placedAt || child.overlay) continue;
+            const int width = child.metrics.prefWidth;
+            const int height = height_at(c, width);
+            child.rect = {n.rect.x + sane(child.placedAt->x), n.rect.y + sane(child.placedAt->y), float(width),
+                          float(height)};
+            child.clip = intersect(n.clip, n.rect);
+        }
+    }
+
+    void arrange_flow(NodeIndex i, Vec2& scrollAt) {
         Node& n = nodes[i];
         const int rw = int(n.rect.w), rh = int(n.rect.h);
         if (!has_flow(i)) {
@@ -617,12 +639,13 @@ void Ui::lay_out() {
             if (n.visible()) paint_.push_back(i);
             if (n.layout.scroll != ScrollAxis::None) {
                 Entry& entry = *entries_[i];
-                Vec2 at{float(size_px(entry.scroll.x, scale_)), float(size_px(entry.scroll.y, scale_))};
+                const float scale = scale_ * n.zoom;
+                Vec2 at{float(size_px(entry.scroll.x, scale)), float(size_px(entry.scroll.y, scale))};
                 const Vec2 asked = at;
                 pass.arrange(i, at);
                 // Only a clamp writes back: a change of scale alone leaves the offset as it was.
-                if (at.x != asked.x) entry.scroll.x = at.x / scale_;
-                if (at.y != asked.y) entry.scroll.y = at.y / scale_;
+                if (at.x != asked.x) entry.scroll.x = at.x / scale;
+                if (at.y != asked.y) entry.scroll.y = at.y / scale;
             } else {
                 Vec2 none{};
                 pass.arrange(i, none);
@@ -681,7 +704,7 @@ void Ui::lay_out() {
         }
         const Node::Metrics& m = n.metrics;
         const int screenWidth = frame_.width, screenHeight = frame_.height;
-        const int gapPx = pass.step(where.offset);
+        const int gapPx = pass.step(n, where.offset);
         int width = m.prefWidth;
         if (where.matchWidth) width = std::clamp(std::max(width, int(anchor.w)), m.explicitMinWidth, m.maxWidth);
         width = std::min(width, screenWidth);

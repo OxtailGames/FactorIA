@@ -139,6 +139,7 @@ void Ui::end() {
         Rect& last = entries_[i]->lastRect;
         resized = resized || (nodes_[i].decor.measured && (now.w != last.w || now.h != last.h));
         last = now;
+        entries_[i]->lastZoom = nodes_[i].zoom;
     }
     // A text that is told whole when cut takes the pointer, before it is asked where the pointer is.
     for (std::size_t i = 0; i < count_; ++i) {
@@ -153,7 +154,7 @@ void Ui::end() {
     for (std::size_t i = 0; i < count_; ++i) {
         const Node& n = nodes_[i];
         if (n.decor.located || (n.textLayout && n.textLayout->elided()))
-            entries_[i]->placed = {n.textLayout, text_origin(n, theme_, scale_)};
+            entries_[i]->placed = {n.textLayout, text_origin(n, theme_, scale_ * n.zoom)};
         else
             entries_[i]->placed = {};
     }
@@ -236,6 +237,8 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     n.fromData = desc.fromData || declaringData_;
     n.decor = desc.decor;
     n.canvas = desc.canvas;
+    n.placedAt = desc.placed ? std::optional<Vec2>(desc.placed->at) : std::nullopt;
+    n.zoom = 1.0f;
     strings_.resolve_into(desc.tooltip, n.tooltip);
     n.selected = desc.selected;
     n.enabled = desc.enabled;
@@ -252,6 +255,9 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
             if (n.reason.empty()) n.reason = parent.reason;
         }
         n.shown = n.shown && parent.shown;
+        if (!desc.overlay) n.zoom = parent.zoom;
+        if (desc.placed && std::isfinite(desc.placed->zoom) && desc.placed->zoom > 0.0f)
+            n.zoom = std::clamp(n.zoom * desc.placed->zoom, 0.05f, 16.0f);
         n.input.passThrough = n.input.passThrough || parent.input.passThrough;
         if (top.lastChild == kNoNode)
             parent.firstChild = index;
@@ -583,9 +589,10 @@ void Ui::place_carets() {
         for (NodeIndex p = NodeIndex(i); p != kNoNode && !mine; p = nodes_[p].parent)
             mine = !focus_.empty() && nodes_[p].id == focus_;
         if (!mine) continue;
-        const Vec2 at = text_origin(n, theme_, scale_);
-        const float height = std::ceil(font_.metrics(theme_.font(n.look.font) * scale_).lineHeight);
-        set_caret_rect({std::floor(at.x + x), at.y, std::max(1.0f, std::floor(scale_)), height});
+        const float scale = scale_ * n.zoom;
+        const Vec2 at = text_origin(n, theme_, scale);
+        const float height = std::ceil(font_.metrics(theme_.font(n.look.font) * scale).lineHeight);
+        set_caret_rect({std::floor(at.x + x), at.y, std::max(1.0f, std::floor(scale)), height});
     }
 }
 
