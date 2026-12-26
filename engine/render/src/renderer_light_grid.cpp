@@ -25,7 +25,8 @@ struct Glow {
 // The meshes RtScene::collect takes into the acceleration structure (rt_scene.cpp), without the skinned ones: the grid holds
 // their triangles as they are placed, not as a pose deforms them.
 bool traced_mesh(const MeshItem& mi) {
-    if (!mi.mesh || !mi.mr || mi.water || mi.terrain || mi.shell || mi.baked || mi.geoCache || mi.impostor) return false;
+    if (!mi.mesh || !mi.mr || mi.water || mi.terrain || mi.shell || mi.baked || mi.geoCache || mi.impostor)
+        return false;
     if (mi.lodFade < 0.0f && !mi.foliage) return false;
     if (mi.material && (!mi.material->buffers.empty() || !mi.material->ok)) return false;
     return !mi.mesh->placeholder;
@@ -75,8 +76,7 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
             g.range = l.range;
             g.direction = normalize(m.transform_dir(kForward));
             g.flags = l.mode == LightMode::Baked ? render::kGridLightBaked : 0u;
-            if (l.castShadows &&
-                !(qualityOn && !quality.localShadows && l.type != LightType::Directional))
+            if (l.castShadows && !(qualityOn && !quality.localShadows && l.type != LightType::Directional))
                 g.flags |= render::kGridLightCastsShadow;
             if (l.type == LightType::Directional) {
                 g.type = render::GridLightType::Directional;
@@ -124,8 +124,8 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
     for (const Glow& g : glows) {
         const Mat4& m = g.item->model;
         // A mirrored transform turns the winding over, and with it the side a one-sided emitter lights.
-        const bool mirrored = dot(cross(m.transform_dir({1, 0, 0}), m.transform_dir({0, 1, 0})),
-                                  m.transform_dir({0, 0, 1})) < 0.0f;
+        const bool mirrored =
+            dot(cross(m.transform_dir({1, 0, 0}), m.transform_dir({0, 1, 0})), m.transform_dir({0, 0, 1})) < 0.0f;
         placed.clear();
         for (const render::GridTriangle& t : g.part->emitter->triangles) {
             render::GridTriangle w{m.transform_point(t.a), m.transform_point(t.b), m.transform_point(t.c), t.factor};

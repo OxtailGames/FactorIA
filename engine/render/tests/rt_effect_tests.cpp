@@ -621,6 +621,12 @@ TEST_CASE("rt effect: the grid of lights is built and uploaded only while someth
     CHECK(grid.grid.lights().empty());
     CHECK(r.renderer.stats().lightGridLights == 0);
     CHECK(r.errors().empty());
+
+    // A shutdown with the grid built frees its buffers while the device is open.
+    r.rays(render::RtShadows::Hard);
+    r.frame(w);
+    CHECK(grid.lights_buffer().id != 0);
+    r.renderer.shutdown();
 }
 
 TEST_CASE("rt effect: turning the setting off frees the kernel and the image, and ray tracing off frees all") {

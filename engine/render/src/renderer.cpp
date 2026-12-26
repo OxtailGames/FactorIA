@@ -817,6 +817,7 @@ void Renderer::shutdown() {
                 im.gpu);  // the effects' shaders and images (the pass reads the scene's records buffer): before the scene's buffers go
             im.rtGi.release(im.gpu);  // its band image and kernel (the pass reads the scene's records buffer too)
             im.rtDenoiser.release();
+            im.lightGrid.release();  // its buffers, while the device is open
             im.rtScene
                 .release();  // its BLASes, TLAS and buffers, while the device is open and before the assets that its BLASes read
             im.rt_release_skin_shader();
