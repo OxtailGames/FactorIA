@@ -175,7 +175,7 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
 - The registry's `set` takes a number (also as text, for a number field) or the vector's list, where `null` leaves a
   component as it is.
 
-## Tabs
+## Tab bars
 
 `fa/toolui/widgets/tabs.h`. The host keeps the list and which one is chosen; the widget says what the user asked for.
 `value` is the chosen key (`changed`: it is another), `closeRequested` the tab to close (ask first if it is `unsaved`),
