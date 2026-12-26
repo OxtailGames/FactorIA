@@ -92,7 +92,9 @@ void array(IO& io, A& a, const A& live) {
         const int savedCapacity = a.capacity;
         a.data = live.data;
         a.capacity = live.capacity;
-        if (a.capacity < a.count) {
+        // A sensor of the image whose place holds none now has no buffers: Box2D gives every sensor its own from the start
+        // and sorts them without a look at the pointer (qsort of nothing, undefined with a null one).
+        if (a.capacity < a.count || (a.data == nullptr && savedCapacity > 0)) {
             b2Free(a.data, bytes_of<T>(a.capacity));
             a.data = static_cast<T*>(b2Alloc(bytes_of<T>(savedCapacity)));
             a.capacity = savedCapacity;
