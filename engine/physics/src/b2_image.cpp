@@ -22,11 +22,14 @@ extern "C" {
 #include "contact.h"
 #include "core.h"
 #include "island.h"
-#include "joint.h"
 #include "sensor.h"
 #include "shape.h"
 #include "solver_set.h"
 #include "world.h"
+
+// b2_joint_sizes.c: joint.h is not a header MSVC reads as C++, so b2Joint and b2JointSim are incomplete here.
+int fa_b2_joint_size(void);
+int fa_b2_joint_sim_size(void);
 }
 #if defined(_MSC_VER)
 #pragma warning(pop)
@@ -36,8 +39,18 @@ namespace fa::detail {
 namespace {
 
 template <class T>
+std::size_t size_of() {
+    if constexpr (std::is_same_v<T, b2Joint>)
+        return static_cast<std::size_t>(fa_b2_joint_size());
+    else if constexpr (std::is_same_v<T, b2JointSim>)
+        return static_cast<std::size_t>(fa_b2_joint_sim_size());
+    else
+        return sizeof(T);
+}
+
+template <class T>
 int bytes_of(int count) {
-    return static_cast<int>(static_cast<std::size_t>(count) * sizeof(T));
+    return static_cast<int>(static_cast<std::size_t>(count) * size_of<T>());
 }
 
 struct Writer {
@@ -52,7 +65,7 @@ struct Writer {
     // count items of a buffer (b2...Array, a bit set, a hash set, a plain pointer)
     template <class T>
     void items(T*& data, int count) {
-        raw(data, static_cast<std::size_t>(count) * sizeof(T));
+        raw(data, static_cast<std::size_t>(count) * size_of<T>());
     }
 };
 
@@ -67,7 +80,7 @@ struct Reader {
     }
     template <class T>
     void items(T*& data, int count) {
-        raw(data, static_cast<std::size_t>(count) * sizeof(T));
+        raw(data, static_cast<std::size_t>(count) * size_of<T>());
     }
 };
 
@@ -143,7 +156,7 @@ void owners(IO& io, A& a, const A& live, Each each, Drop drop) {
 
 template <class A>
 void destroy(A& a) {
-    b2Free(a.data, static_cast<int>(static_cast<std::size_t>(a.capacity) * sizeof(*a.data)));
+    b2Free(a.data, bytes_of<std::remove_reference_t<decltype(*a.data)>>(a.capacity));
 }
 
 // b2TreeNode is declared in dynamic_tree.c only: its size is what the public byte count of a live tree says.

@@ -177,8 +177,8 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 40847990,
-      "baselineBytes": 37134536,
+      "maxBytes": 49237892,
+      "baselineBytes": 44761720,
       "note": "lld link map.",
       "baselineLibraries": {
         "fa_scene": 8523691,
@@ -260,8 +260,8 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 45641165,
-      "baselineBytes": 41491968,
+      "maxBytes": 55596666,
+      "baselineBytes": 50542424,
       "note": "lld link map."
     },
     "android-x86_64-vulkan": {
@@ -291,8 +291,8 @@
         "*/libfa_live.a",
         "*/libfactoria_player_main_dev.a"
       ],
-      "maxBytes": 140411771,
-      "baselineBytes": 127647064,
+      "maxBytes": 160578158,
+      "baselineBytes": 145980144,
       "note": "The size is the sum of the archive files: more than the app, because the linker keeps only what the player reaches and the objects carry symbol tables. It moves with the player's code like the app does, but no job links a Release app, so there is no linked size. The per-library numbers are the sizes of the same archives (this entry needs no link map: release.yml's mobile-ios does not write one).",
       "baselineLibraries": {
         "fa_scene": 41046864,

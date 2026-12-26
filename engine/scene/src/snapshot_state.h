@@ -282,12 +282,13 @@ void describe(StateWriter& w, const T& v) {
     } else if constexpr (Tied<const T>) {
         const std::string_view names = snapshot_names(static_cast<const T*>(nullptr));
         const auto members = snapshot_tie(v);
+        // (Named out here: GCC 13 takes decltype of a captured variable for a reference inside the nested lambdas.)
+        using Members = std::remove_cvref_t<decltype(members)>;
         [&]<std::size_t... I>(std::index_sequence<I...>) {
             (([&] {
                  const auto scope = w.field(detail::nth_name(names, I));
                  // snapshot_serial(v, member), where a struct has one, says which members are StateWriter::serial's.
-                 if constexpr (std::is_same_v<std::remove_cvref_t<std::tuple_element_t<I, decltype(members)>>,
-                                              std::uint64_t> &&
+                 if constexpr (std::is_same_v<std::remove_cvref_t<std::tuple_element_t<I, Members>>, std::uint64_t> &&
                                requires { snapshot_serial(v, static_cast<const void*>(nullptr)); }) {
                      if (snapshot_serial(v, &std::get<I>(members))) {
                          w.serial(std::get<I>(members));
@@ -297,7 +298,7 @@ void describe(StateWriter& w, const T& v) {
                  describe(w, std::get<I>(members));
              }()),
              ...);
-        }(std::make_index_sequence<std::tuple_size_v<decltype(members)>>{});
+        }(std::make_index_sequence<std::tuple_size_v<Members>>{});
     } else if constexpr (std::is_same_v<T, bool>) {
         const std::uint8_t b = v ? 1 : 0;
         w.leaf(&b, 1, [&] { return std::string(v ? "true" : "false"); });
