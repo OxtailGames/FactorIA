@@ -92,6 +92,8 @@ void Editor::at_section_R3(AtScript& at) {
             levelGenOpt_.n = 2;
             select_id("at_sample");
         });
+        // The checks below look at the whole window at once: on a small display the person maximizes the panel.
+        step(3, [this] { shell_->layout().maximize("levelGen"); });
         step(3, [this] {
             at_check(at_enabled("levelgen:use-selected") && at_shown("levelgen:use-selected"),
                      "the sample button is on and on screen with a Tilemap selected");
@@ -186,6 +188,7 @@ void Editor::at_section_R3(AtScript& at) {
         });
         // ---- leave the editor as the other sections expect it
         step(2, [this, project_file] {
+            shell_->layout().restore();
             showLevelGen_ = false;
             levelGen_.clear(level_gen_caller());
             std::error_code ec;

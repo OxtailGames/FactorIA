@@ -257,6 +257,7 @@ void Editor::at_section_P5(AtScript& at) {
     });
     // A second trace of the same picture does not replace the SVG unless asked.
     step(3, [this, w] {
+        shell_->layout().restore();  // on a small display the Vector panel opened over the Project panel
         if (w->exe) open_browser_action(BrowserAction::TraceToVector, w->flat);
     });
     wait_until([this, w] { return !w->exe || at_visible("proj:act:run"); });

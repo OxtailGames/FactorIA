@@ -607,14 +607,6 @@ void Editor::draw_graphics_settings_panel() {
         return;
     }
     if (graphicsDir_ != projectDir_) graphics_settings_reload();
-    ImGui::TextWrapped(
-        "The preset, the upscaler, the dynamic resolution, the low-latency mode, the frame generation, the ray "
-        "tracing, "
-        "the path tracer, the low resolution and the display screen a run of this "
-        "game starts with (factoria.json: render.graphicsPreset, render.upscaler, render.dynamicResolution, "
-        "render.latency, render.frameGeneration, render.rayTracing, "
-        "render.pathTracer, render.lowRes and render.screen). A game "
-        "can let the player change them at run time (the menu kit's Graphics tab).");
     draw_play_banner(*this);
     if (!graphicsLoadError_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, kStatusFailed);
@@ -638,10 +630,19 @@ void Editor::draw_graphics_settings_panel() {
     };
 
     // The settings scroll in their own region, so a small window (or a few lines of problems under the fields) never pushes Save and
-    // Revert out of reach: they stay in a footer under it.
+    // Revert out of reach: they stay in a footer under it. The long introduction scrolls with them: above the region, a
+    // narrow and low panel would give it the whole height.
     const float footer = ImGui::GetTextLineHeightWithSpacing() + ImGui::GetFrameHeightWithSpacing() +
                          ImGui::GetStyle().ItemSpacing.y * 3.0f;
     ImGui::BeginChild("##gfx_body", ImVec2(0.0f, -footer));
+    ImGui::TextWrapped(
+        "The preset, the upscaler, the dynamic resolution, the low-latency mode, the frame generation, the ray "
+        "tracing, "
+        "the path tracer, the low resolution and the display screen a run of this "
+        "game starts with (factoria.json: render.graphicsPreset, render.upscaler, render.dynamicResolution, "
+        "render.latency, render.frameGeneration, render.rayTracing, "
+        "render.pathTracer, render.lowRes and render.screen). A game "
+        "can let the player change them at run time (the menu kit's Graphics tab).");
     ImGui::SeparatorText("Graphics preset");
     gfx_combo("Preset", g.preset, graphics_presets(),
               "render.graphicsPreset. low, medium, high and ultra lower what the scenes ask for (shadows, ambient "
