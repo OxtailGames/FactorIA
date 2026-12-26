@@ -741,6 +741,69 @@ TEST_CASE("curves: what is typed in a field goes to the key it was typed for") {
     CHECK(b.model.find(0, 3).value == 5.0);
 }
 
+TEST_CASE("curves: a handle pressed while a value is typed starts from the value typed") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 0}}, CurveSegment::Bezier);
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    s.frame();
+    type_in(s, "c/fields/value-box/value", "7");
+    // Where the handle that leaves the key is: the text is committed by the press.
+    const Vec2 key = b.px(2, 1);
+    s.drag({key.x + 40.0f * s.scale, key.y}, b.px(3.0, 2.0));
+    CHECK(b.model.find(0, 2).value == 7.0);
+    CHECK(b.model.find(0, 2).handles == CurveHandles::Free);
+    CHECK(b.model.find(0, 2).out == doctest::Approx(-5.0).epsilon(0.05));
+}
+
+TEST_CASE("curves: a mode clicked while a value is typed keeps both, each as its own edit") {
+    Bench b;
+    b.model.add_curve("a", {{0, 0}, {2, 1}, {4, 0}}, CurveSegment::Bezier);
+    Stage& s = b.start();
+    b.click(b.at("a:2"));
+    s.frame();
+    type_in(s, "c/fields/value-box/value", "7");
+    b.forget();
+    b.click(centre(s, "c/fields/mode/linear"));
+    s.frame();
+    CHECK(b.model.find(0, 2).value == 7.0);
+    CHECK(b.model.find(0, 2).segment == CurveSegment::Linear);
+    CHECK(b.edits.size() == 2);
+    CHECK(b.count(&CurveEdit::ended) == 2);
+}
+
+TEST_CASE("curves: what an unchanged frame and a pointer move cost does not follow how many keys are selected") {
+    const auto made = [](Bench& b, std::size_t selected) {
+        std::vector<std::pair<double, double>> at;
+        for (int k = 0; k < 10'000; ++k) at.emplace_back(double(k), double(k % 7));
+        b.model.add_curve("a", at, CurveSegment::Linear);
+        for (std::size_t k = 0; k < selected; ++k) b.selection.keys.insert("a:" + std::to_string(k + 1));
+        b.props.selectionRevision = 1;
+        b.view = {0.0, -1.0, 0.06, 40.0};
+    };
+    Bench few, many;
+    made(few, 100);
+    made(many, 10'000);
+    std::array<std::uint64_t, 2> still_{}, moved{};
+    std::size_t n = 0;
+    for (Bench* b : {&few, &many}) {
+        Stage& s = b->start();
+        s.frame();
+        const auto cost = [&] {
+            const std::uint64_t before = s.ui.work();
+            s.frame();
+            return s.ui.work() - before;
+        };
+        still_[n] = cost();
+        const Vec2 p = b->px(3000.0, 4.5);
+        s.ui.feed(InputEvent::move(p.x, p.y, s.ui.now() + 1.0));
+        moved[n] = cost();
+        ++n;
+    }
+    CHECK(still_[0] == still_[1]);
+    CHECK(moved[0] == moved[1]);
+}
+
 TEST_CASE("curves: a drag and an arrow on a field move by a frame or by the grid, whatever its limits") {
     for (const double fps : {0.0, 24.0}) {
         CAPTURE(fps);

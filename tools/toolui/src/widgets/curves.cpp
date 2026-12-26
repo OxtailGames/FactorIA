@@ -32,6 +32,7 @@ using canvasui::Stamp;
 constexpr double kMinZoomT = 0.001, kMaxZoomT = 1.0e6;
 constexpr double kMinZoomV = 1.0e-6, kMaxZoomV = 1.0e6;
 constexpr float kKeyHit = 10.0f;        // logical units: a key keeps this size to be pressed
+constexpr float kMarkCell = 8.0f;  // of the marks of a dense curve: one a cell, and it is 10 across
 constexpr float kHandleLength = 40.0f;  // of a tangent handle
 constexpr float kHandleHit = 6.0f;
 constexpr float kSamplePixels = 4.0f;  // a segment that is not a line is sampled this often
@@ -65,6 +66,11 @@ struct Line {
     std::size_t read = 0;  // the keys the model said it has
     double minTime = -kCanvasLimit, maxTime = kCanvasLimit, gap = 0.001;
     std::vector<std::uint32_t> order;  // its items, rising in t
+    // Their times and values, in that order and side by side: the path of the curve reads every key on screen.
+    struct At {
+        double t, value;
+    };
+    std::vector<At> at;
     std::unordered_map<std::uint32_t, std::uint32_t> byId;
     bool dense = false;  // too many keys on screen to mark each of them
 };
@@ -74,6 +80,7 @@ struct Change {
     std::vector<std::uint32_t> items;
     std::vector<std::string> names;  // of the items: they are followed by them when the model changes
     std::vector<CurveKeyState> before, now;
+    std::vector<std::uint32_t> order;  // of them: by curve and time, kept while a move leaves it so
     std::uint64_t read = 0;  // the reading of the model the items are of
 
     void clear() {
@@ -81,6 +88,7 @@ struct Change {
         names.clear();
         before.clear();
         now.clear();
+        order.clear();
     }
 };
 
@@ -160,13 +168,16 @@ public:
         const float r = (state.selected || state.hot ? 5.0f : 4.0f) * unit;
         // Where the keys of a curve are closer than their marks, one mark stands for those it would cover.
         if (line.dense && state.selected && !state.hot && !state.cursor) {
-            const float cell = 5.0f * unit;
+            const float cell = kMarkCell * unit;
             const float x = std::floor(at.x / cell), y = std::floor(at.y / cell);
             if (x >= 0.0f && y >= 0.0f && x < float(markCols_) && y < float(markRows_)) {
                 const std::size_t c = std::size_t(y) * markCols_ + std::size_t(x);
                 if (marks_[c]) return;
                 marks_[c] = true;
             }
+            // A dot, the cheapest thing to paint: where keys lie on one another the shape of a mark says nothing.
+            painter.px_dot(at, r / unit, color);
+            return;
         }
         switch (item.point.segment) {
             case CurveSegment::Linear: {
@@ -212,6 +223,7 @@ public:
             }
             line.order = order;
             sort_line(line);
+            place(line);
             limits(line);
             ++generation_;
             work += n;
@@ -304,15 +316,13 @@ public:
         line.dense = false;
         const std::size_t n = line.order.size();
         if (n == 0) return;
-        const auto value = [&](std::size_t k) { return items[line.order[k]].point.value; };
-        const auto column = [&](std::size_t k) {
-            return std::floor((t.originX + items[line.order[k]].point.t * t.sx) * 0.5);
-        };
-        const auto time = [&](std::size_t k) { return items[line.order[k]].point.t; };
+        const auto value = [&](std::size_t k) { return line.at[k].value; };
+        const auto time = [&](std::size_t k) { return line.at[k].t; };
+        const auto column = [&](std::size_t k) { return std::floor((t.originX + line.at[k].t * t.sx) * 0.5); };
         const auto index_after = [&](double at) {
-            return std::size_t(std::upper_bound(line.order.begin(), line.order.end(), at,
-                                                [&](double a, std::uint32_t i) { return a < items[i].point.t; }) -
-                               line.order.begin());
+            return std::size_t(std::upper_bound(line.at.begin(), line.at.end(), at,
+                                                [](double a, const Line::At& k) { return a < k.t; }) -
+                               line.at.begin());
         };
         const double from = seen.x, to = seen.right();
         std::size_t first = index_after(from);
@@ -322,16 +332,20 @@ public:
         line.dense = double(last - first + 1) > double(size.x) / double(8.0f * scale);
 
         // The times to ask for, and the values already known (the others are NaN).
+        // Only the unknown ones are asked of the model, which is what evaluating costs.
         times_.clear();
         given_.clear();
+        unknown_.clear();
         const auto ask = [&](double at, double known = std::numeric_limits<double>::quiet_NaN()) {
             times_.push_back(at);
             given_.push_back(known);
+            if (std::isnan(known)) unknown_.push_back(at);
         };
         if (from < time(first)) ask(from);
         steps_.clear();
         for (std::size_t k = first; k <= last; ++k) {
-            // The keys of one column of two pixels are its first, its least, its most and its last value.
+            // The keys of one column of two pixels are drawn as its least and its most value, in the order the curve
+            // goes through the column.
             std::size_t end = k;
             const double here = column(k);
             while (end < last && column(end + 1) == here) ++end;
@@ -340,7 +354,9 @@ public:
             } else {
                 double lo = value(k), hi = lo;
                 for (std::size_t j = k + 1; j <= end; ++j) lo = std::min(lo, value(j)), hi = std::max(hi, value(j));
-                for (const double v : {value(k), lo, hi, value(end)}) ask(time(k), v);
+                const bool rises = value(k) <= value(end);
+                ask(time(k), rises ? lo : hi);
+                ask(time(k), rises ? hi : lo);
                 k = end;
             }
             if (k == last) break;
@@ -363,8 +379,9 @@ public:
             }
         }
         if (to > time(last) && last + 1 == n) ask(to);
-        values_.assign(times_.size(), 0.0);
-        model->sample(line.source, times_, values_);
+        values_.assign(unknown_.size(), 0.0);
+        if (!unknown_.empty()) model->sample(line.source, unknown_, values_);
+        std::size_t sampled = 0;
 
         // In pixels as doubles, and cut to what is seen: a point far outside would bend the line that reaches it.
         const auto x_of = [&](double at) { return t.originX + at * t.sx; };
@@ -377,7 +394,7 @@ public:
         };
         std::size_t step = 0;
         for (std::size_t k = 0; k < times_.size(); ++k) {
-            const double v = std::isnan(given_[k]) ? canvas_clean(values_[k]) : given_[k];
+            const double v = std::isnan(given_[k]) ? canvas_clean(values_[sampled++]) : given_[k];
             const double x = x_of(times_[k]), y = t.originY + v * t.sy;
             if (step < steps_.size() && steps_[step] == k) {
                 // Flat across the whole segment, at the value the engine holds there, then up or down at its end.
@@ -419,7 +436,7 @@ public:
     }
 
     void underlay(CanvasPainter& painter) {
-        const float cell = 5.0f * painter.scale();
+        const float cell = kMarkCell * painter.scale();
         markCols_ = std::size_t(std::ceil(std::max(0.0f, size.x) / cell));
         markRows_ = std::size_t(std::ceil(std::max(0.0f, size.y) / cell));
         marks_.assign(markCols_ * markRows_, false);
@@ -517,15 +534,39 @@ public:
     }
 
     // Of the selection, kept until it or the keys change.
+    // While the keys are being moved or scaled, what kind they are stays: only where they are is read again.
     const Summary& summary() {
         picked();
-        if (!summed_ || summedKeys_ != generation_) {
-            ui->note_work(picked_.size());
-            summary_ = summarize(picked_);
+        const bool gesturing = moving || gesture == Gesture::Scale;
+        if (!summed_ || summedKeys_ != generation_ || (partial_ && !gesturing)) {
+            partial_ = summed_ && gesturing && !change.items.empty() && summary_.count > 1 &&
+                       summedRevision_ == revision_ && summedSelection_ == selectionVersion_;
+            if (partial_) {
+                ui->note_work(change.items.size());
+                const CurveKeyPoint& one = items[summary_.first].point;
+                summary_.value = {one.t, one.value, one.in, one.out};
+                summary_.scalable = bounds(change.items);
+            } else {
+                ui->note_work(picked_.size());
+                summary_ = summarize(picked_);
+            }
             summed_ = true;
             summedKeys_ = generation_;
+            summedRevision_ = revision_;
+            summedSelection_ = selectionVersion_;
         }
         return summary_;
+    }
+
+    // Around the keys of `of`.
+    CanvasRect bounds(const std::vector<std::uint32_t>& of) const {
+        double left = kCanvasLimit, right = -kCanvasLimit, low = kCanvasLimit, high = -kCanvasLimit;
+        for (const std::uint32_t i : of) {
+            const CurveKeyPoint& p = items[i].point;
+            left = std::min(left, p.t), right = std::max(right, p.t);
+            low = std::min(low, p.value), high = std::max(high, p.value);
+        }
+        return CanvasRect::between({left, low}, {right, high});
     }
 
     // The selected keys that have handles: the editable ones near what is seen, the first kMostHandles.
@@ -620,6 +661,15 @@ public:
         change.read = revision_;
     }
 
+    // A gesture that has not begun: a value that was being typed has reached the keys since the press, and is what
+    // the gesture starts from.
+    void read_again() {
+        for (std::size_t k = 0; k < change.items.size(); ++k) change.before[k].key = items[change.items[k]].point;
+        change.now = change.before;
+        change.order.clear();
+        if (gesture == Gesture::Scale && !change.items.empty()) scaled = bounds(change.items);
+    }
+
     // Finds the keys of the gesture again, by curve and id, after the model was read anew. False: some are gone, and
     // only those still there are left in it.
     bool follow() {
@@ -644,6 +694,7 @@ public:
         change.names.resize(kept);
         change.before.resize(kept);
         change.now.resize(kept);
+        change.order.clear();
         return !gone_;
     }
 
@@ -669,21 +720,26 @@ public:
     // lands on another goes on upwards.
     void separate() {
         const std::size_t n = change.items.size();
-        sorted_.resize(n);
-        for (std::size_t k = 0; k < n; ++k) sorted_[k] = std::uint32_t(k);
-        std::sort(sorted_.begin(), sorted_.end(), [&](std::uint32_t a, std::uint32_t b) {
+        std::vector<std::uint32_t>& sorted = change.order;
+        if (sorted.size() != n) {
+            sorted.resize(n);
+            for (std::size_t k = 0; k < n; ++k) sorted[k] = std::uint32_t(k);
+        }
+        const auto earlier = [&](std::uint32_t a, std::uint32_t b) {
             const CurveKeyState &x = change.now[a], &y = change.now[b];
             if (x.curve != y.curve) return x.curve < y.curve;
             if (x.key.t != y.key.t) return x.key.t < y.key.t;
             return change.before[a].key.t < change.before[b].key.t;
-        });
+        };
+        // A move leaves them in their order: they are sorted when a gesture begins, and when a scale turns them over.
+        if (!std::is_sorted(sorted.begin(), sorted.end(), earlier)) std::sort(sorted.begin(), sorted.end(), earlier);
         changed_.assign(items.size(), 0);
         for (const std::uint32_t i : change.items) changed_[i] = 1;
         std::size_t from = 0;
         while (from < n) {
             std::size_t to = from + 1;
-            while (to < n && change.now[sorted_[to]].curve == change.now[sorted_[from]].curve) ++to;
-            const Line& line = lines[items[change.items[sorted_[from]]].curve];
+            while (to < n && change.now[sorted[to]].curve == change.now[sorted[from]].curve) ++to;
+            const Line& line = lines[items[change.items[sorted[from]]].curve];
             rest_.clear();
             for (const std::uint32_t i : line.order)
                 if (!changed_[i]) rest_.push_back(items[i].point.t);
@@ -696,7 +752,7 @@ public:
             };
             std::optional<double> last;
             for (std::size_t k = from; k < to; ++k) {
-                double& t = change.now[sorted_[k]].key.t;
+                double& t = change.now[sorted[k]].key.t;
                 t = std::max(t, line.minTime);
                 if (last && t < *last + near_) t = *last + gap;
                 while (const auto u = in_way(t)) t = *u + gap;
@@ -705,7 +761,7 @@ public:
             // Past the last time there is: back down from it.
             double ceiling = line.maxTime;
             for (std::size_t k = to; k-- > from;) {
-                double& t = change.now[sorted_[k]].key.t;
+                double& t = change.now[sorted[k]].key.t;
                 if (t <= ceiling && !(t > line.maxTime - gap && in_way(t))) break;
                 t = std::min(t, ceiling);
                 while (const auto u = in_way(t)) t = *u - gap;
@@ -924,6 +980,7 @@ public:
         if (cancelled) {
             if (started) report(false, false, true);
         } else if (at.x != pressAt.x || at.y != pressAt.y || started) {
+            if (!started) read_again();
             if (gesture == Gesture::Handle) {
                 const CurveKeyPoint& was = change.before.front().key;
                 const CanvasTransform t = transform();
@@ -1061,6 +1118,14 @@ private:
             std::stable_sort(line.order.begin(), line.order.end(), earlier);
     }
 
+    void place(Line& line) const {
+        line.at.resize(line.order.size());
+        for (std::size_t k = 0; k < line.order.size(); ++k) {
+            const CurveKeyPoint& p = items[line.order[k]].point;
+            line.at[k] = {p.t, p.value};
+        }
+    }
+
     void limits(Line& line) const {
         line.minTime = canvas_clean(model->min_time(line.source));
         line.maxTime = std::max(line.minTime, canvas_clean(model->max_time(line.source)));
@@ -1110,6 +1175,7 @@ private:
                 items.push_back({std::uint32_t(lines.size()), p, curve_key_name(line.info.key, p.id)});
             }
             sort_line(line);
+            place(line);
             lines.push_back(std::move(line));
         }
         byName.reserve(items.size());
@@ -1123,7 +1189,7 @@ private:
     std::size_t curves_ = 0;
     MoveLog log_;
     std::vector<CurveKeyState> reported_;
-    std::vector<std::uint32_t> scratch_, picked_, sorted_, steps_;
+    std::vector<std::uint32_t> scratch_, picked_, steps_;
     std::vector<std::size_t> breaks_;  // where each piece of path_ begins
     std::vector<std::uint8_t> bits_;   // by item: is selected
     mutable std::vector<bool> marks_;  // of this picture: the cells a selected mark of a dense curve is in
@@ -1131,9 +1197,11 @@ private:
     std::uint64_t selectionVersion_ = 0, pickedSelection_ = 0, pickedRead_ = 0, summedKeys_ = 0;
     bool stale_ = true, summed_ = false, gone_ = false;
     Summary summary_;
+    std::uint64_t summedRevision_ = 0, summedSelection_ = 0;
+    bool partial_ = false;  // summary_ was brought up to a gesture, not made anew
     std::vector<double> given_;
     std::vector<std::uint8_t> changed_;
-    std::vector<double> times_, values_, rest_;
+    std::vector<double> times_, unknown_, values_, rest_;
     std::vector<Vec2> path_;
 };
 
@@ -1147,6 +1215,7 @@ struct CurveState {
     std::array<Change, 4> held;
     std::array<bool, 4> told{};
     std::array<std::uint8_t, 4> lost{};  // 1: while typed in, 2: while dragged
+    std::optional<CurveMode> picked;     // chosen, and not told to the host yet
 };
 
 enum class Field : std::uint8_t { Time, Value, In, Out };
@@ -1332,7 +1401,15 @@ void curve_fields(Ui& ui, CurveState& state, const CurveEditorProps& props) {
     const ChoiceResult chosen = segmented(ui, "mode", mode);
     if (chosen.changed) {
         for (std::size_t m = 0; m < kinds.size(); ++m)
-            if (chosen.value == kinds[m].first) curves.pick_mode(CurveMode(m));
+            if (chosen.value == kinds[m].first) state.picked = CurveMode(m);
+    }
+    // A build reports one edit. Where a field already has one (its text was committed by the click on a mode), the
+    // mode waits for the next build, and so changes the keys as the host then has them.
+    if (state.picked && !curves.out->edit) {
+        curves.pick_mode(*state.picked);
+        state.picked.reset();
+    } else if (state.picked) {
+        ui.invalidate();
     }
     ui.close();
 }
