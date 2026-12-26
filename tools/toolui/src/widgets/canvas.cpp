@@ -228,7 +228,7 @@ struct State {
     std::vector<std::string> moving;  // the keys of the drag
     std::vector<std::uint32_t> movingItems;  // where they are in the index, rising
     std::vector<std::uint8_t> movingBit;     // and by index, for what is drawn
-    CanvasRect movingBounds;          // of them, where they were
+    CanvasRect movingBounds;                 // of them, where they were
     CanvasPoint grab;
     double dx = 0.0, dy = 0.0;         // as last reported
     std::vector<double> snapX, snapY;  // the edges and middles of the items around, sorted

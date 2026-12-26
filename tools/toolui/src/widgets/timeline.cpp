@@ -170,8 +170,8 @@ public:
         if (items.empty()) return {};
         moving = true;
         // (The keys are copied when what is moved changes, not at every movement of the pointer.)
-        if (movingKeys.size() != items.size() || !std::equal(items.begin(), items.end(), movingItems.begin(),
-                                                            movingItems.end())) {
+        if (movingKeys.size() != items.size() ||
+            !std::equal(items.begin(), items.end(), movingItems.begin(), movingItems.end())) {
             movingItems.assign(items.begin(), items.end());
             movingKeys.clear();
             for (const std::uint32_t i : items) movingKeys.push_back(data->clips[i].clip.key);

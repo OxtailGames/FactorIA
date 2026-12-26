@@ -64,8 +64,8 @@ struct CanvasTextMemory {
         float size = 0.0f, width = 0.0f;  // of the text and of the box it was laid out in
         std::shared_ptr<const render::UiTextLayout> layout;
     };
-    std::unordered_map<std::uint64_t, Entry> last;  // by who wrote it, the how-many-th of its texts, and the look
-    std::uint64_t owner = 0, ordinal = 0;           // the item being drawn (1 more than its index), 0 and max around
+    std::unordered_map<std::uint64_t, Entry> last;     // by who wrote it, the how-many-th of its texts, and the look
+    std::uint64_t owner = 0, ordinal = 0;              // the item being drawn (1 more than its index), 0 and max around
     std::shared_ptr<const render::UiTextLayout> face;  // a text of the font the others were laid out with
     std::size_t turn = 0, stale = 0;  // whose turn it is among those that are behind; how many this frame found
     bool behind = false;              // something was drawn with a layout that is not its own

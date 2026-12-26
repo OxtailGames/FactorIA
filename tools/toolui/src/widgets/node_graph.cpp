@@ -875,9 +875,9 @@ private:
                 const int from = x;
                 while (x < across && cells[std::size_t(y) * std::size_t(across) + std::size_t(x)] == value) ++x;
                 if (value)
-                    painter.px_box({m.area.x + float(from) * cell, m.area.y + float(y) * cell, float(x - from) * cell,
-                                    cell},
-                                   value == 2 ? chosen : plain);
+                    painter.px_box(
+                        {m.area.x + float(from) * cell, m.area.y + float(y) * cell, float(x - from) * cell, cell},
+                        value == 2 ? chosen : plain);
             }
     }
 
@@ -996,7 +996,7 @@ private:
 
     std::weak_ptr<const void> life_;
     std::uint64_t seen_ = 0, revision_ = 0, seenMoves_ = 0, moves_ = 0;
-    std::vector<std::uint32_t> movedItems_;  // of the last move
+    std::vector<std::uint32_t> movedItems_;                 // of the last move
     mutable std::set<std::string, std::less<>> shownKeys_;  // the selection the minimap was drawn with
     mutable std::vector<std::uint8_t> selectedNode_;        // by node
     mutable std::uint64_t selections_ = 0, selectedRead_ = ~std::uint64_t(0), selectedOf_ = 0;
@@ -1056,8 +1056,8 @@ GraphMove moved(GraphState& state, const GraphCanvas& canvas, const CanvasMove& 
     for (Origin& o : state.origin) {
         const CanvasPoint to = move.cancelled ? o.at : CanvasPoint{o.at.x + move.dx, o.at.y + move.dy};
         if (o.group) {
-            if (o.index >= graph.groups.size() || std::string_view(o.key).substr(kGroupKey.size()) !=
-                                                      graph.groups[o.index].key) {
+            if (o.index >= graph.groups.size() ||
+                std::string_view(o.key).substr(kGroupKey.size()) != graph.groups[o.index].key) {
                 const auto g = group_of(o.key);
                 if (!g) continue;
                 o.index = *g;
@@ -1100,8 +1100,8 @@ void report(Ui& ui, std::string_view key, const LeftOut& left) {
                  "Give every node and group its own key, and every input and output of a node its own.");
     if (left.loose)
         ui.error(name + "-ends",
-                 std::to_string(left.loose) + " links of the graph name a node or a socket that is not there, the first " +
-                     left.firstLoose,
+                 std::to_string(left.loose) +
+                     " links of the graph name a node or a socket that is not there, the first " + left.firstLoose,
                  "Take those links out, or add what they name.");
 }
 

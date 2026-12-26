@@ -355,7 +355,8 @@ struct CanvasViewProps {
 // at `started`, puts those items at them plus (dx, dy), makes one step of Undo at `ended`, and puts them back at
 // `cancelled`. A nudge of the keyboard is started and ended at once.
 struct CanvasMove {
-    std::vector<std::string> keys;  // at `started`, `ended` and `cancelled`; empty in the reports between: the same ones
+    std::vector<std::string>
+        keys;  // at `started`, `ended` and `cancelled`; empty in the reports between: the same ones
     double dx = 0.0, dy = 0.0;
     bool started = false, ended = false, cancelled = false;
 };

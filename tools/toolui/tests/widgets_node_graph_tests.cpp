@@ -521,7 +521,8 @@ TEST_CASE("node graph: what is left out is said, with where and what to do") {
     CHECK(said(1, "links"));
     reset();
     for (std::size_t i = board.model.nodes.size(); i <= kMaxGraphNodes; ++i)
-        board.model.nodes.push_back(node("m" + std::to_string(i), double(i % 100) * 200, double(i / 100) * 100, {}, {}));
+        board.model.nodes.push_back(
+            node("m" + std::to_string(i), double(i % 100) * 200, double(i / 100) * 100, {}, {}));
     board.model.changed();
     CHECK(said(1, "nodes"));
     reset();

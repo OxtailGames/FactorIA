@@ -462,8 +462,7 @@ void BoxIndex::build(std::span<const CanvasRect> rects) {
     while (under->size() > kGroup) {
         Level level;
         level.boxes.reserve((under->size() + kGroup - 1) / kGroup);
-        for (std::size_t from = 0; from < under->size(); from += kGroup)
-            level.boxes.push_back(group_box(*under, from));
+        for (std::size_t from = 0; from < under->size(); from += kGroup) level.boxes.push_back(group_box(*under, from));
         levels_.push_back(std::move(level));
         under = &levels_.back().boxes;
     }
