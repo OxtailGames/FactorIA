@@ -67,7 +67,9 @@ kernel void rt_gi_pixel(instance_acceleration_structure tlas [[buffer(0)]],
                         texture2d<float, access::read> atlas [[texture(2)]],
                         const device RtInstanceRecord* records [[buffer(8)]],
                         constant RtHitParams& hit [[buffer(3)]],
+                        FA_RT_SURFACE_ARGS
                         uint2 id [[thread_position_in_grid]]) {
+    FA_RT_RES_DECL
     if (id.x >= uint(params.e.image.x) || id.y >= uint(params.e.image.y)) return;
     const float4 pre = prepass.read(id);
     if (pre.a < 0.5) {  // the sky: no surface to light
@@ -91,6 +93,8 @@ kernel void rt_gi_pixel(instance_acceleration_structure tlas [[buffer(0)]],
     const uint grids = min(params.tail.count.x, 4u);
     uint state = pcg(id.x + pcg(id.y + pcg(params.e.frame.y)));
     const float3 origin = pos + n * (params.e.user0.y + params.e.user0.z * depth);
+    const RtRayCone cone =
+        rt_cone_at(rt_pixel_cone(params.e.rayOY.xyz, params.e.rayDY.xyz, depth, params.e.image.w), 0.0, kRtDiffuseSpread);
     float3 sum = float3(0.0, 0.0, 0.0);
     for (uint i = 0; i < count; ++i) {
         state = pcg(state);
@@ -102,8 +106,8 @@ kernel void rt_gi_pixel(instance_acceleration_structure tlas [[buffer(0)]],
         const float3 dir = normalize(tx * (r * cos(phi)) + ty * (r * sin(phi)) + n * sqrt(1.0 - u1));
         RtSurface s;
         float3 color;
-        if (rt_trace_surface(tlas, records, hit, origin, dir, params.e.user0.w, params.e.user0.x, s)) {
-            color = rt_shade_hit(tlas, hit, s, -dir);
+        if (rt_trace_surface(tlas, res, hit, origin, dir, params.e.user0.w, params.e.user0.x, cone, s)) {
+            color = rt_shade_hit(tlas, res, hit, s, -dir, cone);
             if (grids > 0 && !s.unlit) {
                 float left = 1.0;
                 float3 light = float3(0.0, 0.0, 0.0);
@@ -120,7 +124,7 @@ kernel void rt_gi_pixel(instance_acceleration_structure tlas [[buffer(0)]],
                     }
                 }
                 const float3 diffuse = s.albedo * (1.0 - s.metalness);
-                color = max(color + diffuse * (light - hit.ambient.xyz * (1.0 - left)), 0.0);
+                color = max(color + diffuse * (light - hit.ambient.xyz * (1.0 - left)) * s.occlusion, 0.0);
             }
         } else {
             color = rt_miss_color(hit, dir);

@@ -1,10 +1,13 @@
 // Metal twin of rt_surface.hlsli (M125): the same functions, the same numbers; the bindings and the contract are written
 // there. MSL has no global resources, so the buffers and the texture table are arguments, in the order
 // `records, surfaces, geometry, table`, bound at buffer(8), buffer(13), buffer(12) and buffer(24). It needs <metal_stdlib>
-// and <metal_raytracing> with `using namespace metal; using namespace metal::raytracing;` before it; a kernel that also
-// includes rt_hit.msli includes it FIRST.
+// and <metal_raytracing> with `using namespace metal; using namespace metal::raytracing;` before it. A kernel that also
+// includes rt_hit.msli includes it first, except the `_full` variants (FA_RT_SURFACES), which include this file first so
+// that rt_hit.msli reads surfaces.
 #ifndef FA_RT_SURFACE_MSLI
 #define FA_RT_SURFACE_MSLI
+
+#include "rt_cone.msli"
 
 #ifndef FA_RT_HIT_MSLI
 constant uint kRtFlagUnlit = 1u << 4;
@@ -53,6 +56,7 @@ constant uint kRtTexNormalFixShift = 6;
 constant uint kRtTexMetalRoughFixShift = 8;
 constant uint kRtTexOcclusionFixShift = 10;
 constant uint kRtVertexWords = 13;
+constant uint kRtSkinVertexWords = 10;  // a deformed vertex: position, normal, tangent.xyzw (rt_skin.glsl)
 
 // One entry of the texture table (gpu/types.h, kMslTextureTableIndex).
 struct FaTexture {
@@ -66,11 +70,6 @@ struct RtHit {
     uint record;
     uint prim;
     float2 bary;
-};
-
-struct RtRayCone {
-    float width;
-    float spread;
 };
 
 struct RtSurfaceFull {
@@ -218,19 +217,25 @@ RtSurfaceFull load_surface(const device RtInstanceRecord* records, const device 
     o.front = dot(face, hit.dir) <= 0.0;
     o.geomNormal = o.front ? face : -face;
 
-    // A deformed part keeps the vertex normals and tangents of its bind pose: it has its face normal and no normal map.
-    const bool deformed = s.positionStride != kRtVertexWords;
+    // A deformed part (skinned, morphed) has its normal and tangent behind each deformed position (rt_skin.glsl). One whose
+    // positions came alone (the GPU's storage views are too small for both) has its face normal and no normal map.
+    const bool posed = s.positionStride == kRtSkinVertexWords;
+    const bool faceOnly = !posed && s.positionStride != kRtVertexWords;
+    const uint a0 = posed ? s.positionOffset + i0 * s.positionStride : v0;  // where the normal is, 3 words on
+    const uint a1 = posed ? s.positionOffset + i1 * s.positionStride : v1;
+    const uint a2 = posed ? s.positionOffset + i2 * s.positionStride : v2;
+    const uint tangentAt = posed ? 6u : 8u;
     float3 n = face;
-    if (!deformed) {
-        const float3 no = rt_word_float3(geometry, v0 + 3) * w.x + rt_word_float3(geometry, v1 + 3) * w.y +
-                          rt_word_float3(geometry, v2 + 3) * w.z;
+    if (!faceOnly) {
+        const float3 no = rt_word_float3(geometry, a0 + 3) * w.x + rt_word_float3(geometry, a1 + 3) * w.y +
+                          rt_word_float3(geometry, a2 + 3) * w.z;
         n = rt_unit_or((cross(c1, c2) * no.x + cross(c2, c0) * no.y + cross(c0, c1) * no.z) * mirror, face);
     }
 
     const float4 tangentWords =
-        float4(rt_word_float3(geometry, v0 + 8), rt_word_float(geometry, v0 + 11)) * w.x +
-        float4(rt_word_float3(geometry, v1 + 8), rt_word_float(geometry, v1 + 11)) * w.y +
-        float4(rt_word_float3(geometry, v2 + 8), rt_word_float(geometry, v2 + 11)) * w.z;
+        float4(rt_word_float3(geometry, a0 + tangentAt), rt_word_float(geometry, a0 + tangentAt + 3)) * w.x +
+        float4(rt_word_float3(geometry, a1 + tangentAt), rt_word_float(geometry, a1 + tangentAt + 3)) * w.y +
+        float4(rt_word_float3(geometry, a2 + tangentAt), rt_word_float(geometry, a2 + tangentAt + 3)) * w.z;
     const float3 along = c0 * tangentWords.x + c1 * tangentWords.y + c2 * tangentWords.z;
     o.tangent = rt_unit_or(along - n * dot(n, along), rt_any_tangent(n));
     o.bitangent = cross(n, o.tangent) * (tangentWords.w * mirror < 0.0 ? -1.0 : 1.0);
@@ -282,7 +287,7 @@ RtSurfaceFull load_surface(const device RtInstanceRecord* records, const device 
                                     (s.texInfo >> kRtTexEmissiveFixShift) & 3);
         o.emissive = r.emissive.rgb + s.modelEmissive.rgb * (c - 1.0);
     }
-    if (s.normalTex != 0 && !deformed) {
+    if (s.normalTex != 0 && !faceOnly) {
         float3 m = rt_tex_fix(rt_sample(table, s.normalTex, s.texInfo, o.uv, o.lod).xyz,
                               (s.texInfo >> kRtTexNormalFixShift) & 3) * 2.0 - 1.0;
         m.xy *= s.normalScale;
@@ -291,5 +296,82 @@ RtSurfaceFull load_surface(const device RtInstanceRecord* records, const device 
     o.normal = o.front ? n : -n;
     return o;
 }
+
+// The most candidate triangles one ray alpha tests: past them a candidate counts as solid (a count, never a time).
+constant uint kRtMaxCandidates = 64u;
+// The alpha test's cone never spreads more than this (radians): a wide bounced ray would read a mip level whose averaged
+// alpha is under the cutoff, and a far canopy would vanish from its light.
+constant float kRtAlphaSpread = 0.01;
+
+// Is the candidate triangle there at that point: is its alpha (material, vertex colour, base colour texture) at least the
+// cutoff? A record without geometry cannot be tested and is not there, as a flat kernel sees every cutout.
+bool rt_alpha_passes(const device RtInstanceRecord* records, const device RtSurfaceRecord* surfaces,
+                     const device uint* geometry, device const FaTexture* table, uint record, uint prim, float2 bary,
+                     float3 dir, float t, RtRayCone cone) {
+    const device RtSurfaceRecord& s = surfaces[record];
+    if (s.vertexOffset == 0 || prim >= s.triangleCount) return false;
+    const uint first = s.indexOffset + prim * 3;
+    const uint i0 = geometry[first];
+    const uint i1 = geometry[first + 1];
+    const uint i2 = geometry[first + 2];
+    if (max(i0, max(i1, i2)) >= s.vertexCount) return false;
+    const float3 w = float3(1.0 - bary.x - bary.y, bary.x, bary.y);
+    const uint v0 = s.vertexOffset + i0 * kRtVertexWords;
+    const uint v1 = s.vertexOffset + i1 * kRtVertexWords;
+    const uint v2 = s.vertexOffset + i2 * kRtVertexWords;
+    const device RtInstanceRecord& r = records[record];
+    float alpha = r.albedo.a * dot(w, float3(float(geometry[v0 + 12] >> 24), float(geometry[v1 + 12] >> 24),
+                                             float(geometry[v2 + 12] >> 24))) / 255.0;
+    if (s.baseColorTex != 0) {
+        const float2 t0 = rt_word_float2(geometry, v0 + 6);
+        const float2 t1 = rt_word_float2(geometry, v1 + 6);
+        const float2 t2 = rt_word_float2(geometry, v2 + 6);
+        const float2 uv = (t0 * w.x + t1 * w.y + t2 * w.z) * s.uvTransform.xy + s.uvTransform.zw;
+        const float3 p0 = rt_to_world(r, rt_word_float3(geometry, s.positionOffset + i0 * s.positionStride));
+        const float3 p1 = rt_to_world(r, rt_word_float3(geometry, s.positionOffset + i1 * s.positionStride));
+        const float3 p2 = rt_to_world(r, rt_word_float3(geometry, s.positionOffset + i2 * s.positionStride));
+        const float3 across = cross(p1 - p0, p2 - p0);
+        const float2 e1 = (t1 - t0) * s.uvTransform.xy;
+        const float2 e2 = (t2 - t0) * s.uvTransform.xy;
+        const float uvArea = abs(e1.x * e2.y - e1.y * e2.x);
+        const float worldArea = length(across);
+        const float width = cone.width + min(cone.spread, kRtAlphaSpread) * t;
+        float lod = -32.0;
+        if (uvArea > 0.0 && worldArea > 0.0 && width > 0.0)
+            lod = 0.5 * log2(uvArea / worldArea) + log2(width / max(abs(dot(across, dir)) / worldArea, 0.0625));
+        alpha *= rt_sample(table, s.baseColorTex, s.texInfo, uv, lod).a;
+    }
+    return alpha >= s.alphaCutoff;
+}
+
+#ifdef FA_RT_SURFACES
+// What a `_full` kernel traces with: the four resources of this file, handed to every function that traces.
+struct RtRes {
+    const device RtInstanceRecord* records;
+    const device RtSurfaceRecord* surfaces;
+    const device uint* geometry;
+    device const FaTexture* table;
+};
+#define FA_RT_RES_T thread const RtRes&
+#define FA_RT_RES_DECL const RtRes res = {records, surfaces, geometry, table};
+// The arguments a `_full` kernel has besides the records (with a comma after them).
+#define FA_RT_SURFACE_ARGS                                                                               \
+    const device RtSurfaceRecord* surfaces [[buffer(13)]], const device uint* geometry [[buffer(12)]], \
+        device const FaTexture* table [[buffer(24)]],
+// The candidate loop of a query `q`: a candidate that passes the alpha test is committed. `res` is the kernel's RtRes.
+#define RT_ALPHA_PROCEED(q, res, rayDir, cone)                                                                        \
+    {                                                                                                                 \
+        uint rtCandidates = 0;                                                                                        \
+        while (q.next()) {                                                                                            \
+            if (q.get_candidate_intersection_type() != intersection_type::triangle) continue;                        \
+            ++rtCandidates;                                                                                           \
+            if (rtCandidates > kRtMaxCandidates ||                                                                    \
+                rt_alpha_passes(res.records, res.surfaces, res.geometry, res.table, q.get_candidate_user_instance_id(), \
+                                q.get_candidate_primitive_id(), q.get_candidate_triangle_barycentric_coord(), rayDir, \
+                                q.get_candidate_triangle_distance(), cone))                                           \
+                q.commit_triangle_intersection();                                                                     \
+        }                                                                                                             \
+    }
+#endif
 
 #endif

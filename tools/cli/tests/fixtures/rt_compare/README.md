@@ -12,4 +12,5 @@ turns `render.rayTracing` on (hard shadows, ambient occlusion, reflections, tran
   budget file.
 
 `assets/make_assets.py` writes the textures and `fence.gltf`; `assets/skinned.gltf` is a copy of
-`engine/render/tests/data/skinned_two_bone_uv.gltf`.
+`engine/render/tests/data/skinned_two_bone_uv.gltf` with
+its triangles wound outwards.

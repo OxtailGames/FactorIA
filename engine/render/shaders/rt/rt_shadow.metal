@@ -47,6 +47,9 @@ kernel void rt_shadow(instance_acceleration_structure tlas [[buffer(0)]],
                       texture2d<float, access::write> out_img [[texture(0)]],
                       constant RtEffectParams& params [[buffer(1)]],
                       texture2d<float, access::read> prepass [[texture(1)]],
+#ifdef FA_RT_SURFACES
+                      const device RtInstanceRecord* records [[buffer(8)]], FA_RT_SURFACE_ARGS
+#endif
                       uint2 id [[thread_position_in_grid]]) {
     if (id.x >= uint(params.image.x) || id.y >= uint(params.image.y)) return;
     const bool soft = params.user1.y > 0.5;
@@ -66,6 +69,11 @@ kernel void rt_shadow(instance_acceleration_structure tlas [[buffer(0)]],
     const uint rays = soft ? clamp(params.frame.z, 1u, 64u) : 1u;
     const float3 t = normalize(abs(l.y) < 0.99 ? cross(l, float3(0.0, 1.0, 0.0)) : cross(l, float3(1.0, 0.0, 0.0)));
     const float3 b = cross(l, t);
+#ifdef FA_RT_SURFACES
+    FA_RT_RES_DECL
+    RtRayCone cone = rt_pixel_cone(params.rayOY.xyz, params.rayDY.xyz, depth, params.image.w);
+    cone.spread = 0.0;  // the pixel's footprint on the receiver
+#endif
     float lit = 0.0;
     for (uint k = 0u; k < rays; ++k) {
         float3 dir = l;
@@ -82,7 +90,11 @@ kernel void rt_shadow(instance_acceleration_structure tlas [[buffer(0)]],
         intersection_params ip;
         ip.accept_any_intersection(true);
         q.reset(r, tlas, kRtMaskCastsShadow, ip);
+#ifdef FA_RT_SURFACES
+        RT_ALPHA_PROCEED(q, res, dir, cone);
+#else
         while (q.next()) {}  // a non-opaque candidate (a cutout) is never committed here
+#endif
         lit += q.get_committed_intersection_type() == intersection_type::triangle ? 0.0 : 1.0;
     }
     const float visible = lit / float(rays);

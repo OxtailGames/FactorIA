@@ -213,9 +213,9 @@ back from the float scene target before them (`fa/core/image_exr.h` writes it), 
 
 These are stated in docs/RAY_TRACING.md too, because they are the first thing a person comparing the two pictures will see.
 
-- **No textures.** The kernel sees the `MeshRenderer`'s flat colour, roughness and metallic (and the glTF material's factors), the same record the
-  reflections read; an albedo texture, a normal map and a custom `material` are not evaluated. Against the textured raster a scene looks flatter,
-  and with white albedo overexposed (the sun adds at full strength on a surface the raster modulates with a texture).
+- **No custom materials.** `rt_pathtrace_full` (`surfaces: full`) reads textures, smooth and mapped normals and the holes of cutouts at every hit
+  ([ARCHITECTURE_RT_SURFACE.md](ARCHITECTURE_RT_SURFACE.md)); a custom `material`'s shader is not evaluated. The flat kernel sees the
+  `MeshRenderer`'s flat colour, roughness and metallic (and the glTF material's factors): a textured scene then looks flatter than the raster.
 - **Hard sun shadow only.** The sun is a point at infinity: the shadow's penumbra from `shadowSoftness` is not sampled.
 - **Area lights are points** at their centre; a point or spot light has no radius. Only the 8 strongest point and spot lights of the frame are
   sampled; `lights` off removes them all.

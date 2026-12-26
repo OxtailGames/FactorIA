@@ -619,8 +619,6 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 if (unlit) flags |= kRtFlagUnlit;
                 if (mi.foliage) flags |= kRtFlagFoliage;
                 if (mr.castShadows) flags |= kRtFlagCastsShadow;
-                if (cutout && mr.castShadows)
-                    ++stats_.untracedCasters;  // in the TLAS, but the shadow kernel cannot test its alpha
                 if (matOk) flags |= kRtFlagCustomMaterial;
                 if (skinnedPart) flags |= kRtFlagSkinned;
                 // Transmission (M79-P3b): the part the mesh pass draws with the refraction (the draw's own test, fill_fs:
@@ -648,6 +646,11 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 it.instance.opaque = !cutout;
                 it.instance.cullDisable = twoSided || refractive;
                 if (surfaces_.enabled()) it.surface = surfaces_.describe(mi, part, linear);
+                // A cutout's shadow stays with the cascades unless the shadow rays can test its alpha (M125 surfaces; the
+                // last record() says whether the geometry fitted).
+                if (cutout && mr.castShadows &&
+                    !(surfaces_.readable() && !surfaces_.over_budget() && it.surface.alphaCutoff <= 1.0f))
+                    ++stats_.untracedCasters;
                 items_.push_back(std::move(it));
             }
         }
@@ -1021,7 +1024,8 @@ void RtScene::record_frame(gpu::CommandList& list) {
             const Item& it = *kept[i];
             const Blas& b = blas_.at(it.blasId);
             surfaces[i] = it.surface;
-            sources[i] = {it.blasId, &it.mesh->parts[it.part], b.skinned ? b.positions : gpu::Buffer{}, &surfaces[i]};
+            sources[i] = {it.blasId, &it.mesh->parts[it.part], b.skinned ? b.positions : gpu::Buffer{}, b.outStride,
+                          &surfaces[i]};
         }
         surfaces_.record(list, sources);
         for (std::uint32_t i = 0; i < count; ++i) frame_[i].surface = surfaces[i];

@@ -780,7 +780,8 @@ TEST_CASE("render.rayTracing: the defaults are off and free, and nothing asks fo
     on.gi = render::RtGi::Probes;
     CHECK(render::rt_any_effect(on));
     const Json j = render::ray_tracing_to_json(s);
-    CHECK(j.size() == 8);
+    CHECK(j.size() == 9);
+    CHECK(j["surfaces"] == "full");
     CHECK(j["enabled"] == false);
     CHECK(j["shadows"] == "off");
     CHECK(j["gi"] == "off");
@@ -804,6 +805,11 @@ TEST_CASE("render.rayTracing: a settings object parses over the base, keeps keys
     CHECK(r->gi == render::RtGi::PerPixel);
     CHECK(r->raysPerPixel == 4);
     CHECK(r->maxInstances == 1000);  // not named: the base's
+    CHECK(r->surfaces == render::RtSurfaceDetail::Full);
+    auto flat = render::parse_ray_tracing_settings(Json::parse(R"({"surfaces":"flat"})"), "x", r.value());
+    REQUIRE(flat.ok());
+    CHECK(flat->surfaces == render::RtSurfaceDetail::Flat);
+    CHECK(render::ray_tracing_to_json(flat.value())["surfaces"] == "flat");
     auto back = render::parse_ray_tracing_settings(render::ray_tracing_to_json(r.value()), "x", RayTracingSettings{});
     REQUIRE(back.ok());
     CHECK(back.value() == r.value());
@@ -843,6 +849,9 @@ TEST_CASE("render.rayTracing: every mistake names the JSON pointer, what is wron
     e = fail(R"({"shadows":"sofft"})");
     CHECK(contains(e.message, "factoria.json#/render/rayTracing/shadows"));
     CHECK(contains(e.hint, "soft"));
+    e = fail(R"({"surfaces":"ful"})");
+    CHECK(contains(e.message, "/render/rayTracing/surfaces"));
+    CHECK(contains(e.hint, "full"));
     e = fail(R"({"gi":"perpixel"})");
     CHECK(contains(e.message, "/render/rayTracing/gi"));
     CHECK(contains(e.hint, "perPixel"));

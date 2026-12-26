@@ -177,6 +177,8 @@ struct RtEffectBindings {
     // rt_shadow_pack).
     static constexpr int kViewOut = 0, kViewPrepass = 1, kViewRecords = 2, kViewAlbedo = 3, kViewMaterial = 4,
                          kViewAux = 5;
+    // The `_full` kernels (RtSurfaces::declare): the geometry and the surface records.
+    static constexpr int kViewGeometry = 6, kViewSurfaces = 7;
     static constexpr int kUniformParams = 0;  // set_uniforms(0, RtEffectParams)
     static constexpr int kUniformHit =
         1;  // set_uniforms(1, RtHitParams): the kernels that use rt_hit.hlsli (RtEffectKernelSpec::usesHit)
@@ -219,7 +221,14 @@ struct RtEffectKernelSpec {
     // with usesGbuffer) and the constants block RtGiPixelParams (RtEffectRequest::giTail after the common block;
     // paramsSize is its size).
     bool usesAtlas = false;
+    // The `_full` twins (M125): the surface records, the geometry and the textures (RtSurfaces::declare). Not written in
+    // the table: RtEffects sets it, with usesRecords, when the scene's surfaces are on and the kernel has a twin.
+    bool usesSurfaces = false;
 };
+
+// Does every `_full` kernel have code for `backend`? (the DXIL and SPIR-V of a new kernel come after its MSL.) `why`
+// names the first that does not.
+bool rt_surface_kernels_ready(gpu::Backend backend, std::string* why);
 
 // The numbers the renderer gives the sun shadow kernel in RtEffectParams::user0 (and the tests too: one place, so a
 // test traces with what the engine does): the normal offset in metres, more of it per metre of view depth (a pixel

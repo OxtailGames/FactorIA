@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "fa/core/log.h"
+#include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/animation.h"
@@ -140,6 +141,15 @@ public:
     bool texture_table_supported(std::string* = nullptr) const override { return true; }
     std::uint32_t texture_table_index(gpu::View view) override {
         return view.id < slots ? view.id : gpu::kNoBindlessIndex;
+    }
+    std::string refusedLabel;  // buffers whose label starts with it are not made: no memory for them
+    int refusals = 0;
+    gpu::Buffer make_buffer(const gpu::BufferDesc& d) override {
+        if (!refusedLabel.empty() && d.label && std::string_view(d.label).starts_with(refusedLabel)) {
+            ++refusals;
+            return {};
+        }
+        return gpu::RecordingDevice::make_buffer(d);
     }
 };
 
@@ -1056,6 +1066,33 @@ TEST_CASE("rt surfaces: off by default; turning it off frees the geometry") {
     CHECK(rig.dev->errors().empty());
 }
 
+TEST_CASE("rt surfaces: without memory for a buffer the flat kernels run, and it is not asked for every frame") {
+    for (const char* label : {"rt surface geometry", "rt surface records"}) {
+        CAPTURE(std::string(label));
+        Rig rig(true, false, true);
+        REQUIRE(rig.scene.configure(rig.dev, true, 100));
+        rig.scene.set_surfaces(true);
+        rig.table->refusedLabel = label;
+        const std::vector<render::MeshItem> items{rig.item(rig.mesh("a"), {0, 0, 0}, 1)};
+        CHECK(rig.scene.surfaces().readable());
+        rig.frame(items);
+        CHECK_FALSE(rig.scene.surfaces().readable());
+        CHECK(rig.scene.surfaces().over_budget());
+        CHECK(rig.scene.frame_instances().size() == 1);  // the structures are there: the flat kernels trace them
+        rig.frame(items);
+        rig.frame(items);
+        CHECK(rig.table->refusals == 1);
+        // Off and on again asks once more.
+        rig.table->refusedLabel.clear();
+        rig.scene.set_surfaces(false);
+        rig.scene.set_surfaces(true);
+        rig.frame(items);
+        CHECK(rig.scene.surfaces().readable());
+        INFO(joined(rig.dev->errors()));
+        CHECK(rig.dev->errors().empty());
+    }
+}
+
 TEST_CASE("rt surfaces: one copy of a mesh for all its instances, kept while it is traced and freed when it is not") {
     Rig rig;
     REQUIRE(rig.scene.configure(rig.dev, true, 100));
@@ -1123,7 +1160,7 @@ TEST_CASE("rt surfaces: a skinned instance copies its posed positions every fram
     CHECK(rig.dev->errors().empty());
     REQUIRE(rig.scene.frame_instances().size() == 1);
     const render::RtSurfaceRecord r = rig.scene.frame_instances()[0].surface;
-    CHECK(r.positionStride == 3);
+    CHECK(r.positionStride == render::kRtSkinVertexWords);  // the posed position, normal and tangent
     CHECK(r.positionOffset != r.vertexOffset);
     CHECK(r.positionOffset != 0);
     CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 3);  // vertices, indices, positions
@@ -1131,6 +1168,51 @@ TEST_CASE("rt surfaces: a skinned instance copies its posed positions every fram
     rig.frame(items);
     CHECK(count_kind(*rig.dev, gpu::CommandKind::CopyBufferToBuffer) == 1);  // the positions again
     CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE("rt surfaces: a skinned part whose normals do not fit a storage view writes its positions alone") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 100));
+    rig.scene.set_surfaces(true);
+    rig.use_kernel();
+    render::MeshAsset* m = rig.skinned_mesh("s");
+    Animator anim;
+    anim.palette = {Mat4::identity(), Mat4::identity()};
+    const std::vector<render::MeshItem> items{rig.skinned_item(m, &anim, {0, 0, 0}, 1)};
+    // Room for three floats per vertex and not for ten.
+    rig.scene.set_storage_range_for_test(std::uint64_t(m->parts[0].vertexCount) * 3 * sizeof(float));
+    rig.frame(items);
+    CHECK(rig.dev->errors().empty());
+    REQUIRE(rig.scene.frame_instances().size() == 1);
+    CHECK(rig.scene.frame_instances()[0].surface.positionStride == render::kRtSkinPositionWords);
+    // With room, the BLAS is made again with the normals; without surfaces it goes back to positions.
+    rig.scene.set_storage_range_for_test(0);
+    rig.frame(items);
+    CHECK(rig.scene.frame_instances()[0].surface.positionStride == render::kRtSkinVertexWords);
+    rig.scene.set_surfaces(false);
+    rig.frame(items);
+    CHECK(rig.scene.stats().skinnedInstances == 1);
+    CHECK(rig.dev->errors().empty());
+}
+
+TEST_CASE(
+    "rt surfaces: the skinned normal goes with the cofactor of the blend and a mirroring one turns the handedness") {
+    render::SkinVertex s{};
+    s.joints[0] = 0;
+    s.weights[0] = 1.0f;
+    float rows[12] = {2, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0};  // twice as wide, and moved
+    const float k = 0.70710678f;
+    render::RtSkinnedFrame f = render::rt_skin_frame(Vec3{k, k, 0}, Vec3{-k, k, 0}, 1.0f, s, rows, 1);
+    // The normal of a face stretched along x leans towards y; the tangent follows the face, at a right angle to it.
+    CHECK(normalize(f.normal).x == doctest::Approx(0.4472136f));
+    CHECK(normalize(f.normal).y == doctest::Approx(0.8944272f));
+    CHECK(dot(f.normal, f.tangent) == doctest::Approx(0.0f));
+    CHECK(f.handedness == 1.0f);
+    rows[0] = -1.0f;  // mirrored
+    f = render::rt_skin_frame(Vec3{1, 0, 0}, Vec3{0, 1, 0}, 1.0f, s, rows, 1);
+    CHECK(f.normal.x == doctest::Approx(-1.0f));
+    CHECK(f.tangent.y == doctest::Approx(1.0f));
+    CHECK(f.handedness == -1.0f);
 }
 
 TEST_CASE("rt surfaces: geometry over the budget is shaded flat, with one warning") {
@@ -2267,6 +2349,61 @@ TEST_CASE("rt renderer: skins of 257 and 512 joints cast the traced shadow of th
     CHECK(diff_images(straight, two, 2.0f / 255.0f).meanError > 2e-3);  // the bend and its shadow are in the picture
     CHECK(diff_images(two, many, 2.0f / 255.0f).meanError < 2e-4);
     CHECK(diff_images(two, most, 2.0f / 255.0f).meanError < 2e-4);
+}
+
+TEST_CASE("rt renderer: a morph glTF from disk keeps its normal deltas for the ray kernel") {
+    // A quad with one morph target that moves positions and normals. The draw's delta image takes them from the upload;
+    // the ray tracing kernel reads the CPU copy that stays, which has to hold both.
+    const std::vector<float> floats = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0,   // positions
+                                       0,  0,  1, 0, 0,  1, 0, 0, 1, 0,  0, 1,   // normals
+                                       0,  0,  1, 0, 0,  1, 0, 0, 0, 0,  0, 0,   // position deltas
+                                       1,  0,  0, 1, 0,  0, 0, 0, 0, 0,  0, 0};  // normal deltas
+    const std::vector<std::uint16_t> indices = {0, 1, 2, 0, 2, 3};
+    std::vector<std::uint8_t> bin(floats.size() * sizeof(float) + indices.size() * sizeof(std::uint16_t));
+    std::memcpy(bin.data(), floats.data(), floats.size() * sizeof(float));
+    std::memcpy(bin.data() + floats.size() * sizeof(float), indices.data(), indices.size() * sizeof(std::uint16_t));
+    Json views = Json::array(), accessors = Json::array();
+    for (int i = 0; i < 4; ++i) {
+        views.push_back({{"buffer", 0}, {"byteOffset", i * 48}, {"byteLength", 48}});
+        accessors.push_back({{"bufferView", i}, {"componentType", 5126}, {"count", 4}, {"type", "VEC3"}});
+    }
+    accessors[0]["min"] = Json::array({-1, -1, 0});
+    accessors[0]["max"] = Json::array({1, 1, 0});
+    views.push_back({{"buffer", 0}, {"byteOffset", 192}, {"byteLength", 12}});
+    accessors.push_back({{"bufferView", 4}, {"componentType", 5123}, {"count", 6}, {"type", "SCALAR"}});
+    const Json prim = {{"attributes", {{"POSITION", 0}, {"NORMAL", 1}}},
+                       {"indices", 4},
+                       {"targets", Json::array({Json{{"POSITION", 2}, {"NORMAL", 3}}})}};
+    const Json doc = {{"asset", {{"version", "2.0"}}},
+                      {"scene", 0},
+                      {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
+                      {"nodes", Json::array({Json{{"mesh", 0}}})},
+                      {"meshes", Json::array({Json{{"primitives", Json::array({prim})}}})},
+                      {"accessors", accessors},
+                      {"bufferViews", views},
+                      {"buffers", Json::array({Json{{"byteLength", bin.size()},
+                                                    {"uri", "data:application/octet-stream;base64," +
+                                                                base64_encode(bin.data(), bin.size())}}})}};
+    RtRenderer r;  // sets the project root the file is written under
+    REQUIRE(fs::write_text("assets/morph_normals.gltf", doc.dump()).ok());
+    r.rays();
+    World w;
+    add_camera(w, {0, 1, 8});
+    Entity e = make(w, "quad", {0, 0, 0});
+    w.add<MeshRenderer>(e).mesh = "assets/morph_normals.gltf";
+    w.add<MorphWeights>(e).weights = {1.0f};
+    r.frame(w);
+    r.frame(w);
+    INFO(joined(r.dev->errors()));
+    CHECK(r.dev->errors().empty());
+    CHECK(r.scene().stats().morphedInstances == 1);
+    // What the kernel's delta buffer is made from (this device has no texture table, so the scene's own holds positions).
+    const render::MeshAsset* mesh = RendererTestAccess::find_mesh(r.renderer, "assets/morph_normals.gltf");
+    REQUIRE(mesh);
+    REQUIRE(mesh->parts.size() == 1);
+    REQUIRE(mesh->parts[0].morph);
+    CHECK(mesh->parts[0].morph->positions.size() == 12);
+    CHECK(mesh->parts[0].morph->normals.size() == 12);  // 4 vertices, one target
 }
 
 TEST_CASE("rt renderer: ray tracing turned on after a mesh was loaded from disk reloads it in place and traces it") {

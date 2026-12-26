@@ -93,9 +93,10 @@ RtSurfaceRecord RtSurfaces::describe(const MeshItem& mi, const SubMesh& part, bo
     r.modelEmissive[0] = finite_or(part.emissiveFactor.r * strength, 0.0f);
     r.modelEmissive[1] = finite_or(part.emissiveFactor.g * strength, 0.0f);
     r.modelEmissive[2] = finite_or(part.emissiveFactor.b * strength, 0.0f);
-    // A custom material with alphaMode "clip" tests an alpha of its own, unknown here: half is the usual one.
+    // A custom material with alphaMode "clip" tests an alpha of its own, unknown here: half of its base colour texture's
+    // is the usual one. Without a texture there is nothing to test.
     if (mat && mat->alphaMode == "clip")
-        r.alphaCutoff = 0.5f;
+        r.alphaCutoff = (mi.tex || part.texture) ? 0.5f : kRtAlphaNever;
     else if (!mat && part.alphaClip)
         r.alphaCutoff = std::clamp(finite_or(part.alphaCutoff, 0.5f), 0.0f, 1.0f);
     if (!device_->texture_table_supported()) return r;  // flat colour: no kernel could sample them
@@ -138,7 +139,10 @@ bool RtSurfaces::keys_of(const Source& s, Use& out) {
     out.vertex = {part.vb.id, 0, vertices * kRtVertexWords * 4};
     out.index = {part.ib.id, std::uint64_t(std::max(part.ibOffset, 0)), indices * 4};
     if (part.uv1Vb.id) out.uv1 = {part.uv1Vb.id, 0, vertices * 8};
-    if (s.positions.id) out.positionWords = vertices * 3;
+    if (s.positions.id) {
+        out.positionStride = s.positionStride;
+        out.positionWords = vertices * s.positionStride;
+    }
     return true;
 }
 
@@ -220,7 +224,22 @@ void RtSurfaces::drop_regions() {
     words_.reset(capacity_);
 }
 
+void RtSurfaces::no_memory(std::uint64_t bytes) {
+    noMemory_ = true;
+    overBudget_ = true;
+    if (warnedBuffer_) return;
+    warnedBuffer_ = true;
+    FA_WARN(
+        "render",
+        "Ray tracing scene: the {} KiB buffer of what a ray hit reads could not be made; hits are shaded with flat "
+        "colours. Hint: free graphics memory (smaller textures, fewer meshes), then switch `rayTracing.surfaces` to "
+        "`flat` and back to `full`.",
+        (bytes + 1023) >> 10);
+}
+
 bool RtSurfaces::make_geometry(std::uint64_t words) {
+    if (geometryView_.id) device_->destroy_view(geometryView_);
+    geometryView_ = {};
     if (geometry_.id) device_->destroy_buffer(geometry_);
     geometry_ = {};
     capacity_ = 0;
@@ -235,13 +254,7 @@ bool RtSurfaces::make_geometry(std::uint64_t words) {
     else {
         if (geometry_.id) device_->destroy_buffer(geometry_);
         geometry_ = {};
-        if (!warnedBuffer_) {
-            warnedBuffer_ = true;
-            FA_WARN("render",
-                    "Ray tracing scene: the {} MiB buffer of the geometry a ray hit reads could not be made; hits are "
-                    "shaded with flat colours.",
-                    (words * 4) >> 20);
-        }
+        no_memory(words * 4);
     }
     drop_regions();
     return capacity_ != 0;
@@ -249,6 +262,8 @@ bool RtSurfaces::make_geometry(std::uint64_t words) {
 
 bool RtSurfaces::ensure_records(std::uint32_t count) {
     if (records_.id && count <= recordsCapacity_) return true;
+    if (recordsView_.id) device_->destroy_view(recordsView_);
+    recordsView_ = {};
     if (records_.id) device_->destroy_buffer(records_);
     records_ = {};
     recordsCapacity_ = 0;
@@ -263,6 +278,7 @@ bool RtSurfaces::ensure_records(std::uint32_t count) {
     if (device_->state(records_) != gpu::ResourceState::Valid) {
         if (records_.id) device_->destroy_buffer(records_);
         records_ = {};
+        no_memory(std::uint64_t(bd.size));
         return false;
     }
     recordsCapacity_ = capacity;
@@ -279,7 +295,7 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
         if (!named.contains(id)) gone.push_back(id);
     std::sort(gone.begin(), gone.end());
     for (std::uint32_t id : gone) forget_blas(id);
-    if (sources.empty()) return;
+    if (sources.empty() || noMemory_) return;  // not asked again every frame: the flat kernels run (readable())
     if (!ensure_records(std::uint32_t(sources.size()))) return;
     const std::uint64_t range = device_->limits().maxStorageBufferRange;
     const std::uint64_t most = (range ? std::min(range, budget_) : budget_) / 4;
@@ -287,12 +303,13 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
     if (!geometry_.id || (need > capacity_ && capacity_ < most)) {
         std::uint64_t words = kMinGeometryBytes / 4;
         while (words < need + need / 4 && words < most) words *= 2;
-        make_geometry(std::min(words, most));
+        if (!make_geometry(std::min(words, most))) return;
     }
     std::vector<Copy> copies;
-    bool fit = geometry_.id != 0;
+    overBudget_ = false;
+    bool fit = true;
     for (const Source& s : sources) fit = fit && acquire(s, copies);
-    if (!fit && geometry_.id) {
+    if (!fit) {
         // The free room is in pieces too small: start over.
         if (need <= capacity_) {
             drop_regions();
@@ -300,6 +317,7 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
         }
         bool all = true;
         for (const Source& s : sources) all = acquire(s, copies) && all;
+        overBudget_ = !all;
         if (!all && !warnedBudget_) {
             warnedBudget_ = true;
             FA_WARN(
@@ -331,7 +349,7 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
             r.vertexCount = std::uint32_t(u.vertex.bytes / (kRtVertexWords * 4));
             r.triangleCount = std::uint32_t(u.index.bytes / 12);
             r.positionOffset = std::uint32_t(u.positionsAt ? u.positionsAt : u.vertexAt);
-            r.positionStride = u.positionsAt ? 3u : kRtVertexWords;
+            r.positionStride = u.positionsAt ? u.positionStride : kRtVertexWords;
             if (u.positionsAt && posed.insert(u.positionsAt).second) {
                 gpu::BufferCopy copy;
                 copy.src = s.positions;
@@ -352,13 +370,84 @@ void RtSurfaces::record(gpu::CommandList& list, std::span<const Source> sources)
 
 std::uint64_t RtSurfaces::used_bytes() const { return geometry_.id ? words_.end() * 4 : 0; }
 
+gpu::View RtSurfaces::buffer_view(gpu::Buffer buffer, int stride, const char* label) {
+    gpu::ViewDesc vd{};
+    vd.storageBuffer.buffer = buffer;
+    // A StructuredBuffer of D3D12 needs the element's size: without it the view is raw and a kernel reads zeros.
+    vd.storageBuffer.structureStride = stride;
+    vd.label = label;
+    const gpu::View view = device_->make_view(vd);
+    if (view.id && device_->state(view) != gpu::ResourceState::Valid) {
+        device_->destroy_view(view);
+        return {};
+    }
+    return view;
+}
+
+void RtSurfaces::declare(gpu::ShaderDesc& d, gpu::Backend backend, int geometrySlot, int surfacesSlot) {
+    const auto buffer = [&](int slot, int reg, int msl, int vk) {
+        gpu::ShaderStorageBufferView& b = d.views[slot].storageBuffer;
+        b.stage = gpu::ShaderStage::Compute;
+        b.readonly = true;
+        b.binding.hlslRegister = std::uint8_t(reg);
+        b.binding.mslIndex = std::uint8_t(msl);
+        b.binding.spirvSet = 0;
+        b.binding.spirvBinding = std::uint8_t(vk);
+    };
+    buffer(geometrySlot, 6, 12, 10);
+    buffer(surfacesSlot, 7, 13, 11);
+    d.usesTextureTable = true;
+    if (backend != gpu::Backend::D3d12 && backend != gpu::Backend::Vulkan) return;  // the MSL has them as constants
+    for (int i = 0; i < 4; ++i) {
+        d.samplers[i].stage = gpu::ShaderStage::Compute;
+        d.samplers[i].samplerType = gpu::SamplerType::Filtering;
+        d.samplers[i].binding.hlslRegister = std::uint8_t(i);
+        d.samplers[i].binding.spirvSet = 0;
+        d.samplers[i].binding.spirvBinding = std::uint8_t(12 + i);
+    }
+}
+
+bool RtSurfaces::bind(gpu::Bindings& b, int geometrySlot, int surfacesSlot) {
+    if (!readable() || !geometry_.id || !records_.id) return false;
+    if (!geometryView_.id) geometryView_ = buffer_view(geometry_, 4, "rt surface geometry view");
+    if (!recordsView_.id) recordsView_ = buffer_view(records_, int(sizeof(RtSurfaceRecord)), "rt surface records view");
+    if (!geometryView_.id || !recordsView_.id) return false;
+    b.views[geometrySlot] = geometryView_;
+    b.views[surfacesSlot] = recordsView_;
+    const gpu::Backend backend = device_->backend();
+    if (backend != gpu::Backend::D3d12 && backend != gpu::Backend::Vulkan) return true;
+    for (int i = 0; i < 4; ++i) {  // linear repeat, nearest repeat, linear clamp, nearest clamp
+        if (!samplers_[std::size_t(i)].id) {
+            const gpu::Filter filter = (i & 1) ? gpu::Filter::Nearest : gpu::Filter::Linear;
+            const gpu::Wrap wrap = i < 2 ? gpu::Wrap::Repeat : gpu::Wrap::ClampToEdge;
+            gpu::SamplerDesc sd{};
+            sd.minFilter = sd.magFilter = sd.mipmapFilter = filter;
+            sd.wrapU = sd.wrapV = sd.wrapW = wrap;
+            sd.label = "rt surface sampler";
+            samplers_[std::size_t(i)] = device_->make_sampler(sd);
+        }
+        if (!samplers_[std::size_t(i)].id) return false;
+        b.samplers[i] = samplers_[std::size_t(i)];
+    }
+    return true;
+}
+
 void RtSurfaces::release() {
     if (device_) {
+        if (geometryView_.id) device_->destroy_view(geometryView_);
+        if (recordsView_.id) device_->destroy_view(recordsView_);
+        for (const gpu::Sampler sampler : samplers_)
+            if (sampler.id) device_->destroy_sampler(sampler);
         if (geometry_.id) device_->destroy_buffer(geometry_);
         if (records_.id) device_->destroy_buffer(records_);
     }
     geometry_ = {};
     records_ = {};
+    geometryView_ = {};
+    recordsView_ = {};
+    samplers_ = {};
+    overBudget_ = false;
+    noMemory_ = false;
     capacity_ = 0;
     recordsCapacity_ = 0;
     drop_regions();

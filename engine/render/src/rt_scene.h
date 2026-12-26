@@ -172,6 +172,7 @@ public:
         surfaces_.configure(device_, on);
     }
     const RtSurfaces& surfaces() const { return surfaces_; }
+    RtSurfaces& surfaces() { return surfaces_; }  // RtSurfaces::bind makes its views on first use
     void set_surface_look(const Retro3dLook& scene) { surfaces_.set_look(scene); }
     void set_surface_budget_for_test(std::uint64_t bytes) { surfaces_.set_budget_for_test(bytes); }
     std::uint64_t content_hash() const { return contentHash_; }
@@ -232,6 +233,7 @@ private:
         // A skinned instance's own BLAS (never compacted, built with allowUpdate): refitted every frame from `positions`, which the skinning
         // kernel writes. `skinned` covers a part blended by morph targets too (with or without joints).
         bool skinned = false;
+        std::uint32_t outStride = 3;  // skinned: the floats per vertex of `positions` (rt_skin.h)
         std::uint64_t entity = 0;
         const MeshAsset* mesh = nullptr;
         std::uint32_t part = 0;
@@ -255,6 +257,8 @@ private:
         gpu::Buffer deltas{};
         gpu::View deltaView{};
         std::uint64_t deltaBytes = 0;
+        int deltaFlags = 0;  // kRtSkinFlagDelta* the buffer holds beside the positions
+        int askedFlags = 0;  // ... and the ones asked for when it was made (a budget may leave them out)
         std::uint64_t madeFrame =
             0;  // the frameCounter_ that made `deltas` (prepare_skinned returns it when the item is cut)
         std::uint64_t lastMorphFrame = 0;  // the frameCounter_ of the last morph_source() that answered true for it
@@ -310,6 +314,7 @@ private:
     // The delta buffer of a part's morph targets (false: it could not be made or the budget is spent; the part is then traced unmorphed).
     bool morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_t part);
     void destroy_source(SkinSource& s);
+    std::uint32_t skin_stride(std::uint32_t vertices) const;  // floats per vertex of a skinned part's output
     void release_deltas(SkinSource& s);  // the delta buffer of a source alone (its morphBytes_ go back)
     void release_idle_morph();           // the delta buffers no morphed instance asked for in kMorphIdleFrames frames
     bool ensure_palette_buffer();

@@ -69,6 +69,15 @@ bool morph_jumped(const std::vector<std::pair<int, float>>& built, const MorphAc
 
 }  // namespace
 
+// The floats per vertex the kernel writes for a part: with the surfaces on, the normal and the tangent too, unless the GPU's
+// storage views cannot hold that much (a hit then has the face normal).
+std::uint32_t RtScene::skin_stride(std::uint32_t vertices) const {
+    if (!surfaces_.enabled()) return kRtSkinPositionWords;
+    const std::uint64_t range = storageRangeTest_ ? storageRangeTest_ : device_->limits().maxStorageBufferRange;
+    const std::uint64_t bytes = std::uint64_t(vertices) * kRtSkinVertexWords * sizeof(float);
+    return range && bytes > range ? kRtSkinPositionWords : kRtSkinVertexWords;
+}
+
 void RtScene::release_deltas(SkinSource& s) {
     if (s.deltaView.id) device_->destroy_view(s.deltaView);
     if (s.deltas.id) device_->destroy_buffer(s.deltas);
@@ -78,6 +87,7 @@ void RtScene::release_deltas(SkinSource& s) {
     s.deltaBytes = 0;
     s.morph = nullptr;
     s.morphTargets = 0;
+    s.deltaFlags = s.askedFlags = 0;
 }
 
 void RtScene::destroy_source(SkinSource& s) {
@@ -147,7 +157,7 @@ std::uint32_t RtScene::skinned_blas(MeshEntry& entry, const MeshAsset& mesh, std
     const std::uint64_t signature = entry.signature * 1099511628211ull + entry.version;
     if (auto f = skinned_.find(key); f != skinned_.end()) {
         Blas& old = blas_.at(f->second);
-        if (old.signature == signature) {
+        if (old.signature == signature && old.outStride == skin_stride(old.vertexCount)) {
             old.seen = frameCounter_;
             return old.id;
         }
@@ -163,6 +173,7 @@ std::uint32_t RtScene::skinned_blas(MeshEntry& entry, const MeshAsset& mesh, std
     b.part = part;
     b.signature = signature;
     b.vertexCount = std::uint32_t(sm.vertexCount);
+    b.outStride = skin_stride(b.vertexCount);
     b.seen = frameCounter_;
     b.label = std::format("blas:{}#{}@{}", mesh.key, part, entity & 0xffffffffull);
     const auto fail = [&](const std::string& why) {
@@ -171,7 +182,7 @@ std::uint32_t RtScene::skinned_blas(MeshEntry& entry, const MeshAsset& mesh, std
                   std::format("'{}' part {}: {} Its instances are not traced.", mesh.key, part, why));
     };
     gpu::BufferDesc bd;
-    bd.size = std::size_t(b.vertexCount) * 3 * sizeof(float);
+    bd.size = std::size_t(b.vertexCount) * b.outStride * sizeof(float);
     bd.usage.storageBuffer = true;    // the kernel writes it
     bd.usage.accelBuildInput = true;  // the build reads it
     bd.usage.copySrc = true;          // a ray hit reads a copy of it (rt_surfaces.h)
@@ -199,7 +210,7 @@ std::uint32_t RtScene::skinned_blas(MeshEntry& entry, const MeshAsset& mesh, std
     if (b.state != State::Failed) {
         b.triangles.vertexBuffer = b.positions;
         b.triangles.vertexOffset = 0;
-        b.triangles.vertexStride = 3 * sizeof(float);
+        b.triangles.vertexStride = b.outStride * std::uint32_t(sizeof(float));
         b.triangles.vertexCount = b.vertexCount;
         b.triangles.vertexFormat = gpu::VertexFormat::Float3;
         b.triangles.indexBuffer = sm.ib;
@@ -392,18 +403,28 @@ bool RtScene::morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_
     SkinSource& s = entry.sources[part];
     const SubMesh& sm = mesh.parts[part];
     if (!sm.morph || sm.morphTargets <= 0 || sm.morph->vertices <= 0) return false;
-    if (s.deltaView.id && s.morph == sm.morph.get() && s.morphTargets == sm.morphTargets) {
+    const MorphData& md = *sm.morph;
+    const std::uint64_t floats = std::uint64_t(sm.morphTargets) * std::uint64_t(md.vertices) * 3u;
+    int asked = 0;
+    if (surfaces_.enabled() && md.hasNormals && md.normals.size() >= floats) asked |= kRtSkinFlagDeltaNormals;
+    if (surfaces_.enabled() && md.hasTangents && md.tangents.size() >= floats) asked |= kRtSkinFlagDeltaTangents;
+    if (s.deltaView.id && s.morph == sm.morph.get() && s.morphTargets == sm.morphTargets && s.askedFlags == asked) {
         s.lastMorphFrame = frameCounter_;
         return true;
     }
     if (s.deltaView.id) release_deltas(s);  // another morph data: the old buffer goes
-    const MorphData& md = *sm.morph;
-    const std::uint64_t floats = std::uint64_t(sm.morphTargets) * std::uint64_t(md.vertices) * 3u;
-    const std::uint64_t bytes = floats * sizeof(float);
     if (floats == 0 || md.positions.size() < floats) return false;
     // A storage view sees at most the device's maxStorageBufferRange bytes (Vulkan: 128 MiB on some GPUs): a bigger buffer would be read as
     // zeros past it, so the part is traced unmorphed instead.
     const std::uint64_t range = storageRangeTest_ ? storageRangeTest_ : device_->limits().maxStorageBufferRange;
+    // The deltas of the normals and tangents go only when they fit both limits; the positions come first.
+    int flags = asked;
+    const auto size_with = [&](int f) {
+        return floats * sizeof(float) *
+               (1u + ((f & kRtSkinFlagDeltaNormals) ? 1u : 0u) + ((f & kRtSkinFlagDeltaTangents) ? 1u : 0u));
+    };
+    if ((range && size_with(flags) > range) || morphBytes_ + size_with(flags) > morphBudget_) flags = 0;
+    const std::uint64_t bytes = size_with(flags);
     if (range && bytes > range) {
         warn_once(
             warnedMorphRange_, "the morph targets of a mesh are bigger than a storage buffer of this GPU",
@@ -424,18 +445,20 @@ bool RtScene::morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_
                         morphBytes_ >> 20));
         return false;
     }
-    bool finite = true;
-    for (std::uint64_t i = 0; i < floats && finite; ++i) finite = std::isfinite(md.positions[std::size_t(i)]);
-    std::vector<float> clean;
-    if (!finite) {
-        clean.assign(md.positions.begin(), md.positions.begin() + std::ptrdiff_t(floats));
-        for (float& v : clean)
-            if (!std::isfinite(v)) v = 0.0f;
-    }
+    // [target][vertex][position, normal, tangent] (the ones asked for); a non-finite delta counts as 0.
+    std::vector<const float*> blocks{md.positions.data()};
+    if (flags & kRtSkinFlagDeltaNormals) blocks.push_back(md.normals.data());
+    if (flags & kRtSkinFlagDeltaTangents) blocks.push_back(md.tangents.data());
+    std::vector<float> clean(std::size_t(floats) * blocks.size());
+    for (std::size_t k = 0; k < blocks.size(); ++k)
+        for (std::size_t i = 0; i < std::size_t(floats); ++i) {
+            const float v = blocks[k][i];
+            clean[(i / 3) * blocks.size() * 3 + k * 3 + i % 3] = std::isfinite(v) ? v : 0.0f;
+        }
     gpu::BufferDesc bd;
     bd.size = std::size_t(bytes);
     bd.usage.storageBuffer = true;
-    bd.data = gpu::Range{finite ? md.positions.data() : clean.data(), std::size_t(bytes)};
+    bd.data = gpu::Range{clean.data(), std::size_t(bytes)};
     bd.label = "rt morph deltas";
     s.deltas = device_->make_buffer(bd);
     if (device_->state(s.deltas) == gpu::ResourceState::Valid) {
@@ -447,6 +470,8 @@ bool RtScene::morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_
             s.morph = sm.morph.get();
             s.morphTargets = sm.morphTargets;
             s.deltaBytes = bytes;
+            s.deltaFlags = flags;
+            s.askedFlags = asked;
             s.lastMorphFrame = frameCounter_;
             s.madeFrame = frameCounter_;
             morphBytes_ += bytes;
@@ -631,7 +656,8 @@ void RtScene::record_skin_dispatches(gpu::CommandList& list, const std::vector<S
         params.dims[1] = std::int32_t(w.paletteRow);
         params.dims[3] = (w.joints ? kRtSkinFlagJoints : 0) | (w.wide ? kRtSkinFlagWide : 0) |
                          (maxSkinInfluences_ < 8 ? kRtSkinFlagLimit4 : 0) |
-                         std::int32_t(w.paletteJoints << kRtSkinJointsShift);
+                         (b.outStride == kRtSkinVertexWords ? kRtSkinFlagSurfaces : 0) |
+                         (w.morph >= 0 ? src.deltaFlags : 0) | std::int32_t(w.paletteJoints << kRtSkinJointsShift);
         if (w.morph >= 0) rt_skin_pack_morph(morphLists_[std::size_t(w.morph)], params);
         list.set_uniforms(kRtSkinUniformParams, gpu::Range{&params, sizeof(params)});
         list.dispatch(int((b.vertexCount + kRtSkinGroupSize - 1) / kRtSkinGroupSize), 1, 1);

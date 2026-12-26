@@ -43,6 +43,9 @@ kernel void rt_ao(instance_acceleration_structure tlas [[buffer(0)]],
                   texture2d<float, access::write> out_img [[texture(0)]],
                   constant RtEffectParams& params [[buffer(1)]],
                   texture2d<float, access::read> prepass [[texture(1)]],
+#ifdef FA_RT_SURFACES
+                  const device RtInstanceRecord* records [[buffer(8)]], FA_RT_SURFACE_ARGS
+#endif
                   uint2 id [[thread_position_in_grid]]) {
     if (id.x >= uint(params.image.x) || id.y >= uint(params.image.y)) return;
     const float4 pre = prepass.read(id);
@@ -68,7 +71,13 @@ kernel void rt_ao(instance_acceleration_structure tlas [[buffer(0)]],
     const float3 origin = pos + n * (params.user0.y + params.user0.z * depth);
     intersection_params ip;
     ip.accept_any_intersection(true);
+#ifdef FA_RT_SURFACES
+    FA_RT_RES_DECL
+    RtRayCone cone = rt_pixel_cone(params.rayOY.xyz, params.rayDY.xyz, depth, params.image.w);
+    cone.spread = 0.0;  // the pixel's footprint on the receiver
+#else
     ip.force_opacity(forced_opacity::opaque);  // a cutout is not alpha tested here: it occludes as a solid surface
+#endif
     uint open = 0;
     for (uint i = 0; i < count; ++i) {
         state = pcg(state);
@@ -85,7 +94,11 @@ kernel void rt_ao(instance_acceleration_structure tlas [[buffer(0)]],
         rr.max_distance = params.user0.x;
         intersection_query<instancing, triangle_data> q;
         q.reset(rr, tlas, kRtMaskOccluders, ip);
+#ifdef FA_RT_SURFACES
+        RT_ALPHA_PROCEED(q, res, dir, cone);
+#else
         while (q.next()) {}
+#endif
         if (q.get_committed_intersection_type() != intersection_type::triangle) ++open;
     }
     out_img.write(float4(float(open) * invCount, 0.0, 0.0, 1.0), id);

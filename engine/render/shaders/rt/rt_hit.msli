@@ -4,16 +4,24 @@
 // buffer(3). The file is included by the .metal kernels (`#include "rt_hit.msli"`); tools/shaders/compile_rt_shaders.sh puts its text in
 // the kernel's source, since the Metal library is compiled at run time from one string. It needs <metal_stdlib> and <metal_raytracing>
 // with `using namespace metal; using namespace metal::raytracing;` before it.
+//
+// A function that traces takes `res` (FA_RT_RES_T): the records in a flat kernel; in a `_full` one (FA_RT_SURFACES, which
+// includes rt_surface.msli before this file) an RtRes with the surfaces, the geometry and the textures too. A kernel declares
+// it with FA_RT_RES_DECL and takes the extra arguments with FA_RT_SURFACE_ARGS.
 #ifndef FA_RT_HIT_MSLI
 #define FA_RT_HIT_MSLI
 
 // RtInstanceRecord::flags and the instance masks (rt_records.hlsli).
 constant uint kRtFlagTwoSided = 1u << 2;
-constant uint kRtFlagUnlit = 1u << 4;
 constant uint kRtFlagRefractive = 1u << 9;
 constant uint kRtMaskSurfaces = 0x07;
 constant uint kRtMaskCastsShadow = 0x08;
 constant uint kRtMaskRefractive = 0x40;
+
+#include "rt_cone.msli"
+
+#ifndef FA_RT_SURFACE_MSLI
+constant uint kRtFlagUnlit = 1u << 4;
 
 struct RtInstanceRecord {
     float4 objectToWorldRow0;
@@ -28,6 +36,13 @@ struct RtInstanceRecord {
     float4 volume;
     float4 attenuation;
 };
+#endif
+
+#ifndef FA_RT_SURFACES
+#define FA_RT_RES_T const device RtInstanceRecord*
+#define FA_RT_RES_DECL const device RtInstanceRecord* res = records;
+#define FA_RT_SURFACE_ARGS
+#endif
 
 // BEGIN RtHitParams
 struct RtHitParams {
@@ -44,11 +59,13 @@ constant float kRtHitPi = 3.14159265358979;
 
 struct RtSurface {
     float3 position;
-    float3 normal;
+    float3 normal;      // the shading normal
+    float3 geomNormal;  // the triangle's, on the side the ray came from: offsets use it (flat: the same as normal)
     float3 albedo;
     float roughness;
     float metalness;
     float3 emissive;
+    float occlusion;  // the occlusion texture's share of the ambient light (flat: 1)
     bool unlit;
     float t;
     uint record;
@@ -56,8 +73,9 @@ struct RtSurface {
 };
 
 // `front`: the query's front-face flag of the committed triangle (false when nothing was hit). rt_closest_hit below is the same call without it.
-bool rt_closest_hit_ff(instance_acceleration_structure tlas, float3 origin, float3 dir, float tmin, float tmax, uint mask, bool anyHit,
-                       thread float& t, thread uint& record, thread uint& prim, thread bool& front) {
+bool rt_closest_hit_ff(instance_acceleration_structure tlas, FA_RT_RES_T res, float3 origin, float3 dir, float tmin, float tmax,
+                       uint mask, bool anyHit, RtRayCone cone, thread float& t, thread uint& record, thread uint& prim,
+                       thread float2& bary, thread bool& front) {
     ray r;
     r.origin = origin;
     r.min_distance = tmin;
@@ -69,51 +87,98 @@ bool rt_closest_hit_ff(instance_acceleration_structure tlas, float3 origin, floa
     intersection_params ip;
     ip.accept_any_intersection(anyHit);
     q.reset(r, tlas, mask, ip);
+#ifdef FA_RT_SURFACES
+    RT_ALPHA_PROCEED(q, res, dir, cone);
+#else
     while (q.next()) {}  // a non-opaque candidate (a cutout) is never committed
+#endif
     t = 0.0;
     record = 0;
     prim = 0;
+    bary = float2(0.0, 0.0);
     front = false;
     if (q.get_committed_intersection_type() != intersection_type::triangle) return false;
     t = q.get_committed_distance();
     record = q.get_committed_user_instance_id();
     prim = q.get_committed_primitive_id();
+    bary = q.get_committed_triangle_barycentric_coord();
     front = q.is_committed_triangle_front_facing();
     return true;
 }
 
-bool rt_closest_hit(instance_acceleration_structure tlas, float3 origin, float3 dir, float tmin, float tmax, uint mask, bool anyHit,
-                    thread float& t, thread uint& record, thread uint& prim) {
+bool rt_closest_hit(instance_acceleration_structure tlas, FA_RT_RES_T res, float3 origin, float3 dir, float tmin, float tmax, uint mask,
+                    bool anyHit, RtRayCone cone, thread float& t, thread uint& record, thread uint& prim) {
+    float2 bary;
     bool front;
-    return rt_closest_hit_ff(tlas, origin, dir, tmin, tmax, mask, anyHit, t, record, prim, front);
+    return rt_closest_hit_ff(tlas, res, origin, dir, tmin, tmax, mask, anyHit, cone, t, record, prim, bary, front);
 }
 
-float rt_sun_visibility(instance_acceleration_structure tlas, constant RtHitParams& hit, float3 p, float3 n, float rayLength) {
+// Is there something that casts a shadow between `p` and the sun? `ng` is the surface's geometric normal, `width` the ray's footprint.
+float rt_sun_visibility(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, float3 p, float3 ng,
+                        float rayLength, float width) {
     const float offset = hit.limits.x + hit.limits.y * rayLength;
     float t;
     uint record, prim;
+    RtRayCone cone;
+    cone.width = width;
+    cone.spread = 0.0;
     const bool blocked =
-        rt_closest_hit(tlas, p + n * offset, hit.sunDir.xyz, 0.0, hit.limits.z, kRtMaskCastsShadow, true, t, record, prim);
+        rt_closest_hit(tlas, res, p + ng * offset, hit.sunDir.xyz, 0.0, hit.limits.z, kRtMaskCastsShadow, true, cone, t, record, prim);
     return blocked ? 0.0 : 1.0;
 }
 
-bool rt_trace_surface_mask(instance_acceleration_structure tlas, const device RtInstanceRecord* records, constant RtHitParams& hit,
-                           float3 origin, float3 dir, float tmin, float tmax, uint mask, thread RtSurface& s) {
+// The shading normal a ray may use: a smooth or mapped normal near a silhouette can face away from the viewer `v` or reflect
+// it into the surface; it is turned until the reflection leaves the geometric surface `ng`.
+float3 rt_shading_normal(float3 n, float3 ng, float3 v) {
+    if (dot(n, ng) <= 0.0) return ng;
+    float3 r = reflect(-v, n);
+    const float above = dot(r, ng);
+    if (above >= 0.001) return n;
+    r = normalize(r + ng * (0.001 - above));
+    const float3 h = v + r;
+    const float len2 = dot(h, h);
+    return len2 > 1.0e-8 ? h * rsqrt(len2) : ng;
+}
+
+bool rt_trace_surface_mask(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, float3 origin, float3 dir,
+                           float tmin, float tmax, uint mask, RtRayCone cone, thread RtSurface& s) {
     s = RtSurface();
     float t0;
     uint rec0, prim0;
+    float2 bary0;
     bool front0;
-    if (!rt_closest_hit_ff(tlas, origin, dir, tmin, tmax, mask, false, t0, rec0, prim0, front0)) return false;
-    const device RtInstanceRecord& r = records[rec0];
-    s.position = origin + dir * t0;
+    if (!rt_closest_hit_ff(tlas, res, origin, dir, tmin, tmax, mask, false, cone, t0, rec0, prim0, bary0, front0)) return false;
     s.t = t0;
     s.record = rec0;
     s.front = front0;
+#ifdef FA_RT_SURFACES
+    RtHit h;
+    h.origin = origin;
+    h.dir = dir;
+    h.t = t0;
+    h.record = rec0;
+    h.prim = prim0;
+    h.bary = bary0;
+    const RtSurfaceFull f = load_surface(res.records, res.surfaces, res.geometry, res.table, h, cone);
+    s.position = f.position;
+    s.geomNormal = f.geomNormal;
+    s.normal = rt_shading_normal(f.normal, f.geomNormal, -dir);
+    s.albedo = f.albedo;
+    s.roughness = f.roughness;
+    s.metalness = f.metalness;
+    s.emissive = f.emissive;
+    s.occlusion = saturate(f.occlusion);
+    s.unlit = f.unlit;
+#else
+    const device RtInstanceRecord& r = res[rec0];
+    s.position = origin + dir * t0;
     s.albedo = r.albedo.rgb;
     s.roughness = saturate(r.roughness);
     s.metalness = saturate(r.metalness);
     s.emissive = r.emissive.rgb;
+    s.occlusion = 1.0;
     s.unlit = (r.flags & kRtFlagUnlit) != 0;
+    // The face's normal: two more rays parallel to this one meet the same plane at two more points.
     s.normal = -dir;
     const float3 up = abs(dir.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     const float3 u = normalize(cross(up, dir));
@@ -121,8 +186,8 @@ bool rt_trace_surface_mask(instance_acceleration_structure tlas, const device Rt
     const float eps = max(hit.limits.w * t0, 0.001);
     float t1, t2;
     uint rec1, rec2, prim1, prim2;
-    const bool h1 = rt_closest_hit(tlas, origin + u * eps, dir, tmin, tmax, mask, false, t1, rec1, prim1);
-    const bool h2 = rt_closest_hit(tlas, origin + v * eps, dir, tmin, tmax, mask, false, t2, rec2, prim2);
+    const bool h1 = rt_closest_hit(tlas, res, origin + u * eps, dir, tmin, tmax, mask, false, cone, t1, rec1, prim1);
+    const bool h2 = rt_closest_hit(tlas, res, origin + v * eps, dir, tmin, tmax, mask, false, cone, t2, rec2, prim2);
     if (h1 && h2 && rec1 == rec0 && rec2 == rec0 && prim1 == prim0 && prim2 == prim0) {
         const float3 e1 = u * eps + dir * (t1 - t0);
         const float3 e2 = v * eps + dir * (t2 - t0);
@@ -133,12 +198,14 @@ bool rt_trace_surface_mask(instance_acceleration_structure tlas, const device Rt
             s.normal = dot(n, dir) > 0.0 ? -n : n;
         }
     }
+    s.geomNormal = s.normal;
+#endif
     return true;
 }
 
-bool rt_trace_surface(instance_acceleration_structure tlas, const device RtInstanceRecord* records, constant RtHitParams& hit,
-                      float3 origin, float3 dir, float tmin, float tmax, thread RtSurface& s) {
-    return rt_trace_surface_mask(tlas, records, hit, origin, dir, tmin, tmax, kRtMaskSurfaces, s);
+bool rt_trace_surface(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, float3 origin, float3 dir,
+                      float tmin, float tmax, RtRayCone cone, thread RtSurface& s) {
+    return rt_trace_surface_mask(tlas, res, hit, origin, dir, tmin, tmax, kRtMaskSurfaces, cone, s);
 }
 
 float3 rt_environment(constant RtHitParams& hit, float3 d, float rough) {
@@ -161,7 +228,9 @@ float2 rt_env_brdf(float rough, float ndv) {
     return float2(-1.04, 1.04) * a004 + r.zw;
 }
 
-float3 rt_shade_hit(instance_acceleration_structure tlas, constant RtHitParams& hit, RtSurface s, float3 toViewer) {
+// `cone`: the cone of the ray that found `s` (at that ray's origin).
+float3 rt_shade_hit(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtSurface s, float3 toViewer,
+                    RtRayCone cone) {
     if (s.unlit) return s.albedo + s.emissive;
     const float3 n = s.normal;
     const float3 v = toViewer;
@@ -169,13 +238,13 @@ float3 rt_shade_hit(instance_acceleration_structure tlas, constant RtHitParams& 
     const float3 diffuseColor = s.albedo * (1.0 - s.metalness);
     const float3 f0 = mix(float3(0.04, 0.04, 0.04), s.albedo, s.metalness);
     const float ndv = max(dot(n, v), 1.0e-4);
-    float3 color = hit.ambient.xyz * diffuseColor;
+    float3 color = hit.ambient.xyz * diffuseColor * s.occlusion;
     const float2 ab = rt_env_brdf(roughness, ndv);
-    color += rt_environment(hit, reflect(-v, n), roughness) * (f0 * ab.x + ab.y);
+    color += rt_environment(hit, reflect(-v, n), roughness) * (f0 * ab.x + ab.y) * s.occlusion;
     const float3 l = hit.sunDir.xyz;
     const float ndl = dot(n, l);
-    if (ndl > 0.0 && max(hit.sunColor.x, max(hit.sunColor.y, hit.sunColor.z)) > 0.0) {
-        if (rt_sun_visibility(tlas, hit, s.position, n, s.t) > 0.5) {
+    if (ndl > 0.0 && dot(s.geomNormal, l) > 0.0 && max(hit.sunColor.x, max(hit.sunColor.y, hit.sunColor.z)) > 0.0) {
+        if (rt_sun_visibility(tlas, res, hit, s.position, s.geomNormal, s.t, cone.width + cone.spread * s.t) > 0.5) {
             const float alpha = roughness * roughness;
             const float a2 = alpha * alpha;
             const float3 h = normalize(l + v);

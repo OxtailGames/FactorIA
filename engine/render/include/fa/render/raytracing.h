@@ -31,6 +31,13 @@ enum class RtGi : std::int32_t { Off, Probes, PerPixel };
 inline constexpr int kRtGiCount = 3;
 inline constexpr std::array<std::string_view, kRtGiCount> kRtGiNames = {"off", "probes", "perPixel"};
 
+// What a ray sees where it hits (M125): full = the surface's own smooth and mapped normals, textures, factors and the
+// holes of its alpha test; flat = one colour and the face's normal per part, cheaper for a slow GPU. A GPU whose ray
+// tracing kernels cannot read a texture table draws flat (render.supports raytracingTextures).
+enum class RtSurfaceDetail : std::int32_t { Flat, Full };
+inline constexpr int kRtSurfaceDetailCount = 2;
+inline constexpr std::array<std::string_view, kRtSurfaceDetailCount> kRtSurfaceDetailNames = {"flat", "full"};
+
 // The default and the limits of the numbers (a value outside is clamped, never an error).
 inline constexpr int kRtDefaultRaysPerPixel = 1;
 inline constexpr int kRtMinRaysPerPixel = 1;
@@ -50,6 +57,7 @@ struct RayTracingSettings {
     bool translucency =
         false;  // refraction through glass and liquids traced with rays, instead of the screen-space refraction
     RtGi gi = RtGi::Off;
+    RtSurfaceDetail surfaces = RtSurfaceDetail::Full;  // every effect and the path tracer
     int raysPerPixel =
         kRtDefaultRaysPerPixel;  // rays of each effect per pixel and frame (1 to 16); the denoiser makes up the rest
     int maxInstances =
@@ -60,6 +68,9 @@ struct RayTracingSettings {
 constexpr std::string_view rt_shadows_name(RtShadows m) {
     const int i = int(m);
     return (i >= 0 && i < kRtShadowsCount) ? kRtShadowsNames[std::size_t(i)] : std::string_view("off");
+}
+constexpr std::string_view rt_surfaces_name(RtSurfaceDetail m) {
+    return m == RtSurfaceDetail::Flat ? std::string_view("flat") : std::string_view("full");
 }
 constexpr std::string_view rt_gi_name(RtGi m) {
     const int i = int(m);
@@ -104,7 +115,7 @@ constexpr bool rt_any_effect(const RayTracingSettings& s) {
     return s.enabled && (s.shadows != RtShadows::Off || s.ao || s.reflections || s.translucency || s.gi != RtGi::Off);
 }
 
-// {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "raysPerPixel", "maxInstances"} (every key always present).
+// {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "surfaces", "raysPerPixel", "maxInstances"} (every key always present).
 Json ray_tracing_to_json(const RayTracingSettings& s);
 // Reads the keys of `j` that are present over `base`. An error names the place (`where` + "/key", e.g.
 // "factoria.json#/render/rayTracing/shadows"), what is wrong, the valid values and a "did you mean" for a misspelt name or key. A whole

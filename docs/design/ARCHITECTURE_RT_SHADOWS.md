@@ -27,8 +27,9 @@ importance the maps' budget uses (`local_shadow_importance`: brightness, range, 
 `rt_shadow_local` (`usesLocal`: `RtLocalParams`, 256 bytes, in uniform slot 1, b1 / binding 7 / buffer(3)) writes an Rgba32F image: r, g, b = the visibility
 of light 0, 1, 2 and a = 1 where a mesh is drawn. A pixel outside the light's reach, behind an area light's emitter, or outside a spot's cone is 1
 (lit, no ray is cast). The ray starts at the surface (the sun's normal offset and its growth with depth) and ends just short of the light
-(`header.y`, a fraction of its length), so the emitter's own geometry never shadows it. A cutout casts no shadow in the rays (its alpha
-texture is not readable by the kernel): such a frame has untraced casters, see below.
+(`header.y`, a fraction of its length), so the emitter's own geometry never shadows it. A cutout is alpha tested by
+`rt_shadow_local_full` (`surfaces: full`); the flat kernel cannot read its alpha texture, so there it casts no shadow in the rays and such
+a frame has untraced casters, see below.
 
 - Hard (`shadows = "hard"`, or soft with every traced light of size 0): one ray to the light's centre.
 - Soft (`shadows = "soft"`, `raysPerPixel` rays): a point or spot light jitters the ray inside a cone of tangent `tan(0.05 * shadowSoftness)`
@@ -63,7 +64,7 @@ silhouette, a pixel the camera's jitter moved) the eight texels around it are tr
 (a thin caster keeps its shadow instead of flickering to lit); the eight are eight calls of `fa_rt_local_tap`, not a `for`: a loop of texel reads in the
 light loop made the in-box WARP of Windows Server 2022 (D3D12 10.0.20348) lose the device on the first frame of a lit mesh. It decodes the byte (`mod(floor(b / 256^slot), 256) / 255`) and returns it, or
 `min(rt, map)` when `fa_ct_b.z` is set, i.e. when `RtSceneStats::untracedCasters > 0` (the sun's rule: a caster the rays miss keeps its shadow from
-the map; terrain, impostors, GPU-driven meshes, cutouts, meshes over the instance cap or without a built acceleration structure). When no texel of the
+the map; terrain, impostors, GPU-driven meshes, cutouts the rays cannot test, meshes over the instance cap or without a built acceleration structure). When no texel of the
 3 x 3 shows the surface, the answer is the map where there are untraced casters and lit otherwise. The full-shader template (`mesh_full_common.glsl`) still calls the map version: a material with a
 full shader keeps its shadow maps.
 

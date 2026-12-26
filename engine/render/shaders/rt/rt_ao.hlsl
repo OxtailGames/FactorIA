@@ -24,15 +24,17 @@
 // g and b = 0, a = 1 where a mesh was drawn (0 for the sky), the prepass's own convention.
 //
 // What occludes: the opaque and the alpha-tested instances (mask 0x03). A blended surface (glass, water) lets the ambient light through. A
-// cutout (alpha-tested) instance is NOT alpha tested here (the kernel binds no texture): the ray is forced opaque, so a cutout occludes as a
-// solid surface of its whole triangle.
+// cutout (alpha-tested) instance is alpha tested by rt_ao_full (FA_RT_SURFACES). The flat kernel binds no texture: its ray is forced
+// opaque, so there a cutout occludes as a solid surface of its whole triangle.
 //
 // The sequence: a PCG hash of (pixel, the frame's seed) gives the pixel's state, and every ray takes two draws of it (u1, u2 in [0, 1), 24
 // bits each); the rays are stratified (ray i of n takes u1 in [i / n, (i + 1) / n)). No clock, no rand(): the frame's seed is a hash of the
 // frame serial, so the same frame is the same picture on one machine and one GPU (the integer draws are the same everywhere, but the
 // directions made from them use float sin, cos and sqrt, and the Metal compile uses fast math: another GPU can differ in the last bits). The
 // next frame's noise differs, which the temporal accumulation averages.
+#ifndef FA_RT_SURFACE_HLSLI  // a `_full` variant has them from rt_surface.hlsli
 [[vk::binding(0, 0)]] RaytracingAccelerationStructure g_tlas : register(t0);
+#endif
 [[vk::binding(1, 0)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> g_out : register(u0);
 
 // BEGIN RtEffectParams
@@ -101,6 +103,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float invCount = 1.0 / float(count);
     uint state = pcg(id.x + pcg(id.y + pcg(g_params.frame.y)));
     const float3 origin = pos + n * (g_params.user0.y + g_params.user0.z * depth);
+#ifdef FA_RT_SURFACES
+    RtRayCone cone = rt_pixel_cone(g_params.rayOY.xyz, g_params.rayDY.xyz, depth, g_params.image.w);
+    cone.spread = 0.0;  // the pixel's footprint on the receiver
+#endif
     uint open = 0;
     for (uint i = 0; i < count; ++i) {
         state = pcg(state);
@@ -116,9 +122,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         ray.Direction = dir;
         ray.TMax = g_params.user0.x;
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+#ifdef FA_RT_SURFACES
+        q.TraceRayInline(g_tlas, RAY_FLAG_NONE, kRtMaskOccluders, ray);
+        RT_ALPHA_PROCEED(q, ray.Direction, cone);
+#else
         // FORCE_OPAQUE: a cutout is not alpha tested here, it occludes as a solid surface (no candidate is ever left to decide).
         q.TraceRayInline(g_tlas, RAY_FLAG_FORCE_OPAQUE, kRtMaskOccluders, ray);
         while (q.Proceed()) {}
+#endif
         if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) ++open;
     }
     g_out[id.xy] = float4(float(open) * invCount, 0.0, 0.0, 1.0);

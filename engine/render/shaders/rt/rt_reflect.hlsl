@@ -121,6 +121,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 toViewer = -view;
     const float3 ve = normalize(float3(dot(tx, toViewer), dot(ty, toViewer), max(dot(n, toViewer), 1.0e-3)));
     const float alpha = mat.r * mat.r;
+    // The pixel's footprint on the reflector; a rough surface's ray stands for a wider cone.
+    const RtRayCone cone = rt_cone_at(rt_pixel_cone(g_params.rayOY.xyz, g_params.rayDY.xyz, depth, g_params.image.w), 0.0, 0.5 * alpha);
     const float invCount = 1.0 / float(count);
     uint state = pcg(id.x + pcg(id.y + pcg(g_params.frame.y)));
     float3 sum = float3(0.0, 0.0, 0.0);
@@ -138,8 +140,8 @@ void main(uint3 id : SV_DispatchThreadID) {
             if (l.z > 1.0e-3) dir = w;  // a sample under the surface is the mirror direction instead
         }
         RtSurface s;
-        if (rt_trace_surface(origin, dir, 0.0, g_params.user0.w, s)) {
-            sum += rt_shade_hit(s, -dir) * tint;
+        if (rt_trace_surface(origin, dir, 0.0, g_params.user0.w, cone, s)) {
+            sum += rt_shade_hit(s, -dir, cone) * tint;
             distSum += s.t;
             ++hits;
         }

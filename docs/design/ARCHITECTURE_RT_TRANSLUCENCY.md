@@ -35,7 +35,7 @@ else the glTF part's; `ior` 1 to 3, `thickness` 0 to 1000 m, `attenuationDistanc
 - *Opaque and shadow rays.* Glass **casts a solid shadow** (the mask's `CastsShadow` bit follows `MeshRenderer.castShadows`, as the shadow map does), so
   "no caster loses its shadow" holds: the raster cascades see the same mesh. Coloured shadows are not made.
 - *Ambient occlusion.* It traces the mask `Opaque | Cutout`: glass occludes nothing, as before.
-- *Reflections.* They trace `Opaque | Cutout | Blended` (`kRtMaskSurfaces`): they hit glass as a solid surface with its flat colour, as they did.
+- *Reflections.* They trace `Opaque | Cutout | Blended` (`kRtMaskSurfaces`): they hit glass as a solid surface of its own colour, as they did.
 - *Refraction rays.* They trace `Refractive` for the primary ray and `Opaque | Cutout | Blended` for the rest.
 - *Starting surface.* A ray never hits the surface it starts from: it starts at `position + dir * (user0.x + user0.y * t)`, 2 cm plus 2 mm per metre of
   the segment it ended. A shell thinner than that offset is not refracted correctly (the ray starts behind it).
@@ -63,7 +63,8 @@ One thread per pixel of the prepass (`{"rt_refract", usesRecords, usesHit, usesT
 Limits (documented, not hidden): volumes are **not nested** (a glass inside a glass is two entries; the second `inside` replaces the first's tint);
 the six segments cap what a ray can do (a segment 7 is shaded as a miss: the environment in the direction the ray has); the result is for
 the **nearest refractive surface of the pixel** (a pane behind it is not traced for the same pixel, and the draw of that pane, which is blended over, may
-tint twice); a ray sees the flat colour of a material, a faceted normal (rt_hit's), the sun only. Where the three rays of the normal meet different
+tint twice); a ray sees the sun only. `rt_refract_full` bends by the smooth and mapped normal of the interface; the flat kernel sees the flat
+colour of a material and a faceted normal (rt_hit's): where the three rays of that normal meet different
 triangles (an edge, a silhouette) the surface faces the ray and the ray passes **unbent** there: a thin line of unrefracted pixels at the edge
 of a box is the cost.
 
@@ -106,7 +107,7 @@ images draws no refraction at all (blended plainly), as before.
   takes the screen-space refraction for that pixel; a miss shows the environment gradient, which is what a mirror ray would find.
 - `render.ray_tracing` reports `active` true when translucency is on and the device traces, and names it in the reason ("the refraction through
   glass and liquids").
-- *Cost:* one compute dispatch (a ray and, per glass interface, a ray plus three more for the normal; a shadow ray at the end), one RGBA32F image of the
+- *Cost:* one compute dispatch (a ray and, per glass interface, a ray, plus three more for the normal in the flat kernel; a shadow ray at the end), one RGBA32F image of the
   camera's size, no extra G-buffer. It is added only for a camera that draws at least one transmissive mesh.
 
 ## Tests
