@@ -18,6 +18,9 @@
 #include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#if defined(FA_WITH_EDITOR)
+#include "fa/editor/agent_ui.h"
+#endif
 #include "fa/scene/voxel_doc.h"
 #include "fa/tooling/scaffold.h"
 
@@ -250,6 +253,13 @@ std::vector<const CommandInfo*> all_commands(CommandRegistry& session, CommandRe
     return out;
 }
 
+// The editor's own commands are registered by the running editor: here they are added by hand.
+void register_editor_commands([[maybe_unused]] CommandRegistry& registry) {
+#if defined(FA_WITH_EDITOR)
+    editor::register_agent_ui_commands(registry, nullptr);
+#endif
+}
+
 }  // namespace
 
 TEST_CASE("every registered command declares its capabilities (M92)") {
@@ -260,6 +270,7 @@ TEST_CASE("every registered command declares its capabilities (M92)") {
     cli::register_cli_commands(session->registry(), box.dir, &session->engine());
     CommandRegistry bootstrap;  // what `factoria mcp` serves before it has a project
     cli::register_cli_commands(bootstrap, "", nullptr);
+    register_editor_commands(session->registry());
 
     std::string undeclared;
     std::size_t count = 0;
@@ -282,12 +293,18 @@ TEST_CASE("every command of project_content_commands() exists in the real regist
     cli::register_cli_commands(session->registry(), box.dir, &session->engine());
     CommandRegistry bootstrap;  // what `factoria mcp` serves before it has a project
     cli::register_cli_commands(bootstrap, "", nullptr);
+    register_editor_commands(session->registry());
 
     std::set<std::string> known;
     for (const CommandInfo* c : all_commands(session->registry(), bootstrap)) known.insert(c->name);
     std::string unknown;
     for (const std::string& name : project_content_commands())
-        if (!known.count(name)) unknown += (unknown.empty() ? "" : ", ") + name;
+        if (!known.count(name)) {
+#if !defined(FA_WITH_EDITOR)
+            if (name.starts_with("editor.")) continue;  // this build has no editor
+#endif
+            unknown += (unknown.empty() ? "" : ", ") + name;
+        }
     CHECK_MESSAGE(unknown.empty(),
                   "names in project_content_commands() (engine/core/src/command.cpp) that no command has: " << unknown);
     CHECK(project_content_commands().size() > 20);

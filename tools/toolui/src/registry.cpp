@@ -175,27 +175,29 @@ const NodeItems* Ui::items(std::string_view id) const {
     return nullptr;
 }
 
-Result<InputResult> registry_press(Ui& ui, std::string_view id, PointerButton button, int times) {
+Result<Vec2> registry_point(const Ui& ui, std::string_view id, PointerButton button) {
+    const bool menu = button == PointerButton::Secondary;
     if (!ui.building() && !ui.find(id)) {
         if (const std::optional<Found> item = find_item(ui, id)) {
             const Result<const Node*> owner = usable(ui, item->node->id);
             if (!owner) return owner.error();
-            if (button == PointerButton::Secondary && !item->node->input.context)
+            if (menu && !item->node->input.context)
                 return cannot(ui, id, "it has no context menu",
                               "The \"actions\" of the registry say what can be done to it.");
-            const Result<Vec2> at = reach(ui, *item->node, false, &*item);
-            if (!at) return at.error();
-            return press_at(ui, id, at.value(), button, times);
+            return reach(ui, *item->node, false, &*item);
         }
     }
     const Result<const Node*> found = usable(ui, id);
     if (!found) return found.error();
     const Node& node = *found.value();
-    const bool menu = button == PointerButton::Secondary;
     if (node.enabled && !(menu ? node.input.context : node.input.click || node.input.focus || node.input.text))
         return cannot(ui, id, menu ? "it has no context menu" : "pressing it does nothing",
                       "The \"actions\" of the registry say what can be done to it.");
-    const Result<Vec2> at = reach(ui, node);
+    return reach(ui, node);
+}
+
+Result<InputResult> registry_press(Ui& ui, std::string_view id, PointerButton button, int times) {
+    const Result<Vec2> at = registry_point(ui, id, button);
     if (!at) return at.error();
     return press_at(ui, id, at.value(), button, times);
 }

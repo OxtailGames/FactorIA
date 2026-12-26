@@ -256,7 +256,7 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
                     if (marks.solid.count(idx))
                         dl->AddRectFilled(ImVec2(b.x - k - 1, b.y - k - 1), ImVec2(b.x - 1, b.y - 1),
                                           IM_COL32(255, 110, 100, 255));
-                    if (autotest_) {
+                    if (at_recording()) {
                         ImVec2 mid((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
                         at_track_at("tilemap:palette:" + std::to_string(idx), Vec2{mid.x, mid.y});
                     }

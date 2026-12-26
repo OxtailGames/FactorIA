@@ -146,7 +146,7 @@ static bool centre_shown(Vec2 c) {
 }
 
 void Editor::at_track(const std::string& name, bool enabled) {
-    if (!autotest_) return;
+    if (!at_recording()) return;
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     const Vec2 centre{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
     atWidgets_[name] = centre;
@@ -155,17 +155,19 @@ void Editor::at_track(const std::string& name, bool enabled) {
     atWidgetShown_[name] = centre_shown(centre);  // false when a scrolling area (or a collapsed section) hides it
     // The script waits for this widget (at_widget): scroll its window (and the windows around it) until it is in view, as a
     // person on a small screen would.
-    if (!atWidgetShown_[name] && name == atScrollTo_)
+    if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name)))
         ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleCenterX | ImGuiScrollFlags_KeepVisibleCenterY);
+    agent_record(name, Vec2{a.x, a.y}, Vec2{b.x, b.y}, enabled, atWidgetShown_[name]);
 }
 
 void Editor::at_track_at(const std::string& name, Vec2 centre, bool enabled) {
-    if (!autotest_) return;
+    if (!at_recording()) return;
     atWidgets_[name] = centre;
     atWidgetFrame_[name] = uiFrame_;
     atWidgetEnabled_[name] = enabled;
     atWidgetShown_[name] = centre_shown(centre);
-    if (!atWidgetShown_[name] && name == atScrollTo_) {
+    agent_record(name, Vec2{centre.x - 4, centre.y - 4}, Vec2{centre.x + 4, centre.y + 4}, enabled, atWidgetShown_[name]);
+    if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name))) {
         // The point may sit in a child window (the tile palette) of a scrolled panel: every window up the chain scrolls, as
         // keyboard navigation does, not only the innermost one.
         const ImRect target(centre.x - 1, centre.y - 1, centre.x + 1, centre.y + 1);

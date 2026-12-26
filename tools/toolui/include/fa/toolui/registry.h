@@ -32,6 +32,9 @@ Json registry_dialog(const Ui& ui);
 // Each one feeds the events a person would cause, on the nodes of the last build, so a node that is covered, off, hidden
 // or behind a dialog cannot be acted on: the error says what is in the way. Build the window again after each.
 
+// The pixel of the framebuffer where a press on the node (or the item) acts on it and on nothing else, after the checks
+// of registry_press: for a host that sends the events through its own window.
+Result<Vec2> registry_point(const Ui& ui, std::string_view id, PointerButton button = PointerButton::Primary);
 // Presses a node; `times` 2 is a double click. The secondary button asks for its context menu.
 Result<InputResult> registry_press(Ui& ui, std::string_view id, PointerButton button = PointerButton::Primary,
                                    int times = 1);

@@ -1207,6 +1207,7 @@ void Editor::install_command_overrides() {
         info.inputSchema = Json::parse(R"({"type":"object","properties":{}})");
         reg.add(info, [this](const Json&) -> Json { return frameRecord_.to_json(); });
     }
+    agent_install();  // editor.ui.*
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1303,6 +1304,7 @@ void Editor::drop_sliced_job() {
     slicedJob_ = nullptr;
     slicedTests_ = false;
     if (const std::function<void()> abort = std::exchange(slicedAbort_, nullptr)) abort();
+    agent_abort("the editor closed the project");
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1324,6 +1326,8 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         ai_give_back_locks(locks, gone);
         promise.set_value(std::move(gone));
     };
+
+    if (agent_ && name.starts_with("editor.ui.")) return agent_run(name, args);
 
     // limits.folderLocks: a command of an AI run (the queue tags it with the chat) that writes where another live run holds the folder
     // is refused before it runs. The person's own actions have no tag and never take or hit a lock.
@@ -1863,6 +1867,7 @@ void Editor::on_frame(double dt) {
     // After the commit, before this callback returns: window screenshots read the frame just drawn (ui::read_backbuffer).
     bool wantShot = false;
     if (autotest_) autotest_post_frame(wantShot);
+    agent_after_frame();
     if (probe_) probe_->end_frame(frameRecord_);
     if (probe_ && probe_->input() && shell_) feed_probe_input(*probe_->input());
 }
@@ -2813,7 +2818,7 @@ void Editor::build_ui() {
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
         track_view_header();
         at_track_node("ask:field", "editor/status/ask");
-        if (autotest_ && showInterface_)
+        if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
                 at_track_node("settings:names", std::string(node->id));
         for (const char* what : {"panels", "export", "more"})

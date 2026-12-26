@@ -460,6 +460,7 @@ void Editor::draw_ai_tools_tab(const ai::AiConfig& cfg, bool configReadable) {
         ImGui::SameLine(labelW);
         ImGui::SetNextItemWidth(em * 22.0f);
         ImGui::InputTextWithHint("##key", "paste the key (stored in ai.json)", &e.apiKey, ImGuiInputTextFlags_Password);
+        secret_item();
         at_track("aiset:tools:key");
         const std::string envName = e.apiKeyEnv.empty() ? env_key_hint(e.name) : e.apiKeyEnv;
         ImGui::SetItemTooltip("Replaces {key} above. Stored as mcpServers.%s.apiKey in %s: your own file outside any "

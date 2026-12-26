@@ -49,6 +49,9 @@ void gfx_shutdown();
 // - read_backbuffer(): after Renderer::commit_context(), before the frame callback returns (GL swaps after it; the
 //   Metal drawable lives until then).
 void prepare_backbuffer_readback(bool showWindow);
+// The same for a picture asked for while a person uses the window (editor.ui.screenshot): the next drawables can be
+// read, and the window is left where it is. A covered window on macOS then has nothing to read.
+void allow_backbuffer_readback();
 void note_window_swapchain(const fa::GfxSwapchain& swapchain);
 bool read_backbuffer(int w, int h, std::uint8_t* rgbaTopDown);
 

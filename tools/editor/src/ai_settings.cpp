@@ -639,6 +639,7 @@ void Editor::draw_ai_settings_window() {
         ImGui::InputTextWithHint("##key",
                                  stored ? "a key is stored (paste a new one to replace it)" : "paste an API key",
                                  &typed, ImGuiInputTextFlags_Password);
+        secret_item();
         at_track("aiset:key:" + name);
         ImGui::SetItemTooltip(
             "Stored as providers.%s.apiKey in %s: your own file outside any project, not shared with the games\n"

@@ -452,7 +452,8 @@ void Editor::draw_timebar_window() {
 }
 
 void Editor::at_track_node(const std::string& name, const std::string& nodeId) {
-    if (!autotest_ || !shell_) return;
+    if (!at_recording() || !shell_) return;
+    agent_record_node(name, nodeId);
     const toolui::Node* node = shell_->ui().find(nodeId);
     if (!node) return;
     const float x = node->rect.x + node->rect.w * 0.5f, y = node->rect.y + node->rect.h * 0.5f;

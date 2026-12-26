@@ -413,6 +413,13 @@ bool Shell::shown(std::string_view id) const {
     return i < kShellPanels && placed_[i].front;
 }
 
+std::optional<Rect> Shell::panel_rect(std::string_view id) const {
+    const std::size_t i = shell_panel_index(id);
+    if (i >= kShellPanels || !placed_[i].front) return std::nullopt;
+    const Placed& at = placed_[i];
+    return Rect{at.pos.x, at.pos.y, at.size.x, at.size.y};
+}
+
 const render::UiFrame& Shell::compose(std::span<const render::UiDrawList> imgui, render::UiPainter& painter,
                                       std::string* error) {
     // Every filled shape is drawn with a texel of the icon page: it has to be there before the list is made.

@@ -2924,6 +2924,7 @@ public:
         atWidgetEnabled_;  // false when the widget was submitted disabled (at_track's `enabled`)
     std::map<std::string, bool>
         atWidgetShown_;  // false when the widget was submitted but is scrolled out of its window
+    // Both record a panel's widget by name, for the autotest and for editor.ui.* while a call is in flight.
     void at_track(const std::string& name, bool enabled = true);
     void at_track_at(const std::string& name, Vec2 centre,
                      bool enabled = true);    // a point inside the last item (a part of it)
@@ -3051,6 +3052,19 @@ public:
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp
     void at_run_steps(int frame);
     bool capture_window(Image& img);
+    // editor.ui.* (agent_ui_host.cpp): the calls of agents about the interface.
+    struct AgentSide;
+    std::shared_ptr<AgentSide> agent_;
+    void agent_install();  // registers the commands on the engine that was just opened
+    bool agent_listening() const;
+    bool at_recording() const { return autotest_ || agent_listening(); }  // the panels' widgets are being noted
+    bool agent_wants_scroll(const std::string& name) const;
+    void agent_record(const std::string& name, Vec2 min, Vec2 max, bool enabled, bool shown);  // logical units
+    void agent_record_node(const std::string& name, const std::string& nodeId);
+    void secret_item();  // after a password field: neither lists nor pictures show what it holds
+    std::optional<CommandResult> agent_run(const std::string& name, const Json& args);
+    void agent_after_frame();
+    void agent_abort(const std::string& why);
     void inject_key(int type, int keyCode);
     void inject_char(unsigned codepoint);  // a typed character (sapp CHAR event): what an InputText receives
     Vec2 atMouse_{};
