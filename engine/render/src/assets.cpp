@@ -967,7 +967,7 @@ Assets::~Assets() {
 
 void Assets::destroy_texture(TextureAsset& t) {
     // A texture that failed to load shares the checker's handles (use_placeholder): only the checker itself owns them.
-    if (t.stream) streaming_->forget(t);
+    if (streaming_) streaming_->forget(t);  // one whose levels are still being made has no `stream` yet
     const bool borrowed = t.placeholder && &t != placeholderTex_.get();
     if (!t.atlas && !borrowed) {  // a packed texture borrows the GPU image of its atlas
         if (t.view.id) gpu_.device().destroy_view(t.view);
@@ -3180,8 +3180,10 @@ void Assets::reload(const std::string& pathIn) {
             t->second->image = {};
             t->second->view = {};
         }
-        const bool stream = t->second->stream && !t->second->stream->pinned;
+        TextureAsset& asset = *t->second;
+        const bool stream = streaming_ && (asset.stream ? !asset.stream->pinned : streaming_->deriving(asset));
         load_texture(t->first, false, stream);
+        if (stream) streaming_->derive(asset, t->first);  // of the new file
     }
     // The data twin after the colour one: it borrows its image again, or reads the new file into its own.
     auto d = dataTextures_.find(path);

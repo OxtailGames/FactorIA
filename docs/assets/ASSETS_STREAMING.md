@@ -46,12 +46,15 @@ These are always loaded whole:
 
 - textures of 64 pixels or less, `.exr` pictures and textures packed into an export atlas;
 - images embedded inside a `.glb`;
-- tilemap tilesets, UI pictures, particles, text, decals, light cookies, terrain layers, skies and impostor atlases;
+- tilemap tilesets, UI pictures, billboards, particles, text, decals, light cookies, terrain layers, skies and impostor
+  atlases (after a preload without `fullTextures`, the first of them to use the texture reads the rest of it there and
+  then);
 - a texture that anything else takes (a script through a UI element, a tool): from then on it stays whole;
 - meshes whose texture coordinates cannot be measured (none, degenerate), meshes with a custom material and models that
   were loaded before streaming was turned on.
 
-Ray traced effects, reflection and light probe captures sample the levels that are resident.
+Ray traced effects and realtime probes sample the levels that are resident. `probe.bake` loads every level of what the
+probe sees first.
 
 ## Which levels are wanted
 
@@ -83,8 +86,8 @@ A file that goes missing or is damaged while the game runs leaves the texture wi
 
 ## Pictures that must be sharp
 
-`game.screenshot`, `camera.capture` and the tools built on them load every wanted level before they read the picture, so
-the same scene gives the same picture. A screen shown to the player never waits.
+`game.screenshot`, `camera.capture` and the tools built on them load every level of the textures the picture shows before
+they read it, whatever the budget, so the same scene gives the same picture; the next frames go back to the budget. A screen shown to the player never waits.
 
 A script that knows what comes next preloads it with its levels:
 

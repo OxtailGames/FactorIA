@@ -34,6 +34,8 @@ public:
     // from a file with levels in the project's .factoria/cache/mips, made in the background the first time it is loaded.
     // `t` was loaded whole for want of that file: this makes it, and streams `t` once it is there.
     void derive(TextureAsset& t, const std::string& path);
+    // Levels of `t` are being made in the background, and nothing has asked for all of it meanwhile.
+    bool deriving(const TextureAsset& t) const;
     // Loads only the tail of the texture `path` into `t`. False, with `t` untouched, when the texture is not one that
     // streams (no file with its levels, too small, "streaming": "never", a file that cannot be read): load it whole.
     bool load(TextureAsset& t, const std::string& path);

@@ -3,6 +3,7 @@
 #include "test_util.h"
 
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 #include "../../audio/tests/alloc_counter.h"
@@ -73,6 +74,12 @@ Image checker(int side) {
             p[2] = std::uint8_t(y);
             p[3] = 255;
         }
+    return img;
+}
+
+Image solid(int side, std::uint8_t grey) {
+    Image img = checker(side);
+    for (std::size_t i = 0; i < img.rgba.size(); ++i) img.rgba[i] = i % 4 == 3 ? std::uint8_t{255} : grey;
     return img;
 }
 
@@ -414,6 +421,53 @@ TEST_CASE("texture streaming: a development run makes the levels of a picture in
     CHECK(rec.dev->errors().empty());
 }
 
+TEST_CASE("texture streaming: a picture that changes or goes while its levels are being made") {
+    Gfx& g = gfx();
+    if (!g.ok || !jobs::threads_supported()) return;
+    struct Pool {
+        bool started = jobs::start(jobs::Settings::threads(2)).ok();
+        ~Pool() {
+            if (started) jobs::stop();
+        }
+    } pool;
+    REQUIRE(pool.started);
+    RecordedGpu rec;
+    REQUIRE_MESSAGE(rec.ok, rec.error);
+    const std::string png = fs::path_to_utf8(g.projectDir / "assets" / "stream_changed.png");
+    REQUIRE(save_png(checker(256), png).ok());
+    Assets assets(rec.gpu);
+    assets.set_shader_compiler([](const std::string&, const std::string&) -> Result<Json> { return make_error("no"); });
+    assets.set_texture_streaming(on(), 8 << 20);
+    TextureAsset* t = assets.streamed_texture("assets/stream_changed.png");
+    REQUIRE(t);
+    REQUIRE(t->stream == nullptr);
+    assets.update_streaming();  // the file of the first picture is under way
+    REQUIRE(save_png(solid(256, 200), png).ok());
+    assets.reload("assets/stream_changed.png");
+    CHECK(t->stream == nullptr);
+    REQUIRE(run_until(assets, nullptr, 0, [&] { return t->stream != nullptr; }));  // made again, of the new one
+    CHECK_FALSE(t->stream->info.source.empty());
+    // Down to the tail and up again: the levels in the file are the new picture's.
+    for (std::uint32_t i = 0; i < kStreamDropFrames + 5; ++i) assets.update_streaming();
+    REQUIRE(run_until(assets, nullptr, 0, [&] { return t->bytes == chain_bytes(64); }));
+    CHECK(std::fabs(t->average[0] - t->average[1]) < 0.01f);  // grey; the checker is not
+    // A streamed picture that changes streams again too.
+    REQUIRE(save_png(checker(512), png).ok());
+    assets.reload("assets/stream_changed.png");
+    REQUIRE(run_until(assets, nullptr, 0, [&] { return t->stream != nullptr; }));
+    CHECK(t->stream->info.width == 512);
+    // Gone with its levels still on the way: nothing is left that points at it.
+    REQUIRE(save_png(solid(256, 90), png).ok());
+    assets.reload("assets/stream_changed.png");
+    assets.update_streaming();
+    assets.clear();
+    for (int i = 0; i < 200; ++i) {
+        assets.update_streaming();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(assets.streaming_stats().textures == 0);
+}
+
 TEST_CASE("texture streaming: a preload of full textures brings every level, and the budget still holds them") {
     Gfx& g = gfx();
     if (!g.ok) return;
@@ -538,6 +592,54 @@ TEST_CASE("texture streaming: with what is seen resident, the picture is the who
     const ImageDiff close = diff_images(wholeSmall, streamed, 4.0f / 255.0f);
     CHECK(close.meanError < 0.01);
 
+    g.renderer.set_texture_streaming(TextureStreamingSettings{}, 0.0);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("texture streaming: the emissive map of a sprite is asked for like its picture") {
+    Gfx& g = gfx();
+    if (!g.ok) return;
+    write_texture(g.projectDir, "stream_glow", 256);
+    World w;
+    make(w, "cam");
+    w.add<Camera>(w.find("cam"));
+    const Entity e = make(w, "sprite");
+    Sprite& sprite = w.add<Sprite>(e);
+    sprite.size = {160, 160};
+    sprite.emissive = Color{1, 1, 1, 1};
+    sprite.emissiveIntensity = 1.0f;
+    sprite.emissiveMap = "assets/stream_glow.png";
+    g.renderer.set_texture_streaming(on(), 64.0);
+    g.renderer.clear_asset_cache();
+    for (int i = 0; i < 20; ++i) g.render(w);
+    CHECK(g.renderer.texture_streaming_stats().textures == 1);
+    CHECK(g.renderer.texture_streaming_stats().residentBytes == chain_bytes(256));
+    g.renderer.set_texture_streaming(TextureStreamingSettings{}, 0.0);
+    g.renderer.clear_asset_cache();
+}
+
+TEST_CASE("texture streaming: a probe is baked from every level of what it sees") {
+    Gfx& g = gfx();
+    if (!g.ok) return;
+    write_texture(g.projectDir, "stream_wall", 256);
+    World w;
+    const Entity wall = make(w, "wall");
+    w.get<Transform>(wall)->position = {0, 0, -40};
+    MeshRenderer& r = w.add<MeshRenderer>(wall);
+    r.mesh = "cube";
+    r.texture = "assets/stream_wall.png";
+    const Entity probe = make(w, "probe");
+    ReflectionProbe& p = w.add<ReflectionProbe>(probe);
+    p.mode = ProbeMode::Baked;
+    g.renderer.set_texture_streaming(on(), 64.0);
+    g.renderer.clear_asset_cache();
+    Renderer::ProbePage page;
+    std::string error;
+    const bool ok = g.renderer.probe_capture(w, probe, page, &error);
+    INFO("error: " << error);
+    CHECK(ok);
+    CHECK(g.renderer.texture_streaming_stats().textures == 1);
+    CHECK(g.renderer.texture_streaming_stats().residentBytes == chain_bytes(256));
     g.renderer.set_texture_streaming(TextureStreamingSettings{}, 0.0);
     g.renderer.clear_asset_cache();
 }

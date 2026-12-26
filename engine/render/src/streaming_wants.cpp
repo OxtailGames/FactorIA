@@ -122,10 +122,12 @@ void want_quad_textures(Assets& assets, const CameraInfo& camera, int heightPx, 
     for (const QuadItem& item : screen.items) {
         if (item.tex) assets.want_texture(item.tex, 0.0f);
         if (item.normal) assets.want_texture(item.normal, 0.0f);
+        if (item.fx.emissiveMap) assets.want_texture(item.fx.emissiveMap, 0.0f);
     }
     const Seen seen(camera, heightPx);
     for (const QuadItem& item : world.items) {
-        if ((!item.tex || !item.tex->stream) && (!item.normal || !item.normal->stream)) continue;
+        const auto streams = [](const TextureAsset* t) { return t && t->stream; };
+        if (!streams(item.tex) && !streams(item.normal) && !streams(item.fx.emissiveMap)) continue;
         float uv = std::numeric_limits<float>::max();
         // A material may read any texel at any size, and an instanced draw places its quad itself.
         if (item.use || item.instances > 0) uv = 0.0f;
@@ -139,14 +141,15 @@ void want_quad_textures(Assets& assets, const CameraInfo& camera, int heightPx, 
             for (const Vertex2D* b : {&world.raw[q + 1], &world.raw[q + 3]}) {
                 const float du = b->u - a.u, dv = b->v - a.v, texels = std::sqrt(du * du + dv * dv);
                 if (!(texels > 0.0f)) continue;
-                const float world = length(Vec3{b->x - a.x, b->y - a.y, b->z - a.z});
-                const float per = world > 0.0f && pixels > 0.0f ? texels / world / pixels * seen.bias : 0.0f;
+                const float side = length(Vec3{b->x - a.x, b->y - a.y, b->z - a.z});
+                const float per = side > 0.0f && pixels > 0.0f ? texels / side / pixels * seen.bias : 0.0f;
                 uv = std::min(uv, std::isfinite(per) ? per : 0.0f);
             }
         }
         if (uv == std::numeric_limits<float>::max()) continue;  // nothing of it covers a pixel
         if (item.tex) assets.want_texture(item.tex, uv);
         if (item.normal) assets.want_texture(item.normal, uv);
+        if (item.fx.emissiveMap) assets.want_texture(item.fx.emissiveMap, uv);
     }
 }
 

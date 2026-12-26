@@ -386,6 +386,7 @@ Result<void> convert_textures(ExportAssets& ea) {
         if (packed.contains(path)) continue;  // in an atlas: not shipped on its own
         const std::string mode = shipper.mode_of(path);
         if (mode == "none") {  // ships as it is, not even decoded, unless its levels are stored for streaming
+            if (!shipper.streaming) continue;
             const auto data = read_file(ea.project.dir / path);
             if (!data || sixteen_bit_png(*data)) continue;
             const auto size = image_size(reinterpret_cast<const std::uint8_t*>(data->data()), data->size());

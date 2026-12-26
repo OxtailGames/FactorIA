@@ -190,6 +190,10 @@ void AssetStreaming::derive(TextureAsset& t, const std::string& path) {
     derives_.push_back(std::move(d));
 }
 
+bool AssetStreaming::deriving(const TextureAsset& t) const {
+    return std::any_of(derives_.begin(), derives_.end(), [&](const Derive& d) { return d.asset == &t && !d.pinned; });
+}
+
 void AssetStreaming::update_derives() {
     for (std::size_t i = 0; i < derives_.size();) {
         Derive& d = derives_[i];

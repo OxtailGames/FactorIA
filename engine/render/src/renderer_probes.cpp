@@ -607,6 +607,7 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
     set_target_self({});
     const Vec3 position = world.world_matrix(probe).translation();
     int calls = 0;
+    bool completed = false;
     for (int face = 0; face < kProbeFaces; ++face) {
         ramps.begin_frame();
         Frame fr;
@@ -629,6 +630,18 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
         graphFromCapture = true;
         renderScene.reset();
         ps.gpu.face_to_cube(gpu, kSlot, face, tex->view, &calls);
+        if (face + 1 == kProbeFaces && !completed) {
+            completed = true;
+            if (assets->texture_streaming()) {
+                // The capture goes into the project: it must not depend on the levels that happened to be resident.
+                gpu.commit_frame();
+                gpu.note_commit();
+                if (assets->complete_streaming() > 0)
+                    face = -1;  // all six again
+                else
+                    gpu.begin_frame();
+            }
+        }
     }
     const ProbeTile tile{0, 0, resolution};
     ps.gpu.filter(gpu, ps.syncAtlas, kSlot, tile, 1.0f, &calls);

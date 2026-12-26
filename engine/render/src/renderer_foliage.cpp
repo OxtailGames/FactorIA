@@ -183,9 +183,10 @@ void FoliageRenderer::update_mask(Entry& en, const std::string& entityId, const 
         }
         return;
     }
-    const std::string file = picture_file(path);
     bool read = en.maskFile != path;
-    if (!read && serial >= en.maskChecked + kStatEvery) {
+    if (!read && serial < en.maskChecked + kStatEvery) return;
+    const std::string file = picture_file(path);
+    if (!read) {
         en.maskChecked = serial;
         read = fs::modified_time(file) != en.maskTime || fs::file_size(file) != en.maskSize;
     }
