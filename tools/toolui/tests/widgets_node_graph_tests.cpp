@@ -1,11 +1,13 @@
 // The node graph: what a drag from a socket does, what is refused and why, the keyboard, the groups, the widgets of the
 // nodes, a graph that changes in the middle of a drag, and the automatic layout.
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/fields.h"
 #include "fa/toolui/widgets/node_graph.h"
 #include "widgets_test_support.h"
 
@@ -525,4 +527,50 @@ TEST_CASE("node graph: what is left out is said, with where and what to do") {
     reset();
     board.model.changed();
     CHECK(said(0, ""));
+}
+
+TEST_CASE("node graph: a field half typed in a body that goes away is committed, under its own node") {
+    VectorGraphModel model = three();
+    model.nodes[0].body = 40;
+    model.nodes[1].body = 40;
+    Board board(model);
+    std::map<std::string, std::string> values;
+    board.props.body = [&](Ui& ui, std::string_view key) {
+        TextFieldProps field;
+        field.name = literal_text("Label");
+        field.value = values[std::string(key)];
+        text_field(ui, "label", field);
+    };
+    Stage& s = board.start();
+    for (const bool zoomed : {false, true}) {
+        CAPTURE(zoomed);
+        const std::string typed = zoomed ? "two" : "one";
+        s.click_on("graph/body-a/label");
+        s.type(typed);
+        s.ui.take_edits();  // begun and changed
+        if (zoomed) {
+            board.view.zoomX = board.view.zoomY = 0.5;
+        } else {
+            const Vec2 at = board.px({400, 300});
+            s.ui.feed(InputEvent::wheel(at.x, at.y, 5000, 0, true));
+        }
+        s.frame();
+        s.frame();
+        CHECK_FALSE(s.has("graph/body-a/label"));
+        const std::vector<Edit> edits = s.ui.take_edits();
+        REQUIRE(edits.size() == 1);
+        CHECK(edits[0].id == "test/graph/body-a/label");
+        CHECK(edits[0].phase == EditPhase::Commit);
+        CHECK(edits[0].value == typed);
+        values["a"] = typed;  // what a host does with it
+        // What is typed now is nobody's: not the next node's.
+        s.type("x");
+        CHECK(s.ui.take_edits().empty());
+        board.view = {};
+        s.frame();
+        s.frame();
+        CHECK(registry_find(s.ui, "test/graph/body-a/label").value("value", "") == typed);
+        CHECK(registry_find(s.ui, "test/graph/body-b/label").value("value", "?") == "");
+        CHECK(values["b"].empty());
+    }
 }

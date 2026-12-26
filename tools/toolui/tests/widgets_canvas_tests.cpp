@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../src/widgets/canvas_core.h"
+#include "fa/toolui/widgets/basic.h"
 #include "widgets_test_support.h"
 
 using namespace fa;
@@ -586,4 +587,52 @@ TEST_CASE("canvas: a zoom lays texts out again a few at a time, and then asks fo
     CHECK(more >= 2);
     CHECK(more < 20);
     CHECK(still(s));
+}
+
+TEST_CASE("canvas: Space is the control's that has the keyboard, wherever the mouse rests") {
+    const VectorCanvasModel model = grid_model(3, 3);
+    CanvasView view;
+    CanvasViewProps props;
+    props.name = literal_text("Board");
+    props.model = &model;
+    props.view = &view;
+    props.layout.width = 400;
+    props.layout.height = 300;
+    int presses = 0;
+    Stage s([&](Ui& ui) {
+        ButtonProps go;
+        go.name = literal_text("Go");
+        if (button(ui, "go", go).clicked) ++presses;
+        canvas_view(ui, "board", props);
+    });
+    const Rect r = s.at("board").rect;
+    const Vec2 from{r.x + 200, r.y + 200};
+    const auto space_drag = [&] {
+        s.ui.feed(InputEvent::move(from.x, from.y));
+        s.frame();
+        s.ui.feed(InputEvent::key_down(UiKey::Space));
+        s.drag(from, {from.x + 40, from.y});
+        s.ui.feed(InputEvent::key_up(UiKey::Space));
+        s.frame();
+    };
+    s.press(UiKey::Tab);
+    REQUIRE(s.ui.focus() == "test/go");
+    REQUIRE(s.ui.focus_visible());
+    s.ui.feed(InputEvent::move(from.x, from.y));
+    s.frame();
+    s.press(UiKey::Space);
+    s.frame();
+    CHECK(presses == 1);
+    CHECK(view.x == 0.0);
+    // With the keyboard on the canvas, it pans.
+    s.focus("board");
+    space_drag();
+    CHECK(view.x == doctest::Approx(-40));
+    CHECK(presses == 1);
+    // A control the mouse gave the keyboard does not show it: over the canvas, Space pans.
+    s.click_on("go");
+    CHECK(presses == 2);
+    space_drag();
+    CHECK(view.x == doctest::Approx(-80));
+    CHECK(presses == 2);
 }

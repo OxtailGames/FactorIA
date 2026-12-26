@@ -414,3 +414,46 @@ TEST_CASE("timeline: a double click on an empty place, and a hostile model") {
     CHECK(std::abs(*twice - 8.5) < 0.05);
     CHECK(track == "face");
 }
+
+TEST_CASE("timeline: a host's view that nobody touched fits the timeline at first") {
+    Board board;
+    board.view = {};
+    board.start();
+    CHECK(board.view.zoomX > 10.0);
+    CHECK(board.view.y == -24.0);  // the first track is under the ruler, not behind it
+    CHECK(board.view.request == CanvasRequest::None);
+}
+
+TEST_CASE("timeline: the host is asked about a track only when the drag comes to another") {
+    struct Counting : VectorTimelineModel {
+        mutable int asked = 0;
+        std::optional<Text> refuses(std::string_view, std::string_view) const override {
+            ++asked;
+            return std::nullopt;
+        }
+    };
+    Counting model;
+    static_cast<VectorTimelineModel&>(model) = small_model();
+    Board board;
+    board.props.model = &model;
+    Stage& s = board.start();
+    const auto to = [&](double time, int row) {
+        const Vec2 at = board.px(time, row);
+        s.ui.feed(InputEvent::move(at.x, at.y));
+        s.frame();
+    };
+    board.hold(board.px(2.0, 0), board.px(2.5, 0));
+    const int first = model.asked;
+    to(3.0, 0);
+    to(3.5, 0);
+    CHECK(model.asked == first);
+    to(3.5, 1);
+    CHECK(model.asked > first);
+    const int second = model.asked;
+    to(4.0, 1);
+    CHECK(model.asked == second);
+    model.changed();
+    s.frame();
+    CHECK(model.asked > second);
+    board.release(board.px(4.0, 1));
+}
