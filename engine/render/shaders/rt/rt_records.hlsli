@@ -19,6 +19,7 @@ static const uint kRtFlagCastsShadow = 1u << 6;
 static const uint kRtFlagCustomMaterial = 1u << 7;
 static const uint kRtFlagSkinned = 1u << 8;
 static const uint kRtFlagRefractive = 1u << 9;
+static const uint kRtFlagSolidShadow = 1u << 12;
 
 // The instance mask bits of the TLAS (the ray's InstanceInclusionMask).
 static const uint kRtMaskOpaque = 0x01;

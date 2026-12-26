@@ -8420,11 +8420,15 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
         fill_rt_hit_request(*this, ctx, req);
-        // user0: the offset after an interface in metres and per metre of the segment, the widest cone's tangent, the rays' TMax.
-        req.user0[0] = 0.02f;
-        req.user0[1] = 0.002f;
+        // user0: the offset after an interface in metres and per metre of the segment (small: the walls of nested volumes
+        // are millimetres apart), the widest cone's tangent, the rays' TMax. user1: MeshRenderer glass the ray goes into,
+        // one behind another, and whether the camera may be inside a volume.
+        req.user0[0] = 0.001f;
+        req.user0[1] = 0.0001f;
         req.user0[2] = 0.35f;
         req.user0[3] = 10000.0f;
+        req.user1[0] = float(rtSettings.glassLayers);
+        req.user1[1] = rtScene.inside_volume(fr.cam.position) ? 1.0f : 0.0f;
         req.scene = &rtScene;
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
@@ -8467,6 +8471,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         fill_path_trace_lights(req.lights, ctx.lights);
         req.scene = &rtScene;
         req.drawCalls = &stats.drawCalls;
+        req.user1[1] = rtScene.inside_volume(fr.cam.position) ? 1.0f : 0.0f;  // the camera may be inside a glass volume
         const render::PathTracerSettings cfg = ptSettings;
         const bool lightsUsed = cfg.lights && req.lights.count[0] > 0;
         const std::uint64_t settingsHash = path_trace_settings_hash(cfg, req.hit, req.lights);

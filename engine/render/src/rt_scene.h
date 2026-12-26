@@ -147,6 +147,9 @@ public:
     void begin_graph() { collected_ = false; }
     void collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
                  bool linear);
+    // Whether `p` (world) is in the box of a closed glass volume of the last collect(): the kernels then have to find out which
+    // volumes hold the camera before their rays start. A box is larger than its mesh, so true only says "perhaps".
+    bool inside_volume(const Vec3& p) const;
     // Writes into the records of the items that glow which lights of the grid they are (emissive w: the first + 1,
     // attenuation w: how many; kRtFlagGridEmitter). An item left as 0 is never taken as a light of the grid by a ray, so what
     // the grid cannot sample whole is only found by the path. After collect() and the grid's submit(), before record().
@@ -436,6 +439,11 @@ private:
     std::vector<Reading> reading_;  // the BLASes the ticket (or the next synchronous read) answers
     // The frame.
     std::vector<Item> items_;
+    struct VolumeBox {
+        Mat4 toLocal;
+        Vec3 lo, hi;  // the mesh's box, in its own space
+    };
+    std::vector<VolumeBox> volumes_;
     std::vector<FrameInstance> frame_;
     std::vector<RtInstanceRecord> previous_;
     bool trackChanges_ = false;

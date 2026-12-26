@@ -225,11 +225,19 @@ bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, ui
     const float3 up = abs(dir.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     const float3 u = normalize(cross(up, dir));
     const float3 v = cross(dir, u);
+#ifdef FA_RT_GLASS
+    // A ray that has just gone through a wall starts millimetres past it, and a neighbour's origin may be on the near side:
+    // the neighbours look only from halfway on.
+    const float eps = max(g_hit.limits.w * t0, clamp(0.25 * t0, 0.0001, 0.001));
+    const float tside = max(tmin, 0.5 * t0);
+#else
     const float eps = max(g_hit.limits.w * t0, 0.001);
+    const float tside = tmin;
+#endif
     float t1, t2;
     uint rec1, rec2, prim1, prim2;
-    const bool h1 = rt_closest_hit(origin + u * eps, dir, tmin, tmax, mask, cone, t1, rec1, prim1);
-    const bool h2 = rt_closest_hit(origin + v * eps, dir, tmin, tmax, mask, cone, t2, rec2, prim2);
+    const bool h1 = rt_closest_hit(origin + u * eps, dir, tside, tmax, mask, cone, t1, rec1, prim1);
+    const bool h2 = rt_closest_hit(origin + v * eps, dir, tside, tmax, mask, cone, t2, rec2, prim2);
     if (h1 && h2 && rec1 == rec0 && rec2 == rec0 && prim1 == prim0 && prim2 == prim0) {
         const float3 e1 = u * eps + dir * (t1 - t0);
         const float3 e2 = v * eps + dir * (t2 - t0);

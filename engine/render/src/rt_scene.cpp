@@ -440,9 +440,19 @@ std::uint32_t RtScene::blas_for(const MeshAsset& mesh, std::size_t part, const s
     return id;
 }
 
+bool RtScene::inside_volume(const Vec3& p) const {
+    for (const VolumeBox& v : volumes_) {
+        const Vec3 q = v.toLocal.transform_point(p);
+        if (q.x >= v.lo.x && q.y >= v.lo.y && q.z >= v.lo.z && q.x <= v.hi.x && q.y <= v.hi.y && q.z <= v.hi.z)
+            return true;
+    }
+    return false;
+}
+
 void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
                       bool linear) {
     items_.clear();
+    volumes_.clear();
     collected_ = true;
     customPasses_ = 0;
     customValues_.clear();
@@ -643,7 +653,11 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 for (int c = 0; c < 3; ++c) rec.attenuation[c] = refractive ? pt.attenuationColor[c] : 1.0f;
                 rec.attenuation[3] = 0.0f;
                 if (refractive) flags |= kRtFlagRefractive;
+                if (mr.solidShadow) flags |= kRtFlagSolidShadow;
+                flags |= std::uint32_t(std::clamp(mr.volumePriority, 0, 255)) << kRtPriorityShift;
                 rec.flags = flags;
+                // A closed volume: the camera may be inside it (inside_volume).
+                if (refractive && pt.thickness > 0.0f) volumes_.push_back({mi.model.inverse(), mi.bmin, mi.bmax});
                 std::uint8_t mask = isBlended ? kRtMaskBlended : (cutout ? kRtMaskCutout : kRtMaskOpaque);
                 if (mr.castShadows) mask |= kRtMaskCastsShadow;
                 if (mi.foliage) mask |= kRtMaskFoliage;

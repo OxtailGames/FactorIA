@@ -1,0 +1,158 @@
+// The media a ray is inside (M125: glass in layers, nested volumes), for the refraction and path tracer kernels. HLSL twin of
+// rt_media.msli. Included after rt_hit.hlsli (RtInstanceRecord, g_records, rt_closest_hit_ff).
+//
+// A volume is a closed transmissive mesh with a thickness above 0. The stack holds the volumes the ray is inside, each with its
+// priority (MeshRenderer.volumePriority, the record's flags from bit kRtPriorityShift). The medium the ray travels in is the one
+// of the highest priority, the last entered among equals. A surface of a volume with a lower priority than that medium, or the way
+// out of a volume that is not that medium, bends nothing: the ray goes straight on and the stack notes the crossing. So a liquid
+// may reach into the wall of its glass and ice into its water, and every interface is bent once, with the right two indices.
+
+static const uint kRtMaxMedia = 4u;
+static const uint kRtPriorityShift = 24u;
+static const uint kRtMaxProbeHits = 8u;  // surfaces rt_media_at_origin walks
+
+struct RtMedium {
+    uint record;
+    uint priority;
+    float ior;
+    float3 coef;  // Beer-Lambert, per metre
+};
+
+struct RtMedia {
+    RtMedium m[kRtMaxMedia];
+    uint count;
+};
+
+RtMedium rt_medium_of(RtInstanceRecord r, uint record) {
+    RtMedium x;
+    x.record = record;
+    x.priority = r.flags >> kRtPriorityShift;
+    x.ior = clamp(r.volume.x, 1.0, 3.0);
+    const float3 att = clamp(r.attenuation.rgb, float3(0.0001, 0.0001, 0.0001), float3(1.0, 1.0, 1.0));
+    x.coef = r.volume.z > 0.0 ? -log(att) / r.volume.z : float3(0.0, 0.0, 0.0);
+    return x;
+}
+
+RtMedia rt_media_none() {
+    RtMedia media;
+    for (uint i = 0u; i < kRtMaxMedia; ++i) {
+        media.m[i].record = 0u;
+        media.m[i].priority = 0u;
+        media.m[i].ior = 1.0;
+        media.m[i].coef = float3(0.0, 0.0, 0.0);
+    }
+    media.count = 0u;
+    return media;
+}
+
+// The entry of the medium the ray travels in, -1 outside every volume. `skip`: an entry to leave out (-1: none).
+int rt_media_top(RtMedia media, int skip) {
+    int top = -1;
+    for (uint i = 0u; i < media.count; ++i) {
+        if (int(i) != skip) {
+            if (top < 0) {
+                top = int(i);
+            } else if (media.m[i].priority >= media.m[top].priority) {
+                top = int(i);
+            }
+        }
+    }
+    return top;
+}
+
+// A volume the stack has no room for is not noted: its way out reads as a second way in.
+void rt_media_push(inout RtMedia media, RtMedium x) {
+    if (media.count < kRtMaxMedia) {
+        media.m[media.count] = x;
+        media.count += 1u;
+    }
+}
+
+void rt_media_remove(inout RtMedia media, int at) {
+    for (uint i = uint(at); i + 1u < media.count; ++i) media.m[i] = media.m[i + 1u];
+    media.count -= 1u;
+}
+
+// One surface of a volume as the ray meets it.
+struct RtInterface {
+    int at;      // the volume's entry when the ray leaves it, -1 when the ray enters it
+    bool bends;  // false: the ray goes straight on (a volume of higher priority is around it)
+    float n1;    // the index of refraction before the surface
+    float n2;    // and past it
+};
+
+RtInterface rt_media_interface(RtMedia media, RtMedium x, bool front) {
+    RtInterface f;
+    f.at = -1;
+    for (uint i = 0u; i < media.count; ++i) {
+        if (media.m[i].record == x.record) f.at = int(i);
+    }
+    // One volume made of several parts: left through another part than it was entered by.
+    if (f.at < 0 && !front) {
+        for (uint j = 0u; j < media.count; ++j) {
+            if (media.m[j].priority == x.priority && media.m[j].ior == x.ior && all(media.m[j].coef == x.coef)) f.at = int(j);
+        }
+    }
+    const int top = rt_media_top(media, -1);
+    if (f.at < 0) {
+        f.bends = true;
+        f.n1 = 1.0;
+        if (top >= 0) {
+            f.bends = x.priority >= media.m[top].priority;
+            f.n1 = media.m[top].ior;
+        }
+        f.n2 = x.ior;
+    } else {
+        f.bends = f.at == top;
+        const int after = rt_media_top(media, f.at);
+        f.n1 = x.ior;
+        f.n2 = 1.0;
+        if (after >= 0) f.n2 = media.m[after].ior;
+    }
+    return f;
+}
+
+// The ray went past the surface (not reflected by it): in or out of the volume.
+void rt_media_cross(inout RtMedia media, RtMedium x, RtInterface f) {
+    if (f.at < 0) {
+        rt_media_push(media, x);
+    } else {
+        rt_media_remove(media, f.at);
+    }
+}
+
+// What Beer-Lambert lets through of `distance` metres in the medium the ray is in.
+float3 rt_media_transmit(RtMedia media, float distance) {
+    const int top = rt_media_top(media, -1);
+    if (top < 0) return float3(1.0, 1.0, 1.0);
+    return exp(-media.m[top].coef * distance);
+}
+
+// The volumes around the ray's origin (a camera inside glass or water): a volume whose first surface along the ray shows its back
+// holds the origin. The renderer asks for it only when the camera is inside the box of a volume.
+void rt_media_at_origin(float3 origin, float3 dir, float tmax, RtRayCone cone, inout RtMedia media) {
+    uint seen[kRtMaxProbeHits] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+    RtMedia found = rt_media_none();
+    uint seenCount = 0u;
+    float3 from = origin;
+    for (uint i = 0u; i < kRtMaxProbeHits; ++i) {
+        float t;
+        uint record, prim;
+        float2 bary;
+        bool front;
+        if (!rt_closest_hit_ff(from, dir, 0.0, tmax, kRtMaskRefractive, cone, t, record, prim, bary, front)) break;
+        bool first = true;
+        for (uint j = 0u; j < seenCount; ++j) {
+            if (seen[j] == record) first = false;
+        }
+        if (first) {
+            seen[seenCount] = record;
+            seenCount += 1u;
+            const RtInstanceRecord r = g_records[NonUniformResourceIndex(record)];
+            if (!front && r.volume.y > 0.0) rt_media_push(found, rt_medium_of(r, record));
+        }
+        from += dir * (t + 0.001 + 0.0001 * t);
+    }
+    // The innermost is left first: pushed last, so it wins among equal priorities.
+    for (uint k = found.count; k > 0u; --k) rt_media_push(media, found.m[k - 1u]);
+}

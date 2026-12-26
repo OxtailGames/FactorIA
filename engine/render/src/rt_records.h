@@ -40,6 +40,10 @@ inline constexpr std::uint32_t kRtFlagGridEmitter =
 
 inline constexpr std::uint32_t kRtFlagCustomPass =
     1u << 11;  // its material's surface() runs at the hits of this frame (rt_custom.hlsli)
+inline constexpr std::uint32_t kRtFlagSolidShadow =
+    1u << 12;  // MeshRenderer.solidShadow: a shadow ray stops at it although it lets light through
+// Bits 24 to 31 of the flags: MeshRenderer.volumePriority (rt_media.hlsli).
+inline constexpr std::uint32_t kRtPriorityShift = 24;
 
 // The instance mask bits of the TLAS (AccelInstance::mask): a ray hits an instance when (ray mask & instance mask) != 0. Every instance
 // has at least one of the first three. 0x80 is reserved for the effects of later packages: a kernel never sets or tests it.

@@ -22,6 +22,7 @@ Json ray_tracing_to_json(const RayTracingSettings& s) {
     j["maxInstances"] = s.maxInstances;
     j["lightRays"] = s.lightRays;
     j["maxCustomMaterials"] = s.maxCustomMaterials;
+    j["glassLayers"] = s.glassLayers;
     return j;
 }
 
@@ -70,10 +71,10 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
                 describe_json_value(j),
             "Every key is optional: enabled, shadows (off, hard, soft), ao, reflections, translucency, gi (off, "
             "probes, perPixel), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances (1 to 1048576), lightRays "
-            "(1 to 4), maxCustomMaterials (0 to 32).");
+            "(1 to 4), maxCustomMaterials (0 to 32), glassLayers (1 to 16).");
     static const std::vector<std::string> keys = {
-        "enabled",  "shadows",      "ao",           "reflections", "translucency",      "gi",
-        "surfaces", "raysPerPixel", "maxInstances", "lightRays",   "maxCustomMaterials"};
+        "enabled",  "shadows",      "ao",           "reflections", "translucency",       "gi",
+        "surfaces", "raysPerPixel", "maxInstances", "lightRays",   "maxCustomMaterials", "glassLayers"};
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
             return make_error(std::string(where) + "/" + e.key() + ": '" + e.key() + "' is not a ray tracing setting",
@@ -140,6 +141,12 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
                                    "maxCustomMaterials is the most custom materials whose surface() runs at ray hits.");
         if (!v) return v.error();
         s.maxCustomMaterials = v.value();
+    }
+    if (auto it = j.find("glassLayers"); it != j.end()) {
+        auto v = parse_clamped_int(*it, w + "/glassLayers", 1, kRtMaxGlassLayers,
+                                   "glassLayers is the number of panes and glass volumes a ray goes into.");
+        if (!v) return v.error();
+        s.glassLayers = v.value();
     }
     return s;
 }
