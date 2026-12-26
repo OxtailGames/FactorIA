@@ -341,6 +341,30 @@ TEST_CASE("toolui numbers: a slider goes where it is pressed, follows a drag and
     CHECK(edits(s.ui) == "begin 90.0\ncommit 10.0\nbegin 10.0\ncommit 50.0\n");
 }
 
+TEST_CASE("toolui numbers: the number of a slider has room for the longest one its range writes") {
+    Slide v;
+    v.value = 35.432;
+    v.props.unit = "%";
+    Stage s([&](Ui& ui) { v.declare(ui, "v"); });
+    const auto cut = [&] {
+        const Node& text = s.at("v/number/text");
+        REQUIRE(text.textLayout);
+        return text.textLayout->elided();
+    };
+    CHECK_FALSE(cut());
+    const float narrow = s.at("v/number").rect.w;
+    v.props.max = 100000.0;
+    v.value = 99999.875;
+    s.frame();
+    s.frame();
+    CHECK_FALSE(cut());
+    CHECK(s.at("v/number").rect.w > narrow);
+    const float wide = s.at("v/number").rect.w;
+    v.value = 1.0;
+    s.frame();
+    CHECK(s.at("v/number").rect.w == wide);  // by the range, not the value: the track stays put
+}
+
 TEST_CASE("toolui numbers: a slider with the keyboard, its number and a mixed value") {
     Slide v;
     v.value = 40.0;

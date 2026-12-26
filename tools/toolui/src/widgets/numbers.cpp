@@ -83,6 +83,26 @@ std::optional<double> typed_number(std::string_view text, std::string_view unit)
     return evaluate_number(text);
 }
 
+// How wide the number of a slider is: room for the longest one its range and places can write, so that it is not cut
+// and the track does not move while it is dragged. An estimate by the digit; past the most, the text elides.
+float slider_number_width(const Theme& theme, const Scale& scale, std::string_view unit) {
+    std::size_t whole = 1;
+    for (const double end : {scale.min, scale.max}) {
+        if (!std::isfinite(end)) continue;
+        const std::string text = format_number(std::trunc(end), 0);
+        whole = std::max(whole, text.size() + (end < 0.0 && !text.starts_with('-') ? 1 : 0));
+    }
+    const float digit = theme.font(FontStep::Body) * 0.65f;
+    float width = theme.space(Space::X6) * 2.0f + digit * float(whole);
+    if (scale.places > 0) width += digit * (float(scale.places) + 0.5f);  // the point is narrow
+    std::size_t letters = 0;
+    for (const char c : unit)
+        if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++letters;
+    if (letters > 0) width += theme.space(Space::X4) + digit * float(letters);
+    const float field = theme.size(Size::Field);
+    return std::clamp(width, field * 0.4f, field * 0.75f);
+}
+
 // What was done to a number in this build.
 struct NumberStep {
     bool began = false, changed = false, committed = false, cancelled = false;  // a drag
@@ -520,7 +540,7 @@ NumberFieldResult slider(Ui& ui, std::string_view key, const SliderProps& props)
     box.returnTo = id;
     NodeDesc number;
     number.kind = "sliderNumber";
-    number.layout.width = ui.theme().size(Size::Field) * 0.4f;
+    number.layout.width = slider_number_width(ui.theme(), scale, props.unit);
     number.layout.shrink = 0.0f;
     WidgetResult part;
     const NumberStep typed = number_box(ui, "number", box, std::move(number), part);
