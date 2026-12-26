@@ -493,10 +493,10 @@ bool LightGrid::build(const DVec3& origin, const Vec3& camera) {
         const float weight = write_entries(c.first);
         const std::uint32_t listed = std::min(c.total, kLightGridListCapacity);
         stats_.dropped += c.total - listed;
-        std::uint32_t emitters = 0;
+        std::uint32_t glowing = 0;
         for (const Ranked& r : ranked_)
-            emitters += lights_[r.light].colorType[3] == float(std::uint32_t(GridLightType::Emitter)) ? 1u : 0u;
-        insert({c.x, c.y, c.z, c.level | emitters << 8, c.first, listed, c.total, weight});
+            glowing += lights_[r.light].colorType[3] == float(std::uint32_t(GridLightType::Emitter)) ? 1u : 0u;
+        insert({c.x, c.y, c.z, c.level | glowing << 8, c.first, listed, c.total, weight});
         params_.levelMask |= 1u << c.level;
     }
     stats_.cells = std::uint32_t(cells_.size());
