@@ -498,6 +498,31 @@ TEST_CASE("tool windows: a drag leaves no picture and no hover behind, whatever 
     CHECK(there.drag_data() == nullptr);
     CHECK_FALSE(there.pointer());
 
+    // The system takes the pointer from the window that holds the button: given up, not dropped.
+    REQUIRE(app.layout.join(app.panels, "console"));
+    app.settle();
+    REQUIRE(app.tools->float_out("console", "", 0));
+    app.settle();
+    FakeWindow& source = app.window_of("console");
+    const Vec2 held = app.middle_of("console", "dock/tab/console");
+    app.point(float(source.now.rect.x) + held.x, float(source.now.rect.y) + held.y, &source, true);
+    source.events = {pointer(ToolEvent::Type::PointerMove, held.x, held.y),
+                     pointer(ToolEvent::Type::PointerDown, held.x, held.y)};
+    app.turn();
+    source.events = {pointer(ToolEvent::Type::PointerMove, held.x + 40, held.y + 40)};
+    app.turn();
+    app.point(300, 300, nullptr, true);
+    source.events = {pointer(ToolEvent::Type::PointerMove, -500, -100)};
+    app.turn();
+    REQUIRE(app.main.drag_data() != nullptr);
+    source.events = {of(ToolEvent::Type::PointerCancel)};
+    app.settle();
+    CHECK(app.main.drag_data() == nullptr);
+    CHECK(app.ui_of("console").drag_data() == nullptr);
+    CHECK(app.layout.window_of("console") != 0);
+    REQUIRE(app.layout.join(app.panels, "console"));
+    app.settle();
+
     // The window it comes from goes halfway.
     const Vec2 tab = app.middle_of("console", "dock/tab/console");
     app.point(float(other.now.rect.x) + tab.x, float(other.now.rect.y) + tab.y, &other, true);

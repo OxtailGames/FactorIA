@@ -54,6 +54,7 @@ struct ToolEvent {
         PointerDown,
         PointerUp,
         PointerLeave,
+        PointerCancel,  // the system took the pointer with a button held: its release will not come
         Wheel,
         KeyDown,
         KeyUp,

@@ -130,6 +130,7 @@ NSCursor* cursor_of(AppCursor cursor) {
     std::vector<fa::ToolEvent>* events;  // of the window that owns the view; null once that is gone
     NSCursor* cursor;
     BOOL textWanted;
+    unsigned held;  // the buttons that went down here and have not come up
     BOOL hasMarked;
     NSUInteger markedLength;  // UTF-16 units of the unfinished text
     NSRange markedSelection;
@@ -195,6 +196,17 @@ NSCursor* cursor_of(AppCursor cursor) {
     fa::ToolEvent out = [self pointerEvent:event
                                       type:down ? fa::ToolEvent::Type::PointerDown : fa::ToolEvent::Type::PointerUp];
     out.button = button;
+    held = down ? held | (1u << button) : held & ~(1u << button);
+    [self push:std::move(out)];
+}
+
+// The system can keep a release for itself (something of its own that came up over the drag). What says so is a move, an
+// entry or an exit with no button down while one is thought held: AppKit sends drags, not moves, while one is.
+- (void)lostButtons {
+    if (held == 0 || NSEvent.pressedMouseButtons != 0) return;
+    held = 0;
+    fa::ToolEvent out;
+    out.type = fa::ToolEvent::Type::PointerCancel;
     [self push:std::move(out)];
 }
 
@@ -221,6 +233,7 @@ NSCursor* cursor_of(AppCursor cursor) {
     if (event.buttonNumber == 2) [self button:2 event:event down:NO];
 }
 - (void)mouseMoved:(NSEvent*)event {
+    [self lostButtons];
     [self moved:event];
 }
 - (void)mouseDragged:(NSEvent*)event {
@@ -234,10 +247,12 @@ NSCursor* cursor_of(AppCursor cursor) {
 }
 - (void)mouseEntered:(NSEvent*)event {
     [cursor set];
+    [self lostButtons];
     [self moved:event];
 }
 - (void)mouseExited:(NSEvent*)event {
     if (NSEvent.pressedMouseButtons != 0) return;  // a held button still reports its moves here
+    [self lostButtons];
     [self push:[self pointerEvent:event type:fa::ToolEvent::Type::PointerLeave]];
 }
 

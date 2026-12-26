@@ -422,13 +422,8 @@ public:
             case WM_MBUTTONUP: button(2, false, lparam); return true;
             case WM_CAPTURECHANGED:
                 // Taken away with a button held (a system dialog): the release will not come.
-                for (int b = 0; b < 3; ++b) {
-                    if (!(buttons_ & (1u << b))) continue;
-                    ToolEvent up;
-                    up.type = ToolEvent::Type::PointerUp;
-                    up.button = b;
-                    push(std::move(up));
-                }
+                // A release would be somewhere: a number dragged would jump there, and a tab would be dropped.
+                if (buttons_ != 0) push(ToolEvent::Type::PointerCancel);
                 buttons_ = 0;
                 return true;
             case WM_MOUSEWHEEL:

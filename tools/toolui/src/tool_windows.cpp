@@ -126,6 +126,7 @@ std::optional<InputEvent> tool_input(const ToolEvent& event, double now) {
         case ToolEvent::Type::PointerDown: return InputEvent::down(event.x, event.y, now, button, event.modifiers);
         case ToolEvent::Type::PointerUp: return InputEvent::up(event.x, event.y, now, button, event.modifiers);
         case ToolEvent::Type::PointerLeave: return InputEvent::leave(now);
+        case ToolEvent::Type::PointerCancel: return InputEvent::cancel(now);
         case ToolEvent::Type::Wheel:
             return InputEvent::wheel(event.x, event.y, event.dx, event.dy, event.precise, now, event.modifiers);
         case ToolEvent::Type::KeyDown:
