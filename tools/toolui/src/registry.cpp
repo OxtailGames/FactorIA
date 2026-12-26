@@ -146,6 +146,10 @@ Result<void> registry_scroll_to(Ui& ui, std::string_view id) {
     // A row of a list is not declared until the list shows it: the list is asked to.
     std::string key;
     if (const std::string view = ui.virtual_view(id, &key); !view.empty() && !ui.building() && !ui.find(id)) {
+        if (const std::optional<NoRow> none = ui.check_row(id))
+            return cannot(ui, id, none->why,
+                          none->suggestion + (none->suggestion.empty() ? "" : " ") +
+                              "The keys are the model's of the view '" + view + "'.");
         ui.reveal(view, std::move(key));
         return {};
     }

@@ -83,6 +83,15 @@ void pointer_input(const Ui& ui, const std::string& id, const std::string& textI
 
 }  // namespace
 
+namespace widget {
+
+void forget_text_field(Ui& ui, std::string_view id) {
+    ui.state<FieldState>(id) = FieldState{};
+    ui.state_while_declared<TextHistory>(id).clear();
+}
+
+}  // namespace widget
+
 TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& props) {
     TextFieldResult out;
     const std::string id = ui.child_id(key);

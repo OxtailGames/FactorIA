@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -21,8 +22,21 @@ namespace fa::toolui {
 
 // ---- Models ----------------------------------------------------------------------------------------------------------
 
+// Every model is one: between two builds a view asks its model whether it has a row (registry_scroll_to), and this is how
+// it knows that the model is still there. Copying a model makes another one.
+class ModelLife {
+public:
+    ModelLife() = default;
+    ModelLife(const ModelLife&) {}
+    ModelLife& operator=(const ModelLife&) { return *this; }
+    std::weak_ptr<const void> watch() const { return token_; }
+
+private:
+    std::shared_ptr<const void> token_ = std::make_shared<char>(char(0));
+};
+
 // The rows of a list, in the order they are shown. Keys are the model's own and not empty; two rows never share one.
-class ListModel {
+class ListModel : public ModelLife {
 public:
     virtual ~ListModel() = default;
     virtual std::size_t count() const = 0;
@@ -69,7 +83,7 @@ private:
 
 // The nodes of a tree. "" is what holds the roots. revision() must change with every change of the tree: what is shown
 // of it is kept until then.
-class TreeModel {
+class TreeModel : public ModelLife {
 public:
     virtual ~TreeModel() = default;
     virtual std::size_t child_count(std::string_view key) const = 0;
@@ -126,7 +140,10 @@ private:
 
 // ---- What the views share --------------------------------------------------------------------------------------------
 
-// The row a callback declares the inside of.
+// The row a callback declares the inside of. A callback that runs while the rows are declared (content, tail, a table's
+// cell, a grid's thumbnail) may change the model: erase, add or reorder rows. The change must give the model another
+// count() or revision() (a tree: another revision()). The view then declares no more rows in that build and asks for one
+// more. What the callback was given (RowInfo, CellInfo) is a copy, good after the change.
 struct RowInfo {
     std::size_t row = 0;  // in the order shown
     std::string key, text;

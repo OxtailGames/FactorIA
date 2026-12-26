@@ -172,6 +172,12 @@ struct Node {
     } metrics;
 };
 
+// Why a view of many rows has no row for the key of a node (registry_scroll_to), and what was perhaps meant.
+struct NoRow {
+    std::string why, suggestion;
+};
+using RowCheck = std::function<std::optional<NoRow>(std::string_view key)>;
+
 struct LayoutScratch;  // layout.cpp
 struct InputState;     // input_state.h
 
@@ -361,7 +367,10 @@ public:
     void reveal(std::string_view view, std::string key);
     std::optional<std::string> take_reveal(std::string_view view);
     // From a view's build: the ids under `prefix` + "/" are its rows, whether this build declares them or not.
-    void set_virtual_rows(std::string_view prefix, std::string_view view);
+    // `check` answers whether the view has a row for the key of a node (check_row); it is kept until the next build.
+    void set_virtual_rows(std::string_view prefix, std::string_view view, RowCheck check = {});
+    // Why the view `id` is a row of has no such row; none when it has it, or `id` is of no view.
+    std::optional<NoRow> check_row(std::string_view id) const;
     // The view `id` is a row (or part of a row) of, and in `key` the row's key; "" when it is none.
     std::string virtual_view(std::string_view id, std::string* key) const;
     // From the build: `id` was declared for a size of `pixels`; if the layout gives it another, one more build.

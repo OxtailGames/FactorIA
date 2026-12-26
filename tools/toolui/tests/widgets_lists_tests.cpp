@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/platform/clipboard.h"
@@ -12,6 +15,7 @@
 #include "widgets_test_support.h"
 
 using namespace fa::toolui;
+using toolui_test::edits;
 using toolui_test::Stage;
 
 namespace {
@@ -1436,4 +1440,426 @@ TEST_CASE("lists: what a hundred thousand rows cost") {
     } uneven;
     time_view("list of rows of two heights",
               [&](Ui& ui) { return list(ui, "x", {.name = literal_text("L"), .model = &uneven}); });
+}
+
+// ---- Renaming that ends ----------------------------------------------------------------------------------------------
+
+TEST_CASE("list: a second rename of the same row starts over, also after a name the host refused") {
+    Listed l(10, [](ListProps& p) { p.renamable = true; });
+    l.click("k2");
+    const std::string field = Listed::row("k2") + "/rename";
+    // The host changes nothing: the name of the row is what it was.
+    l.press(UiKey::F2);
+    l.stage.type("Door");
+    l.press(UiKey::Enter);
+    REQUIRE(l.last.renamed);
+    CHECK(l.last.renamed->value == "Door");
+    l.last = {};
+    l.press(UiKey::F2);
+    CHECK(l.stage.at(field + "/box/text").text == "Row 2");
+    l.stage.type("Window");  // over the whole name, which is selected
+    l.press(UiKey::Enter);
+    REQUIRE(l.last.renamed);
+    CHECK(l.last.renamed->value == "Window");
+
+    // The host takes it, and the next rename is of the new name.
+    l.model.items[2].text = "Window";
+    l.model.changed();
+    l.stage.frame();
+    l.last = {};
+    l.press(UiKey::F2);
+    CHECK(l.stage.at(field + "/box/text").text == "Window");
+    l.stage.type("Gate");
+    l.press(UiKey::Enter);
+    REQUIRE(l.last.renamed);
+    CHECK(l.last.renamed->value == "Gate");
+}
+
+TEST_CASE("list: an Escape or a row that goes cancels the edit of a rename") {
+    Listed l(10, [](ListProps& p) { p.renamable = true; });
+    l.click("k2");
+    l.press(UiKey::F2);
+    l.stage.ui.take_edits();
+    l.stage.type("Door");
+    l.press(UiKey::Escape);
+    l.stage.frame();
+    CHECK(edits(l.stage.ui) == "begin \"Row 2\"\nchange \"Door\"\ncancel \"Row 2\"\n");
+    CHECK_FALSE(l.last.renamed);
+
+    l.press(UiKey::F2);
+    l.stage.type("Lost");
+    l.model.items.erase(l.model.items.begin() + 2);
+    l.model.changed();
+    l.stage.frame();
+    l.stage.frame();
+    CHECK(edits(l.stage.ui) == "begin \"Row 2\"\nchange \"Lost\"\ncancel \"Row 2\"\n");
+    CHECK_FALSE(l.last.renamed);
+    CHECK_FALSE(l.stage.ui.editing("test/" + Listed::row("k2") + "/rename"));
+}
+
+TEST_CASE("list: a held Enter that ended a rename activates nothing") {
+    Listed l(10, [](ListProps& p) { p.renamable = true; });
+    l.click("k2");
+    l.press(UiKey::F2);
+    l.stage.type("Door");
+    l.press(UiKey::Enter);
+    l.last = {};
+    l.stage.ui.feed(InputEvent::key_down(UiKey::Enter, 0, 0.0, true));
+    l.stage.frame();
+    CHECK_FALSE(l.last.activated);
+    l.press(UiKey::Enter);
+    CHECK(l.last.activated == "k2");
+}
+
+TEST_CASE("list: rows added or reordered during a rename keep the row in view and give nothing") {
+    Listed l(100, [](ListProps& p) { p.renamable = true; });
+    l.click("k5");
+    l.press(UiKey::F2);
+    l.stage.ui.take_edits();
+    l.stage.type("Half");
+    const std::string field = Listed::row("k5") + "/rename";
+    const auto still_typing = [&] {
+        l.stage.frame();
+        l.stage.frame();
+        CHECK_FALSE(l.last.renamed);
+        CHECK(l.shows("k5"));
+        CHECK(l.stage.has(field));
+        CHECK(l.stage.ui.focus() == "test/" + field);
+    };
+    std::vector<VectorModel::Item> added;
+    for (int i = 0; i < 30; ++i) added.push_back({"new" + std::to_string(i), "New", {}});
+    l.model.items.insert(l.model.items.begin(), added.begin(), added.end());  // pushed out below
+    l.model.changed();
+    still_typing();
+    std::reverse(l.model.items.begin(), l.model.items.end());
+    l.model.changed();
+    still_typing();
+    l.model.items.erase(l.model.items.begin(), l.model.items.begin() + 80);  // and above
+    l.model.changed();
+    still_typing();
+    CHECK(edits(l.stage.ui) == "begin \"Row 5\"\nchange \"Half\"\n");
+    l.press(UiKey::Enter);
+    REQUIRE(l.last.renamed);
+    CHECK(l.last.renamed->value == "Half");
+}
+
+// ---- A callback that changes the model -------------------------------------------------------------------------------
+
+namespace {
+
+// Says so when it is asked for a row it does not have.
+struct Strict : VectorModel {
+    mutable bool outside = false;
+    bool has(std::size_t row) const {
+        outside = outside || row >= items.size();
+        return row < items.size();
+    }
+    std::string key(std::size_t row) const override { return has(row) ? items[row].key : std::string("?"); }
+    std::string text(std::size_t row) const override { return has(row) ? items[row].text : std::string(); }
+    std::optional<Icon> icon(std::size_t) const override { return std::nullopt; }
+    void erase(const std::string& k) {
+        if (const auto i = index_of(k)) items.erase(items.begin() + std::ptrdiff_t(*i));
+        changed();
+    }
+};
+
+struct StrictFiles : Files {
+    mutable bool outside = false;
+    bool has(std::size_t i) const {
+        outside = outside || i >= files.size();
+        return i < files.size();
+    }
+    std::string key(std::size_t i) const override { return has(i) ? files[i].name : std::string("?"); }
+    std::string text(std::size_t i) const override { return key(i); }
+    std::string cell(std::size_t i, std::string_view column) const override {
+        return has(i) ? Files::cell(i, column) : std::string();
+    }
+    void erase(const std::string& k) {
+        if (const auto i = index_of(k)) files.erase(files.begin() + std::ptrdiff_t(*i));
+        ++changes;
+    }
+};
+
+struct StrictFolders : Folders {
+    mutable bool outside = false;
+    std::string text(std::string_view key) const override {
+        outside = outside || !parent(key);
+        return std::string(key);
+    }
+    void erase(const std::string& key) {
+        for (const std::string& k : std::vector<std::string>(children[key])) erase(k);
+        children.erase(key);
+        for (auto& [name, list] : children) list.erase(std::remove(list.begin(), list.end(), key), list.end());
+        ++changes;
+    }
+};
+
+bool pressed_delete(Ui& ui) { return button(ui, "del", {.name = literal_text("Delete"), .icon = Icon::Close}).clicked; }
+
+void press_and_build(Stage& s, const std::string& id) {
+    s.click_on(id);
+    s.frame();
+    s.frame();
+}
+
+}  // namespace
+
+TEST_CASE("list: a button of a row erases it while the rows are declared") {
+    Strict model;
+    model.items = numbered(5).items;
+    Stage s([&](Ui& ui) {
+        ListProps props{.name = literal_text("Things"), .model = &model};
+        props.tail = [&](Ui& inner, const RowInfo& row) {
+            if (pressed_delete(inner)) model.erase(row.key);
+        };
+        props.layout = toolui_test::sized(200, 240);
+        list(ui, "l", props);
+    });
+    s.frame();
+    press_and_build(s, Listed::row("k1") + "/del");
+    CHECK(model.count() == 4);
+    CHECK_FALSE(model.outside);
+    CHECK_FALSE(s.has(Listed::row("k1")));
+    CHECK(s.has(Listed::row("k4")));
+    press_and_build(s, Listed::row("k4") + "/del");  // the last one
+    CHECK(model.count() == 3);
+    CHECK_FALSE(model.outside);
+    CHECK(s.has(Listed::row("k3")));
+    CHECK(s.ui.errors().empty());
+}
+
+TEST_CASE("tree: a button of a row erases it while the rows are declared") {
+    StrictFolders model;
+    static_cast<Folders&>(model) = project();
+    Stage s([&](Ui& ui) {
+        TreeProps props{.name = literal_text("Files"), .model = &model, .startOpen = true};
+        props.tail = [&](Ui& inner, const RowInfo& row) {
+            if (pressed_delete(inner)) model.erase(row.key);
+        };
+        props.layout = toolui_test::sized(240, 320);
+        tree(ui, "t", props);
+    });
+    s.frame();
+    press_and_build(s, Treed::row("art") + "/del");
+    CHECK_FALSE(model.outside);
+    CHECK_FALSE(s.has(Treed::row("oak")));
+    CHECK(s.has(Treed::row("main")));
+    press_and_build(s, Treed::row("readme") + "/del");  // the last one
+    CHECK_FALSE(model.outside);
+    CHECK_FALSE(s.has(Treed::row("readme")));
+    CHECK(s.has(Treed::row("main")));
+    CHECK(s.ui.errors().empty());
+}
+
+TEST_CASE("table: a button in a cell erases its row while the rows are declared") {
+    StrictFiles model;
+    TableState state;
+    state.sort = "name";  // the rows are kept in an order of their own
+    Stage s([&](Ui& ui) {
+        TableProps props;
+        props.name = literal_text("Files");
+        props.model = &model;
+        props.columns = {{"name", literal_text("Name"), 150, 60},
+                         {"size", literal_text("Size"), 80, 40},
+                         {"kind", literal_text("Kind"), 100, 40}};
+        props.state = &state;
+        props.cell = [&](Ui& inner, const CellInfo& cell) {
+            if (cell.column == "name" && pressed_delete(inner)) model.erase(cell.key);
+        };
+        props.layout = toolui_test::sized(400, 240);
+        table(ui, "t", props);
+    });
+    s.frame();
+    press_and_build(s, Tabled::cell("Alpha.wav", "name") + "/del");
+    CHECK(model.count() == 3);
+    CHECK_FALSE(model.outside);
+    CHECK_FALSE(s.has(Tabled::row("Alpha.wav")));
+    press_and_build(s, Tabled::cell("gamma.txt", "name") + "/del");  // the last one
+    CHECK(model.count() == 2);
+    CHECK_FALSE(model.outside);
+    CHECK(s.has(Tabled::row("delta.png")));
+    CHECK(s.ui.errors().empty());
+}
+
+TEST_CASE("grid: a thumbnail source that erases a row while the tiles are declared") {
+    struct Eraser : ThumbnailSource {
+        Strict* model = nullptr;
+        std::string erase;
+        std::optional<Thumbnail> thumbnail(const std::string& key) override {
+            if (key == erase) {
+                model->erase(key);
+                erase.clear();
+            }
+            return std::nullopt;
+        }
+    };
+    Strict model;
+    model.items = numbered(10).items;
+    Eraser pictures;
+    pictures.model = &model;
+    Stage s([&](Ui& ui) {
+        GridProps props;
+        props.name = literal_text("Assets");
+        props.model = &model;
+        props.thumbnails = &pictures;
+        props.tile = 48;
+        props.layout = toolui_test::sized(56 * 4 + 8 * 3 + 8, 240);
+        grid(ui, "g", props);
+    });
+    s.frame();
+    for (const char* key : {"k1", "k9"}) {
+        pictures.erase = key;
+        s.frame();
+        s.frame();
+        s.frame();
+        CHECK_FALSE(model.outside);
+        CHECK_FALSE(s.has(Gridded::tile(key)));
+        CHECK(s.has(Gridded::tile("k8")));
+    }
+    CHECK(model.count() == 8);
+    CHECK(s.ui.errors().empty());
+}
+
+// ---- Keys that are not text, the wheel, what the registry is asked ---------------------------------------------------
+
+TEST_CASE("list: a key that is not UTF-8 is clicked, renamed and asked for") {
+    const std::string name = "caf\xe9.png";  // a file name of a Linux disk in Latin-1
+    VectorModel model({{"first", "first", {}}, {name, "cafe", {}}});
+    Selection selection;
+    ListResult last;
+    Stage s([&](Ui& ui) {
+        ListResult r =
+            list(ui, "l", {.name = literal_text("Keys"), .model = &model, .selection = &selection, .renamable = true});
+        if (r.context || r.renamed) last = r;
+    });
+    s.frame();
+    std::string id;
+    for (const Node& n : s.ui.nodes())
+        if (n.role == Role::ListItem && n.name == "cafe") id = std::string(n.id);
+    REQUIRE_FALSE(id.empty());
+    const Node* row = s.ui.find(id);
+    REQUIRE(row);
+    const fa::Vec2 at{row->rect.x + 5, row->rect.y + 5};
+    s.ui.feed(InputEvent::down(at.x, at.y, 0.0, PointerButton::Secondary));
+    s.ui.feed(InputEvent::up(at.x, at.y, 0.0, PointerButton::Secondary));
+    s.frame();
+    REQUIRE(last.context);
+    CHECK(*last.context == name);
+    CHECK(selection.cursor == name);
+    s.press(UiKey::F2);
+    s.frame();
+    REQUIRE(s.ui.find(id + "/rename"));
+    s.type("Bar");
+    s.press(UiKey::Enter);
+    REQUIRE(last.renamed);
+    CHECK(last.renamed->key == name);
+    CHECK(registry_scroll_to(s.ui, id));
+}
+
+TEST_CASE("views: the wheel they cannot use goes on to what holds them") {
+    VectorModel few = numbered(3), many = numbered(100);
+    Files files;
+    int which = 0;
+    Stage s([&](Ui& ui) {
+        NodeDesc panel = toolui_test::box(260, 200);
+        panel.layout.scroll = ScrollAxis::Both;
+        ui.open("panel", panel);
+        if (which == 0) {  // columns wider than the table, rows that all fit
+            TableProps props;
+            props.name = literal_text("Files");
+            props.model = &files;
+            props.columns = {{"name", literal_text("Name"), 150, 60}, {"size", literal_text("Size"), 150, 40}};
+            props.layout = toolui_test::sized(200, 160);
+            table(ui, "v", props);
+        } else {  // rows that scroll down and nothing sideways
+            ListProps props{.name = literal_text("Things"), .model = &many};
+            props.layout = toolui_test::sized(200, 160);
+            list(ui, "v", props);
+        }
+        NodeDesc rest = toolui_test::box(600, 600);
+        ui.leaf("rest", rest);
+        ui.close();
+    });
+    const auto wheel = [&](const std::string& over, float dx, float dy) {
+        s.frame();
+        const fa::Vec2 at = toolui_test::middle(s, over);
+        s.ui.feed(InputEvent::wheel(at.x, at.y, dx, dy));
+        s.frame();
+        s.frame();
+    };
+    const auto panel = [&] { return s.ui.scroll_offset("test/panel"); };
+    s.frame();
+    wheel("panel/v/view/rows", 2, 0);
+    CHECK(panel().x == 0);  // the table's columns took it
+    wheel("panel/v/header", 0, 1);
+    CHECK(panel().y > 0);
+    s.ui.set_scroll("test/panel", {0, 0});
+    wheel("panel/v/view/rows", 0, 1);
+    CHECK(panel().y > 0);
+
+    which = 1;
+    s.ui.set_scroll("test/panel", {0, 0});
+    s.frame();
+    wheel("panel/v/view/rows", 0, 1);
+    CHECK(panel().y == 0);  // the list's rows took it
+    wheel("panel/v/view/rows", 2, 0);
+    CHECK(panel().x > 0);
+}
+
+TEST_CASE("registry: a row that no view has is an error that names it") {
+    Listed l(10);
+    const auto none = registry_scroll_to(l.stage.ui, "test/" + Listed::row("k33"));
+    REQUIRE_FALSE(none);
+    CHECK(none.error().message.find("no row with the key 'k33'") != std::string::npos);
+    CHECK(none.error().hint.find("k3") != std::string::npos);
+
+    Treed t;
+    const auto node = registry_scroll_to(t.stage.ui, "test/" + Treed::row("rok"));
+    REQUIRE_FALSE(node);
+    CHECK(node.error().message.find("no node with the key 'rok'") != std::string::npos);
+    CHECK(node.error().hint.find("rock") != std::string::npos);
+    t.props.filter = "oak";
+    t.build();
+    const auto hidden = registry_scroll_to(t.stage.ui, "test/" + Treed::row("readme"));
+    REQUIRE_FALSE(hidden);
+    CHECK(hidden.error().message.find("filter") != std::string::npos);
+
+    Tabled tabled;
+    CHECK_FALSE(registry_scroll_to(tabled.stage.ui, "test/" + Tabled::row("gamma.tx")));
+    Gridded g(10);
+    CHECK_FALSE(registry_scroll_to(g.stage.ui, "test/" + Gridded::tile("k99")));
+
+    // The model went after the build: there is nobody to ask, and nothing is read from it.
+    auto model = std::make_unique<VectorModel>(numbered(5).items);
+    Stage s([&](Ui& ui) { list(ui, "l", {.name = literal_text("Gone"), .model = model.get()}); });
+    model.reset();
+    CHECK(registry_scroll_to(s.ui, "test/l/view/rows/k99"));
+}
+
+TEST_CASE("list: rows of a height that is no whole number of pixels stay where they are counted") {
+    struct Tall : VectorModel {
+        float each = 22.0f;
+        bool mixed_heights() const override { return true; }
+        float height(std::size_t) const override { return each; }
+    };
+    for (const auto& [scale, height] : {std::pair{1.25f, 22.0f}, std::pair{1.5f, 23.0f}}) {
+        CAPTURE(scale);
+        Tall model;
+        model.items = numbered(1000).items;
+        model.each = height;
+        Stage s([&](Ui& ui) {
+            ListProps props{.name = literal_text("Tall"), .model = &model};
+            props.layout = toolui_test::sized(200, 240);
+            list(ui, "l", props);
+        });
+        s.scale = scale;
+        s.frame();
+        s.frame();
+        s.focus("l");
+        s.press(UiKey::End);
+        s.frame();
+        const Node& rows = s.at("l/view/rows");
+        const Node& last = s.at(Listed::row("k999"));
+        CHECK(std::abs(last.rect.y + last.rect.h - rows.rect.y - rows.rect.h) <= 0.5f);
+    }
 }

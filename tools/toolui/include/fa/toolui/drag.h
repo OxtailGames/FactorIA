@@ -52,7 +52,8 @@ struct PanelPayload {
 inline constexpr std::size_t kMaxPayloadBytes = 64 * 1024;
 
 // The payload the panels know for `data`: "entity" (FA_ENTITY), "asset" (FA_ASSET), "imageLayer" (FA_IMAGE_LAYER) and
-// "vectorItem" (FA_VECTOR_ITEM), each a string (an id or a path); of a list, its first. None for any other kind.
+// "vectorItem" (FA_VECTOR_ITEM), each a string (an id or a path). None for any other kind.
+// These payloads hold ONE thing: of a list (several entities dragged together) only the first reaches a panel.
 std::optional<PanelPayload> panel_payload(const DragData& data);
 // The other way: none for a type that is not one of those, or bytes that are too long or hold no string.
 std::optional<DragData> drag_from_payload(std::string_view type, std::string_view bytes);

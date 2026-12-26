@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "clip.h"
+#include "fa/core/strings.h"
 #include "fa/toolui/widgets/fields.h"
 #include "widgets/lists_core.h"
 #include "widgets/widget.h"
@@ -55,11 +56,12 @@ std::size_t first_code_point(std::string_view text) {
 std::string row_node_key(std::string_view key) {
     std::size_t written = 0;  // as the Ui writes it: "/" and "%" take three bytes
     for (const char c : key) written += c == '/' || c == '%' ? 3 : 1;
-    if (!key.empty() && written <= kMaxRowKey) return std::string(key);
+    // A key that is not UTF-8 (a file name in another encoding) is hashed too: the Ui would rewrite it in the id.
+    if (!key.empty() && written <= kMaxRowKey && is_valid_utf8(key)) return std::string(key);
     std::size_t keep = std::min<std::size_t>(key.size(), 64);
     while (keep > 0 && keep < key.size() && (static_cast<unsigned char>(key[keep]) & 0xC0) == 0x80) --keep;
     std::string out;
-    for (const char c : key.substr(0, keep))
+    for (const char c : valid_utf8(std::string(key.substr(0, keep))))
         if (c != '/' && c != '%') out += c;
     constexpr char kHex[] = "0123456789abcdef";
     const std::uint64_t h = hash_of(key);
@@ -94,14 +96,14 @@ float View::body_width() const { return ui_.theme().size(Size::Field); }
 
 double View::line_top(std::size_t line) const {
     if (mixed_) return mem_.tops[std::min(line, lines_)];
-    return double(line) * double(lineHeight_ + line_gap());
+    return double(line) * double(lineHeight_ + lineGap_);
 }
 
 double View::line_size(std::size_t line) const {
-    return mixed_ ? line_top(line + 1) - line_top(line) - double(line_gap()) : double(lineHeight_);
+    return mixed_ ? line_top(line + 1) - line_top(line) - double(lineGap_) : double(lineHeight_);
 }
 
-double View::total() const { return lines_ ? line_top(lines_) - double(line_gap()) : 0.0; }
+double View::total() const { return lines_ ? line_top(lines_) - double(lineGap_) : 0.0; }
 
 std::size_t View::line_at(double y) const {
     if (lines_ == 0 || y <= 0.0) return 0;
@@ -109,7 +111,7 @@ std::size_t View::line_at(double y) const {
         const auto it = std::upper_bound(mem_.tops.begin(), mem_.tops.end(), y);
         return std::min(std::size_t(it - mem_.tops.begin()) - 1, lines_ - 1);
     }
-    const double line = std::floor(y / double(lineHeight_ + line_gap()));
+    const double line = std::floor(y / double(lineHeight_ + lineGap_));
     return line >= double(lines_ - 1) ? lines_ - 1 : std::size_t(line);
 }
 
@@ -117,7 +119,11 @@ void View::measure() {
     body_ = ui_.last_rect(bodyId_);
     scale_ = ui_.scale() > 0.0f ? ui_.scale() : 1.0f;
     measured_ = body_.w > 0.5f && body_.h > 0.5f;
-    lineHeight_ = std::max(1.0f, line_height());
+    // The layout gives every row whole pixels: the offsets are sums of those, not of the logical sizes.
+    const auto snapped = [this](float logical) { return std::round(logical * scale_) / scale_; };
+    lineHeight_ = snapped(std::max(1.0f, line_height()));
+    lineGap_ = snapped(line_gap());
+    stamp_ = source_stamp();
     count_ = model_ ? model_->count() : 0;
     cols_ = std::max<std::size_t>(1, columns(measured_ ? body_.w : 0.0f));
     lines_ = (count_ + cols_ - 1) / cols_;
@@ -125,26 +131,28 @@ void View::measure() {
     if (mixed_) {
         const std::uint64_t revision = model_->revision();
         if (mem_.topsModel != model_ || mem_.topsRevision != revision || mem_.topsCount != count_ ||
-            mem_.tops.size() != count_ + 1) {
+            mem_.topsScale != scale_ || mem_.tops.size() != count_ + 1) {
             mem_.tops.resize(count_ + 1);
             double at = 0.0;
             for (std::size_t i = 0; i < count_; ++i) {
                 mem_.tops[i] = at;
                 const float h = model_->height(i);
-                const float used = h > 0.0f && std::isfinite(h) ? std::clamp(h, 1.0f, kMaxRowHeight) : lineHeight_;
-                at += double(used + line_gap());
+                const float used =
+                    h > 0.0f && std::isfinite(h) ? snapped(std::clamp(h, 1.0f, kMaxRowHeight)) : lineHeight_;
+                at += double(used + lineGap_);
             }
             mem_.tops[count_] = at;
             mem_.topsModel = model_;
             mem_.topsRevision = revision;
             mem_.topsCount = count_;
+            mem_.topsScale = scale_;
         }
     } else if (!mem_.tops.empty()) {
         mem_.tops = {};
         mem_.topsModel = nullptr;
     }
     // Before the first layout the height is a guess; the next build has it (Ui::expect_size).
-    view_ = measured_ ? double(body_.h / scale_) : 12.0 * double(lineHeight_ + line_gap());
+    view_ = measured_ ? double(body_.h / scale_) : 12.0 * double(lineHeight_ + lineGap_);
 }
 
 // The rows seen stay where they are when the model changes, and a scroll that came from elsewhere (a finger, the
@@ -157,7 +165,10 @@ void View::follow() {
     }
     if (mem_.placed) {
         const float now = ui_.scroll_offset(bodyId_).y;
-        if (std::abs(now - mem_.given) > 2.0f) mem_.offset += double(now - mem_.given);
+        if (std::abs(now - mem_.given) > 2.0f) {
+            mem_.offset += double(now - mem_.given);
+            scrolled_ = true;
+        }
     }
 }
 
@@ -385,8 +396,19 @@ void View::begin_rename(std::size_t row) {
     mem_.renameColumn = rename_column();
     mem_.renameText = rename_value(row, mem_.renameColumn);
     mem_.renameNew = true;
+    mem_.renameStamp = source_stamp();
     show(row);
-    ui_.set_focus(field_id(row_id(bodyId_, mem_.renaming), mem_.renameColumn));
+    widget::forget_text_field(ui_, rename_id());  // of a rename of this row before: its text is not this one's
+    ui_.set_focus(rename_id());
+}
+
+std::string View::rename_id() const { return field_id(row_id(bodyId_, mem_.renaming), mem_.renameColumn); }
+
+void View::cancel_rename() {
+    const std::string field = rename_id();
+    ui_.edit_cancel(field);  // else the Ui commits the edit of a field that is gone
+    if (ui_.focus() == field) ui_.set_focus(id_);
+    end_rename();
 }
 
 void View::end_rename() {
@@ -406,7 +428,7 @@ void View::key(const FieldInput& input) {
     const bool none = selection_->cursor.empty();
     const std::size_t last = count_ - 1;
     const std::size_t was = std::min(mem_.cursorRow, last);  // of a cursor whose row went away
-    const std::size_t pitchLines = std::max<std::size_t>(1, std::size_t(view_ / double(lineHeight_ + line_gap())));
+    const std::size_t pitchLines = std::max<std::size_t>(1, std::size_t(view_ / double(lineHeight_ + lineGap_)));
     const std::size_t page = (pitchLines > 1 ? pitchLines - 1 : 1) * cols_;
     const auto back = [&](std::size_t step) -> std::size_t {
         if (!cursor) return none ? 0 : was ? was - 1 : 0;
@@ -444,7 +466,7 @@ void View::key(const FieldInput& input) {
             if (command && spec_.multiple) select_range(0, last, true);
             break;
         case UiKey::Enter:
-            if (cursor) out_.activated = selection_->cursor;
+            if (cursor && !input.repeat) out_.activated = selection_->cursor;  // held since it ended a rename
             break;
         case UiKey::F2:
             if (cursor && input.modifiers == 0) begin_rename(*cursor);
@@ -569,6 +591,7 @@ void View::drop_target() {
     }
     const double now = ui_.now();
     if (mem_.scrollAt >= 0.0) mem_.offset += way * double(kEdgeSpeed) * std::clamp(now - mem_.scrollAt, 0.0, 0.1);
+    scrolled_ = true;
     mem_.scrollAt = now;
     ui_.wake_in(1.0 / 60.0);
 }
@@ -653,7 +676,7 @@ void View::declare_row(std::size_t row, const std::string& nodeKey) {
     desc.layout.gap = Space::X6;
     ui_.open(nodeKey, desc);
     row_content(row, info);
-    row_tail(info);
+    if (!changed()) row_tail(info);
     ui_.close();
 }
 
@@ -724,7 +747,7 @@ void View::declare() {
     view.layout.minHeight = 0.0f;
     view.layout.minWidth = 0.0f;
     // What it would like: its rows, eight at most. The rows take whatever height the view ends up with.
-    const double pitch = double(lineHeight_ + line_gap());
+    const double pitch = double(lineHeight_ + lineGap_);
     view.layout.height = float(count_ ? std::min(total(), double(wanted_lines()) * pitch) : 2.0 * pitch);
     ui_.open("view", view);
     NodeDesc body;
@@ -736,7 +759,10 @@ void View::declare() {
     body.layout.grow = 1.0f;
     body.input.click = true;
     body.input.context = true;
-    body.input.wheel = (measured_ && total() - view_ > 0.5) || wheel_wanted();
+    // Of the wheel only what moves the rows: the rest goes on to what holds the view.
+    const bool down = measured_ && total() - view_ > 0.5, across = wheel_wanted();
+    body.input.wheel = down || across;
+    body.input.wheelAxes = down && across ? ScrollAxis::Both : across ? ScrollAxis::X : ScrollAxis::Y;
     body_desc(body);
     ui_.open("rows", body);
 
@@ -760,7 +786,8 @@ void View::declare() {
         end = std::min(lines_, line_at(mem_.offset + view_) + 1 + kOverscan);
         const std::size_t from = first * cols_, to = std::min(count_, end * cols_);
         mem_.rows.reserve(to - from);
-        for (std::size_t i = from; i < to && !ui_.full(); ++i) {
+        // Until a callback changes the model (or a drop's check did): the places of its rows are not these any more.
+        for (std::size_t i = from; i < to && !ui_.full() && !changed(); ++i) {
             const std::string key = model_->key(i);
             const std::string nodeKey = row_node_key(key);
             mem_.rows.push_back({key, row_id(bodyId_, key)});
@@ -771,7 +798,7 @@ void View::declare() {
     }
 
     // Where a drop would go: drawn over the rows, above all of them.
-    if (mark_ && measured_) {
+    if (mark_ && measured_ && !changed()) {
         const Rect at = mark_of(*mark_);
         const float y = at.y - float(mem_.offset);
         if (y + at.h >= 0.0f && y <= float(view_)) {
@@ -802,55 +829,104 @@ void View::declare() {
     ui_.expect_size(bodyId_, {body_.w, body_.h});
 }
 
+Stamp View::source_stamp() const { return model_ ? Stamp{model_->count(), model_->revision()} : Stamp{}; }
+
+RowCheck View::row_check() const {
+    const ListModel* rows = checked_rows();
+    if (!rows) return {};
+    return [watch = rows->watch(), model = rows](std::string_view key) -> std::optional<NoRow> {
+        if (watch.expired()) return std::nullopt;  // nothing to ask
+        if (model->index_of(key)) return std::nullopt;
+        const std::size_t count = model->count();
+        if (key.find('~') != std::string_view::npos)
+            for (std::size_t i = 0; i < count; ++i)
+                if (row_node_key(model->key(i)) == key) return std::nullopt;
+        NoRow none{"there is no row with the key '" + clipped(std::string(key), 256) + "'", {}};
+        if (count <= kMaxSuggested) {
+            std::vector<std::string> keys;
+            keys.reserve(count);
+            for (std::size_t i = 0; i < count; ++i) keys.push_back(model->key(i));
+            none.suggestion = did_you_mean(clipped(std::string(key), 256), keys);
+        }
+        return none;
+    };
+}
+
 void View::run() {
-    ui_.set_virtual_rows(bodyId_, id_);
     const Response own = ui_.response(id_);
     widget::note_response(out_, own);
     measure();
     read_input();
     if (refresh()) measure();
+    ui_.set_virtual_rows(bodyId_, id_, row_check());
     follow();
+    const double before = mem_.offset;
     wheel_and_bar();
+    scrolled_ = scrolled_ || mem_.offset != before;
     pointer_input();
     // The field of a rename closes on Escape also before anything was typed in it.
     if (!mem_.renaming.empty()) {
-        const Response field = ui_.response(field_id(row_id(bodyId_, mem_.renaming), mem_.renameColumn));
+        const Response field = ui_.response(rename_id());
         for (const FieldInput& input : field.input)
             if (input.kind == FieldInput::Kind::Key && input.key == UiKey::Escape) {
                 ui_.set_focus(id_);
-                end_rename();
+                cancel_rename();
                 break;
             }
     }
     keyboard(own);
     if (refresh()) measure();
-    if (!mem_.renaming.empty() && (!model_ || !model_->index_of(mem_.renaming))) end_rename();  // its row went away
+    if (!mem_.renaming.empty() && (!model_ || !model_->index_of(mem_.renaming))) cancel_rename();  // its row went away
     if (std::optional<std::string> asked = ui_.take_reveal(id_)) mem_.reveal = std::move(asked);
     if (mem_.reveal && measured_) {
         const std::optional<std::size_t> i = find_row(*mem_.reveal);
         mem_.reveal.reset();
-        if (i) show(*i);
+        if (i) {
+            show(*i);
+            scrolled_ = true;  // asked for: a rename does not hold the view
+        }
     }
     clamp();
     start_drag();
     drop_target();
     clamp();
-    if (const auto i = cursor_index()) mem_.cursorRow = *i;
-    declare();
-    // Scrolled out of sight while its name was typed: what was typed is given.
-    if (!mem_.renaming.empty() && !fieldSeen_) {
-        if (const auto i = model_->index_of(mem_.renaming))
-            if (mem_.renameText != rename_value(*i, mem_.renameColumn))
-                out_.renamed = Rename{mem_.renaming, mem_.renameText, mem_.renameColumn};
-        if (ui_.focus() == field_id(row_id(bodyId_, mem_.renaming), mem_.renameColumn)) ui_.set_focus(id_);
-        end_rename();
+    // A change of the model, or of the size of the view, does not take the row being renamed away: it is kept in sight.
+    if (!mem_.renaming.empty() && measured_ && !scrolled_ && !changed()) {
+        if (const auto i = model_->index_of(mem_.renaming)) {
+            const std::size_t line = *i / cols_;
+            const std::size_t first = line_at(mem_.offset), last = line_at(mem_.offset + view_);
+            if (!(mem_.renameStamp == stamp_) || line + kOverscan < first || line > last + kOverscan) {
+                show(*i);
+                clamp();
+            }
+        }
     }
-    if (lines_ > 0) {
+    if (const auto i = cursor_index()) mem_.cursorRow = *i;
+    // Read before the rows are declared: a callback may change the model, and this row is the one that stays in place.
+    if (lines_ > 0 && !changed()) {
         const std::size_t line = line_at(mem_.offset);
         mem_.anchorKey = mem_.offset > 0.0 && line * cols_ < count_ ? model_->key(line * cols_) : std::string();
         mem_.anchorDelta = mem_.offset - line_top(line);
     } else {
         mem_.anchorKey.clear();
+    }
+    declare();
+    mem_.renameStamp = stamp_;
+    // A callback changed the model: the rows are read again, and another build shows them.
+    if (changed()) {
+        refresh();
+        measure();
+        ui_.invalidate();
+        if (!mem_.renaming.empty() && !model_->index_of(mem_.renaming)) cancel_rename();
+    }
+    // Scrolled out of sight while its name was typed: what was typed is given. (The same when its row was one of those a
+    // change of the model left undeclared: the Ui commits the edit of a field that is not there.)
+    if (!mem_.renaming.empty() && !fieldSeen_) {
+        if (const auto i = model_->index_of(mem_.renaming))
+            if (mem_.renameText != rename_value(*i, mem_.renameColumn))
+                out_.renamed = Rename{mem_.renaming, mem_.renameText, mem_.renameColumn};
+        if (ui_.focus() == rename_id()) ui_.set_focus(id_);
+        end_rename();
     }
     out_.focused = out_.focused || (!mem_.renaming.empty());
 }

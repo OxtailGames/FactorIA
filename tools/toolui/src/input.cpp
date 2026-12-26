@@ -770,12 +770,18 @@ void Ui::wheel_event(const InputEvent& event, InputResult& out) {
     for (NodeIndex i = hit; i != kNoNode; i = nodes_[i].parent) {
         const Node& n = nodes_[i];
         if (n.input.wheel && n.enabled) {
-            Response& r = io.pending[std::string(n.id)];
-            r.wheel = r.wheel + by;
-            r.preciseWheel = event.precise;
-            io.again = true;
-            out.used = true;
-            return;
+            const ScrollAxis axes = n.input.wheelAxes;
+            const Vec2 taken{axes == ScrollAxis::X || axes == ScrollAxis::Both ? by.x : 0.0f,
+                             axes == ScrollAxis::Y || axes == ScrollAxis::Both ? by.y : 0.0f};
+            if (taken.x != 0.0f || taken.y != 0.0f) {
+                Response& r = io.pending[std::string(n.id)];
+                r.wheel = r.wheel + taken;
+                r.preciseWheel = event.precise;
+                io.again = true;
+                out.used = true;
+                by = by - taken;
+                rest = by * step;
+            }
         }
         if (n.layout.scroll != ScrollAxis::None && !n.layout.ownScroll && scroll_by(i, rest)) out.used = true;
         if (n.overlay || (rest.x == 0.0f && rest.y == 0.0f)) break;

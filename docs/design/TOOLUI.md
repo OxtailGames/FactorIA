@@ -222,7 +222,8 @@ the id before the node is declared. After an action the window is built once mor
   [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop".
 - The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key and Shift+F10.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
-  to the next, up to an overlay. Shift turns it sideways. `precise` distances (a trackpad) keep their fractions.
+  to the next, up to an overlay. A `wheel` node takes only its `wheelAxes`. Shift turns it sideways. `precise` distances
+  (a trackpad) keep their fractions.
 - A finger is a pointer: dragging a scroll area that has more to show moves it (unless the node drags), and there is no
   hover once it lifts.
 

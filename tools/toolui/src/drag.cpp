@@ -258,8 +258,17 @@ std::optional<std::string> Ui::take_reveal(std::string_view view) {
     return key;
 }
 
-void Ui::set_virtual_rows(std::string_view prefix, std::string_view view) {
-    io_->virtualRows.push_back({std::string(prefix), std::string(view)});
+void Ui::set_virtual_rows(std::string_view prefix, std::string_view view, RowCheck check) {
+    io_->virtualRows.push_back({std::string(prefix), std::string(view), std::move(check)});
+}
+
+std::optional<NoRow> Ui::check_row(std::string_view id) const {
+    std::string key;
+    const std::string view = virtual_view(id, &key);
+    if (view.empty()) return std::nullopt;
+    for (const VirtualRows& rows : io_->virtualRows)
+        if (rows.view == view && rows.check && within(id, rows.prefix)) return rows.check(key);
+    return std::nullopt;
 }
 
 std::string Ui::virtual_view(std::string_view id, std::string* key) const {

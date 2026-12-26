@@ -13,14 +13,15 @@
 
 namespace fa::toolui::lists {
 
-inline constexpr std::size_t kOverscan = 1;       // lines declared past each end of what is seen
-inline constexpr std::size_t kMaxRowName = 1024;  // bytes of a row's text that are shown
-inline constexpr std::size_t kMaxRowKey = 100;    // a longer key is hashed in the row's id
-inline constexpr std::size_t kMaxFind = 128;      // bytes typed to find a row
-inline constexpr double kFindSeconds = 1.0;       // after this long, typing starts a new search
-inline constexpr double kOpenSeconds = 0.6;       // a closed node held over opens
-inline constexpr float kEdgeSpeed = 480.0f;       // logical units a second while a drag is at an edge
-inline constexpr float kMaxRowHeight = 4096.0f;   // of a mixed row
+inline constexpr std::size_t kOverscan = 1;         // lines declared past each end of what is seen
+inline constexpr std::size_t kMaxRowName = 1024;    // bytes of a row's text that are shown
+inline constexpr std::size_t kMaxRowKey = 100;      // a longer key is hashed in the row's id
+inline constexpr std::size_t kMaxFind = 128;        // bytes typed to find a row
+inline constexpr std::size_t kMaxSuggested = 1000;  // rows a "did you mean" is looked for in
+inline constexpr double kFindSeconds = 1.0;         // after this long, typing starts a new search
+inline constexpr double kOpenSeconds = 0.6;         // a closed node held over opens
+inline constexpr float kEdgeSpeed = 480.0f;         // logical units a second while a drag is at an edge
+inline constexpr float kMaxRowHeight = 4096.0f;     // of a mixed row
 
 // The key of the node of a row, and the id it gets under `prefix`.
 std::string row_node_key(std::string_view key);
@@ -28,6 +29,13 @@ std::string row_id(std::string_view prefix, std::string_view key);
 
 struct Declared {
     std::string key, id;
+};
+
+// What a model says of its rows: another one when they are not the same.
+struct Stamp {
+    std::size_t count = 0;
+    std::uint64_t revision = 0;
+    bool operator==(const Stamp&) const = default;
 };
 
 // Kept by the view's id.
@@ -44,11 +52,13 @@ struct ViewState {
     double findAt = -1.0e9;
     std::string renaming, renameColumn, renameText;
     bool renameNew = false;
+    Stamp renameStamp;  // of the model when the row being renamed was last declared
     // Where each line of mixed heights starts.
     std::vector<double> tops;
     const void* topsModel = nullptr;
     std::uint64_t topsRevision = 0;
     std::size_t topsCount = 0;
+    float topsScale = 0.0f;
     float barGrab = 0.0f;
     bool barHeld = false;
     double scrollAt = -1.0;  // the last step of the scroll of a drag at an edge
@@ -107,10 +117,16 @@ protected:
     virtual bool can_rename(std::size_t row) const { return model_->can_rename(row); }
     virtual std::string rename_value(std::size_t row, const std::string& /*column*/) const { return model_->text(row); }
     virtual std::string rename_column() const { return {}; }
+    // The model the caller gave, or what stands for it: its stamp, and whether it has a row for the key of a node.
+    virtual Stamp source_stamp() const;
+    virtual const ListModel* checked_rows() const { return model_; }
+    virtual RowCheck row_check() const;
 
     // ---- What they use --------------------------------------------------------------------------------------------------
     Selection& selection() const { return *selection_; }
     std::size_t count() const { return count_; }
+    // The model is not the one that was measured: no row of it may be asked for by its place.
+    bool changed() const { return !(source_stamp() == stamp_); }
     std::size_t line_count() const { return lines_; }
     double line_top(std::size_t line) const;
     double line_size(std::size_t line) const;
@@ -165,10 +181,15 @@ private:
     void declare();
     void declare_bar();
     void end_rename();
+    void cancel_rename();  // what was typed is not given
+    std::string rename_id() const;
 
     Selection* selection_;
     std::size_t count_ = 0, lines_ = 0, cols_ = 1;
     bool mixed_ = false, fieldSeen_ = false;
+    bool scrolled_ = false;  // the user moved the rows in this build
+    float lineGap_ = 0.0f;
+    Stamp stamp_;  // of the last measure
     std::optional<DropPlace> mark_;
 };
 

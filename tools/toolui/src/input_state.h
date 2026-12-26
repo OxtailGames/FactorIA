@@ -15,6 +15,7 @@
 #include "fa/toolui/drag.h"
 #include "fa/toolui/draw_list.h"
 #include "fa/toolui/input.h"
+#include "fa/toolui/tree.h"
 
 namespace fa::toolui {
 
@@ -43,6 +44,7 @@ struct DragState {
 
 struct VirtualRows {
     std::string prefix, view;
+    RowCheck check;
 };
 
 struct InputState {

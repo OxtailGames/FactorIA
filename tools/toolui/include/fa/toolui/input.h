@@ -14,6 +14,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/toolui/layout.h"
 
 namespace fa::toolui {
 
@@ -201,19 +202,21 @@ enum class FocusGroup : std::uint8_t { None, Horizontal, Vertical, Both };
 // What a node does with the pointer and the keyboard. A node with none of these lets the pointer through to what it is
 // inside of.
 struct Interaction {
-    bool click = false;          // hot, pressed, clicked, double clicked; Enter and Space press it
-    bool drag = false;           // a press that moves past the threshold drags
-    bool focus = false;          // the keyboard can be on it, in the order of the tree
-    bool text = false;           // takes typed text and the input method (and the focus)
-    bool passUndo = false;       // of a text node with nothing to undo: Mod+Z goes on to the shortcuts and the host
-    bool passRedo = false;       // the same for Shift+Mod+Z (and Ctrl+Y outside macOS)
-    bool arrows = false;         // takes the arrows, Home, End and the page keys itself (a slider)
-    bool tabs = false;           // takes Tab itself (an editor of several lines)
-    bool set = false;            // takes a value from the registry
-    bool context = false;        // has a context menu: the right button, Shift+F10, the menu key
-    bool foreign = false;        // another owner's rectangle: what happens inside it is the host's
-    bool hover = false;          // hot under the pointer (a tooltip) without doing anything
-    bool wheel = false;          // takes the wheel itself (a canvas that zooms)
+    bool click = false;     // hot, pressed, clicked, double clicked; Enter and Space press it
+    bool drag = false;      // a press that moves past the threshold drags
+    bool focus = false;     // the keyboard can be on it, in the order of the tree
+    bool text = false;      // takes typed text and the input method (and the focus)
+    bool passUndo = false;  // of a text node with nothing to undo: Mod+Z goes on to the shortcuts and the host
+    bool passRedo = false;  // the same for Shift+Mod+Z (and Ctrl+Y outside macOS)
+    bool arrows = false;    // takes the arrows, Home, End and the page keys itself (a slider)
+    bool tabs = false;      // takes Tab itself (an editor of several lines)
+    bool set = false;       // takes a value from the registry
+    bool context = false;   // has a context menu: the right button, Shift+F10, the menu key
+    bool foreign = false;   // another owner's rectangle: what happens inside it is the host's
+    bool hover = false;     // hot under the pointer (a tooltip) without doing anything
+    bool wheel = false;     // takes the wheel itself (a canvas that zooms)
+    // The axes of the wheel it takes then: the other goes on to what holds it.
+    ScrollAxis wheelAxes = ScrollAxis::Both;
     bool motion = false;         // needs a build on every move of the pointer over it
     bool passThrough = false;    // the pointer goes through it and all it holds (a tooltip)
     bool live = false;           // its picture changes every frame (a running game view)

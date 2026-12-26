@@ -6,6 +6,8 @@
 #include <unordered_set>
 #include <utility>
 
+#include "clip.h"
+#include "fa/core/strings.h"
 #include "widgets/lists_core.h"
 #include "widgets/widget.h"
 
@@ -166,6 +168,41 @@ public:
 private:
     bool refresh() override { return rebuild(); }
 
+    // A tree has no count of its nodes: its revision() says it.
+    Stamp source_stamp() const override { return {0, props_.model ? props_.model->revision() : 0}; }
+
+    RowCheck row_check() const override {
+        if (!props_.model) return {};
+        // tree_ is state of this view, which lives at least until the next build.
+        return [watch = props_.model->watch(), model = props_.model, rows = &tree_.rows,
+                filtered = !props_.filter.empty()](std::string_view asked) -> std::optional<NoRow> {
+            if (watch.expired()) return std::nullopt;  // nothing to ask
+            std::string key(asked);
+            std::vector<std::string> keys;  // for the suggestion, while they are few
+            const bool hashed = asked.find('~') != std::string_view::npos;
+            if (!model->parent(asked)) {
+                bool found = false;
+                rows->walk([&](const std::string& node, int, std::size_t) {
+                    if (hashed && !found && row_node_key(node) == asked) {
+                        found = true;
+                        key = node;
+                    }
+                    if (keys.size() <= kMaxSuggested) keys.push_back(node);
+                    return !found;
+                });
+                if (!found) {
+                    NoRow none{"there is no node with the key '" + clipped(std::string(asked), 256) + "'", {}};
+                    if (keys.size() <= kMaxSuggested)
+                        none.suggestion = did_you_mean(clipped(std::string(asked), 256), keys);
+                    return none;
+                }
+            }
+            if (filtered && !rows->index_of(key))
+                return NoRow{"the filter hides the node '" + clipped(key, 256) + "'", "Clear the filter first."};
+            return std::nullopt;
+        };
+    }
+
     void open_parents(const std::string& key) {
         if (!props_.model) return;
         std::string at = key;
@@ -272,7 +309,7 @@ private:
         }
         ui_.leaf("twist", twist);
         row_content(i, info);
-        row_tail(info);
+        if (!changed()) row_tail(info);
         ui_.close();
     }
 

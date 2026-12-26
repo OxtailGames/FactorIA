@@ -78,6 +78,9 @@ double number_prop(const Props& props, std::string_view key, double fallback);
 // The position of the prop's value in "a|b|c", `fallback` when it is not given.
 int choice_prop(const Props& props, std::string_view key, std::string_view choices, int fallback);
 
+// A text field of `id` declared again starts over: nothing of the last time stays (text, selection, undo steps).
+void forget_text_field(Ui& ui, std::string_view id);
+
 KindSpec widget_kind(std::string name, Role role, bool container, std::vector<PropSpec> props, std::string doc,
                      void (*declare)(DataNode&));
 

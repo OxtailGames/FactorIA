@@ -176,17 +176,24 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
   a vector (call `changed()` after changing it). `TableModel` adds the text of a cell and the order of two rows by a
   column. `TreeModel` gives the children and the parent of a key. Keys are not empty and no two rows share one.
 - **Rows** are of one height, or of their own (`mixed_heights()`, then every height is read once for each
-  `revision()`). The rows seen stay where they are when the model changes above them.
+  `revision()`). The rows seen stay where they are when the model changes above them. A row is a whole number of pixels
+  tall at any scale.
 - **Selection is by key** (`Selection`, kept by the caller or by the view): it stays when the model is filtered, sorted
   or read again. A click selects one; Cmd/Ctrl adds or removes one; Shift takes the range from the anchor; a click on
   the empty space clears it. `multiple = false` keeps to one.
 - **The keyboard**: Up, Down, the page keys, Home and End move (with Shift they select the range), Space adds or removes
   the row, Mod+A selects all, typing goes to the next row whose text starts with what was typed (the case of A to Z does
-  not count), Enter activates (as a double click does), F2 renames in place when `renamable` (Enter or leaving the field
-  confirms, Escape gives up), Delete (on a Mac also Backspace) asks the host to remove the selected rows. The view
-  changes no model: `activated`, `renamed`, `remove` and `context` say what was asked.
+  not count), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,
+  Delete (on a Mac also Backspace) asks the host to remove the selected rows. The view changes no model: `activated`,
+  `renamed`, `remove` and `context` say what was asked.
+- **A rename** starts from the row's text each time. Enter, leaving the field or scrolling the row out of sight
+  confirms; Escape, or the row leaving the model, gives it up and its edit ends in `cancel`. Rows added, removed or
+  reordered meanwhile keep the renamed one in view.
 - **Inside a row** `content` declares what it holds instead of its icon and text, and `tail` small buttons at its right
   end.
+- **A callback may change the model** while the rows are declared (`content`, `tail`, a table's `cell`, a thumbnail): a
+  button of a row may erase it. The change must give the model another `count()` or `revision()` (a tree: another
+  `revision()`). The view declares no more rows in that build and asks for one more.
 
 A **tree** keeps what is open by key (`OpenKeys`; `flipped()` and `restore()` save it). Left closes a node or goes to
 its parent, Right opens it or goes to its first child. `filter` shows the nodes whose text holds it (the case of A to Z
@@ -208,7 +215,10 @@ none, or while it has none, the tile shows its icon. A grid that stops being dec
 
 In tests and for tools, the registry finds a row or a cell that is not declared by its id
 (`<view>/view/rows/<key>`): `registry_scroll_to` asks the view to show it, and after a build it can be pressed. `set`
-on the view takes a key or a list of keys, selects them and shows the first.
+on the view takes a key or a list of keys, selects them and shows the first. `registry_scroll_to` fails for a key that
+no row has, naming it (with the nearest one, among 1,000 rows or fewer), and for a node that a tree's filter hides.
+
+A view takes the wheel only along the way it can scroll: the other way goes to what holds it.
 
 ## Drag and drop
 
@@ -222,7 +232,7 @@ Outside these views: `ui.start_drag(node, data)` starts one and `ui.drop_target(
 takes it. Files from the system arrive the same way, with kind `files` and a list of paths, from `ui.drop_files(paths,
 x, y)`. To and from a panel drawn with ImGui, `panel_payload` and `drag_from_payload` translate the kinds `entity`,
 `asset`, `imageLayer` and `vectorItem`; the host passes them on (`ui.drag_external`, `ui.drop_external`,
-`ui.cancel_drag`).
+`ui.cancel_drag`). Those payloads hold one thing: of several dragged entities only the first reaches an ImGui panel.
 
 ## Painting
 

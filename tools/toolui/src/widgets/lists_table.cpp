@@ -549,6 +549,11 @@ private:
         return std::min(frozenWidth_ + restWidth_, 3.0f * ui_.theme().size(Size::Field));
     }
     bool wheel_wanted() const override { return across_most() > 0.5; }
+    // The rows kept here are built from the caller's model: that one says whether they are still right.
+    Stamp source_stamp() const override {
+        return props_.model ? Stamp{props_.model->count(), props_.model->revision()} : Stamp{};
+    }
+    const ListModel* checked_rows() const override { return props_.model; }
 
     void header_cell(std::size_t i) {
         const TableColumn& column = *shown_[i].spec;
@@ -627,6 +632,7 @@ private:
         head.layout.shrink = 0.0f;
         head.input.group = FocusGroup::Horizontal;
         head.input.wheel = wheel_wanted();
+        head.input.wheelAxes = ScrollAxis::X;
         ui_.open("header", head);
         for (std::size_t i = 0; i < frozen_; ++i) header_cell(i);
         ui_.open("~scroll", scrolled_box());
@@ -715,9 +721,10 @@ private:
         ui_.open(nodeKey, desc);
         const auto range = column_range();
         const std::string rowId = row_id(bodyId_, info.key);
-        for (std::size_t c = 0; c < frozen_; ++c) cell(row, info, c, range);
+        // A cell's callback may change the model: then the row's place is not this one's any more.
+        for (std::size_t c = 0; c < frozen_ && !changed(); ++c) cell(row, info, c, range);
         ui_.open("~scroll", scrolled_box());
-        for (std::size_t c = frozen_; c < shown_.size(); ++c) cell(row, info, c, range);
+        for (std::size_t c = frozen_; c < shown_.size() && !changed(); ++c) cell(row, info, c, range);
         ui_.close();
         ui_.set_scroll(rowId + "/~scroll", {table_.given, 0.0f});
         ui_.close();
