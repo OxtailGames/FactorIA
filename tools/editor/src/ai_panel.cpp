@@ -108,7 +108,7 @@ ImVec4 bar_color(double used) {
 // Right-click menu of a text box: Cut, Copy, Paste, Select all (ImGui has none). Opening the menu takes the focus from the
 // box, so Cut, Paste and Select all activate it again (ActivateItemByID) and text_menu_callback applies them on the next
 // frame inside ImGui's own buffer: cursor, wrapping and Ctrl+Z stay right. Copy reads the selection directly.
-enum class TextAction { None, Cut, Paste, SelectAll };
+enum class TextAction { None, Cut, Paste, SelectAll, End };  // End only moves the cursor
 struct PendingTextAction {
     ImGuiID id = 0;
     TextAction action = TextAction::None;
@@ -131,7 +131,7 @@ int text_menu_callback(ImGuiInputTextCallbackData* d) {
             d->DeleteChars(a, b - a);
             d->InsertChars(a, clip);
         }
-    } else {
+    } else if (p.action == TextAction::SelectAll) {
         d->SelectAll();
     }
     p = {};
@@ -2162,6 +2162,7 @@ void Editor::draw_ai_panel() {
     ImGui::BeginDisabled(isRunTab);
     if (aiFocusInput_ && !isRunTab) {
         ImGui::SetKeyboardFocusHere();  // asked from the field at the bottom: Enter here sends it
+        pendingTextAction = {ImGui::GetID("##ai_input"), TextAction::End, true};  // and what is typed goes after it
         aiFocusInput_ = false;
     }
     bool submit =

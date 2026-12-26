@@ -118,6 +118,7 @@ inline constexpr AutotestSection kAutotestSections[] = {
     {"AG", "Animation graph tab: the Animator's graph field opens it, nodes and arrows are drawn, a click selects, a drag moves a node as one undo step that Undo takes back byte for byte, N adds a state and Delete removes it, a drag from a state's dot makes a transition, a condition that does not parse is not written, a blend point is dragged, a machine opens with a double click, a parameter is added, anim.check marks a state nothing reaches, the running machine is watched, a file changed outside is read again, and a graph of 200 states draws"},
     {"TB", "Time bar: the game played in the editor is taken back by dragging, by F8 and by a named moment, renamed and forgotten, Play goes on from there, and the preference turns it off"},
     {"DR", "Draw on demand: a still editor draws almost nothing, a command queued from another thread runs at once, a running game draws"},
+    {"FR", "The frame: the Panels button opens a panel by name and closes it from its row, the View button switches Show colliders, the field at the bottom (Cmd/Ctrl+K and a click) selects an object, asks the AI Assistant without sending and Escape gives the keys back, and the interface settings hide and show the names of the buttons"},
 };
 // clang-format on
 

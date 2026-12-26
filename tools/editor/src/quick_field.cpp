@@ -58,6 +58,7 @@ void QuickField::finish_walk() {
 void QuickField::leave(toolui::Ui& ui) {
     ++reset_;
     wantFocus_ = false;
+    if (data_) data_->search.set_query({});  // a search under way has nobody waiting for it
     ui.set_focus(previous_);
     ui.invalidate();
 }
@@ -220,7 +221,6 @@ QuickPick QuickField::declare(toolui::Ui& ui, const QuickFieldHost& host, const 
             pick.kind = QuickPick::Kind::File;
             pick.value = std::string(rest);
         }
-        if (data_) data_->search.set_query({});
         leave(ui);
         return pick;
     }

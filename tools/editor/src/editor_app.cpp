@@ -2810,6 +2810,9 @@ void Editor::build_ui() {
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
         track_view_header();
         at_track_node("ask:field", "editor/status/ask");
+        if (autotest_ && showInterface_)
+            for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
+                at_track_node("settings:names", std::string(node->id));
         for (const char* what : {"panels", "export", "more"})
             at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
         for (const char* what : {"play", "pause", "stop"})

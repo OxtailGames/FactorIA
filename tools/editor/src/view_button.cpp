@@ -175,6 +175,7 @@ void Editor::declare_view_header() {
     view.name = "editor.view.button"_k;
     view.icon = toolui::Icon::Eye;
     view.tooltip = "editor.view.tip"_k;
+    (void)view_items();                  // made again only when what it says changed
     view.items = std::move(viewItems_);  // lent for this call: the list is not copied on every build
     viewIds_[2] = ui.child_id("view");
     toolui::menu_button(ui, "view", view);
