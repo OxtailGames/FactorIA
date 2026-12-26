@@ -209,24 +209,28 @@ crosses. With a fence in view, flat shadows also draw the cascade maps beside th
 
 `surfaces: full` before and after "The light at a hit", same machine and method, both builds measured in turns while other
 builds ran (load averages from 4 to 23). The forest was made again for this run, so its numbers compare only within this table.
-The path tracer's row is the median of five runs with 360 frames. Single runs of the crate scene spread by several
-milliseconds, so a difference of that size there says little.
+Single runs of the crate scene spread by several milliseconds with that method, so its rows for soft shadows, reflections, GI
+per pixel and the path tracer were measured again with `factoria call perf.profile` (`profile.frameMs.avg` of 150 frames after
+90 of warmup): the median of five runs of each build in turns, at load averages from 1 to 7.
 
 | effect (before to after) | crate scene | forest |
 |---|---|---|
 | raster alone | 11.3 to 10.2 | 5.3 to 5.2 |
 | shadows hard | 10.5 to 10.6 | 6.5 to 6.6 |
-| shadows soft | 13.0 to 17.5 | 10.2 to 10.1 |
+| shadows soft | 17.5 to 17.5 | 10.2 to 10.1 |
 | ambient occlusion | 13.7 to 13.8 | 10.8 to 10.8 |
-| reflections | 27.0 to 30.9 | 20.3 to 19.5 |
+| reflections | 27.3 to 33.2 | 20.3 to 19.5 |
 | translucency | 13.0 to 13.6 | 4.8 to 4.9 |
-| GI per pixel | 19.1 to 23.8 | 17.3 to 18.1 |
-| path tracer | 24.9 to 52.5 | 30.1 to 35.3 |
+| GI per pixel | 18.4 to 25.1 | 17.3 to 18.1 |
+| path tracer | 26.2 to 72.3 | 30.1 to 35.3 |
 
 In the crate scene the path tracer's difference is mostly its lights: a vertex now traces a shadow ray to the sun, one to the
 point, spot and area lights and one to the emissive panel. One ray per vertex, chosen among the three by what each would
 give, was measured and dropped: the same mean, the same time (51.7 against 51.2 ms) and more noise (mean squared error at
 16 samples 73 against 67). The forest has no light besides the sun, and there the block of the grid's lights is not entered.
+About a tenth of the path tracer's time is the choice among the lamps alone: with the panel's emission off, where that
+choice and the one among everything pick the same lights, the frame takes 43.6 ms against 38.5 without it. Apple's compiler
+makes a slower kernel of it; it stays because a ray chosen among everything can fall on an emitter and light nothing.
 
 Part of the path tracer's cost is deliberate on Metal: `pt_emitters` is not inlined. Inlined, Apple's compiler made a kernel
 whose pictures differed from run to run, also in a scene with no emitter: in the furnace case of the path tracer, 16 runs gave

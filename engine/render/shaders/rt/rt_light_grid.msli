@@ -146,22 +146,22 @@ RtGridPick rt_light_grid_pick_found(device const RtGridEntry* entries, const thr
     result.light = -1;
     result.pdf = 0.0;
     if (n == 0) return result;
-    // Of each list, how many entries take part, the part of its cdf they are and the weight that leaves it.
-    uint counts[RT_LIGHT_GRID_FOUND];
-    float parts[RT_LIGHT_GRID_FOUND];
+    // A cell's weight among the lamps alone is what the lamps, its first entries, are of its list. The cdf is read only
+    // where the cell lists an emitter too (only while the path tracer draws): the others are all lamps.
     float weights[RT_LIGHT_GRID_FOUND];
     float best = 0.0;
     for (uint a = 0; a < n; ++a) {
-        counts[a] = lamps ? rt_light_grid_lamps(found[a]) : found[a].total;
-        parts[a] = 1.0;
-        if (lamps) parts[a] = counts[a] != 0 ? entries[found[a].first + counts[a] - 1].cdf : 0.0;
-        weights[a] = found[a].weight * parts[a];
+        weights[a] = found[a].weight;
+        if (lamps && found[a].emitters != 0) {
+            const uint count = rt_light_grid_lamps(found[a]);
+            weights[a] *= count != 0 ? entries[found[a].first + count - 1].cdf : 0.0;
+        }
         best = max(best, weights[a]);
     }
     const float least = best * (1.0 / 64.0);
     float total = 0.0;
     for (uint b = 0; b < n; ++b)
-        if (parts[b] > 0.0) total += max(weights[b], least);
+        if (!lamps || rt_light_grid_lamps(found[b]) != 0) total += max(weights[b], least);
     if (!(total > 0.0)) return result;
     const float t = u * total;
     uint chosen = 0;
@@ -169,16 +169,18 @@ RtGridPick rt_light_grid_pick_found(device const RtGridEntry* entries, const thr
     float share = 0.0;
     float sum = 0.0;
     for (uint c = 0; c < n; ++c) {
-        if (!(parts[c] > 0.0)) continue;
+        if (lamps && rt_light_grid_lamps(found[c]) == 0) continue;
         chosen = c;
         before = sum;
         share = max(weights[c], least);
         sum += share;
         if (t < sum) break;
     }
-    const float v = clamp((t - before) / share, 0.0, 0.99999994) * parts[chosen];
+    const uint count = lamps ? rt_light_grid_lamps(found[chosen]) : found[chosen].total;
+    const float part = lamps && found[chosen].emitters != 0 ? entries[found[chosen].first + count - 1].cdf : 1.0;
+    const float v = clamp((t - before) / share, 0.0, 0.99999994) * part;
     uint lo = found[chosen].first;
-    uint hi = found[chosen].first + counts[chosen] - 1;
+    uint hi = found[chosen].first + count - 1;
     while (lo < hi) {
         const uint mid = lo + (hi - lo) / 2;
         if (entries[mid].cdf > v)
@@ -189,7 +191,7 @@ RtGridPick rt_light_grid_pick_found(device const RtGridEntry* entries, const thr
     float prev = 0.0;
     if (lo > found[chosen].first) prev = entries[lo - 1].cdf;
     result.light = int(entries[lo].light);
-    result.pdf = share / total * ((entries[lo].cdf - prev) / parts[chosen]);
+    result.pdf = share / total * ((entries[lo].cdf - prev) / part);
     return result;
 }
 
