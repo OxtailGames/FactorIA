@@ -29,6 +29,7 @@ struct LayoutScratch {
     std::vector<Item> items;  // a stack: the lines of the containers being worked on
     std::vector<Claim> claims;
     std::vector<NodeIndex> overlays;
+    std::vector<NodeIndex> tooltips;  // placed, and so painted, after every other overlay
 };
 
 namespace {
@@ -593,6 +594,8 @@ void Ui::lay_out() {
 
     std::vector<NodeIndex>& overlays = scratch_->overlays;
     overlays.clear();
+    std::vector<NodeIndex>& tooltips = scratch_->tooltips;
+    tooltips.clear();
     std::uint32_t order = 0;
     // Places a subtree (the content, or one overlay), leaving the overlays inside it for later.
     const auto place = [&](NodeIndex from) {
@@ -600,7 +603,7 @@ void Ui::lay_out() {
         for (NodeIndex i = from; i < to;) {
             Node& n = nodes_[i];
             if (!n.shown || (n.overlay && i != from)) {
-                if (n.shown) overlays.push_back(i);
+                if (n.shown) (n.role == Role::Tooltip ? tooltips : overlays).push_back(i);
                 i = n.metrics.end;
                 continue;
             }
@@ -623,7 +626,14 @@ void Ui::lay_out() {
     };
     place(0);
 
-    for (std::size_t q = 0; q < overlays.size(); ++q) {  // grows while it runs
+    // The queue grows while it runs: the overlays nested in one follow those declared beside it. A tooltip waits until
+    // the end, so that it can explain anything, wherever that is.
+    for (std::size_t q = 0;; ++q) {
+        if (q == overlays.size()) {
+            if (tooltips.empty()) break;
+            overlays.insert(overlays.end(), tooltips.begin(), tooltips.end());
+            tooltips.clear();
+        }
         const NodeIndex i = overlays[q];
         Node& n = nodes_[i];
         const Overlay& where = *n.overlay;

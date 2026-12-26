@@ -171,3 +171,70 @@ TEST_CASE("tooltip: a text that was cut is told whole") {
     CHECK(stage.at("tooltip/name").text == "a_name_that_does_not_fit_in_its_room.png");  // once, not twice
     CHECK_FALSE(stage.has("tooltip/why"));
 }
+
+TEST_CASE("tooltip: of an item of a submenu, and of a row of a drop-down inside a dialog") {
+    menus::Item scene = menus::action("Scene", [] {});
+    scene.tooltip = "Opens the last scene.";
+    const std::vector<menus::Item> items{menus::submenu("Recent", {scene})};
+    std::vector<DropOption> options(2);
+    options[0].key = "low";
+    options[0].name = literal_text("Low");
+    options[1].key = "high";
+    options[1].name = literal_text("High");
+    options[1].tooltip = literal_text("Needs a graphics card.");
+    Dialogs dialogs;
+    Stage stage([&](Ui& ui) {
+        MenuButtonProps file;
+        file.name = literal_text("File");
+        file.items = items;
+        menu_button(ui, "file", file);
+        dialogs.declare(ui);
+        tooltip_layer(ui);
+    });
+    const auto rest_on = [&](const std::string& id) {
+        const Vec2 at = middle(stage, id);
+        stage.ui.feed(InputEvent::move(at.x, at.y, stage.ui.now()));
+        stage.frame();
+        stage.ui.next_frame(stage.ui.now() + 1.0, {800, 600, 1.0f});
+        stage.frame();
+        stage.frame();
+    };
+    stage.focus("file");
+    stage.press(UiKey::Enter);
+    stage.frame();
+    stage.press(UiKey::Right);
+    stage.frame();
+    rest_on("file.menu/sub:Recent/list/Scene");
+    REQUIRE(stage.has("tooltip"));
+    CHECK(stage.at("tooltip/why").text == "Opens the last scene.");
+    CHECK(stage.at("tooltip").order > stage.at("file.menu/sub:Recent/list/Scene").order);
+    CHECK(stage.ui.errors().empty());
+    stage.press(UiKey::Escape);
+    stage.press(UiKey::Escape);
+
+    Dialogs::Request request;
+    request.id = "settings";
+    request.props.title = literal_text("Settings");
+    request.props.buttons.push_back({"ok", literal_text("OK"), true});
+    request.body = [&](Ui& ui, DialogResult&) {
+        DropDownProps props;
+        props.name = literal_text("Quality");
+        props.options = options;
+        props.value = "low";
+        drop_down(ui, "quality", props);
+    };
+    dialogs.push(std::move(request));
+    stage.ui.invalidate();
+    stage.frame();
+    stage.frame();
+    REQUIRE(stage.has("dialogs/settings/body/content/quality"));
+    stage.click_on("dialogs/settings/body/content/quality");
+    stage.frame();
+    const std::string row = "dialogs/settings/body/content/quality.list/rows/o:high";
+    REQUIRE(stage.has(row));
+    rest_on(row);
+    REQUIRE(stage.has("tooltip"));
+    CHECK(stage.at("tooltip/why").text == "Needs a graphics card.");
+    CHECK(stage.at("tooltip").order > stage.at(row).order);
+    CHECK(stage.ui.errors().empty());
+}
