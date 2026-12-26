@@ -19,34 +19,46 @@
 
 namespace {
 std::atomic<std::size_t> g_allocations{0};
+std::atomic<std::size_t> g_live{0};  // blocks taken and not yet given back
+
+void* take(std::size_t n) noexcept {
+    g_allocations.fetch_add(1, std::memory_order_relaxed);
+    void* p = std::malloc(n != 0 ? n : 1);
+    if (p != nullptr) g_live.fetch_add(1, std::memory_order_relaxed);
+    return p;
 }
+// Not inlined: GCC would see free() given a pointer of the operator new below and warn (-Wmismatched-new-delete).
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+void give_back(void* p) noexcept {
+    if (p != nullptr) g_live.fetch_sub(1, std::memory_order_relaxed);
+    std::free(p);
+}
+}  // namespace
+
+// For the snapshot tests (test_snapshot.cpp, test_snapshot3d.cpp).
+std::size_t fa_test_allocations() { return g_allocations.load(); }
+std::size_t fa_test_live_blocks() { return g_live.load(); }
 
 void* operator new(std::size_t n) {
-    g_allocations.fetch_add(1, std::memory_order_relaxed);
-    if (void* p = std::malloc(n != 0 ? n : 1)) return p;
+    if (void* p = take(n)) return p;
     throw std::bad_alloc();
 }
 void* operator new[](std::size_t n) {
-    g_allocations.fetch_add(1, std::memory_order_relaxed);
-    if (void* p = std::malloc(n != 0 ? n : 1)) return p;
+    if (void* p = take(n)) return p;
     throw std::bad_alloc();
 }
 // The nothrow forms too: libstdc++'s std::stable_sort takes its temporary buffer with them and frees it with the plain
 // delete below, which AddressSanitizer reports as a new/free mismatch when only the throwing forms are replaced.
-void* operator new(std::size_t n, const std::nothrow_t&) noexcept {
-    g_allocations.fetch_add(1, std::memory_order_relaxed);
-    return std::malloc(n != 0 ? n : 1);
-}
-void* operator new[](std::size_t n, const std::nothrow_t&) noexcept {
-    g_allocations.fetch_add(1, std::memory_order_relaxed);
-    return std::malloc(n != 0 ? n : 1);
-}
-void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
-void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void* operator new(std::size_t n, const std::nothrow_t&) noexcept { return take(n); }
+void* operator new[](std::size_t n, const std::nothrow_t&) noexcept { return take(n); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { give_back(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { give_back(p); }
+void operator delete(void* p) noexcept { give_back(p); }
+void operator delete[](void* p) noexcept { give_back(p); }
+void operator delete(void* p, std::size_t) noexcept { give_back(p); }
+void operator delete[](void* p, std::size_t) noexcept { give_back(p); }
 
 using namespace fa;
 

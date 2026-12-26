@@ -369,7 +369,8 @@ game.autoplay((bot) => {
 - Nothing (`undefined`) presses nothing.
 
 `bot` is read only: `time` and `step` (game time and fixed steps since the run began), `dt` (the game seconds this decision lasts), `scene`,
-`sceneTime`, `phase`, `actions` (the declared actions), `uiActions`, `held` (what the previous step held), `seed` and `rng`.
+`sceneTime`, `phase`, `actions` (the declared actions), `uiActions`, `held` (what the previous step held), `seed`, `rng` and
+`client` (0, or the number of the player in a run with several: [MULTIPLAYER.md](../MULTIPLAYER.md#playing-with-several)).
 Take every random choice from `bot.rng` (a generator seeded with the run's `seed`), never `Math.random`: the same `seed` then plays the same game.
 `fn` may keep state in the module (the last position, a counter). It reads the world and answers with actions; it must not change the game
 (no teleporting, no spawning), or the replay would not reproduce the run. `fn` must answer at once, not return a promise. A hook that throws

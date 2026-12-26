@@ -30,9 +30,13 @@ struct Soft2DShapeInfo {
 };
 using Soft2DShapeLookup = std::function<bool(b2ShapeId, Soft2DShapeInfo&)>;
 
+class StateHasher;
+
 class Soft2D {
 public:
     void reset();
+    // What it carries from one step to the next beside the components (physics2d_snapshot.cpp).
+    void hash_state(StateHasher& out) const;
     bool has(Entity e) const { return recs_.count(e.bits()) != 0; }
 
     // Matches the bodies to the components (build, teleport, velocity writes, removal). Does not simulate. Costs nothing

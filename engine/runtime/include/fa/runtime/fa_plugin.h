@@ -54,6 +54,8 @@
  *     against a newer header checks api->version before it uses a newer member (add_backend, resolve, reject and emit
  *     need version 2, add_text_input and submit_text version 3, set_device_fact version 4, set_command_capabilities version 5, read_project_json, is_exported_game and request_quit
  *     version 6; a version 1 plugin keeps working unchanged: the engine only adds members at the end of the struct).
+ *     Version 7 adds no member: a backend may list the "lobbies" service (an engine before 7 refuses the whole
+ *     backend for it, so list it only when api->version >= 7).
  *   - Backends: answer each FaRequest exactly once; a second answer, or one for a game that has since ended, is
  *     ignored. resolve, reject and emit may be called from any thread. frame runs on the game thread.
  */
@@ -62,7 +64,7 @@
 
 #include <stdint.h>
 
-#define FA_PLUGIN_API_VERSION 6
+#define FA_PLUGIN_API_VERSION 7
 
 #if defined(_WIN32)
 #define FA_PLUGIN_EXPORT __declspec(dllexport)
@@ -106,7 +108,8 @@ typedef struct FaBackendDesc {
     const char*
         services; /* JSON array of what it offers: "achievements","stats","leaderboards","cloudSave","purchases",
                            * "overlay","presence","integrity","ads","remotePlay","ownership" (required; leave out
-                           * what it does not offer: the engine then answers "unavailable") */
+                           * what it does not offer: the engine then answers "unavailable"), and from version 7
+                           * "lobbies": the platform's lobbies, what net.lobby.* uses (docs/EXTENDING.md) */
     /* Starts one request: method is "achievements.unlock", "purchases.buy", ... and args_json its arguments, with the
      * store's own id for the entry in "storeId" (docs/PLATFORM.md lists every method). Answer req with resolve() or
      * reject() before or after returning, from any thread. Required. */

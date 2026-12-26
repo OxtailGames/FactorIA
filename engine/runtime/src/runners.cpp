@@ -22,6 +22,7 @@
 #include "fa/platform/local_date.h"
 #include "fa/services/fake_platform.h"
 #include "fa/runtime/play_session.h"
+#include "fa/runtime/replication.h"
 #include "fa/runtime/startup_sequence.h"
 
 namespace fa {
@@ -194,6 +195,9 @@ bool start_game(WindowedState& st) {
         auto r = load_json_file(st.cfg.inputReplayPath);
         const Json* frames =
             r.ok() && r.value().is_object() && r.value().contains("frames") ? &r.value()["frames"] : nullptr;
+        if (frames && r.value().contains("match"))
+            if (auto ok = net::Replication::of(st.engine).play(r.value()["match"]); !ok)
+                FA_ERROR("player", "The input replay {}: {}", st.cfg.inputReplayPath, ok.error().to_string());
         if (!r.ok()) {
             FA_ERROR("player", "Cannot read the input replay: {}", r.error().to_string());
         } else if (!frames || !frames->is_object()) {
@@ -634,6 +638,7 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     std::map<int, Json> replay;
     std::vector<std::pair<double, int>> timing;
     std::vector<std::string> replayProblems;
+    Json match;  // of a rollback or lockstep match that was saved (net.replay_save)
     if (!options.inputReplayPath.empty()) {
         auto r = load_json_file(options.inputReplayPath);
         if (!r.ok()) {
@@ -646,6 +651,7 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
                               options.inputReplayPath + ")";
             return finish(2);
         }
+        if (r.value().contains("match")) match = r.value()["match"];
         // Optional "date" ("YYYY-MM-DD"), "time" ("HH:MM:SS") and "utcOffsetMinutes": the local date and time the run was recorded
         // on, which game.today() answers again so a daily seed replays (a run recorded at 23:59 plays back on that day). --date
         // wins; a file without a date plays on the fixed default date, one without a time at 00:00:00.
@@ -762,6 +768,17 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     // A timeline to play (--timeline): read and checked before the first frame, started at frame 0.
     Entity timelineEntity;
     int frameLimit = options.frames;
+    if (!match.is_null()) {
+        if (auto ok = net::Replication::of(engine).play(match); !ok) {
+            report["error"] = "Input replay " + options.inputReplayPath + ": " + ok.error().to_string();
+            return finish(2);
+        }
+        // All of it, whatever --frames says: a frame loads the scene and each of the others runs a step.
+        const auto steps = match.find("steps");
+        if (steps != match.end() && steps->is_number_unsigned())
+            frameLimit = std::max(
+                frameLimit, static_cast<int>(std::min<std::uint64_t>(steps->get<std::uint64_t>(), 100'000'000)) + 2);
+    }
     if (!options.timeline.empty()) {
         auto doc = load_timeline(options.timeline);
         if (!doc.ok()) {
@@ -1085,11 +1102,24 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     if (I.sceneErrorCount > 0)
         for (const std::string& s : I.sceneIssues) sceneErrs.push_back(s);
     report["sceneErrors"] = sceneErrs;
+    if (!match.is_null()) {
+        const Json info = net::Replication::of(engine).info();
+        if (const auto played = info.find("match"); played != info.end()) {
+            report["match"] =
+                Json::object({{"step", played->value("step", 0)}, {"steps", played->value("received", 0)}});
+            if (const auto it = played->find("desync"); it != played->end()) {
+                report["match"]["desync"] = *it;
+                replayProblems.push_back("the replay did not give the match that was recorded: " +
+                                         it->get<std::string>());
+            }
+        }
+    }
     report["logErrors"] = error_count() - errorsBefore;
     if (!replayProblems.empty()) report["problems"] = replayProblems;
     int code = 0;
     if (options.failOnScriptError && (!scriptErrs.empty() || I.sceneErrorCount > 0)) code = 1;
     if (watchdogCut && options.failOnWatchdogCut) code = 1;
+    if (report.contains("match") && report["match"].contains("desync")) code = 1;
     if (videoFailed || videoStopped)
         code = 2;  // a video that stopped early is a problem of the run, though its file is there
     engine.shutdown();

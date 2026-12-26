@@ -683,7 +683,7 @@
     {
      "kind": "class",
      "name": "Behaviour",
-     "doc": "Base class of gameplay scripts. Export a subclass as the default export of a module in scripts/ and attach it with the Script component. Class fields are defaults overridable from Script.props.",
+     "doc": "Base class of gameplay scripts. Export a subclass as the default export of a module in scripts/ and attach it with the Script component. Class fields are defaults overridable from Script.props. Multiplayer (docs/MULTIPLAYER.md): every script runs on every machine; `static runsOn = \"server\"` or `\"owner\"` narrows where its lifecycle and update methods run, and `static calls = { fire: { from: \"owner\", perSecond: 10, maxBytes: 1024, reliable: false } }` declares which of its methods other machines may call.",
      "members": [
       {
        "sig": "readonly entity: Entity",
@@ -700,6 +700,14 @@
       {
        "sig": "runWhilePaused: boolean",
        "doc": "Default false. While time.scale is 0 (game.paused) the engine calls onUpdate and onLateUpdate only on behaviours whose runWhilePaused is true, with the REAL frame time as dt (time.dt is 0 then; time.unscaledDt is the real one). Set it as a class field (`runWhilePaused = true;`) on pause menus and anything else that must react while gameplay is frozen. onFixedUpdate never runs while paused. ui events and world.on listeners are delivered either way."
+      },
+      {
+       "sig": "readonly isMine: boolean",
+       "doc": "Multiplayer: whether this machine owns the entity (Networked.owner is its peer, or 0 on the server). Always true with no session."
+      },
+      {
+       "sig": "call(name: string, args?: any, options?: { to?: NetTarget; reliable?: boolean }): void",
+       "doc": "Multiplayer: runs the call `name` of this entity on another machine, by default the server (`to`). The class declares it in `static calls`, or net.on registers it. The handler gets (args, { from, entity }); args travel as JSON. On the server and with no session a call to the server runs at once. Throws when nothing declares the name, or when this machine may not call it."
       },
       {
        "sig": "after(seconds: number, fn: () => void): TimerHandle",
@@ -768,6 +776,18 @@
       {
        "sig": "onEvent?(name: string, data: any, source: Entity | null): void",
        "doc": "Any world.emit event."
+      },
+      {
+       "sig": "onSpawnRemote?(): void",
+       "doc": "Multiplayer, on a client: the server gave this machine the entity (spawned during play, or back in interest). After onStart."
+      },
+      {
+       "sig": "onOwnerChanged?(owner: number): void",
+       "doc": "Multiplayer, on the server and on clients: the entity has a new owner (a peer number, 0 the server). this.isMine already says so."
+      },
+      {
+       "sig": "onReplicated?(fields: readonly string[]): void",
+       "doc": "Multiplayer, on a client: fields of this script that the server changed, once per step, after the values are written. Not for the values an entity arrives with: onStart reads those."
       }
      ]
     },
@@ -3271,6 +3291,18 @@
        "doc": "True while time.scale is 0. Setting it true sets time.scale to 0 (physics, particles, animators, timers and onUpdate stop; runWhilePaused behaviours and the UI keep running), false restores the time.scale it had when it was set true (1 if it was already 0). Setting time.scale while paused changes the scale to restore, the game stays paused."
       },
       {
+       "sig": "snapshot(name?: string): void",
+       "doc": "Keeps the running game as it is, under `name` (\"default\"), to come back with game.restore: entities, components, physics, script fields, timers, tweens, pending promises, input and looping sounds. Not a save game: it lives while the scene runs. Taken at the end of the frame. Same as the play.snapshot command (docs/REWIND.md). Example: if (input.pressed(\"mark\")) game.snapshot(\"mark\");"
+      },
+      {
+       "sig": "restore(name?: string): void",
+       "doc": "Takes the game back to the snapshot `name` (\"default\") at the end of the frame; game.on(\"restored\") fires afterwards. A name that does not exist throws. The keys held now stay held; a behaviour's `static keepOnRestore = [\"tries\"]` fields keep their value of now. Example: if (this.entity.position.y < -10) game.restore(\"mark\");"
+      },
+      {
+       "sig": "rewind(seconds: number): void",
+       "doc": "Takes the game `seconds` back (as far as factoria.json runtime.rewind keeps) at the end of the frame, replaying from the nearest capture with the recorded input. Throws when the project has no runtime.rewind. Example: class Player extends Behaviour { static keepOnRestore = [\"rewinds\"]; onStart() { this.rewinds = 3; } onUpdate() { if (input.pressed(\"rewind\") && this.rewinds > 0) { this.rewinds--; game.rewind(2); } } }"
+      },
+      {
        "sig": "sceneProps(): Json",
        "doc": "The props the current scene was started with: scene.load(path, props), factoria run --props, or the scene.load command's props. A plain object, {} when none were given; available from the first onStart. A reload keeps them, a load without props drops them. A fresh copy each call. Example: const level = game.sceneProps().level ?? 1."
       },
@@ -3299,6 +3331,10 @@
        "doc": "Listens for a pad being plugged in or out (or paired or lost over Bluetooth). fn gets { slot, id, name, type }: slot is the number input.gamepad(slot) answers for (0 to 3), id is the same for the same physical pad every time (the vendor and product ids, the name and, where the platform has one, a serial number, GUID or device path: use it to give a player their pad back), name is what the OS calls it and type is \"xbox\", \"playstation\", \"nintendo\", \"steamdeck\" or \"generic\". A pad that comes back takes the slot it had when that is free (Windows, macOS, iOS, Android and the web; on Linux the kernel's joystick number is the slot). What each platform can put in the id: Windows XInput has no ids, so an XInput pad is \"an Xbox pad in XInput slot N\" (its id ends with \"#xinputN\"), while the other Windows pads (HID) give the vendor and product, the name and the serial number when the pad has one (a Bluetooth pad's address); Linux adds the kernel's serial (uniq) when the pad has one; macOS and iOS (GameController) and the web (Gamepad.id, no serial: browsers hide it) give the name and, on the web, the vendor and product; Android adds the InputDevice descriptor. Two pads of one model without a serial share an id. Losing the window focus does not disconnect a pad that is still plugged in. Pads already plugged in when the first scene starts are not announced: read input.gamepad(i).connected and .id at the start. Listeners end with the scene, like world.on. Example: game.on(\"gamepadConnected\", (pad) => hud.toast(`${pad.name} is player ${pad.slot + 1}`));"
       },
       {
+       "sig": "on(event: \"restored\", fn: (event: { readonly step: number; readonly time: number; readonly name?: string }) => void): () => void",
+       "doc": "Listens for the game having been taken back (game.restore, game.rewind, play.restore): the handler runs at the next frame, in the game as it was then, with the step it came back to (and the snapshot's name). Returns a function that stops listening. Example: game.on(\"restored\", (e) => console.log(\"back at step\", e.step));"
+      },
+      {
        "sig": "on(event: \"quit\", fn: (event: { readonly cancelled: boolean; cancel(): void }) => void): () => void",
        "doc": "Listens for the player closing the window (the close button, Cmd+Q, Alt+F4). The handler gets an event whose cancel() keeps the window open (to ask \"Really quit?\", to save or to send a last analytics event with a short timeout); game.quit() closes it afterwards and does not come back to this handler, so a handler that cancelled can still end the game later. The web raises it when the page goes away (pagehide) and Android when the system destroys the game's activity (a Back no input.onBack handler consumed, the system closing the app, a relaunch for a theme change); there it cannot be cancelled, and on Android the process ends right after the handlers and the storage.setAsync writes still waiting, within about 1.5 s, so keep it short: the surface is gone by then, so load no scene or asset and draw nothing, and the code after an await of storage.setAsync runs (the writes that code starts too, up to 16 in a row) but not after any other await. iOS never raises it; a force-stop raises nothing anywhere. Not raised by game.quit() itself, nor in headless runs (tests simulate it with game.closeWindow()). Returns a function that stops listening; listeners end with the scene. Example (a desktop window; on the web and Android cancel() and the game.quit() after it do nothing, the page or the activity ends anyway, so save inside the handler): game.on(\"quit\", (e) => { e.cancel(); flush().then(() => game.quit()); });"
       },
@@ -3313,6 +3349,86 @@
       {
        "sig": "on(event: \"originShifted\", fn: (shift: { readonly offset: readonly [number, number, number]; readonly origin: readonly [number, number, number] }) => void): () => void",
        "doc": "Listens for the floating origin moving (factoria.json floatingOrigin when the player or the camera gets far from the zero, or the world.rebase command). fn gets { offset, origin }: offset is how far the origin moved, in doubles (every position of a root entity, the physics, the audio and the particles already moved by -offset when fn runs) and origin is the new origin. Fires once per rebase, on the fixed step that rebased. Positions a script keeps in variables (a Vec3 copied from worldPosition, a waypoint list, a timer's target) are NOT shifted: subtract offset from them here, or keep entity.absolutePosition and convert when you use it. Running tweens of a root entity's position follow the shift on their own. Listeners end with the scene, like world.on. Example: game.on(\"originShifted\", ({ offset }) => { waypoint.x -= offset[0]; waypoint.y -= offset[1]; waypoint.z -= offset[2]; });"
+      },
+      {
+       "sig": "on(event: \"netJoined\", fn: (e: { readonly peer: number }) => void): () => void",
+       "doc": "Multiplayer: on the server a client has the world and may be given entities; on a client, this machine has joined (peer is its own number). Register in onStart."
+      },
+      {
+       "sig": "on(event: \"netLeft\", fn: (e: { readonly peer: number }) => void): () => void",
+       "doc": "Multiplayer, on the server: a client left or was dropped. In a rollback or lockstep match it is raised on every machine, in the same step, with the number of the player."
+      },
+      {
+        "sig": "on(event: \"netReconnecting\", fn: (e: { readonly peer: number }) => void): () => void",
+        "doc": "Multiplayer: a connection was lost and is waited for. On the server, peer keeps its number and its entities for reconnectSeconds (net.host); on a client, this machine is connecting again by itself (net.joined is false meanwhile, and calls to the server throw). Then comes netReconnected, or netLeft on the server and netDisconnected on the client."
+      },
+      {
+        "sig": "on(event: \"netReconnected\", fn: (e: { readonly peer: number }) => void): () => void",
+        "doc": "Multiplayer: the peer that lost its connection is back with the same number and has the world again. On a client the server's scene was loaded again, as for somebody who joins late, so this reaches the handlers registered by the reloaded scripts, and netJoined is not repeated there: do here too what netJoined sets up. On the server netJoined comes again for that peer, before this, only when the scene changed while it was away. Reliable calls made to it meanwhile arrive by now (at most 256 and 256 KB are kept)."
+      },
+      {
+       "sig": "on(event: \"netHost\", fn: (e: { readonly peer: number; readonly previous: number; readonly wasLocal: boolean }) => void): () => void",
+       "doc": "Multiplayer with host migration (network.migration): the host left and peer is the server now; previous is the peer number the host that left had, and wasLocal says the new one is this machine. What the host that left owned was released first, as for any player that leaves (Networked.onOwnerLeft); on the new server, input of the server's entities (owner 0) reads nothing. On the new server it comes with its first step, after the runsOn \"server\" behaviours have started: rebuild here what was not replicated. The others get it after netReconnected."
+      },
+      {
+       "sig": "on(event: \"netSpawn\", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void",
+       "doc": "Multiplayer, on a client: the server gave this machine an entity (new, or back in interest)."
+      },
+      {
+       "sig": "on(event: \"netDespawn\", fn: (e: { readonly entity: Entity; readonly id: string; readonly irrelevant: boolean }) => void): () => void",
+       "doc": "Multiplayer, on a client: the server took an entity away, destroyed (irrelevant false) or only too far to matter (true). The handle may be dead: id is its id."
+      },
+      {
+       "sig": "on(event: \"netOwner\", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void",
+       "doc": "Multiplayer, on the server and on clients: an entity has a new owner."
+      },
+      {
+       "sig": "on(event: \"netDisconnected\", fn: (e: { readonly reason: string }) => void): () => void",
+       "doc": "Multiplayer: the connection was lost or the server refused it; on a server, nobody can reach it any more (its relay refused or was lost)."
+      },
+      {
+       "sig": "on(event: \"netLobby\", fn: (e: { readonly lobby: NetLobby; readonly you: number }) => void): () => void",
+       "doc": "Multiplayer: something changed in the lobby this game is in (a member came or went, data, readiness, a new owner)."
+      },
+      {
+       "sig": "on(event: \"netLobbyChat\", fn: (e: { readonly from: number; readonly name: string; readonly text: string }) => void): () => void",
+       "doc": "Multiplayer: a member of the lobby said something; your own messages come back too. from is the member's id."
+      },
+      {
+       "sig": "on(event: \"netLobbyLeft\", fn: (e: { readonly reason: \"kicked\" | \"expired\" | \"disconnected\" }) => void): () => void",
+       "doc": "Multiplayer: this game is out of its lobby without having asked for it."
+      },
+      {
+       "sig": "on(event: \"netLobbyStarted\", fn: (e: { readonly error?: string }) => void): () => void",
+       "doc": "Multiplayer, on the members who did not call net.lobby.start: the owner started the game and this engine is joining it (netJoined follows). error says why it could not try. The lobby is gone either way."
+      },
+      {
+       "sig": "on(event: \"netInvite\", fn: (e: { readonly invite: string; readonly from?: string }) => void): () => void",
+       "doc": "Multiplayer: a friend invited this player (the platform's lobbies, or the invitation the game was started with). net.lobby.join(e) enters; net.lobby.info().invite keeps it for a listener added later."
+      },
+      {
+       "sig": "on(event: \"netRoom\", fn: (e: { readonly code: string }) => void): () => void",
+       "doc": "Multiplayer, on the server: the relay gave the room its code, to show to the players who are to join."
+      },
+      {
+       "sig": "on(event: \"netStart\", fn: (e: { readonly player: number }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the match begins (every player is there); player is this machine's own number, 0 to 3. Raised on every machine in the first step, so it must not change the world from player."
+      },
+      {
+       "sig": "on(event: \"netCommand\", fn: (e: { readonly player: number; readonly name: string; readonly args: any }) => void): () => void",
+       "doc": "Multiplayer: a command given with net.command, handed to every machine in the same step and in the same order. player gave it; args were written by that player's machine, so check them before use."
+      },
+      {
+       "sig": "on(event: \"netSample\", fn: (e: { readonly player: number }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": raised on this machine only, outside the simulation, when it reads its own input for a step. Turn what only this machine knows (a click on a menu, a drag) into net.command here; do not change the world."
+      },
+      {
+       "sig": "on(event: \"netLagging\", fn: (e: { readonly player: number }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the match has been waiting a while for this player's input. Raised on this machine only: show it, do not change the world."
+      },
+      {
+       "sig": "on(event: \"netDesync\", fn: (e: { readonly reason: string }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the machines no longer have the same game; reason names the step and, when the machines still have it, the first entity, component and field that differ. With net.host desync \"stop\" (the default) the session ends next."
       },
       {
        "sig": "on(event: \"tampered\", fn: (e: { readonly kind: \"secure\" | \"speed\" | \"signature\"; readonly detail: string }) => void): () => void",
@@ -6227,6 +6343,257 @@
      "name": "http",
      "type": "HttpAPI",
      "doc": "http.fetch(url, options): HTTP requests to the hosts declared in factoria.json \"network\" (docs/NETWORKING.md)."
+    },
+    {
+     "kind": "alias",
+     "name": "NetTarget",
+     "doc": "Where a call goes: the server, whoever owns the entity, every client and the server, or one peer by number.",
+     "type": "\"server\" | \"owner\" | \"all\" | number"
+    },
+    {
+     "kind": "interface",
+     "name": "NetCallOptions",
+     "doc": "Who may call a name and how often; the receiver checks it.",
+     "members": [
+      {
+       "sig": "from?: \"server\" | \"owner\" | \"any\"",
+       "doc": "Who may call: only the server (default), the peer that owns the entity (or the server), or any client."
+      },
+      {
+       "sig": "perSecond?: number",
+       "doc": "Calls a second accepted from one peer (default 20, at most 1000); more are dropped."
+      },
+      {
+       "sig": "maxBytes?: number",
+       "doc": "Size of the arguments as JSON (default 8192, at most 65536)."
+      },
+      {
+       "sig": "reliable?: boolean",
+       "doc": "true (default): arrives once, in order. false: may be lost; for what the next call replaces."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "NetLobby",
+     "doc": "A lobby: where players meet before a game.",
+     "members": [
+      {
+       "sig": "readonly id: number",
+       "doc": "The lobby's number on its server."
+      },
+      {
+       "sig": "readonly code: string",
+       "doc": "6 letters and digits to tell a friend."
+      },
+      {
+       "sig": "readonly name: string",
+       "doc": "The lobby's name."
+      },
+      {
+       "sig": "readonly public: boolean",
+       "doc": "Listed and found by quick match."
+      },
+      {
+       "sig": "readonly maxPlayers: number",
+       "doc": "Players at most."
+      },
+      {
+       "sig": "readonly data: Readonly<Record<string, string | number | boolean>>",
+       "doc": "The game's own, set by the owner."
+      },
+      {
+       "sig": "readonly owner: number",
+       "doc": "The id of the member who owns it."
+      },
+      {
+       "sig": "readonly members: readonly { readonly id: number; readonly name: string; readonly data: Readonly<Record<string, string | number | boolean>>; readonly ready: boolean }[]",
+       "doc": "Who is in it."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "NetLobbyAPI",
+     "doc": "Lobbies on the platform or on your own relay (factoria.json network.lobbies; docs/MULTIPLAYER.md). Every request answers with a Promise that rejects with why.",
+     "members": [
+      {
+       "sig": "create(options?: { name?: string; maxPlayers?: number; public?: boolean; data?: object; player?: string; memberData?: object; server?: string; token?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>",
+       "doc": "Makes a lobby and enters it. player is your name in it; server replaces factoria.json network.relay."
+      },
+      {
+       "sig": "list(options?: { filter?: object; limit?: number; server?: string }): Promise<{ readonly lobbies: readonly { readonly id: number; readonly code: string; readonly name: string; readonly players: number; readonly maxPlayers: number; readonly data: Readonly<Record<string, string | number | boolean>> }[] }>",
+       "doc": "The public lobbies of this game and version that have room."
+      },
+      {
+       "sig": "join(target: string | number | { readonly invite: string }, options?: { player?: string; memberData?: object; server?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>",
+       "doc": "Enters a lobby by its code (a string), its id (a number) or an invitation (its text, or a netInvite event)."
+      },
+      {
+       "sig": "invite(friend?: string): Promise<{ readonly invite: string; readonly sent?: boolean }>",
+       "doc": "An invitation to this lobby: the text another player joins with. On Steam, friend (a SteamID) is sent it, and without one the overlay's invite dialog opens; sent says whether it went. A lobby server of your own has no friends list."
+      },
+      {
+       "sig": "leave(): Promise<object>",
+       "doc": "Leaves the lobby."
+      },
+      {
+       "sig": "setData(changes: { data?: object; name?: string; public?: boolean }): Promise<object>",
+       "doc": "Changes the lobby (owner only)."
+      },
+      {
+       "sig": "setMember(changes: { name?: string; data?: object; ready?: boolean }): Promise<object>",
+       "doc": "Changes this member."
+      },
+      {
+       "sig": "setReady(ready?: boolean): Promise<object>",
+       "doc": "Ready to play (default true)."
+      },
+      {
+       "sig": "kick(member: number): Promise<object>",
+       "doc": "Puts a member out (owner only), who cannot come back to this lobby for a minute."
+      },
+      {
+       "sig": "chat(text: string): Promise<object>",
+       "doc": "Says something to every member."
+      },
+      {
+       "sig": "start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>",
+       "doc": "Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened."
+      },
+      {
+       "sig": "info(): { readonly provider: string | null; readonly server?: string; readonly lobby: NetLobby | null; readonly you: number | null; readonly invite?: { readonly invite: string; readonly from?: string } }",
+       "doc": "The lobby this game is in, at once."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "NetTestSession",
+     "doc": "The session net.testSession made: a server (this engine) and its clients.",
+     "members": [
+      {
+       "sig": "step(frames?: number): void",
+       "doc": "Steps the server and every client by fixed frames (1)."
+      },
+      {
+       "sig": "client(n: number): { press(action: string): void; release(action: string): void; get(entity: Entity | string): Record<string, any> | null; readonly status: Record<string, any> }",
+       "doc": "Client 1 to `clients`: its input actions, an entity as its world has it (components as in a scene file, null when it has none) and its connection."
+      },
+      {
+       "sig": "readonly server: Record<string, any>",
+       "doc": "The server's connection status."
+      },
+      {
+       "sig": "differences(): { client: number; entity: string; field?: string; serverValue?: any; clientValue?: any; missing?: boolean; extra?: boolean }[]",
+       "doc": "What a client's world has that the server's last 60 stepped frames did not (replicate sessions; give the clients some steps without input first)."
+      },
+      {
+       "sig": "close(): void",
+       "doc": "Ends the session and its client engines."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "NetAPI",
+     "doc": "Multiplayer (docs/MULTIPLAYER.md). The server simulates the world and the clients are told; with no session this machine is the server.",
+     "members": [
+      {
+       "sig": "readonly lobby: NetLobbyAPI",
+       "doc": "Lobbies: create, list, join, chat and start a game."
+      },
+      {
+       "sig": "quickMatch(options?: { data?: object; players?: number; player?: string; memberData?: object; server?: string; token?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number; readonly created: boolean }>",
+       "doc": "Enters the first public lobby that fits, or makes one. Two who ask at once meet."
+      },
+      {
+       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: \"stop\" | \"continue\"; spectatorDelay?: number; dropSeconds?: number; migration?: \"off\" | \"known\" | \"full\" }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
+       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode \"rollback\" or \"lockstep\" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, \"Games that run the same on every machine\"). migration (\"known\" or \"full\"; default network.migration of factoria.json) lets a player take this server's place when it leaves (netHost)."
+      },
+      {
+       "sig": "discover(options?: { seconds?: number }): Promise<readonly { readonly name: string; readonly players: number; readonly maxPlayers: number; readonly version: string; readonly extra: string; readonly address: string }[]>",
+       "doc": "Games of this project on the local network, listed after `seconds` (1.5) while the game runs; `address` joins with net.join. Not in a web build; phones need network.lan in factoria.json."
+      },
+      {
+       "sig": "join(address: string | { relay: string; room: string }, options?: { serverKey?: string; spectate?: boolean; delay?: number }): Promise<{ readonly peer: number }>",
+       "doc": "Joins a server (\"192.168.1.20:7777\", or { relay: \"wss://...\", room: \"ABC234\" }), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on(\"netJoined\") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called. spectate watches a rollback or lockstep match instead of playing it, delay seconds behind."
+      },
+      {
+       "sig": "leave(options?: { end?: boolean }): void",
+       "doc": "Leaves the session. A server drops its clients; hosted with migration, one of them takes its place and the others follow, unless end is true."
+      },
+      {
+       "sig": "readonly role: \"off\" | \"server\" | \"client\"",
+       "doc": "This machine's part in the session."
+      },
+      {
+       "sig": "readonly isServer: boolean",
+       "doc": "Whether this machine decides the world: the server, or no session."
+      },
+      {
+       "sig": "readonly dedicated: boolean",
+       "doc": "Whether this run is a dedicated server: nobody plays at it, so no player of its own is spawned."
+      },
+      {
+       "sig": "readonly localPeer: number",
+       "doc": "A client's peer number; 0 on the server and with no session."
+      },
+      {
+       "sig": "readonly peers: readonly number[]",
+       "doc": "On the server, the clients connected, ascending."
+      },
+      {
+       "sig": "readonly joined: boolean",
+       "doc": "A client has the world; true on the server."
+      },
+      {
+       "sig": "owns(entity: Entity | string): boolean",
+       "doc": "Whether this machine owns the entity; always true with no session."
+      },
+      {
+       "sig": "setOwner(entity: Entity | string, peer: number): void",
+       "doc": "Server: gives an entity with Networked to a peer (0 takes it back)."
+      },
+      {
+       "sig": "setTeam(peer: number, team: number): void",
+       "doc": "Server: the team of a peer, for entities replicated to their team only."
+      },
+      {
+       "sig": "setView(point: Vec2 | Vec3 | readonly number[]): void",
+       "doc": "Client: a point of the world it wants to hear about besides its own entities (a spectator's camera)."
+      },
+      {
+       "sig": "call(name: string, args?: any, options?: { to?: NetTarget; entity?: Entity | string; reliable?: boolean }): void",
+       "doc": "Runs a call registered with net.on on another machine (the server by default); with `entity`, about that entity (its static calls first)."
+      },
+      {
+       "sig": "command(name: string, args?: any): void",
+       "doc": "A command of the game in a rollback or lockstep match (a unit order, a build): JSON arguments of at most 1024 bytes, at most 4 per step, handed to every machine in the same step as game.on(\"netCommand\"). With no session it is raised at once, so the same code plays alone."
+      },
+      {
+       "sig": "on(name: string, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void",
+       "doc": "Handles the call `name` when no behaviour of its entity declares it. One handler per name; only the server may call it. Ends with the behaviour that registered it, or the scene. Returns a function that removes it."
+      },
+      {
+       "sig": "on(name: string, options: NetCallOptions, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void",
+       "doc": "The same, saying who may call it and how often."
+      },
+      {
+       "sig": "testSession(options?: { clients?: number; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; delayMs?: number; jitterMs?: number; loss?: number; seed?: number }): NetTestSession",
+       "doc": "In a test (tests/*.js) only: this engine becomes the server and `clients` (1) engines of this process join it over links in memory, with an optional bad network. session.step(frames) steps all of them (game.step steps the server alone). It closes with its test."
+      },
+      {
+       "sig": "info(): any",
+       "doc": "Peers, entities and the bytes each has cost, like the command net.info."
+      }
+     ]
+    },
+    {
+     "kind": "const",
+     "name": "net",
+     "type": "NetAPI",
+     "doc": "Multiplayer: host, join, ownership and remote calls."
     },
     {
      "kind": "const",

@@ -306,6 +306,7 @@ TEST_CASE("export ios protect: without protection, or in a development export, t
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
         const stdfs::path root = r->outputDir;
         CHECK(stdfs::exists(root / "game" / "factoria.json"));
+        CHECK(stdfs::exists(root / "game" / ".factoria-data-hash"));
         CHECK_FALSE(stdfs::exists(root / "game.pak"));
         CHECK_FALSE(stdfs::exists(root / "player_slot.bin"));
         const std::string script = testing::read_all(root / "build_ios.sh");

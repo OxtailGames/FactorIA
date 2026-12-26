@@ -39,6 +39,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -265,6 +266,8 @@ struct Touch {
     bool pressedThisStep = false;   // landed since the last fixed step took its input (what a fixed step sees)
     bool pressedLate = false;  // bookkeeping of the fixed-step view: landed since the open step began (touch_pressed())
 };
+
+struct InputState;
 
 // Told about every event the feed below receives, BEFORE it changes the state: what the input recorder (fa/runtime/input_recorder.h)
 // writes a replay from. Only the events a caller feeds are reported: the mouse a touch drives and the pad disconnects of
@@ -738,6 +741,26 @@ public:
     // One observer at a time (nullptr = none): the runtime's recorder. Not owned.
     void set_observer(InputObserver* observer) { observer_ = observer; }
 
+    // ---- another machine's devices (fa/platform/input_state.h; network play) ----
+    // What this view reads now, the actions in the order of `actions`. Allocates nothing once `out` has its sizes.
+    void read_state(InputState& out, const std::vector<std::string>& actions) const;
+    // From here on this object holds no devices of its own: every read answers from write_state(). The bindings of the
+    // project stay (action names), pads, events and injection do not apply. player(0) reads the same actions.
+    void make_framed(const std::vector<std::string>& actions);
+    bool framed() const { return framed_; }
+    // What was pressed or released stays for the step view until the next write, and for the frame view (onUpdate)
+    // until end_framed_frame(): no edge is seen by two frames, and none is lost when a frame runs several steps.
+    void write_state(const InputState& state);
+    void end_framed_frame();
+    // A match that runs on every machine (rollback, lockstep): while framed, input.player(i) reads what this gave player i
+    // (0..kMaxPlayers-1) instead of the one view above. make_framed() forgets it.
+    void write_player_state(int player, const InputState& state);
+    // The settings a game changes (players' devices and rebinds, the bindings, the dead zone, the cursor, text mode) taken
+    // from `other`: for a caller that ran a step on a framed copy and puts this object back.
+    void keep_settings_of(const Input& other);
+    // A framed object answers as the view `other` is in right now: a fixed step's or the frame's.
+    void view_as(const Input& other) { active_ = other.active_; }
+
 private:
     InputObserver* tap() const { return observerDepth_ == 0 ? observer_ : nullptr; }
     struct ObserverMute {  // events fed by another event (a touch's mouse) are not reported on their own
@@ -904,12 +927,27 @@ private:
     std::vector<float> vibrations_;
     std::vector<PlayableEvent> playableEvents_;
     std::vector<RumbleRequest> rumbleLog_;
-    Json projectActions_;                             // what the last set_actions() was given (reset_bindings)
+    // What the last set_actions() was given (reset_bindings). Shared and never changed in place: copying an Input, which
+    // a game snapshot does every time, then allocates nothing for it.
+    std::shared_ptr<const Json> projectActions_ = std::make_shared<const Json>();
     std::map<std::string, KeyScheme> schemes_;        // the built-in schemes and the project's
     ActionTable padDefaults_;                         // per action: the project's pad bindings
     std::map<std::string, ActionTable> keyDefaults_;  // per scheme, per action: the default key bindings
     std::array<PlayerState, kMaxPlayers> players_;
     std::unordered_map<std::string, std::vector<Binding>> actions_;
+    bool framed_ = false;
+    std::unordered_map<std::string, std::size_t> framedIndex_;  // action name -> its place in framedActions_
+    struct FramedAction {
+        std::uint8_t value = 0;                      // 0..255
+        std::uint8_t stepEdges = 0, frameEdges = 0;  // bit 0 pressed, bit 1 released
+    };
+    std::vector<FramedAction> framedActions_;
+    std::array<std::vector<FramedAction>, kMaxPlayers> framedPlayers_;
+    bool framedPlayersSet_ = false;
+    const FramedAction* framed_action(std::string_view action) const;
+    // The action of player `player` in a framed object, and whether it has the edge `bit` in the view being read.
+    const FramedAction* framed_player_action(int player, std::string_view action) const;
+    bool framed_player_edge(int player, std::string_view action, unsigned bit) const;
     // Action overrides: only `true` entries are stored (setting false erases and
     // hands control back to the bindings).
     std::unordered_map<std::string, bool> overrides_;

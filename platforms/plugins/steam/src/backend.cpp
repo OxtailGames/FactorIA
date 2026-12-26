@@ -225,7 +225,7 @@ void dispatch(int id, const std::vector<std::uint8_t>& data) {
             if (read(data, r)) stats_stored(r);
             return;
         }
-        default: return;  // a callback this plugin does not use
+        default: lobby_callback(id, data); return;  // the lobbies', or one this plugin does not use
     }
 }
 
@@ -251,6 +251,7 @@ void run_frame() {
         }
     }
     expire_tickets();
+    lobby_frame();
     flush_stats();
 }
 
@@ -288,7 +289,8 @@ void handle_request(FaRequest* request, const char* method, const char* argsJson
                    "This is an engine bug; report it with `factoria call feedback.add`.");
             return;
         }
-        for (const auto* table : {&player_and_stats_methods(), &store_methods(), &remote_play_methods()}) {
+        for (const auto* table :
+             {&player_and_stats_methods(), &store_methods(), &remote_play_methods(), &lobby_methods()}) {
             auto it = table->find(name);
             if (it != table->end()) {
                 it->second(request, args);

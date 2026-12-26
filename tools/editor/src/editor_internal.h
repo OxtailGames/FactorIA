@@ -43,6 +43,7 @@
 #include "fa/tooling/project_trust.h"
 #include "level_gen_model.h"
 #include "vehicle_panel_model.h"
+#include "timebar_model.h"
 #include "dressup_ui.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
@@ -84,6 +85,7 @@
 #include "editor_tools.h"
 #include "device_call.h"
 #include "devices_model.h"
+#include "network_model.h"
 #include "export_job.h"
 #include "fa/tooling/live_host.h"
 #include "phone_model.h"
@@ -333,7 +335,21 @@ public:
     void session_begin();
     void session_end();
     void session_frame(double dt, std::uint64_t frameBefore);  // after Engine::frame while Playing
+    void session_note_input_end();                             // where going back in time stopped the recording
     void mark_problem();                                       // F9: pause, screenshot, ask for a note
+    // The time bar (timebar.cpp): the engine keeps the past of a game played here (timebar_host, before the frame),
+    // timebar_apply does the one restore the bar asked for, timebar_read reads what there is to show.
+    void timebar_host();
+    void timebar_apply();
+    void timebar_read();
+    void timebar_step_back();  // F8
+    void timebar_keep_moment();
+    void timebar_toggle_keep();
+    void draw_timebar();
+    bool draw_timebar_slider(float width);  // true while it is dragged
+    void timebar_moved();                   // after the engine restored: selection, scene path, what to say
+    void draw_timebar_popup(bool withBar);
+    void draw_timebar_mark_row(const TimebarMark& mark, bool inMenu);
     void mark_finish(bool save);
     void draw_mark_popup();
     void ai_attach_session(const std::string& name, const std::string& note);  // summary + mark pictures of one session
@@ -1853,6 +1869,17 @@ public:
     PlayMark markPending_;
     std::string playNotice_;  // offered in the AI panel after Stop when the session has marks or errors ("" = none)
     int stepPending_ = 0;
+    TimebarModel timebar_;
+    TimebarPrefs timebarPrefs_;                  // kept in the layout file
+    std::vector<std::string> timebarSelected_;   // what was selected when Play started
+    std::string timebarRename_, timebarForget_;  // the moment being renamed, or waiting for the second click
+    char timebarRenameText_[65] = {};
+    bool timebarRowDrawn_ =
+        false;                    // a row of a kept moment is on screen this frame (its rename and forget state stays)
+    float timebarRestW_ = 0.0f;   // the width of the toolbar's buttons after the bar
+    float timebarDragW_ = 0.0f;   // the slider's width while it is dragged (0 = not)
+    bool timebarFailed_ = false;  // this drag already said it could not go somewhere
+    bool timebarDragging_ = false, timebarJumped_ = false;
     // A long AI command (game.step with many frames, project.test) run one slice per UI frame; returns true when done.
     std::function<bool()> slicedJob_;
     std::function<void()>
@@ -2399,6 +2426,14 @@ public:
     void sample_post_passes();      // ProfilerView::post from the renderer's last frame (profiler_panel.cpp)
     int profMemoryIn_ = 0;          // frames until the next memory sample
     bool profShowThreads_ = false;  // select the Profiler's Threads tab on its next draw (autotest)
+    // The Profiler's Network tab (network_panel.cpp).
+    void draw_profiler_network(ImGuiTableFlags flags);
+    NetworkModel netModel_;
+    NetworkFeed netFeed_;
+    int netSource_ = -1;  // the linked device measured, -1 this editor's game
+    NetSort netSort_ = NetSort::Rate;
+    bool netShowFields_ = false;
+    bool profShowNetwork_ = false;  // select the Profiler's Network tab on its next draw (autotest)
     void profile_tick(std::uint64_t frameBefore);
 
     // toasts
@@ -2750,6 +2785,7 @@ public:
     void at_section_H(AtScript& at);
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
+    void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);
     void at_section_J(AtScript& at);
     void at_section_K(AtScript& at);

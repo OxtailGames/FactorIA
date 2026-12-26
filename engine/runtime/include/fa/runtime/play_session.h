@@ -71,6 +71,9 @@ struct PlaySession {
     Json logs = Json::array();  // warnings and errors: {seq, frame, level, category, message}
     std::vector<PlayMark> marks;
     Json input = Json::object();  // {"frames": {"<n>": {...}}}
+    // The session frame `input` ends at when the recording stopped before the session did, as going back in time stops it
+    // (-1 = it covers the whole session). Marks and spikes of later frames cannot be replayed.
+    std::int64_t inputEnds = -1;
     Json profile;  // the profiler's summary of the session (ProfileSummary::to_json); null = not measured
     Json loading;  // the loading trace of the session (Engine::loading_report: time to the first frame, each
                    // scene's load time, the slowest assets, the reads); null = not traced

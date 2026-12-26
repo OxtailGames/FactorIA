@@ -18,6 +18,7 @@
 #include "fa/core/strings.h"
 #include "fa/core/utf8.h"
 #include "fa/core/crypto.h"
+#include "fa/runtime/replication.h"  // kDataHashFile
 #include "fa/services/network.h"
 #include "fa/tooling/ads_release.h"
 #include "fa/tooling/play_auto.h"
@@ -454,17 +455,15 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
     // A game that declares network hosts (factoria.json "network", http.fetch) needs INTERNET; without them the app asks for nothing.
     // A live export needs it too: its sockets reach the computer, over USB as well (adb reverse).
     const std::string internet = "android.permission.INTERNET";
-    Json projectJson;
-    {
-        std::ifstream projectFile(os_path(p.dir / "factoria.json"), std::ios::binary);
-        projectJson = Json::parse(projectFile, nullptr, false);
-    }
-    if (std::find(s.permissions.begin(), s.permissions.end(), internet) == s.permissions.end()) {
-        const NetworkParse network = parse_network(
-            projectJson.is_object() && projectJson.contains(kNetworkKey) ? projectJson[kNetworkKey] : Json());
-        if (a.live || (network.ok() && !network.policy.hosts.empty()))
-            permissions.push_back("<uses-permission android:name=\"" + internet + "\" />");
-    }
+    const NetworkPolicy network = project_network(p.dir);
+    const auto ask = [&](const std::string& permission) {
+        if (std::find(s.permissions.begin(), s.permissions.end(), permission) == s.permissions.end())
+            permissions.push_back("<uses-permission android:name=\"" + permission + "\" />");
+    };
+    if (a.live || network.lan || network.declared() || !network.relay.empty()) ask(internet);
+    if (network.lan) ask("android.permission.CHANGE_WIFI_MULTICAST_STATE");  // fa/platform/net/lan.h holds the lock
+    // Android 17 blocks the local network of an app that targets it, until the player allows it (lan.h asks).
+    if (network.lan && s.targetSdk >= 37) ask("android.permission.ACCESS_LOCAL_NETWORK");
     std::string signingProperties;
     if (!a.keystore.empty())
         signingProperties = "# Release signing (export.android.signing in factoria.json). The passwords are NOT stored "
@@ -535,6 +534,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
     // The Vulkan variant (export.android.vulkanPlayer): built from source with the GL player, or taken from the prebuilt
     // players when every ABI has it (an older download has only the GL player: the export ships that, and says so).
     bool vulkan = s.vulkanPlayer && !a.live;
+    const Json projectJson = load_project_json(p.dir);
     if (a.live && s.vulkanPlayer && projectJson.is_object() &&
         projectJson.value(Json::json_pointer("/export/android/vulkanPlayer"), Json()) == Json(true))
         report.warnings.push_back("export.android.vulkanPlayer is true, but the development app of a live export draws "
@@ -657,6 +657,10 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         if (auto r = copy_game(p, files, assets); !r.ok()) return r;
         std::string index;
         for (auto& f : files) index += f + "\n";
+        if (!a.live) {
+            if (auto r = write_data_hash(p, assets); !r.ok()) return r;
+            index += std::string(net::kDataHashFile) + "\n";
+        }
         if (auto r = write_text(assets / "assets_index.txt", index); !r.ok()) return r;
     }
     report.format = a.format;

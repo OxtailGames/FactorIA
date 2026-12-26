@@ -1,0 +1,19 @@
+{
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "camera", "name": "Main Camera", "components": { "Camera": { "clearColor": [0.05, 0.06, 0.09, 1] } } },
+    { "id": "floor", "name": "Floor", "components": {
+      "Transform": {}, "Sprite": { "size": [624, 316], "color": [0.12, 0.13, 0.19, 1], "layer": 0 } } },
+    { "id": "rules", "name": "Rules", "components": {
+      "Script": { "path": "scripts/rules.js" },
+      "Networked": { "fields": ["Script.banner"], "relevance": "always" } } },
+    { "id": "hud", "name": "HUD", "components": {
+      "Transform": { "position": [12, 8, 0] },
+      "Text": { "text": "", "fontSize": 16, "layer": 200, "space": "screen" },
+      "Script": { "path": "scripts/hud.js" } } },
+    { "id": "lobby", "name": "Lobby", "components": {
+      "Transform": { "position": [200, 110, 0] },
+      "Text": { "text": "", "fontSize": 16, "layer": 210, "space": "screen" },
+      "Script": { "path": "scripts/lobby.js" } } }
+  ]
+}

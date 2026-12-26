@@ -125,6 +125,9 @@ TEST_CASE("command features: a playable-like profile leaves the cut commands out
     CHECK(cmds.call("spline.connect", Json::object()).error.value("code", std::string()) == "feature_unavailable");
     CHECK(cmds.call("water.sample", Json::object()).error.value("code", std::string()) == "feature_unavailable");
     CHECK(cmds.call("water.ripple", Json::object()).error.value("code", std::string()) == "feature_unavailable");
+    // The web player has no transport to show or to worsen.
+    CHECK(cmds.call("net.stats", Json::object()).error.value("code", std::string()) == "feature_unavailable");
+    CHECK(cmds.call("net.simulate", Json::object()).error.value("code", std::string()) == "feature_unavailable");
 
     // What stays: the game, the scene, 2D physics and tile navigation, the 2D look.
     CHECK(cmds.call("engine.info", Json::object()).ok);
@@ -208,4 +211,22 @@ TEST_CASE("command features: the hint of a development command does not offer th
     const std::string hint = cut.error.value("hint", std::string());
     CHECK(hint.find("full web player") == std::string::npos);
     CHECK(hint.find("Remove the call to game.screenshot") != std::string::npos);
+}
+
+TEST_CASE("command features: an engine starts without an error about a command its player leaves out") {
+    // commands.cpp declares what every command may touch; one that the profile cuts and command_features() does not name
+    // would be reported as missing each time that player starts.
+    TempProject p;
+    for (const FeatureSet& profile : {FeatureSet::full(), FeatureSet::playable()}) {
+        if constexpr (kFeaturesFixed) {
+            if (!(profile == player_features())) continue;
+        }
+        ProfileScope scope(profile);
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(headless_config(p), nullptr, &err), err);
+        const Json state = e.state();
+        for (const Json& line : state["recentLogs"])
+            CHECK_MESSAGE(line.value("category", "") != "command", line.dump());
+    }
 }

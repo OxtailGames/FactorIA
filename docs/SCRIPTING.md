@@ -313,6 +313,43 @@ import { Behaviour, world, input, window, audio, physics, time, camera, debug, s
          session, particles, ui, assets, ToolError } from "factoria";
 ```
 
+## Snapshots
+
+A running game can go back to an earlier moment: `game.snapshot()` and `game.restore()` by name, `game.rewind(seconds)`
+with `runtime.rewind`, and the `play.*` commands ([REWIND.md](REWIND.md)). This section is what that means for a game's
+code. An image belongs to the run it came from: it is not a save game (use `storage` for that).
+
+**What goes back:** module variables and `session`, objects and closures, pending promises, timers, tweens, `world.on`
+listeners, behaviour instances, navigation grids and flow fields, `time.scale`.
+
+**What does not go back:**
+
+- what `storage` saved (a replay does not write it again);
+- open WebSockets and what was sent through them (a replay sends nothing twice);
+- sounds (the `onEnded` of `audio.play` comes when the real sound ends, once), achievements, purchases, ads and other
+  effects of the platform;
+- run-time textures: one made after the image is destroyed by the restore, one destroyed after it stays destroyed.
+
+**Answers from outside.** From the first image on, the engine records what reaches the scripts from outside: the answers of
+`platform`, `http.fetch` and plugins, WebSocket events, background load progress, what `storage` and `game.today()` read.
+After a restore each one is handed again at the same fixed step, so a promise made before the image still settles and a
+replay sees the same values. A request the replay makes again (the same call with the same arguments in the same fixed
+step) is not sent a second time. One it never makes is abandoned: its answer is dropped, and the log says so once at debug level. The record holds at most 32 MB
+or 65536 entries; past that the oldest images can no longer be restored. Call the outside from fixed-step code (or from
+what it runs: promises, events) in a game that goes back: a call from `onUpdate` belongs to the last fixed step, and a
+replay that runs no frames does not make it again.
+
+**Keep the replay equal.** `Date.now()`, `new Date()` and `performance.now()` give a replay another value: count time with
+`time.elapsed` or the `dt` of `onFixedUpdate`, and take the calendar date from `game.today()`. The engine can list each
+line of the loaded code that reads the wall clock.
+
+**When it is refused** (nothing changes): while a `tilemap.generate`, a `level.assemble` or a `scene.load` with
+`{ async: true }` is running (and an image from before that load no longer goes back), after a scene change dropped a
+WebSocket that was open in the image, with a debugger attached, after a script or a tool was hot reloaded (the images
+taken before are of the old code), and past the end of the record. On the web and on phones images exist only when the
+engine was asked for them before the scripts started (`runtime.rewind` in `factoria.json`); on desktop always, unless the system has no address space for the
+script heap. A heap that can be captured keeps the memory of its largest moment until the game closes.
+
 ## Debugging
 
 F5 in VS Code runs the game (or the tests) with breakpoints, stepping, the Variables view and a debug console; the

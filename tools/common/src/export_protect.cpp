@@ -1,5 +1,6 @@
 // export.protect of a release export: the keys, the pack's encryption and signature, the player's slot, the load cost.
 // (fa/core/pack.h "Format 3", fa/core/player_slot.h, docs/exporting/EXPORTING_DESKTOP.md "Protecting the game files".)
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
@@ -163,6 +164,55 @@ Result<void> stage_steam_settings(Project& p, const std::string& platform) {
     std::string why;
     if (!write_file(staged, dump_json(manifest), &why))
         return err("export: cannot write the factoria.json with export.steam (" + generic(staged) + "): " + why,
+                   "Fix the folder (is .factoria/export-cache writable?) and export again.");
+    p.staged["factoria.json"] = staged;
+    return {};
+}
+
+namespace {
+
+// Networked.predict true anywhere under `value`, however a scene, a prefab or an override spells it.
+bool asks_for_prediction(const Json& value) {
+    if (value.is_array())
+        return std::any_of(value.begin(), value.end(), [](const Json& item) { return asks_for_prediction(item); });
+    if (!value.is_object()) return false;
+    for (auto it = value.begin(); it != value.end(); ++it) {
+        const std::string& key = it.key();
+        if ((key == "Networked.predict" || key == "Networked/predict") && it.value() == true) return true;
+        if (key == "Networked" && it.value().is_object() && it.value().value("predict", Json()) == true) return true;
+        if (asks_for_prediction(it.value())) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+Result<void> stage_network_prediction(Project& p, const std::vector<std::string>& files, const std::string& platform) {
+    const auto already = p.staged.find("factoria.json");
+    const stdfs::path source = already != p.staged.end() ? already->second : p.dir / "factoria.json";
+    auto loaded = load_json_file(fs::path_to_utf8(source));
+    if (!loaded.ok())
+        return err("export: cannot read factoria.json to set network.prediction in the pack's copy: " +
+                       loaded.error().message,
+                   loaded.error().hint);
+    Json manifest = std::move(loaded.value());
+    if (!manifest.is_object()) return {};
+    const auto network = manifest.find("network");
+    if (network != manifest.end() && (!network->is_object() || network->contains("prediction"))) return {};
+    const bool wanted = std::any_of(files.begin(), files.end(), [&](const std::string& f) {
+        if (!f.ends_with(".scene.json") && !f.ends_with(".prefab.json")) return false;
+        const auto json = load_json_file(fs::path_to_utf8(p.dir / fs::path_from_utf8(f)));
+        return json.ok() && asks_for_prediction(json.value());
+    });
+    if (!wanted) return {};
+    manifest["network"]["prediction"] = true;
+    const stdfs::path cache = p.dir / ".factoria" / "export-cache" / platform;
+    std::error_code ec;
+    stdfs::create_directories(os_path(cache), ec);
+    const stdfs::path staged = cache / "factoria.json";
+    std::string why;
+    if (!write_file(staged, dump_json(manifest), &why))
+        return err("export: cannot write the factoria.json with network.prediction (" + generic(staged) + "): " + why,
                    "Fix the folder (is .factoria/export-cache writable?) and export again.");
     p.staged["factoria.json"] = staged;
     return {};

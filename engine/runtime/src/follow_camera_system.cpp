@@ -228,14 +228,14 @@ void follow(World& world, Physics& physics, const Input& input, Entity cam, Foll
 
 }  // namespace
 
-void update_follow_cameras(World& world, Physics& physics, const Input& input, float dt) {
+void update_follow_cameras(World& world, Physics& physics, const EntityInputs& inputs, float dt) {
     if (!(dt > 0.0f) || world.count<FollowCamera>() == 0) return;
     std::vector<Entity> cameras;  // the casts must not run inside the walk over the components
     world.each<FollowCamera>([&](Entity e, FollowCamera&) {
         if (world.active_in_hierarchy(e)) cameras.push_back(e);
     });
     for (const Entity e : cameras)
-        if (FollowCamera* fc = world.get<FollowCamera>(e)) follow(world, physics, input, e, *fc, dt);
+        if (FollowCamera* fc = world.get<FollowCamera>(e)) follow(world, physics, inputs.of(e), e, *fc, dt);
 }
 
 }  // namespace fa

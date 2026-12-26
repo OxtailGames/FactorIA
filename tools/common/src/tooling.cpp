@@ -13,6 +13,7 @@
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
+#include "fa/tooling/net_check.h"
 #include "fa/tooling/credits.h"
 #include "fa/tooling/perf.h"
 #include "fa/tooling/project_graph.h"
@@ -27,6 +28,7 @@
 #include "fa/tooling/play_to_test.h"
 #include "fa/tooling/agent_cost.h"
 #include "fa/tooling/self_update.h"
+#include "fa/tooling/relay_server.h"
 #include "fa/tooling/serve_web.h"
 #include "fa/tooling/sign.h"
 #include "fa/tooling/validator.h"
@@ -46,6 +48,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_fs_commands(registry, projectDir);
     register_asset_commands(registry, projectDir);
     register_validate_commands(registry, projectDir);
+    register_net_check_commands(registry, projectDir);
     register_project_graph_commands(registry, projectDir);
     register_ui_lint_commands(registry, projectDir);
     register_shader_commands(registry, projectDir);
@@ -58,6 +61,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_serve_web_commands(registry, projectDir);
     register_live_commands(registry, projectDir);
     register_validator_commands(registry, projectDir);
+    register_relay_commands(registry);
     register_publish_commands(registry, projectDir);
     register_ios_sim_commands(registry, projectDir);
     register_audio_commands(registry, projectDir);

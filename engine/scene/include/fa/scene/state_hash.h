@@ -24,6 +24,10 @@ struct StateHashOptions {
     // Not empty: hash only the components of these types (by name) and leave the particles, the clock and the random generator out, so two runs
     // can be compared on just the sprite animators, say. An entity with none of them still counts (its id and parent).
     std::vector<std::string> onlyComponents;
+    // Set to the world being hashed when the hash is compared between machines: an entity is told apart by its id and not
+    // by its handle (a field that names an entity too), and the texts localization writes are left out, so two players of
+    // different languages agree. An entity tagged "local" and what is under it is left out.
+    const World* portable = nullptr;
 };
 
 struct EntityHash {

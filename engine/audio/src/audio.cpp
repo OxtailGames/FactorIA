@@ -514,6 +514,24 @@ struct Audio::Impl {
     std::uint64_t musicEpoch = 1;  // raised when the device profile changes (players re-resolve `auto`)
     bool channelWarned = false;
 
+    // ---- steps played again (Audio::restore, set_replaying)
+    bool replaying = false;
+    std::map<VoiceId, VoiceId> alias;  // the id a restored script holds -> the voice that plays it now
+    std::vector<VoiceId> parked;  // loops started after the restored capture: stopped unless the replay starts them
+    // The one-shots the last steps started (mark_step), and those of them a replay has yet to ask for again.
+    struct StepShot {
+        std::uint64_t step = 0;
+        std::string path, source;
+        VoiceId voice = 0;
+    };
+    static constexpr std::uint64_t kStepShotsKept = 64;  // steps; more than any rollback takes back
+    static constexpr std::size_t kMaxStepShots = 512;
+    static constexpr float kUndoneFadeSeconds = 0.05f;
+    bool stepMarked = false;
+    std::uint64_t step = 0;
+    std::deque<StepShot> stepShots;
+    std::vector<StepShot> redo;
+
     MusicRt* music_find(const World& world, Entity e);
     MusicRt& music_get(World& world, Entity e);
     void music_request(MusicRt& rt, const MusicPlayer& mp);
@@ -769,7 +787,16 @@ struct Audio::Impl {
         pendingEnds.clear();
     }
 
+    // The voice an id stands for: restore() may have had to start a loop again under a new one.
+    VoiceId resolve(VoiceId id) const {
+        if (alias.empty()) return id;
+        const auto it = alias.find(id);
+        return it == alias.end() ? id : it->second;
+    }
+
     void note_ended(VoiceId id) {
+        for (const auto& [old, now] : alias)
+            if (now == id) id = old;
         if (ended.size() >= kMaxEnded) ended.erase(ended.begin());
         ended.push_back(id);
     }
@@ -882,6 +909,7 @@ struct Audio::Impl {
     // ---------------------------------------------------------------------------------------------------- play log
     void log_play(std::string_view path, const PlayParams& p, bool music, std::string_view source, bool ok,
                   std::string_view layer = {}, VoiceId voice = 0) {
+        if (replaying) return;  // logged when the step ran the first time
         AudioEvent ev;
         ev.voice = voice;
         ev.seq = ++playSeq;
@@ -1022,6 +1050,17 @@ struct Audio::Impl {
         send(c);
     }
 
+    // Stops following a voice's place (a voice is followed by one shot at most).
+    void drop_shot(VoiceId id) {
+        for (auto it = shots.begin(); it != shots.end();) {
+            if (it->voice != id) {
+                ++it;
+                continue;
+            }
+            drop_grant(it->occl);
+            it = shots.erase(it);
+        }
+    }
     // Ends a voice now (stop(), stealing, a scene load). A play still staged is taken back instead of sent.
     void hard_stop(VoiceId id, bool noteEnd) {
         auto it = voices.find(id);
@@ -1419,6 +1458,42 @@ struct Audio::Impl {
             log_play(clipPath, params, false, source, false);
             return 0;
         }
+        if (replaying && params.loop) {
+            // The same loop was playing before the restore: it is taken up, not started over.
+            for (auto p = parked.begin(); p != parked.end(); ++p) {
+                GameVoice* v = live_voice(*p);
+                if (!v || v->path != clip->path || v->source != source) continue;
+                const VoiceId id = *p;
+                parked.erase(p);
+                // As this play asks: what the time that was left did to it since is not this game's.
+                const float volume = std::max(params.volume, 0.0f), pitch = std::max(params.pitch, 0.001f);
+                const float pan = clamp(params.pan, -1.0f, 1.0f);
+                v->notify = params.notifyEnd;
+                if (volume != v->volume || pitch != v->pitch || pan != v->pan) {
+                    v->volume = volume;
+                    v->pitch = pitch;
+                    v->pan = pan;
+                    send_params(id, volume, pitch, pan, v->lowpass);
+                }
+                return id;
+            }
+        }
+        if (replaying && !params.loop && stepMarked) {
+            // The same sound this step, or a step near it, started the first time: it goes on, it is not started twice.
+            auto best = redo.end();
+            std::uint64_t apart = 0;
+            for (auto s = redo.begin(); s != redo.end(); ++s) {
+                if (s->path != clip->path || s->source != source) continue;
+                const std::uint64_t d = s->step > step ? s->step - step : step - s->step;
+                if (best == redo.end() || d < apart) best = s, apart = d;
+            }
+            if (best != redo.end()) {
+                const VoiceId id = best->voice;
+                redo.erase(best);
+                keep_shot(clip->path, source, id);
+                return id;
+            }
+        }
         GameVoice gv;
         gv.path = clip->path;
         gv.source = std::string(source);
@@ -1432,12 +1507,21 @@ struct Audio::Impl {
                 return 0;
             }
         }
+        const std::string gvPath = gv.path;
         gv.clip = std::move(clip);
         MixVoice mv;
         const VoiceId id = new_voice(std::move(gv), params, mv, rejected);
+        // Heard when the step ran the first time; with marked steps a sound that reaches here never was.
+        if (replaying && !params.loop && !stepMarked) mv.heard = 0.0f;
         if (id) send_play(id, mv, 0.0f, CmdKind::Droppable);
+        if (id && !params.loop && stepMarked) keep_shot(gvPath, source, id);
         log_play(clipPath, params, false, source, true, {}, id);
         return id;
+    }
+
+    void keep_shot(const std::string& path, std::string_view source, VoiceId id) {
+        if (stepShots.size() >= kMaxStepShots) stepShots.pop_front();
+        stepShots.push_back({step, path, std::string(source), id});
     }
 
     // ------------------------------------------------------------ decode
@@ -1746,6 +1830,12 @@ void Audio::shutdown() {
     im.musicPath.clear();
     im.musicPersist = false;
     im.layers.clear();
+    im.alias.clear();
+    im.parked.clear();
+    im.stepMarked = false;
+    im.stepShots.clear();
+    im.redo.clear();
+    im.replaying = false;
     im.recording = false;
     im.rec.clear();
     im.inited = false;
@@ -1841,6 +1931,7 @@ void Audio::clear_pcm(VoiceId voice) {
 void Audio::set_voice_bus(VoiceId voice, std::string_view bus) {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
+    voice = im.resolve(voice);
     GameVoice* v = im.live_voice(voice);
     if (!v) return;
     int b = im.bus_index(bus);
@@ -1861,7 +1952,7 @@ void Audio::set_voice_bus(VoiceId voice, std::string_view bus) {
 
 void Audio::stop(VoiceId voice) {
     Impl::Call call(*impl_);
-    impl_->hard_stop(voice, true);
+    impl_->hard_stop(impl_->resolve(voice), true);
 }
 
 void Audio::stop_all() {
@@ -1899,10 +1990,268 @@ void Audio::origin_shifted(Vec3 offset) {
     }
 }
 
+std::size_t AudioImage::bytes() const {
+    std::size_t n = sizeof(AudioImage) + loops.capacity() * sizeof(Loop) + layers.capacity() * sizeof(Layer) +
+                    sources.capacity() * sizeof(Source) + notify.capacity() * sizeof(VoiceId) + music.capacity() +
+                    sceneMusic.capacity();
+    for (const Loop& l : loops) n += l.path.capacity() + l.source.capacity() + l.bus.capacity();
+    for (const Source& s : sources) n += s.id.capacity();
+    return n;
+}
+
+void Audio::capture(AudioImage& into, const std::vector<VoiceId>& engineOwned) const {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    im.sync_in();
+    // The id the scripts hold for a voice.
+    const auto asked = [&im](VoiceId now) {
+        for (const auto& [old, is] : im.alias)
+            if (is == now) return old;
+        return now;
+    };
+    into.notify.assign(im.ended.begin(), im.ended.end());
+    for (const auto& [id, v] : im.voices)
+        if (!v.stopped && v.notify) into.notify.push_back(asked(id));
+    std::size_t loops = 0;
+    for (const auto& [id, v] : im.voices) {
+        if (v.stopped || !v.loop || v.music || v.pcm || v.priority == kVideoPriority) continue;
+        if (std::find(engineOwned.begin(), engineOwned.end(), id) != engineOwned.end()) continue;
+        bool ofSource = false;
+        for (const auto& [bits, ea] : im.ents) ofSource = ofSource || ea.voice == id;
+        if (ofSource) continue;
+        if (loops == into.loops.size()) into.loops.emplace_back();
+        AudioImage::Loop& l = into.loops[loops++];
+        l.id = asked(id);
+        l.path = v.path;
+        l.source = v.source;
+        l.bus = v.bus >= 0 && std::size_t(v.bus) < im.bus.size() ? im.bus[std::size_t(v.bus)].name : "sfx";
+        l.volume = v.volume;
+        l.pitch = v.pitch;
+        l.pan = v.pan;
+        l.priority = v.priority;
+        l.notify = v.notify;
+        l.lowpass = v.lowpass;
+        l.occGain = v.occGain;
+        l.placed = false;
+        for (const SpatialShot& sh : im.shots) {
+            if (sh.voice != id) continue;
+            l.placed = true;
+            l.position = sh.pos;
+            l.velocity = sh.vel;
+            l.dopplerLevel = sh.level;
+            l.basePitch = sh.basePitch;
+            l.logPitch = sh.dopp.logPitch;
+            l.occlusion = sh.occlusion;
+            l.occlusionMask = sh.mask;
+            l.occlusionGain = sh.occGain;
+            l.occlusionLowpass = sh.occLowpass;
+            l.blocked = sh.occl.amount;
+        }
+    }
+    into.loops.resize(loops);
+    const GameVoice* music = im.musicVoice ? im.live_voice(im.musicVoice) : nullptr;
+    if (music) {
+        into.music = im.musicPath;
+        into.musicVolume = music->volume;
+    } else {
+        into.music.clear();
+        into.musicVolume = 1.0f;
+    }
+    into.musicPersist = im.musicPersist;
+    into.layers.resize(im.layers.size());
+    for (std::size_t i = 0; i < im.layers.size(); ++i) {
+        const GameVoice* v = im.live_voice(im.layers[i].voice);
+        into.layers[i].name = im.layers[i].name;
+        into.layers[i].path = v ? v->path : std::string();
+        into.layers[i].level = im.layers[i].level;
+    }
+    into.layerVolume = im.layerVolume;
+    into.sceneMusic = im.sceneMusic;
+    into.sceneMusicVolume = im.sceneMusicVolume;
+    std::size_t sources = 0;
+    for (const auto& [bits, ea] : im.ents) {
+        if (sources == into.sources.size()) into.sources.emplace_back();
+        AudioImage::Source& s = into.sources[sources++];
+        s.entity = ea.e;
+        s.id = ea.id;
+        s.lastVariant = ea.lastVariant;
+        s.plays = ea.plays;
+        s.started = ea.started;
+    }
+    into.sources.resize(sources);
+}
+
+void Audio::restore(const AudioImage& image, const std::vector<VoiceId>& keep) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    if (!im.inited) return;
+    im.sync_in();
+    // Loops that were not there: parked while steps are played again, stopped otherwise.
+    std::vector<VoiceId> extra;
+    for (const auto& [id, v] : im.voices) {
+        if (v.stopped || !v.loop || v.music || v.pcm || v.priority == kVideoPriority) continue;
+        if (std::find(keep.begin(), keep.end(), id) != keep.end()) continue;
+        bool known = false;
+        for (const auto& [bits, ea] : im.ents) known = known || ea.voice == id;
+        for (const AudioImage::Loop& l : image.loops) known = known || im.resolve(l.id) == id;
+        if (!known) extra.push_back(id);
+    }
+    // The image's own loops never take one of these up: it could be another sound of the same clip that the played-again
+    // steps start. They are parked once the image's loops are there.
+    im.parked.clear();
+    if (!im.replaying)
+        for (const VoiceId id : extra) im.hard_stop(id, false);
+    for (const AudioImage::Loop& l : image.loops) {
+        const VoiceId now = im.resolve(l.id);
+        if (im.live_voice(now)) {
+            set_voice_volume(now, l.volume, 0.0f, false);
+            continue;
+        }
+        PlayParams p;
+        p.volume = l.volume;
+        p.pitch = l.pitch;
+        p.pan = l.pan;
+        p.loop = true;
+        p.priority = l.priority;
+        p.bus = l.bus;
+        p.notifyEnd = l.notify;
+        const VoiceId id = im.start(l.path, p, l.source);
+        if (!id) continue;
+        if (id != l.id) im.alias[l.id] = id;
+        GameVoice* v = im.live_voice(id);
+        if (!v) continue;
+        if (l.lowpass != v->lowpass || l.occGain != v->occGain) {
+            v->lowpass = l.lowpass;
+            v->occGain = l.occGain;
+            im.send_shaping(id, v->pitch, l.lowpass, l.occGain);
+        }
+        im.drop_shot(id);
+        if (l.placed && im.shots.size() < kMaxShots) {  // it goes on following the listener from its place
+            SpatialShot sh;
+            sh.voice = id;
+            sh.pos = l.position;
+            sh.vel = l.velocity;
+            sh.level = l.dopplerLevel;
+            sh.basePitch = l.basePitch;
+            sh.dopp.logPitch = l.logPitch;
+            sh.occlusion = l.occlusion;
+            sh.mask = l.occlusionMask;
+            sh.occGain = l.occlusionGain;
+            sh.occLowpass = l.occlusionLowpass;
+            sh.occl.amount = l.blocked;
+            im.shots.push_back(std::move(sh));
+        }
+    }
+    if (im.replaying) im.parked = std::move(extra);
+    // Who asked to hear of an end asks again: what is pending belongs to the time being left, and a voice that is gone
+    // now is reported as ended.
+    im.ended.clear();
+    for (const VoiceId id : image.notify)
+        if (!im.live_voice(im.resolve(id))) im.ended.push_back(id);
+    // The music and its layers: left playing when they are the ones of the capture.
+    const std::string current = im.musicVoice && im.live_voice(im.musicVoice) ? im.musicPath : std::string();
+    bool layersMatch = image.layers.size() == im.layers.size();
+    for (std::size_t i = 0; layersMatch && i < im.layers.size(); ++i) {
+        const GameVoice* v = im.live_voice(im.layers[i].voice);
+        layersMatch = v && im.layers[i].name == image.layers[i].name && v->path == image.layers[i].path;
+    }
+    if (!image.layers.empty()) {
+        if (!layersMatch) {
+            std::vector<MusicLayer> layers;
+            for (const AudioImage::Layer& l : image.layers) {
+                MusicLayer m;
+                m.name = l.name;
+                m.path = l.path;
+                m.level = l.level;
+                layers.push_back(std::move(m));
+            }
+            play_music_layers(layers, image.layerVolume, 0.0f, image.musicPersist);
+        } else {
+            for (const AudioImage::Layer& l : image.layers) set_layer(l.name, l.level, 0.0f);
+        }
+    } else if (!image.music.empty()) {
+        if (current != image.music) play_music(image.music, image.musicVolume, 0.0f, image.musicPersist, 0.0);
+    } else if (!current.empty() || !im.layers.empty()) {
+        stop_music(0.0f);
+    }
+    for (const AudioImage::Source& s : image.sources) {
+        auto [it, fresh] = im.ents.try_emplace(s.entity.bits());
+        EntityAudio& ea = it->second;
+        if (fresh) {
+            ea.e = s.entity;
+            ea.id = s.id;
+            ea.seen = im.stamp;
+        }
+        if (ea.id != s.id) continue;
+        ea.started = s.started;
+        ea.lastVariant = s.lastVariant;
+        ea.plays = s.plays;
+    }
+    im.sceneMusic = image.sceneMusic;
+    im.sceneMusicVolume = image.sceneMusicVolume;
+}
+
+void Audio::alias_voice(VoiceId asked, VoiceId now) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    if (asked != now && asked != 0 && now != 0 && !im.live_voice(im.resolve(asked))) im.alias[asked] = now;
+}
+
+void Audio::requeue_ended(VoiceId voice) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    if (im.ended.size() < kMaxEnded) im.ended.push_back(voice);
+}
+
+bool Audio::replaying() const {
+    Impl::Call call(*impl_);
+    return impl_->replaying;
+}
+
+void Audio::set_replaying(bool on) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    im.replaying = on;
+    if (on) return;
+    for (const VoiceId id : im.parked) im.hard_stop(id, false);
+    im.parked.clear();
+    for (const Impl::StepShot& s : im.redo) im.fade_stop(im.resolve(s.voice), Impl::kUndoneFadeSeconds);
+    im.redo.clear();
+}
+
+void Audio::mark_step(std::uint64_t step) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    im.stepMarked = true;
+    im.step = step;
+    while (!im.stepShots.empty() && im.stepShots.front().step + Impl::kStepShotsKept < step) im.stepShots.pop_front();
+}
+
+void Audio::redo_from(std::uint64_t step) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    const auto from = std::stable_partition(im.stepShots.begin(), im.stepShots.end(),
+                                            [step](const Impl::StepShot& s) { return s.step < step; });
+    im.redo.assign(from, im.stepShots.end());
+    im.stepShots.erase(from, im.stepShots.end());
+}
+
+void Audio::forget_steps() {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    im.stepMarked = false;
+    im.stepShots.clear();
+    im.redo.clear();
+}
+
 void Audio::on_scene_load() {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
     im.ended.clear();  // the scene that asked to be told is gone
+    im.alias.clear();
+    im.parked.clear();
+    im.stepShots.clear();
+    im.redo.clear();
     std::vector<VoiceId> keep;
     if (im.musicPersist) {
         // The persisted track (or layers) plays on; everything else stops.
@@ -1925,12 +2274,13 @@ void Audio::on_scene_load() {
 bool Audio::is_playing(VoiceId voice) const {
     Impl::Call call(*impl_);
     impl_->sync_in();
-    return impl_->live_voice(voice) != nullptr;
+    return impl_->live_voice(impl_->resolve(voice)) != nullptr;
 }
 
 bool Audio::set_voice_tap(VoiceId voice, bool on) {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
+    voice = im.resolve(voice);
     im.sync_in();
     const int had = im.tap_of(voice);
     if (!on) {
@@ -1980,6 +2330,7 @@ VoiceId Audio::source_voice(const World& world, Entity e) const {
 void Audio::set_voice_volume(VoiceId voice, float volume, float fadeSeconds, bool log) {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
+    voice = im.resolve(voice);
     GameVoice* v = im.live_voice(voice);
     if (!v) return;
     const float target = std::max(volume, 0.0f);
@@ -3558,7 +3909,8 @@ MusicChange Audio::music_set_intensity(World& world, Entity e, float intensity, 
 }
 
 Result<MusicChange> Audio::music_go_to_section(World& world, Entity e, std::string_view section,
-                                               std::optional<MusicQuantize> quantize, float fadeSeconds) {
+                                               std::optional<MusicQuantize> quantize, float fadeSeconds,
+                                               bool inMatchStep) {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
     MusicPlayer* mp = world.alive(e) ? world.get<MusicPlayer>(e) : nullptr;
@@ -3567,13 +3919,20 @@ Result<MusicChange> Audio::music_go_to_section(World& world, Entity e, std::stri
     const MusicSource* playing = im.view(rt).src;
     const MusicSource* known = playing ? playing : rt.src.get();
     if (known) {
-        if (known->map.section_index(section) < 0)
-            return make_error("music.goToSection: song '" + known->path + "' has no section '" + std::string(section) +
-                                  "'. " + did_you_mean(section, known->map.section_names()),
-                              "Pick one of the song's sections (MusicAPI.sections lists them).");
+        if (known->map.section_index(section) < 0) {
+            const std::string what = "music.goToSection: song '" + known->path + "' has no section '" +
+                                     std::string(section) + "'. " + did_you_mean(section, known->map.section_names());
+            if (!inMatchStep)
+                return make_error(what, "Pick one of the song's sections (MusicAPI.sections lists them).");
+            // A machine that has not loaded the song cannot know: the step goes on alike on both.
+            FA_ERROR("audio", "{}", what);
+            MusicChange ignored;
+            ignored.quantize = quantize.value_or(mp->quantize);
+            return ignored;
+        }
     }
     if (!playing || !rt.sent) {  // not started: only where it will start
-        mp->startSection = std::string(section);
+        if (!inMatchStep) mp->startSection = std::string(section);
         rt.entry.section = std::string(section);
         MusicChange unplaced;
         unplaced.quantize = quantize.value_or(mp->quantize);
@@ -3602,16 +3961,26 @@ Result<void> Audio::music_play_stinger(World& world, Entity e, const MusicStinge
             "For example playStinger({clip: 'sfx/hit.wav', quantize: 'beat'}) or playStinger({section: 'victory'}).");
     MusicRt& rt = im.music_get(world, e);
     const MusicSource* playing = im.view(rt).src;
-    if (!playing || !rt.sent || !rt.ch)
+    if (!playing || !rt.sent || !rt.ch) {
+        if (spec.quietIfSilent) {
+            FA_INFO("audio", "music.playStinger: nothing is playing yet on this machine, the stinger is left out");
+            return {};
+        }
         return make_error(
             "music.playStinger: nothing is playing, a stinger plays over the music",
             "Start the music first (music.play), and wait for the 'music.ready' event when the song loads.");
+    }
     const MusicQuantize q = spec.quantize.value_or(mp->quantize);
     const float volume = std::isfinite(spec.volume) ? clamp(spec.volume, 0.0f, 4.0f) : 1.0f;
     const float duck = spec.duck > 0.0f ? clamp(spec.duck, 0.0f, 1.0f) : 0.0f;
     const float attack = spec.duckAttack, release = spec.duckRelease;
     if (!spec.section.empty()) {
         const int index = playing->map.section_index(spec.section);
+        if (index < 0 && spec.quietIfSilent) {
+            FA_WARN("audio", "music.playStinger: song '{}' has no section '{}'. {} The stinger is left out.",
+                    playing->path, spec.section, did_you_mean(spec.section, playing->map.section_names()));
+            return {};
+        }
         if (index < 0)
             return make_error("music.playStinger: song '" + playing->path + "' has no section '" + spec.section +
                                   "'. " + did_you_mean(spec.section, playing->map.section_names()),
@@ -4059,6 +4428,7 @@ VoiceId Audio::play_at(World& world, std::string_view clipPath, const PlayParams
             }
         }
         shot.voice = id;
+        im.drop_shot(id);  // a loop taken up again after a restore may still be followed
         if (im.shots.size() < kMaxShots) {
             im.shots.push_back(std::move(shot));
         } else if (!im.shotCapWarned) {
@@ -4079,6 +4449,7 @@ VoiceId Audio::play_at(World& world, std::string_view clipPath, const PlayParams
 void Audio::set_voice_at(World& world, VoiceId voice, Vec3 position, float volume, float pitch, float range) {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
+    voice = im.resolve(voice);
     GameVoice* v = im.live_voice(voice);
     if (!v) return;
     const ListenerPose l = find_listener(world);

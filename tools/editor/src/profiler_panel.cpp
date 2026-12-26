@@ -339,6 +339,14 @@ void Editor::draw_profiler_panel() {
             }
             ImGui::EndTabItem();
         }
+        const bool networkOpen = ImGui::BeginTabItem(
+            "Network", nullptr, profShowNetwork_ ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
+        profShowNetwork_ = false;
+        at_track("profiler:network");
+        if (networkOpen) {
+            draw_profiler_network(flags);
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
     ImGui::End();

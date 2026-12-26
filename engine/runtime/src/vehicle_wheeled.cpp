@@ -373,7 +373,7 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
     Rig& rig = run.rig;
     const float dt = context.dt;
     Vehicle& v = *world.get<Vehicle>(e);
-    vehicle_read_inputs(context.input, v);
+    vehicle_read_inputs(context.inputs.of(e), v);
     const float throttle = unit01(v.throttle), brake = unit01(v.brake), handbrake = unit01(v.handbrake);
     const Vec3 velocity = read.get<RigidBody3D>(e)->velocity;
     const float speed = finite_or_zero(dot(velocity, rig.z * -1.0f));

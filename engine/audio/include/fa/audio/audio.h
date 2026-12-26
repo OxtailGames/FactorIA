@@ -218,6 +218,49 @@ struct AudioOcclusionRay {
 // True when something of `ray.mask` stands between `ray.from` and `ray.to`. Called on the game thread, from update().
 using AudioOcclusionProbe = std::function<bool(World&, const AudioOcclusionRay&)>;
 
+// What sounds at one moment as the game side knows it, for an engine that goes back to an earlier step
+// (fa/runtime/snapshot.h). Not the mixer's state: Audio::restore() makes the voices match it.
+struct AudioImage {
+    struct Loop {  // a looping sound a script started
+        VoiceId id = 0;
+        std::string path, source, bus;
+        float volume = 1.0f, pitch = 1.0f, pan = 0.0f;
+        int priority = 128;
+        bool notify = false;                   // played with onEnded
+        float lowpass = 0.0f, occGain = 1.0f;  // the voice's own shaping (occlusion)
+        // Set for a sound played at a place (play_at) that still follows the listener: where it is, how it moves and
+        // what doppler and occlusion had made of it.
+        bool placed = false;
+        Vec3 position{}, velocity{};
+        float dopplerLevel = 0.0f, basePitch = 1.0f, logPitch = 0.0f;
+        bool occlusion = false;
+        std::int32_t occlusionMask = -1;
+        float occlusionGain = 0.4f, occlusionLowpass = 1500.0f, blocked = 0.0f;
+    };
+    struct Layer {
+        std::string name, path;
+        float level = 1.0f;
+    };
+    struct Source {  // an AudioSource: what Audio::update remembers of it apart from the component
+        Entity entity;
+        std::string id;
+        int lastVariant = 0;
+        std::uint32_t plays = 0;
+        bool started = false;
+    };
+    std::vector<Loop> loops;
+    std::vector<VoiceId> notify;  // voices with onEnded that had not reported their end yet
+    std::string music;            // "" = none, or music layers
+    float musicVolume = 1.0f;
+    bool musicPersist = false;
+    std::vector<Layer> layers;
+    float layerVolume = 0.6f;
+    std::string sceneMusic;
+    float sceneMusicVolume = -1.0f;
+    std::vector<Source> sources;
+    std::size_t bytes() const;
+};
+
 class Audio {
 public:
     Audio();
@@ -405,8 +448,12 @@ public:
                                     std::optional<MusicQuantize> quantize = {});
     // Jumps to a section on the boundary (empty: the component's quantize) with a crossfade of `fadeSeconds` (negative: transitionFade).
     // Before the song is loaded it only sets where the song will start. Returns the frame the jump lands on.
+    // `inMatchStep`: the call is part of a step every machine of a match runs, and the song may have started on one and
+    // not on another. The world is left the same on both (`startSection` is not written), and a section the song does not
+    // have is logged and ignored.
     Result<MusicChange> music_go_to_section(World& world, Entity e, std::string_view section,
-                                            std::optional<MusicQuantize> quantize = {}, float fadeSeconds = -1.0f);
+                                            std::optional<MusicQuantize> quantize = {}, float fadeSeconds = -1.0f,
+                                            bool inMatchStep = false);
     Result<void> music_play_stinger(World& world, Entity e, const MusicStingerSpec& stinger);
     // Crosses over to another song on the boundary (empty: the component's quantize) over `bars` bars of the outgoing song
     // (negative: crossfadeBars). It starts at `section` ("" = the beginning of the song, never the component's startSection).
@@ -481,6 +528,32 @@ public:
     void reload_song(std::string_view songPath);
 
     struct Impl;
+
+    // ---- going back to an earlier step (fa/runtime/snapshot.h)
+    // `engineOwned`: the voices of the engine's own loops (weather beds, vehicles). Their owners run them, so they are
+    // not part of the image (and restore() takes the same list as `keep`).
+    void capture(AudioImage& into, const std::vector<VoiceId>& engineOwned = {}) const;
+    // Makes what sounds match `image`: its loops and its music play (a loop that ended is started again and keeps answering
+    // to the id it had), loops started after the capture stop, one-shots ring out. Voices in `keep` are left alone: the
+    // engine's own loops follow the world by themselves.
+    void restore(const AudioImage& image, const std::vector<VoiceId>& keep);
+    // While on, steps already run are played again: a one-shot that starts is silent for its whole life, nothing is logged in
+    // the play history, and a looping sound that was playing before restore() is taken up again instead of starting over.
+    void set_replaying(bool on);
+    bool replaying() const;
+    // For a game whose steps are taken back and run again while it is heard (a rollback match). mark_step(n) before step n
+    // from then on keeps which one-shots each step started. redo_from(n), before set_replaying(true): the one-shots of
+    // the steps from n on are about to be asked for again. One asked for again is the one that sounds (its id comes
+    // back, nothing starts); one not asked for before is heard; one not asked for again is faded out when
+    // set_replaying(false). forget_steps() ends it.
+    void mark_step(std::uint64_t step);
+    void redo_from(std::uint64_t step);
+    void forget_steps();
+    // A played-again step was told the first time that its sound was voice `asked`; it is `now` this time. Calls with
+    // `asked` reach `now`, unless `asked` still sounds (then they keep reaching the one that is heard).
+    void alias_voice(VoiceId asked, VoiceId now);
+    // Puts an end that take_ended_voices() handed out back in the queue, for a later call.
+    void requeue_ended(VoiceId voice);
 
 private:
     friend struct AudioTestAccess;

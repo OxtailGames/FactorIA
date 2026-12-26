@@ -179,6 +179,12 @@ void Editor::at_section_A2(AtScript& at) {
         pendingFocus_ = "Profiler";
     });
     snap("editor_profiler_threads.png");
+    step(3, [this] {
+        profShowNetwork_ = true;
+        pendingFocus_ = "Profiler";
+    });
+    step(2, [this] { at_check(netModel_.role() == "off", "the Network tab reads net.info (no session here)"); });
+    snap("editor_profiler_network.png");
 }
 
 void Editor::at_section_B(AtScript& at) {

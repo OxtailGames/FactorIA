@@ -21,6 +21,8 @@ file: test_image_exr.cpp
 # ---- engine scene (engine/scene/tests)
 # test_anim_layers.cpp: layers of the 3D Animator: every case but the mask ones poses a glTF rig (Feature::Mesh3D)
 file: test_anim_layers.cpp
+# test_world_snapshot.cpp: its stage has a Terrain3D, a VoxelVolume, an Animator with a glTF rig and a Video, none of which the profile registers
+file: test_world_snapshot.cpp
 # test_vehicle.cpp: every case but the Terrain one builds a Vehicle and its Wheels, which are Feature::Physics3D
 file: test_vehicle.cpp
 # vehicle_feel_tests.cpp: every case drives a Vehicle (Feature::Physics3D)
@@ -209,6 +211,8 @@ case: level components: LevelGeometry is reflected, every field with a doc strin
 case: level components: the defaults are stored as nothing, and a scene keeps the values it was given
 
 # ---- engine physics (engine/physics/tests)
+# test_query_past.cpp: 1 case with 3D colliders
+case: query past: 3D raycasts, casts and overlaps see a collider where and how it was turned
 # test_determinism.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_determinism.cpp
 # test_floating_origin.cpp: 5 of 9 cases
@@ -337,6 +341,8 @@ case: physics jobs 3D: a small yard (below the thresholds) gives the same hash a
 file: test_playable_physics.cpp
 # test_queries3d_tree.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_queries3d_tree.cpp
+# test_snapshot3d.cpp: builds 3D physics bodies, vehicles and terrain, which the playable profile leaves out
+file: test_snapshot3d.cpp
 # test_raycast_all.cpp: 4 of 5 cases
 case: raycast3d_all: every hit in distance order, capped by maxHits
 case: Collider3D.enabled: a disabled collider is let through by every query and back
@@ -370,6 +376,7 @@ case: music player: volume, loop, intensity and bus dropped while the device sta
 case: music player: a player that lost its entity gets its last settings again after a stall
 case: music player: a queued crossfade shows as pendingSong / pendingSection / pendingAt until it starts, and the call says its frame
 case: music player: goToSection and setIntensity say the frame they land on; the applied intensity follows at that frame
+case: music player: goToSection in a match's step leaves the world the same whether the song has loaded or not
 case: music player: crossfadeTo without a section starts the other song at its beginning, not at the component's startSection
 case: music player: a crossfade queued by the previous scene is dropped when the next scene's player takes the transport over
 case: music player: a crossfade that had started when the scene changed is adopted with its target song
@@ -457,6 +464,32 @@ file: test_video_script.cpp
 case: component views: no way of writing sets a read-only field that is saved
 
 # ---- engine runtime (engine/runtime/tests)
+# net_commands_tests.cpp, net_session_tests.cpp and others: the commands it tries are development ones (Feature::DevCommands), which no small player has
+file: net_commands_tests.cpp
+case: net sync test: a game that keeps the rules gives the same hash every time, and the scene comes back
+case: net sync test: a state kept outside the game is found and named
+case: net sync test: a run that ends in another scene does not move the start of the next one
+case: net sync test: the pointer in the world is the same when a step is run again after the camera moved
+case: net sync test: reading the machine's clock inside a step is an error that says what to use
+case: net sync test: a world with changes its file lacks is refused, and the time scale is given back
+case: net sync test: what it cannot run is refused
+case: net match: a replay saved inside the project plays back, whatever else the tools wrote there
+case: net play: a test session goes to no lobby and searches no network
+case: net scripts: with no session this machine is the server, so one code base plays alone
+case: net sessions: what the options of a way in get wrong is said before anything opens
+case: net sessions: a search by command keeps the open session served
+case: play session: a recording that going back in time stopped says which marks cannot be replayed
+case: replication: the net commands host and join over UDP on this machine
+# net_match_tests.cpp: 2 cases whose scene has a Crowd (Feature::Mesh3D)
+case: net match: machines that differ in all that is theirs run the same match
+case: net match: what a step asks of the machine is done on every machine and stays
+# net_predict_tests.cpp: 2 cases with 3D bodies
+case: prediction: two predicted bodies push each other, in 2D and in 3D
+case: prediction: a CharacterController3D with rewindHits is judged in the past
+# net_script_tests.cpp: 1 case with a StreamedWorld (Feature::Terrain)
+case: net scripts: with a streamed world the server keeps the cells of every player and each client its own
+# Snapshots of a game with a ragdoll, a vehicle and 3D bodies.
+file: test_engine_snapshot.cpp
 # apple_backend_tests.cpp: 2 of 3 cases
 case: apple backend: the plugin registers the backend 'apple' with Game Center, StoreKit and iCloud
 case: apple backend: every request is answered once and in time, and each refusal says what to set up
@@ -511,7 +544,7 @@ file: level_geometry_tests.cpp
 file: music_commands_tests.cpp
 # pack_tests.cpp: 1 of 5 cases
 case: pack: an Engine runs the game from a mounted pack for some frames
-# platform_backend_tests.cpp: 9 of 12 cases
+# platform_backend_tests.cpp: 10 of 13 cases
 case: platform backend choice: an Engine without a store plugin
 case: ownership gate in the engine: a nonce for the backend only with a validator and outside the replay child
 case: platform plugin: a backend answers later from its frame callback and emits events
@@ -521,6 +554,7 @@ case: platform plugin: add_backend refuses what it cannot use, and says why
 case: platform plugin: a version 1 plugin keeps working next to the new API
 case: platform plugin: an ads plugin gets ads.*, the store plugin the rest, and the age reaches it
 case: platform plugin: development runs keep the fake even when the game has an ads plugin
+case: platform backend: a plugin with lobbies carries net.lobby's messages there and back
 # play_auto_tests.cpp: 6 of 28 cases
 case: play.auto: the hook plays and ends the run, and the session is a play session
 case: play.report: an automatic session lists its marks and phases, and phase and mark are not combined

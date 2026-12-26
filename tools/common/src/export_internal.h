@@ -27,6 +27,7 @@
 #include "fa/core/strings.h"  // replace_all
 #include "fa/core/types.h"
 #include "fa/runtime/plugins.h"
+#include "fa/services/network.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/export_settings.h"
 #include "fa/tooling/icons.h"
@@ -55,12 +56,31 @@ inline std::string generic(const stdfs::path& p) { return p.generic_string(); }
 
 // ---- project -----------------------------------------------------------------------------------------
 
+// factoria.json of the project in `dir` as it is (discarded when it does not parse).
+inline Json load_project_json(const stdfs::path& dir) {
+    std::ifstream file(os_path(dir / "factoria.json"), std::ios::binary);
+    return Json::parse(file, nullptr, false);
+}
+
+// factoria.json "network" of the project in `dir`; nothing declared when it is missing or has errors (validate says why).
+inline NetworkPolicy project_network(const stdfs::path& dir) {
+    const Json doc = load_project_json(dir);
+    const NetworkParse parsed = parse_network(doc.is_object() && doc.contains(kNetworkKey) ? doc[kNetworkKey] : Json());
+    return parsed.ok() ? parsed.policy : NetworkPolicy{};
+}
+
+// What an Apple system tells the player when a game with network.lan first looks on the local network.
+inline std::string local_network_reason(const NetworkPolicy& network) {
+    return network.lanPurpose.empty() ? "Finds players of this game on your local network." : network.lanPurpose;
+}
+
 struct Project {
     stdfs::path dir;
     std::string name, id, version = "0.1.0", orientation = "landscape", feedbackFile = "ENGINE_FEEDBACK.json";
     std::string mainScene = "scenes/main.scene.json";
     std::vector<std::string> platforms;
     bool hasPlatformsField = false;
+    std::vector<std::string> serverKeep;  // net.server.keep: what a server export ships whole (export_server.cpp)
     ProjectExportSettings settings;  // `icon` and `export` of factoria.json (load_export_settings), defaults filled in
     struct Plugin {
         std::string name;
@@ -118,6 +138,9 @@ bool texture_block_compressed(const Json& manifest, const std::string& path, int
 // Copies the project files `files` (project-relative) into `dest`, keeping their paths. A file in p.staged is copied from
 // there instead.
 Result<void> copy_game(const Project& p, const std::vector<std::string>& files, const stdfs::path& dest);
+// net::kDataHashFile next to them, the hash of the whole project: what an export leaves out (export.exclude) must not make
+// a match take the exported game for another one. Not in a --live export, whose files change while it runs.
+Result<void> write_data_hash(const Project& p, const stdfs::path& dest);
 // Writes a text file (creating its folders); `executable` also sets the exec bits.
 Result<void> write_text(const stdfs::path& path, const std::string& text, bool executable = false);
 // A version name that is safe in a Gradle / Xcode setting.
@@ -215,6 +238,10 @@ Result<void> stage_storage_secret_strip(Project& p, const std::string& platform)
 // from the project's file; the project's own file is never changed. Does nothing when the pack has no Steam plugin
 // (p.shipsSteamPlugin false). Call it after stage_storage_secret_strip.
 Result<void> stage_steam_settings(Project& p, const std::string& platform);
+// (export_protect.cpp) When a scene or a prefab of `files` has Networked.predict true and factoria.json says nothing
+// of "network".prediction, stages (p.staged) a copy of factoria.json that sets it true: phones and the web copy the
+// scripts' memory, which prediction needs, only when asked. Call it last of the three.
+Result<void> stage_network_prediction(Project& p, const std::vector<std::string>& files, const std::string& platform);
 // The secret scan reads the project's factoria.json, whose "encryptionSecret" line is not what ships when the secret leaves the
 // pack: drops that one finding (and no other) from `found`.
 void forget_stripped_secret_findings(SecretScanResult& found, const ExportOptions& options, const Project& p);
@@ -567,9 +594,22 @@ struct ExportAssets {
 
 // Runs the asset steps on `files` (what collect_game_files found) and records the converted files in p.staged.
 // `liveIndex` (a live export): adds fa-live-assets.json, the hashes of the assets as the project has them.
+// `server` (a dedicated server's export): the shader, texture and audio conversions are left out and the pictures and
+// sounds only a client draws or plays become stand-ins (export_server.cpp).
 Result<void> prepare_game_assets(Project& p, const std::string& platform, std::vector<std::string>& files,
                                  ExportReport& report, const SetupContext& setup, bool vulkan = false,
-                                 bool liveIndex = false);
+                                 bool liveIndex = false, bool server = false);
+
+// ---- a dedicated server (export_server.cpp) ----------------------------------------------------------
+
+// Swaps each picture and sound only a client needs for a stand-in of the same size or length, and records what it did
+// in ExportReport::server.
+Result<void> stand_in_client_assets(ExportAssets& ea);
+// Marks a Windows player as a console program (its PE Subsystem), so that a terminal gets its output and Ctrl+C
+// reaches it. A file that is no PE image is left as it is, with a warning.
+Result<void> make_console_program(const stdfs::path& exe, ExportReport& report, bool& signatureRemoved);
+// The text of the marker file (fa::kServerMarkerFile) beside a server's player.
+std::string server_marker_text(const Project& p, const std::string& exeName);
 
 // Custom materials (export_shaders.cpp): every shipped *.material.json gets <material>.json.<slang>.shader for each dialect
 // of the platform, and the snippets they name are not shipped. A material that does not compile fails the export.

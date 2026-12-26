@@ -38,11 +38,13 @@ struct CrowdLimits {
     float fullDistance =
         100000.0f;  // metres from the camera up to which an agent is skinned by its own pose (animationFullRateDistance)
     float impostorDistance =
-        100000.0f;           // metres up to which an agent plays a baked clip, a card beyond (animatedImpostorDistance)
-    int maxAgents = 100000;  // the most agents of one Crowd (and the most drawn in a frame), maxCrowdAgents
+        100000.0f;  // metres up to which an agent plays a baked clip, a card beyond (animatedImpostorDistance)
+    int maxAgents =
+        100000;  // the most agents of one Crowd, maxCrowdAgents (a match lifts it: every machine has them all)
+    int maxDrawn = 100000;  // the most agents a frame draws, maxCrowdAgents
 
     static CrowdLimits from(const render::QualityLimits& q) {
-        return CrowdLimits{q.animationFullRateDistance, q.animatedImpostorDistance, q.maxCrowdAgents};
+        return CrowdLimits{q.animationFullRateDistance, q.animatedImpostorDistance, q.maxCrowdAgents, q.maxCrowdAgents};
     }
 };
 
@@ -103,6 +105,21 @@ public:
     std::uint64_t last_agents() const;
     // How many navigation grids were built since clear() (a rebuild after a changed static collider counts).
     std::uint64_t grid_builds() const;
+
+    // What it carries between steps and cannot work out again from the World and the Crowd components, for an engine
+    // snapshot (fa/runtime/snapshot.h). save() reuses the memory of `out`; after load() a Crowd not in it starts over.
+    struct Saved {
+        struct Crowd {
+            std::uint64_t entity = 0, order = 0;
+            int lastCount = -1;
+            std::uint32_t spawnCounter = 0;
+            bool hurry = false;
+            std::vector<float> dist;
+        };
+        std::vector<Crowd> crowds;
+    };
+    void save(Saved& out) const;
+    void load(const Saved& from);
 
 private:
     struct Impl;

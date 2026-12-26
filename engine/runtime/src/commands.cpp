@@ -773,6 +773,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
             if (I.watchSeeded) I.watched[path] = fs::modified_time(path);
             if (I.currentScene.empty()) I.currentScene = path;
+            if (path == I.currentScene) I.mark_world_saved();
             Json out = Json::object({{"saved", path}, {"entityCount", I.world.entity_count() - skip.count}});
             if (!expanded.empty()) {
                 Json list = Json::array();
@@ -845,6 +846,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     if (feature_on(fs, Feature::Mesh3D))
         register_spline_connect_command(engine, I);  // spline.connect (a SplineJunction needs Mesh3D)
     register_weather_commands(engine, I);            // weather.covered
+    if (feature_on(fs, Feature::DevCommands)) register_net_commands(engine, I);  // net.host, .join, .info, .stats, ...
     if (feature_on(fs, Feature::Mesh3D))
         register_voxel_volume_commands(
             engine, I);  // voxel.get_at, .set_at, .dig, .fill_sphere, .raycast (a VoxelVolume draws a 3D mesh)
@@ -861,6 +863,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_animator_commands(engine, I);          // animator.state, .set, .trigger, .scrub
     register_dialogue_commands(engine, I);          // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
     register_data_commands(engine, I);              // data.list, data.get, data.query; fills Impl::dataFilesChanged
+    register_rewind_commands(engine, I);            // play.snapshot, .restore, .snapshots, .rename, .forget
     register_vfx_commands(engine, I);               // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
     register_feel_commands(engine,
                            I);  // feel.shake, feel.hitStop, feel.flash, feel.knockback, feel.squash, feel.cancel, ...
@@ -2604,6 +2607,31 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"game.state", capability_sets::reads()},
             {"game.state_hash", capability_sets::reads()},
             {"jobs.info", capability_sets::reads()},
+            {"net.host", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.join", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.replay_save", capability_sets::edits_project()},
+            {"net.call", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.set_owner", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.leave", capability_sets::changes_state()},
+            {"net.discover", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.create", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.list", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.join", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.quick_match", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.leave", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.set_data", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.set_member", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.set_ready", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.kick", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.chat", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.invite", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.start", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.info", capability_sets::reads()},
+            {"net.info", capability_sets::reads()},
+            {"net.stats", capability_sets::reads()},
+            {"net.simulate", capability_sets::changes_state()},
+            {"net.command", capability_sets::changes_state()},
+            {"net.sync_test", CapabilitySet{Capability::Read, Capability::State}},
             {"game.render_stats", capability_sets::reads()},
             {"game.logs", capability_sets::reads()},
             {"ui.state", capability_sets::reads()},

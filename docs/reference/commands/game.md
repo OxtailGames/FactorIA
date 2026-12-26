@@ -662,6 +662,77 @@ Capabilities: read, state, writeProject
 | `action` | string ["start","stop"] | yes | start: begin recording now. stop: end it and return the replay. |
 | `path` | string | no | stop only: also write the replay to this project-relative file inside the project (e.g. replays/run1.json; absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 
+## `play.forget` (modifies state)
+
+Since 0.81.0.
+
+Drop a snapshot, or all of them, and free its memory.
+
+Capabilities: read, state
+
+Give `name` or `all`: true. The past of runtime.rewind stays. Example: play.forget {"all":true}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | The snapshot to drop. |
+| `all` | boolean | no | Drop every snapshot. Default false. |
+
+## `play.rename` (modifies state)
+
+Since 0.81.0.
+
+Give a snapshot another name.
+
+Capabilities: read, state
+
+Result: {name}. Refused when `to` names another snapshot. Example: play.rename {"name":"default","to":"before_jump"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The snapshot to rename. |
+| `to` | string | yes | Its new name. |
+
+## `play.restore` (modifies state)
+
+Since 0.81.0.
+
+Take the running game back: to a snapshot by name, or to an earlier step of runtime.rewind.
+
+Capabilities: read, state
+
+Give exactly one of `name` (a play.snapshot), `secondsAgo` or `step` (both need factoria.json runtime.rewind, or the past the editor keeps while playing; `secondsAgo` stops at the oldest step kept and says "clamped"). By default what came after that step is forgotten; `keepLater` keeps it, to go forward again with `step` until the game runs, which goes on from the step shown. The keys and buttons held now stay held. Script log lines, one-shot sounds, rumble and requests to the outside are not repeated. game.on("restored") fires afterwards. From a script (game.restore, game.rewind) it happens at the end of the frame. A restore of a name drops the rewind past (with `keepLater`, only once the game runs again). A scene change or a hot reload of scripts or tools drops the snapshots and the past, which were of the old code. Example: play.restore {"secondsAgo":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | A snapshot taken with play.snapshot. |
+| `secondsAgo` | number | no | Game seconds to go back (fixed steps / physics.fixedHz). Needs runtime.rewind, or the past the editor keeps while playing. |
+| `step` | integer | no | The fixed step to go back to (play.snapshots says the range). Needs runtime.rewind, or the past the editor keeps while playing. |
+| `keepLater` | boolean | no | Keep the game as it was before the call, so that a later call can go forward again with step (up to latestStep of play.snapshots). Dropped when the game runs. Default false. |
+
+## `play.snapshot` (modifies state)
+
+Since 0.81.0.
+
+Keep the running game as it is now, under a name, to go back to it with play.restore.
+
+Capabilities: read, state
+
+Keeps in memory everything the game carries from one step to the next: entities and components, physics, script variables, timers, tweens and pending promises, input and looping sounds. Not a save game: it lives while the scene runs. Taking a name that exists replaces it; at most 32. From a script (game.snapshot) it is taken at the end of the frame and the answer is {"pending": true}. Result: {name, step, time, bytes, issues: what a replay would not repeat, each with its fix}. Refused while a tilemap.generate, level.assemble or async scene.load runs, with a debugger attached and in a streamed world. Example: play.snapshot {"name":"before_jump"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | What play.restore will call it. Default "default". |
+
+## `play.snapshots`
+
+Since 0.81.0.
+
+The snapshots kept and how far back the running game can go.
+
+Capabilities: read
+
+Result: {snapshots: [{name, step, time, bytes, otherRun (true: the game went back before it and went on differently; it can still be restored)}], rewind: {enabled, step (now), seconds, every, memoryMB, oldestStep, reachSeconds, captures, bytes (of the ring, which memoryMB limits), latestStep (after a restore with keepLater: the step the game had reached), unavailable (why the last capture was refused), otherRun (the step shown is of another run than latestStep), reloads (times a hot reload of scripts or tools dropped what was kept)}}. Example: play.snapshots {}
+
 ## `render.debug_view` (modifies state)
 
 Since 0.31.0.

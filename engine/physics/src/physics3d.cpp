@@ -20,6 +20,7 @@
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "fa/scene/mesh_geometry.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/ragdoll.h"
 
 #include "inertia3d.h"
@@ -893,8 +894,8 @@ void Physics3D::sync(World& world) {
         b.type = cc ? BodyType::Kinematic : (rb ? rb->type : BodyType::Static);
         // On a bone (BoneAttachment) the animation places it: a dynamic body follows as a kinematic one, and step() gives
         // it the velocity of its poses. A dynamic body keeps that velocity when released; a kinematic one goes back to the
-        // velocity of its RigidBody3D.
-        const bool held = world.bone_frame(e) != nullptr;
+        // velocity of its RigidBody3D. A replica of a network session is held the same way: the server places it.
+        const bool held = world.bone_frame(e) != nullptr || network_placed(world, e);
         const bool released = b.held && !held;
         if (held && b.type == BodyType::Dynamic) b.type = BodyType::Kinematic;
         if (held && !b.held) {
@@ -3009,7 +3010,9 @@ void Physics3D::step(World& world, float dt) {
     // ---- write back (the bodies that were awake in this step; a body at rest has nothing to write)
     for (const std::size_t i : R.awake) {
         Body& b = bodies_[i];
-        if (!b.enabled || b.type == BodyType::Static || !world.alive(b.e) || world.bone_frame(b.e)) continue;
+        if (!b.enabled || b.type == BodyType::Static || !world.alive(b.e) || world.bone_frame(b.e) ||
+            network_placed(world, b.e))
+            continue;
         // The Transform is fetched mutably (which drops the hierarchy cache) only for a body whose rotation really
         // changes: one that only translates is written by set_world_position below, and one that lies still not at all.
         const bool turns = b.rotDyn ? b.rotDirty : b.angVel != Vec3{};
@@ -3150,7 +3153,7 @@ bool Physics3D::ray_vs_body(const Body& b, Vec3 origin, Vec3 d, float limit, flo
 bool Physics3D::ray_candidate(const World& world, const Body& b, const RaycastOptions& opt, std::uint64_t qmask) {
     if (!b.enabled || !b.hasShape || (b.trigger && opt.ignoreTriggers) || !live(world, b.e)) return false;
     if ((category_bits(b.layer) & qmask) == 0) return false;
-    return !entity_or_ancestor_is(world, b.e, opt.ignore);
+    return !left_out(opt, b.e) && !entity_or_ancestor_is(world, b.e, opt.ignore);
 }
 
 std::optional<RaycastHit> Physics3D::raycast(World& world, Vec3 origin, Vec3 dir, float maxDistance,
@@ -3253,7 +3256,7 @@ std::optional<RaycastHit> Physics3D::shape_cast(World& world, const CastShape& s
         Body& b = bodies_[k];
         if (!b.enabled || !b.hasShape || (b.trigger && opt.ignoreTriggers) || !live(world, b.e)) continue;
         if ((category_bits(b.layer) & qmask) == 0) continue;
-        if (entity_or_ancestor_is(world, b.e, opt.ignore)) continue;
+        if (left_out(opt, b.e) || entity_or_ancestor_is(world, b.e, opt.ignore)) continue;
         // At `from`, like the 2D cast: a collider penetrated deeper than the skin is skipped; one only touched (a body
         // resting on it penetrates ~1 mm) blocks the cast at distance 0, but only when the shape moves towards it.
         const Contact c0 = collide(b, probe, 0.0f);  // normal: collider -> shape

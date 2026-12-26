@@ -415,6 +415,71 @@ void ge_scalarmult(Ge& r, const uint8_t scalar[32], const Ge& p) {
     fa::crypto::secure_zero(&pick, sizeof pick);
 }
 
+// ---- Montgomery ladder -----------------------------------------------------------------------------------------------
+
+namespace {
+
+// Constant time: swaps f and g when b is 1.
+void fe_cswap(Fe& f, Fe& g, uint32_t b) {
+    const int32_t mask = -int32_t(b);
+    for (int i = 0; i < 10; ++i) {
+        const int32_t x = (f.v[i] ^ g.v[i]) & mask;
+        f.v[i] ^= x;
+        g.v[i] ^= x;
+    }
+}
+
+// h = f * n for a small n (the curve constant (486662 - 2) / 4 = 121665).
+void fe_mul_small(Fe& h, const Fe& f, int32_t n) {
+    int64_t t[10];
+    for (int i = 0; i < 10; ++i) t[i] = int64_t(f.v[i]) * n;
+    fe_reduce(h, t);
+}
+
+}  // namespace
+
+void montgomery_ladder(uint8_t out[32], const uint8_t scalar[32], const uint8_t u[32]) {
+    Fe x1, x2, z2, x3, z3, a, aa, b, bb, e, c, d, da, cb, t;
+    fe_frombytes(x1, u);
+    fe_1(x2);
+    fe_0(z2);
+    fe_copy(x3, x1);
+    fe_1(z3);
+    uint32_t swap = 0;
+    for (int bit = 254; bit >= 0; --bit) {
+        const uint32_t k = (scalar[bit >> 3] >> (bit & 7)) & 1u;
+        swap ^= k;
+        fe_cswap(x2, x3, swap);
+        fe_cswap(z2, z3, swap);
+        swap = k;
+        fe_add(a, x2, z2);
+        fe_sq(aa, a);
+        fe_sub(b, x2, z2);
+        fe_sq(bb, b);
+        fe_sub(e, aa, bb);
+        fe_add(c, x3, z3);
+        fe_sub(d, x3, z3);
+        fe_mul(da, d, a);
+        fe_mul(cb, c, b);
+        fe_add(t, da, cb);
+        fe_sq(x3, t);
+        fe_sub(t, da, cb);
+        fe_sq(t, t);
+        fe_mul(z3, x1, t);
+        fe_mul(x2, aa, bb);
+        fe_mul_small(t, e, 121665);
+        fe_add(t, aa, t);
+        fe_mul(z2, e, t);
+    }
+    fe_cswap(x2, x3, swap);
+    fe_cswap(z2, z3, swap);
+    fe_invert(t, z2);  // 0 stays 0: a point of small order gives all zeros
+    fe_mul(x2, x2, t);
+    fe_tobytes(out, x2);
+    for (Fe* f : {&x2, &z2, &x3, &z3, &a, &aa, &b, &bb, &e, &c, &d, &da, &cb, &t})
+        fa::crypto::secure_zero(f->v, sizeof f->v);
+}
+
 // ---- Scalars -----------------------------------------------------------------------------------------------------------
 
 namespace {

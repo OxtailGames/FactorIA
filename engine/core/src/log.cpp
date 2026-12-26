@@ -1,7 +1,6 @@
 #include "fa/core/log.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -170,7 +169,16 @@ bool parse_log_level(std::string_view name, LogLevel& out) {
     return false;
 }
 
+namespace {
+thread_local int t_logMuted = 0;
+}  // namespace
+
+LogMute::LogMute() { ++t_logMuted; }
+LogMute::~LogMute() { --t_logMuted; }
+
 void log(LogLevel level, std::string_view category, std::string message) {
+    const bool muted = t_logMuted > 0;
+    if (muted && level != LogLevel::Error) return;
     LogState& s = state();
     std::vector<LogSink> sinks;
     LogEntry entry;
@@ -178,6 +186,10 @@ void log(LogLevel level, std::string_view category, std::string message) {
     {
         std::lock_guard<std::mutex> lock(s.mutex);
         if (level < s.minLevel) return;
+        if (muted && std::any_of(s.ring.begin(), s.ring.end(), [&](const LogEntry& e) {
+                return e.level == level && e.category == category && e.message == message;
+            }))
+            return;
         entry.seq = s.nextSeq++;
         entry.time = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.start).count();
         entry.frame = s.frame;

@@ -52,7 +52,8 @@ store needs. Running it again keeps what is there. It patches factoria.json inst
 
 The `steam` plugin (`platforms/plugins/steam` in the engine, the `"steam"` template of `project.new_plugin`) answers the
 game's `platform.*` calls with Valve's Steamworks API: achievements, stats, leaderboards, Steam Cloud (with the size and
-time of a file), DLC purchases, the overlay, rich presence and the guests of Remote Play Together. It holds **no Valve code or header**: it loads Valve's redistributable library at run time and
+time of a file), DLC purchases, the overlay, rich presence, the guests of Remote Play Together and lobbies with
+invitations ("Lobbies" below). It holds **no Valve code or header**: it loads Valve's redistributable library at run time and
 calls its flat C API.
 
 **Set it up** with one call, then `factoria run`:
@@ -191,13 +192,30 @@ for items, is not wrapped either.
 Linux); an offline player's are kept by Steam and sent later. There is no `achievements.onUnlocked` event. A Steam Cloud
 file holds the JSON text of one key. What is wrapped: sign-in and the persona name, achievements, stats, leaderboards, Steam
 Cloud files (save, load, list, remove, stat), DLC, the overlay, rich presence, the Deck keyboard and Deck detection, and
-the Remote Play guest list and its connect and disconnect events. Not wrapped: Steam Input, workshop, networking, inventory,
+the Remote Play guest list and its connect and disconnect events, and matchmaking lobbies. Not wrapped: Steam Input, workshop, networking, inventory,
 and Remote Play's other half (inviting someone with `BSendRemotePlayTogetherInvite`, the guests' own controller or mouse
 settings). Of Remote Play only what the list above says is read.
 
+**Lobbies.** `net.lobby.*` and `net.quickMatch` ([MULTIPLAYER.md](../MULTIPLAYER.md#lobbies-and-matchmaking)) use
+Steam's matchmaking when the game's lobbies are the platform's (no `network.relay`, or `"lobbies": "platform"`), with
+nothing to configure. Steam only holds the lobby: the game's traffic still needs `network.relay` or
+`net.lobby.start({port, address, advertise})`. `net.lobby.invite()` opens the overlay's invite dialog; an invitation
+accepted while the game runs, or one the game was started with, arrives as `netInvite`, and the plugin sets the rich
+presence that Steam's "Join Game" needs (`connect`, `steam_player_group`, `steam_player_group_size`; the game's own
+`presence.set` keys win). How it differs from your own lobby server:
+
+- No token is asked for, and no rate limit of the engine applies (Steam has its own).
+- Steam has no kick: the owner writes who is out in the lobby's data and **their copy of the game leaves by itself**. A
+  modified client can stay in the Steam lobby. They cannot come back for 60 s.
+- A member's number is the low 32 bits of the SteamID, and a lobby's id a small number of this run of the game: across
+  players, pass the code or the invitation.
+- A full or a private lobby is not listed, and a full one is not found by its code either.
+- Quick match searches and then creates, so two who ask at the same moment may each get a lobby of their own.
+
 **Tested against a mock only.** The plugin's tests (`steam_plugin_*`) run against a mock of Steam's library that checks
-every call's signature, so the `cloud.stat` and Remote Play code paths are exercised, but no real Steam client, real Cloud
-file or real Remote Play session has been tried. The manual check below does not cover them yet: until somebody runs a Remote Play
+every call's signature, so the `cloud.stat`, Remote Play and lobby code paths are exercised, but no real Steam client, real
+Cloud file, real Remote Play session or real lobby has been tried: the overlay's invite dialog, an invitation between two
+accounts, the command line of a game Steam starts for one and the order and timing of Steam's callbacks are unverified. The manual check below does not cover them yet: until somebody runs a Remote Play
 session (a second computer or the Steam Link app on a phone) and a `cloud.stat` on app 480 and writes down what Steam
 answered, treat the `modified` of a Cloud file and the exact `formFactor` and `resolution` of a session as unverified.
 

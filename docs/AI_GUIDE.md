@@ -16,23 +16,23 @@ Pages of this guide (the page name for `docs_read` is `ai-guide-<name>`; a headi
 - [recipes-world](ai-guide/AI_GUIDE_RECIPES_WORLD.md): 9.9 to 9.18. 3D, saves, levels, particles.
 - [recipes-world-2](ai-guide/AI_GUIDE_RECIPES_WORLD_2.md): 9.19 to 9.21.4. Raycasts, terrain, vehicles.
 - [recipes-ui-assets](ai-guide/AI_GUIDE_RECIPES_UI_ASSETS.md): 9.22 to 9.25. Menus, art, sound.
-- [recipes-production](ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md): 9.26 to 9.32. 2D production, AI.
+- [recipes-production](ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md): 9.26 to 9.34. 2D production, AI.
 - [checks](ai-guide/AI_GUIDE_CHECKS.md): 10 to 14. Tests, debugging, speed.
 
 Read a section with `docs_read {"name":"ai-guide","heading":"<title>"}` (CLI: `factoria docs read ai-guide --heading "<title>"`): a part of the title is enough ("9.4", "Split screen"). Entries are `title -- what it holds`; a bracket names the page that holds it; none means this page.
 
 - 1. Mental model -- entities, components, scripts, scenes
-- 2. The development loop -- edit, validate, step, look, repeat
-- 3. THE FEEDBACK RULE (mandatory) -- record every engine gap
-- 4. Using the MCP tools and the CLI -- tool table by category, examples, notices [tools]
-- 4.1 Skills: topic guides you read when the task needs one -- long guides [tools]
-- 5. Coordinates, units and conventions -- axes, pixels, angles [tools]
-- 6. Scene and prefab files -- JSON formats, ids, overrides [tools]
+- 2. The development loop -- edit, validate, step, look
+- 3. THE FEEDBACK RULE (mandatory) -- record engine gaps
+- 4. Using the MCP tools and the CLI -- tools, examples [tools]
+- 4.1 Skills: topic guides you read when the task needs one [tools]
+- 5. Coordinates, units and conventions -- axes, angles [tools]
+- 6. Scene and prefab files -- JSON, ids, overrides [tools]
 - Saving a prefab from the running game, and keeping files tidy [tools]
-- Streamed worlds: a scene cut into cells -- index, anchors, ids, saving [tools]
-- 7. Component cheat-sheet -- the common components [tools]
-- 8. Scripts: behaviours and the JavaScript API -- lifecycle, world, events [scripts]
-- 9. Recipes -- copy-ready solutions, 9.1 to 9.32 [scripts]
+- Streamed worlds: a scene cut into cells -- anchors, ids, saving [tools]
+- 7. Component cheat-sheet -- common ones [tools]
+- 8. Scripts: behaviours and the JavaScript API -- lifecycle, events [scripts]
+- 9. Recipes -- copy-ready [scripts]
 - 9.1 Platformer character [scripts]
 - 9.2 Top-down movement [scripts]
 - 9.3 Spawning prefabs and entities [scripts]
@@ -76,6 +76,8 @@ Read a section with `docs_read {"name":"ai-guide","heading":"<title>"}` (CLI: `f
 - 9.30 A camera in a texture: a screen on a model, a mirror, a book with working pages [recipes-production]
 - 9.31 Game feel: shake, hit-stop, flash, knockback, squash [recipes-production]
 - 9.32 Show choices: make N, show ONE sheet, ask for ONE number [recipes-production]
+- 9.33 Try the same jump twenty times [recipes-production]
+- 9.34 Network games: host and join [recipes-production]
 - 10. Tests -- `*.test.js`, the test API [checks]
 - Physics and platforms -- the same physics on every platform [checks]
 - 11. Debugging, live sessions and replays [checks]
@@ -85,8 +87,8 @@ Read a section with `docs_read {"name":"ai-guide","heading":"<title>"}` (CLI: `f
 - 11.4 REVIEW.md: make the game easy to review [checks]
 - 11.5 Play the game yourself: `play.auto` [checks]
 - 12. Common mistakes -- read before you finish [checks]
-- 13. Performance -- budgets and profiling [checks]
-- 14. Where to read more -- other docs and skills [checks]
+- 13. Performance -- budgets, profiling [checks]
+- 14. Where to read more -- docs and skills [checks]
 
 ## 1. Mental model
 

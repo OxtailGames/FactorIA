@@ -56,6 +56,8 @@ Result<std::vector<TilemapIssue>> check_entity_tile_rules(World& world, Entity e
 // change (load, set_component, a new logic layer, a resize), changed rules or a Tilemap seen for the first time evaluate the
 // whole map. A Tilemap whose logic layer is empty is not evaluated. Deterministic: the order is the world's, the result a
 // function of the logic and the rules.
+class EngineSnapshot;
+
 class TileRulesRuntime {
 public:
     // One pass over the world; returns the number of evaluations it ran.
@@ -66,6 +68,8 @@ public:
     void clear() { states_.clear(); }
 
 private:
+    friend class EngineSnapshot;  // fa/runtime/snapshot.h
+
     struct State {
         Json rulesJson;
         TileRules rules;

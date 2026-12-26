@@ -629,7 +629,7 @@ void Mixer::mix_pcm(MixVoice& v, float* out, int frames, VoiceTap* tap) {
         float l = a[0] + (b[0] - a[0]) * t;
         float r = a[1] + (b[1] - a[1]) * t;
         if (v.lpCoef != 0.0f) voice_lowpass(v, l, r);
-        const float g = v.volume * v.fade * v.occGain;
+        const float g = v.volume * v.fade * v.occGain * v.heard;
         if (tap) tap->put(std::size_t(f), (l + r) * 0.5f * g);  // the voice after its gain, before the pan
         hrtf_place(v, gl, gr, l, r);
         out[2 * f] += l * g;
@@ -673,7 +673,7 @@ void Mixer::mix_stream(MixVoice& v, float* out, int frames, float gl, float gr, 
             break;
         }
         if (v.lpCoef != 0.0f) voice_lowpass(v, l, r);
-        const float g = base * v.volume * v.fade * v.occGain;
+        const float g = base * v.volume * v.fade * v.occGain * v.heard;
         if (tap) tap->put(std::size_t(f), (l + r) * 0.5f * g);
         hrtf_place(v, gl, gr, l, r);
         out[2 * f] += l * g;
@@ -757,7 +757,7 @@ void Mixer::mix_voice(MixVoice& v, int frames, VoiceTap* tap) {
         float l = d[2 * i0] + (d[2 * i1] - d[2 * i0]) * tt;
         float r = d[2 * i0 + 1] + (d[2 * i1 + 1] - d[2 * i0 + 1]) * tt;
         if (v.lpCoef != 0.0f) voice_lowpass(v, l, r);
-        const float g = base * v.volume * v.fade * v.occGain;
+        const float g = base * v.volume * v.fade * v.occGain * v.heard;
         if (tap) tap->put(std::size_t(f), (l + r) * 0.5f * g);
         hrtf_place(v, gl, gr, l, r);
         dst[2 * f] += l * g;

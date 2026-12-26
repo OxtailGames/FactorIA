@@ -42,14 +42,32 @@ fa_add_fuzz_target(text_formats DEPS fa_scene)
 fa_add_fuzz_target(table DEPS fa_scene)
 fa_add_fuzz_target(dialogue DEPS fa_scene)
 fa_add_fuzz_target(geocache DEPS fa_scene)
+fa_add_fuzz_target(udp_transport DEPS fa_platform)
+fa_add_fuzz_target(net_codec DEPS fa_scene)
+fa_add_fuzz_target(net_session DEPS fa_runtime)
+fa_add_fuzz_target(relay_protocol DEPS fa_platform)
+fa_add_fuzz_target(lan DEPS fa_platform)
+fa_add_fuzz_target(stun DEPS fa_platform)
+fa_add_fuzz_target(dtls_record DEPS fa_platform)
+fa_add_fuzz_target(dtls_handshake DEPS fa_platform)
+fa_add_fuzz_target(sctp DEPS fa_platform)
+fa_add_fuzz_target(signalling DEPS fa_platform)
 # script_storage.h is private to the script module (engine/script/src), like the headers of the importers below.
 target_include_directories(fa_fuzz_script_storage PRIVATE ${FA_ROOT}/engine/script/src)
+# What the machines of a match have to share is private to the runtime (engine/runtime/src/net_match.h).
+target_include_directories(fa_fuzz_net_session PRIVATE ${FA_ROOT}/engine/runtime/src)
+# The wire format and the connection of the transport are private to the platform module (engine/platform/src/net).
+target_include_directories(fa_fuzz_udp_transport PRIVATE ${FA_ROOT}/engine/platform/src)
+foreach(rtc_target stun dtls_record dtls_handshake sctp signalling)  # engine/platform/src/net/rtc
+    target_include_directories(fa_fuzz_${rtc_target} PRIVATE ${FA_ROOT}/engine/platform/src)
+endforeach()
 # pack_v3_forge.h (the forger of format 3 packs) lives with the core tests that share it.
 target_include_directories(fa_fuzz_pak PRIVATE ${FA_ROOT}/engine/core/tests)
 if(TARGET fa_mcp)  # the developer tools (not on mobile or web)
     fa_add_fuzz_target(mcp_jsonrpc DEPS fa_mcp fa_ai)
     fa_add_fuzz_target(mcp_http DEPS fa_mcp)
     fa_add_fuzz_target(serve_web_http DEPS fa_tooling)
+    fa_add_fuzz_target(relay DEPS fa_tooling)
     fa_add_fuzz_target(translations DEPS fa_tooling)
     # The asset importers of tools/common read their private headers (tools/common/src).
     fa_add_fuzz_target(psd DEPS fa_tooling)

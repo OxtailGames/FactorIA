@@ -232,6 +232,42 @@ struct CrowdSystem::Impl {
 };
 
 CrowdSystem::CrowdSystem() : impl_(std::make_unique<Impl>()) {}
+
+void CrowdSystem::save(Saved& out) const {
+    out.crowds.resize(impl_->states.size());
+    std::size_t i = 0;
+    for (const auto& [bits, st] : impl_->states) {
+        Saved::Crowd& c = out.crowds[i++];
+        c.entity = bits;
+        c.order = st->order;
+        c.lastCount = st->lastCount;
+        c.spawnCounter = st->spawnCounter;
+        c.hurry = st->hurry;
+        c.dist = st->dist;
+    }
+}
+
+void CrowdSystem::load(const Saved& from) {
+    // Both are in entity order: what is not in the image goes, the rest takes its values (and keeps its grid, which is
+    // built again only if the World's colliders differ).
+    std::size_t i = 0;
+    for (auto it = impl_->states.begin(); it != impl_->states.end();) {
+        while (i < from.crowds.size() && from.crowds[i].entity < it->first) ++i;
+        if (i < from.crowds.size() && from.crowds[i].entity == it->first)
+            ++it;
+        else
+            it = impl_->states.erase(it);
+    }
+    for (const Saved::Crowd& c : from.crowds) {
+        auto& slot = impl_->states[c.entity];
+        if (!slot) slot = std::make_unique<Impl::State>();
+        slot->order = c.order;
+        slot->lastCount = c.lastCount;
+        slot->spawnCounter = c.spawnCounter;
+        slot->hurry = c.hurry;
+        slot->dist = c.dist;
+    }
+}
 CrowdSystem::~CrowdSystem() = default;
 
 void CrowdSystem::clear() {
@@ -989,7 +1025,7 @@ void CrowdSystem::update(World& world, double dt, const CrowdLimits& limits) {
         drawn.emplace_back(c, &st);
     }
     // The most agents a frame draws: past it the farthest are culled (ties: the later crowd, the later agent).
-    const int cap = std::clamp(limits.maxAgents, 0, kMaxCrowdAgents);
+    const int cap = std::clamp(limits.maxDrawn, 0, kMaxCrowdAgents);
     std::int64_t visible = 0;
     for (const auto& d : drawn) visible += d.second->visible;
     if (visible > cap) {  // cap < visible: the nth_element below has cap < size

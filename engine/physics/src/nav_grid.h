@@ -126,6 +126,9 @@ public:
     void set_walkable(std::uint64_t key, const std::vector<NavEntry>& solids);
     void clear_walkable(std::uint64_t key);
     void refresh();
+    // next_content_stamp() of the last change to what the grid holds (0 = a grid nothing was built into). The snapshot
+    // copies a grid only when this differs.
+    std::uint64_t version() const { return version_; }
     std::size_t walkable_body_count() const { return walk_.size(); }
     int dynamic_count() const { return dynLive_; }
 
@@ -138,6 +141,7 @@ public:
     int reach_label(int s) const { return std::size_t(s) < reach_.size() ? reach_[std::size_t(s)] : 0; }
 
 private:
+    std::uint64_t version_ = 0;
     NavParams p_;
     std::vector<std::int32_t> cellFirst_;  // spans of cell c: [cellFirst_[c], cellFirst_[c + 1])
     std::vector<Span> spans_;

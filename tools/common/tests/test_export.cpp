@@ -757,6 +757,7 @@ TEST_CASE("export: android source mode produces a Gradle project that compiles t
     CHECK(has(lines, "factoria.json"));
     CHECK(has(lines, "scenes/main.scene.json"));
     CHECK(has(lines, "assets/sprites/hero.png"));
+    CHECK(has(lines, ".factoria-data-hash"));  // what a match compares, the same as every other export of this project
     CHECK_FALSE(has(lines, "assets_index.txt"));
     std::vector<std::string> onDisk;
     for (auto& e : stdfs::recursive_directory_iterator(root / "app/src/main/assets"))

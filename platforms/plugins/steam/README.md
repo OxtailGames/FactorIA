@@ -1,7 +1,7 @@
 # {{NAME}}: the Steam backend
 
 A native plugin that makes the game's `platform.*` calls (achievements, stats, leaderboards, cloud saves, purchases, overlay, rich
-presence, Remote Play guests; `factoria docs read platform`) go to **Steam**, through the Steamworks flat C API. The game is written once against
+presence, Remote Play guests; `factoria docs read platform`) and its `net.lobby.*` calls go to **Steam**, through the Steamworks flat C API. The game is written once against
 `platform`; this plugin is what answers on Steam. It holds no Valve code: it loads Valve's redistributable at run time.
 
 **The quick way:** `factoria call platform.add_backend '{"backend": "steam", "sdk": "<Steamworks SDK folder or .zip>"}'` does all of
@@ -12,7 +12,7 @@ This folder is what it leaves behind, so you can also do it by hand.
 
 - `src/`: the plugin. `plugin.cpp` (entry point), `steam_loader.cpp` (loads the redistributable, starts Steam), `backend.cpp`
   (callbacks, call results), `methods_game.cpp` (achievements, stats, leaderboards, cloud), `methods_store.cpp` (purchases,
-  overlay, presence), `remote_play.cpp` (Remote Play Together guests), `text_input.cpp` (the Steam Deck keyboard), `steam_functions.h` and `steam_types.h` (the part of the Steamworks API it uses, declared here).
+  overlay, presence), `remote_play.cpp` (Remote Play Together guests), `lobby.cpp` (matchmaking lobbies and invitations), `text_input.cpp` (the Steam Deck keyboard), `steam_functions.h` and `steam_types.h` (the part of the Steamworks API it uses, declared here).
   `include/fa_plugin.h` is the engine's plugin API.
 - `CMakeLists.txt`: builds it and copies the library into this folder, one subfolder per platform: `windows/{{NAME}}.dll`,
   `macos/lib{{NAME}}.dylib`, `linux/lib{{NAME}}.so`. It needs no Steamworks SDK to build.
@@ -90,6 +90,13 @@ is not copy protection: for that use Valve's DRM wrapper on the uploaded build i
 
 Events: `overlay` (opened or closed), `purchase` (a DLC the player got), `player` (Steam went online or offline), `remotePlay` (a
 guest joined or left; the guest's controller reaches the game as one more gamepad, which this plugin does not touch).
+
+**Lobbies** (plugin API 7). `net.lobby.*` and `net.quickMatch` use Steam's matchmaking when the game's lobbies are the
+platform's (no `network.relay`, or `"lobbies": "platform"`): create, list, join by code, id or invitation, quick match,
+data, chat, kick, the overlay's invite dialog, `netInvite` and the rich presence of "Join Game". Steam holds the lobby
+only; the game's traffic goes through `network.relay` or a direct address. Steam has no kick, so the kicked player's own
+copy of the game leaves, and who becomes the owner keeps out, for a minute from then, those on the list. Tried against
+the mock only, never against real Steam (`factoria docs read platform`).
 
 Every engine that loads this plugin starts Steam, because a plugin cannot know which backend the engine will pick: `factoria run`,
 but also `factoria test`, `factoria call` and the MCP server on this game start Steam when it is running (your friends see you in

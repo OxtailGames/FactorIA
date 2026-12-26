@@ -1,10 +1,10 @@
-<!-- follows README.md sha256:7ccf4e9773191e9f -->
+<!-- follows README.md sha256:58fa73002d69cf02 -->
 # FactorIA
 
 [English](README.md) | **Español**
 
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés. Traducción
-> del [README en inglés](README.md), al día en la versión 0.80.
+> del [README en inglés](README.md), al día en la versión 0.81.
 
 Motor de juegos 2D/3D en C++20, hecho para que las IAs puedan crear juegos.
 
@@ -32,15 +32,16 @@ Se compila para Windows, macOS, Linux, iOS y Android desde un único código fue
 
 ## Estado
 
-Versión 0.80 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
-centro de IA y el editor funcionan, y los 11 juegos de ejemplo de `examples/` (contados el 2026-11-09) los crearon agentes
+Versión 0.81 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
+centro de IA y el editor funcionan, y los 13 juegos de ejemplo de `examples/` (contados el 2026-12-25) los crearon agentes
 de IA a través de la interfaz pública; sus tests se ejecutan con la batería de tests en una compilación Release
 (`ctest -L example`). Seis son juegos de referencia: Lantern Keep (un plataformas 2D con menús, ranuras de guardado,
 servicios de tienda, opciones de accesibilidad y cuatro idiomas), Clockwork Courier (un juego 3D pensado primero para el
 móvil), Burrow Brigade (cooperativo 2D en el mismo sofá para hasta cuatro jugadores, para escritorio y Steam), Tidewater
 Market (un juego de gestión isométrico para web y escritorio), Larkspur Lodge (una aventura narrativa en 3D) y
 Kindlewatch (un pequeño juego 3D cuyos recursos se hicieron todos con los comandos del propio motor). Los demás son más
-pequeños: Block Push, Ember Descent, Gem Roller, Neon Swarm y Sky Hopper. El README de cada ejemplo dice qué enseña.
+pequeños: Block Push, Ember Descent, Gem Roller, Neon Swarm y Sky Hopper, y dos para la red: Gem Scrum (un servidor y sus
+jugadores) y Push Duel (rollback). El README de cada ejemplo dice qué enseña.
 
 La integración continua compila y prueba cada pull request y cada push a `main` en Linux, Windows (MSVC) y macOS, compila
 la app para el simulador de iOS y la biblioteca y el APK de Android, y las ejecuta en el simulador de iOS y en un emulador
@@ -179,7 +180,7 @@ Temas, una página cada uno:
 - Exteriores: [docs/OUTDOORS.md](docs/OUTDOORS.md) (la hora del día: sol, luna y estrellas según un reloj, curvas `*.daycycle.json` a lo largo de las horas, eventos por hora; un único viento de escena para follaje, sprites, partículas, pelo y nubes; estados del tiempo que se funden a lo largo del día: lluvia, tormenta, nieve, niebla).
 - Diálogos y datos: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversaciones escritas como un guion: nodos, elecciones, condiciones, identificadores de línea, localización, voz; el lenguaje de expresiones), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (tablas tipadas de datos del juego en `*.table.json`, con columnas calculadas y CSV).
 - Splines: [docs/SPLINES.md](docs/SPLINES.md) (curvas que pasan por puntos, con alabeo y anchura, `SplineFollower` para trenes, plataformas móviles, patrullas y cámaras sobre raíl, `spline.info`, `spline.sample` y `spline.nearest`).
-- Mundo y servicios: [docs/NAVIGATION.md](docs/NAVIGATION.md) (navmeshes y agentes), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (M75; páginas: [niveles de detalle y oclusión](docs/BIG_WORLDS_LOD.md), [streaming y origen flotante](docs/BIG_WORLDS_STREAMING.md), [terreno y follaje](docs/BIG_WORLDS_TERRAIN.md), [mundos a partir de un mapa pintado](docs/BIG_WORLDS_WORLDMAP.md)), [docs/NETWORKING.md](docs/NETWORKING.md) (`http.fetch`), [docs/PLATFORM.md](docs/PLATFORM.md) (logros, estadísticas, clasificaciones, guardado en la nube, compras), [docs/ANALYTICS.md](docs/ANALYTICS.md) (eventos y configuración remota).
+- Mundo y servicios: [docs/NAVIGATION.md](docs/NAVIGATION.md) (navmeshes y agentes), [docs/REWIND.md](docs/REWIND.md) (instantáneas de una partida en marcha, volver atrás en el tiempo, `play.snapshot` y `play.restore`), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (M75; páginas: [niveles de detalle y oclusión](docs/BIG_WORLDS_LOD.md), [streaming y origen flotante](docs/BIG_WORLDS_STREAMING.md), [terreno y follaje](docs/BIG_WORLDS_TERRAIN.md), [mundos a partir de un mapa pintado](docs/BIG_WORLDS_WORLDMAP.md)), [docs/NETWORKING.md](docs/NETWORKING.md) (`http.fetch`), [docs/PLATFORM.md](docs/PLATFORM.md) (logros, estadísticas, clasificaciones, guardado en la nube, compras), [docs/ANALYTICS.md](docs/ANALYTICS.md) (eventos y configuración remota).
 
 ### Terminar y publicar un juego
 
@@ -207,6 +208,10 @@ Lee primero [CLAUDE.md](CLAUDE.md) y [docs/design/ARCHITECTURE.md](docs/design/A
 - [docs/design/CUSTOM_SHADERS.md](docs/design/CUSTOM_SHADERS.md), [docs/design/CUSTOM_SHADERS_KINDS.md](docs/design/CUSTOM_SHADERS_KINDS.md), [docs/design/CUSTOM_SHADERS_FULL.md](docs/design/CUSTOM_SHADERS_FULL.md) y [docs/design/CUSTOM_SHADERS_PACKAGES.md](docs/design/CUSTOM_SHADERS_PACKAGES.md): diseño de los shaders propios por material, de sus tipos de sprite y de cielo, de los shaders y pasadas completos para mallas, y sus paquetes de trabajo.
 - [docs/design/FEEDBACK_SHARING.md](docs/design/FEEDBACK_SHARING.md): diseño del envío de feedback a quien desarrolla el motor.
 - [docs/design/SCRIPT_DEBUGGER.md](docs/design/SCRIPT_DEBUGGER.md): diseño del depurador de scripts y de su extensión de VS Code.
+- [docs/design/NETWORK_REPLICATION.md](docs/design/NETWORK_REPLICATION.md): diseño y mensajes de la replicación multijugador (cómo usarla: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_PREDICTION.md](docs/design/NETWORK_PREDICTION.md): diseño de la predicción en el cliente, la corrección y el juicio de impactos en el pasado (cómo usarla: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_MATCH.md](docs/design/NETWORK_MATCH.md): diseño de las partidas con rollback y lockstep, los espectadores y la prueba de sincronía (cómo usarlas: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): formato en el cable y reglas del transporte en tiempo real sobre UDP (cómo usarlo: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [CHANGELOG.md](CHANGELOG.md): lo que se publicó en cada versión (la hoja de ruta se guarda fuera de este repositorio).
 
 ## Licencia

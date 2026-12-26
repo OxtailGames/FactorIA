@@ -58,6 +58,7 @@
 #include "fa/core/reflect.h"
 #include "fa/core/types.h"
 #include "fa/scene/components_world.h"  // WorldProblem
+#include "fa/scene/snapshot_access.h"
 #include "fa/scene/spline.h"
 #include "fa/scene/wind.h"
 #include "fa/scene/world.h"
@@ -326,6 +327,8 @@ public:
     std::uint64_t dropped() const;  // refused since the World was made
 
 private:
+    template <class>
+    friend struct snap::Access;
     mutable std::mutex mutex_;
     std::vector<WaterRippleRequest> requests_;
     std::uint64_t dropped_ = 0;

@@ -287,6 +287,17 @@ struct RaycastOptions {
     Entity ignore;  // default = none
     bool ignoreTriggers = true;
     std::int32_t maxHits = 32;
+    // What Physics::set_query_past works with: the one collider a query sees (null: all), and those it leaves out (sorted
+    // by Entity::bits()).
+    Entity only{};
+    std::span<const Entity> without{};
+};
+
+// Where a collider was: the queries of Physics see `entity` there while it is set (Physics::set_query_past).
+struct PastPose {
+    Entity entity;
+    Mat4 transform;       // its world matrix then
+    float radius = 0.0f;  // how far the collider reaches from that position; a query farther away does not ask about it
 };
 
 struct RaycastHit {
@@ -332,6 +343,8 @@ struct StartOverlap {
     std::string message;  // one teaching sentence naming both entities, the depth and the fix
 };
 
+struct PhysicsSnapshotAccess;
+
 // A joint coupled or moved in play (vehicle.hitch), kept in the components so a save and the hash see it. The first writes
 // Joint3D.reference for the settings `joint` has now, as if this body stood turned `rest` from the connected one (in its
 // frame): limits are measured from that pose, not from the one the bodies have. The second moves connectedAnchor and its
@@ -363,6 +376,12 @@ public:
     void sync(World& world);
 
     // ----- queries (world units; 2D queries ignore z)
+    // Judging a hit in the past (docs/MULTIPLAYER.md, "Who judges a hit"): until clear_query_past(), raycasts, shape
+    // casts and overlaps see each of these entities' collider where it was. No body moves, so contacts, sleeping and the
+    // simulation are untouched: the query itself is moved by the difference between the two poses (an overlapBox2d box
+    // and a box cast stay axis-aligned). Joint, contact and character queries see the present.
+    void set_query_past(std::span<const PastPose> poses);
+    void clear_query_past();
     std::optional<RaycastHit> raycast2d(World& world, Vec2 from, Vec2 to, std::int32_t mask = -1);
     std::optional<RaycastHit> raycast2d(World& world, Vec2 from, Vec2 to, const RaycastOptions& options);
     std::vector<Entity> overlap_circle2d(World& world, Vec2 center, float radius, std::int32_t mask = -1);
@@ -508,6 +527,7 @@ public:
     struct Impl;
 
 private:
+    friend struct PhysicsSnapshotAccess;  // capture and restore (fa/physics/snapshot.h)
     std::unique_ptr<Impl> impl_;
 };
 

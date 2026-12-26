@@ -24,6 +24,7 @@
 //   physics.raycast, api.components, api.commands, api.scripting, assets.list
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -43,6 +44,7 @@
 #include "fa/platform/input.h"
 #include "fa/render/renderer.h"
 #include "fa/runtime/project.h"
+#include "fa/runtime/snapshot.h"
 #include "fa/scene/world.h"
 #include "fa/script/script.h"
 #include "fa/services/platform.h"
@@ -50,6 +52,9 @@
 namespace fa {
 
 struct ImageF;
+namespace net {
+class NetHub;
+}
 
 // When Engine::step/frame draws the world.
 //   Always:   every frame is drawn (windowed play, the editor).
@@ -147,6 +152,9 @@ struct EngineConfig {
     // errors may say the player is older than the game's engine (ScriptSystem::set_exported_player). `factoria test` /
     // `run` / `mcp` and the editor leave it false: engine and player are one binary there.
     bool exportedPlayer = false;
+    // An invitation to a lobby that came on the command line (the player: Steam's "+connect_lobby <id>", or
+    // "+net_invite <text>"): the game gets it as netInvite at its first frame and net.lobby.info keeps it. "" = none.
+    std::string invite;
     // Windowed runs: called with a sentence for the player when a native plugin ended the game before it started (plugin API
     // 6, api->request_quit with a message: "Start the game from Steam."). The exported player shows it where its platform has
     // a way to (a message box on Windows when nobody reads the console) and always writes it to standard error and the log.
@@ -201,6 +209,9 @@ struct EngineConfig {
     // breakpoints and stepping, the stopped game inspected through the debugger's DebugClient). Null = a normal run, with
     // no cost. `factoria dap` and `script.trace` create it; the Engine hands it to its ScriptSystem before the scripts start.
     std::shared_ptr<ScriptDebugger> scriptDebugger;
+    // Put before every script error this engine logs ("client 1: "): for engines that share a process, as the clients of
+    // net.testSession do with the server. "" = nothing.
+    std::string scriptErrorLabel;
     // Loading trace (fa/core/load_trace.h): from init on, the engine notes which project files each scene reads first, how
     // long each scene takes to its first frame and which assets decode slowest (Engine::loading_report). Tooling sets it
     // (the editor's Play, `factoria run`, play.auto); an exported game never does, so a shipped player records nothing.
@@ -222,6 +233,8 @@ struct EngineConfig {
     // sets it from fa::project_trusted (tools/common/include/fa/tooling/project_trust.h); the exported player sets it to return true (its
     // plugins come from the export: only the game next to the player's own executable). Empty: the project is not trusted.
     std::function<bool()> projectTrusted;
+    // This engine is a dedicated server: nobody plays at it (scripts read it as net.dedicated). run_server sets it.
+    bool dedicatedServer = false;
 };
 
 // Why Engine::init returned false without an error: a native plugin asked the game to end before it started (plugin API 6,
@@ -253,6 +266,18 @@ public:
     void frame(double dt);
     // Deterministic frames of exactly 1/fixedHz (headless, tests, AI agents).
     void step(int frames = 1);
+    // One fixed step of the simulation and nothing else: no frame, no onUpdate or onLateUpdate, no UI, nothing drawn and no
+    // sound mixed. The step reads the input as it stands, and entities it destroyed are gone when it returns. For code that
+    // runs the simulation itself after restore() (a rollback). A game that only advances calls step(). No-op before init().
+    void simulate_step();
+
+    // Takes the whole state of the running game into `into` (fa/runtime/snapshot.h, docs/REWIND.md), between two frames or
+    // two fixed steps. An error says why it cannot be taken now and leaves `into` empty.
+    Result<void> capture(EngineSnapshot& into);
+    // Puts the game back as `from` found it, between two frames or two fixed steps: whole, or an error and nothing
+    // changed (another scene, scripts reloaded, a step running...). The snapshot can be restored again and again.
+    Result<void> restore(const EngineSnapshot& from, const RestoreOptions& options = {});
+    friend class PlayRewind;  // play.snapshot, play.restore and runtime.rewind (internal/rewind.h)
 
     bool load_scene(std::string_view path, std::string* error);  // immediate; the scene has no props
     // Immediate, and the scene starts with `props` (a JSON object, see EngineConfig::sceneProps): game.sceneProps().
@@ -306,6 +331,14 @@ public:
     // State
     bool paused() const;
     void set_paused(bool paused);
+
+    // ---- Turning the game back, for a host (the editor's time bar, docs/REWIND.md) -------------------------------------
+    // The past a host keeps when the project's runtime.rewind keeps none. It belongs to this running engine only: nothing
+    // is written anywhere, and the game does not see it (game.rewind and a play.snapshots asked from inside a frame answer
+    // as in an exported game). nullopt, or 0 seconds: none. Ignored before init() and while the project keeps its own.
+    void set_host_rewind(std::optional<ProjectSettings::RewindSettings> settings);
+    // What play.snapshots answers, without going through the command registry.
+    Json rewind_status() const;
     // Reads again project files that a tool has just written (project-relative paths) without waiting for the hot reload
     // poll, and also when two writes fell in one step of the file system's clock (the poll compares file times): pictures,
     // models and materials of the renderer, and the CPU mesh surfaces of .glb/.gltf files. For editor tools; a running
@@ -416,6 +449,18 @@ public:
     void drop_script_background_loads() override;
     Result<int> background_load_start(int kind, const std::vector<std::string>& paths, const Json* props) override;
     bool background_load_cancel(int id) override;
+    ScriptNetRole net_role() const override;
+    bool routes_input() const override;
+    Input& input_for(Entity e) override;
+    Input* input_after_await() override;
+    bool net_predicts(Entity e) const override;
+    void script_spawned(Entity e, Entity by) override;
+    void query_begin(Entity by) override;
+    void query_end() override;
+    bool net_replaces(Entity e, std::string_view component, std::string_view field) const override;
+    bool net_owns(Entity e) const override;
+    Json net_status() const override;
+    Result<Json> net_request(std::string_view op, const Json& args, Entity e) override;
     void background_loads_reset() override;
     void request_scene_change(std::string_view scenePath) override;
     void request_scene_change_with_props(std::string_view scenePath, const Json& props) override;
@@ -504,6 +549,10 @@ public:
     std::string load_scene_json_now(const Json& scene, std::string_view sourceName) override;
 
     ScriptSystem& scripts();
+
+    // The real-time connections by name (fa/platform/net/hub.h): whoever opens one adds it, so that net.stats shows it
+    // and net.simulate reaches it. Emptied by shutdown().
+    net::NetHub& net_hub();
 
     // How a design-pixel point becomes a window (framebuffer) pixel, for the rectangle a TextField hands to a plugin's text
     // input handler (fa_plugin.h, FaTextInput) and for the IME caret rectangle (fa/platform/ime.h). A game window sets it
@@ -644,5 +693,21 @@ struct HeadlessRunOptions {
     int profileWarmup = 0;
 };
 int run_headless(const EngineConfig& config, const HeadlessRunOptions& options, Json* report = nullptr);
+
+// A file with this name next to an exported player makes it run as a dedicated server (project.export {server: true}).
+inline constexpr const char* kServerMarkerFile = "fa_server.txt";
+
+// What run_server runs (docs/EXPORTING.md, "A server of its own").
+struct ServerRunOptions {
+    Json host;       // net.host's options, laid over the project's "net": {"server"} (an object, or null)
+    int frames = 0;  // stop after this many fixed steps (tests); 0: run until `stop` is set or the game quits
+    const std::atomic<bool>* stop = nullptr;  // set by another thread or a signal handler: the server ends cleanly
+};
+
+// A dedicated server: the engine without window, GPU or audio device, hosting a multiplayer session at the project's
+// fixed rate, asleep between steps. The scene is config.scene, else "net": {"server": {"scene"}}, else the mainScene.
+// Listens on every address unless told otherwise. Returns the process exit code: 0 after a clean stop, 2 when it could
+// not start (the reason is logged).
+int run_server(const EngineConfig& config, const ServerRunOptions& options);
 
 }  // namespace fa

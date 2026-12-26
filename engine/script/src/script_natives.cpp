@@ -46,6 +46,7 @@
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/localize.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/text_fit.h"
 #include "fa/scene/timeline.h"
@@ -165,6 +166,76 @@ bool need_entity(Impl* I, JSContext* ctx, JSValueConst v, Entity& out, JSValue& 
         return false;
     }
     return true;
+}
+
+// In a session the server alone changes the scene and makes what is replicated; "" when this machine may.
+std::string_view client_refusal(Impl& I) {
+    return I.host->net_role() == ScriptNetRole::Client
+               ? "In a multiplayer session this is the server's to do. Call it: this.call(\"name\", args) runs the "
+                 "server's handler (docs/MULTIPLAYER.md), or leave the session first: net.leave()."
+               : "";
+}
+
+// The entity of the behaviour whose code runs (factoria.js `running.of`); none outside one, and after an `await`.
+Entity running_entity(Impl& I) {
+    if (!I.running.valid()) return kNullEntity;
+    JSContext* ctx = I.ctx;
+    Entity e = kNullEntity;
+    const JSValue of = JS_GetPropertyStr(ctx, I.running.get(), "of");
+    if (JS_IsObject(of)) {
+        const JSValue entity = JS_GetPropertyStr(ctx, of, "entity");
+        if (JS_IsObject(entity)) {
+            const JSValue h = JS_GetPropertyStr(ctx, entity, "$h");
+            if (JS_IsNumber(h)) e = ent_from(ctx, h);
+            JS_FreeValue(ctx, h);
+        }
+        JS_FreeValue(ctx, entity);
+    }
+    JS_FreeValue(ctx, of);
+    return e;
+}
+
+// The devices the running code reads: in a network session, those of the player that owns its entity
+// (docs/MULTIPLAYER.md, "Your own character without delay").
+Input& read_input(Impl& I) {
+    if (!I.host->routes_input()) return I.host->input();
+    const Entity e = running_entity(I);
+    if (!e.is_null()) return I.host->input_for(e);
+    if (I.promiseJob > 0)
+        if (Input* other = I.host->input_after_await()) return *other;
+    return I.host->input();
+}
+
+// Around a physics query of a behaviour: in a network session a server judges it where the player of the behaviour's
+// entity saw the others (Networked.rewindHits).
+struct PastQuery {
+    explicit PastQuery(Impl& I) : host(I.host->routes_input() ? I.host : nullptr) {
+        if (host) host->query_begin(running_entity(I));
+    }
+    ~PastQuery() {
+        if (host) host->query_end();
+    }
+    PastQuery(const PastQuery&) = delete;
+    PastQuery& operator=(const PastQuery&) = delete;
+    ScriptHost* host;
+};
+
+// Whether this machine may not make a Networked entity now: a client, outside a behaviour it predicts.
+std::string_view spawn_refusal(Impl& I, Entity by) {
+    const std::string_view why = client_refusal(I);
+    return why.empty() || (!by.is_null() && I.host->net_predicts(by)) ? std::string_view() : why;
+}
+
+// On a client, a replicated field is the server's: a script that writes it is told once per field, with the way to do it.
+void note_server_field(Impl& I, Entity e, std::string_view component, std::string_view field) {
+    if (e.is_null() || !I.host->net_replaces(e, component, field)) return;
+    const std::string name = std::string(component) + "." + std::string(field);
+    if (!I.netWriteWarned.insert(name).second) return;
+    FA_WARN("script",
+            "this client changed '{}' of '{}', which is replicated: the server's value replaces it. Change it on the "
+            "server (this.call(\"name\", args) runs a method there, or static runsOn = \"server\"), or leave it out "
+            "of Networked.fields.",
+            name, I.host->world().id_of(e));
 }
 
 #define NATIVE(name) JSValue n_##name(JSContext* ctx, JSValueConst thisv, int argc, JSValueConst* argv)
@@ -1634,6 +1705,7 @@ NATIVE(setWorldPos) {
             }
             JS_FreeValue(ctx, x);
         }
+        note_server_field(*I, e, "Transform", "position");
         W.set_world_position(e, {v[0], v[1], v[2]});
         W.bump_revision(e);  // set_world_position is also the physics' write: it does not count as an edit itself
     }
@@ -1684,10 +1756,18 @@ NATIVE(spawn) {
     if (!report.ok() || e.is_null()) {
         return throw_err(ctx, "world.spawn failed:\n" + report.summary());
     }
+    const Entity by = I->host->routes_input() ? running_entity(*I) : kNullEntity;
+    if (const std::string_view why = spawn_refusal(*I, by); !why.empty()) {
+        if (std::ranges::any_of(report.created, [&](Entity c) { return W.has<Networked>(c); })) {
+            W.destroy(e);
+            return throw_err(ctx, "world.spawn: a client cannot spawn a Networked entity. " + std::string(why));
+        }
+    }
     log_load_warnings(report);
     for (Entity c : report.created) label_info(W, c).scriptSpawned = true;  // scene.save leaves these out
     for (const DeferredRef& d : report.deferred) I->waitingRefs.push_back({d, 0});
-    I->resolve_waiting_refs(false);    // this spawn may be the knob an earlier slider is waiting for
+    I->resolve_waiting_refs(false);  // this spawn may be the knob an earlier slider is waiting for
+    if (!by.is_null()) I->host->script_spawned(e, by);
     I->construct_for(report.created);  // entity.behaviour exists right away; onStart runs before the first update
     localize_created(I, report.created);
     return ent_val(ctx, e);
@@ -1709,8 +1789,17 @@ NATIVE(spawnPrefab) {
     Entity e = instantiate_prefab(W, path, parent, report, overrides, index);
     if (!report.ok() || e.is_null())
         return throw_err(ctx, "world.spawnPrefab('" + path + "') failed:\n" + report.summary());
+    const Entity by = I->host->routes_input() ? running_entity(*I) : kNullEntity;
+    if (const std::string_view why = spawn_refusal(*I, by); !why.empty()) {
+        if (std::ranges::any_of(report.created, [&](Entity c) { return W.has<Networked>(c); })) {
+            W.destroy(e);
+            return throw_err(ctx, "world.spawnPrefab('" + path + "'): a client cannot spawn a Networked entity. " +
+                                      std::string(why));
+        }
+    }
     log_load_warnings(report);  // a deprecated component or field of the prefab says so (once per process)
     for (Entity c : report.created) label_info(W, c).scriptSpawned = true;  // scene.save leaves these out
+    if (!by.is_null()) I->host->script_spawned(e, by);
     I->construct_for(report.created);
     localize_created(I, report.created);
     return ent_val(ctx, e);
@@ -1902,7 +1991,7 @@ NATIVE(musicCall) {
     } else if (m == "setIntensity") {
         return I->from_json(audio.music_set_intensity(W, e, num("intensity", 0.0f), q).to_json());
     } else if (m == "goToSection") {
-        auto c = audio.music_go_to_section(W, e, str("section"), q, num("fade", -1.0f));
+        auto c = audio.music_go_to_section(W, e, str("section"), q, num("fade", -1.0f), I->inMatchStep);
         if (!c) return throw_err(ctx, c.error().to_string());
         return I->from_json(c->to_json());
     } else if (m == "playStinger") {
@@ -1917,6 +2006,7 @@ NATIVE(musicCall) {
         s.duckAttack = num("duckAttack", 0.05f);
         s.duckHold = num("duckHold", -1.0f);
         s.duckRelease = num("duckRelease", 0.5f);
+        s.quietIfSilent = I->inMatchStep;
         r = audio.music_play_stinger(W, e, s);
     } else if (m == "crossfadeTo") {
         auto c = audio.music_crossfade_to(W, e, str("song"), str("section"), q, num("bars", -1.0f));
@@ -1987,7 +2077,7 @@ VisualMeasure script_measure(Impl* I, const char* what) {
     VisualMeasure m;
     m.textScale = I->host->text_scale();
     m.textSize = [I, what](const Text& t) {
-        Renderer* r = I->host->renderer();
+        Renderer* r = I->inMatchStep ? nullptr : I->host->renderer();  // a match: the engine's own measurer
         if (r && r->initialized()) return r->measure_text(t);
         if (const TextMeasurer* measurer = I->host->text_measurer()) return measurer->measure_text(t);
         static bool warned = false;
@@ -2968,6 +3058,7 @@ NATIVE(addComp) {
     Json fields = argc > 2 ? I->to_json(argv[2]) : Json::object();
     if (fields.is_null()) fields = Json::object();
     if (!fields.is_object()) return throw_err(ctx, "entity.add(name, fields): fields must be an object");
+    for (const auto& item : fields.items()) note_server_field(*I, e, t->name, item.key());
     auto r = patch_component(W, e, *t, fields);
     if (!r) return throw_err(ctx, r.error().to_string());
     if (t->name == "Script") I->construct_for({e});
@@ -3115,6 +3206,7 @@ NATIVE(fsetn) {
                                           s.str().empty() ? "an empty value" : "'" + s.str() + "'"));
     }
     JS_ToFloat64(ctx, &d, argv[4]);
+    note_server_field(*I, e, t->name, f.name);
     static_cast<float*>(f.ptr(obj))[k] = static_cast<float>(d);
     return JS_UNDEFINED;
 }
@@ -3140,6 +3232,7 @@ NATIVE(fset) {
                                           JS_IsUndefined(v) ? "undefined" : "'" + s.str() + "'"));
     };
     void* p = f.ptr(obj);
+    note_server_field(*I, e, t->name, f.name);
     // EntityInfo.id must go through World::set_id (lookup tables).
     if (t->name == "EntityInfo" && !e.is_null()) {
         if (f.name == "id") {
@@ -3286,6 +3379,8 @@ NATIVE(requestScene) {
     SETUP;
     std::string path = arg_str(ctx, argc, argv, 0);
     const bool reload = path.empty();
+    if (const std::string_view why = client_refusal(*I); !why.empty())
+        return throw_err(ctx, std::string(reload ? "scene.reload: " : "scene.load: ") + std::string(why));
     if (reload) path = W.scene_path();
     if (!fs::exists(path)) {
         std::vector<std::string> scenes = fs::list("scenes", true, ".json");
@@ -3356,7 +3451,7 @@ NATIVE(inAction) {
     std::string a = arg_str(ctx, argc, argv, 1);
     JSValue exc = JS_UNDEFINED;
     if (!check_action(I, ctx, a, exc)) return exc;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     return JS_NewBool(ctx, kind == 0 ? in.action_down(a) : kind == 1 ? in.action_pressed(a) : in.action_released(a));
 }
 
@@ -3365,7 +3460,7 @@ NATIVE(inConsume) {  // (action): the press of the action is handled; later read
     std::string a = arg_str(ctx, argc, argv, 0);
     JSValue exc = JS_UNDEFINED;
     if (!check_action(I, ctx, a, exc)) return exc;
-    I->host->input().consume_action(a);
+    read_input(*I).consume_action(a);
     return JS_UNDEFINED;
 }
 
@@ -3374,7 +3469,7 @@ NATIVE(inAxis) {
     std::string n = arg_str(ctx, argc, argv, 0), p = arg_str(ctx, argc, argv, 1);
     JSValue exc = JS_UNDEFINED;
     if (!check_action(I, ctx, n, exc) || !check_action(I, ctx, p, exc)) return exc;
-    return float_to_js(ctx, I->host->input().axis(n, p));
+    return float_to_js(ctx, read_input(*I).axis(n, p));
 }
 
 NATIVE(inVector) {
@@ -3384,7 +3479,7 @@ NATIVE(inVector) {
     JSValue exc = JS_UNDEFINED;
     for (auto& s : a)
         if (!check_action(I, ctx, s, exc)) return exc;
-    Vec2 v = I->host->input().vector(a[0], a[1], a[2], a[3]);
+    Vec2 v = read_input(*I).vector(a[0], a[1], a[2], a[3]);
     return array_of(ctx, {v.x, v.y});
 }
 
@@ -3407,7 +3502,7 @@ NATIVE(inKey) {
     int kind = static_cast<int>(arg_num(ctx, argc, argv, 0));
     JSValue exc = JS_UNDEFINED;
     bool ok = false;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     if (key_from_name(arg_str(ctx, argc, argv, 1)) ==
         Key::Unknown)  // "Ctrl", "Shift", "Alt", "Super": either side's key
         if (std::uint8_t bit = modifier_from_name(arg_str(ctx, argc, argv, 1)))
@@ -3431,7 +3526,7 @@ MouseButton parse_button(const std::string& s, bool& ok) {
 
 NATIVE(inMouse) {
     SETUP;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     JSValue o = JS_NewObject(ctx);
     Vec2 p = in.mouse_position(), d = in.mouse_delta();
     JS_SetPropertyStr(ctx, o, "position", array_of(ctx, {p.x, p.y}));
@@ -3448,7 +3543,7 @@ NATIVE(inMouseButton) {
     if (!ok)
         return throw_err(ctx, "unknown mouse button '" + arg_str(ctx, argc, argv, 1) +
                                   "'; use \"left\", \"right\" or \"middle\"");
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     return JS_NewBool(ctx, kind == 0 ? in.mouse_down(b) : kind == 1 ? in.mouse_pressed(b) : in.mouse_released(b));
 }
 
@@ -3456,11 +3551,11 @@ NATIVE(inTouches) {
     SETUP;
     JSValue a = JS_NewArray(ctx);
     uint32_t i = 0;
-    for (const Touch& t : I->host->input().touches_in_view()) {
+    for (const Touch& t : read_input(*I).touches_in_view()) {
         JSValue o = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, o, "id", JS_NewFloat64(ctx, static_cast<double>(t.id)));
         JS_SetPropertyStr(ctx, o, "position", array_of(ctx, {t.position.x, t.position.y}));
-        JS_SetPropertyStr(ctx, o, "pressed", JS_NewBool(ctx, I->host->input().touch_pressed(t)));
+        JS_SetPropertyStr(ctx, o, "pressed", JS_NewBool(ctx, read_input(*I).touch_pressed(t)));
         JS_SetPropertyUint32(ctx, a, i++, o);
     }
     return a;
@@ -3471,7 +3566,7 @@ NATIVE(inValue) {
     std::string a = arg_str(ctx, argc, argv, 0);
     JSValue exc = JS_UNDEFINED;
     if (!check_action(I, ctx, a, exc)) return exc;
-    return float_to_js(ctx, I->host->input().action_value(a));
+    return float_to_js(ctx, read_input(*I).action_value(a));
 }
 
 // A gamepad index argument (0..3). Returns false with the error thrown in `exc`.
@@ -3504,7 +3599,7 @@ NATIVE(inPad) {  // (kind 0 connected|1 down|2 pressed|3 released|4 axis (deadzo
     int i = 0;
     JSValue exc = JS_UNDEFINED;
     if (!pad_index(ctx, argc, argv, 1, i, exc)) return exc;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);  // a raw pad is not sent: another player's reads as none
     if (kind == 0) return JS_NewBool(ctx, in.gamepad_connected(i));
     std::string name = arg_str(ctx, argc, argv, 2);
     if (kind >= 4) {
@@ -3580,7 +3675,7 @@ NATIVE(inWheel) {
 // ---- input settings: rebinding, last input, button names, text, cursor, keyboard ------------------------------------
 NATIVE(inText) {
     SETUP;
-    return JS_NewString(ctx, I->host->input().text_utf8().c_str());
+    return JS_NewString(ctx, read_input(*I).text_utf8().c_str());
 }
 
 NATIVE(inComposition) {  // (kind 0 composing: boolean | 1 composition text: string)
@@ -3675,7 +3770,7 @@ NATIVE(inPlayerRead) {  // (kind, player, action...) kind: 0 down, 1 pressed, 2 
     const int count = kind == 5 ? 4 : kind == 4 ? 2 : 1;
     for (int i = 0; i < count; ++i)
         if (!check_player_action(I, ctx, a[i], exc)) return exc;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     switch (kind) {
         case 0: return JS_NewBool(ctx, in.player_action_down(player, a[0]));
         case 1: return JS_NewBool(ctx, in.player_action_pressed(player, a[0]));
@@ -4508,6 +4603,7 @@ JSValue hit_to_js(JSContext* ctx, const std::optional<RaycastHit>& hit) {
 
 NATIVE(raycast2d) {
     SETUP;
+    const PastQuery past(*I);
     Vec2 a{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     Vec2 b{static_cast<float>(arg_num(ctx, argc, argv, 2)), static_cast<float>(arg_num(ctx, argc, argv, 3))};
     RaycastOptions o;
@@ -4518,6 +4614,7 @@ NATIVE(raycast2d) {
 }
 NATIVE(raycast3d) {
     SETUP;
+    const PastQuery past(*I);
     Vec3 o{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2))};
     Vec3 d{static_cast<float>(arg_num(ctx, argc, argv, 3)), static_cast<float>(arg_num(ctx, argc, argv, 4)),
@@ -4537,6 +4634,7 @@ JSValue hits_to_js(JSContext* ctx, const std::vector<RaycastHit>& hits) {
 }
 NATIVE(raycast2dAll) {
     SETUP;
+    const PastQuery past(*I);
     Vec2 a{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     Vec2 b{static_cast<float>(arg_num(ctx, argc, argv, 2)), static_cast<float>(arg_num(ctx, argc, argv, 3))};
     RaycastOptions o;
@@ -4548,6 +4646,7 @@ NATIVE(raycast2dAll) {
 }
 NATIVE(raycast3dAll) {
     SETUP;
+    const PastQuery past(*I);
     Vec3 o{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2))};
     Vec3 d{static_cast<float>(arg_num(ctx, argc, argv, 3)), static_cast<float>(arg_num(ctx, argc, argv, 4)),
@@ -4572,6 +4671,7 @@ bool cast_shape_arg(Impl* I, JSContext* ctx, int argc, JSValueConst* argv, bool 
 }
 NATIVE(shapeCast2d) {  // (shape, fromX, fromY, toX, toY, mask, ignore, ignoreTriggers)
     SETUP;
+    const PastQuery past(*I);
     CastShape shape;
     JSValue exc = JS_UNDEFINED;
     if (!cast_shape_arg(I, ctx, argc, argv, false, shape, exc)) return exc;
@@ -4585,6 +4685,7 @@ NATIVE(shapeCast2d) {  // (shape, fromX, fromY, toX, toY, mask, ignore, ignoreTr
 }
 NATIVE(shapeCast3d) {  // (shape, fromX, fromY, fromZ, toX, toY, toZ, mask, ignore, ignoreTriggers)
     SETUP;
+    const PastQuery past(*I);
     CastShape shape;
     JSValue exc = JS_UNDEFINED;
     if (!cast_shape_arg(I, ctx, argc, argv, true, shape, exc)) return exc;
@@ -4641,12 +4742,12 @@ NATIVE(navFindTilePath) {  // ({ tilemap | grid, from, to, costs?, diagonals?, m
 // ---- reusable tile grids and flow fields (nav.createGrid / nav.flowField in factoria.js) ----------------------------
 // One JS object class holds either a cost grid or a flow field (which keeps its grid alive). The finalizer frees them, so a
 // script never has to release anything.
-struct NavHandle {
-    std::shared_ptr<NavCostGrid> grid;
-    std::shared_ptr<NavFlowField> field;
-};
 void nav_handle_finalizer(JSRuntime*, JSValue val) {
-    delete static_cast<NavHandle*>(JS_GetOpaque(val, g_navHandleClass));
+    auto* h = static_cast<NavHandle*>(JS_GetOpaque(val, g_navHandleClass));
+    if (h && h->registry)
+        h->registry->live.erase(h);  // a snapshot may still hold it
+    else
+        delete h;
 }
 
 NavHandle* nav_handle(JSContext* ctx, JSValueConst v, bool wantField, JSValue* exc) {
@@ -4672,6 +4773,10 @@ JSValue nav_new_handle(JSContext* ctx, NavHandle* h) {
         return obj;
     }
     JS_SetOpaque(obj, h);
+    if (NavRegistry* registry = impl_of(ctx)->navRegistry.get()) {
+        h->registry = registry;
+        registry->live.emplace(h, std::shared_ptr<NavHandle>(h));
+    }
     return obj;
 }
 
@@ -4691,7 +4796,7 @@ NATIVE(navGridNew) {  // (width, height, costs | undefined, originX, originY, ce
         }
         g->assign(costs);
     }
-    return nav_new_handle(ctx, new NavHandle{std::move(g), nullptr});
+    return nav_new_handle(ctx, new NavHandle{std::move(g), nullptr, nullptr});
 }
 NATIVE(navGridSet) {  // (grid, col, row, cost) -> false when the cell is off the map
     SETUP;
@@ -4811,7 +4916,7 @@ NATIVE(navFlowNew) {  // (grid, goals [c0, r0, c1, r1, ...], diagonals) -> flow 
         goals.push_back({static_cast<int>(std::floor(dc)), static_cast<int>(std::floor(dr))});
     }
     auto f = std::make_shared<NavFlowField>(h->grid, std::move(goals), arg_bool(ctx, argc, argv, 2));
-    return nav_new_handle(ctx, new NavHandle{h->grid, std::move(f)});
+    return nav_new_handle(ctx, new NavHandle{h->grid, std::move(f), nullptr});
 }
 NATIVE(navFlowDist) {  // (field, col, row) -> cost to the nearest goal, Infinity when none can be reached
     SETUP;
@@ -4866,6 +4971,7 @@ NATIVE(navBake) {  // (mesh)
 }
 NATIVE(overlapCircle) {
     SETUP;
+    const PastQuery past(*I);
     return entities_array(
         ctx, I->host->physics().overlap_circle2d(
                  W, {static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))},
@@ -4874,6 +4980,7 @@ NATIVE(overlapCircle) {
 }
 NATIVE(overlapBox) {
     SETUP;
+    const PastQuery past(*I);
     Rect r{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2)), static_cast<float>(arg_num(ctx, argc, argv, 3))};
     return entities_array(
@@ -4881,6 +4988,7 @@ NATIVE(overlapBox) {
 }
 NATIVE(overlapSphere) {
     SETUP;
+    const PastQuery past(*I);
     Vec3 c{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2))};
     return entities_array(
@@ -4973,8 +5081,12 @@ NATIVE(cameraAll) {
     return entities_array(ctx, rendering_cameras(W));
 }
 
+// The renderer whose cameras answer the conversions. None in a step of a match: the renderer's are those of the last
+// picture this machine drew, at its window's size, and every machine must get the same answer.
+Renderer* view_renderer(Impl* I) { return I->inMatchStep ? nullptr : I->host->renderer(); }
+
 Vec2 design_size(Impl* I) {
-    if (Renderer* r = I->host->renderer(); r && r->initialized())
+    if (Renderer* r = view_renderer(I); r && r->initialized())
         return {static_cast<float>(r->target_width()), static_cast<float>(r->target_height())};
     return I->host->design_size();
 }
@@ -4997,7 +5109,7 @@ NATIVE(worldToScreen) {
     Vec3 p{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2))};
     const Entity camera = arg_camera(ctx, argc, argv, 3);
-    if (Renderer* r = I->host->renderer(); r && r->initialized()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized()) {
         Vec2 s = r->world_to_screen(p, camera);
         return array_of(ctx, {s.x, s.y});
     }
@@ -5016,7 +5128,7 @@ NATIVE(screenToWorld) {
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     float depth = static_cast<float>(arg_num(ctx, argc, argv, 2));
     const Entity camera = arg_camera(ctx, argc, argv, 3);
-    if (Renderer* r = I->host->renderer(); r && r->initialized()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized()) {
         Vec3 w = r->screen_to_world(sp, depth, camera);
         return array_of(ctx, {w.x, w.y, w.z});
     }
@@ -5034,7 +5146,7 @@ NATIVE(screenRay) {
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     const Entity camera = arg_camera(ctx, argc, argv, 2);
     Vec3 o, d;
-    if (Renderer* r = I->host->renderer(); r && r->initialized()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized()) {
         r->screen_ray(sp, o, d, camera);
     } else if (const CameraSet* cs = I->host->camera_set(); cs && !cs->all().empty()) {
         cs->screen_ray(sp, o, d, camera);
@@ -5049,7 +5161,7 @@ NATIVE(screenRay) {
 NATIVE(cameraAt) {
     SETUP;
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
-    if (Renderer* r = I->host->renderer(); r && r->initialized() && !r->cameras().empty()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized() && !r->cameras().empty()) {
         const Entity e = r->camera_at(sp);  // null over a bar of the low-resolution picture (hud "native")
         return ent_val(ctx, !e.is_null() && W.alive(e) ? e : kNullEntity);
     } else if (const CameraSet* cs = I->host->camera_set(); cs && !cs->cameras().empty()) {
@@ -5152,7 +5264,9 @@ NATIVE(platform) { return JS_NewString(ctx, FA_PLATFORM_NAME); }
 // tests and the editor give the defaults (or what game.setAccessibility set), so that output never depends on the machine.
 NATIVE(accessibility) {
     SETUP;
-    const AccessibilitySettings s = I->host->window() ? system_accessibility() : I->testAccessibility;
+    // In a step of a match the system's settings are not read: every machine must compute the same.
+    const AccessibilitySettings s =
+        I->host->window() && !I->inMatchStep ? system_accessibility() : I->testAccessibility;
     JSValue a = JS_NewArray(ctx);
     JS_SetPropertyUint32(ctx, a, 0, JS_NewFloat64(ctx, s.textScale));
     JS_SetPropertyUint32(ctx, a, 1, JS_NewBool(ctx, s.reduceMotion));
@@ -5164,7 +5278,8 @@ NATIVE(accessibility) {
 // The device the game runs on: the host's values (fixed ones headless) with what game.setDevice set in a test on top.
 NATIVE(deviceInfo) {
     SETUP;
-    Json d = I->host->device_info();
+    // In a step of a match: the fixed values of a headless run, the same on every machine.
+    Json d = I->inMatchStep ? I->host->ScriptHost::device_info() : I->host->device_info();
     for (auto it = I->testDevice.begin(); it != I->testDevice.end(); ++it) d[it.key()] = it.value();
     return I->from_json(d);
 }
@@ -5944,6 +6059,10 @@ NATIVE(platformStart) {  // (method, args) -> {id, answer?} | {mistake: {message
                           I->from_json(Json::object({{"message", "this run has no platform services"}, {"hint", ""}})));
         return o;
     }
+    if (I->outsideMuted) {  // no request has the id 0: the promise is never settled
+        JS_SetPropertyStr(ctx, o, "id", JS_NewInt32(ctx, 0));
+        return o;
+    }
     auto started = services->start(method, args);
     if (!started.ok()) {
         JS_SetPropertyStr(
@@ -5964,6 +6083,61 @@ NATIVE(platformInfo) {  // {backend, services, player: {id, name, signedIn}, pen
                                       {"services", Json::array()},
                                       {"player", Json::object({{"id", ""}, {"name", ""}, {"signedIn", false}})},
                                       {"pending", 0}}));
+}
+
+// ---- multiplayer (fa/runtime/replication.h; the `net` object of the prelude) ------------------------------------------
+NATIVE(netRole) {  // 0 off, 1 server, 2 client
+    SETUP;
+    return JS_NewInt32(ctx, static_cast<int>(I->host->net_role()));
+}
+
+NATIVE(inMatchStep) {
+    SETUP;
+    return JS_NewBool(ctx, I->inMatchStep);
+}
+
+NATIVE(netStatus) {
+    SETUP;
+    return I->from_json(I->host->net_status());
+}
+
+NATIVE(netOwns) {
+    SETUP;
+    return JS_NewBool(ctx, I->host->net_owns(ent_from(ctx, argc > 0 ? argv[0] : JS_NULL)));
+}
+
+NATIVE(netOwner) {  // the peer an entity belongs to, 0 for the server and for what is not Networked
+    SETUP;
+    const Entity e = ent_from(ctx, argc > 0 ? argv[0] : JS_NULL);
+    const World& w = I->host->world();
+    const Networked* n = w.alive(e) ? w.get<Networked>(e) : nullptr;
+    return JS_NewInt32(ctx, n ? n->owner : 0);
+}
+
+NATIVE(netRequest) {  // (op, args, entity) -> {ok} | {mistake: {message, hint}}
+    SETUP;
+    const std::string op = arg_str(ctx, argc, argv, 0);
+    Json args = argc > 1 ? I->to_json(argv[1]) : Json::object();
+    if (args.is_null()) args = Json::object();
+    const Entity e = ent_from(ctx, argc > 2 ? argv[2] : JS_NULL);
+    JSValue o = JS_NewObject(ctx);
+    const auto mistake = [&](const std::string& message, const std::string& hint) {
+        JS_SetPropertyStr(ctx, o, "mistake", I->from_json(Json::object({{"message", message}, {"hint", hint}})));
+    };
+    // Opening a connection, and what reaches other machines: nothing of an untrusted project's tools. A test session
+    // ("test") connects engines of this process only.
+    if (op != "info" && op != "test") {
+        if (auto refused = I->untrusted_refusal("net." + op, true)) {
+            mistake(refused->first, refused->second);
+            return o;
+        }
+    }
+    auto done = I->host->net_request(op, args, e);
+    if (done.ok())
+        JS_SetPropertyStr(ctx, o, "ok", I->from_json(done.value()));
+    else
+        mistake(done.error().message, done.error().hint);
+    return o;
 }
 
 // ---- WebSocket (fa/platform/websocket.h; the `websocket` object of the prelude) ---------------------------------------
@@ -6119,6 +6293,9 @@ NATIVE(wsBuffered) {  // (id) -> bytes accepted by send and not yet handed to th
 NATIVE(wsRelease) {  // (id): drops the connection at once (no event follows); 0 or no argument: every connection
     SETUP;
     const int id = static_cast<int>(arg_num(ctx, argc, argv, 0, 0));
+    if (I->inbox.active())
+        for (const auto& [open, entry] : I->websockets)
+            if (id <= 0 || open == id) I->releasedSockets.insert(open);
     if (id <= 0) {
         I->websockets.clear();
         if (arg_bool(ctx, argc, argv, 1))  // a new test file: the scripted servers of the memory client go too
@@ -6256,10 +6433,12 @@ NATIVE(i18nInfo) {  // {enabled, language, defaultLanguage, languages, names, sy
             j["names"][code] = L->name(code);
         }
         // The player's languages only in a game with its own window: headless runs and tests must not depend on the machine.
-        if (I->host->window())
+        // None in a step of a match either: every machine must get the same answer.
+        if (!I->inMatchStep && I->host->window()) {
             for (const std::string& tag : system_languages()) j["systemLanguages"].push_back(tag);
-        else if (I->inTestRun)  // game.setSystemLanguages in a test
+        } else if (!I->inMatchStep && I->inTestRun) {  // game.setSystemLanguages in a test
             for (const std::string& tag : I->testSystemLanguages) j["systemLanguages"].push_back(tag);
+        }
     }
     return I->from_json(j);
 }
@@ -6507,6 +6686,8 @@ NATIVE(preloadStart) {
     } else {
         paths.push_back(arg_str(ctx, argc, argv, 1));
     }
+    if (const std::string_view why = client_refusal(*I); kind == 2 && !why.empty())
+        return throw_err(ctx, "scene.load: " + std::string(why));
     std::optional<Json> props;
     if (kind == 2 && argc > 2 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2])) props = I->to_json(argv[2]);
     Result<int> r = I->host->background_load_start(kind, paths, props ? &*props : nullptr);
@@ -6515,6 +6696,10 @@ NATIVE(preloadStart) {
         JS_SetPropertyStr(ctx, o, "mistake",
                           I->from_json(Json::object({{"message", r.error().message}, {"hint", r.error().hint}})));
         return o;
+    }
+    if (kind == 2) {
+        ++I->sceneLoadsStarted;
+        I->readingSceneLoads.insert(r.value());
     }
     JS_SetPropertyStr(ctx, o, "id", JS_NewInt32(ctx, r.value()));
     return o;
@@ -6529,7 +6714,9 @@ NATIVE(
 
 NATIVE(preloadRelease) {  // (id): stops a background load, or gives a finished one's files back
     SETUP;
-    I->host->background_load_cancel(static_cast<int>(arg_num(ctx, argc, argv, 0, 0)));
+    const int id = static_cast<int>(arg_num(ctx, argc, argv, 0, 0));
+    I->host->background_load_cancel(id);
+    I->readingSceneLoads.erase(id);
     return JS_UNDEFINED;
 }
 
@@ -6979,6 +7166,12 @@ const Reg kRegs[] = {
     R(appState, 0),
     R(testAppEvent, 1),
     R(testAppReset, 0),
+    R(netRole, 0),
+    R(netStatus, 0),
+    R(inMatchStep, 0),
+    R(netOwns, 1),
+    R(netOwner, 1),
+    R(netRequest, 3),
     R(preloadStart, 3),
     R(preloadRelease, 1),
     R(generateActive, 1),
@@ -7030,6 +7223,212 @@ JSValue n_feature_unavailable(JSContext* ctx, JSValueConst, int, JSValueConst*, 
 
 }  // namespace
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Natives that reach outside the simulation, while snapshots record (script_inbox.h): a replay that makes the same call at
+// the same fixed step is told what the first one was told, and nothing is sent, written or started a second time.
+// ---------------------------------------------------------------------------------------------------------------------
+namespace {
+
+constexpr std::string_view kRecorded[] = {"callCommand",  // (only the commands that leave the game, leaves_game())
+                                          "netRequest",
+                                          "platformStart",
+                                          "platformInfo",
+                                          "pluginCall",
+                                          "playableEnd",
+                                          "playableInstall",
+                                          "wsInfo",
+                                          "wsOpen",
+                                          "wsSend",
+                                          "wsClose",
+                                          "wsBuffered",
+                                          "preloadStart",
+                                          "storageGet",
+                                          "storageIsEncrypted",
+                                          "storageSize",
+                                          "storageKeys",
+                                          "storageCorrupt",
+                                          "storageProblems",
+                                          "storageFileText",
+                                          "storagePeekCloud",
+                                          "storageSet",
+                                          "storageSetAsync",
+                                          "storageRemove",
+                                          "storageClear",
+                                          "storageRestore",
+                                          "storageResetProtection",
+                                          "clipboardSupported",
+                                          "clipboardGet",
+                                          "clipboardSet",
+                                          "today",
+                                          "nowMs"};
+
+// Performed every time, and the answer of a step played again is the first one: what a script saw of the audio, which
+// does not go back in time with the game.
+constexpr std::string_view kObserved[] = {"audioPlay", "audioSetVoiceVolume", "audioActiveVoices", "audioTakeEnded"};
+
+// The commands a script may call that write files, or that answer through the platform, besides platform.* and those
+// that need more than reading and changing the game.
+constexpr std::string_view kWritingCommands[] = {"anim.filmstrip",
+                                                 "anim3d.preview",
+                                                 "assets.contact_sheet",
+                                                 "assets.preview_in_scene",
+                                                 "assets.preview_sheet",
+                                                 "assets.spectrogram",
+                                                 "audio.render",
+                                                 "game.screenshot",
+                                                 "game.screenshot_diff",
+                                                 "model.bake_maps",
+                                                 "model.compare_reference",
+                                                 "model.preview",
+                                                 "play.auto",
+                                                 "skin3d.preview",
+                                                 "vfx.filmstrip"};
+
+// Whether a command does something outside the game, which playing a step again must not repeat. The others change the
+// game itself: they are part of the step.
+bool leaves_game(ScriptSystem::Impl& I, std::string_view command) {
+    const CommandInfo* info = I.host->commands().info(command);
+    if (!info) return false;  // refused alike both times
+    return !capability_sets::changes_state().has_all(info->capabilities) || command.starts_with("platform.") ||
+           std::ranges::find(kWritingCommands, command) != std::end(kWritingCommands);
+}
+
+std::string stringify(JSContext* ctx, JSValueConst value) {
+    std::string out;
+    JSValue text = JS_JSONStringify(ctx, value, JS_UNDEFINED, JS_UNDEFINED);
+    if (JS_IsException(text)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else if (!JS_IsUndefined(text)) {
+        size_t len = 0;
+        if (const char* s = JS_ToCStringLen(ctx, &len, text)) {
+            out.assign(s, len);
+            JS_FreeCString(ctx, s);
+        }
+    }
+    JS_FreeValue(ctx, text);
+    return out;
+}
+
+// FNV-1a over the native's row and its arguments.
+std::uint64_t call_key(ScriptSystem::Impl& I, int row, int argc, JSValueConst* argv) {
+    std::uint64_t h = 14695981039346656037ull;
+    auto mix = [&h](const void* data, std::size_t size) {
+        const auto* p = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 1099511628211ull;
+    };
+    mix(&row, sizeof(row));
+    std::string bytes;
+    for (int i = 0; i < argc; ++i) {
+        char tag = 'j';
+        if (JS_IsString(argv[i])) {
+            tag = 's';
+            size_t len = 0;
+            const char* s = JS_ToCStringLen(I.ctx, &len, argv[i]);
+            bytes.assign(s ? s : "", s ? len : 0);
+            if (s) JS_FreeCString(I.ctx, s);
+        } else if (JS_IsObject(argv[i]) && js_bytes(I.ctx, argv[i], bytes)) {
+            tag = 'b';
+        } else if (JS_IsUndefined(argv[i])) {
+            tag = 'u';
+            bytes.clear();
+        } else {
+            bytes = I.to_json(argv[i]).dump(-1, ' ', false, Json::error_handler_t::replace);
+        }
+        const std::uint64_t size = bytes.size();
+        mix(&tag, 1);
+        mix(&size, sizeof(size));
+        mix(bytes.data(), bytes.size());
+    }
+    return h;
+}
+
+// What the delivery that answers this call will carry, 0 when nothing does.
+std::uint64_t request_of(JSContext* ctx, std::string_view name, JSValueConst result) {
+    auto number = [ctx](JSValueConst v) -> std::uint64_t {
+        double d = 0;
+        if (!JS_IsNumber(v) || JS_ToFloat64(ctx, &d, v) < 0 || !(d > 0 && d < 1e15)) return 0;
+        return static_cast<std::uint64_t>(d);
+    };
+    InboxKind kind = InboxKind::Platform;
+    std::uint64_t id = 0;
+    if (name == "storageSetAsync") {
+        kind = InboxKind::StorageDone;
+        id = number(result);
+    } else if (name == "platformStart" || name == "preloadStart" || name == "wsOpen") {
+        kind = name == "platformStart"  ? InboxKind::Platform
+               : name == "preloadStart" ? InboxKind::Preload
+                                        : InboxKind::WebSocket;
+        JSValue v = JS_GetPropertyStr(ctx, result, "id");
+        id = number(v);
+        JS_FreeValue(ctx, v);
+    }
+    return id ? inbox_request(kind, id) : 0;
+}
+
+JSValue n_recorded(JSContext* ctx, JSValueConst thisv, int argc, JSValueConst* argv, int row) {
+    ScriptSystem::Impl& I = *impl_of(ctx);
+    const Reg& reg = kRegs[row];
+    if (!I.inbox.active()) return reg.fn(ctx, thisv, argc, argv);
+    if (std::string_view(reg.name) == "callCommand" && !leaves_game(I, arg_str(ctx, argc, argv, 0)))
+        return reg.fn(ctx, thisv, argc, argv);
+    const std::uint64_t key = call_key(I, row, argc, argv);
+    if (const std::string* told = I.inbox.replayed_call(key)) {
+        if (told->empty()) return JS_UNDEFINED;
+        JSValue result = JS_ParseJSON(ctx, told->c_str(), told->size(), "<recorded>");
+        // A connection the restore set aside is this one again.
+        if (std::string_view(reg.name) == "wsOpen" && !JS_IsException(result))
+            if (const std::uint64_t request = request_of(ctx, "wsOpen", result))
+                if (auto node = I.futureSockets.extract(static_cast<int>(request & 0xffffffffu)); !node.empty())
+                    I.websockets.insert(std::move(node));
+        return result;
+    }
+    JSValue result = reg.fn(ctx, thisv, argc, argv);
+    if (JS_IsException(result)) return result;  // a mistake in the arguments: the replay makes it again
+    I.inbox.record_call(key, stringify(ctx, result), request_of(ctx, reg.name, result));
+    return result;
+}
+
+// The script holds on to what it was told the first time: the audio is made to answer to it.
+void follow_first_answer(ScriptSystem::Impl& I, std::string_view name, JSValueConst now, JSValueConst first) {
+    Audio& audio = I.host->audio();
+    const Json a = I.to_json(now), b = I.to_json(first);
+    if (name == "audioPlay" && a.is_number() && b.is_number()) {
+        const auto is = a.get<VoiceId>(), was = b.get<VoiceId>();
+        if (was == 0 && is != 0)
+            audio.stop(is);  // the first time it did not play
+        else
+            audio.alias_voice(was, is);
+    } else if (name == "audioTakeEnded" && a.is_array() && b.is_array()) {
+        for (const Json& id : a)  // ended sooner this time: told when the first time told it
+            if (std::find(b.begin(), b.end(), id) == b.end()) audio.requeue_ended(id.get<VoiceId>());
+    }
+}
+
+JSValue n_observed(JSContext* ctx, JSValueConst thisv, int argc, JSValueConst* argv, int row) {
+    ScriptSystem::Impl& I = *impl_of(ctx);
+    const Reg& reg = kRegs[row];
+    if (!I.inbox.active()) return reg.fn(ctx, thisv, argc, argv);
+    const std::uint64_t key = call_key(I, row, argc, argv);
+    JSValue result = reg.fn(ctx, thisv, argc, argv);
+    if (JS_IsException(result)) return result;
+    if (!I.host->audio().replaying()) {
+        I.inbox.observe(key, stringify(ctx, result));
+        return result;
+    }
+    const std::string* told = I.inbox.observed(key);
+    if (!told || told->empty()) return result;
+    JSValue first = JS_ParseJSON(ctx, told->c_str(), told->size(), "<recorded>");
+    if (JS_IsException(first)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return result;
+    }
+    follow_first_answer(I, reg.name, result, first);
+    JS_FreeValue(ctx, result);
+    return first;
+}
+
+}  // namespace
+
 std::span<const ScriptNativeFeature> script_native_features() { return kFeatureNatives; }
 
 void Impl::install_natives(JSValue N) {
@@ -7040,7 +7439,15 @@ void Impl::install_natives(JSValue N) {
         def.finalizer = nav_handle_finalizer;
         JS_NewClass(jsRuntime, g_navHandleClass, &def);
     }
-    for (const Reg& r : kRegs) JS_SetPropertyStr(ctx, N, r.name, JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+    for (int row = 0; row < static_cast<int>(std::size(kRegs)); ++row) {
+        const Reg& r = kRegs[row];
+        const bool recorded = arena && std::ranges::find(kRecorded, std::string_view(r.name)) != std::end(kRecorded);
+        const bool observed = arena && std::ranges::find(kObserved, std::string_view(r.name)) != std::end(kObserved);
+        JSValue fn = recorded   ? JS_NewCFunctionMagic(ctx, n_recorded, r.name, r.argc, JS_CFUNC_generic_magic, row)
+                     : observed ? JS_NewCFunctionMagic(ctx, n_observed, r.name, r.argc, JS_CFUNC_generic_magic, row)
+                                : JS_NewCFunction(ctx, r.fn, r.name, r.argc);
+        JS_SetPropertyStr(ctx, N, r.name, fn);
+    }
     // The natives of a feature: the real ones when the profile has it, else one stub per name that throws the teaching error.
     if (feature_on(player_features(), Feature::Physics3D))
         for (const Reg& r : kPhysics3dRegs)

@@ -26,7 +26,10 @@
 #include "fa/scene/serialize.h"
 #include "fa/script/script.h"
 #include "fa/services/platform.h"
+#include "script_arena.h"
+#include "script_inbox.h"
 #include "script_clock.h"
+#include "script_nav.h"
 #include "script_storage.h"
 
 namespace fa {
@@ -96,6 +99,7 @@ struct Behaviour {
     bool faulted = false;  // timed out; skipped until reloaded
     bool ending = false;   // destroy_behaviour is running: its onDisable / onDestroy get no behaviour context
     bool dead = false;
+    std::uint8_t runsOn = 0;  // `static runsOn`: 0 everywhere, 1 server, 2 owner
 };
 
 // The sentence that says how a person trusts the project (script_tools.cpp).
@@ -117,11 +121,25 @@ struct ScriptSystem::Impl {
     std::shared_ptr<ScriptDebugger> debugger;  // debug mode (set_debugger); null for a normal run
     bool exportedPlayer =
         false;  // set_exported_player: no read checks on the API objects; errors may blame an old player
-    std::set<std::string> caseWarned;  // component names already warned about for a wrong case (find_type)
+    std::set<std::string> caseWarned;      // component names already warned about for a wrong case (find_type)
+    std::set<std::string> netWriteWarned;  // "Component.field" a client's script wrote over the server's value
+    bool netLive = false;                  // the network session delivers what arrived in the steps being replayed
+    bool outsideMuted = false;             // set_outside_muted: nothing is asked of the platform
+    bool inMatchStep = false;  // a step of a match or of net.sync_test: nothing of this machine alone is read
     std::map<std::string, const TypeInfo*>
         caseFixed;  // the same names -> the component they mean, so a repeat skips the search
     JSRuntime* rt = nullptr;
     JSContext* ctx = nullptr;
+    // Snapshots (fa/script/snapshot.h): the heap in an arena of ours, so that it can be copied. Desktop: always; the web
+    // and phones: when asked for before init (set_snapshots). The arena and the nav handles are declared before the JsVal
+    // members, so those are destroyed first.
+    bool snapshotsWanted = false;
+    bool clockFixed = false;  // runtime.scriptClock "fixed": timers and tweens advance in the fixed step
+    std::unique_ptr<ScriptArena> arena;
+    ScriptInbox inbox;  // what arrived from outside, to hand it over again after a restore
+    std::set<std::uint64_t> orphansLogged;
+    std::unique_ptr<NavRegistry> navRegistry;  // only with the arena
+    std::uint64_t runtimeSerial = 0;           // tells the images of one runtime from another's
     int observerId = -1;
     bool initialized = false;
 
@@ -145,9 +163,28 @@ struct ScriptSystem::Impl {
     };
     std::map<int, WebSocketEntry> websockets;
     int nextWebSocketId = 1;  // never reused, so an event can never be given to another connection
+    // Connections opened after a restored capture, set aside until the replay opens them again (fa/script/snapshot.h).
+    std::map<int, WebSocketEntry> futureSockets;
+    // Connections dropped without an event since the first capture (a scene change): the scripts of an older image still
+    // hold them, so that image is refused.
+    std::set<int> releasedSockets;
+    // scene.load with { async: true }: the engine switches the scene when the files are read, which a replay does not
+    // repeat. No image is taken while one is reading, and none survives the start of one.
+    std::set<int> readingSceneLoads;
+    std::uint64_t sceneLoadsStarted = 0;
     static constexpr std::size_t kMaxWebSockets = 32;  // open at once; a game talks to a few servers
     // Gives the script the events that arrived since the last frame: at most 256 events and 8 MB per frame, the rest next frame.
     void deliver_websockets();
+    // Everything that arrives from outside goes through here: handed to the scripts at once, and recorded when snapshots
+    // are in use (script_inbox.h).
+    void deliver(InboxDelivery what);
+    void drain_inbox();                         // hands over what is due after a restore
+    void hand_over(const InboxDelivery& what);  // calls the prelude's hook for it
+    void hand_over_sockets(const std::vector<std::pair<int, WebSocketEvent>>& events);
+    void call_hook(const char* label, const char* hook, std::initializer_list<JSValue> args);  // and runs the jobs
+    bool orphaned(InboxKind kind, std::uint64_t id);  // the answer of a request the restored game has not made
+    Json without_orphans(InboxKind kind, const Json& list);
+    void begin_inbox_step();                 // a fixed step starts
     std::vector<ScriptPlugin> plugins;       // set_plugins: the `plugins` object of scripts
     std::function<bool()> projectTrustedFn;  // set_project_trusted; empty = not trusted
     // The host's answer, kept until the next reload_tools / run_tests / refresh_modules / project_trust_changed (they reset it and
@@ -202,6 +239,7 @@ struct ScriptSystem::Impl {
     std::vector<ScriptSystem::AutoplayPhase> autoplayPhases;
     static constexpr std::size_t kMaxAutoplayPhases = 200;  // marks kept between two calls of autoplay_take_phases
     std::set<std::string> loggedKeys;
+    std::string errorLabel;  // set_error_label
     // The ERROR records a test run collects itself (run_tests' sink), so a chatty test cannot push an earlier error out of the log ring
     // before testRun reads it. Null outside run_tests.
     struct TestErrors {
@@ -217,6 +255,7 @@ struct ScriptSystem::Impl {
         JSValue promise, reason;
     };  // rejected with no handler yet (owned); reported when the job queue drains
     std::vector<Rejection> pendingRejections;
+    int promiseJob = 0;  // > 0 while a promise job runs: what an `await` left for later
     void flush_rejections();
 
     // ---- watchdog cuts (ScriptSystem::watchdog_cuts): every consumer of `timedOut` that is not a debugger terminate calls
@@ -508,6 +547,8 @@ struct ScriptSystem::Impl {
     // The stack of the exception the watchdog raised (where the script was when it was stopped), or "".
     std::string cut_stack(JSValueConst exc);
     // The heap holds 90% of runtime.scriptMemoryMB or more (an uncaught null then means QuickJS ran out of memory).
+    void pause_for_suspend();  // the app is in the background: time.scale 0 unless the project says not to
+    void end_suspend_pause();  // back: undoes the pause the suspend made, if nothing else changed time.scale
     bool heap_near_cap() const;
     void record_error(ScriptError e, const std::string& where);
     void report_pending_exception(const std::string& entityId, const std::string& where);
@@ -573,7 +614,10 @@ struct ScriptSystem::Impl {
     // Constructs the behaviour (props applied) but does NOT run onStart; sync()/start_behaviour() do that.
     void create_behaviour(Entity e, const std::string& path, const Json& props);
     void start_behaviour(Behaviour& b);
+    std::map<std::uint64_t, Json> restoreAfterStart;  // entity bits: ScriptSystem::restore_after_start
+    void restore_fields(Behaviour& b, const Json& fields);
     bool is_active(const Behaviour& b);
+    bool runs_here(const Behaviour& b) const;  // `static runsOn` against this machine's part in a session
     bool update_activation(Behaviour& b);
     // Constructs behaviours for Script components of these entities that have none yet (spawn, scene load).
     void construct_for(const std::vector<Entity>& entities);

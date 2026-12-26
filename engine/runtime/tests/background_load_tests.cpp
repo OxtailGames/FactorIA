@@ -5,11 +5,13 @@
 // No sleeps and no wall-clock asserts: every wait is a frame loop with a generous cap.
 #include <doctest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fa/runtime/internal/background_loader.h"
@@ -332,6 +334,11 @@ TEST_CASE("background load: cancel in the middle, a newer scene.load wins, and t
         e.step(20);
         CHECK(e.world().scene_path() == "scenes/menu.scene.json");
         CHECK(call(e, "load.status", Json::object({{"id", id}}))["state"] == "cancelled");
+        // The file the IO thread was reading goes when that read ends, which on a loaded machine takes longer.
+        for (int i = 0; i < 2000 && fs::warm_bytes() != 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            e.step(1);
+        }
         CHECK(fs::warm_bytes() == 0);
         // A script's load: cancel() rejects its promise and the scene stays.
         eval(e, "globalThis.h = scene.load('scenes/level.scene.json', {n: 1}, {async: true});"

@@ -78,8 +78,10 @@ std::string join(std::span<const std::string> parts, std::string_view sep) {
     return r;
 }
 
-bool is_valid_utf8(std::string_view s) {
-    std::size_t i = 0;
+namespace {
+
+// The offset of the first byte of `s`, from `i` on, that is not well-formed UTF-8, or its size.
+std::size_t first_bad_utf8(std::string_view s, std::size_t i) {
     while (i < s.size()) {
         const unsigned char c = static_cast<unsigned char>(s[i]);
         std::size_t extra;
@@ -98,18 +100,27 @@ bool is_valid_utf8(std::string_view s) {
             extra = 3;
             cp = c & 0x07;
         } else
-            return false;  // a continuation byte alone, an overlong lead (C0, C1) or a lead beyond U+10FFFF
-        if (i + extra >= s.size()) return false;  // cut short
+            return i;  // a continuation byte alone, an overlong lead (C0, C1) or a lead beyond U+10FFFF
+        if (i + extra >= s.size()) return i;  // cut short
         for (std::size_t k = 1; k <= extra; ++k) {
             const unsigned char cc = static_cast<unsigned char>(s[i + k]);
-            if ((cc & 0xC0) != 0x80) return false;
+            if ((cc & 0xC0) != 0x80) return i;
             cp = (cp << 6) | (cc & 0x3F);
         }
-        if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000)) return false;  // overlong
-        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;             // beyond Unicode, a surrogate
+        if ((extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000)) return i;  // overlong
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return i;             // beyond Unicode, a surrogate
         i += extra + 1;
     }
-    return true;
+    return s.size();
+}
+
+}  // namespace
+
+bool is_valid_utf8(std::string_view s) { return first_bad_utf8(s, 0) == s.size(); }
+
+std::string valid_utf8(std::string s) {
+    for (std::size_t i = first_bad_utf8(s, 0); i < s.size(); i = first_bad_utf8(s, i + 1)) s[i] = '?';
+    return s;
 }
 
 std::string replace_all(std::string s, std::string_view from, std::string_view to) {

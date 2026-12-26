@@ -26,6 +26,7 @@
 #include "fa/scene/material_layers.h"
 #include "fa/scene/mesh_geometry.h"
 #include "fa/scene/mesh_surface.h"
+#include "fa/scene/snapshot_access.h"
 
 namespace fa {
 
@@ -215,6 +216,7 @@ public:
     std::vector<std::string> ids() const;
     std::size_t size() const { return entries_.size(); }
     void clear() {  // keeps the id counter
+        for (const auto& [id, e] : entries_) highest_ = e->version > highest_ ? e->version : highest_;
         entries_.clear();
         totalVertices_ = totalIndices_ = 0;
     }
@@ -235,6 +237,8 @@ public:
     std::shared_ptr<const MeshSurface> surface(const std::string& id);
 
 private:
+    template <class>
+    friend struct snap::Access;
     // The error when `vertices` and `indices` (a mesh being made, or what an update leaves) would take the scene past the budget; nothing
     // when they fit. `replacedVertices` and `replacedIndices` are what the mesh being updated holds now.
     std::optional<Error> over_budget(std::size_t vertices, std::size_t indices, std::size_t replacedVertices,
@@ -245,6 +249,9 @@ private:
     std::uint64_t next_ = 1;
     std::uint64_t nextHidden_ = 1ull << 40;
     std::uint64_t serial_ = 0;
+    // A World snapshot restore rewrites entries and rewinds next_: no version is handed out twice for one id.
+    std::uint64_t versionFloor_ = 0;  // a new entry starts above it
+    std::uint64_t highest_ = 0;       // the highest version of an entry that is gone
 };
 
 // The geometry of any MeshRenderer.mesh value for picking and colliders: a procedural id through `store`, else

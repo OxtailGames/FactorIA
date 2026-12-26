@@ -15,6 +15,43 @@ void* ComponentPool::slot_ptr(std::uint32_t slot) const {
     return pages_[slot / kPageSize].get() + (slot % kPageSize) * stride;
 }
 
+void ComponentPool::add_page() {
+    std::size_t bytes = align_up(type_->size, type_->align) * kPageSize;
+    std::align_val_t align{type_->align};
+    auto* mem = static_cast<std::byte*>(::operator new(bytes, align));
+    pages_.emplace_back(mem, PageDeleter{align});
+}
+
+void ComponentPool::owners_by_slot(std::vector<Entity>& out) const {
+    out.assign(nextSlot_, kNullEntity);
+    for (const OrderEntry& entry : order_)
+        if (!entry.entity.is_null()) out[entry.slot] = entry.entity;
+}
+
+void ComponentPool::mirror(const ComponentPool& src, Copy copy, void* ctx) {
+    owners_by_slot(mineBySlot_);
+    src.owners_by_slot(theirsBySlot_);
+    for (std::size_t slot = 0; slot < mineBySlot_.size(); ++slot) {
+        if (mineBySlot_[slot].is_null()) continue;
+        if (slot < theirsBySlot_.size() && theirsBySlot_[slot] == mineBySlot_[slot]) continue;
+        type_->destruct(slot_ptr(std::uint32_t(slot)));
+    }
+    while (std::size_t(src.nextSlot_) > pages_.size() * kPageSize) add_page();
+    for (const OrderEntry& entry : src.order_) {
+        if (entry.entity.is_null()) continue;
+        void* dst = slot_ptr(entry.slot);
+        if (entry.slot >= mineBySlot_.size() || mineBySlot_[entry.slot] != entry.entity) type_->construct(dst);
+        copy(ctx, entry.entity, dst, src.slot_ptr(entry.slot));
+    }
+    order_ = src.order_;
+    freeSlots_ = src.freeSlots_;
+    nextSlot_ = src.nextSlot_;
+    posByEntity_ = src.posByEntity_;
+    count_ = src.count_;
+    tombstones_ = src.tombstones_;
+    ++generation_;
+}
+
 void* ComponentPool::add(Entity e) {
     if (void* existing = get(e)) return existing;
     std::uint32_t slot;
@@ -23,12 +60,7 @@ void* ComponentPool::add(Entity e) {
         freeSlots_.pop_back();
     } else {
         slot = nextSlot_++;
-        if (slot / kPageSize >= pages_.size()) {
-            std::size_t bytes = align_up(type_->size, type_->align) * kPageSize;
-            std::align_val_t align{type_->align};
-            auto* mem = static_cast<std::byte*>(::operator new(bytes, align));
-            pages_.emplace_back(mem, PageDeleter{align});
-        }
+        if (slot / kPageSize >= pages_.size()) add_page();
     }
     void* ptr = slot_ptr(slot);
     type_->construct(ptr);

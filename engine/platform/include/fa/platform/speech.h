@@ -63,6 +63,9 @@ public:
     bool has_system_backend() const { return backend_ != nullptr || factory_ != nullptr; }
     void stop();
     void update();
+    // While on, steps already run are played again (fa/runtime/snapshot.h): their lines were recorded and said the
+    // first time, so speak() answers the same without doing either and stop() leaves what is being said alone.
+    void set_replaying(bool on) { replaying_ = on; }
 
     // The recorded lines, oldest first (capped at the last kMaxRecorded).
     const std::vector<SpokenLine>& spoken() const { return spoken_; }
@@ -75,6 +78,7 @@ private:
     std::function<std::unique_ptr<SpeechBackend>()> factory_;
     std::vector<SpokenLine> spoken_;
     bool warned_ = false;
+    bool replaying_ = false;
 };
 
 }  // namespace fa

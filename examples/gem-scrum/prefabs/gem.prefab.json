@@ -1,0 +1,12 @@
+{
+  "format": "factoria.prefab/1",
+  "entity": {
+    "name": "Gem",
+    "tags": ["gem"],
+    "components": {
+      "Transform": { "rotation": [0, 0, 45] },
+      "Sprite": { "size": [12, 12], "color": [0.55, 1.0, 0.95, 1], "layer": 5 },
+      "Networked": { "relevance": "always" }
+    }
+  }
+}

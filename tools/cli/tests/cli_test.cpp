@@ -666,6 +666,40 @@ TEST_CASE("session --no-scene: the project opens with an empty world, and the fl
     fa::fs::set_project_root(oldRoot);
 }
 
+TEST_CASE("play.auto {clients}: a server and its clients, and a wrong network condition names its pointer") {
+    const stdfs::path oldRoot = fa::fs::project_root();
+    const stdfs::path root = fa::fs::make_temp_dir("fa_cli_play_together").value();
+    const std::string dir = (root / "game").string();
+    fa::ScaffoldOptions opt;
+    opt.writeTypings = false;
+    auto made = fa::create_project(dir, "2d-empty", opt);
+    REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().to_string()));
+    {
+        fa::cli::SessionOptions so;
+        so.gfx = fa::cli::Gfx::None;
+        auto session = fa::cli::Session::open(dir, so);
+        auto r = session->registry().call(
+            "play.auto", fa::Json::parse(R"({"clients":2,"seconds":1,"screenshots":false,"net":{"delayMs":30}})"));
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result["net"]["clients"] == 2);
+        CHECK(r.result["net"]["delayMs"] == 30.0);
+        CHECK(r.result["clients"].size() == 2);
+        CHECK(r.result["netProblems"].empty());
+        const auto refused = [&](const char* args, const char* pointer) {
+            auto bad = session->registry().call("play.auto", fa::Json::parse(args));
+            CHECK_FALSE(bad.ok);
+            CHECK_MESSAGE(bad.error.dump().find(pointer) != std::string::npos, bad.error.dump());
+        };
+        refused(R"({"clients":9})", "clients");
+        refused(R"({"clients":2,"net":{"lag":5}})", "/net");
+        refused(R"({"clients":2,"net":{"loss":2}})", "loss");
+        refused(R"({"net":{"delayMs":5}})", "/clients");
+    }
+    std::error_code ec;
+    stdfs::remove_all(root, ec);
+    fa::fs::set_project_root(oldRoot);
+}
+
 // `factoria call play.auto` on a project made from each template: the platformer's bot (scripts/autoplay.js) finishes its sample
 // level, the racing template's bot wins its race (the same lap time in two runs), the other templates are played by the
 // generic explorer, and every run leaves a session that play.report reads. Graphics off, so there are no pictures (the

@@ -99,6 +99,10 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Interpolation](components/core.md#interpolation): Draws this entity at the pose BETWEEN the last two fixed simulation steps, so a 60 Hz simulation moves smoothly on a 120-144 Hz display (docs/RENDERING.md, "Render interpolation"). _Since 0.30.0._
 - [Transform](components/core.md#transform): Position, rotation and scale of an entity relative to its parent.
 
+### [Gameplay](components/gameplay.md)
+
+- [Networked](components/gameplay.md#networked): Replicates the entity in a multiplayer session (docs/MULTIPLAYER.md): the server owns its state and sends the fields listed here to the clients. _Since 0.81.0._
+
 ### [Physics](components/physics.md)
 
 - [CharacterController3D](components/physics.md#charactercontroller3d): A walking character: a kinematic capsule that moves and slides. _Since 0.2.0._
@@ -642,6 +646,11 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`graphics.detect`](commands/game.md#graphicsdetect): Measures this GPU with a short benchmark and suggests the graphics preset that suits it. Changes nothing. _Since 0.36.0._
 - [`graphics.preset`](commands/game.md#graphicspreset-modifies-state): Reads or applies a graphics preset (low, medium, high, ultra, custom): a quality layer over the render settings of the game. _Since 0.36.0._
 - [`input.record`](commands/game.md#inputrecord-modifies-state): Record the input the game receives as an input replay (start / stop). _Since 0.3.0._
+- [`play.forget`](commands/game.md#playforget-modifies-state): Drop a snapshot, or all of them, and free its memory. _Since 0.81.0._
+- [`play.rename`](commands/game.md#playrename-modifies-state): Give a snapshot another name. _Since 0.81.0._
+- [`play.restore`](commands/game.md#playrestore-modifies-state): Take the running game back: to a snapshot by name, or to an earlier step of runtime.rewind. _Since 0.81.0._
+- [`play.snapshot`](commands/game.md#playsnapshot-modifies-state): Keep the running game as it is now, under a name, to go back to it with play.restore. _Since 0.81.0._
+- [`play.snapshots`](commands/game.md#playsnapshots): The snapshots kept and how far back the running game can go. _Since 0.81.0._
 - [`render.debug_view`](commands/game.md#renderdebug_view-modifies-state): Show the depth or the normals of the depth and normal prepass, the ambient occlusion, the cascades of the sun's shadow, the occlusion culling, the overdraw, the shading cost or the texel density, instead of the game picture, or report which view is on. _Since 0.31.0._
 - [`render.dynamic_resolution`](commands/game.md#renderdynamic_resolution-modifies-state): Reads or changes the dynamic resolution: the render scale follows the frame time so the game holds a target. _Since 0.36.0._
 - [`render.frame_generation`](commands/game.md#renderframe_generation-modifies-state): Reads or changes the frame generation setting: a vendor SDK puts a generated frame between two rendered ones. _Since 0.38.0._
@@ -707,6 +716,36 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`material.texture.delete`](commands/material.md#materialtexturedelete-modifies-state): Remove a texture from a material file; refused while graph nodes read it unless forced. _Since 0.32.0._
 - [`material.texture.rename`](commands/material.md#materialtexturerename-modifies-state): Rename a texture of a material file and the graph nodes that read it. _Since 0.32.0._
 - [`material.toon`](commands/material.md#materialtoon-modifies-state): Write a toon material (two tones, rim, matcap, outline) with FactorIA's stock toon shader. _Since 0.77.0._
+
+### [net](commands/net.md)
+
+- [`net.call`](commands/net.md#netcall-modifies-state): Calls another machine of the session as a script's net.call does. _Since 0.81.0._
+- [`net.check`](commands/net.md#netcheck): Find what will break or cost too much in a multiplayer game: its files, and a session of play.auto {clients}. _Since 0.81.0._
+- [`net.command`](commands/net.md#netcommand-modifies-state): Gives a command of the game's to every machine of a rollback or lockstep match. _Since 0.81.0._
+- [`net.discover`](commands/net.md#netdiscover-modifies-state): Looks for games of this project on the local network and lists those that answered. _Since 0.81.0._
+- [`net.host`](commands/net.md#nethost-modifies-state): Makes this engine the server of a multiplayer session: its world is replicated to who joins. _Since 0.81.0._
+- [`net.info`](commands/net.md#netinfo): The multiplayer session: peers, replicated entities and the bytes each one and each field costs. _Since 0.81.0._
+- [`net.join`](commands/net.md#netjoin-modifies-state): Joins a multiplayer session: loads the server's scene and follows its world. _Since 0.81.0._
+- [`net.leave`](commands/net.md#netleave-modifies-state): Ends the multiplayer session of this engine, as server or client. _Since 0.81.0._
+- [`net.lobby.chat`](commands/net.md#netlobbychat-modifies-state): Says something to everybody in the lobby. _Since 0.81.0._
+- [`net.lobby.create`](commands/net.md#netlobbycreate-modifies-state): Makes a lobby, where players meet before a game, and enters it. _Since 0.81.0._
+- [`net.lobby.info`](commands/net.md#netlobbyinfo): The lobby this game is in. _Since 0.81.0._
+- [`net.lobby.invite`](commands/net.md#netlobbyinvite-modifies-state): An invitation to this lobby: a text to share, or sent to a friend. _Since 0.81.0._
+- [`net.lobby.join`](commands/net.md#netlobbyjoin-modifies-state): Enters a lobby by its code or its id. _Since 0.81.0._
+- [`net.lobby.kick`](commands/net.md#netlobbykick-modifies-state): Puts a member out of the lobby (owner only). _Since 0.81.0._
+- [`net.lobby.leave`](commands/net.md#netlobbyleave-modifies-state): Leaves the lobby. _Since 0.81.0._
+- [`net.lobby.list`](commands/net.md#netlobbylist-modifies-state): The public lobbies of this game and version that have room. _Since 0.81.0._
+- [`net.lobby.set_data`](commands/net.md#netlobbyset_data-modifies-state): Changes the lobby's data, name or visibility (owner only). _Since 0.81.0._
+- [`net.lobby.set_member`](commands/net.md#netlobbyset_member-modifies-state): Changes this player's name, data or readiness in the lobby. _Since 0.81.0._
+- [`net.lobby.set_ready`](commands/net.md#netlobbyset_ready-modifies-state): Says this player is ready to play, or not yet. _Since 0.81.0._
+- [`net.lobby.start`](commands/net.md#netlobbystart-modifies-state): Turns the lobby into a game: this engine hosts and every member joins (owner only). _Since 0.81.0._
+- [`net.quick_match`](commands/net.md#netquick_match-modifies-state): Enters the first public lobby that fits, or makes one. _Since 0.81.0._
+- [`net.replay_save`](commands/net.md#netreplay_save-modifies-state): Saves the rollback or lockstep match being played or watched as an input replay. _Since 0.81.0._
+- [`net.serve_relay`](commands/net.md#netserve_relay-modifies-state): Run a relay: rooms by code for games whose host and players cannot reach each other. _Since 0.81.0._
+- [`net.set_owner`](commands/net.md#netset_owner-modifies-state): Gives a replicated entity to a peer of the session (server only). _Since 0.81.0._
+- [`net.simulate`](commands/net.md#netsimulate-modifies-state): Makes the engine's real-time network bad on purpose: delay, jitter, loss, duplicates, reorder, bandwidth. _Since 0.81.0._
+- [`net.stats`](commands/net.md#netstats): The engine's real-time connections: who is connected, round trip, loss, bytes, send queue. _Since 0.81.0._
+- [`net.sync_test`](commands/net.md#netsync_test-modifies-state): Runs a scene the way a rollback or lockstep match does and reports what would make two machines disagree. _Since 0.81.0._
 
 ### [physics](commands/physics.md)
 

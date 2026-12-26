@@ -7,6 +7,7 @@
 #include <span>
 
 #include "fa/core/log.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/tilemap.h"
 #include "physics_internal.h"
 
@@ -255,18 +256,24 @@ void Physics2D::ensure_world(World& world) {
     if (lastWorld_ != &world || B2_IS_NULL(world_)) {
         reset();
         lastWorld_ = &world;
-        b2WorldDef wd = b2DefaultWorldDef();
-        wd.gravity = {0.0f, -9.8f};
-        wd.hitEventThreshold = 0.05f;
-        // Box2D's tasks run as jobs on big steps (B2JobTasks); the one-way pre-solve callback below only reads, so it
-        // may run on any of them. The worker count is a constant, not the pool's size: see B2JobTasks.
-        wd.workerCount = B2JobTasks::kWorkers;
-        wd.enqueueTask = &B2JobTasks::enqueue;
-        wd.finishTask = &B2JobTasks::finish;
-        wd.userTaskContext = &tasks_;
-        world_ = b2CreateWorld(&wd);
-        b2World_SetPreSolveCallback(world_, &Physics2D::pre_solve, this);
+        world_ = make_box2d_world();
     }
+}
+
+b2WorldId Physics2D::make_box2d_world() {
+    b2WorldDef wd = b2DefaultWorldDef();
+    wd.gravity = {0.0f, -9.8f};
+    wd.hitEventThreshold = 0.05f;
+    // Box2D's tasks run as jobs on big steps (B2JobTasks); the one-way pre-solve callback below only reads, so it may
+    // run on any of them. The worker count is a constant, not the pool's size: see B2JobTasks.
+    wd.workerCount = B2JobTasks::kWorkers;
+    wd.enqueueTask = &B2JobTasks::enqueue;
+    wd.finishTask = &B2JobTasks::finish;
+    wd.userTaskContext = &tasks_;
+    const b2WorldId made = b2CreateWorld(&wd);
+    // (null when every world slot of Box2D is taken)
+    if (B2_IS_NON_NULL(made)) b2World_SetPreSolveCallback(made, &Physics2D::pre_solve, this);
+    return made;
 }
 
 void Physics2D::register_shape(b2ShapeId s, Entity e, bool trigger, bool oneWay, std::vector<std::uint64_t>* keys) {
@@ -311,8 +318,9 @@ void Physics2D::destroy_tile_body(std::uint64_t key) {
 void Physics2D::build_body(World& world, Body& b, RigidBody2D* rb, Collider2D* col, const WorldPose& pose) {
     const float inv = 1.0f / settings_.pixelsPerMeter;
     b.type = rb ? rb->type : BodyType::Static;
-    // On a bone (BoneAttachment) the animation places it: a dynamic body follows as a kinematic one and keeps no speed.
-    const bool held = world.bone_frame(b.e) != nullptr;
+    // On a bone (BoneAttachment) the animation places it, and a replica the server does: a dynamic body follows as a
+    // kinematic one and keeps no speed.
+    const bool held = world.bone_frame(b.e) != nullptr || network_placed(world, b.e);
     if (held && b.type == BodyType::Dynamic) b.type = BodyType::Kinematic;
     b.hasRigid = rb != nullptr;
     b2BodyDef bd = b2DefaultBodyDef();
@@ -410,8 +418,8 @@ void Physics2D::sync_entity(World& world, Entity e, RigidBody2D* rb, Collider2D*
     const std::uint64_t key = e.bits();
     WorldPose pose = world_pose(world, e);
     std::uint64_t hash = hash_collider(rb, col, pose);
-    const bool held = world.bone_frame(e) != nullptr;
-    if (held && rb && rb->type == BodyType::Dynamic) hash = ~hash;  // another body on and off the bone
+    const bool held = world.bone_frame(e) != nullptr || network_placed(world, e);
+    if (held && rb && rb->type == BodyType::Dynamic) hash = ~hash;  // another body while it is placed from outside
     auto it = bodies_.find(key);
     if (it != bodies_.end() && (it->second.hash != hash || it->second.id != world.id_of(e))) {
         destroy_body(it->second);
@@ -1052,7 +1060,7 @@ void Physics2D::update_tile_seams() {
 }
 
 void Physics2D::writeback(World& world, Entity e, Body& b, RigidBody2D* rb) {
-    if (b.type == BodyType::Static || !b.enabled || world.bone_frame(e)) return;
+    if (b.type == BodyType::Static || !b.enabled || world.bone_frame(e) || network_placed(world, e)) return;
     const float ppm = settings_.pixelsPerMeter;
     if (b2Body_IsAwake(b.body)) {
         b2Vec2 p = b2Body_GetPosition(b.body);
@@ -1219,9 +1227,9 @@ void Physics2D::sync(World& world) {
     Vec2 g = world.settings().gravity2D;
     if (g.x != lastGravity_.x || g.y != lastGravity_.y) {
         b2World_SetGravity(world_, {g.x * inv, g.y * inv});
-        for (auto& [k, body] : bodies_) {
+        for_each_in_order(bodies_, [](Body& body) {
             if (body.type == BodyType::Dynamic && body.enabled) b2Body_SetAwake(body.body, true);
-        }
+        });
         lastGravity_ = g;
     }
 
@@ -1236,23 +1244,21 @@ void Physics2D::sync(World& world) {
     }
     sync_tilemaps(world);
     // sweep: destroyed entities / removed components
-    for (auto it = bodies_.begin(); it != bodies_.end();) {
-        if (it->second.seen != stepCounter_ || !live(world, it->second.e)) {
-            destroy_body(it->second);
-            it = bodies_.erase(it);
-        } else {
-            ++it;
-        }
+    keys_.clear();
+    for (const auto& [key, b] : bodies_)
+        if (b.seen != stepCounter_ || !live(world, b.e)) keys_.push_back(key);
+    std::sort(keys_.begin(), keys_.end());
+    for (const std::uint64_t k : keys_) {
+        destroy_body(bodies_.find(k)->second);
+        bodies_.erase(k);
     }
-    for (auto it = tiles_.begin(); it != tiles_.end();) {
-        if (it->second.seen != stepCounter_ || !live(world, it->second.e)) {
-            std::uint64_t k = it->first;
-            ++it;
-            destroy_tile_body(k);
-            tileShapeNoted_.erase(k);  // the map is gone: its log memory goes with it
-        } else {
-            ++it;
-        }
+    keys_.clear();
+    for (const auto& [key, tb] : tiles_)
+        if (tb.seen != stepCounter_ || !live(world, tb.e)) keys_.push_back(key);
+    std::sort(keys_.begin(), keys_.end());
+    for (const std::uint64_t k : keys_) {
+        destroy_tile_body(k);
+        tileShapeNoted_.erase(k);  // the map is gone: its log memory goes with it
     }
     // The notes of a Tilemap that never had a body: dropped once the map is not visited any more (destroyed).
     std::erase_if(tileNoBody_, [&](const auto& kv) { return kv.second.seen != stepCounter_; });
@@ -1270,8 +1276,15 @@ void Physics2D::sync(World& world) {
 // script sets) PLUS the platform's, so friction sees no relative motion and `velocity.x = 0` means "stand still on it".
 void Physics2D::apply_carry(World& world) {
     const float inv = 1.0f / settings_.pixelsPerMeter;
-    for (auto& [key, b] : bodies_) {
+    // Only a body that has a carrier, or still has a platform's velocity, can change; those go by key.
+    keys_.clear();
+    for (const auto& [key, b] : bodies_) {
         if (!b.enabled || !b.hasRigid || b.type != BodyType::Dynamic) continue;
+        if (!b.carrier.is_null() || b.carryVel.x != 0.0f || b.carryVel.y != 0.0f) keys_.push_back(key);
+    }
+    std::sort(keys_.begin(), keys_.end());
+    for (const std::uint64_t key : keys_) {
+        Body& b = bodies_.find(key)->second;
         b2Vec2 cv{0, 0};
         auto ci = b.carrier.is_null() ? bodies_.end() : bodies_.find(b.carrier.bits());
         if (ci != bodies_.end() && ci->second.enabled && ci->second.type == BodyType::Kinematic) {
@@ -1514,15 +1527,11 @@ void Physics2D::sync_joints(World& world) {
             b2Joint_WakeBodies(id);
         }
     }
-    for (auto it = joints_.begin(); it != joints_.end();) {  // component removed, entity destroyed
-        if (it->second.seen != stepCounter_) {
-            const std::uint64_t k = it->first;
-            ++it;
-            destroy_joint(k);
-        } else {
-            ++it;
-        }
-    }
+    keys_.clear();  // component removed, entity destroyed
+    for (const auto& [key, rec] : joints_)
+        if (rec.seen != stepCounter_) keys_.push_back(key);
+    std::sort(keys_.begin(), keys_.end());
+    for (const std::uint64_t k : keys_) destroy_joint(k);
 }
 
 void Physics2D::read_joints(World& world) {
@@ -1625,7 +1634,7 @@ std::optional<RaycastHit> Physics2D::raycast(World& world, Vec2 from, Vec2 to, c
         Entity e = entity_of(s, &trig);
         if (e.is_null() || !live(world, e)) return false;
         if (trig && opt.ignoreTriggers) return false;
-        if (entity_or_ancestor_is(world, e, opt.ignore)) return false;
+        if (left_out(opt, e) || entity_or_ancestor_is(world, e, opt.ignore)) return false;
         if (b2Shape_TestPoint(s, origin)) return false;  // origin inside this collider: skip it
         return true;
     };
@@ -1665,7 +1674,7 @@ std::vector<RaycastHit> Physics2D::raycast_all(World& world, Vec2 from, Vec2 to,
         Entity e = entity_of(s, &trig);
         if (e.is_null() || !live(world, e)) return false;
         if (trig && opt.ignoreTriggers) return false;
-        if (entity_or_ancestor_is(world, e, opt.ignore)) return false;
+        if (left_out(opt, e) || entity_or_ancestor_is(world, e, opt.ignore)) return false;
         if (b2Shape_TestPoint(s, origin)) return false;  // origin inside this collider: skip it
         return true;
     };
@@ -1846,7 +1855,7 @@ std::optional<RaycastHit> Physics2D::shape_cast(World& world, const CastShape& s
         Entity e = entity_of(sh, &trig);
         if (e.is_null() || !live(world, e)) return false;
         if (trig && opt.ignoreTriggers) return false;
-        return !entity_or_ancestor_is(world, e, opt.ignore);
+        return !left_out(opt, e) && !entity_or_ancestor_is(world, e, opt.ignore);
     };
     b2QueryFilter qf = b2DefaultQueryFilter();
     qf.categoryBits = ~0ull;
@@ -2068,22 +2077,20 @@ void Physics2D::origin_shifted(World& world, Vec3 offset) {
     const b2Vec2 off{offset.x * inv, offset.y * inv};
     // SetTransform leaves a sleeping body asleep and wakes nothing around it (unlike a gameplay teleport, which wakes the
     // bodies touching it): every body moves, so nothing needs waking and the contacts stay as they are.
-    for (auto& [key, b] : bodies_) {
-        (void)key;
-        if (B2_IS_NULL(b.body) || !b2Body_IsValid(b.body)) continue;
+    for_each_in_order(bodies_, [&](Body& b) {
+        if (B2_IS_NULL(b.body) || !b2Body_IsValid(b.body)) return;
         const b2Vec2 p = b2Body_GetPosition(b.body);
         b2Body_SetTransform(b.body, {p.x - off.x, p.y - off.y}, b2Body_GetRotation(b.body));
         b.lastB2Pos = b2Body_GetPosition(b.body);
         if (world.alive(b.e))
             b.lastPos = world_pose(world, b.e).position;  // what the next sync compares the Transform with
-    }
-    for (auto& [key, tb] : tiles_) {
-        (void)key;
-        if (B2_IS_NULL(tb.body) || !b2Body_IsValid(tb.body) || !world.alive(tb.e)) continue;
+    });
+    for_each_in_order(tiles_, [&](TileBody& tb) {
+        if (B2_IS_NULL(tb.body) || !b2Body_IsValid(tb.body) || !world.alive(tb.e)) return;
         const WorldPose pose = world_pose(world, tb.e);
         b2Body_SetTransform(tb.body, {pose.position.x * inv, pose.position.y * inv}, b2MakeRot(radians(pose.rotZ)));
         tb.pos = pose.position;
-    }
+    });
     // A joint pinned to the world holds the world point `connectedAnchor`, which moved with the origin: the static ground
     // stays at Box2D's origin, so the joint's anchor on it moves instead, and the joint is not rebuilt.
     for (auto& [key, rec] : joints_) {

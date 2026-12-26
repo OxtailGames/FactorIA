@@ -1,5 +1,6 @@
-// The signing half of Ed25519 (RFC 8032, 5.1.5 and 5.1.6). Only fa_tooling references it (fa/core/detail/ed25519_internal.h),
-// so a game's binary does not contain it. Constant time in the seed; every secret temporary is wiped.
+// The signing half of Ed25519 (RFC 8032, 5.1.5 and 5.1.6). Only fa_tooling and the server of the real-time transport
+// reference it (fa/core/detail/ed25519_internal.h), so a binary with neither does not contain it. Constant time in the
+// seed; every secret temporary is wiped.
 #include <cstring>
 
 #include "ed25519_math.h"

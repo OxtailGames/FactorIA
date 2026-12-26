@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "fa/core/jobs.h"
+#include "snapshot_structs.h"
 
 namespace fa {
 
@@ -18,6 +19,15 @@ static_assert(kVoxelChunk == 32, "chunk numbers are found with a shift by 5");
 constexpr int kChunkShift = 5;
 
 std::atomic<std::uint64_t> g_next_runtime_id{1};
+// The highest chunk version and epoch any volume of the process was given (voxel_runtime_skip_undone).
+std::atomic<std::uint32_t> g_highest_version{0}, g_highest_epoch{1};
+
+std::uint32_t raise(std::atomic<std::uint32_t>& highest, std::uint32_t v) {
+    std::uint32_t seen = highest.load(std::memory_order_relaxed);
+    while (seen < v && !highest.compare_exchange_weak(seen, v, std::memory_order_relaxed)) {
+    }
+    return std::max(seen, v);
+}
 
 // What a chunk's mesh is made with: when it changes every chunk is meshed again.
 struct MeshKey {
@@ -218,6 +228,8 @@ struct VoxelRuntime {
     MeshKey key;
     bool haveKey = false;
     std::uint32_t epoch = 1;
+    // A World snapshot that goes back leaves these at the highest numbers handed out, so none is used twice.
+    std::uint32_t epochFloor = 0, versionFloor = 0;
     std::shared_ptr<Batch> batch;
     std::string sourceError;
     // voxel_volume_update was called: the Engine owns this volume's updates for good (every fixed step, and every frame it does not
@@ -228,6 +240,10 @@ struct VoxelRuntime {
     // frame after a load (or a single capture frame) shows it.
     std::uint32_t builtEpoch = 0;
 
+    void next_epoch() {
+        epoch = std::max(epoch, epochFloor) + 1;
+        raise(g_highest_epoch, epoch);
+    }
     std::size_t chunk_count() const { return meshes.size(); }
     // The cells a chunk's meshes read around it. The coarser levels read one of their own cells (2^level of ours) around the chunk
     // for blocks, 3 for the smooth mesh, so the margin grows with the number of levels (a multiple of 2^levels: the downsampled
@@ -387,7 +403,7 @@ void sync(VoxelVolume& vol, VoxelRuntime& rt) {
         rt.dirty.assign(n, 1);
         rt.chunkErrors.assign(n, std::string());
         rt.batch.reset();
-        ++rt.epoch;
+        rt.next_epoch();
         all = false;  // the whole grid is new
     }
     // The meshing settings.
@@ -430,7 +446,7 @@ void sync(VoxelVolume& vol, VoxelRuntime& rt) {
     if (all) {
         mark_all(rt);
         rt.batch.reset();  // what is in flight was made from the old cells or settings
-        ++rt.epoch;
+        rt.next_epoch();
     }
 }
 
@@ -451,9 +467,11 @@ int adopt(VoxelRuntime& rt) {
         rt.chunkErrors[std::size_t(s->index)] = error;
         m.mesh = error.empty() ? s->mesh : nullptr;
         m.transparent = error.empty() ? s->transparent : nullptr;
-        m.lods = error.empty() ? std::move(s->lods) : std::vector<VoxelChunkMesh::Lod>{};
+        // Copied, not moved: a World snapshot may hold the same batch and adopt it again.
+        m.lods = error.empty() ? s->lods : std::vector<VoxelChunkMesh::Lod>{};
         m.boxes = error.empty() ? s->boxes : nullptr;
-        ++m.version;
+        m.version = std::max(m.version, rt.versionFloor) + 1;
+        raise(g_highest_version, m.version);
         ++adopted;
     }
     if (adopted > 0) rt.builtEpoch = rt.epoch;
@@ -983,5 +1001,95 @@ std::vector<WorldProblem> voxel_volume_problems(const VoxelVolume& v) {
     }
     return out;
 }
+
+// -------------------------------------------------------------------------------------------------- World snapshots
+
+namespace snap {
+
+void Custom<VoxelRuntimeSlot>::assign(VoxelRuntimeSlot& d, const VoxelRuntimeSlot& s) {
+    if (!s.state)
+        d.state.reset();
+    else if (!d.state)
+        d.state = std::make_unique<VoxelRuntime>(*s.state);
+    else
+        *d.state = *s.state;  // the meshes, the document and the batch in flight are shared
+}
+
+// Not the runtime id, the epochs and chunk versions nor what names a TypedArray (seenId, seenVersion): they are counters of
+// this process.
+void Custom<VoxelRuntimeSlot>::describe(StateWriter& w, const VoxelRuntimeSlot& v) {
+    const auto value = [&w](const char* name, const auto& x) {
+        const auto scope = w.field(name);
+        snap::describe(w, x);
+    };
+    value("present", v.state != nullptr);
+    if (!v.state) return;
+    const VoxelRuntime& rt = *v.state;
+    value("docChecked", rt.docChecked);
+    value("docPath", rt.docPath);
+    value("docError", rt.docError);
+    value("sourceError", rt.sourceError);
+    value("fromDocument", rt.fromDocument);
+    value("shownFrame", rt.shownFrame);
+    value("shownSize", std::array<int, 3>{rt.shown.sx, rt.shown.sy, rt.shown.sz});
+    value("shownCells", rt.shown.cells);
+    value("seen", rt.seen);
+    value("size", std::array<int, 3>{rt.size.x, rt.size.y, rt.size.z});
+    value("chunks", std::array<int, 3>{rt.chunks.x, rt.chunks.y, rt.chunks.z});
+    value("dirty", rt.dirty);
+    for (std::size_t i = 0; i < rt.meshes.size(); ++i) {
+        const auto scope = w.field("meshes");
+        const auto item = w.index(i);
+        value("built", rt.meshes[i].version != 0);
+        value("mesh", rt.meshes[i].mesh != nullptr);
+        value("boxes", rt.meshes[i].boxes != nullptr);
+    }
+    value("chunkErrors", rt.chunkErrors);
+    value("haveKey", rt.haveKey);
+    value("smooth", rt.key.smooth);
+    value("collision", rt.key.collision);
+    value("voxelSize", rt.key.voxelSize);
+    value("pivot", rt.key.pivot);
+    value("lodLevels", rt.key.lodLevels);
+    value("shown", rt.builtEpoch == rt.epoch);
+    value("driven", rt.driven);
+    value("batch", rt.batch != nullptr);
+    if (rt.batch) {
+        value("batchCurrent", rt.batch->epoch == rt.epoch);
+        for (std::size_t i = 0; i < rt.batch->slots.size(); ++i) {
+            const auto scope = w.field("batchChunks");
+            const auto item = w.index(i);
+            value("index", rt.batch->slots[i]->index);
+        }
+    }
+}
+
+void voxel_runtime_follow(const VoxelVolume& from, VoxelVolume& to) {
+    const VoxelRuntime* src = from.runtime.state.get();
+    VoxelRuntime* dst = to.runtime.state.get();
+    if (!src || !dst || !src->seen) return;
+    // Writes `from` had not looked at yet become marked chunks of `to`, as sync() would have done.
+    if (src->seenId != from.voxels.id() || src->seenVersion != from.voxels.version()) {
+        std::size_t b = 0, e = 0;
+        if (src->seenId == from.voxels.id() && from.voxels.dirty_since(src->seenVersion, b, e)) {
+            mark_index_range(*dst, b, std::min(e, to.voxels.size()));
+        } else {
+            mark_all(*dst);
+            dst->batch.reset();
+            dst->epochFloor = raise(g_highest_epoch, dst->epoch);
+            dst->next_epoch();
+        }
+    }
+    dst->seenId = to.voxels.id();
+    dst->seenVersion = to.voxels.version();
+}
+
+void voxel_runtime_skip_undone(VoxelVolume& v) {
+    if (!v.runtime.state) return;
+    v.runtime.state->versionFloor = raise(g_highest_version, 0);
+    v.runtime.state->epochFloor = raise(g_highest_epoch, v.runtime.state->epoch);
+}
+
+}  // namespace snap
 
 }  // namespace fa

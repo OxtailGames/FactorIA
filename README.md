@@ -28,14 +28,15 @@ It builds for Windows, macOS, Linux, iOS and Android from a single codebase.
 
 ## Status
 
-Version 0.80 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
-hub and the editor work, and the 11 example games in `examples/` (counted on 2026-11-09) were built by AI agents through
+Version 0.81 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
+hub and the editor work, and the 13 example games in `examples/` (counted on 2026-12-25) were built by AI agents through
 the public interface; their tests run with the test suite on a Release build (`ctest -L example`). Six are reference
 games: Lantern Keep (a 2D platformer with menus, save slots, store services, accessibility options and four languages),
 Clockwork Courier (a 3D game made for phones first), Burrow Brigade (2D couch co-op for up to four players, for desktop
 and Steam), Tidewater Market (an isometric management game for the web and desktop), Larkspur Lodge (a 3D narrative
 adventure) and Kindlewatch (a small 3D game whose every asset was made with the engine's own commands). The others are
-smaller: Block Push, Ember Descent, Gem Roller, Neon Swarm and Sky Hopper. Each example's README says what it shows.
+smaller: Block Push, Ember Descent, Gem Roller, Neon Swarm and Sky Hopper, and two for the network: Gem Scrum (a
+server and its players) and Push Duel (rollback). Each example's README says what it shows.
 
 CI builds and tests every pull request and every push to `main` on Linux, Windows
 (MSVC) and macOS, builds the iOS Simulator app and the Android library and APK, and runs them on the iOS Simulator and
@@ -165,12 +166,13 @@ Topics, one page each:
 - Sound: [docs/SOUND.md](docs/SOUND.md) (sound patches and audio documents), [docs/MUSIC.md](docs/MUSIC.md) (songs as data).
 - Text and menus: [docs/TEXT.md](docs/TEXT.md) (fonts, fallback, shaping, right-to-left text, text size), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (string tables, `key` fields, the `i18n` API), [docs/MENUS.md](docs/MENUS.md) (main menu, options, credits, loading screen, pause), [docs/UI.md](docs/UI.md) (declared UI motion: appear, leave, hover, press with no tween code).
 - Floating on water: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (a RigidBody3D with a Buoyancy floats on Water: float points, lift, drag, the current).
+- Multiplayer: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) (host and join, the `Networked` component, prediction, remote calls, lobbies, host migration), [docs/multiplayer/MULTIPLAYER_MATCH.md](docs/multiplayer/MULTIPLAYER_MATCH.md) (rollback and lockstep), [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md) (the connections, the relay, web players).
 - Vehicles: [docs/VEHICLES.md](docs/VEHICLES.md) (`Vehicle` and `Wheel` components, tyres and ground surfaces).
 - Soft bodies in 2D: [docs/SOFT_BODIES_2D.md](docs/SOFT_BODIES_2D.md) (`SoftBody2D`: jelly, slime, balloons and tyres that squash, push and are pushed).
 - Outdoors: [docs/OUTDOORS.md](docs/OUTDOORS.md) (a time of day: sun, moon and stars from a clock, `*.daycycle.json` curves over the hours, hour events; one scene wind for foliage, sprites, particles, hair and clouds; weather states that blend over the day: rain, storm, snow, fog).
 - Dialogue and data: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversations written like a script: nodes, choices, conditions, line ids, localization, voice; the expression language), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (typed tables of game data in `*.table.json`, with computed columns and CSV).
 - Splines: [docs/SPLINES.md](docs/SPLINES.md) (curves through points, roll and width, `SplineFollower` for trains, moving platforms, patrols and rail cameras, `spline.info`, `spline.sample` and `spline.nearest`).
-- World and services: [docs/NAVIGATION.md](docs/NAVIGATION.md) (navmeshes and agents), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (M75; pages: [levels of detail and occlusion](docs/BIG_WORLDS_LOD.md), [streaming and the floating origin](docs/BIG_WORLDS_STREAMING.md), [terrain and foliage](docs/BIG_WORLDS_TERRAIN.md), [worlds from a painted map](docs/BIG_WORLDS_WORLDMAP.md)), [docs/NETWORKING.md](docs/NETWORKING.md) (`http.fetch`), [docs/PLATFORM.md](docs/PLATFORM.md) (achievements, stats, leaderboards, cloud saves, purchases), [docs/ANALYTICS.md](docs/ANALYTICS.md) (events and remote config).
+- World and services: [docs/NAVIGATION.md](docs/NAVIGATION.md) (navmeshes and agents), [docs/REWIND.md](docs/REWIND.md) (snapshots of a running game, turning time back, `play.snapshot` and `play.restore`), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (M75; pages: [levels of detail and occlusion](docs/BIG_WORLDS_LOD.md), [streaming and the floating origin](docs/BIG_WORLDS_STREAMING.md), [terrain and foliage](docs/BIG_WORLDS_TERRAIN.md), [worlds from a painted map](docs/BIG_WORLDS_WORLDMAP.md)), [docs/NETWORKING.md](docs/NETWORKING.md) (`http.fetch`), [docs/PLATFORM.md](docs/PLATFORM.md) (achievements, stats, leaderboards, cloud saves, purchases), [docs/ANALYTICS.md](docs/ANALYTICS.md) (events and remote config).
 
 ### Finishing and shipping a game
 
@@ -198,6 +200,10 @@ Read [CLAUDE.md](CLAUDE.md) and [docs/design/ARCHITECTURE.md](docs/design/ARCHIT
 - [docs/design/CUSTOM_SHADERS.md](docs/design/CUSTOM_SHADERS.md), [docs/design/CUSTOM_SHADERS_KINDS.md](docs/design/CUSTOM_SHADERS_KINDS.md), [docs/design/CUSTOM_SHADERS_FULL.md](docs/design/CUSTOM_SHADERS_FULL.md) and [docs/design/CUSTOM_SHADERS_PACKAGES.md](docs/design/CUSTOM_SHADERS_PACKAGES.md): design of custom shaders per material, of its sprite and sky kinds, of full shaders and passes for meshes, and its work packages.
 - [docs/design/FEEDBACK_SHARING.md](docs/design/FEEDBACK_SHARING.md): design of sharing feedback with the engine developer.
 - [docs/design/SCRIPT_DEBUGGER.md](docs/design/SCRIPT_DEBUGGER.md): design of the script debugger and its VS Code extension.
+- [docs/design/NETWORK_REPLICATION.md](docs/design/NETWORK_REPLICATION.md): design and messages of multiplayer replication (using it: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_PREDICTION.md](docs/design/NETWORK_PREDICTION.md): design of client prediction, correction and judging hits in the past (using it: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_MATCH.md](docs/design/NETWORK_MATCH.md): design of rollback and lockstep matches, spectators and the sync test (using them: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): wire format and rules of the real-time transport over UDP (using it: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [CHANGELOG.md](CHANGELOG.md): what shipped in each version (the roadmap is kept outside this repository).
 
 ## License

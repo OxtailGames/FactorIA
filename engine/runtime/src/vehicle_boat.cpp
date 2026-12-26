@@ -140,7 +140,7 @@ void BoatFamily::before_step(const VehicleContext& context, std::vector<WheelCon
     const float dt = context.dt;
     for (const Entity e : sorted_with<Vehicle>(world))
         if (read.active_in_hierarchy(e) && drives_without_wheels(read, e))
-            vehicle_read_inputs(context.input, *world.get<Vehicle>(e));
+            vehicle_read_inputs(context.inputs.of(e), *world.get<Vehicle>(e));
 
     const std::vector<Entity> propellers = sorted_with<Propeller>(world);
     const std::vector<Entity> sails = sorted_with<Sail>(world);

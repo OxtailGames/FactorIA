@@ -1,0 +1,101 @@
+{
+  "format": "factoria.scene/1",
+  "entities": [
+    {
+      "id": "camera",
+      "name": "Main Camera",
+      "components": {
+        "Camera": {
+          "clearColor": [0.08, 0.09, 0.14, 1.0]
+        }
+      }
+    },
+    {
+      "id": "rules",
+      "name": "Rules",
+      "components": {
+        "Script": {
+          "path": "scripts/rules.js"
+        }
+      }
+    },
+    {
+      "id": "platform",
+      "name": "Platform",
+      "components": {
+        "Transform": {
+          "position": [0.0, -44.0, 0.0]
+        },
+        "Shape2D": {
+          "size": [640.0, 40.0],
+          "color": [0.32, 0.36, 0.45, 1.0]
+        }
+      }
+    },
+    {
+      "id": "p1",
+      "name": "Player 1",
+      "components": {
+        "Transform": {
+          "position": [-150.0, 0.0, 0.0]
+        },
+        "Shape2D": {
+          "size": [48.0, 48.0],
+          "color": [0.95, 0.55, 0.25, 1.0],
+          "layer": 1
+        }
+      }
+    },
+    {
+      "id": "p2",
+      "name": "Player 2",
+      "components": {
+        "Transform": {
+          "position": [150.0, 0.0, 0.0]
+        },
+        "Shape2D": {
+          "size": [48.0, 48.0],
+          "color": [0.3, 0.75, 0.95, 1.0],
+          "layer": 1
+        }
+      }
+    },
+    {
+      "id": "score",
+      "name": "Score",
+      "components": {
+        "Transform": {
+          "position": [640.0, 40.0, 0.0]
+        },
+        "Text": {
+          "text": "0 : 0",
+          "fontSize": 48,
+          "align": "center",
+          "pivot": [0.5, 0.5],
+          "space": "screen",
+          "layer": 10
+        }
+      }
+    },
+    {
+      "id": "hud",
+      "name": "HUD",
+      "components": {
+        "Transform": {
+          "position": [640.0, 660.0, 0.0]
+        },
+        "Text": {
+          "text": "",
+          "fontSize": 20,
+          "align": "center",
+          "pivot": [0.5, 0.5],
+          "space": "screen",
+          "layer": 10
+        },
+        "Script": {
+          "path": "scripts/online.js"
+        }
+      }
+    }
+  ]
+}
