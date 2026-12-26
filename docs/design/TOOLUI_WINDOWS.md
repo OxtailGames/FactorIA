@@ -81,7 +81,9 @@ app's loop:
 ## What they cost
 
 - A window that did not change is not built, not painted and asks for no frame. A change in one rebuilds that one only.
-- One that is minimised or wholly covered is never drawn and never holds the loop; it is drawn when it is seen again.
+- One that is minimised is never drawn and never holds the loop; it is drawn when it is seen again. The same for one
+  wholly covered by other windows on macOS. Windows does not tell the program that a window is covered: there a covered
+  one is drawn as if it were seen.
 - One present of a frame waits for the display: the main window's when it drew, else the first of the others. So two
   moving windows keep the frame rate of one.
 - One device and one set of glyph and icon atlases for all. A window takes its surface: 5.3 MB for 720 x 640 pixels

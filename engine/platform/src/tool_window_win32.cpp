@@ -251,11 +251,14 @@ public:
     void set_title(std::string_view utf8) override { SetWindowTextW(hwnd_, wide(utf8).c_str()); }
 
     void set_rect(const DesktopRect& content) override {
-        const RECT r = framed(content, static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE)),
-                              static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE)), window_dpi(hwnd_));
-        SetWindowPos(hwnd_, nullptr, static_cast<int>(r.left), static_cast<int>(r.top),
-                     static_cast<int>(r.right - r.left), static_cast<int>(r.bottom - r.top),
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+        // The asked rectangle wins over the one a change of DPI suggests (WM_DPICHANGED, sent from inside
+        // SetWindowPos when the move goes to another monitor).
+        asking_ = true;
+        const UINT before = window_dpi(hwnd_);
+        place(content, before);
+        const UINT after = window_dpi(hwnd_);
+        if (after != before) place(content, after);  // the frame has another size there
+        asking_ = false;
     }
 
     void raise() override {
@@ -350,9 +353,18 @@ public:
         if (above == above_) return;
         above_ = above;
         HWND main = main_window_handle();
+        // The task bar reads WS_EX_APPWINDOW when a window is shown: hidden and shown again.
+        const bool shown = IsWindowVisible(hwnd_) != 0;
+        const bool active = GetForegroundWindow() == hwnd_;
+        if (shown) ShowWindow(hwnd_, SW_HIDE);
         SetWindowLongPtrW(hwnd_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(above ? main : nullptr));
+        const LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+        const LONG_PTR button = WS_EX_APPWINDOW;
+        SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, above ? (ex & ~button) : (ex | button));
         SetWindowPos(hwnd_, above ? HWND_TOP : nullptr, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | (above ? 0u : SWP_NOZORDER));
+        if (shown) ShowWindow(hwnd_, SW_SHOWNA);
+        if (active) SetForegroundWindow(hwnd_);  // it had the keyboard: hiding gave it to another
     }
 
     static HWND main_window_handle() {
@@ -375,9 +387,10 @@ public:
                 return true;
             case WM_DPICHANGED: {
                 const RECT* to = reinterpret_cast<const RECT*>(lparam);
-                SetWindowPos(hwnd_, nullptr, static_cast<int>(to->left), static_cast<int>(to->top),
-                             static_cast<int>(to->right - to->left), static_cast<int>(to->bottom - to->top),
-                             SWP_NOZORDER | SWP_NOACTIVATE);
+                if (!asking_)
+                    SetWindowPos(hwnd_, nullptr, static_cast<int>(to->left), static_cast<int>(to->top),
+                                 static_cast<int>(to->right - to->left), static_cast<int>(to->bottom - to->top),
+                                 SWP_NOZORDER | SWP_NOACTIVATE);
                 push(ToolEvent::Type::Changed);
                 return true;
             }
@@ -468,6 +481,14 @@ public:
     }
 
 private:
+    void place(const DesktopRect& content, UINT dpi) {
+        const RECT r = framed(content, static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_STYLE)),
+                              static_cast<DWORD>(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE)), dpi);
+        SetWindowPos(hwnd_, nullptr, static_cast<int>(r.left), static_cast<int>(r.top),
+                     static_cast<int>(r.right - r.left), static_cast<int>(r.bottom - r.top),
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
     static LONG to_long(float v) {
         if (!std::isfinite(v)) return 0;
         return static_cast<LONG>(std::lround(std::clamp(v, -1.0e7f, 1.0e7f)));
@@ -688,6 +709,7 @@ private:
     bool textWanted_ = false;
     bool composing_ = false;
     bool above_ = false;
+    bool asking_ = false;  // set_rect is moving the window
 };
 
 LRESULT CALLBACK tool_window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
