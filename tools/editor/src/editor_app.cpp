@@ -339,6 +339,9 @@ int Editor::run() {
     d.frame = [this](double dt) { on_frame(dt); };
     d.needs_frame = [this] { return needs_frame(); };
     d.watch_appearance = true;
+    d.event = [](const AppEvent& e) {
+        if (g_editor && e.type == AppEvent::Type::AppearanceChanged) g_editor->apply_interface();
+    };
     d.cleanup = [this] { on_cleanup(); };
     d.exit_code = [this] { return atFailures_.empty() ? 0 : 1; };  // the autotest fails the process (ctest)
     sapp_desc s = to_sapp_desc(d);
@@ -1741,7 +1744,7 @@ void Editor::on_frame(double dt) {
         if (play_ == PlayState::Edit) write_project_cover(false);
     }
     if (!playAfterOpen_.empty()) poll_play_after_open();
-    dpi_ = sapp_dpi_scale();
+    dpi_ = sapp_dpi_scale() * float(interface_.scale);
     if (autotest_) autotest_pre_frame();
     ai_settings_changed_elsewhere();
     if (engine_) {
@@ -2796,12 +2799,15 @@ void Editor::build_ui() {
             shell_->declare_dock();
             declare_status_bar();
         }
+        declare_interface_dialog();
         shell_->end(flags);
         stageShown_ = full;
         if (full != full_play())
             wake_in(0.0, "panels");  // Play or Stop was pressed: the next frame has the other shape
         for (const char* mode : {"select", "move", "rotate", "scale"})
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
+        for (const char* what : {"panels", "export", "more"})
+            at_track_node(std::string("toolbar:") + what, std::string("editor/toolbar/") + what);
         for (const char* what : {"play", "pause", "stop"})
             at_track_node(std::string("play:") + what, std::string("editor/playbar/") + what);
         for (std::size_t i = 0; i < kShellPanels; ++i) before[i] = *flags[i];

@@ -1,6 +1,7 @@
 // The drop-down and the search box (fa/toolui/widgets/menus.h): a field or a box with a list of rows under it.
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 #include "fa/toolui/widgets/fields.h"
 #include "fa/toolui/widgets/menus.h"
@@ -33,6 +34,7 @@ struct ListState {
     bool refocus = false;  // the keyboard goes back to the box
     std::string query;
     std::string active;  // the key of the row that Enter chooses
+    bool moved = false;  // the user chose it, by the arrows or the pointer, since the query changed
     Vec2 pointer{-1.0f, -1.0f};
     std::uint64_t atOpen = 0;  // Ui::pointer_stirred() when it opened
     std::vector<Seen> seen;    // the first `shown` are those of the last build
@@ -124,13 +126,14 @@ void reveal_row(Ui& ui, const std::string& area, std::size_t row, std::size_t ro
 // A scroll area with the rows that can be seen, and room for the others: 5,000 rows cost what 12 do. `all` declares
 // every row, for a short list whose rows take the keyboard.
 template <class Declare>
-void declare_rows(Ui& ui, const std::string& popup, std::size_t rows, bool all, const Declare& declare) {
+void declare_rows(Ui& ui, const std::string& popup, std::size_t rows, bool all, const Declare& declare,
+                  std::size_t most_shown = kVisibleRows) {
     const float height = row_height(ui);
     NodeDesc list;
     list.kind = "rows";
     list.layout.scroll = ScrollAxis::Y;
     list.layout.minHeight = 0.0f;
-    list.layout.maxHeight = height * float(kVisibleRows);
+    list.layout.maxHeight = height * float(most_shown);
     list.input.group = all ? FocusGroup::Vertical : FocusGroup::None;
     ui.open("rows", list);
     std::size_t first = 0, end = rows;
@@ -193,6 +196,28 @@ NodeDesc option_row(const Ui& ui, const Text& name, bool enabled, const Text& re
     desc.decor.skin = Skin::Choice;
     desc.decor.lit = lit;
     return desc;
+}
+
+// The mark of a row whose thing is open: the word, and with a close icon the button that closes it.
+void mark_cell(Ui& ui, bool closable) {
+    NodeDesc mark;
+    mark.kind = closable ? "button" : "openMark";
+    mark.role = closable ? Role::Button : Role::Text;
+    mark.name = closable ? Text("toolui.close"_k) : Text("toolui.isOpen"_k);
+    if (closable) {
+        mark.tooltip = "toolui.close"_k;
+        mark.input.click = mark.input.hover = true;  // no stop of the keyboard: it stays in the search field
+        mark.decor.skin = Skin::Quiet;
+    }
+    mark.layout.direction = Direction::Row;
+    mark.layout.align = Align::Center;
+    mark.layout.gap = Space::X4;
+    mark.layout.paddingX = Space::X4;
+    mark.layout.shrink = 0.0f;
+    ui.open("mark", mark);
+    widget::text_cell(ui, "state", "toolui.isOpen"_k, ColorRole::TextDim);
+    if (closable) widget::icon_cell(ui, "x", Icon::Close);
+    ui.close();
 }
 
 std::string row_key(std::string_view key) { return widget::node_key("o:", key); }
@@ -326,41 +351,52 @@ void declare_drop_down(DataNode& node) {
 
 }  // namespace
 
-int search_rank(std::string_view name, std::string_view detail, std::string_view query) {
-    const std::string wanted = fold_for_search(query), in = fold_for_search(name);
-    std::vector<std::string_view> words;
-    for (std::size_t from = 0; from < wanted.size();) {
-        const std::size_t space = std::min(wanted.find(' ', from), wanted.size());
-        if (space > from) words.push_back(std::string_view(wanted).substr(from, space - from));
+SearchQuery::SearchQuery(std::string_view query) : wanted_(fold_for_search(query)) {
+    for (std::size_t from = 0; from < wanted_.size();) {
+        const std::size_t space = std::min(wanted_.find(' ', from), wanted_.size());
+        if (space > from) words_.emplace_back(from, space - from);
         from = space + 1;
     }
-    if (words.empty()) return 0;
-    if (in == wanted) return 0;
-    if (in.starts_with(wanted)) return 1;
+}
+
+int SearchQuery::rank(std::string_view in, std::string_view more) const {
+    if (words_.empty()) return 0;
+    if (in == wanted_) return 0;
+    if (in.starts_with(wanted_)) return 1;
+    const auto every = [&](const auto& test) {
+        for (const auto& [from, size] : words_)
+            if (!test(std::string_view(wanted_).substr(from, size))) return false;
+        return true;
+    };
     const auto starts_word = [&](std::string_view word) {
-        for (std::size_t at = in.find(word); at != std::string::npos; at = in.find(word, at + 1))
+        for (std::size_t at = in.find(word); at != std::string_view::npos; at = in.find(word, at + 1))
             if (at == 0 || std::string_view(" _-./:").find(in[at - 1]) != std::string_view::npos) return true;
         return false;
     };
-    if (std::all_of(words.begin(), words.end(), starts_word)) return 2;
-    const auto inName = [&](std::string_view word) { return in.find(word) != std::string::npos; };
-    if (std::all_of(words.begin(), words.end(), inName)) return 3;
+    if (every(starts_word)) return 2;
+    const auto inName = [&](std::string_view word) { return in.find(word) != std::string_view::npos; };
+    if (every(inName)) return 3;
     std::size_t at = 0;
-    bool inOrder = true;
-    for (const std::string_view word : words)
+    const auto inOrder = [&](std::string_view word) {
         for (const char c : word) {
             at = in.find(c, at);
-            if (at == std::string::npos) {
-                inOrder = false;
-                break;
-            }
+            if (at == std::string_view::npos) return false;
             ++at;
         }
-    if (inOrder) return 4;
-    if (detail.empty()) return -1;
-    const std::string more = fold_for_search(detail);
-    const auto anywhere = [&](std::string_view word) { return inName(word) || more.find(word) != std::string::npos; };
-    return std::all_of(words.begin(), words.end(), anywhere) ? 5 : -1;
+        return true;
+    };
+    if (every(inOrder)) return 4;
+    if (more.empty()) return -1;
+    const auto anywhere = [&](std::string_view word) { return inName(word) || more.find(word) != std::string_view::npos; };
+    return every(anywhere) ? 5 : -1;
+}
+
+int search_rank(std::string_view name, std::string_view detail, std::string_view query) {
+    const SearchQuery wanted(query);
+    const std::string in = fold_for_search(name);
+    const int rank = wanted.rank(in);
+    if (rank >= 0 || detail.empty()) return rank;
+    return wanted.rank(in, fold_for_search(detail));
 }
 
 std::vector<std::size_t> search_order(const Strings& strings, std::span<const SearchEntry> entries,
@@ -708,7 +744,8 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     const std::string area = popup + "/rows";
     ListState& state = ui.state_while_declared<ListState>(id);
     const Response typedIn = ui.response(id);
-    const bool dismissed = state.open && ui.response(popup).dismissed;
+    const bool inl = props.inlineResults;
+    const bool dismissed = !inl && state.open && ui.response(popup).dismissed;
     const std::span<const SearchEntry> entries = props.entries;
     const std::span<const std::string> recent =
         props.recent ? std::span<const std::string>(*props.recent) : std::span<const std::string>();
@@ -717,7 +754,13 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     ListCache& cache = cache_of(ui, id, props.revision, entries.size());
     const auto rows_of = [&](const std::string& query) {
         ui.note_work(entries.size());
-        const std::vector<std::size_t> order = search_order(ui.strings(), entries, query, recent);
+        std::vector<std::size_t> order;
+        if (props.ranked) {
+            order.resize(entries.size());
+            std::iota(order.begin(), order.end(), std::size_t(0));
+        } else {
+            order = search_order(ui.strings(), entries, query, recent);
+        }
         std::vector<Row> rows;
         rows.reserve(order.size() + 8);
         std::string group, now;
@@ -744,6 +787,7 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
         return cache.rows;
     };
     const auto key_of = [&](int entry) -> const std::string& { return entries[std::size_t(entry)].key; };
+    const auto usableEntry = [&](int entry) { return props.choosesDisabled || entries[std::size_t(entry)].enabled; };
     const auto choose = [&](std::size_t entry) {
         out.chosen = entries[entry].key;
         state.open = false;
@@ -758,14 +802,22 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
             const Seen& row = state.seen[i];
             ui.note_work(1);
             if (std::size_t(row.item) >= entries.size() || key_of(row.item) != row.key) continue;
-            if (!entries[std::size_t(row.item)].enabled) continue;
+            if (entries[std::size_t(row.item)].closable && ui.response(row.id + "/mark").clicked()) {
+                out.closed = row.key;
+                ui.set_focus(id);
+                continue;
+            }
+            if (!usableEntry(row.item)) continue;
             const Response over = ui.response(row.id);
             if (over.clicked()) {
                 choose(std::size_t(row.item));
                 ui.set_focus(id);
                 break;
             }
-            if (over.hovered && leads) state.active = key_of(int(row.item));
+            if (over.hovered && leads) {
+                state.active = key_of(int(row.item));
+                state.moved = true;
+            }
         }
     }
 
@@ -790,32 +842,47 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
         asked = asked || (input.kind == FieldInput::Kind::Key && input.modifiers == 0 && input.key == UiKey::Down);
     const bool wasOpen = state.open;
     if (dismissed) state.open = false;
-    if (out.chosen.empty() && (asked || (changedQuery && !state.query.empty()))) state.open = true;
+    if (inl) {
+        state.open = usable;
+    } else if (out.chosen.empty() && (asked || (changedQuery && !state.query.empty()))) state.open = true;
+    if (props.ranked && state.query.empty()) state.open = false;
+    if (changedQuery) state.moved = false;
     if (state.open && !wasOpen) state.atOpen = ui.pointer_stirred();
-    if (changedQuery && state.query.empty() && !asked) state.open = false;
-    // The keyboard left, and not for a press on the results.
-    const Response over = state.open ? ui.response(popup) : Response{};
-    if (!usable || (!typedIn.focused && !typedIn.pressed && !ui.pointer_down() && !over.hovered)) state.open = false;
-    // A press on a heading or on the room of the results took the keyboard to nothing: it goes back to the field.
-    if (state.open && !typedIn.focused && over.hovered && ui.focus().empty()) ui.set_focus(id);
+    if (!inl) {
+        if (changedQuery && state.query.empty() && !asked) state.open = false;
+        // The keyboard left, and not for a press on the results.
+        const Response over = state.open ? ui.response(popup) : Response{};
+        if (!usable || (!typedIn.focused && !typedIn.pressed && !ui.pointer_down() && !over.hovered))
+            state.open = false;
+        // A press on a heading or on the room of the results took the keyboard to nothing: it goes back to the field.
+        if (state.open && !typedIn.focused && over.hovered && ui.focus().empty()) ui.set_focus(id);
+    }
 
     static const std::vector<Row> kNoRows;
     const std::vector<Row>& rows = state.open ? rows_for(state.query) : kNoRows;
     int active = -1;
     if (state.open) {
-        const auto can = [&](std::size_t i) { return rows[i].item >= 0 && entries[std::size_t(rows[i].item)].enabled; };
+        const auto can = [&](std::size_t i) { return rows[i].item >= 0 && usableEntry(rows[i].item); };
         active = find_row(ui, cache, state.active, key_of);
-        if (active < 0 || changedQuery) {
+        if (active < 0 || changedQuery || (props.ranked && !state.moved)) {
             active = -1;
             for (std::size_t i = 0; i < rows.size() && active < 0; ++i)
                 if (can(i)) active = int(i);
             ui.set_scroll(area, {0.0f, 0.0f});
         }
         if (wasOpen) {
+            for (const FieldInput& input : typedIn.input) {
+                if (input.kind != FieldInput::Kind::Key || input.key != UiKey::W || active < 0 ||
+                    !(input.modifiers & (mods::kCtrl | mods::kSuper)))
+                    continue;
+                const SearchEntry& entry = entries[std::size_t(rows[std::size_t(active)].item)];
+                if (entry.marked && entry.closable) out.closed = entry.key;
+            }
             const int page = std::max(1, int(view_height(ui, area, rows.size()) / row_height(ui)) - 1);
             const int to = step_rows(typedIn, active, rows.size(), page, can);
             if (to != active) {
                 active = to;
+                state.moved = true;
                 reveal_row(ui, area, std::size_t(active), rows.size());
             }
         }
@@ -834,17 +901,27 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     }
     out.query = state.query;
     out.open = state.open;
+    if (!out.closed.empty()) ui.invalidate();
     if (!state.open) return out;
 
-    Overlay where;
-    where.anchor = id;
-    where.offset = Space::X2;
-    where.matchWidth = true;
-    NodeDesc panel = widget::popup_desc("searchResults", Role::List, props.name, where);
-    panel.input.modal = false;  // the keyboard stays in the field
-    panel.input.dismiss = Dismiss::Outside;
-    panel.input.motion = panel.input.hover = true;
-    panel.layout.minWidth = ui.theme().size(Size::Field) * 2.0f;
+    NodeDesc panel;
+    if (inl) {
+        panel.kind = "searchResults";
+        panel.role = Role::List;
+        panel.name = props.name;
+        panel.layout.minHeight = 0.0f;
+        panel.input.motion = panel.input.hover = true;
+    } else {
+        Overlay where;
+        where.anchor = id;
+        where.offset = Space::X2;
+        where.matchWidth = true;
+        panel = widget::popup_desc("searchResults", Role::List, props.name, where);
+        panel.input.modal = false;  // the keyboard stays in the field
+        panel.input.dismiss = Dismiss::Outside;
+        panel.input.motion = panel.input.hover = true;
+        panel.layout.minWidth = ui.theme().size(Size::Field) * 2.0f;
+    }
     ui.open(std::string(key) + ".results", panel);
     if (!cache.looked) {
         cache.looked = true;
@@ -860,14 +937,17 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
             return;
         }
         const SearchEntry& entry = entries[std::size_t(row.item)];
-        NodeDesc desc = option_row(ui, entry.name, entry.enabled, entry.reason, int(i) == active);
-        desc.tooltip = entry.detail;
+        const bool off = !entry.enabled;
+        NodeDesc desc = option_row(ui, entry.name, !off || props.choosesDisabled, entry.reason, int(i) == active);
+        desc.tooltip = off && props.choosesDisabled ? entry.reason : entry.detail;
         see(ui, state, ui.open(row_key(entry.key), desc), row.item, entry.key);
         if (icons) widget::icon_cell(ui, "icon", entry.icon);
-        widget::text_cell(ui, "name", entry.name, ColorRole::Text, 1.0f);
+        widget::text_cell(ui, "name", entry.name, off ? ColorRole::TextDim : ColorRole::Text, 1.0f);
+        if (off && props.choosesDisabled) widget::text_cell(ui, "why", entry.reason, ColorRole::TextDim);
         if (!entry.shortcut.empty()) widget::text_cell(ui, "keys", literal_text(entry.shortcut), ColorRole::TextDim);
+        if (entry.marked) mark_cell(ui, entry.closable);
         ui.close();
-    });
+    }, props.visibleRows > 0 ? std::size_t(props.visibleRows) : kVisibleRows);
     if (rows.empty()) widget::text_cell(ui, "empty", "toolui.noResults"_k, ColorRole::TextDim);
     ui.close();
     return out;

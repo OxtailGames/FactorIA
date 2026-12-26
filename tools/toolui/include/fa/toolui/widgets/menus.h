@@ -113,12 +113,27 @@ struct SearchEntry {
     std::optional<Icon> icon{};
     bool enabled = true;
     Text reason{};
+    bool marked = false;    // the row says "Open": the thing is already on screen
+    bool closable = false;  // with `marked`: the mark is a button that closes it, and so is Ctrl/Cmd+W on the row
 };
 
 // How well a text answers what was typed: 0 is the best, -1 is no answer. The name is the query (0), starts with it (1),
 // has every word at the start of a word (2), has every word (3), has its letters in order (4), or every word is in the
 // name or the detail (5). Case and accents do not count.
 int search_rank(std::string_view name, std::string_view detail, std::string_view query);
+
+// The same ranking with the query made ready once and the names folded beforehand (fold_for_search): for many thousands
+// of names, it allocates nothing per name.
+class SearchQuery {
+public:
+    explicit SearchQuery(std::string_view query);
+    bool empty() const { return words_.empty(); }
+    int rank(std::string_view foldedName, std::string_view foldedDetail = {}) const;
+
+private:
+    std::string wanted_;
+    std::vector<std::pair<std::size_t, std::size_t>> words_;  // where each word of `wanted_` is, and how long
+};
 
 // The entries that answer `query`, the best first and, among equals, the one used last (`recent`: keys, the last one
 // first) and then the order given. Those of one section stand together, where the best of them is. With an empty query:
@@ -140,10 +155,17 @@ struct SearchBoxProps {
     Text reason;
     bool shown = true;
     Layout layout;
+    bool inlineResults = false;  // the results stand under the field where it is, always shown: a panel of its own
+    // The entries are the answer already, in the order to show them: the field does not rank them, shows nothing while
+    // nothing is typed, and goes back to the first row when they change unless the user moved.
+    bool ranked = false;
+    bool choosesDisabled = false;  // a row that is off can be chosen too: the host says why
+    int visibleRows = 0;         // rows in sight at most, 0: 12
 };
 struct SearchBoxResult : WidgetResult {
     std::string query;   // what is typed in it
     std::string chosen;  // the key of the entry chosen in this build, "": none
+    std::string closed;  // the key of the marked entry that was closed in this build, "": none
     bool open = false;   // the results are shown
 };
 // A search field with the results under it as you type. The keyboard stays in the field: Up and Down move through the

@@ -1,0 +1,132 @@
+// What the field at the bottom of the editor finds: panels and actions (few, given whole), the objects of the open scene
+// and the files of the project (many: indexed once and searched in slices of a fixed count, so a key costs the same
+// however big the project is). No window and no world in here: the editor feeds it and draws its answer.
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "fa/toolui/widgets/menus.h"
+
+namespace fa::editor {
+
+enum class QuickKind : std::uint8_t { Panel, Action, Object, File };
+inline constexpr std::size_t kQuickKinds = 4;
+
+// A panel or an action.
+struct QuickFixed {
+    QuickKind kind = QuickKind::Action;
+    std::string key;  // the panel's id, the action's path of keys
+    std::string name;
+    std::string detail;  // searched too
+    std::string shortcut;
+    bool enabled = true;
+    std::string reason;  // why it is off
+};
+
+struct QuickObject {
+    std::uint64_t id = 0;
+    std::string name, folded;
+};
+
+struct QuickFile {
+    std::string path;  // relative to the project, "/" between folders, UTF-8
+    std::string folded;
+    std::size_t name = 0;  // where the file's name starts in `path` (and in `folded`)
+};
+
+struct QuickFiles {
+    std::vector<QuickFile> list;
+    std::unordered_map<std::string, std::size_t> at;  // of each path in `list`
+    bool truncated = false;                          // there are more than the limit
+};
+
+inline constexpr std::size_t kMaxQuickFiles = 200'000;
+inline constexpr std::size_t kMaxQuickNameBytes = 512;  // a longer name is searched and shown by its start
+
+QuickFile quick_file(std::string path);
+// Every file of the project the editor shows (not hidden folders, build, node_modules, dist or export). Any thread; it
+// stops early when `cancel` turns true.
+QuickFiles walk_quick_files(const std::filesystem::path& root, const std::atomic<bool>& cancel,
+                            std::size_t limit = kMaxQuickFiles);
+// The first `bytes` of a text, cut between characters, with line breaks and other control characters as spaces.
+std::string one_line(std::string_view text, std::size_t bytes = kMaxQuickNameBytes);
+
+struct QuickHit {
+    QuickKind kind = QuickKind::Panel;
+    std::size_t index = 0;  // in the list of its kind
+    int rank = 0;           // as toolui::search_rank: the smaller the better
+    bool operator==(const QuickHit&) const = default;
+};
+
+class QuickSearch {
+public:
+    static constexpr std::size_t kSearchSlice = 10'000;  // names looked at by one step()
+    static constexpr std::size_t kIndexSlice = 4'000;    // objects read into the index by one step()
+    static constexpr std::size_t kPerKind = 8;           // results shown of each kind
+    // The name of an object, "" when it has none or is gone.
+    using NameOf = std::function<std::string(std::uint64_t id)>;
+
+    void set_fixed(std::vector<QuickFixed> items);
+    const std::vector<QuickFixed>& fixed() const { return fixed_; }
+
+    // The objects there are now. `key` tells one state of the scene from another: with the key of the index there is (or
+    // of the one being made) nothing happens, and an index being made is finished before the next one starts.
+    bool wants_objects(std::uint64_t key) const { return !indexing_ && (!hasObjects_ || objectsKey_ != key); }
+    void set_objects(std::uint64_t key, std::vector<std::uint64_t> ids);
+    const std::vector<QuickObject>& objects() const { return objects_; }
+
+    void set_files(QuickFiles files);
+    void change_file(const std::string& path, bool exists);
+    const QuickFiles& files() const { return files_; }
+
+    // What is typed. Another text gives up the search under way.
+    void set_query(std::string_view text);
+    const std::string& query() const { return query_; }
+    // One slice of what is left to do (the index, the search). True: there is more, ask for another frame.
+    bool step(const NameOf& name_of);
+    bool busy() const { return indexing_ || searching_; }
+
+    // The answer so far, the kind with the best hit first, the best of each kind first.
+    const std::vector<QuickHit>& hits() const { return hits_; }
+    // Grows when hits() or what they name changes.
+    std::uint64_t revision() const { return revision_; }
+    // How many names were looked at, ever (tests).
+    std::uint64_t looked() const { return looked_; }
+
+private:
+    struct Best {
+        int rank = 0;
+        std::size_t length = 0, index = 0;
+    };
+    void restart(bool keepShown);
+    void take(QuickKind kind, int rank, std::size_t length, std::size_t index);
+    void publish();
+
+    std::vector<QuickFixed> fixed_;
+    std::vector<std::pair<std::string, std::string>> fixedFolded_;  // name, detail
+    std::vector<QuickObject> objects_, next_;
+    std::vector<std::uint64_t> ids_;
+    std::uint64_t objectsKey_ = 0, nextKey_ = 0;
+    bool hasObjects_ = false, indexing_ = false;
+    std::size_t indexed_ = 0;
+    QuickFiles files_;
+
+    std::string query_;
+    toolui::SearchQuery wanted_{""};
+    bool searching_ = false, keepShown_ = false;
+    std::size_t object_ = 0, file_ = 0;  // where the search is
+    std::vector<Best> best_[kQuickKinds];
+    std::vector<QuickHit> hits_;
+    std::uint64_t revision_ = 1, looked_ = 0;
+};
+
+}  // namespace fa::editor

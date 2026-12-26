@@ -224,13 +224,15 @@ struct Declare {
         ui.close();
     }
 
-    void tab(const PanelTab& open, const PanelDef& def, std::uint32_t group, bool chosen) {
+    // A tab of a panel (not of a file) that may show its icon alone: the name goes to its tooltip.
+    void tab(const PanelTab& open, const PanelDef& def, std::uint32_t group, bool chosen, bool bare) {
         const std::string& key = state.ids[at_of(&open)].key;
         const std::string name = title_of(ui, props, def, open);
         NodeDesc desc;
         desc.kind = "tab";
         desc.role = Role::Tab;
         desc.name = literal_text(name);
+        if (bare) desc.tooltip = literal_text(name);
         desc.value = chosen;
         desc.selected = chosen;
         desc.input.click = desc.input.focus = desc.input.arrows = desc.input.hover = desc.input.context = true;
@@ -263,13 +265,15 @@ struct Declare {
         icon.decor.icon = def.icon;
         icon.decor.ink = ink;
         ui.leaf("icon", icon);
-        NodeDesc text;
-        text.kind = "text";
-        text.text = literal_text(name);
-        text.decor.ink = ink;
-        text.decor.tip = true;
-        text.layout.minWidth = 0.0f;
-        ui.leaf("text", text);
+        if (!bare) {
+            NodeDesc text;
+            text.kind = "text";
+            text.text = literal_text(name);
+            text.decor.ink = ink;
+            text.decor.tip = true;
+            text.layout.minWidth = 0.0f;
+            ui.leaf("text", text);
+        }
         if (!def.permanent) {
             NodeDesc close;
             close.kind = "button";
@@ -384,17 +388,45 @@ struct Declare {
         }
     }
 
-    // Only the tabs that fit, with the one in front among them; the rest in a menu. The one function to point at the
-    // tabs widget when it can drag a tab out of its row.
+    // What a tab takes with its name in full, and with its icon alone.
+    float tab_width(const PanelTab& open, const PanelDef& def, bool bare) {
+        const Theme& theme = ui.theme();
+        float width = 2.0f * theme.space(Space::X8) + theme.iconSize;
+        if (!def.permanent) width += theme.space(Space::X6) + theme.size(Size::Box) + theme.space(Space::X2);
+        if (props.unsaved && props.unsaved(open)) width += theme.space(Space::X6) + kDotSize;
+        if (bare) return width;
+        width += theme.space(Space::X6) + ui.text_width(title_of(ui, props, def, open), TextLook{});
+        return std::min(width, theme.size(Size::Field));
+    }
+
+    // Only the tabs that fit, with the one in front among them; the rest in a menu. When the names do not all fit, the
+    // tabs behind show their icon alone first (all of them, when buttons show no names), and then the menu takes what is
+    // left. The one function to point at the tabs widget when it can drag a tab out of its row.
     void strip(const DockShown& shown, int active) {
         const int count = int(shown.tabs.size());
         const Theme& theme = ui.theme();
         const float least = theme.size(Size::Name) * 0.6f;
         const float gap = theme.space(Space::X2);
         const float total = logical(shown.rect.width) - 2.0f * gap;
+        bool bare = !ui.button_names();
+        if (!bare) {
+            float named = -gap;
+            for (const PanelTab* open : shown.tabs)
+                if (const PanelDef* def = panels.find(open->panel)) named += tab_width(*open, *def, false) + gap;
+            bare = named > total && count > 1;
+        }
+        // The room a tab needs at least, the widest of them: an icon, or the start of a name.
+        float each = least, front = least;
+        if (bare) {
+            each = 0.0f;
+            for (const PanelTab* open : shown.tabs)
+                if (const PanelDef* def = panels.find(open->panel))
+                    each = std::max(each, def->perFile ? least : tab_width(*open, *def, true));
+            front = ui.button_names() ? least : each;
+        }
         int fit = count;
-        if (float(count) * (least + gap) - gap > total)
-            fit = std::clamp(int((total - theme.size(Size::Name) * 0.5f) / (least + gap)), 1, count);
+        if (float(count - 1) * (each + gap) + front > total)
+            fit = std::clamp(1 + int((total - theme.size(Size::Name) * 0.5f - front - gap) / (each + gap)), 1, count);
         const int first = std::clamp(active - fit + 1, 0, count - fit);
 
         NodeDesc row;
@@ -411,7 +443,10 @@ struct Declare {
         ui.open("strip", row);
         for (int i = first; i < first + fit && !ui.full(); ++i) {
             const PanelTab& open = *shown.tabs[std::size_t(i)];
-            if (const PanelDef* def = panels.find(open.panel)) tab(open, *def, shown.id, i == active);
+            const PanelDef* def = panels.find(open.panel);
+            if (!def) continue;
+            const bool named = i == active && ui.button_names();
+            tab(open, *def, shown.id, i == active, bare && !named && !def->perFile);
         }
         if (fit < count) rest(shown, first, fit);
         ui.close();
@@ -861,15 +896,30 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
 // ---- The list and the registry ------------------------------------------------------------------------------------
 
 std::vector<SearchEntry> dock_panel_entries(const PanelRegistry& panels) {
+    // The order the groups are listed in: what is always at hand first, the settings and the help last.
+    constexpr PanelGroup kOrder[] = {PanelGroup::Always,    PanelGroup::File,  PanelGroup::Publish,
+                                     PanelGroup::Selection, PanelGroup::Level, PanelGroup::Help,
+                                     PanelGroup::Own};
     std::vector<SearchEntry> out;
-    for (const PanelDef& def : panels.all()) {
-        if (def.perFile) continue;
-        SearchEntry entry;
-        entry.key = def.id;
-        entry.name = def.name;
-        entry.icon = def.icon;
-        out.push_back(std::move(entry));
-    }
+    bool grouped = false;  // some are of another group: the list says the groups
+    for (const PanelDef& def : panels.all()) grouped = grouped || def.group != PanelGroup::Always;
+    for (const PanelGroup group : kOrder)
+        for (const PanelDef& def : panels.all()) {
+            if (def.perFile || def.group != group) continue;
+            SearchEntry entry;
+            entry.key = def.id;
+            entry.name = def.name;
+            entry.icon = def.icon;
+            entry.detail = def.detail;
+            if (grouped) {
+                static constexpr TextKey kNames[] = {"toolui.dock.group.always"_k,    "toolui.dock.group.file"_k,
+                                                     "toolui.dock.group.publish"_k,   "toolui.dock.group.help"_k,
+                                                     "toolui.dock.group.own"_k,       "toolui.dock.group.selection"_k,
+                                                     "toolui.dock.group.level"_k};
+                entry.section = kNames[std::size_t(group)];
+            }
+            out.push_back(std::move(entry));
+        }
     return out;
 }
 

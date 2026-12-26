@@ -22,6 +22,7 @@
 
 #include "fa/render/glyph_atlas.h"
 #include "fa/render/ui_painter.h"
+#include "fa/core/json.h"
 #include "fa/toolui/draw_list.h"
 #include "fa/toolui/icons.h"
 #include "fa/toolui/layout_store.h"
@@ -47,6 +48,8 @@ const std::array<ShellPanel, kShellPanels>& shell_panels();
 // kShellPanels: none has that id (or that window).
 std::size_t shell_panel_index(std::string_view id);
 std::size_t shell_window_index(std::string_view window);
+// The panels' names, or what each is for, by id: their part of the frame's strings.
+Json frame_panel_strings(bool tips);
 
 class Shell {
 public:
@@ -56,6 +59,9 @@ public:
           std::function<void(std::size_t)> onClose);
 
     toolui::Ui& ui() { return ui_; }
+    toolui::Strings& strings() { return strings_; }
+    // The colours of the toolkit's part, from the next build on.
+    void set_theme(toolui::Theme theme) { theme_ = std::move(theme); }
     const toolui::PanelRegistry& panels() const { return panels_; }
     toolui::LayoutStore& store() { return *store_; }
     toolui::DockLayout& layout() { return store_->layout(); }
@@ -70,6 +76,8 @@ public:
     // what the ImGui menu bar takes at the top of the window, logical units.
     void begin(int width, int height, float scale, float top);
     void declare_dock();
+    // Declared in the body of the scene's panel, over it (its View button). Empty: the scene takes the whole body.
+    void set_view_header(std::function<void()> header) { viewHeader_ = std::move(header); }
     // Instead of the rows and the dock: the scene alone takes the whole window (Play). The layout is not touched, so
     // what was open comes back with the next declare_dock().
     void declare_stage();
@@ -126,6 +134,8 @@ private:
     bool keysToView_ = false;
     std::string navWindow_;                          // the ImGui window that had it after the last frame
     std::array<std::string, kShellPanels> bodyIds_;  // of each panel's body in the dock, made once
+    std::array<std::string, kShellPanels> areaIds_;  // and of the room in it that its ImGui window takes
+    std::function<void()> viewHeader_;
 };
 
 }  // namespace fa::editor

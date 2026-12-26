@@ -16,9 +16,19 @@
     "unsaved": "Cambios sin guardar",
     "search": "Buscar",
     "noResults": "Sin resultados",
+    "isOpen": "Abierto",
     "recent": "Recientes",
     "splitter": "Separar",
     "dock": {
+      "group": {
+        "always": "Siempre a mano",
+        "file": "Se abren con su archivo",
+        "publish": "Probar y publicar",
+        "help": "Ajustes y ayuda",
+        "own": "De este proyecto",
+        "selection": "Herramientas de lo seleccionado",
+        "level": "El nivel"
+      },
       "panels": "Paneles",
       "panel": "Panel",
       "unsaved": "Cambios sin guardar",

@@ -12,6 +12,8 @@
 #include "editor_internal.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
+#include "fa/platform/accessibility.h"
+#include "fa/platform/appearance.h"
 #include "fa/toolui/widgets/basic.h"
 #include "ui_backend.h"
 
@@ -88,6 +90,10 @@ void Editor::build_shell() {
     shell_->sync(flags);
     // The switches the layout file keeps.
     const Json& s = shell_->store().settings();
+    std::vector<std::string> wrong;
+    interface_ = read_interface_settings(s, wrong);
+    for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
+    apply_interface();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
         playFullWindow_ = s["playFullWindow"].get<bool>();
@@ -115,9 +121,15 @@ void Editor::save_shell() {
                          .aiInputHeight = std::round(double(aiInputH_)),
                          .rewindSeconds = timebarPrefs_.seconds,
                          .rewindMB = timebarPrefs_.memoryMB,
-                         .viewportView = int(viewportView_)};
+                         .viewportView = int(viewportView_),
+                         .theme = int(interface_.theme),
+                         .uiScale = interface_.scale,
+                         .buttonNames = interface_.buttonNames,
+                         .reduceMotion = interface_.reduceMotion};
     if (savedPrefs_ != now) {  // the file's Json is made only when a switch changed
         savedPrefs_ = now;
+        const Json iface = interface_settings_json(interface_);
+        for (const char* key : {"theme", "uiScale", "buttonNames", "reduceMotion"}) store.set_setting(key, iface.at(key));
         store.set_setting("drawOnDemand", drawOnDemand_);
         store.set_setting("playFullWindow", playFullWindow_);
         store.set_setting("aiInputHeight", now.aiInputHeight);
@@ -135,6 +147,49 @@ void Editor::drop_shell() {
     save_shell();
     if (const Result<void> wrote = shell_->store().flush(); !wrote) FA_WARN("editor", "{}", wrote.error().message);
     shell_.reset();
+    toolbar_ = {};
+    interface_ = {};  // the next project says its own
+    showInterface_ = false;
+}
+
+void Editor::apply_interface() {
+    if (!shell_) return;
+    const bool dark = interface_.theme == ThemeChoice::Dark ||
+                      (interface_.theme == ThemeChoice::System && app_system_dark_mode().value_or(true));
+    shell_->set_theme(dark ? toolui::Theme::graphite() : toolui::Theme::light());
+    toolui::Ui& ui = shell_->ui();
+    ui.set_button_names(interface_.buttonNames);
+    toolui::InputSettings input = ui.input_settings();
+    input.reduceMotion = interface_.reduceMotion || system_accessibility().reduceMotion;
+    ui.set_input_settings(input);
+    wake_in(0.0, "panels");  // the frame is built again, at its new size
+}
+
+// The dialog of the interface's settings, while it is open (File menu; Cmd/Ctrl+comma).
+void Editor::declare_interface_dialog() {
+    if (!showInterface_) return;
+    InterfaceSettings now = interface_;
+    now.drawOnDemand = drawOnDemand_;
+    now.playFullWindow = playFullWindow_;
+    const InterfaceDialogResult r = declare_interface_settings(shell_->ui(), now);
+    if (r.changed) {
+        interface_ = now;
+        drawOnDemand_ = now.drawOnDemand;
+        playFullWindow_ = now.playFullWindow;
+        apply_interface();
+    }
+    if (r.closed) {
+        showInterface_ = false;
+        wake_in(0.0, "panels");
+    }
+}
+
+void Editor::open_panel(std::string_view id) {
+    const std::size_t i = shell_panel_index(id);
+    if (i >= kShellPanels) return;
+    *panel_flags()[i] = true;
+    focus_window(shell_panels()[i].window);
+    wake_in(0.0, "panels");  // a closed panel is opened by the next frame
 }
 
 std::size_t Editor::ai_note_signature() {
@@ -174,102 +229,38 @@ void Editor::take_screenshot() {
 
 void Editor::declare_toolbar() {
     toolui::Ui& ui = shell_->ui();
-    const bool have = engine_ != nullptr;
     const bool editing = play_ == PlayState::Edit;
     const bool aiEditing = editing && ai_running();
+    const float scale = dpi_ > 0 ? dpi_ : 1.0f;
 
-    toolui::NodeDesc row;
-    row.kind = "toolbar";
-    row.layout.direction = toolui::Direction::Row;
-    row.layout.height = 36.0f;
-    row.layout.shrink = 0.0f;
-    row.layout.gap = toolui::Space::X4;
-    row.layout.paddingX = toolui::Space::X8;
-    row.layout.align = toolui::Align::Center;
-    ui.open("toolbar", row);
+    ToolbarModel model;
+    model.title = barText_.title(projectName_, scenePath_, has_unsaved_scene());
+    model.width = float(sapp_width()) / scale;
+    model.height = float(sapp_height()) / scale;
+    model.have = engine_ != nullptr;
+    model.editing = editing;
+    model.playing = play_ == PlayState::Playing;
+    model.timebar = model.have && !editing;  // draw_timebar_window: still ImGui's, in the toolbar's middle
+    model.mode = gizmoMode_;
+    model.canPlay = !aiEditing;
+    if (aiEditing) model.playReason = barText_.note(ai_note_signature(), [this] { return ai_editing_note(); });
 
-    toolui::LabelProps title;
-    title.text = barText_.title(projectName_, scenePath_, has_unsaved_scene());
-    title.bold = true;
-    title.layout.shrink = 1.0f;
-    toolui::label(ui, "project", title);
-
-    // The past of the running game: still ImGui's, in this place (draw_timebar_window).
-    const bool timebar = have && !editing;
-    toolui::NodeDesc middle;
-    middle.layout.grow = 1.0f;
-    middle.layout.height = 30.0f;
-    if (timebar) {
-        middle.kind = "panelArea";
-        middle.name = toolui::Text("editor.panel.timeline"_k);
-        middle.input.foreign = true;
+    const ToolbarResult r = ::fa::editor::declare_toolbar(ui, model, toolbar_, shell_->panels(), shell_->layout());
+    if (r.mode) {
+        gizmo_end_drag(true);
+        gizmoMode_ = *r.mode;
+        wake_in(0.0, "panels");
     }
-    ui.open("timebar", middle);
-    ui.close();
-
-    struct Tool {
-        const char* key;
-        toolui::TextKey name, tip;
-        toolui::Icon icon;
-        GizmoMode mode;
-    };
-    const Tool tools[] = {
-        {"select", "editor.select"_k, "editor.selectTip"_k, toolui::Icon::Select, GizmoMode::Select},
-        {"move", "editor.move"_k, "editor.moveTip"_k, toolui::Icon::Move, GizmoMode::Move},
-        {"rotate", "editor.turn"_k, "editor.turnTip"_k, toolui::Icon::Rotate, GizmoMode::Rotate},
-        {"scale", "editor.size"_k, "editor.sizeTip"_k, toolui::Icon::Scale, GizmoMode::Scale},
-    };
-    for (const Tool& tool : tools) {
-        toolui::ButtonProps props;
-        props.name = tool.name;
-        props.icon = tool.icon;
-        props.style = toolui::ButtonStyle::Toggle;
-        props.on = gizmoMode_ == tool.mode;
-        props.compactable = true;
-        props.tooltip = tool.tip;
-        props.enabled = have;
-        if (toolui::button(ui, tool.key, props).clicked) {
-            gizmo_end_drag(true);
-            gizmoMode_ = tool.mode;
-        }
+    if (r.exporting) open_export_window();
+    if (r.play) play();
+    if (r.pause) pause();
+    if (r.stop) stop();
+    if (r.resetLayout) resetLayout_ = true, wake_in(0.0, "panels");
+    if (!r.open.empty()) open_panel(r.open);
+    if (const std::size_t i = shell_panel_index(r.close); i < kShellPanels) {
+        *panel_flags()[i] = false;
+        wake_in(0.0, "panels");
     }
-    toolui::SeparatorProps split;
-    split.vertical = true;
-    split.layout.height = 20.0f;
-    toolui::separator(ui, "split", split);
-
-    toolui::ButtonProps exporting;
-    exporting.name = "editor.export"_k;
-    exporting.icon = toolui::Icon::Export;
-    exporting.compactable = true;
-    exporting.tooltip = "editor.exportTip"_k;
-    exporting.enabled = have;
-    if (toolui::button(ui, "export", exporting).clicked) open_export_window();
-
-    toolui::ButtonProps run;
-    run.style = toolui::ButtonStyle::Primary;
-    if (play_ == PlayState::Playing) {
-        run.name = "editor.pause"_k;
-        run.icon = toolui::Icon::Pause;
-        run.tooltip = "editor.pauseTip"_k;
-        run.style = toolui::ButtonStyle::Plain;
-        if (toolui::button(ui, "pause", run).clicked) pause();
-    } else {
-        run.name = "editor.play"_k;
-        run.icon = toolui::Icon::Play;
-        run.tooltip = "editor.playTip"_k;
-        run.enabled = have && !aiEditing;
-        if (aiEditing) run.reason = barText_.note(ai_note_signature(), [this] { return ai_editing_note(); });
-        if (toolui::button(ui, "play", run).clicked) play();
-    }
-    if (!editing) {
-        toolui::ButtonProps end;
-        end.name = "editor.stop"_k;
-        end.icon = toolui::Icon::Stop;
-        end.tooltip = "editor.stopTip"_k;
-        if (toolui::button(ui, "stop", end).clicked) stop();
-    }
-    ui.close();
 }
 
 void Editor::declare_status_bar() {
