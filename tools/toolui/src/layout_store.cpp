@@ -332,19 +332,34 @@ LayoutLoad LayoutStore::load(const std::filesystem::path& imguiIni) {
     return out;
 }
 
-std::string LayoutStore::text() const { return layout_to_text({layout_.windows(), named_, settings_}); }
+Result<std::string> LayoutStore::text() const {
+    std::string out = layout_to_text({layout_.windows(), named_, settings_});
+    if (out.size() > kMaxLayoutBytes)
+        return Error{"the layout is not saved: its file would be larger than " + std::to_string(kMaxLayoutBytes) +
+                         " bytes",
+                     "Remove a named layout, or close panels."};
+    return out;
+}
 
 void LayoutStore::start_write() {
-    written_ = stamp();
     firstChange_.reset();
     lastChange_.reset();
-    job_ = jobs::submit("toolui.layout.save", [state = writing_, path = fs::path_to_utf8(file_), content = text()] {
-        const Result<void> wrote = fs::write_text(path, content);
-        if (wrote) return;
-        const std::lock_guard<std::mutex> lock(state->mutex);
-        state->failed = true;
-        state->error = wrote.error().message;
-    });
+    Result<std::string> next = text();
+    if (!next) {
+        refused_ = stamp();
+        const std::lock_guard<std::mutex> lock(writing_->mutex);
+        writing_->error = next.error().message + ". " + next.error().hint;
+        return;
+    }
+    written_ = stamp();
+    job_ = jobs::submit("toolui.layout.save",
+                        [state = writing_, path = fs::path_to_utf8(file_), content = std::move(next.value())] {
+                            const Result<void> wrote = fs::write_text(path, content);
+                            if (wrote) return;
+                            const std::lock_guard<std::mutex> lock(state->mutex);
+                            state->failed = true;
+                            state->error = wrote.error().message;
+                        });
 }
 
 std::optional<double> LayoutStore::tick(double now) {
@@ -358,7 +373,7 @@ std::optional<double> LayoutStore::tick(double now) {
         }
     }
     const std::uint64_t current = stamp();
-    if (current == written_) {
+    if (current == written_ || current == refused_) {
         // A write still running: look again, for its error.
         if (job_.valid() && !job_.done()) return 0.25;
         return std::nullopt;
@@ -385,7 +400,9 @@ Result<void> LayoutStore::flush() {
         writing_->failed = false;
     }
     if (!failed && stamp() == written_) return {};
-    const Result<void> wrote = fs::write_text(fs::path_to_utf8(file_), text());
+    const Result<std::string> next = text();
+    if (!next) return next.error();
+    const Result<void> wrote = fs::write_text(fs::path_to_utf8(file_), next.value());
     if (wrote) {
         written_ = stamp();
         const std::lock_guard<std::mutex> lock(writing_->mutex);
@@ -411,16 +428,20 @@ Result<void> LayoutStore::save_as(std::string_view name) {
     if (!usable_name(name))
         return Error{"a layout's name is 1 to " + std::to_string(kMaxLayoutName) + " bytes, without control characters",
                      "Type a shorter name."};
-    for (NamedLayout& layout : named_) {
-        if (layout.name != name) continue;
-        layout.windows = layout_.windows();
-        ++changes_;
-        return {};
-    }
-    if (named_.size() >= kMaxNamedLayouts)
+    const auto at =
+        std::find_if(named_.begin(), named_.end(), [&](const NamedLayout& layout) { return layout.name == name; });
+    if (at == named_.end() && named_.size() >= kMaxNamedLayouts)
         return Error{"there are already " + std::to_string(kMaxNamedLayouts) + " layouts",
                      "Remove one, or keep this one under the name of one of them."};
-    named_.push_back({std::string(name), layout_.windows()});
+    std::vector<NamedLayout> before = named_;
+    if (at == named_.end())
+        named_.push_back({std::string(name), layout_.windows()});
+    else
+        at->windows = layout_.windows();
+    if (const Result<std::string> fits = text(); !fits) {
+        named_ = std::move(before);
+        return fits.error();
+    }
     ++changes_;
     return {};
 }

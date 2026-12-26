@@ -86,14 +86,15 @@ public:
     // Once per build of the window, with the time of its clock: writes when a change is old enough. The answer is in how
     // many seconds to call again (for Ui::wake_in); none while there is nothing to write.
     std::optional<double> tick(double now);
-    // Writes now and waits for it (the window closes).
+    // Writes now and waits for it (the window closes). A layout whose file would be over kMaxLayoutBytes, which load()
+    // would not read, is not written: the file stays as it was.
     Result<void> flush();
     // Why the last write failed, once.
     std::string take_error();
 
     std::vector<std::string> names() const;
     // Keeps the layout as it is now under `name` (the one of that name is replaced). Refused: an empty or too long
-    // name, a control character, too many layouts.
+    // name, a control character, too many layouts, one that would make the file over kMaxLayoutBytes.
     Result<void> save_as(std::string_view name);
     bool apply(std::string_view name);
     bool remove(std::string_view name);
@@ -103,8 +104,8 @@ public:
     void set_setting(std::string_view key, Json value);
 
 private:
-    struct Writing;  // shared with the job that writes
-    std::string text() const;
+    struct Writing;                    // shared with the job that writes
+    Result<std::string> text() const;  // what goes to the file; an error when it would be too large to read back
     std::uint64_t stamp() const { return layout_.revision() + changes_; }
     void start_write();
     void set_aside(const std::string& why, LayoutLoad& out);
@@ -117,6 +118,7 @@ private:
     std::uint64_t changes_ = 0;                                     // of the named layouts and the settings
     static constexpr std::uint64_t kUnwritten = ~std::uint64_t{0};  // no stamp: the file is behind
     std::uint64_t written_ = 0, seen_ = 0;
+    std::uint64_t refused_ = kUnwritten;  // the stamp of what was too large to write: not tried again as it is
     std::optional<double> firstChange_, lastChange_;
     double retryAt_ = 0.0;
     bool readOnly_ = false;  // a file that could not be moved out of the way is never written over

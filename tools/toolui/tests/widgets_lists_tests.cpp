@@ -776,6 +776,10 @@ TEST_CASE("table: the grip resizes, Escape gives it back, a double click fits") 
         t.stage.ui.feed(InputEvent::down(from.x, from.y, t.time));
         t.stage.ui.feed(InputEvent::move(from.x + by, from.y));
         t.stage.frame();
+        const float taken = t.state.width["name"];
+        t.stage.frame();
+        t.stage.frame();
+        CHECK(t.state.width["name"] == taken);  // held still: builds with no event
         if (escape) t.stage.press(UiKey::Escape);
         t.stage.ui.feed(InputEvent::up(from.x + by, from.y, t.time));
         t.time += 1.0;
@@ -1135,6 +1139,10 @@ TEST_CASE("drag: rows go from one list between and into the rows of another") {
     REQUIRE(t.stage.ui.drag_data());
     CHECK(t.stage.ui.drag_data()->data == fa::Json({"a0"}));
     CHECK(t.picture_says() == "Alpha");
+    t.stage.frame();
+    t.stage.frame();  // held still: the row taken is the same
+    REQUIRE(t.stage.ui.drag_data());
+    CHECK(t.stage.ui.drag_data()->data == fa::Json({"a0"}));
     REQUIRE(t.of_kind("dropMark"));
     CHECK(t.of_kind("dropMark")->decor.skin == Skin::DropMark);
     t.move(t.at(Two::b("b2"), 0.5f));

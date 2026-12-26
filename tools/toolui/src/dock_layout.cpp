@@ -1,10 +1,12 @@
 #include "fa/toolui/dock_layout.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <set>
 
+#include "fa/core/strings.h"
 #include "fa/toolui/theme.h"
 
 namespace fa::toolui {
@@ -54,6 +56,13 @@ int depth_of(const DockNode& n, std::uint32_t id) {
     for (const DockNode& child : n.children)
         if (const int d = depth_of(child, id); d >= 0) return d + 1;
     return -1;
+}
+
+// How many splits and groups lie on the longest way down, the node itself included, minus one.
+int height_of(const DockNode& n) {
+    int deepest = 0;
+    for (const DockNode& child : n.children) deepest = std::max(deepest, height_of(child) + 1);
+    return deepest;
 }
 
 std::size_t group_count(const DockNode& root) {
@@ -226,10 +235,20 @@ std::optional<DockPlace> dock_place_from_name(std::string_view name) {
     return std::nullopt;
 }
 
+std::uint64_t DockSerial::next() {
+    static std::atomic<std::uint64_t> last{0};
+    return ++last;
+}
+
 Result<void> PanelRegistry::add(PanelDef def) {
     if (!usable_id(def.id))
         return Error{"a panel's id is empty, too long or has a control character",
                      "Give it a short name such as \"hierarchy\"."};
+    if (!is_valid_utf8(def.id))
+        return Error{"a panel's id is not UTF-8", "Give it a short name such as \"hierarchy\"."};
+    if (def.id.find_first_of("/%@") != std::string::npos)
+        return Error{"a panel's id cannot have '/', '%' or '@': '" + def.id + "'",
+                     "Those mark the parts of a node's id; separate words with '.' or '-', as in \"tools.bake\"."};
     if (find(def.id)) return Error{"there is already a panel '" + def.id + "'", "Give each panel an id of its own."};
     def.minWidth = std::clamp(def.minWidth, 0, 4096);
     def.minHeight = std::clamp(def.minHeight, 0, 4096);
@@ -237,6 +256,7 @@ Result<void> PanelRegistry::add(PanelDef def) {
     def.height = std::clamp(def.height, def.minHeight, 8192);
     if (def.permanent) def.place = DockPlace::Centre;
     defs_.push_back(std::move(def));
+    serial_.bump();
     return {};
 }
 
@@ -360,7 +380,7 @@ void DockLayout::adopt(std::vector<DockWindow> windows, const PanelRegistry& pan
         if (to.tabs.size() > 1) ++to.active;
     }
     tidy();
-    ++revision_;
+    changed();
 }
 
 void DockLayout::fold_windows(const PanelRegistry& panels) {
@@ -373,7 +393,7 @@ void DockLayout::fold_windows(const PanelRegistry& panels) {
         const PanelDef* def = panels.find(tab.panel);
         place(panels, std::move(tab), def ? def->place : DockPlace::Right);
     }
-    ++revision_;
+    changed();
 }
 
 const DockNode* DockLayout::group_of(std::string_view panel, std::string_view file) const {
@@ -480,7 +500,7 @@ bool DockLayout::open(const PanelRegistry& panels, std::string_view panel, std::
     if (!contains(panel, file)) {
         if (tabs().size() >= kMaxDockPanels) return false;
         place(panels, {std::string(panel), std::string(file), {}, 0}, def->place);
-        ++revision_;
+        changed();
     }
     activate(panel, file);
     return true;
@@ -502,7 +522,7 @@ DockClose DockLayout::close(const PanelRegistry& panels, std::string_view panel,
     forget_tab(*group, at);
     if (maximized_ && maximized_->is(id, name)) maximized_.reset();
     tidy();
-    ++revision_;
+    changed();
     // Last, so that what it does sees the layout without the panel.
     def = panels.find(id);
     if (def && def->onClose) {
@@ -518,10 +538,11 @@ bool DockLayout::activate(std::string_view panel, std::string_view file) {
     const int at = tab_index(*group, panel, file);
     if (group->active != at) {
         group->active = at;
-        ++revision_;
+        changed();
     }
     group->tabs[std::size_t(at)].stamp = ++stamp_;
     if (maximized_ && !maximized_->is(panel, file)) maximized_.reset();
+    serial_.bump();  // the stamp says which tab of a joined group is in front
     return true;
 }
 
@@ -531,14 +552,21 @@ bool DockLayout::move(const PanelRegistry& panels, std::string_view panel, std::
     DockNode* source = mutable_group_of(id, name);
     const PanelDef* def = panels.find(id);
     if (!source || (def && def->permanent)) return false;
-    DockNode& root = windows_.front().root;
+    DockNode* tree = &windows_.front().root;  // of the window the panel goes to
     DockNode* target = nullptr;
     if (to.group != 0) {
-        target = mutable_node(to.group);
+        for (DockWindow& window : windows_)
+            if (DockNode* found = find_node(window.root, to.group)) {
+                tree = &window.root;
+                target = found;
+            }
         if (!target || target->kind != Kind::Group) return false;
     } else if (to.zone == DockZone::Into) {
         return false;
     }
+    DockNode& root = *tree;
+    const bool across = to.zone == DockZone::Left || to.zone == DockZone::Right;
+    const Kind direction = across ? Kind::Row : Kind::Column;
     const int from = tab_index(*source, id, name);
     if (target == source && to.zone == DockZone::Into) {
         const int count = int(source->tabs.size());
@@ -549,7 +577,8 @@ bool DockLayout::move(const PanelRegistry& panels, std::string_view panel, std::
         source->tabs.erase(source->tabs.begin() + from);
         source->tabs.insert(source->tabs.begin() + index, std::move(tab));
         source->active = index;
-        ++revision_;
+        changed();
+        if (maximized_ && maximized_->is(id, name)) maximized_.reset();
         activate(id, name);
         return true;
     }
@@ -557,6 +586,8 @@ bool DockLayout::move(const PanelRegistry& panels, std::string_view panel, std::
     if (to.zone != DockZone::Into) {
         if (group_count(root) >= kMaxDockGroups) return false;
         if (target && depth_of(root, target->id) + 1 >= kMaxDockDepth) return false;
+        // At an edge of the dock a tree of the other direction goes one split further in, all of it.
+        if (!target && root.kind != direction && height_of(root) + 1 >= kMaxDockDepth) return false;
     }
     PanelTab tab = std::move(source->tabs[std::size_t(from)]);
     source->tabs.erase(source->tabs.begin() + from);
@@ -567,9 +598,7 @@ bool DockLayout::move(const PanelRegistry& panels, std::string_view panel, std::
         target->tabs.insert(target->tabs.begin() + index, std::move(tab));
         target->active = index;
     } else {
-        const bool across = to.zone == DockZone::Left || to.zone == DockZone::Right;
         const bool before = to.zone == DockZone::Left || to.zone == DockZone::Top;
-        const Kind direction = across ? Kind::Row : Kind::Column;
         DockNode group;
         group.id = nextId_++;
         group.size = float(across ? (def ? def->width : kDefaultLength[0]) : (def ? def->height : kDefaultLength[1]));
@@ -584,40 +613,49 @@ bool DockLayout::move(const PanelRegistry& panels, std::string_view panel, std::
         }
     }
     tidy();
-    ++revision_;
+    changed();
+    if (maximized_ && maximized_->is(id, name)) maximized_.reset();  // it is shown where it went
     activate(id, name);
     return true;
 }
 
 bool DockLayout::set_sizes(const std::vector<std::pair<std::uint32_t, float>>& sizes) {
-    bool changed = false;
+    bool any = false;
     for (const auto& [id, size] : sizes) {
         DockNode* n = mutable_node(id);
         const float value = sane_size(size);
         if (!n || n->size == value) continue;
         n->size = value;
-        changed = true;
+        any = true;
     }
-    if (changed) ++revision_;
-    return changed;
+    if (any) changed();
+    return any;
 }
 
 void DockLayout::replace(const PanelRegistry& panels, DockLayout next) {
     std::vector<std::pair<std::string, std::string>> gone;
-    std::vector<PanelTab> stay;
-    for (const PanelTab* tab : tabs()) {
-        const std::string panel = tab->panel, file = tab->file;
-        const PanelDef* def = panels.find(panel);
-        if (DockNode* kept = next.mutable_group_of(panel, file)) {
-            kept->tabs[std::size_t(tab_index(*kept, panel, file))].stamp = tab->stamp;
+    std::vector<PanelTab> stay, now;
+    for (const PanelTab* tab : tabs()) now.push_back(*tab);  // copies: canClose is the host's and may change the layout
+    for (PanelTab& tab : now) {
+        const PanelDef* def = panels.find(tab.panel);
+        if (DockNode* kept = next.mutable_group_of(tab.panel, tab.file)) {
+            kept->tabs[std::size_t(tab_index(*kept, tab.panel, tab.file))].stamp = tab.stamp;
             continue;
         }
         // A panel the registry does not have now is not the business of a reset or of another layout.
-        if (!def || (def->canClose && !def->canClose(file)))
-            stay.push_back(*tab);
+        bool keep = !def;
+        if (def && def->canClose) {
+            const auto ask = def->canClose;
+            keep = !ask(tab.file);
+        }
+        if (keep)
+            stay.push_back(std::move(tab));
         else
-            gone.emplace_back(panel, file);
+            gone.emplace_back(tab.panel, tab.file);
     }
+    // What the host closed while it was asked about is closed already, with its side effects: not put back, not twice.
+    std::erase_if(stay, [&](const PanelTab& tab) { return !contains(tab.panel, tab.file); });
+    std::erase_if(gone, [&](const auto& one) { return !contains(one.first, one.second); });
     for (PanelTab& tab : stay) {
         const PanelDef* def = panels.find(tab.panel);
         next.place(panels, std::move(tab), def ? def->place : DockPlace::Right);
@@ -625,7 +663,7 @@ void DockLayout::replace(const PanelRegistry& panels, DockLayout next) {
     windows_ = std::move(next.windows_);
     for (DockWindow& window : windows_) nextId_ = renumber(window.root, nextId_);
     maximized_.reset();
-    ++revision_;
+    changed();
     for (const auto& [panel, file] : gone) {
         const PanelDef* def = panels.find(panel);
         if (def && def->onClose && !contains(panel, file)) {
@@ -639,10 +677,15 @@ bool DockLayout::maximize(std::string_view panel, std::string_view file) {
     const std::string id(panel), name(file);
     if (!activate(id, name)) return false;
     maximized_ = PanelTab{id, name, {}, 0};
+    serial_.bump();
     return true;
 }
 
-void DockLayout::restore() { maximized_.reset(); }
+void DockLayout::restore() {
+    if (!maximized_) return;
+    maximized_.reset();
+    serial_.bump();
+}
 
 bool operator==(const DockLayout& a, const DockLayout& b) {
     if (a.windows().size() != b.windows().size()) return false;
@@ -749,6 +792,8 @@ struct Solver {
             pref[i] = std::max(asked, out.mins[i]);
             if (out.flex < 0 && centred(child)) out.flex = int(i);
         }
+        out.prefs = pref;
+        if (out.flex >= 0) out.comfort = comfort_of(n.children[std::size_t(out.flex)], axis);
         const int total = axis == 0 ? rect.width : rect.height;
         const int avail = std::max(0, total - handle * int(count - 1));
         // Parts of `whole` in proportion to `weight`, which add up to it exactly.
@@ -779,8 +824,7 @@ struct Solver {
                 spare[i] = pref[i] - out.mins[i];
                 slack += spare[i];
             }
-            const long long comfort = comfort_of(n.children[flex], axis);
-            const long long take = std::clamp(comfort - (avail - sumPref), 0LL, slack);
+            const long long take = std::clamp((long long)out.comfort - (avail - sumPref), 0LL, slack);
             const std::vector<int> taken = share(take, spare, others);
             long long used = 0;
             for (std::size_t i = 0; i < count; ++i) {
@@ -988,9 +1032,13 @@ std::pair<int, int> move_handle(const DockShown& shown, std::size_t before, int 
     const bool row = shown.kind == DockNode::Kind::Row;
     const DockRect &a = shown.children[before].rect, &b = shown.children[before + 1].rect;
     const int first = row ? a.width : a.height;
-    const int total = first + (row ? b.width : b.height);
-    const int least = std::min(shown.mins[before], first);
-    const int most = std::max(least, total - shown.mins[before + 1]);
+    const int second = row ? b.width : b.height;
+    const int total = first + second;
+    int least = shown.mins[before], leastAfter = shown.mins[before + 1];
+    if (shown.flex == int(before)) least = std::max(least, shown.comfort);
+    if (shown.flex == int(before + 1)) leastAfter = std::max(leastAfter, shown.comfort);
+    least = std::min(least, first);
+    const int most = std::max(least, total - std::min(leastAfter, second));
     const int length = int(std::clamp<long long>((long long)first + delta, least, most));
     return {length, total - length};
 }
@@ -998,20 +1046,30 @@ std::pair<int, int> move_handle(const DockShown& shown, std::size_t before, int 
 std::vector<std::pair<std::uint32_t, float>> handle_sizes(const DockShown& shown, std::size_t before,
                                                           std::pair<int, int> lengths, float scale) {
     std::vector<std::pair<std::uint32_t, float>> out;
-    if (before + 1 >= shown.children.size() || !(scale > 0.0f)) return out;
-    const bool row = shown.kind == DockNode::Kind::Row;
-    // With everything at the length it asks for, only the two beside the handle change. When something is squeezed,
-    // or the lengths are shares of the whole, all of them are written as they are seen.
-    const bool all = shown.squeezed || shown.flex < 0;
-    for (std::size_t i = 0; i < shown.children.size(); ++i) {
-        const bool beside = i == before || i == before + 1;
-        if (int(i) == shown.flex || !(all || beside)) continue;
-        const DockRect& r = shown.children[i].rect;
-        int length = row ? r.width : r.height;
-        if (i == before) length = lengths.first;
-        if (i == before + 1) length = lengths.second;
-        out.emplace_back(shown.children[i].slot, float(length) / scale);
+    const std::size_t after = before + 1, count = shown.children.size();
+    if (after >= count || shown.mins.size() < count || shown.prefs.size() < count || !(scale > 0.0f)) return out;
+    const auto write = [&](std::size_t i, double pixels) {
+        out.emplace_back(shown.children[i].slot, float(pixels / double(scale)));
+    };
+    if (shown.flex >= 0) {  // the part with the centre takes what the others leave
+        if (shown.flex != int(before)) write(before, lengths.first);
+        if (shown.flex != int(after)) write(after, lengths.second);
+        return out;
     }
+    // Without the centre the sizes are shares of the whole: the two divide what both asked for, so the others keep
+    // theirs.
+    const bool row = shown.kind == DockNode::Kind::Row;
+    const DockRect &a = shown.children[before].rect, &b = shown.children[after].rect;
+    const int seen = (row ? a.width : a.height) + (row ? b.width : b.height);
+    double unit = seen > 0 ? double(shown.prefs[before] + shown.prefs[after]) / seen : 0.0;
+    if (!(unit > 0.0)) unit = 1.0;
+    // A share under the minimum would be read as the minimum: then all are written larger, in the same proportions.
+    const bool under = unit * lengths.first < shown.mins[before] || unit * lengths.second < shown.mins[after];
+    const double grow = under ? 1.0 / unit : 1.0;
+    for (std::size_t i = 0; i < count && under; ++i)
+        if (i != before && i != after) write(i, shown.prefs[i] * grow);
+    write(before, lengths.first * unit * grow);
+    write(after, lengths.second * unit * grow);
     return out;
 }
 

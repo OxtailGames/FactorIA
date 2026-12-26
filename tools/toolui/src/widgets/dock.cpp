@@ -22,16 +22,30 @@ constexpr float kDockEdge = 16.0f;  // from the edge of the dock: a drop there t
 constexpr float kSideZone = 0.25f;  // of a group's width or height: a drop there splits it
 constexpr std::string_view kDrag = "dockTab";
 
+// The ids of a panel's tab, made when the layout changes and not in every build.
+struct TabIds {
+    std::string key, tab, body, close;
+};
+
 // A panel declared by the last build.
 struct Held {
-    std::string panel, file, key;
+    std::size_t at = 0;  // in DockState::seen and DockState::ids
     std::uint32_t group = 0;
     bool front = false;
 };
 
 struct DockState {
-    std::vector<Held> tabs;           // of every group shown, in the order of the screen
-    std::vector<std::string> bodies;  // the keys of the panels whose body was declared
+    // The tree as last solved and a copy of its tabs, so that what a body changes does not move under the tree being
+    // declared. Good while the layout, the registry and the size of the dock are the same.
+    std::vector<PanelTab> seen;
+    std::vector<TabIds> ids;  // of seen[i]
+    DockShown shown;          // its tabs point into `seen`
+    DockMetrics metrics;
+    std::uint64_t layoutSerial = 0, panelsSerial = 0;
+    std::vector<std::pair<std::uint32_t, float>> startSizes;  // of every node, when a splitter was taken
+    bool menuHad = false;                                     // the keyboard was in the panel whose menu is open
+    std::vector<Held> tabs;                                   // of every group shown, in the order of the screen
+    std::vector<std::string> bodies;  // the ids of the panels declared that keep what they remember
     std::string dragging, menuFor;    // keys of tabs
     std::vector<std::string> handles;
     std::uint32_t split = 0;  // of the splitter being dragged
@@ -39,7 +53,8 @@ struct DockState {
     int startA = 0;
 };
 
-// The key of a panel's tab and body. "/" cannot be in a registered panel's id, and a file is told by its hash.
+// The key of a panel's tab and body: the panel's id, and for one of a file a hash of the file after '@', which no
+// registered id has.
 std::string body_key(std::string_view panel, std::string_view file) {
     if (file.empty()) return std::string(panel);
     return std::string(panel.substr(0, kMaxPanelIdBytes - 9)) + "@" + sha1_hex(file).substr(0, 8);
@@ -99,6 +114,50 @@ std::string handle_key(std::uint32_t split, std::size_t before) {
     return std::to_string(split) + "-" + std::to_string(before);
 }
 
+void groups_of(DockShown& shown, std::vector<DockShown*>& out) {
+    if (shown.kind == DockNode::Kind::Group) out.push_back(&shown);
+    for (DockShown& child : shown.children) groups_of(child, out);
+}
+
+void sizes_of(const DockNode& node, std::vector<std::pair<std::uint32_t, float>>& out) {
+    out.emplace_back(node.id, node.size);
+    for (const DockNode& child : node.children) sizes_of(child, out);
+}
+
+// Solves the tree again only when something it was solved from is another.
+void solve(DockState& state, const DockLayout& layout, const PanelRegistry& panels, const DockMetrics& m,
+           const std::string& tabScope, const std::string& panelScope, DockResult& out) {
+    const DockMetrics& old = state.metrics;
+    if (state.layoutSerial == layout.serial() && state.panelsSerial == panels.serial() && old.width == m.width &&
+        old.height == m.height && old.scale == m.scale && old.handle == m.handle && old.strip == m.strip)
+        return;
+    state.layoutSerial = layout.serial();
+    state.panelsSerial = panels.serial();
+    state.metrics = m;
+    DockShown shown = solve_dock(layout, panels, m);
+    ++out.solves;
+    std::vector<DockShown*> groups;
+    groups_of(shown, groups);
+    std::size_t count = 0;
+    for (const DockShown* group : groups) count += group->tabs.size();
+    std::vector<PanelTab> seen;
+    std::vector<TabIds> ids;
+    seen.reserve(count);  // the tabs of `shown` point into it
+    ids.reserve(count);
+    for (DockShown* group : groups)
+        for (const PanelTab*& tab : group->tabs) {
+            seen.push_back(*tab);
+            tab = &seen.back();
+            const std::string key = body_key(tab->panel, tab->file);
+            const std::string at = tabScope + "/" + key;
+            ids.push_back({key, at, panelScope + "/" + key, at + "/close"});
+            ++out.keys;
+        }
+    state.seen = std::move(seen);  // a vector that is moved leaves its elements where they are
+    state.ids = std::move(ids);
+    state.shown = std::move(shown);
+}
+
 // One pass of declaring the tree.
 struct Declare {
     Ui& ui;
@@ -109,14 +168,14 @@ struct Declare {
     DockResult& out;
     const std::string &tabScope, &panelScope, &handleScope;
     DockMetrics metrics;
-    std::uint64_t revision = 0;
-    bool stale = false;  // a body changed the layout: the rest of what `shown` points at is gone
-    std::string nameDragged;
+    std::uint64_t serial = 0;
+    bool stale = false;  // a body changed the layout: what is declared after it is as it was before
+
+    std::size_t at_of(const PanelTab* open) const { return std::size_t(open - state.seen.data()); }
 
     float logical(int pixels) const { return float(pixels) / metrics.scale; }
 
     void node(const DockShown& shown) {
-        if (stale) return;
         if (shown.kind == DockNode::Kind::Group)
             group(shown);
         else
@@ -137,9 +196,9 @@ struct Declare {
         desc.layout.direction = row ? Direction::Row : Direction::Column;
         sized(desc, shown.rect.width, shown.rect.height);
         ui.open("s" + std::to_string(shown.id), desc);
-        for (std::size_t i = 0; i < shown.children.size() && !stale; ++i) {
+        for (std::size_t i = 0; i < shown.children.size(); ++i) {
             node(shown.children[i]);
-            if (stale || i + 1 >= shown.children.size()) continue;
+            if (i + 1 >= shown.children.size()) continue;
             const DockShown& first = shown.children[i];
             NodeDesc handle;
             handle.kind = "splitterHandle";
@@ -160,7 +219,7 @@ struct Declare {
     }
 
     void tab(const PanelTab& open, const PanelDef& def, std::uint32_t group, bool chosen) {
-        const std::string key = body_key(open.panel, open.file);
+        const std::string& key = state.ids[at_of(&open)].key;
         const std::string name = title_of(ui, props, def, open);
         NodeDesc desc;
         desc.kind = "tab";
@@ -220,7 +279,7 @@ struct Declare {
             ui.leaf("close", close);
         }
         ui.close();
-        state.tabs.push_back({open.panel, open.file, key, group, chosen});
+        state.tabs.push_back({at_of(&open), group, chosen});
     }
 
     void group(const DockShown& shown) {
@@ -240,13 +299,13 @@ struct Declare {
             return;
         }
         strip(shown, active);
-        if (stale) {
-            ui.close();
-            return;
-        }
 
-        const PanelTab copy = *shown.tabs[std::size_t(active)];  // the body may change the layout
-        if (front) {
+        const PanelTab& copy = *shown.tabs[std::size_t(active)];  // of `seen`: the body may change the layout
+        const TabIds& ids = state.ids[at_of(&copy)];
+        if (front && stale && !layout.contains(copy.panel, copy.file)) {
+            // An earlier body closed it: its own is not asked for, and what it remembers stays.
+            if (front->keepsState) ui.keep_within(ids.body);
+        } else if (front) {
             const int height = std::max(0, shown.rect.height - metrics.strip);
             NodeDesc body;
             body.kind = "dockPanel";
@@ -259,12 +318,11 @@ struct Declare {
                 body.layout.scroll = ScrollAxis::Y;
                 body.layout.paddingX = body.layout.paddingY = Space::X8;
             }
-            const std::string key = body_key(copy.panel, copy.file);
-            state.bodies.push_back(key);
-            ui.open_rooted(panelScope, key, body);
+            if (front->keepsState) state.bodies.push_back(ids.body);
+            ui.open_rooted(panelScope, ids.key, body);
             if (props.body) props.body(copy);
             ui.close();
-            stale = stale || layout.revision() != revision;
+            stale = stale || layout.serial() != serial;
         }
         ui.close();
     }
@@ -301,7 +359,7 @@ struct Declare {
             const PanelDef* def = panels.find(hidden.panel);
             if (!def) continue;
             menus::Item entry;
-            entry.key = body_key(hidden.panel, hidden.file);
+            entry.key = state.ids[at_of(&hidden)].key;
             entry.label = title_of(ui, props, *def, hidden);
             entry.icon = def->icon;
             menu.items.push_back(std::move(entry));
@@ -309,9 +367,8 @@ struct Declare {
         const MenuResult result = popup_menu(ui, "more.menu", menu);
         if (result.closed) open = false;
         for (const PanelTab* hidden : shown.tabs) {
-            if (result.chosen.empty() || body_key(hidden->panel, hidden->file) != result.chosen) continue;
-            const std::string panel = hidden->panel, file = hidden->file;  // `hidden` goes with the change
-            layout.activate(panel, file);
+            if (result.chosen.empty() || state.ids[at_of(hidden)].key != result.chosen) continue;
+            layout.activate(hidden->panel, hidden->file);
             stale = out.clicked = true;
             break;
         }
@@ -352,8 +409,8 @@ struct Declare {
 };
 
 // Where what is dragged would go, from a point of the dock.
-std::optional<DockTarget> target_at(const DockShown& shown, const DockState& state, const Ui& ui,
-                                    const std::string& tabScope, const Rect& dock, const DockMetrics& m, int x, int y) {
+std::optional<DockTarget> target_at(const DockShown& shown, const DockState& state, const Ui& ui, const Rect& dock,
+                                    const DockMetrics& m, int x, int y) {
     const int edge = px(kDockEdge, m.scale);
     if (x < edge) return DockTarget{0, DockZone::Left};
     if (x >= m.width - edge) return DockTarget{0, DockZone::Right};
@@ -366,7 +423,7 @@ std::optional<DockTarget> target_at(const DockShown& shown, const DockState& sta
         int index = 0;
         for (const Held& held : state.tabs) {
             if (held.group != over->id) continue;
-            const Rect rect = ui.last_rect(tabScope + "/" + held.key);
+            const Rect rect = ui.last_rect(state.ids[held.at].tab);
             if (float(x) + dock.x < rect.x + rect.w * 0.5f) return DockTarget{over->id, DockZone::Into, index};
             ++index;
         }
@@ -403,14 +460,26 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     const bool on = props.enabled && props.shown;
     std::string focusTab;  // the key of the tab that gets the keyboard
 
-    const auto close = [&](const std::string& panel, const std::string& file, std::uint32_t group) {
-        const DockClose result = layout.close(panels, panel, file);
-        if (result == DockClose::Refused) out.refused = PanelTab{panel, file};
-        if (result != DockClose::Closed) return;
-        // The keyboard stays in the group, on the panel now in front.
-        if (const DockNode* node = layout.node(group); node && !node->tabs.empty()) {
+    // Closes the panel of a tab. The keyboard is given on only when it was in what goes: to the panel now in front of the
+    // group, or of the nearest group when this one went with its last panel.
+    const auto close = [&](const Held& held, bool had) {
+        const PanelTab& open = state.seen[held.at];
+        const DockClose result = layout.close(panels, open.panel, open.file);
+        if (result == DockClose::Refused) out.refused = PanelTab{open.panel, open.file};
+        if (result != DockClose::Closed || !had) return;
+        std::vector<std::uint32_t> groups;
+        for (const Held& other : state.tabs)
+            if (groups.empty() || groups.back() != other.group) groups.push_back(other.group);
+        const int count = int(groups.size());
+        const int own = int(std::find(groups.begin(), groups.end(), held.group) - groups.begin());
+        for (int step = 0; step < 2 * count; ++step) {
+            const int i = own + (step % 2 ? (step + 1) / 2 : -(step / 2));  // own, then 1 after, 1 before, 2 after ...
+            if (i < 0 || i >= count) continue;
+            const DockNode* node = layout.node(groups[std::size_t(i)]);
+            if (!node || node->tabs.empty()) continue;
             const PanelTab& next = node->tabs[std::size_t(std::clamp(node->active, 0, int(node->tabs.size()) - 1))];
             focusTab = body_key(next.panel, next.file);
+            return;
         }
     };
     const auto toggle = [&](const std::string& panel, const std::string& file) {
@@ -422,33 +491,39 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     };
 
     // ---- What was done to the tabs on screen ----------------------------------------------------------------------
-    int focused = -1;  // in state.tabs: the panel the keyboard is in
+    std::uint32_t focused = 0;  // the group of the panel the keyboard is in
     for (std::size_t i = 0; i < state.tabs.size(); ++i) {
-        const Held& held = state.tabs[i];
-        const std::string tab = tabScope + "/" + held.key;
-        const std::string body = panelScope + "/" + held.key;
+        const Held held = state.tabs[i];
+        const PanelTab& open = state.seen[held.at];
+        const TabIds& ids = state.ids[held.at];
         const std::string_view at = ui.focus();
-        if (at == tab || at == body || (at.size() > body.size() && at.starts_with(body) && at[body.size()] == '/'))
-            focused = int(i);
-        if (!on || !layout.contains(held.panel, held.file)) continue;
-        const Response r = ui.response(tab);
+        const bool here = at == ids.tab || at == ids.body ||
+                          (at.size() > ids.body.size() && at.starts_with(ids.body) && at[ids.body.size()] == '/');
+        if (here) {
+            focused = held.group;
+            out.focused = true;
+            out.focusedPanel = open.panel;
+            out.focusedFile = open.file;
+        }
+        if (!on || !layout.contains(open.panel, open.file)) continue;
+        const Response r = ui.response(ids.tab);
         out.hovered = out.hovered || r.hovered;
-        bool closing = r.middle || ui.response(tab + "/close").clicked();
+        bool closing = r.middle || ui.response(ids.close).clicked();
         if (r.doubleClicked) {
-            layout.activate(held.panel, held.file);
-            toggle(held.panel, held.file);
+            layout.activate(open.panel, open.file);
+            toggle(open.panel, open.file);
         } else if (r.clicked()) {
-            layout.activate(held.panel, held.file);
+            layout.activate(open.panel, open.file);
             out.clicked = true;
         }
         for (const FieldInput& input : r.input) {
             if (input.kind != FieldInput::Kind::Key || input.modifiers != 0) continue;
             if (input.key == UiKey::Delete && !input.repeat) closing = true;
             std::optional<PanelTab> next;
-            if (input.key == UiKey::Left) next = neighbour(layout, panels, held.panel, held.file, -1);
-            if (input.key == UiKey::Right) next = neighbour(layout, panels, held.panel, held.file, 1);
+            if (input.key == UiKey::Left) next = neighbour(layout, panels, open.panel, open.file, -1);
+            if (input.key == UiKey::Right) next = neighbour(layout, panels, open.panel, open.file, 1);
             if (input.key == UiKey::Home || input.key == UiKey::End)
-                if (const DockNode* node = layout.group_of(held.panel, held.file)) {
+                if (const DockNode* node = layout.group_of(open.panel, open.file)) {
                     const int step = input.key == UiKey::Home ? 1 : -1;
                     int i2 = input.key == UiKey::Home ? 0 : int(node->tabs.size()) - 1;
                     for (; i2 >= 0 && i2 < int(node->tabs.size()); i2 += step) {
@@ -461,19 +536,26 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
             layout.activate(next->panel, next->file);
             focusTab = body_key(next->panel, next->file);
         }
-        if (r.context) state.menuFor = held.key;
+        if (r.context) {
+            state.menuFor = ids.key;
+            state.menuHad = here;
+        }
         if (r.dragStarted) {
-            if (const PanelDef* def = panels.find(held.panel); def && !def->permanent) {
-                state.dragging = held.key;
+            if (const PanelDef* def = panels.find(open.panel); def && !def->permanent) {
+                state.dragging = ids.key;
                 DragData data;
                 data.kind = kDrag;
-                data.data = Json{{"panel", held.panel}, {"file", held.file}};
-                data.label = title_of(ui, props, *def, PanelTab{held.panel, held.file});
+                data.data = Json{{"panel", open.panel}, {"file", open.file}};
+                data.label = title_of(ui, props, *def, open);
                 data.icon = def->icon;
-                ui.start_drag(tab, std::move(data));
+                ui.start_drag(ids.tab, std::move(data));
+                if (layout.maximized()) {  // the places it can go to are those of the whole layout
+                    layout.restore();
+                    ui.invalidate();
+                }
             }
         }
-        if (closing) close(held.panel, held.file, held.group);
+        if (closing) close(held, here);
     }
 
     // ---- The keys that go from panel to panel ---------------------------------------------------------------------
@@ -493,18 +575,19 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         int mine = -1;
         for (std::size_t i = 0; i < state.tabs.size(); ++i) {
             if (!state.tabs[i].front) continue;
-            if (focused >= 0 && state.tabs[i].group == state.tabs[std::size_t(focused)].group)
-                mine = int(fronts.size());
+            if (state.tabs[i].group == focused) mine = int(fronts.size());
             fronts.push_back(int(i));
         }
         if (fronts.empty()) continue;
         const int groups = int(fronts.size());
         if (shortcut.groups != 0) {
-            const int next = mine < 0 ? 0 : (mine + shortcut.groups + groups) % groups;
-            focusTab = state.tabs[std::size_t(fronts[std::size_t(next)])].key;
+            // From nowhere: forwards begins at the first group, backwards at the last.
+            const int next =
+                mine < 0 ? (shortcut.groups > 0 ? 0 : groups - 1) : (mine + shortcut.groups + groups) % groups;
+            focusTab = state.ids[state.tabs[std::size_t(fronts[std::size_t(next)])].at].key;
             continue;
         }
-        const Held& here = state.tabs[std::size_t(fronts[std::size_t(std::max(mine, 0))])];
+        const PanelTab& here = state.seen[state.tabs[std::size_t(fronts[std::size_t(std::max(mine, 0))])].at];
         if (const auto next = neighbour(layout, panels, here.panel, here.file, shortcut.within)) {
             layout.activate(next->panel, next->file);
             focusTab = body_key(next->panel, next->file);
@@ -519,7 +602,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     metrics.scale = std::max(ui.scale(), 0.01f);
     metrics.handle = px(ui.theme().size(Size::Grip), metrics.scale);
     metrics.strip = px(ui.theme().size(Size::Control) + ui.theme().space(Space::X4), metrics.scale);
-    DockShown shown = solve_dock(layout, panels, metrics);
+    solve(state, layout, panels, metrics, tabScope, panelScope, out);
+    const DockShown& shown = state.shown;
     std::vector<const DockShown*> splits;
     splits_of(shown, splits);
     std::vector<std::pair<std::uint32_t, float>> sizes;
@@ -534,6 +618,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
                 state.split = split->id;
                 state.handle = i;
                 state.startA = length;
+                state.startSizes.clear();
+                sizes_of(layout.root(), state.startSizes);
             }
             const bool mine = state.split == split->id && state.handle == i;
             int delta = 0;
@@ -542,11 +628,6 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
                 const float total = (row ? r.dragTotal.x : r.dragTotal.y) * metrics.scale;
                 delta = state.startA + int(std::lround(total)) - length;
                 moved = true;
-            }
-            if (mine && r.dragCancelled) {
-                delta = state.startA - length;
-                moved = true;
-                out.cancelled = true;
             }
             for (const FieldInput& input : r.input) {
                 if (input.kind != FieldInput::Kind::Key || input.modifiers != 0) continue;
@@ -568,7 +649,10 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
                 delta = int(std::lround(wanted)) - length;
                 moved = true;
             }
-            if (r.doubleClicked) {
+            if (mine && r.dragCancelled) {
+                sizes = state.startSizes;  // every node, as it was: not only what the drag shows
+                out.cancelled = true;
+            } else if (r.doubleClicked) {
                 // Back to the sizes they ask for by themselves.
                 sizes = {{split->children[i].slot, 0.0f}, {split->children[i + 1].slot, 0.0f}};
             } else if (moved) {
@@ -577,10 +661,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
             }
         }
     }
-    if (!sizes.empty() && layout.set_sizes(sizes))
-        shown = solve_dock(layout, panels, metrics);
-    else if (layout.revision() != before)
-        shown = solve_dock(layout, panels, metrics);
+    if (!sizes.empty()) layout.set_sizes(sizes);
+    solve(state, layout, panels, metrics, tabScope, panelScope, out);
 
     // ---- The tree -------------------------------------------------------------------------------------------------
     NodeDesc root;
@@ -598,19 +680,14 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     state.bodies.clear();
     state.tabs.clear();
     state.handles.clear();
-    Declare declare{ui,          layout,  panels,           props, state, out, tabScope, panelScope,
-                    handleScope, metrics, layout.revision()};
+    Declare declare{ui, layout, panels, props, state, out, tabScope, panelScope, handleScope, metrics, layout.serial()};
     if (props.shown && metrics.width > 0 && metrics.height > 0) declare.node(shown);
     ui.expect_size(id, {rect.w, rect.h});
     if (declare.stale) ui.invalidate();
 
     // What a panel that left the screen remembers is kept until it is back.
-    if (!declare.stale)
-        for (const std::string& gone : bodiesBefore) {
-            if (std::find(state.bodies.begin(), state.bodies.end(), gone) != state.bodies.end()) continue;
-            const PanelDef* def = panels.find(std::string_view(gone).substr(0, gone.find('@')));
-            if (def && def->keepsState) ui.keep_within(panelScope + "/" + gone);
-        }
+    for (const std::string& gone : bodiesBefore)
+        if (std::find(state.bodies.begin(), state.bodies.end(), gone) == state.bodies.end()) ui.keep_within(gone);
 
     for (const auto& shortcut : kKeys) {
         NodeDesc node;
@@ -625,11 +702,12 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     const DragData* drag = ui.drag_data();
     const Held* dragged = nullptr;
     for (const Held& held : state.tabs)
-        if (held.key == state.dragging) dragged = &held;
+        if (state.ids[held.at].key == state.dragging) dragged = &held;
     if (drag && drag->kind == kDrag && !state.dragging.empty()) {
         if (!dragged) {
-            if (!declare.stale) ui.cancel_drag();  // closed or hidden under the pointer
+            ui.cancel_drag();  // closed or hidden under the pointer
         } else {
+            const PanelTab& what = state.seen[dragged->at];
             const std::string shadeId = id + "/~shade";
             Overlay where;
             where.rect = rect;
@@ -643,14 +721,14 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
             const DropHover hover = ui.drop_target(shadeId);
             if (hover.data) {
                 const int x = int(std::floor(hover.pointer.x - rect.x)), y = int(std::floor(hover.pointer.y - rect.y));
-                const auto target = target_at(shown, state, ui, tabScope, rect, metrics, x, y);
+                const auto target = target_at(shown, state, ui, rect, metrics, x, y);
                 DockLayout trial = layout;
-                const bool fits = target && trial.move(panels, dragged->panel, dragged->file, *target);
+                const bool fits = target && trial.move(panels, what.panel, what.file, *target);
                 ui.drop_verdict(fits ? drop_accept() : drop_refuse());
                 if (fits) {
                     // Where it would stand, as a thin frame.
                     const DockShown after = solve_dock(trial, panels, metrics);
-                    const DockNode* node = trial.group_of(dragged->panel, dragged->file);
+                    const DockNode* node = trial.group_of(what.panel, what.file);
                     if (const DockShown* place = node ? shown_of(after, node->id) : nullptr) {
                         Overlay at;
                         at.rect = Rect{rect.x + float(place->rect.x), rect.y + float(place->rect.y),
@@ -664,8 +742,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
                         hint.decor.skin = Skin::DropFrame;
                         ui.leaf("hint", hint);
                     }
-                    if (hover.dropped && layout.move(panels, dragged->panel, dragged->file, *target)) {
-                        focusTab = dragged->key;
+                    if (hover.dropped && layout.move(panels, what.panel, what.file, *target)) {
+                        focusTab = state.ids[dragged->at].key;
                         ui.invalidate();
                     }
                 }
@@ -679,12 +757,12 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     // ---- The menu of a tab ----------------------------------------------------------------------------------------
     const Held* menuTab = nullptr;
     for (const Held& held : state.tabs)
-        if (held.key == state.menuFor) menuTab = &held;
+        if (state.ids[held.at].key == state.menuFor) menuTab = &held;
     if (menuTab && on) {
-        const PanelDef* def = panels.find(menuTab->panel);
+        const PanelDef* def = panels.find(state.seen[menuTab->at].panel);
         const bool moves = def && !def->permanent;
         ContextMenuProps menu;
-        menu.target = tabScope + "/" + menuTab->key;
+        menu.target = state.ids[menuTab->at].tab;
         menu.name = "toolui.dock.panel"_k;
         menu.items.push_back(menu_entry(
             ui, "maximize", layout.maximized() ? Text("toolui.dock.restore"_k) : Text("toolui.dock.maximize"_k), true));
@@ -699,17 +777,18 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         const MenuResult result = context_menu(ui, "menu", menu);
         if (!result.chosen.empty()) {
             const Held held = *menuTab;
+            const PanelTab& what = state.seen[held.at];
             const auto move = [&](DockTarget to) {
-                if (layout.move(panels, held.panel, held.file, to)) focusTab = held.key;
+                if (layout.move(panels, what.panel, what.file, to)) focusTab = state.ids[held.at].key;
             };
-            if (result.chosen == "maximize") toggle(held.panel, held.file);
+            if (result.chosen == "maximize") toggle(what.panel, what.file);
             if (result.chosen == "left") move({0, DockZone::Left});
             if (result.chosen == "right") move({0, DockZone::Right});
             if (result.chosen == "top") move({0, DockZone::Top});
             if (result.chosen == "bottom") move({0, DockZone::Bottom});
             if (result.chosen == "splitRight") move({held.group, DockZone::Right});
             if (result.chosen == "splitDown") move({held.group, DockZone::Bottom});
-            if (result.chosen == "close") close(held.panel, held.file, held.group);
+            if (result.chosen == "close") close(held, state.menuHad);
             if (result.chosen == "nextGroup") {
                 std::vector<std::uint32_t> groups;
                 for (const Held& other : state.tabs)
@@ -727,11 +806,6 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     if (!focusTab.empty()) {
         ui.set_focus(tabScope + "/" + focusTab);
         ui.invalidate();  // it may not have been declared yet
-    }
-    if (focused >= 0 && focused < int(state.tabs.size())) {
-        out.focused = true;
-        out.focusedPanel = state.tabs[std::size_t(focused)].panel;
-        out.focusedFile = state.tabs[std::size_t(focused)].file;
     }
     out.changed = out.committed = layout.revision() != before;
     return out;
@@ -821,7 +895,9 @@ Result<void> dock_press(DockLayout& layout, const PanelRegistry& panels, std::st
         layout.maximize(panel, file);
     } else {
         const DockClose closed = layout.close(panels, panel, file);
-        if (closed == DockClose::Permanent) return Error{"the panel '" + name + "' cannot be closed", ""};
+        if (closed == DockClose::Permanent)
+            return Error{"the panel '" + name + "' cannot be closed",
+                         "It is part of the window: it can be maximized or restored."};
         if (closed == DockClose::Refused)
             return Error{"the panel '" + name + "' has work that is not saved", "Save it, or undo the changes."};
     }

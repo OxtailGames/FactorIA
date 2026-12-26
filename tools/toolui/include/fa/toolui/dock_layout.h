@@ -55,15 +55,36 @@ struct PanelDef {
     std::function<void(const std::string& file)> onClose;
 };
 
+// A number no other layout or registry of this run has had. It is another after every change, and a copy or an assigned
+// object gets its own, so what was worked out from one is good exactly while the number is the same.
+class DockSerial {
+public:
+    DockSerial() : value_(next()) {}
+    DockSerial(const DockSerial&) : value_(next()) {}
+    DockSerial& operator=(const DockSerial&) {
+        value_ = next();
+        return *this;
+    }
+    void bump() { value_ = next(); }
+    std::uint64_t value() const { return value_; }
+
+private:
+    static std::uint64_t next();
+    std::uint64_t value_;
+};
+
 class PanelRegistry {
 public:
-    // Refuses an empty or too long id, one with a control character, and an id that is already there.
+    // Refuses an empty or too long id, one with a control character or with '/', '%' or '@', one that is not UTF-8, and
+    // an id that is already there.
     Result<void> add(PanelDef def);
     const PanelDef* find(std::string_view id) const;  // valid until the next add
     const std::vector<PanelDef>& all() const { return defs_; }
+    std::uint64_t serial() const { return serial_.value(); }
 
 private:
     std::vector<PanelDef> defs_;
+    DockSerial serial_;
 };
 
 // A panel that is open: a tab of a group.
@@ -154,8 +175,14 @@ public:
 
     // Another number after every change that a file would keep, so a store sees that there is something to write.
     std::uint64_t revision() const { return revision_; }
+    // Another number after anything that changes what is shown, what is not saved included (DockSerial).
+    std::uint64_t serial() const { return serial_.value(); }
 
 private:
+    void changed() {
+        ++revision_;
+        serial_.bump();
+    }
     DockNode* mutable_group_of(std::string_view panel, std::string_view file);
     DockNode* mutable_node(std::uint32_t id);
     DockNode& centre_group();
@@ -167,6 +194,7 @@ private:
     std::uint32_t nextId_ = 1;
     std::uint64_t stamp_ = 0;
     std::uint64_t revision_ = 1;
+    DockSerial serial_;
 };
 
 // The same windows, trees, tabs and sizes (ids, stamps and what is maximised do not count).
@@ -191,7 +219,9 @@ struct DockShown {
     // A split's, by child: the smallest length it takes, and the one that has what the others leave (-1: none).
     std::vector<int> mins;
     int flex = -1;
-    bool squeezed = false;  // some child stands shorter than it asks for
+    int comfort = 0;         // of the child `flex`: what a splitter leaves it at least
+    std::vector<int> prefs;  // the length each child asks for
+    bool squeezed = false;   // some child stands shorter than it asks for
 };
 
 struct DockMetrics {
@@ -206,7 +236,8 @@ struct DockMetrics {
 DockShown solve_dock(const DockLayout& layout, const PanelRegistry& panels, const DockMetrics& metrics);
 
 // The new lengths (pixels) of the two children around the handle after child `before`, when it is moved `delta` pixels
-// from where `shown` has it: both stay at their minimum at least.
+// from where `shown` has it: both stay at their minimum at least, and the part with the centre at its comfortable
+// length (one that is shorter already is not made shorter).
 std::pair<int, int> move_handle(const DockShown& shown, std::size_t before, int delta);
 // What to give DockLayout::set_sizes for that, logical units.
 std::vector<std::pair<std::uint32_t, float>> handle_sizes(const DockShown& shown, std::size_t before,

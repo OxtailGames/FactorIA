@@ -1,8 +1,10 @@
 // The docked panels as a person uses them: what is declared, tabs dragged and closed, splitters, the keyboard and the
 // list of panels. No GPU.
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dock_test_support.h"
@@ -70,6 +72,31 @@ struct Docked {
     void press(UiKey k, std::uint8_t modifiers = 0) {
         stage.press(k, modifiers);
         settle();
+    }
+    // The pointer taken at `from` and left held at `to`, with no release; `at` sets apart one press from the next.
+    void hold(Vec2 from, Vec2 to, double at) {
+        stage.ui.feed(InputEvent::move(from.x, from.y, at));
+        stage.ui.feed(InputEvent::down(from.x, from.y, at));
+        stage.frame();
+        stage.ui.feed(InputEvent::move(to.x, to.y, at));
+        stage.frame();
+    }
+    void let_go(Vec2 where, double at) {
+        stage.ui.feed(InputEvent::up(where.x, where.y, at));
+        stage.frame();
+        settle();
+    }
+    // The splitter between two columns that stands furthest left, or right.
+    std::string column_splitter(bool right) {
+        std::string found;
+        float best = 0.0f;
+        for (const Node& node : stage.ui.nodes()) {
+            if (node.role != Role::Splitter || node.rect.h <= node.rect.w) continue;
+            if (!found.empty() && (right ? node.rect.x <= best : node.rect.x >= best)) continue;
+            found = std::string(node.id).substr(5);
+            best = node.rect.x;
+        }
+        return found;
     }
     // A tab taken and moved over `to`; with `release` false it is left in the air.
     void drag(const std::string& panel, Vec2 to, bool release = true) {
@@ -496,4 +523,165 @@ TEST_CASE("dock widget: every panel is listed with its state and pressed by name
         CHECK(entry.key != "table");
     }
     CHECK(dock_panel_entries(panels).size() == 8);
+}
+
+TEST_CASE("dock widget: a splitter held still stays, writes only its side, and Escape puts every size back") {
+    Docked d(1280, 800);
+    d.layout.open(d.panels, "project");
+    d.settle();
+    const auto width = [&](const char* panel) { return d.rect(Docked::body(panel)).w; };
+    REQUIRE(width("project") == 300.0f);
+    REQUIRE(width("hierarchy") == 300.0f);
+    const DockLayout before = d.layout;
+    Vec2 at = middle(d.stage, d.column_splitter(true));
+    d.hold(at, {at.x - 250.0f, at.y}, 10.0);
+    // It stops where the centre is still comfortable, and takes nothing from the panel it does not touch.
+    const float taken = width("hierarchy");
+    CHECK(taken > 300.0f);
+    CHECK(width("viewport") >= 480.0f);
+    CHECK(width("project") == 300.0f);
+    for (int i = 0; i < 3; ++i) {
+        d.stage.frame();  // no event: the pointer rests
+        CHECK(width("hierarchy") == taken);
+    }
+    d.press(UiKey::Escape);
+    d.let_go({at.x - 250.0f, at.y}, 10.0);
+    CHECK(d.layout == before);
+    CHECK(width("hierarchy") == 300.0f);
+
+    d.hold(at, {at.x - 100.0f, at.y}, 20.0);
+    d.let_go({at.x - 100.0f, at.y}, 20.0);
+    CHECK(width("project") == 300.0f);
+    CHECK(width("hierarchy") == 400.0f);
+
+    // A window with no room for what the panels ask: a drag that is given up leaves what they ask for.
+    d.stage.width = 1000;
+    d.settle();
+    REQUIRE(width("hierarchy") < 400.0f);
+    REQUIRE(width("hierarchy") > 208.0f);  // over its minimum: there is something to give
+    const DockLayout squeezed = d.layout;
+    at = middle(d.stage, d.column_splitter(true));
+    d.hold(at, {at.x + 8.0f, at.y}, 30.0);
+    CHECK_FALSE(d.layout == squeezed);
+    d.press(UiKey::Escape);
+    d.let_go({at.x + 8.0f, at.y}, 30.0);
+    CHECK(d.layout == squeezed);
+    d.stage.width = 1280;
+    d.settle();
+    CHECK(width("project") == 300.0f);
+    CHECK(width("hierarchy") == 400.0f);
+}
+
+TEST_CASE("dock widget: closing hands the keyboard to a neighbour") {
+    Docked d;
+    d.layout.open(d.panels, "console");
+    d.layout.open(d.panels, "profiler");
+    d.layout.open(d.panels, "project");
+    d.settle();
+    d.stage.focus(Docked::tab("hierarchy"));
+    // A press takes the keyboard to the tab, so it was in what closed: it goes to the panel now in front of the group.
+    const Vec2 at = middle(d.stage, Docked::tab("profiler") + "/text");
+    d.stage.ui.feed(InputEvent::move(at.x, at.y));
+    d.stage.ui.feed(InputEvent::down(at.x, at.y, 0.0, PointerButton::Middle));
+    d.stage.ui.feed(InputEvent::up(at.x, at.y, 0.0, PointerButton::Middle));
+    d.stage.frame();
+    d.settle();
+    CHECK_FALSE(d.layout.contains("profiler"));
+    CHECK(d.stage.ui.focus() == "test/" + Docked::tab("console"));
+
+    // The last panel of its group: the group goes, and the keyboard to the one beside it.
+    d.stage.focus(Docked::tab("console"));
+    d.press(UiKey::Delete);
+    CHECK_FALSE(d.layout.contains("console"));
+    const std::string now(d.stage.ui.focus());
+    CHECK_MESSAGE(now.starts_with("test/dock/tab/"), now);
+    CHECK(d.stage.ui.find(now));
+
+    // Forwards from nowhere is the first group, backwards the last.
+    d.stage.ui.set_focus("");
+    d.settle();
+    d.press(UiKey::F6, mods::kShift);
+    CHECK(d.stage.ui.focus() == "test/" + Docked::tab("hierarchy"));
+    d.stage.ui.set_focus("");
+    d.settle();
+    d.press(UiKey::F6);
+    CHECK(d.stage.ui.focus() == "test/" + Docked::tab("project"));
+
+    const Result<void> no = dock_press(d.layout, d.panels, "viewport", "close");
+    REQUIRE_FALSE(no);
+    CHECK_FALSE(no.error().hint.empty());
+}
+
+TEST_CASE("dock widget: when a body changes the layout, the rest is declared and keeps what it remembers") {
+    Docked d;
+    d.layout.open(d.panels, "project");
+    d.layout.open(d.panels, "console");
+    d.settle();
+    int seen = 0, logged = 0;  // the builds that the states of two panels have counted
+    std::function<void()> once;
+    d.inside = [&](Ui& ui, const PanelTab& tab) {
+        if (tab.panel == "hierarchy") seen = ++ui.state<int>(ui.child_id("count"));
+        if (tab.panel == "console") logged = ++ui.state<int>(ui.child_id("count"));
+        if (tab.panel == "project" && once) std::exchange(once, {})();
+    };
+    for (int i = 0; i < 3; ++i) d.stage.frame();
+
+    // The panel on the left opens one over another that is declared after it.
+    int before = seen;
+    d.bodies.clear();
+    once = [&] { d.layout.open(d.panels, "ai"); };
+    d.stage.frame();
+    CHECK(d.bodies["hierarchy"] == 1);
+    CHECK(d.has(Docked::body("hierarchy")));
+    CHECK(d.has(Docked::body("console")));
+    d.settle();
+    CHECK_FALSE(d.has(Docked::body("hierarchy")));
+    for (int i = 0; i < 20; ++i) d.stage.frame();
+    d.click(Docked::tab("hierarchy"));
+    CHECK(seen > before);
+
+    // It closes one: that one's body is not asked for again, and what it remembers is kept.
+    before = logged;
+    d.bodies.clear();
+    once = [&] { d.layout.close(d.panels, "console"); };
+    d.stage.frame();
+    CHECK(d.bodies.count("console") == 0);
+    CHECK(d.bodies["hierarchy"] == 1);
+    d.settle();
+    for (int i = 0; i < 20; ++i) d.stage.frame();
+    d.layout.open(d.panels, "console");
+    d.settle();
+    CHECK(logged > before);
+}
+
+TEST_CASE("dock widget: a build with nothing changed solves nothing and makes no key") {
+    Docked d;
+    d.layout.open(d.panels, "console");
+    d.layout.open(d.panels, "profiler");
+    d.layout.open(d.panels, "table", "data/a.csv");
+    d.settle();
+    for (int i = 0; i < 3; ++i) {
+        d.stage.frame();
+        CHECK(d.said.solves == 0);
+        CHECK(d.said.keys == 0);
+    }
+    d.stage.click_on(Docked::tab("console"));
+    CHECK(d.said.solves == 1);
+    CHECK(d.said.keys == 5);  // one for each panel open
+    d.settle();
+    d.stage.frame();
+    CHECK(d.said.solves == 0);
+    CHECK(d.said.keys == 0);
+}
+
+TEST_CASE("dock widget: a panel shown alone goes back among the others when its tab is taken") {
+    Docked d;
+    d.layout.open(d.panels, "console");
+    d.settle();
+    const Vec2 to = middle(d.stage, Docked::body("hierarchy"));
+    REQUIRE(d.layout.maximize("console"));
+    d.settle();
+    d.drag("console", to);
+    CHECK_FALSE(d.layout.maximized());
+    CHECK(d.group("console") == d.group("hierarchy"));
 }

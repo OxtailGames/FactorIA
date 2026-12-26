@@ -34,6 +34,8 @@ struct DockResult : WidgetResult {
     // layout.close(panels, panel, file, true).
     std::optional<PanelTab> refused;
     std::string focusedPanel, focusedFile;  // the panel the keyboard is in or on the tab of, "": none
+    // The work this build did that one with nothing changed does not: runs of solve_dock() and keys of tabs made.
+    int solves = 0, keys = 0;
 };
 
 // `changed`: what a layout file keeps is another (the host's LayoutStore::tick() sees it). Keys, besides what a tab,

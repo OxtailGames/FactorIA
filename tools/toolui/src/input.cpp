@@ -1256,6 +1256,7 @@ Response Ui::response(std::string_view id) const {
     out.focused = key == focus_ || (shown & preview::kFocused) != 0;
     out.hoveredFor = out.hovered ? io.now - io.hotSince : 0.0;
     out.dragging = io.captured && io.dragging && io.capture == key;
+    if (out.dragging) out.dragTotal = (io.pointer - io.pressAt) * (1.0f / scale_);
     if (io.pointerKnown) {
         const Rect r = last_rect(id);
         out.pointer = (io.pointer - Vec2{r.x, r.y}) * (1.0f / scale_);
