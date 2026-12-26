@@ -24,6 +24,7 @@
 #include "fa/render/lightmap_geometry.h"
 #include "fa/render/probe.h"
 #include "fa/render/renderer.h"
+#include "fa/render/texture_streaming_settings.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/camera_geometry.h"
@@ -397,6 +398,9 @@ enum class SamplerKind : std::uint8_t { Nearest, Linear, LinearRepeat, NearestRe
 //            in a gamma scene, as they are for data.
 enum class TexEncoding : std::uint8_t { Raw, Srgb, Scene, Linear };
 
+struct StreamedTexture;
+class AssetStreaming;
+
 struct TextureAsset {
     std::string path;
     TexEncoding enc = TexEncoding::Raw;
@@ -417,6 +421,12 @@ struct TextureAsset {
     // Packed into an atlas by an export: the atlas holds this texture at (atlasX, atlasY) and image/view stay empty.
     TextureAsset* atlas = nullptr;
     int atlasX = 0, atlasY = 0;
+    // Texture streaming (assets_streaming.h): set while only some mip levels may be on the GPU. The image, the view and
+    // `bytes` are those of the resident levels; width and height stay the picture's.
+    StreamedTexture* stream = nullptr;
+    // A number of its own for a streamed texture's contents (0: not streamed): the key of what is computed from the
+    // file, since `image` changes with the levels that are resident.
+    std::uint64_t streamSerial = 0;
     // Loaded in the background (Assets::adopt_texture): the project files it read, reported to the load trace on its first
     // use (LoadTrace::file_used), so the load order lists them where a load on first use would have read them.
     std::vector<std::string> untraced;
@@ -597,6 +607,9 @@ struct SubMesh {
     float alphaCutoff = 0.5f;
     // False when the glTF primitive has no TEXCOORD_0 (its vertices then hold zeros): the debug view uvDensity paints a checker (M88).
     bool hasUv = true;
+    // Texture streaming: the uv distance one unit of the surface covers (streaming_wants.h); 0 = not known, so its
+    // textures are wanted whole.
+    float uvDensity = 0.0f;
     // A part of a GeometryCache's mesh (geo_cache_draw.h): what GeoCacheMeshes::motion knows it by, 0 for every other part.
     std::uint32_t geoMotion = 0;
 };
@@ -1643,6 +1656,24 @@ public:
     }
     const ImportLimits& import_limits() const { return importLimits_; }
     TextureAsset* texture(const std::string& path);  // never null (placeholder on failure)
+    // texture(path) for a caller that says with want_texture(), every frame it draws the picture, how finely: with texture
+    // streaming on, only the mip levels asked for are resident. texture(path) is for every other use: it loads them all.
+    TextureAsset* streamed_texture(const std::string& path);
+    // Texture streaming (docs/assets/ASSETS_STREAMING.md): `settings.enabled` false loads what streams whole and turns it
+    // off. `uploadPerFrame`: bytes of new images a frame may take (one always does).
+    void set_texture_streaming(const TextureStreamingSettings& settings, std::uint64_t uploadPerFrame);
+    bool texture_streaming() const { return streaming_ != nullptr; }
+    // Once per drawn frame, before the gather.
+    void update_streaming();
+    // `uvPerPixel`: how much of the uv of `t` a screen pixel covers where it is drawn finest; 0 = not known (every level).
+    void want_texture(const TextureAsset* t, float uvPerPixel);
+    // Loads every level of what was asked for since update_streaming(), now; returns how many images changed (a capture
+    // then draws again).
+    int complete_streaming();
+    TextureStreamingStats streaming_stats() const;
+    const StreamedTexture* streamed(const TextureAsset& t) const;
+    // The quality preset's cap on the streaming budget, in megabytes (textureBudgetMB).
+    void set_streaming_budget_cap(int megabytes);
     // texture(path) for a use that is not colour (a material texture declared "data": true: normals, roughness, masks,
     // heights): the values of the file in any scene, never decoded from sRGB, mips averaged on the stored bytes. Where
     // texture(path) holds them already (a gamma scene, or no sRGB textures) it borrows that GPU image, so nothing is held
@@ -1915,6 +1946,13 @@ public:
 
 private:
     friend class MeshLoader;
+    friend class AssetStreaming;
+    TextureAsset* find_texture(const std::string& path, bool stream);
+    void apply_streaming_budget();
+    std::unique_ptr<AssetStreaming> streaming_;  // null while off
+    TextureStreamingSettings streamingSettings_;
+    std::uint64_t uploadPerFrame_ = 0;
+    int streamingBudgetCapMB_ = kTextureStreamingMaxMB;
     struct Failure {
         std::string kind, path, message, hint;
         std::uint64_t limitsGen = 0;  // limitsGen_ when it was noted
@@ -1923,7 +1961,7 @@ private:
     // True (and the record of the failure is dropped, so a new refusal is logged once) when `path` failed as `kind` because it was over
     // an import limit, under limits that are not the current ones: the caller loads it again.
     bool retry_limit_refusal(const char* kind, const std::string& path);
-    TextureAsset* load_texture(const std::string& path, bool data = false);
+    TextureAsset* load_texture(const std::string& path, bool data = false, bool stream = false);
     void destroy_texture(TextureAsset& t);
     // `data`: the pixels are not colour, so the image is never made as sRGB (data_texture).
     void upload_texture(TextureAsset& t, const Image& img, bool mips, bool data = false);

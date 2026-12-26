@@ -50,6 +50,7 @@
 #include "fa/render/lowres.h"
 #include "fa/render/raytracing.h"
 #include "fa/render/screen.h"
+#include "fa/render/texture_streaming_settings.h"
 #include "fa/render/upscaler.h"
 #include "fa/render/view_camera.h"
 #include "fa/scene/camera_geometry.h"
@@ -813,6 +814,13 @@ public:
     // factoria.json is read again (every scene load). A change brings back a texture or model that was refused by a limit (the
     // next request reads it again); one that already loaded stays loaded until its file is reloaded.
     void set_import_limits(const ImportLimits& limits);
+    // Texture streaming (factoria.json "render.textureStreaming", docs/assets/ASSETS_STREAMING.md): off by default. Set
+    // before any scene loads; `uploadBudgetMB` is what a frame may upload of new levels (one image always goes).
+    void set_texture_streaming(const render::TextureStreamingSettings& settings, double uploadBudgetMB);
+    render::TextureStreamingStats texture_streaming_stats() const;
+    // For a picture that is asked for (a screenshot, a capture): every texture the draws since the last frame began
+    // asked for is loaded whole now. Returns how many changed; above 0, draw again. 0 with streaming off.
+    int complete_texture_streaming();
     void end_frame();
     // Windowed: blit the game target into the swapchain with the scale mode.
     void present(const GfxSwapchain& swapchain, int framebufferWidth, int framebufferHeight, ScaleMode mode);

@@ -12,6 +12,7 @@
 #include "render_upscale_xess.h"
 #include "streamline_runtime.h"
 #include "fa/core/features.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/scene/jitter.h"
 #include "fa/scene/weather.h"
 #include "gpu/sokol_context.h"
@@ -982,6 +983,7 @@ const render::UpscalerSettings& Renderer::upscaler() const { return impl_->upsca
 void Renderer::set_quality(const render::QualityLimits& limits) {
     impl_->quality = limits;
     impl_->qualityOn = limits != render::QualityLimits{};
+    if (impl_->assets) impl_->assets->set_streaming_budget_cap(limits.textureBudgetMB);
     set_ray_tracing(impl_->rtRequested);  // the preset's ray tracing caps follow (M79-P6a)
 }
 const render::QualityLimits& Renderer::quality() const { return impl_->quality; }
@@ -2184,6 +2186,21 @@ void Renderer::set_import_limits(const ImportLimits& limits) {
     if (impl_ && impl_->assets) impl_->assets->set_import_limits(limits);
 }
 
+void Renderer::set_texture_streaming(const render::TextureStreamingSettings& settings, double uploadBudgetMB) {
+    if (!impl_ || !impl_->assets) return;
+    const double mb = std::clamp(uploadBudgetMB, 0.0, 4096.0);  // false for NaN too
+    impl_->assets->set_texture_streaming(settings, std::uint64_t(mb * 1024.0 * 1024.0));
+    impl_->assets->set_streaming_budget_cap(impl_->quality.textureBudgetMB);
+}
+
+render::TextureStreamingStats Renderer::texture_streaming_stats() const {
+    return impl_ && impl_->assets ? impl_->assets->streaming_stats() : render::TextureStreamingStats{};
+}
+
+int Renderer::complete_texture_streaming() {
+    return impl_->assets ? impl_->assets->complete_streaming() : 0;
+}
+
 void Renderer::set_scale_mode(ScaleMode mode) {
     if (!impl_) return;
     const bool expandChanged = (mode == ScaleMode::Expand) != (impl_->scaleMode == ScaleMode::Expand);
@@ -2438,6 +2455,7 @@ void Renderer::Impl::render(World& world, float dt) {
     ++shadowCache.tick;  // one per drawn frame, not per camera: every camera of this frame keeps the rows it reads
     tileAnimCache.begin_frame();
     assets->begin_material_frame();  // the sets of values 2D items use with a material (Assets::sprite_material)
+    assets->update_streaming();      // texture streaming: what the last frame asked for becomes resident
     ramps.begin_frame();
     if (world.scene_path() != lights2dScene) {
         lights2dScene = world.scene_path();
@@ -3043,7 +3061,7 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
                 const std::string twin =
                     fs::extension(key) == kTextureTwinExtension ? key : key + kTextureTwinExtension;
                 // Without KTX2 the player has no twin decoder: the key itself is read (a PNG with a twin is no failure).
-                return background_read(useKtx2 && fs::exists(twin) ? twin : key);
+                return background_read((useKtx2 ? fs::exists(twin) : usable_texture_twin(twin)) ? twin : key);
             };
             w.decode = [path, data, format, srgbMips, limits = impl_->assets->import_limits()](IoFile& f) {
                 const assets::PackedTexture packed = assets::packed_texture(path);

@@ -37,6 +37,7 @@
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/scene/ui_tooltip.h"
+#include "fa/render/texture_streaming_settings.h"
 #include "fa/render/renderer.h"
 #include "fa/render/graphics_preset.h"
 #include "fa/render/dynamic_resolution.h"
@@ -159,6 +160,10 @@ struct ProjectSettings {
     // docs/rendering/RENDERING_SCREENS.md): show the picture the way an old display would, in one output-size pass at the end of the frame. "none"
     // (the default) adds no pass and allocates nothing; scripts change it with window.screen.
     render::ScreenSettings screen;
+    // "render": {"textureStreaming": {"enabled", "budgetMB", "mobileBudgetMB", "webBudgetMB"}} (M128,
+    // docs/assets/ASSETS_STREAMING.md): textures keep on the GPU the mip levels the picture needs, within a budget. Off
+    // (the default) loads every texture whole, as every earlier version.
+    render::TextureStreamingSettings textureStreaming;
     // "render": {"graphicsPreset": "high"} (M76-P6a, docs/UPSCALING_PRESETS.md "Graphics presets"): the preset a run starts with. custom (default) = none.
     render::GraphicsPreset graphicsPreset = render::GraphicsPreset::Custom;
     // "render": {"backend": "vulkan"} (M77-P9a, docs/RENDERING.md, "Choosing the GPU backend"): the GPU backend the

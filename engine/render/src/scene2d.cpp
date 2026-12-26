@@ -355,7 +355,7 @@ QuadFx item_fx(const Frame& f, Assets& assets, const Color& emissive, float inte
     fx.emissive[2] = std::max(e.b, 0.0f) * k;
     if (fx.has_emissive() && !emissiveMap.empty()) {
         TextureAsset* t =
-            assets.texture(emissiveMap);  // a missing file is logged once (with suggestions) and shows its checker
+            assets.streamed_texture(emissiveMap);  // a missing file is logged once (with suggestions) and shows its checker
         if (t) fx.emissiveMap = t;
     }
     return fx;
@@ -488,7 +488,7 @@ void apply_sprite_frames(World& world, Frame& f) {
         const SpriteAnimPlan plan = animator_plan(f, a, s.texture);
         // dt 0: a clip a script just changed starts over and `frame` is settled; time does not move and no event runs.
         sprite_animator_step(a, plan, 0.0f);
-        TextureAsset* tex = f.assets->texture(s.texture);
+        TextureAsset* tex = f.assets->streamed_texture(s.texture);
         s.region = sprite_frame_rect(plan, a.frame, tex->width, tex->height);
     });
 }
@@ -1390,7 +1390,7 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
         }
         p.e = e;
         p.s = &s;
-        p.tex = assets.texture(s.texture);
+        p.tex = assets.streamed_texture(s.texture);
         p.screen = screen;
         if (p.screen && !screen_clip(world, e, f, p.clip)) return;
         p.material = assets.sprite_material(s.material, s.materialParams);  // may load it: here, not in the jobs
@@ -1418,7 +1418,7 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
             else if (s.normalFrom == SpriteNormalFrom::Height)
                 p.normal = assets.generated_normal(s.heightMap, true, s.normalStrength);
             else if (!s.normalMap.empty())
-                p.normal = assets.texture(s.normalMap);
+                p.normal = assets.streamed_texture(s.normalMap);
         }
         p.fx = item_fx(f, assets, s.emissive, s.emissiveIntensity, s.emissiveMap, p.lit, s.lightLayers);
         if (p.lit && s.rimIntensity > 0.0f && std::isfinite(s.rimIntensity)) {
@@ -1654,8 +1654,8 @@ void Scene2D::gather_stacks(World& world, Frame& f) {
         }
         p.e = e;
         p.s = &s;
-        p.tex = assets.texture(s.texture);  // may load it: here, on the thread that gathers
-        if (s.lit && !s.normalMap.empty()) p.normal = assets.texture(s.normalMap);
+        p.tex = assets.streamed_texture(s.texture);  // may load it: here, on the thread that gathers
+        if (s.lit && !s.normalMap.empty()) p.normal = assets.streamed_texture(s.normalMap);
         p.fx = item_fx(f, assets, Color{0, 0, 0, 1}, 0.0f, std::string(), s.lit, s.lightLayers);
         p.lay = sprite_stack_layout(s, p.tex->width, p.tex->height);
         p.slotIndex = e.index;

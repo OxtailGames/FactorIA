@@ -25,6 +25,9 @@
 #include "fa/scene/world_canvas.h"
 #include "decal_atlas.h"
 #include "geo_cache_draw.h"
+#include "assets_streaming.h"
+#include "streaming_wants.h"
+#include "ktx2_levels.h"
 #include "morph.h"
 #include "fa/core/image_tools.h"
 #include "morph.h"
@@ -820,6 +823,7 @@ public:
             sm.alphaClip = m.alphaClip;
             sm.alphaCutoff = m.alphaCutoff;
             sm.hasUv = m.hasUv;
+            if (assets_.texture_streaming() && m.hasUv) sm.uvDensity = mesh_uv_density(part.verts, part.idx);
             sm.morph = part.morph;  // CPU data only; the GPU copy is made where the part is drawn
             // The order a load on first use looks them up in: base color, metallic-roughness, normal, occlusion, emissive.
             sm.texture = texture(part.base);
@@ -884,7 +888,7 @@ private:
     TextureAsset* texture(PreparedTextureRef& r) {
         switch (r.kind) {
             case PreparedTextureRef::Kind::None: return nullptr;
-            case PreparedTextureRef::Kind::Path: return assets_.texture(r.path);
+            case PreparedTextureRef::Kind::Path: return assets_.streamed_texture(r.path);
             case PreparedTextureRef::Kind::Image: {
                 // The maps packed from a material's layer textures are shared by the parts that use the material.
                 const bool packed = r.name.rfind("<gltf-layers:", 0) == 0;
@@ -963,6 +967,7 @@ Assets::~Assets() {
 
 void Assets::destroy_texture(TextureAsset& t) {
     // A texture that failed to load shares the checker's handles (use_placeholder): only the checker itself owns them.
+    if (t.stream) streaming_->forget(t);
     const bool borrowed = t.placeholder && &t != placeholderTex_.get();
     if (!t.atlas && !borrowed) {  // a packed texture borrows the GPU image of its atlas
         if (t.view.id) gpu_.device().destroy_view(t.view);
@@ -1659,6 +1664,29 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
     PreparedTexture p;
     p.key = key;
     p.file = file;
+    if (fs::extension(file) == kTextureTwinExtension && is_raw_ktx2(data, size)) {
+        // Uncompressed levels (texture streaming): the same picture and chain a PNG gives, without Basis code.
+        const Ktx2Reader read = ktx2_memory_reader(data, size);
+        auto info = read_ktx2_info(read, size, limits, key);
+        if (!info) return info.error();
+        auto levels = read_raw_levels(read, *info, 0, limits, key);
+        if (!levels) return levels.error();
+        p.image.width = levels->width;
+        p.image.height = levels->height;
+        p.srgbMips = srgbMips;
+        const bool stored = info->srgb() == srgbMips &&
+                            int(levels->levels.size()) == full_mip_levels(levels->width, levels->height);
+        if (stored) {
+            p.image.rgba = levels->levels.front();
+            for (std::size_t i = 0; i < levels->levels.size(); ++i)
+                p.chain.push_back({std::max(levels->width >> i, 1), std::max(levels->height >> i, 1),
+                                   std::move(levels->levels[i])});
+        } else {  // averaged for the other colour space, or not every level: made again from the picture
+            p.image.rgba = std::move(levels->levels.front());
+            p.chain = mip_chain(p.image, srgbMips);
+        }
+        return p;
+    }
     if (fs::extension(file) == kTextureTwinExtension) {
         // KTX2 is a feature of the player (M89): the slim one has no Basis transcoder, so a .ktx2 is refused with the way out.
         if (!feature_on(player_features(), Feature::KTX2))
@@ -1685,6 +1713,13 @@ std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string>
     if (p.key.empty() || cache.count(p.key)) return 0;  // loaded on first use meanwhile: that one stays
     auto t = std::make_unique<TextureAsset>();
     t->path = p.key;
+    // With texture streaming only the smallest levels go up now, read from the file: the prepared pixels are dropped.
+    if (streaming_ && !p.data && streaming_->load(*t, p.key)) {
+        t->untraced = std::move(files);
+        const std::uint64_t uploaded = t->bytes;
+        textures_[p.key] = std::move(t);
+        return uploaded;
+    }
     // decode_texture_file makes no transcoded texture in a player without KTX2; this keeps the upload out of that player's binary.
     const bool ktx2 = feature_on(player_features(), Feature::KTX2) && p.ktx2;
     if (p.ktx2 && !ktx2) return 0;
@@ -1702,7 +1737,8 @@ std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string>
     if (!ok) return 0;  // the GPU rejected the compressed format: the load on first use falls back to RGBA8
     t->untraced = std::move(files);
     const std::uint64_t bytes = t->bytes;
-    cache[p.key] = std::move(t);
+    TextureAsset& added = *(cache[p.key] = std::move(t));
+    if (streaming_ && !p.data && !ktx2) streaming_->derive(added, p.key);
     return bytes;
 }
 
@@ -2021,7 +2057,7 @@ bool Assets::failure_logged(const std::string& kind, const std::string& path) co
     return false;
 }
 
-TextureAsset* Assets::load_texture(const std::string& path, bool data) {
+TextureAsset* Assets::load_texture(const std::string& path, bool data, bool stream) {
     auto& slot = data ? dataTextures_[path] : textures_[path];
     if (!slot) slot = std::make_unique<TextureAsset>();
     TextureAsset& t = *slot;
@@ -2093,22 +2129,38 @@ TextureAsset* Assets::load_texture(const std::string& path, bool data) {
 
     AssetLoadScope trace("texture",
                          path);  // the load trace's read and decode time (fa/core/load_trace.h); free without one
+    // A picture whose use is measured, with a file that holds its levels: only the smallest ones are loaded now.
+    if (streaming_ && stream && !data && streaming_->load(t, path)) return loaded();
     // An export replaces a texture by its compressed twin (path + ".ktx2"): the twin is loaded in place of the original.
     const std::string twin = fs::extension(path) == kTextureTwinExtension ? path : path + kTextureTwinExtension;
     const bool ktx2On = feature_on(player_features(), Feature::KTX2);
-    if (!ktx2On && fs::extension(path) == kTextureTwinExtension) {
+    const bool twinUsable = usable_texture_twin(twin);  // with KTX2 off, only an uncompressed one
+    if (!ktx2On && !twinUsable && fs::extension(path) == kTextureTwinExtension) {
         // The slim player has no Basis transcoder (M89): a .ktx2 is an error that names the way out. A PNG whose twin exists is read as
         // the PNG (the twin is ignored).
         const Error e = feature_unavailable_error(
             path, Feature::KTX2, "the .ktx2 file from the project and use a PNG or WebP picture instead");
         return failed(std::format("texture '{}' could not be loaded: {}", path, e.message), e.hint);
     }
-    if (ktx2On && fs::exists(twin)) {
+    if (twinUsable) {
         std::string error, hint;
         bool limitRefusal = false;
         auto bytes = fs::read_bytes(twin);
         if (!bytes) error = bytes.error().message;
-        if (bytes && upload_ktx2(t, *bytes, twin, error, hint, limitRefusal, data)) return loaded();
+        if (bytes && is_raw_ktx2(bytes->data(), bytes->size())) {
+            const bool srgb = !data && gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+            auto p = decode_texture_file(path, twin, bytes->data(), bytes->size(), gpu::PixelFormat::Rgba8, srgb,
+                                         importLimits_);
+            if (p) {
+                upload_rgba(t, p->image, p->chain, data);
+                return loaded();
+            }
+            error = p.error().message;
+            limitRefusal = is_import_limit_error(p.error());
+            if (limitRefusal) hint = p.error().hint;
+        } else if (feature_on(player_features(), Feature::KTX2)) {
+            if (bytes && upload_ktx2(t, *bytes, twin, error, hint, limitRefusal, data)) return loaded();
+        }
         return failed(std::format("texture '{}' could not be loaded: {}", twin, error),
                       hint.empty() ? "Export the project again." : hint, limitRefusal);
     }
@@ -2184,7 +2236,54 @@ bool Assets::has_data_texture(const std::string& key) const {
     return gpu_.texture_format(gpu::PixelFormat::Rgba8) == gpu::PixelFormat::Rgba8 && has_texture(key);
 }
 
-TextureAsset* Assets::texture(const std::string& path) {
+void Assets::set_texture_streaming(const TextureStreamingSettings& settings, std::uint64_t uploadPerFrame) {
+    streamingSettings_ = settings;
+    uploadPerFrame_ = uploadPerFrame;
+    if (!settings.enabled) {
+        if (streaming_) streaming_->release_all();
+        streaming_.reset();
+        return;
+    }
+    if (!streaming_) streaming_ = std::make_unique<AssetStreaming>(*this);
+    apply_streaming_budget();
+}
+
+void Assets::set_streaming_budget_cap(int megabytes) {
+    streamingBudgetCapMB_ = megabytes;
+    apply_streaming_budget();
+}
+
+void Assets::apply_streaming_budget() {
+    if (!streaming_) return;
+    const int mb = std::min(texture_streaming_platform_budget_mb(streamingSettings_), streamingBudgetCapMB_);
+    streaming_->set_budget(std::uint64_t(std::max(mb, 0)) << 20, uploadPerFrame_);
+}
+
+void Assets::update_streaming() {
+    if (streaming_) streaming_->update();
+}
+
+void Assets::want_texture(const TextureAsset* t, float uvPerPixel) {
+    if (!streaming_ || !t) return;
+    const TextureAsset* s = t->atlas ? t->atlas : t;
+    if (s->stream) streaming_->want(*s->stream, uvPerPixel);
+}
+
+int Assets::complete_streaming() { return streaming_ ? streaming_->complete() : 0; }
+
+TextureStreamingStats Assets::streaming_stats() const {
+    return streaming_ ? streaming_->stats() : TextureStreamingStats{};
+}
+
+const StreamedTexture* Assets::streamed(const TextureAsset& t) const {
+    return streaming_ ? streaming_->find(t) : nullptr;
+}
+
+TextureAsset* Assets::texture(const std::string& path) { return find_texture(path, false); }
+
+TextureAsset* Assets::streamed_texture(const std::string& path) { return find_texture(path, streaming_ != nullptr); }
+
+TextureAsset* Assets::find_texture(const std::string& path, bool stream) {
     if (path.empty()) return white_.get();
     if (is_runtime_id(path)) {  // before fs::normalize: the id is not a file path
         if (auto r = runtime_.find(path); r != runtime_.end()) return r->second.get();
@@ -2249,19 +2348,26 @@ TextureAsset* Assets::texture(const std::string& path) {
     auto it = textures_.find(key);
     if (it != textures_.end()) {
         if (it->second->placeholder && retry_limit_refusal("texture", key))
-            return load_texture(key);  // the limits changed
+            return load_texture(key, false, stream);  // the limits changed
         if (!it->second->untraced.empty()) report_first_use(*it->second);
+        // Something that does not say how finely it draws the picture: all of it, from now on.
+        if (!stream && streaming_) streaming_->pin(*it->second);
         return it->second.get();
     }
-    if (LoadTrace::current_ahead_tag() == 0) return load_texture(key);
+    if (LoadTrace::current_ahead_tag() == 0) {
+        TextureAsset* t = load_texture(key, false, stream);
+        if (stream && streaming_ && t && t != placeholderTex_.get()) streaming_->derive(*t, key);
+        return t;
+    }
     // Loaded while a background load adopts a model (its texture was not prepared on its own): the files it reads are
     // reported at its first use, like those of a prepared texture.
     std::vector<std::string> files;
     TextureAsset* t = nullptr;
     {
         const LoadTrace::FileCollector collect(&files);
-        t = load_texture(key);
+        t = load_texture(key, false, stream);
     }
+    if (stream && streaming_ && t && t != placeholderTex_.get()) streaming_->derive(*t, key);
     if (t && t != placeholderTex_.get() && !files.empty()) t->untraced = std::move(files);
     return t;
 }
@@ -2280,6 +2386,7 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
     std::vector<std::uint32_t> idx;
     if (build_primitive(name, v, idx)) {
         SubMesh sm = upload_submesh(gpu_.device(), v, idx, name.c_str(), accelInput_);
+        if (texture_streaming()) sm.uvDensity = mesh_uv_density(v, idx);
         m.bmin = sm.bmin;
         m.bmax = sm.bmax;
         m.parts.push_back(sm);
@@ -2857,7 +2964,7 @@ MeshAsset* Assets::procedural_mesh(const std::string& id) {
     for (std::size_t i = 0; i < pm.asset->parts.size() && i < pm.partTextures.size(); ++i) {
         const auto look = [&](MeshMap map) {
             const std::string& path = pm.partTextures[i][std::size_t(map)];
-            return path.empty() ? nullptr : texture(path);
+            return path.empty() ? nullptr : streamed_texture(path);
         };
         SubMesh& part = pm.asset->parts[i];
         part.texture = look(MeshMap::BaseColor);
@@ -3064,7 +3171,8 @@ void Assets::reload(const std::string& pathIn) {
             t->second->image = {};
             t->second->view = {};
         }
-        load_texture(t->first);
+        const bool stream = t->second->stream && !t->second->stream->pinned;
+        load_texture(t->first, false, stream);
     }
     // The data twin after the colour one: it borrows its image again, or reads the new file into its own.
     auto d = dataTextures_.find(path);

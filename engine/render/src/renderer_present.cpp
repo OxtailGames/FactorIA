@@ -407,6 +407,7 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
         if (withCustom) customPost.release_history_of(historyCamera);
         portalGather.valid = false;
     };
+    bool completed = false;  // texture streaming: the first picture says which textures, then it is drawn with them whole
     for (int frame = 0; frame < frames; ++frame) {
         ramps.begin_frame();
         Frame fr;
@@ -466,6 +467,13 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
         // Read-back waits for the GPU, and on Metal the work is only submitted by sg_commit (see capture()).
         gpu.commit_frame();
         gpu.note_commit();
+        if (!completed) {
+            completed = true;
+            if (assets->complete_streaming() > 0) {
+                if (withCustom) customPost.reset_history(historyCamera);
+                frame = -1;  // from the start, with the same pictures whatever was resident
+            }
+        }
     }
     const ViewTarget& vt = *viewTargets[kKey];
     std::vector<std::uint8_t> px;

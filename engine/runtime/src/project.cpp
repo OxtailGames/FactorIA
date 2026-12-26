@@ -107,7 +107,8 @@ Json ProjectSettings::to_json() const {
         latency != render::LatencySettings{} || frameGeneration != render::FrameGenSettings{} ||
         rayTracing != render::RayTracingSettings{} || pathTracer != render::PathTracerSettings{} ||
         dynamicResolution != render::DynamicResolutionSettings{} || lowRes != render::LowResSettings{} ||
-        screen != render::ScreenSettings{} || graphicsPreset != render::GraphicsPreset::Custom ||
+        screen != render::ScreenSettings{} || textureStreaming != render::TextureStreamingSettings{} ||
+        graphicsPreset != render::GraphicsPreset::Custom ||
         renderBackend != "auto" || !renderAsyncCompute || !renderMultiThreadRecording) {
         Json render = j.contains("render") && j["render"].is_object() ? j["render"] : Json::object();
         if (renderInterpolation || renderInterpolationSnapDistance > 0.0f)
@@ -150,6 +151,10 @@ Json ProjectSettings::to_json() const {
             render["screen"] = render::screen_to_json(screen);
         else
             render.erase("screen");
+        if (textureStreaming != render::TextureStreamingSettings{})
+            render["textureStreaming"] = render::texture_streaming_to_json(textureStreaming);
+        else
+            render.erase("textureStreaming");
         if (graphicsPreset != render::GraphicsPreset::Custom)
             render["graphicsPreset"] = std::string(render::graphics_preset_name(graphicsPreset));
         else
@@ -178,6 +183,7 @@ Json ProjectSettings::to_json() const {
         j["render"].erase("screen");
         j["render"].erase("pathTracer");
         j["render"].erase("dynamicResolution");
+        j["render"].erase("textureStreaming");
         j["render"].erase("graphicsPreset");
         j["render"].erase("backend");
         j["render"].erase("asyncCompute");
@@ -955,6 +961,11 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                 render::parse_screen_settings(*sc, at("/render/screen"), render::ScreenSettings{});
             if (!screenSet.ok()) return screenSet.error();
             s.screen = screenSet.value();
+        }
+        if (auto ts = it->find("textureStreaming"); ts != it->end() && !ts->is_null()) {
+            auto streamingSet = render::parse_texture_streaming_settings(*ts, at("/render/textureStreaming"));
+            if (!streamingSet.ok()) return streamingSet.error();
+            s.textureStreaming = streamingSet.value();
         }
         if (auto gp = it->find("graphicsPreset"); gp != it->end() && !gp->is_null()) {
             std::optional<render::GraphicsPreset> preset;
@@ -2015,6 +2026,39 @@ constexpr const char* kSchemaText =
           "type": "boolean",
           "default": true,
           "description": "On Direct3D 12 and Vulkan, record the shadow cascades and spot-light shadows on job threads, up to four command lists submitted in a fixed order (M77-P10d, docs/RENDERING.md, \"Async compute and multi-thread recording\"). The image is the same either way; false records everything on the render thread. Other backends ignore it. The startup report says whether it is in use."
+        },
+        "textureStreaming": {
+          "type": "object",
+          "description": "Texture streaming by mip level (M128, docs/assets/ASSETS_STREAMING.md): each texture keeps on the GPU the mip levels the picture needs, within a budget of video memory, so a game can hold more texture data than the device has memory for. Off by default (every texture loads whole). Per texture: the import settings streaming and streamingPriority of assets.json.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "true streams the mip levels of the textures bigger than 64 pixels; an export then stores them with their levels (uncompressed desktop textures become KTX2 files that are bigger than the PNG)."
+            },
+            "budgetMB": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 65536,
+              "default": 512,
+              "description": "Video memory the streamed textures may take on desktop, in MB. The levels of 64 pixels or less always stay; over the budget every texture loses its finest wanted levels, the least useful first. A graphics preset can lower it."
+            },
+            "mobileBudgetMB": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 65536,
+              "default": 256,
+              "description": "The budget on Android and iOS, in MB."
+            },
+            "webBudgetMB": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 65536,
+              "default": 192,
+              "description": "The budget in a web build, in MB."
+            }
+          }
         },
         "graphicsPreset": {
           "type": "string",

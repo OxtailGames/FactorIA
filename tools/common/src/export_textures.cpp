@@ -3,7 +3,9 @@
 // Atlases first: every texture whose `atlas` setting names a group is drawn into one image per group
 // (assets/atlases/<group>.png), the original files are dropped from the export, and the shipped assets.json records
 // where each one went (`packed`); the engine reads that to draw the same sprite from the atlas. Then every texture that
-// ships (atlas pages included) is compressed to assets/<name>.ktx2 by its `compression` setting, or kept as it is.
+// ships (atlas pages included) is compressed to assets/<name>.ktx2 by its `compression` setting, or kept as it is. With
+// the project setting textureStreaming on, a texture that would be kept as it is ships as an uncompressed KTX2 with its
+// mip levels instead, so that the engine can read one level at a time (docs/assets/ASSETS_STREAMING.md).
 #include <algorithm>
 #include <map>
 #include <mutex>
@@ -26,6 +28,7 @@
 #include "export_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
+#include "fa/core/ktx2_file.h"
 
 namespace fa::export_detail {
 
@@ -96,6 +99,26 @@ Result<std::string> encode_ktx2(const Image& img, bool uastc) {
     std::string bytes(static_cast<const char*>(out), size);
     basisu::basis_free_data(out);
     return bytes;
+}
+
+// True for a PNG with 16 bits a channel (a heightmap, a data map): 8 bits would lose it, so it ships as it is.
+bool sixteen_bit_png(std::string_view data) {
+    return data.size() > 24 && data.substr(0, 4) == "\x89PNG" && data[24] == 16;
+}
+
+// True when a scene of the export is lit in linear space: its colour textures average their mip levels in linear light.
+bool any_linear_scene(const ExportAssets& ea) {
+    for (const std::string& f : ea.files) {
+        if (!f.ends_with(".scene.json")) continue;
+        const auto data = read_file(ea.project.dir / f);
+        if (!data) continue;
+        const Json scene = Json::parse(*data, nullptr, false);
+        if (!scene.is_object()) continue;
+        const auto settings = scene.find("settings");
+        if (settings == scene.end() || !settings->is_object()) continue;
+        if (setting(*settings, "colorSpace") == "linear") return true;
+    }
+    return false;
 }
 
 // ---- atlases --------------------------------------------------------------------------------------------------
@@ -176,6 +199,43 @@ struct Shipper {
     std::set<std::string> usedCache;         // cache files this export needs (the rest are pruned)
     std::vector<std::string> notBlockSized;  // textures asked to be compressed that are not a multiple of 4 pixels
 
+    bool streaming = false;  // textureStreaming.enabled of the project
+    bool linear = false;     // any_linear_scene, when textures stream
+
+    // True when `path`, a picture of `width` x `height`, is stored so that the engine can stream it: textureStreaming is
+    // on, it is larger than the smallest levels (which are always resident) and its `streaming` setting is not "never".
+    bool streams(const std::string& path, int width, int height) {
+        if (!streaming || std::max(width, height) <= 64) return false;
+        const std::string how = setting(assets::import_settings(ea.manifest, path), "streaming");
+        if (!how.empty() && how != "auto" && how != "never")
+            ea.report.warnings.push_back("Texture " + path + ": streaming \"" + how +
+                                         "\" is not one of auto, never; \"auto\" is used");
+        return how != "never";
+    }
+
+    // Ships `path` as an uncompressed KTX2 with every mip level (each packed with zstd, so no pixel changes).
+    void ship_levels(const std::string& path, const Image& img) {
+        const std::string name = "tex-" + content_key(linear ? "levels-srgb" : "levels", img) + kTextureTwinExtension;
+        const stdfs::path cached = ea.cacheDir / name;
+        usedCache.insert(name);
+        std::error_code ec;
+        if (!stdfs::exists(os_path(cached), ec)) {
+            RawKtx2Options options;
+            options.srgb = linear;
+            const auto bytes = encode_ktx2_rgba(mip_chain(img, linear), options);
+            std::string why = bytes.ok() ? std::string() : bytes.error().message;
+            if (bytes.ok() &&
+                !write_file(cached, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), &why))
+                why = "cannot write " + generic(cached) + ": " + why;
+            if (!why.empty()) {
+                ea.report.warnings.push_back("Texture " + path + " could not be stored with its mip levels (" + why +
+                                             "), so it ships as it is and is loaded whole");
+                return;
+            }
+        }
+        ea.replace(path, path + kTextureTwinExtension, cached);
+    }
+
     // The compression `path` gets: "none", "uastc" or "etc1s" (the setting, with "auto" resolved for the platform).
     std::string mode_of(const std::string& path) {
         std::string mode = setting(assets::import_settings(ea.manifest, path), "compression");
@@ -189,6 +249,10 @@ struct Shipper {
     // Ships `path` (decoded as `img`) with compression `mode`. `added` is a file the export made (an atlas page): it ships
     // even when it is not compressed.
     void ship(const std::string& path, const std::string& mode, const Image& img, bool added) {
+        // What would ship as it is but streams gets its levels stored: it is not asked to be block sized.
+        const bool compressible = mode != "none" && std::min(img.width, img.height) >= kBlock &&
+                                  img.width % kBlock == 0 && img.height % kBlock == 0;
+        if (!added && !compressible && streams(path, img.width, img.height)) return ship_levels(path, img);
         // Smaller than one block (a 1x1 white pixel) saves nothing: it stays a PNG without a word.
         if (mode == "none" || std::min(img.width, img.height) < kBlock) return keep_png(path, img, added);
         if (img.width % kBlock != 0 || img.height % kBlock != 0) {
@@ -260,6 +324,9 @@ Result<void> convert_textures(ExportAssets& ea) {
     if (textures.empty()) return {};
 
     Shipper shipper{ea};
+    if (const auto project = load_project(generic(ea.project.dir)); project.ok())
+        shipper.streaming = project->textureStreaming.enabled;
+    if (shipper.streaming) shipper.linear = any_linear_scene(ea);
     // The project's importLimits, read once: a texture over them is not packed or compressed, and the warning says why.
     const ImportLimits limits = assets_detail::project_import_limits_or_default(ea.project.dir);
 
@@ -317,7 +384,12 @@ Result<void> convert_textures(ExportAssets& ea) {
     for (const std::string& path : textures) {
         if (packed.contains(path)) continue;  // in an atlas: not shipped on its own
         const std::string mode = shipper.mode_of(path);
-        if (mode == "none") continue;  // ships as it is: not even decoded
+        if (mode == "none") {  // ships as it is, not even decoded, unless its levels are stored for streaming
+            const auto data = read_file(ea.project.dir / path);
+            if (!data || sixteen_bit_png(*data)) continue;
+            const auto size = image_size(reinterpret_cast<const std::uint8_t*>(data->data()), data->size());
+            if (!size.ok() || !shipper.streams(path, size->width, size->height)) continue;
+        }
         auto img = load_source(ea.project, path, limits);
         if (!img.ok()) {
             ea.report.warnings.push_back("Texture " + path + " could not be read (" + img.error().message +

@@ -8,6 +8,7 @@
 
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/core/log.h"
 #include "local_shadows.h"
 #include "ltc_tables.h"
@@ -298,7 +299,8 @@ LightAtlasSource load_light_atlas_source(const LightAtlasKey& key, const ImportL
     LightAtlasSource s;
     const bool isCookie = key.kind != LightAtlasKind::Ies;
     const char* what = isCookie ? "light cookie" : "IES profile";
-    if (!fs::exists(key.path)) {
+    const std::string file = picture_file(key.path);  // an export may hold the texture as its KTX2 twin
+    if (!fs::exists(file)) {
         s.error = std::format("{} '{}' does not exist", what, key.path);
         s.hint = isCookie
                      ? "Set Light.cookie to a texture in the project (a PNG or JPG; import one with assets.import)."
@@ -329,7 +331,7 @@ LightAtlasSource load_light_atlas_source(const LightAtlasKey& key, const ImportL
         s.ok = true;
         return s;
     }
-    auto bytes = fs::read_bytes(key.path);
+    auto bytes = fs::read_bytes(file);
     if (!bytes) {
         s.error = std::format("light cookie '{}' could not be read: {}", key.path, bytes.error().message);
         s.hint = bytes.error().hint;

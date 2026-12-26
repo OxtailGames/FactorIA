@@ -15,6 +15,7 @@
 #include "fa/core/strings.h"
 #include "fa/render/ktx2.h"
 #include "gpu/device.h"
+#include "ktx2_levels.h"
 #include "render_internal.h"
 
 namespace fa::render {
@@ -130,6 +131,13 @@ Result<TranscodedTexture> transcode_ktx2(gpu::Device& device, const std::uint8_t
 
 Result<TranscodedTexture> transcode_ktx2_as(const std::uint8_t* data, std::size_t size, gpu::PixelFormat format,
                                             const ImportLimits& limits, std::string_view file) {
+    if (data && is_raw_ktx2(data, size)) {  // uncompressed: its levels as they are, whatever format was asked
+        const Ktx2Reader read = ktx2_memory_reader(data, size);
+        const std::string name = file.empty() ? std::string("the KTX2 file") : std::string(file);
+        auto info = read_ktx2_info(read, size, limits, name);
+        if (!info) return info.error();
+        return read_raw_texture(read, *info, 0, limits, name);
+    }
     static std::once_flag once;
     std::call_once(once, [] { basist::basisu_transcoder_init(); });
 

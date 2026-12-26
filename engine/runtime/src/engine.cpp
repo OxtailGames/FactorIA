@@ -371,6 +371,7 @@ void Engine::Impl::apply_project_settings() {
         invalidate_sprite_outlines();               // outlines traced under other limits
     world.set_import_limits(project.importLimits);  // the terrain readers refuse a picture over the project's limits
     if (renderer) renderer->set_import_limits(project.importLimits);
+    if (renderer) renderer->set_texture_streaming(project.textureStreaming, project.uploadBudgetMB);
     world.feel().pixelsPerMeter = project.pixelsPerMeter;  // the 2D default speed of entity.knockback (fa/scene/feel.h)
     input.set_gamepad_deadzone(float(project.inputDeadzone));
     if (cfg.forceTouch) input.set_force_touch(true);
@@ -2064,6 +2065,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             if (config.shaderCompiler)
                 I.renderer->set_shader_compiler(config.shaderCompiler);  // before any scene loads
             I.renderer->set_import_limits(I.project.importLimits);       // before any texture or model loads
+            I.renderer->set_texture_streaming(I.project.textureStreaming, I.project.uploadBudgetMB);  // the same
             I.renderer->set_ui_scale(I.world.ui_scale());  // the project's, applied before the renderer existed
             I.renderer->set_upscaler(I.self->upscaler());  // the same: apply_project_settings ran before the renderer
             I.renderer->set_ray_tracing(I.rayTracing);     // the same
@@ -2883,6 +2885,8 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         I.renderer->wait_foliage_loaded();
         I.draw(0.0);
     }
+    // Texture streaming: the picture asked for has every level of what it shows, the same whatever was resident.
+    if (canDraw && I.renderer->complete_texture_streaming() > 0) I.draw(0.0);
     std::string cerr;
     if (!(linear ? I.renderer->capture_linear(*linear, &cerr) : I.renderer->capture(*display, &cerr)))
         return fail("Screenshot capture failed: " + cerr);

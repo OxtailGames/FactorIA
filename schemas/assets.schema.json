@@ -121,6 +121,19 @@
         "atlas": {
           "type": "string",
           "description": "Name of an atlas group. `factoria export` packs every texture of the same group into one image, assets/atlases/<group>.png (fewer draw calls, and sprites of one group batch together); sprites keep referencing the original path. The atlas image is compressed like any texture, by its own entry in this file (the compression of the packed textures is not used). Only for textures drawn by Sprite (and so SpriteAnimator), ParticleEmitter and UI widgets: a Tilemap tileset or a mesh texture must not be in a group (`factoria validate` warns). Empty (default): not packed."
+        },
+        "streaming": {
+          "type": "string",
+          "enum": ["auto", "never"],
+          "default": "auto",
+          "description": "Texture streaming by mip level (render.textureStreaming of factoria.json, docs/assets/ASSETS_STREAMING.md). auto: the texture keeps on the GPU the mip levels the picture needs. never: it always loads whole (a texture that must be sharp the moment it appears, or one a preload should hold whole)."
+        },
+        "streamingPriority": {
+          "type": "integer",
+          "minimum": -100,
+          "maximum": 100,
+          "default": 0,
+          "description": "Over the streaming budget, textures of a lower priority lose their finest mip levels first. 0 by default: the player's character 10, distant scenery -10."
         }
       }
     },

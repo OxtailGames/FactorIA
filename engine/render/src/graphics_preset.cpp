@@ -51,6 +51,7 @@ namespace {
 //   animatedImpostorDist  60      100     180     no limit
 //   maxCrowdAgents        500     2000    10000   100000 (no limit)
 //   bakedAnimationTexels  256 Ki  1 Mi    2 Mi    4 Mi (no limit)
+//   textureBudgetMB       192     384     768     65536 (no limit)
 //   realtimeGiProbes      2       4       8       32
 //   rtShadows             off     off     hard    soft (no limit)
 //   rtAo                  off     off     on      on
@@ -102,6 +103,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.animatedImpostorDistance = 60.0f;
             q.maxCrowdAgents = 500;
             q.bakedAnimationTexels = 262144;
+            q.textureBudgetMB = 192;
             q.rtShadows = RtShadows::Off;
             q.rtAo = false;
             q.rtReflections = false;
@@ -148,6 +150,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.animatedImpostorDistance = 100.0f;
             q.maxCrowdAgents = 2000;
             q.bakedAnimationTexels = 1048576;
+            q.textureBudgetMB = 384;
             q.rtShadows = RtShadows::Off;
             q.rtAo = false;
             q.rtReflections = false;
@@ -194,6 +197,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.animatedImpostorDistance = 180.0f;
             q.maxCrowdAgents = 10000;
             q.bakedAnimationTexels = 2097152;
+            q.textureBudgetMB = 768;
             // Hard sun shadows (one ray per pixel and no denoiser) and the ambient occlusion (a few denoised rays): the cheapest rays that
             // replace what the raster approximates worst. Reflections (up to raysPerPixel rays per glossy pixel, eight history images),
             // glass (a ray per pixel through up to six interfaces) and global illumination are Ultra's.
@@ -308,6 +312,7 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_NUM(animatedImpostorDistance),
         FA_KNOB_INT(maxCrowdAgents),
         FA_KNOB_INT(bakedAnimationTexels),
+        FA_KNOB_INT(textureBudgetMB),
         FA_KNOB_ENUM(rtShadows, rt_shadows_name),
         FA_KNOB_BOOL(rtAo),
         FA_KNOB_BOOL(rtReflections),

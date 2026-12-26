@@ -538,7 +538,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     for (std::size_t i = 0; i < meshes_.size(); ++i) {
         SceneMesh& sm = meshes_[i];
         const MeshRenderer& mr = *sm.mr;
-        sm.tex = sm.canvasTex ? sm.canvasTex : mr.texture.empty() ? nullptr : assets.texture(mr.texture);
+        sm.tex = sm.canvasTex ? sm.canvasTex : mr.texture.empty() ? nullptr : assets.streamed_texture(mr.texture);
         sm.mesh = sm.canvasMesh  ? sm.canvasMesh
                   : sm.geo       ? sm.geo
                   : sm.billboard ? assets.sprite_quad(sm.tex, sm.bb.region, sm.bb.flipX, sm.bb.flipY, sm.bb.cutoff)
@@ -558,7 +558,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                     mr.material, material_kind_name(sm.material->kind));
             sm.material = nullptr;
         }
-        sm.normalTex = mr.normalMap.empty() ? nullptr : assets.texture(mr.normalMap);
+        sm.normalTex = mr.normalMap.empty() ? nullptr : assets.streamed_texture(mr.normalMap);
         // A baked lightmap lights the entity when the manifest lists it (by its stable id) with this very mesh. The engine's own shader
         // reads it; so does a custom mesh material that declares "uv1" in vertexAttributes (the lightmap UV travels in that channel); a
         // full-shader material, one drawn from compute buffers and one without the channel do not, and are lit as without a lightmap.

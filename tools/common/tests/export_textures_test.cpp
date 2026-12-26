@@ -8,6 +8,7 @@
 
 #include "fa/core/image.h"
 #include "fa/core/json.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
 #include "test_helpers.h"
@@ -340,4 +341,49 @@ TEST_CASE("export textures: a group name that makes no file name, or a file in t
     CHECK(has_warning(*r, "Atlas group \"taken\""));
     CHECK(read_png(game / "assets/atlases/taken.png").width == 8);  // the project's own file, not an atlas
     CHECK_FALSE(f.shipped_manifest("linux")["assets"]["assets/b.png"].contains("packed"));
+}
+
+namespace {
+
+void stream_textures(const std::string& proj) {
+    const stdfs::path file = stdfs::path(proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file));
+    REQUIRE(j.ok());
+    (*j)["render"]["textureStreaming"]["enabled"] = true;
+    testing::write_all(file, j->dump(2));
+}
+
+}  // namespace
+
+TEST_CASE("export textures: with texture streaming a texture ships with its mip levels and the same pixels") {
+    TextureFixture f;
+    stream_textures(f.proj);
+    write_png(stdfs::path(f.proj) / "assets/big.png", gradient(130, 90, 3));    // not block sized: does not matter
+    write_png(stdfs::path(f.proj) / "assets/small.png", gradient(64, 64, 1));   // never more than the resident tail
+    write_png(stdfs::path(f.proj) / "assets/whole.png", gradient(256, 256, 2));
+    f.manifest(
+        R"({"format": "factoria.assets/1", "assets": {"assets/whole.png": {"import": {"streaming": "never"}}}})");
+    auto r = f.export_to("linux");
+    const stdfs::path game = f.game("linux");
+    CHECK_FALSE(texture_warnings(*r));
+    CHECK_FALSE(stdfs::exists(game / "assets/big.png"));
+    REQUIRE(stdfs::exists(game / "assets/big.png.ktx2"));
+    const std::string bytes = testing::read_all(game / "assets/big.png.ktx2");
+    const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.data());
+    CHECK(is_raw_ktx2(data, bytes.size()));
+    auto level0 = decode_image(data, bytes.size());  // every reader of pictures takes the twin
+    REQUIRE(level0.ok());
+    CHECK(level0->width == 130);
+    CHECK(level0->height == 90);
+    CHECK(level0->rgba == gradient(130, 90, 3).rgba);
+    CHECK(stdfs::exists(game / "assets/small.png"));
+    CHECK_FALSE(stdfs::exists(game / "assets/small.png.ktx2"));
+    CHECK(stdfs::exists(game / "assets/whole.png"));
+    CHECK_FALSE(stdfs::exists(game / "assets/whole.png.ktx2"));
+
+    // Asked to be compressed but not block sized: stored with its levels, and nothing to warn about.
+    f.manifest(R"({"format": "factoria.assets/1", "defaults": {"texture": {"compression": "uastc"}}})");
+    auto compressed = f.export_to("linux");
+    CHECK_FALSE(has_warning(*compressed, "multiples of 4 pixels"));
+    CHECK(stdfs::exists(f.game("linux") / "assets/big.png.ktx2"));
 }

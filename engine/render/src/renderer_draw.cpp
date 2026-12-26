@@ -17,6 +17,7 @@
 #include "shadow_cascades.h"
 #include "sprite_buffer_draw.h"
 #include "sprite_fx.h"
+#include "streaming_wants.h"
 #include "water2d.h"
 
 #include <algorithm>
@@ -212,6 +213,8 @@ struct Renderer::Impl::DrawContext {
     // M76 motion vectors: cull_and_batch keeps the previous model of every drawn instance (`prevMats`, uploaded to `prevInst`) when the camera
     // asks for the velocity image (collectPrev); plan_prepass decides whether the prepass writes it (doVelocity, build_graph makes the image).
     bool collectPrev = false, doVelocity = false;
+    // cull_and_batch: the camera the pictures are seen through when fr.cam is the culling volume of two eyes.
+    const CameraInfo* seenBy = nullptr;
     std::vector<PrevModelRows>
         prevRows;  // fill_prev_models: the previous model of every opaque item (MeshItem::prevIdx)
     std::vector<PrevModelRows> prevMats;  // build_batches: the same, one per drawn instance, in the order of mainMats
@@ -1302,12 +1305,14 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         if (plan.eye >= 0) {
             eye = fr.cam;
             fr.cam = stereoFrame->cull;
+            ctx.seenBy = &*eye;  // texture streaming reads the eye's lens, not the wider culling volume's
         }
         gather_meshes(ctx);
         if (lighting3d_on()) collect_lights(ctx);
         collect_decals(ctx);
         shadow_bounds(ctx);
         cull_and_batch(ctx);
+        ctx.seenBy = nullptr;
         if (eye) fr.cam = *eye;
     } else {
         fr.anyFlash = world.feel().any_flash();
@@ -2841,6 +2846,13 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             if (!doShadows) mi.casts = false;
             if (mi.casts) ++stats.shadowCasters;
         }
+        if (assets->texture_streaming()) {
+            // What is drawn says what its textures are wanted at: seen by the camera, by a ray, or cut out in a shadow.
+            const CameraInfo& seenBy = ctx.seenBy ? *ctx.seenBy : ctx.fr.cam;
+            const bool traced = rtScene.active();
+            for (const MeshItem& mi : *list)
+                want_mesh_textures(*assets, seenBy, ctx.camPx.h, mi, mi.visible || traced);
+        }
         list->erase(
             std::remove_if(list->begin(), list->end(), [](const MeshItem& m) { return !m.visible && !m.casts; }),
             list->end());
@@ -3479,6 +3491,7 @@ void Renderer::Impl::build_quad_stream(DrawContext& ctx) {
         clearList.end_item();
         clearList.flatten(stream, gClear.batches, &instStream, motion, &fxStream);
     }
+    if (assets->texture_streaming()) want_quad_textures(*assets, fr.cam, ctx.camPx.h, fr.world, fr.screen);
     fr.world.flatten(stream, gWorld.batches, &instStream, motion, &fxStream);
     fr.debugWorld.flatten(stream, gDebugWorld.batches, &instStream, motion, &fxStream);
     fr.screen.flatten(stream, gScreen.batches, &instStream, motion, &fxStream);

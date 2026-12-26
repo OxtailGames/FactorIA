@@ -31,6 +31,7 @@
 #include "fa/core/compress.h"
 #include "fa/core/fs.h"
 #include "fa/core/import_limits.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "compress_internal.h"
@@ -86,6 +87,7 @@ Result<Image> decode_image(const std::uint8_t* data, std::size_t size, const Imp
                                     : "Cannot decode image: the file is larger than 2 GB",
                           "Supported formats: PNG, JPG, TGA, BMP (also GIF/PSD first frame). "
                           "Re-export the file from your image editor.");
+    if (is_raw_ktx2(data, size)) return decode_raw_ktx2(data, size, limits, file);  // the twin of a streamed texture
     if (size >= 4 && data[0] == 0x76 && data[1] == 0x2f && data[2] == 0x31 && data[3] == 0x01)  // OpenEXR (image_exr.h)
         return make_error(
             "Cannot decode image: this is an OpenEXR (.exr) picture, which holds floating point values, not "
@@ -129,6 +131,20 @@ Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, co
         return make_error(size == 0 ? "Cannot decode image: the file is empty"
                                     : "Cannot decode image: the file is larger than 2 GB",
                           "Use a 16-bit greyscale PNG. Re-export the file from your image editor.");
+    if (is_raw_ktx2(data, size)) {  // the twin of an 8-bit picture: its luminance, widened as stb_image widens it
+        auto img = decode_raw_ktx2(data, size, limits, file);
+        if (!img) return img.error();
+        GrayImage16 gray;
+        gray.width = img->width;
+        gray.height = img->height;
+        gray.samples.resize(std::size_t(img->width) * std::size_t(img->height));
+        for (std::size_t i = 0; i < gray.samples.size(); ++i) {
+            const std::uint8_t* px = img->rgba.data() + i * 4;
+            const unsigned y = (px[0] * 77u + px[1] * 150u + px[2] * 29u) >> 8;
+            gray.samples[i] = std::uint16_t(y * 257u);
+        }
+        return gray;
+    }
     int hw = 0, hh = 0, hcomp = 0;
     if (stbi_info_from_memory(data, int(size), &hw, &hh, &hcomp))
         if (auto fit = check_picture(limits, hw, hh, hcomp, stbi_is_16_bit_from_memory(data, int(size)) != 0, file);
@@ -159,7 +175,7 @@ Result<GrayImage16> decode_gray16(const std::uint8_t* data, std::size_t size, co
 }
 
 Result<Image> load_image(std::string_view path, const ImportLimits& limits) {
-    auto bytes = fs::read_bytes(path);
+    auto bytes = fs::read_bytes(picture_file(path));
     if (!bytes) return bytes.error();
     auto img = decode_image(bytes->data(), bytes->size(), limits, std::string(path));
     if (!img && is_import_limit_error(img.error())) return img.error();  // it names the file already
@@ -253,6 +269,7 @@ Result<ImageSize> ktx2_size(const std::uint8_t* data, std::size_t size) {
 }
 
 Result<ImageSize> image_size(const std::uint8_t* data, std::size_t size) {
+    if (is_raw_ktx2(data, size)) return ktx2_size(data, size);
     int w = 0, h = 0, comp = 0;
     const bool readable = data && size != 0 && size <= std::size_t(std::numeric_limits<int>::max()) &&
                           stbi_info_from_memory(data, int(size), &w, &h, &comp) && w > 0 && h > 0;

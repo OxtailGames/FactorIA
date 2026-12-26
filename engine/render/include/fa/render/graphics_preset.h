@@ -110,6 +110,8 @@ struct QualityLimits {
     float animatedImpostorDistance = 100000.0f;
     int maxCrowdAgents = 100000;
     int bakedAnimationTexels = 4 * 1024 * 1024;
+    // Texture streaming (M128, docs/assets/ASSETS_STREAMING.md): caps the project's budget of render.textureStreaming, in MB.
+    int textureBudgetMB = 65536;
 
     // Realtime global illumination (M73).
     int realtimeGiProbesPerFrame = 32;  // caps RealtimeGI.probesPerFrame (1..32): how fast the probe grid updates

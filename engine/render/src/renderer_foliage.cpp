@@ -9,6 +9,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/ktx2_file.h"
 #include "fa/core/log.h"
 #include "fa/scene/components.h"
 #include "fa/scene/components_world.h"
@@ -182,21 +183,22 @@ void FoliageRenderer::update_mask(Entry& en, const std::string& entityId, const 
         }
         return;
     }
+    const std::string file = picture_file(path);
     bool read = en.maskFile != path;
     if (!read && serial >= en.maskChecked + kStatEvery) {
         en.maskChecked = serial;
-        read = fs::modified_time(path) != en.maskTime || fs::file_size(path) != en.maskSize;
+        read = fs::modified_time(file) != en.maskTime || fs::file_size(file) != en.maskSize;
     }
     if (!read) return;
     en.maskFile = path;
     en.maskChecked = serial;
-    en.maskTime = fs::modified_time(path);
-    en.maskSize = fs::file_size(path);
+    en.maskTime = fs::modified_time(file);
+    en.maskSize = fs::file_size(file);
     en.maskPixels.clear();
     en.maskW = en.maskH = 0;
     ++en.maskGen;
     std::string error;
-    auto bytes = fs::read_bytes(path);
+    auto bytes = fs::read_bytes(file);
     if (!bytes.ok()) {
         error = bytes.error().message;
     } else if (auto size = image_size(bytes->data(), bytes->size()); !size.ok()) {
