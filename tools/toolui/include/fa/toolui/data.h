@@ -49,6 +49,15 @@ struct PropSpec {
 // The validated "props" of a node.
 using Props = Json;
 
+// What a kind last made something from (DataNode::changed): keep it beside what was made.
+struct DataSeen {
+    bool made = false;
+    std::uint64_t revision = 0;   // of the tree
+    std::uint64_t texts = 0;      // Strings::generation()
+    const Json* value = nullptr;  // the property, in a tree with a revision
+    Json copy;                    // of its value, in a tree without one
+};
+
 // What the kind of a widget is given to declare itself.
 struct DataNode {
     Ui& ui;
@@ -58,6 +67,11 @@ struct DataNode {
     const NodeDesc& common;  // the sizes, enabled, reason, tooltip, shown and selected asked for
     std::size_t children = 0;
     std::function<void(std::size_t)> child;  // declares child i in the node that is open
+    std::uint64_t revision = 0;              // of the tree (build_from_data); 0: it may differ at every build
+    // Whether what was made from the property `name` is to be made again: its value or the language of the window is
+    // not what `seen` was last given. In a tree with a revision nothing is looked into until the revision changes; in
+    // one without, the value is compared. A kind with a long list asks this before it reads it.
+    bool changed(DataSeen& seen, std::string_view name) const;
     void all_children() const {
         for (std::size_t i = 0; i < children && !ui.full(); ++i) child(i);
     }
@@ -100,6 +114,10 @@ private:
 
 // Declares the tree in `tree` under the container that is open in `ui` (the window, or one opened with open()). What is
 // wrong is in ui.errors(), and shown where it is.
-void build_from_data(Ui& ui, const Json& tree, const KindTable& kinds = KindTable::standard());
+// `revision`: a number that is another one whenever the content of `tree` is. Its long lists (the options of a choice,
+// the items of a menu) are then checked and read once, and not looked into until the number changes. 0, for a tree made
+// on the spot: at every build.
+void build_from_data(Ui& ui, const Json& tree, const KindTable& kinds = KindTable::standard(),
+                     std::uint64_t revision = 0);
 
 }  // namespace fa::toolui

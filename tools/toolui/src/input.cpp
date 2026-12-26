@@ -1059,7 +1059,10 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
             deliver(event, FieldInput::Kind::Key);
             out.used = true;
         } else if (!event.repeat && dismiss_top()) {  // held down, it closes one thing
+            io.escapeTaken = true;
             out.used = true;
+        } else if (io.escapeTaken) {
+            out.used = true;  // a repeat of the press that closed it is not the host's either
         } else if (n && n->enabled) {
             deliver(event, FieldInput::Kind::Key);
             out.used = n->input.text;

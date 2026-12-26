@@ -267,8 +267,10 @@ void Dialogs::declare(Ui& ui, std::string_view key) {
     ui.close();
 
     const auto stack_up = [&] {
-        for (Request& child : children_)
-            stack_.push_back(std::make_shared<Shown>(Shown{std::move(child), false, child.id == again}));
+        for (Request& child : children_) {
+            const bool asked = child.id == again;  // before the move takes the id
+            stack_.push_back(std::make_shared<Shown>(Shown{std::move(child), false, asked}));
+        }
         if (!children_.empty()) ui.invalidate();
         children_.clear();
     };

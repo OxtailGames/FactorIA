@@ -726,8 +726,8 @@ void Ui::lay_out() {
             if (side == Side::Left && width > left && right > left) side = Side::Right;
             const int room = side == Side::Right ? right : left;
             if (room > 0 && pass.scrolls_within_sideways(i)) {
-                const int least = n.layout.minWidth >= 0 ? m.explicitMinWidth : m.minWidth;
-                width = std::max(std::min(width, room), std::min(least, screenWidth));
+                const int narrowest = n.layout.minWidth >= 0 ? m.explicitMinWidth : m.minWidth;
+                width = std::max(std::min(width, room), std::min(narrowest, screenWidth));
             }
             height = std::min(pass.height_at(i, width), screenHeight);
             x = side == Side::Right ? ax + aw + gapPx : ax - gapPx - width;

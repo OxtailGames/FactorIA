@@ -70,7 +70,7 @@ struct InputState {
     bool focusVisible = false;
     bool codeFocus = false;    // set_focus() was called in the build in progress
     std::string focusBefore;   // where the keyboard was before that
-    bool escapeTaken = false;  // Escape closed a popup over a foreign owner: the rest of that key is not the owner's
+    bool escapeTaken = false;  // Escape closed something: the rest of that key is nobody else's
     std::vector<std::string> history;  // where the keyboard was, the latest last
     Composition composition;
     std::uint64_t cancels = 0;
