@@ -13,8 +13,8 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 54242365,
-      "baselineBytes": 41724896,
+      "maxBytes": 50079286,
+      "baselineBytes": 45526624,
       "note": "GNU ld link map (the per-library numbers count what the linker places, without .bss and debug sections).",
       "baselineLibraries": {
         "fa_scene": 12049135,
@@ -52,8 +52,8 @@
         }
       ],
       "map": "player/factoria_player_vulkan.map",
-      "maxBytes": 62447882,
-      "baselineBytes": 48036832,
+      "maxBytes": 57017981,
+      "baselineBytes": 51834528,
       "note": "GNU ld link map. Set from the first CI run of M77 (0.37.0). The fa_render sources compiled again for Vulkan count as fa_render_vulkan.",
       "baselineLibraries": {
         "fa_scene": 12049068,
@@ -122,8 +122,8 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 52169062,
-      "baselineBytes": 40130048,
+      "maxBytes": 47705293,
+      "baselineBytes": 43368448,
       "note": "MSVC /MAP: the per-library numbers are the gaps between the public symbols, so a static function counts for the public symbol before it.",
       "baselineLibraries": {
         "fa_render": 15014144,
