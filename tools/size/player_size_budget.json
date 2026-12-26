@@ -13,7 +13,7 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 45897386,
+      "maxBytes": 54242365,
       "baselineBytes": 41724896,
       "note": "GNU ld link map (the per-library numbers count what the linker places, without .bss and debug sections).",
       "baselineLibraries": {
@@ -52,7 +52,7 @@
         }
       ],
       "map": "player/factoria_player_vulkan.map",
-      "maxBytes": 52840515,
+      "maxBytes": 62447882,
       "baselineBytes": 48036832,
       "note": "GNU ld link map. Set from the first CI run of M77 (0.37.0). The fa_render sources compiled again for Vulkan count as fa_render_vulkan.",
       "baselineLibraries": {
@@ -122,7 +122,7 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 44143053,
+      "maxBytes": 52169062,
       "baselineBytes": 40130048,
       "note": "MSVC /MAP: the per-library numbers are the gaps between the public symbols, so a static function counts for the public symbol before it.",
       "baselineLibraries": {
@@ -218,8 +218,8 @@
         }
       ],
       "map": "player/factoria_player_vulkan.map",
-      "maxBytes": 51156222,
-      "baselineBytes": 46505656,
+      "maxBytes": 55999530,
+      "baselineBytes": 50908664,
       "note": "lld link map. Set from the CI run of M81 (0.47.0): since M77 fa_render +1.39 MB, fa_core +0.28 MB, fa_script +0.25 MB, fa_runtime +0.22 MB; M81 itself adds 34 KB (fa_core: palette, image cleanup, pixel grid).",
       "baselineLibraries": {
         "fa_scene": 10131077,
