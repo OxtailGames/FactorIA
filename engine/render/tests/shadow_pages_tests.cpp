@@ -498,11 +498,11 @@ TEST_CASE("shadow pages: what is looked up without the prepass asks for the page
     };
     const std::pair<Vec3, Vec3> inside{{0.25f, 0.25f, -15}, {3.75f, 1.75f, -14}};
     CHECK(pages({inside}, window) == 8);
-    CHECK(pages({inside, inside}, window) == 8);                                 // each page once
-    CHECK(pages({{{0.25f, 0.25f, -9}, {3.75f, 1.75f, -8}}}, window) == 0);       // nearer than the slab
-    CHECK(pages({{{0.25f, 0.25f, -31}, {3.75f, 1.75f, -30}}}, window) == 0);     // farther
+    CHECK(pages({inside, inside}, window) == 8);                                   // each page once
+    CHECK(pages({{{0.25f, 0.25f, -9}, {3.75f, 1.75f, -8}}}, window) == 0);         // nearer than the slab
+    CHECK(pages({{{0.25f, 0.25f, -31}, {3.75f, 1.75f, -30}}}, window) == 0);       // farther
     CHECK(pages({{{15.25f, 0.25f, -11}, {16.75f, 1.75f, -10.5f}}}, window) == 0);  // beside the view at its depth
-    CHECK(pages({inside}, PageWindow{2, 0}) == 4);                               // only what the window holds
-    CHECK(pages({{{-1000, 0.25f, -15}, {1000, 0.75f, -14}}}, window) >= 30);     // a wide floor: the view's width of it
+    CHECK(pages({inside}, PageWindow{2, 0}) == 4);                                 // only what the window holds
+    CHECK(pages({{{-1000, 0.25f, -15}, {1000, 0.75f, -14}}}, window) >= 30);  // a wide floor: the view's width of it
     CHECK(pages({{{-1000, 0.25f, -15}, {1000, 0.75f, -14}}}, window) <= 32);
 }

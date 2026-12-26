@@ -205,9 +205,13 @@ toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shad
   copied with their 4-texel borders into the slots of one R32F atlas, which takes the shadow atlas's slot (view 1). After the
   depth prepass a compute pass marks one bit per page that a visible pixel needs; the buffer is read back without waiting
   (headless and exact pictures wait).
-- **Table.** 13 rows of 1024 texels appended to the light data texture: the levels' windows and the parameters, then one row a
-  level. `fa_shadows.fa_shadow_lcfg.y` is 1 + its first texel (0 = cascades). A page that is not drawn yet is not in the
-  table, so the lookup goes to the next coarser one.
+- **What is in no prepass.** Before the casters are compared, `vsm_receivers` asks on the CPU for the pages of the blended
+  meshes that receive (their boxes, clipped to the view, level by level over the depths that read it: `slab_pages`) and, with
+  volumetric fog, of one level for the whole march (at most 96 pages, else a coarser level); the march reads that level.
+  They come after the marked pages and take only the room left.
+- **Table.** 12 rows of 1024 texels appended to the light data texture, one row a level; the levels' windows, the light's axes
+  and the choice of level are in `fa_shadows`. `fa_shadow_lcfg.y` is 1 + the table's first texel (0 = cascades). A page
+  that is not drawn yet holds the entry of its nearest drawn coarser one, so a look-up is one read.
 - **Exact pictures.** `Renderer::complete_shadow_pages` waits for the marks and says how many asked pages are missing;
   `game.screenshot` and `camera.capture` draw again (at most 4 rounds). Probe captures take cascades: a face must not depend on
   what was asked for before it. A window draws a frame again when `Renderer::shadow_pages_cut` says a camera had nothing to

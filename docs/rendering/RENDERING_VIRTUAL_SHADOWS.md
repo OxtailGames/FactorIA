@@ -41,6 +41,10 @@ both methods, so their shadows do not change. `shadowFilter`, `shadowSoftness`, 
   `camera.capture` draw until nothing is missing, so their pictures are complete and repeat. In a window, the first frame of
   a scene or of a camera is drawn again (at most three times) before it is shown; any other frame is never held up, so a
   fast turn or a jump of the camera may show softer shadows for a frame or two.
+- **Glass, water, blended foliage and fog.** The graphics card only marks what is opaque. For blended surfaces that receive
+  shadows and for the volumetric fog the CPU asks for the pages under their boxes and under the fog in view, after the
+  pages the picture marked: a wide pane or a large water surface costs pages even where it casts nothing to see. The fog
+  reads one level, chosen from the size of its march pixel.
 - **Each camera has its own pages.** Cameras leave out different things (`hideTags`, levels of detail, distances), so no
   page is shared: two cameras ask for about twice the pages of one. Every camera gets its coarsest pages before any camera
   gets the finer ones (from its second frame on, and while the budget holds 25 pages per camera).
@@ -72,5 +76,5 @@ both methods, so their shadows do not change. `shadowFilter`, `shadowSoftness`, 
   levels the budget added).
 
 The memory is one R32F image of the budget's size (with the lamps' tiles below the pages), a 1824 x 1824 target the pages
-are drawn in before they are copied into it, and about 210 KB of page table per camera, uploaded only when it changes. A
+are drawn in before they are copied into it, and about 190 KB of page table per camera, uploaded only when it changes. A
 renderer that has drawn no pages for 120 frames frees them.

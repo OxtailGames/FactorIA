@@ -39,7 +39,6 @@
 #include "shaders/prepass_view.glsl.h"
 #include "shaders/quad_motion.glsl.h"
 
-
 namespace fa {
 
 using render::part_base_color;  // mesh_batch.h
@@ -2929,9 +2928,10 @@ void Renderer::Impl::vsm_receiver_pages(DrawContext& ctx) {
     const SceneSettings& ss = ctx.world.settings();
     const float focal = std::max(std::fabs(ctx.fr.cam.proj.at(1, 1)), 1e-6f);
     float reach = 0.0f, pixel = 0.0f;
-    if (postfx3d_on() && !ctx.fr.cam.studio && ctx.haveShadowCaster && ss.volumetricFog && ss.volumetricDensity > 0.0f &&
-        (!qualityOn || quality.volumetricFog) && std::isfinite(ss.volumetricDistance)) {
-        const auto wanted = qualityOn ? std::min(ss.volumetricQuality, quality.volumetricQuality) : ss.volumetricQuality;
+    if (postfx3d_on() && !ctx.fr.cam.studio && ctx.haveShadowCaster && ss.volumetricFog &&
+        ss.volumetricDensity > 0.0f && (!qualityOn || quality.volumetricFog) && std::isfinite(ss.volumetricDistance)) {
+        const auto wanted =
+            qualityOn ? std::min(ss.volumetricQuality, quality.volumetricQuality) : ss.volumetricQuality;
         int width = 0, height = 0;
         render::vol_grid_size(ctx.camPx.w, ctx.camPx.h, render::vol_quality(wanted).divisor, &width, &height);
         reach = std::clamp(ss.volumetricDistance, 1.0f, 10000.0f);
