@@ -145,9 +145,11 @@ without the window's focus. A frame (build, layout and drawing list, without the
 The test `what a frame costs` in `widgets_text_tests.cpp` measures them.
 
 What a command writes is made at once, in the frame that asks for it, and copies the lines it touches a few times each.
-With a text of 10 MB, on the same computer: pasting it takes 55 ms, undoing that 2 ms and redoing it 13 ms; the end of
-"replace all" with 88,000 matches 25 ms, and its undo or redo 21 ms. A slice of a search takes 0.35 ms at most there and
-in a line of 100 KB; "previous" for "e" in the 10 MB takes about 600 slices, 150 ms in all.
+With a text of 10 MB, on the same computer: pasting it takes about 30 ms, undoing that 2 to 5 ms and redoing it 13 to
+17 ms; the end of "replace all" with 88,000 matches 25 ms, and its undo or redo 21 ms. These are the only commands of
+more than 8 ms: each is one change of the text, made whole, and costs what it writes (with 1 MB, paste, undo and redo
+take 3 ms or less). A slice of a search takes 0.35 ms at most there and in a line of 100 KB; "previous" for "e" in the
+10 MB takes about 600 slices, 150 ms in all.
 
 ## Limits
 

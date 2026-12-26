@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <iterator>
 #include <utility>
 
@@ -23,6 +24,16 @@ std::size_t end_bytes(std::string_view line) {
     return line.size() > 1 && line[line.size() - 2] == '\r' ? 2 : 1;
 }
 
+// utf8_length, past the ASCII eight bytes at a time.
+std::uint32_t code_points_of(std::string_view line) {
+    std::size_t i = 0;
+    for (std::uint64_t eight = 0; i + 8 <= line.size(); i += 8) {
+        std::memcpy(&eight, line.data() + i, 8);
+        if (eight & 0x8080808080808080ull) break;
+    }
+    return std::uint32_t(i + utf8_length(line.substr(i)));
+}
+
 // One count for the revisions and the identities of every buffer; 0 is none.
 std::uint64_t next_number() {
     static std::atomic<std::uint64_t> count{0};
@@ -33,8 +44,12 @@ std::uint64_t next_number() {
 template <class F>
 void split_lines(std::string_view text, F&& f) {
     std::size_t from = 0;
+    // Each of the two is looked for with memchr and only again once it was passed: a paste of megabytes waits for this.
+    std::size_t lf = text.find('\n'), cr = text.find('\r');
     while (true) {
-        std::size_t at = text.find_first_of("\r\n", from);
+        if (lf < from) lf = text.find('\n', from);
+        if (cr < from) cr = text.find('\r', from);
+        const std::size_t at = std::min(lf, cr);
         if (at == std::string_view::npos) break;
         const std::size_t after = at + (text[at] == '\r' && at + 1 < text.size() && text[at + 1] == '\n' ? 2 : 1);
         f(text.substr(from, after - from));
@@ -64,7 +79,7 @@ bool TextBuffer::set_text(std::string_view bytes) {
     split_lines(bytes, [&](std::string_view line) {
         if (blocks_.empty() || blocks_.back().lines.size() >= kBlockLines) blocks_.emplace_back();
         Block& block = blocks_.back();
-        const std::uint32_t chars = std::uint32_t(utf8_length(line));
+        const std::uint32_t chars = code_points_of(line);
         block.lines.push_back({std::string(line), chars});
         block.bytes += line.size();
         block.chars += chars;
@@ -194,7 +209,7 @@ bool TextBuffer::replace(std::size_t begin, std::size_t end, std::string_view wi
     copied_ += joined.size();
     std::vector<Line> added;
     split_lines(joined,
-                [&](std::string_view line) { added.push_back({std::string(line), std::uint32_t(utf8_length(line))}); });
+                [&](std::string_view line) { added.push_back({std::string(line), code_points_of(line)}); });
     // Before another line, what ends the joined text is the end of a line, not one more line.
     if (last + 1 < lines_) added.pop_back();
     const TextChange change{first, last - first + 1, added.size()};

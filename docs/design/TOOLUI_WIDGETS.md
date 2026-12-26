@@ -285,6 +285,19 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
 - **Cost** follows what is on screen: a still view asks for no frame, and a build declares and asks the same of 1,000
   rows as of 1,000,000. What walks the model is done when it changes (the line of each row of mixed heights, the open
   nodes of a tree, a sort) or on an action (typing to find a row, a range or select all, fitting a column).
+- **What is slow once is made over several builds**, on the main thread, about 1.5 ms of each; `ListResult::settled`
+  is false meanwhile, and the view asks for the builds itself. The result is the same however it is cut.
+  - A **sort** of more than 8,192 rows: the order it had is shown until the new one is whole (the model's order the
+    first time), never a half-sorted list.
+  - A **tree** of more than 8,192 open nodes (with a filter, of nodes): the rows it had are shown until the new list
+    is whole, less those of nodes that left the model; the first time, its first rows, and more in each build.
+  - **Typing** to find a row looks at 20,000 rows a build, and goes on there if more is typed; a click or a key that
+    moves the cursor ends the search.
+  - A model that changes while its sort or tree is being made starts it again; after two such restarts in a row it
+    is made at once, so that one that changes at every build still gets its order.
+- **A range of 4,096 rows or more** is held by `Selection::keys` (a `KeySet`) as the list of its keys, not as a set:
+  `contains`, `size`, `insert`, `erase`, iteration and comparison answer as a `std::set` would, but iteration follows
+  the order the rows had, not that of the keys. Select all of 100,000 rows takes about 3 ms (a set took 19).
 
 A **tree** keeps what is open by key (`OpenKeys`; `flipped()` and `restore()` save it). Left closes a node or goes to
 its parent, Right opens it or goes to its first child. `filter` shows the nodes whose text holds it (the case of A to Z
