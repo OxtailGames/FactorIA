@@ -32,9 +32,9 @@ struct GraphSocket {
 struct GraphNode {
     std::string key;  // unique in the graph; must not begin with "group:"
     std::string title;
-    CanvasPoint at;       // top left, canvas units (y downwards)
+    CanvasPoint at;  // top left, canvas units (y downwards)
     double width = 180.0;
-    double body = 0.0;    // height of the widgets inside, canvas units (GraphViewProps::body), 0: none
+    double body = 0.0;  // height of the widgets inside, canvas units (GraphViewProps::body), 0: none
     std::vector<GraphSocket> inputs, outputs;
     bool movable = true;
 };
@@ -154,12 +154,12 @@ struct GraphCreate {
 
 struct GraphViewResult : WidgetResult {  // `changed`: what is selected is another set
     std::optional<GraphMove> move;
-    std::optional<GraphLink> linked;     // make this link
-    std::vector<GraphLink> unlinked;     // and remove these (a replaced one, a detached one, Delete)
-    std::optional<GraphCreate> create;   // offer to make a node here, linked to `from`
-    std::string refused;                 // why the link let go was not made, in the language in use
+    std::optional<GraphLink> linked;    // make this link
+    std::vector<GraphLink> unlinked;    // and remove these (a replaced one, a detached one, Delete)
+    std::optional<GraphCreate> create;  // offer to make a node here, linked to `from`
+    std::string refused;                // why the link let go was not made, in the language in use
     std::optional<GraphLink> selectedLink;
-    std::optional<std::string> activated;  // the key of a node
+    std::optional<std::string> activated;                // the key of a node
     std::vector<std::string> removeNodes, removeGroups;  // Delete was pressed
     std::optional<CanvasContext> context;                // key: a node, "group:<key>" or empty
     std::optional<GraphLink> contextLink;                // the context menu is over this link

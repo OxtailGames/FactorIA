@@ -563,6 +563,7 @@ NodeDesc canvas_node(std::string_view kind, const Text& name, const Layout& from
     // It takes the room it is given unless it was told a size.
     if (from.width == kAuto && from.height == kAuto && from.grow == 0.0f) desc.layout.grow = 1.0f;
     desc.decor.ring = true;
+    desc.decor.measured = true;  // what is on screen depends on its size: a new one asks for a build
     Interaction& in = desc.input;
     in.drag = in.focus = in.arrows = in.context = in.wheel = in.presses = in.motion = in.hover = in.pan = true;
     return desc;

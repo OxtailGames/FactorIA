@@ -712,7 +712,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             Response& r = io.pending[io.capture];
             r.dragDelta = r.dragDelta + (p - io.lastAt) * logical_of(io.capture);
             r.dragTotal = (p - io.pressAt) * logical_of(io.capture);
-            r.held = event.modifiers;
+            r.held = io.dragHeld = event.modifiers;
             r.panDrag = io.panDrag;
             io.again = true;
         }
@@ -748,6 +748,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             Response& r = io.pending[io.capture];
             r.dragDelta = r.dragDelta + (p - io.lastAt) * logical_of(io.capture);
             r.dragTotal = (p - io.pressAt) * logical_of(io.capture);
+            r.held = event.modifiers;
         } else if (!io.panning && !io.panDrag && n && n->enabled && !io.captureContext && id == io.capture) {
             if (io.button == PointerButton::Primary && n->input.click) {
                 ++io.pending[io.capture].clicks;
@@ -1343,6 +1344,7 @@ Response Ui::response(std::string_view id) const {
     const float scale = entry == retained_.end() ? scale_ : scale_ * entry->second.lastZoom;
     if (out.dragging) out.dragTotal = (io.pointer - io.pressAt) * (1.0f / scale);
     if (out.dragging) out.panDrag = io.panDrag;
+    if (out.dragging) out.held = io.dragHeld;  // as the pointer's last movement had them, though it rests
     if (io.pointerKnown) {
         const Rect r = last_rect(id);
         out.pointer = (io.pointer - Vec2{r.x, r.y}) * (1.0f / scale);

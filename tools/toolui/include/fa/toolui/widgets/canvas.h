@@ -251,6 +251,8 @@ public:
     virtual void drag(CanvasPoint at, bool ended, bool cancelled) = 0;
     // A key; true: it is the tool's.
     virtual bool key(const FieldInput&) { return false; }
+    // A key before the canvas's own that move what is seen (Home, F, Mod with the arrows); true: it is the tool's.
+    virtual bool first_key(const FieldInput&) { return false; }
     // Whether Escape is the tool's now, though nothing is selected.
     virtual bool wants_escape() const { return false; }
     // Another value whenever what the underlay, the overlay or the items draw of the tool's state is another.
@@ -278,6 +280,18 @@ struct CanvasViewProps {
     std::function<void(CanvasPainter&)> underlay, overlay;
     std::uint64_t drawRevision = 0;
     CanvasTool* tool = nullptr;
+    // Logical units at the left and at the top that the widget's own drawing covers (a column of names, a ruler):
+    // nothing under it is hit, and the keyboard scrolls an item out from under it.
+    Vec2 covered;
+    // Keeps the view where it may be, given the area in pixels: called after what moves it and before the picture is
+    // made. It may answer view.request itself (and set it to None).
+    std::function<void(CanvasView&, Vec2 sizePx)> constrain;
+    // Replaces the snapping of a move: `from` holds the items of `moving` (rising indices) where they were, `delta` is
+    // how far the pointer took them; returns how far they go, and `guideX` the line they landed on. `free`: Alt is
+    // held, and nothing is to be snapped.
+    std::function<CanvasPoint(std::span<const std::uint32_t> moving, const CanvasRect& from, CanvasPoint delta,
+                              bool free, std::optional<double>& guideX)>
+        snapMove;
     // Widgets on the canvas: declared inside its node, each in a node with NodeDesc::placed.
     std::function<void(Ui&, const CanvasTransform&)> content;
     // Whether what is dragged from elsewhere can be dropped at a canvas point, and why not.

@@ -52,9 +52,7 @@ Curve curve_of(CanvasPoint from, CanvasPoint to) {
     return {from, {from.x + reach, from.y}, {to.x - reach, to.y}, to};
 }
 
-CanvasRect hull(const Curve& c) {
-    return CanvasRect::between(c.a, c.d).united(CanvasRect::between(c.b, c.c));
-}
+CanvasRect hull(const Curve& c) { return CanvasRect::between(c.a, c.d).united(CanvasRect::between(c.b, c.c)); }
 
 double distance(const Curve& c, CanvasPoint p) {
     double best = 4.0 * kCanvasLimit * kCanvasLimit;
@@ -90,9 +88,9 @@ struct Wire {
 struct Graph {
     std::vector<GraphNode> nodes;
     std::vector<GraphGroup> groups;
-    std::vector<CanvasRect> rects;  // of the nodes
-    std::vector<Wire> wires;        // the links whose ends exist
-    std::vector<std::vector<std::uint32_t>> wiresOf;  // by node
+    std::vector<CanvasRect> rects;                              // of the nodes
+    std::vector<Wire> wires;                                    // the links whose ends exist
+    std::vector<std::vector<std::uint32_t>> wiresOf;            // by node
     std::unordered_map<std::string_view, std::uint32_t> byKey;  // views into nodes
     BoxIndex nodeBoxes, wireBoxes;
     std::optional<CanvasRect> bounds;
@@ -106,9 +104,7 @@ struct Graph {
         return output ? nodes[node].outputs : nodes[node].inputs;
     }
     const GraphSocket& socket(const Port& p) const { return sockets(p.node, p.output)[p.socket]; }
-    CanvasPoint at(const Port& p) const {
-        return graph_socket_at(nodes[p.node], p.output, p.socket);
-    }
+    CanvasPoint at(const Port& p) const { return graph_socket_at(nodes[p.node], p.output, p.socket); }
     Curve curve(const Wire& w) const {
         return curve_of(at({w.from, w.fromSocket, true}), at({w.to, w.toSocket, false}));
     }
@@ -202,25 +198,23 @@ std::shared_ptr<const Graph> read(const GraphModel& model) {
     graph->wireBoxes.build(boxes);
     graph->nodeBoxes.build(graph->rects);
     for (const CanvasRect& r : graph->rects) graph->bounds = graph->bounds ? graph->bounds->united(r) : r;
-    for (const GraphGroup& g : graph->groups)
-        graph->bounds = graph->bounds ? graph->bounds->united(g.rect) : g.rect;
+    for (const GraphGroup& g : graph->groups) graph->bounds = graph->bounds ? graph->bounds->united(g.rect) : g.rect;
     return graph;
 }
 
 // ---- The minimap -----------------------------------------------------------------------------------------------------
 
 struct Minimap {
-    Rect area;       // pixels of the node; empty: there is none
-    CanvasRect world;  // what it shows
-    double k = 1.0;  // pixels per canvas unit
+    Rect area;                // pixels of the node; empty: there is none
+    CanvasRect world;         // what it shows
+    double k = 1.0;           // pixels per canvas unit
     double x = 0.0, y = 0.0;  // the pixel of the canvas point (0, 0)
 
     bool holds(Vec2 p) const {
         return area.w > 0.0f && p.x >= area.x && p.y >= area.y && p.x <= area.x + area.w && p.y <= area.y + area.h;
     }
     Rect to_px(const CanvasRect& r) const {
-        return {float(x + r.x * k), float(y + r.y * k), float(std::max(1.0, r.w * k)),
-                float(std::max(1.0, r.h * k))};
+        return {float(x + r.x * k), float(y + r.y * k), float(std::max(1.0, r.w * k)), float(std::max(1.0, r.h * k))};
     }
     CanvasPoint to_canvas(Vec2 p) const { return {(double(p.x) - x) / k, (double(p.y) - y) / k}; }
 };
@@ -253,7 +247,7 @@ public:
     };
     struct Connect {
         std::string node;
-        std::size_t socket = 0;  // of the outputs and then the inputs
+        std::size_t socket = 0;         // of the outputs and then the inputs
         std::optional<GraphPort> from;  // chosen: now where to
         std::vector<GraphPort> targets;
         std::size_t target = 0;
@@ -468,9 +462,9 @@ public:
                 const GraphPort named = graph->named(port);
                 if (hotSocket && *hotSocket == named)
                     painter.dot(at, (kDot + 3.0f) * zoom, painter.color(ColorRole::Text, 0.35f));
-                if (keyboard_socket() == named)
-                    painter.dot(at, (kDot + 4.0f) * zoom, painter.color(ColorRole::Focus));
-                painter.dot(at, kDot * zoom, painter.color(graph->used(port) ? ColorRole::Text : ColorRole::LineStrong));
+                if (keyboard_socket() == named) painter.dot(at, (kDot + 4.0f) * zoom, painter.color(ColorRole::Focus));
+                painter.dot(at, kDot * zoom,
+                            painter.color(graph->used(port) ? ColorRole::Text : ColorRole::LineStrong));
                 const double x = output ? r.x + r.w * 0.5 : r.x + kGraphPadding + 2.0;
                 line_of_text(painter, {x, at.y - kGraphRow * 0.5}, kGraphRow,
                              sockets[k].name.empty() ? sockets[k].key : sockets[k].name, look);
@@ -532,9 +526,10 @@ public:
                     const Vec2 text = painter.measure(pending->why, look);
                     const Vec2 p = painter.transform().to_px(pending->end);
                     const float pad = theme.space(Space::X4) * scale;
-                    const Rect box{std::round(std::clamp(p.x + 2.0f * pad, 0.0f, std::max(0.0f, size.x - text.x - 2.0f * pad))),
-                                   std::round(std::clamp(p.y + 2.0f * pad, 0.0f, std::max(0.0f, size.y - text.y - 2.0f * pad))),
-                                   text.x + 2.0f * pad, text.y + 2.0f * pad};
+                    const Rect box{
+                        std::round(std::clamp(p.x + 2.0f * pad, 0.0f, std::max(0.0f, size.x - text.x - 2.0f * pad))),
+                        std::round(std::clamp(p.y + 2.0f * pad, 0.0f, std::max(0.0f, size.y - text.y - 2.0f * pad))),
+                        text.x + 2.0f * pad, text.y + 2.0f * pad};
                     painter.px_box(box, painter.color(ColorRole::Raised), theme.radius(Radius::Small));
                     painter.px_border(box, painter.color(ColorRole::LineStrong), theme.radius(Radius::Small));
                     painter.px_text({box.x + pad, box.y + pad}, pending->why, look);
@@ -552,12 +547,13 @@ public:
         painter.px_box(m.area, painter.color(ColorRole::Surface), theme.radius(Radius::Medium));
         painter.px_border(m.area, painter.color(ColorRole::Line), theme.radius(Radius::Medium));
         for (std::size_t i = 0; i < graph->nodes.size(); ++i)
-            painter.px_box(m.to_px(graph->rects[i]),
-                           painter.color(selection->contains(graph->nodes[i].key) ? ColorRole::SelectedLine
-                                                                                 : ColorRole::TextOff));
+            painter.px_box(
+                m.to_px(graph->rects[i]),
+                painter.color(selection->contains(graph->nodes[i].key) ? ColorRole::SelectedLine : ColorRole::TextOff));
         const CanvasTransform& t = painter.transform();
         Rect seen = m.to_px(t.to_canvas(Rect{0.0f, 0.0f, size.x, size.y}));
-        const float x1 = std::min(seen.x + seen.w, m.area.x + m.area.w), y1 = std::min(seen.y + seen.h, m.area.y + m.area.h);
+        const float x1 = std::min(seen.x + seen.w, m.area.x + m.area.w),
+                    y1 = std::min(seen.y + seen.h, m.area.y + m.area.h);
         seen.x = std::max(seen.x, m.area.x);
         seen.y = std::max(seen.y, m.area.y);
         seen.w = std::max(0.0f, x1 - seen.x);
@@ -813,8 +809,7 @@ private:
                 if (i != from.node) found.emplace_back(std::abs(p.x - here.x) + std::abs(p.y - here.y), to);
             }
         }
-        std::stable_sort(found.begin(), found.end(),
-                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         connect->targets.clear();
         for (const auto& [away, to] : found) {
             if (connect->targets.size() >= kMaxTargets) break;
@@ -966,8 +961,7 @@ std::vector<CanvasPoint> graph_layout(std::span<const GraphLayoutNode> nodes,
     // Order: each node at the average place of its neighbours in the columns already placed, a few sweeps each way.
     std::vector<double> place(n, 0.0);
     const auto number = [&](const std::vector<std::size_t>& list) {
-        for (std::size_t k = 0; k < list.size(); ++k)
-            place[list[k]] = double(k) - double(list.size() - 1) * 0.5;
+        for (std::size_t k = 0; k < list.size(); ++k) place[list[k]] = double(k) - double(list.size() - 1) * 0.5;
     };
     for (const auto& list : in) number(list);
     const auto sweep = [&](std::vector<std::size_t>& list, const std::vector<std::vector<std::size_t>>& neighbours) {
@@ -1119,8 +1113,8 @@ GraphViewResult node_graph(Ui& ui, std::string_view key, const GraphViewProps& p
     }
 
     const CanvasViewResult on = canvas_view(ui, key, canvas);
-    static_cast<WidgetResult&>(result) = WidgetResult{on.clicked, result.changed || on.changed, false, false,
-                                                      on.hovered, on.focused, on.node};
+    static_cast<WidgetResult&>(result) =
+        WidgetResult{on.clicked, result.changed || on.changed, false, false, on.hovered, on.focused, on.node};
     result.viewChanged = on.viewChanged;
     result.visible = on.visible;
     result.doubleClicked = on.doubleClicked;
