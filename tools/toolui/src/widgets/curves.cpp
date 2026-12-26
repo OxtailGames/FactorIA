@@ -140,6 +140,11 @@ public:
 
     Change change;        // of the gesture that goes on
     bool moving = false;  // a move of the canvas
+    bool typed = false;   // a number field holds a value that is being typed
+    // A press that found one: the field commits it, the host has it after this build, and the gesture begins in the next
+    // one. `late` is where one that was let go in the same build had been taken.
+    bool waits = false;
+    std::optional<CanvasPoint> late;
     // ---- CanvasModel ------------------------------------------------------------------------------------------------
     std::size_t count() const override { return items.size(); }
     std::string key(std::size_t i) const override { return items[i].name; }
@@ -979,6 +984,8 @@ public:
         const Vec2 px = t.to_px(at);
         if (px.x < wide_px() || px.y < thick_px() + strip_px()) return true;  // a ruler or the strip
         stale_ = true;
+        waits = typed;
+        late.reset();
         const float reach = kHandleHit * scale;
         const auto from_px = [&](Vec2 end) { return std::hypot(px.x - end.x, px.y - end.y); };
         const double key = key_distance(t, px);  // a key nearer than the tip of a handle takes the press
@@ -1017,10 +1024,16 @@ public:
 
     void drag(CanvasPoint at, bool ended, bool cancelled) override {
         if (gesture == Gesture::None) return;
+        const bool sameBuild = std::exchange(waits, false);  // the first call is in the build of the press
         if (!follow()) cancelled = true;
         if (cancelled) {
             if (started) report(false, false, true);
         } else if (at.x != pressAt.x || at.y != pressAt.y || started) {
+            if (!started && sameBuild) {
+                if (ended) late = at;
+                ui->invalidate();
+                return;
+            }
             if (!started) read_again();
             if (gesture == Gesture::Handle) {
                 const CurveKeyPoint& was = change.before.front().key;
@@ -1549,6 +1562,8 @@ CurveEditorResult curve_editor(Ui& ui, std::string_view key, const CurveEditorPr
     canvas.movable = props.enabled;
     canvas.layout.grow = 1.0f;
 
+    if (curves.late) curves.drag(*std::exchange(curves.late, std::nullopt), true, false);
+    curves.typed = std::any_of(state.held.begin(), state.held.end(), [](const Change& c) { return !c.items.empty(); });
     const CanvasViewResult on = canvas_view(ui, "view", canvas);
     if (fits && view.request == CanvasRequest::None) state.onNothing = view;
     static_cast<WidgetResult&>(result) =

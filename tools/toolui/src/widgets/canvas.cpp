@@ -867,8 +867,10 @@ CanvasViewResult canvas_view(Ui& ui, std::string_view key, const CanvasViewProps
                 below(painter);
             } else if (fits()) {
                 // The cursor, then the item under the pointer: once when they are one.
+                // A canvas that is off shows neither, and a second coat of its half transparent ink would show: only
+                // what was left out under is drawn.
                 for (const std::optional<std::uint32_t>& i : {at, at == hot ? std::nullopt : hot})
-                    if (i) draw(painter, *i, item_state(*i));
+                    if (i && (enabled || model->quiet(*i))) draw(painter, *i, item_state(*i));
             }
             above(painter);
         }
