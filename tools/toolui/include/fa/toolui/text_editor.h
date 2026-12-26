@@ -80,9 +80,9 @@ class TextEditor {
 public:
     // Deterministic bounds: past them a command does less, never something else.
     static constexpr std::size_t kMaxCarets = 10000;
-    static constexpr std::size_t kMaxSteps = 10000;                             // undo steps
-    static constexpr std::size_t kMaxHistoryBytes = std::size_t(64) << 20;      // the last step is always kept
-    static constexpr std::size_t kMaxBracketScan = std::size_t(1) << 20;        // bytes looked through for a match
+    static constexpr std::size_t kMaxSteps = 10000;                         // undo steps
+    static constexpr std::size_t kMaxHistoryBytes = std::size_t(64) << 20;  // the last step is always kept
+    static constexpr std::size_t kMaxBracketScan = std::size_t(1) << 20;    // bytes looked through for a match
 
     TextEditorOptions options;
     TextLanguage language;
@@ -100,8 +100,8 @@ public:
 
     void select(std::size_t anchor, std::size_t head);  // one selection
     void set_caret(std::size_t at, bool extend = false);
-    void add_caret(std::size_t at);    // one more; on a caret that is there already, takes it away
-    void set_head(std::size_t at);     // moves the end of the last selection made (a drag)
+    void add_caret(std::size_t at);  // one more; on a caret that is there already, takes it away
+    void set_head(std::size_t at);   // moves the end of the last selection made (a drag)
     void select_all();
     void select_word(std::size_t at, bool add = false);
     void select_line(std::size_t line, bool add = false);  // with its line end
@@ -120,9 +120,9 @@ public:
 
     // The bracket at `at` or just before it and its partner, in that order. `skip` says which places do not count (in a
     // string or a comment). At most `limit` places are looked at.
-    std::optional<std::pair<std::size_t, std::size_t>> matching_bracket(std::size_t at,
-                                                                        const std::function<bool(std::size_t)>& skip = {},
-                                                                        std::size_t limit = kMaxBracketScan) const;
+    std::optional<std::pair<std::size_t, std::size_t>>
+    matching_bracket(std::size_t at, const std::function<bool(std::size_t)>& skip = {},
+                     std::size_t limit = kMaxBracketScan) const;
 
     // ---- Editing: false when nothing changed (read only, nothing there, no room) -----------------------------------
     std::string selected_text() const;  // every selection, one line end between two
@@ -164,9 +164,9 @@ private:
     };
 
     bool commit(std::vector<TextEdit>& edits, std::vector<TextCaret> after, std::size_t primary, Kind kind);
-    bool type(std::vector<TextEdit>& edits, Kind kind);        // carets end after what each edit wrote
-    bool rewrite(std::vector<TextEdit>& edits);                // carets keep their place in the text
-    bool fit(std::vector<TextEdit>& edits) const;              // maxLength
+    bool type(std::vector<TextEdit>& edits, Kind kind);  // carets end after what each edit wrote
+    bool rewrite(std::vector<TextEdit>& edits);          // carets keep their place in the text
+    bool fit(std::vector<TextEdit>& edits) const;        // maxLength
     void set(std::vector<TextCaret> carets, std::size_t primary);
     void moved();
     void record(Step step);

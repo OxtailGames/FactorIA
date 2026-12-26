@@ -4,6 +4,7 @@
 #include "fa/toolui/widgets/text.h"
 
 #include <algorithm>
+#include <chrono>
 #include <charconv>
 #include <cmath>
 #include <utility>
@@ -22,12 +23,12 @@ namespace fa::toolui {
 
 namespace {
 
-constexpr std::size_t kMaxDiagnostics = 10000;              // the ones after are not drawn
-constexpr std::size_t kBracketScan = 64 * 1024;             // places looked through for the partner of a bracket
-constexpr std::uint64_t kMatchSteps = 200'000;              // of the matches lit on screen, a build
+constexpr std::size_t kMaxDiagnostics = 10000;   // the ones after are not drawn
+constexpr std::size_t kBracketScan = 64 * 1024;  // places looked through for the partner of a bracket
+constexpr std::uint64_t kMatchSteps = 200'000;   // of the matches lit on screen, a build
 constexpr std::size_t kMaxMatchesPerLine = 500;
-constexpr float kMaxWheel = 100000.0f;                      // pixels of one build
-constexpr double kDragTick = 1.0 / 60.0;                    // of a drag that scrolls by itself
+constexpr float kMaxWheel = 100000.0f;    // pixels of one build
+constexpr double kDragTick = 1.0 / 60.0;  // of a drag that scrolls by itself
 
 enum class Bar : std::uint8_t { None, Find, Replace, GoTo };
 enum class Drag : std::uint8_t { None, Text, Column, Thumb };
@@ -35,10 +36,10 @@ enum class Drag : std::uint8_t { None, Text, Column, Thumb };
 // What is kept of a view from build to build: where it is scrolled to and what it has worked out.
 struct ViewState {
     const TextEditor* editor = nullptr;
-    std::size_t top = 0;      // the first line on screen
-    float offset = 0.0f;      // pixels of it above the view
-    float scrollX = 0.0f;     // without wrap
-    float widest = 0.0f;      // of the lines seen
+    std::size_t top = 0;   // the first line on screen
+    float offset = 0.0f;   // pixels of it above the view
+    float scrollX = 0.0f;  // without wrap
+    float widest = 0.0f;   // of the lines seen
     std::uint64_t seenMoves = 0;
     TextViewCache cache;
     TextHighlight highlight;
@@ -72,7 +73,7 @@ public:
     virtual bool escape() { return false; }  // true: it was used
     virtual void submit() {}
     virtual void changed() {}
-    virtual void undone() {}                     // after changed(), when an undo or a redo made the change
+    virtual void undone() {}                        // after changed(), when an undo or a redo made the change
     virtual bool editing() const { return false; }  // an edit of the host's is open
     // What the registry says the node holds: by default where the caret is (the text may be megabytes).
     virtual Json value(const TextEditor& editor, std::size_t line, std::size_t column) const {
@@ -84,11 +85,11 @@ public:
 struct Metrics {
     Rect rect;  // of the view, pixels of the framebuffer (empty before its first layout)
     float scale = 1.0f, padX = 0, padY = 0, row = 16, advance = 8, digit = 8;
-    float marks = 0;       // the width of the margin of the marks
-    float numbers = 0;     // of the line numbers
-    float left = 0;        // where the text starts
+    float marks = 0;    // the width of the margin of the marks
+    float numbers = 0;  // of the line numbers
+    float left = 0;     // where the text starts
     float textWidth = 0, height = 0;
-    float bar = 0;         // of the scroll bar
+    float bar = 0;  // of the scroll bar
     std::size_t lines = 1;
     std::size_t page() const { return std::size_t(std::max(2.0f, std::floor(height / row))) - 1; }
 };
@@ -558,8 +559,8 @@ struct Painting {
     }
 
     // Boxes over bytes [from, to) of what line `i` shows, its first row at `y`. `under` goes below a row by `drop`.
-    void over_bytes(std::vector<CanvasBox>& into, std::size_t i, float y, std::size_t from, std::size_t to,
-                    Color color, float height, float drop) {
+    void over_bytes(std::vector<CanvasBox>& into, std::size_t i, float y, std::size_t from, std::size_t to, Color color,
+                    float height, float drop) {
         const std::size_t rows = view.rows(i);
         const float first = std::max(0.0f, std::floor(-y / m.row));
         for (std::size_t r = std::size_t(first); r < rows && y + float(r) * m.row < m.rect.h; ++r) {
@@ -655,10 +656,10 @@ struct Painting {
         const std::size_t head = editor.caret().head;
         const bool current = head >= start && head <= stop;
         if (current && props.currentLine && focused && editor.caret().empty())
-            canvas.under.push_back({{0.0f, std::max(0.0f, y), m.rect.w,
-                                     std::min(y + height, m.rect.h) - std::max(0.0f, y)},
-                                    theme.color(ColorRole::Raised),
-                                    0.0f});
+            canvas.under.push_back(
+                {{0.0f, std::max(0.0f, y), m.rect.w, std::min(y + height, m.rect.h) - std::max(0.0f, y)},
+                 theme.color(ColorRole::Raised),
+                 0.0f});
 
         // The margin.
         if (props.lineNumbers) {
@@ -675,10 +676,10 @@ struct Painting {
                                          [](const TextMark& a, std::size_t at) { return a.line < at; });
             if (mark != props.marks.end() && mark->line == i) {
                 const float size = std::floor(m.marks * 0.5f);
-                canvas.over.push_back({{std::floor((m.marks - size) * 0.5f), y + std::floor((m.row - size) * 0.5f),
-                                        size, size},
-                                       theme.color(mark->color),
-                                       size * 0.5f});
+                canvas.over.push_back(
+                    {{std::floor((m.marks - size) * 0.5f), y + std::floor((m.row - size) * 0.5f), size, size},
+                     theme.color(mark->color),
+                     size * 0.5f});
             }
         }
 
@@ -861,7 +862,12 @@ void text_node(Ui& ui, std::string_view nodeKey, TextEditor& editor, const TextE
     const TextFind searching = s.finder.state();
     if (searching == TextFind::Busy) {
         const std::uint64_t was = editor.buffer().revision();
-        if (s.finder.step(editor) == TextFind::Busy) ui.wake_in(0.0);
+        // Slices for a millisecond: the clock says how many of them a frame takes, never what the search finds.
+        const auto from = std::chrono::steady_clock::now();
+        TextFind now = TextFind::Busy;
+        do now = s.finder.step(editor);
+        while (now == TextFind::Busy && std::chrono::steady_clock::now() - from < std::chrono::milliseconds(1));
+        if (now == TextFind::Busy) ui.wake_in(0.0);
         if (editor.buffer().revision() != was) owner.changed();
         // The bar says what came of it: it was declared before.
         if (s.finder.state() != searching) ui.invalidate();
@@ -880,8 +886,7 @@ void text_node(Ui& ui, std::string_view nodeKey, TextEditor& editor, const TextE
         const std::size_t start = buffer.line_start(line);
         const std::size_t size = buffer.line(line).size();
         composedCaret = byte_of_code_point(composition.text, std::max(0, composition.caret));
-        view.splice(line, std::min(caret.begin() - start, size), std::min(caret.end() - start, size),
-                    composition.text);
+        view.splice(line, std::min(caret.begin() - start, size), std::min(caret.end() - start, size), composition.text);
     }
 
     if (laidOut) {
@@ -1043,8 +1048,8 @@ void text_node(Ui& ui, std::string_view nodeKey, TextEditor& editor, const TextE
     node.input.passRedo = !editor.can_redo();
     node.value = owner.value(editor, out.line, out.column);
     // The wheel goes on to what holds the view when there is nothing here to scroll.
-    node.input.wheel = laidOut && (overflows(s, view, m) ||
-                                   (!view.wraps() && s.widest + m.advance * 2.0f > m.textWidth));
+    node.input.wheel =
+        laidOut && (overflows(s, view, m) || (!view.wraps() && s.widest + m.advance * 2.0f > m.textWidth));
     node.layout.minWidth = 0.0f;
     const float padding = 2.0f * theme.space(Space::X4);
     if (props.maxRows > 0) {
@@ -1166,7 +1171,7 @@ bool find_bar(Ui& ui, TextEditor& editor, const TextEditorProps& props, ViewStat
             s.replaceText = text_field(ui, "with", with).value;
             if (bar_button(ui, "one", "toolui.text.replaceOne"_k, {}, usable) && s.pattern) {
                 TextSearchBudget budget;
-                budget.steps = TextFinder::kSliceSteps;
+                budget.steps = 100'000;  // enough to match the selection again
                 replace_selection(editor, *s.pattern, s.replaceText, budget);
                 find_from_caret(s, editor, false);
             }

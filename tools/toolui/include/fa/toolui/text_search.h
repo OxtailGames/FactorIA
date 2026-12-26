@@ -101,7 +101,7 @@ enum class TextFind : std::uint8_t {
 // "Find next", "find previous" and "replace all" on an editor, a slice at a time. The editor changes only at the end.
 class TextFinder {
 public:
-    static constexpr std::uint64_t kSliceSteps = 100'000;  // about a millisecond
+    static constexpr std::uint64_t kSliceSteps = 10'000;  // about half a millisecond in a Release build
 
     void find(const TextPattern& pattern, const TextEditor& editor, bool backwards);  // from the caret, round the ends
     void replace_all(const TextPattern& pattern, std::string replacement);

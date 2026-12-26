@@ -81,6 +81,11 @@ public:
     void pieces(std::size_t i, float top, float bottom, float left, float right, std::vector<Piece>& out) const;
     float line_width(std::size_t i) const;
 
+    // Byte `at` of the buffer's line `i` as a byte of what is shown, and back.
+    std::size_t to_shown(std::size_t i, std::size_t at) const;
+    std::size_t from_shown(std::size_t i, std::size_t at) const;
+    std::size_t shaped() const { return shaped_; }  // layouts asked for: what a build costs
+
     // TextRows: a row is a row on screen, a goal is pixels.
     std::size_t vertical(std::size_t from, std::ptrdiff_t rows, float& goal) const override;
     std::size_t row_begin(std::size_t from) const override;
@@ -91,13 +96,6 @@ private:
     const LongLine& long_line(std::size_t i) const;
     std::shared_ptr<const render::UiTextLayout> whole(std::size_t i) const;
     std::shared_ptr<const render::UiTextLayout> piece(const LongLine& line, std::string_view text, std::size_t k) const;
-public:
-    // Byte `at` of the buffer's line `i` as a byte of what is shown, and back.
-    std::size_t to_shown(std::size_t i, std::size_t at) const;
-    std::size_t from_shown(std::size_t i, std::size_t at) const;
-    std::size_t shaped() const { return shaped_; }  // layouts asked for: what a build costs
-
-private:
 
     Ui& ui_;
     const TextEditor& editor_;

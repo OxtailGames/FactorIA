@@ -38,9 +38,7 @@ void split_lines(std::string_view text, F&& f) {
 
 }  // namespace
 
-TextBuffer::TextBuffer() {
-    set_text({});
-}
+TextBuffer::TextBuffer() { set_text({}); }
 
 bool TextBuffer::set_text(std::string_view bytes) {
     const bool bom = bytes.starts_with(kBom);
@@ -184,9 +182,8 @@ bool TextBuffer::replace(std::size_t begin, std::size_t end, std::string_view wi
     }
 
     std::vector<Line> added;
-    split_lines(joined, [&](std::string_view line) {
-        added.push_back({std::string(line), std::uint32_t(utf8_length(line))});
-    });
+    split_lines(joined,
+                [&](std::string_view line) { added.push_back({std::string(line), std::uint32_t(utf8_length(line))}); });
     // Before another line, what ends the joined text is the end of a line, not one more line.
     if (last + 1 < lines_) added.pop_back();
     const TextChange change{first, last - first + 1, added.size()};

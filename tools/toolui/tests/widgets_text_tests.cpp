@@ -2,12 +2,14 @@
 // find bar, the field of a chat, and that nothing is asked for while it is still.
 #include <doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "fa/toolui/canvas.h"
+#include "fa/toolui/paint.h"
 #include "fa/toolui/widgets/text.h"
 #include "widgets_test_support.h"
 
@@ -548,4 +550,74 @@ TEST_CASE("toolui text area: it is the same from data") {
         },
         R"({"kind": "textArea", "id": "notes", "name": "Notes",
             "props": {"value": "a\nb", "placeholder": "Say something"}})");
+}
+
+// The numbers of docs/design/TOOLUI_TEXT.md, from a Release build: a frame is the build and the drawing list, what the
+// processor does between an input and the upload.
+TEST_CASE("toolui text editor: what a frame costs in a file of 100000 lines") {
+    TextEditor editor;
+    editor.set_text(lines_of(100'000));
+    TextEditorProps props;
+    props.name = literal_text("Code");
+    props.tokenizer = std::make_shared<Counting>();
+    Stage s([&](Ui& ui) { text_editor(ui, "code", editor, props); });
+    s.ui.set_font(fa::render::UiFont::system(fa::SystemFontRole::Interface));
+    s.ui.set_mono_font(fa::render::UiFont::system(fa::SystemFontRole::Monospace));
+    s.width = 2880;
+    s.height = 1800;
+    s.scale = 2.0f;
+    IconAtlas icons;
+    icons.attach(5);
+    fa::render::UiGlyphAtlas glyphs;
+    std::vector<fa::render::UiGlyphQuad> scratch;
+    DrawList list;
+    const auto frame = [&] {
+        s.frame();
+        glyphs.begin_frame();
+        icons.begin_frame();
+        list.begin({s.width, s.height, s.scale}, icons.white());
+        paint(s.ui, list, icons, glyphs, scratch);
+    };
+    for (int i = 0; i < 4; ++i) frame();
+    s.focus("code/view");
+    editor.go_to_line(50'000);
+    for (int i = 0; i < 200; ++i) frame();  // the colours get there
+
+    std::vector<double> times;
+    const auto measure = [&](int count, const std::function<void(int)>& act) {
+        times.clear();
+        for (int i = 0; i < count; ++i) {
+            const auto from = std::chrono::steady_clock::now();
+            act(i);
+            frame();
+            times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        }
+        std::sort(times.begin(), times.end());
+    };
+    const auto report = [&](const char* what) {
+        MESSAGE(std::string(what) << ": median " << times[times.size() / 2] << " ms, 99th "
+                                  << times[times.size() * 99 / 100] << " ms, worst " << times.back() << " ms");
+        CHECK(times[times.size() / 2] < 100.0);  // far above the budget: a loaded machine and a debug build
+    };
+    measure(300, [&](int i) { s.ui.feed(InputEvent::typed(i % 40 == 39 ? " " : "a")); });
+    report("typing");
+    const fa::Vec2 at = toolui_test::middle(s, "code/view");
+    measure(300, [&](int i) { s.ui.feed(InputEvent::wheel(at.x, at.y, 0.0f, i < 150 ? 1.0f : -1.0f)); });
+    report("scrolling");
+    measure(300, [&](int) { s.ui.feed(InputEvent::key_down(UiKey::Down)); });
+    report("moving the caret down");
+    // A comment opened high up: every state below changes, a slice a frame.
+    editor.go_to_line(10);
+    frame();
+    s.type("/*");
+    editor.go_to_line(90'000);
+    measure(80, [](int) {});
+    report("colouring after a comment was opened");
+    s.press(UiKey::F, s.mod());
+    frame();
+    s.type("nowhere to be found");
+    frame();
+    s.press(UiKey::Enter);
+    measure(80, [](int) {});
+    report("searching");
 }

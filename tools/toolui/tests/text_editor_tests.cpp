@@ -349,8 +349,8 @@ TEST_CASE("toolui text editor: a change from outside keeps the carets and what c
 }
 
 TEST_CASE("toolui text editor: random editing, then undo to the start and redo to the end") {
-    static const char* const kPieces[] = {"a",  "b",  " ",  "\n",  "(",       ")",        "{",
-                                          "}",  "\t", "//", "->",  "\xC3\xA9", "e\xCC\x81", "\xF0\x9F\x98\x80",
+    static const char* const kPieces[] = {"a",  "b",    " ",  "\n",   "(",        ")",         "{",
+                                          "}",  "\t",   "//", "->",   "\xC3\xA9", "e\xCC\x81", "\xF0\x9F\x98\x80",
                                           "if", "\r\n", "  ", "\xFF", "x_1"};
     std::mt19937 rng(77);
     for (int run = 0; run < 40; ++run) {

@@ -178,10 +178,9 @@ void TextView::cover(std::size_t i, std::size_t row, std::size_t from, std::size
     };
     if (is_long(i)) {
         const LongLine& line = long_line(i);
-        std::size_t k = wraps() ? std::min(row, line.pieces() - 1)
-                                : std::size_t(std::upper_bound(line.at.begin(), line.at.end() - 1, from) -
-                                              line.at.begin()) -
-                                      1;
+        std::size_t k =
+            wraps() ? std::min(row, line.pieces() - 1)
+                    : std::size_t(std::upper_bound(line.at.begin(), line.at.end() - 1, from) - line.at.begin()) - 1;
         for (; k < line.pieces() && line.at[k] < to; ++k) {
             const float shift = wraps() ? 0.0f : float(line.column[k]) * setup_.advance;
             add(*piece(line, text, k), line.at[k], shift, std::max(from, line.at[k]), std::min(to, line.at[k + 1]),
@@ -204,8 +203,7 @@ void TextView::cover(std::size_t i, std::size_t row, std::size_t from, std::size
     }
 }
 
-void TextView::pieces(std::size_t i, float top, float bottom, float left, float right,
-                      std::vector<Piece>& out) const {
+void TextView::pieces(std::size_t i, float top, float bottom, float left, float right, std::vector<Piece>& out) const {
     const std::string_view text = shown(i);
     if (text.empty()) return;
     if (!is_long(i)) {

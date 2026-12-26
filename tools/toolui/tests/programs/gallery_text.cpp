@@ -60,18 +60,17 @@ public:
     }
 };
 
-const char* const kSource =
-    "-- The player: moves, and jumps when it stands.\n"
-    "local Vector = require(\"math.vector\")\n"
-    "\n"
-    "function Player:update(dt)\n"
-    "    local speed = 12.5\n"
-    "    if self.grounded then\n"
-    "        self.velocity = Vector.new(speed, 0)\n"
-    "        self:jump(jumpHeigth)\n"
-    "    end\n"
-    "    return self.velocity * dt\n"
-    "end\n";
+const char* const kSource = "-- The player: moves, and jumps when it stands.\n"
+                            "local Vector = require(\"math.vector\")\n"
+                            "\n"
+                            "function Player:update(dt)\n"
+                            "    local speed = 12.5\n"
+                            "    if self.grounded then\n"
+                            "        self.velocity = Vector.new(speed, 0)\n"
+                            "        self:jump(jumpHeigth)\n"
+                            "    end\n"
+                            "    return self.velocity * dt\n"
+                            "end\n";
 
 TextEditor& editor_of(Ui& ui, const char* key, const std::string& text) {
     struct Held {
@@ -119,11 +118,12 @@ void code(Ui& ui) {
     props.layout.height = 300;
     text_editor(ui, "one", editor, props);
     caption(ui, "wraps", "Soft wrap with the find bar, out of focus");
-    TextEditor& wrapped = editor_of(ui, "two",
-                                    "A note with a long paragraph that does not fit in one row and goes on to the next, "
-                                    "where the word paragraph is found again.\n\n"
-                                    "Second paragraph: may\xC3\xBAsculas and \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D, "
-                                    "right to left.");
+    TextEditor& wrapped =
+        editor_of(ui, "two",
+                  "A note with a long paragraph that does not fit in one row and goes on to the next, "
+                  "where the word paragraph is found again.\n\n"
+                  "Second paragraph: may\xC3\xBAsculas and \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D, "
+                  "right to left.");
     TextEditorProps prose;
     prose.name = literal_text("Note");
     prose.wrap = true;

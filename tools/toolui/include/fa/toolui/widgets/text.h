@@ -50,12 +50,12 @@ struct TextEditorProps {
     Text name;         // what it is, for the registry and for tools
     Text placeholder;  // shown while it is empty
     bool readOnly = false;
-    bool wrap = false;          // long lines go on in the next row instead of scrolling sideways
-    bool lineNumbers = true;    // and the margin of the marks
-    bool currentLine = true;    // the line of the caret is marked
-    bool monospace = true;      // Ui::mono_font
-    bool find = true;           // Mod+F, Mod+Alt+F (Ctrl+H), Mod+G (go to line): a bar above the text
-    bool tabIndents = true;     // Tab indents; Escape and then Tab leaves. Off: Tab moves the keyboard on
+    bool wrap = false;           // long lines go on in the next row instead of scrolling sideways
+    bool lineNumbers = true;     // and the margin of the marks
+    bool currentLine = true;     // the line of the caret is marked
+    bool monospace = true;       // Ui::mono_font
+    bool find = true;            // Mod+F, replace (Cmd+Alt+F, Ctrl+H) and Ctrl+G (go to line): a bar above the text
+    bool tabIndents = true;      // Tab indents; Escape and then Tab leaves. Off: Tab moves the keyboard on
     bool submitOnEnter = false;  // Enter submits, Shift+Enter is a new line
     std::size_t rows = 3;        // the least height, in rows
     std::size_t maxRows = 0;     // it grows with its text up to so many rows; 0, or a layout height: the layout says
@@ -76,10 +76,10 @@ struct TextEditorResult : WidgetResult {
     bool submitted = false;
     std::optional<std::size_t> marginClicked;  // the line, from 0
     std::optional<TextHover> hover;
-    bool contextMenu = false;           // asked for: show one (the right button, Shift+F10, the menu key)
-    std::size_t line = 0, column = 0;   // of the caret, from 0
-    std::size_t linesDrawn = 0;         // what the build looked at, whatever the size of the text
-    std::size_t layoutsAsked = 0;       // texts it asked the cache to lay out
+    bool contextMenu = false;          // asked for: show one (the right button, Shift+F10, the menu key)
+    std::size_t line = 0, column = 0;  // of the caret, from 0
+    std::size_t linesDrawn = 0;        // what the build looked at, whatever the size of the text
+    std::size_t layoutsAsked = 0;      // texts it asked the cache to lay out
 };
 
 // The editor over `editor`, which the caller keeps with its text; one editor per key. The keyboard is in "<key>/view".

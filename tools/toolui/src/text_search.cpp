@@ -129,7 +129,8 @@ public:
 
     void expression() {
         alternation();
-        if (error_.empty() && at_ < pattern_.size()) fail("a \")\" with no \"(\" before it", "write \\) for the character");
+        if (error_.empty() && at_ < pattern_.size())
+            fail("a \")\" with no \"(\" before it", "write \\) for the character");
     }
 
     const std::string& error() const { return error_; }
@@ -218,7 +219,8 @@ private:
         } else if (eat('?')) {
             most = 1;
         } else if (peek('{') && counts(least, most)) {
-            if (most != kNoEnd && most < least) return fail("the counts of {n,m} are the wrong way round", "write n <= m");
+            if (most != kNoEnd && most < least)
+                return fail("the counts of {n,m} are the wrong way round", "write n <= m");
         } else {
             return;
         }
@@ -306,8 +308,8 @@ private:
             out = U'\n';
         } else if (u.c == U't') {
             out = U'\t';
-        } else if (u.c < 0x80 && ((u.c >= U'a' && u.c <= U'z') || (u.c >= U'A' && u.c <= U'Z') ||
-                                  (u.c >= U'0' && u.c <= U'9'))) {
+        } else if (u.c < 0x80 &&
+                   ((u.c >= U'a' && u.c <= U'z') || (u.c >= U'A' && u.c <= U'Z') || (u.c >= U'0' && u.c <= U'9'))) {
             fail("an escape that is not known", "the known ones are \\d \\w \\s \\D \\W \\S \\b \\B \\n \\t");
             return false;
         } else {
@@ -328,14 +330,16 @@ private:
         set.negated = eat('^');
         bool first = true;
         while (error_.empty()) {
-            if (at_ >= pattern_.size()) return fail("a \"[\" with no \"]\"", "close it, or write \\[ for the character");
+            if (at_ >= pattern_.size())
+                return fail("a \"[\" with no \"]\"", "close it, or write \\[ for the character");
             if (!first && eat(']')) break;
             first = false;
             char32_t from = 0;
             if (eat('\\')) {
                 if (at_ < pattern_.size() && class_letter(pattern_[at_])) {
                     const char c = pattern_[at_++];
-                    if (c >= 'A' && c <= 'Z') return fail("a negated class inside [ ]", "negate the whole class with ^");
+                    if (c >= 'A' && c <= 'Z')
+                        return fail("a negated class inside [ ]", "negate the whole class with ^");
                     escape_class(set, c);
                     continue;
                 }
@@ -379,7 +383,10 @@ private:
             case U'[': bracket(); return true;
             case U'*':
             case U'+':
-            case U'?': at_ -= 1; fail("there is nothing to repeat", "put \\ before the sign to search for it"); return false;
+            case U'?':
+                at_ -= 1;
+                fail("there is nothing to repeat", "put \\ before the sign to search for it");
+                return false;
             case U'(': {
                 bool kept = true;
                 if (eat('?')) {
@@ -392,7 +399,8 @@ private:
                 const std::uint32_t group = kept && groups_ < 9 ? ++groups_ : 0;
                 if (group) emit(Op::Save, group * 2);
                 alternation();
-                if (error_.empty() && !eat(')')) fail("a \"(\" with no \")\"", "close it, or write \\( for the character");
+                if (error_.empty() && !eat(')'))
+                    fail("a \"(\" with no \")\"", "close it, or write \\( for the character");
                 if (group) emit(Op::Save, group * 2 + 1);
                 return true;
             }
@@ -820,8 +828,8 @@ std::string TextPattern::expand(std::string_view text, const TextMatch& match, s
         const char c = replacement[i];
         const char next = i + 1 < replacement.size() ? replacement[i + 1] : '\0';
         if (c == '$' && next >= '0' && next <= '9') {
-            const auto [a, b] = next == '0' ? std::make_pair(match.begin, match.end)
-                                            : match.groups[std::size_t(next - '1')];
+            const auto [a, b] =
+                next == '0' ? std::make_pair(match.begin, match.end) : match.groups[std::size_t(next - '1')];
             if (a <= b && b <= text.size()) out += text.substr(a, b - a);
             ++i;
         } else if (c == '$' && next == '$') {

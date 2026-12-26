@@ -17,9 +17,9 @@ constexpr std::array<std::string_view, kColorRoles> kRoleNames = {
     "onPlay",  "danger",  "ok",      "focus",    "shadow",       "checkerA",   "checkerB"};
 static_assert(!kRoleNames.back().empty(), "one name per colour role");
 
-constexpr std::array<std::string_view, kSyntaxColors> kSyntaxNames = {"keyword", "string",   "number", "comment",
+constexpr std::array<std::string_view, kSyntaxColors> kSyntaxNames = {"keyword", "string",   "number",     "comment",
                                                                       "type",    "function", "punctuation"};
-constexpr std::array<std::string_view, 5> kFontKeys ={"small", "body", "strong", "title", "display"};
+constexpr std::array<std::string_view, 5> kFontKeys = {"small", "body", "strong", "title", "display"};
 constexpr std::array<std::string_view, 7> kSpaceKeys = {"x2", "x4", "x6", "x8", "x12", "x16", "x24"};
 constexpr std::array<std::string_view, 4> kRadiusKeys = {"none", "small", "medium", "large"};
 constexpr std::array<std::string_view, 7> kSizeKeys = {"control", "box", "switch", "bar", "grip", "name", "field"};

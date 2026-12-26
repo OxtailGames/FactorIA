@@ -466,7 +466,8 @@ int run(const std::filesystem::path& out) {
             if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
             list.resolve_pages([&](int page) { return glyphs.view(page); });
             const char* size = factor == 1.0f ? "1x" : factor == 2.0f ? "2x" : factor == 1.5f ? "1_5x" : "1_25x";
-            const std::string name = std::string("toolui_text_") + (theme.dark ? "dark" : "light") + "_" + size + ".png";
+            const std::string name =
+                std::string("toolui_text_") + (theme.dark ? "dark" : "light") + "_" + size + ".png";
             if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }
     }

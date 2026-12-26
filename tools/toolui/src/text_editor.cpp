@@ -27,8 +27,8 @@ class Shift {
 public:
     explicit Shift(const std::vector<TextEdit>& edits) : edits_(edits), before_(edits.size() + 1, 0) {
         for (std::size_t i = 0; i < edits.size(); ++i)
-            before_[i + 1] = before_[i] + std::ptrdiff_t(edits[i].text.size()) -
-                             std::ptrdiff_t(edits[i].end - edits[i].begin);
+            before_[i + 1] =
+                before_[i] + std::ptrdiff_t(edits[i].text.size()) - std::ptrdiff_t(edits[i].end - edits[i].begin);
     }
     std::size_t map(std::size_t at, bool after) const {
         const auto it = std::upper_bound(edits_.begin(), edits_.end(), at,
@@ -148,9 +148,7 @@ void TextEditor::select(std::size_t anchor, std::size_t head) {
     moved();
 }
 
-void TextEditor::set_caret(std::size_t at, bool extend) {
-    select(extend ? caret().anchor : at, at);
-}
+void TextEditor::set_caret(std::size_t at, bool extend) { select(extend ? caret().anchor : at, at); }
 
 void TextEditor::add_caret(std::size_t at) {
     at = snap(at);
@@ -179,9 +177,7 @@ void TextEditor::set_head(std::size_t at) {
     moved();
 }
 
-void TextEditor::select_all() {
-    select(0, buffer_.size());
-}
+void TextEditor::select_all() { select(0, buffer_.size()); }
 
 void TextEditor::select_word(std::size_t at, bool add) {
     at = std::min(at, buffer_.size());
@@ -366,9 +362,8 @@ void TextEditor::move(TextMove how, bool extend, const TextRows* rows, std::size
             case TextMove::PageUp:
             case TextMove::PageDown: {
                 const bool up = how == TextMove::Up || how == TextMove::PageUp;
-                const std::size_t count = how == TextMove::Up || how == TextMove::Down
-                                              ? 1
-                                              : std::max<std::size_t>(page, 1);
+                const std::size_t count =
+                    how == TextMove::Up || how == TextMove::Down ? 1 : std::max<std::size_t>(page, 1);
                 goal = c.goal;
                 if (rows) {
                     const std::ptrdiff_t by = std::ptrdiff_t(count);
@@ -395,12 +390,10 @@ void TextEditor::move(TextMove how, bool extend, const TextRows* rows, std::size
     moved();
 }
 
-void TextEditor::go_to_line(std::size_t line, std::size_t column) {
-    set_caret(offset_at(line, column));
-}
+void TextEditor::go_to_line(std::size_t line, std::size_t column) { set_caret(offset_at(line, column)); }
 
-std::optional<std::pair<std::size_t, std::size_t>> TextEditor::matching_bracket(
-    std::size_t at, const std::function<bool(std::size_t)>& skip, std::size_t limit) const {
+std::optional<std::pair<std::size_t, std::size_t>>
+TextEditor::matching_bracket(std::size_t at, const std::function<bool(std::size_t)>& skip, std::size_t limit) const {
     const std::string& pairs = language.brackets;
     const auto bracket_at = [&](std::size_t p) -> std::size_t {
         if (p >= buffer_.size()) return std::string::npos;
@@ -554,7 +547,8 @@ void TextEditor::record(Step step) {
         const Sub& then = last->subs.back();
         if (step.kind == Kind::Typing) join = !(space(now.added) && !then.added.empty() && !blank(then.added.back()));
         if (step.kind == Kind::Backspace) join = !(!space(now.removed) && space(then.removed));
-        if (step.kind == Kind::Delete) join = !(space(now.removed) && !then.removed.empty() && !blank(then.removed.back()));
+        if (step.kind == Kind::Delete)
+            join = !(space(now.removed) && !then.removed.empty() && !blank(then.removed.back()));
     }
     if (!join) {
         for (const Sub& s : step.subs) step.bytes += cost(s);
@@ -790,8 +784,8 @@ bool TextEditor::tab() {
     const std::size_t width = std::size_t(std::max(1, options.tabWidth));
     std::vector<TextEdit> edits;
     for (const TextCaret& c : carets_) {
-        std::string add = options.insertSpaces ? std::string(width - column_of(c.begin()) % width, ' ')
-                                               : std::string("\t");
+        std::string add =
+            options.insertSpaces ? std::string(width - column_of(c.begin()) % width, ' ') : std::string("\t");
         edits.push_back({c.begin(), c.end(), std::move(add)});
     }
     return type(edits, Kind::Other);

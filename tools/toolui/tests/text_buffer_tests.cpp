@@ -66,7 +66,8 @@ TEST_CASE("toolui text buffer: the BOM, the line ends and bytes that are not UTF
     CHECK(buffer.text().empty());
     CHECK(buffer.newline() == "\n");
 
-    const std::string file = "\xEF\xBB\xBF" "one\r\ntwo\rthree\n\xFF\xC3 four\r\n";
+    const std::string file = "\xEF\xBB\xBF"
+                             "one\r\ntwo\rthree\n\xFF\xC3 four\r\n";
     REQUIRE(buffer.set_text(file));
     CHECK(buffer.text() == file);
     CHECK(buffer.has_bom());
@@ -83,7 +84,8 @@ TEST_CASE("toolui text buffer: the BOM, the line ends and bytes that are not UTF
 
     // An edit leaves the rest alone.
     REQUIRE(buffer.replace(0, 1, "O"));
-    CHECK(buffer.text() == "\xEF\xBB\xBF" "One\r\ntwo\rthree\n\xFF\xC3 four\r\n");
+    CHECK(buffer.text() == "\xEF\xBB\xBF"
+                           "One\r\ntwo\rthree\n\xFF\xC3 four\r\n");
 
     REQUIRE(buffer.set_text("a\rb\nc"));
     CHECK_FALSE(buffer.has_bom());
@@ -172,7 +174,8 @@ TEST_CASE("toolui text buffer: the changes kept are bounded, and too long a text
     CHECK(buffer.size() == TextBuffer::kMaxChanges + 1);
 }
 
-TEST_CASE("toolui text buffer: typing in a 10 MB file and in a line of 100,000 characters costs the line, not the file") {
+TEST_CASE(
+    "toolui text buffer: typing in a 10 MB file and in a line of 100,000 characters costs the line, not the file") {
     std::string file;
     while (file.size() < 10u << 20) file += "    const value = lorem(ipsum, 42);  // a line of code\n";
     TextBuffer buffer;
