@@ -826,6 +826,7 @@ void Renderer::shutdown() {
         im.hdriSky.release();
         im.sceneFx.release();
         im.taa.release();
+        im.ssgi.release();
         im.spatial.release();
         im.latency.detach();  // the low-latency SDK's context goes before the device does
         if (feature_on(player_features(), Feature::Upscalers)) {
@@ -1071,7 +1072,7 @@ bool is_post_pass(std::string_view passName) {
     if (n == "post" || n == "post-base" || n.substr(0, 9) == "post-part")
         return true;  // a camera's final pass (or a piece of it, cut by a custom pass), and the pass under the cameras' rectangles
     // A pass is an effect's when its name is the effect's or `<effect>-<what>`; "fogbank" or "taaa" are not.
-    for (std::string_view effect : {"bloom", "exposure", "ssao", "dof", "ssr", "motion", "fog", "shafts", "radial",
+    for (std::string_view effect : {"bloom", "exposure", "ssao", "ssgi", "dof", "ssr", "motion", "fog", "shafts", "radial",
                                     "taa", "color-filter", "custom"})
         if (n == effect ||
             (n.size() > effect.size() && n.substr(0, effect.size()) == effect && n[effect.size()] == '-'))
@@ -1779,6 +1780,7 @@ std::string RendererTestAccess::rt_effect_failure(Renderer& r) {
     return r.impl_ ? r.impl_->rtEffects.failure() : std::string();
 }
 int RendererTestAccess::hiz_cameras(Renderer& r) { return r.impl_ ? int(r.impl_->hizCams.size()) : 0; }
+render::Ssgi* RendererTestAccess::ssgi(Renderer& r) { return r.impl_ ? &r.impl_->ssgi : nullptr; }
 std::uint64_t RendererTestAccess::origin_shifts(Renderer& r) { return r.impl_ ? r.impl_->originShifts : 0; }
 bool RendererTestAccess::origin_watched(Renderer& r, const World* world) {
     return r.impl_ && r.impl_->originWorld == world && r.impl_->originObserver != 0;

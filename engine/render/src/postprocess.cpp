@@ -65,6 +65,17 @@ PostPlan make_post_plan(const CameraInfo& cam, bool linear, std::uint32_t forceE
             p.ssao = ssao_from_stack(*cam.postStack);
             if (!p.ssao.enabled) drawn &= ~ssaoBit;
         }
+        // The bounced light likewise (renderer_ssgi.h). It also reads the albedo and the metalness, and the motion of what it accumulates.
+        const std::uint32_t ssgiBit = 1u << int(PostEffect::Ssgi);
+        if ((drawn & ssgiBit) != 0) {
+            p.ssgi = ssgi_from_stack(*cam.postStack);
+            if (p.ssgi.enabled) {
+                p.request_gbuffer();
+                p.request_velocity();
+            } else {
+                drawn &= ~ssgiBit;
+            }
+        }
         // The reflections read the prepass only with an intensity above 0 (renderer_ssr.h).
         if ((drawn & (1u << int(PostEffect::Ssr))) != 0 && !ssr_active(*cam.postStack))
             drawn &= ~(1u << int(PostEffect::Ssr));

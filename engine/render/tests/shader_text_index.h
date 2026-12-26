@@ -42,6 +42,7 @@
 #include "shaders/sky.glsl.h"
 #include "shaders/sky_physical.glsl.h"
 #include "shaders/ssao.glsl.h"
+#include "shaders/ssgi.glsl.h"
 #include "shaders/ssr.glsl.h"
 #include "shaders/subsurface.glsl.h"
 #include "shaders/sun_shafts.glsl.h"
@@ -116,6 +117,8 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &sky_physical_glsl430_pack_texts,
     &ssao_glsl300es_pack_texts,
     &ssao_glsl430_pack_texts,
+    &ssgi_glsl300es_pack_texts,
+    &ssgi_glsl430_pack_texts,
     &ssr_glsl300es_pack_texts,
     &ssr_glsl430_pack_texts,
     &subsurface_glsl300es_pack_texts,
@@ -274,6 +277,11 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &ssao_ao_shader_desc,
     &ssao_apply_shader_desc,
     &ssao_blur_shader_desc,
+    &ssgi_apply_shader_desc,
+    &ssgi_blur_shader_desc,
+    &ssgi_temporal_shader_desc,
+    &ssgi_trace_shader_desc,
+    &ssgi_upsample_shader_desc,
     &ssr_copy_shader_desc,
     &ssr_trace_shader_desc,
     &subsurface_add_shader_desc,

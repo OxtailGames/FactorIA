@@ -2372,10 +2372,13 @@ void main() {
     }
 #endif
     fa_frag_albedo = vec4(clamp(s.albedo, vec3(0.0), vec3(1.0)), 1.0);
-    // The spare channel is 0. It reads the varyings of the prepass's vertex stage (all finite) only so that this fragment stage declares the
-    // same inputs as that stage writes: on the backends that number the stage interface by position (HLSL, Metal) both must list the same.
+    // b = 1 for an unlit surface (it takes no light: the screen-space global illumination leaves it alone). The channel also reads the
+    // varyings of the prepass's vertex stage (all finite) so that this fragment stage declares the same inputs as that stage writes: on the
+    // backends that number the stage interface by position (HLSL, Metal) both must list the same.
     fa_frag_material = vec4(clamp(s.roughness, 0.0, 1.0), clamp(s.metallic, 0.0, 1.0),
-                            0.0 * (fa_pre_r0.x + fa_pre_r1.x + fa_pre_r2.x + fa_vel_cur.x + fa_vel_prev.x), 1.0);
+                            (fa_emissive.w > 0.5 ? 1.0 : 0.0) +
+                                0.0 * (fa_pre_r0.x + fa_pre_r1.x + fa_pre_r2.x + fa_vel_cur.x + fa_vel_prev.x),
+                            1.0);
 #else
     vec3 n = normalize(s.normal);
     vec3 nv = normalize(vec3(dot(fa_pre_r0, n), dot(fa_pre_r1, n), dot(fa_pre_r2, n)));

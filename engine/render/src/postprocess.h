@@ -121,6 +121,17 @@ SsaoSettings ssao_debug_settings(const SsaoSettings& own);
 // component; always enabled, and `view` is the stack's (the debug view ao shows the ray traced result).
 SsaoSettings ssao_rt_settings(const SsaoSettings& own);
 
+// The screen-space global illumination of a camera (PostProcess.ssgi*, drawn by renderer_ssgi.h) after clamping to the supported ranges.
+struct SsgiSettings {
+    bool enabled = false;    // false: no pass (also for an intensity or a radius of 0)
+    int quality = 1;         // SsgiQuality as an int: 0 low, 1 medium, 2 high, 3 ultra
+    float intensity = 1.0f;  // 0..4
+    float radius = 2.0f;     // world units
+    float thickness = 0.5f;  // world units
+};
+// What the stack asks for: enabled when the stack switches the effect on with an intensity and a radius above 0.
+SsgiSettings ssgi_from_stack(const PostStack& stack);
+
 // The stages of the final pass (post.glsl) in the order it runs them, for the cuts a custom pass at a display-referred
 // place makes (post_custom.h, post_slot_is_ldr): the place after stage `i` is PostSlot(int(PostSlot::AfterTonemap) +
 // i). A stage that has nothing to do for the plan is not active; the pass is cut only where a custom pass sits, and a
@@ -199,6 +210,9 @@ struct PostPlan {
     // The ambient occlusion (renderer_ssao.h): declared before the bloom, over this camera's rectangle, when `enabled` and the prepass was
     // made. Its prepass bits are in needsDepth / needsNormals.
     SsaoSettings ssao;
+    // The screen-space global illumination (renderer_ssgi.h): declared between the opaque and the rest of the main pass, over this
+    // camera's rectangle. Its prepass bits are in needsDepth / needsNormals, and it asks for the thin G-buffer and the velocity.
+    SsgiSettings ssgi;
     // The sprite outline's image (renderer_draw.cpp, "sprite-coverage"): an RGBA8 image of the picture's size, a = how much of the pixel the
     // 2D world drew (alpha blending accumulates it), cleared to 0. Made only when fx.outline_sprite(); valid for the passes after it.
     PrepassRef coverage;

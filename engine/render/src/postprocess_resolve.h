@@ -68,7 +68,8 @@ struct PostTrace {
 // depth of the opaque 3D meshes, and their view-space normals. Pure tables, so the gating of the prepass is testable without a GPU. The
 // outline needs both (depth and normal edges), fog and sun shafts, depth of field, motion blur and the temporal antialiasing the depth, ssao and ssr both.
 constexpr bool post_effect_needs_depth(PostEffect e) {
-    return e == PostEffect::Ssao || e == PostEffect::Ssr || e == PostEffect::Fog || e == PostEffect::SunShafts ||
+    return e == PostEffect::Ssao || e == PostEffect::Ssgi || e == PostEffect::Ssr || e == PostEffect::Fog ||
+           e == PostEffect::SunShafts ||
            e == PostEffect::Underwater || e == PostEffect::DepthOfField || e == PostEffect::MotionBlur ||
            e == PostEffect::Outline || e == PostEffect::TemporalAA;
 }
@@ -77,7 +78,7 @@ inline bool post_dof_tilt(const PostStack& s) {
     return s.has(PostEffect::DepthOfField) && s.fx.depthOfFieldMode == DepthOfFieldMode::TiltShift;
 }
 constexpr bool post_effect_needs_normals(PostEffect e) {
-    return e == PostEffect::Ssao || e == PostEffect::Ssr || e == PostEffect::Outline;
+    return e == PostEffect::Ssao || e == PostEffect::Ssgi || e == PostEffect::Ssr || e == PostEffect::Outline;
 }
 // M76: the effects that read the velocity image (PostPlan::velocity): the temporal antialiasing. An effect is in the table before the renderer
 // draws it, so a test that forces it (forceEffects) already gets the image; a stack only gets it for an effect that post_drawn_mask has.

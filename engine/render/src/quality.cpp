@@ -25,6 +25,7 @@ QualityResolved resolve_quality(GraphicsPreset preset, const FeatureEnv& env) {
     QualityLimits& q = r.limits;
     needs("temporalAA", q.temporalAA, "temporalAA");
     needs("ssao", q.ssao, "ssao");
+    needs("ssgi", q.ssgi, "ssgi");
     needs("ssr", q.ssr, "ssr");
     needs("sunShafts", q.sunShafts, "sunShafts");
     needs("depthOfField", q.depthOfField, "depthOfField");
@@ -66,11 +67,13 @@ void apply_quality_limits(PostStack& s, const QualityLimits& q) {
     };
     drop(PostEffect::TemporalAA, q.temporalAA, f.temporalAAEnabled);
     drop(PostEffect::Ssao, q.ssao, f.ssaoEnabled);
+    drop(PostEffect::Ssgi, q.ssgi, f.ssgiEnabled);
     drop(PostEffect::Ssr, q.ssr, f.ssrEnabled);
     drop(PostEffect::SunShafts, q.sunShafts, f.sunShaftsEnabled);
     drop(PostEffect::DepthOfField, q.depthOfField, f.depthOfFieldEnabled);
     drop(PostEffect::MotionBlur, q.motionBlur, f.motionBlurEnabled);
     f.ssaoQuality = SsaoQuality(std::min(int(f.ssaoQuality), int(q.ssaoQuality)));
+    f.ssgiQuality = SsgiQuality(std::min(int(f.ssgiQuality), int(q.ssgiQuality)));
     f.ssrSteps = std::min(f.ssrSteps, q.ssrSteps);
     f.motionBlurSamples = std::min(f.motionBlurSamples, q.motionBlurSamples);
     if (!q.depthOfFieldBokeh) f.depthOfFieldBokeh = false;

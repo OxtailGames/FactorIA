@@ -38,6 +38,7 @@ const PostProcess& postprocess_neutral() {
         p.pixelateSize = 1.0f;
         p.posterizeLevels = 256;
         p.ssaoIntensity = 0.0f;
+        p.ssgiIntensity = 0.0f;
         p.depthOfFieldNearBlur = 0.0f;
         p.depthOfFieldFarBlur = 0.0f;
         p.motionBlurIntensity = 0.0f;
@@ -58,8 +59,8 @@ void register_postprocess_component(TypeRegistry& r) {
          "PostProcess",
          "A stack of screen effects (tonemap, exposure, bloom, colour grading, vignette, chromatic aberration, film "
          "grain, lens "
-         "distortion, sharpen, outline, pixelate, posterize, ambient occlusion, depth of field, motion blur, "
-         "reflections, fog, sun "
+         "distortion, sharpen, outline, pixelate, posterize, ambient occlusion, bounced light, depth of field, "
+         "motion blur, reflections, fog, sun "
          "shafts, the view under water, radial blur, temporal antialiasing, colour filter), every one off by default "
          "except the "
          "view under a Water (underwaterEnabled, on by default: the engine draws it whether the camera has a "
@@ -79,7 +80,7 @@ void register_postprocess_component(TypeRegistry& r) {
          "switches on: to remove an effect inside a volume switch it on with its neutral values (bloomIntensity 0, "
          "vignetteIntensity 0, ...). Each effect has a `<effect>Enabled` switch and parameters named "
          "`<effect><Parameter>`. "
-         "The effects run in a fixed order: ssao, ssr, fog, sunShafts, underwater, exposure, temporalAA, depthOfField, "
+         "The effects run in a fixed order: ssao, ssgi, ssr, fog, sunShafts, underwater, exposure, temporalAA, depthOfField, "
          "motionBlur, "
          "radialBlur, "
          "lensDistortion, chromaticAberration, bloom (all on HDR colour), tonemap, colorGrading, vignette, sharpen, "
@@ -91,8 +92,8 @@ void register_postprocess_component(TypeRegistry& r) {
          "posterization and the film grain are drawn in the final pass, after the bloom: "
          "the lens and the aberration bend how the scene is read (in scene colour, before the exposure), the rest work "
          "on the display picture (what the screen shows, paper white = 1, the same on an SDR and an HDR output) and "
-         "none of them clips above white. The ambient occlusion, the reflections, the fog, the sun shafts, the depth "
-         "of field and the motion blur "
+         "none of them clips above white. The ambient occlusion, the bounced light, the reflections, the fog, the sun "
+         "shafts, the depth of field and the motion blur "
          "read the depth prepass and are drawn on the scene colour, before the bloom and the final pass. Every camera "
          "draws its own stack over its "
          "own part of the picture (a "
@@ -105,7 +106,8 @@ void register_postprocess_component(TypeRegistry& r) {
          "where "
          "they "
          "meet, inside the main pass before the blended geometry, so blended meshes, sprites, particles, text and the "
-         "HUD are never darkened.",
+         "HUD are never darkened. The bounced light (ssgi) takes one diffuse bounce from what the camera shows (3D, "
+         "opaque geometry only): a red wall tints the floor beside it and an emissive sign lights the wall around it.",
          "Camera")
         .field("enabled", &PostProcess::enabled,
                "false: this component contributes nothing (all its effects are ignored), without losing its values.")
@@ -490,6 +492,29 @@ void register_postprocess_component(TypeRegistry& r) {
         .field("ssaoRadius", &PostProcess::ssaoRadius,
                "Only used when ssaoEnabled. World units: how far from a point an occluder still darkens it.")
         .range(0.01f, 20)
+
+        // ssgi
+        .field("ssgiEnabled", &PostProcess::ssgiEnabled,
+               "Switches the screen-space global illumination on: one diffuse bounce of light taken from what the camera "
+               "shows, so lit and emissive surfaces colour the ones near them. Needs the depth prepass and the thin "
+               "G-buffer (3D) and RGBA16F targets; it does not need compute or ray tracing. Only what is on screen "
+               "gives light (docs/rendering/RENDERING_SCREEN_GI.md).")
+        .enum_field(
+            "ssgiQuality", &PostProcess::ssgiQuality, {"low", "medium", "high", "ultra"},
+            "Only used when ssgiEnabled. The number of slices and steps of the search: each level costs about twice "
+            "the one before. low, medium and high trace at half the resolution of the camera's rectangle, ultra at "
+            "full resolution.")
+        .field("ssgiIntensity", &PostProcess::ssgiIntensity,
+               "Only used when ssgiEnabled. 0..4: the strength of the bounce. 1 is the physical value; 0 draws nothing.")
+        .range(0, 4)
+        .field("ssgiRadius", &PostProcess::ssgiRadius,
+               "Only used when ssgiEnabled. World units: how far from a point the surfaces that light it are searched. "
+               "A large radius costs no more steps but finds small surfaces less reliably.")
+        .range(0.01f, 50)
+        .field("ssgiThickness", &PostProcess::ssgiThickness,
+               "Only used when ssgiEnabled. World units: how thick a surface seen on screen is taken to be. Too small "
+               "lets light through walls seen edge on; too large makes thin objects cover more than they do.")
+        .range(0.01f, 10)
 
         // temporalAA
         .field("temporalAAEnabled", &PostProcess::temporalAAEnabled,

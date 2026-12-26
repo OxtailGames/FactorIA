@@ -38,6 +38,10 @@ enum class OutlineMode : std::int32_t { Depth, Sprite };
 // PostProcess.ssaoQuality: the number of directions and steps of the ambient occlusion (GTAO), cost grows with each level.
 enum class SsaoQuality : std::int32_t { Low, Medium, High, Ultra };
 
+// PostProcess.ssgiQuality: the number of slices and steps of the screen-space global illumination; ultra also traces at the full
+// resolution of the camera (the others at half).
+enum class SsgiQuality : std::int32_t { Low, Medium, High, Ultra };
+
 // PostProcess.motionBlurMode: what the motion blur smears by. Object: the velocity image (the motion of every moving object, skinned meshes
 // and custom vertex() materials included; where nothing wrote a velocity, the camera's own motion from the depth); Camera: the camera's
 // own motion only, from the depth.
@@ -55,7 +59,7 @@ enum class PaletteDither : std::int32_t { None, Bayer2, Bayer4, Bayer8, Bayer16,
 
 // The effects of the stack in the canonical ORDER they run in, written once. Everything up to Bloom works on scene-linear HDR
 // colour (before the tonemap); Tonemap brings it to the display range; the rest work on the display-referred picture.
-// Why this order: ambient occlusion, reflections, fog and sun shafts belong to the lighting of the scene; the exposure scales
+// Why this order: ambient occlusion, the bounced light (ssgi), reflections, fog and sun shafts belong to the lighting of the scene; the exposure scales
 // the lit scene before any effect that depends on how bright it is; the temporal antialiasing resolves the jittered frames of
 // the lit, exposed HDR picture before anything blurs it (a blur before it would be smeared by the history); depth of field and the blurs (motion, radial) act on the
 // scene before the lens effects (distortion, chromatic aberration) and the bloom, which glows from what the lens shows; the
@@ -65,6 +69,7 @@ enum class PaletteDither : std::int32_t { None, Bayer2, Bayer4, Bayer8, Bayer16,
 // colour filter stays the LAST pass (the accessibility filter is the last pass of the frame, HUD included).
 enum class PostEffect : std::int32_t {
     Ssao,
+    Ssgi,
     Ssr,
     Fog,
     SunShafts,
@@ -94,10 +99,10 @@ inline constexpr int kPostEffectCount = int(PostEffect::Count);
 // The name of each effect, in canonical order: the prefix of its PostProcess fields and the name `render.supports` and the
 // postprocess.* commands use.
 inline constexpr std::array<std::string_view, kPostEffectCount> kPostEffectOrder = {
-    "ssao",       "ssr",          "fog",          "sunShafts",  "underwater",     "exposure",
-    "temporalAA", "depthOfField", "motionBlur",   "radialBlur", "lensDistortion", "chromaticAberration",
-    "bloom",      "tonemap",      "colorGrading", "vignette",   "sharpen",        "outline",
-    "pixelate",   "posterize",    "filmGrain",    "palette",    "colorFilter"};
+    "ssao",           "ssgi",     "ssr",        "fog",          "sunShafts",    "underwater",
+    "exposure",       "temporalAA", "depthOfField", "motionBlur", "radialBlur",   "lensDistortion",
+    "chromaticAberration", "bloom", "tonemap",    "colorGrading", "vignette",     "sharpen",
+    "outline",        "pixelate", "posterize",    "filmGrain",    "palette",      "colorFilter"};
 
 constexpr std::string_view post_effect_name(PostEffect e) { return kPostEffectOrder[std::size_t(e)]; }
 // True for the effects that run on scene-linear HDR colour (up to and including the bloom), false after the tonemap.
@@ -229,6 +234,13 @@ struct PostProcess {
     SsaoQuality ssaoQuality = SsaoQuality::Medium;
     float ssaoIntensity = 1.0f;  // 0..4
     float ssaoRadius = 0.5f;     // world units: how far from a point occluders darken it
+
+    // --- ssgi: one diffuse bounce of light taken from the picture (3D) -----------------------------------------------------------
+    bool ssgiEnabled = false;
+    SsgiQuality ssgiQuality = SsgiQuality::Medium;
+    float ssgiIntensity = 1.0f;  // 0..4
+    float ssgiRadius = 2.0f;     // world units: how far from a point the surfaces that light it are searched
+    float ssgiThickness = 0.5f;  // world units: how thick what the depth buffer shows is taken to be
 
     // --- depthOfField: blur away from the focus (3D) -----------------------------------------------------------------------------
     bool depthOfFieldEnabled = false;
