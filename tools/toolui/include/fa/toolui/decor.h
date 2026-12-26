@@ -14,7 +14,7 @@ enum class Skin : std::uint8_t {
     Plain,      // only its text and its icon
     Panel,      // a filled panel
     Button,     // a button
-    Primary,    // the Play button
+    Primary,    // the Play button, and a dialog's default one
     Danger,     // a destructive button
     Toggle,     // a button that stays on: amber while selected
     Field,      // the box of a text field

@@ -115,7 +115,7 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
   double click selects, `Mod+A` all, `Mod+C` copies the selection (all of it when nothing is selected). `link`:
   underlined, as wide as its text in a column, pressed by a click, Enter or Space.
 - **heading** and **separator**: the title of a part and a thin line (`vertical` in a row).
-- **button**: an icon and its name. `Primary` is the one that stands out and is for Play alone; `Toggle` stays on (`on`,
+- **button**: an icon and its name. `Primary` is the one that stands out and is for Play and for the button Enter presses in a dialog; `Toggle` stays on (`on`,
   the result's `on`), in the accent colour; `Danger` destroys something, so the caller asks first or keeps a backup.
   `compactable` with an icon leaves only the icon while `ui.set_button_names(false)`; the name is then its tooltip and
   stays in the registry. `shortcut` presses it (`parse_shortcut`).
