@@ -157,6 +157,31 @@ then on and the flat kernels run, until the surfaces are switched off and on. `r
 - **Skinned normals** (`rt_skin.glsl`, twin `rt_skin_frame` in `rt_skin.h`): the normal goes with the cofactor of the blended
   3x3 times the sign of its determinant, not normalized per vertex, as the vertex shader does it.
 
+## The light at a hit
+
+The `_full` kernels that shade hits (`rt_reflect`, `rt_refract`, `rt_gi`, `rt_gi_pixel`, `rt_pathtrace`) are compiled with
+`FA_RT_SCENE_LIGHT` too (`rt_scene_light.hlsli` / `.msli`, C++ `rt_scene_light.h`). What a player sees of it is in
+[RAY_TRACING_HITS.md](../RAY_TRACING_HITS.md). The flat kernels declare none of it.
+
+- **Bindings** (`RtSceneLight::declare`): the four buffers of the world light grid ([ARCHITECTURE_LIGHT_GRID.md](ARCHITECTURE_LIGHT_GRID.md)),
+  the light atlas (cookies, IES) and the probe atlas (the sky's entry and the GI probes), read with a bilinear load of the shader's own
+  (no sampler), and one constants block (`RtSceneLightParams`: the grid's numbers, the sky's tile, the camera's fog, up to four
+  realtime GI grids). `rt_scene_light_of` (`renderer_draw.cpp`) fills it for the camera; `renderer_light_grid.cpp` asks the atlas for
+  the cookie and IES tiles of the grid's lights, only while rays shade full surfaces.
+- **Lights** (`rt_scene_direct`): with at most `lightRays` lights on the point, one shadow ray each; else each ray resamples one among
+  four picks of the grid and the directional lights by what it gives unshadowed, and divides by that probability. The formulas are the
+  raster's (`light_loop.glsl`). The random state is a hash of the hit's position and the frame, so it needs no pixel.
+- **Emitters** (`pt_emitters`, path tracer only): one point of one emitter, resampled the same way, then a ray that must find that
+  surface first, whose own emission is what counts. A bounce that finds an emitter the grid holds weighs what it sees with the power
+  heuristic against that (`kRtFlagGridEmitter` on the instance record, `RtScene::mark_grid_emitters`).
+- **The next bounce** (`rt_hit_ambient`): the GI grids by their coverage, else the sky's spherical harmonics, else the flat ambient.
+  The GI kernels pass no grids here and add their own on top. Baked lightmaps and baked probes are not read at a hit.
+- **Fog** (`rt_scene_fog_transmit`): the raster's distance and height fog over a segment, with the distances along the whole path, so
+  a straight path from the camera has the raster's value.
+- **Tests**: `rt_compare_tests.cpp` draws each light type, the fog and a sky by raster and path tracer, and a mirror that shows a
+  wall tinted by an emissive panel out of view; `rt_effect_tests.cpp` compares the constants' names in both languages and checks that
+  a scene without `rayTracing` traces nothing whatever `lightRays` says.
+
 ## What it costs
 
 Apple M5, Metal, a Release build, 1920 x 1080, vsync off; milliseconds per **whole frame** (median of three runs, `factoria call perf.measure` for
@@ -182,7 +207,8 @@ crosses. With a fence in view, flat shadows also draw the cascade maps beside th
 `rt_surface_probe` (`shaders/rt/`, no effect uses it) casts one primary ray per pixel and writes one attribute of what
 `load_surface` returned, chosen by number (the list is at the top of `rt_surface_probe.hlsl`). The comparison in
 `tests/rt_surface_probe_harness.h` runs it against a CPU ray caster that shares no code with it, over six panels:
-non-uniformly scaled, mirrored, seen from behind, textured, nearest-filtered and skinned. Metal runs it in the `render`
+non-uniformly scaled, mirrored, seen from behind, textured, nearest-filtered and skinned, and again with morph targets (positions,
+normals and tangents) on the last one, with its joints and without them. Metal runs it in the `render`
 tests of a Mac, Vulkan in `render_vulkan_raytracing` and D3D12 (WARP) in `render_d3d12_raytracing`.
 
 ## The comparison scene

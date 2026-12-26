@@ -23,7 +23,7 @@ default, and free when off.
 ```json
 { "render": { "rayTracing": { "enabled": true, "shadows": "soft", "ao": true, "reflections": false,
                               "translucency": false, "gi": "off", "surfaces": "full", "raysPerPixel": 1,
-                              "maxInstances": 65536 } } }
+                              "lightRays": 1, "maxInstances": 65536 } } }
 ```
 
 Every key is optional; a key you leave out keeps its default, and a project with no `render.rayTracing` (or with every key at its
@@ -39,6 +39,7 @@ default) writes nothing to `factoria.json`.
 | `gi` | `off`, `probes`, `perPixel` | `off` | Global illumination. `off` = the engine's own (light probes and the ambient). `probes` = the probes of the `RealtimeGI` grids updated with rays instead of raster captures ("Global illumination", below). `perPixel` = one bounce traced for every pixel of the main camera, denoised, in place of the probes' and the ambient light of the lit meshes (the most expensive: `raysPerPixel` rays per pixel; "Global illumination", below). |
 | `surfaces` | `flat`, `full` | `full` | What a ray sees where it lands. `full`: the surface as the mesh draws it: smooth and normal mapped shading, the base colour, roughness, metallic, emission and occlusion textures, and the holes of cutouts (alpha clip). `flat`: the material's flat colour and factors on faceted triangles, and no cutout is alpha tested ("What a ray sees", below); cheaper, for a slow GPU. The path tracer reads it too, also with `enabled` false. |
 | `raysPerPixel` | whole number, 1 to 16 | `1` | Rays of each effect per pixel and frame; the denoiser makes up the rest. A value outside the range is **clamped**, not an error. |
+| `lightRays` | whole number, 1 to 4 | `1` | Shadow rays at every hit towards the point, spot and area lights (`surfaces` `full`; [RAY_TRACING_HITS.md](RAY_TRACING_HITS.md)). More = less noise where many lights overlap, more cost. Clamped. |
 | `maxInstances` | whole number, 1 to 1048576 | `65536` | The most instances the top-level acceleration structure holds; when a scene has more, the nearest to the camera come first. Clamped like `raysPerPixel`. |
 
 Rays are asked for only when `enabled` is true **and** at least one effect is on (`shadows` other than `off`, `ao`, `reflections`,
@@ -122,22 +123,13 @@ if (!rt.supported) { /* keep the shadow maps and the screen-space effects */ }
 
 ## What a ray sees
 
-With `surfaces` `full` (the default) a ray that hits a mesh reads that point of it: the position, the smooth normal and the normal map, and the
-base colour, roughness, metallic, emission and occlusion, factors times textures as the mesh draw combines them (the `MeshRenderer`'s overrides
-before the model's own). Skinned and morphed meshes turn their normals and tangents with their positions. A **cutout** (alpha clip) is tested
-against its alpha texture, so shadows, occlusion, reflections and the bounces of light have its holes; one ray tests at most 64 cutout triangles
-and takes the next one as solid. The texture's mip level follows the width of the ray (wider after a rough bounce), so a
-far textured floor seen in a mirror does not shimmer; there is no anisotropic filter, so a surface seen at a grazing angle in a reflection is
-softer than in the picture. A custom material (`material`) is **not evaluated**: the rays see the textures and factors of the `MeshRenderer` and
-the model, and treat it as opaque unless its `alphaMode` is "clip" (tested against 0.5).
-
-With `surfaces` `flat`, on a GPU without the texture table (`raytracingTextures`), or for geometry that did not fit (the log says it once), a hit
-has the flat colour, roughness and metallic of its material and the faceted normal of its triangle, and the rays do not alpha test: they **pass
-through** a cutout (its sun shadow is the shadow map's), except the ambient occlusion's, for which it is **solid**.
+With `surfaces` `full` (the default) a ray that hits a mesh reads its textures, normals and the holes of its cutouts, and the point is lit
+by the sun, the lights around it, the sky and the fog; with `flat` it has flat colours under the sun alone. A custom material's shader
+never runs. The surface, the light and what still differs from the screen are in [RAY_TRACING_HITS.md](RAY_TRACING_HITS.md).
 
 The cost of `full` on the CPU side is one copy of the traced meshes' geometry in a GPU buffer (about 1.3 MiB for a floor of 40 models; skinned
-and morphed instances are copied every frame); on the GPU, the texture reads at every hit and the alpha test of every cutout a ray crosses
-("What it costs", below). Design: docs/design/ARCHITECTURE_RT_SURFACE.md (repository only, not in the binary).
+and morphed instances are copied every frame); on the GPU, the texture reads at every hit, the alpha test of every cutout a ray crosses and
+the shadow rays of the lights ("What it costs", below). Design: docs/design/ARCHITECTURE_RT_SURFACE.md (repository only, not in the binary).
 
 ## Shadows
 
@@ -264,9 +256,9 @@ What the renderer does each frame, for each camera that draws meshes:
    GGX distribution of the normals the camera sees (alpha = roughness squared), so the reflection is as blurred as the surface is rough; the
    draws are fixed by the pixel and the frame, so a frame renders the same twice. A pixel of the sky, a pixel with no G-buffer texel and a surface
    at 0.65 or rougher are not traced.
-2. Where a ray ends on a mesh of the scene, the kernel shades that point: the sun (Lambert and GGX, with one shadow ray), the scene's ambient
-   light, the environment's gradient seen by a mirror there, and the emission; an `unlit` mesh is its colour. A metal tints the reflection with
-   its own colour. The rays of a pixel that hit are averaged; the rays that left the scene add nothing.
+2. Where a ray ends on a mesh of the scene, the kernel shades that point ("What a ray sees": the lights, the indirect light, the sky and the
+   fog; an `unlit` mesh is its colour). A metal tints the reflection with its own colour. The rays of a pixel that hit are averaged; the rays
+   that left the scene add nothing.
 3. The glossy pixels are denoised, the sharp ones are not (a mirror has no noise, and a history would drag a reflection that moves differently
    from the surface). The denoiser keeps two signals of the camera, the radiance and the share of pixels whose rays hit, reprojects them to where
    the **reflected image** was (the point behind the mirror, not the surface), and filters only between pixels of a similar roughness. With DLSS Ray
@@ -280,14 +272,14 @@ What the renderer does each frame, for each camera that draws meshes:
 
 Everything else stays as it was: the sky, every pixel of roughness 0.65 or more, and the whole picture on a device that cannot trace.
 
-What a ray sees in a reflection is what `surfaces` says ("What a ray sees", above): textures and smooth normals with `full`, flat colours on
-faceted triangles with `flat`. Limits of this version, in both: the **sun only** (no point or spot light, no second bounce, no fog), and a sky that is a material,
-a physical sky or an HDRI appears as the plain gradient. A pixel whose rays only partly hit shows the hit colour at full weight (the share of
+A reflection shows what "What a ray sees", above, says. Limits of this version: one bounce (a mirror seen in a mirror has no reflection of
+its own). A pixel whose rays only partly hit shows the hit colour at full weight (the share of
 rays is not kept, only whether any hit), so a reflection's silhouette is a little harder than the exact one. A sharp ray that leaves the scene
 now lets the screen-space march look for the reflection (before, the pixel kept the lit picture as it was).
 
 **Cost.** Off: nothing, and no denoiser history. On: one compute dispatch (a ray per sharp pixel and `raysPerPixel` per glossy pixel, each with
-one more ray at a hit with `surfaces` `full`, the shadow ray, and three with `flat`: two parallel rays for the normal and the shadow ray), one image (RGBA32F, the camera's size), the denoiser's history
+a shadow ray towards the sun at every hit and up to `lightRays` more towards the lights with `surfaces` `full`, and three rays with `flat`:
+two parallel ones for the normal and the sun's), one image (RGBA32F, the camera's size), the denoiser's history
 for two signals (four images each), plus the acceleration structures.
 
 **Water.** A visible 3D `Water` with `reflection` above 0 gets its own mirror ray per pixel from the same kernel: its surfaces are drawn into an
@@ -316,8 +308,8 @@ What the renderer does each frame, for a camera that draws glass:
    tinted by **Beer-Lambert absorption** with `attenuationColor` and `attenuationDistance`; a surface with `thickness` 0 is a thin sheet that the ray
    passes straight through, unbent and untinted.
 2. Where the ray ends on a surface, it takes that surface's colour from the picture the camera already drew, if the picture shows the same surface
-   at the point (textures, lights and shadows included); otherwise the kernel shades the hit (the surface of `surfaces`, the sun with one shadow
-   ray, the ambient and the environment). A ray that leaves the scene sees the sky gradient.
+   at the point (textures, lights and shadows included); otherwise the kernel shades the hit, as it sees a ray that leaves the scene ("What a
+   ray sees").
 3. A **rough** glass (`roughness` above 0) widens the bent ray into a cone, once, at the first interface: one sample per pixel and frame from a
    sequence that depends on the frame and the pixel only, so the same frame draws the same image. The glass's own shader averages a few neighbours
    (a box of up to 5 x 5 pixels, wider with the roughness): there is no denoiser for this effect.
@@ -331,8 +323,7 @@ meshes over `maxInstances`, a mesh whose structure is not built yet). The engine
 
 Limits of this version: the pixel shows the **nearest** glass surface along its ray (a second pane behind it is the screen-space blend over it);
 two volumes inside one another are not nested; a shell thinner than 2 cm (the offset a ray starts at after an interface) is not refracted
-correctly; where the ray meets an edge or a silhouette of the glass it passes unbent; a ray sees the sun only, and with `surfaces` `flat` flat
-colours and faceted glass. **Cost:** off, nothing. On: one compute dispatch (a ray per pixel, and a few more per glass interface), one image (RGBA32F, the camera's
+correctly; where the ray meets an edge or a silhouette of the glass it passes unbent; with `surfaces` `flat` the glass is faceted. **Cost:** off, nothing. On: one compute dispatch (a ray per pixel, and a few more per glass interface), one image (RGBA32F, the camera's
 size) and the acceleration structures.
 
 ## Global illumination
@@ -340,8 +331,7 @@ size) and the acceleration structures.
 `gi: "probes"` changes who updates the light probes of the scene's **`RealtimeGI`** grids (the grids that give indirect light and bounces to
 everything lit; see the component's doc strings). Without it the engine captures six pictures of the scene from every probe with the
 rasteriser; with it a compute shader with ray queries traces `raysPerProbe` rays from the probe (64 by default; 16 to 256 on the component) on
-a sphere set that turns a little every update, shades what they hit with the sun, the emissive colours and the environment (a ray that leaves the
-scene sees the sky), adds the light the grid's own probes already hold at the hit point (times the grid's `bounce`: the second, third... bounce
+a sphere set that turns a little every update, shades what they hit ("What a ray sees"; a ray that leaves the scene sees the sky), adds the light the grid's own probes already hold at the hit point (times the grid's `bounce`: the second, third... bounce
 come from the following updates), and stores the result as the same nine spherical harmonics, depth moments and meta texel as before, blended
 with the old value by the grid's `hysteresis`. The lit pass reads the grids as it always did, so nothing in your materials changes; what changes is
 that an **emissive surface, a moving sun or a moved object** shows in the probes without any capture, and that the update cost is rays instead of
@@ -374,12 +364,11 @@ six scene renders.
 
 For every pixel of the **main camera** (the one whose meshes are the traced scene's) a compute shader sends `raysPerPixel` rays (1 to 16, 1 by
 default) from the surface, spread over the hemisphere around its normal with a cosine weight, seeded from the frame and the pixel (the same
-frame draws the same rays). What a ray hits is lit like the reflections' hits (the sun and its shadow, the emissive colour, the environment) plus
-the light the `RealtimeGI` grids hold at that point; a ray that leaves the scene sees the sky. The average is the **indirect diffuse light** of the
+frame draws the same rays). What a ray hits is lit as "What a ray sees" says, plus the light the `RealtimeGI` grids hold at that point; a ray that leaves the scene sees the sky. The average is the **indirect diffuse light** of the
 pixel: the denoiser (the diffuse one, its own history; DLSS Ray Reconstruction does it instead when it draws the frame and the device filters 32-bit float images) filters it, and the lit meshes use it in place of the term they read from the probes and the
 ambient, multiplied by the surface's own albedo, so textures stay sharp. The direct light, the specular and the reflections do not change.
 
-- **Cost.** Off, nothing, and no denoiser history. On: one compute dispatch (`raysPerPixel` rays per pixel, plus a shadow ray at every hit), one
+- **Cost.** Off, nothing, and no denoiser history. On: one compute dispatch (`raysPerPixel` rays per pixel, plus shadow rays at every hit), one
   image (RGBA32F, the camera's size: 16 bytes a pixel), the denoiser's passes (a temporal accumulation and a few filter iterations, full-screen
   passes, the camera's guide pass shared with the other denoised effects) and its history (four images and the transient filter buffers), the
   prepass with its normals (the camera draws one if nothing else asked for it), plus the acceleration structures. It is the most expensive effect:
@@ -423,13 +412,14 @@ itself: `render.rayTracing.enabled` does not have to be on. Off (the default) it
 | `samplesPerFrame` | 1 to 64 | `1` | Paths per pixel each frame adds. More makes the picture converge in fewer frames at a slower frame rate. A frame adds at most 16.7 million paths of 4 bounces divided by the image's pixels (and by `maxBounces / 4` when `maxBounces` is above 4), so at the default a 1080p image adds at most 8 samples a frame and a 4K one 2, and at `maxBounces` 32 one and one (the rest comes over more frames, so the picture needs the same samples and more frames). |
 | `maxSamples` | 0 to 16777216 | `0` | The accumulation stops (and the GPU rests) after this many samples per pixel; `0` = never. |
 | `fireflyClamp` | 0 or more | `0` | Clamps the brightness of one path to this value: fewer white dots, a little energy lost. `0` = off. |
-| `lights` | `true`, `false` | `true` | Direct light from up to 8 point and spot lights of the frame. The sun is always sampled. |
+| `lights` | `true`, `false` | `true` | Direct light from the lights and emissive surfaces around each point ([RAY_TRACING_HITS.md](RAY_TRACING_HITS.md); with `flat`, up to 8 point and spot lights). The sun is always sampled. |
 | `seed` | 0 to 1073741824 | `0` | Changes the noise pattern. The same seed gives the same picture on the same device. |
 
 A number outside its range is **clamped**; a wrong name or type is an error with the JSON pointer and a "did you mean", and nothing changes.
 
-**What it draws.** The same BRDF as the raster (Lambert plus GGX), the sun with a shadow ray, up to 8 point and spot lights with one shadow ray each
-(one of them per bounce, chosen at random), emission, the sky as the environment light plus the ambient, and **glass** that reflects and refracts (Fresnel,
+**What it draws.** The same BRDF as the raster (Lambert plus GGX), the sun with a shadow ray, the lights and emissive surfaces around each point
+(`surfaces` `full`; with `flat`, one of up to 8 point and spot lights per bounce), emission, the sky (and the ambient, when the sky has no
+picture of its own), the fog, and **glass** that reflects and refracts (Fresnel,
 Snell's law, the tint of `attenuationColor`). The pixels where the rays hit nothing keep the raster's sky, and a surface the raster draws and the rays
 do not trace (terrain, impostors, meshes over `maxInstances`) stays as the raster drew it. The post stack and the tonemap apply to the result as to
 the raster's picture.
@@ -460,8 +450,8 @@ result has `format`, `holds` and `peak`.
 
 Limits of this version: the rays see the surfaces that `surfaces` says ("What a ray sees", above), **never a custom material's shader**, and with
 `flat` no textures or normal maps, so a textured scene then looks flatter than the raster's; the sun's shadow is hard (no penumbra from
-`shadowSoftness`); an area light is a point light at its centre and only the 8 strongest point and spot lights are sampled; the ambient colour lights every
-escaped ray equally, as a dome; the raster glass is drawn again over the path traced picture; `render.pathtrace` cannot run from inside a frame (a
+`shadowSoftness`); with `flat` an area light is a point light at its centre, only the 8 strongest point and spot lights are sampled and there is
+no fog; the raster glass is drawn again over the path traced picture; `render.pathtrace` cannot run from inside a frame (a
 script callback). On a wall seen almost edge on, the check that drops a path traced pixel behind a raster surface can keep the raster's pixel for a
 thin line. The kernel is described in docs/design/ARCHITECTURE_RT_PATHTRACER.md (repository only, not in the binary).
 

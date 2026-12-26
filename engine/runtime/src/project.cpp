@@ -1724,7 +1724,7 @@ constexpr const char* kSchemaText =
 )JSON"
     R"JSON(        "pathTracer": {
           "type": "object",
-          "description": "The path traced reference mode (M79, docs/RAY_TRACING.md, \"The path tracer\"): instead of the raster's lit colour the main camera shows a progressive unidirectional path trace of the same scene (the same materials, the sun and up to 8 point or spot lights sampled directly, the sky as the environment), accumulated over frames while nothing changes; the post stack and the tonemap apply. For comparing the raster against a converged picture, not for play. It needs a device that traces rays (D3D12, Vulkan or Metal) and builds the scene's acceleration structures by itself. Off by default and free when off. The command render.path_tracer reads and changes it at run time; render.pathtrace writes a converged image to a file.",
+          "description": "The path traced reference mode (M79, docs/RAY_TRACING.md, \"The path tracer\"): instead of the raster's lit colour the main camera shows a progressive unidirectional path trace of the same scene (the same materials, the sun, the lights and emissive surfaces around each point sampled directly, the sky as the environment), accumulated over frames while nothing changes; the post stack and the tonemap apply. For comparing the raster against a converged picture, not for play. It needs a device that traces rays (D3D12, Vulkan or Metal) and builds the scene's acceleration structures by itself. Off by default and free when off. The command render.path_tracer reads and changes it at run time; render.pathtrace writes a converged image to a file.",
           "additionalProperties": false,
           "properties": {
             "enabled": {
@@ -1762,7 +1762,7 @@ constexpr const char* kSchemaText =
             "lights": {
               "type": "boolean",
               "default": true,
-              "description": "Direct light from the point and spot lights (the 8 strongest of the frame; an area light counts as a point). The sun is always sampled. Default true."
+              "description": "Direct light from point, spot and area lights and emissive surfaces (with surfaces flat: the 8 strongest point and spot lights, an area light as a point). The sun is always sampled. Default true."
             },
             "seed": {
               "type": "integer",
