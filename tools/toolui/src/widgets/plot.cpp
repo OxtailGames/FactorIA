@@ -107,12 +107,11 @@ void paint_lines(Canvas& c, const Theme& theme, std::span<const PlotSeries> seri
         if (samples <= columns) {
             drawn.points.reserve(values.size());
             for (std::size_t i = 0; i < values.size(); ++i)
-                drawn.points.push_back(
-                    {(float(i) + 0.5f) * width / float(samples), scale.y(finite(values[i]))});
+                drawn.points.push_back({(float(i) + 0.5f) * width / float(samples), scale.y(finite(values[i]))});
         } else {
             // A shorter series ends where its samples do.
-            const std::size_t mine = std::max<std::size_t>(
-                1, std::size_t(std::uint64_t(columns) * std::uint64_t(values.size()) / samples));
+            const std::size_t mine =
+                std::max<std::size_t>(1, std::size_t(std::uint64_t(columns) * std::uint64_t(values.size()) / samples));
             decimate_minmax(values, mine, buckets);
             drawn.points.reserve(2 * buckets.size());
             const float step = width * float(values.size()) / float(samples) / float(buckets.size());
@@ -294,8 +293,7 @@ PlotResult plot(Ui& ui, std::string_view key, const PlotProps& props) {
     widget::apply_common(root, props);
     root.layout.direction = Direction::Column;
     root.layout.gap = Space::X4;
-    if (root.layout.width == kAuto && root.layout.grow == 0.0f)
-        root.layout.minWidth = ui.theme().size(Size::Field);
+    if (root.layout.width == kAuto && root.layout.grow == 0.0f) root.layout.minWidth = ui.theme().size(Size::Field);
     out.node = ui.open(key, root);
 
     // What the cursor or the selection is on, and the top of the axis.
@@ -334,24 +332,27 @@ PlotResult plot(Ui& ui, std::string_view key, const PlotProps& props) {
     value["selection"] = selection ? Json::array({selection->first + 1, selection->last + 1}) : Json();
     drawing.value = std::move(value);
 
-    const std::array<float, 8> what{float(props.revision & 0xFFFFFF), float((props.revision >> 24) & 0xFFFFFF),
-                                    float(samples), float(series.size() * 4 + std::size_t(props.kind)), low, high,
+    const std::array<float, 8> what{float(props.revision & 0xFFFFFF),
+                                    float((props.revision >> 24) & 0xFFFFFF),
+                                    float(samples),
+                                    float(series.size() * 4 + std::size_t(props.kind)),
+                                    low,
+                                    high,
                                     std::isfinite(props.budget) ? props.budget : -1.0f};
-    const std::shared_ptr<const Canvas> picture =
-        widget::picture(ui, area, what, [&](Canvas& c, float w, float h) {
-            const Scale scale{low, high, h};
-            const std::size_t columns = std::min(samples, std::size_t(std::max(1.0f, std::floor(w))));
-            if (columns > 0 && !series.empty()) {
-                if (props.kind == PlotKind::Line)
-                    paint_lines(c, ui.theme(), series, samples, columns, scale, w, std::max(1.0f, ui.scale()));
-                else
-                    paint_stacked(c, ui.theme(), series, samples, columns, scale, w, props.kind == PlotKind::Bars);
-            }
-            if (std::isfinite(props.budget))
-                c.over.push_back({{0.0f, std::floor(scale.y(props.budget)), w, ui.theme().lineWidth},
-                                  ui.theme().color(ColorRole::Text),
-                                  0.0f});
-        });
+    const std::shared_ptr<const Canvas> picture = widget::picture(ui, area, what, [&](Canvas& c, float w, float h) {
+        const Scale scale{low, high, h};
+        const std::size_t columns = std::min(samples, std::size_t(std::max(1.0f, std::floor(w))));
+        if (columns > 0 && !series.empty()) {
+            if (props.kind == PlotKind::Line)
+                paint_lines(c, ui.theme(), series, samples, columns, scale, w, std::max(1.0f, ui.scale()));
+            else
+                paint_stacked(c, ui.theme(), series, samples, columns, scale, w, props.kind == PlotKind::Bars);
+        }
+        if (std::isfinite(props.budget))
+            c.over.push_back({{0.0f, std::floor(scale.y(props.budget)), w, ui.theme().lineWidth},
+                              ui.theme().color(ColorRole::Text),
+                              0.0f});
+    });
     if (cursor < 0 && !selection) {
         drawing.canvas = picture;
         s.over.reset();
@@ -363,16 +364,16 @@ PlotResult plot(Ui& ui, std::string_view key, const PlotProps& props) {
             over->below = picture;
             const float per = over->width / float(std::max<std::size_t>(1, samples));
             if (selection)
-                over->over.push_back({{float(selection->first) * per, 0.0f,
-                                       std::max(1.0f, float(selection->last - selection->first + 1) * per),
-                                       over->height},
-                                      ui.theme().color(ColorRole::SelectedLine).with_alpha(0.25f),
-                                      0.0f});
+                over->over.push_back(
+                    {{float(selection->first) * per, 0.0f,
+                      std::max(1.0f, float(selection->last - selection->first + 1) * per), over->height},
+                     ui.theme().color(ColorRole::SelectedLine).with_alpha(0.25f),
+                     0.0f});
             if (cursor >= 0)
-                over->over.push_back({{std::floor((float(cursor) + 0.5f) * per), 0.0f, ui.theme().lineWidth,
-                                       over->height},
-                                      ui.theme().color(ColorRole::Text),
-                                      0.0f});
+                over->over.push_back(
+                    {{std::floor((float(cursor) + 0.5f) * per), 0.0f, ui.theme().lineWidth, over->height},
+                     ui.theme().color(ColorRole::Text),
+                     0.0f});
             s.over = std::move(over);
             s.under = picture;
             s.drawnCursor = cursor;
@@ -405,16 +406,14 @@ PlotResult plot(Ui& ui, std::string_view key, const PlotProps& props) {
         mark.layout.shrink = 0.0f;
         const Color color = series_color(ui.theme(), k);
         const std::string markId = ui.child_id("mark");
-        mark.canvas = widget::picture(ui, markId, {color.r, color.g, color.b},
-                                      [&](Canvas& c, float w, float h) {
-                                          c.under.push_back({{0.0f, 0.0f, w, h}, color, 0.0f});
-                                      });
+        mark.canvas = widget::picture(ui, markId, {color.r, color.g, color.b}, [&](Canvas& c, float w, float h) {
+            c.under.push_back({{0.0f, 0.0f, w, h}, color, 0.0f});
+        });
         ui.leaf("mark", mark);
         TextLook look;
         look.font = FontStep::Small;
         look.tabular = true;
-        const std::string value_text =
-            at < values.size() ? number(values[at], props.unit) : std::string("-");
+        const std::string value_text = at < values.size() ? number(values[at], props.unit) : std::string("-");
         ui.text("name", series[k].name, look);
         ui.text("value", literal_text(value_text), look);
         ui.close();

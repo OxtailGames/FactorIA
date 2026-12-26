@@ -17,8 +17,8 @@
 
 namespace fa::toolui {
 
-inline constexpr std::size_t kMaxPlotSeries = 16;            // further ones are not drawn
-inline constexpr std::size_t kMaxPlotSamples = 1u << 20;     // of a longer series the last ones are drawn
+inline constexpr std::size_t kMaxPlotSeries = 16;         // further ones are not drawn
+inline constexpr std::size_t kMaxPlotSamples = 1u << 20;  // of a longer series the last ones are drawn
 
 enum class PlotKind : std::uint8_t { Line, Bars, Stacked };
 

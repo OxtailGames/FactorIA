@@ -21,6 +21,7 @@
 #include "fa/toolui/paint.h"
 #include "fa/toolui/theme.h"
 #include "gallery_dock.h"
+#include "gallery_pickers.h"
 #include "gallery_text.h"
 #include "gallery_views.h"
 #include "gallery_widgets.h"
@@ -570,6 +571,35 @@ int run(const std::filesystem::path& out) {
             const char* size = factor == 1.0f ? "1x" : factor == 2.0f ? "2x" : factor == 1.5f ? "1_5x" : "1_25x";
             const std::string name =
                 std::string("toolui_text_") + (theme.dark ? "dark" : "light") + "_" + size + ".png";
+            if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
+        }
+    }
+    // The colour picker, the gradient editor and the plots.
+    for (const Theme& theme : {Theme::graphite(), Theme::light()}) {
+        for (const int factor : {1, 2}) {
+            const int width = toolui_gallery::kPickersWidth * factor;
+            const int height = toolui_gallery::kPickersHeight * factor;
+            toolui_gallery::PickersPage page;
+            Ui ui("pickers", strings);
+            ui.set_font(font);
+            for (int pass = 0; pass < toolui_gallery::kPickersPasses; ++pass) {
+                ui.begin({width, height, float(factor)}, theme);
+                page.declare(ui);
+                ui.end();
+                page.drive(ui, pass);
+            }
+            if (!ui.errors().empty()) return fail("pickers", ui.errors()[0].to_string());
+            icons.begin_frame();
+            glyphs.begin_frame();
+            list.begin({width, height, float(factor)}, icons.white());
+            list.rect({0, 0, float(width), float(height)}, theme.color(ColorRole::Surface));
+            paint(ui, list, icons, glyphs, scratch);
+            if (list.dropped()) return fail("draw list", std::to_string(list.dropped()) + " shapes were dropped");
+            if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
+            if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
+            list.resolve_pages([&](int index) { return glyphs.view(index); });
+            const std::string name =
+                std::string("toolui_pickers_") + (theme.dark ? "dark_" : "light_") + std::to_string(factor) + "x.png";
             if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }
     }

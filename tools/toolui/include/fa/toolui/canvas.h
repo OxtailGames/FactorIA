@@ -48,7 +48,7 @@ struct CanvasText {
 };
 
 struct Canvas {
-    float width = 0.0f, height = 0.0f;  // the size of the node it was made for: another one asks for a build
+    float width = 0.0f, height = 0.0f;    // the size of the node it was made for: another one asks for a build
     std::vector<CanvasChecker> checkers;  // below everything
     std::vector<CanvasBox> under;         // below the texts
     std::vector<CanvasQuad> quads;        // above `under`

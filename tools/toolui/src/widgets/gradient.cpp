@@ -32,7 +32,8 @@ struct State {
     std::array<int, 2> chosen{0, 0};
     int active = kColors;
     bool editing = false, dragging = false;
-    Gradient start;                 // before the edit in course
+    bool picked = false;  // the edit in course is of the colour picker, which is open
+    Gradient start;       // before the edit in course
     std::array<Stops, 2> startTracks;
 };
 
@@ -48,8 +49,7 @@ bool same(const Color& a, const Color& b, float within) {
 bool same(const Gradient& a, const Gradient& b) {
     if (a.keys.size() != b.keys.size()) return false;
     for (std::size_t i = 0; i < a.keys.size(); ++i)
-        if (std::abs(a.keys[i].t - b.keys[i].t) > 2e-4f || !same(a.keys[i].color, b.keys[i].color, 2e-4f))
-            return false;
+        if (std::abs(a.keys[i].t - b.keys[i].t) > 2e-4f || !same(a.keys[i].color, b.keys[i].color, 2e-4f)) return false;
     return true;
 }
 
@@ -201,8 +201,7 @@ struct Editor {
         if (!same(s.made, s.start)) out.changed = out.cancelled = true;
         s.made = s.start;
         s.tracks = s.startTracks;
-        for (std::size_t k = 0; k < 2; ++k)
-            s.chosen[k] = std::clamp(s.chosen[k], 0, int(s.tracks[k].size()) - 1);
+        for (std::size_t k = 0; k < 2; ++k) s.chosen[k] = std::clamp(s.chosen[k], 0, int(s.tracks[k].size()) - 1);
         ui.edit_cancel(id);
     }
     // A step of its own (a key, a button).
@@ -313,9 +312,9 @@ void track_pad(Editor& e, std::string_view key, int track) {
     }
 
     const Stops& drawn = s.tracks[std::size_t(track)];
-    NodeDesc pad = widget::pad_desc(track == kColors ? Text("toolui.gradient.colorStops"_k)
-                                                     : Text("toolui.gradient.alphaStops"_k),
-                                    ui.theme().size(Size::Box) + 4.0f);
+    NodeDesc pad =
+        widget::pad_desc(track == kColors ? Text("toolui.gradient.colorStops"_k) : Text("toolui.gradient.alphaStops"_k),
+                         ui.theme().size(Size::Box) + 4.0f);
     pad.kind = "gradientStops";
     pad.value = Json{{"count", drawn.size()},
                      {"chosen", chosen + 1},
@@ -439,8 +438,7 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
         add.name = "toolui.gradient.add"_k;
         add.enabled = !full;
         if (full) add.reason = Text("toolui.gradient.full"_k, Json{{"count", kMaxCurveKeys}});
-        if (button(ui, "add", add).clicked)
-            e.add(s.active, free_place(s.tracks[track], s.chosen[track]));
+        if (button(ui, "add", add).clicked) e.add(s.active, free_place(s.tracks[track], s.chosen[track]));
         ButtonProps remove;
         remove.name = "toolui.gradient.remove"_k;
         remove.enabled = s.tracks[track].size() > 1;
@@ -500,6 +498,7 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
             color.layout.minWidth = 0.0f;
             const ColorFieldResult picked = color_field(ui, "color", color);
             if (picked.changed && !picked.cancelled) {
+                s.picked = true;
                 const std::array<Stops, 2> was = s.tracks;
                 Color& to = s.tracks[kColors][std::size_t(s.chosen[kColors])].value;
                 to = picked.value.with_alpha(to.a);
@@ -507,8 +506,11 @@ GradientEditorResult gradient_editor(Ui& ui, std::string_view key, const Gradien
             }
             if (picked.cancelled) e.cancel();
             if (picked.committed) e.commit();
-            // Closed with nothing new left of it (chosen and chosen back).
-            if (!picked.open && !s.dragging && !moved.changed && s.editing) e.commit();
+            // Closed with nothing new left of it (a colour chosen and chosen back): the edit ends all the same.
+            if (s.picked && !picked.open) {
+                e.commit();
+                s.picked = false;
+            }
         } else {
             NumberFieldProps alpha;
             alpha.name = "toolui.gradient.opacity"_k;

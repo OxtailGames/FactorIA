@@ -281,8 +281,7 @@ struct Ramp {
     Stage stage;
 
     Ramp()
-        : value{{{0.0f, Color{1.0f, 0.0f, 0.0f, 1.0f}}, {1.0f, Color{0.0f, 0.0f, 1.0f, 0.0f}}}},
-          stage([this](Ui& ui) {
+        : value{{{0.0f, Color{1.0f, 0.0f, 0.0f, 1.0f}}, {1.0f, Color{0.0f, 0.0f, 1.0f, 0.0f}}}}, stage([this](Ui& ui) {
               GradientEditorProps p;
               p.name = literal_text("Fire");
               p.value = value;
@@ -366,7 +365,9 @@ TEST_CASE("toolui: a drag of a stop is one edit, Escape puts it back, and alpha 
 
 TEST_CASE("toolui: a gradient never holds more keys than the engine takes and keeps its hard edges") {
     Ramp r;
-    r.value = Gradient{{{0.0f, Color::white()}, {0.5f, Color::white()}, {0.5f, Color{0.0f, 0.0f, 0.0f, 1.0f}},
+    r.value = Gradient{{{0.0f, Color::white()},
+                        {0.5f, Color::white()},
+                        {0.5f, Color{0.0f, 0.0f, 0.0f, 1.0f}},
                         {1.0f, Color{0.0f, 0.0f, 0.0f, 1.0f}}}};
     const Gradient edged = r.value;
     r.stage.frame();
@@ -377,4 +378,55 @@ TEST_CASE("toolui: a gradient never holds more keys than the engine takes and ke
     CHECK(r.value.keys.size() == std::size_t(kMaxCurveKeys));
     CHECK_FALSE(r.stage.at("ramp/actions/add").enabled);
     CHECK(Gradient::parse(r.value.to_json(), "g").ok());
+}
+
+TEST_CASE("toolui: the colour of a stop and a drag of its position are each one edit of the gradient") {
+    Ramp r;
+    const Gradient first = r.value;
+    edits(r.stage.ui);
+    r.stage.click_on("ramp/stop/color");
+    r.stage.frame();
+    r.stage.focus("ramp/stop/color-picker/square");
+    r.press(UiKey::Left);
+    r.press(UiKey::Left);
+    r.press(UiKey::Escape);
+    CHECK(r.value == first);
+    CHECK(edits(r.stage.ui).find("cancel") != std::string::npos);
+
+    r.stage.click_on("ramp/stop/color");
+    r.stage.frame();
+    r.stage.focus("ramp/stop/color-picker/square");
+    r.press(UiKey::Left);
+    r.press(UiKey::Down);
+    r.stage.ui.feed(InputEvent::move(799.0f, 599.0f));
+    r.stage.ui.feed(InputEvent::down(799.0f, 599.0f));
+    r.stage.frame();
+    r.stage.ui.feed(InputEvent::up(799.0f, 599.0f));
+    r.stage.frame();
+    r.stage.frame();
+    CHECK_FALSE(r.value == first);
+    std::string told = edits(r.stage.ui);
+    CHECK(told.find("begin") == 0);
+    CHECK(told.find("begin", 1) == std::string::npos);
+    CHECK(told.find("commit") != std::string::npos);
+
+    const Rect field = r.stage.at("ramp/stop/position").rect;
+    const float y = field.y + field.h * 0.5f;
+    r.stage.ui.feed(InputEvent::move(field.x + 20.0f, y));
+    r.stage.ui.feed(InputEvent::down(field.x + 20.0f, y));
+    r.stage.frame();
+    r.stage.ui.feed(InputEvent::move(field.x + 60.0f, y));
+    r.stage.frame();
+    r.stage.ui.invalidate();
+    r.stage.frame();  // a build with the pointer still: the drag goes on
+    r.stage.ui.feed(InputEvent::move(field.x + 90.0f, y));
+    r.stage.frame();
+    r.stage.ui.feed(InputEvent::up(field.x + 90.0f, y));
+    r.stage.frame();
+    REQUIRE(r.value.keys.size() == 3);  // the colour stop left the alpha one at 0
+    CHECK(r.value.keys[1].t > 0.0f);
+    told = edits(r.stage.ui);
+    CHECK(told.find("begin") == 0);
+    CHECK(told.find("begin", 1) == std::string::npos);
+    CHECK_MESSAGE(r.stage.ui.errors().empty(), r.stage.first_error());
 }

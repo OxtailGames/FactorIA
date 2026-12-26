@@ -35,9 +35,9 @@ enum class PropType : std::uint8_t {
     // The items of a menu: a list of "-" (a line) or {"id", "label", "shortcut", "icon", "enabled", "reason", "checked",
     // "tooltip", "items"}.
     MenuItems,
-    Numbers,  // a list of 2 to 4 numbers or null (a mixed one), each within min and max
-    Tabs,     // Options of tabs: id, name, icon, tooltip, closable, unsaved
-    Color,    // "#RGB", "#RGBA", "#RRGGBB" or "#RRGGBBAA"
+    Numbers,   // a list of 2 to 4 numbers or null (a mixed one), each within min and max
+    Tabs,      // Options of tabs: id, name, icon, tooltip, closable, unsaved
+    Color,     // "#RGB", "#RGBA", "#RRGGBB" or "#RRGGBBAA"
     Gradient,  // as fa::Gradient reads it: [[t, colour], ...]
     Series,    // of a plot: a list of {"name", "values": [numbers]}
 };

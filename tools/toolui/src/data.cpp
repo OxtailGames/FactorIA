@@ -19,7 +19,7 @@ namespace fa::toolui {
 
 namespace {
 
-constexpr double kMaxSize = 100000.0;  // logical units
+constexpr double kMaxSize = 100000.0;           // logical units
 constexpr std::size_t kMaxDataSamples = 20000;  // of a series of a plot
 constexpr std::size_t kMaxLanguages = 32;
 
@@ -674,9 +674,9 @@ struct Builder {
 }  // namespace
 
 std::string_view prop_type_name(PropType type) {
-    constexpr std::array<std::string_view, 18> kNames{"bool",   "number",   "integer",  "string",    "text",    "enum",
-                                                      "space",  "choices",  "options",  "rows",      "icon",    "shortcut",
-                                                      "menuItems", "numbers", "tabs", "color",     "gradient", "series"};
+    constexpr std::array<std::string_view, 18> kNames{
+        "bool", "number", "integer",  "string",    "text",    "enum", "space", "choices",  "options",
+        "rows", "icon",   "shortcut", "menuItems", "numbers", "tabs", "color", "gradient", "series"};
     return kNames[std::size_t(type)];
 }
 

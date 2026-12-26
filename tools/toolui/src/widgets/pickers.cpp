@@ -114,8 +114,10 @@ struct Picker {
     void choose(const Color& color, bool withAlpha) {
         if (withAlpha && props.alpha) s.alpha = unit(color.a);
         HdrColor split{{unit(color.r), unit(color.g), unit(color.b), 1.0f}, s.stops};
-        if (props.hdr && std::max({color.r, color.g, color.b}) > 1.0f) split = split_hdr(color, props.linearLight);
-        else if (props.hdr && withAlpha) split.stops = 0.0f;
+        if (props.hdr && std::max({color.r, color.g, color.b}) > 1.0f)
+            split = split_hdr(color, props.linearLight);
+        else if (props.hdr && withAlpha)
+            split.stops = 0.0f;
         s.stops = split.stops;
         set_base(split.base);
     }
@@ -141,7 +143,8 @@ void square(Picker& p, std::string_view key) {
         const std::array<Vec2, 4> all{Vec2{0.0f, 0.0f}, Vec2{w, 0.0f}, Vec2{w, h}, Vec2{0.0f, h}};
         c.quads.push_back({all, {white, hue, hue, white}});
         c.quads.push_back({all, {clear, clear, black, black}});
-        widget::knob(c, ui.theme(), {p.s.hsv.s * w, (1.0f - p.s.hsv.v) * h}, 0.5f * ui.theme().size(Size::Grip) * ui.scale() + 3.0f * ui.scale(), p.base().with_alpha(1.0f));
+        widget::knob(c, ui.theme(), {p.s.hsv.s * w, (1.0f - p.s.hsv.v) * h},
+                     0.5f * ui.theme().size(Size::Grip) * ui.scale() + 3.0f * ui.scale(), p.base().with_alpha(1.0f));
     });
     ui.leaf(key, pad);
 }
@@ -262,8 +265,7 @@ void swatch_rows(Picker& p, std::string_view key, const Text& title, const std::
         ui.row("row" + std::to_string(first / kInRow), line);
         for (std::size_t i = first; i < std::min(count, first + kInRow); ++i) {
             const Color color = palette ? (*palette)[i].color : (*plain)[i];
-            if (swatch(p, "c" + std::to_string(i), color, palette ? (*palette)[i].name : Text()))
-                p.choose(color, true);
+            if (swatch(p, "c" + std::to_string(i), color, palette ? (*palette)[i].name : Text())) p.choose(color, true);
         }
         ui.close();
     }
@@ -352,9 +354,8 @@ void picker_content(Picker& p) {
 
     square(p, "square");
     float hue = s.hsv.h;
-    if (ramp(p, "hue", "toolui.color.hue"_k, hue, 7, false, what_of(0.0f),
-             Json(std::lround(double(s.hsv.h) * 360.0)), 1.0f / 360.0f,
-             [](float t) { return hsv_to_rgb({t >= 1.0f ? 0.0f : t, 1.0f, 1.0f}); }))
+    if (ramp(p, "hue", "toolui.color.hue"_k, hue, 7, false, what_of(0.0f), Json(std::lround(double(s.hsv.h) * 360.0)),
+             1.0f / 360.0f, [](float t) { return hsv_to_rgb({t >= 1.0f ? 0.0f : t, 1.0f, 1.0f}); }))
         p.set_hsv({std::min(hue, 0.99999f), s.hsv.s, s.hsv.v});
 
     ChoiceProps modes;
@@ -449,9 +450,10 @@ void picker_content(Picker& p) {
     words.font = FontStep::Small;
     words.wrap = true;
     words.tabular = true;
-    ui.text("srgb",
-            Text("toolui.color.srgb"_k, Json{{"r", byte_of(stored.r)}, {"g", byte_of(stored.g)}, {"b", byte_of(stored.b)}}),
-            words);
+    ui.text(
+        "srgb",
+        Text("toolui.color.srgb"_k, Json{{"r", byte_of(stored.r)}, {"g", byte_of(stored.g)}, {"b", byte_of(stored.b)}}),
+        words);
     ui.text("linear",
             Text("toolui.color.linear"_k, Json{{"r", three(double(to_linear(stored.r)))},
                                                {"g", three(double(to_linear(stored.g)))},
@@ -835,12 +837,11 @@ void declare_gradient_editor(DataNode& node) {
 }  // namespace
 
 void register_pickers_kinds(KindTable& table) {
-    table.add(widget::widget_kind(
-        "colorField", Role::ComboBox, false,
-        {{"value", PropType::Color, 0, 0, "", "\"#FFFFFF\"", "The colour, in hex."},
-         {"alpha", PropType::Bool, 0, 0, "", "true", "false: it has no transparency."},
-         {"hdr", PropType::Bool, 0, 0, "", "false", "Brighter than white, in stops."}},
-        "A colour, with a picker that opens under it.", declare_color_field));
+    table.add(widget::widget_kind("colorField", Role::ComboBox, false,
+                                  {{"value", PropType::Color, 0, 0, "", "\"#FFFFFF\"", "The colour, in hex."},
+                                   {"alpha", PropType::Bool, 0, 0, "", "true", "false: it has no transparency."},
+                                   {"hdr", PropType::Bool, 0, 0, "", "false", "Brighter than white, in stops."}},
+                                  "A colour, with a picker that opens under it.", declare_color_field));
     table.add(widget::widget_kind(
         "gradientEditor", Role::Group, false,
         {{"value", PropType::Gradient, 0, 0, "", "black to white", "The keys, [[t, colour], ...], t from 0 to 1."}},
