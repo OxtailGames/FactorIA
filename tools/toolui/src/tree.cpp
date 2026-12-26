@@ -88,6 +88,7 @@ Ui::Entry& Ui::touch(std::string_view id) {
 }
 
 void Ui::begin(const DrawSize& frame, const Theme& theme) {
+    drag_begin();  // while the last build's nodes are still there
     ++build_;
     building_ = true;
     theme_ = theme;
@@ -128,11 +129,13 @@ void Ui::end() {
                   "Call close() once for every open().");
         stack_.resize(1);
     }
+    drag_picture();
     lay_out();
     building_ = false;
 
     for (std::size_t i = 0; i < count_; ++i) entries_[i]->lastRect = nodes_[i].rect;
     end_input();  // where the keyboard and the pointer are now that everything has a place
+    drag_end();
     for (std::size_t i = 0; i < count_; ++i) {
         Node& n = nodes_[i];
         if (n.decor.tip && n.textLayout && n.textLayout->elided()) n.input.hover = true;
@@ -584,6 +587,7 @@ Vec2 text_origin(const Node& node, const Theme& theme, float scale) {
 
 Rect scroll_track(const Node& node, const Theme& theme, float scale, bool vertical) {
     const ScrollAxis axis = node.layout.scroll;
+    if (node.layout.ownScroll) return {};
     if (axis != ScrollAxis::Both && axis != (vertical ? ScrollAxis::Y : ScrollAxis::X)) return {};
     const float length = vertical ? node.rect.h : node.rect.w;
     const float content = vertical ? node.contentSize.y : node.contentSize.x;

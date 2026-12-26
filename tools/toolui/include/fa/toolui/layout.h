@@ -41,6 +41,9 @@ struct Layout {
     Justify justify = Justify::Start;
     bool wrap = false;  // items that do not fit go to another line
     ScrollAxis scroll = ScrollAxis::None;
+    // A scroll area that only code moves (a list that declares the rows on screen): it has no bar, the wheel goes past
+    // it to what holds it.
+    bool ownScroll = false;
 
     Layout& padding(Space step) {
         paddingX = paddingY = step;

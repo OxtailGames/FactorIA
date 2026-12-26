@@ -177,16 +177,73 @@ struct Painter {
                     list.rounded_rect(node.rect, radii(Radius::Small),
                                       color(own.pressed ? ColorRole::Pressed : ColorRole::Hover));
                 break;
+            case Skin::Row: row(node, own); break;
+            case Skin::Guides: guides(node); break;
+            case Skin::Thumb: {
+                const float inset = pixels(kScrollInset);
+                const Rect thumb{node.rect.x + inset, node.rect.y + inset, std::max(1.0f, node.rect.w - 2.0f * inset),
+                                 std::max(1.0f, node.rect.h - 2.0f * inset)};
+                list.rounded_rect(thumb, Radii(std::min(thumb.w, thumb.h) * 0.5f), color(ColorRole::LineStrong));
+                break;
+            }
+            case Skin::DropMark: list.rect(node.rect, color(ColorRole::Focus)); break;
+            case Skin::DropFrame:
+                list.border(node.rect, radii(Radius::Small), color(ColorRole::Focus), pixels(theme.focusWidth));
+                break;
+            case Skin::Picture:
+                list.rounded_rect(node.rect, radii(Radius::Medium), color(ColorRole::Raised));
+                list.border(node.rect, radii(Radius::Medium), color(ColorRole::LineStrong), line());
+                break;
             case Skin::Plain:
             case Skin::Link:
             case Skin::Ghost: break;
         }
     }
 
+    // A row or a tile of a list. Amber while it is selected; the cursor of the list that has the keyboard is outlined.
+    void row(const Node& node, const Node& own) {
+        const Radii r = radii(Radius::Small);
+        if (own.selected)
+            list.rounded_rect(node.rect, r, color(own.enabled ? ColorRole::Selected : ColorRole::Pressed));
+        else if (own.enabled && own.hot)
+            list.rounded_rect(node.rect, r, color(ColorRole::Hover));
+        if (node.decor.cursor)
+            list.border(node.rect, r, color(own.selected ? ColorRole::OnSelected : ColorRole::Focus),
+                        pixels(theme.focusWidth));
+    }
+
+    // One line down the middle of each level of the rect.
+    void guides(const Node& node) {
+        const float step = pixels(theme.space(Space::X16));
+        if (step < 1.0f) return;
+        for (float x = node.rect.x; x + step * 0.5f <= node.rect.x + node.rect.w + 0.5f; x += step)
+            list.rect({std::floor(x + (step - line()) * 0.5f), node.rect.y, line(), node.rect.h},
+                      color(ColorRole::Line));
+    }
+
+    // The selected row a part is in: what is drawn on amber takes its ink.
+    bool on_selected_row(const Node& node) const {
+        for (const Node* n = &node;; n = &nodes[n->parent]) {
+            if (n->decor.skin == Skin::Field) return false;
+            if (n->decor.skin == Skin::Row) return n->selected && n->enabled;
+            if (n->parent == kNoNode) return false;
+        }
+    }
+
+    void picture(const Node& node) {
+        const Decor& decor = node.decor;
+        Vec2 size = decor.pictureSize.x > 0.0f && decor.pictureSize.y > 0.0f ? decor.pictureSize
+                                                                             : Vec2{node.rect.w, node.rect.h};
+        const float fit = std::min(node.rect.w / size.x, node.rect.h / size.y);
+        const Rect in = centred(node.rect, std::floor(size.x * fit), std::floor(size.y * fit));
+        list.image(decor.picture, in, decor.uv0, decor.uv1, Color::white(), decor.nearest);
+    }
+
     // ---- What is in it ----------------------------------------------------------------------------------------------
 
     ColorRole ink(const Node& node, const Node& own) const {
         if (!own.enabled || !node.enabled) return ColorRole::TextOff;
+        if (on_selected_row(node)) return ColorRole::OnSelected;
         switch (own.decor.skin) {
             case Skin::Primary: return ColorRole::OnPlay;
             case Skin::Danger: return ColorRole::Danger;
@@ -281,6 +338,7 @@ struct Painter {
         const Node& own = owner(n);
         list.push_clip(n.clip);
         shape(n, own);
+        if (n.decor.picture != 0 && n.rect.w > 0.0f && n.rect.h > 0.0f) picture(n);
         if (n.decor.icon) {
             const float size = pixels(theme.iconSize);
             icons.draw(list, *n.decor.icon, centred(n.rect, size, size), int(size), color(ink(n, own)));

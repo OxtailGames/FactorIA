@@ -402,6 +402,7 @@ void Ui::release(bool cancelled) {
         Response& r = io.pending[io.capture];
         (cancelled ? r.dragCancelled : r.dragEnded) = true;
     }
+    drag_released(cancelled);
     io.captured = io.dragging = io.panning = io.captureForeign = false;
     io.capture.clear();
     io.panArea.clear();
@@ -497,6 +498,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         io.captured = true;
         io.capture.clear();
         io.button = event.button;
+        io.pressModifiers = event.modifiers;
         io.pressAt = io.lastAt = p;
         io.dragging = io.panning = io.captureForeign = io.doublePress = false;
         io.touch = event.touch;
@@ -554,7 +556,9 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         if (io.captureContext) {
             for (NodeIndex c = target; c != kNoNode; c = nodes_[c].overlay ? kNoNode : nodes_[c].parent) {
                 if (!nodes_[c].input.context) continue;
-                io.pending[std::string(nodes_[c].id)].context = true;
+                Response& asked = io.pending[std::string(nodes_[c].id)];
+                asked.context = true;
+                asked.modifiers = event.modifiers;
                 note(nodes_[c], "context");
                 break;
             }
@@ -562,6 +566,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
                    io.now - io.lastClickTime <= io.settings.doubleClickSeconds &&
                    distance(p, io.lastClickAt) <= io.settings.clickSlop * scale) {
             io.pending[id].doubleClicked = true;
+            io.pending[id].modifiers = event.modifiers;
             io.doublePress = true;
             note(n, "doubleClick");
         }
@@ -591,9 +596,21 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         }
         const Node* n = io.capture.empty() ? nullptr : find(io.capture);
         if (!io.dragging && !io.panning && distance(p, io.pressAt) > io.settings.dragThreshold * scale) {
+            if (n && n->enabled && n->input.dragUp && !n->input.drag && io.button == PointerButton::Primary &&
+                !io.captureContext) {
+                // The drag is the list's, not the row's: the press on the row presses nothing any more.
+                for (NodeIndex i = n->parent; i != kNoNode; i = nodes_[i].overlay ? kNoNode : nodes_[i].parent) {
+                    if (!nodes_[i].input.drag) continue;
+                    n = &nodes_[i];
+                    io.capture = n->id;
+                    pressed_ = io.capture;
+                    break;
+                }
+            }
             if (n && n->input.drag && n->enabled && io.button == PointerButton::Primary && !io.captureContext) {
                 io.dragging = true;
                 io.pending[io.capture].dragStarted = true;
+                io.pending[io.capture].modifiers = io.pressModifiers;
                 io.lastAt = io.pressAt;
             } else if (io.touch && !io.panArea.empty()) {
                 io.panning = true;  // the finger moves the view: it presses nothing any more
@@ -644,6 +661,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         } else if (!io.panning && n && n->enabled && !io.captureContext && id == io.capture) {
             if (io.button == PointerButton::Primary && n->input.click) {
                 ++io.pending[io.capture].clicks;
+                io.pending[io.capture].modifiers = io.pressModifiers;
                 note(*n, "press");
             } else if (io.button == PointerButton::Middle && n->input.click) {
                 io.pending[io.capture].middle = true;
@@ -752,14 +770,22 @@ void Ui::wheel_event(const InputEvent& event, InputResult& out) {
     for (NodeIndex i = hit; i != kNoNode; i = nodes_[i].parent) {
         const Node& n = nodes_[i];
         if (n.input.wheel && n.enabled) {
-            Response& r = io.pending[std::string(n.id)];
-            r.wheel = r.wheel + by;
-            r.preciseWheel = event.precise;
-            io.again = true;
-            out.used = true;
-            return;
+            const ScrollAxis axes = n.input.wheelAxes;
+            // Of what is left: a scroll area further in may have used one of the two ways.
+            const Vec2 taken{
+                (axes == ScrollAxis::X || axes == ScrollAxis::Both) && rest.x != 0.0f ? rest.x / step : 0.0f,
+                (axes == ScrollAxis::Y || axes == ScrollAxis::Both) && rest.y != 0.0f ? rest.y / step : 0.0f};
+            if (taken.x != 0.0f || taken.y != 0.0f) {
+                Response& r = io.pending[std::string(n.id)];
+                r.wheel = r.wheel + taken;
+                r.preciseWheel = event.precise;
+                io.again = true;
+                out.used = true;
+                if (taken.x != 0.0f) rest.x = 0.0f;
+                if (taken.y != 0.0f) rest.y = 0.0f;
+            }
         }
-        if (n.layout.scroll != ScrollAxis::None && scroll_by(i, rest)) out.used = true;
+        if (n.layout.scroll != ScrollAxis::None && !n.layout.ownScroll && scroll_by(i, rest)) out.used = true;
         if (n.overlay || (rest.x == 0.0f && rest.y == 0.0f)) break;
     }
 }

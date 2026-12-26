@@ -14,6 +14,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/toolui/layout.h"
 
 namespace fa::toolui {
 
@@ -201,19 +202,21 @@ enum class FocusGroup : std::uint8_t { None, Horizontal, Vertical, Both };
 // What a node does with the pointer and the keyboard. A node with none of these lets the pointer through to what it is
 // inside of.
 struct Interaction {
-    bool click = false;          // hot, pressed, clicked, double clicked; Enter and Space press it
-    bool drag = false;           // a press that moves past the threshold drags
-    bool focus = false;          // the keyboard can be on it, in the order of the tree
-    bool text = false;           // takes typed text and the input method (and the focus)
-    bool passUndo = false;       // of a text node with nothing to undo: Mod+Z goes on to the shortcuts and the host
-    bool passRedo = false;       // the same for Shift+Mod+Z (and Ctrl+Y outside macOS)
-    bool arrows = false;         // takes the arrows, Home, End and the page keys itself (a slider)
-    bool tabs = false;           // takes Tab itself (an editor of several lines)
-    bool set = false;            // takes a value from the registry
-    bool context = false;        // has a context menu: the right button, Shift+F10, the menu key
-    bool foreign = false;        // another owner's rectangle: what happens inside it is the host's
-    bool hover = false;          // hot under the pointer (a tooltip) without doing anything
-    bool wheel = false;          // takes the wheel itself (a canvas that zooms)
+    bool click = false;     // hot, pressed, clicked, double clicked; Enter and Space press it
+    bool drag = false;      // a press that moves past the threshold drags
+    bool focus = false;     // the keyboard can be on it, in the order of the tree
+    bool text = false;      // takes typed text and the input method (and the focus)
+    bool passUndo = false;  // of a text node with nothing to undo: Mod+Z goes on to the shortcuts and the host
+    bool passRedo = false;  // the same for Shift+Mod+Z (and Ctrl+Y outside macOS)
+    bool arrows = false;    // takes the arrows, Home, End and the page keys itself (a slider)
+    bool tabs = false;      // takes Tab itself (an editor of several lines)
+    bool set = false;       // takes a value from the registry
+    bool context = false;   // has a context menu: the right button, Shift+F10, the menu key
+    bool foreign = false;   // another owner's rectangle: what happens inside it is the host's
+    bool hover = false;     // hot under the pointer (a tooltip) without doing anything
+    bool wheel = false;     // takes the wheel itself (a canvas that zooms)
+    // The axes of the wheel it takes then: the other goes on to what holds it.
+    ScrollAxis wheelAxes = ScrollAxis::Both;
     bool motion = false;         // needs a build on every move of the pointer over it
     bool passThrough = false;    // the pointer goes through it and all it holds (a tooltip)
     bool live = false;           // its picture changes every frame (a running game view)
@@ -222,7 +225,10 @@ struct Interaction {
     Dismiss dismiss = Dismiss::None;
     FocusGroup group = FocusGroup::None;
     bool groupAtSelected = false;  // Tab enters the group at its selected node, not where it was last
-    Shortcut shortcut;             // presses the node from the keyboard
+    // A drag that starts here is the nearest ancestor's with `drag` (a row of a list: the list's, which stays declared
+    // when the row scrolls out).
+    bool dragUp = false;
+    Shortcut shortcut;  // presses the node from the keyboard
 };
 
 // One key or piece of text that reached a node, in the order it arrived.
@@ -241,9 +247,10 @@ struct Response {
     bool focusGained = false, focusLost = false;
     int clicks = 0;  // times it was pressed: pointer, Enter, Space, its shortcut
     bool doubleClicked = false;
-    bool context = false;    // its context menu was asked for
-    bool middle = false;     // the middle button (closing a tab)
-    bool dismissed = false;  // Escape or a press outside: stop declaring it
+    bool context = false;        // its context menu was asked for
+    std::uint8_t modifiers = 0;  // mods:: bits held at the press of the last click, context menu or start of a drag
+    bool middle = false;         // the middle button (closing a tab)
+    bool dismissed = false;      // Escape or a press outside: stop declaring it
     bool dragStarted = false, dragging = false, dragEnded = false, dragCancelled = false;
     Vec2 dragTotal;  // logical units from where the press began
     Vec2 dragDelta;  // logical units since the last build

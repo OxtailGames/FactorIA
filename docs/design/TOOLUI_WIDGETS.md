@@ -13,7 +13,8 @@ to one never edits another:
 | `basic` | label, heading, separator, button, checkbox, switch, radio group, segmented control |
 | `fields` | text field of one line |
 | `layout` | form row, section, scroll area, splitter |
-| `lists`, `menus`, `tabs`, `feedback` | none yet |
+| `lists` | list, tree, table, grid of pictures ("Views of many rows", "Drag and drop") |
+| `menus`, `tabs`, `feedback` | none yet |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
 
@@ -165,6 +166,79 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
   the limits), a double click puts `size` back, and `set` takes a number. Like a scroll area it takes what is left unless
   given a height.
 
+## Views of many rows
+
+`fa/toolui/widgets/lists.h`: `list`, `tree`, `table` and `grid` (of pictures, such as files). None copies its rows: it
+shows a **model** and asks only for the rows it declares, those on screen and one to each side. A tree from data
+can declare a `list` of texts; `tree`, `table` and `grid` need a model and are declared from code.
+
+- **Models.** `ListModel` gives the count, the key and the text of a row and the row of a key; `VectorModel` is one over
+  a vector (call `changed()` after changing it). `TableModel` adds the text of a cell and the order of two rows by a
+  column. `TreeModel` gives the children and the parent of a key. Keys are not empty and no two rows share one.
+- **Rows** are of one height, or of their own (`mixed_heights()`, then every height is read once for each
+  `revision()`). The rows seen stay where they are when the model changes above them. A row is a whole number of pixels
+  tall at any scale.
+- **Selection is by key** (`Selection`, kept by the caller or by the view): it stays when the model is filtered, sorted
+  or read again. A click selects one; Cmd/Ctrl adds or removes one; Shift takes the range from the anchor; a click on
+  the empty space clears it. `multiple = false` keeps to one.
+- **The keyboard**: Up, Down, the page keys, Home and End move (with Shift they select the range), Space adds or removes
+  the row, Mod+A selects all, typing goes to the next row whose text starts with what was typed (the case of A to Z does
+  not count), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,
+  Delete (on a Mac also Backspace) asks the host to remove the selected rows. The view changes no model: `activated`,
+  `renamed`, `remove` and `context` say what was asked.
+- **A rename** starts from the row's text each time. Enter, leaving the field or scrolling the row out of sight
+  confirms; Escape, or the row leaving the model, gives it up and its edit ends in `cancel`. Rows added, removed or
+  reordered meanwhile keep the renamed one in view.
+- **Inside a row** `content` declares what it holds instead of its icon and text, and `tail` small buttons at its right
+  end.
+- **A callback may change the model** while the rows are declared (`content`, `tail`, a table's `cell`, a thumbnail): a
+  button of a row may erase it. The change must give the model another `count()` or `revision()` (a tree: another
+  `revision()`). The view declares no more rows in that build and asks for one more; a rename in another row stays open.
+  After three such builds in a row (a model that changes at every one) it asks for no more, declares the rows there are
+  and says so in `Ui::errors()`, so that a window at rest never spins.
+- **Cost** follows what is on screen: a still view asks for no frame, and a build declares and asks the same of 1,000
+  rows as of 1,000,000. What walks the model is done when it changes (the line of each row of mixed heights, the open
+  nodes of a tree, a sort) or on an action (typing to find a row, a range or select all, fitting a column).
+
+A **tree** keeps what is open by key (`OpenKeys`; `flipped()` and `restore()` save it). Left closes a node or goes to
+its parent, Right opens it or goes to its first child. `filter` shows the nodes whose text holds it (the case of A to Z
+does not count) and their parents, opened. `ui.reveal(id, key)` opens the parents of a node and scrolls to it. A loop in
+the model is shown once, and depth is cut at 256.
+
+A **table** has columns with a key, a name, a width and a minimum. Their order, widths, hidden ones and sort are a
+`TableState`. A click on a header sorts by it (again: the other way; a third time: the model's order); rows that compare
+the same keep the order of their keys. A header is dragged to move its column and its edge to resize it; a double click
+on the edge fits the width to what is on screen. From the keyboard, on a header: Enter sorts, Mod+Left and Right move,
+Shift+Left and Right resize, Shift+Enter fits; its context menu is `headerContext`, and `set_column_hidden` hides or
+shows one. The first `frozen` columns do not scroll sideways. A cell holds its text or what `cell` declares. With
+`cells` the selection is a rectangle of cells (`column`, `anchorColumn`), else rows. Mod+C copies the selected rows or
+cells with tabs between cells and a line each; more than 16 MiB copies nothing. More than 4,194,304 rows are not sorted.
+
+A **grid** wraps tiles of side `tile` (16 to 512). Left and Right move by one tile, Up and Down by a row. A
+`ThumbnailSource` is asked for the picture of each tile declared and told (`dropped`) when one is no longer seen; with
+none, or while it has none, the tile shows its icon. A grid that stops being declared does not call `dropped`.
+
+In tests and for tools, the registry finds a row or a cell that is not declared by its id
+(`<view>/view/rows/<key>`): `registry_scroll_to` asks the view to show it, and after a build it can be pressed. `set`
+on the view takes a key or a list of keys, selects them and shows the first. `registry_scroll_to` fails for a key that
+no row has, naming it (with the nearest one, among 1,000 rows or fewer), and for a node that a tree's filter hides.
+
+A view takes the wheel only along the way it can scroll: the other way goes to what holds it.
+
+## Drag and drop
+
+What is dragged is `DragData` (`fa/toolui/drag.h`): a kind, JSON data, and a label and icon shown beside the pointer. A
+view's `drag` gives it for the selected rows; its `accept` answers, for what is over a place, yes or no and why (the
+reason is shown with the picture). A place is a row and `Before`, `Into` or `After` (`dropBetween`, `dropInto`), or the
+view itself. What is let go arrives in `dropped`; the view moves nothing. Near an edge the view scrolls, a closed node
+of a tree held over for 0.6 s opens, and Escape gives the drag up.
+
+Outside these views: `ui.start_drag(node, data)` starts one and `ui.drop_target(node)` with `ui.drop_verdict(...)`
+takes it. Files from the system arrive the same way, with kind `files` and a list of paths, from `ui.drop_files(paths,
+x, y)`. To and from a panel drawn with ImGui, `panel_payload` and `drag_from_payload` translate the kinds `entity`,
+`asset`, `imageLayer` and `vectorItem`; the host passes them on (`ui.drag_external`, `ui.drop_external`,
+`ui.cancel_drag`). Those payloads hold one thing: of several dragged entities only the first reaches an ImGui panel.
+
 ## Painting
 
 `fa/toolui/paint.h` draws a whole `Ui` into a `DrawList`: a widget only says its shape (`Decor`: a `Skin` and a colour
@@ -185,7 +259,7 @@ painter.upload(list.frame());
 The accent colour means chosen or on, and nothing else. The ring of the keyboard shows only when the keyboard put the
 focus there. `ui.set_preview(id, preview::kHot)` shows a node hovered, pressed or focused with no event, which is how
 `fa_toolui_gallery` draws every widget in every state (`toolui_widgets_<dark|light>_<1x|2x>.png`, ctest
-`toolui_gallery`).
+`toolui_gallery`). The views of many rows have their own page (`toolui_views_<dark|light>_<1x|2x>.png`).
 
 ## Properties of each kind
 
@@ -319,3 +393,14 @@ Two panes (the first child, the others) with a handle that resizes them.
 | `min` | number | `80` | The smallest first pane. |
 | `minOther` | number | `80` | The smallest second pane. |
 | `max` | number | none | The largest first pane. |
+
+### `list`
+
+A list of rows of text, called by its "name".
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `items` | choices | none | The rows: ids, or {"id", "name", "icon"}. |
+| `value` | string | none | The id of the selected row. |
+| `multiple` | bool | `false` | Shift and Cmd/Ctrl select more than one. |
+| `placeholder` | text | none | Shown while there are no rows. |
