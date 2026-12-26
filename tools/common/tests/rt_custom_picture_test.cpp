@@ -246,6 +246,17 @@ TEST_CASE("real sokol-shdc: rt custom materials: a surface() checker seen in a m
     }
     CHECK(warnings.with("at a ray hit").empty());
 
+    // An edit of the snippet remakes the pass: the two colours swapped, in the mirror as on screen.
+    std::string swapped = kChecker;
+    swapped.replace(swapped.find("first.rgb : second.rgb"), 22, "second.rgb : first.rgb");
+    write_all(p.file("shaders/checker.surface.glsl"), swapped);
+    engine.renderer()->reload_asset("shaders/checker.surface.glsl");
+    set_floor(engine, "materials/checker.material.json");
+    run(engine, "render.ray_tracing", {{"enabled", false}});
+    const Image editedDirect = direct_view();
+    run(engine, "render.ray_tracing", {{"enabled", true}, {"reflections", true}, {"maxCustomMaterials", 8}});
+    CHECK(compare(shot(engine), editedDirect).agreement > 0.9f);
+
     // A surface() that cannot run at a hit: its constants there, one warning with the author's file and line.
     run(engine, "render.ray_tracing", {{"maxCustomMaterials", 0}});
     set_floor(engine, "materials/screen.material.json");
