@@ -105,10 +105,22 @@ inline DockShown check_invariants(const DockLayout& layout, const PanelRegistry&
     const bool roomy = m.width >= px(330.0f, m.scale) && m.height >= px(200.0f, m.scale);
     Tabs seen;
     check_shown(shown, registry, m, seen, roomy);
+    // The other windows: none is empty, no two have the same number, and their panels are shown in them alone.
+    std::set<std::uint32_t> ids{0};
+    CHECK(layout.windows().front().id == 0);
+    for (std::size_t w = 1; w < layout.windows().size(); ++w) {
+        const DockWindow& other = layout.windows()[w];
+        CHECK(ids.insert(other.id).second);
+        CHECK((other.root.kind != DockNode::Kind::Group || !other.root.tabs.empty()));
+        const DockShown there = solve_dock(layout, registry, m, other.id);
+        check_shown(there, registry, m, seen, roomy);
+    }
     Tabs known;
     for (const PanelTab* tab : layout.tabs())
         if (registry.find(tab->panel)) known.insert({tab->panel, tab->file});
-    if (!layout.maximized()) CHECK(seen == known);
+    bool alone = false;
+    for (const DockWindow& window : layout.windows()) alone = alone || layout.maximized(window.id).has_value();
+    if (!alone) CHECK(seen == known);
     int centres = 0;
     const auto count = [&](auto&& self, const DockNode& n) -> void {
         if (n.kind == DockNode::Kind::Group) {
@@ -119,7 +131,7 @@ inline DockShown check_invariants(const DockLayout& layout, const PanelRegistry&
         }
         for (const DockNode& child : n.children) self(self, child);
     };
-    count(count, layout.root());
+    for (const DockWindow& window : layout.windows()) count(count, window.root);
     CHECK(centres == 1);
     return shown;
 }

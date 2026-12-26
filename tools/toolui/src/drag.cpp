@@ -151,6 +151,7 @@ void Ui::drag_end() {
         const bool lost = !drag.external && !drag.dropped && !(io_->captured && io_->capture == drag.source);
         if (drag.delivering || lost) {
             const bool delivered = drag.delivering;
+            if (drag.external) forget_pointer();
             std::vector<std::string> targets = std::move(drag.targets);
             drag = {};
             drag.targets = std::move(targets);
@@ -219,6 +220,12 @@ void Ui::drag_external(DragData data, float x, float y) {
     io_->again = true;
 }
 
+// A drag of another window never gave this one the pointer: what was under it is no longer hovered.
+void Ui::forget_pointer() {
+    io_->pointerKnown = false;
+    move_hot({});
+}
+
 void Ui::drop_external() {
     DragState& drag = io_->drag;
     if (!drag.active || !drag.external) return;
@@ -228,6 +235,7 @@ void Ui::drop_external() {
 
 void Ui::cancel_drag() {
     if (!io_->drag.active) return;
+    if (io_->drag.external) forget_pointer();
     io_->drag.active = false;
     io_->again = true;
 }

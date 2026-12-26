@@ -16,11 +16,11 @@ namespace fa::toolui {
 
 namespace {
 
-constexpr float kStep = 8.0f;       // what an arrow moves a splitter by, logical units
-constexpr float kDotSize = 6.0f;    // the mark of unsaved work
-constexpr float kDockEdge = 16.0f;  // from the edge of the dock: a drop there takes the whole side
-constexpr float kSideZone = 0.25f;  // of a group's width or height: a drop there splits it
-constexpr std::string_view kDrag = "dockTab";
+constexpr float kStep = 8.0f;                  // what an arrow moves a splitter by, logical units
+constexpr float kDotSize = 6.0f;               // the mark of unsaved work
+constexpr float kDockEdge = 16.0f;             // from the edge of the dock: a drop there takes the whole side
+constexpr float kSideZone = 0.25f;             // of a group's width or height: a drop there splits it
+constexpr std::string_view kDrag = "dockTab";  // fa/toolui/tool_windows.h: kDockDrag
 
 // The ids of a panel's tab, made when the layout changes and not in every build.
 struct TabIds {
@@ -42,6 +42,7 @@ struct DockState {
     DockShown shown;          // its tabs point into `seen`
     DockMetrics metrics;
     std::uint64_t layoutSerial = 0, panelsSerial = 0;
+    std::uint32_t window = 0;
     std::vector<std::pair<std::uint32_t, float>> startSizes;  // of every node, when a splitter was taken
     bool menuHad = false;                                     // the keyboard was in the panel whose menu is open
     std::vector<Held> tabs;                                   // of every group shown, in the order of the screen
@@ -59,6 +60,9 @@ std::string body_key(std::string_view panel, std::string_view file) {
     if (file.empty()) return std::string(panel);
     return std::string(panel.substr(0, kMaxPanelIdBytes - 9)) + "@" + sha1_hex(file).substr(0, 8);
 }
+
+// A panel of this window is alone over it.
+bool alone_here(const DockLayout& layout, std::uint32_t window) { return layout.maximized(window).has_value(); }
 
 // The panel `step` places from this one in its group, round both ends; only the ones the registry knows.
 std::optional<PanelTab> neighbour(const DockLayout& layout, const PanelRegistry& panels, std::string_view panel,
@@ -126,15 +130,17 @@ void sizes_of(const DockNode& node, std::vector<std::pair<std::uint32_t, float>>
 
 // Solves the tree again only when something it was solved from is another.
 void solve(DockState& state, const DockLayout& layout, const PanelRegistry& panels, const DockMetrics& m,
-           const std::string& tabScope, const std::string& panelScope, DockResult& out) {
+           const std::string& tabScope, const std::string& panelScope, std::uint32_t window, DockResult& out) {
     const DockMetrics& old = state.metrics;
-    if (state.layoutSerial == layout.serial() && state.panelsSerial == panels.serial() && old.width == m.width &&
-        old.height == m.height && old.scale == m.scale && old.handle == m.handle && old.strip == m.strip)
+    if (state.layoutSerial == layout.serial() && state.panelsSerial == panels.serial() && state.window == window &&
+        old.width == m.width && old.height == m.height && old.scale == m.scale && old.handle == m.handle &&
+        old.strip == m.strip)
         return;
     state.layoutSerial = layout.serial();
     state.panelsSerial = panels.serial();
+    state.window = window;
     state.metrics = m;
-    DockShown shown = solve_dock(layout, panels, m);
+    DockShown shown = solve_dock(layout, panels, m, window);
     ++out.solves;
     std::vector<DockShown*> groups;
     groups_of(shown, groups);
@@ -311,14 +317,18 @@ struct Declare {
             body.kind = "dockPanel";
             body.role = Role::Panel;
             body.name = literal_text(title_of(ui, props, *front, copy));
-            body.value = Json{{"panel", copy.panel}, {"maximized", layout.maximized().has_value()}};
+            body.value = Json{{"panel", copy.panel}, {"maximized", alone_here(layout, props.window)}};
             if (!copy.file.empty()) body.value["file"] = copy.file;
             sized(body, shown.rect.width, height);
             if (front->scrolls) {
                 body.layout.scroll = ScrollAxis::Y;
                 body.layout.paddingX = body.layout.paddingY = Space::X8;
             }
-            if (front->keepsState) state.bodies.push_back(ids.body);
+            if (front->keepsState) {
+                // Shown by another window since this one had it: what is remembered here is old.
+                if (layout.shown_in(copy.panel, copy.file, props.window)) ui.forget_within(ids.body);
+                state.bodies.push_back(ids.body);
+            }
             ui.open_rooted(panelScope, ids.key, body);
             if (props.body) props.body(copy);
             ui.close();
@@ -483,8 +493,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         }
     };
     const auto toggle = [&](const std::string& panel, const std::string& file) {
-        if (layout.maximized())
-            layout.restore();
+        if (alone_here(layout, props.window))
+            layout.restore(props.window);
         else
             layout.maximize(panel, file);
         ui.invalidate();
@@ -549,8 +559,8 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
                 data.label = title_of(ui, props, *def, open);
                 data.icon = def->icon;
                 ui.start_drag(ids.tab, std::move(data));
-                if (layout.maximized()) {  // the places it can go to are those of the whole layout
-                    layout.restore();
+                if (alone_here(layout, props.window)) {  // the places it can go to are those of the whole window
+                    layout.restore(props.window);
                     ui.invalidate();
                 }
             }
@@ -602,7 +612,7 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     metrics.scale = std::max(ui.scale(), 0.01f);
     metrics.handle = px(ui.theme().size(Size::Grip), metrics.scale);
     metrics.strip = px(ui.theme().size(Size::Control) + ui.theme().space(Space::X4), metrics.scale);
-    solve(state, layout, panels, metrics, tabScope, panelScope, out);
+    solve(state, layout, panels, metrics, tabScope, panelScope, props.window, out);
     const DockShown& shown = state.shown;
     std::vector<const DockShown*> splits;
     splits_of(shown, splits);
@@ -662,7 +672,7 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         }
     }
     if (!sizes.empty()) layout.set_sizes(sizes);
-    solve(state, layout, panels, metrics, tabScope, panelScope, out);
+    solve(state, layout, panels, metrics, tabScope, panelScope, props.window, out);
 
     // ---- The tree -------------------------------------------------------------------------------------------------
     NodeDesc root;
@@ -703,11 +713,21 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
     const Held* dragged = nullptr;
     for (const Held& held : state.tabs)
         if (state.ids[held.at].key == state.dragging) dragged = &held;
-    if (drag && drag->kind == kDrag && !state.dragging.empty()) {
-        if (!dragged) {
+    // The panel being dragged: a tab of this window, or one of another window of the layout, which the host hands over
+    // (Ui::drag_external).
+    std::optional<PanelTab> moving;
+    if (drag && drag->kind == kDrag && state.dragging.empty() && drag->data.is_object()) {
+        const std::string panel = drag->data.value("panel", std::string());
+        const std::string file = drag->data.value("file", std::string());
+        if (on && layout.contains(panel, file)) moving = PanelTab{panel, file, {}, 0};
+    } else if (dragged) {
+        moving = state.seen[dragged->at];
+    }
+    if (drag && drag->kind == kDrag && (!state.dragging.empty() || moving)) {
+        if (!moving) {
             ui.cancel_drag();  // closed or hidden under the pointer
         } else {
-            const PanelTab& what = state.seen[dragged->at];
+            const PanelTab& what = *moving;
             const std::string shadeId = id + "/~shade";
             Overlay where;
             where.rect = rect;
@@ -721,13 +741,14 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
             const DropHover hover = ui.drop_target(shadeId);
             if (hover.data) {
                 const int x = int(std::floor(hover.pointer.x - rect.x)), y = int(std::floor(hover.pointer.y - rect.y));
-                const auto target = target_at(shown, state, ui, rect, metrics, x, y);
+                auto target = target_at(shown, state, ui, rect, metrics, x, y);
+                if (target) target->window = props.window;
                 DockLayout trial = layout;
                 const bool fits = target && trial.move(panels, what.panel, what.file, *target);
                 ui.drop_verdict(fits ? drop_accept() : drop_refuse());
                 if (fits) {
                     // Where it would stand, as a thin frame.
-                    const DockShown after = solve_dock(trial, panels, metrics);
+                    const DockShown after = solve_dock(trial, panels, metrics, props.window);
                     const DockNode* node = trial.group_of(what.panel, what.file);
                     if (const DockShown* place = node ? shown_of(after, node->id) : nullptr) {
                         Overlay at;
@@ -743,7 +764,7 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
                         ui.leaf("hint", hint);
                     }
                     if (hover.dropped && layout.move(panels, what.panel, what.file, *target)) {
-                        focusTab = state.ids[dragged->at].key;
+                        focusTab = body_key(what.panel, what.file);
                         ui.invalidate();
                     }
                 }
@@ -765,7 +786,20 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
         menu.target = state.ids[menuTab->at].tab;
         menu.name = "toolui.dock.panel"_k;
         menu.items.push_back(menu_entry(
-            ui, "maximize", layout.maximized() ? Text("toolui.dock.restore"_k) : Text("toolui.dock.maximize"_k), true));
+            ui, "maximize",
+            alone_here(layout, props.window) ? Text("toolui.dock.restore"_k) : Text("toolui.dock.maximize"_k), true));
+        if (props.window != 0) menu.items.push_back(menu_entry(ui, "join", "toolui.dock.join"_k, moves));
+        if (props.canFloat) {
+            menus::Item item = menu_entry(ui, "float", "toolui.dock.float"_k, moves);
+            // A panel already alone in a window of its own is only moved: that takes no window more.
+            const DockWindow* mine = props.window != 0 ? layout.window(props.window) : nullptr;
+            const bool alone = mine && mine->root.kind == DockNode::Kind::Group && mine->root.tabs.size() == 1;
+            if (moves && !alone && layout.windows().size() >= kMaxDockWindows) {
+                item.enabled = false;
+                item.reason = ui.strings().resolve(Text("toolui.dock.noMoreWindows"_k, Json{{"max", kMaxDockWindows}}));
+            }
+            menu.items.push_back(std::move(item));
+        }
         menu.items.push_back(menu_entry(ui, "left", "toolui.dock.moveLeft"_k, moves));
         menu.items.push_back(menu_entry(ui, "right", "toolui.dock.moveRight"_k, moves));
         menu.items.push_back(menu_entry(ui, "top", "toolui.dock.moveUp"_k, moves));
@@ -782,10 +816,12 @@ DockResult dock(Ui& ui, std::string_view key, DockLayout& layout, const PanelReg
                 if (layout.move(panels, what.panel, what.file, to)) focusTab = state.ids[held.at].key;
             };
             if (result.chosen == "maximize") toggle(what.panel, what.file);
-            if (result.chosen == "left") move({0, DockZone::Left});
-            if (result.chosen == "right") move({0, DockZone::Right});
-            if (result.chosen == "top") move({0, DockZone::Top});
-            if (result.chosen == "bottom") move({0, DockZone::Bottom});
+            if (result.chosen == "left") move({0, DockZone::Left, -1, props.window});
+            if (result.chosen == "right") move({0, DockZone::Right, -1, props.window});
+            if (result.chosen == "top") move({0, DockZone::Top, -1, props.window});
+            if (result.chosen == "bottom") move({0, DockZone::Bottom, -1, props.window});
+            if (result.chosen == "float") out.floatAsked = PanelTab{what.panel, what.file, {}, 0};
+            if (result.chosen == "join") layout.join(panels, what.panel, what.file);
             if (result.chosen == "splitRight") move({held.group, DockZone::Right});
             if (result.chosen == "splitDown") move({held.group, DockZone::Bottom});
             if (result.chosen == "close") close(held, state.menuHad);
@@ -848,7 +884,7 @@ Json dock_registry(const DockLayout& layout, const PanelRegistry& panels, const 
                     tab->panel, tab->file);
             if (!tab->file.empty()) one["file"] = tab->file;
             actions.push_back("activate");
-            const auto& alone = layout.maximized();
+            const auto alone = layout.maximized(layout.window_of(tab->panel, tab->file));
             actions.push_back(alone && alone->is(tab->panel, tab->file) ? "restore" : "maximize");
             if (!def.permanent) actions.push_back("close");
         }
@@ -888,8 +924,14 @@ Result<void> dock_press(DockLayout& layout, const PanelRegistry& panels, std::st
     if (action != "close" && action != "activate" && action != "maximize" && action != "restore")
         return Error{"a panel has no action '" + std::string(action) + "'",
                      "The actions are open, close, activate, maximize and restore."};
-    if (action == "restore") {
-        layout.restore();
+    if (action == "restore") {  // the window of the panel; every window when it is not open
+        if (layout.contains(panel, file)) {
+            layout.restore(layout.window_of(panel, file));
+        } else {
+            std::vector<std::uint32_t> windows;
+            for (const DockWindow& window : layout.windows()) windows.push_back(window.id);
+            for (const std::uint32_t window : windows) layout.restore(window);
+        }
         return {};
     }
     if (!layout.contains(panel, file)) return Error{"the panel '" + name + "' is not open", "Use \"open\" first."};

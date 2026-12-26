@@ -102,6 +102,8 @@ public:
     // Radians, 0 to the right, growing clockwise on screen (y is down). A sweep of 2 pi or more is the whole circle.
     void arc(Vec2 center, float radius, float from, float to, Color color, float width = 1.0f);
     void circle(Vec2 center, float radius, Color color);  // filled
+    // Four corners in order around, each with its colour, blended across. Its edges are not smoothed.
+    void shade(const std::array<Vec2, 4>& corners, const std::array<Color, 4>& colors);
     // A convex outline in either order.
     void fill_convex(std::span<const Vec2> points, Color color);
     // A simple outline that may be concave, in either order. One that crosses itself is drawn as far as it can be.

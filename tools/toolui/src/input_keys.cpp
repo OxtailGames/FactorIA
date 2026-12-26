@@ -133,6 +133,12 @@ InputEvent InputEvent::leave(double time) {
     return e;
 }
 
+InputEvent InputEvent::cancel(double time) {
+    InputEvent e = leave(time);
+    e.type = EventType::PointerCancel;
+    return e;
+}
+
 InputEvent InputEvent::wheel(float x, float y, float dx, float dy, bool precise, double time, std::uint8_t modifiers) {
     InputEvent e = move(x, y, time);
     e.type = EventType::Wheel;

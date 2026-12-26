@@ -494,6 +494,24 @@ PresentResult Presenter::present(int interval, bool modalLoop) {
     return PresentResult::Shown;
 }
 
+void Presenter::wait_for_vblank() {
+    if (!impl_ || !impl_->swap) return;
+    IDXGIOutput* output = nullptr;
+    if (SUCCEEDED(impl_->swap->GetContainingOutput(&output)) && output) {
+        const HRESULT hr = output->WaitForVBlank();
+        output->Release();
+        if (SUCCEEDED(hr)) return;
+    }
+    // dwmapi.dll is loaded here and not linked: nothing else of the program needs it.
+    using Flush = HRESULT(WINAPI*)();
+    static const Flush flush = [] {
+        const HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        const FARPROC found = dwm ? GetProcAddress(dwm, "DwmFlush") : nullptr;
+        return reinterpret_cast<Flush>(reinterpret_cast<void*>(found));
+    }();
+    if (!flush || FAILED(flush())) Sleep(8);
+}
+
 int Presenter::kind() const { return impl_ ? impl_->kind : 0; }
 
 int Presenter::set_kind(int want) {

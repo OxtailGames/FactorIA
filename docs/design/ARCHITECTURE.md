@@ -119,7 +119,7 @@ external/          vendored third-party code (do not edit)
 
 The tools' own interface is described in [TOOLUI.md](TOOLUI.md) (panels), [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md),
 [TOOLUI_OVERLAYS.md](TOOLUI_OVERLAYS.md) (menus, lists and dialogs), [TOOLUI_DOCK.md](TOOLUI_DOCK.md) (docked panels),
-[TOOLUI_TEXT.md](TOOLUI_TEXT.md) (the text editor) and [TOOLUI_DRAWING.md](TOOLUI_DRAWING.md) (drawing, theme and icons).
+[TOOLUI_TEXT.md](TOOLUI_TEXT.md) (the text editor), [TOOLUI_PICKERS.md](TOOLUI_PICKERS.md) (colours, gradients, plots) and [TOOLUI_DRAWING.md](TOOLUI_DRAWING.md) (drawing, theme and icons).
 
 Module dependency order (a module may only include modules above it):
 

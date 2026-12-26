@@ -459,6 +459,14 @@ void Ui::keep_within(std::string_view id) {
             entry.keep = true;
 }
 
+void Ui::forget_within(std::string_view id) {
+    std::erase_if(retained_, [&](const auto& held) {
+        const std::string_view other = held.first;
+        return held.second.declared != build_ && other.substr(0, id.size()) == id &&
+               (other.size() == id.size() || other[id.size()] == '/');
+    });
+}
+
 void Ui::error(std::string_view key, std::string message, std::string hint, std::string pointer) {
     if (!building_ || stack_.empty() || stack_.back().node == kNoNode || nodesFull_) return;
     ++stack_.back().children;

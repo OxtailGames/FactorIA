@@ -295,6 +295,7 @@ public:
     const Theme& theme() const { return theme_; }  // of the build
     // Pixels per logical unit: of the window, and in a build, inside a placed node, times its zoom.
     float scale() const { return stack_.empty() ? scale_ : scale_ * nodes_[stack_.back().node].zoom; }
+    const DrawSize& frame_size() const { return frame_; }  // of the build, pixels
     std::uint64_t builds() const { return build_; }
     bool building() const { return building_; }
 
@@ -342,6 +343,9 @@ public:
     // keep() of `id` and of every id under it that has something remembered now: for what leaves the screen and comes
     // back as it was.
     void keep_within(std::string_view id);
+    // What `id` and every id under it remember is dropped, as if they had never been declared, kept or not; nothing
+    // declared in this build is touched. For what has a newer copy somewhere else.
+    void forget_within(std::string_view id);
     bool has_state(std::string_view id) const { return retained_.find(id) != retained_.end(); }
     void set_forget_after(int after) { forgetAfter_ = after < 1 ? 1 : after; }
     std::size_t retained() const { return retained_.size(); }
@@ -370,6 +374,9 @@ public:
     // ---- Input (input.cpp) ----------------------------------------------------------------------------------------------
     // Routes one event on the nodes of the last build. Not between begin() and end().
     InputResult feed(const InputEvent& event);
+    // A key pressed in another window of the same program (tool_windows.h): only the shortcuts that belong to no panel,
+    // and nothing while a modal is up here. True: one was pressed.
+    bool press_shortcut(const InputEvent& event);
     void set_input_settings(const InputSettings& settings);
     const InputSettings& input_settings() const;
     // What happened to a node since the last build (read it while declaring the window), and how it is now.
@@ -469,7 +476,9 @@ public:
     void edit_begin(std::string_view id, const Json& before);
     void edit_change(std::string_view id, const Json& value);
     void edit_commit(std::string_view id, const Json& value);
-    void edit_cancel(std::string_view id);
+    void edit_cancel(std::string_view id);  // carries the value before the edit, for the host to put back
+    // The host itself took another value in the middle of the edit: it carries `now`, so nothing goes back over it.
+    void edit_cancel(std::string_view id, const Json& now);
     void edit_set(std::string_view id, const Json& before, const Json& value);  // one step: begin and commit
     bool editing(std::string_view id) const;
     // Enter in a field: the event "submit" of a node from data (it is no step of an edit).
@@ -534,6 +543,7 @@ private:
     void place_error(std::string_view key, const std::string& message);
     void lay_out();  // layout.cpp
     // drag.cpp: around a build and at the end of a press.
+    void forget_pointer();
     void drag_begin();
     void drag_picture();
     void drag_end();

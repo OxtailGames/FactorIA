@@ -112,19 +112,21 @@ struct DockNode {
 // One window of the operating system with its own tree. The first is the main one and holds the centre; the others are
 // kept for the hosts that open them.
 struct DockWindow {
-    std::string monitor;
-    int x = 0, y = 0, width = 0, height = 0;  // the window on the desktop
-    float scale = 1.0f;
+    std::string monitor;                      // the name of the screen it was on
+    int x = 0, y = 0, width = 0, height = 0;  // the window on the desktop, desktop units (ToolWindow's)
+    float scale = 1.0f;                       // desktop units per logical unit there
     DockNode root;
+    std::uint32_t id = 0;  // of this session, not saved; the main one's is 0
 };
 
 enum class DockZone : std::uint8_t { Into, Left, Right, Top, Bottom };
 
-// Where a tab is moved to: a group (by id), or with group 0 the edge of the whole dock.
+// Where a tab is moved to: a group (by id), or with group 0 the edge of the whole dock of a window.
 struct DockTarget {
     std::uint32_t group = 0;
     DockZone zone = DockZone::Into;
-    int index = -1;  // Into: before which tab; -1: at the end
+    int index = -1;            // Into: before which tab; -1: at the end
+    std::uint32_t window = 0;  // whose edge, with group 0
 };
 
 enum class DockClose : std::uint8_t { Closed, NotOpen, Refused, Permanent };
@@ -139,6 +141,9 @@ public:
 
     const std::vector<DockWindow>& windows() const { return windows_; }
     const DockNode& root() const { return windows_.front().root; }
+    const DockWindow* window(std::uint32_t id) const;  // null when there is none
+    // The window a panel is in; the main one's id when it is not open.
+    std::uint32_t window_of(std::string_view panel, std::string_view file = {}) const;
     // Takes windows that came from a file: repairs them (one centre, limits, no panel twice, no empty group, ids) and
     // puts in the permanent panels that are missing. Nothing that is a good panel is lost.
     void adopt(std::vector<DockWindow> windows, const PanelRegistry& panels);
@@ -161,6 +166,20 @@ public:
     // False when the move says nothing (the only tab of a group to its own side), or cannot be made (the permanent
     // panel, a group that is not there, too many groups or too deep).
     bool move(const PanelRegistry& panels, std::string_view panel, std::string_view file, const DockTarget& to);
+    // ---- Other windows: a window other than the main one goes when its last panel leaves it ----------------------------
+    // Puts an open panel in a window of its own, where `placement` says (its monitor, rectangle and scale). A panel that
+    // is alone in another window keeps that window, which is placed there. Returns the id of the window; 0 when it
+    // cannot be (not open, the permanent panel, kMaxDockWindows).
+    std::uint32_t float_panel(const PanelRegistry& panels, std::string_view panel, std::string_view file,
+                              const DockWindow& placement);
+    // Brings a panel of another window back to the main one, in its place.
+    bool join(const PanelRegistry& panels, std::string_view panel, std::string_view file = {});
+    // Where a window stands now. False when nothing is different.
+    bool place_window(std::uint32_t id, const DockWindow& placement);
+    // The person closed a window: its panels close. Returns the ones that refuse (unsaved work), which stay in it.
+    std::vector<PanelTab> close_window(const PanelRegistry& panels, std::uint32_t id);
+    // The panels whose canClose says there is work that would be lost, in every window.
+    std::vector<PanelTab> unsaved(const PanelRegistry& panels) const;
     // Sets the length that nodes ask for along their parent's direction (logical units, by node id).
     bool set_sizes(const std::vector<std::pair<std::uint32_t, float>>& sizes);
     // Another layout in place of this one (reset, a named layout): panels that go are closed with their side effects,
@@ -168,10 +187,14 @@ public:
     void replace(const PanelRegistry& panels, DockLayout next);
     void reset(const PanelRegistry& panels) { replace(panels, standard(panels)); }
 
-    // One panel alone over the whole dock and back. Not saved.
+    // One panel alone over its window and back: each window has its own. Not saved.
     bool maximize(std::string_view panel, std::string_view file = {});
-    void restore();
-    const std::optional<PanelTab>& maximized() const { return maximized_; }
+    void restore(std::uint32_t window = 0);
+    std::optional<PanelTab> maximized(std::uint32_t window = 0) const;
+
+    // Told by the dock of each window as it shows a panel that remembers things. True when the last one to show it was
+    // another window: what this one remembers of it is then old. Not saved.
+    bool shown_in(std::string_view panel, std::string_view file, std::uint32_t window);
 
     // Another number after every change that a file would keep, so a store sees that there is something to write.
     std::uint64_t revision() const { return revision_; }
@@ -189,8 +212,17 @@ private:
     void place(const PanelRegistry& panels, PanelTab tab, DockPlace where);
     void tidy();  // empty groups go, a split of one becomes it, splits of one direction are one
 
+    void number_windows();
+    void not_maximized(std::string_view panel, std::string_view file);  // it is leaving its place
+
     std::vector<DockWindow> windows_;
-    std::optional<PanelTab> maximized_;
+    std::uint32_t nextWindow_ = 1;
+    std::vector<PanelTab> maximized_;  // at most one of each window
+    struct Shown {
+        std::string panel, file;
+        std::uint32_t window = 0;
+    };
+    std::vector<Shown> shownIn_;  // shown_in()
     std::uint32_t nextId_ = 1;
     std::uint64_t stamp_ = 0;
     std::uint64_t revision_ = 1;
@@ -231,9 +263,10 @@ struct DockMetrics {
     int strip = 24;  // height of a row of tabs, pixels
 };
 
-// Where the main window's groups stand. Panels the registry does not have are not there. Where the minimum sizes do not
+// Where the groups of a window stand (0: the main one). Panels the registry does not have are not there. Where the minimum sizes do not
 // fit, side groups become tabs of another (the layout does not change, so a larger window shows them apart again).
-DockShown solve_dock(const DockLayout& layout, const PanelRegistry& panels, const DockMetrics& metrics);
+DockShown solve_dock(const DockLayout& layout, const PanelRegistry& panels, const DockMetrics& metrics,
+                     std::uint32_t window = 0);
 
 // The new lengths (pixels) of the two children around the handle after child `before`, when it is moved `delta` pixels
 // from where `shown` has it: both stay at their minimum at least, and the part with the centre at its comfortable

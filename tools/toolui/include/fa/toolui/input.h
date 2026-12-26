@@ -170,6 +170,7 @@ struct InputEvent {
     static InputEvent up(float x, float y, double time = 0.0, PointerButton button = PointerButton::Primary,
                          std::uint8_t modifiers = 0);
     static InputEvent leave(double time = 0.0);
+    static InputEvent cancel(double time = 0.0);  // EventType::PointerCancel
     static InputEvent wheel(float x, float y, float dx, float dy, bool precise = false, double time = 0.0,
                             std::uint8_t modifiers = 0);
     // `magnification` as the platform gives it for one step: 0.05 is five percent more. It goes to what takes the wheel.
@@ -265,6 +266,7 @@ struct Response {
     bool middle = false;         // the middle button (closing a tab)
     std::uint8_t held = 0;       // of a drag: mods:: bits held at its last movement
     bool dismissed = false;      // Escape or a press outside: stop declaring it
+    bool escaped = false;        // of a dismissed one: it was Escape (what it did may be given up)
     bool dragStarted = false, dragging = false, dragEnded = false, dragCancelled = false;
     Vec2 dragTotal;  // logical units from where the press began
     Vec2 dragDelta;  // logical units since the last build

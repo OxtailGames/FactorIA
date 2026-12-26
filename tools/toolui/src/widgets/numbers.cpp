@@ -388,7 +388,8 @@ NumberFieldResult number_field(Ui& ui, std::string_view key, const NumberFieldPr
     box.returnTo = id;
     NodeDesc root = number_root("numberField", Role::TextField, props, ui.theme().size(Size::Field));
     const NumberStep step = number_box(ui, key, box, std::move(root), out);
-    report(ui, id, step, number_json(step.before, step.beforeMixed), number_json(step.value, step.mixed));
+    if (props.reportsEdits)
+        report(ui, id, step, number_json(step.before, step.beforeMixed), number_json(step.value, step.mixed));
     note_step(out, step);
     out.value = step.value;
     out.typing = step.typing;

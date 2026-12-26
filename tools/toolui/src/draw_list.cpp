@@ -702,6 +702,24 @@ void DrawList::textured(std::uint32_t view, int page, Vec2 min, Vec2 max, Vec2 u
     quad_indices(s, 0, 0, 1, 2, 3);
 }
 
+void DrawList::shade(const std::array<Vec2, 4>& corners, const std::array<Color, 4>& colors) {
+    for (std::size_t k = 0; k < 4; ++k)
+        if (!in_range(corners[k]) || !finite(colors[k])) return drop();
+    float x0 = corners[0].x, x1 = x0, y0 = corners[0].y, y1 = y0;
+    for (const Vec2 p : corners) {
+        x0 = std::min(x0, p.x);
+        x1 = std::max(x1, p.x);
+        y0 = std::min(y0, p.y);
+        y1 = std::max(y1, p.y);
+    }
+    if (!overlaps_clip(x0, y0, x1, y1)) return;
+    Span s;
+    if (!reserve(white_.view, false, 4, 6, s)) return;
+    const Vec2 uv(white_.u, white_.v);
+    for (std::size_t k = 0; k < 4; ++k) put(s, k, corners[k], uv, colors[k].to_rgba8());
+    quad_indices(s, 0, 0, 1, 2, 3);
+}
+
 void DrawList::image(std::uint32_t view, const Rect& r, Vec2 uv0, Vec2 uv1, Color tint, bool nearest) {
     if (!in_range(r) || !finite(tint)) return drop();
     quad(view, r.min(), r.max(), uv0, uv1, tint.to_rgba8(), nearest);
