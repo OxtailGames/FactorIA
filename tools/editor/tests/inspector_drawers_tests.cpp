@@ -56,7 +56,11 @@ struct FakeHost : InspectorHost {
         return info;
     }
     void edit(const std::string&, const std::string&, const InspectorChange&) override {}
-    void named(const std::string& name, std::string_view nodeId, bool) override { names[name] = std::string(nodeId); }
+    std::vector<std::string> renamed;  // names given to a second node
+    void named(const std::string& name, std::string_view nodeId, bool) override {
+        if (const auto it = names.find(name); it != names.end() && it->second != nodeId) renamed.push_back(name);
+        names[name] = std::string(nodeId);
+    }
 };
 
 // One field of one component drawn alone in a window.
@@ -314,5 +318,13 @@ TEST_CASE("inspector drawers: an overridden texture is declared, and a vector pa
     if (toolui::registry_set(d.ui, wind, Json::array({5.0, 0.5}))) d.settle();
     for (std::size_t i = before; i < d.changes.size(); ++i)
         if (d.changes[i].value) CHECK((*d.changes[i].value)["wind"][0].get<double>() <= 1.0);
+    CHECK(d.no_errors());
+}
+
+TEST_CASE("inspector drawers: the text box of a JSON value has one name") {
+    Draw d("Script", "props", Json(5));  // not a map: edited as its text
+    d.settle();
+    d.node("insp:Script.props");
+    CHECK(d.host.renamed.empty());
     CHECK(d.no_errors());
 }
