@@ -770,7 +770,7 @@ std::optional<float> present_time_of_day(World& world) {
     return tod ? std::optional<float>(tod->time) : std::nullopt;
 }
 
-std::optional<TimeOfDayPreview> preview_time_of_day(World& world, double hour) {
+std::optional<TimeOfDayAtHour> preview_time_of_day(World& world, double hour) {
     const TimeOfDay* tod = active_time_of_day(world);
     if (!tod) return std::nullopt;
 
@@ -815,7 +815,7 @@ std::optional<TimeOfDayPreview> preview_time_of_day(World& world, double hour) {
     in.northDeg = double(tod->north);
     const bool tints = ss.skyModel == SkyModel::Physical && ss.skyTintsSun && ss.skyMaterial.empty();
 
-    TimeOfDayPreview out;
+    TimeOfDayAtHour out;
     out.values = evaluate_time_of_day(in, cycle.get(), base, tints);
     out.sun = sunLight ? tod->sun : kNullEntity;
     out.moon = moonLight ? tod->moon : kNullEntity;
