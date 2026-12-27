@@ -106,8 +106,8 @@ cell past them) and leaves the rest to the next. A mesh with `receiveGI` off rea
 - **Sky.** With `skyOcclusion` the pixel adds the present sky to the baked light, so changing the sky or the hour uploads nothing.
 - **Reflections.** The volume holds no sharp directions: a rough surface's reflection of the sky and the probes is darkened where the
   volume sees less light than the open air. Smooth surfaces keep their reflection.
-- **Fog.** The volumetric fog takes its ambient light from the volume's finest brick at four points of each ray, without the directional
-  detail.
+- **Fog.** The volumetric fog takes its ambient light from the finest volume at four points of each ray, from the same bricks a
+  surface reads there, without the directional detail.
 - 3D particles take no probe light, of a volume or of a group.
 - A view reads at most 8 volumes, the nearest to the camera.
 

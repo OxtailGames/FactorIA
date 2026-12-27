@@ -108,8 +108,9 @@ vec2 vol_oct(vec3 d) {
 }
 
 // The light the ProbeVolumes give the medium at p (the mean of what arrives from all sides): rgb, and in a how much of the
-// point they answer for. The same tables and blocks as the lit pixel reads (pv_read.glsl), cheaper: the finest volume there,
-// one brick of it, the probes that see the point by their depth moments.
+// point they answer for. The same tables, bricks and weights as the lit pixel reads (fa_pv_volume in pv_read.glsl: a point
+// outside every brick takes all the bricks near it, so it has no seams), without a direction: the finest volume there, the
+// probes that see the point by their depth moments.
 vec4 vol_pv(vec3 p) {
     int region = int(pvv.x + 0.5);
     int count = int(pvv.y + 0.5);
@@ -125,43 +126,72 @@ vec4 vol_pv(vec3 p) {
         int base = region + int(h2.x + 0.5);
         int rec = fa_pv_find(base, g, h1.xyz, int(h1.w + 0.5));
         if (rec == 0) { continue; }
-        int at = fa_light_texel(base + rec).x < 0.0 ? int(fa_light_texel(base + rec + 1).x) : rec;
-        vec4 brick = fa_light_texel(base + at);
-        float cell = float(1 << int(brick.x + 0.5));
-        if (!(minSpacing * cell < finest)) { continue; }
-        vec3 spot = clamp(g, brick.yzw, brick.yzw + vec3(3.0 * cell));
-        float within = 1.0 - length(g - spot) / cell;
-        if (!(within > 0.0)) { continue; }
-        vec3 local = (spot - brick.yzw) / cell;
-        vec3 i0 = clamp(floor(local), vec3(0.0), vec3(2.0));
-        vec3 f = clamp(local - i0, vec3(0.0), vec3(1.0));
-        vec3 sum = vec3(0.0);
-        float total = 0.0;
-        for (int k = 0; k < 8; ++k) {
-            vec3 d = vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1));
-            float w = (d.x > 0.5 ? f.x : 1.0 - f.x) * (d.y > 0.5 ? f.y : 1.0 - f.y) * (d.z > 0.5 ? f.z : 1.0 - f.z);
-            vec3 q = i0 + d;
-            int idx = int(q.x + 4.0 * q.y + 16.0 * q.z + 0.5);
-            int blk = int(fa_light_texel(base + at + 1 + idx / 4)[idx & 3]);
-            if (!(w > 0.0) || blk < 0) { continue; }
-            vec2 org = vec2(float(blk % 102) * 10.0, 1024.0 + float(blk / 102) * 11.0);  // gi_block_origin
-            vec3 toPoint = (g - (brick.yzw + q * cell)) * minSpacing - vol_atlas(org + vec2(9.5, 10.5)).rgb;
-            float dist = length(toPoint);
-            if (dist > 1.0e-4) {
-                vec2 mom = vol_atlas(org + vec2(1.0) + (vol_oct(toPoint / dist) * 0.5 + vec2(0.5)) * 8.0).rg;
-                float dn = min(dist / h2.y, 1.0);
-                if (dn > mom.x) {
-                    float variance = max(mom.y - mom.x * mom.x, 0.0);
-                    float cheb = variance / max(variance + (dn - mom.x) * (dn - mom.x), 1.0e-12);
-                    w *= cheb * cheb * cheb;
-                }
+        vec4 head = fa_light_texel(base + rec);
+        bool list = head.x < 0.0;
+        int bricks = list ? min(int(head.y + 0.5), 8) : 1;
+        int probes = 8 + int(h2.w);  // h2.w is 0: a bound the compiler cannot unroll
+        vec3 acc = vec3(0.0);
+        float weights = 0.0;
+        float pulls = 0.0;
+        float reach = 0.0;
+        float strongest = 0.0;
+        float spacing = 0.0;
+        for (int j = 0; j < bricks; ++j) {
+            int at = list ? int(fa_light_texel(base + rec + 1 + j / 4)[j & 3]) : rec;
+            vec4 brick = fa_light_texel(base + at);
+            float cell = float(1 << int(brick.x + 0.5));
+            vec3 spot = g;
+            float within = 1.0;
+            float pull = 1.0;
+            if (list) {
+                spot = clamp(g, brick.yzw, brick.yzw + vec3(3.0 * cell));
+                within = 1.0 - length(g - spot) / cell;
+                if (!(within > 0.0)) { continue; }
+                float away = 1.0 - within;
+                pull = within / max(away * away, 1.0e-10);
             }
-            sum += vol_atlas(org + vec2(0.5, 10.5)).rgb * w;
-            total += w;
+            reach = max(reach, within);
+            pulls += pull;
+            vec3 local = (spot - brick.yzw) / cell;
+            vec3 i0 = clamp(floor(local), vec3(0.0), vec3(2.0));
+            vec3 f = clamp(local - i0, vec3(0.0), vec3(1.0));
+            vec3 sum = vec3(0.0);
+            float total = 0.0;
+            for (int k = 0; k < probes; ++k) {
+                vec3 d = vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1));
+                float w = (d.x > 0.5 ? f.x : 1.0 - f.x) * (d.y > 0.5 ? f.y : 1.0 - f.y) * (d.z > 0.5 ? f.z : 1.0 - f.z);
+                vec3 q = i0 + d;
+                int idx = int(q.x + 4.0 * q.y + 16.0 * q.z + 0.5);
+                int blk = int(fa_light_texel(base + at + 1 + idx / 4)[idx & 3]);
+                if (!(w > 0.0) || blk < 0) { continue; }
+                vec2 org = vec2(float(blk % 102) * 10.0, 1024.0 + float(blk / 102) * 11.0);  // gi_block_origin
+                vec3 toPoint = (g - (brick.yzw + q * cell)) * minSpacing - vol_atlas(org + vec2(9.5, 10.5)).rgb;
+                float dist = length(toPoint);
+                if (dist > 1.0e-4) {
+                    vec2 mom = vol_atlas(org + vec2(1.0) + (vol_oct(toPoint / dist) * 0.5 + vec2(0.5)) * 8.0).rg;
+                    float dn = min(dist / h2.y, 1.0);
+                    if (dn > mom.x) {
+                        float variance = max(mom.y - mom.x * mom.x, 0.0);
+                        float cheb = variance / max(variance + (dn - mom.x) * (dn - mom.x), 1.0e-12);
+                        w *= cheb * cheb * cheb;
+                    }
+                }
+                sum += vol_atlas(org + vec2(0.5, 10.5)).rgb * w;
+                total += w;
+            }
+            if (!(total > 1.0e-5)) { continue; }
+            float share = pull * smoothstep(0.0, 0.02, total);
+            if (!(share > 0.0)) { continue; }
+            acc += sum * (share / total);
+            weights += share;
+            if (!list || share > strongest) {
+                strongest = share;
+                spacing = minSpacing * cell;
+            }
         }
-        if (!(total > 1.0e-5)) { continue; }
-        finest = minSpacing * cell;
-        found = vec4(max(sum / total, vec3(0.0)) * (0.282094792 * h2.z), within * smoothstep(0.0, 0.02, total));
+        if (!(weights > 0.0) || !(spacing < finest)) { continue; }
+        finest = spacing;
+        found = vec4(max(acc / weights, vec3(0.0)) * (0.282094792 * h2.z), reach * (weights / pulls));
     }
     return found;
 }

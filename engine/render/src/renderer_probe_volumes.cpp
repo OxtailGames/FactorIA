@@ -2,9 +2,11 @@
 #include "renderer_probe_volumes.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <span>
 
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
@@ -292,8 +294,9 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
                           std::vector<float>& out) const {
     if (!active_) return 0;
     const Vec3 baked{float(double(eye.x) + originX), float(double(eye.y) + originY), float(double(eye.z) + originZ)};
-    std::vector<std::pair<float, std::size_t>> picks;  // (distance, volume)
-    for (std::size_t i = 0; i < tables_.size() && i < shapes_.size() && i < reads_.size(); ++i) {
+    std::array<std::pair<float, std::size_t>, kMaxProbeVolumes> found{};  // (distance, volume): no allocation a view
+    std::size_t foundCount = 0;
+    for (std::size_t i = 0; i < tables_.size() && i < shapes_.size() && i < reads_.size() && i < found.size(); ++i) {
         if (tables_[i].empty() || !reads_[i].enabled) continue;
         const Shape& v = shapes_[i];
         float distance = 0.0f;
@@ -303,10 +306,10 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
             const float dz = std::max({v.lo.z - baked.z, baked.z - v.hi.z, 0.0f});
             distance = dx * dx + dy * dy + dz * dz;
         }
-        picks.emplace_back(distance, i);
+        found[foundCount++] = {distance, i};
     }
-    std::sort(picks.begin(), picks.end());
-    if (picks.size() > std::size_t(kPvMaxViewVolumes)) picks.resize(std::size_t(kPvMaxViewVolumes));
+    std::sort(found.begin(), found.begin() + std::ptrdiff_t(foundCount));
+    const std::span picks(found.data(), std::min(foundCount, std::size_t(kPvMaxViewVolumes)));
     // In the order of the volumes: of two bricks as fine at a point, the first volume's counts first (probe_light_at).
     std::sort(picks.begin(), picks.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
     const std::size_t headers = picks.size() * std::size_t(kPvVolumeTexels);

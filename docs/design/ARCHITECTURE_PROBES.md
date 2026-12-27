@@ -398,7 +398,7 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
   left. It shares no call with `fa_gi_grid`: its result is the grid chain's first value (see the Metal note above `fa_indirect_diffuse`).
   The `render.debug_view` view `probeVolumes` paints what it read.
 - **Fog.** `vol_pv` reads the finest volume alone at four points of the part of the ray inside the volumes' boxes, without the backface
-  weight and the bias.
+  weight and the bias; the bricks and their weights are a surface's (all those of a list leaf, so no seam between leaves).
 - **Streaming.** With a streamed world (`WorldStreamer::cell_set`, a versioned `WorldCellSet` the engine gives the renderer
   every frame, `Renderer::set_streamed_cells`), `Assets` reads the header and directory of the `.probes` file only, and
   `PvSystem::stream` reads each wanted chunk with its own `IoQueue` (`fs::read_range`, then `decode_probe_chunk` and
