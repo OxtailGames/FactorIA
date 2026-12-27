@@ -425,11 +425,16 @@ instances.
 | Backend | Technique | State |
 |---|---|---|
 | Metal | instanced double-wide, `[[clip_distance]]` | built and run |
-| Direct3D 11 | instanced double-wide, `SV_ClipDistance` | written, never run |
-| Direct3D 12 | instanced double-wide, `SV_ClipDistance` | written, never run |
+| Direct3D 11 | a draw for each half (two viewports) | run by the tests on the software device |
+| Direct3D 12 | a draw for each half (two viewports) | written, never run |
 | Vulkan | instanced double-wide, `shaderClipDistance` | written, never run |
 | OpenGL, GLES3, WebGL2 | two passes | |
 | Multiview (Vulkan) | not used: the shader compiler and the pipeline layer have no view mask | |
+
+On Direct3D the instances are not doubled: every mesh is drawn once over each half (`Renderer::Impl::eyes_by_half`). With
+`SV_ClipDistance` the software device of Direct3D 11 left out parts of the right eye's large triangles, for a cause not
+found. The culling, the uploads and the rest of the pass are still done once for both eyes; only the draw calls are not
+fewer.
 
 Drawn once per half of the wide image instead (two viewports, the same draw list): full-shader materials and meshes
 from a mesh buffer (their vertex stage is their own), the sky, the sprites, texts and particles of the world and the
@@ -494,7 +499,7 @@ Not built or not checked:
   OpenGL ES and Vulkan images and the exported manifests are compiled, checked as data and tried against the simulated
   runtime.
 - Only the head camera is drawn in the eyes: split screen and other cameras with a viewport are not.
-- One pass has run on Metal only: it is written for Direct3D 11, Direct3D 12 and Vulkan and has never run there.
+- One pass has run on Metal and on the software device of Direct3D 11 only: on Direct3D 12 and Vulkan it has never run.
 - One pass shares the main pass only: a camera with a depth prepass (ambient occlusion, reflections, TAA, motion
   vectors, GI2D), a material that reads the picture behind it or a 2D shader that reads the scene draws two passes.
 - The design size (queries, input, the layout of screen items) stays the window's.

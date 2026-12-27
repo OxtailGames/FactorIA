@@ -1655,7 +1655,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         stats.stereoSamples = gameTarget.samples;
     }
     upload_instances(ctx);
-    if (plan.eye == 0 && one_pass_frame()) upload_stereo_instances(ctx);
+    if (plan.eye == 0 && one_pass_frame() && !eyes_by_half()) upload_stereo_instances(ctx);
     scene_uniforms(ctx);
     light_plan(ctx);
     gi2d_plan(ctx);
@@ -6897,6 +6897,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
             mesh_fa_mesh_vs_params_t vu = vuScene;
             Vec3 between{};  // one pass: the position between the two eyes, for what a vertex stage asks of the camera
             if (shared) between = (stereoFrame->eyes[0].position + stereoFrame->eyes[1].position) * 0.5f;
+            const bool halves = shared && eyes_by_half();
             for (const MeshBatch& batch : batches) {
                 if (batch.mainCount == 0) continue;
                 const MeshItem& mi = items[batch.rep];
@@ -6990,7 +6991,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     // One pass for both eyes: every instance is drawn twice, the eye its parity, clipped at the middle. A shader of
                     // mode "full" has a vertex stage of its own and a draw from mesh buffers takes its instances from them: those are
                     // drawn once over each half instead.
-                    const bool perEye = shared && (mbu.active || (pd.mat && pd.mat->full));
+                    const bool perEye = shared && (halves || mbu.active || (pd.mat && pd.mat->full));
                     const bool doubled = shared && !perEye;
                     if (perEye && pd.mat && pd.mat->full && !warnedStereoPerEye) {
                         warnedStereoPerEye = true;
