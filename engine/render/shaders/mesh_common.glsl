@@ -1524,15 +1524,15 @@ float fa_rt_slope = 0.0;
 // the traced visibility is read first, the cascades are asked once afterwards, when they are needed.
 //
 // Glass (M125): the traced rays do not see the casters that let light through; their colour is in the image's right half
-// (rt_shadow_tint.hlsl) and lands in fa_rt_tint, which the caller multiplies into the light. Such a texel never takes the
-// cascades, where the glass is solid. The alpha-clip programs read none of it (Apple's pipeline compiler fails on them with
-// the extra code): while the image is tinted the renderer gives their draws no mask, so glass shades them as a solid caster.
+// (rt_shadow_tint.hlsl) and lands in fa_rt_tint, which the caller multiplies into the light. While the image holds it the
+// renderer leaves that glass out of the maps of the traced lights (shadow_pass), so the map of fa_ct_b.z holds only what
+// no ray sees of the rest. What reads no colour (a draw with no mask, a texel that does not match, the alpha-clip programs:
+// Apple's pipeline compiler fails on them with the extra code) is lit as if the glass were not there.
 vec3 fa_rt_tint = vec3(1.0);  // of the light the last fa_shadow_factor / fa_shadow_local_rt answered for
 vec3 fa_rt_unpack(float v) { return vec3(mod(v, 256.0), mod(floor(v / 256.0), 256.0), floor(v / 65536.0)) / 255.0; }
 
 float fa_shadow_factor(vec3 n, vec3 l) {
     bool rt_hit = false;
-    bool tinted = false;
     float rt_vis = 1.0;
     fa_rt_tint = vec3(1.0);
     float mode = fa_ct_b.y;  // 0 no mask, 1 the mask, 2 the mask with the glass's colour beside it
@@ -1553,10 +1553,7 @@ float fa_shadow_factor(vec3 n, vec3 l) {
 #ifndef FA_ALPHA_CLIP
                     if (mode > 1.5) {
                         float packed = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), px + ivec2(int(fa_ct_a.z), 0), 0).r;
-                        if (packed < 16777214.5) {
-                            tinted = true;
-                            fa_rt_tint = fa_rt_unpack(packed);
-                        }
+                        if (packed < 16777214.5) { fa_rt_tint = fa_rt_unpack(packed); }
                     }
 #endif
                 }
@@ -1564,7 +1561,7 @@ float fa_shadow_factor(vec3 n, vec3 l) {
         }
     }
     float sun = 1.0;
-    bool both = fa_ct_b.z > 0.5 && !tinted;  // casters the rays do not see: the darker of the two
+    bool both = fa_ct_b.z > 0.5;  // casters the rays do not see: the darker of the two
     if (!rt_hit || both) { sun = fa_shadow_sun(fa_world_pos, n, l); }  // the cascades: no traced answer, or those casters
     if (rt_hit) { return both ? min(rt_vis, sun) : rt_vis; }
     return sun;
@@ -1596,7 +1593,6 @@ float fa_rt_local_tap(ivec2 p, ivec2 size, float d, float tol, float div, float 
 float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
     bool traced = false;  // the light has a traced slot this frame (its visibility is in view 28, the maps may or may not have been drawn)
     float best = 2.0;     // the darkest visibility among the texels that show this surface (2 = none does)
-    bool tinted = false;
     fa_rt_tint = vec3(1.0);
     if (fa_ct_b.w > 0.5 && fa_pbr.z > 0.5 && fa_shadow_lcfg.x > 0.5) {
         float slot = fa_light_texel(int(fa_shadow_lcfg.x + 0.5) - 1 + li).z;
@@ -1630,13 +1626,13 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                         best = fa_rt_local_tap(px0 + ivec2(1, 1), size, d, tol, div, best);
                     }
 #ifndef FA_ALPHA_CLIP
+                    // The glass's colour, beside the texel that answered. One load at whole coordinates in a dynamic branch,
+                    // the kind rt0 above and the eight taps already are: no derivative, no sampler state and no loop of its
+                    // own, which is what the WARP of the comment above fails on.
                     if (fa_ct_b.w > 1.5 && best <= 1.0) {
                         vec4 glass = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), fa_rt_tap_px + ivec2(size.x, 0), 0);
                         float packed = slot < 1.5 ? glass.g : (slot < 2.5 ? glass.b : glass.a);
-                        if (packed < 16777214.5) {
-                            tinted = true;
-                            fa_rt_tint = fa_rt_unpack(packed);
-                        }
+                        if (packed < 16777214.5) { fa_rt_tint = fa_rt_unpack(packed); }
                     }
 #endif
                 }
@@ -1646,7 +1642,7 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
     // ONE call site of fa_shadow_local (see fa_shadow_factor): asked when the light is not traced, or when the scene has casters the rays do
     // not see (fa_ct_b.z = 1: the answer is the darker of the two); a traced light in a scene without those never reads the maps.
     float m = 1.0;
-    if (!traced || (fa_ct_b.z > 0.5 && !tinted)) { m = fa_shadow_local(li, lpos, world, n, l); }
+    if (!traced || fa_ct_b.z > 0.5) { m = fa_shadow_local(li, lpos, world, n, l); }
     if (traced && best <= 1.0) { return min(best, m); }
     return m;
 }

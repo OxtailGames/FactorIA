@@ -1076,8 +1076,8 @@ TEST_CASE("rt effect: glass gets the coloured shadow pass and an image twice as 
         CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);
         CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).withCascades == 0);  // the glass is walked, not mapped
 
-        // A cut-out receiver takes no mask while the image is tinted: its programs hold no code for the glass's colour,
-        // so the maps, where glass is solid, shade it.
+        // A cut-out receiver takes the mask under glass too: its programs read no colour, so it is lit there as if the
+        // glass were not there, and keeps the traced shadow of everything else.
         const int masked = RendererTestAccess::rt_shadow_draws(r.renderer).mask;
         MeshInput leaf;
         leaf.positions = {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0, -0.5f, 0.5f, 0};
@@ -1096,7 +1096,7 @@ TEST_CASE("rt effect: glass gets the coloured shadow pass and an image twice as 
         leafRenderer.castShadows = false;
         warm(r, w, 5);
         r.frame(w);
-        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked + 1);
 
         w.get<MeshRenderer>(pane)->solidShadow = true;
         warm(r, w, 5);
@@ -1104,7 +1104,7 @@ TEST_CASE("rt effect: glass gets the coloured shadow pass and an image twice as 
         r.frame(w);
         CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
         for (const std::string& pass : r.compute_passes()) CHECK(pass.find("rt-shadows-tint") == std::string::npos);
-        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked + 1);  // no glass walk: it takes the mask
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked + 1);
 
         w.get<MeshRenderer>(pane)->solidShadow = false;
         w.get<MeshRenderer>(pane)->castShadows = false;
@@ -1115,6 +1115,58 @@ TEST_CASE("rt effect: glass gets the coloured shadow pass and an image twice as 
         for (const std::string& pass : r.compute_passes()) CHECK(pass.find("rt-shadows-tint") == std::string::npos);
         CHECK(r.errors().empty());
     }
+}
+
+TEST_CASE("rt effect: the traced glass leaves the maps of the camera that has the coloured image, and no other's") {
+    // The instances each shadow pass draws, pass by pass.
+    const auto casters = [](Rig& r) {
+        std::vector<int> out;
+        bool in = false;
+        for (const std::string& line : r.lines()) {
+            if (line.find("begin_pass 'shadow") != std::string::npos) {
+                in = true;
+                out.push_back(0);
+            } else if (line.find("end_pass") != std::string::npos) {
+                in = false;
+            } else if (in && line.find(": draw ") != std::string::npos) {
+                out.back() += std::atoi(line.c_str() + line.rfind(' ') + 1);
+            }
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    Rig r;
+    r.rays(render::RtShadows::Hard);
+    World w;
+    make_scene(w, true);
+    Entity second = make(w, "second", {0, 3, 12});
+    auto& c2 = w.add<Camera>(second);
+    c2.projection = Projection::Perspective;
+    c2.renderTarget = "second-view";
+    c2.renderTargetSize = {64, 48};
+    Entity pane = make(w, "pane", {0, 1, 2});
+    auto& mr = w.add<MeshRenderer>(pane);
+    mr.mesh = "cube";
+    mr.transmission = 1.0f;
+    mr.solidShadow = true;
+    warm(r, w, 5);
+    r.dev->clear_commands();
+    r.frame(w);
+    const std::vector<int> solid = casters(r);
+    REQUIRE(solid.size() == 2);
+    w.get<MeshRenderer>(pane)->solidShadow = false;
+    warm(r, w, 5);
+    r.dev->clear_commands();
+    r.frame(w);
+    INFO(r.errors());
+    CHECK(r.errors().empty());
+    CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 1);
+    const std::vector<int> tinted = casters(r);
+    REQUIRE(tinted.size() == 2);
+    // The second camera's maps keep the pane (one of the two passes is as before); the main camera's lose it in every
+    // cascade.
+    CHECK(tinted[1] == solid[1]);
+    CHECK(tinted[0] < solid[0]);
 }
 
 TEST_CASE("rt effect: no caster loses its shadow, the lit pass takes the cascades too wherever the rays do not see a "

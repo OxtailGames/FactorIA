@@ -271,6 +271,7 @@ struct Renderer::Impl::DrawContext {
         bool want = false, sunTraced = false;
         bool tinted = false;  // M125: img is twice as wide, with what the glass lets through in its right half
         const RtEffectImage* img = nullptr;
+        std::vector<char> glassOut;  // per shadow view, set by shadow_pass: drawn without the glass the rays colour
     } rtShadow;
     // M79-P2a-3: ray traced shadows of point, spot and area lights (rt_local_shadows.h, ARCHITECTURE_RT_SHADOWS.md). plan_job sets `want` and picks the lights
     // (`pick`, their LightData::rtSlot, `params` for the kernel); build_graph declares the passes and sets `traced`; shadow_pass leaves the maps of
@@ -2299,6 +2300,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         frame.linear = fr.linear;
         rtCustom.set_frame(frame);
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
+        rtScene.mark_glass(opaque, blended);
         stats.rtCustomMaterials = rtScene.custom_passes();
         stats.rtCustomMaterialsDropped = rtScene.planCustom ? rtCustom.dropped() : 0;
         stats.rtCustomMaterialsFailed = rtScene.planCustom ? rtCustom.failed() : 0;
@@ -4692,18 +4694,6 @@ static bool gi_pixel_receiver_for(const MeshItem& mi, const SubMesh& part, const
 }
 
 // The fragment parameters (fa_mesh_fs_params) of one part (reads ctx.fuScene, or ctx.fuBlend for a blended part, ctx.doShadows).
-// Whether a draw of `it` uses a program that cuts fragments (FA_ALPHA_CLIP: a cut-out material or part, an impostor's card,
-// shells). Those hold no code for the colour glass lets through (mesh_common.glsl fa_shadow_factor), so while the traced
-// image is tinted they take their shadows from the maps.
-static bool cuts_fragments(const MeshItem& it) {
-    if (it.impostor || it.shell) return true;
-    if (it.material && it.material->ok) return it.material->alphaMode == "clip";
-    if (it.mesh)
-        for (const SubMesh& part : it.mesh->parts)
-            if (part.alphaClip) return true;
-    return false;
-}
-
 mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshItem& mi, const SubMesh& part,
                                                  const PartDraw& d, const MeshBufferUse& mbu, bool blended) {
     const mesh_fa_mesh_fs_params_t& fuScene = blended ? ctx.fuBlend : ctx.fuScene;
@@ -4749,7 +4739,7 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     // The sun's shadow from the ray traced mask (view 28 holds the kernel's image, set by main_pass when it ran): the same draws take it.
     const bool rtImageOk = ctx.rtShadow.img && ctx.rtShadow.img->ran &&
                            ctx.screenView.id == ctx.rtShadow.img->texture.id && !blended && mr.receiveShadows &&
-                           !(d.mat && d.mat->full) && !(ctx.rtShadow.tinted && cuts_fragments(mi));
+                           !(d.mat && d.mat->full);
     // 2: the image also holds the colour the glass lets through (rt_shadow_tint).
     const float traced = ctx.rtShadow.tinted ? 2.0f : 1.0f;
     fu.fa_ct_b[1] = rtImageOk && ctx.rtShadow.sunTraced ? traced : 0.0f;
@@ -5246,8 +5236,7 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
         !ctx.xmit.want && !ctx.sssOn) {
         bool onlyEngineMaterials = true;
         for (const MeshItem& it : ctx.opaque)
-            onlyEngineMaterials = onlyEngineMaterials && !(it.material && it.material->ok && it.material->full) &&
-                                  !(ctx.rtShadow.tinted && cuts_fragments(it));
+            onlyEngineMaterials = onlyEngineMaterials && !(it.material && it.material->ok && it.material->full);
         if (onlyEngineMaterials) {
             ctx.rtLocal.skipView.assign(ctx.viewProj.size(), 0);
             // The volumetric fog's march reads the local maps too (vol_shadow_local): the map of a traced light that the march lights (the fog is on for this
@@ -5259,6 +5248,21 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
                     for (int f = 0; f < l.tiles; ++f) ctx.rtLocal.skipView[std::size_t(l.firstTile + f)] = 1;
             }
         }
+    }
+    // M125: while the coloured shadows run, the glass the rays colour is not drawn into the maps of the lights whose shadow
+    // they make. A receiver takes the darker of its rays and its map, times the glass's colour (mesh_common.glsl), and one
+    // that reads no colour is lit as if the glass were not there. A view without the image (another camera's job, a pass
+    // that did not run) draws the glass as ever.
+    ctx.rtShadow.glassOut.clear();
+    if (ctx.rtShadow.tinted && ctx.rtShadow.img && ctx.rtShadow.img->ran) {
+        ctx.rtShadow.glassOut.assign(ctx.viewProj.size(), 0);
+        if (ctx.rtShadow.sunTraced)
+            for (int view = 0; view < ctx.sunViews && view < int(ctx.viewProj.size()); ++view)
+                ctx.rtShadow.glassOut[std::size_t(view)] = 1;
+        if (ctx.rtLocal.traced)
+            for (const render::LocalShadowLight& l : ctx.localPlan.lights)
+                if (ctx.lights[std::size_t(l.light)].rtSlot > 0)
+                    for (int f = 0; f < l.tiles; ++f) ctx.rtShadow.glassOut[std::size_t(l.firstTile + f)] = 1;
     }
     std::vector<int> placed;  // the views shadow_views draws
     for (int view = 0; view < int(ctx.viewProj.size()); ++view) {
@@ -5353,6 +5357,13 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                 const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, rep);  // mesh_buffer_draw.h
                 if (mbu.skip) continue;
                 for (auto& p : rep.mesh->parts) {
+                    // M125: the run's last `glass` casters cast this part's shadow through the rays (shadow_pass).
+                    const std::size_t index = std::size_t(&p - rep.mesh->parts.data());
+                    int casters = mbu.active ? mbu.instances : int(count);
+                    if (run.glass > 0 && index < 64 && (run.glassParts >> index & 1u) &&
+                        std::size_t(view) < ctx.rtShadow.glassOut.size() && ctx.rtShadow.glassOut[std::size_t(view)])
+                        casters -= int(run.glass);
+                    if (casters <= 0) continue;
                     const bool skinned = rep.anim && p.skinVb.id;
                     const PartDraw pd = part_draw(ctx, rep, p);
                     const int slot = skinned ? kProgShadowSkin : kProgShadow;
@@ -5412,7 +5423,7 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                         if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
                         apply_material_params(cl, *prog, inputs);
                     }
-                    cl.draw(0, p.indexCount, mbu.active ? mbu.instances : int(count));
+                    cl.draw(0, p.indexCount, casters);
                     ++stats.drawCalls;
                 }
             }
@@ -8090,7 +8101,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             ctx.rtShadow.img = out.out;
             rtShadowRes = out.res;
             ctx.rtShadow.tinted = true;
-            if (ctx.rtLocal.traced) graph.add_after(plan.name + "/shadow", plan.name + "/rt-shadows-tint");
+            graph.add_after(plan.name + "/shadow", plan.name + "/rt-shadows-tint");  // it asks whether this ran
         } else if (!rtWarnedTint) {
             rtWarnedTint = true;
             FA_WARN("render",

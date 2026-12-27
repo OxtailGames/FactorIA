@@ -588,6 +588,8 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 it.mesh = mi.mesh;
                 it.part = std::uint32_t(p);
                 it.entity = mi.entity.bits();
+                it.source = std::uint32_t(&mi - (isBlended ? blended : opaque).data());
+                it.sourceBlended = isBlended;
                 if (skinnedPart) {
                     it.skinned = true;
                     it.joints = joints;
@@ -799,6 +801,21 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     lastTraceable_ = std::uint32_t(items_.size());  // items_ is final for the frame (the skin trim ran)
     untracedCollected_ = stats_.untracedCasters;    // record_frame adds the instances whose BLAS is not ready
     stats_.blasLive = std::uint32_t(blas_.size());
+}
+
+void RtScene::mark_glass(std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended) const {
+    if (stats_.tintCasters == 0) return;
+    // record_frame() builds the first of pending_ (in id order); an instance of a BLAS that waits longer is not traced yet.
+    const auto now = pending_.begin() + std::ptrdiff_t(std::min<std::size_t>(pending_.size(), buildsPerFrame_));
+    for (const Item& it : items_) {
+        if (!(it.instance.mask & kRtMaskTint) || it.part >= 64) continue;
+        const auto b = blas_.find(it.blasId);
+        if (b == blas_.end() || b->second.state == State::Failed) continue;
+        // A skinned BLAS that waits is built by its own plan: the maps keep the part for that frame.
+        if (b->second.state == State::Pending && (it.skinned || !std::binary_search(pending_.begin(), now, it.blasId)))
+            continue;
+        (it.sourceBlended ? blended : opaque)[it.source].rtGlass |= std::uint64_t(1) << it.part;
+    }
 }
 
 // ---- the custom materials (rt_custom_passes.h) -------------------------------------------------------------------------------

@@ -197,6 +197,9 @@ public:
     // M125: transmissive casters take kRtMaskTint (the shadow kernels walk through them) instead of casting solid shadows.
     // Off by default: the renderer turns it on where rt_shadow_tint has code for the backend.
     void set_tint_shadows(bool on) { tintShadows_ = on; }
+    // M125: after collect(), on the lists it was given and before anything moves or drops an item: sets MeshItem::rtGlass on
+    // the parts whose coloured shadow the rays make this frame (transmissive casters the structure holds).
+    void mark_glass(std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended) const;
     RtSurfaces& surfaces() { return surfaces_; }  // RtSurfaces::bind makes its views on first use
     void set_surface_look(const Retro3dLook& scene) { surfaces_.set_look(scene); }
     void set_surface_budget_for_test(std::uint64_t bytes) { surfaces_.set_budget_for_test(bytes); }
@@ -327,6 +330,8 @@ private:
         float morphGrow = 0.0f;   // sum(|weight|) * the longest delta: how far a vertex may be from the base shape
         float morphMaxDelta = 0.0f;
         std::uint64_t entity = 0;
+        std::uint32_t source = 0;  // its MeshItem: the index in the list collect() was given (mark_glass)
+        bool sourceBlended = false;
         const std::vector<Mat4>* palette =
             nullptr;  // skinned: the Animator's palette of the part's skin (valid during collect() only)
         std::uint32_t vertexCount = 0;
