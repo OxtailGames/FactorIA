@@ -338,8 +338,7 @@ Json frame_strings() {
               {"code", "code"},
               {"copy", "Copy"},
               {"copyTip", "Copy this code block"},
-              {"change",
-               {{"one", "This run changed {count} file"}, {"other", "This run changed {count} files"}}},
+              {"change", {{"one", "This run changed {count} file"}, {"other", "This run changed {count} files"}}},
               {"changeScene",
                {{"one", "This run changed {count} file and the open scene"},
                 {"other", "This run changed {count} files and the open scene"}}},
@@ -356,9 +355,8 @@ Json frame_strings() {
               {"end", "Go to the end"},
               {"endNew", {{"one", "Go to the end ({count} new)"}, {"other", "Go to the end ({count} new)"}}},
               {"endTip", "Scroll to the newest output and keep following it"},
-              {"empty",
-               "Describe what you want built or changed. The assistant uses the same commands as the console "
-               "(scene.*, fs.*, game.*...) and edits the open scene. Changes can be undone with Cmd/Ctrl+Z."},
+              {"empty", "Describe what you want built or changed. The assistant uses the same commands as the console "
+                        "(scene.*, fs.*, game.*...) and edits the open scene. Changes can be undone with Cmd/Ctrl+Z."},
               {"emptyPicture",
                "To show it a picture: drop image files on this window, press Cmd/Ctrl+V with a picture copied, or use "
                "Attach image."}}},
@@ -376,17 +374,25 @@ Json frame_strings() {
               {"placeholder", "Ask the assistant...  (Enter sends, Shift+Enter newline)"},
               {"placeholderGame", "The game is running: press Stop (F5) to talk to the assistant."},
               {"run", "Run"},
-              {"runGame", "The game is running. Press Stop (F5) first: what the assistant changed while it runs\nwould be thrown away at Stop, which puts the scene back as it was before Play."},
-              {"runCap", {{"one", "{count} chat is running, the most the editor runs at once (limits.maxConcurrentRuns in ai.json).\nWait for it to finish, or press Stop in its tab."}, {"other", "{count} chats are running, the most the editor runs at once (limits.maxConcurrentRuns in ai.json).\nWait for one to finish, or press Stop in its tab."}}},
+              {"runGame", "The game is running. Press Stop (F5) first: what the assistant changed while it runs\nwould "
+                          "be thrown away at Stop, which puts the scene back as it was before Play."},
+              {"runCap",
+               {{"one", "{count} chat is running, the most the editor runs at once (limits.maxConcurrentRuns in "
+                        "ai.json).\nWait for it to finish, or press Stop in its tab."},
+                {"other", "{count} chats are running, the most the editor runs at once (limits.maxConcurrentRuns in "
+                          "ai.json).\nWait for one to finish, or press Stop in its tab."}}},
               {"busy", "The assistant is working in this chat."},
               {"noProvider", "No AI provider is configured."},
               {"empty", "Write a message first."},
               {"stop", "Stop"},
               {"idle", "Nothing is running in this chat."},
               {"attachImage", "Attach image..."},
-              {"attachImageTip", "Add a picture to your next message (png, jpg, gif, webp).\nYou can also drop image files here, or press Ctrl+V in the message box with a picture copied."},
+              {"attachImageTip", "Add a picture to your next message (png, jpg, gif, webp).\nYou can also drop image "
+                                 "files here, or press Ctrl+V in the message box with a picture copied."},
               {"attachSession", "Attach last play session"},
-              {"attachSessionTip", "Adds a summary of your last Play .. Stop (frame times, errors, the problems you marked with F9) and the mark screenshots to your next message.\nA session the AI's bot played (Play > Let the AI Play) is only used when you have none of your own."},
+              {"attachSessionTip", "Adds a summary of your last Play .. Stop (frame times, errors, the problems you "
+                                   "marked with F9) and the mark screenshots to your next message.\nA session the AI's "
+                                   "bot played (Play > Let the AI Play) is only used when you have none of your own."},
               {"remove", "Remove"},
               {"removeTip", "Do not send {name}"},
               {"running", "running..."},
@@ -398,8 +404,7 @@ Json frame_strings() {
               {"cut", "Cut"},
               {"paste", "Paste"},
               {"noText", "The clipboard holds no text."}}},
-            {"picture",
-             {{"unreadable", "image"}, {"cannot", "Cannot read {path}"}, {"close", "Close"}}}}},
+            {"picture", {{"unreadable", "image"}, {"cannot", "Cannot read {path}"}, {"close", "Close"}}}}},
           {"audio",
            {{"search", "Filter the plays"},
             {"searchHint", "Filter by path..."},

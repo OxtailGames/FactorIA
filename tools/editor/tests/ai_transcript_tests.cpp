@@ -98,9 +98,7 @@ struct Window {
         send(InputEvent::key_down(key, modifiers, time));
         send(InputEvent::key_up(key, modifiers));
     }
-    std::uint8_t command() {
-        return shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
-    }
+    std::uint8_t command() { return shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl; }
     void click(float x, float y) {
         time += 1.0;
         send(InputEvent::move(x, y, time));
@@ -335,4 +333,28 @@ TEST_CASE("the conversation view: a picture is small, and large when pressed") {
     window.click(*window.find(toolui::Role::Button, "Close"));
     CHECK_FALSE(window.find(toolui::Role::Button, "Close"));
     CHECK(window.still());
+}
+
+TEST_CASE("the conversation view: a selection dragged past the edge scrolls, and asks for the frames to do it") {
+    Window window("fa_ai_view_drag");
+    window.talk(60);
+    window.settle();
+    window.click(100.0f, 200.0f);
+    window.press(UiKey::Home);
+    REQUIRE(window.view.first_shown() == 0);
+    const toolui::Node* first = window.said_node("message 0");
+    REQUIRE(first);
+    const toolui::Node* view = window.find(toolui::Role::Group, "Conversation");
+    const float x = first->rect.x + 2.0f, y = first->rect.y + first->rect.h * 0.5f;
+    const float below = view->rect.y + view->rect.h + 60.0f;
+    window.time += 1.0;
+    window.send(InputEvent::move(x, y, window.time));
+    window.send(InputEvent::down(x, y, window.time, toolui::PointerButton::Primary));
+    window.send(InputEvent::move(x + 40.0f, below, window.time));
+    CHECK_FALSE(window.still());
+    for (int i = 0; i < 20; ++i) window.frame();
+    CHECK(window.view.first_shown() > 0);
+    window.send(InputEvent::up(x + 40.0f, below, window.time, toolui::PointerButton::Primary));
+    CHECK(window.still());
+    CHECK(window.view.selected_text(window.conversation, false).starts_with("essage 0"));
 }

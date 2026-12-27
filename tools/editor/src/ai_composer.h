@@ -29,10 +29,10 @@ struct AiPlanRow {
 
 // The chat the field writes to, as it is now. Nothing here is copied or kept past the build.
 struct AiComposerState {
-    std::string_view chat;           // its id: another chat forgets which earlier message was being recalled
-    std::string* draft = nullptr;    // the unsent text; the field writes it
-    std::span<const ChatItem> items;           // the chat so far: Up recalls what the user said
-    std::span<const ChatAttachment> pending;   // the unsent pictures
+    std::string_view chat;                    // its id: another chat forgets which earlier message was being recalled
+    std::string* draft = nullptr;             // the unsent text; the field writes it
+    std::span<const ChatItem> items;          // the chat so far: Up recalls what the user said
+    std::span<const ChatAttachment> pending;  // the unsent pictures
     std::span<const AiPlanRow> plan;
     std::string_view provider;  // who answers, or why nobody does; "" shows nothing
     bool running = false;       // this chat
@@ -45,8 +45,8 @@ struct AiComposerState {
 struct AiComposerHost {
     std::function<void(const std::string&)> send;
     std::function<void()> stop;
-    std::function<void()> pickPicture;  // the system's file dialog
-    std::function<void()> pastePicture;  // the clipboard holds no text: take its picture, if it has one
+    std::function<void()> pickPicture;               // the system's file dialog
+    std::function<void()> pastePicture;              // the clipboard holds no text: take its picture, if it has one
     std::function<void(const std::string&)> attach;  // a file dropped on the field
     std::function<void()> attachSession;             // the last play session
     std::function<void(std::size_t)> removePending;
@@ -73,7 +73,7 @@ private:
     toolui::TextEditor editor_;
     std::string shadow_;  // the draft as the editor has it
     std::string chat_;
-    std::string recalled_;  // the earlier message in the field; "" while none is
+    std::string recalled_;      // the earlier message in the field; "" while none is
     std::size_t recallAt_ = 0;  // where it is in the chat's items
     bool focus_ = false;
     float height_ = 0.0f, dragFrom_ = 0.0f, shownHeight_ = 0.0f;

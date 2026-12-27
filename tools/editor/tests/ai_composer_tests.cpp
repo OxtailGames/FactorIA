@@ -101,9 +101,7 @@ struct Window {
         send(InputEvent::key_down(key, modifiers, time));
         send(InputEvent::key_up(key, modifiers));
     }
-    std::uint8_t command() {
-        return shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
-    }
+    std::uint8_t command() { return shell.ui().input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl; }
     void type(const std::string& text) { send(InputEvent::typed(text)); }
     void click(const toolui::Node& node, toolui::PointerButton button = toolui::PointerButton::Primary) {
         const float x = node.rect.x + node.rect.w * 0.5f, y = node.rect.y + node.rect.h * 0.5f;
@@ -258,8 +256,7 @@ TEST_CASE("the AI composer: the buttons, pictures dropped or pasted and the menu
     CHECK(window.attached == std::vector<std::string>{"c.png", "d.txt"});
 
     window.press(UiKey::A, window.command());
-    window.click(*window.find(toolui::Role::TextField, "Message to the assistant"),
-                 toolui::PointerButton::Secondary);
+    window.click(*window.find(toolui::Role::TextField, "Message to the assistant"), toolui::PointerButton::Secondary);
     const toolui::Node* cut = window.find(toolui::Role::MenuItem, "Cut");
     REQUIRE(cut);
     window.board.text.clear();

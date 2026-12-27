@@ -68,9 +68,9 @@ private:
     struct Laid {
         std::uint64_t revision = 0, look = 0, used = 0;
         int width = 0;
-        int height = 0;          // the whole block, pixels, the room above it included
-        int above = 0, head = 0;  // that room, and the line over the text
-        int body = 0;            // the text's box
+        int height = 0;            // the whole block, pixels, the room above it included
+        int above = 0, head = 0;   // that room, and the line over the text
+        int body = 0;              // the text's box
         int textX = 0, textY = 0;  // where the text is in it
         std::shared_ptr<const render::UiTextLayout> text;
         std::shared_ptr<const toolui::Canvas> canvas;
@@ -90,8 +90,8 @@ private:
         void push(float height);
         void set(std::size_t i, float height);
         float at(std::size_t i) const { return height_[i]; }
-        double before(std::size_t i) const;    // the sum of the first `i`
-        std::size_t find(double y) const;      // the block `y` is in (the last one past the end)
+        double before(std::size_t i) const;  // the sum of the first `i`
+        std::size_t find(double y) const;    // the block `y` is in (the last one past the end)
 
     private:
         std::vector<float> height_;
@@ -131,7 +131,7 @@ private:
     std::uint32_t item_ = 0, sub_ = 0;
     std::size_t index_ = 0;
     int delta_ = 0;
-    int scroll_ = 0;  // pixels this build's input moves it by
+    int scroll_ = 0;              // pixels this build's input moves it by
     std::optional<double> jump_;  // the bar asks for this place
     std::size_t mark_ = 0, unseen_ = 0;
     std::optional<float> barGrab_;

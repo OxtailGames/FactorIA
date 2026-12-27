@@ -57,8 +57,7 @@ toolui::Text headline(const AiBlock& b) {
                                                     : "editor.ai.block.tool"_k,
                     Json{{"name", b.info}}};
         case AiBlockKind::Thinking: return "editor.ai.block.thinking"_k;
-        case AiBlockKind::Code:
-            return b.info.empty() ? "editor.ai.block.code"_k : toolui::literal_text(b.info);
+        case AiBlockKind::Code: return b.info.empty() ? "editor.ai.block.code"_k : toolui::literal_text(b.info);
         case AiBlockKind::Change:
             if (!b.files) return b.reverted ? "editor.ai.block.sceneReverted"_k : "editor.ai.block.scene"_k;
             return {b.reverted       ? "editor.ai.block.changeReverted"_k
@@ -183,9 +182,7 @@ const AiTranscript::Laid& AiTranscript::measure(Ui& ui, const AiConversation& co
     out.look = look_;
     out.key = "b" + std::to_string(b.item) + "." + std::to_string(b.sub);
     out.name = name_of(b);
-    out.above = px(theme.space(b.kind == AiBlockKind::Speaker ? Space::X12
-                               : b.continued                  ? Space::X2
-                                                              : Space::X6));
+    out.above = px(theme.space(b.kind == AiBlockKind::Speaker ? Space::X12 : b.continued ? Space::X2 : Space::X6));
     if (b.continued && (b.kind == AiBlockKind::Code || b.kind == AiBlockKind::Table || b.kind == AiBlockKind::List ||
                         b.kind == AiBlockKind::Paragraph))
         out.above = 0;
@@ -493,8 +490,7 @@ void AiTranscript::input(Ui& ui, const AiConversation& conversation) {
         const auto i = p.set ? conversation.find(p.item, p.sub) : std::nullopt;
         menu_.clear();
         const auto item = [this](const char* key, Act act) {
-            toolui::menus::Item out =
-                toolui::menus::action(std::string(), [this, act] { act_ = act; });
+            toolui::menus::Item out = toolui::menus::action(std::string(), [this, act] { act_ = act; });
             out.key = out.atName = key;
             return out;
         };
@@ -535,8 +531,8 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
     NodeDesc above;
     above.layout.height = above.layout.minHeight = logical(laid.above);
     ui.leaf("above", above);
-    const float bodyWidth = laid.canvas ? laid.canvas->width / s
-                                        : logical(width_) - float(b.depth) * theme.space(Space::X12);
+    const float bodyWidth =
+        laid.canvas ? laid.canvas->width / s : logical(width_) - float(b.depth) * theme.space(Space::X12);
     if (headed(b)) {
         toolui::Layout row;
         row.direction = toolui::Direction::Row;
@@ -720,8 +716,8 @@ void AiTranscript::declare_large(Ui& ui, const AiTranscriptHost& host) {
     ui.open("large", dialog);
     // As large as fits, and no larger than it is.
     const float room = 0.9f / scale_;
-    const float fit = std::min({1.0f / scale_, window.w * room / std::max(1.0f, t->size.x),
-                                window.h * room / std::max(1.0f, t->size.y)});
+    const float fit = std::min(
+        {1.0f / scale_, window.w * room / std::max(1.0f, t->size.x), window.h * room / std::max(1.0f, t->size.y)});
     NodeDesc picture;
     picture.kind = "aiPicture";
     picture.role = toolui::Role::Text;
@@ -756,8 +752,8 @@ void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& convers
     const Rect was = ui.last_rect(rootId_);
     const int pad = static_cast<int>(std::lround(theme.space(Space::X12) * s));
     const int full = was.w > 0.0f ? static_cast<int>(was.w) : static_cast<int>(std::lround(360.0f * s));
-    width_ = std::max(static_cast<int>(std::lround(120.0f * s)),
-                      full - static_cast<int>(std::lround(bar * s)) - 2 * pad);
+    width_ =
+        std::max(static_cast<int>(std::lround(120.0f * s)), full - static_cast<int>(std::lround(bar * s)) - 2 * pad);
     pad_ = pad;
     view_ = was.h > 0.0f ? static_cast<int>(was.h) : static_cast<int>(std::lround(480.0f * s));
     perLine_ = std::max(8.0f, float(width_) / (theme.font(FontStep::Body) * s * 0.5f));
@@ -794,8 +790,8 @@ void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& convers
     body.input.passThrough = false;
     ui.open("body", body);
     if (!conversation.size()) {
-        const std::pair<const char*, toolui::TextKey> hints[] = {
-            {"empty", "editor.ai.transcript.empty"_k}, {"picture", "editor.ai.transcript.emptyPicture"_k}};
+        const std::pair<const char*, toolui::TextKey> hints[] = {{"empty", "editor.ai.transcript.empty"_k},
+                                                                 {"picture", "editor.ai.transcript.emptyPicture"_k}};
         for (const auto& [at, words] : hints) {
             toolui::TextLook wrap;
             wrap.wrap = true;
@@ -874,8 +870,7 @@ void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& convers
     // What was not seen for a while is laid out again when it is.
     if (laid_.size() > shown_.size() + kKept) {
         const std::uint64_t now = build_;
-        for (auto it = laid_.begin(); it != laid_.end();)
-            it = it->second.used != now ? laid_.erase(it) : std::next(it);
+        for (auto it = laid_.begin(); it != laid_.end();) it = it->second.used != now ? laid_.erase(it) : std::next(it);
     }
 }
 

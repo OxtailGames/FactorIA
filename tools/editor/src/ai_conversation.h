@@ -46,10 +46,10 @@ struct AiSpan {
 
 // Where the reading of a text stood where a block starts, so that it can be taken up from there.
 struct AiMarkState {
-    bool fence = false;     // inside a fenced code block
-    bool midLine = false;   // the block starts inside a line that was too long for one block
+    bool fence = false;      // inside a fenced code block
+    bool midLine = false;    // the block starts inside a line that was too long for one block
     bool continued = false;  // it goes on from the block before, which was full
-    char mark = '`';        // of the fence
+    char mark = '`';         // of the fence
     std::uint8_t length = 3;
     AiBlockKind line = AiBlockKind::Paragraph;  // of the line it starts inside
     bool quote = false;                         // and whether that line is quoted
@@ -63,12 +63,12 @@ enum class AiToolState : std::uint8_t { Running, Ok, Failed };
 
 struct AiBlock {
     AiBlockKind kind = AiBlockKind::Paragraph;
-    std::uint32_t item = 0, sub = 0;  // who it is: the chat item and the block of it (stable while the item grows)
-    std::string text;                 // what is shown, selected and copied
-    std::string markdown;             // the source it was made of (Code: without the fences)
-    std::vector<AiSpan> spans;        // in order, apart
-    std::string info;                 // Code: the language. Tool: the tool's name. Speaker: the role
-    std::string detail;               // Tool: its result. Permission, Candidates: the estimate
+    std::uint32_t item = 0, sub = 0;    // who it is: the chat item and the block of it (stable while the item grows)
+    std::string text;                   // what is shown, selected and copied
+    std::string markdown;               // the source it was made of (Code: without the fences)
+    std::vector<AiSpan> spans;          // in order, apart
+    std::string info;                   // Code: the language. Tool: the tool's name. Speaker: the role
+    std::string detail;                 // Tool: its result. Permission, Candidates: the estimate
     std::vector<std::string> pictures;  // project-relative
     int depth = 0;                      // of a subagent
     int level = 0;                      // of a heading
@@ -106,13 +106,13 @@ struct AiLabels {
 
 class AiConversation {
 public:
-    static constexpr std::size_t kChunkBytes = 2000;       // a paragraph, a list or a table longer is several blocks
-    static constexpr std::size_t kCodeChunkBytes = 4000;   // and so is code
-    static constexpr std::size_t kChunkLines = 40;         // of all of them
-    static constexpr std::size_t kShownArgs = 2000;        // bytes of a tool's arguments shown
-    static constexpr std::size_t kShownResult = 3000;      // and of its result, and of the reasoning
-    static constexpr std::size_t kCopyBytes = 8u << 20;    // of one copy
-    static constexpr std::size_t kShownFiles = 8;          // of a change, then how many more
+    static constexpr std::size_t kChunkBytes = 2000;      // a paragraph, a list or a table longer is several blocks
+    static constexpr std::size_t kCodeChunkBytes = 4000;  // and so is code
+    static constexpr std::size_t kChunkLines = 40;        // of all of them
+    static constexpr std::size_t kShownArgs = 2000;       // bytes of a tool's arguments shown
+    static constexpr std::size_t kShownResult = 3000;     // and of its result, and of the reasoning
+    static constexpr std::size_t kCopyBytes = 8u << 20;   // of one copy
+    static constexpr std::size_t kShownFiles = 8;         // of a change, then how many more
 
     // Other words make the blocks that hold them again at the next sync().
     void set_labels(const AiLabels& labels);

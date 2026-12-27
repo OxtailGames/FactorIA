@@ -37,35 +37,34 @@ std::string dump(const AiConversation& c) {
         const AiBlock& b = c.block(i);
         out += std::to_string(int(b.kind)) + (b.continued ? "+" : " ") + "[" + b.text + "]";
         for (const auto& s : b.spans)
-            out += "(" + std::to_string(s.begin) + "," + std::to_string(s.end) + "," + std::to_string(int(s.style)) +
-                   ")";
+            out +=
+                "(" + std::to_string(s.begin) + "," + std::to_string(s.end) + "," + std::to_string(int(s.style)) + ")";
         out += "\n";
     }
     return out;
 }
 
-const char* const kReply =
-    "# What I did\n"
-    "\n"
-    "I moved **the player** and wrote `scripts/player.js`.\r\n"
-    "See [the docs](docs/a.md) or res://art/hero.png.\n"
-    "\n"
-    "```js\n"
-    "const speed = 4; // per second\n"
-    "\n"
-    "player.move(speed);\n"
-    "```\n"
-    "\n"
-    "- one\n"
-    "- two\n"
-    "  still two\n"
-    "\n"
-    "| name | value |\n"
-    "|------|-------|\n"
-    "| speed | 4 |\n"
-    "![shot](art/shot.png)\n"
-    "> quoted\n"
-    "> twice\n";
+const char* const kReply = "# What I did\n"
+                           "\n"
+                           "I moved **the player** and wrote `scripts/player.js`.\r\n"
+                           "See [the docs](docs/a.md) or res://art/hero.png.\n"
+                           "\n"
+                           "```js\n"
+                           "const speed = 4; // per second\n"
+                           "\n"
+                           "player.move(speed);\n"
+                           "```\n"
+                           "\n"
+                           "- one\n"
+                           "- two\n"
+                           "  still two\n"
+                           "\n"
+                           "| name | value |\n"
+                           "|------|-------|\n"
+                           "| speed | 4 |\n"
+                           "![shot](art/shot.png)\n"
+                           "> quoted\n"
+                           "> twice\n";
 
 }  // namespace
 
@@ -83,8 +82,7 @@ TEST_CASE("ai conversation: a message becomes blocks") {
     CHECK(c.block(3).pictures == std::vector<std::string>{"art/in.png"});
     CHECK(c.block(5).text == "What I did");
     CHECK(c.block(5).level == 1);
-    CHECK(c.block(6).text ==
-          "I moved the player and wrote scripts/player.js.\nSee the docs or res://art/hero.png.");
+    CHECK(c.block(6).text == "I moved the player and wrote scripts/player.js.\nSee the docs or res://art/hero.png.");
     std::vector<std::string> targets;
     for (const auto& s : c.block(6).spans) targets.push_back(s.target);
     CHECK(targets == std::vector<std::string>{"", "scripts/player.js", "docs/a.md", "res://art/hero.png"});

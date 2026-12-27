@@ -50,8 +50,8 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
     root.layout.gap = Space::X8;
     root.layout.paddingX = root.layout.paddingY = Space::X8;
     root.layout.shrink = 0.0f;
+    const std::string rootId = ui.child_id(key);
     ui.open(key, root);
-    const std::string rootId = ui.child_id("");
     const std::string view = ui.child_id("message") + "/view";
 
     // The field holds what the chat's draft says: another chat, or the host writing to it, replaces it.
@@ -223,8 +223,7 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
         const std::string noText = ui.strings().resolve("editor.ai.compose.noText"_k);
         item("cut", "editor.ai.compose.cut"_k, Act::Cut, selected ? nullptr : nothing.c_str());
         item("copy", "editor.ai.menu.copy"_k, Act::Copy, selected ? nullptr : nothing.c_str());
-        item("paste", "editor.ai.compose.paste"_k, Act::Paste,
-             ui.clipboard().get().empty() ? noText.c_str() : nullptr);
+        item("paste", "editor.ai.compose.paste"_k, Act::Paste, ui.clipboard().get().empty() ? noText.c_str() : nullptr);
         item("all", "editor.ai.menu.all"_k, Act::SelectAll, draft.empty() ? nothing.c_str() : nullptr);
         ui.invalidate();
     }
@@ -270,7 +269,7 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
     ui.close();
 
     std::vector<std::string> dropped;
-    const toolui::DropHover hover = ui.drop_target(rootId.substr(0, rootId.size() - 1));
+    const toolui::DropHover hover = ui.drop_target(rootId);
     if (hover.data && hover.data->kind == toolui::kFilesKind) {
         ui.drop_verdict(toolui::drop_accept());
         if (hover.dropped)

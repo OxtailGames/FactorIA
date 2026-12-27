@@ -481,13 +481,13 @@ std::string json_text(const Json& j) {
 
 int ai_code_tokens(std::string_view lang, std::string_view line, int state, std::vector<TextToken>* out) {
     static constexpr std::array<std::string_view, 62> kWords = {
-        "and",    "as",     "async",     "await",  "bool",    "break",  "case",   "catch",   "class",   "const",
-        "continue", "def",  "default",   "delete", "do",      "elif",   "else",   "end",     "enum",    "export",
-        "extends", "false", "finally",   "float",  "fn",      "for",    "from",   "function", "if",     "import",
-        "in",     "int",    "lambda",    "let",    "local",   "new",    "nil",    "None",    "not",     "null",
-        "of",     "or",     "pass",      "return", "static",  "struct", "switch", "then",    "this",    "throw",
-        "True",   "true",   "try",       "typeof", "undefined", "uniform", "var", "void",   "while",   "yield",
-        "False",  "vec3"};
+        "and",       "as",       "async",   "await",   "bool",    "break",  "case",  "catch",  "class",
+        "const",     "continue", "def",     "default", "delete",  "do",     "elif",  "else",   "end",
+        "enum",      "export",   "extends", "false",   "finally", "float",  "fn",    "for",    "from",
+        "function",  "if",       "import",  "in",      "int",     "lambda", "let",   "local",  "new",
+        "nil",       "None",     "not",     "null",    "of",      "or",     "pass",  "return", "static",
+        "struct",    "switch",   "then",    "this",    "throw",   "True",   "true",  "try",    "typeof",
+        "undefined", "uniform",  "var",     "void",    "while",   "yield",  "False", "vec3"};
     const bool hash = lang == "py" || lang == "python" || lang == "sh" || lang == "bash" || lang == "toml" ||
                       lang == "yaml" || lang == "yml" || lang == "ini" || lang == "cmake";
     const bool dash = lang == "lua" || lang == "sql";
@@ -668,8 +668,7 @@ void AiConversation::put(std::size_t first, std::size_t count, std::vector<AiBlo
     }
     for (std::size_t i = both; i < made.size(); ++i) made[i].revision = ++revision_;
     blocks_.insert(blocks_.begin() + std::ptrdiff_t(first + both),
-                   std::make_move_iterator(made.begin() + std::ptrdiff_t(both)),
-                   std::make_move_iterator(made.end()));
+                   std::make_move_iterator(made.begin() + std::ptrdiff_t(both)), std::make_move_iterator(made.end()));
 }
 
 // The last item's text grew: only its last two blocks are read again (what arrives can change the one it is in and,
@@ -871,8 +870,8 @@ std::vector<AiChatRow> ai_chat_rows(const AiChats& chats, const std::function<bo
     out.reserve(chats.tabs.size());
     for (std::size_t i = 0; i < chats.tabs.size(); ++i) {
         const AiChat& c = chats.tabs[i];
-        out.push_back({c.id, c.title, static_cast<int>(i) == chats.active, running && running(c.id),
-                       asking && asking(c.id)});
+        out.push_back(
+            {c.id, c.title, static_cast<int>(i) == chats.active, running && running(c.id), asking && asking(c.id)});
     }
     return out;
 }
