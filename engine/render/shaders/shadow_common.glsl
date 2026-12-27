@@ -94,9 +94,11 @@ float fa_shadow_fetch(vec2 uv, vec4 rect, vec3 conv) {
 // The filter of every shadow map: the fraction of light (1 lit) at uv of the tile `rect`, for a receiver at depth zr (bias taken off),
 // in the unit of the tile's depth: `unit` metres each (the cascade's range; 1 for a perspective tile, whose unit is the metre). texel_m is
 // the width of a texel at the receiver in metres, `plane` how much deeper the surface gets per texel to the side, `reach` how far in
-// metres PCSS looks for casters, `k` the tangent of the light's angular size (pcss). mode: 0 pcf, 1 hard, 2 pcss.
+// metres PCSS looks for casters, `k` the tangent of the light's angular size (pcss). mode: 0 pcf, 1 hard, 2 pcss. `need`: a try at
+// a coarser page is kept only for a penumbra wider than this many texels; a narrower one returns 1 after the blocker search,
+// without the taps of the blur (-1: always filter).
 float fa_shadow_filter(vec2 uv, vec4 rect, float zr, float texel_m, float unit, float reach, float plane, vec3 conv, int mode,
-                       float k) {
+                       float k, float need) {
     vec2 texel_uv = fa_shadow_bias.zw;
     if (mode == 1) {  // hard: one tap
         return (zr <= fa_shadow_fetch(uv, rect, conv)) ? 1.0 : 0.0;
@@ -123,6 +125,7 @@ float fa_shadow_filter(vec2 uv, vec4 rect, float zr, float texel_m, float unit, 
         float mean_d = sum / cnt;
         float penumbra_m = max(zr - mean_d, 0.0) * unit * (k < 0.0 ? -k / max(mean_d, 0.05) : k);
         fa_shadow_want = penumbra_m / texel_m;
+        if (fa_shadow_want <= need) { return 1.0; }
         radius = clamp(fa_shadow_want, 1.5, fa_shadow_rmax);
         dir = vec2(cos(phi), sin(phi));  // the search turned it: the filter starts again from the pixel's rotation
     }
@@ -389,10 +392,11 @@ float fa_shadow_local(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                 continue;
             }
         }
-        float v = fa_shadow_filter(uv, rect, z.x, z.y, 1.0, planes.y * 0.25, z.z, vec3(1.0, planes.x, planes.y), mode, h0.w);
+        float need = wide ? 3.5 * exp2(float(own - got)) : -1.0;  // 3.5 texels of the pixel's own mip
+        float v = fa_shadow_filter(uv, rect, z.x, z.y, 1.0, planes.y * 0.25, z.z, vec3(1.0, planes.x, planes.y), mode, h0.w, need);
         if (wide) {
             wide = false;
-            if (!(v < 1.0 && fa_shadow_want * exp2(float(got - own)) > 3.5)) { continue; }
+            if (!(v < 1.0)) { continue; }  // nothing in the way, or too sharp a penumbra: the pixel's own mip
         }
         s = v;
         if (paged) { fa_vsm_level = got; }
@@ -471,11 +475,11 @@ float fa_shadow_sun(vec3 world, vec3 n, vec3 l) {
             has = fa_shadow_cascade_at(m, world, n, l, uv, rect, z);
         }
         float v = -1.0;
-        if (has) { v = fa_shadow_filter(uv, rect, z.x, z.y, z.z, z.z * 0.25, z.w, vec3(0.0), mode, fa_shadow_cfg.w); }
+        float need = wide ? 3.5 * exp2(float(own - m)) : -1.0;  // 3.5 texels of the pixel's own level
+        if (has) { v = fa_shadow_filter(uv, rect, z.x, z.y, z.z, z.z * 0.25, z.w, vec3(0.0), mode, fa_shadow_cfg.w, need); }
         if (wide) {
             wide = false;
-            bool soft = v >= 0.0 && v < 1.0 && fa_shadow_want * exp2(float(m - own)) > 3.5;
-            if (!soft) {
+            if (!(v >= 0.0 && v < 1.0)) {  // no page, nothing in the way, or too sharp a penumbra: the pixel's own level
                 m = own;
                 continue;
             }

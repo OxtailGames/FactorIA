@@ -99,8 +99,11 @@ int fa_cl_light(int n) {
 
 // The same with the shadow applied: the first light when it is directional has the sun's cascaded shadow map, a point or spot light
 // that has a shadow map this frame (Light.castShadows, within the budget) its own one: what the engine's light loop hands to light().
-// li is an index of the light table, gn the geometric normal.
-LightSample fa_light_shadowed(int li, vec3 world_pos, vec3 gn) {
+// li is an index of the light table, gn the geometric normal. seen and coat are the normals of the lobes that will read the sample
+// (the shading normal; the clear coat's, else the same again): a light behind both lights nothing, so no shadow is looked up for it
+// and shadow stays 1. An area light reaches past its centre and is always looked up, and so is every light with shadow_always: lobes
+// that see behind the surface (a leaf, hair) and a custom light().
+LightSample fa_light_shadowed(int li, vec3 world_pos, vec3 gn, vec3 seen, vec3 coat, bool shadow_always) {
     float keep = fa_baked_keep(li);
     if (keep <= 0.0) {  // a Baked light whose direct light is in the lightmap or the probes this fragment reads: no light, no shadow lookup
         LightSample none;
@@ -113,14 +116,17 @@ LightSample fa_light_shadowed(int li, vec3 world_pos, vec3 gn) {
         return none;
     }
     LightSample ls = fa_light_sample_n(li, world_pos, gn);
-    if (ls.type == 0 && li == 0) {
+    // The shadow debug views paint what was read, so they read as before (fa_shadow_eye.w).
+    bool read = shadow_always || fa_light_is_area || fa_shadow_eye.w > 0.5 || dot(seen, ls.direction) > 0.0 ||
+                dot(coat, ls.direction) > 0.0;
+    if (read && ls.type == 0 && li == 0) {
         ls.shadow = fa_shadow_factor(gn, ls.direction);
         ls.color = ls.color * ls.shadow;
-    } else if (ls.type != 0 && ls.attenuation > 0.0) {
+    } else if (read && ls.type != 0 && ls.attenuation > 0.0) {
         ls.shadow = fa_shadow_local_rt(li, fa_light_texel(fa_light_base(li)).xyz, world_pos, gn, ls.direction);
         ls.color = ls.color * ls.shadow;
     }
-    if (fa_ct_a.x > 0.5 && ls.attenuation > 0.0) {  // the contact shadow multiplies into the light's own shadow term
+    if (read && fa_ct_a.x > 0.5 && ls.attenuation > 0.0) {  // the contact shadow multiplies into the light's own shadow term
         float c = fa_contact_shadow(li, world_pos, gn, ls.direction, ls.type == 0 ? 1.0e9 : ls.distance);
         ls.shadow *= c;
         ls.color = ls.color * c;
@@ -139,7 +145,7 @@ int fa_light_count() { return fa_cl_ndir + fa_cl_local; }
 // that lights nothing (color and attenuation 0, shadow 1).
 LightSample fa_light(int n, in SurfaceInput i) {
     if (n < 0 || n >= fa_light_count()) { return fa_no_light(); }
-    return fa_light_shadowed(fa_cl_light(n), i.world_pos, i.world_normal);
+    return fa_light_shadowed(fa_cl_light(n), i.world_pos, i.world_normal, i.world_normal, i.world_normal, true);
 }
 // Light n without the shadow map read: color has no shadow in it and shadow is 1; the way to treat the shadow apart.
 LightSample fa_light_unshadowed(int n, in SurfaceInput i) {
@@ -316,15 +322,19 @@ vec3 fa_leaf_shadow_normal(int li, vec3 world_pos, vec3 gn) {
         for (int ln = 0; ln < count; ln++) {
             int li = fa_cl_light(ln);
             if (fa_baked_keep(li) <= 0.0) { continue; }  // Light.mode Baked on a lightmapped or probe-lit fragment (before any shadow lookup)
-#if !defined(FA_CUSTOM_LIGHT) && !defined(FA_SSS)
+#ifdef FA_CUSTOM_LIGHT
+            LightSample ls = fa_light_shadowed(li, i.world_pos, gn, gn, gn, true);
+#elif defined(FA_SSS)
+            LightSample ls = fa_light_shadowed(li, i.world_pos, gn, n, n, false);  // Lambert of the shading normal only
+#else
             // The light through leaves (M111.2): a light behind the surface is shadowed from the near side of the leaf, the one it reaches
             // first (the leaf's own depth in the shadow map would hide the fragment from it otherwise). Only a surface that has
             // fa_leaf_a.x above 0 pays for it; a surface that does not keeps the geometric normal.
             vec3 sgn = gn;
             if (fa_leaf_a.x > 0.0 && fa_light_type(li) < 2.5) { sgn = fa_leaf_shadow_normal(li, i.world_pos, gn); }
-            LightSample ls = fa_light_shadowed(li, i.world_pos, sgn);
-#else
-            LightSample ls = fa_light_shadowed(li, i.world_pos, gn);
+            vec3 coat_n = lay.on && lay.coat > 0.0 ? lay.nc : n;
+            bool behind = fa_leaf_a.x > 0.0 || (lay.on && lay.hair_on);  // lobes that see a light behind the surface
+            LightSample ls = fa_light_shadowed(li, i.world_pos, sgn, n, coat_n, behind);
 #endif
 #ifdef FA_CUSTOM_LIGHT
             // lighting "custom": the snippet's light() takes the place of the Cook-Torrance term below.

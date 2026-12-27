@@ -198,7 +198,7 @@ float vol_shadow_local(int li, vec3 lp, vec3 world, vec3 l) {
         z = vec4(pw - bias_m, texel_m, 0.0, 0.0);
         planes = tinfo.yz;
     }
-    float s = fa_shadow_filter(suv, rect, z.x, z.y, 1.0, 0.0, 0.0, vec3(1.0, planes.x, planes.y), 1, 0.0);
+    float s = fa_shadow_filter(suv, rect, z.x, z.y, 1.0, 0.0, 0.0, vec3(1.0, planes.x, planes.y), 1, 0.0, -1.0);
     return mix(1.0, s, fade);
 }
 
