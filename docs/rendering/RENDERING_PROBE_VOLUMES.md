@@ -66,9 +66,11 @@ mean squared distance over an 8 x 8 map of directions). The distances stop light
 probes that can see it.
 
 - **Lights.** As the lightmap: a `baked` light gives direct light and bounces, a `mixed` light only its bounce, a `realtime` light nothing.
-- **Sky.** With `skyOcclusion`, the direct view of the sky is not in the baked light. Each probe keeps how much sky it sees in each direction,
-  and the sky of the *present* scene is added when the light is read: `ambientLight`, or `skyColor` and `horizonColor`, or the baked
-  environment map times the present `environmentIntensity`, whichever the bake used. The first bounce of the sky stays as baked.
+- **Sky.** With `skyOcclusion`, the direct view of the sky is not in the baked light. Each probe keeps how much sky reaches it from each
+  direction, directly or off one surface, and the sky of the *present* scene is added when the light is read: `ambientLight`, or `skyColor`
+  and `horizonColor`, or the baked environment map times the present `environmentIntensity`, whichever the bake used. The first bounce of
+  the sky follows it too, counted as grey (by the luminance of the surface it bounces off); the sky light of the second bounce and later
+  stays as baked.
 - **Hours.** With `hours`, one set of light per hour: the sun and the moon where the `TimeOfDay` puts them at that hour, and its ambient
   light. The reader blends the two sets around the present hour, round the clock. An HDRI sky is the same picture at every hour.
 
