@@ -84,6 +84,14 @@ void check_round_trip(const Built& b) {
     CHECK(info->key[0] == 7);
     REQUIRE(info->parts.size() == b.parts.size());
     CHECK(info->parts.back().name == b.parts.back().name);
+    // The tables of the file choose the same cuts as what was built.
+    const float away = length(b.boundsMax - b.boundsMin);
+    for (const float pixels : {0.5f, 4.0f, 32.0f}) {
+        const View view{b.boundsMax + Vec3{away, 0.0f, 0.0f}, 1000.0f, 0.1f};
+        const auto cut = choose_clusters(info->clusters, info->groups, view, pixels);
+        CHECK_FALSE(cut.empty());
+        CHECK(cut == choose_clusters(b.clusters, b.groups, view, pixels));
+    }
 
     std::vector<std::vector<std::uint8_t>> pages;
     for (std::uint32_t p = 0; p < info->pages.size(); ++p) {

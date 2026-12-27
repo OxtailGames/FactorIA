@@ -964,6 +964,11 @@
           "default": true,
           "description": "On Direct3D 12 and Vulkan, record the shadow cascades and spot-light shadows on job threads, up to four command lists submitted in a fixed order (M77-P10d, docs/RENDERING.md, \"Async compute and multi-thread recording\"). The image is the same either way; false records everything on the render thread. Other backends ignore it. The startup report says whether it is in use."
         },
+        "meshClusters": {
+          "type": "boolean",
+          "default": false,
+          "description": "Ship the cluster files of dense static models (M129, docs/assets/ASSETS_MESH_CLUSTERS.md): an export of a desktop game packs the .fclu of every model that has one. Nothing draws them yet, so a game looks and runs the same either way; false (the default) makes and ships none. Per model: the import setting \"clusters\" of assets.json."
+        },
         "textureStreaming": {
           "type": "object",
           "description": "Texture streaming by mip level (M128, docs/assets/ASSETS_STREAMING.md): each texture keeps on the GPU the mip levels the picture needs, within a budget of video memory, so a game can hold more texture data than the device has memory for. Off by default (every texture loads whole). Per texture: the import settings streaming and streamingPriority of assets.json.",
