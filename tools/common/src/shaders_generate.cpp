@@ -603,11 +603,11 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
     // Only a mesh has light(): a sprite is lit by the 2D pipeline, a sky and a post pass are not lit.
     const bool custom = material.kind == "mesh" && material.lighting == "custom";
     const std::vector<Function> fns = find_entry_points(blank_comments(src),
-                                                        sprite ? "fragment"
-                                                        : sky  ? "sky"
-                                                        : post    ? "post"
-                                                        : light   ? "mask"
-                                                                  : "surface",
+                                                        sprite  ? "fragment"
+                                                        : sky   ? "sky"
+                                                        : post  ? "post"
+                                                        : light ? "mask"
+                                                                : "surface",
                                                         custom, material.kind == "mesh");
     for (const Function& f : fns) {
         g.hasVertex = g.hasVertex || f.isVertex;
@@ -687,7 +687,8 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
                     "@program prepass_skin_morph prepass_vs_skin_morph prepass_fs\n");
     }
     if (g.hasVertex && !sky && !post && !light)
-        g.defines.push_back("FA_HAS_VERTEX");  // a sky, a post pass and a light have no vertex(): the precheck refuses one
+        g.defines.push_back(
+            "FA_HAS_VERTEX");  // a sky, a post pass and a light have no vertex(): the precheck refuses one
     if (custom) g.defines.push_back("FA_CUSTOM_LIGHT");
     if (custom && g.hasAmbient) g.defines.push_back("FA_HAS_AMBIENT");
     if (custom && g.hasLighting) g.defines.push_back("FA_HAS_LIGHTING");

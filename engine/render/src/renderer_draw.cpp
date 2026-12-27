@@ -2380,11 +2380,12 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                     function = light_function_material(fs::normalize(l.function));
                     if (function && !l.cookie.empty() && !warnedFunctionCookie) {
                         warnedFunctionCookie = true;
-                        FA_WARN("render",
-                                "a light has both Light.cookie ('{}') and Light.function ('{}'): the function takes the "
-                                "cookie's place. Hint: give the picture to the function as a texture param, or clear "
-                                "one of the two.",
-                                l.cookie, l.function);
+                        FA_WARN(
+                            "render",
+                            "a light has both Light.cookie ('{}') and Light.function ('{}'): the function takes the "
+                            "cookie's place. Hint: give the picture to the function as a texture param, or clear "
+                            "one of the two.",
+                            l.cookie, l.function);
                     }
                 } else if (!warnedAreaFunction) {
                     warnedAreaFunction = true;
@@ -2471,10 +2472,10 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                 } else {
                     if (function) {
                         const float c = std::clamp(ld.dir.w, -1.0f, 1.0f);
-                        functions.push_back({lights.size(), function, &l.functionParams,
-                                             l.type == LightType::Point ? LightFunctionShape::Point
-                                                                        : LightFunctionShape::Spot,
-                                             std::sqrt(1.0f - c * c) / std::max(c, 1e-3f), -1});
+                        functions.push_back(
+                            {lights.size(), function, &l.functionParams,
+                             l.type == LightType::Point ? LightFunctionShape::Point : LightFunctionShape::Spot,
+                             std::sqrt(1.0f - c * c) / std::max(c, 1e-3f), -1});
                     } else if (!l.cookie.empty()) {
                         // A spot's cookie is one perspective tile; a point light's is a cube of six face tiles baked from an
                         // equirectangular picture (light_atlas.h), picked by the same face selection as its shadow's cube.
@@ -2581,10 +2582,9 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
         // A function's tile is read as a cookie. (Without a render target the atlas has no picture to read.)
         for (const LightFunctionUse& use : functions) {
             if (!atlasOk || use.slot < 0 || !lightAtlas.drawable()) continue;
-            const LightAtlasRect* r = lightAtlas.rect(use.shape == LightFunctionShape::Point
-                                                          ? LightAtlasKind::FunctionCube
-                                                          : LightAtlasKind::Function,
-                                                      LightFunctionSlots::key(use.slot));
+            const LightAtlasRect* r = lightAtlas.rect(
+                use.shape == LightFunctionShape::Point ? LightAtlasKind::FunctionCube : LightAtlasKind::Function,
+                LightFunctionSlots::key(use.slot));
             if (!r) continue;
             LightData& ld = lights[use.light];
             ld.hasExt = true;

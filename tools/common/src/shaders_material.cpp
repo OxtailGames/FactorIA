@@ -156,8 +156,8 @@ struct Checker {
         }
         if (is_reserved_word(name) ||
             (out.material.lighting == "custom" && (name == "light" || name == "ambient" || name == "lighting")) ||
-            (kind == "sky" && name == "sky") ||    // sky(): the hook of a sky material, an ordinary name elsewhere
-            (kind == "post" && name == "post") ||  // post(): the hook of a post material
+            (kind == "sky" && name == "sky") ||     // sky(): the hook of a sky material, an ordinary name elsewhere
+            (kind == "post" && name == "post") ||   // post(): the hook of a post material
             (kind == "light" && name == "mask")) {  // mask(): the hook of a light function
             error(pointer,
                   std::string(what) + " name \"" + name +
@@ -186,9 +186,8 @@ struct Checker {
                       ", and a " + what + " becomes a global variable next to them, so " + kind +
                       " materials cannot take it",
                   "Rename it, e.g. \"" + name + suffix +
-                      (kind == "sky"
-                           ? "\". The names of the sky program are listed in "
-                             "engine/render/shaders/sky_common.glsl and color_space.glsl."
+                      (kind == "sky" ? "\". The names of the sky program are listed in "
+                                       "engine/render/shaders/sky_common.glsl and color_space.glsl."
                        : kind == "light"
                            ? "\". The names of the light function program are listed in "
                              "engine/render/shaders/light_func_common.glsl and color_space.glsl."
@@ -690,11 +689,11 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
                 c.error("/textures",
                         std::to_string(t->size()) + " textures, at most " + std::to_string(kMaterialMaxTextures) +
                             " (the engine already binds " +
-                            (m.kind == "sprite" ? "4"
+                            (m.kind == "sprite"  ? "4"
                              : m.kind == "sky"   ? "0"
                              : m.kind == "light" ? "0"
                              : m.kind == "post"  ? "2"
-                                                : "6") +
+                                                 : "6") +
                             " texture units of the 16 that GLES3 and WebGL2 guarantee, and materials get the next 4)",
                         "Pack masks into the channels of one texture (r = foam, g = height...) or remove a texture.");
             for (auto it = t->begin(); it != t->end(); ++it) {
@@ -740,11 +739,11 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
     if (m.kind == "light") {
         auto refuse = [&](const char* key, const std::string& why) {
             if (doc.contains(key))
-                c.error(std::string("/") + key,
-                        std::string("\"") + key + "\" does not apply to a light function: " + why,
-                        std::string("Remove \"") + key +
-                            "\" from the material. A light function (Light.function) is drawn into the light's picture: "
-                            "write mask(in LightInput i, inout LightMask m) and set m.color.");
+                c.error(
+                    std::string("/") + key, std::string("\"") + key + "\" does not apply to a light function: " + why,
+                    std::string("Remove \"") + key +
+                        "\" from the material. A light function (Light.function) is drawn into the light's picture: "
+                        "write mask(in LightInput i, inout LightMask m) and set m.color.");
         };
         refuse("lighting", "it is not lit, it colours a light (use a mesh material for light())");
         refuse("alphaMode", "its picture has no alpha");

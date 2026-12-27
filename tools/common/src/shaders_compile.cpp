@@ -859,10 +859,11 @@ std::vector<ShaderIssue> precheck_snippet(const MaterialDef& material, const Gen
                      "SceneSettings.skyColor and horizonColor), so change only what you need. Signatures: " +
                      signatures(material) + ".";
         else if (is_light(material))
-            i.hint = "Define it as `void mask(in LightInput i, inout LightMask m) { m.color = vec3(0.5 + 0.5 * "
-                     "sin(i.time * 6.0)); }`. m.color arrives white and multiplies the light's colour; i.uv is where the "
-                     "light's picture is being drawn (a cookie's uv). Signatures: " +
-                     signatures(material) + ".";
+            i.hint =
+                "Define it as `void mask(in LightInput i, inout LightMask m) { m.color = vec3(0.5 + 0.5 * "
+                "sin(i.time * 6.0)); }`. m.color arrives white and multiplies the light's colour; i.uv is where the "
+                "light's picture is being drawn (a cookie's uv). Signatures: " +
+                signatures(material) + ".";
         else if (is_sprite(material))
             i.hint =
                 "Define it as `void fragment(in QuadInput i, inout QuadSurface s) { s.color.rgb *= vec3(1.0, 0.5, "

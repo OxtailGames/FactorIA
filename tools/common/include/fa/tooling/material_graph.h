@@ -43,7 +43,8 @@ struct GraphNodeType {
     std::string doc;
     std::vector<GraphPort> inputs;
     std::vector<GraphPort> outputs;  // an output of type "param" has the type of the param the node names
-    std::vector<std::string> kinds;  // the material kinds the node works in ("mesh", "sprite", "post", "light"; later "sky")
+    std::vector<std::string>
+        kinds;  // the material kinds the node works in ("mesh", "sprite", "post", "light"; later "sky")
     // Per material kind the node does not work in: why not and what to use there instead (the hint of the error; may be missing).
     std::vector<std::pair<std::string, std::string>> instead;
     bool fragmentOnly =

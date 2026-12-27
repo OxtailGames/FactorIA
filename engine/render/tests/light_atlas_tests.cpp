@@ -18,6 +18,7 @@
 #include "fa_test_paths.h"
 #include "light_atlas.h"
 #include "light_clusters.h"
+#include "light_functions.h"
 #include "local_shadows.h"
 #include "ltc_tables.h"
 #include "mesh_batch.h"
@@ -348,4 +349,42 @@ TEST_CASE("light atlas: a key nobody asked for in a long while is forgotten, one
     CHECK(atlas.key_count() == 1);
     for (std::uint64_t i = 0; i < 2 * LightAtlas::kKeyIdleTicks; ++i) atlas.end_requests();
     CHECK(atlas.key_count() == 0);
+}
+
+TEST_CASE("light functions: equal pictures share a tile, the tiles are limited and the oldest is redrawn first") {
+    LightFunctionSlots slots;
+    auto content = [](int i, LightFunctionShape shape = LightFunctionShape::Spot) {
+        LightFunctionContent c;
+        c.material = "materials/f" + std::to_string(i) + ".material.json";
+        c.params = "{}";
+        c.shape = shape;
+        return c;
+    };
+    std::vector<LightFunctionWanted> wanted;
+    for (int i = 0; i < kMaxLightFunctionTiles; ++i) {
+        const int slot = slots.request(content(i), Json::object(), 1);
+        REQUIRE(slot == i);
+        wanted.push_back({slot, 1, true});
+    }
+    CHECK(slots.request(content(3), Json::object(), 1) == 3);
+    CHECK(slots.request(content(1000), Json::object(), 1) == -1);  // all the flat tiles are taken in this frame
+    CHECK(slots.request(content(1000, LightFunctionShape::Point), Json::object(), 1) == kMaxLightFunctionTiles);
+    // A picture nobody has drawn yet is drawn at once, however many there are; after that the cap counts.
+    CHECK(int(slots.take_due(wanted, 0, 0.0f, 0).size()) == kMaxLightFunctionTiles);
+    CHECK(slots.take_due(wanted, 0, 0.0f, 0).empty());  // the same time: nothing to redraw
+    const std::vector<int> first = slots.take_due(wanted, 0, 1.0f, 0);
+    REQUIRE(int(first.size()) == kLightFunctionDrawsPerFrame);
+    const std::vector<int> second = slots.take_due(wanted, 0, 2.0f, 0);
+    REQUIRE(int(second.size()) == kLightFunctionDrawsPerFrame);
+    for (int slot : second) CHECK(std::find(first.begin(), first.end(), slot) == first.end());
+    CHECK(slots.take_due(wanted, 0, 3.0f, kLightFunctionDrawsPerFrame).empty());  // another view spent the budget
+    // A new atlas image and a rebuilt material draw again, whatever the time.
+    CHECK(int(slots.take_due(wanted, 1, 3.0f, 0).size()) == kMaxLightFunctionTiles);
+    wanted[5].generation = 2;
+    wanted[5].animated = false;
+    for (LightFunctionWanted& w : wanted) w.animated = false;
+    CHECK(slots.take_due(wanted, 1, 4.0f, 0) == std::vector<int>{5});
+    // A slot nobody asked for in the frame before is given to another picture.
+    CHECK(slots.request(content(1000), Json::object(), 3) == 0);
+    CHECK(slots.size() == kMaxLightFunctionTiles + 1);
 }

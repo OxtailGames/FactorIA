@@ -160,7 +160,7 @@ TEST_CASE("graph library: every node type and port is documented and the table i
             if (p.defaultValue.is_string()) CHECK(p.defaultValue.get<std::string>()[0] == '$');
     CHECK(find_graph_node_type("noise.fbm") != nullptr);
     CHECK(find_graph_node_type("noise.fbn") == nullptr);
-    CHECK(graph_supported_kinds() == std::vector<std::string>{"mesh", "sprite", "post"});
+    CHECK(graph_supported_kinds() == std::vector<std::string>{"mesh", "sprite", "post", "light"});
     // the output node has one entry per kind with that kind's fields; the lookup by kind picks it
     const GraphNodeType* meshOut = find_graph_node_type("output", "mesh");
     const GraphNodeType* spriteOut = find_graph_node_type("output", "sprite");
@@ -466,7 +466,7 @@ TEST_CASE("graph check: cycles, vertex offsets and the output node") {
 TEST_CASE("graph check: a node used in a kind it does not support, and a kind with no graphs") {
     // an unknown or not yet supported kind is refused with the pointer of the kind
     auto c = check_of(R"({"nodes":[{"id":"out","type":"output"}]})", "sky");
-    CHECK(has_error(c, "/kind", "node graphs are generated for materials of kind mesh, sprite, post only"));
+    CHECK(has_error(c, "/kind", "node graphs are generated for materials of kind mesh, sprite, post, light only"));
     c = check_of(R"({"nodes":[{"id":"out","type":"output"}]})", "sprite");
     CHECK(c.ok());
     // a node that does not list the kind (position.world works in meshes only)
@@ -1514,6 +1514,59 @@ TEST_CASE("graph post: the example of material.graph.nodes writes post() of the 
     // a post node is in neither the mesh nor the sprite list
     CHECK_FALSE(p.call("material.graph.nodes", R"({"kind":"mesh","type":"post.scene"})").ok);
     CHECK_FALSE(p.call("material.graph.nodes", R"({"kind":"sprite","type":"post.depth"})").ok);
+}
+
+TEST_CASE("graph light: the example of material.graph.nodes writes mask() and compiles for every dialect") {
+    Project p;
+    auto s = p.call("material.graph.nodes", R"({"kind":"light"})");
+    REQUIRE_MESSAGE(s.ok, failure(s));
+    const Json example = s.result["example"];
+    CHECK(example["kind"] == "light");
+    MaterialParse mp = parse_material(example, "");
+    REQUIRE_MESSAGE(mp.ok(), (mp.errors.empty() ? "" : mp.errors[0].to_string()));
+    const GeneratedGraph g = generate_graph_snippet(mp.material.graph, mp.material, "light");
+    REQUIRE_MESSAGE(g.check.ok(), all_errors(g.check));
+    CHECK(g.check.warnings.empty());
+    CHECK_FALSE(g.hasVertex);
+    CHECK(g.snippet.find("void mask(in LightInput i, inout LightMask m) {\n") != std::string::npos);
+    CHECK(g.snippet.find("    m.color = ") != std::string::npos);
+    CHECK(g.snippet.find("surface(") == std::string::npos);
+    std::set<std::string> types;
+    for (const Json& n : s.result["nodes"]) types.insert(n["type"].get<std::string>());
+    for (const char* t : {"light.direction", "noise.fbm", "uv", "time", "output"})
+        CHECK_MESSAGE(types.count(t) == 1, t);
+    for (const char* t : {"fresnel", "position.world", "post.scene", "sprite.color"})
+        CHECK_MESSAGE(types.count(t) == 0, t);
+    // A node of a surface is refused where it stands.
+    const Json wrong = Json::parse(R"({"nodes":[{"id":"rim","type":"fresnel"},{"id":"out","type":"output"}],
+        "links":[{"from":"rim.out","to":"out.color"}]})");
+    MaterialDef info = mp.material;
+    info.graph = wrong;
+    const GeneratedGraph bad = generate_graph_snippet(wrong, info, "light");
+    CHECK_FALSE(bad.check.ok());
+    REQUIRE_FALSE(bad.check.errors.empty());
+    CHECK(bad.check.errors[0].to_string().find("/graph/nodes/0") != std::string::npos);
+
+    SetupContext context;
+    FA_SKIP_WITHOUT_SHDC(context, "sokol-shdc is not installed: the light function is generated but not compiled here");
+    p.write("materials/clouds.material.json", example.dump(2));
+    auto gen = p.call("material.graph.generate", R"({"material":"materials/clouds.material.json"})");
+    REQUIRE_MESSAGE(gen.ok, failure(gen));
+    ShaderCompileOptions options;
+    options.setup = context;
+    options.useCache = false;
+    auto r = compile_material(p.dir.str(), "materials/clouds.material.json", options);
+    REQUIRE(r.ok());
+    std::string why;
+    for (const ShaderIssue& e : r->errors) why += e.to_string() + "\n";
+    INFO(why);
+    REQUIRE(r->ok);
+    CHECK(r->twins.size() == 6);
+    for (const auto& [slang, twin] : r->twins) {
+        CAPTURE(slang);
+        CHECK(twin["animated"] == true);  // it reads the time: the renderer draws it again as time passes
+        CHECK_FALSE(twin["programs"]["light_function"]["fs"].get<std::string>().empty());
+    }
 }
 
 TEST_CASE("graph post: one graph uses every node type that works in a post pass and generates") {

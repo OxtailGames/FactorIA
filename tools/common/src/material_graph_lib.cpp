@@ -243,10 +243,17 @@ std::vector<GraphNodeType> build_library() {
         node("view.dir", "input", "The direction from the surface to the camera (normalized).", {},
              {out("direction", "vec3", "Surface to camera.")}, {"$view_dir"}, kMeshOnly),
         "sprite", "A 2D item has no view direction: it always faces the camera. Use `uv` or `sprite.position`.")));
-    lib.push_back(node("light.direction", "input",
-                       "The direction a texel of a light's picture stands for, in the light's own space (-Z is where the "
-                       "light points, +Y up): use it for a picture that must be seamless around a point light.",
-                       {}, {out("direction", "vec3", "Unit direction from the light.")}, {"$direction"}, kLightOnly));
+    GraphNodeType lightDirection =
+        node("light.direction", "input",
+             "The direction a texel of a light's picture stands for, in the light's own "
+             "space (-Z is where the light points, +Y up): use it for a picture that must be "
+             "seamless around a point light.",
+             {}, {out("direction", "vec3", "Unit direction from the light.")}, {"$direction"}, kLightOnly);
+    lightDirection.instead = {
+        {"mesh", "A mesh surface is not a light's picture: use `view.dir` or `normal.world` for a direction."},
+        {"sprite", "A 2D item is not a light's picture: use `uv` or `sprite.position` for where the point is."},
+        {"post", "A post pass is not a light's picture: use `uv` for the place on the screen."}};
+    lib.push_back(std::move(lightDirection));
     // ---- inputs of a 2D item (QuadInput and QuadSurface of the sprite template; docs/SHADERS.md, "Materials on sprites...") ----
     lib.push_back(fragment_only(node(
         "sprite.color", "input",

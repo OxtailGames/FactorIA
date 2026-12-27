@@ -39,9 +39,9 @@ struct LightFunctionContent {
 
 struct LightFunctionSlot {
     LightFunctionContent what;
-    Json params;                 // the values behind what.params
-    std::uint64_t lastUsed = 0;  // the frame that asked for it last
-    std::uint64_t drawnAt = 0;   // order of the last draw: the oldest is redrawn first
+    Json params;                   // the values behind what.params
+    std::uint64_t lastUsed = 0;    // the frame that asked for it last
+    std::uint64_t drawnAt = 0;     // order of the last draw: the oldest is redrawn first
     std::uint64_t generation = 0;  // the material's generation when it was drawn
     int drawnBake = -1;            // the atlas image (LightAtlas::bakes) the tile was drawn into; -1: never
     float drawnTime = 0.0f;

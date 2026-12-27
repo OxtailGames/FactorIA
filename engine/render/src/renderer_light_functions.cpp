@@ -93,8 +93,7 @@ void Renderer::Impl::draw_light_functions(const std::vector<LightFunctionUse>& u
         const bool cube = use.shape == LightFunctionShape::Point;
         const LightAtlasRect* r = lightAtlas.rect(cube ? LightAtlasKind::FunctionCube : LightAtlasKind::Function,
                                                   LightFunctionSlots::key(use.slot));
-        if (!r ||
-            std::any_of(wanted.begin(), wanted.end(), [&](const auto& w) { return w.slot == use.slot; }))
+        if (!r || std::any_of(wanted.begin(), wanted.end(), [&](const auto& w) { return w.slot == use.slot; }))
             continue;
         const LightFunctionSlot& slot = lightFunctions.slot(use.slot);
         MaterialAsset& mat = *use.material;
@@ -177,9 +176,9 @@ void Renderer::Impl::draw_light_functions(const std::vector<LightFunctionUse>& u
             cl.set_bindings(b);
             if (prog.has_ub(kLightFunctionUb)) apply_uniforms(cl, kLightFunctionUb, d.ub);
             if (prog.has_ub(kMaterialUbFragment))
-                cl.set_uniforms(kMaterialUbFragment, gpu::Range{d.params, std::min<std::size_t>(
-                                                                              prog.ubSize[kMaterialUbFragment],
-                                                                              sizeof(d.params))});
+                cl.set_uniforms(
+                    kMaterialUbFragment,
+                    gpu::Range{d.params, std::min<std::size_t>(prog.ubSize[kMaterialUbFragment], sizeof(d.params))});
             cl.draw(0, 3, 1);
             ++stats.drawCalls;
         }

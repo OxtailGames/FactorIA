@@ -647,7 +647,7 @@ struct Analyser {
             if (!a.nodes.empty())
                 error("/graph/nodes", "the graph has no output node",
                       std::string("Add {\"id\": \"out\", \"type\": \"output\", \"inputs\": {") +
-                          (kind == "sprite" ? "\"color\": [1, 0.4, 0.1, 1]"
+                          (kind == "sprite"  ? "\"color\": [1, 0.4, 0.1, 1]"
                            : kind == "post"  ? "\"rgb\": [1, 0.4, 0.1]"
                            : kind == "light" ? "\"color\": [1, 0.4, 0.1]"
                                              : "\"albedo\": [1, 0.4, 0.1]") +

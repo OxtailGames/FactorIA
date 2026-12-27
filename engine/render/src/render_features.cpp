@@ -273,12 +273,13 @@ std::vector<FeatureDef> build_table() {
                  "Light cookies (Light.cookie): a texture projected by a spot light (perspective), along a "
                  "directional light (orthographic, tiled over Light.size metres) or all around a point light (an "
                  "equirectangular panorama, baked into a cube of six faces). An area light ignores its cookie."});
-    t.push_back({"lightFunctions", FeatureKind::Engine, kEveryGpu, "half", nullptr,
-                 "Light functions (Light.function): a material of kind \"light\" (a node graph or a .shader) draws the "
-                 "picture a point, spot or directional light projects, again each frame when it reads the time "
-                 "(caustics, a projector, passing clouds, a flickering lamp). It takes the place of the cookie. Without "
-                 "RGBA16F render targets that filter, the light shines without it "
-                 "(docs/rendering/RENDERING_LIGHT_FUNCTIONS.md)."});
+    t.push_back(
+        {"lightFunctions", FeatureKind::Engine, kEveryGpu, "half", nullptr,
+         "Light functions (Light.function): a material of kind \"light\" (a node graph or a .shader) draws the "
+         "picture a point, spot or directional light projects, again each frame when it reads the time "
+         "(caustics, a projector, passing clouds, a flickering lamp). It takes the place of the cookie. Without "
+         "RGBA16F render targets that filter, the light shines without it "
+         "(docs/rendering/RENDERING_LIGHT_FUNCTIONS.md)."});
     t.push_back({"iesProfiles", FeatureKind::Engine, kEveryGpu, "half", nullptr,
                  "IES profiles (Light.ies, an .ies file of the project): the measured light distribution of a real "
                  "lamp on a point or spot light, normalised to its peak so Light.intensity stays the brightness."});
