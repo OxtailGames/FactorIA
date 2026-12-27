@@ -113,9 +113,7 @@ struct InspectorPanel final : InspectorViewHost {
     };
     std::map<std::string, Files> files;
 
-    std::vector<toolui::DropOption> entityOptions;
-    std::uint64_t entityList = 0, entityGeneration = 0, entityRevision = 0;
-    double entityAt = -1e9;
+    EntityChoices entityChoices;
 
     std::string bonesFor;
     double bonesAt = -1e9;
@@ -210,20 +208,7 @@ struct InspectorPanel final : InspectorViewHost {
     }
 
     std::span<const toolui::DropOption> entities(std::uint64_t& revision) override {
-        World& w = ed.world();
-        const bool other = entityList != w.list_revision() || entityGeneration != w.scene_generation();
-        if (other || ed.time_ - entityAt >= 1.0 || ed.time_ < entityAt) {  // a second: names may have changed
-            entityAt = ed.time_;
-            entityList = w.list_revision();
-            entityGeneration = w.scene_generation();
-            ++entityRevision;
-            entityOptions.clear();
-            w.each<EntityInfo>([&](Entity, EntityInfo& info) {
-                entityOptions.push_back({.key = info.id, .name = literal_text(tree_label(info.name, info.id))});
-            });
-        }
-        revision = entityRevision;
-        return entityOptions;
+        return entityChoices.read(ed.world(), ed.time_, revision);
     }
 
     std::string entity_label(const std::string& id) override {

@@ -328,3 +328,27 @@ TEST_CASE("inspector drawers: the text box of a JSON value has one name") {
     CHECK(d.host.renamed.empty());
     CHECK(d.no_errors());
 }
+
+TEST_CASE("inspector drawers: the entity choices are made again for another list or another name only") {
+    World world;
+    const Entity one = world.create("One", "one");
+    world.create("Two", "two");
+    EntityChoices choices;
+    std::uint64_t first = 0, now = 0;
+    CHECK(choices.read(world, 0.0, first).size() == 2);
+    world.bump_revision(one);  // something moved
+    choices.read(world, 2.0, now);
+    CHECK(now == first);
+    world.info(one).name = "Uno";
+    world.bump_revision(one);
+    choices.read(world, 2.5, now);  // looked for once a second
+    CHECK(now == first);
+    CHECK(choices.read(world, 3.5, now).front().key == "one");
+    CHECK(now != first);
+    const std::uint64_t renamed = now;
+    world.create("Three", "three");
+    CHECK(choices.read(world, 3.6, now).size() == 3);  // another list: at once
+    CHECK(now != renamed);
+    world.destroy_immediate(one);
+    CHECK(choices.read(world, 3.7, now).size() == 2);
+}

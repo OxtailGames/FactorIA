@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "fa/core/math.h"
+#include "fa/scene/world.h"
 #include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/fields.h"
@@ -382,6 +383,40 @@ InspectorChange draw_entity(InspectorField& f) {
 }
 
 }  // namespace
+
+std::span<const toolui::DropOption> EntityChoices::read(World& world, double now, std::uint64_t& revision) {
+    const bool other = !made_ || list_ != world.list_revision() || generation_ != world.scene_generation();
+    if (other || (edits_ != world.revision() && (now - lookedAt_ >= 1.0 || now < lookedAt_))) {
+        made_ = true;
+        lookedAt_ = now;
+        list_ = world.list_revision();
+        generation_ = world.scene_generation();
+        edits_ = world.revision();
+        std::size_t n = 0;
+        bool changed = other;
+        world.each<EntityInfo>([&](Entity, EntityInfo& info) {
+            const std::size_t i = n++;
+            if (i < options_.size() && options_[i].key == info.id && names_[i] == info.name) return;
+            changed = true;
+            toolui::DropOption o{.key = info.id, .name = literal_text(tree_label(info.name, info.id))};
+            if (i < options_.size()) {
+                options_[i] = std::move(o);
+                names_[i] = info.name;
+            } else {
+                options_.push_back(std::move(o));
+                names_.push_back(info.name);
+            }
+        });
+        if (n < options_.size()) {
+            options_.erase(options_.begin() + std::ptrdiff_t(n), options_.end());
+            names_.resize(n);
+            changed = true;
+        }
+        if (changed) ++revision_;
+    }
+    revision = revision_;
+    return options_;
+}
 
 toolui::DropOption inspector_no_file_option(const std::string& type) {
     return {.key = std::string(kInspectorNoFile),

@@ -160,6 +160,22 @@ Json inspector_number(double v, bool whole);
 toolui::DropOption inspector_no_file_option(const std::string& type);
 // What that choice has as its key (no file has this name).
 inline constexpr std::string_view kInspectorNoFile = "(none)";
+// The choices of an entity field: every entity, by name and id. Made again when an entity is created or destroyed, and
+// after an edit (looked for at most once a second) only if a name or an id changed: a list of 100,000 stays as it is
+// while things move.
+class EntityChoices {
+public:
+    // `revision` moves when the list does. The span stands until the next call.
+    std::span<const toolui::DropOption> read(World& world, double now, std::uint64_t& revision);
+
+private:
+    std::vector<toolui::DropOption> options_;
+    std::vector<std::string> names_;  // the name each choice was made of
+    std::uint64_t revision_ = 0, list_ = 0, generation_ = 0, edits_ = 0;
+    double lookedAt_ = -1e9;
+    bool made_ = false;
+};
+
 // The value as JSON in a box, applied when the keyboard leaves it. What every field can always be edited with.
 InspectorChange draw_json_field(InspectorField& field);
 
