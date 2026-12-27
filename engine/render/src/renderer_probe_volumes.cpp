@@ -690,6 +690,11 @@ PvCounters PvSystem::counters() const {
     c.uploads = lastUploads_;
     c.resolved = lastResolved_;
     for (const PvTable& t : tables_) c.bricks += t.bricks;
+    for (const ProbeVolumeData* v : volumes_) {
+        if (v->chunks.empty()) c.wanted += v->probe_count();
+        for (const ProbeChunkInfo& chunk : v->chunks) c.wanted += chunk.probes;
+    }
+    c.bytes = source_.id ? std::uint64_t(kPvSourceWidth) * std::uint64_t(sourceHeight_) * 8u : 0u;
     c.settled = residency_.settled() && queue_.pending() == 0;
     for (const LiveSlot& s : liveSlots_) c.captureBlocks += s.part >= 0 ? 1 : 0;
     c.captureFresh = queue_.fresh();

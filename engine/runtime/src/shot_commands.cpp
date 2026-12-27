@@ -1511,6 +1511,9 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "bake; `unbaked` lists the scene's groups the baked file does not hold (added or edited since): bake again "
          "for both. Both are left out when the scene has no baked probes. A volume is `stale` when its fields or the "
          "static geometry of the scene changed since the bake (lights and sky are not compared). "
+         "`realtimeVolumes` lists the volumes captured while the game runs, `pool` ({blocks, used, wanted, bytes}) "
+         "is what the volumes hold on the GPU, and `advice` ([{entity, message, hint}]) says what the lights, volumes "
+         "and RealtimeGI of the scene are set up to do and cannot (project.validate warns the same). "
          "Errors: `invalid_argument` for an `entity` that is not a string; `not_found` for an entity that does not "
          "exist; `unavailable` "
          "without graphics (graphics=false). The same is Renderer::light_probes_report in C++.",

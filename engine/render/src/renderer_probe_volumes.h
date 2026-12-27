@@ -34,6 +34,8 @@ struct PvCounters {
     int uploads = 0;         // blocks uploaded by the last update
     int resolved = 0;        // rectangles of blocks resolved by the last update
     int bricks = 0;          // in the tables
+    std::uint64_t wanted = 0;  // probes of all the volumes: the blocks that would hold everything
+    std::uint64_t bytes = 0;   // of the source image, the sets of light by hours included
     bool settled = false;    // every cell shows what the cameras ask
     // A streamed set (chunks of the file by world cell).
     int chunks = 0;    // in the file's directory

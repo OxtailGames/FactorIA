@@ -14,6 +14,7 @@
 #include "fa/core/features.h"
 #include "fa/core/ktx2_file.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/light_advice.h"
 #include "fa/scene/probe_volume_world.h"
 #include "fa/scene/weather.h"
 #include "gpu/sokol_context.h"
@@ -1320,13 +1321,20 @@ void report_probe_volumes(World& world, const ProbeSet* set, Json& j) {
     }
     j["volumes"] = std::move(volumes);
     if (scene) {
-        Json unbaked = Json::array();
+        Json unbaked = Json::array(), live = Json::array();
         for (const ProbeVolumeSpec& spec : *scene) {
+            const Entity e = world.find_by_id(spec.id);
+            const ProbeVolumeComponent* c = std::as_const(world).get<ProbeVolumeComponent>(e);
+            if (c && c->mode == ProbeVolumeMode::Realtime) {
+                live.push_back(spec.id);  // captured while the game runs: it needs no bake
+                continue;
+            }
             bool held = false;
             for (std::size_t n = 0; set && n < set->volumes.size(); ++n) held = held || set->volumes[n].id == spec.id;
             if (!held) unbaked.push_back(spec.id);
         }
         j["unbakedVolumes"] = std::move(unbaked);
+        if (!live.empty()) j["realtimeVolumes"] = std::move(live);
     }
 }
 }  // namespace
@@ -1363,6 +1371,26 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
         j["unbaked"] = std::move(unbaked);
     }
     report_probe_volumes(world, set, j);
+    std::uint64_t mostBlocks = kProbeVolumeMostBlocks;
+    if (impl_ && initialized()) {
+        const render::PvSystem& pv = impl_->probes.pv;
+        if (impl_->qualityOn) mostBlocks = std::uint64_t(std::max(impl_->quality.probeVolumeBlocks, 0));
+        if (pv.active()) {
+            const render::PvCounters c = pv.counters();
+            const std::uint64_t captured =
+                impl_->probes.pvCaptured.valid()
+                    ? std::uint64_t(impl_->probes.pvCaptured.size) * std::uint64_t(impl_->probes.pvCaptured.height) * 8u
+                    : 0u;
+            j["pool"] = Json::object(
+                {{"blocks", c.pool}, {"used", c.used}, {"wanted", c.wanted}, {"bytes", c.bytes + captured}});
+        }
+    }
+    if (const std::vector<LightAdvice> advice = light_advice(world, mostBlocks); !advice.empty()) {
+        Json list = Json::array();
+        for (const LightAdvice& a : advice)
+            list.push_back(Json::object({{"entity", a.entity}, {"message", a.message}, {"hint", a.hint}}));
+        j["advice"] = std::move(list);
+    }
     if (entity == kNullEntity) return j;
     Json e =
         Json::object({{"id", world.id_of(entity)},
