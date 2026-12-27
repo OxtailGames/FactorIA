@@ -24,12 +24,31 @@ struct ViewHost : InspectorViewHost {
     std::map<std::string, std::string> names;  // autotest name -> node
     std::vector<std::string> added, actions, edits;
     std::map<std::string, std::string> errors;
-    std::vector<std::string> files;
     std::vector<toolui::DropOption> none;
     const InspectorModel* model = nullptr;
     std::vector<std::string> targets;  // of each edit: the primary it would be written to
 
-    const std::vector<std::string>& assets(const std::string&) override { return files; }
+    std::span<const toolui::DropOption> asset_options(const std::string&, std::uint64_t& revision) override {
+        revision = 1;
+        return none;
+    }
+    // Long arrays are read from the world, and how much of them was asked for is counted.
+    const World* world = nullptr;
+    std::size_t elementsRead = 0, wholeReads = 0;
+    FieldRange range(const std::string& component, const std::string& field, std::size_t from,
+                     std::size_t count) override {
+        const auto [info, data] = field_of(component, field);
+        if (!data) return {};
+        FieldRange out = field_range(*info, data, from, count);
+        elementsRead += out.elements.size();
+        return out;
+    }
+    std::pair<const FieldInfo*, const void*> field_of(const std::string& component, const std::string& field) const {
+        const TypeInfo* type = TypeRegistry::global().find(component);
+        const Entity e = model && !model->ids().empty() ? world->find(model->ids().front()) : kNullEntity;
+        const void* data = e && type ? world->get(e, *type) : nullptr;
+        return {data ? type->field(field) : nullptr, data};
+    }
     std::span<const toolui::DropOption> entities(std::uint64_t& revision) override {
         revision = 1;
         return none;
@@ -37,11 +56,17 @@ struct ViewHost : InspectorViewHost {
     std::string entity_label(const std::string& id) override { return id; }
     void show_entity(const std::string&) override {}
     void show_asset(const std::string&) override {}
-    Json full_value(const std::string&, const std::string&) override { return Json(); }
+    Json full_value(const std::string& component, const std::string& field) override {
+        const auto [info, data] = field_of(component, field);
+        if (!info) return Json();
+        ++wholeReads;
+        return field_to_json(*info, data);
+    }
     Result<Json> material_info(const std::string&) override { return make_error("no material", "make one"); }
     void edit(const std::string& component, const std::string& field, const InspectorChange& change) override {
         if (!change.value) return;
-        edits.push_back(component + "." + field + "=" + change.value->dump());
+        const std::string at = change.element ? "[" + std::to_string(*change.element) + "]" : std::string();
+        edits.push_back(component + "." + field + at + "=" + change.value->dump());
         targets.push_back(model && !model->ids().empty() ? model->ids().front() : std::string());
     }
     void named(const std::string& name, std::string_view node, bool) override { names[name] = std::string(node); }
@@ -72,6 +97,7 @@ struct View {
         REQUIRE(strings.add("en", frame_strings(), "frame_strings.cpp"));
         add_builtin_drawers(drawers);
         host.model = &model;
+        host.world = &world;
     }
     Entity make(const std::string& id, std::initializer_list<const char*> components = {}) {
         const Entity e = world.create(id, id);
@@ -393,4 +419,41 @@ TEST_CASE("inspector view: every JSON list or map has Edit as JSON in its menu")
         CHECK(p.ui.find(box)->role == toolui::Role::TextField);
     }
     CHECK(p.ui.error_count() == 0);
+}
+
+TEST_CASE("inspector view: a long array is read by the rows on screen, whatever its length") {
+    std::vector<std::size_t> read;
+    for (const std::size_t side : {std::size_t(16), std::size_t(128), std::size_t(512)}) {
+        INFO(side << " x " << side);
+        View p;
+        const Entity map = p.make("map", {"Tilemap"});
+        const TypeInfo& type = *TypeRegistry::global().find("Tilemap");
+        void* data = p.world.get(map, type);
+        REQUIRE(type.field("width"));
+        REQUIRE(field_from_json(*type.field("width"), data, side).ok());
+        REQUIRE(field_from_json(*type.field("height"), data, side).ok());
+        Json tiles = Json::array();
+        for (std::size_t i = 0; i < side * side; ++i) tiles.push_back(1);
+        REQUIRE(field_from_json(*type.field("tiles"), data, tiles).ok());
+        p.ids = {"map"};
+        p.settle();
+        REQUIRE(p.has("insp:Tilemap.tiles[0]"));
+        CHECK(p.host.wholeReads == 0);
+        read.push_back(p.host.elementsRead);
+        CHECK(p.nodes() < 600);
+        CHECK(p.still());
+        CHECK(p.host.elementsRead == read.back());  // nothing is read while nothing moves
+
+        p.host.elementsRead = 0;
+        REQUIRE(toolui::registry_set(p.ui, p.host.names["insp:Tilemap.tiles[0]"], 7));
+        p.build();
+        p.settle();
+        CHECK(p.host.edits.back() == "Tilemap.tiles[0]=7");  // that element alone, not the array
+        CHECK(p.host.wholeReads == 0);
+        CHECK(p.host.elementsRead <= 128);
+        CHECK(p.ui.error_count() == 0);
+    }
+    CHECK(read[0] == read[1]);
+    CHECK(read[1] == read[2]);
+    CHECK(read[2] <= 128);
 }

@@ -95,7 +95,8 @@ struct InspectorPanel final : InspectorViewHost {
     struct Gesture {
         std::string key;  // of edit_command; "": none
         std::string component, field;
-        std::size_t depth = 0;  // undo_depth() before it
+        std::optional<std::size_t> element;  // of an array: that one alone is written
+        std::size_t depth = 0;               // undo_depth() before it
         std::vector<std::pair<std::string, Json>> before;
     };
     Gesture gesture;
@@ -104,7 +105,7 @@ struct InspectorPanel final : InspectorViewHost {
 
     struct Files {
         std::uint64_t revision = ~std::uint64_t{0};
-        std::vector<std::string> paths;
+        std::vector<toolui::DropOption> options;
     };
     std::map<std::string, Files> files;
 
@@ -183,20 +184,26 @@ struct InspectorPanel final : InspectorViewHost {
 
     // ---- what the drawers ask
 
-    const std::vector<std::string>& assets(const std::string& type) override {
+    std::span<const toolui::DropOption> asset_options(const std::string& type, std::uint64_t& revision) override {
         ProjectBrowser& pb = ed.projBrowser_;
-        if (!pb.scanned) pb.wanted = true;  // the Files panel's walk of the disk, off this thread
+        // The Files panel's walk of the disk, off this thread: it runs for this list too while that panel is hidden.
+        if (!pb.scanned || pb.stale) pb.wanted = true;
         Files& f = files[type];
-        if (f.revision != pb.revision) {
+        if (f.revision != pb.revision) {  // once per type and list of the project's files, not at every build
             f.revision = pb.revision;
-            f.paths.clear();
-            if (type == "palette") f.paths = builtin_palette_names();
+            f.options.clear();
+            f.options.push_back(inspector_no_file_option(type));
+            const auto add = [&](const std::string& path) {
+                f.options.push_back({.key = path, .name = literal_text(path)});
+            };
+            if (type == "palette")
+                for (const std::string& name : builtin_palette_names()) add(name);
             for (const BrowserFile& file : pb.listing.files)
-                if (asset_file_matches(type, file.path)) f.paths.push_back(file.path);
+                if (asset_file_matches(type, file.path)) add(file.path);
         }
-        return f.paths;
+        revision = f.revision;
+        return f.options;
     }
-    std::uint64_t assets_revision() const override { return ed.projBrowser_.revision; }
 
     std::span<const toolui::DropOption> entities(std::uint64_t& revision) override {
         World& w = ed.world();
@@ -264,6 +271,16 @@ struct InspectorPanel final : InspectorViewHost {
         return info ? field_to_json(*info, data) : Json();
     }
 
+    FieldRange range(const std::string& component, const std::string& field, std::size_t from,
+                     std::size_t count) override {
+        const World& w = ed.world();
+        const Entity e = primary();
+        const TypeInfo* type = TypeRegistry::global().find(component);
+        const void* data = e && type ? w.get(e, *type) : nullptr;
+        const FieldInfo* info = data ? type->field(field) : nullptr;
+        return info ? field_range(*info, data, from, count) : FieldRange{};
+    }
+
     Result<Json> material_info(const std::string& path) override {
         const auto& entry = ed.material_info_for(path);
         if (!entry.error.empty()) return Error{entry.error, ""};
@@ -296,11 +313,23 @@ struct InspectorPanel final : InspectorViewHost {
         return info ? field_to_json(*info, data) : Json();
     }
 
+    // Element `index` of an array field of entity `id`, as JSON: nothing else of the array is read.
+    Json element_of(const std::string& id, const std::string& component, const std::string& field,
+                    std::size_t index) const {
+        const World& w = ed.world();
+        const Entity e = w.find_by_id(id);
+        const TypeInfo* type = TypeRegistry::global().find(component);
+        const void* data = e && type ? w.get(e, *type) : nullptr;
+        const FieldInfo* info = data ? type->field(field) : nullptr;
+        return info ? field_range(*info, data, index, 1).elements : Json();
+    }
+
     void end_gesture() {
         if (gesture.key.empty()) return;
         // Nothing is different from how it was: the step the gesture made says nothing.
         const bool same = std::all_of(gesture.before.begin(), gesture.before.end(), [&](const auto& b) {
-            return values_of(b.first, gesture.component, gesture.field) == b.second;
+            return (gesture.element ? element_of(b.first, gesture.component, gesture.field, *gesture.element)
+                                    : values_of(b.first, gesture.component, gesture.field)) == b.second;
         });
         if (same && ed.undo_depth() == gesture.depth + 1) ed.undo_.pop_back();
         if (ed.lastEditKey_ == gesture.key) ed.lastEditKey_.clear();
@@ -309,22 +338,63 @@ struct InspectorPanel final : InspectorViewHost {
     }
 
     void edit(const std::string& component, const std::string& field, const InspectorChange& change) override {
-        if (change.value && !model.ids().empty()) write(component, field, *change.value, change.parts);
+        if (change.value && !model.ids().empty()) {
+            if (change.element)
+                write_element(component, field, *change.element, *change.value);
+            else
+                write(component, field, *change.value, change.parts);
+        }
         if (change.done) end_gesture();
+    }
+
+    // Starts the undo step of the gesture of `key`, unless it is the one under way.
+    void begin_gesture(const std::string& key, const std::string& component, const std::string& field,
+                       std::optional<std::size_t> element) {
+        if (gesture.key == key) return;
+        end_gesture();
+        ed.lastEditKey_.clear();  // a new gesture is its own step, however soon after the last one
+        gesture.key = key;
+        gesture.component = component;
+        gesture.field = field;
+        gesture.element = element;
+        gesture.depth = ed.undo_depth();
+        for (const std::string& id : model.ids())
+            gesture.before.emplace_back(id, element ? element_of(id, component, field, *element)
+                                                    : values_of(id, component, field));
+    }
+
+    // What a write to each of the selected entities came to.
+    void wrote(const std::string& path, std::size_t done, const std::string& err) {
+        if (done == model.ids().size())
+            ed.inspErrors_.erase(path);
+        else  // the entities before the refused one were written (one undo step covers them)
+            ed.inspErrors_[path] = model.ids().size() > 1
+                                       ? std::format("{} Changed {} of {} entities.", err, done, model.ids().size())
+                                       : err;
+        ed.lastEditTime_ = ed.time_;
+        redraw();
+    }
+
+    // One element of an array, on each of the selected entities: the arrays are not read, and undo keeps the element.
+    void write_element(const std::string& component, const std::string& field, std::size_t index, const Json& value) {
+        const std::string path = component + "." + field;
+        const std::string key = "insp:" + model.ids().front() + ":" + path + "[" + std::to_string(index) + "]";
+        begin_gesture(key, component, field, index);
+        std::string err;
+        std::size_t done = 0;
+        for (const std::string& id : model.ids()) {
+            const Json args = Json::object(
+                {{"id", id}, {"component", component}, {"field", field}, {"index", index}, {"value", value}});
+            if (!ed.edit_command(key, "scene.set_element", args, &err).ok) break;
+            ++done;
+        }
+        wrote(path, done, err);
     }
 
     void write(const std::string& component, const std::string& field, const Json& value, std::uint32_t parts) {
         const std::string path = component + "." + field;
         const std::string key = "insp:" + model.ids().front() + ":" + path;
-        if (gesture.key != key) {
-            end_gesture();
-            ed.lastEditKey_.clear();  // a new gesture is its own step, however soon after the last one
-            gesture.key = key;
-            gesture.component = component;
-            gesture.field = field;
-            gesture.depth = ed.undo_depth();
-            for (const std::string& id : model.ids()) gesture.before.emplace_back(id, values_of(id, component, field));
-        }
+        begin_gesture(key, component, field, std::nullopt);
         const bool params = !material_field_of_params(field).empty() && value.is_object();
         const bool several = model.ids().size() > 1;
         const Json shown = as_shown(values_of(model.ids().front(), component, field));
@@ -346,13 +416,7 @@ struct InspectorPanel final : InspectorViewHost {
                 break;
             ++done;
         }
-        if (done == model.ids().size())
-            ed.inspErrors_.erase(path);
-        else  // the entities before the refused one were written (one undo step covers them)
-            ed.inspErrors_[path] =
-                several ? std::format("{} Changed {} of {} entities.", err, done, model.ids().size()) : err;
-        ed.lastEditTime_ = ed.time_;
-        redraw();
+        wrote(path, done, err);
     }
 
     void add_component(const std::string& type) override {

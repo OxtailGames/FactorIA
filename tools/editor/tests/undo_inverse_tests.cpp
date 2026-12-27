@@ -1199,3 +1199,19 @@ TEST_CASE("undo inverse: a large fill undoes with the cells it changed, not a co
         s.edit_round_trip("tilemap.paint_terrain", Json::parse(R"({"id":"big","terrain":"grass","cells":[[10,10]]})"));
     CHECK(paint.inverse[0].args["cells"].size() <= 9);
 }
+
+TEST_CASE("undo inverse: set_element gives the old element back and keeps that alone") {
+    Session s;
+    REQUIRE(s.engine.commands()
+                .call("scene.set_component",
+                      set_args("hero", "Tilemap", Json::object({{"width", 4}, {"height", 2}, {"tiles", Json::array({0, 1, 2, 3, 4, 5, 6, 7})}})))
+                .ok);
+    const Json args = Json::object({{"id", "Hero"}, {"component", "Tilemap"}, {"field", "tiles"}, {"index", 5}, {"value", 9}});
+    const UndoPlan plan = s.edit_round_trip("scene.set_element", args);
+    REQUIRE(plan.inverse.size() == 1);
+    CHECK(plan.inverse[0].args ==
+          Json::object({{"id", "hero"}, {"component", "Tilemap"}, {"field", "tiles"}, {"index", 5}, {"value", 5}}));
+    CHECK(plan.forward[0].target == "scene.set_element|hero|Tilemap|tiles|5");
+    CHECK_FALSE(plan_undo(s.world(), "scene.set_element",
+                          Json::object({{"id", "hero"}, {"component", "Tilemap"}, {"field", "tiles"}, {"index", 8}, {"value", 1}})));
+}

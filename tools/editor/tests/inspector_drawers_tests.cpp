@@ -24,8 +24,23 @@ struct FakeHost : InspectorHost {
     Json info;
     std::map<std::string, std::string> names;  // autotest name -> node
     std::string shown;
+    std::vector<toolui::DropOption> options;
+    std::size_t asked = 0, read = 0;  // lists of files asked for, elements of long arrays read
 
-    const std::vector<std::string>& assets(const std::string&) override { return files; }
+    std::span<const toolui::DropOption> asset_options(const std::string& type, std::uint64_t& revision) override {
+        ++asked;
+        options.assign(1, inspector_no_file_option(type));
+        for (const std::string& file : files) options.push_back({.key = file, .name = toolui::literal_text(file)});
+        revision = 1;
+        return options;
+    }
+    FieldRange range(const std::string&, const std::string&, std::size_t from, std::size_t count) override {
+        FieldRange out;
+        out.total = full.size();
+        for (std::size_t i = from; i < full.size() && i - from < count; ++i) out.elements.push_back(full[i]);
+        read += out.elements.size();
+        return out;
+    }
     std::span<const toolui::DropOption> entities(std::uint64_t& revision) override {
         revision = 1;
         return all;
@@ -79,7 +94,9 @@ struct Draw {
         InspectorChange c = draw_inspector_field(drawers, f);
         if (c.value || c.done) {
             if (c.value) {  // what the world would now hold
-                if (c.value->is_object() && field->name == "materialParams")
+                if (c.element)
+                    host.full[*c.element] = *c.value;
+                else if (c.value->is_object() && field->name == "materialParams")
                     value.update(*c.value);
                 else
                     value = *c.value;

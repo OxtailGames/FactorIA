@@ -170,6 +170,31 @@ std::optional<UndoPlan> plan_set_component(const World& world, const Json& a) {
     return plan;
 }
 
+// scene.set_element {id, component, field, index, value}: undo writes the element it had. Only that element is kept: a
+// step over a long array costs what one number costs.
+std::optional<UndoPlan> plan_set_element(const World& world, const Json& a) {
+    Target t;
+    if (!resolve_target(world, a, t) || !a.contains("field") || !a["field"].is_string() || !a.contains("index") ||
+        !a["index"].is_number_integer() || a["index"].get<std::int64_t>() < 0 || !a.contains("value"))
+        return std::nullopt;
+    const void* current = world.get(t.entity, *t.type);
+    const FieldInfo* f = current ? t.type->field(a["field"].get<std::string>()) : nullptr;
+    if (!f) return std::nullopt;
+    const std::size_t index = a["index"].get<std::size_t>();
+    const FieldRange old = field_range(*f, current, index, 1);
+    if (old.elements.size() != 1) return std::nullopt;
+    UndoPlan plan;
+    const Json at = Json::object({{"field", f->name}, {"index", index}, {"value", a["value"]}});
+    UndoCommand fwd = make_call("scene.set_element", t, at);
+    fwd.target = "scene.set_element|" + t.id + "|" + t.type->name + "|" + f->name + "|" + std::to_string(index);
+    plan.forward.push_back(std::move(fwd));
+    Json back = at;
+    back["value"] = old.elements[0];
+    plan.inverse.push_back(make_call("scene.set_element", t, std::move(back)));
+    plan.noop = old.elements[0] == a["value"];
+    return plan;
+}
+
 // postprocess.set {id, fields, merge?} is scene.set_component on the PostProcess component: the same plan (redo and undo run
 // scene.set_component, so a component the entity did not have is removed again).
 std::optional<UndoPlan> plan_postprocess_set(const World& world, const Json& a) {
@@ -695,6 +720,7 @@ bool finish_tile_diff(const World& w, UndoPlan& plan, const Json&) {
 // The table: one row per command that has an inverse.
 const BuilderRow kBuilders[] = {
     {"scene.set_component", &plan_set_component, nullptr},
+    {"scene.set_element", &plan_set_element, nullptr},
     {"scene.remove_component", &plan_remove_component, nullptr},
     {"postprocess.set", &plan_postprocess_set, nullptr},
     {"postprocess.apply_preset", &plan_postprocess_apply_preset, nullptr},

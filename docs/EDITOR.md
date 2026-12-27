@@ -330,9 +330,13 @@ list for enums. A file field takes a typed path, a file dropped from the Project
 picked from its list; the button beside it shows the file in the Files panel (the Project panel). An entity field takes an entity dropped from
 the Hierarchy or one picked from the list, **None** clears it, and the button beside it selects that entity. Lists of 10 or
 more have a search field. A list or map field is rows that are added and removed, and a list's rows are reordered with their
-arrows or by dragging one onto another; above 24 entries they scroll in a box of 8, and only the rows on screen are built, so 10,000 elements are as
-quick as 10. Free-form JSON (`Script.props`...) is a text box that is applied when you leave it and refuses invalid JSON,
-showing the parse error.
+arrows or by dragging one onto another; above 24 entries they scroll in a box of 8, only the rows on screen are built, and
+a long array is read by those rows alone (at most 10 times a second while the game plays), so a 512x512 `Tilemap` costs what
+a small one does. Changing one element of a long array writes that element alone (`scene.set_element`, which the Console and
+the AI can use too); adding, removing or moving one writes the list again. **Add** makes an element of the kind the field
+holds, or of the kind of the last one; a map, and an empty list of free values, ask which (number, text, yes/no, list or
+object). The menu of a free-form list or map (`Script.props`...) has **Edit as JSON**: a text box that is applied when you
+leave it and refuses invalid JSON, showing the parse error (a list of more than 512 elements is edited by its rows only).
 
 Hover a name for the field's doc string and range. Tab
 and Shift+Tab move through the fields, Enter keeps what was typed and Esc gives back the old value. A drag, a colour picking

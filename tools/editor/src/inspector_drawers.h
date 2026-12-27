@@ -41,15 +41,17 @@ struct InspectorChange {
     std::optional<Json> value;  // the field's new value (of material params: {"name": value, or null to reset})
     std::uint32_t parts = 0;    // of a vector: bit i = number i was given a value. 0: the whole value
     bool done = false;          // the gesture is over: what comes next is another undo step
+    // `value` is this element of the array alone: the rest of it is not read or written.
+    std::optional<std::size_t> element{};
 };
 
 // What the drawers ask the editor.
 class InspectorHost {
 public:
     virtual ~InspectorHost() = default;
-    // The files a field of this asset type can take, and a number that moves when the list does.
-    virtual const std::vector<std::string>& assets(const std::string& type) = 0;
-    virtual std::uint64_t assets_revision() const { return 0; }
+    // The files a field of this asset type can take, as choices with "(none)" first, and a number that moves when they
+    // do. Asked at every build of a file field: the host keeps them, so that asking costs nothing.
+    virtual std::span<const toolui::DropOption> asset_options(const std::string& type, std::uint64_t& revision) = 0;
     // Every entity as a choice (key = id). `revision` moves when the list does. Asked only while a picker is open.
     virtual std::span<const toolui::DropOption> entities(std::uint64_t& revision) = 0;
     virtual std::string entity_label(const std::string& id) = 0;
@@ -59,6 +61,9 @@ public:
     virtual std::string asset_note(const std::string&, const std::string&) { return {}; }
     // The whole of a value the model only counts (a long array or a big object) of the primary entity.
     virtual Json full_value(const std::string& component, const std::string& field) = 0;
+    // A part of a long array of the primary: what a list shows of it.
+    virtual FieldRange range(const std::string& component, const std::string& field, std::size_t from,
+                             std::size_t count) = 0;
     // What material.info answers for a material file.
     virtual Result<Json> material_info(const std::string& path) = 0;
     // The user edited a value: write it to the selection.
@@ -151,6 +156,10 @@ InspectorChange draw_inspector_field(const InspectorDrawer* drawer, InspectorFie
 InspectorChange draw_default_field(InspectorField& field);
 // A number as the panel writes it: a whole one inside 32 bits, any other with four decimals.
 Json inspector_number(double v, bool whole);
+// The first choice of a file field's list: no file.
+toolui::DropOption inspector_no_file_option(const std::string& type);
+// What that choice has as its key (no file has this name).
+inline constexpr std::string_view kInspectorNoFile = "(none)";
 // The value as JSON in a box, applied when the keyboard leaves it. What every field can always be edited with.
 InspectorChange draw_json_field(InspectorField& field);
 

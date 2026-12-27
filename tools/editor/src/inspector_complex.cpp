@@ -25,6 +25,8 @@ using toolui::literal_text;
 
 constexpr std::size_t kPlainRows = 24;  // a list or map up to so long is rows of the panel, a longer one scrolls
 constexpr std::size_t kShownRows = 8;   // rows the box of a long one shows
+// A long array is read by parts of so many elements: those a row on the screen is in, and no others.
+constexpr std::size_t kChunk = 32;
 constexpr std::string_view kDash = "\xE2\x80\x94";
 
 toolui::Layout grow() {
@@ -215,7 +217,9 @@ public:
 
 struct Collection {
     std::uint64_t readAt = ~std::uint64_t(0);
-    Json full;
+    Json full;                          // the list or map; empty for a list read by parts
+    bool windowed = false;              // a long list: `parts` holds what was read of it
+    std::map<std::size_t, Json> parts;  // part number -> its elements
     std::vector<std::string> keys;  // of a map, sorted as the JSON object is
     Rows rows;
     toolui::Selection selection;
@@ -227,15 +231,29 @@ Collection& collection_of(InspectorField& f, const std::string& id, bool map) {
     if (c.readAt != f.readAt) {
         c.readAt = f.readAt;
         const bool cut = f.value.is_object() && (map ? f.value.contains("$keys") : f.value.contains("$elements"));
-        c.full = cut ? f.host.full_value(f.type.name, f.field.name) : f.value;
+        c.windowed = !map && cut;
+        c.parts.clear();
+        c.full = c.windowed ? Json::array() : cut ? f.host.full_value(f.type.name, f.field.name) : f.value;
         c.keys.clear();
         if (map && c.full.is_object())
             for (const auto& [k, v] : c.full.items()) c.keys.push_back(k);
         c.rows.keys = map ? &c.keys : nullptr;
-        c.rows.length = map ? c.keys.size() : c.full.is_array() ? c.full.size() : 0;
+        c.rows.length = map                  ? c.keys.size()
+                        : c.windowed         ? f.value["$elements"].get<std::size_t>()
+                        : c.full.is_array() ? c.full.size()
+                                             : 0;
         c.rows.changes = f.readAt;  // moves with the epoch of the model, over a reset state too
     }
     return c;
+}
+
+// Element `i` of a list, read with those around it the first time a row asks.
+const Json& element_of(InspectorField& f, Collection& c, std::size_t i) {
+    if (!c.windowed) return c.full[i];
+    const auto [it, fresh] = c.parts.try_emplace(i / kChunk);
+    if (fresh) it->second = f.host.range(f.type.name, f.field.name, (i / kChunk) * kChunk, kChunk).elements;
+    static const Json kNone;
+    return i % kChunk < it->second.size() ? std::as_const(it->second)[i % kChunk] : kNone;
 }
 
 // The rows themselves: plain ones while they are few, else a list that declares those on screen. `row(i)` declares what
@@ -361,6 +379,11 @@ InspectorChange draw_json_field(InspectorField& f) {
         f.ui.text("v", literal_text(std::format("{} (differs: select one entity to edit)", kDash)), kNote);
         return out;
     }
+    // A very long list as one text would be read and written whole each time it moves: its rows edit it.
+    if (const auto n = inspector_array_length(f.value); n && *n > kInspectorArrayEditMax) {
+        f.ui.text("v", literal_text(std::format("{} elements: too long to edit as one text", *n)), kNote);
+        return out;
+    }
     JsonDraft& d = target_state<JsonDraft>(f.ui, id);
     if (d.readAt != f.readAt) {
         d.readAt = f.readAt;
@@ -407,7 +430,7 @@ InspectorChange draw_array_field(InspectorField& f) {
     f.ui.column("array", grow());
     const std::string id = f.ui.child_id("add");
     Collection& c = collection_of(f, id, false);
-    if (!c.full.is_array()) {
+    if (!c.windowed && !c.full.is_array()) {
         f.ui.close();
         return draw_json_field(f);
     }
@@ -429,7 +452,7 @@ InspectorChange draw_array_field(InspectorField& f) {
         f.ui.text("i", literal_text(std::to_string(i)), toolui::TextLook{.tabular = true}, index);
         const std::string name = std::format("{} {}", f.field.name, i);
         f.host.named(std::format("insp:{}[{}]", f.path, i), f.ui.child_id("v"), f.enabled);
-        Edit e = draw_element(f.ui, "v", name, c.full[i], whole, f.enabled, f.reason);
+        Edit e = draw_element(f.ui, "v", name, element_of(f, c, i), whole, f.enabled, f.reason);
         if (e.value || e.done) changed.emplace(i, std::move(e));
         if (row_button(f.ui, "up", "editor.inspector.moveUp"_k, toolui::Icon::ChevronUp, f.enabled && i > 0))
             moved.emplace(i, i - 1);
@@ -459,11 +482,19 @@ InspectorChange draw_array_field(InspectorField& f) {
     f.ui.close();
 
     if (changed) {
-        if (changed->second.value) {
+        if (changed->second.value && c.windowed) {  // that element alone is written
+            out.value = *changed->second.value;
+            out.element = changed->first;
+        } else if (changed->second.value) {
             c.full[changed->first] = *changed->second.value;
             out.value = c.full;
         }
         out.done = changed->second.done;
+    }
+    // Taking one out, putting one in or moving one writes the list again: it is read whole for that, once.
+    if (c.windowed && (added || removed || moved)) {
+        c.full = f.host.full_value(f.type.name, f.field.name);
+        if (!c.full.is_array() || c.full.size() != n) return out;
     }
     Json next;
     if (removed && *removed < n) {
@@ -483,8 +514,10 @@ InspectorChange draw_array_field(InspectorField& f) {
     }
     if (!next.is_null()) {
         out.value = std::move(next);
+        out.element.reset();
         out.done = true;
     }
+    if (c.windowed) c.full = Json::array();
     return out;
 }
 

@@ -223,6 +223,46 @@ Json set_component(World& world, const Json& a) {
                          {"revision", world.entity_revision(e)}});
 }
 
+// scene.set_element on `world`: `a` is {id, component, field, index, value}. One element of an array field is written where
+// it is: a long array (a tile map, a weight list) is never built as JSON.
+Json set_element(World& world, const Json& a) {
+    Entity e = need_entity(world, a);
+    const TypeInfo& t = need_component_type(a["component"].get<std::string>());
+    check_expected_revision(world, e, a, &t);
+    const std::string name = a["field"].get<std::string>();
+    const FieldInfo* f = t.field(name);
+    if (!f) {
+        std::vector<std::string> names;
+        for (const FieldInfo& each : t.fields) names.push_back(each.name);
+        throw CommandError("invalid_argument", "/field: " + t.name + " has no field '" + name + "'.",
+                           did_you_mean(name, names));
+    }
+    if (f->readOnly)
+        throw CommandError("invalid_argument", "/field: " + t.name + "." + f->name + " is read-only.",
+                           "The engine maintains this value.");
+    if (!std::as_const(world).get(e, t))
+        throw CommandError("not_found", "/component: entity '" + world.id_of(e) + "' has no " + t.name + ".",
+                           "Add it first: scene.set_component {\"id\": ..., \"component\": \"" + t.name + "\"}.");
+    const std::int64_t index = a["index"].get<std::int64_t>();
+    if (index < 0)
+        throw CommandError("invalid_argument", "/index: must be 0 or more.", "The first element is 0.");
+    const std::size_t at = static_cast<std::size_t>(std::min<std::uint64_t>(std::uint64_t(index), SIZE_MAX));
+    void* object = world.get(e, t);
+    FieldRange previous = field_range(*f, object, at, 1);
+    if (auto r = field_element_from_json(*f, object, at, a["value"]); !r)
+        throw CommandError("invalid_argument", "/index, /value: " + r.error().message,
+                           r.error().hint.empty() ? "scene.get_entity shows what the field holds." : r.error().hint);
+    world.bump_revision(e);
+    FieldRange now = field_range(*f, object, at, 1);
+    return Json::object({{"id", world.id_of(e)},
+                         {"component", t.name},
+                         {"field", f->name},
+                         {"index", index},
+                         {"value", std::move(now.elements[0])},
+                         {"previous", std::move(previous.elements[0])},
+                         {"revision", world.entity_revision(e)}});
+}
+
 namespace {
 
 Json vec_json(Vec3 v) { return Json::array({to_json(v.x), to_json(v.y), to_json(v.z)}); }
@@ -646,6 +686,27 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          false, "scene"},
         [&I](const Json& a) {
             return scene_run_with_diff(I.world, a, false, [&]() -> Json { return set_component(I.world, a); });
+        });
+
+    I.commands.add(
+        {"scene.set_element", "Set one element of an array field of a component.",
+         "For a long array (Tilemap tiles, MorphWeights weights, a list of points) this writes the one element where it "
+         "is, where scene.set_component takes the whole array again. The value is checked as scene.set_component checks "
+         "it, the array keeps its size (an index past the end is refused) and a bad value changes nothing. Example: "
+         "scene.set_element "
+         "{\"id\":\"level\",\"component\":\"Tilemap\",\"field\":\"tiles\",\"index\":12,\"value\":3}. The result has "
+         "the `value` now there, the `previous` one and the new `revision`.",
+         parse_schema(R"({"type":"object","required":["id","component","field","index","value"],"properties":{
+               "diff":{"type":"boolean","description":"true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff."},
+               "id":{"type":"string","description":"Entity id (or name)."},
+               "component":{"type":"string","description":"Component name, e.g. Tilemap."},
+               "field":{"type":"string","description":"An array field of it, or a field that holds a JSON list."},
+               "index":{"type":"integer","minimum":0,"description":"The element, from 0."},
+               "value":{"description":"Its new value: a number for a number array, any JSON for a JSON list."},
+               "expectedRevision":{"type":"integer","minimum":0,"description":"The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision. Omitted: no check."}}})"),
+         false, "scene"},
+        [&I](const Json& a) {
+            return scene_run_with_diff(I.world, a, false, [&]() -> Json { return set_element(I.world, a); });
         });
 
     I.commands.add({"scene.remove_component", "Remove a component from an entity.",
@@ -2674,6 +2735,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"scene.destroy", capability_sets::changes_state()},
             {"scene.set_parent", capability_sets::changes_state()},
             {"scene.set_component", capability_sets::changes_state()},
+            {"scene.set_element", capability_sets::changes_state()},
             {"scene.remove_component", capability_sets::changes_state()},
             {"scene.load", capability_sets::changes_state()},
             {"scene.reload", capability_sets::changes_state()},

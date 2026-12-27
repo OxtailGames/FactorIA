@@ -194,7 +194,7 @@ struct Pass {
                 return nullptr;
             };
             InspectorChange change = asText ? draw_json_field(f) : draw_inspector_field(drawers, f);
-            if (change.value && row.readOnly.empty()) {
+            if (change.value && !change.element && row.readOnly.empty()) {
                 Json next = *change.value;
                 if (change.parts != 0 && next.is_array() && value.is_array() && value.size() == next.size())
                     for (std::size_t i = 0; i < next.size(); ++i)
