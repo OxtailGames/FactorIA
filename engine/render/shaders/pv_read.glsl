@@ -150,39 +150,60 @@ vec4 fa_pv_volume(int region, int vol, vec3 n, vec3 v, out float spacing, out ve
     return vec4(max(acc / weights, vec3(0.0)) * h2.z, reach * (weights / pulls));
 }
 
-// Sets fa_pv_light and fa_pv_cover: the finest brick at the fragment first (of two as fine, the first volume), each volume taking its
-// cover of what the ones before left (probe_light_at).
+// The volumes that answer a fragment are kept in eight slots of their own, finest first (of two as fine, the first volume): no
+// array indexed by a variable (FXC and WARP). fa_pv_sift puts `one` in its place, moving what was there and after it down.
+void fa_pv_sift(inout vec4 slot, inout float slotSpacing, inout vec4 one, inout float spacing, inout bool moving) {
+    if (!moving && !(spacing < slotSpacing)) { return; }
+    vec4 light = slot;
+    float at = slotSpacing;
+    slot = one;
+    slotSpacing = spacing;
+    one = light;
+    spacing = at;
+    moving = true;
+}
+
+// One slot over what the finer ones left (probe_light_at); an empty slot covers nothing.
+void fa_pv_over(vec4 layer, inout vec3 acc, inout float left) {
+    float w = left * layer.a;
+    if (!(left > 1.0e-3) || !(w > 0.0)) { return; }
+    acc += layer.rgb * w;
+    left -= w;
+}
+
+// Sets fa_pv_light and fa_pv_cover: the finest brick at the fragment first, each volume taking its cover of what the ones before
+// left.
 void fa_pv_apply(vec3 n, vec3 v) {
     int region = int(fa_gi_px.y + 0.5);
     int count = int(fa_gi_px.z + 0.5);
-    vec4 found[8];
-    float spacings[8];
-    int used = 0;
+    vec4 f0 = vec4(0.0), f1 = vec4(0.0), f2 = vec4(0.0), f3 = vec4(0.0), f4 = vec4(0.0), f5 = vec4(0.0), f6 = vec4(0.0), f7 = vec4(0.0);
+    float s0 = 1.0e30, s1 = 1.0e30, s2 = 1.0e30, s3 = 1.0e30, s4 = 1.0e30, s5 = 1.0e30, s6 = 1.0e30, s7 = 1.0e30;
     for (int i = 0; i < count && i < 8; ++i) {
         float spacing;
         vec3 info;
         vec4 one = fa_pv_volume(region, i, n, v, spacing, info);
         if (!(one.a > 0.0)) { continue; }
-        int at = used;
-        for (int j = used; j > 0; --j) {
-            if (!(spacings[j - 1] > spacing)) { break; }
-            found[j] = found[j - 1];
-            spacings[j] = spacings[j - 1];
-            at = j - 1;
-        }
-        found[at] = one;
-        spacings[at] = spacing;
-        if (at == 0) { fa_pv_info = info; }
-        used += 1;
+        if (spacing < s0) { fa_pv_info = info; }
+        bool moving = false;
+        fa_pv_sift(f0, s0, one, spacing, moving);
+        fa_pv_sift(f1, s1, one, spacing, moving);
+        fa_pv_sift(f2, s2, one, spacing, moving);
+        fa_pv_sift(f3, s3, one, spacing, moving);
+        fa_pv_sift(f4, s4, one, spacing, moving);
+        fa_pv_sift(f5, s5, one, spacing, moving);
+        fa_pv_sift(f6, s6, one, spacing, moving);
+        fa_pv_sift(f7, s7, one, spacing, moving);
     }
     float left = 1.0;
     vec3 acc = vec3(0.0);
-    for (int k = 0; k < used; ++k) {
-        float w = left * found[k].a;
-        if (!(left > 1.0e-3) || !(w > 0.0)) { continue; }
-        acc += found[k].rgb * w;
-        left -= w;
-    }
+    fa_pv_over(f0, acc, left);
+    fa_pv_over(f1, acc, left);
+    fa_pv_over(f2, acc, left);
+    fa_pv_over(f3, acc, left);
+    fa_pv_over(f4, acc, left);
+    fa_pv_over(f5, acc, left);
+    fa_pv_over(f6, acc, left);
+    fa_pv_over(f7, acc, left);
     fa_pv_light = acc;
     fa_pv_cover = 1.0 - left;
 }

@@ -61,6 +61,27 @@ struct TwinBlocks : render::PvBlocks {
         }
     }
 };
+// The same probes on the CPU: the residency the renderer plans for one camera, its blocks and a table per volume.
+struct Twin {
+    TwinBlocks blocks;
+    std::vector<render::PvTable> tables;
+    Twin(const std::vector<ProbeVolumeData>& volumes, Vec3 eye) {
+        std::size_t probes = 0;
+        for (const ProbeVolumeData& v : volumes) probes += v.probe_count();
+        render::PvResidency residency;
+        residency.reset(volumes, int(probes));
+        residency.plan({eye});
+        std::vector<render::PvResidency::Upload> uploads;
+        residency.step(std::numeric_limits<int>::max(), uploads);
+        REQUIRE(residency.settled());
+        for (const render::PvResidency::Upload& u : uploads) {
+            const ProbeVolumeData& v = volumes[std::size_t(u.volume)];
+            blocks.put(v, u, probe_sky_transfer(v.bakedSky));
+        }
+        for (std::size_t i = 0; i < volumes.size(); ++i)
+            tables.push_back(render::build_probe_table(residency.shown(int(i)), volumes[i].maxLevel));
+    }
+};
 // The picture with every probe volume block in, as a capture by command gets it: after a load they arrive over some frames.
 Image with_all_blocks(Gfx& g, World& w) {
     const Image first = g.render(w);
@@ -683,19 +704,10 @@ TEST_CASE("probe volumes on the GPU: the pixels read what the CPU twin reads, wi
     add_two_rooms_meshes(w);
     const Image img = with_all_blocks(g, w);
 
-    // The same probes on the CPU: the residency the renderer plans, its blocks and its table.
     const std::vector<ProbeVolumeData>& volumes = set.volumes;
-    render::PvResidency residency;
-    residency.reset(volumes, int(volumes[0].probe_count()));
-    residency.plan({eye});
-    std::vector<render::PvResidency::Upload> uploads;
-    residency.step(std::numeric_limits<int>::max(), uploads);
-    REQUIRE(residency.settled());
-    TwinBlocks blocks;
-    const ProbeSkyTransfer sky = probe_sky_transfer(volumes[0].bakedSky);
-    for (const render::PvResidency::Upload& u : uploads) blocks.put(volumes[0], u, sky);
-    const render::PvTable table = render::build_probe_table(residency.shown(0), volumes[0].maxLevel);
-
+    const Twin twin(volumes, eye);
+    const render::PvTable& table = twin.tables[0];
+    const TwinBlocks& blocks = twin.blocks;
     int points = 0, moved = 0;
     double worst = 0;
     auto compare = [&](Vec3 p, Vec3 n) {
@@ -725,6 +737,82 @@ TEST_CASE("probe volumes on the GPU: the pixels read what the CPU twin reads, wi
     MESSAGE(points << " points, worst " << worst * 255.0 << "/255, " << moved << " where the normal matters");
     CHECK(points == 52);
     CHECK(moved > 3);  // or the offset and the backface weight are not under test
+}
+
+TEST_CASE("probe volumes on the GPU: two volumes that overlap are combined as the CPU twin combines them") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    const ProbeSet first = write_two_rooms(w, "overlap", ProbeSkySource::None, 2.0f);
+    black_sky(w);
+    // A finer volume over a part of the first one, second in the scene and darker: it goes over the first where it covers.
+    Entity fine = make(w, "fine", {1.3f, 0.5f, 0});
+    {
+        auto& v = w.add<ProbeVolumeComponent>(fine);
+        v.fitScene = false;
+        v.size = {1.4f, 1.0f, 1.4f};
+        v.minSpacing = 0.25f;
+        v.skyOcclusion = false;
+        v.intensity = 0.4f;
+    }
+    auto specs = collect_probe_volumes(w);
+    REQUIRE(specs);
+    REQUIRE(specs.value().size() == 2);
+    ProbeSet set = first;
+    set.volumes.resize(2);
+    {
+        const std::size_t at = specs.value()[0].id == first.volumes[0].id ? 1 : 0;
+        const ProbeVolumeSpec& spec = specs.value()[at];
+        BakeScene scene;
+        ProbePlacement placement = spec.placement;
+        add_bake_box(scene, placement, {-2, -2, -2}, {3, 0, 2});  // the ground alone: its light differs from the first one's
+        scene.sky.zenith = scene.sky.horizon = scene.sky.ground = {1, 1, 1};
+        auto layout = place_probe_bricks(placement);
+        REQUIRE(layout);
+        BakeSettings st;
+        st.samples = 64;
+        st.bounces = 0;
+        REQUIRE(bake_probe_volume(scene, {}, layout.value(), st, spec.bake, {}, set.volumes[1]));
+        set.volumes[1].id = spec.id;
+        set.volumes[1].hash = spec.hash;
+        set.volumes[1].skySource = ProbeSkySource::None;
+    }
+    write_probe_bake(w, "overlap", set);
+    const Vec3 eye{2.4f, 2.6f, 1.1f};
+    add_camera(w, eye, {0.9f, 0.1f, -0.2f});
+    add_two_rooms_meshes(w);
+    const Image img = with_all_blocks(g, w);
+
+    const Twin twin(set.volumes, eye);
+    std::vector<render::PvVolumeView> views;
+    for (std::size_t i = 0; i < set.volumes.size(); ++i)
+        views.push_back({&twin.tables[i], set.volumes[i].minSpacing, set.volumes[i].maxDistance, i == 0 ? 1.0f : 0.4f});
+    const std::vector<render::PvVolumeView> alone{views[0]};
+
+    int points = 0, mixed = 0;
+    for (int i = 0; i < 9; ++i)
+        for (int k = 0; k < 7; ++k) {
+            const Vec3 p{0.4f + 0.18f * float(i), 0.0f, -0.93f + 0.31f * float(k)};  // on the lit floor
+            const Vec3 n{0, 1, 0}, view = normalize(eye - p);
+            const render::PvSample s = render::probe_tables_sample(views, twin.blocks, p, &n, &view);
+            const render::PvSample one = render::probe_tables_sample(alone, twin.blocks, p, &n, &view);
+            const float want = std::min(1.0f, sh_irradiance(s.sh, n).x * s.coverage);
+            mixed += std::fabs(want - std::min(1.0f, sh_irradiance(one.sh, n).x * one.coverage)) > 4.0f / 255.0f;
+            const Vec2 at = g.renderer.world_to_screen(p);
+            REQUIRE(at.x >= 1);
+            REQUIRE(at.x < float(img.width - 1));
+            REQUIRE(at.y >= 1);
+            REQUIRE(at.y < float(img.height - 1));
+            const float have = img.pixel(int(at.x), int(at.y)).r;
+            INFO("point " << p.x << ", " << p.z << ": pixel " << have << ", CPU " << want);
+            CHECK(std::fabs(have - want) <= 6.0f / 255.0f);
+            ++points;
+        }
+    MESSAGE(points << " points, " << mixed << " where the second volume matters");
+    CHECK(points == 63);
+    CHECK(mixed > 8);
 }
 
 TEST_CASE("probe volumes on the GPU: a RealtimeGI or a ReflectionProbe that goes stops lighting, the volume stays") {
