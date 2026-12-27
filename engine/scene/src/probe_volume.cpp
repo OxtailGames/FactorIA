@@ -30,10 +30,11 @@ std::int32_t brick_span(int level) { return std::int32_t(kProbeBrickCells) << le
 
 // The brick of this origin and level among the bricks as a layout sorts them, or -1.
 std::int32_t find_brick(const std::vector<ProbeBrick>& bricks, const ProbeCell& at, int level) {
-    const auto it = std::lower_bound(bricks.begin(), bricks.end(), std::pair<ProbeCell, int>{at, level},
-                                     [](const ProbeBrick& b, const std::pair<ProbeCell, int>& k) {
-                                         return b.at != k.first ? probe_cell_less(b.at, k.first) : int(b.level) < k.second;
-                                     });
+    const auto it =
+        std::lower_bound(bricks.begin(), bricks.end(), std::pair<ProbeCell, int>{at, level},
+                         [](const ProbeBrick& b, const std::pair<ProbeCell, int>& k) {
+                             return b.at != k.first ? probe_cell_less(b.at, k.first) : int(b.level) < k.second;
+                         });
     return it != bricks.end() && it->at == at && int(it->level) == level ? std::int32_t(it - bricks.begin()) : -1;
 }
 

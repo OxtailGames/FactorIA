@@ -22,8 +22,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         if (parts)
             for (const fa::ProbeVolumeData& v : directory->volumes)
                 for (const fa::ProbeChunkInfo& c : v.chunks) {
-                    auto chunk = fa::decode_probe_chunk(v, c, data + std::size_t(c.offset), std::size_t(c.size),
-                                                        "fuzz.probes");
+                    auto chunk =
+                        fa::decode_probe_chunk(v, c, data + std::size_t(c.offset), std::size_t(c.size), "fuzz.probes");
                     if (!chunk.ok() && set.ok()) fa::fuzz::fail("a chunk of a probe file that decodes does not decode");
                 }
     }

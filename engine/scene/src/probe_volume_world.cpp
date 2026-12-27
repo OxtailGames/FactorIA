@@ -280,8 +280,8 @@ std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<
             kept != skies.entries.end()) {
             want.transfer = kept->transfer;
         } else {
-            want.transfer = probe_sky_transfer(v.skySource == ProbeSkySource::Environment ? environment
-                                                                                          : probe_sky_sh(flat));
+            want.transfer =
+                probe_sky_transfer(v.skySource == ProbeSkySource::Environment ? environment : probe_sky_sh(flat));
             ++skies.computed;
         }
         read.sky = want.transfer;

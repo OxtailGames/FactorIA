@@ -406,7 +406,8 @@ Result<ProbeVolumeData> merge_chunks(const ProbeVolumeData& header, const std::v
 
 Result<std::vector<ProbeVolumeData>> read_volumes(const std::uint8_t* data, std::size_t size, std::size_t at,
                                                   std::uint32_t count, std::uint64_t headerBytes,
-                                                  std::uint64_t fileBytes, bool directoryOnly, const std::string& file) {
+                                                  std::uint64_t fileBytes, bool directoryOnly,
+                                                  const std::string& file) {
     if (count > kMaxProbeVolumes)
         return bad_file(file, "it lists " + std::to_string(count) + " volumes, over the limit of " +
                                   std::to_string(kMaxProbeVolumes));

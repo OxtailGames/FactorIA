@@ -142,10 +142,11 @@ Result<VolumeBake> bake_probe_volumes(const Plan& plan, const BakeScene& scene, 
         layouts.push_back(std::move(layout.value()));
     }
     auto nothing = [&](const std::string& why) {
-        return make_error("nothing to bake: " + why + " Nothing was written.",
-                          "Move or enlarge the box (ProbeVolume.size and offset) or set fitScene true, and check that the "
-                          "static meshes it should light have receiveGI and contributeGI and pass showTags and hideTags "
-                          "(probes.preview shows what a volume would place).");
+        return make_error(
+            "nothing to bake: " + why + " Nothing was written.",
+            "Move or enlarge the box (ProbeVolume.size and offset) or set fitScene true, and check that the "
+            "static meshes it should light have receiveGI and contributeGI and pass showTags and hideTags "
+            "(probes.preview shows what a volume would place).");
     };
     if (nothingElse && std::all_of(layouts.begin(), layouts.end(), [](const auto& l) { return l.probes.empty(); })) {
         std::string why;

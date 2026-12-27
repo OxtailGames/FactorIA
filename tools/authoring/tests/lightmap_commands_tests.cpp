@@ -1821,7 +1821,8 @@ TEST_CASE("lightmap.bake: a bake that would have no lightmap and no probe is an 
     e.shutdown();
 }
 
-TEST_CASE("lightmap.bake: a mesh over the unwrap's triangle limit still places a ProbeVolume's bricks and stops light") {
+TEST_CASE(
+    "lightmap.bake: a mesh over the unwrap's triangle limit still places a ProbeVolume's bricks and stops light") {
     // A black sheet of 354 x 354 cells, 250,632 triangles: the unwrap takes 250,000.
     constexpr std::uint32_t kCells = 354;
     static_assert(2u * kCells * kCells > kLightmapUvMaxTriangles);
@@ -1829,8 +1830,8 @@ TEST_CASE("lightmap.bake: a mesh over the unwrap's triangle limit still places a
     std::vector<std::uint32_t> indices;
     for (std::uint32_t z = 0; z <= kCells; ++z)
         for (std::uint32_t x = 0; x <= kCells; ++x)
-            positions.insert(positions.end(), {8.0f * float(x) / float(kCells) - 4.0f, 0.0f,
-                                               8.0f * float(z) / float(kCells) - 4.0f});
+            positions.insert(positions.end(),
+                             {8.0f * float(x) / float(kCells) - 4.0f, 0.0f, 8.0f * float(z) / float(kCells) - 4.0f});
     for (std::uint32_t z = 0; z < kCells; ++z)
         for (std::uint32_t x = 0; x < kCells; ++x) {
             const std::uint32_t a = z * (kCells + 1) + x, c = a + kCells + 1;
@@ -1850,8 +1851,7 @@ TEST_CASE("lightmap.bake: a mesh over the unwrap's triangle limit still places a
   "settings": { "ambientLight": "#808080" },
   "entities": [
     { "id": "sheet", "name": "sheet", "components": { "Transform": { "position": [0, 0, 0] }, "MeshRenderer": { "mesh": "assets/sheet.gltf", "color": "#000000" } } })") +
-                              volume_entity(R"("minSpacing": 1, "maxSpacing": 2, "skyOcclusion": false)") +
-                              "\n  ]\n}";
+                              volume_entity(R"("minSpacing": 1, "maxSpacing": 2, "skyOcclusion": false)") + "\n  ]\n}";
     TempProject p("bigsheet", scene);
     stdfs::create_directories(p.dir / "assets");
     {

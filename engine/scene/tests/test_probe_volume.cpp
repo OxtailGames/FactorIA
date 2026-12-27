@@ -491,7 +491,8 @@ TEST_CASE("probe volume file: a round trip by world cell, one chunk alone, and t
     CHECK(header.value() == listed.chunks.front().offset);
     // The directory needs no byte of any chunk.
     CHECK(decode_probe_directory(bytes.data(), std::size_t(header.value()), bytes.size(), "test.probes").ok());
-    CHECK_FALSE(decode_probe_directory(bytes.data(), std::size_t(header.value()) - 1, bytes.size(), "test.probes").ok());
+    CHECK_FALSE(
+        decode_probe_directory(bytes.data(), std::size_t(header.value()) - 1, bytes.size(), "test.probes").ok());
     CHECK_FALSE(
         decode_probe_directory(bytes.data(), std::size_t(header.value()), bytes.size() - 1, "test.probes").ok());
     for (std::size_t i = 0; i < listed.chunks.size(); ++i) {
@@ -690,7 +691,8 @@ TEST_CASE("probe volume: probe_light_at prefers a volume, leaves the rest to the
     CHECK(coverage == 0.0f);
 }
 
-TEST_CASE("probe volume: the box of fitScene off is `size` around position plus `offset`, whatever the rotation and scale") {
+TEST_CASE(
+    "probe volume: the box of fitScene off is `size` around position plus `offset`, whatever the rotation and scale") {
     World world;
     const Entity parent = world.create("parent", "parent");
     world.get<Transform>(parent)->position = {10, 0, 0};
@@ -843,4 +845,3 @@ TEST_CASE("probe volume: the light fades over one cell past the faces of the vol
               sample_probe_volume(unboxed, p, ProbeHourBlend{}, nullptr).coverage);
     }
 }
-
