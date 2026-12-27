@@ -160,7 +160,14 @@ private:
     // M125: the pipeline set now reads the texture table (Metal), and use_texture_table has bound it since.
     [[maybe_unused]] bool tableWanted_ = false;
     [[maybe_unused]] bool tableBound_ = false;
-    [[maybe_unused]] std::uint32_t pipelineId_ = 0;  // the pipeline set last
+    // What draw_indexed_indirect draws with, which sokol_gfx is not asked about: the pipeline set last in this pass
+    // and the bindings set since (kept only on a device with Features::drawIndirect).
+    std::uint32_t pipelineId_ = 0;
+    Bindings bindings_{};
+    bool bound_ = false;
+    // Whether a draw from `args` may be encoded. A call that is wrong is logged; a resource that is not ready
+    // leaves the draw out in silence, as sokol_gfx does for a direct one.
+    bool indirect_ready(Buffer args, std::size_t offset, int drawCount, int stride) const;
     friend class SokolDevice;
 };
 
@@ -315,6 +322,8 @@ private:
     // binds by them).
     std::unordered_map<std::uint32_t, MetalAccelSlots> shaderAccel_, pipelineAccel_;
 #endif
+    // The buffers made with BufferUsage::indirect (sokol_gfx has no such usage): what an indirect call may read.
+    std::unordered_set<std::uint32_t> indirectBuffers_;
     bool listOpen_ = false;
     std::uint64_t frames_ = 0;
     mutable std::unique_ptr<render::GpuTimer> timer_;  // made on first use
