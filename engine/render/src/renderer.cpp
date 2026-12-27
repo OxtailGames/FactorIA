@@ -1377,6 +1377,13 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
         if (impl_->qualityOn) mostBlocks = std::uint64_t(std::max(impl_->quality.probeVolumeBlocks, 0));
         if (pv.active()) {
             const render::PvCounters c = pv.counters();
+            const bool placing = impl_->probes.pvLive.placing();
+            if (c.captureBlocks > 0 || placing)
+                j["captures"] = Json::object({{"settled", c.settled && !placing},
+                                              {"blocks", c.captureBlocks},
+                                              {"waiting", c.captureFresh},
+                                              {"unsettled", c.capturePending},
+                                              {"done", c.captures}});
             const std::uint64_t captured =
                 impl_->probes.pvCaptured.valid()
                     ? std::uint64_t(impl_->probes.pvCaptured.size) * std::uint64_t(impl_->probes.pvCaptured.height) * 8u
