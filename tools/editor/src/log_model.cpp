@@ -3,10 +3,15 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cctype>
+#include <cstdio>
 #include <functional>
 
 namespace fa::editor {
 namespace {
+
+constexpr std::size_t kMaxJsonDepth = 256;
+constexpr std::size_t kTipBytes = 600;
 
 // Past this many lines dropped at once, the rows are made again instead of being brought up to date line by line.
 constexpr std::uint64_t kDropByLine = 16384;
@@ -106,6 +111,92 @@ std::string log_suggestion(std::string_view message) {
     std::string out(text.substr(from, end - from));
     out[0] = 'D';
     return out;
+}
+
+int json_pointer_line(std::string_view text, std::string_view pointer) {
+    if (pointer.starts_with('#')) pointer.remove_prefix(1);
+    std::vector<std::string> wanted;
+    while (pointer.starts_with('/') && wanted.size() < kMaxJsonDepth) {
+        pointer.remove_prefix(1);
+        const std::size_t end = std::min(pointer.find('/'), pointer.size());
+        std::string token;
+        for (std::size_t i = 0; i < end; ++i) {
+            const bool escape = pointer[i] == '~' && i + 1 < end && (pointer[i + 1] == '0' || pointer[i + 1] == '1');
+            token += escape ? (pointer[++i] == '1' ? '/' : '~') : pointer[i];
+        }
+        wanted.push_back(std::move(token));
+        pointer.remove_prefix(end);
+    }
+    struct Frame {
+        bool array = false;
+        bool onPath = false;  // the pointer goes through it
+        bool value = false;   // what comes next is a value
+        std::size_t index = 0;
+        std::string key;
+    };
+    // Only a document: an object or a list, after any comments.
+    std::size_t first = 0;
+    while (first < text.size()) {
+        if (std::isspace(static_cast<unsigned char>(text[first])))
+            ++first;
+        else if (text.substr(first).starts_with("//"))
+            first = std::min(text.find('\n', first), text.size());
+        else
+            break;
+    }
+    if (first >= text.size() || (text[first] != '{' && text[first] != '[')) return 0;
+    std::vector<Frame> stack;
+    int line = 1, best = 0;
+    std::size_t depth = 0;  // tokens of the pointer matched by `best`
+    // A value begins here: true when the pointer goes through it.
+    const auto begins = [&]() {
+        if (stack.empty()) {
+            if (best == 0) best = line;
+            return true;
+        }
+        Frame& in = stack.back();
+        in.value = false;
+        const std::size_t level = stack.size();
+        if (!in.onPath || level > wanted.size()) return false;
+        if (wanted[level - 1] != (in.array ? std::to_string(in.index) : in.key)) return false;
+        if (level > depth) depth = level, best = line;
+        return true;
+    };
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\n') {
+            ++line;
+        } else if (c == '/' && i + 1 < text.size() && text[i + 1] == '/') {  // a comment of a hand-written file
+            while (i + 1 < text.size() && text[i + 1] != '\n') ++i;
+        } else if (c == '"') {
+            const bool value = stack.empty() || stack.back().value;
+            if (value) begins();
+            std::string read;
+            for (++i; i < text.size() && text[i] != '"'; ++i) {
+                if (text[i] == '\\' && i + 1 < text.size()) ++i;
+                if (text[i] == '\n') ++line;
+                read += text[i];
+            }
+            if (!value && !stack.back().array) stack.back().key = std::move(read);
+        } else if (c == '{' || c == '[') {
+            const bool on = begins();
+            if (stack.size() >= kMaxJsonDepth) break;
+            stack.push_back({c == '[', on, c == '[', 0, {}});
+        } else if (c == '}' || c == ']') {
+            if (stack.empty()) break;
+            stack.pop_back();
+        } else if (c == ':') {
+            if (!stack.empty()) stack.back().value = true;
+        } else if (c == ',') {
+            if (!stack.empty() && stack.back().array) {
+                ++stack.back().index;
+                stack.back().value = true;
+            }
+        } else if (c != ' ' && c != '\t' && c != '\r') {  // a number, true, false, null
+            if (stack.empty() || stack.back().value) begins();
+        }
+    }
+    return best;
 }
 
 std::uint64_t LogRows::oldest() const { return segments_.empty() ? 0 : segments_.front().first; }
@@ -326,6 +417,33 @@ std::optional<std::size_t> LogRows::index_of(std::string_view key) const {
 std::string LogRows::text(std::size_t i) const {
     const std::string& message = shown(i).message;
     return message.substr(0, message.find('\n'));
+}
+
+std::string LogRows::when(const LogEntry& line, const std::string& format) {
+    const std::string wall = log_wall_iso(line.wallMs);
+    if (wall.empty()) return {};
+    char seconds[32];
+    std::snprintf(seconds, sizeof(seconds), "%.2f", line.time);
+    std::string out = format;
+    const auto put = [&out](std::string_view name, const std::string& value) {
+        if (const std::size_t at = out.find(name); at != std::string::npos) out.replace(at, name.size(), value);
+    };
+    put("{date}", wall.substr(0, 10));
+    put("{frame}", std::to_string(line.frame));
+    put("{seconds}", seconds);
+    return out;
+}
+
+std::string LogRows::tip(std::size_t i) const {
+    const LogEntry& entry = shown(i);
+    std::string out = when(entry, tipFormat);
+    if (!out.empty()) out += '\n';
+    std::size_t end = std::min(entry.message.size(), kTipBytes);
+    while (end > 0 && end < entry.message.size() && (static_cast<unsigned char>(entry.message[end]) & 0xC0) == 0x80)
+        --end;
+    out.append(entry.message, 0, end);
+    if (end < entry.message.size()) out += "...";
+    return out;
 }
 
 std::string LogRows::text_of(const toolui::KeySet& keys, std::size_t maxBytes, std::size_t* left) const {

@@ -297,3 +297,33 @@ TEST_CASE("log rows: the copied text of the selection") {
     CHECK(rows.text_of(keys, 3, &left).empty());
     CHECK(left == 2);
 }
+
+TEST_CASE("log rows: a JSON pointer names a line of the file") {
+    const std::string text = "{\n  // a comment with } and \"\n  \"entities\": [\n    {\"name\": \"a, ]\"},\n"
+                             "    {\n      \"name\": \"b\",\n      \"a/b\": 1\n    }\n  ]\n}\n";
+    using fa::editor::json_pointer_line;
+    CHECK(json_pointer_line(text, "#/entities") == 3);
+    CHECK(json_pointer_line(text, "#/entities/0/name") == 4);
+    CHECK(json_pointer_line(text, "#/entities/1") == 5);
+    CHECK(json_pointer_line(text, "#/entities/1/name") == 6);
+    CHECK(json_pointer_line(text, "#/entities/1/a~1b") == 7);
+    CHECK(json_pointer_line(text, "#/entities/1/missing") == 5);  // as deep as it goes
+    CHECK(json_pointer_line("not json", "#/a") == 0);
+    CHECK(json_pointer_line(std::string(100'000, '['), "#/0") >= 0);  // no recursion to run out of
+}
+
+TEST_CASE("log rows: the tooltip of a line has its date, frame and seconds, and its message cut") {
+    Store s;
+    s.add(std::string(2000, 'x'));
+    s.blocks.back()->back().wallMs = 1'700'000'000'000;
+    s.blocks.back()->back().frame = 42;
+    s.blocks.back()->back().time = 1.25;
+    LogRows rows;
+    s.feed(rows);
+    const std::string tip = rows.tip(0);
+    CHECK(tip.find("frame 42") != std::string::npos);
+    CHECK(tip.find("1.25 s") != std::string::npos);
+    CHECK(tip.find("2023-11-1") != std::string::npos);
+    CHECK(tip.ends_with("xxx..."));
+    CHECK(tip.size() < 800);
+}

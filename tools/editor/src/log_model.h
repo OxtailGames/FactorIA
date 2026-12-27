@@ -53,6 +53,9 @@ struct LogLocation {
 LogLocation log_location(std::string_view message);
 // The "Did you mean ...?" of a message ("": none).
 std::string log_suggestion(std::string_view message);
+// The line (from 1) where the value a JSON pointer names begins in `text` ("#/a/0" or "/a/0"); the deepest one there is
+// when the whole pointer is not. 0: not JSON as far as it is read.
+int json_pointer_line(std::string_view text, std::string_view pointer);
 
 class LogRows : public toolui::ListModel {
 public:
@@ -86,6 +89,11 @@ public:
     std::string key(std::size_t i) const override { return std::to_string(rows_[i].anchor); }
     std::optional<std::size_t> index_of(std::string_view key) const override;
     std::string text(std::size_t i) const override;  // the first line of the message
+    std::string tip(std::size_t i) const override;   // when it was logged, then its message
+    // What a row's tooltip says before the message: {date}, {frame} and {seconds} are written over.
+    std::string tipFormat = "{date}, frame {frame}, {seconds} s since start";
+    // "" for a line with no computer time.
+    static std::string when(const LogEntry& line, const std::string& format);
     std::uint64_t revision() const override { return revision_; }
     bool can_rename(std::size_t) const override { return false; }
 
