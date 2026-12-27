@@ -426,6 +426,9 @@ std::vector<std::string> known_names(const AgentHost& host, toolui::Ui* ui) {
             if (node.role != toolui::Role::None) out.emplace_back(node.id);
     for (const auto& [name, widget] : host.panel_widgets())
         if (widget.frame == host.frame()) out.push_back(name);
+    if (ui)  // a ported panel's widgets also answer to the names they were recorded under
+        for (const auto& [legacy, node] : host.node_aliases())
+            if (ui->find(node)) out.push_back(legacy);
     return out;
 }
 

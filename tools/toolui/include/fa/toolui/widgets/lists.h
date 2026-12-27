@@ -305,6 +305,7 @@ struct ListProps {
     Selection* selection = nullptr;     // null: the list keeps it
     bool multiple = true;               // Shift and Cmd/Ctrl select more than one
     bool renamable = false;             // F2 renames the row of the cursor
+    bool typeToFind = true;             // typing goes to the next row that starts with it
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;                   // shown while there are no rows
     std::function<void(Ui&, const RowInfo&)> content;  // what a row holds; else its icon and its text
@@ -332,6 +333,7 @@ struct TreeProps {
     std::string filter;        // only the nodes whose text holds it, and their parents, opened
     bool multiple = true;
     bool renamable = false;
+    bool typeToFind = true;  // typing goes to the next row that starts with it
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;
     std::function<void(Ui&, const RowInfo&)> content;

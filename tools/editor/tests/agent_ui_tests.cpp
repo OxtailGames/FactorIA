@@ -292,6 +292,9 @@ TEST_CASE("editor.ui.list: the toolkit's nodes and the panels' widgets in one li
     CHECK(e.ok("editor.ui.list", {{"name", "save ALL"}})["total"].get<int>() == 1);
     CHECK(e.ok("editor.ui.list", {{"id", "insp:b"}})["total"].get<int>() == 1);
     CHECK(has(e.refused("editor.ui.list", {{"cursor", "x"}}), "invalid_argument"));
+
+    // A mistyped recorded name of a toolkit widget is answered with that name.
+    CHECK(has(e.refused("editor.ui.press", {{"id", "toolbar:sav"}}), "Did you mean 'toolbar:save'"));
 }
 
 TEST_CASE("editor.ui.press: the toolkit's and the panels' widgets, through the pointer") {

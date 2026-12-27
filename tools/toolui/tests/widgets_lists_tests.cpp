@@ -197,6 +197,18 @@ TEST_CASE("list: the same letter goes through the rows that start with it") {
     CHECK(selection.cursor == "a");
 }
 
+TEST_CASE("list: typeToFind off leaves the selection where it was") {
+    VectorModel model({{"a", "apple", {}}, {"b", "banana", {}}});
+    Selection selection;
+    Stage s([&](Ui& ui) {
+        list(ui, "l",
+             {.name = literal_text("Fruit"), .model = &model, .selection = &selection, .typeToFind = false});
+    });
+    s.focus("l");
+    s.type("b");
+    CHECK(selection.cursor.empty());
+}
+
 TEST_CASE("list: the selection holds by key while the model is sorted, filtered and read again") {
     Listed l(200);
     l.stage.focus("l");

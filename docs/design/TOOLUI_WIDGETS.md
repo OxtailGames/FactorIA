@@ -273,7 +273,7 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
   put on.
 - **The keyboard**: Up, Down, the page keys, Home and End move (with Shift they select the range), Space adds or removes
   the row, Mod+A selects all, typing goes to the next row whose text starts with what was typed (the case of A to Z does
-  not count), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,
+  not count; `typeToFind = false` turns that off), Enter activates (as a double click does; a held key only once), F2 renames in place when `renamable`,
   Delete (on a Mac also Backspace) asks the host to remove the selected rows. The view changes no model: `activated`,
   `renamed`, `remove` and `context` say what was asked.
 - **A rename** starts from the model's `edit_text()` of the row (its text, unless it says otherwise) each time; the owner

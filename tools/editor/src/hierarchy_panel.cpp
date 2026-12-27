@@ -504,6 +504,7 @@ void Editor::declare_hierarchy_panel() {
         tree.selection = &h.view;
         tree.open = &h.open;
         tree.renamable = true;
+        tree.typeToFind = !vpHovered_;  // over the viewport the letters are the gizmo's (W, E, R)
         tree.rename = std::exchange(h.rename, std::nullopt);
         tree.placeholder = "editor.hierarchy.empty"_k;
         tree.content = content;
@@ -519,6 +520,7 @@ void Editor::declare_hierarchy_panel() {
         list.model = &h.search;
         list.selection = &h.view;
         list.renamable = true;
+        list.typeToFind = !vpHovered_;
         list.rename = std::exchange(h.rename, std::nullopt);
         list.placeholder = "editor.hierarchy.noMatch"_k;
         list.content = content;

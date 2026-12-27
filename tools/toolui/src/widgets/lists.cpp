@@ -631,7 +631,7 @@ void View::keyboard(const Response& own) {
     for (const FieldInput& input : own.input) {
         if (!mem_.renaming.empty()) break;  // the rest of this input was for the field
         if (input.kind != FieldInput::Kind::Key) {
-            type_to_find(input.text);
+            if (spec_.typeToFind) type_to_find(input.text);
             continue;
         }
         if (!key_input(input)) key(input);
@@ -1122,6 +1122,7 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    spec.typeToFind = props.typeToFind;
     if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;

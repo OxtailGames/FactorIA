@@ -113,6 +113,7 @@ struct ViewSpec {
     Role role = Role::List, rowRole = Role::ListItem;
     Selection* selection = nullptr;
     bool multiple = true, renamable = false, dropBetween = true, dropInto = false;
+    bool typeToFind = true;
     Text name, placeholder;
     const DragSource* drag = nullptr;
     const DropCheck* accept = nullptr;
