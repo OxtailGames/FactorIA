@@ -58,6 +58,18 @@ TEST_CASE("inspector: the lightLayers fields are bit masks drawn as layer toggle
             }
         CHECK_MESSAGE(found, type);
     }
+    // M127.3: the light channels are a mask of the same kind.
+    for (const char* type : {"Light", "MeshRenderer", "Terrain"}) {
+        const TypeInfo* t = TypeRegistry::global().find(type);
+        REQUIRE_MESSAGE(t != nullptr, type);
+        bool found = false;
+        for (const FieldInfo& f : t->fields)
+            if (f.name == "lightChannels") {
+                found = true;
+                CHECK(widget_for(f) == FieldWidget::LayerMask);
+            }
+        CHECK_MESSAGE(found, type);
+    }
     // Other ints (a draw layer, a count) keep the number box.
     const TypeInfo* sprite = TypeRegistry::global().find("Sprite");
     REQUIRE(sprite != nullptr);

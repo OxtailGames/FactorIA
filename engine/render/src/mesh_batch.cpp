@@ -59,7 +59,8 @@ auto material_key(const MeshItem& a, bool main = true) {
         r.unlit, r.receiveShadows, r.uvScale.x, r.uvScale.y, r.normalScale, layout_of(a.skinLayout, a.anim), a.material,
         a.paramsHash, a.colorsHash, a.flash.r, a.flash.g, a.flash.b, a.flash.a,
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), decal_recv(r), subsurface_of(r),
-        main ? a.probeKey : std::uint64_t(0), main ? a.lodFade : 0.0f, a.foliage, weather_response_of(r), a.mirrored);
+        main ? light_channels_of(r) : 0, main ? a.probeKey : std::uint64_t(0), main ? a.lodFade : 0.0f, a.foliage,
+        weather_response_of(r), a.mirrored);
 }
 
 // The order of the batches: the same values, with each asset by its name (path or key) and a skinned item by its
@@ -92,8 +93,8 @@ auto order_key(const MeshItem& a) {
         order_float(r.uvScale.x), order_float(r.uvScale.y), order_float(r.normalScale),
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), layout_of(a.skinLayout, a.anim),
         name_of(a.material), a.paramsHash, a.colorsHash, order_float(a.flash.r), order_float(a.flash.g),
-        order_float(a.flash.b), order_float(a.flash.a), decal_recv(r), subsurface_of(r), a.probeKey, a.mirrored,
-        order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)));
+        order_float(a.flash.b), order_float(a.flash.a), decal_recv(r), subsurface_of(r), light_channels_of(r),
+        a.probeKey, a.mirrored, order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)));
 }
 
 // Items that can share one instanced draw have the same mesh, textures and every MeshRenderer value the shader reads.
@@ -368,6 +369,7 @@ SortKeyTable::Rest SortKeyTable::rest_of(const SortFields& f) {
     x.unlit = r.unlit;
     x.receiveShadows = r.receiveShadows;
     x.decalRecv = decal_recv(r);
+    x.lightChannels = light_channels_of(r);
     x.uvNormal = {order_float(r.uvScale.x), order_float(r.uvScale.y), order_float(r.normalScale)};
     x.skinEntity = alone_in_batch(f) ? f.entity.bits() : std::uint64_t(0);
     x.skinLayout = layout_of(f.skinLayout, f.anim);
@@ -380,7 +382,8 @@ SortKeyTable::Rest SortKeyTable::rest_of(const SortFields& f) {
     for (float v : x.shading) h = mix(h, bits_of(v));
     for (float v : x.uvNormal) h = mix(h, bits_of(v));
     for (float v : x.flash) h = mix(h, bits_of(v));
-    h = mix(h, std::uint64_t(x.unlit) | std::uint64_t(x.receiveShadows) << 1 | std::uint64_t(x.decalRecv) << 2);
+    h = mix(h, std::uint64_t(x.unlit) | std::uint64_t(x.receiveShadows) << 1 | std::uint64_t(x.decalRecv) << 2 |
+                   std::uint64_t(x.lightChannels) << 8);
     h = mix(h, x.skinEntity);
     h = mix(h, x.skinLayout);
     h = mix(h, x.probeKey);
@@ -394,9 +397,9 @@ SortKeyTable::Rest SortKeyTable::rest_of(const SortFields& f) {
 // The field order of the old comparator (order_key).
 bool SortKeyTable::rest_less(const Rest& a, const Rest& b) {
     return std::tie(a.shading, a.unlit, a.receiveShadows, a.uvNormal, a.skinEntity, a.skinLayout, a.material,
-                    a.paramsHash, a.colorsHash, a.flash, a.decalRecv,
-                    a.probeKey) < std::tie(b.shading, b.unlit, b.receiveShadows, b.uvNormal, b.skinEntity, b.skinLayout,
-                                           b.material, b.paramsHash, b.colorsHash, b.flash, b.decalRecv, b.probeKey);
+                    a.paramsHash, a.colorsHash, a.flash, a.decalRecv, a.lightChannels, a.probeKey) <
+           std::tie(b.shading, b.unlit, b.receiveShadows, b.uvNormal, b.skinEntity, b.skinLayout, b.material,
+                    b.paramsHash, b.colorsHash, b.flash, b.decalRecv, b.lightChannels, b.probeKey);
 }
 
 void SortKeyTable::clear() {

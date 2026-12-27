@@ -1685,7 +1685,8 @@ struct MeshRenderer {
     float subsurfaceRadius = 0.01f;    // M73.5: metres the diffuse light spreads (of the widest colour channel)
     Color subsurfaceColor{1.0f, 0.4f, 0.25f, 1.0f};  // M73.5: the spread of each colour channel, relative to the radius
     bool receiveDecals = true;                       // M73.5b: Decal components project onto this mesh
-    std::int32_t decalLayer = 0;  // M73.5b: 0..15, the layer a Decal's `layers` mask is tested against
+    std::int32_t decalLayer = 0;     // M73.5b: 0..15, the layer a Decal's `layers` mask is tested against
+    std::int32_t lightChannels = 1;  // M127.3: bit mask (bits 0..7); a Light lights this mesh when the two share a bit
     float weatherResponse =
         1.0f;  // M109: 0..1, how much the Weather's wet and snowy look (wetness, snowCover, puddles) shows on this mesh
     // The wind of plants (M111.2b): read for a mesh that has the wind channel (COLOR_1 of the model, which the `tree` op writes) and for nothing else.
@@ -1822,6 +1823,7 @@ struct Light {
     float contactShadowLength = 0.0f;  // M73.2c: metres of the screen-space contact shadow ray of this light; 0 = none
     std::string function;              // "" = none; else a *.material.json of kind "light": the light's drawn picture
     Json functionParams = Json::object();  // values for the params and textures of `function`
+    std::int32_t lightChannels = 1;  // M127.3: bit mask (bits 0..7) of the channels this light shines on (-1 = all)
 };
 
 struct ClipRuntime;  // what the Animator keeps while it plays *.anim.json clips (src/clip_animator.h)

@@ -299,6 +299,7 @@ void pack_light_texture(const std::vector<LightData>& lights, int directional, c
             p[8 + c] = l.dir[c];
         }
         p[12] = l.cosInner;
+        p[13] = float(l.channels);  // Light.lightChannels (fa_light_reaches, light_data.glsl)
         if (l.hasExt && out.stride == kLightTexelsExt) {
             for (int k = 0; k < 4; ++k)
                 for (int c = 0; c < 4; ++c) p[16 + k * 4 + c] = l.ext[k][c];

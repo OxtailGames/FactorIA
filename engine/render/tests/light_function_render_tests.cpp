@@ -17,7 +17,8 @@ using namespace fa::test;
 
 namespace {
 
-constexpr const char* kQuad = "materials/lfquad.material.json";  // left half red, right half green, the top quarter has blue
+constexpr const char* kQuad =
+    "materials/lfquad.material.json";  // left half red, right half green, the top quarter has blue
 constexpr const char* kTime = "materials/lftime.material.json";  // (0.5 + 0.5 sin 3t, fract t, 0.25)
 constexpr const char* kDir = "materials/lfdir.material.json";    // step(0, direction)
 

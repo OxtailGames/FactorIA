@@ -392,6 +392,8 @@ struct Renderer::Impl::DrawContext {
     // M73.5: a mesh of this camera scatters light (MeshRenderer.subsurface) and the camera can draw it (plan_job): the job declares the "sss-draw" pass
     // (sss_draw_pass), the stack the blur and add passes (SssFx), and the scene uniforms carry the camera's view for the shader's visibility test.
     bool sssOn = false;
+    // M127.3: a light of the view is off channel 0, so every mesh draw tests the channels (fill_fs).
+    bool lightChannelsInUse = false;
     // plan_outline: this job declares the sprite-coverage pass (PostPlan::coverage) for a sprite outline.
     bool doCoverage = false;
     std::vector<MeshBatch> opaqueBatches, blendedBatches;
@@ -2533,6 +2535,7 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                 }
             }
             ld.baked = l.mode == LightMode::Baked;
+            ld.channels = int(l.lightChannels & 255);
             ld.volumetric = std::isfinite(l.volumetric) ? std::clamp(l.volumetric, 0.0f, 10.0f) : 0.0f;
             // Light.contactShadowLength counts only with the scene's master switch; plan_job drops it again when the frame has no prepass.
             if (world.settings().contactShadows && !(qualityOn && !quality.contactShadows) &&
@@ -2617,6 +2620,8 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
     // The shadow caster in slot 0, then the other directional lights, then point and spot lights by relevance; what the
     // shader's arrays cannot hold is left out.
     const int droppedNow = select_lights(lights, size_t(kMaxLights));
+    ctx.lightChannelsInUse =
+        std::any_of(lights.begin(), lights.end(), [](const LightData& l) { return (l.channels & 1) == 0; });
     stats.lightsDropped += droppedNow;
     if (droppedNow > 0 && !warnedLightsDropped) {
         warnedLightsDropped = true;
@@ -4985,6 +4990,10 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
         fu.fa_weather[3] *= response;
     }
     fu.fa_gi_px[0] = 0.0f;  // set at the end of the probe block below: it depends on the draw's baked light
+    // M127.3 (light_data.glsl fa_light_reaches): 1 + the mesh's channels, or 0 while every light of the view reaches it: the
+    // mesh and the lights are on channel 0 and nothing has to be tested.
+    const int channels = light_channels_of(mr);
+    fu.fa_gi_px[1] = (ctx.lightChannelsInUse || channels != 1) ? float(channels + 1) : 0.0f;
     const Retro3dLook retro = mesh_retro(
         ctx.fr, ctx.retroScene, *mi.mr);  // M80.4: the colour depth, its dither and the affine mapping of this mesh
     fu.fa_retro[0] = float(retro.depth);

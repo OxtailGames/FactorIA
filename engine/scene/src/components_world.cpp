@@ -811,7 +811,13 @@ static void register_terrain_components(TypeRegistry& r) {
                "as every mesh: it starts at about 70 degrees from vertical and is full at 41). 0 turns the look off, "
                "0.5 is half as strong. The lightning flash is not scaled. With no Weather in the scene nothing "
                "changes. Drawn since M109.")
-        .range(0, 1);
+        .range(0, 1)
+        .field(
+            "lightChannels", &Terrain3D::lightChannels,
+            "Bit mask of the light channels of the ground, bits 0..7 (-1 = every channel), as "
+            "MeshRenderer.lightChannels: a Light lights the terrain only when its lightChannels share a bit with it. "
+            "Default 1, the channel every light is on by default.")
+        .range(-1, 255);
 
     r.add<Foliage>(
          "Foliage",
