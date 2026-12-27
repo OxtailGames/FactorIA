@@ -153,8 +153,9 @@ std::string AssetVirtual::setting(const std::string& path) {
     if (const auto i = entry.find("import"); i != entry.end() && i->is_object())
         if (const auto m = i->find("virtual"); m != i->end() && m->is_string()) mode = m->get<std::string>();
     if (!vt_mode_known(mode) && hinted_.insert("virtual:" + path).second)
-        FA_WARN("render", "{}: \"virtual\": \"{}\" in its import settings is not one of auto, on, off; \"auto\" is used",
-                path, mode);
+        FA_WARN("render",
+                "{}: \"virtual\": \"{}\" in its import settings is not one of auto, on, off; \"auto\" is used", path,
+                mode);
     return mode;
 }
 
@@ -315,8 +316,7 @@ bool AssetVirtual::finish(TextureAsset& t, Entry& e, const Coarse& c) {
     t.width = info->width;  // the picture's: sprite sizes and uv() work with it
     t.height = info->height;
     e.coarse = t.bytes;
-    if (c.base >= 0 && assets_.streaming_ &&
-        assets_.streaming_->adopt_pages(t, e.path, e.file, info, c.base, c.srgb))
+    if (c.base >= 0 && assets_.streaming_ && assets_.streaming_->adopt_pages(t, e.path, e.file, info, c.base, c.srgb))
         e.coarse = 0;  // the streaming budget counts it
     coarseBytes_ -= std::min(coarseBytes_, before);
     coarseBytes_ += e.coarse;
@@ -485,7 +485,9 @@ void AssetVirtual::submit(Build& b) {
             const Result<void> written = fs::write_pieces(file, [&](const fs::Append& append) {
                 return write_virtual_texture_tiles(
                     tiles, [&decodes](const std::string& f) { return load_image(f, decodes); }, options,
-                    [&append](const std::uint8_t* data, std::size_t size, std::uint64_t) { return append(data, size); });
+                    [&append](const std::uint8_t* data, std::size_t size, std::uint64_t) {
+                        return append(data, size);
+                    });
             });
             if (!written) return fail(written.error());
         }

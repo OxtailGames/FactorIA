@@ -152,15 +152,15 @@ TEST_CASE("virtual texture file: handed out piece by piece it is the same file, 
 TEST_CASE("virtual texture file: a set of tiles is put together, each tile decoded once") {
     const std::vector<std::vector<std::string>> tiles = {{"a", "b"}, {"c", "d"}};
     std::map<std::string, int> loads;
-    const auto file = encode_virtual_texture_tiles(
-        tiles,
-        [&](const std::string& name) -> Result<Image> {
-            ++loads[name];
-            Image img = pattern(128, 128);
-            for (std::size_t i = 0; i < img.rgba.size(); i += 4) img.rgba[i + 3] = std::uint8_t(name[0]);
-            return img;
-        },
-        {});
+    const auto file = encode_virtual_texture_tiles(tiles,
+                                                   [&](const std::string& name) -> Result<Image> {
+                                                       ++loads[name];
+                                                       Image img = pattern(128, 128);
+                                                       for (std::size_t i = 0; i < img.rgba.size(); i += 4)
+                                                           img.rgba[i + 3] = std::uint8_t(name[0]);
+                                                       return img;
+                                                   },
+                                                   {});
     REQUIRE(file);
     CHECK(loads == std::map<std::string, int>{{"a", 1}, {"b", 1}, {"c", 1}, {"d", 1}});
     const Ktx2Reader read = ktx2_memory_reader(file->data(), file->size());

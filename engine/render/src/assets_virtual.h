@@ -134,7 +134,7 @@ private:
         bool joined = false;                          // ... which is a set of numbered tiles
         bool data = false;
         bool isVirtual = false;
-        bool attached = false;  // the texture holds the coarse copy and the cache knows it
+        bool attached = false;     // the texture holds the coarse copy and the cache knows it
         std::uint64_t coarse = 0;  // the bytes of that copy, counted in coarseBytes_
         VtView view;
     };
@@ -224,7 +224,7 @@ private:
     std::vector<std::uint8_t> staged_;
     gpu::Buffer stage_{};
     std::size_t stageBytes_ = 0;
-    std::uint64_t stageFrame_ = 0;  // device frame_index() + 1 of its last write
+    std::uint64_t stageFrame_ = 0;               // device frame_index() + 1 of its last write
     std::shared_ptr<std::atomic<bool>> cancel_;  // of the page files being made
     jobs::Owner owner_{"virtual-textures"};      // of the jobs of io_
     IoQueue io_;

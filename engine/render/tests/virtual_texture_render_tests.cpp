@@ -500,7 +500,7 @@ TEST_CASE("virtual texture: emptying the cache waits for the page file being mad
             REQUIRE(files(true) == 1);
             g.renderer.clear_asset_cache();
             CHECK(files(true) == 0);  // the job has ended: nothing writes into a folder that may be going away
-            jobs::stop();              // runs what is left to the end
+            jobs::stop();             // runs what is left to the end
             CHECK(files(false) == before);
         }
     }

@@ -1917,7 +1917,8 @@ Result<void> write_pieces(std::string_view path, const std::function<Result<void
     }
     if (flush) flush_folder(osFull.has_parent_path() ? osFull.parent_path() : stdfs::path("."));
     if (!held.empty())
-        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->wrote(held, copy.data(), copy.size());
+        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire))
+            o->wrote(held, copy.data(), copy.size());
     return {};
 }
 

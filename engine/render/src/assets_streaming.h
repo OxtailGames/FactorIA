@@ -19,12 +19,12 @@ namespace fa::render {
 
 struct StreamedTexture : StreamEntry {
     TextureAsset* asset = nullptr;
-    std::string file;                                   // the KTX2 the levels come from
-    Ktx2Info info;                                      // its level index
+    std::string file;  // the KTX2 the levels come from
+    Ktx2Info info;     // its level index
     // Or a page file (a virtual texture where the device cannot page): the streamed picture is its level `base`.
     std::shared_ptr<const VtInfo> pages;
     int base = 0;
-    bool srgb = false;  // how the mips under the pages are averaged
+    bool srgb = false;                                  // how the mips under the pages are averaged
     gpu::PixelFormat format = gpu::PixelFormat::Rgba8;  // what the levels are transcoded to (Basis files)
     IoQueue::Ticket ticket = 0;                         // the read in flight (pending >= 0)
 };

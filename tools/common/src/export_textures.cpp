@@ -296,8 +296,8 @@ struct Shipper {
             }
             std::error_code abs;  // the page file goes to disk as it is made (fs::write_pieces wants no relative path)
             const std::filesystem::path out = std::filesystem::absolute(cached, abs);
-            const Result<void> written = fs::write_pieces(
-                fs::path_to_utf8(abs ? cached : out), [&](const fs::Append& append) {
+            const Result<void> written =
+                fs::write_pieces(fs::path_to_utf8(abs ? cached : out), [&](const fs::Append& append) {
                     return write_virtual_texture_tiles(
                         tiles,
                         [&](const std::string& rel) -> Result<Image> {
@@ -306,9 +306,8 @@ struct Shipper {
                             return decode_image(reinterpret_cast<const std::uint8_t*>(data->data()), data->size(),
                                                 vt_import_limits(limits), rel);
                         },
-                        options, [&](const std::uint8_t* data, std::size_t size, std::uint64_t) {
-                            return append(data, size);
-                        });
+                        options,
+                        [&](const std::uint8_t* data, std::size_t size, std::uint64_t) { return append(data, size); });
                 });
             const std::string why = written.ok() ? std::string() : written.error().message;
             if (!why.empty()) {

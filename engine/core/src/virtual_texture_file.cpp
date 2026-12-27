@@ -37,7 +37,8 @@ Error bad(std::string_view name, const std::string& what) {
 VtSink into(std::vector<std::uint8_t>& out) {
     return [&out](const std::uint8_t* data, std::size_t size, std::uint64_t total) -> Result<void> {
         if (out.empty()) {
-            if (total > out.max_size()) return Error{"the page file does not fit in memory", "Export on a 64-bit computer."};
+            if (total > out.max_size())
+                return Error{"the page file does not fit in memory", "Export on a 64-bit computer."};
             out.reserve(std::size_t(total));
         }
         out.insert(out.end(), data, data + size);
