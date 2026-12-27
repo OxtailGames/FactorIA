@@ -237,6 +237,27 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
                 hint);
         return;
     }
+    // A Light.function is drawn by a material of kind "light": any other kind is ignored at run time.
+    if (f.assetType == "material" && f.name == "function") {
+        const std::string kind = material_kind_of_file(c.dir, path);
+        if (!kind.empty() && kind != "light") {
+            std::vector<std::string> functions;
+            for (const std::string& m : find_material_files(c.dir))
+                if (material_kind_of_file(c.dir, m) == "light") functions.push_back(m);
+            c.error(file, pointer,
+                    "Material '" + path + "' is of kind \"" + kind +
+                        "\", but Light.function needs kind \"light\": the light shines without it.",
+                    (functions.empty()
+                         ? std::string("The project has no light function yet: ")
+                         : "The project's light functions are " +
+                               join(std::vector<std::string>(
+                                        functions.begin(),
+                                        functions.begin() + std::min<std::size_t>(functions.size(), 6)),
+                                    ", ") +
+                               (functions.size() > 6 ? ", ..." : "") + ". Or ") +
+                        "set \"kind\": \"light\" in " + path + " (docs/rendering/RENDERING_LIGHT_FUNCTIONS.md).");
+        }
+    }
     // The sky of a scene is drawn by a material of kind "sky": any other kind is ignored at run time (the gradient is
     // drawn), which looks like a bug in the shader. A material that cannot be read is validate_materials' to report.
     if (f.assetType == "material" && f.name == "skyMaterial") {

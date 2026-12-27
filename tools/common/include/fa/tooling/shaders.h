@@ -215,7 +215,7 @@ struct MaterialDef {
     std::string doc;
     std::string shader;  // project-relative path of the snippet
     std::string kind =
-        "mesh";  // "mesh" | "sprite" | "sky" | "post" | "compute" (fa::material_kind_names()); every kind compiles
+        "mesh";  // "mesh" | "sprite" | "sky" | "post" | "compute" | "light" (fa::material_kind_names()); every kind compiles
     std::string lighting = "pbr";      // "pbr" | "unlit" | "custom" (a mesh material whose snippet defines light())
     std::string alphaMode = "opaque";  // "opaque" | "clip" | "blend"
     bool doubleSided = false;
@@ -307,7 +307,7 @@ std::string host_shader_dialect(const SetupContext& context = {});
 
 struct GeneratedShader {
     std::string kind =
-        "mesh";  // the material's kind (its template files and template hash): "mesh", "sprite", "sky" or "compute"
+        "mesh";  // the material's kind (its template files and template hash): "mesh", "sprite", "sky", "post", "compute" or "light"
     std::string top;  // the sokol-shdc input
     std::vector<int>
         snippetLine;  // per line of `top` (index = line - 1): the 1-based line of the snippet it holds, 0 = generated
@@ -323,7 +323,7 @@ struct GeneratedShader {
     bool hasCompute = false;  // the snippet defines compute() (kind "compute")
     std::string
         stateKey;  // twin fields that the top file does not hold (a full material's passes): part of the cache key
-    // post: "post". Sprite: "quad", "quad_plain". Sky: "sky". Compute: "compute". Mesh: "mesh", "mesh_skin", with
+    // post: "post". Sprite: "quad", "quad_plain". Sky: "sky". Light: "light_function". Compute: "compute". Mesh: "mesh", "mesh_skin", with
     // vertex() or "clip" "shadow", "shadow_skin", and "prepass", "prepass_skin", then their morph target variants
     // (M108.1): "mesh_morph", "mesh_skin_morph", ["shadow_morph", "shadow_skin_morph"], "prepass_morph", "prepass_skin_morph".
     std::vector<std::string> programs;

@@ -86,6 +86,7 @@
 #include "frame_graph.h"
 #include "gi2d.h"
 #include "light_atlas.h"
+#include "light_functions.h"
 #include "render_internal.h"
 #include "render_upscale.h"
 #include "render_upscale_metalfx.h"
@@ -1023,6 +1024,27 @@ struct Renderer::Impl {
                          std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf);
     // The light atlas (light_atlas.h; view 25): the LTC tables, the cookies and the IES profiles, made at the first light that needs them.
     LightAtlas lightAtlas;
+    // M127.3, Light.function (renderer_light_functions.cpp): the material of one light of a view and its tile.
+    struct LightFunctionUse {
+        std::size_t light = 0;  // index in the view's light list
+        MaterialAsset* material = nullptr;
+        const Json* params = nullptr;  // Light.functionParams, alive while the job is planned
+        LightFunctionShape shape = LightFunctionShape::Spot;
+        float tanOuter = 0.0f;
+        int slot = -1;  // -1: no tile, the light shines without its function
+    };
+    // The material of a Light.function, or nullptr (logged once) when it cannot be drawn.
+    MaterialAsset* light_function_material(const std::string& path);
+    // Gives every use its slot and asks the atlas for its tile.
+    void request_light_functions(std::vector<LightFunctionUse>& uses, bool linear);
+    // Adds the frame graph pass that draws the tiles that are due, if any; call after lightAtlas.sync.
+    void draw_light_functions(const std::vector<LightFunctionUse>& uses, const std::string& passName, float time,
+                              bool linear);
+    LightFunctionSlots lightFunctions;
+    std::unordered_set<std::string> warnedLightFunction;  // "" = the GPU cannot draw them
+    bool warnedLightFunctionLimit = false, warnedAreaFunction = false, warnedFunctionCookie = false;
+    std::uint64_t lightFunctionFrame = ~std::uint64_t(0);  // the frame lightFunctionDrawn counts
+    int lightFunctionDrawn = 0;                            // tiles drawn in that frame, all views together
     // M73.5b, the projected decals (renderer_decals.cpp). A Decal of the view: its world matrix and the component (valid until the
     // frame's jobs have run, like a MeshItem's MeshRenderer).
     struct DecalItem {

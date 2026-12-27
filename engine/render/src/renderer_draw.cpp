@@ -2363,6 +2363,7 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
         bool cube = false;  // the cookie is a point light's (six faces)
     };
     std::vector<PendingAtlas> pendingAtlas;
+    std::vector<LightFunctionUse> functions;  // the lights with a Light.function (M127.3)
     if (fr.wantWorld && !fr.cam.studio)
         world.each<Light>([&](Entity e, Light& l) {
             if (!entity_active(world, e)) return;
@@ -2372,6 +2373,27 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             const Color lc = to_scene(l.color, fr.linear);  // picked as sRGB; the light adds up in linear light
             Vec3 col{lc.r * l.intensity, lc.g * l.intensity, lc.b * l.intensity};
             const float brightness = std::max({col.x, col.y, col.z});
+            // Light.function takes the place of the cookie; without a usable material the light keeps its cookie.
+            MaterialAsset* function = nullptr;
+            if (!l.function.empty()) {
+                if (l.type != LightType::Area) {
+                    function = light_function_material(fs::normalize(l.function));
+                    if (function && !l.cookie.empty() && !warnedFunctionCookie) {
+                        warnedFunctionCookie = true;
+                        FA_WARN("render",
+                                "a light has both Light.cookie ('{}') and Light.function ('{}'): the function takes the "
+                                "cookie's place. Hint: give the picture to the function as a texture param, or clear "
+                                "one of the two.",
+                                l.cookie, l.function);
+                    }
+                } else if (!warnedAreaFunction) {
+                    warnedAreaFunction = true;
+                    FA_WARN("render",
+                            "Light.function is set on an area light ('{}'): a function shapes spot, directional and "
+                            "point lights, not area lights, so it is ignored. Hint: clear it or change Light.type.",
+                            l.function);
+                }
+            }
             if (l.type == LightType::Directional) {
                 Vec3 d = normalize(m.transform_dir(kForward));
                 ld.pos = Vec4{-d, 0.0f};
@@ -2401,12 +2423,16 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                             l.ies);
                 }
                 // A cookie tiled over the world (an orthographic projection along the light): Light.size is the size of one tile.
-                if (!l.cookie.empty()) {
+                if (!l.cookie.empty() || function) {
                     const Vec3 ax = normalize(m.transform_dir(Vec3{1, 0, 0})),
                                ay = normalize(m.transform_dir(Vec3{0, 1, 0}));
                     ld.ext[0] = Vec4{ax, 1.0f / std::max(l.size.x, 0.001f)};
                     ld.ext[1] = Vec4{ay, 1.0f / std::max(l.size.y, 0.001f)};
-                    pendingAtlas.push_back({lights.size(), fs::normalize(l.cookie), {}, false});
+                    if (function)
+                        functions.push_back(
+                            {lights.size(), function, &l.functionParams, LightFunctionShape::Directional, 0.0f, -1});
+                    else
+                        pendingAtlas.push_back({lights.size(), fs::normalize(l.cookie), {}, false});
                 }
             } else {
                 Vec3 d = normalize(m.transform_dir(kForward));
@@ -2443,7 +2469,13 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                             l.ies);
                     }
                 } else {
-                    if (!l.cookie.empty()) {
+                    if (function) {
+                        const float c = std::clamp(ld.dir.w, -1.0f, 1.0f);
+                        functions.push_back({lights.size(), function, &l.functionParams,
+                                             l.type == LightType::Point ? LightFunctionShape::Point
+                                                                        : LightFunctionShape::Spot,
+                                             std::sqrt(1.0f - c * c) / std::max(c, 1e-3f), -1});
+                    } else if (!l.cookie.empty()) {
                         // A spot's cookie is one perspective tile; a point light's is a cube of six face tiles baked from an
                         // equirectangular picture (light_atlas.h), picked by the same face selection as its shadow's cube.
                         pend.cookie = fs::normalize(l.cookie);
@@ -2495,6 +2527,7 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
                                                  Vec3{c.x + rg, c.y + rg, c.z + rg}, Mat4::identity())) {
                     ++culledLocal;
                     if (!pendingAtlas.empty() && pendingAtlas.back().index == lights.size()) pendingAtlas.pop_back();
+                    if (!functions.empty() && functions.back().light == lights.size()) functions.pop_back();
                     return;
                 }
             }
@@ -2516,8 +2549,9 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             lightAtlas.request(pa.cube ? LightAtlasKind::CookieCube : LightAtlasKind::Cookie, pa.cookie);
         if (!pa.ies.empty()) lightAtlas.request(LightAtlasKind::Ies, pa.ies);
     }
+    request_light_functions(functions, fr.linear);
     lightAtlas.end_requests();
-    if (!pendingAtlas.empty()) {
+    if (!pendingAtlas.empty() || !functions.empty()) {
         const bool atlasOk = lightAtlas.sync(
             gpu.device(),
             [limits = assets->import_limits()](const LightAtlasKey& k) { return load_light_atlas_source(k, limits); },
@@ -2544,7 +2578,22 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             if (cr) ld.ext[2] = Vec4{float(cr->x), float(cr->y), 1.0f, ld.ext[2].w};
             if (ir) ld.ext[3] = Vec4{float(ir->x), float(ir->y), 1.0f, ld.ext[3].w};
         }
-        if (atlasOk) ctx.lightAtlasView = lightAtlas.view();
+        // A function's tile is read as a cookie. (Without a render target the atlas has no picture to read.)
+        for (const LightFunctionUse& use : functions) {
+            if (!atlasOk || use.slot < 0 || !lightAtlas.drawable()) continue;
+            const LightAtlasRect* r = lightAtlas.rect(use.shape == LightFunctionShape::Point
+                                                          ? LightAtlasKind::FunctionCube
+                                                          : LightAtlasKind::Function,
+                                                      LightFunctionSlots::key(use.slot));
+            if (!r) continue;
+            LightData& ld = lights[use.light];
+            ld.hasExt = true;
+            ld.ext[2] = Vec4{float(r->x), float(r->y), 1.0f, ld.ext[2].w};
+        }
+        if (atlasOk) {
+            ctx.lightAtlasView = lightAtlas.view();
+            draw_light_functions(functions, plan.name + "/light-functions", float(world.time()), fr.linear);
+        }
     }
     // Camera.lighting = studio: the rig of the camera takes the place of the scene's lights. Directions are relative to the camera
     // (right, up, forward), so an item looks the same wherever its stage is: a warm key from the upper left in front, a cool fill

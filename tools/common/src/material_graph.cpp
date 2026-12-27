@@ -72,6 +72,14 @@ const SurfaceValue kPostSurfaceValues[] = {
     {"size", 2, "i.size", nullptr}, {"mip_bias", 1, "0.0", nullptr},  // a post pass reads the picture at its own size: no bias
 };
 
+// And for a light function (LightInput of the light template; mask() draws the light's picture, there is no vertex stage).
+const SurfaceValue kLightSurfaceValues[] = {
+    {"uv", 2, "i.uv", nullptr},
+    {"direction", 3, "i.direction", nullptr},
+    {"time", 1, "i.time", nullptr},
+    {"mip_bias", 1, "0.0", nullptr},  // the picture is drawn at its own size: no bias
+};
+
 // How the generator writes the snippet of one material kind: the entry points of its template and the surface values its nodes read.
 struct KindProfile {
     const char* kind;
@@ -87,6 +95,8 @@ const KindProfile kProfiles[] = {
      kSpriteSurfaceValues, std::size(kSpriteSurfaceValues)},
     {"post", "void post(in PostInput i, inout PostSurface s) {\n", "", kPostSurfaceValues,
      std::size(kPostSurfaceValues)},
+    {"light", "void mask(in LightInput i, inout LightMask m) {\n", "", kLightSurfaceValues,
+     std::size(kLightSurfaceValues)},
 };
 
 const KindProfile& profile_of(const std::string& kind) {
@@ -638,12 +648,14 @@ struct Analyser {
                 error("/graph/nodes", "the graph has no output node",
                       std::string("Add {\"id\": \"out\", \"type\": \"output\", \"inputs\": {") +
                           (kind == "sprite" ? "\"color\": [1, 0.4, 0.1, 1]"
-                           : kind == "post" ? "\"rgb\": [1, 0.4, 0.1]"
-                                            : "\"albedo\": [1, 0.4, 0.1]") +
+                           : kind == "post"  ? "\"rgb\": [1, 0.4, 0.1]"
+                           : kind == "light" ? "\"color\": [1, 0.4, 0.1]"
+                                             : "\"albedo\": [1, 0.4, 0.1]") +
                           "}}: it says which fields of the " +
-                          (kind == "sprite" ? "sprite's colour"
-                           : kind == "post" ? "picture's colour"
-                                            : "surface") +
+                          (kind == "sprite"  ? "sprite's colour"
+                           : kind == "post"  ? "picture's colour"
+                           : kind == "light" ? "light's picture"
+                                             : "surface") +
                           " the graph sets.");
             return;
         }
@@ -663,12 +675,14 @@ struct Analyser {
         if (!any)
             warn(node_pointer(o.index),
                  "nothing is linked into the output node or set in its \"inputs\": " +
-                     std::string(kind == "post" ? "the pass leaves the picture as it is"
-                                                : "the material looks like a plain " +
-                                                      std::string(kind == "sprite" ? "sprite" : "MeshRenderer")),
-                 kind == "sprite" ? "Link a node into color, rgb or alpha..."
-                 : kind == "post" ? "Link a node into color or rgb (post.scene gives the picture to change)."
-                                  : "Link a node into albedo, emission, roughness...");
+                     std::string(kind == "post"    ? "the pass leaves the picture as it is"
+                                 : kind == "light" ? "the light's picture stays white"
+                                                   : "the material looks like a plain " +
+                                                         std::string(kind == "sprite" ? "sprite" : "MeshRenderer")),
+                 kind == "sprite"  ? "Link a node into color, rgb or alpha..."
+                 : kind == "post"  ? "Link a node into color or rgb (post.scene gives the picture to change)."
+                 : kind == "light" ? "Link a node into color."
+                                   : "Link a node into albedo, emission, roughness...");
         const int alpha = port_of("alpha");
         if (kind == "mesh" && alpha >= 0 && o.set(alpha) && material.alphaMode == "opaque")
             warn(node_pointer(o.index) + "/inputs/alpha",

@@ -16,12 +16,13 @@ namespace graph_detail {
 
 namespace {
 
-const std::vector<std::string> kAllKinds = {"mesh", "sprite", "sky", "post"};
+const std::vector<std::string> kAllKinds = {"mesh", "sprite", "sky", "post", "light"};
 // Nodes that read a uv: every kind that has one.
-const std::vector<std::string> kUvKinds = {"mesh", "sprite", "post"};
+const std::vector<std::string> kUvKinds = {"mesh", "sprite", "post", "light"};
 const std::vector<std::string> kMeshOnly = {"mesh"};
 const std::vector<std::string> kSpriteOnly = {"sprite"};
 const std::vector<std::string> kPostOnly = {"post"};
+const std::vector<std::string> kLightOnly = {"light"};
 
 GraphPort in(const char* name, const char* type, Json def, const char* doc) {
     return GraphPort{name, type, std::move(def), doc};
@@ -242,6 +243,10 @@ std::vector<GraphNodeType> build_library() {
         node("view.dir", "input", "The direction from the surface to the camera (normalized).", {},
              {out("direction", "vec3", "Surface to camera.")}, {"$view_dir"}, kMeshOnly),
         "sprite", "A 2D item has no view direction: it always faces the camera. Use `uv` or `sprite.position`.")));
+    lib.push_back(node("light.direction", "input",
+                       "The direction a texel of a light's picture stands for, in the light's own space (-Z is where the "
+                       "light points, +Y up): use it for a picture that must be seamless around a point light.",
+                       {}, {out("direction", "vec3", "Unit direction from the light.")}, {"$direction"}, kLightOnly));
     // ---- inputs of a 2D item (QuadInput and QuadSurface of the sprite template; docs/SHADERS.md, "Materials on sprites...") ----
     lib.push_back(fragment_only(node(
         "sprite.color", "input",
@@ -582,6 +587,14 @@ std::vector<GraphNodeType> build_library() {
          in_as("rgb", "vec3", "The colour without alpha: replaces s.color.rgb (the alpha stays).",
                "s.color.rgb = {};")},
         {}, {}, kPostOnly));
+    // The output of a light function graph: the colour of the light's picture. No vertex stage.
+    lib.push_back(node(
+        kGraphOutputNode, "output",
+        "The end of the graph (exactly one): `color` is what mask() leaves in LightMask.color, the colour of the "
+        "light's picture at this point. It multiplies the light's colour (white = the light as it is, black = no "
+        "light); unlinked it stays white.",
+        {in_as("color", "vec3", "The colour of the picture (above 1 the light is brighter there).", "m.color = {};")},
+        {}, {}, kLightOnly));
     add_post_instead(lib);
     return lib;
 }
@@ -606,7 +619,7 @@ const GraphNodeType* find_graph_node_type(std::string_view type, std::string_vie
 }
 
 const std::vector<std::string>& graph_supported_kinds() {
-    static const std::vector<std::string> kinds = {"mesh", "sprite", "post"};
+    static const std::vector<std::string> kinds = {"mesh", "sprite", "post", "light"};
     return kinds;
 }
 

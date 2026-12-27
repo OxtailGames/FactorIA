@@ -1008,7 +1008,7 @@ TEST_CASE("features: realtimeGI is drawn (the meshes read the grid) and asks for
     }
     // The light atlas rows are drawn (M73.1b) and the environment map (M73-P3a-2): they need RGBA16F images (that filter) and say so when
     // they are missing.
-    for (const char* n : {"areaLights", "lightCookies", "iesProfiles", "environmentMap"}) {
+    for (const char* n : {"areaLights", "lightCookies", "lightFunctions", "iesProfiles", "environmentMap"}) {
         CAPTURE(n);
         std::string why;
         REQUIRE(find_feature(n) >= 0);

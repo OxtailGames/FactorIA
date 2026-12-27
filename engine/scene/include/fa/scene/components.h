@@ -1820,6 +1820,8 @@ struct Light {
     LightMode mode = LightMode::Realtime;  // M73.4: realtime, baked into lightmaps, or mixed
     float volumetric = 0.0f;  // M73.5: strength of the light shafts of this light in the volumetric fog; 0 = none
     float contactShadowLength = 0.0f;  // M73.2c: metres of the screen-space contact shadow ray of this light; 0 = none
+    std::string function;              // "" = none; else a *.material.json of kind "light": the light's drawn picture
+    Json functionParams = Json::object();  // values for the params and textures of `function`
 };
 
 struct ClipRuntime;  // what the Animator keeps while it plays *.anim.json clips (src/clip_animator.h)

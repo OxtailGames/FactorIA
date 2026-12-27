@@ -157,15 +157,16 @@ struct Checker {
         if (is_reserved_word(name) ||
             (out.material.lighting == "custom" && (name == "light" || name == "ambient" || name == "lighting")) ||
             (kind == "sky" && name == "sky") ||    // sky(): the hook of a sky material, an ordinary name elsewhere
-            (kind == "post" && name == "post")) {  // post(): the hook of a post material
+            (kind == "post" && name == "post") ||  // post(): the hook of a post material
+            (kind == "light" && name == "mask")) {  // mask(): the hook of a light function
             error(pointer,
                   std::string(what) + " name \"" + name +
                       "\" is a GLSL keyword or a name of the snippet contract, so it cannot be a variable",
                   "Rename it, e.g. \"" + name + "Value\".");
             return false;
         }
-        // The unprefixed names of the kind's own program (sprite, sky: its vertex inputs, varyings, textures, uniform blocks and
-        // helpers) share one flat namespace with the snippet and the params: taking one redefines it.
+        // The unprefixed names of the kind's own program (sprite, sky, light: its vertex inputs, varyings, textures, uniform
+        // blocks and helpers) share one flat namespace with the snippet and the params: taking one redefines it.
         const auto& globals = template_globals(kind);
         const std::string sampler = std::string(what) == "texture" ? name + "_smp" : std::string();
         const bool takesName = globals.count(name) > 0, takesSampler = !sampler.empty() && globals.count(sampler) > 0;
@@ -177,6 +178,9 @@ struct Checker {
                       (kind == "sky"
                            ? " of the engine's sky program (sky_common.glsl: its vertex input, varying, uniform "
                              "blocks and helper functions are not prefixed)"
+                       : kind == "light"
+                           ? " of the engine's light function program (light_func_common.glsl: its vertex input, "
+                             "uniform block and helper functions are not prefixed)"
                            : " of the engine's 2D program (quad_common.glsl: its vertex inputs, varyings, textures, "
                              "uniform blocks and helper functions are not prefixed)") +
                       ", and a " + what + " becomes a global variable next to them, so " + kind +
@@ -185,6 +189,9 @@ struct Checker {
                       (kind == "sky"
                            ? "\". The names of the sky program are listed in "
                              "engine/render/shaders/sky_common.glsl and color_space.glsl."
+                       : kind == "light"
+                           ? "\". The names of the light function program are listed in "
+                             "engine/render/shaders/light_func_common.glsl and color_space.glsl."
                            : "\". The names of the 2D program are listed in "
                              "engine/render/shaders/quad_common.glsl and color_space.glsl / light_shadow.glsl."));
             return false;
@@ -684,8 +691,9 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
                         std::to_string(t->size()) + " textures, at most " + std::to_string(kMaterialMaxTextures) +
                             " (the engine already binds " +
                             (m.kind == "sprite" ? "4"
-                             : m.kind == "sky"  ? "0"
-                             : m.kind == "post" ? "2"
+                             : m.kind == "sky"   ? "0"
+                             : m.kind == "light" ? "0"
+                             : m.kind == "post"  ? "2"
                                                 : "6") +
                             " texture units of the 16 that GLES3 and WebGL2 guarantee, and materials get the next 4)",
                         "Pack masks into the channels of one texture (r = foam, g = height...) or remove a texture.");
@@ -728,6 +736,20 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
         refuse("alphaMode", "the pass replaces the colour of the pixels it covers, it has no alpha test or blending");
         refuse("doubleSided", "there is no geometry: the pass draws one full-screen triangle");
     }
+    // A light function draws a light's picture (a mask): there is no surface, so none of the surface keys applies.
+    if (m.kind == "light") {
+        auto refuse = [&](const char* key, const std::string& why) {
+            if (doc.contains(key))
+                c.error(std::string("/") + key,
+                        std::string("\"") + key + "\" does not apply to a light function: " + why,
+                        std::string("Remove \"") + key +
+                            "\" from the material. A light function (Light.function) is drawn into the light's picture: "
+                            "write mask(in LightInput i, inout LightMask m) and set m.color.");
+        };
+        refuse("lighting", "it is not lit, it colours a light (use a mesh material for light())");
+        refuse("alphaMode", "its picture has no alpha");
+        refuse("doubleSided", "there is no geometry: the picture is drawn as one triangle");
+    }
     // alphaMode "clip": the cutoff is a param of the material, implicit unless declared (see the header).
     if (m.lighting == "custom" && m.kind == "sprite")
         c.error("/lighting",
@@ -749,7 +771,7 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
         c.error("/alphaMode", "alphaMode \"clip\" is the mesh template's alpha test; a sprite material has none",
                 "Remove alphaMode (a sprite is always blended) and write `if (s.color.a < 0.5) discard;` in "
                 "fragment() where you want a cut-out.");
-    } else if (m.alphaMode == "clip" && m.kind != "post") {
+    } else if (m.alphaMode == "clip" && m.kind != "post" && m.kind != "light") {
         auto declared = std::find_if(m.params.begin(), m.params.end(),
                                      [](const MaterialParam& p) { return p.name == kMaterialAlphaCutoff; });
         if (declared == m.params.end()) {

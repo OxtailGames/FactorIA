@@ -3316,6 +3316,22 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "centre in the light's forward direction), stored as six faces of 254 texels, so 1024 x 512 or more "
             "is useful. Area lights ignore it (a warning says so once). "
             "Empty = none. Drawn since M73.1b; render.supports lightCookies.")
+        .asset_field(
+            "function", &Light::function, "material",
+            "A light function: a *.material.json of kind \"light\" whose mask() snippet draws the colour of the "
+            "light's picture, and may move over time (caustics, a projector, passing clouds, a lamp that flickers). "
+            "It is a cookie that is drawn: a spot light projects it through its cone, a directional light repeats it "
+            "every `size` metres, a point light reads it all around like a panorama cookie, and it multiplies the "
+            "light's colour. It takes the place of `cookie` (give a picture to the function as a texture param "
+            "instead). The picture is redrawn only when the light can be seen and the function reads the time "
+            "(at most 16 pictures a frame, the oldest first). Area lights ignore it (a warning says so once). "
+            "Empty = none. render.supports lightFunctions. Guide: docs/rendering/RENDERING_LIGHT_FUNCTIONS.md.")
+        .field("functionParams", &Light::functionParams,
+               "Values for the params and textures of `function`, an object keyed by the name declared in the "
+               "material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), "
+               "project-relative paths for textures. Example: {\"speed\": 2.5}. Unnamed params keep the material's "
+               "defaults. Lights with the same function and the same values share one picture. Ignored while "
+               "`function` is empty.")
         .asset_field("ies", &Light::ies, "any",
                      "An IES profile (.ies file, LM-63 photometric type C; import it with assets.import) with the "
                      "measured light distribution of a real lamp, on a point or spot light. The profile's nadir "
