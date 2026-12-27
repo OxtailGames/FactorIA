@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "fa/runtime/snapshot.h"
+#include "script_arena_env.h"
 #include "xr_interaction_room.h"
 
 using namespace fa;
@@ -349,6 +350,7 @@ TEST_CASE("xr interaction: a script takes, keeps the comfort options, moves the 
 }
 
 TEST_CASE("xr interaction: a restored snapshot holds what was held, and goes on the same") {
+    ScriptArenaOn arena;
     Room room(box("box", "[0.3,0.1,-0.4]", "[0.2,0.2,0.2]", 1.0f));
     room.move("right", {0.3f, 0.2f, -0.4f}, 20, R"("grip":0)", 2);
     room.hands(R"({"right":{"grip":1}})");
