@@ -14,6 +14,7 @@
 #include "fa/scene/world.h"
 #include "renderer_env.h"
 #include "renderer_probes.h"
+#include "renderer_pv_live.h"
 #include "shader_cache.h"
 #include "gpu/sokol_shaders.h"
 #include "render_jobs.h"
@@ -67,46 +68,51 @@ struct PvBatch {
     }
 };
 
-int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set, const std::vector<Vec3>& eyes,
+int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const PvSet& set, const std::vector<Vec3>& eyes,
                    int presetBlocks, bool asItIs) {
     gpu::Device& device = gpu.device();
     const int preset = probe_volume_pool_limit(presetBlocks);
-    if (set && cap_ != 0 && (set->bakeSerial != capBake_ || preset != capLimit_))
+    if (!set.volumes.empty() && cap_ != 0 && (set.bake != capBake_ || preset != capLimit_))
         cap_ = 0;  // another bake, or other settings: what was refused is asked for again
-    if (set == nullptr || set->probes.volumes.empty() || cap_ < 0 || !probes.ready(gpu) || probes.rgba8() ||
-        !probes.pv_ready()) {
+    if (set.volumes.empty() || cap_ < 0 || !probes.ready(gpu) || probes.rgba8() || !probes.pv_ready()) {
         release(device);
         return 0;
     }
-    const std::vector<ProbeVolumeData>& volumes = set->probes.volumes;
-    bake_ = set->bakeSerial;
+    bake_ = set.bake;
     presetLimit_ = preset;
     const int limit = cap_ > 0 ? std::min(preset, cap_) : preset;
-    if (set->serial != serial_ || &world != world_ || world.scene_generation() != sceneGeneration_ || limit != limit_) {
+    if (set.serial != serial_ || &world != world_ || world.scene_generation() != sceneGeneration_ || limit != limit_) {
         release(device);
-        serial_ = set->serial;
+        serial_ = set.serial;
         world_ = &world;
         sceneGeneration_ = world.scene_generation();
         limit_ = limit;
+        volumes_ = set.volumes;
+        liveVolumes_ = set.live;
+        settle_ = set.settle;
+        bounce_.assign(volumes_.size(), 1.0f);
         std::uint64_t total = 0;
-        for (const ProbeVolumeData& v : volumes) {
+        for (std::size_t i = 0; i < volumes_.size(); ++i) {
+            const ProbeVolumeData& v = *volumes_[i];
             total += v.probe_count();
             for (const ProbeChunkInfo& c : v.chunks) total += v.probe_count() == 0 ? c.probes : 0;
-            hours_ = hours_ || v.sets() > 1;
+            hours_ = hours_ || (!liveVolumes_[i] && v.sets() > 1);
         }
         const int pool = probe_volume_pool_size(total, limit);
-        if (set->probesStreamed)
-            reset_chunks(*set, pool);
+        if (set.file && set.file->probesStreamed)
+            reset_chunks(set.file->probesFile, pool);
         else
-            residency_.reset(volumes, pool);
+            residency_.reset(volumes_, pool, liveVolumes_);
         filling_ = true;
         filled_.assign(std::size_t(pool), 0);
         dirty_.assign(std::size_t(pool), 0);
-        params_.assign(volumes.size(), {});
+        params_.assign(volumes_.size(), {});
+        liveSlots_.assign(std::size_t(pool), LiveSlot{});
+        queue_.reset(pool);
     }
-    set_ = set;
     if (!asItIs || !mainPlanned_) lastEyes_.assign(eyes.begin(), eyes.end());
     mainPlanned_ = mainPlanned_ || !asItIs;
+    for (std::size_t i = 0; i < bounce_.size() && i < set.bounce.size(); ++i) bounce_[i] = set.bounce[i];
     if (filling_) stream(world);  // a streamed set's first reads start with the frame that finds it
     plan_residency();
     active_ = true;
@@ -146,15 +152,88 @@ bool PvSystem::ensure_images(gpu::Device& device) {
     return false;
 }
 
+int PvSystem::source_height() const {
+    return probe_volume_source_height(residency_.pool(), hours_) + int(kMaxProbeVolumes);
+}
+
+void PvSystem::changed(const PvChanges& changes) {
+    if (changes.everywhere) {
+        queue_.changed_everywhere();
+        return;
+    }
+    for (const auto& [lo, hi] : changes.boxes) queue_.changed(lo, hi);
+}
+
+void PvSystem::pick(const std::vector<PvEye>& eyes, int budget, std::vector<PvCaptureJob>& out) {
+    out.clear();
+    if (!capturing() || budget <= 0) return;
+    residency_.urgent(urgent_);
+    queue_.pick(eyes, urgent_, budget, picks_);
+    for (const PvPick& p : picks_) {
+        const LiveSlot& s = liveSlots_[std::size_t(p.slot)];
+        if (s.part < 0) continue;
+        const ProbeVolumeData& v = residency_.data(s.part);
+        PvCaptureJob job;
+        job.slot = p.slot;
+        job.part = s.part;
+        job.volume = s.volume;
+        job.probe = s.probe;
+        job.replace = p.replace;
+        job.at = queue_.at(p.slot);
+        job.offset = s.probe < v.offsets.size() ? v.offsets[s.probe] : Vec3{};
+        out.push_back(job);
+    }
+}
+
+void PvSystem::captured(const PvCaptureJob& job) {
+    if (!active_ || job.slot < 0 || std::size_t(job.slot) >= liveSlots_.size()) return;
+    const LiveSlot& s = liveSlots_[std::size_t(job.slot)];
+    if (s.part != job.part || s.probe != job.probe || residency_.slot_of(s.part, s.probe) != job.slot) return;
+    if (!residency_.captured(s.part, s.probe)) return;
+    filled_[std::size_t(job.slot)] = 1;
+    dirty_[std::size_t(job.slot)] = 2;
+    queue_.done(job.slot);
+}
+
+// A block given to a probe of a live volume is not uploaded: it waits for its capture. A block that changed hands leaves
+// the queue.
+void PvSystem::queue_captures() {
+    std::size_t kept = 0;
+    bool any = false;
+    for (const PvResidency::Upload& u : uploads_) {
+        LiveSlot& s = liveSlots_[std::size_t(u.slot)];
+        if (!residency_.live(u.part)) {
+            if (s.part >= 0) queue_.drop(u.slot);
+            s = LiveSlot{};
+            uploads_[kept++] = u;
+            continue;
+        }
+        s = LiveSlot{u.part, u.volume, u.probe};
+        filled_[std::size_t(u.slot)] = 0;
+        dirty_[std::size_t(u.slot)] = 0;
+        queue_.put(u.slot, residency_.data(u.part).position(u.probe), settle_[std::size_t(u.volume)]);
+    }
+    uploads_.resize(kept);
+    for (std::uint8_t live : liveVolumes_) any = any || live != 0;
+    if (!any) return;
+    for (std::size_t slot = 0; slot < liveSlots_.size(); ++slot) {
+        LiveSlot& s = liveSlots_[slot];
+        if (s.part < 0 || residency_.slot_of(s.part, s.probe) == int(slot)) continue;
+        queue_.drop(int(slot));  // evicted, or its chunk left
+        s = LiveSlot{};
+        filled_[slot] = 0;
+        dirty_[slot] = 0;
+    }
+}
+
 void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasTarget, std::uint64_t atlasGeneration,
-                      int* drawCalls) {
+                      gpu::View captured, int* drawCalls) {
     if (!active_) return;
     gpu::Device& device = gpu.device();
     if (!ensure_images(device)) {
         active_ = false;
         return;
     }
-    const std::vector<ProbeVolumeData>& volumes = set_->probes.volumes;
     const int pool = residency_.pool();
     const int regionRows = probe_volume_source_height(pool, false);
     const int paramBase = sourceHeight_ - int(kMaxProbeVolumes);
@@ -184,22 +263,24 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     residency_.step(everyUpload_ ? std::numeric_limits<int>::max() : kPvUploadsPerFrame, uploads_, coarse);
     filling_ = false;
     everyUpload_ = false;
+    queue_captures();
     write_blocks(batch);
     lastUploads_ = int(uploads_.size());
 
     // The hour and the sky of each volume: a row of the source. Compared as the half floats it holds, so what a row says is
     // a function of the present values alone, and a change too small to store costs nothing.
-    reads_ = probe_volume_reads(world, volumes, &skies_);
-    for (std::size_t i = 0; i < volumes.size() && i < std::size_t(kMaxProbeVolumes); ++i) {
-        const ProbeVolumeData& v = volumes[i];
+    reads_ = probe_volume_reads(world, volumes_, &skies_);
+    for (std::size_t i = 0; i < volumes_.size() && i < std::size_t(kMaxProbeVolumes); ++i) {
+        const ProbeVolumeData& v = *volumes_[i];
         const ProbeVolumeRead& read = reads_[i];
-        std::array<float, kParamTexels * 4> row{};
+        std::array<float, kParamTexels * 4> row{};  // all zero for a live volume: a capture is the light as it is
         const std::size_t last = std::min(v.sets() - 1, std::size_t(kGiBlockH));
-        row[0] = float(std::min(read.hours.first, last));
-        row[1] = float(std::min(read.hours.second, last));
-        row[2] = read.hours.t;
-        row[3] = v.skySeparate ? 1.0f : 0.0f;
-        if (v.skySeparate) {
+        const bool baked = !liveVolumes_[i];
+        row[0] = baked ? float(std::min(read.hours.first, last)) : 0.0f;
+        row[1] = baked ? float(std::min(read.hours.second, last)) : 0.0f;
+        row[2] = baked ? read.hours.t : 0.0f;
+        row[3] = baked && v.skySeparate ? 1.0f : 0.0f;
+        if (baked && v.skySeparate) {
             for (std::size_t k = 0; k < 9; ++k)
                 for (std::size_t j = 0; j < 9; ++j)
                     for (std::size_t c = 0; c < 3; ++c) row[4 * (1 + k * 9 + j) + c] = read.sky.m[k][j][c];
@@ -259,33 +340,40 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     // The resolve: whole blocks after an upload, the SH row alone after a change of the hour or the sky. Blocks side by side
     // in a row of the atlas are one rectangle.
     rects_.clear();
+    liveRects_.clear();
     int previous = -2;
     std::uint8_t previousKind = 0;
     for (int slot = 0; slot < pool; ++slot) {
-        const std::uint8_t kind = dirty_[std::size_t(slot)];
+        std::uint8_t kind = dirty_[std::size_t(slot)];
         if (kind == 0) continue;
         dirty_[std::size_t(slot)] = 0;
+        const bool live = liveSlots_[std::size_t(slot)].part >= 0;
+        std::vector<PvRect>& into = live ? liveRects_ : rects_;
+        if (live) kind = std::uint8_t(kind + 2);  // blocks of the two images are not one rectangle
         if (slot == previous + 1 && kind == previousKind && (kPvFirstBlock + slot) % kGiBlocksPerRow != 0) {
-            rects_.back().width += kGiBlockW;
+            into.back().width += kGiBlockW;
         } else {
             PvRect r;
             r.atlas = gi_block_origin(kPvFirstBlock + slot);
             r.source = probe_volume_source_origin(slot, pool, false);
             r.width = kGiBlockW;
-            r.height = kind == 2 ? kGiBlockH : 1;
-            if (kind == 1) {
+            r.height = kind == 2 || kind == 4 ? kGiBlockH : 1;
+            if (r.height == 1) {
                 r.atlas.y += kGiBlockH - 1;
                 r.source.y += kGiBlockH - 1;
             }
-            rects_.push_back(r);
+            into.push_back(r);
         }
         previous = slot;
         previousKind = kind;
     }
-    lastResolved_ = int(rects_.size());
+    lastResolved_ = int(rects_.size() + liveRects_.size());
     if (!rects_.empty()) probes.pv_resolve(gpu, atlasTarget, sourceView_, rects_, regionRows, paramBase, drawCalls);
+    // The captured image's parameter rows stay as it was made, zero: its blocks are the light as it is.
+    if (!liveRects_.empty())
+        probes.pv_resolve(gpu, atlasTarget, captured, liveRects_, regionRows, paramBase, drawCalls);
 
-    build_tables(volumes);
+    build_tables();
 }
 
 // The blocks of this frame's uploads into the staging bytes. Slots side by side in a row of the source are one copy. Their
@@ -341,12 +429,12 @@ void PvSystem::write_blocks(PvBatch& batch) {
 }
 
 // The table of every volume whose shown bricks changed, each on its own.
-void PvSystem::build_tables(const std::vector<ProbeVolumeData>& volumes) {
-    tables_.resize(volumes.size());
-    shapes_.resize(volumes.size());
-    built_.resize(volumes.size(), 0);
+void PvSystem::build_tables() {
+    tables_.resize(volumes_.size());
+    shapes_.resize(volumes_.size());
+    built_.resize(volumes_.size(), 0);
     std::vector<std::size_t> stale;
-    for (std::size_t i = 0; i < volumes.size(); ++i) {
+    for (std::size_t i = 0; i < volumes_.size(); ++i) {
         if (built_[i] == residency_.version(int(i))) continue;
         built_[i] = residency_.version(int(i));
         stale.push_back(i);
@@ -354,15 +442,15 @@ void PvSystem::build_tables(const std::vector<ProbeVolumeData>& volumes) {
     rjobs::run("render.probe_tables", rjobs::split(stale.size(), 1, 2), [&](const jobs::Chunk& chunk) {
         for (std::size_t n = chunk.begin; n < chunk.end; ++n) {
             const std::size_t i = stale[n];
-            tables_[i] = build_probe_table(residency_.shown(int(i)), volumes[i].maxLevel);
+            tables_[i] = build_probe_table(residency_.shown(int(i)), volumes_[i]->maxLevel);
             // Inside out when nothing of the volume is in (a streamed one with every chunk out).
-            shapes_[i] = {Vec3{1, 1, 1}, Vec3{}, volumes[i].minSpacing, volumes[i].maxDistance};
+            shapes_[i] = {Vec3{1, 1, 1}, Vec3{}, volumes_[i]->minSpacing, volumes_[i]->maxDistance};
             residency_.bounds(int(i), shapes_[i].lo, shapes_[i].hi);
         }
     });
 }
 
-int PvSystem::view_region(const Vec3& eye, double originX, double originY, double originZ,
+int PvSystem::view_region(const Vec3& eye, double originX, double originY, double originZ, bool capture,
                           std::vector<float>& out) const {
     if (!active_) return 0;
     const Vec3 baked{float(double(eye.x) + originX), float(double(eye.y) + originY), float(double(eye.z) + originZ)};
@@ -397,7 +485,7 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
         out.push_back(float(t.rootLevel));
         out.push_back(float(table));
         out.push_back(v.maxDistance);
-        out.push_back(reads_[i].intensity);
+        out.push_back(reads_[i].intensity * (capture ? bounce_[i] : 1.0f));
         out.push_back(0.0f);
         // The box of its bricks, where the fog's march samples it; inside out (no sample) for a volume without one.
         const bool boxed = v.lo.x <= v.hi.x;
@@ -412,16 +500,15 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
     return int(picks.size());
 }
 
-void PvSystem::reset_chunks(const LightmapSetAsset& set, int pool) {
-    const std::vector<ProbeVolumeData>& volumes = set.probes.volumes;
-    residency_.reset_streamed(int(volumes.size()), pool);
-    coarseLevel_ = probe_coarse_level(volumes, pool);
-    file_ = set.probesFile;
+void PvSystem::reset_chunks(const std::string& probesFile, int pool) {
+    residency_.reset_streamed(int(volumes_.size()), pool);
+    coarseLevel_ = probe_coarse_level(volumes_, pool);
+    file_ = probesFile;
     if (!io_) io_ = std::make_unique<IoQueue>(nullptr, LoadTrace::kNoOwner);
-    for (std::size_t i = 0; i < volumes.size(); ++i) {
-        const ProbeVolumeData& v = volumes[i];
+    for (std::size_t i = 0; i < volumes_.size(); ++i) {
+        const ProbeVolumeData& v = *volumes_[i];
         if (v.probe_count() > 0) {  // bricks of no world cell: whole, as in a scene that is not streamed
-            residency_.add_whole(int(i), v, coarseLevel_);
+            residency_.add_whole(int(i), v, coarseLevel_, liveVolumes_[i] != 0);
             continue;
         }
         const auto header = std::make_shared<const ProbeVolumeData>(v);
@@ -500,7 +587,8 @@ void PvSystem::take_chunk(Chunk& c) {
         return;
     }
     const std::shared_ptr<PvPart> part = std::static_pointer_cast<PvPart>(result.value);
-    c.part = residency_.add_part(c.volume, &part->data, std::move(part->cells), std::move(part->sight), part);
+    c.part = residency_.add_part(c.volume, &part->data, std::move(part->cells), std::move(part->sight), part,
+                                 liveVolumes_[std::size_t(c.volume)] != 0);
     c.state = Chunk::State::In;
 }
 
@@ -572,7 +660,7 @@ bool PvSystem::ready(const World& world, bool drawn) const {
     for (const Chunk& c : chunks_)
         if (c.wanted && (c.state == Chunk::State::Out || c.state == Chunk::State::Reading)) return false;
     if (!chunks_.empty() && hasCells_ && cells_.version != cellsVersion_) return false;
-    return !drawn || residency_.settled();
+    return !drawn || (residency_.settled() && queue_.fresh() == 0);
 }
 
 bool PvSystem::smallest() const { return residency_.pool() <= kPvPoolStep; }
@@ -603,7 +691,16 @@ PvCounters PvSystem::counters() const {
     c.uploads = lastUploads_;
     c.resolved = lastResolved_;
     for (const PvTable& t : tables_) c.bricks += t.bricks;
-    c.settled = residency_.settled();
+    for (const ProbeVolumeData* v : volumes_) {
+        if (v->chunks.empty()) c.wanted += v->probe_count();
+        for (const ProbeChunkInfo& chunk : v->chunks) c.wanted += chunk.probes;
+    }
+    c.bytes = source_.id ? std::uint64_t(kPvSourceWidth) * std::uint64_t(sourceHeight_) * 8u : 0u;
+    c.settled = residency_.settled() && queue_.pending() == 0;
+    for (const LiveSlot& s : liveSlots_) c.captureBlocks += s.part >= 0 ? 1 : 0;
+    c.captureFresh = queue_.fresh();
+    c.capturePending = queue_.pending();
+    c.captures = queue_.captures();
     c.chunks = int(chunks_.size());
     for (const Chunk& k : chunks_) {
         c.chunksIn += k.state == Chunk::State::In ? 1 : 0;
@@ -630,7 +727,12 @@ void PvSystem::release(gpu::Device& device) {
     release_gpu(device);
     drop_chunks();
     residency_.clear();
-    set_ = nullptr;
+    volumes_.clear();
+    liveVolumes_.clear();
+    settle_.clear();
+    bounce_.clear();
+    liveSlots_.clear();
+    queue_.reset(0);
     serial_ = 0;
     world_ = nullptr;
     sceneGeneration_ = 0;

@@ -437,6 +437,10 @@ layout(binding=1) uniform probe_params {
 out vec4 frag_color;
 @include_block probe_oct
 void main() {
+    if (q.w > 0.5) {
+        frag_color = p;
+        return;
+    }
     float back = 0.0;
     for (int j = 0; j < 16; ++j) {
         for (int i = 0; i < 16; ++i) {

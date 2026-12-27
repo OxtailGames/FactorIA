@@ -416,3 +416,24 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
   waiting for the read, so the same calls leave the same chunks in (a capture is one more call). Another scene cancels
   everything; `probe_volumes_ready` is the `probesReady` of `world.stream_status`. `Renderer::light_probes` (reports, the
   editor's bricks) reads the whole file on its own the first time it is asked.
+
+## Probe volumes captured while the game runs (M126.2c)
+
+| What | File (`engine/render/src`) |
+|---|---|
+| Pure: which probes a frame captures, when one is settled, what of the scene changed | `probe_volume_live.{h,cpp}` |
+| The volumes of mode realtime: placement job or baked file, changes in lights, sky and meshes | `renderer_pv_live.{h,cpp}` |
+| The captures and their filtering into blocks | `renderer_pv_capture.cpp` |
+
+- **Same pool, same lookup.** A realtime volume is a `ProbeVolumeData` placed by `settle_probe_volume` (no light), a part of
+  the residency like a baked one. Its blocks are captured into a second image the size of the source (`pvCaptured`) and
+  resolved from it with a zero parameter row; a brick is shown once all its probes are captured (`PvResidency::captured`),
+  and the coarse bricks are `urgent`.
+- **Budget.** `gi` jobs of the frame are taken from `kGiMaxFrameProbes` first; a volume gets the rest up to
+  `probesPerFrame` and the preset. The queue's counts are deterministic; `kPvPlanMs` is a safety net outside exact runs.
+- **Settling.** `probe_settle_captures(hysteresis)` captures, the last one replacing the block, so a light switched off
+  leaves nothing behind. A change marks every captured probe pending, those in the changed box first. With none pending
+  nothing is picked, uploaded or resolved.
+- **Without captures** (no RGBA16F blending, or `ProbeSystem::pvCapturesDenied` in tests) the volume is the baked file's.
+- **Advice.** `fa::light_advice` (`scene/light_advice.h`) is read by `project.validate` and `render.light_probes`.
+

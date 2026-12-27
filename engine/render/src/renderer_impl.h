@@ -1519,7 +1519,7 @@ struct Renderer::Impl {
     void probes_plan(World& world);
     // The ProbeVolumes of this frame (renderer_probe_volumes.cpp), for cameras at `cameras` (in the world being drawn): what
     // is resident, its uploads and the resolve into the probe atlas. True when they light the pixels. Outside any pass.
-    bool pv_frame(World& world, const std::vector<Vec3>& cameras, bool capture = false);
+    bool pv_frame(World& world, const std::vector<PvEye>& cameras, bool capture = false);
     // Makes the probe atlas at least `height` tall (again when it is shorter, forgetting what was in it). False when the GPU
     // refuses the image.
     bool probe_atlas_ensure(int height, bool replace = false);
@@ -1548,6 +1548,10 @@ struct Renderer::Impl {
     void gi_plan(World& world, bool atlasRemade);
     bool gi_plan_rays();
     void gi_finish();
+    // The captures of the ProbeVolumes in mode realtime (renderer_pv_capture.cpp), after the grids' in the same frame:
+    // pv_capture_plan() declares the face jobs, pv_capture_finish() filters them after the graph ran.
+    void pv_capture_plan(World& world);
+    void pv_capture_finish();
     void gi_release();
     // The Frame of capture face `face` of `rp` seen from `position`: a 90 degree camera into an image of `resolution` squared.
     void probe_face_frame(Frame& fr, World& world, const ReflectionProbe& rp, Vec3 position, int face, int resolution);

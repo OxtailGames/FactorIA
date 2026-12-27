@@ -3715,8 +3715,12 @@ static void register_lighting3d(TypeRegistry& r) {
          "65536 "
          "probes. probes.preview says what a volume places without baking. docs/rendering/RENDERING_PROBE_VOLUMES.md.",
          "3D")
-        .enum_field("mode", &ProbeVolumeComponent::mode, {"baked"},
-                    "baked (default): the light is traced by lightmap.bake and stored in a file next to the lightmaps.")
+        .enum_field(
+            "mode", &ProbeVolumeComponent::mode, {"baked", "realtime"},
+            "baked (default): the light is traced by lightmap.bake and stored in a file next to the lightmaps. "
+            "realtime: the probes are captured while the game runs, as RealtimeGI captures its grid, so a light that "
+            "moves or a door that opens is followed; no bake is needed (a bake's placement is used when there is one, "
+            "and its light is shown where the device cannot capture).")
         .field(
             "fitScene", &ProbeVolumeComponent::fitScene,
             "true (default): the box of the volume is that of the static geometry that receives light, grown by "
@@ -3773,7 +3777,18 @@ static void register_lighting3d(TypeRegistry& r) {
         .field("hours", &ProbeVolumeComponent::hours,
                "Hours of the day, numbers from 0 to under 24, at most 12, for example [6, 9, 12, 17, 20, 0]: the bake "
                "stores one set of light for each, with the scene's TimeOfDay put at that hour. Empty (default): one "
-               "set, at the scene's present time. A scene with no TimeOfDay component cannot use it.");
+               "set, at the scene's present time. A scene with no TimeOfDay component cannot use it.")
+        .field("probesPerFrame", &ProbeVolumeComponent::probesPerFrame,
+               "mode realtime, 1..32: how many probes are captured a frame (six pictures each), which is its cost; a "
+               "graphics preset may cap it and RealtimeGI grids take their share of the same 32 first. Default 4.")
+        .range(1, 32)
+        .field("resolution", &ProbeVolumeComponent::resolution,
+               "mode realtime: texels per side of one of the six pictures of a capture, 16 (default) or 32.")
+        .range(16, 32)
+        .field("hysteresis", &ProbeVolumeComponent::hysteresis,
+               "mode realtime, 0..0.99: how much of a probe's old value a new capture keeps. Higher flickers less and "
+               "reacts later. Default 0.9.")
+        .range(0, 0.99f);
 }
 
 // No feature: the keyframed 2D clips of `clips` are 2D game functionality, so the playable profile has the Animator too. Only its

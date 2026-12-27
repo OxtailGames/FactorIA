@@ -1800,7 +1800,7 @@ struct RealtimeGI {
 // lightmap.bake. The lattice is aligned with the world: the entity's rotation and scale do not turn it.
 // The component is "ProbeVolume"; the struct has a longer name because the renderer has a ProbeVolume of its own (the box of a
 // reflection probe, probe_select.h).
-enum class ProbeVolumeMode : std::int32_t { Baked };
+enum class ProbeVolumeMode : std::int32_t { Baked, Realtime };
 struct ProbeVolumeComponent {
     ProbeVolumeMode mode = ProbeVolumeMode::Baked;
     bool fitScene = true;  // the box is that of the static geometry that receives light, grown by one coarse cell
@@ -1820,6 +1820,10 @@ struct ProbeVolumeComponent {
     Json hideTags = Json::array();  // like Camera.hideTags: what the volume does not see (the player, particles...)
     bool showGizmo = true;          // the editor draws the bricks of this volume
     Json hours = Json::array();     // hours of the day, 0..24, each baked into its own set of light
+    // mode realtime: the captures, as RealtimeGI's.
+    std::int32_t probesPerFrame = 4;  // probes captured a frame (six faces each), 1..32
+    std::int32_t resolution = 16;     // texels per side of a capture face: 16 or 32
+    float hysteresis = 0.9f;          // 0..0.99 how much of a probe's old value a new capture keeps
 };
 enum class LightType : std::int32_t { Directional, Point, Spot, Area };
 enum class LightShape : std::int32_t { Rectangle, Disc, Tube };

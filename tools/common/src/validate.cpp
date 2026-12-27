@@ -27,6 +27,7 @@
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/components.h"
 #include "fa/scene/geo_cache.h"
+#include "fa/scene/light_advice.h"
 #include "fa/runtime/plugins.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/mesh_geometry.h"
@@ -1883,6 +1884,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             check_vehicles(c, rel, world, false);
             check_xr_origins(c, rel, world);
             check_xr_ui(c, rel, world);
+            for (const LightAdvice& a : light_advice(world)) c.warn(rel, "", a.message, a.hint);
             auto text = tooling_detail::read_file(stdfs::path(c.dir) / rel);
             if (!text) continue;
             auto parsed = parse_json(*text, rel);

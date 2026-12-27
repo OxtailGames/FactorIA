@@ -19,6 +19,7 @@
 #include "fa/scene/lightmap_uv.h"
 #include "fa/scene/probe_volume.h"
 #include "fa/scene/probe_volume_world.h"
+#include "fa/scene/time_of_day.h"
 #include "fa/scene/world_index.h"
 #include "gpu/recording_device.h"
 #include "probe_volume_gpu.h"
@@ -1566,4 +1567,245 @@ TEST_CASE("probe volumes on the GPU: no seam where two levels of probes meet on 
                     << step);
     CHECK(lo > 0.5f);
     CHECK(step <= 5.0f / 255.0f);
+}
+
+namespace {
+
+// A white floor under a board the camera sees from below, in a ProbeVolume captured while the game runs: nothing but its
+// probes lights the underside (the ambient light is black).
+Entity live_scene(World& w) {
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+    black_sky(w);
+    add_camera(w, {0, 0.4f, 2.2f}, {0, 1.5f, 0});
+    add_mesh(w, "cube", {0, -0.1f, 0}, Color::white(), {6, 0.2f, 5});
+    add_mesh(w, "cube", {0, 1.6f, 0}, Color::white(), {1.2f, 0.2f, 1.2f});
+    const Entity gi = make(w, "gi", {0, 1.25f, 0});
+    auto& v = w.add<ProbeVolumeComponent>(gi);
+    v.mode = ProbeVolumeMode::Realtime;
+    v.fitScene = false;
+    v.size = {4, 2.5f, 3};
+    v.minSpacing = v.maxSpacing = 1.0f;
+    v.probesPerFrame = 16;
+    v.hysteresis = 0.5f;  // settled after a few captures
+    return gi;
+}
+
+// Frames until every probe of the volumes is settled and a frame captures nothing. Returns the last picture.
+Image until_settled(Gfx& g, World& w, int most) {
+    Image img;
+    for (int i = 0; i < 3000; ++i) {
+        img = g.render(w);
+        const render::PvCounters c = RendererTestAccess::probe_volume_counters(g.renderer);
+        CHECK(c.frameCaptures <= most);
+        if (c.captureBlocks > 0 && c.settled && c.frameCaptures == 0) return img;
+        if (c.captureBlocks == 0) g.renderer.complete_probe_volumes();  // the placement is a job
+    }
+    FAIL("the captures never settled");
+    return img;
+}
+
+float centre(const Image& img) { return img.pixel(img.width / 2, img.height / 2).r; }
+
+}  // namespace
+
+TEST_CASE("probe volumes in real time: a light that goes off and on is followed, and a still scene does no work") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    live_scene(w);
+    const Entity sun = add_light(w, LightMode::Realtime, 0.6f);
+    w.get<Transform>(sun)->rotation = {-90, 0, 0};  // straight down on the floor
+    const Image lit = until_settled(g, w, 16);
+    MESSAGE("underside lit by the floor " << centre(lit));
+    CHECK(centre(lit) > 0.08f);
+
+    // Still: no capture, no upload, no resolve.
+    for (int i = 0; i < 3; ++i) g.render(w);
+    const render::PvCounters still = RendererTestAccess::probe_volume_counters(g.renderer);
+    CHECK(still.settled);
+    CHECK(still.frameCaptures == 0);
+    CHECK(still.uploads == 0);
+    CHECK(still.resolved == 0);
+    CHECK(still.capturePending == 0);
+
+    w.get<Light>(sun)->intensity = 0.0f;
+    g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending > 0);
+    const Image dark = until_settled(g, w, 16);
+    MESSAGE("underside with the light off " << centre(dark));
+    CHECK(centre(dark) < 0.02f);
+
+    w.get<Light>(sun)->intensity = 0.6f;
+    g.render(w);
+    const Image again = until_settled(g, w, 16);
+    CHECK(centre(again) == doctest::Approx(centre(lit)).epsilon(0.05));
+
+    // A light that moves: low over the horizon it gives the floor less, and what the floor gives back follows.
+    w.get<Transform>(sun)->rotation = {-20, 0, 0};
+    g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending > 0);
+    const Image low = until_settled(g, w, 16);
+    MESSAGE("underside with the light low " << centre(low));
+    CHECK(centre(low) < 0.8f * centre(lit));
+    CHECK(centre(low) > 0.02f);
+}
+
+TEST_CASE("probe volumes in real time: a mesh that moves out of the way lets the sky in, within the frame's budget") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    const Entity gi = live_scene(w);
+    w.get<ProbeVolumeComponent>(gi)->probesPerFrame = 3;
+    w.settings().skyColor = w.settings().horizonColor = Color::white();
+    const Entity lid = add_mesh(w, "cube", {0, 3.0f, 0}, Color{0.05f, 0.05f, 0.05f, 1}, {14, 0.2f, 12});
+    const Image closed = until_settled(g, w, 3);
+    w.get<Transform>(lid)->position = {40, 3.0f, 0};
+    g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending > 0);
+    const Image open = until_settled(g, w, 3);
+    MESSAGE("under the lid " << centre(closed) << ", open " << centre(open));
+    CHECK(centre(open) > centre(closed) + 0.1f);
+}
+
+TEST_CASE("probe volumes in real time: the preset caps the captures, and a GPU that cannot capture shows the bake") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    {
+        World w;
+        live_scene(w);
+        w.settings().skyColor = w.settings().horizonColor = Color::white();
+        const render::QualityLimits before = g.renderer.quality();
+        render::QualityLimits small = before;
+        small.realtimeGiProbesPerFrame = 2;  // what the low preset (web, mobile) gives
+        g.renderer.set_quality(small);
+        const Image img = until_settled(g, w, 2);
+        g.renderer.set_quality(before);
+        CHECK(centre(img) > 0.1f);
+    }
+
+    // Without the means: the light of the scene's .probes file, the same as a baked volume's, and nothing is captured.
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    auto picture = [&](ProbeVolumeMode mode) {
+        g.renderer.clear_asset_cache();
+        World w;
+        write_two_rooms(w, "floors", ProbeSkySource::None, 2.0f);
+        w.each<ProbeVolumeComponent>([&](Entity, ProbeVolumeComponent& v) { v.mode = mode; });
+        black_sky(w);
+        add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+        add_two_rooms_meshes(w);
+        const Image img = with_all_blocks(g, w);
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).captureBlocks == 0);
+        return img;
+    };
+    const Image baked = picture(ProbeVolumeMode::Baked);
+    RendererTestAccess::deny_probe_captures(g.renderer, true);
+    const Image fallback = picture(ProbeVolumeMode::Realtime);
+    RendererTestAccess::deny_probe_captures(g.renderer, false);
+    CHECK(centre(baked) > 0.3f);
+    CHECK(centre(fallback) == doctest::Approx(centre(baked)).epsilon(0.02));
+}
+
+TEST_CASE("light probes: the sets of a ProbeVolume baked by hours follow TimeOfDay, in a streamed world too") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    const Entity gi = make(w, "gi", {0, 1.25f, 0});
+    auto& v = w.add<ProbeVolumeComponent>(gi);
+    v.fitScene = false;
+    v.size = {4, 2.5f, 3};
+    v.minSpacing = 1.0f;
+    v.skyOcclusion = false;
+    v.hours = Json::array({0, 6, 12, 18});
+    const Entity dayEntity = make(w, "day", {0, 0, 0});
+    w.add<TimeOfDay>(dayEntity);
+    const auto specs = collect_probe_volumes(w);
+    REQUIRE(specs);
+    const ProbeVolumeSpec& spec = specs.value()[0];
+    BakeScene scene;
+    ProbePlacement placement = spec.placement;
+    add_bake_box(scene, placement, {-3, -0.2f, -2}, {3, 0, 2});
+    const auto layout = place_probe_bricks(placement);
+    REQUIRE(layout);
+    std::vector<ProbeHourScene> hours;
+    for (const auto& [hour, sky] : {std::pair{0.0f, 0.1f}, {6.0f, 0.4f}, {12.0f, 0.9f}, {18.0f, 0.6f}}) {
+        ProbeHourScene h;
+        h.hour = hour;
+        h.sky.zenith = h.sky.horizon = h.sky.ground = {sky, sky, sky};
+        hours.push_back(std::move(h));
+    }
+    BakeSettings st;
+    st.samples = 64;
+    st.bounces = 0;
+    ProbeSet set;
+    set.volumes.resize(1);
+    REQUIRE(bake_probe_volume(scene, hours, layout.value(), st, spec.bake, {}, set.volumes[0]));
+    REQUIRE(set.volumes[0].sets() == 4);
+    set.volumes[0].id = spec.id;
+    set.volumes[0].hash = spec.hash;
+    set.volumes[0].cellSize = 2.0;
+    write_probe_bake(w, "hours", set);
+    black_sky(w);
+    add_camera(w, {0, 2.5f, 3.5f}, {0, 0, 0});
+    Entity floor = make(w, "floor", {0, -0.1f, 0});
+    w.add<MeshRenderer>(floor).mesh = "cube";
+    w.get<Transform>(floor)->scale = {6, 0.2f, 4};
+
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(g.renderer); };
+    auto red = [](const Image& img) { return img.pixel(img.width / 2, img.height / 2).r; };
+    // The first picture after the clock moves: a jump of hour is in it.
+    auto at = [&](float time) {
+        w.get<TimeOfDay>(dayEntity)->time = time;
+        return g.render(w);
+    };
+    with_all_blocks(g, w);
+    const float noon = red(at(12));
+    const float morning = red(at(6)), evening = red(at(18)), night = red(at(0));
+    CHECK(night < morning);
+    CHECK(morning < evening);
+    CHECK(evening < noon);
+    CHECK(red(at(9)) > morning);
+    CHECK(red(at(9)) < noon);
+    // Across midnight, and across every set: no step.
+    CHECK(std::fabs(red(at(23.9f)) - night) < 0.03f);
+    CHECK(std::fabs(red(at(0.1f)) - night) < 0.03f);
+    for (const float hour : {0.0f, 6.0f, 12.0f, 18.0f}) {
+        CAPTURE(hour);
+        CHECK(std::fabs(red(at(std::fmod(hour + 23.99f, 24.0f))) - red(at(hour + 0.01f))) <= 1.5f / 255.0f);
+    }
+    // A clock that stands does no work, and the picture is a function of the hour.
+    const Image first = at(9);
+    CHECK(counters().resolved > 0);
+    const Image still = g.render(w);
+    CHECK(counters().resolved == 0);
+    CHECK(counters().uploads == 0);
+    at(20);
+    CHECK(diff_images(at(9), first, 0.0f).maxError <= 1.0 / 255.0);
+    CHECK(diff_images(still, first, 0.0f).maxError <= 1.0 / 255.0);
+
+    // A cell that arrives brings its hours.
+    WorldCellSet all, none;
+    for (std::int32_t j = -3; j <= 3; ++j)
+        for (std::int32_t i = -3; i <= 3; ++i) all.all.push_back({i, j});
+    all.in = none.all = all.all;
+    none.version = 1;
+    all.version = 2;
+    for (int i = 0; i < 1000; ++i) {
+        g.renderer.set_streamed_cells(w, &none);
+        g.render(w);
+        if (g.renderer.probe_volumes_ready(w, true)) break;
+    }
+    CHECK(counters().used == 0);
+    for (int i = 0; i < 1000; ++i) {
+        g.renderer.set_streamed_cells(w, &all);
+        g.render(w);
+        if (g.renderer.probe_volumes_ready(w, true)) break;
+    }
+    g.renderer.set_streamed_cells(w, &all);
+    CHECK(diff_images(g.render(w), first, 0.0f).maxError <= 2.0 / 255.0);
+    g.renderer.set_streamed_cells(w, nullptr);
 }

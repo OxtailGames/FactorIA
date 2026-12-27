@@ -13,11 +13,13 @@
 #include "fa/scene/probe_volume_world.h"
 #include "fa/scene/world_index.h"
 #include "probe_volume_gpu.h"
+#include "probe_volume_live.h"
 #include "render_internal.h"
 
 namespace fa::render {
 
 class ProbeGpu;
+struct PvSet;
 
 // A rectangle the resolve draws: where in the atlas (memory texels) and which texels of the source's block region.
 struct PvRect {
@@ -28,17 +30,33 @@ struct PvRect {
 
 // What the system did and holds, for the stats and the tests.
 struct PvCounters {
-    int pool = 0, used = 0;  // blocks
-    int uploads = 0;         // blocks uploaded by the last update
-    int resolved = 0;        // rectangles of blocks resolved by the last update
-    int bricks = 0;          // in the tables
-    bool settled = false;    // every cell shows what the cameras ask
+    int pool = 0, used = 0;    // blocks
+    int uploads = 0;           // blocks uploaded by the last update
+    int resolved = 0;          // rectangles of blocks resolved by the last update
+    int bricks = 0;            // in the tables
+    std::uint64_t wanted = 0;  // probes of all the volumes: the blocks that would hold everything
+    std::uint64_t bytes = 0;   // of the source image, the sets of light by hours included
+    bool settled = false;      // every cell shows what the cameras ask
     // A streamed set (chunks of the file by world cell).
     int chunks = 0;    // in the file's directory
     int chunksIn = 0;  // read and in the residency
     int pending = 0;   // wanted and not read yet
     int failed = 0;    // wanted and unreadable (warned once; tried again when their cell comes back)
     int queued = 0;    // reads in flight
+    // The volumes in mode realtime.
+    int captureBlocks = 0;       // blocks whose light is captured
+    int captureFresh = 0;        // never captured
+    int capturePending = 0;      // with captures left before they are settled
+    std::uint64_t captures = 0;  // done since the volumes were set up
+    int frameCaptures = 0;       // done by the last frame
+};
+
+// One block to capture: probe `probe` of residency part `part`, from `at` (in the baked world's coordinates).
+struct PvCaptureJob {
+    int slot = 0, part = 0, volume = 0;
+    std::uint32_t probe = 0;
+    bool replace = false;  // the capture replaces the block (never captured, or the last of its settling)
+    Vec3 at, offset;       // the capture point, and how far it was moved from its lattice point
 };
 
 // One copy out of a staging buffer into the source image.
@@ -56,16 +74,28 @@ public:
     // coordinates). Returns the height the probe atlas needs, 0 when no volume lights this frame (and then nothing is held).
     // `asItIs`: a capture's camera. A pool planned for a picture's cameras is left for them; one that never was is planned
     // for `eyes`. While capture_eye() holds one, the pool is planned for it as well.
-    int plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set, const std::vector<Vec3>& eyes,
+    int plan(Gpu& gpu, ProbeGpu& probes, World& world, const PvSet& set, const std::vector<Vec3>& eyes,
              int presetBlocks, bool asItIs = false);
     // After plan() > 0, with the atlas at least that tall: the uploads of this frame, the parameters of the hour and the sky,
-    // the resolve into the atlas and the tables. `atlasGeneration` changes when the atlas was made again. Outside any pass.
+    // the resolve into the atlas and the tables. `atlasGeneration` changes when the atlas was made again. `captured`: the
+    // image the captures of the realtime volumes are filtered into, as tall as source_height() and laid out like the
+    // source; an invalid view when there is none. Outside any pass.
     void update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasTarget, std::uint64_t atlasGeneration,
-                int* drawCalls);
+                gpu::View captured, int* drawCalls);
+    // The realtime volumes. A change of the scene makes what it reaches capture again; pick() chooses up to `budget`
+    // blocks; captured() says one was filtered into the captured image (the next update() shows it).
+    void changed(const PvChanges& changes);
+    bool capturing() const { return active_ && queue_.pending() > 0; }
+    void pick(const std::vector<PvEye>& eyes, int budget, std::vector<PvCaptureJob>& out);
+    void captured(const PvCaptureJob& job);
+    int pool() const { return residency_.pool(); }
+    int source_height() const;  // of the source and of the captured image, for this pool
     // Appends what a view's light data texture carries (kPvVolumeTexels per volume, then the tables, four floats a texel) and
     // returns the number of volumes, 0 when there is none. `eye` is the camera in the world being drawn, `origin` what that world
     // was moved by (World::origin).
-    int view_region(const Vec3& eye, double originX, double originY, double originZ, std::vector<float>& out) const;
+    // `capture`: the view is a face of a probe's own capture, which sees a realtime volume's light times its bounce.
+    int view_region(const Vec3& eye, double originX, double originY, double originZ, bool capture,
+                    std::vector<float>& out) const;
     // The cells the chunks of a streamed set follow (copied when they change); null: every chunk is wanted. `exact` (a
     // replay, a headless run): stream() takes chunks by count and waits for their reads, so the same calls leave the same
     // chunks in on every machine.
@@ -90,6 +120,7 @@ public:
     // Whether the pool is the smallest one that is tried.
     bool smallest() const;
     bool active() const { return active_; }
+    bool exact() const { return exact_; }  // set_cells
     PvCounters counters() const;
     void release(gpu::Device& device);
     void release_gpu(gpu::Device& device);
@@ -110,15 +141,19 @@ private:
 
     bool ensure_images(gpu::Device& device);
     void write_blocks(PvBatch& batch);
-    void build_tables(const std::vector<ProbeVolumeData>& volumes);
+    void build_tables();
+    void queue_captures();  // the uploads of live volumes out of uploads_ and into the capture queue
     void plan_residency();  // for lastEyes_ and captureEye_
-    void reset_chunks(const LightmapSetAsset& set, int pool);
+    void reset_chunks(const std::string& probesFile, int pool);
     void drop_chunks();
     void want_chunks();           // `wanted` of each chunk from cells_, and the ones no longer wanted go
     void submit_chunk(Chunk& c);  // the job that reads it
     void take_chunk(Chunk& c);    // its result, waiting for it
 
-    const LightmapSetAsset* set_ = nullptr;  // of this frame: the residency points into it
+    std::vector<const ProbeVolumeData*> volumes_;  // of the set planned for: the residency points into them
+    std::vector<std::uint8_t> liveVolumes_;        // per volume: captured, not uploaded
+    std::vector<int> settle_;                      // per volume
+    std::vector<float> bounce_;                    // per volume: what its captures see of its light (1 for a baked one)
     std::uint64_t serial_ = 0;
     const World* world_ = nullptr;
     std::uint64_t sceneGeneration_ = 0;
@@ -176,6 +211,17 @@ private:
     std::vector<PvCopy> copies_;
     std::vector<PvRect> rects_;
     int lastUploads_ = 0, lastResolved_ = 0;
+
+    // The captures: what each block of a live volume holds (part < 0: not a live one), and which to capture next.
+    struct LiveSlot {
+        int part = -1, volume = 0;
+        std::uint32_t probe = 0;
+    };
+    std::vector<LiveSlot> liveSlots_;
+    PvCaptureQueue queue_;
+    std::vector<int> urgent_;
+    std::vector<PvPick> picks_;
+    std::vector<PvRect> liveRects_;
 };
 
 }  // namespace fa::render

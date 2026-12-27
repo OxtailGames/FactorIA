@@ -1903,7 +1903,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             probes_build_volumes(
                 world);  // the boxes the meshes pick their reflection probes from (fill_probe_fs reads the same list)
         // A camera that gathers for itself (a capture, a probe's face): it reads the pool the picture's cameras planned.
-        renderScene.set_volumes_on_gpu(lighting3d_on() && pv_frame(world, {fr.cam.position}, true));
+        renderScene.set_volumes_on_gpu(lighting3d_on() && pv_frame(world, {{fr.cam.position, fr.cam.forward}}, true));
         renderScene.build(world, *assets, fr.scopeRoot, false, &probeVolumes);
     }
     const std::vector<SceneMesh>& shared = renderScene.meshes();
@@ -4616,7 +4616,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     // The ProbeVolumes of the view, after everything else (mesh_common.glsl: fa_pv).
     volumeRegion_.clear();
     const DVec3& origin = ctx.world.origin();
-    const int volumes = probes.pv.view_region(view.position, origin.x, origin.y, origin.z, volumeRegion_);
+    const int volumes = probes.pv.view_region(view.position, origin.x, origin.y, origin.z, fr.giCapture, volumeRegion_);
     const std::size_t volumeBase = volumes > 0 ? append_light_region(tex, volumeRegion_) : 0;
     // Last: the page tables of the virtual textures start on a row of their own.
     render::append_vt_tables(ctx.vtUse, assets->virtual_textures().cache(), tex);

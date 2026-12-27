@@ -5,12 +5,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "fa/scene/light_probes.h"
 #include "fa/scene/probe_volume.h"
 #include "hdr_encode.h"
 #include "probe_volume_gpu.h"
+#include "probe_volume_live.h"
 #include "render_internal.h"
 
 using namespace fa;
@@ -443,4 +445,116 @@ TEST_CASE("Probe volume pool: cells in and out many times keep the same blocks")
     std::vector<int> slots = w.residency.slots(0);
     CHECK(std::adjacent_find(slots.begin(), slots.end()) == slots.end());
     CHECK(int(slots.size()) == w.residency.used());
+}
+
+TEST_CASE(
+    "Probe volume pool: a live volume shows nothing until captured, the coarse level first, and no upload budget") {
+    const std::vector<ProbeVolumeData> volumes = one_volume(true);
+    PvResidency r;
+    r.reset(volumes, 8192, {1});
+    REQUIRE(r.live(0));
+    r.plan({Vec3{0, 0, 0}});
+    std::vector<PvResidency::Upload> uploads;
+    r.step(0, uploads);  // no budget: a live block takes none of it
+    const std::size_t given = uploads.size();
+    REQUIRE(given > 0);
+    CHECK(int(given) == r.used());
+    CHECK_FALSE(r.settled());
+    CHECK(r.shown(0).empty());
+    std::vector<int> urgent;
+    r.urgent(urgent);
+    REQUIRE(!urgent.empty());
+    CHECK(urgent.size() < given);  // only the coarse level
+    uploads.clear();
+    r.step(0, uploads);
+    CHECK(uploads.empty());  // each block is given out once
+    // The coarse level captured: every cell shows it, none waits any more.
+    std::vector<std::uint32_t> probe_of(std::size_t(r.pool()), 0);
+    for (std::uint32_t p = 0; p < std::uint32_t(volumes[0].probe_count()); ++p)
+        if (const int s = r.slot_of(0, p); s >= 0) probe_of[std::size_t(s)] = p;
+    for (int s : urgent) CHECK(r.captured(0, probe_of[std::size_t(s)]));
+    r.step(0, uploads);
+    CHECK_FALSE(r.shown(0).empty());
+    CHECK(r.cells_at(PvDetail::None) == 0);
+    r.urgent(urgent);
+    CHECK(urgent.empty());
+    for (std::uint32_t p = 0; p < std::uint32_t(volumes[0].probe_count()); ++p) r.captured(0, p);
+    r.step(0, uploads);
+    CHECK(r.settled());
+    CHECK(uploads.empty());
+}
+
+TEST_CASE(
+    "Probe volume capture queue: never captured, then seen and near, then near a change, then the longest waiting") {
+    CHECK(probe_settle_captures(0.9f) == 40);
+    CHECK(probe_settle_captures(0.0f) == 1);
+    CHECK(probe_settle_captures(0.5f) == 6);
+    CHECK(probe_settle_captures(0.99f) == 200);
+
+    PvCaptureQueue q;
+    q.reset(8);
+    const std::vector<PvEye> eyes{PvEye{Vec3{0, 0, 0}, Vec3{0, 0, -1}}};
+    q.put(0, {0, 0, -5}, 2);    // ahead and near
+    q.put(1, {0, 0, 15}, 2);    // behind
+    q.put(2, {0, 0, -100}, 2);  // far
+    q.put(3, {0, 0, -200}, 2);  // farther
+    CHECK(q.pending() == 4);
+    std::vector<PvPick> picks;
+    q.pick(eyes, {3}, 3, picks);
+    REQUIRE(picks.size() == 3);
+    CHECK(picks[0].slot == 3);  // urgent before all
+    CHECK(picks[0].replace);    // never captured
+    CHECK(picks[1].slot == 0);
+    CHECK(picks[2].slot == 1);  // never captured: by distance
+    for (int s : {0, 1, 2, 3}) q.done(s);
+    q.changed({-1, -1, -101}, {1, 1, -99});  // by the far one
+    q.pick(eyes, {}, 8, picks);
+    REQUIRE(picks.size() == 4);
+    CHECK(picks[0].slot == 0);  // seen and near
+    CHECK(picks[1].slot == 2);  // by the change
+    CHECK(picks[2].slot == 1);  // then the one waiting longest
+    CHECK(picks[3].slot == 3);
+    CHECK_FALSE(picks[0].replace);  // the first of two: blended with what the block holds
+    // Each change wants `settle` captures of each, and then there is nothing to do; the last replaces the block.
+    for (int s : {0, 1, 2, 3}) q.done(s);
+    q.pick(eyes, {}, 8, picks);
+    REQUIRE(picks.size() == 4);
+    CHECK(picks[0].replace);
+    for (int s : {0, 1, 2, 3}) q.done(s);
+    CHECK(q.pending() == 0);
+    q.pick(eyes, {}, 8, picks);
+    CHECK(picks.empty());
+    q.changed_everywhere();
+    CHECK(q.pending() == 4);
+    q.drop(2);
+    CHECK(q.pending() == 3);
+    q.put(0, {1, 0, 0}, 2);  // the block holds another probe: counted once
+    CHECK(q.pending() == 3);
+}
+
+TEST_CASE("Probe volume causes: what is new, gone or different gives its box, a still scene gives none") {
+    PvCauses causes;
+    const std::pair<std::uint64_t, PvCause> mesh{7, {1, {0, 0, 0}, {1, 1, 1}, false}};
+    const std::pair<std::uint64_t, PvCause> sun{3, {2, {}, {}, true}};
+    PvChanges out;
+    PvCauses::List now{mesh, sun};
+    causes.update(now, out);
+    CHECK_FALSE(out.any());  // the first call only remembers
+    now = {sun, mesh};       // the order it comes in says nothing
+    causes.update(now, out);
+    CHECK_FALSE(out.any());
+    now = {{7, {3, {5, 0, 0}, {6, 1, 1}, false}}, sun};
+    causes.update(now, out);
+    CHECK(out.boxes.size() == 2);  // where it was and where it is
+    CHECK_FALSE(out.everywhere);
+    out = {};
+    now = {{7, {3, {5, 0, 0}, {6, 1, 1}, false}}};
+    causes.update(now, out);
+    CHECK(out.everywhere);
+    CHECK(out.boxes.empty());
+    out = {};
+    causes.clear();
+    now.clear();
+    causes.update(now, out);
+    CHECK_FALSE(out.any());
 }

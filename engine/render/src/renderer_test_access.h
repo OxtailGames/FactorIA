@@ -107,6 +107,8 @@ struct RendererTestAccess {
     static render::PvCounters probe_volume_counters(const Renderer& r);
     // M128.2: the virtual textures of the asset cache; null before init.
     static render::AssetVirtual* virtual_textures(Renderer& r);
+    // M126.2c: makes the frames behave as on a GPU that cannot capture probes (mode realtime).
+    static void deny_probe_captures(Renderer& r, bool deny);
     static gpu::Device* device(Renderer& r);  // null before init
     // Where eye `eye` of the last frame drawn in two eyes was: position and view direction in the world. False without one.
     static bool eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward);

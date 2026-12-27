@@ -126,6 +126,10 @@ case: knockback: the default speed is 6 m/s, which is 6 times pixelsPerMeter in 
 # test_floating_origin.cpp: 2 of 12 cases
 case: floating origin: the world points components hold move with a rebase
 case: floating origin: an additive load places what it loads at its absolute position
+# light_advice_tests.cpp: all its cases put a ProbeVolume in a World
+case: light advice: nothing about a right scene, never baked and older than the scene
+case: light advice: a baked light with nothing to hold it, and two kinds of probes over one box
+case: light advice: hours without a TimeOfDay, and a TimeOfDay the volume cannot follow
 # test_probe_volume.cpp: the cases that put a ProbeVolume in a World (Feature::Lighting3D; the other cases bake plain triangles)
 case: probe volume: probe_light_at prefers a volume, leaves the rest to the groups and follows the present sky
 case: probe volume: the box of fitScene off is `size` around position plus `offset`, whatever the rotation and scale
@@ -611,12 +615,13 @@ case: render.captureTexture: pixels of the screenshot, a PNG round trip through 
 case: engine: project.test and project tools follow EngineConfig::projectTrusted
 # settle_tests.cpp: the playable profile has no development commands
 file: settle_tests.cpp
-# shot_tests.cpp: 8 of 13 cases
+# shot_tests.cpp: 9 of 14 cases
 case: game.screenshot: region and zoom give round(w * zoom) x round(h * zoom), sharp up to 4x and blocky above
 case: game.screenshot: without path the picture is temporary, with path it is kept, and an old one is pruned at init
 case: game.screenshot: a filmstrip steps the game and lays the captures out in a labelled grid
 case: render.inspect: a luminance profile along a line lists the hard steps
 case: render.gi_grid: empty without a RealtimeGI, lists a grid with its probes and says no renderer
+case: render.light_probes: a test by commands reads it until a realtime ProbeVolume is settled
 case: render.probes: empty without probes, lists a ReflectionProbe with its tile, and says no renderer
 case: render.probe_refresh: an on-demand probe captures again when asked, and the errors say what to do
 case: render.pick: lists what draws a pixel, topmost first

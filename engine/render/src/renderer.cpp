@@ -15,6 +15,7 @@
 #include "fa/core/features.h"
 #include "fa/core/ktx2_file.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/light_advice.h"
 #include "fa/scene/probe_volume_world.h"
 #include "fa/scene/weather.h"
 #include "gpu/sokol_context.h"
@@ -1326,13 +1327,20 @@ void report_probe_volumes(World& world, const ProbeSet* set, Json& j) {
     }
     j["volumes"] = std::move(volumes);
     if (scene) {
-        Json unbaked = Json::array();
+        Json unbaked = Json::array(), live = Json::array();
         for (const ProbeVolumeSpec& spec : *scene) {
+            const Entity e = world.find_by_id(spec.id);
+            const ProbeVolumeComponent* c = std::as_const(world).get<ProbeVolumeComponent>(e);
+            if (c && c->mode == ProbeVolumeMode::Realtime) {
+                live.push_back(spec.id);  // captured while the game runs: it needs no bake
+                continue;
+            }
             bool held = false;
             for (std::size_t n = 0; set && n < set->volumes.size(); ++n) held = held || set->volumes[n].id == spec.id;
             if (!held) unbaked.push_back(spec.id);
         }
         j["unbakedVolumes"] = std::move(unbaked);
+        if (!live.empty()) j["realtimeVolumes"] = std::move(live);
     }
 }
 }  // namespace
@@ -1369,6 +1377,33 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
         j["unbaked"] = std::move(unbaked);
     }
     report_probe_volumes(world, set, j);
+    std::uint64_t mostBlocks = kProbeVolumeMostBlocks;
+    if (impl_ && initialized()) {
+        const render::PvSystem& pv = impl_->probes.pv;
+        if (impl_->qualityOn) mostBlocks = std::uint64_t(std::max(impl_->quality.probeVolumeBlocks, 0));
+        if (pv.active()) {
+            const render::PvCounters c = pv.counters();
+            const bool placing = impl_->probes.pvLive.placing();
+            if (c.captureBlocks > 0 || placing)
+                j["captures"] = Json::object({{"settled", c.settled && !placing},
+                                              {"blocks", c.captureBlocks},
+                                              {"waiting", c.captureFresh},
+                                              {"unsettled", c.capturePending},
+                                              {"done", c.captures}});
+            const std::uint64_t captured =
+                impl_->probes.pvCaptured.valid()
+                    ? std::uint64_t(impl_->probes.pvCaptured.size) * std::uint64_t(impl_->probes.pvCaptured.height) * 8u
+                    : 0u;
+            j["pool"] = Json::object(
+                {{"blocks", c.pool}, {"used", c.used}, {"wanted", c.wanted}, {"bytes", c.bytes + captured}});
+        }
+    }
+    if (const std::vector<LightAdvice> advice = light_advice(world, mostBlocks); !advice.empty()) {
+        Json list = Json::array();
+        for (const LightAdvice& a : advice)
+            list.push_back(Json::object({{"entity", a.entity}, {"message", a.message}, {"hint", a.hint}}));
+        j["advice"] = std::move(list);
+    }
     if (entity == kNullEntity) return j;
     Json e =
         Json::object({{"id", world.id_of(entity)},
@@ -1690,8 +1725,15 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+void RendererTestAccess::deny_probe_captures(Renderer& r, bool deny) {
+    if (r.impl_) r.impl_->probes.pvCapturesDenied = deny;
+}
 render::PvCounters RendererTestAccess::probe_volume_counters(const Renderer& r) {
-    return r.impl_ ? r.impl_->probes.pv.counters() : render::PvCounters{};
+    if (!r.impl_) return render::PvCounters{};
+    render::PvCounters c = r.impl_->probes.pv.counters();
+    c.settled = c.settled && !r.impl_->probes.pvLive.placing();
+    c.frameCaptures = r.impl_->probes.pvFrameCaptures;
+    return c;
 }
 render::AssetVirtual* RendererTestAccess::virtual_textures(Renderer& r) {
     return r.impl_ && r.impl_->assets ? &r.impl_->assets->virtual_textures() : nullptr;
@@ -2337,10 +2379,20 @@ void Renderer::set_streamed_cells(World& world, const WorldCellSet* cells, bool 
     im.probes.pv.stream(world);
 }
 
-int Renderer::complete_probe_volumes() { return impl_ && initialized() ? impl_->probes.pv.complete() : 0; }
+int Renderer::complete_probe_volumes() {
+    if (!impl_ || !initialized()) return 0;
+    int missing = impl_->probes.pv.complete();
+    // A realtime volume being placed is waited for: the next picture has its bricks (their light is captured over frames).
+    if (impl_->probes.pvLive.placing()) {
+        impl_->probes.pvLive.finish();
+        ++missing;
+    }
+    return missing;
+}
 
 bool Renderer::probe_volumes_ready(const World& world, bool drawn) const {
-    return !impl_ || impl_->probes.pv.ready(world, drawn);
+    // A realtime volume being placed shows nothing yet, and a picture of it would change.
+    return !impl_ || (impl_->probes.pv.ready(world, drawn) && !(drawn && impl_->probes.pvLive.placing()));
 }
 
 int Renderer::complete_shadow_pages() {
@@ -2812,10 +2864,10 @@ void Renderer::Impl::render(World& world, float dt) {
     // The ProbeVolumes, before the scene's meshes are gathered: where they light the pixels, no mesh reads them for itself.
     bool volumesOnGpu = false;
     if (lighting3d && feature_on(player_features(), Feature::Mesh3D)) {
-        std::vector<Vec3>& cameras = probes.pvCameras;
+        std::vector<PvEye>& cameras = probes.pvCameras;
         cameras.clear();
         for (const Frame& f : frames)
-            if (f.wantWorld) cameras.push_back(f.cam.position);
+            if (f.wantWorld) cameras.push_back({f.cam.position, f.cam.forward});
         volumesOnGpu = pv_frame(world, cameras);
     }
     renderScene.set_volumes_on_gpu(volumesOnGpu);

@@ -326,6 +326,61 @@ TEST_CASE("probe volume: a brick wholly inside closed geometry is dropped") {
     CHECK(v.probe_count() < layout.probes.size());
 }
 
+TEST_CASE("probe volume: settling without light gives the lattice, the offsets and the flags of a bake") {
+    BakeScene sc;
+    sc.sky.zenith = sc.sky.horizon = sc.sky.ground = {1, 1, 1};
+    sc.meshes.push_back(box_mesh({-3, 0, -3}, {3, 6, 3}));
+    std::vector<Vec3> floor;
+    add_quad(floor, {-6, 0, -6}, {0, 0, 12}, {12, 0, 0});
+    sc.meshes.push_back(mesh_of(floor));
+    const ProbeBrickLayout layout = layout_of(sc, 0.5f, 2);
+    const ProbeVolumeData v = baked(sc, layout, quick());
+    const auto settled = settle_probe_volume(sc, layout, ProbeVolumeBakeSettings{});
+    REQUIRE(settled);
+    const ProbeVolumeData& s = settled.value();
+    CHECK(s.consistent());
+    CHECK(s.cells == v.cells);
+    CHECK(s.levels == v.levels);
+    CHECK(s.valid == v.valid);
+    REQUIRE(s.bricks.size() == v.bricks.size());
+    for (std::size_t i = 0; i < s.bricks.size(); ++i) CHECK(s.bricks[i].probes == v.bricks[i].probes);
+    REQUIRE(s.offsets.size() == v.offsets.size());
+    for (std::size_t i = 0; i < s.offsets.size(); ++i) CHECK(length(s.offsets[i] - v.offsets[i]) == 0.0f);
+    CHECK_FALSE(s.skySeparate);
+}
+
+TEST_CASE("probe volume: the geometry gathered for a volume captured at run time keeps the drawn front faces") {
+    World world;
+    world.add<ProbeVolumeComponent>(world.create("gi", "gi"));
+    const Entity floor = world.create("floor", "floor");
+    world.add<MeshRenderer>(floor).mesh = "plane";
+    world.get<Transform>(floor)->scale = {4, 1, 4};
+    const Entity mirrored = world.create("mirrored", "mirrored");
+    world.add<MeshRenderer>(mirrored).mesh = "plane";
+    world.get<Transform>(mirrored)->position = {0, 2, 0};
+    world.get<Transform>(mirrored)->scale = {-1, 1, 1};
+    const Entity mover = world.create("mover", "mover");
+    world.add<MeshRenderer>(mover).mesh = "cube";
+    world.add<RigidBody3D>(mover).type = BodyType::Dynamic;
+    const auto specs = collect_probe_volumes(world);
+    REQUIRE(specs);
+    BakeScene scene;
+    std::vector<std::vector<Vec3>> triangles;
+    gather_probe_geometry(world, specs.value(), scene, triangles);
+    REQUIRE(scene.meshes.size() == 2);  // the mover is left out
+    REQUIRE(triangles.size() == 1);
+    std::size_t corners = 0;
+    for (const BakeMesh& m : scene.meshes) {
+        corners += m.indices.size();
+        for (std::size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+            const Vec3 a = m.positions[m.indices[i]];
+            const Vec3 up = cross(m.positions[m.indices[i + 1]] - a, m.positions[m.indices[i + 2]] - a);
+            CHECK(up.y > 0.0f);  // both planes are seen from above, the mirrored one too
+        }
+    }
+    CHECK(triangles[0].size() == corners);
+}
+
 TEST_CASE("probe volume: a one-sided plane seen from behind does not swallow the probes around it") {
     BakeScene sc;
     sc.sky.zenith = sc.sky.horizon = sc.sky.ground = {1, 1, 1};

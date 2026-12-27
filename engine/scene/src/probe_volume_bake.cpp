@@ -186,6 +186,52 @@ void stitch_levels(ProbeVolumeData& v) {
     }
 }
 
+// Drops the bricks wholly inside closed geometry, and the probes nothing uses any more: fills the lattice, the bricks and
+// the probes of `out`.
+void keep_probes(const Rays& rays, const ProbeBrickLayout& layout, const std::vector<Settled>& settled,
+                 ProbeVolumeData& out) {
+    std::vector<std::uint32_t> remap(layout.probes.size(), 0);
+    std::vector<std::uint8_t> used(layout.probes.size(), 0);
+    out.bricks.clear();
+    for (const ProbeBrick& b : layout.bricks) {
+        bool anyValid = false;
+        for (std::uint32_t p : b.probes) anyValid = anyValid || settled[p].valid;
+        if (!anyValid) {
+            const std::int32_t span = std::int32_t(kProbeBrickCells) << b.level;
+            const ProbeCell last{b.at[0] + span, b.at[1] + span, b.at[2] + span};
+            if (!rays.overlaps_box(layout.position(b.at), layout.position(last))) continue;
+        }
+        out.bricks.push_back(b);
+        for (std::uint32_t p : b.probes) used[p] = 1;
+    }
+    out.cells.clear();
+    out.levels.clear();
+    out.offsets.clear();
+    out.valid.clear();
+    for (std::size_t i = 0; i < layout.probes.size(); ++i) {
+        if (!used[i]) continue;
+        remap[i] = std::uint32_t(out.cells.size());
+        out.cells.push_back(layout.probes[i]);
+        out.levels.push_back(layout.levels[i]);
+        out.offsets.push_back(settled[i].offset);
+        out.valid.push_back(settled[i].valid ? 1 : 0);
+    }
+    for (ProbeBrick& b : out.bricks)
+        for (std::uint32_t& p : b.probes) p = remap[p];
+
+    out.minSpacing = layout.minSpacing;
+    out.maxLevel = layout.maxLevel;
+    out.finestLevel = layout.finestLevel;
+    out.find_bounds();
+}
+
+std::vector<Vec3> settle_directions() {
+    std::vector<Vec3> dirs(kSettleRays);
+    for (int i = 0; i < kSettleRays; ++i)
+        dirs[std::size_t(i)] = bake_detail::probe_direction(kProbeSeed, std::uint32_t(i), std::uint32_t(kSettleRays));
+    return dirs;
+}
+
 std::uint64_t saturating_mul(std::uint64_t a, std::uint64_t b) {
     return a != 0 && b > ~std::uint64_t(0) / a ? ~std::uint64_t(0) : a * b;
 }
@@ -254,10 +300,7 @@ Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHo
                               std::to_string(settings.maxMemoryBytes >> 20) + " MB (/maxMemoryBytes)",
                           "use a larger minSpacing or fewer hours, or raise maxMemoryBytes; nothing was allocated");
 
-    std::vector<Vec3> settleDirs(kSettleRays);
-    for (int i = 0; i < kSettleRays; ++i)
-        settleDirs[std::size_t(i)] =
-            bake_detail::probe_direction(kProbeSeed, std::uint32_t(i), std::uint32_t(kSettleRays));
+    const std::vector<Vec3> settleDirs = settle_directions();
 
     // 1. Move the probes that are inside geometry.
     const std::uint64_t total = std::uint64_t(layout.probes.size()) * (2 + sets);
@@ -273,40 +316,7 @@ Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHo
         traced += r.value();
     }
 
-    // 2. Drop the bricks wholly inside closed geometry, and the probes nothing uses any more.
-    std::vector<std::uint32_t> remap(layout.probes.size(), 0);
-    std::vector<std::uint8_t> used(layout.probes.size(), 0);
-    out.bricks.clear();
-    for (const ProbeBrick& b : layout.bricks) {
-        bool anyValid = false;
-        for (std::uint32_t p : b.probes) anyValid = anyValid || settled[p].valid;
-        if (!anyValid) {
-            const std::int32_t span = std::int32_t(kProbeBrickCells) << b.level;
-            const ProbeCell last{b.at[0] + span, b.at[1] + span, b.at[2] + span};
-            if (!rays.overlaps_box(layout.position(b.at), layout.position(last))) continue;
-        }
-        out.bricks.push_back(b);
-        for (std::uint32_t p : b.probes) used[p] = 1;
-    }
-    out.cells.clear();
-    out.levels.clear();
-    out.offsets.clear();
-    out.valid.clear();
-    for (std::size_t i = 0; i < layout.probes.size(); ++i) {
-        if (!used[i]) continue;
-        remap[i] = std::uint32_t(out.cells.size());
-        out.cells.push_back(layout.probes[i]);
-        out.levels.push_back(layout.levels[i]);
-        out.offsets.push_back(settled[i].offset);
-        out.valid.push_back(settled[i].valid ? 1 : 0);
-    }
-    for (ProbeBrick& b : out.bricks)
-        for (std::uint32_t& p : b.probes) p = remap[p];
-
-    out.minSpacing = layout.minSpacing;
-    out.maxLevel = layout.maxLevel;
-    out.finestLevel = layout.finestLevel;
-    out.find_bounds();
+    keep_probes(rays, layout, settled, out);
     out.maxDistance = volume.maxDistance;
     out.skySeparate = volume.skySeparate;
     out.hours.clear();
@@ -386,6 +396,46 @@ Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHo
     });
     if (!r) return r.error();
     return {};
+}
+
+Result<ProbeVolumeData> settle_probe_volume(const BakeScene& scene, const ProbeBrickLayout& layout,
+                                            const ProbeVolumeBakeSettings& volume) {
+    if (!(volume.backfaceTolerance >= 0.02f && volume.backfaceTolerance <= 0.9f))
+        return make_error("ProbeVolume.backfaceTolerance must be 0.02..0.9", "0.25 is usual");
+    if (!(volume.maxDistance >= 1.0f && volume.maxDistance <= 1000.0f))
+        return make_error("ProbeVolume.maxDistance must be 1..1000 metres", "30 suits rooms");
+    if (layout.probes.size() > kMaxVolumeProbes || layout.bricks.size() > kMaxVolumeBricks ||
+        layout.levels.size() != layout.probes.size())
+        return make_error("the layout of the probe volume is over its limits or not whole",
+                          "use the layout place_probe_bricks returns");
+    for (const ProbeBrick& b : layout.bricks) {
+        if (b.level > kMaxProbeLevel)
+            return make_error("a brick of the layout has a level over 6", "use a layout of place_probe_bricks");
+        for (std::uint32_t p : b.probes)
+            if (p >= layout.probes.size())
+                return make_error("a brick of the layout names a probe that does not exist",
+                                  "use a layout of place_probe_bricks");
+    }
+    auto built = Rays::build(scene, BakeSettings{});
+    if (!built) return built.error();
+    const Rays rays = std::move(built.value());
+    const std::vector<Vec3> dirs = settle_directions();
+    std::vector<Settled> settled(layout.probes.size());
+    auto done =
+        jobs::parallel_map_chunks<int>("probe volume settle", layout.probes.size(), 64, [&](const jobs::Chunk& c) {
+            for (std::size_t i = c.begin; i < c.end; ++i)
+                settled[i] = settle(rays, dirs, layout.position(layout.probes[i]), layout.spacing(layout.levels[i]),
+                                    volume.backfaceTolerance);
+            return 0;
+        });
+    if (!done) return done.error();
+    ProbeVolumeData out;
+    keep_probes(rays, layout, settled, out);
+    out.maxDistance = volume.maxDistance;
+    out.skySeparate = false;
+    out.sh.assign(out.cells.size(), ShL2{});
+    out.depth.assign(out.cells.size() * std::size_t(kProbeDepthFloats), 0.0f);
+    return out;
 }
 
 }  // namespace fa

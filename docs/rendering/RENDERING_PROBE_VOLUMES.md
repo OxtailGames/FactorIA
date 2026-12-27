@@ -1,15 +1,28 @@
 Part of [RENDERING.md](../RENDERING.md) and [Light probes](RENDERING_LIGHT_PROBES.md): one component that gives a whole level its bounce
-light, with probes that place themselves.
+light, with probes that place themselves, baked or captured while the game runs.
 
 # Rendering: probe volumes (M126.2)
 
 A `LightProbeGroup` is a grid you size and place by hand. A **`ProbeVolume`** places its probes itself: dense next to the walls, floors and
 props that receive light, sparse in the open air, none inside solid geometry. `lightmap.bake` bakes them, and they follow the hour of the day
-and the sky of the scene.
+and the sky of the scene. With `mode: "realtime"` no bake is needed: the renderer captures them
+([In real time](#in-real-time)).
 
 **What reads them:** every lit surface but water, pixel by pixel: meshes (opaque and transparent, skinned, instanced, terrain, foliage),
 graph materials and `surface()` shaders, billboards and canvases that receive light, and the volumetric fog
 ([what each pixel gets](#what-a-pixel-gets)). Without a GPU (`render.light_probes`) the volume is read on the CPU, per object.
+
+## Which to use
+
+| The game | Use |
+|---|---|
+| Geometry and lamps that stay; the best light for the least time, on any device | `ProbeVolume`, `baked` |
+| The same with a day and night cycle | `baked` with `hours` |
+| Walls that break, doors, lamps switched on and off, levels built while playing | `ProbeVolume`, `realtime` |
+| A small box of that, with one spacing everywhere | `RealtimeGI` ([Light probes](RENDERING_LIGHT_PROBES.md)) |
+
+Do not put a `RealtimeGI` and a `ProbeVolume` over the same space: a surface the volume covers takes the volume, and
+the grid's captures are paid for nothing.
 
 ## What you set
 
@@ -25,7 +38,7 @@ The fields (ranges and defaults are in the component reference, `factoria docs c
 
 | Field | What it does |
 |---|---|
-| `mode` | `baked`, the only one so far |
+| `mode` | `baked` (from `lightmap.bake`) or `realtime` (captured while the game runs) |
 | `fitScene` | on: the volume covers the static geometry that receives light. Off: only the box `size` around `offset` |
 | `size`, `offset` | when `fitScene` is off, the box: `size` metres around the entity's world position plus `offset` |
 | `minSpacing` | metres between probes next to the geometry (1) |
@@ -37,11 +50,52 @@ The fields (ranges and defaults are in the component reference, `factoria docs c
 | `backfaceTolerance` | the share of back faces above which a probe counts as inside geometry (0.25) |
 | `maxDistance` | how far a probe measures the walls around it, in metres (30) |
 | `showTags`, `hideTags` | which meshes the volume places probes around (all of them still block light) |
-| `hours` | hours of the day to bake, for example `[6, 9, 12, 17, 20, 0]`: needs a `TimeOfDay` |
+| `hours` | hours of the day to bake, for example `[6, 9, 12, 17, 20, 0]`: needs a `TimeOfDay` (`baked` only) |
+| `probesPerFrame` | `realtime`: probes captured a frame, 1 to 32 (4) |
+| `resolution` | `realtime`: texels per side of each capture face, 16 or 32 (16) |
+| `hysteresis` | `realtime`: how much of a probe's old value a capture keeps, 0 to 0.99 (0.9) |
 
 Up to 64 active volumes. Where two overlap, the one with the finer probes at that point wins (the same spacing: the first by entity id); what
 it does not cover is left to the next, and then to the `LightProbeGroup`s. Past its bricks a volume's light fades to nothing over one cell
 (the spacing of the brick it fades from), so there is no step at a face.
+
+## In real time
+
+With `mode: "realtime"` the probes are placed as a bake places them, on a job when the scene loads (a replay, a headless
+run and the editor wait for it), or taken from the scene's `.probes` file when it holds this volume and the volume is not
+stale (in a streamed world, whenever the file holds it). The renderer then captures them as it captures a `RealtimeGI` grid: six small faces of the scene around each
+probe, with the lights and the sky of that frame, and the light of the picture before for the next bounce.
+
+- **One budget** with `RealtimeGI`: 32 probes a frame for both at most, the grids first; `probesPerFrame` and the graphics
+  preset's `realtimeGiProbesPerFrame` cap a volume's share (2 low, 4 medium, 8 high). A run that is not exact also stops
+  planning captures for a frame when planning them has taken too long.
+- **Order:** probes never captured first (the coarse bricks before the rest), then those a camera sees near by, then those
+  near a change, then the rest, the longest waiting first. A brick is shown once all its probes have been captured: until
+  then the coarser brick over it shows, and before the first one the volume gives nothing and the sky and ambient light
+  answer.
+- **Changes.** A `Light` (where it is, type, colour, intensity, range, cone, size, shadows), the sky fields of the scene
+  and a mesh (where it is, its mesh and material, colour, emissive, shadows) make every probe capture again, those near
+  the change first. A probe blends each capture by `hysteresis` and settles after the captures that leave less than 1/64 of
+  the old value (40 at 0.9, 6 at 0.5); the last one replaces it.
+- **A still scene** settles, and then captures and uploads nothing. Something that always moves keeps the captures running.
+  (A `RealtimeGI` grid never settles: it captures every frame.)
+- **Placement** follows the component and the scene, not the geometry: a wall that goes gets new light from the probes
+  already there, and one that appears leaves the probes inside it dark until the scene is loaded or the volume edited.
+- **Snapshots and replays** keep no capture, as with `RealtimeGI`: it is picture state, rebuilt by the frames drawn after.
+  A test reads `render.light_probes` after each step until `captures.settled` before it compares a picture; a screenshot
+  does not wait for captures.
+- **Without RGBA16F blending** (some WebGL2 and GLES3 devices) nothing is captured: the volume shows the light of its baked
+  file if the scene has one, else the sky and ambient light, and the log says so once. For those devices bake it too.
+
+## Hours
+
+With `hours`, the file holds one set of light per hour and the GPU holds all of them. The picture blends the two sets
+around the hour of the `TimeOfDay`, round the clock (23:54 and 00:06 both read the set of 0). What is shown is a function
+of the hour alone: two runs at the same hour show the same, and a jump of the clock (a cutscene, a loaded game) is in the
+next frame drawn. While the clock moves, the light of every block in the pool is redrawn on the GPU (no block is uploaded
+again); with a stopped clock nothing is done. A streamed cell brings its hours with its chunk. Each hour beyond the first
+adds memory: 1,690 probes take 2.4 MB of source image with one set and 4.3 MB with four (`render.light_probes`
+`pool.bytes`).
 
 ## Where the probes go
 
@@ -74,7 +128,7 @@ probes that can see it.
   the sky follows it too, counted as grey (by the luminance of the surface it bounces off); the sky light of the second bounce and later
   stays as baked.
 - **Hours.** With `hours`, one set of light per hour: the sun and the moon where the `TimeOfDay` puts them at that hour, and its ambient
-  light. The reader blends the two sets around the present hour, round the clock. An HDRI sky is the same picture at every hour.
+  light ([Hours](#hours)). An HDRI sky is the same picture at every hour.
 
 A volume is **stale** (`render.light_probes`) when its fields or the static geometry changed since the bake: which meshes there are, where
 they are, what their files hold and whether they cast shadows. Lights, sky and materials are not compared: bake again after changing them.
@@ -140,13 +194,47 @@ the whole file is read with the scene.
 `render.debug_view {"view":"probeVolumes"}` paints each mesh by the brick its pixels read: green, yellow, orange or red by level (finest
 first), a checker of the probe cells, magenta where probes are not used (inside geometry, or not loaded), dark where no volume answers.
 
+## Cost
+
+GPU frame at 1920 x 1080 on an Apple M5 laptop, a floor with 60 boxes and spheres under one sun without shadows, a box of
+16 x 8 x 16 m with probes 2 m apart (405 in the grid, 640 in the volume's 10 bricks). The machine was also building, so
+read the differences, not the last digit.
+
+| Scene | 1 probe captured a frame | 8 a frame |
+|---|---|---|
+| no grid, no volume | 3.7 ms | 3.7 ms |
+| `RealtimeGI` | 4.0 ms | 9 to 11 ms |
+| `ProbeVolume` `realtime`, capturing | 5.2 ms | 10 to 13 ms |
+
+| Scene | Frame |
+|---|---|
+| `ProbeVolume` `realtime`, settled | 5.8 ms |
+| `ProbeVolume` `baked` | 6.0 ms |
+| `baked` with four hours, clock stopped | 5.8 to 6.0 ms |
+| `baked` with four hours, clock running | 5.9 to 6.3 ms |
+
+A capture costs the same in both (0.6 to 1 ms here: the scene drawn six times), so `probesPerFrame` is what decides. The
+volume's reading per pixel costs more than the grid's (about 2 ms here), which is what placing bricks and reading them per
+pixel with occlusion costs.
+
+## Advice
+
+`project.validate` warns, and `render.light_probes` lists in `advice`, with the entity and the command that fixes it:
+
+- a `baked` light in a scene without lightmaps that no baked `ProbeVolume` or `LightProbeGroup` can hold;
+- `hours` without an active `TimeOfDay`, and a `TimeOfDay` over a baked volume with neither `hours` nor `skyOcclusion`;
+- a `RealtimeGI` box over a `ProbeVolume`;
+- a baked volume never baked, or older than the geometry of the scene;
+- a pool too small for all the probes, with the blocks wanted.
+
 ## Commands
 
 - `probes.preview` places the bricks and reports counts, bytes and warnings. No rays.
 - `lightmap.bake`, `lightmap.bake_start`: bake (deterministic: the same scene gives the same file, with any number of threads). A bake
   that would have no lightmap and no probe (an empty box, say) is an error that says why, and writes nothing.
-- `render.light_probes`: `volumes: [{id, bricks, probes, invalid, moved, levels: [{spacing, bricks}], hours, bytes, enabled, stale}]` and
-  `unbakedVolumes`.
+- `render.light_probes`: `volumes: [{id, bricks, probes, invalid, moved, levels: [{spacing, bricks}], hours, bytes, enabled, stale}]`,
+  `unbakedVolumes`, `realtimeVolumes`, `pool: {blocks, used, wanted, bytes}`, `captures: {settled, blocks, waiting,
+  unsettled, done}` and `advice`.
 
 ## In the editor
 
@@ -155,4 +243,5 @@ where the component's `showGizmo` is on and its entity is active (512 boxes at m
 
 ## Not done yet
 
-Probes that update while the game runs. A baked volume does not change when a wall breaks or a lamp moves: use a `RealtimeGI` grid for that.
+A realtime volume keeps its placement while the geometry changes, and a change anywhere recaptures the whole volume (near
+it first). Captures are not traced with rays.
