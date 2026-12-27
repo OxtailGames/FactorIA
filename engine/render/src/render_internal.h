@@ -667,6 +667,8 @@ struct LightmapPageGpu {
 struct LightmapSetAsset {
     std::string path;
     std::uint64_t serial = 0;  // a new number each time the manifest is read
+    // Of the manifest alone: `serial` also changes when the probes are read another way (streamed or whole).
+    std::uint64_t bakeSerial = 0;
     LightmapManifest manifest;
     std::vector<LightmapPageGpu> pages;
     ProbeSet probes;  // M73.4d: the light probes of the bake (CPU only); probes.baked() false = none

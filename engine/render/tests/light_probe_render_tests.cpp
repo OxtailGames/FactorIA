@@ -16,6 +16,7 @@
 #include "fa/scene/probe_volume.h"
 #include "fa/scene/probe_volume_world.h"
 #include "fa/scene/world_index.h"
+#include "gpu/recording_device.h"
 #include "render_internal.h"
 #include "render_scene.h"
 #include "renderer_probe_volumes.h"
@@ -973,6 +974,116 @@ TEST_CASE("probe volumes on the GPU: a pool smaller than the volume keeps every 
     // Two runs of the same are the same.
     CHECK(a.first.rgba == b.first.rgba);
     CHECK(a.back.rgba == b.back.rgba);
+}
+
+namespace {
+
+// A GPU that makes no probe atlas taller than `tallest`.
+class ShortAtlasGpu : public gpu::RecordingDevice {
+public:
+    using gpu::RecordingDevice::RecordingDevice;
+    int tallest = 1 << 20;
+    int refused = 0;
+    gpu::Image make_image(const gpu::ImageDesc& d) override {
+        if (std::string_view(d.label ? d.label : "") == "probe-atlas" && d.height > tallest) {
+            ++refused;
+            return {};
+        }
+        return gpu::RecordingDevice::make_image(d);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("probe volumes on the GPU: a probe atlas the GPU refuses is asked for once, and reflections go on") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    gpu::RecordingDevice defaults;
+    gpu::DeviceInit init;
+    init.recordingDefaultCaps = false;
+    init.recordingFeatures = defaults.features();
+    init.recordingLimits = defaults.limits();
+    auto owned = std::make_unique<ShortAtlasGpu>(init);
+    ShortAtlasGpu* dev = owned.get();
+    Renderer renderer;
+    RendererDeviceAccess::set_next_device(std::move(owned));
+    RendererDesc desc;
+    desc.designWidth = 160;
+    desc.designHeight = 96;
+    desc.headless = true;
+    desc.backend = GpuBackend::Recording;
+    std::string error;
+    const bool ok = renderer.init(desc, g.gpu.environment(), &error);
+    RendererDeviceAccess::set_next_device(nullptr);
+    REQUIRE_MESSAGE(ok, error);
+
+    World w;
+    const ProbeSet baked = write_two_rooms(w, "refused");
+    add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+    add_two_rooms_meshes(w);
+    const Entity probe = make(w, "probe", {1.6f, 1.4f, 0});
+    auto& reflection = w.add<ReflectionProbe>(probe);
+    reflection.mode = ProbeMode::Realtime;
+    reflection.resolution = 64;
+    REQUIRE(baked.volumes[0].probe_count() > 1024);  // so there is a smaller pool to fall back to
+
+    int clears = 0;  // of a probe atlas, one for each that is made
+    auto frames = [&](int n) {
+        dev->clear_commands();
+        for (int i = 0; i < n; ++i) {
+            renderer.update(w);
+            renderer.begin_frame();
+            renderer.render_world(w, 0.0f);
+            renderer.end_frame();
+        }
+        clears = 0;
+        for (const gpu::RecordedCommand& c : dev->commands())
+            clears += c.kind == gpu::CommandKind::BeginPass && c.text.find("probe-atlas-clear") != std::string::npos;
+    };
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(renderer); };
+
+    // No atlas taller than the reflections' own: the volume is off, and it asks for its two sizes once.
+    dev->tallest = render::probe_volume_atlas_height(0);
+    frames(3);
+    CHECK(counters().pool == 0);
+    CHECK(dev->refused == 2);
+    CHECK(clears >= 1);  // the reflections have their atlas
+    REQUIRE(renderer.probe_report()["probes"].size() == 1);
+    frames(5);
+    CHECK(dev->refused == 2);  // not asked for again every frame
+    CHECK(clears == 0);        // and the atlas the reflections are in stays
+
+    // Other blocks in the preset, and a GPU that has room for the smallest pool: tried again, with fewer probes.
+    dev->tallest = render::probe_volume_atlas_height(1024);
+    render::QualityLimits q;
+    q.probeVolumeBlocks = 4096;
+    renderer.set_quality(q);
+    frames(3);
+    CHECK(counters().pool == 1024);
+    CHECK(counters().used > 0);
+    CHECK(counters().used <= 1024);
+    const int refused = dev->refused;
+    CHECK(refused == 3);
+    frames(5);
+    CHECK(dev->refused == refused);
+    CHECK(clears == 0);
+
+    // A new bake is asked for in full again; what is refused then leaves the atlas there is, with the volume in it.
+    renderer.clear_asset_cache();
+    frames(3);
+    CHECK(dev->refused == refused + 1);
+    CHECK(counters().pool == 1024);
+    CHECK(clears == 0);
+
+    // And with room for all of it, the next change of the preset takes all of it.
+    dev->tallest = 1 << 20;
+    renderer.set_quality({});
+    frames(3);
+    CHECK(counters().pool > 1024);
+    CHECK(dev->refused == refused + 1);
+    CHECK(dev->errors().empty());
+    renderer.shutdown();
 }
 
 TEST_CASE("probe volumes on the GPU: a scene without one is drawn as before one was") {

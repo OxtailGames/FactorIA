@@ -206,10 +206,23 @@ void Renderer::Impl::probes_write_sky() {
     ps.skyWrittenFrame = std::max<std::uint64_t>(ps.frame, 1);
 }
 
-bool Renderer::Impl::probe_atlas_ensure(int height) {
+bool Renderer::Impl::probe_atlas_ensure(int height, bool replace) {
     ProbeSystem& ps = probes;
-    if (ps.atlas.valid() && ps.atlas.height < height) ps.gpu.destroy_atlas(ps.atlas);
-    if (ps.atlas.valid()) return true;
+    if (ps.atlas.valid() && ps.atlas.height >= height) return true;
+    // The new one is made while the old one is still there, so a refusal keeps what the old one holds. `replace` also tries
+    // without it, for a GPU that has no room for both.
+    ProbeGpu::Atlas next;
+    bool made = ps.gpu.make_atlas(next, kProbeAtlasSize, "probe-atlas", height);
+    const int before = ps.atlas.valid() ? ps.atlas.height : 0;
+    if (!made && before > 0) {
+        if (!replace) return false;
+        ps.gpu.destroy_atlas(ps.atlas);
+        made = ps.gpu.make_atlas(next, kProbeAtlasSize, "probe-atlas", height);
+        if (!made) ps.gpu.make_atlas(next, kProbeAtlasSize, "probe-atlas", before);
+    }
+    if (!next.valid()) return false;
+    if (ps.atlas.valid()) ps.gpu.destroy_atlas(ps.atlas);
+    ps.atlas = next;
     // A new atlas is empty: nothing in the allocator is in it any more.
     ps.allocator = ProbeAtlasAllocator();
     ps.skyPlaced = false;
@@ -224,7 +237,7 @@ bool Renderer::Impl::probe_atlas_ensure(int height) {
         en.bakedSerial = 0;
     }
     ++ps.atlasMade;
-    return ps.gpu.make_atlas(ps.atlas, kProbeAtlasSize, "probe-atlas", height);
+    return made;
 }
 
 bool Renderer::Impl::pv_frame(World& world, const std::vector<Vec3>& cameras) {
@@ -236,15 +249,16 @@ bool Renderer::Impl::pv_frame(World& world, const std::vector<Vec3>& cameras) {
     for (const Vec3& c : cameras)
         eyes.push_back(
             Vec3{float(double(c.x) + origin.x), float(double(c.y) + origin.y), float(double(c.z) + origin.z)});
-    const int height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks);
+    int height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks);
+    // An atlas the GPU refuses: a smaller pool, this frame and until the bake or the preset's blocks change.
+    while (height > 0 && !probe_atlas_ensure(height, ps.pv.smallest())) {
+        ps.pv.refused();
+        height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks);
+    }
     if (height == 0) {
         // An atlas as tall as the volumes needed is not kept for what is left.
         if (ps.atlasForVolumes && ps.atlas.valid()) ps.gpu.destroy_atlas(ps.atlas);
         ps.atlasForVolumes = false;
-        return false;
-    }
-    if (!probe_atlas_ensure(height)) {
-        ps.pv.release(gpu.device());
         return false;
     }
     ps.atlasForVolumes = true;

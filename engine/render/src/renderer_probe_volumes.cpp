@@ -60,13 +60,18 @@ struct Batch {
 int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set, const std::vector<Vec3>& eyes,
                    int presetBlocks) {
     gpu::Device& device = gpu.device();
-    if (set == nullptr || set->probes.volumes.empty() || failed_ || !probes.ready(gpu) || probes.rgba8() ||
+    const int preset = probe_volume_pool_limit(presetBlocks);
+    if (set && cap_ != 0 && (set->bakeSerial != capBake_ || preset != capLimit_))
+        cap_ = 0;  // another bake, or other settings: what was refused is asked for again
+    if (set == nullptr || set->probes.volumes.empty() || cap_ < 0 || !probes.ready(gpu) || probes.rgba8() ||
         !probes.pv_ready()) {
         release(device);
         return 0;
     }
     const std::vector<ProbeVolumeData>& volumes = set->probes.volumes;
-    const int limit = probe_volume_pool_limit(presetBlocks);
+    bake_ = set->bakeSerial;
+    presetLimit_ = preset;
+    const int limit = cap_ > 0 ? std::min(preset, cap_) : preset;
     if (set->serial != serial_ || &world != world_ || world.scene_generation() != sceneGeneration_ || limit != limit_) {
         release(device);
         serial_ = set->serial;
@@ -115,12 +120,8 @@ bool PvSystem::ensure_images(gpu::Device& device) {
         sourceView_ = device.make_view(vd);
     }
     if (sourceView_.id && device.state(sourceView_) == gpu::ResourceState::Valid) return true;
-    FA_ERROR("render",
-             "The source image of the probe volumes ({} x {}) could not be made: the ProbeVolumes of the scene light "
-             "nothing. Hint: lower the graphics preset (its probeVolumeBlocks) or bake with a larger minSpacing",
-             kPvSourceWidth, height);
     release_gpu(device);
-    failed_ = true;
+    refused();
     return false;
 }
 
@@ -483,6 +484,26 @@ bool PvSystem::ready(const World& world, bool drawn) const {
         if (c.wanted && (c.state == Chunk::State::Out || c.state == Chunk::State::Reading)) return false;
     if (!chunks_.empty() && hasCells_ && cells_.version != cellsVersion_) return false;
     return !drawn || residency_.settled();
+}
+
+bool PvSystem::smallest() const { return residency_.pool() <= kPvPoolStep; }
+
+void PvSystem::refused() {
+    const int pool = residency_.pool();
+    cap_ = pool > kPvPoolStep ? std::max(kPvPoolStep, pool / 2) : -1;
+    capBake_ = bake_;
+    capLimit_ = presetLimit_;
+    if (cap_ > 0)
+        FA_WARN(
+            "render",
+            "The GPU could not make the images for {} probe volume blocks: trying {}, so the far parts keep coarser "
+            "probes. Hint: lower probeVolumeBlocks of the graphics preset, or bake with a larger minSpacing",
+            pool, cap_);
+    else
+        FA_ERROR("render",
+                 "The GPU could not make the images for {} probe volume blocks: the ProbeVolumes of the scene light no "
+                 "pixel. Hint: lower the graphics preset, or bake with a larger minSpacing",
+                 pool);
 }
 
 PvCounters PvSystem::counters() const {

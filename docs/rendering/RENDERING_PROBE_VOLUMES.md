@@ -120,6 +120,10 @@ spacing whose probes take a quarter of the pool at most), and the parts nearest 
 surface is never left without light by a full pool. The blocks arrive over a few frames (128 a frame) after the first one, which uploads
 all of them; a still camera uploads nothing. A scene without a `ProbeVolume` draws as before: no pass, no texture, the same pixels.
 
+A GPU that cannot make the pool's images gets a log line and half the blocks, down to 1,024; if not even those fit, the
+volumes light no pixel and each object takes one value of the volume instead. The renderer asks again after a new bake or
+another `probeVolumeBlocks`. On a GPU whose probe atlas is RGBA8 (no half-float target) it is always one value per object.
+
 In a streamed world (`StreamedWorld`) the probes follow the cells. The renderer reads the header and the directory of the
 `.probes` file with the scene, then the chunk of each world cell on a job when the cell loads, and gives its blocks back
 when the cell unloads; a read still in flight is cancelled. A brick belongs to the cell that holds its centre; one outside

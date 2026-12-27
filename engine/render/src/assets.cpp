@@ -2684,6 +2684,7 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
     lightmapSet_ = std::make_unique<LightmapSetAsset>();
     lightmapSet_->path = manifestPath;
     lightmapSet_->serial = ++probeBakeSerial_;
+    lightmapSet_->bakeSerial = lightmapSet_->serial;
     const std::string path = fs::normalize(manifestPath);
     auto manifest = load_lightmap_manifest(path);
     if (!manifest) {

@@ -1433,7 +1433,7 @@ struct Renderer::Impl {
     bool pv_frame(World& world, const std::vector<Vec3>& cameras);
     // Makes the probe atlas at least `height` tall (again when it is shorter, forgetting what was in it). False when the GPU
     // refuses the image.
-    bool probe_atlas_ensure(int height);
+    bool probe_atlas_ensure(int height, bool replace = false);
     std::vector<float> volumeRegion_;  // scratch of upload_lights: a view's ProbeVolume headers and tables
     void probes_finish();
     // The boxes of this frame's probes that hold a capture (probe_select.h), built once per frame before the scene's meshes pick theirs

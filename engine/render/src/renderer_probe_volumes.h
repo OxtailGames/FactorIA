@@ -65,7 +65,13 @@ public:
     int complete();
     // True when no chunk of a wanted cell is still to be read and (`drawn`) every block the plan asks is up.
     bool ready(const World& world, bool drawn) const;
-    bool failed() const { return failed_; }
+    // True when not even the smallest pool could be made: no volume lights pixels until the bake or the preset's blocks change.
+    bool failed() const { return cap_ < 0; }
+    // The GPU refused an image for this pool: the next plan() makes a smaller one (the coarse level, then as much of the fine
+    // one as fits), and none below the smallest step. Remembered until the bake or the preset's blocks change.
+    void refused();
+    // Whether the pool is the smallest one that is tried.
+    bool smallest() const;
     bool active() const { return active_; }
     PvCounters counters() const;
     void release(gpu::Device& device);
@@ -99,8 +105,13 @@ private:
     int limit_ = 0;
     bool active_ = false;
     bool filling_ = false;  // nothing uploaded yet since the last reset
-    bool failed_ = false;   // the source image or a buffer was refused (logged once)
-    bool hours_ = false;    // a volume has more than one set of light
+    // The largest pool the GPU has not refused: 0 = the preset's, below 0 = none. For this bake and these blocks.
+    int cap_ = 0;
+    std::uint64_t capBake_ = 0;
+    int capLimit_ = 0;
+    std::uint64_t bake_ = 0;  // LightmapSetAsset::bakeSerial of the set planned for
+    int presetLimit_ = 0;     // the preset's blocks of the last plan()
+    bool hours_ = false;      // a volume has more than one set of light
     PvResidency residency_;
     std::vector<Chunk> chunks_;
     std::unique_ptr<IoQueue> io_;  // made with the first streamed set
