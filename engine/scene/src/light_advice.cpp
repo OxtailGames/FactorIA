@@ -71,9 +71,8 @@ struct Volume {
 std::uint64_t volume_probes(World& world, const std::vector<Volume>& volumes, const std::optional<ProbeSet>& file) {
     std::uint64_t n = file ? blocks_of(*file) : 0;
     const auto realtime = [&](const std::string& id) {
-        return std::any_of(volumes.begin(), volumes.end(), [&](const Volume& v) {
-            return v.id == id && v.c->mode == ProbeVolumeMode::Realtime;
-        });
+        return std::any_of(volumes.begin(), volumes.end(),
+                           [&](const Volume& v) { return v.id == id && v.c->mode == ProbeVolumeMode::Realtime; });
     };
     if (std::none_of(volumes.begin(), volumes.end(), [&](const Volume& v) { return realtime(v.id); })) return n;
     const auto specs = collect_probe_volumes(world);
@@ -225,12 +224,12 @@ std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
 
     const std::uint64_t probes = volume_probes(world, volumes, file);
     if (probes > maxBlocks)
-        out.push_back({volumes.front().id,
-                       "the ProbeVolumes of the scene hold " + std::to_string(probes) +
-                           " probes and the GPU holds at most " + std::to_string(maxBlocks) +
-                           " at once: the far parts keep coarser probes",
-                       "set a larger /ProbeVolume/minSpacing (scene.set_component; then lightmap.bake for a baked volume), "
-                       "or raise probeVolumeBlocks of the graphics preset"});
+        out.push_back(
+            {volumes.front().id,
+             "the ProbeVolumes of the scene hold " + std::to_string(probes) + " probes and the GPU holds at most " +
+                 std::to_string(maxBlocks) + " at once: the far parts keep coarser probes",
+             "set a larger /ProbeVolume/minSpacing (scene.set_component; then lightmap.bake for a baked volume), "
+             "or raise probeVolumeBlocks of the graphics preset"});
     return out;
 }
 

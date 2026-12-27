@@ -542,8 +542,8 @@ TEST_CASE("Probe volume capture queue: a change every frame does not starve the 
         CAPTURE(budget);
         PvCaptureQueue q;
         q.reset(100);
-        for (int i = 0; i < 80; ++i) q.put(i, {0, 0, -5.0f - float(i) * 0.01f}, 40);   // seen and near
-        for (int i = 80; i < 100; ++i) q.put(i, {0, 0, 100.0f + float(i)}, 40);        // behind and far
+        for (int i = 0; i < 80; ++i) q.put(i, {0, 0, -5.0f - float(i) * 0.01f}, 40);  // seen and near
+        for (int i = 80; i < 100; ++i) q.put(i, {0, 0, 100.0f + float(i)}, 40);       // behind and far
         std::vector<PvPick> picks;
         q.pick(eyes, {}, 100, picks);
         for (const PvPick& p : picks) q.done(p.slot);
