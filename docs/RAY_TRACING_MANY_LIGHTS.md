@@ -20,14 +20,18 @@ default, and costs nothing while it is off.
 1. Each pixel of the main camera takes 16 candidate lights from the world's light grid, which holds all the lights whatever their
    number, and keeps one of them (a *reservoir*), the brighter for that surface the likelier.
 2. It adds what the same surface chose in the previous frame (found with the motion vectors, and dropped where the depth, the normal or
-   the material differ) and what five pixels around it chose. So each pixel effectively tries far more than 16 lights.
+   the material differ) and what three pixels around it chose. So each pixel effectively tries far more than 16 lights.
 3. One shadow ray goes to the chosen light; two with `raysPerPixel` 2 or more. Glass tints the ray as in the other traced shadows.
-4. The diffuse and the specular light are denoised apart, with the surface's colour taken out so textures stay sharp. With DLSS Ray
-   Reconstruction drawing the frame, it takes the noisy light and denoises the whole picture itself.
+4. The diffuse and the specular light are denoised apart, with the surface's colour taken out so textures stay sharp; the diffuse
+   light, which changes slowly over a surface, at half the size. With DLSS Ray Reconstruction drawing the frame, it takes the noisy
+   light and denoises the whole picture itself.
 5. The lit pass adds the result to each mesh and terrain pixel in place of the loop over those lights.
 
 A light that is switched off, or a shadow that moves, is followed within a few frames: the denoiser shortens its history where the
-new samples disagree with it. A cut or a second camera does not mix histories. The same frames give the same pictures.
+new samples disagree with it. It is not instant: in the engine's test scene, 8 frames after a light goes off about a tenth of what it
+gave is still there (a fifth with 100 lights), and after 32 frames a few percent at most. Adding or removing lights keeps what the
+pixels chose among the others. A step of the render scale (dynamic resolution) keeps the choices too, but the denoiser's history
+starts again. A cut or a second camera does not mix histories. The same frames give the same pictures.
 
 ## The settings it reads
 
@@ -59,6 +63,8 @@ a mesh of the second line, draws the maps of all the lights, so its cost is the 
 - **Point and spot lights cast sharp shadows.** `shadowSoftness` is not read in this mode. Use an area light for a soft shadow.
 - **Casters the rays do not see** (terrain, impostors, meshes drawn from compute buffers, instances past `maxInstances`) cast no shadow
   from these lights.
+- **The normal map of a decal does not bend these lights.** The passes read the normals of the surface without decals. The decal's
+  colour does apply.
 - **Baked lights** are in the lightmaps and are not sampled. An emissive mesh that was also baked into lightmaps gives its light twice
   with `gi` `off`.
 - The directional light keeps its own rays, as in `traced`.
@@ -67,20 +73,22 @@ a mesh of the second line, draws the maps of all the lights, so its cost is the 
 
 ## What it costs
 
-Measured on an Apple M5 (Metal), 1920 x 1080, a floor and a box, whole frame, with the machine busy (compare the columns, not the
-absolute numbers):
+Measured on an Apple M5 (Metal), 1920 x 1080, a floor and a box, GPU time of the whole frame, with the machine busy (compare the
+columns, not the absolute numbers; they vary by a few ms):
 
-| lights | raster with shadow maps | `traced` | `many`, 1 ray | `many`, 2 rays |
-|---|---|---|---|---|
-| 10 | 20 ms | 20 ms | 49 ms | 49 ms |
-| 100 | 33 ms | 38 ms | 67 ms | 60 ms |
-| 500 | 61 ms | 64 ms | 77 ms | 77 ms |
+| lights | no shadows | raster with shadow maps | `traced` | `many`, 1 ray | `many`, 2 rays |
+|---|---|---|---|---|---|
+| 10 | 6 ms | 21 ms | 19 ms | 36 ms | 35 ms |
+| 100 | 26 ms | 34 ms | 36 ms | 36 ms | 37 ms |
+| 500 | 48 ms | 56 ms | 60 ms | 35 ms | 36 ms |
 
-The medians of three rounds; a second ray costs less than the measure varies by. The mode has a high fixed cost per pixel (the passes and two denoised signals) and grows slowly with the number of lights. Lower
-`render.renderScale`, or use an upscaler, to lower it. It does not pay off for a scene with a few lights: what it gives there is a
-shadow for each one.
+The means of two rounds. The mode has a high fixed cost per pixel (its passes and two denoised signals) that hardly grows with the
+number of lights. From about 50 lights it costs no more than `traced` (37 against 38 ms at 50, measured apart), and with 100 it adds
+about 10 ms to the frame without shadows. With few lights it does not pay off: what it gives there is a shadow for each one. While no
+local light is baked, the lit pass no longer walks those lights one by one, which is why with 500 lights `many` costs less than the
+same frame without shadows. Lower `render.renderScale`, or use an upscaler, to lower the cost.
 
-Memory at 1080p: about 285 MiB for the reservoirs and their light, plus about 190 MiB of denoiser history (none of the latter with
+Memory at 1080p: about 255 MiB for the reservoirs and their light, plus about 160 MiB of denoiser history (none of the latter with
 DLSS Ray Reconstruction).
 
 Design: docs/design/ARCHITECTURE_RT_MANY_LIGHTS.md (repository only, not in the binary).

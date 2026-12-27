@@ -23,14 +23,20 @@ own constant block beside `RtEffectParams`.
    what the candidate gives the surface without shadow. Then the previous frame's reservoir of the same surface joins it: the
    position is reprojected (velocity, else the previous view-projection), and of the four texels around it the one with the largest
    bilinear share among those that pass the checks is taken: depth within 5% + 2 cm, normals within 25 degrees, roughness within 0.15,
-   metalness and albedo luminance within 0.25. The light is looked up by its id up to four places away (lights added or removed
-   before it move it). Its count `M` is capped at 128, which bounds how long an old choice lasts.
-2. `rt-many-shade` (`rt_many_shade`, `rt_many_shade_full` where hits read textures for the glass). Five neighbours within
+   metalness and albedo luminance within 0.25. The reservoir names its light by its index in the grid's list. When lights come or
+   go, `LightGridScene` appends to the grid's entries a table from the old indices to the new ones (`remap_offset`, `serial`;
+   `RtEffectParams::user1.xy` tells the kernel which to use). A light that is gone weighs nothing but still counts its candidates.
+   A history more than one upload old cannot be read and is dropped. The history may be of another size than the frame
+   (`user1.zw`), so a step of the render scale keeps it. Its count `M` is capped at 128, which bounds how long an old choice
+   lasts.
+2. `rt-many-shade` (`rt_many_shade`, `rt_many_shade_full` where hits read textures for the glass). Three neighbours within
    `max(8, 30 H / 1080)` pixels, on the same plane and facing the same way, join the pixel's reservoir. The joined weight is divided
-   by the count of only the pixels that could have kept the chosen sample (`1/Z`), which keeps the estimate unbiased at edges. One
+   by the count of only the pixels that could have kept the chosen sample (`1/Z`, from the positions and normals kept while the
+   neighbours were read), which keeps the estimate unbiased at edges. One
    shadow ray goes to it through `rt_ray_visibility`, so cut-outs and glass count as in the other traced shadows. With
    `raysPerPixel` 2 a second ray goes to the pixel's own reservoir and the two are averaged.
-3. Two denoiser signals (`Diffuse` id 8, `Specular` id 9, `antiLag` 1; [ARCHITECTURE_DENOISE.md](ARCHITECTURE_DENOISE.md)). With
+3. Two denoiser signals (`Diffuse` id 8 at half size, `Specular` id 9, `antiLag` 1;
+   [ARCHITECTURE_DENOISE.md](ARCHITECTURE_DENOISE.md)). With
    DLSS Ray Reconstruction drawing the frame they are not run and the raw images go on.
 4. `rt-many-pack` (`rt_many_pack`) writes the image the lit pass reads in place of the traced shadows' one.
 
@@ -41,19 +47,24 @@ frames.
 
 | image | size, format | contents |
 |---|---|---|
-| `many-res-a` / `many-res-b` | 2W x H, RGBA32F | left: light index + 1, seed + 65536 M, weight W, light id. Right: depth, packed normal, packed roughness, metalness and albedo. One is written per frame, the other is the history. |
-| `many-shade` (two) | W x H | diffuse light with a white surface; specular light divided by max(f0, 0.04), hit distance. |
+| `many-res-a` / `many-res-b` | 2W x H, RGBA32F | left: light index + 1, seed + 65536 M, weight W, 0. Right: depth, packed normal, packed roughness, metalness and albedo. One is written per frame, the other is the history. |
+| `many-shade` (two) | W x H, RGBA16F | diffuse light with a white surface; specular light divided by max(f0, 0.04), hit distance. |
 | `many-pack` | 3W x H, RGBA32F | [0, W): the sun's visibility and depth, as the traced shadows write it. [W, 2W): the glass tint in r, specular in gba. [2W, 3W): diffuse. |
 
-A camera's history is valid only when it was written in the previous post frame, at the same size, by the same job, in the same
-scene generation and at the same world origin. Anything else (a cut, a resize, another camera, an origin shift) starts again. The
-denoiser applies its own rules to its history.
+A camera's history is valid only when it was written in the previous post frame, by the same job, in the same scene generation
+and at the same world origin. Anything else (a cut, another camera, an origin shift) starts again. The denoiser applies its own
+rules to its history, and drops it on any change of size.
 
 ## The lit pass
 
 `fa_gi_px.y` is 1 on the draws `rt_many_takes` accepts that the prepass drew. Their light loop leaves out the lights that are not
 baked and `fa_rt_many` adds `diffuse_color * D + spec_color * S` from the texel of the fragment, or of the neighbour with the nearest
-depth when its own shows another surface.
+depth when its own shows another surface (out to three texels when none of the nine around shows one). `fa_gi_px.y` is 2 when also
+no local light of the view is baked: the loop then ends at the directional lights and does not walk the cluster (not in materials
+with their own light function, nor with subsurface scattering).
+
+The decals are applied by the lit pass only: the prepass programs bind neither the light data nor the decal atlas, so the passes
+see the normals without the decals' normal maps.
 
 On Metal `fa_rt_many` is a real call (`metal_out_of_line`, `shader_cache.h`): inline, Apple's GPU compiler stops while it emits any
 cut-out program of the mesh (`METAL_CREATE_RPS_FAILED`), whatever the number of texels it reads. A change that renames it must keep
@@ -70,13 +81,15 @@ lights.
 
 ## Cost
 
-Three compute passes, one or two rays per pixel and two denoised signals. Reservoir and light images at 1080p: two 3840 x 1080
-reservoirs (127 MiB), two shade images (63 MiB), the pack image (95 MiB); the denoiser's history for two full size signals on top
-([ARCHITECTURE_DENOISE.md](ARCHITECTURE_DENOISE.md), "Memory"). Times: the user page.
+Three compute passes, one or two rays per pixel and two denoised signals. Images at 1080p: two 3840 x 1080 reservoirs (127 MiB), two
+shade images (32 MiB), the pack image (95 MiB); the denoiser's history, its guide (32 MiB), the half size diffuse signal (32 MiB)
+and the full size specular one (95 MiB) ([ARCHITECTURE_DENOISE.md](ARCHITECTURE_DENOISE.md), "Memory"), 411 MiB in all. Times: the
+user page.
 
 ## Tests
 
 `engine/render/tests/rt_many_picture_tests.cpp` (pictures: the mean over frames against the path tracer with 1, 10 and 500 lights,
-area, emissive and glass; a light switched off; no trail; no boiling over 32 frames; determinism, cuts and two cameras; LOD fades;
-terrain), `rt_local_shadow_tests.cpp` ("rt many": the passes and the maps), `rt_rr_signals_tests.cpp` (raw light to Ray
-Reconstruction), `rt_kernels_tests.cpp` and `rt_shaders_tests.cpp` (the kernel table, bindings and layouts).
+area, emissive and glass; a light switched off; lights that come and go; a step of the render scale; no trail; no boiling over 32
+frames; determinism, cuts and two cameras; LOD fades; terrain), `rt_local_shadow_tests.cpp` ("rt many": the passes and the maps),
+`rt_rr_signals_tests.cpp` (raw light to Ray Reconstruction), `rt_kernels_tests.cpp` and `rt_shaders_tests.cpp` (the kernel table,
+bindings and layouts), `light_grid_tests.cpp` (the table of moved indices).
