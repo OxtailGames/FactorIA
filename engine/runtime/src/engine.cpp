@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <set>
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
@@ -2827,6 +2828,42 @@ void Engine::reload_assets(const std::vector<std::string>& paths) {
         // (read now: the poll must not read it a second time)
         if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
     }
+}
+
+void Engine::files_moved(const std::function<std::string(const std::string&)>& movedTo,
+                         const std::vector<std::string>& rewritten) {
+    Impl& I = *impl_;
+    const std::set<std::string> changed(rewritten.begin(), rewritten.end());
+    if (I.watchSeeded) {
+        std::vector<std::pair<std::string, std::int64_t>> arrived;
+        for (auto it = I.watched.begin(); it != I.watched.end();) {
+            std::string to = movedTo(it->first);
+            if (to.empty()) {
+                ++it;
+                continue;
+            }
+            // A rewritten file keeps the old time, so the next look reads it as changed.
+            arrived.emplace_back(std::move(to), it->second);
+            it = I.watched.erase(it);
+        }
+        for (auto& [path, time] : arrived) {
+            const std::int64_t now = changed.count(path) ? time : fs::modified_time(path);
+            I.watched[path] = now;
+        }
+    }
+    if (const std::string to = I.currentScene.empty() ? std::string() : movedTo(I.currentScene); !to.empty())
+        set_scene_path(to);
+    std::vector<std::string> assets;
+    for (const std::string& p : rewritten) {
+        if (p == I.currentScene) {  // the world already holds the new paths: the file must not be loaded over it
+            if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
+        } else if (p == kProjectFileName) {
+            if (auto project = load_project(fs::path_to_utf8(fs::project_root())); project.ok()) I.project = project.value();
+        } else if (!has_ext(p, {".json", ".js", ".mjs"}) || ends_with(p, ".material.json")) {
+            assets.push_back(p);
+        }
+    }
+    reload_assets(assets);
 }
 
 void Engine::set_paused(bool p) {

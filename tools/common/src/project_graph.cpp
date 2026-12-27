@@ -20,6 +20,7 @@
 #include "fa/script/module_path.h"
 #include "fa/tooling/project_trust.h"
 #include "js_scan.h"
+#include "json_scan.h"
 #include "project_refs.h"
 #include "util.h"
 
@@ -33,21 +34,10 @@ constexpr std::uintmax_t kMaxJsonBytes = 32u << 20;
 constexpr std::uintmax_t kMaxDomBytes =
     4u << 20;  // a JSON document over this is scanned as text: no document tree for a data dump
 constexpr std::size_t kMaxEdgesPerFile = 20000;
-constexpr int kMaxJsonDepth = 128;
+using tooling_detail::kMaxJsonDepth;
+using tooling_detail::pointer_escape;
+using tooling_detail::scan_json_text;
 constexpr std::size_t kMaxListed = 200;
-
-std::string pointer_escape(const std::string& key) {
-    std::string out;
-    for (char c : key) {
-        if (c == '~')
-            out += "~0";
-        else if (c == '/')
-            out += "~1";
-        else
-            out += c;
-    }
-    return out;
-}
 
 bool is_under(const std::string& path, const std::string& folder) {
     return path == folder ||
@@ -127,59 +117,6 @@ std::string mtl_texture_name(std::string_view line) {
     return name;
 }
 
-// A JSON text read as tokens, no document tree: every string with its JSON pointer, keys included (`isKey`). Nesting deeper than
-// kMaxJsonDepth ends the scan. Not a validator: it reads what a valid document says and skips what it cannot make sense of.
-template <class F>
-void scan_json_text(const std::string& t, const std::atomic<bool>* cancel, F&& on) {
-    struct Frame {
-        bool array = false;
-        int index = 0;
-        std::string key;
-    };
-    std::vector<Frame> stack;
-    auto pointer = [&] {
-        std::string p;
-        for (const Frame& f : stack) p += "/" + (f.array ? std::to_string(f.index) : pointer_escape(f.key));
-        return p;
-    };
-    for (std::size_t i = 0; i < t.size(); ++i) {
-        if ((i & 0xFFFFF) == 0 && cancel && cancel->load()) return;
-        const char c = t[i];
-        if (c == '{' || c == '[') {
-            if (int(stack.size()) >= kMaxJsonDepth) return;
-            Frame f;
-            f.array = c == '[';
-            stack.push_back(std::move(f));
-            // An object's first string is a key; a key is set when it is read.
-            if (c == '{') stack.back().key.clear();
-        } else if (c == '}' || c == ']') {
-            if (!stack.empty()) stack.pop_back();
-        } else if (c == ',') {
-            if (!stack.empty() && stack.back().array) ++stack.back().index;
-        } else if (c == '"') {
-            std::size_t j = i + 1;
-            bool escaped = false;
-            while (j < t.size() && t[j] != '"') j += t[j] == '\\' ? (escaped = true, 2) : 1;
-            if (j >= t.size()) return;  // unterminated
-            std::string value = t.substr(i + 1, j - i - 1);
-            if (escaped) {
-                auto parsed = Json::parse(t.substr(i, j - i + 1), nullptr, false);
-                if (!parsed.is_string()) {
-                    i = j;
-                    continue;
-                }
-                value = parsed.get<std::string>();
-            }
-            std::size_t k = j + 1;
-            while (k < t.size() && (t[k] == ' ' || t[k] == '\t' || t[k] == '\r' || t[k] == '\n')) ++k;
-            const bool isKey = k < t.size() && t[k] == ':' && !stack.empty() && !stack.back().array;
-            if (isKey) stack.back().key = value;
-            if (!on(value, isKey, pointer)) return;
-            i = j;
-        }
-    }
-}
-
 struct Builder {
     const std::atomic<bool>* cancel = nullptr;
     bool cancelled() const { return cancel && cancel->load(); }
@@ -224,7 +161,7 @@ struct Builder {
         e.line = line;
         e.weak = weak;
         e.relative = relative;
-        if (relative) e.spec = spec;
+        e.spec = spec;
         if (resolve(written, to, caseOnly)) {
             if (to == from) return false;
             e.to = to;
@@ -417,7 +354,7 @@ struct Builder {
             const bool manifest = rel == assets::kManifestFile;
             std::string kind = rel == kProjectFileName ? "project" : manifest ? "manifest" : json_kind(lower);
             if (ends_with(lower, ".scene.json") || ends_with(lower, ".prefab.json")) kind = "string";
-            scan_json_text(*text, cancel, [&](const std::string& s, bool isKey, const auto& pointer) {
+            scan_json_text(*text, cancel, [&](const std::string& s, bool isKey, const auto& pointer, std::size_t, std::size_t) {
                 if (perFile >= kMaxEdgesPerFile) return false;
                 if (isKey ? !(manifest && s.find('.') != std::string::npos)
                           : !(s.size() >= 3 && s.size() <= 512 && s.find('.') != std::string::npos))
@@ -691,43 +628,26 @@ struct Builder {
         const tooling_detail::Masked m = tooling_detail::mask_source(*text);
         const std::string& code = m.code;
         const std::string parentDir = fs::parent(rel);
-        for (std::size_t i = 0; i < code.size() && perFile < kMaxEdgesPerFile; ++i) {
-            const char q = code[i];
-            if (q != '"' && q != '\'' && q != '`') continue;
-            std::size_t j = i + 1;
-            bool plain = true;
-            while (j < code.size() && code[j] != q) {
-                if (code[j] == '\\') {
-                    plain = false;
-                    ++j;
-                } else if (code[j] == '\n' && q != '`') {
-                    break;
-                } else if (q == '`' && code[j] == '$' && j + 1 < code.size() && code[j + 1] == '{') {
-                    plain = false;
-                }
-                ++j;
-            }
-            if (j >= code.size() || code[j] != q) break;  // unterminated: stop
-            const std::size_t start = i + 1;
-            const std::size_t len = j - start;
-            i = j;
-            if (!plain || len < 3 || len > 512) continue;
+        tooling_detail::for_each_plain_literal(code, [&](std::size_t start, std::size_t len) {
+            if (perFile >= kMaxEdgesPerFile) return false;
+            if (len < 3 || len > 512) return true;
             std::string s = code.substr(start, len);
-            if (s.find('.') == std::string::npos || s.find('\n') != std::string::npos) continue;
+            if (s.find('.') == std::string::npos || s.find('\n') != std::string::npos) return true;
             const bool relative = starts_with(s, "./") || starts_with(s, "../");
             const std::string spec = s;  // as written, before it is joined with the script's folder
             if (relative) {
                 auto n = fs::normalize_checked(parentDir.empty() ? s : parentDir + "/" + s);
-                if (!n) continue;
+                if (!n) return true;
                 s = *n;
             }
             std::string to;
             bool caseOnly = false;
-            if (!resolve(s, to, caseOnly) || to == rel) continue;
+            if (!resolve(s, to, caseOnly) || to == rel) return true;
             const int line = lines.at(start);  // counted once the literal is known to name a file
-            if (importLines.count({to, line})) continue;
+            if (importLines.count({to, line})) return true;
             reference(rel, s, "literal", "", line, false, false, perFile, relative, spec);
-        }
+            return true;
+        });
     }
 };
 
