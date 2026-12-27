@@ -101,6 +101,8 @@ cell past them) and leaves the rest to the next. A mesh with `receiveGI` off rea
   two levels share, the light blends within the last cell of the finer one.
 - Near a corner of a closed room with walls thinner than the probe spacing, a probe on the far side of a wall can still be within a cell of
   the pixel and give a little light: use a finer `minSpacing` or a thicker wall where that shows.
+- A thin floating floor (a slab thinner than the probe spacing with open air below it) has probes under it that see the sky, and they can
+  lighten a narrow band of the floor at the foot of a dark wall: give the floor a solid body below, or use a finer `minSpacing`.
 - **Sky.** With `skyOcclusion` the pixel adds the present sky to the baked light, so changing the sky or the hour uploads nothing.
 - **Reflections.** The volume holds no sharp directions: a rough surface's reflection of the sky and the probes is darkened where the
   volume sees less light than the open air. Smooth surfaces keep their reflection.
