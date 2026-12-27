@@ -11,6 +11,7 @@
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/components.h"
 #include "fa/scene/lightmap_manifest.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/world.h"
 
@@ -85,7 +86,20 @@ struct StaticMesh {
     Entity entity;
     Mat4 world;
     bool receiver = false;
+    bool castShadows = false;
 };
+
+// What a mesh holds as a number, for `stale`: its positions and triangles, to a tenth of a millimetre. The loader keeps the
+// geometry, so a file is read again only when it changed on disk. 0 for one it cannot read (a script's, a missing file).
+std::uint64_t mesh_content(const std::string& mesh, const ImportLimits& limits) {
+    const auto g = load_mesh_geometry(mesh, limits);
+    if (!g) return 0;
+    Hasher h;
+    h.i(std::int64_t(g.value()->positions.size()));
+    for (const Vec3& p : g.value()->positions) h.v3(p);
+    for (std::uint32_t i : g.value()->indices) h.i(std::int64_t(i));
+    return h.h;
+}
 
 }  // namespace
 
@@ -109,10 +123,15 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
         const bool receiver = mr.receiveGI && !mr.unlit;
         if (!receiver && !mr.castShadows) return;
         if (moves(world, e)) return;
-        meshes.push_back(
-            {world.id_of(e), mr.mesh.empty() ? std::string("cube") : mr.mesh, e, world.world_matrix(e), receiver});
+        meshes.push_back({world.id_of(e), mr.mesh.empty() ? std::string("cube") : mr.mesh, e, world.world_matrix(e),
+                          receiver, mr.castShadows});
     });
     std::sort(meshes.begin(), meshes.end(), [](const StaticMesh& a, const StaticMesh& b) { return a.id < b.id; });
+
+    std::map<std::string, std::uint64_t> content;  // by mesh: each is hashed once
+    for (const StaticMesh& m : meshes)
+        if (const auto [at, isNew] = content.try_emplace(m.mesh, 0); isNew)
+            at->second = mesh_content(m.mesh, world.import_limits());
 
     const bool hasDay = preview_time_of_day(world, 12.0).has_value();
     for (const auto& [id, e] : volumes) {
@@ -181,6 +200,8 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
             if (mine) s.receivers.push_back(m.id);
             h.s(m.id);
             h.s(m.mesh);
+            h.i(std::int64_t(content.at(m.mesh)));
+            h.i(m.castShadows);
             for (float x : m.world.m) h.f(x);
             h.i(mine);
         }

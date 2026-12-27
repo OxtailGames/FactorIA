@@ -5,13 +5,16 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "fa/core/fs.h"
 #include "fa/core/jobs.h"
+#include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_bake.h"
@@ -700,3 +703,42 @@ TEST_CASE("probe volume: the sky tables are kept: a still frame computes none, a
     CHECK(cache.computed == 5);
     CHECK(cache.entries.size() == 2);  // the old ones are dropped
 }
+
+namespace {
+
+// A .gltf file of one triangle whose third corner is `height` up, its buffer inside the file.
+std::string triangle_gltf(float height) {
+    const float positions[9] = {0, 0, 0, 1, 0, 0, 0, height, 1};
+    return std::string(R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)") +
+           R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)" +
+           R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,2,1]}],)" +
+           R"("bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36,)" +
+           R"("uri":"data:application/octet-stream;base64,)" + base64_encode(positions, sizeof positions) + R"("}]})";
+}
+
+}  // namespace
+
+TEST_CASE("probe volume: stale sees what a mesh file holds and whether a mesh casts shadows") {
+    const std::filesystem::path dir = fs::make_temp_dir("fa_probe_stale").value();
+    const std::string path = (dir / "wedge.gltf").generic_string();
+    REQUIRE(fs::write_text(path, triangle_gltf(1)).ok());
+    World world;
+    world.add<ProbeVolumeComponent>(world.create("gi", "gi"));
+    MeshRenderer& mr = world.add<MeshRenderer>(world.create("wedge", "wedge"));
+    mr.mesh = path;
+    auto hash = [&] {
+        const auto specs = collect_probe_volumes(world);
+        REQUIRE(specs);
+        return specs.value().at(0).hash;
+    };
+    const std::uint64_t first = hash();
+    CHECK(hash() == first);
+    REQUIRE(fs::write_text(path, triangle_gltf(2)).ok());  // the model is imported again: same name, same place
+    const std::uint64_t changed = hash();
+    CHECK(changed != first);
+    mr.castShadows = false;
+    CHECK(hash() != changed);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+

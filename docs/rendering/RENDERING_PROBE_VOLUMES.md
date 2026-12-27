@@ -74,8 +74,8 @@ probes that can see it.
 - **Hours.** With `hours`, one set of light per hour: the sun and the moon where the `TimeOfDay` puts them at that hour, and its ambient
   light. The reader blends the two sets around the present hour, round the clock. An HDRI sky is the same picture at every hour.
 
-A volume is **stale** (`render.light_probes`) when its fields or the static geometry changed since the bake. Lights and sky are not compared:
-bake again after changing them.
+A volume is **stale** (`render.light_probes`) when its fields or the static geometry changed since the bake: which meshes there are, where
+they are, what their files hold and whether they cast shadows. Lights, sky and materials are not compared: bake again after changing them.
 
 ## The file
 
