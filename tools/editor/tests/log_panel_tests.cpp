@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/editor/agent_ui.h"
 #include "fa/platform/clipboard.h"
 #include "log_panel.h"
 #include "shell.h"
@@ -310,4 +311,30 @@ TEST_CASE("the Log panel: the menu of a row copies and clears") {
     window.settle();
     CHECK(window.clears == 1);
     CHECK_FALSE(window.row("alpha"));
+}
+
+TEST_CASE("the Log panel in the dock: its command line is a person's, the rest of it anybody's") {
+    Window window("fa_log_panel_dock");
+    const std::size_t console = fa::editor::shell_panel_index("console");
+    REQUIRE(console < fa::editor::kShellPanels);
+    window.add("here");
+    window.on[console] = true;
+    window.shell.set_panel_body("console", [&window] { window.panel.declare(window.shell.ui(), window.host); });
+    for (int i = 0; i < 6; ++i) {
+        window.shell.sync(window.flags);
+        window.shell.begin(int(Window::kWidth), int(Window::kHeight), 1.0f, 0.0f);
+        window.shell.declare_dock();
+        window.shell.end(window.flags);
+    }
+    const toolui::Node* field = window.node("log:command");
+    REQUIRE(field);
+    const std::string id(field->id);
+    CHECK(id == "editor/dock/panel/console/area/bottom/command");
+    CHECK(fa::editor::agent_node_access(id, {}, false, false).person != nullptr);
+    CHECK(fa::editor::agent_node_access(id, "log:command", false, false).person != nullptr);
+    CHECK(fa::editor::agent_access("log:offer:0").person != nullptr);
+    CHECK(fa::editor::agent_access("log:show").person != nullptr);
+    const toolui::Node* list = window.node("log:list");
+    REQUIRE(list);
+    CHECK(fa::editor::agent_node_access(list->id, "log:list", false, false).person == nullptr);
 }

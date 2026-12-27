@@ -126,7 +126,8 @@ no dialog opened or closed; otherwise it stops and says how much was typed.
 
 - The menu bar of the system on macOS, and the system's file and folder dialogs. Use the command that does the thing,
   or ask the person.
-- A widget that no panel records by name, among the ones still drawn with ImGui: the Console's command line and the
-  export folder field are two.
+- The Console's command line (and the completions under it): what is typed there runs as the person's own, so an agent
+  calls the command itself. The rest of the Console, its lines and filters, it can read and use.
+- A widget that no panel records by name, among the ones still drawn with ImGui: the export folder field is one.
 - A window whose opener is none of the above.
 - A minimised or wholly covered window draws nothing, so it gives no picture.

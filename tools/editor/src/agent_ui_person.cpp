@@ -35,6 +35,7 @@ constexpr const char* kDialog = "it opens a system dialog, which stops the edito
                                 "field, or use the command that "
                                 "takes the path";
 constexpr const char* kProgram = "it runs a program or opens another application on this machine";
+constexpr const char* kCommandLine = "the command line runs any command as the person: call the command itself";
 constexpr const char* kDelete = "it deletes for good";
 constexpr const char* kDiscard =
     "it throws work away or reloads over what is not saved: save it, or ask the person which to keep";
@@ -59,6 +60,13 @@ constexpr Rule kRules[] = {
     // The Hierarchy changes the open scene only, undo included: its rows, its menu and the dialog it opens.
     {"editor/dock/panel/hierarchy/**", nullptr},
     {"editor/attach/**", nullptr},
+    // The Log lists and filters for anybody. Its command line is the person's: what is typed there runs as theirs.
+    {"editor/dock/panel/console/**", nullptr},
+    {"editor/dock/panel/console/area/bottom/command", kCommandLine},
+    {"log:**", nullptr},
+    {"log:command", kCommandLine},
+    {"log:offer:*", kCommandLine},
+    {"log:show", kProgram},
 
     // The menus' items, one by one: a new one is nobody's until it is here.
     {"menu:ai", nullptr},
