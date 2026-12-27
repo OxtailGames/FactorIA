@@ -258,6 +258,7 @@ Result<ProbeVolumeData> decode_probe_chunk(const ProbeVolumeData& header, const 
         for (int k = 0; k < kProbeDepthFloats; ++k) v.depth[i * kProbeDepthFloats + std::size_t(k)] = in.half();
     }
     v.bricks.resize(chunk.bricks);
+    std::vector<std::uint8_t> used(probes, 0);
     for (ProbeBrick& brick : v.bricks) {
         brick.at = in.cell();
         brick.level = std::uint8_t(in.u8());
@@ -266,6 +267,7 @@ Result<ProbeVolumeData> decode_probe_chunk(const ProbeVolumeData& header, const 
             const std::uint32_t p = in.u16();
             if (p >= probes) return bad_file(file, where + " has a brick that points at a probe it lacks");
             brick.probes[std::size_t(k)] = p;
+            used[p] = 1;
             const int step = 1 << brick.level;
             const int at[3] = {k % kProbeBrickSide, (k / kProbeBrickSide) % kProbeBrickSide,
                                k / (kProbeBrickSide * kProbeBrickSide)};
@@ -275,6 +277,8 @@ Result<ProbeVolumeData> decode_probe_chunk(const ProbeVolumeData& header, const 
         }
     }
     if (!in.ok || !in.finite) return bad_file(file, where + " holds a number that is not finite");
+    if (std::find(used.begin(), used.end(), 0) != used.end())
+        return bad_file(file, where + " has a probe that no brick uses");
     v.find_bounds();
     return v;
 }
@@ -402,11 +406,12 @@ Result<ProbeVolumeData> merge_chunks(const ProbeVolumeData& header, const std::v
 
 Result<std::vector<ProbeVolumeData>> read_volumes(const std::uint8_t* data, std::size_t size, std::size_t at,
                                                   std::uint32_t count, std::uint64_t headerBytes,
-                                                  const std::string& file) {
+                                                  std::uint64_t fileBytes, bool directoryOnly, const std::string& file) {
     if (count > kMaxProbeVolumes)
         return bad_file(file, "it lists " + std::to_string(count) + " volumes, over the limit of " +
                                   std::to_string(kMaxProbeVolumes));
-    if (headerBytes > size || at > headerBytes) return bad_file(file, "its volume directory is cut short");
+    if (headerBytes > size || headerBytes > fileBytes || at > headerBytes)
+        return bad_file(file, "its volume directory is cut short");
     In in{data, std::size_t(headerBytes), at};
     std::vector<ProbeVolumeData> out;
     std::uint64_t next = headerBytes;  // the chunks follow each other, so what is decoded is bounded by the file
@@ -450,6 +455,7 @@ Result<std::vector<ProbeVolumeData>> read_volumes(const std::uint8_t* data, std:
         h.linear = (flags & 2u) != 0;
         h.skySource = ProbeSkySource(source);
         std::vector<ProbeVolumeData> parts;
+        std::uint64_t listed = 0;  // bricks of the chunks
         for (std::uint32_t c = 0; c < chunks; ++c) {
             ProbeChunkInfo info;
             info.cell[0] = in.i32();
@@ -459,18 +465,32 @@ Result<std::vector<ProbeVolumeData>> read_volumes(const std::uint8_t* data, std:
             info.offset = in.u64();
             info.size = in.u64();
             info.checksum = in.u64();
-            if (!in.ok || info.offset != next || info.size > std::uint64_t(size) - next)
+            if (!in.ok || info.offset != next || info.size > fileBytes - next)
                 return bad_file(file, "a chunk of volume '" + h.id + "' is not where the file says");
+            next += info.size;
+            if (directoryOnly) {
+                if (info.probes > kMaxVolumeProbes || info.bricks > kMaxVolumeBricks ||
+                    info.size != std::uint64_t(info.probes) * probe_record_bytes(h.sets(), h.skySeparate) +
+                                     std::uint64_t(info.bricks) * kBrickRecordBytes)
+                    return bad_file(file, "a chunk of volume '" + h.id + "' has the wrong size");
+                listed += info.bricks;
+                h.chunks.push_back(info);
+                continue;
+            }
             auto part = decode_probe_chunk(h, info, data + std::size_t(info.offset), std::size_t(info.size), file);
             if (!part) return part.error();
-            next += info.size;
             parts.push_back(std::move(part.value()));
+        }
+        if (directoryOnly) {
+            if (listed != bricks) return bad_file(file, "volume '" + h.id + "' does not hold the bricks it says");
+            out.push_back(std::move(h));
+            continue;
         }
         auto merged = merge_chunks(h, parts, bricks, probes, file);
         if (!merged) return merged.error();
         out.push_back(std::move(merged.value()));
     }
-    if (in.at != headerBytes || next != size) return bad_file(file, "it has bytes that belong to nothing");
+    if (in.at != headerBytes || next != fileBytes) return bad_file(file, "it has bytes that belong to nothing");
     return out;
 }
 

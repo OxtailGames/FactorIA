@@ -193,7 +193,8 @@ User page: [RENDERING_PROBE_VOLUMES.md](../rendering/RENDERING_PROBE_VOLUMES.md)
   scalar SH L2 per probe), then `stitch_levels` (a probe of a fine brick on a coarse face takes the coarse interpolation, so both sides read
   the same), then 8 x 8 octahedral depth moments. Seeds come from the lattice coordinate.
 - **File**: `FAPR` version 2 when there are volumes (else version 1, byte for byte): the groups, a directory of volumes, then chunks by world
-  cell with offset, size and checksum each (`decode_probe_chunk` reads one alone). SH and depth are half floats. `tools/fuzz` covers the
+  cell with offset, size and checksum each (`load_probe_directory` reads the header and directory alone,
+  `load_probe_chunk` one chunk by its index, from its own bytes). SH and depth are half floats. `tools/fuzz` covers the
   decoder (`probes`).
 - **Reading** (`sample_probe_volume`, `probe_volume_reads`): the finest brick at the point, trilinear times the Chebyshev test of the depth
   moments, invalid probes left out, the two hour sets blended, the present sky added through `ProbeSkyTransfer`. `probe_light_at` blends volumes

@@ -17,9 +17,11 @@ namespace fa::probe_file {
 void write_volumes(std::vector<std::uint8_t>& out, const std::vector<ProbeVolumeData>& volumes, std::size_t countAt,
                    std::size_t headerSizeAt);
 
-// Reads `count` volumes whose directory starts at `at`; their chunks fill the file from `headerBytes` to its end.
+// Reads `count` volumes whose directory starts at `at`; their chunks fill a file of `fileBytes` from `headerBytes` to its
+// end. `data` holds `size` bytes of it: the whole file, or with `directoryOnly` at least the first `headerBytes`, and then
+// the volumes come with their chunk list and no brick or probe.
 Result<std::vector<ProbeVolumeData>> read_volumes(const std::uint8_t* data, std::size_t size, std::size_t at,
                                                   std::uint32_t count, std::uint64_t headerBytes,
-                                                  const std::string& file);
+                                                  std::uint64_t fileBytes, bool directoryOnly, const std::string& file);
 
 }  // namespace fa::probe_file

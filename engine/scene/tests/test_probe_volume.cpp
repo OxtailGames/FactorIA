@@ -18,6 +18,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_bake.h"
+#include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/probe_volume.h"
 #include "fa/scene/probe_volume_world.h"
 #include "fa/scene/world.h"
@@ -451,6 +452,57 @@ TEST_CASE("probe volume file: a round trip by world cell, one chunk alone, and t
     auto refused = decode_probe_chunk(back, chunk, damaged.data(), damaged.size(), "test.probes");
     REQUIRE_FALSE(refused.ok());
     CHECK(refused.error().message.find("checksum") != std::string::npos);
+
+    // A chunk with one probe more than its bricks use: a copy of its last probe, one cell further up.
+    ProbeChunkInfo spare = chunk;
+    const std::size_t record = std::size_t(probe_volume_file_bytes(0, 1, back.sets(), back.skySeparate));
+    const std::size_t probeBytes = record * chunk.probes;
+    std::vector<std::uint8_t> extra(bytes.begin() + std::ptrdiff_t(chunk.offset),
+                                    bytes.begin() + std::ptrdiff_t(chunk.offset + chunk.size));
+    std::vector<std::uint8_t> last(extra.begin() + std::ptrdiff_t(probeBytes - record),
+                                   extra.begin() + std::ptrdiff_t(probeBytes));
+    last[8] = 0;  // the z cell, a little-endian 32-bit number: 4096, above every other probe
+    last[9] = 0x10;
+    last[10] = 0;
+    last[11] = 0;
+    extra.insert(extra.begin() + std::ptrdiff_t(probeBytes), last.begin(), last.end());
+    spare.probes += 1;
+    spare.size = extra.size();
+    spare.checksum = lightmap_hash_bytes(kLightmapHashSeed, extra.data(), extra.size());
+    auto unused = decode_probe_chunk(back, spare, extra.data(), extra.size(), "test.probes");
+    REQUIRE_FALSE(unused.ok());
+    CHECK_MESSAGE(unused.error().message.find("a probe that no brick uses") != std::string::npos,
+                  unused.error().message);
+
+    // In parts, from the file: the header and directory alone, then one chunk by its index.
+    const std::filesystem::path dir = fs::make_temp_dir("fa_probe_parts").value();
+    const std::string path = fs::path_to_utf8(dir / "parts.probes");
+    REQUIRE(fs::write_bytes(path, bytes.data(), bytes.size()).ok());
+    auto directory = load_probe_directory(path);
+    REQUIRE_MESSAGE(directory.ok(), (directory.ok() ? std::string() : directory.error().message));
+    REQUIRE(directory->volumes.size() == 1);
+    const ProbeVolumeData& listed = directory->volumes[0];
+    CHECK(listed.id == "volume");
+    CHECK(listed.bricks.empty());
+    CHECK(listed.cells.empty());
+    REQUIRE(listed.chunks.size() == back.chunks.size());
+    auto header = probe_header_bytes(bytes.data(), kProbeFilePrefixBytes, bytes.size(), "test.probes");
+    REQUIRE(header.ok());
+    CHECK(header.value() == listed.chunks.front().offset);
+    // The directory needs no byte of any chunk.
+    CHECK(decode_probe_directory(bytes.data(), std::size_t(header.value()), bytes.size(), "test.probes").ok());
+    CHECK_FALSE(decode_probe_directory(bytes.data(), std::size_t(header.value()) - 1, bytes.size(), "test.probes").ok());
+    CHECK_FALSE(
+        decode_probe_directory(bytes.data(), std::size_t(header.value()), bytes.size() - 1, "test.probes").ok());
+    for (std::size_t i = 0; i < listed.chunks.size(); ++i) {
+        auto one = load_probe_chunk(path, listed, i);
+        REQUIRE_MESSAGE(one.ok(), (one.ok() ? std::string() : one.error().message));
+        CHECK(one->bricks.size() == back.chunks[i].bricks);
+        CHECK(one->probe_count() == back.chunks[i].probes);
+    }
+    CHECK_FALSE(load_probe_chunk(path, listed, listed.chunks.size()).ok());
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
 }
 
 TEST_CASE("probe volume file: a set without volumes is still version 1, and damaged version 2 files are refused") {

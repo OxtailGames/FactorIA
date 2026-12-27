@@ -81,6 +81,20 @@ std::vector<std::uint8_t> encode_probe_set(const ProbeSet& set);
 Result<ProbeSet> decode_probe_set(const std::uint8_t* data, std::size_t size, const std::string& file);
 Result<ProbeSet> load_probe_set(const std::string& path);  // a project path, through fa::fs
 
+// The same file in parts, as a streamed world reads it: its header and directory first, then one chunk at a time. A
+// directory is a ProbeSet with the groups whole and each volume with its header and `chunks`, without bricks or probes.
+// probe_header_bytes says how many bytes of a file of `fileBytes` hold it, from its first kProbeFilePrefixBytes (or all of
+// a shorter file); decode_probe_directory takes those bytes (more are ignored) and checks that every chunk lies inside the
+// file and has the size its counts give, not what is in it: decode_probe_chunk and load_probe_chunk check the checksum.
+inline constexpr std::size_t kProbeFilePrefixBytes = 28;
+Result<std::uint64_t> probe_header_bytes(const std::uint8_t* data, std::size_t size, std::uint64_t fileBytes,
+                                         const std::string& file);
+Result<ProbeSet> decode_probe_directory(const std::uint8_t* data, std::size_t size, std::uint64_t fileBytes,
+                                        const std::string& file);
+Result<ProbeSet> load_probe_directory(const std::string& path);  // a project path; reads the header and directory only
+// Chunk `index` of a volume of a directory, read from its own bytes of the file and no others.
+Result<ProbeVolumeData> load_probe_chunk(const std::string& path, const ProbeVolumeData& volume, std::size_t index);
+
 // What a point of the world receives: the interpolated radiance SH of the probes around it and how much of it the probes cover.
 struct ProbeLight {
     ShL2 sh;  // weighted mean of the covering probes; zeros when coverage is 0

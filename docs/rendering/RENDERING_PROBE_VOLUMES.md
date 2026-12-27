@@ -86,7 +86,7 @@ then a directory of the volumes, then their bricks in **chunks**, one per world 
 one for the whole volume. Each chunk is complete on its own, with its offset, size and checksum in the directory. Probes on the border of two
 cells are stored in both. The values of a chunk are half floats.
 
-A probe takes 348 bytes in the file with one set of light (294, plus 54 for each hour more; without `skyOcclusion` 18 less), a brick 141.
+A probe takes 348 bytes in the file, plus 54 for each hour beyond the first (18 less without `skyOcclusion`), a brick 141.
 Probes are dense on both sides of a wall, so count them with `probes.preview`: a closed room of 12 x 3 x 6 m with a wall inside has 6,799
 probes (2.4 MB) at `minSpacing` 1 and 28,501 (10 MB) at 0.5.
 

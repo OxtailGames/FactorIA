@@ -242,7 +242,11 @@ std::vector<std::uint8_t> encode_probe_set(const ProbeSet& set) {
     return out;
 }
 
-Result<ProbeSet> decode_probe_set(const std::uint8_t* data, std::size_t size, const std::string& file) {
+namespace {
+
+// `size` bytes of a file of `fileBytes`: all of it, or with `directory` at least its header and directory.
+Result<ProbeSet> decode_probes(const std::uint8_t* data, std::size_t size, std::uint64_t fileBytes, bool directory,
+                               const std::string& file) {
     Reader r{data, size};
     auto bad = [&](const std::string& what) {
         return make_error("light probe file " + file + ": " + what, "Bake the lightmaps again (lightmap.bake).");
@@ -314,11 +318,67 @@ Result<ProbeSet> decode_probe_set(const std::uint8_t* data, std::size_t size, co
     for (std::uint8_t& v : set.valid) v = data[r.at++] != 0 ? 1 : 0;
     set.build_bounds();
     if (version == kProbeVolumeFileVersion) {
-        auto read = probe_file::read_volumes(data, size, r.at, volumes, headerBytes, file);
+        auto read = probe_file::read_volumes(data, size, r.at, volumes, headerBytes, fileBytes, directory, file);
         if (!read) return read.error();
         set.volumes = std::move(read.value());
     }
     return set;
+}
+
+}  // namespace
+
+Result<ProbeSet> decode_probe_set(const std::uint8_t* data, std::size_t size, const std::string& file) {
+    return decode_probes(data, size, size, false, file);
+}
+
+Result<std::uint64_t> probe_header_bytes(const std::uint8_t* data, std::size_t size, std::uint64_t fileBytes,
+                                         const std::string& file) {
+    Reader r{data, size};
+    const std::uint32_t magic = r.u32(), version = r.u32();
+    if (magic == kProbeFileMagic && version == kProbeFileVersion) return fileBytes;  // groups only: all of it
+    r.u32();
+    r.u32();
+    r.u32();
+    const std::uint64_t low = r.u32();
+    const std::uint64_t bytes = low | (std::uint64_t(r.u32()) << 32);
+    if (!r.ok || magic != kProbeFileMagic || version != kProbeVolumeFileVersion || bytes < kProbeFilePrefixBytes ||
+        bytes > fileBytes)
+        return make_error("light probe file " + file + ": its start is not that of a probe file this engine reads",
+                          "Bake the lightmaps again (lightmap.bake).");
+    return bytes;
+}
+
+Result<ProbeSet> decode_probe_directory(const std::uint8_t* data, std::size_t size, std::uint64_t fileBytes,
+                                        const std::string& file) {
+    return decode_probes(data, size, fileBytes, true, file);
+}
+
+Result<ProbeSet> load_probe_directory(const std::string& path) {
+    auto refused = [&](const Error& e) {
+        return make_error("cannot read the light probe file '" + path + "': " + e.message, e.hint);
+    };
+    const std::int64_t fileBytes = fs::file_size(path);
+    const std::uint64_t whole = fileBytes < 0 ? 0 : std::uint64_t(fileBytes);
+    auto start = fs::read_range(path, 0, std::min<std::uint64_t>(whole, kProbeFilePrefixBytes));
+    if (!start) return refused(start.error());
+    auto bytes = probe_header_bytes(start->data(), start->size(), whole, path);
+    if (!bytes) return bytes.error();
+    auto header = fs::read_range(path, 0, bytes.value());
+    if (!header) return refused(header.error());
+    return decode_probe_directory(header->data(), header->size(), whole, path);
+}
+
+Result<ProbeVolumeData> load_probe_chunk(const std::string& path, const ProbeVolumeData& volume, std::size_t index) {
+    if (index >= volume.chunks.size())
+        return make_error("volume '" + volume.id + "' of the light probe file '" + path + "' has " +
+                              std::to_string(volume.chunks.size()) + " chunks, not a chunk " + std::to_string(index),
+                          "Take the index from the volume's directory (load_probe_directory).");
+    const ProbeChunkInfo& chunk = volume.chunks[index];
+    auto bytes = fs::read_range(path, chunk.offset, chunk.size);
+    if (!bytes)
+        return make_error("cannot read the light probe file '" + path + "': " + bytes.error().message,
+                          bytes.error().hint);
+    return decode_probe_chunk(volume, chunk, bytes->data(), bytes->size(), path);
 }
 
 Result<ProbeSet> load_probe_set(const std::string& path) {
