@@ -1,0 +1,881 @@
+#include "ai_transcript.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "fa/core/strings.h"
+#include "fa/platform/clipboard.h"
+#include "fa/toolui/canvas.h"
+#include "fa/toolui/widgets/basic.h"
+
+namespace fa::editor {
+
+using toolui::operator""_k;
+using toolui::ColorRole;
+using toolui::FontStep;
+using toolui::NodeDesc;
+using toolui::Space;
+using toolui::Ui;
+using toolui::UiKey;
+
+namespace {
+
+constexpr float kWheelLine = 24.0f;  // logical, of an arrow key
+constexpr std::size_t kKept = 256;   // layouts kept beyond the ones seen
+
+std::uint64_t id_of(std::uint32_t item, std::uint32_t sub) { return (std::uint64_t(item) << 32) | sub; }
+
+bool word_byte(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+           static_cast<unsigned char>(c) >= 0x80;
+}
+
+std::string name_of(const AiBlock& b) {
+    std::string out = b.text.substr(0, std::min<std::size_t>(b.text.size(), 120));
+    while (!out.empty() && (static_cast<unsigned char>(out.back()) & 0xC0) == 0x80) out.pop_back();
+    if (!out.empty() && static_cast<unsigned char>(out.back()) >= 0xC0) out.pop_back();
+    return out;
+}
+
+bool mono(AiBlockKind k) {
+    return k == AiBlockKind::Code || k == AiBlockKind::Table || k == AiBlockKind::Tool || k == AiBlockKind::Change ||
+           k == AiBlockKind::Revert;
+}
+bool welled(AiBlockKind k) { return k == AiBlockKind::Code || k == AiBlockKind::Tool; }
+bool folding(AiBlockKind k) { return k == AiBlockKind::Tool || k == AiBlockKind::Thinking; }
+bool headed(const AiBlock& b) {
+    return folding(b.kind) || (b.kind == AiBlockKind::Code && !b.continued) || b.kind == AiBlockKind::Change ||
+           b.kind == AiBlockKind::Revert || b.kind == AiBlockKind::Permission || b.kind == AiBlockKind::Candidates;
+}
+
+toolui::Text headline(const AiBlock& b) {
+    switch (b.kind) {
+        case AiBlockKind::Tool:
+            return {b.tool == AiToolState::Running  ? "editor.ai.block.toolRunning"_k
+                    : b.tool == AiToolState::Failed ? "editor.ai.block.toolError"_k
+                                                    : "editor.ai.block.tool"_k,
+                    Json{{"name", b.info}}};
+        case AiBlockKind::Thinking: return "editor.ai.block.thinking"_k;
+        case AiBlockKind::Code:
+            return b.info.empty() ? "editor.ai.block.code"_k : toolui::literal_text(b.info);
+        case AiBlockKind::Change:
+            if (!b.files) return b.reverted ? "editor.ai.block.sceneReverted"_k : "editor.ai.block.scene"_k;
+            return {b.reverted       ? "editor.ai.block.changeReverted"_k
+                    : b.sceneChanged ? "editor.ai.block.changeScene"_k
+                                     : "editor.ai.block.change"_k,
+                    Json{{"count", b.files}}};
+        case AiBlockKind::Revert: return b.undone ? "editor.ai.block.revertUndone"_k : "editor.ai.block.revert"_k;
+        default: return toolui::literal_text(b.info);
+    }
+}
+
+ColorRole ink_of(const AiBlock& b) {
+    if (b.kind == AiBlockKind::Error || b.isError) return ColorRole::Danger;
+    if (b.kind == AiBlockKind::Speaker || b.kind == AiBlockKind::Info || b.kind == AiBlockKind::Thinking || b.quote)
+        return ColorRole::TextDim;
+    return ColorRole::Text;
+}
+
+}  // namespace
+
+AiLabels ai_labels(const toolui::Strings& strings) {
+    return {strings.resolve("editor.ai.block.you"_k), strings.resolve("editor.ai.block.assistant"_k),
+            strings.resolve("editor.ai.block.arguments"_k), strings.resolve("editor.ai.block.result"_k)};
+}
+
+// ---- the heights -----------------------------------------------------------------------------------------------------
+
+void AiTranscript::Heights::truncate(std::size_t n) {
+    if (n >= height_.size()) return;
+    height_.resize(n);
+    tree_.resize(n);  // a node of the tree only holds blocks before its own
+}
+
+void AiTranscript::Heights::push(float height) {
+    const std::size_t i = height_.size() + 1;  // 1-based
+    double sum = height;
+    for (std::size_t k = 1; k < (i & (~i + 1)); k <<= 1) sum += tree_[i - k - 1];
+    height_.push_back(height);
+    tree_.push_back(sum);
+}
+
+void AiTranscript::Heights::set(std::size_t i, float height) {
+    const double by = double(height) - height_[i];
+    if (by == 0.0) return;
+    height_[i] = height;
+    for (std::size_t k = i + 1; k <= tree_.size(); k += k & (~k + 1)) tree_[k - 1] += by;
+}
+
+double AiTranscript::Heights::before(std::size_t i) const {
+    double sum = 0.0;
+    for (std::size_t k = std::min(i, tree_.size()); k > 0; k &= k - 1) sum += tree_[k - 1];
+    return sum;
+}
+
+std::size_t AiTranscript::Heights::find(double y) const {
+    const std::size_t n = tree_.size();
+    std::size_t at = 0, step = 1;
+    while (step * 2 <= n) step *= 2;
+    for (; step > 0; step /= 2) {
+        if (at + step <= n && tree_[at + step - 1] <= y) {
+            at += step;
+            y -= tree_[at - 1];
+        }
+    }
+    return n ? std::min(at, n - 1) : 0;
+}
+
+float AiTranscript::guess(const AiBlock& b) const {
+    float lines = 0.0f;
+    if (!b.text.empty()) {
+        std::size_t breaks = 0;
+        for (const char c : b.text) breaks += c == '\n';
+        lines = float(breaks + 1) + std::floor(float(b.text.size() - breaks) / perLine_);
+    }
+    if (headed(b)) lines += 1.4f;
+    if (b.kind == AiBlockKind::Picture) return kThumb * scale_ + line_;
+    return lines * line_ + line_ * 0.4f;
+}
+
+// The blocks that changed since the last build get a guessed height; the others keep theirs.
+void AiTranscript::take_changes(Ui&, AiConversation& conversation) {
+    std::size_t from = conversation.take_changed();
+    if (conversation.moved() != moved_) {
+        moved_ = conversation.moved();
+        from = 0;
+    }
+    from = std::min(from, heights_.size());
+    const std::size_t n = conversation.size();
+    heights_.truncate(n);
+    revisions_.resize(std::min(revisions_.size(), n));
+    for (std::size_t i = from; i < n; ++i) {
+        const AiBlock& b = conversation.block(i);
+        if (i >= heights_.size()) {
+            heights_.push(guess(b));
+            revisions_.push_back(b.revision);
+        } else if (revisions_[i] != b.revision) {
+            heights_.set(i, guess(b));
+            revisions_[i] = b.revision;
+        }
+    }
+}
+
+// ---- one block -------------------------------------------------------------------------------------------------------
+
+const AiTranscript::Laid& AiTranscript::measure(Ui& ui, const AiConversation& conversation,
+                                                const AiTranscriptHost& host, std::size_t i) {
+    const AiBlock& b = conversation.block(i);
+    Laid& out = laid_[id_of(b.item, b.sub)];
+    out.used = build_;
+    if (out.height && out.revision == b.revision && out.width == width_ && out.look == look_) {
+        heights_.set(i, float(out.height));
+        return out;
+    }
+    ++laidOut_;
+    const toolui::Theme& theme = ui.theme();
+    const float s = scale_;
+    const auto px = [s](float logical) { return static_cast<int>(std::lround(logical * s)); };
+    out = Laid{};
+    out.used = build_;
+    out.revision = b.revision;
+    out.width = width_;
+    out.look = look_;
+    out.key = "b" + std::to_string(b.item) + "." + std::to_string(b.sub);
+    out.name = name_of(b);
+    out.above = px(theme.space(b.kind == AiBlockKind::Speaker ? Space::X12
+                               : b.continued                  ? Space::X2
+                                                              : Space::X6));
+    if (b.continued && (b.kind == AiBlockKind::Code || b.kind == AiBlockKind::Table || b.kind == AiBlockKind::List ||
+                        b.kind == AiBlockKind::Paragraph))
+        out.above = 0;
+    out.head = headed(b) ? px(theme.size(toolui::Size::Control)) : 0;
+    const int indent = px(float(b.depth) * theme.space(Space::X12)) + (b.quote ? px(theme.space(Space::X12)) : 0);
+    const int bodyWidth = std::max(px(80.0f), width_ - indent);
+    if (b.kind == AiBlockKind::Picture) {
+        out.body = px(kThumb);
+        out.height = out.above + out.body;
+        heights_.set(i, float(out.height));
+        return out;
+    }
+    const int pad = welled(b.kind) ? px(theme.space(Space::X8)) : 0;
+    int textHeight = 0;
+    if (!b.text.empty()) {
+        render::UiTextStyle style;
+        style.font = mono(b.kind) ? ui.mono_font() : ui.font();
+        const FontStep step = b.kind != AiBlockKind::Heading ? (mono(b.kind) ? FontStep::Small : FontStep::Body)
+                              : b.level <= 1                 ? FontStep::Title
+                                                             : FontStep::Strong;
+        style.size = theme.font(step) * s;
+        style.bold = b.kind == AiBlockKind::Heading || b.kind == AiBlockKind::Speaker;
+        render::UiTextBox box;
+        box.width = float(std::max(1, bodyWidth - 2 * pad));
+        box.wrap = true;
+        out.text = ui.shape(b.text, style, box);
+        textHeight = static_cast<int>(std::ceil(out.text->height()));
+    }
+    // What is under the text (backgrounds) and the text itself, with the second pass that thickens what is bold.
+    out.textX = pad;
+    out.textY = pad / 2;
+    out.body = textHeight ? textHeight + 2 * out.textY : 0;
+    out.height = out.above + out.head + out.body;
+    heights_.set(i, float(std::max(out.height, 1)));
+    if (!out.text) return out;
+    auto canvas = std::make_shared<toolui::Canvas>();
+    canvas->width = float(bodyWidth);
+    canvas->height = float(out.body);
+    const Vec2 at{float(out.textX), float(out.textY)};
+    const auto shifted = [at](Rect r) {
+        r.x += at.x;
+        r.y += at.y;
+        return r;
+    };
+    if (welled(b.kind))
+        canvas->under.push_back({{0.0f, 0.0f, canvas->width, canvas->height},
+                                 theme.color(ColorRole::Sunken),
+                                 theme.radius(toolui::Radius::Small) * s});
+    if (b.quote)
+        canvas->under.push_back({{-float(px(theme.space(Space::X8))), 0.0f, std::max(1.0f, 2.0f * s), canvas->height},
+                                 theme.color(ColorRole::LineStrong)});
+    toolui::CanvasText text{out.text, at, theme.color(ink_of(b)), {}, {}};
+    if (b.kind == AiBlockKind::Code) {
+        std::vector<toolui::TextToken> tokens;
+        std::size_t line = 0;
+        int state = b.state.token;
+        while (line <= b.text.size()) {
+            const std::size_t end = std::min(b.text.find('\n', line), b.text.size());
+            tokens.clear();
+            state = ai_code_tokens(b.info, std::string_view(b.text).substr(line, end - line), state, &tokens);
+            for (const toolui::TextToken& t : tokens)
+                if (t.role != toolui::SyntaxRole::Plain)
+                    text.spans.push_back({std::size_t(line + t.begin), std::size_t(line + t.end),
+                                          theme.syntax[std::size_t(t.role) - 1].to_rgba8()});
+            line = end + 1;
+        }
+    }
+    std::vector<toolui::CanvasText> thick;
+    for (const AiSpan& span : b.spans) {
+        const std::vector<Rect> rects = out.text->selection(span.begin, span.end);
+        if (span.style & kAiCode)
+            for (const Rect& r : rects)
+                canvas->under.push_back(
+                    {shifted(r), theme.color(ColorRole::Sunken), theme.radius(toolui::Radius::Small) * s});
+        if (span.style & kAiBold)
+            for (const Rect& r : rects)
+                thick.push_back({out.text, {at.x + std::max(0.5f, 0.5f * s), at.y}, text.color, {}, shifted(r)});
+        if (span.target.empty() || !host.isLink || !host.isLink(span.target)) continue;
+        for (const Rect& r : rects) {
+            const Rect box = shifted(r);
+            canvas->under.push_back(
+                {{box.x, box.y + box.h - std::max(1.0f, s), box.w, std::max(1.0f, s)}, theme.color(ColorRole::Focus)});
+            out.links.push_back({box, span.target});
+        }
+    }
+    canvas->texts.push_back(std::move(text));
+    canvas->texts.insert(canvas->texts.end(), thick.begin(), thick.end());
+    out.canvas = std::move(canvas);
+    return out;
+}
+
+// ---- where it is read ------------------------------------------------------------------------------------------------
+
+void AiTranscript::leave_end(const AiConversation& conversation) {
+    if (!follow_) return;
+    follow_ = false;
+    mark_ = conversation.messages();
+}
+
+// The blocks seen, from where it is read: only they are laid out.
+void AiTranscript::place(Ui& ui, const AiConversation& conversation, const AiTranscriptHost& host) {
+    shown_.clear();
+    const std::size_t n = conversation.size();
+    if (!n || view_ <= 0) {
+        follow_ = true;
+        unseen_ = 0;
+        return;
+    }
+    const auto height = [&](std::size_t i) { return std::max(1, measure(ui, conversation, host, i).height); };
+    std::size_t first = 0;
+    int delta = 0;
+    bool end = follow_;
+    if (!end) {
+        if (jump_) {
+            first = heights_.find(*jump_);
+            delta = static_cast<int>(*jump_ - heights_.before(first));
+        } else {
+            const auto at = conversation.find(item_, sub_);
+            first = std::min(at ? *at : index_, n - 1);
+            delta = delta_;
+        }
+        delta += scroll_;
+        while (delta < 0 && first > 0) delta += height(--first);
+        delta = std::max(delta, 0);
+        while (first + 1 < n && delta >= height(first)) delta -= height(first++);
+        int sum = -delta;
+        for (std::size_t j = first; j < n && sum <= view_; ++j) sum += height(j);
+        end = sum <= view_;
+    }
+    if (end) {
+        int sum = 0;
+        first = n;
+        while (first > 0 && sum < view_) sum += height(--first);
+        delta = std::max(0, sum - view_);
+        follow_ = true;
+    }
+    int top = -delta;
+    for (std::size_t i = first; i < n && top < view_; ++i) {
+        const Laid& laid = measure(ui, conversation, host, i);
+        shown_.push_back({i, top, &laid});
+        top += std::max(1, laid.height);
+    }
+    index_ = first;
+    delta_ = delta;
+    const AiBlock& b = conversation.block(first);
+    item_ = b.item;
+    sub_ = b.sub;
+    if (follow_) mark_ = conversation.messages();
+    unseen_ = conversation.messages() > mark_ ? conversation.messages() - mark_ : 0;
+}
+
+// ---- selection -------------------------------------------------------------------------------------------------------
+
+AiTranscript::Pos AiTranscript::pos_of(const AiConversation& conversation, std::size_t i, std::size_t byte) const {
+    const AiBlock& b = conversation.block(i);
+    return {b.item, b.sub, std::min(byte, b.text.size()), true};
+}
+
+AiTranscript::Pos AiTranscript::pos_at(Ui&, const AiConversation& conversation, Vec2 logical) const {
+    if (shown_.empty()) return {};
+    const float x = logical.x * scale_, y = logical.y * scale_;
+    const Shown* at = &shown_.front();
+    for (const Shown& one : shown_)
+        if (float(one.top) <= y) at = &one;
+    if (at->index >= conversation.size()) return {};
+    const Laid& laid = *at->laid;
+    const float textTop = float(at->top + laid.above + laid.head + laid.textY);
+    if (y < textTop || !laid.text) return pos_of(conversation, at->index, 0);
+    if (y >= textTop + laid.text->height())
+        return pos_of(conversation, at->index, conversation.block(at->index).text.size());
+    const float left = float(pad_) + (laid.canvas ? float(laid.width) - laid.canvas->width : 0.0f);
+    return pos_of(conversation, at->index, laid.text->byte_at(x - left - float(laid.textX), y - textTop).byte);
+}
+
+bool AiTranscript::range(const AiConversation& conversation, std::size_t& from, std::size_t& fromByte, std::size_t& to,
+                         std::size_t& toByte) const {
+    if (!anchor_.set || !head_.set || anchor_ == head_) return false;
+    const auto a = conversation.find(anchor_.item, anchor_.sub), b = conversation.find(head_.item, head_.sub);
+    if (!a || !b) return false;
+    from = *a;
+    fromByte = anchor_.byte;
+    to = *b;
+    toByte = head_.byte;
+    if (to < from || (to == from && toByte < fromByte)) {
+        std::swap(from, to);
+        std::swap(fromByte, toByte);
+    }
+    return true;
+}
+
+void AiTranscript::select_all(const AiConversation& conversation) {
+    if (!conversation.size()) return;
+    anchor_ = pos_of(conversation, 0, 0);
+    head_ = pos_of(conversation, conversation.size() - 1, std::string::npos);
+}
+
+std::string AiTranscript::selected_text(const AiConversation& conversation, bool markdown) const {
+    std::size_t from, fromByte, to, toByte;
+    if (!range(conversation, from, fromByte, to, toByte)) return {};
+    return conversation.copy(from, fromByte, to, toByte, markdown);
+}
+
+// ---- what the reader does --------------------------------------------------------------------------------------------
+
+void AiTranscript::input(Ui& ui, const AiConversation& conversation) {
+    const toolui::Response r = ui.response(rootId_);
+    const toolui::Response bar = ui.response(rootId_ + "/bar");
+    const auto up = [&](int by) {
+        if (by < 0) leave_end(conversation);
+        scroll_ += by;
+    };
+    for (const toolui::Response* w : {&r, &bar})
+        if (w->wheel.y != 0.0f && std::isfinite(w->wheel.y)) {
+            const float logical = w->preciseWheel ? w->wheel.y : w->wheel.y * ui.input_settings().wheelStep;
+            up(static_cast<int>(std::lround(std::clamp(logical, -100000.0f, 100000.0f) * scale_)));
+        }
+    // The bar.
+    const double total = heights_.before(heights_.size()), most = total - view_;
+    if ((bar.pressed || bar.clicked()) && most > 0.0) {
+        const float room = float(view_) / scale_;
+        const float length = std::max(3.0f * ui.theme().size(toolui::Size::Bar), float(room * view_ / total));
+        const double offset = follow_ ? most : heights_.before(index_) + delta_;
+        const float top = float(std::clamp(offset / most, 0.0, 1.0)) * (room - length);
+        if (!barGrab_) {
+            const float p = bar.pointer.y;
+            barGrab_ = p >= top && p <= top + length ? p - top : length * 0.5f;
+        }
+        if (room > length) {
+            const double to = std::clamp((bar.pointer.y - *barGrab_) / (room - length), 0.0f, 1.0f) * most;
+            if (to >= most - 0.5) {
+                follow_ = true;
+            } else {
+                leave_end(conversation);
+                jump_ = to;
+                scroll_ = 0;
+            }
+        }
+    }
+    if (!bar.pressed) barGrab_.reset();
+
+    for (const toolui::FieldInput& in : r.input) {
+        if (in.kind == toolui::FieldInput::Kind::Press) {
+            // A press on the text takes the keyboard, so that what is selected can be copied from it.
+            ui.set_focus(rootId_);
+            const Pos p = pos_at(ui, conversation, in.at);
+            if (!p.set) continue;
+            const auto i = conversation.find(p.item, p.sub);
+            if (!i) continue;
+            const std::string& text = conversation.block(*i).text;
+            if (in.presses >= 3) {
+                anchor_ = pos_of(conversation, *i, 0);
+                head_ = pos_of(conversation, *i, text.size());
+                selecting_ = false;
+                continue;
+            }
+            if (in.presses == 2) {
+                std::size_t a = std::min(p.byte, text.size()), b = a;
+                while (a > 0 && word_byte(text[a - 1])) --a;
+                while (b < text.size() && word_byte(text[b])) ++b;
+                anchor_ = pos_of(conversation, *i, a);
+                head_ = pos_of(conversation, *i, b);
+                selecting_ = false;
+                continue;
+            }
+            head_ = p;
+            if (!(in.modifiers & toolui::mods::kShift) || !anchor_.set) anchor_ = p;
+            selecting_ = true;
+            continue;
+        }
+        if (in.kind != toolui::FieldInput::Kind::Key) continue;
+        const std::uint8_t command = ui.input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl;
+        const int line = static_cast<int>(std::lround(kWheelLine * scale_));
+        if (in.modifiers == command && in.key == UiKey::A) select_all(conversation);
+        if (in.modifiers == command && in.key == UiKey::C) act_ = Act::Copy;
+        if (in.modifiers != 0) continue;
+        if (in.key == UiKey::Up) up(-line);
+        if (in.key == UiKey::Down) up(line);
+        if (in.key == UiKey::PageUp) up(-std::max(line, view_ - line));
+        if (in.key == UiKey::PageDown) up(std::max(line, view_ - line));
+        if (in.key == UiKey::Home) {
+            leave_end(conversation);
+            jump_ = 0.0;
+        }
+        if (in.key == UiKey::End) follow_ = true;
+    }
+    if (selecting_ && r.dragging) {
+        const float y = r.pointer.y * scale_;
+        const int most_ = static_cast<int>(std::lround(48.0f * scale_));
+        int by = 0;
+        if (y < 0.0f) by = -std::min(most_, static_cast<int>(-y) + 1);
+        if (y > float(view_)) by = std::min(most_, static_cast<int>(y - float(view_)) + 1);
+        if (by) {
+            up(by);
+            ui.wake_in(1.0 / 30.0);  // it goes on while the pointer stays out
+        }
+        const Pos p = pos_at(ui, conversation, r.pointer);
+        if (p.set) head_ = p;
+    }
+    if (!r.pressed && !r.dragging) selecting_ = false;
+    if (r.context) {
+        const Rect at = ui.last_rect(rootId_);
+        menuKeyboard_ = false;
+        menuAt_ = {at.x + r.pointer.x * scale_, at.y + r.pointer.y * scale_, 1.0f, 1.0f};
+        const Pos p = pos_at(ui, conversation, r.pointer);
+        const auto i = p.set ? conversation.find(p.item, p.sub) : std::nullopt;
+        menu_.clear();
+        const auto item = [this](const char* key, Act act) {
+            toolui::menus::Item out =
+                toolui::menus::action(std::string(), [this, act] { act_ = act; });
+            out.key = out.atName = key;
+            return out;
+        };
+        const auto label = [&ui](toolui::menus::Item out, const toolui::Text& text) {
+            out.label = ui.strings().resolve(text);
+            return out;
+        };
+        toolui::menus::Item copy = label(item("copy", Act::Copy), "editor.ai.menu.copy"_k);
+        toolui::menus::Item markdown = label(item("copyMarkdown", Act::CopyMarkdown), "editor.ai.menu.markdown"_k);
+        copy.enabled = markdown.enabled = has_selection();
+        if (!copy.enabled) copy.reason = markdown.reason = ui.strings().resolve("editor.ai.menu.nothing"_k);
+        menu_.push_back(std::move(copy));
+        menu_.push_back(std::move(markdown));
+        menu_.push_back(label(item("selectAll", Act::SelectAll), "editor.ai.menu.all"_k));
+        if (i && conversation.block(*i).kind == AiBlockKind::Code) {
+            actBlock_ = *i;
+            menu_.push_back(label(item("copyCode", Act::CopyCode), "editor.ai.menu.code"_k));
+        }
+    }
+}
+
+// ---- declaring -------------------------------------------------------------------------------------------------------
+
+void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, const AiTranscriptHost& host,
+                                 const Shown& at) {
+    const AiBlock& b = conversation.block(at.index);
+    const Laid& laid = *at.laid;
+    const float s = scale_;
+    const toolui::Theme& theme = ui.theme();
+    const auto logical = [s](int px) { return float(px) / s; };
+    NodeDesc box;
+    box.kind = "aiBlock";
+    box.layout.width = logical(width_);
+    box.layout.height = box.layout.minHeight = logical(laid.height);
+    box.layout.shrink = 0.0f;
+    box.layout.align = toolui::Align::End;  // what is indented leaves its room on the left
+    ui.open(laid.key, box);
+    NodeDesc above;
+    above.layout.height = above.layout.minHeight = logical(laid.above);
+    ui.leaf("above", above);
+    const float bodyWidth = laid.canvas ? laid.canvas->width / s
+                                        : logical(width_) - float(b.depth) * theme.space(Space::X12);
+    if (headed(b)) {
+        toolui::Layout row;
+        row.direction = toolui::Direction::Row;
+        row.width = bodyWidth;
+        row.height = row.minHeight = logical(laid.head);
+        row.gap = Space::X8;
+        row.align = toolui::Align::Center;
+        ui.row("head", row);
+        if (folding(b.kind)) {
+            toolui::ButtonProps fold;
+            fold.name = headline(b);
+            fold.icon = b.open ? toolui::Icon::ChevronDown : toolui::Icon::ChevronRight;
+            if (toolui::button(ui, "fold", fold).clicked && host.fold) {
+                leave_end(conversation);
+                host.fold(at.index, !b.open);
+                ui.invalidate();
+            }
+        } else {
+            toolui::TextLook look;
+            look.bold = b.kind != AiBlockKind::Code;
+            look.font = b.kind == AiBlockKind::Code ? FontStep::Small : FontStep::Body;
+            toolui::Layout grow;
+            grow.grow = 1.0f;
+            grow.minWidth = 0.0f;
+            ui.text("title", headline(b), look, grow);
+            if (b.kind == AiBlockKind::Code) {
+                toolui::ButtonProps copy;
+                copy.name = "editor.ai.block.copy"_k;
+                copy.icon = toolui::Icon::Copy;
+                copy.tooltip = "editor.ai.block.copyTip"_k;
+                if (toolui::button(ui, "copy", copy).clicked) ui.clipboard().set(conversation.code_of(at.index));
+            }
+            if (!b.detail.empty()) {
+                toolui::TextLook small;
+                small.font = FontStep::Small;
+                ui.text("estimate", {"editor.ai.block.estimate"_k, Json{{"value", b.detail}}}, small);
+            }
+        }
+        ui.close();
+    }
+    if (b.kind == AiBlockKind::Picture) {
+        toolui::Layout row;
+        row.direction = toolui::Direction::Row;
+        row.width = bodyWidth;
+        row.height = row.minHeight = logical(laid.body);
+        row.gap = Space::X8;
+        ui.row("pictures", row);
+        for (std::size_t p = 0; p < b.pictures.size() && p < 10; ++p) {
+            const std::string& path = b.pictures[p];
+            const std::optional<toolui::Thumbnail> t = host.picture ? host.picture(path) : std::nullopt;
+            NodeDesc picture;
+            picture.kind = "aiPicture";
+            picture.role = toolui::Role::Button;
+            picture.name = t ? toolui::literal_text(path) : toolui::Text("editor.ai.picture.unreadable"_k);
+            picture.tooltip = toolui::literal_text(path);
+            picture.enabled = t.has_value();
+            if (!t) picture.reason = {"editor.ai.picture.cannot"_k, Json{{"path", path}}};
+            picture.input.click = picture.input.focus = picture.input.hover = true;
+            picture.decor.skin = toolui::Skin::Button;
+            if (t) {
+                picture.decor.picture = t->view;
+                picture.decor.pictureSize = t->size;
+                picture.decor.uv0 = t->uv0;
+                picture.decor.uv1 = t->uv1;
+                picture.decor.nearest = t->nearest;
+            } else {
+                picture.decor.icon = toolui::Icon::Warning;
+            }
+            picture.layout.width = picture.layout.height = kThumb;
+            const std::string key = "p" + std::to_string(p);
+            const std::string id = ui.child_id(key);
+            ui.leaf(key, picture);
+            if (ui.response(id).clicked()) {
+                large_ = path;
+                ui.invalidate();
+            }
+        }
+        ui.close();
+    } else if (laid.canvas) {
+        std::shared_ptr<const toolui::Canvas> canvas = laid.canvas;
+        std::size_t from, fromByte, to, toByte;
+        if (range(conversation, from, fromByte, to, toByte) && at.index >= from && at.index <= to) {
+            const std::size_t a = at.index == from ? fromByte : 0;
+            const std::size_t z = at.index == to ? toByte : b.text.size();
+            if (z > a) {
+                const bool focused = ui.focus().starts_with(rootId_);
+                auto chosen = std::make_shared<toolui::Canvas>();
+                chosen->width = canvas->width;
+                chosen->height = canvas->height;
+                auto below = std::make_shared<toolui::Canvas>(*canvas);
+                below->texts.clear();
+                chosen->below = std::move(below);
+                for (Rect r : laid.text->selection(a, z)) {
+                    r.x += float(laid.textX);
+                    r.y += float(laid.textY);
+                    chosen->under.push_back({r, theme.color(focused ? ColorRole::Selected : ColorRole::Pressed)});
+                }
+                chosen->texts = canvas->texts;
+                if (focused && !chosen->texts.empty())
+                    chosen->texts.front().spans.push_back({a, z, theme.color(ColorRole::OnSelected).to_rgba8()});
+                canvas = std::move(chosen);
+            }
+        }
+        NodeDesc text;
+        text.kind = "aiText";
+        text.role = toolui::Role::Text;
+        text.name = toolui::literal_text(laid.name);
+        text.canvas = canvas;
+        text.layout.width = canvas->width / s;
+        text.layout.height = text.layout.minHeight = canvas->height / s;
+        ui.open("text", text);
+        for (std::size_t l = 0; l < laid.links.size(); ++l) {
+            const Link& link = laid.links[l];
+            NodeDesc node;
+            node.kind = "aiLink";
+            node.role = toolui::Role::Link;
+            node.name = toolui::literal_text(link.target);
+            node.tooltip = {"editor.ai.menu.open"_k, Json{{"name", link.target}}};
+            node.input.click = node.input.focus = node.input.hover = true;
+            node.layout.width = link.rect.w / s;
+            node.layout.height = link.rect.h / s;
+            node.placed = toolui::Placed{Vec2{link.rect.x, link.rect.y}, 1.0f};
+            const std::string key = "l" + std::to_string(l);
+            const std::string id = ui.child_id(key);
+            ui.leaf(key, node);
+            if (ui.response(id).clicked() && host.openLink) host.openLink(link.target);
+        }
+        ui.close();
+    }
+    ui.close();
+}
+
+void AiTranscript::declare_menu(Ui& ui, const AiConversation& conversation, const AiTranscriptHost&) {
+    if (!menu_.empty()) {
+        toolui::PopupMenuProps popup;
+        popup.name = "editor.ai.menu.name"_k;
+        popup.items = menu_;
+        popup.where.rect = menuAt_;
+        popup.keyboard = menuKeyboard_;
+        if (toolui::popup_menu(ui, "menu", popup).closed) {
+            menu_.clear();
+            ui.invalidate();
+        }
+    }
+    if (act_ == Act::None) return;
+    if (act_ == Act::SelectAll) {
+        select_all(conversation);
+        ui.invalidate();
+    } else if (act_ == Act::CopyCode) {
+        ui.clipboard().set(conversation.code_of(actBlock_));
+    } else if (has_selection()) {
+        ui.clipboard().set(selected_text(conversation, act_ == Act::CopyMarkdown));
+    }
+    act_ = Act::None;
+}
+
+void AiTranscript::declare_large(Ui& ui, const AiTranscriptHost& host) {
+    if (large_.empty()) return;
+    const std::optional<toolui::Thumbnail> t = host.picture ? host.picture(large_) : std::nullopt;
+    const Rect window = ui.last_rect(rootId_);
+    const std::string id = ui.child_id("large");
+    if (!t || ui.response(id).dismissed || ui.response(id + "/close").clicked()) {
+        large_.clear();
+        ui.invalidate();
+        return;
+    }
+    NodeDesc dialog;
+    dialog.kind = "aiLarge";
+    dialog.role = toolui::Role::Group;
+    dialog.name = toolui::literal_text(large_);
+    toolui::Overlay where;
+    where.anchor = rootId_;
+    where.side = toolui::Side::Center;
+    dialog.overlay = where;
+    dialog.decor.skin = toolui::Skin::Dialog;
+    dialog.input.modal = true;
+    dialog.input.dismiss = toolui::Dismiss::Outside;
+    dialog.layout.gap = Space::X8;
+    dialog.layout.paddingX = dialog.layout.paddingY = Space::X12;
+    dialog.layout.align = toolui::Align::Center;
+    ui.open("large", dialog);
+    // As large as fits, and no larger than it is.
+    const float room = 0.9f / scale_;
+    const float fit = std::min({1.0f / scale_, window.w * room / std::max(1.0f, t->size.x),
+                                window.h * room / std::max(1.0f, t->size.y)});
+    NodeDesc picture;
+    picture.kind = "aiPicture";
+    picture.role = toolui::Role::Text;
+    picture.name = toolui::literal_text(large_);
+    picture.decor.picture = t->view;
+    picture.decor.pictureSize = t->size;
+    picture.decor.uv0 = t->uv0;
+    picture.decor.uv1 = t->uv1;
+    picture.decor.nearest = t->nearest;
+    picture.layout.width = std::max(48.0f, t->size.x * fit);
+    picture.layout.height = std::max(48.0f, t->size.y * fit);
+    ui.leaf("picture", picture);
+    toolui::ButtonProps close;
+    close.name = "editor.ai.picture.close"_k;
+    toolui::button(ui, "close", close);
+    ui.close();
+}
+
+void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& conversation, const AiTranscriptHost& host) {
+    ++build_;
+    rootId_ = ui.child_id(key);
+    const float s = ui.scale();
+    const toolui::Theme& theme = ui.theme();
+    const std::uint64_t look = (std::uint64_t(theme.color(ColorRole::Text).to_rgba8()) << 32) ^
+                               theme.color(ColorRole::Sunken).to_rgba8() ^
+                               static_cast<std::uint64_t>(std::lround(s * 1000.0f)) << 16 ^
+                               static_cast<std::uint64_t>(std::lround(theme.font(FontStep::Body) * 100.0f));
+    look_ = look;
+    scale_ = s;
+    line_ = theme.font(FontStep::Body) * s * 1.35f;
+    const float bar = theme.size(toolui::Size::Bar);
+    const Rect was = ui.last_rect(rootId_);
+    const int pad = static_cast<int>(std::lround(theme.space(Space::X12) * s));
+    const int full = was.w > 0.0f ? static_cast<int>(was.w) : static_cast<int>(std::lround(360.0f * s));
+    width_ = std::max(static_cast<int>(std::lround(120.0f * s)),
+                      full - static_cast<int>(std::lround(bar * s)) - 2 * pad);
+    pad_ = pad;
+    view_ = was.h > 0.0f ? static_cast<int>(was.h) : static_cast<int>(std::lround(480.0f * s));
+    perLine_ = std::max(8.0f, float(width_) / (theme.font(FontStep::Body) * s * 0.5f));
+
+    take_changes(ui, conversation);
+    scroll_ = 0;
+    jump_.reset();
+    input(ui, conversation);
+    place(ui, conversation, host);
+
+    NodeDesc root;
+    root.kind = "aiTranscript";
+    root.role = toolui::Role::Group;
+    root.name = "editor.ai.transcript.name"_k;
+    root.layout.direction = toolui::Direction::Row;
+    root.layout.grow = 1.0f;
+    root.layout.minWidth = root.layout.minHeight = 0.0f;
+    root.input.click = root.input.drag = root.input.presses = root.input.focus = root.input.arrows = true;
+    root.input.context = root.input.wheel = true;
+    root.input.wheelAxes = toolui::ScrollAxis::Y;
+    const double total = heights_.before(heights_.size()), most = total - view_;
+    const double offset = follow_ ? std::max(0.0, most) : heights_.before(index_) + delta_;
+    root.input.wheelAtStart = most <= 0.5 || (!follow_ && offset <= 0.5);
+    root.input.wheelAtEnd = follow_;
+    ui.open(key, root);
+
+    NodeDesc body;
+    body.kind = "aiBody";
+    body.layout.scroll = toolui::ScrollAxis::Y;
+    body.layout.ownScroll = true;
+    body.layout.grow = 1.0f;
+    body.layout.minWidth = body.layout.minHeight = 0.0f;
+    body.layout.paddingX = Space::X12;
+    body.input.passThrough = false;
+    ui.open("body", body);
+    if (!conversation.size()) {
+        const std::pair<const char*, toolui::TextKey> hints[] = {
+            {"empty", "editor.ai.transcript.empty"_k}, {"picture", "editor.ai.transcript.emptyPicture"_k}};
+        for (const auto& [at, words] : hints) {
+            toolui::TextLook wrap;
+            wrap.wrap = true;
+            NodeDesc hint;
+            hint.kind = "text";
+            hint.role = toolui::Role::Text;
+            hint.text = words;
+            hint.look = wrap;
+            hint.decor.ink = ColorRole::TextDim;
+            hint.layout.paddingY = Space::X8;
+            ui.leaf(at, hint);
+        }
+    }
+    for (const Shown& one : shown_) declare_block(ui, conversation, host, one);
+    ui.close();
+    ui.set_scroll(rootId_ + "/body", {0.0f, shown_.empty() ? 0.0f : float(-shown_.front().top)});
+
+    NodeDesc track;
+    track.kind = "scrollBar";
+    track.input.click = track.input.drag = track.input.wheel = true;
+    track.input.wheelAxes = toolui::ScrollAxis::Y;
+    track.layout.width = bar;
+    track.layout.shrink = 0.0f;
+    track.layout.scroll = toolui::ScrollAxis::Y;
+    track.layout.ownScroll = true;
+    ui.open("bar", track);
+    if (most > 0.5) {
+        const float height = float(view_) / s;
+        const float least = std::min(height, 3.0f * bar);
+        const float length = std::min(height, std::max(least, float(height * view_ / total)));
+        const float top = float(std::clamp(offset / most, 0.0, 1.0)) * (height - length);
+        NodeDesc room;
+        room.layout.height = room.layout.minHeight = 0.0f;
+        room.layout.grow = top;
+        ui.leaf("above", room);
+        NodeDesc thumb;
+        thumb.kind = "thumb";
+        thumb.decor.skin = toolui::Skin::Thumb;
+        thumb.layout.height = thumb.layout.minHeight = least;
+        thumb.layout.grow = length - least;
+        ui.leaf("thumb", thumb);
+        room.layout.grow = std::max(0.0f, height - length - top);
+        ui.leaf("below", room);
+    }
+    ui.close();
+
+    if (!follow_) {
+        NodeDesc over;
+        toolui::Overlay where;
+        where.side = toolui::Side::Below;
+        where.inside = true;
+        over.overlay = where;
+        over.input.hollow = true;
+        over.layout.direction = toolui::Direction::Row;
+        over.layout.justify = toolui::Justify::Center;
+        over.layout.paddingX = over.layout.paddingY = Space::X8;
+        ui.open("end", over);
+        toolui::ButtonProps go;
+        go.name = unseen_ ? toolui::Text("editor.ai.transcript.endNew"_k, Json{{"count", unseen_}})
+                          : toolui::Text("editor.ai.transcript.end"_k);
+        go.style = toolui::ButtonStyle::Primary;
+        go.tooltip = "editor.ai.transcript.endTip"_k;
+        if (toolui::button(ui, "go", go).clicked) {
+            follow_ = true;
+            ui.invalidate();
+        }
+        ui.close();
+    }
+    declare_menu(ui, conversation, host);
+    declare_large(ui, host);
+    ui.close();
+    // Laid out for the size it had: a build with another one asks for another.
+    ui.expect_size(rootId_, {was.w, was.h});
+
+    // What was not seen for a while is laid out again when it is.
+    if (laid_.size() > shown_.size() + kKept) {
+        const std::uint64_t now = build_;
+        for (auto it = laid_.begin(); it != laid_.end();)
+            it = it->second.used != now ? laid_.erase(it) : std::next(it);
+    }
+}
+
+}  // namespace fa::editor

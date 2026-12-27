@@ -128,6 +128,12 @@ public:
     void set_open(std::size_t i, bool open, const std::vector<ChatItem>& items);
     std::size_t messages() const { return items_.size(); }
     // Grows with every change of any block.
+    // The first block that changed, came or went since the last call; size() when none did. For the one view of it.
+    std::size_t take_changed() {
+        const std::size_t from = std::min(changedFrom_, blocks_.size());
+        changedFrom_ = blocks_.size();
+        return from;
+    }
     std::uint64_t revision() const { return revision_; }
     // Grows when blocks that stay changed their place (a view indexes them by it): not for blocks added or removed at
     // the end.
@@ -170,6 +176,7 @@ private:
     std::size_t askBlocks_ = 0;          // at the end of blocks_
     std::set<std::uint32_t> openItems_;  // the tool calls and reasonings unfolded
     std::uint64_t revision_ = 0, moved_ = 0;
+    std::size_t changedFrom_ = 0;  // see take_changed()
     mutable std::uint64_t parsed_ = 0;
 };
 

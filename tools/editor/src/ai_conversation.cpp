@@ -656,9 +656,11 @@ void AiConversation::put(std::size_t first, std::size_t count, std::vector<AiBlo
         }
         made[i].revision = ++revision_;
         old = std::move(made[i]);
+        changedFrom_ = std::min(changedFrom_, first + i);
     }
     if (made.size() == count) return;
     ++revision_;
+    changedFrom_ = std::min(changedFrom_, first + both);
     if (first + count != blocks_.size()) ++moved_;
     if (made.size() < count) {
         blocks_.erase(blocks_.begin() + std::ptrdiff_t(first + both), blocks_.begin() + std::ptrdiff_t(first + count));
@@ -704,6 +706,7 @@ void AiConversation::sync(const std::vector<ChatItem>& items) {
         openItems_.erase(openItems_.lower_bound(static_cast<std::uint32_t>(items.size())), openItems_.end());
         blocks_.resize(end);
         items_.resize(items.size());
+        changedFrom_ = std::min(changedFrom_, end);
         ++revision_;
     }
     std::vector<AiBlock> made;
@@ -743,6 +746,7 @@ void AiConversation::sync(const std::vector<ChatItem>& items) {
 
 void AiConversation::drop_asks() {
     blocks_.resize(blocks_.size() - askBlocks_);
+    if (askBlocks_) changedFrom_ = std::min(changedFrom_, blocks_.size());
     askBlocks_ = 0;
 }
 
@@ -781,6 +785,7 @@ void AiConversation::clear() {
     asks_.clear();
     openItems_.clear();
     askBlocks_ = 0;
+    changedFrom_ = 0;
     ++revision_;
     ++moved_;
 }
