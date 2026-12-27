@@ -263,7 +263,8 @@ TEST_CASE("log rows: where a message points, and its suggestion") {
     CHECK(at.line == 12);
     CHECK(at.column == 5);
     CHECK(at.entity == "hero");
-    at = log_location("scenes/main.scene.json#/entities/3/components: unknown component (hint: Did you mean 'Sprite'?)");
+    at =
+        log_location("scenes/main.scene.json#/entities/3/components: unknown component (hint: Did you mean 'Sprite'?)");
     CHECK(at.file == "scenes/main.scene.json");
     CHECK(at.pointer == "/entities/3/components");
     CHECK(at.line == 0);
@@ -271,7 +272,8 @@ TEST_CASE("log rows: where a message points, and its suggestion") {
     CHECK(at.file == "caf\xc3\xa9/a.js");
     CHECK(at.line == 7);
     CHECK(log_location("Entity 'door 2': no body").entity == "door 2");
-    for (const char* none : {"", "frame 12:30", "v1.2:3", "ratio 3:2", "http://x.com:80", "a.js", "a.js:x", "#/a", ".js:3"}) {
+    for (const char* none :
+         {"", "frame 12:30", "v1.2:3", "ratio 3:2", "http://x.com:80", "a.js", "a.js:x", "#/a", ".js:3"}) {
         CAPTURE(none);
         CHECK(log_location(none).file.empty());
     }

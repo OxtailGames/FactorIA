@@ -78,6 +78,13 @@ void Editor::at_section_A(AtScript& at) {
         run_console_line("> audio.play('assets/blip.wav', {bus: 'ui', volume: 0.6})");
         run_console_line("> audio.play('assets/missing.wav')");
     });
+    // The view reads the plays ten times a second at most, however fast the frames come.
+    const auto until_plays = [this](size_t more) {
+        atWaitCount_ = 0;
+        atWaitWhat_ = "the Audio view to list the new plays";
+        atWaitUntil_ = [this, more] { return audioLog_.plays.size() >= atAudioBase_ + more; };
+    };
+    step(1, [until_plays] { until_plays(2); });
     step(6, [this] {
         const size_t n = audioLog_.plays.size();
         at_check(n == atAudioBase_ + 2, "the Audio view polled both new plays while the game runs");
@@ -95,6 +102,7 @@ void Editor::at_section_A(AtScript& at) {
         atAudioAfter_ = audioLog_.after;
         run_console_line("> audio.play('assets/blip.wav')");
     });
+    step(1, [until_plays] { until_plays(3); });
     step(6, [this] {
         at_check(audioLog_.plays.size() == atAudioBase_ + 3 && audioLog_.after > atAudioAfter_,
                  "only the new play is added (the poll asks for plays after the last seq)");

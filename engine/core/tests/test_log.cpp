@@ -254,8 +254,7 @@ TEST_CASE("log: clear empties the history and counts; a very long line is cut in
     const std::vector<std::string> kept = messages_of(spans);
     REQUIRE(kept.size() == 1);
     CHECK(kept[0].substr(0, kLogHistoryLine - 1) == std::string(kLogHistoryLine - 1, 'a'));
-    CHECK(kept[0].substr(kLogHistoryLine - 1) ==
-          std::format("... (cut here: the line has {} bytes)", huge.size()));
+    CHECK(kept[0].substr(kLogHistoryLine - 1) == std::format("... (cut here: the line has {} bytes)", huge.size()));
     CHECK(recent_logs().back().message == huge);
 }
 

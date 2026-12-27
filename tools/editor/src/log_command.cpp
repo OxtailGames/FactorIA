@@ -151,7 +151,8 @@ std::vector<LogCompletion> log_completions(std::string_view line, const std::vec
         return out;
     }
 
-    const auto found = std::find_if(commands.begin(), commands.end(), [&](const LogCommand& c) { return c.name == name; });
+    const auto found =
+        std::find_if(commands.begin(), commands.end(), [&](const LogCommand& c) { return c.name == name; });
     if (found == commands.end()) return out;
     const std::size_t open = line.find_first_not_of(" \t", end);
     if (open == std::string_view::npos) {

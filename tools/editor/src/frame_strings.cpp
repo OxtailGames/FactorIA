@@ -368,8 +368,8 @@ Json frame_strings() {
             {"runTip", "Run factoria validate on the whole project, as saved on disk"},
             {"noProject", "No project is open"},
             {"busy", "The check is running"},
-            {"counts",
-             "{errors} error(s), {warnings} warning(s), {notes} note(s), {scenes} scene(s), {scripts} script(s) checked"},
+            {"counts", "{errors} error(s), {warnings} warning(s), {notes} note(s), {scenes} scene(s), {scripts} "
+                       "script(s) checked"},
             {"issues", "Issues"},
             {"nothing", "Nothing to report."},
             {"hint", "Checks every scene, script, material and asset of the project."}}},

@@ -92,10 +92,9 @@ toolui::Text kind_word(int kind) {
 }  // namespace
 
 ConsoleView console_tabs(toolui::Ui& ui, ConsoleView view) {
-    static const toolui::TabItem items[] = {
-        {"log", "editor.log.tab.log"_k, toolui::Icon::Console},
-        {"audio", "editor.log.tab.audio"_k, toolui::Icon::Sound},
-        {"validation", "editor.log.tab.validation"_k, toolui::Icon::Warning}};
+    static const toolui::TabItem items[] = {{"log", "editor.log.tab.log"_k, toolui::Icon::Console},
+                                            {"audio", "editor.log.tab.audio"_k, toolui::Icon::Sound},
+                                            {"validation", "editor.log.tab.validation"_k, toolui::Icon::Warning}};
     toolui::TabsProps tabs;
     tabs.name = "editor.log.tab.name"_k;
     tabs.tabs = items;
@@ -173,15 +172,13 @@ void AudioView::row_content(toolui::Ui& ui, const toolui::RowInfo& row) {
     cell(ui, "frame", literal_text(std::to_string(p.frame)), kFrame, quiet, true);
     stretch_cell(ui, "path", literal_text(p.path), ink);
     if (p.music || p.loop)
-        ui.text("tag",
-                p.music && p.loop ? toolui::Text("editor.audio.musicLoop"_k)
-                : p.music         ? toolui::Text("editor.audio.music"_k)
-                                  : toolui::Text("editor.audio.loop"_k));
+        ui.text("tag", p.music && p.loop ? toolui::Text("editor.audio.musicLoop"_k)
+                       : p.music         ? toolui::Text("editor.audio.music"_k)
+                                         : toolui::Text("editor.audio.loop"_k));
     cell(ui, "bus", literal_text(p.bus), kBus, ink);
     cell(ui, "volume", literal_text(fixed(p.volume, 2)), kVolume, ink, true);
     cell(ui, "source", literal_text(p.source.empty() ? "-" : p.source), kSource, ink);
-    cell(ui, "result",
-         p.ok ? toolui::Text("editor.audio.ok"_k) : toolui::Text("editor.audio.failed"_k), kResult, ink);
+    cell(ui, "result", p.ok ? toolui::Text("editor.audio.ok"_k) : toolui::Text("editor.audio.failed"_k), kResult, ink);
 }
 
 void AudioView::declare(toolui::Ui& ui, AudioLogState& state, const AudioHost& host) {
@@ -237,8 +234,8 @@ void AudioView::declare(toolui::Ui& ui, AudioLogState& state, const AudioHost& h
     refresh(state);
 
     // What the columns hold.
-    ui.row("head", toolui::Layout{.gap = toolui::Space::X4, .paddingX = toolui::Space::X4,
-                                  .align = toolui::Align::Center});
+    ui.row("head",
+           toolui::Layout{.gap = toolui::Space::X4, .paddingX = toolui::Space::X4, .align = toolui::Align::Center});
     icon_cell(ui, std::nullopt, toolui::ColorRole::TextDim);
     constexpr toolui::ColorRole kHead = toolui::ColorRole::TextDim;
     cell(ui, "seq", "editor.audio.column.seq"_k, kSeq, kHead);
@@ -250,8 +247,8 @@ void AudioView::declare(toolui::Ui& ui, AudioLogState& state, const AudioHost& h
     cell(ui, "result", "editor.audio.column.result"_k, kResult, kHead);
     ui.close();
 
-    rows_.tipFormat = ui.strings().resolve(toolui::Text(
-        "editor.audio.tip"_k, Json{{"time", "{time}"}, {"pitch", "{pitch}"}, {"pan", "{pan}"}}));
+    rows_.tipFormat = ui.strings().resolve(
+        toolui::Text("editor.audio.tip"_k, Json{{"time", "{time}"}, {"pitch", "{pitch}"}, {"pan", "{pan}"}}));
     rows_.failedTip = ui.strings().resolve("editor.audio.failedTip"_k);
     toolui::ListProps list;
     list.name = "editor.audio.plays"_k;
@@ -260,8 +257,8 @@ void AudioView::declare(toolui::Ui& ui, AudioLogState& state, const AudioHost& h
     list.multiple = false;
     list.typeToFind = false;
     list.followEnd = selection_.size() == 0;
-    list.placeholder = state.plays.empty() ? toolui::Text("editor.audio.empty"_k)
-                                           : toolui::Text("editor.audio.noMatch"_k);
+    list.placeholder =
+        state.plays.empty() ? toolui::Text("editor.audio.empty"_k) : toolui::Text("editor.audio.noMatch"_k);
     list.content = [this](toolui::Ui& u, const toolui::RowInfo& row) { row_content(u, row); };
     list.layout.grow = 1.0f;
     list.layout.minHeight = 40.0f;
@@ -284,8 +281,7 @@ void AudioView::declare(toolui::Ui& ui, AudioLogState& state, const AudioHost& h
         node(std::string("audio:") + key, bottom + key);
         ui.leaf(key, d);
     };
-    say("count", toolui::Text("editor.audio.count"_k, Json{{"count", state.plays.size()}}),
-        toolui::ColorRole::TextDim);
+    say("count", toolui::Text("editor.audio.count"_k, Json{{"count", state.plays.size()}}), toolui::ColorRole::TextDim);
     if (failed_ > 0)
         say("failures", toolui::Text("editor.audio.failures"_k, Json{{"count", failed_}}), toolui::ColorRole::Danger);
     if (host.live) say("live", "editor.audio.live"_k, toolui::ColorRole::Ok);
@@ -472,8 +468,7 @@ void ValidationView::declare_detail(toolui::Ui& ui, const ValidationHost& host, 
     ui.row("head", toolui::Layout{.gap = toolui::Space::X4, .align = toolui::Align::Center});
     const std::string head = ui.child_id("");
     stretch_cell(ui, "title",
-                 literal_text(issue->file.empty() ? ui.strings().resolve("editor.validation.project"_k)
-                                                  : issue->file),
+                 literal_text(issue->file.empty() ? ui.strings().resolve("editor.validation.project"_k) : issue->file),
                  toolui::ColorRole::Text);
     const auto button = [&](const char* at, const char* key, toolui::Text name, toolui::Text tip,
                             std::optional<toolui::Icon> icon = std::nullopt) {
@@ -520,8 +515,7 @@ void ValidationView::declare_detail(toolui::Ui& ui, const ValidationHost& host, 
     };
     box("validation:message", "message", message_, "editor.log.message"_k, false);
     if (place_.shown)
-        box("validation:code", "code", place_.code, toolui::Text("editor.log.code"_k, Json{{"file", at_.file}}),
-            true);
+        box("validation:code", "code", place_.code, toolui::Text("editor.log.code"_k, Json{{"file", at_.file}}), true);
     ui.close();
     ui.close();
     if (close) {
@@ -563,8 +557,8 @@ void ValidationView::declare(toolui::Ui& ui, const ValidationHost& host) {
                                              : toolui::Text("editor.validation.run"_k);
     run.tooltip = "editor.validation.runTip"_k;
     run.enabled = !host.running && !host.root.empty();
-    run.reason = host.root.empty() ? toolui::Text("editor.validation.noProject"_k)
-                                   : toolui::Text("editor.validation.busy"_k);
+    run.reason =
+        host.root.empty() ? toolui::Text("editor.validation.noProject"_k) : toolui::Text("editor.validation.busy"_k);
     node("validation:run", top + "run");
     if (toolui::button(ui, "run", run).clicked && host.run) {
         host.run();
@@ -574,8 +568,7 @@ void ValidationView::declare(toolui::Ui& ui, const ValidationHost& host) {
 
     if (!error_.empty()) {
         node("validation:error", area + "error");
-        ui.text("error", literal_text(hint_.empty() ? error_ : error_ + "\n" + hint_),
-                toolui::TextLook{.wrap = true});
+        ui.text("error", literal_text(hint_.empty() ? error_ : error_ + "\n" + hint_), toolui::TextLook{.wrap = true});
     }
     if (hasReport_) {
         node("validation:counts", area + "counts");
@@ -596,8 +589,8 @@ void ValidationView::declare(toolui::Ui& ui, const ValidationHost& host) {
     list.selection = &selection_;
     list.multiple = false;
     list.typeToFind = false;
-    list.placeholder = hasReport_ ? toolui::Text("editor.validation.nothing"_k)
-                                  : toolui::Text("editor.validation.hint"_k);
+    list.placeholder =
+        hasReport_ ? toolui::Text("editor.validation.nothing"_k) : toolui::Text("editor.validation.hint"_k);
     list.content = [this](toolui::Ui& u, const toolui::RowInfo& row) { row_content(u, row); };
     list.layout.grow = 1.0f;
     list.layout.minHeight = 40.0f;

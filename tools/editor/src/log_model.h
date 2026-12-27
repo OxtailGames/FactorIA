@@ -62,10 +62,10 @@ public:
     // What read_log_history(seen(), spans) answered: lets go of what the history dropped and keeps the new lines, which
     // work() then filters. A clear empties everything.
     void take(const LogHistory& history, std::vector<LogSpan> spans);
-    std::uint64_t seen() const { return last_; }        // the newest line taken
-    std::uint64_t oldest() const;                        // the oldest line held (0: none)
-    std::size_t kept() const;                            // lines held
-    std::size_t errors() const { return errors_; }       // errors logged, as the history counted them
+    std::uint64_t seen() const { return last_; }    // the newest line taken
+    std::uint64_t oldest() const;                   // the oldest line held (0: none)
+    std::size_t kept() const;                       // lines held
+    std::size_t errors() const { return errors_; }  // errors logged, as the history counted them
 
     void set_query(const LogQuery& query);  // another question: the rows are made again
     const LogQuery& query() const { return query_; }
@@ -120,7 +120,7 @@ private:
     std::size_t errors_ = 0;
     std::deque<LogRow> rows_;
     std::unordered_multimap<std::size_t, std::uint64_t> groups_;  // LogJoin::All: a hash of a line -> its row's anchor
-    std::uint64_t next_ = 1;   // the oldest of the newer lines that wait
+    std::uint64_t next_ = 1;                                      // the oldest of the newer lines that wait
     std::uint64_t older_ = 0;  // the newest of the older lines that wait (below oldest(): none)
     std::uint64_t live_ = 0;   // newer ones than this came after the question
     std::uint64_t appended_ = 0;

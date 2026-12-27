@@ -201,9 +201,7 @@ int json_pointer_line(std::string_view text, std::string_view pointer) {
 
 std::uint64_t LogRows::oldest() const { return segments_.empty() ? 0 : segments_.front().first; }
 
-std::size_t LogRows::kept() const {
-    return segments_.empty() ? 0 : std::size_t(last_ - segments_.front().first + 1);
-}
+std::size_t LogRows::kept() const { return segments_.empty() ? 0 : std::size_t(last_ - segments_.front().first + 1); }
 
 const LogEntry* LogRows::line(std::uint64_t seq) const {
     if (segments_.empty() || seq < segments_.front().first || seq > last_) return nullptr;
@@ -401,7 +399,8 @@ bool LogRows::work(double seconds, std::size_t maxLines) {
         else
             add_older(older_--);
         if (done >= maxLines) break;
-        if (done % 128 == 0 && std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() >= seconds)
+        if (done % 128 == 0 &&
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() >= seconds)
             break;
     }
     return settled();

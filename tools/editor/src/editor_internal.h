@@ -2269,8 +2269,7 @@ public:
 
     // panel visibility
     bool showViewport_ = true;
-    bool showConsole_ = false, showAi_ = false, showFeedback_ = false, showProfiler_ = false,
-         showProject_ = false;
+    bool showConsole_ = false, showAi_ = false, showFeedback_ = false, showProfiler_ = false, showProject_ = false;
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;

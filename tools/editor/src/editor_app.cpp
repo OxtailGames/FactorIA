@@ -141,7 +141,6 @@ std::string editor_window_title(std::string_view version, std::string_view proje
     return title;
 }
 
-
 // ------------------------------------------------------------------------------------------
 // MainThreadQueue
 CommandResult MainThreadQueue::call(const std::string& name, const Json& args, const std::atomic<bool>* cancel,
@@ -1737,7 +1736,8 @@ void Editor::note_motion() {
             if (sprite_fx_moves(fx, windy)) keep_previewing();
         });
     }
-    if (audio_view_shown() && !engine_->audio().active_voices().empty()) keep_previewing();  // a sound plays in the editor
+    if (audio_view_shown() && !engine_->audio().active_voices().empty())
+        keep_previewing();  // a sound plays in the editor
 }
 
 SceneKey Editor::scene_key() const {

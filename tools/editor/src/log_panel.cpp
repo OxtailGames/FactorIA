@@ -19,11 +19,11 @@ using toolui::UiKey;
 
 namespace {
 
-constexpr double kWorkPerBuild = 0.0015;        // of new lines filtered and of a new filter, seconds
-constexpr double kPlayingEvery = 0.1;           // how often a game that plays is looked at, seconds
-constexpr std::size_t kTyped = 200;             // lines of the command line kept
-constexpr std::size_t kCopyBytes = 8u << 20;    // of a copy of the selection
-constexpr std::size_t kAskBytes = 4000;         // of a message handed to the AI
+constexpr double kWorkPerBuild = 0.0015;      // of new lines filtered and of a new filter, seconds
+constexpr double kPlayingEvery = 0.1;         // how often a game that plays is looked at, seconds
+constexpr std::size_t kTyped = 200;           // lines of the command line kept
+constexpr std::size_t kCopyBytes = 8u << 20;  // of a copy of the selection
+constexpr std::size_t kAskBytes = 4000;       // of a message handed to the AI
 
 // The first `bytes` of `text` at most, cut between two characters.
 std::string clipped(const std::string& text, std::size_t bytes) {
@@ -97,8 +97,7 @@ void LogPanel::copy(toolui::Ui& ui) const {
     if (selection_.size() == 0) return;
     std::size_t left = 0;
     std::string out = rows_.text_of(selection_.keys, kCopyBytes, &left);
-    if (left > 0)
-        out += "\n" + ui.strings().resolve(toolui::Text("editor.log.leftOut"_k, Json{{"count", left}}));
+    if (left > 0) out += "\n" + ui.strings().resolve(toolui::Text("editor.log.leftOut"_k, Json{{"count", left}}));
     ui.clipboard().set(out);
 }
 
@@ -116,7 +115,7 @@ void LogPanel::ask_ai(const std::function<void(const std::string&)>& askAi) cons
     if (!i || !askAi) return;
     const LogEntry& line = rows_.shown(*i);
     askAi("Fix this " + std::string(line.level == LogLevel::Warn ? "warning" : "error") + " (" + line.category +
-               "):\n" + clipped(line.message, kAskBytes));
+          "):\n" + clipped(line.message, kAskBytes));
 }
 
 void LogPanel::take(toolui::Ui& ui, const LogHost& host) {
@@ -125,7 +124,8 @@ void LogPanel::take(toolui::Ui& ui, const LogHost& host) {
         ui.wake_in(kPlayingEvery - (now - takenAt_));
     } else {
         std::vector<LogSpan> spans;
-        const LogHistory read = host.history ? host.history(rows_.seen(), spans) : read_log_history(rows_.seen(), spans);
+        const LogHistory read =
+            host.history ? host.history(rows_.seen(), spans) : read_log_history(rows_.seen(), spans);
         rows_.take(read, std::move(spans));
         takenAt_ = now;
     }
@@ -155,12 +155,13 @@ void LogPanel::forget_project() {
 }
 
 void LogPanel::declare_toolbar(toolui::Ui& ui, const LogHost& host) {
-    static const std::vector<toolui::DropOption> levels = {
-        {"4", "editor.log.level.error"_k}, {"3", "editor.log.level.warning"_k}, {"2", "editor.log.level.info"_k},
-        {"1", "editor.log.level.debug"_k}, {"0", "editor.log.level.trace"_k}};
-    static const std::vector<toolui::DropOption> joins = {{"row", "editor.log.join.row"_k},
-                                                          {"all", "editor.log.join.all"_k},
-                                                          {"off", "editor.log.join.off"_k}};
+    static const std::vector<toolui::DropOption> levels = {{"4", "editor.log.level.error"_k},
+                                                           {"3", "editor.log.level.warning"_k},
+                                                           {"2", "editor.log.level.info"_k},
+                                                           {"1", "editor.log.level.debug"_k},
+                                                           {"0", "editor.log.level.trace"_k}};
+    static const std::vector<toolui::DropOption> joins = {
+        {"row", "editor.log.join.row"_k}, {"all", "editor.log.join.all"_k}, {"off", "editor.log.join.off"_k}};
     // The categories seen, and the one asked for though the log no longer has it.
     std::vector<std::string_view> names(rows_.categories().begin(), rows_.categories().end());
     if (!query_.category.empty() && !rows_.categories().count(query_.category)) names.push_back(query_.category);
@@ -300,8 +301,8 @@ void LogPanel::row_content(toolui::Ui& ui, const toolui::RowInfo& row) {
 
 void LogPanel::declare_list(toolui::Ui& ui, const LogHost& host) {
     // The row fills these in itself (LogRows::when), so each stands for itself here.
-    rows_.tipFormat = ui.strings().resolve(toolui::Text(
-        "editor.log.tip"_k, Json{{"date", "{date}"}, {"frame", "{frame}"}, {"seconds", "{seconds}"}}));
+    rows_.tipFormat = ui.strings().resolve(
+        toolui::Text("editor.log.tip"_k, Json{{"date", "{date}"}, {"frame", "{frame}"}, {"seconds", "{seconds}"}}));
     listId_ = ui.child_id("lines");
     node("log:list", listId_);
     toolui::ListProps list;
@@ -351,8 +352,8 @@ void LogPanel::declare_list(toolui::Ui& ui, const LogHost& host) {
             menu_.back().shortcut = "Mod+C";
             const std::optional<std::size_t> i = rows_.index_of(*r.context);
             if (i && host.askAi && rows_.shown(*i).level >= LogLevel::Warn)
-                menu_.push_back(menu_item("log:fix", say("editor.log.fix"_k),
-                                          [this, askAi = host.askAi] { ask_ai(askAi); }));
+                menu_.push_back(
+                    menu_item("log:fix", say("editor.log.fix"_k), [this, askAi = host.askAi] { ask_ai(askAi); }));
             if (const std::string entity = detail_.at.entity;
                 !entity.empty() && host.hasEntity && host.selectEntity && host.hasEntity(entity))
                 menu_.push_back(menu_item("log:entity", say("editor.log.selectEntity"_k),
@@ -412,8 +413,8 @@ void LogPanel::declare_detail(toolui::Ui& ui, const LogHost& host, float height)
     toolui::NodeDesc title;
     title.kind = "text";
     title.role = toolui::Role::Text;
-    title.text = literal_text(ui.strings().resolve(level_word(line.level)) + " - " + line.category + " - " +
-                              clock_of(line));
+    title.text =
+        literal_text(ui.strings().resolve(level_word(line.level)) + " - " + line.category + " - " + clock_of(line));
     title.tooltip = literal_text(LogRows::when(line, rows_.tipFormat));
     title.input.hover = true;
     title.look.bold = true;
@@ -603,8 +604,8 @@ void LogPanel::declare_command(toolui::Ui& ui, const LogHost& host, const std::s
         field.placeholder = toolui::Text("editor.log.commandHint"_k, Json{{"json", "{json}"}});
         field.tooltip = "editor.log.commandTip"_k;
         field.reportsEdits = false;
-        field.takesTab = std::any_of(offers_.begin(), offers_.end(),
-                                     [](const LogCompletion& offer) { return !offer.line.empty(); });
+        field.takesTab =
+            std::any_of(offers_.begin(), offers_.end(), [](const LogCompletion& offer) { return !offer.line.empty(); });
         field.reset = reset_;
         field.layout.grow = 1.0f;
         field.layout.minWidth = 80.0f;
@@ -623,9 +624,8 @@ void LogPanel::declare_command(toolui::Ui& ui, const LogHost& host, const std::s
     toolui::NodeDesc counts;
     counts.kind = "text";
     counts.role = toolui::Role::Text;
-    counts.text = toolui::Text(
-        "editor.log.counts"_k,
-        Json{{"lines", rows_.kept()}, {"shown", rows_.count()}, {"errors", rows_.errors()}});
+    counts.text = toolui::Text("editor.log.counts"_k,
+                               Json{{"lines", rows_.kept()}, {"shown", rows_.count()}, {"errors", rows_.errors()}});
     counts.look.tabular = true;
     counts.decor.ink = toolui::ColorRole::TextDim;
     counts.layout.minWidth = 0.0f;

@@ -143,7 +143,7 @@ Uploading a build to a store has no flags of its own: the commands `publish.stea
 uploader (`factoria call publish.itch '{"dryRun":true}'`); see [Uploading to stores](exporting/EXPORTING_STORES.md#uploading-to-stores).
 
 ### `factoria editor [project]`
-Opens the visual editor (only in builds with the editor). It is AI-first: the viewport, the AI Assistant chat, the Console and Panels > Audio
+Opens the visual editor (only in builds with the editor). It is AI-first: the viewport, the AI Assistant chat and the Console
 are described in `docs/EDITOR.md`. There is no hand-editing UI; the AI Assistant and the Console run engine commands (`scene.spawn`,
 `scene.set_component`, `scene.import_ascii`, `audio.log`...), so everything the editor does can also be done with `factoria call`.
 

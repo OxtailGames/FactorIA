@@ -59,8 +59,7 @@ void add_to_history(History& h, const LogEntry& entry, Dropped& dropped) {
     // A block is a sixty-fourth of the lines and a sixteenth of the bytes at most, so small limits are kept closely.
     if (h.blocks.empty() || h.blocks.back()->count == h.blocks.back()->capacity ||
         h.blocks.back()->bytes > h.limits.bytes / 16)
-        h.blocks.push_back(
-            std::make_shared<LogBlock>(std::clamp<std::size_t>(h.limits.lines / 64, 1, kHistoryBlock)));
+        h.blocks.push_back(std::make_shared<LogBlock>(std::clamp<std::size_t>(h.limits.lines / 64, 1, kHistoryBlock)));
     LogBlock& block = *h.blocks.back();
     LogEntry& line = block.lines[block.count];
     if (entry.message.size() <= kLogHistoryLine) {
@@ -74,8 +73,8 @@ void add_to_history(History& h, const LogEntry& entry, Dropped& dropped) {
         line.wallMs = entry.wallMs;
         line.level = entry.level;
         line.category = entry.category;
-        line.message = entry.message.substr(0, cut) +
-                       std::format("... (cut here: the line has {} bytes)", entry.message.size());
+        line.message =
+            entry.message.substr(0, cut) + std::format("... (cut here: the line has {} bytes)", entry.message.size());
     }
     const std::size_t bytes = sizeof(LogEntry) + line.category.size() + line.message.size();
     ++block.count;
