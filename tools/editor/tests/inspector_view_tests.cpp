@@ -62,6 +62,7 @@ struct View {
     InspectorViewState view;
     std::vector<std::string> ids;
     double now = 0.0;
+    int width = 360;
 
     View() {
         REQUIRE(strings.add("en", frame_strings(), "frame_strings.cpp"));
@@ -79,17 +80,17 @@ struct View {
     void build() {
         host.names.clear();
         model.sync(world, ids, world.scene_generation());
-        ui.begin({360, 2400, 1.0f}, theme);
+        ui.begin({width, 2400, 1.0f}, theme);
         declare_inspector(ui, model, world, drawers, host, view, {});
         ui.end();
     }
     void settle() {
         build();
-        for (int i = 0; i < 100 && ui.next_frame(now += 1.0, {360, 2400, 1.0f}).build; ++i) build();
+        for (int i = 0; i < 100 && ui.next_frame(now += 1.0, {width, 2400, 1.0f}).build; ++i) build();
     }
     bool still() {
         model.sync(world, ids, world.scene_generation());
-        return !ui.next_frame(now += 1.0, {360, 2400, 1.0f}).build;
+        return !ui.next_frame(now += 1.0, {width, 2400, 1.0f}).build;
     }
     bool has(const std::string& name) const { return host.names.count(name) == 1; }
     void press(const std::string& name) {
@@ -183,4 +184,24 @@ TEST_CASE("inspector view: what is declared does not grow with the number of sel
     CHECK(p.has("insp:label:Shape2D.thickness"));
     CHECK(p.nodes() == two);
     CHECK(p.still());
+}
+
+TEST_CASE("inspector view: vectors and a material's params fit a narrow panel") {
+    View v;
+    v.width = 290;  // the inspector of a 1280 wide window
+    v.make("a", {"Transform", "MeshRenderer"});
+    v.ids = {"a"};
+    v.settle();
+    for (const char* name : {"insp:Transform.position", "insp:Transform.scale", "insp:MeshRenderer.uvScale"}) {
+        INFO(name);
+        REQUIRE(v.has(name));
+        const toolui::Node* node = v.ui.find(v.host.names[name]);
+        REQUIRE(node);
+        for (const char* part : {"/x", "/y", "/z"}) {
+            const toolui::Node* box = v.ui.find(v.host.names[name] + part);
+            if (!box) continue;
+            CHECK(box->rect.x + box->rect.w <= 290.0f);
+            CHECK(box->rect.w >= 24.0f);
+        }
+    }
 }

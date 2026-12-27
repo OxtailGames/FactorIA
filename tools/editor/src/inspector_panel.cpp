@@ -82,7 +82,11 @@ struct InspectorPanel final : InspectorViewHost {
     bool overridesOn = false;
 
     // What the last build declared, for the autotest and the agents.
-    std::vector<std::pair<std::string, std::string>> names;  // (name, node)
+    struct Named {
+        std::string name, node;
+        bool enabled = true;  // false: shown to be read, whatever its node takes (the entity's id)
+    };
+    std::vector<Named> names;
     std::vector<toolui::menus::Item> menus;
 
     // The edit that is going on: from the first change of a value to the widget saying it is over.
@@ -131,6 +135,8 @@ struct InspectorPanel final : InspectorViewHost {
 
     void sync() {
         World& w = ed.world();
+        // One gesture is one undo step however long the pointer rests in the middle of it.
+        if (!gesture.key.empty() && ed.lastEditKey_ == gesture.key) ed.lastEditTime_ = ed.time_;
         const Selection& selection = ed.selection_peek();
         if (idsAt != selection.revision()) {
             idsAt = selection.revision();
@@ -261,8 +267,12 @@ struct InspectorPanel final : InspectorViewHost {
         return entry.info;
     }
 
-    void named(const std::string& name, std::string_view node, bool /*enabled*/) override {
-        if (recording()) names.emplace_back(name, std::string(node));
+    void named(const std::string& name, std::string_view node, bool enabled) override {
+        if (!recording()) return;
+        names.push_back({name, std::string(node), enabled});
+        // The note under a Transform that a bone places has a name of its own.
+        if (name == "insp:note:Transform" && primary() && std::as_const(ed.world()).bone_frame(primary()))
+            names.push_back({"insp:onbone", std::string(node), enabled});
     }
     void menu_declared(const std::vector<toolui::menus::Item>& items) override {
         if (ed.at_recording()) menus.insert(menus.end(), items.begin(), items.end());
@@ -924,8 +934,8 @@ void Editor::track_inspector() {
     if (!inspScrollTo_.empty()) {  // the autotest asks for a row low in a long list
         const bool field = inspScrollTo_.find('.') != std::string::npos;
         const std::string wanted = (field ? "insp:label:" : "insp:hdr:") + inspScrollTo_;
-        for (const auto& [name, node] : p.names)
-            if (name == wanted && ui.scroll_into_view(node)) {
+        for (const auto& [name, node, enabled] : p.names)
+            if (name == wanted && ui.scroll_into_view(field ? node.substr(0, node.rfind('/')) : node)) {  // the row
                 inspScrollTo_.clear();
                 ui.invalidate();
                 break;
@@ -943,8 +953,11 @@ void Editor::track_inspector() {
                     at_track_node(name, std::string(node->id));
         }
     if (!shell_->shown("inspector")) return;
-    for (const auto& [name, node] : p.names)
-        if (ui.find(node)) at_track_node(name, node);
+    for (const auto& [name, node, enabled] : p.names)
+        if (ui.find(node)) {
+            at_track_node(name, node);
+            if (!enabled) atWidgetEnabled_[name] = false;
+        }
     at_track_menu(p.menus);
 }
 

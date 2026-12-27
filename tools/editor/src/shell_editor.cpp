@@ -468,6 +468,11 @@ void Editor::at_track_node(const std::string& name, const std::string& nodeId) {
     atWidgetEnabled_[name] = node->enabled;
     atWidgetShown_[name] = node->shown && x >= node->clip.x && y >= node->clip.y && x < node->clip.x + node->clip.w &&
                            y < node->clip.y + node->clip.h;
+    // The script waits for it (at_widget), or an agent asked: scroll what is around it until it can be seen.
+    if (!atWidgetShown_[name] && (name == atScrollTo_ || agent_wants_scroll(name))) {
+        toolui::NodeIndex clipped = toolui::kNoNode;
+        if (shell_->ui().scroll_into_view(nodeId, &clipped) && clipped == toolui::kNoNode) shell_->ui().invalidate();
+    }
 }
 
 // ---- Events ----------------------------------------------------------------------------------------------------------

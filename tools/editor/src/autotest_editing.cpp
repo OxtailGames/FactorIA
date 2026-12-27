@@ -432,7 +432,7 @@ void Editor::at_section_L(AtScript& at) {
         step(2, [this, he] { he->undo = undo_depth(); });
         click("insp:Transform.position.0");
         step(4, [this] {
-            at_check(ImGui::GetIO().WantTextInput, "clicking a number in the Inspector opens it for typing");
+            at_check(shell_->ui().text_input().wanted, "clicking a number in the Inspector opens it for typing");
         });
         type_text("300");
         press_enter();
@@ -562,6 +562,8 @@ void Editor::at_section_L(AtScript& at) {
 
         // 4. Add and remove a component.
         click("insp:add");
+        step(2, [] {});
+        type_text("Sprite");  // a search box: a long list shows what is in sight
         step(3, [this] {
             at_check(at_visible("insp:add:Sprite"), "the Add Component list offers the components the entity lacks");
         });
@@ -2141,7 +2143,7 @@ void Editor::at_section_M4(AtScript& at) {
         snap("editor_multi_inspector.png");
         click("insp:Transform.position.0");
         step(3,
-             [this] { at_check(ImGui::GetIO().WantTextInput, "a number of a field that differs opens for typing"); });
+             [this] { at_check(shell_->ui().text_input().wanted, "a number of a field that differs opens for typing"); });
         step(3, [this] {
             for (char c : std::string("100")) inject_char(unsigned(static_cast<unsigned char>(c)));
         });
@@ -2203,6 +2205,10 @@ void Editor::at_section_M4(AtScript& at) {
         // 5. Add Component with several selected: added to each entity that lacks it, one undo step.
         step(2, [this, m] { m->undo = undo_depth(); });
         click("insp:add");
+        step(2, [] {});
+        step(3, [this] {  // a search box: a long list shows what is in sight
+            for (const char c : std::string("Sprite")) inject_char(unsigned(static_cast<unsigned char>(c)));
+        });
         step(3, [this] {
             at_check(at_visible("insp:add:Sprite"), "Add Component lists what some of the selected entities lack");
         });

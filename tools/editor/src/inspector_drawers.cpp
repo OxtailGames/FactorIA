@@ -84,6 +84,7 @@ InspectorChange draw_number(InspectorField& f) {
         p.max = std::numeric_limits<std::int32_t>::max();
     }
     p.step = drag_speed_for(f.field, v);
+    p.limitsTyped = false;  // a typed number beyond range() is refused by the command, which says why
     p.decimals = whole ? 0 : -1;
     if (f.field.doc.find("degrees") != std::string::npos) p.unit = "\xC2\xB0";
     p.tooltip = literal_text(f.tip);
@@ -112,6 +113,7 @@ InspectorChange draw_vector(InspectorField& f) {
         p.min = f.field.minValue;
         p.max = f.field.maxValue;
     }
+    p.limitsTyped = false;  // as draw_number
     p.step = drag_speed_for(f.field, std::max({std::fabs(p.values[0]), std::fabs(p.values[1]),
                                                n > 2 ? std::fabs(p.values[2]) : 0.0}));
     p.tooltip = literal_text(f.tip);

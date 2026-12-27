@@ -180,7 +180,7 @@ struct Pass {
         props.name = literal_text(info.name);
         props.changed = row.overridden;
         props.tooltip = literal_text(tip);
-        toolui::form_row(ui, info.name, props, [&] {
+        const auto control = [&] {
             InspectorField f{ui,
                              host,
                              row.path,
@@ -212,7 +212,19 @@ struct Pass {
             }
             if ((change.value || change.done) && row.readOnly.empty()) host.edit(type, info.name, change);
             if (change.done && view.editPath == row.path) view.editPath.clear();
-        });
+        };
+        if (material_field_of_params(info.name).empty()) {
+            toolui::form_row(ui, info.name, props, control);
+        } else {
+            // The params of a material are rows of their own: they take the whole width, under their field's name.
+            ui.column(info.name, grow());
+            toolui::LabelProps name;
+            name.text = props.name;
+            name.tooltip = props.tooltip;
+            toolui::label(ui, "name", name);
+            control();
+            ui.close();
+        }
         if (row.overridden) {
             toolui::ContextMenuProps menu;
             menu.target = rowId + "/name";
