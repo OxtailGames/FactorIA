@@ -976,6 +976,7 @@ struct Renderer::Impl {
     bool rtWarnedMany = false;
     static constexpr std::uint32_t kRtManyCandidates = 16, kRtManyHistoryCap = 128, kRtManyNeighbours = 5;
     static constexpr std::uint32_t kRtManyDiffuseSignalId = 8, kRtManySpecularSignalId = 9;
+    static constexpr float kRtManyAntiLag = 1.0f;  // DenoiseSettings::antiLag of those two
     bool rt_many_ready();
     bool rt_many_takes(const MeshItem& mi, const SubMesh& part, bool sssOn, bool linear) const;
     void rt_many_skip_maps(DrawContext& ctx);

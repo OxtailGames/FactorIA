@@ -5,7 +5,9 @@
 #include "test_util.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -177,4 +179,201 @@ TEST_CASE("rt many picture: the mean over frames agrees with the path tracer's d
         CHECK(got == doctest::Approx(ref).epsilon(0.04));
         CHECK(difference(many, reference) < 0.04f);
     }
+}
+
+namespace {
+
+// The largest difference of a block.
+float worst(const Blocks& a, const Blocks& b) {
+    float w = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) w = std::max(w, std::fabs(a[i] - b[i]));
+    return w;
+}
+
+Blocks single(Gfx& g, World& w) {
+    Blocks b;
+    add_blocks(one_frame(g, w), b, 1.0f);
+    return b;
+}
+
+void add_camera(World& w, const char* name, float x, Rect viewport) {
+    Entity cam = make(w, name, {x, 7, 8});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 55;
+    c.viewport = viewport;
+    w.get<Transform>(cam)->rotation = {-42, 0, 0};
+}
+
+}  // namespace
+
+TEST_CASE("rt many picture: a light switched off is gone within a few frames") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Settings restore{g};
+    if (!runs_many(g)) return;
+    g.renderer.set_ray_tracing(many_settings());
+    // What is left of the light after 8 and after 32 frames, as a share of what it gave the block it lit most.
+    for (const auto& [lights, at8, at32] : {std::array<float, 3>{2.0f, 0.2f, 0.1f}, std::array<float, 3>{9.0f, 0.3f, 0.15f},
+                                            std::array<float, 3>{100.0f, 0.45f, 0.25f}}) {
+        ManyScene s;
+        s.lights = int(lights);
+        CAPTURE(s.lights);
+        ManyScene off = s;
+        off.firstOn = false;
+        World w, without;
+        fill_world(w, s);
+        fill_world(without, off);
+        const Blocks steady = average(g, without, 96, 32);
+        const Blocks before = average(g, w, 96, 32);
+        w.each<Light>([&](Entity e, Light& l) {
+            if (e == w.find("light0")) l.intensity = 0.0f;
+        });
+        const float had = worst(before, steady);
+        CHECK(had > 0.05f);
+        for (int k = 1; k <= 32; ++k) {
+            const Blocks now = single(g, w);
+            if (k == 8 || k == 32) {
+                const float left = worst(now, steady) / had;
+                MESSAGE(s.lights << " lights, " << k << " frames after one went off: " << left << " of it is left");
+                CHECK(left < (k == 8 ? at8 : at32));
+            }
+        }
+    }
+}
+
+TEST_CASE("rt many picture: a moved box leaves no trail, and a still scene does not boil") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Settings restore{g};
+    if (!runs_many(g)) return;
+    g.renderer.set_ray_tracing(many_settings());
+    for (const int lights : {1, 10}) {
+        CAPTURE(lights);
+        ManyScene s;
+        s.lights = lights;
+        ManyScene at = s;
+        at.boxX = 3.0f;
+        ManyScene from = s;
+        from.boxX = -3.0f;
+        World w, end;
+        fill_world(w, from);
+        fill_world(end, at);
+        const Blocks steady = average(g, end, 96, 32);
+        const Blocks start = average(g, w, 96, 32);
+        for (int k = 1; k <= 24; ++k) {
+            w.get<Transform>(w.find("box"))->position.x = -3.0f + 0.25f * float(k);
+            one_frame(g, w);
+        }
+        for (int k = 1; k <= 8; ++k) {
+            const Blocks now = single(g, w);
+            if (k != 4 && k != 8) continue;
+            const float left = worst(now, steady) / worst(start, steady);
+            MESSAGE(lights << " lights, " << k << " frames after the box stopped: " << left << " of the change is left");
+            CHECK(left < 0.15f);
+        }
+    }
+    for (const int lights : {1, 10, 500}) {
+        CAPTURE(lights);
+        ManyScene s;
+        s.lights = lights;
+        World w;
+        fill_world(w, s);
+        for (int i = 0; i < 96; ++i) one_frame(g, w);
+        std::vector<float> sum, squares;
+        for (int f = 0; f < 32; ++f) {
+            const Image img = one_frame(g, w);
+            sum.resize(std::size_t(img.width * img.height), 0.0f);
+            squares.resize(sum.size(), 0.0f);
+            for (int y = 0; y < img.height; ++y)
+                for (int x = 0; x < img.width; ++x) {
+                    const float v = img.pixel(x, y).g;
+                    sum[std::size_t(y * img.width + x)] += v;
+                    squares[std::size_t(y * img.width + x)] += v * v;
+                }
+        }
+        std::vector<float> spread(sum.size());
+        double total = 0;
+        for (std::size_t i = 0; i < sum.size(); ++i) {
+            const float m = sum[i] / 32.0f;
+            spread[i] = std::sqrt(std::max(0.0f, squares[i] / 32.0f - m * m));
+            total += spread[i];
+        }
+        std::sort(spread.begin(), spread.end());
+        const double mean = total / double(spread.size());
+        const float high = spread[spread.size() * 99 / 100];
+        MESSAGE(lights << " lights: standard deviation of a pixel over 32 frames: mean " << mean << ", 99% " << high
+                       << " (display values 0..1)");
+        CHECK(mean < 0.006);
+        CHECK(high < 0.04f);
+    }
+}
+
+TEST_CASE("rt many picture: two runs give the same pictures, and neither a camera cut nor a second view mixes histories") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Settings restore{g};
+    if (!runs_many(g)) return;
+    g.renderer.set_ray_tracing(render::RayTracingSettings{});
+    ManyScene s;
+    s.lights = 10;
+    World w;
+    fill_world(w, s);
+    // Two renderers that draw the same frames from their first one.
+    std::vector<std::uint8_t> first;
+    for (int run = 0; run < 2; ++run) {
+        Renderer r;
+        RendererDesc d;
+        d.designWidth = 320;
+        d.designHeight = 180;
+        d.sampleCount = 1;
+        d.headless = true;
+        d.adoptContext = true;
+        std::string err;
+        REQUIRE_MESSAGE(r.init(d, g.gpu.environment(), &err), err);
+        r.set_ray_tracing(many_settings());
+        Image img;
+        for (int i = 0; i < 12; ++i) {
+            r.update(w);
+            r.begin_frame();
+            r.render_world(w, 0.0f);
+            r.end_frame();
+            g.gpu.end_frame();
+        }
+        REQUIRE_MESSAGE(r.capture(img, &err), err);
+        CHECK(r.ray_tracing_many_status().active);
+        if (run == 0)
+            first = img.rgba;
+        else
+            CHECK(img.rgba == first);
+        r.shutdown();
+    }
+    g.renderer.set_ray_tracing(many_settings());
+    // A cut: the first frame from the new place already shows it, within the noise of a first frame.
+    ManyScene moved = s;
+    moved.cameraX = 5.0f;
+    World there;
+    fill_world(there, moved);
+    const Blocks steady = average(g, there, 96, 32);
+    const Blocks here = average(g, w, 96, 32);
+    w.get<Transform>(w.find("cam"))->position.x = 5.0f;
+    const Blocks cut = single(g, w);
+    MESSAGE("first frame after a cut: difference " << difference(cut, steady) << " (from the old view "
+                                                   << difference(here, steady) << ")");
+    CHECK(difference(cut, steady) < 0.06f);
+    // Two cameras side by side: each half is its own camera's picture, against the lights' raster loop with shadow maps.
+    World two;
+    fill_world(two, ManyScene{});
+    two.destroy(two.find("cam"));
+    two.flush();
+    add_camera(two, "left", -4.0f, Rect{0.0f, 0.0f, 0.5f, 1.0f});
+    add_camera(two, "right", 4.0f, Rect{0.5f, 0.0f, 0.5f, 1.0f});
+    render::RayTracingSettings raster = many_settings();
+    raster.localShadows = render::RtLocalShadows::Traced;
+    g.renderer.set_ray_tracing(raster);
+    const Blocks reference = average(g, two, 8, 1);
+    g.renderer.set_ray_tracing(many_settings());
+    const Blocks both = average(g, two, 64, 32);
+    MESSAGE("two cameras: block difference " << difference(both, reference));
+    CHECK(difference(both, reference) < 0.04f);
 }

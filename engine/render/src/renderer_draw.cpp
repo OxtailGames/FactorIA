@@ -4249,6 +4249,7 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
         sig.id = k == 0 ? kRtManyDiffuseSignalId : kRtManySpecularSignalId;
         sig.name = k == 0 ? "many-diffuse" : "many-specular";
         sig.enabled = denoise;  // false: the signal's history is freed
+        sig.settings.antiLag = kRtManyAntiLag;
         din.noisy.res = raw[k];
         din.noisy.view = images[k]->texture;
         const DenoiseOutput den =
