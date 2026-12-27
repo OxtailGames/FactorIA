@@ -138,7 +138,6 @@ private:
         DVec3 lo, hi;         // absolute box
         Vec3 albedo, emissive;
         Vec3 bmin, bmax;
-        Vec3 boundsLo, boundsHi;  // the box in the local coordinates, as `model`
         Mat4 model, inverse;  // local coordinates of the frame that last added it
         const sdf::MeshSdf* field = nullptr;
         std::uint32_t fieldOffset = kNoField;
@@ -196,7 +195,7 @@ private:
     std::vector<int> rewritten_, headers_, fresh_;
     std::vector<CacheEntry> lightList_;
     std::vector<int> candidates_;  // scratch of compose_page
-    std::vector<std::pair<std::uint64_t, int>> order_lit_;  // scratch of light_pages: (turn, slot)
+    std::vector<std::pair<std::uint64_t, int>> litOrder_;  // scratch of light_pages: (turn, slot)
     std::uint64_t litClock_ = 0;
     bool tableChanged_ = false, instancesChanged_ = false, lightsChanged_ = false;
     bool sceneChanged_ = false;

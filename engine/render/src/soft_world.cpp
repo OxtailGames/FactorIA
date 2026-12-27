@@ -185,12 +185,10 @@ void ClipWorld::write_instance(std::size_t index) {
     w[12] = r.field ? r.fieldOffset : kNoField;
     w[13] = float_bits(r.minScale);
     const Vec3 centre = (r.bmin + r.bmax) * 0.5f, half = (r.bmax - r.bmin) * 0.5f;
-    // A box is traced as it is (centre, half size, the scale of its axes). A field needs none of that: its words hold the
-    // box of the mesh in the world, which lets the march pass over it from afar.
-    const Vec3 a = r.field ? r.boundsLo : centre, b = r.field ? r.boundsHi : half;
-    const float tail[15] = {a.x,        a.y,          a.z,          b.x,          b.y,
-                            b.z,        r.axisScale.x, r.axisScale.y, r.axisScale.z, r.albedo.x,
-                            r.albedo.y, r.albedo.z,   r.emissive.x, r.emissive.y, r.emissive.z};
+    // A box is traced as it is (centre, half size, the scale of its axes); a field has its own shape.
+    const float tail[15] = {centre.x,   centre.y,      centre.z,      half.x,        half.y,
+                            half.z,     r.axisScale.x, r.axisScale.y, r.axisScale.z, r.albedo.x,
+                            r.albedo.y, r.albedo.z,    r.emissive.x,  r.emissive.y,  r.emissive.z};
     for (int i = 0; i < 15; ++i) w[14 + i] = float_bits(tail[i]);
     w[29] = r.field ? 1u : 0u;
     w[30] = w[31] = 0;
@@ -253,8 +251,6 @@ void ClipWorld::add(const Source& s) {
     r.bmax = s.bmax;
     r.fieldOffset = s.fieldOffset;
     r.model = s.model;
-    r.boundsLo = lo;
-    r.boundsHi = hi;
     r.inverse = s.model.inverse();
     r.axisScale = Vec3{length(cols[0]), length(cols[1]), length(cols[2])};
     r.minScale = std::min({r.axisScale.x, r.axisScale.y, r.axisScale.z});
@@ -578,20 +574,20 @@ void ClipWorld::write_header(int slot, bool complete) {
 std::span<const CacheEntry> ClipWorld::light_pages(int maxPages) {
     // Never lit first, then the longest without an update (so a world that keeps changing lights every page in turn),
     // nearest level first.
-    order_lit_.clear();
+    litOrder_.clear();
     for (std::size_t slot = 0; slot < pages_.size(); ++slot) {
         const Page& p = pages_[slot];
         if (p.used && p.todo > 0)
-            order_lit_.emplace_back(p.lit * kLevels + std::uint64_t(p.level), int(slot));
+            litOrder_.emplace_back(p.lit * kLevels + std::uint64_t(p.level), int(slot));
     }
     lightList_.clear();
-    unsettled_ = int(order_lit_.size());
-    if (order_lit_.empty() || maxPages <= 0) return {};
-    const std::size_t taken = std::min(order_lit_.size(), std::size_t(maxPages));
-    std::partial_sort(order_lit_.begin(), order_lit_.begin() + std::ptrdiff_t(taken), order_lit_.end());
+    unsettled_ = int(litOrder_.size());
+    if (litOrder_.empty() || maxPages <= 0) return {};
+    const std::size_t taken = std::min(litOrder_.size(), std::size_t(maxPages));
+    std::partial_sort(litOrder_.begin(), litOrder_.begin() + std::ptrdiff_t(taken), litOrder_.end());
     ++litClock_;
     for (std::size_t i = 0; i < taken; ++i) {
-        const int slot = order_lit_[i].second;
+        const int slot = litOrder_[i].second;
         Page& p = pages_[std::size_t(slot)];
         const double size = page_size(p.level);
         lightList_.push_back(CacheEntry{{float(double(p.x) * size - origin_.x), float(double(p.y) * size - origin_.y),
