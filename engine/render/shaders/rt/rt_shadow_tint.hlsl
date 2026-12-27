@@ -5,7 +5,7 @@
 // r + g * 256 + b * 65536 in bytes; 16777215 where no glass is in the way (rt_glass_shadow keeps a tinted texel below 255).
 // One ray per light toward its centre, not denoised: soft penumbrae are the solid casters' only.
 // user0: x = the normal offset in metres, y = more of it per metre of view depth, z = TMin (unused), w = the sun ray's TMax.
-// user1: x = 1 when the sun is traced, y = how many local lights the image carries.
+// user1: x = 1 when the sun is traced, y = how many local lights the image carries, z = 1 when the scene has tinted volumes.
 #define FA_RT_HIT_REGISTER b5
 #define FA_RT_HIT_BINDING 31
 #include "rt_hit.hlsli"
@@ -84,9 +84,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 origin = pos + n * (g_params.user0.x + g_params.user0.y * depth);
     RtRayCone cone = rt_pixel_cone(g_params.rayOY.xyz, g_params.rayDY.xyz, depth, g_params.image.w);
     cone.spread = 0.0;
+    const bool volumes = g_params.user1.z > 0.5;
     float4 packed = float4(white, white, white, white);
     if (g_params.user1.x > 0.5 && s.g > 0.0)
-        packed.x = tint_pack(rt_glass_shadow(origin, g_params.lightDir.xyz, g_params.user0.w, cone));
+        packed.x = tint_pack(rt_glass_shadow(origin, g_params.lightDir.xyz, g_params.user0.w, cone, volumes));
     const uint count = min((uint)g_params.user1.y, min((uint)g_local.header.x, 3u));
     const float stopMetres = max(g_local.header.y, 0.0), stopCap = clamp(g_local.header.z, 0.0, 0.5);
     const uint bytes = uint(s.b);
@@ -100,7 +101,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         if ((kind == 3u || kind == 4u) && dot(-toLight, L.axisCos.xyz) < -0.01) continue;
         const float3 v = L.posReach.xyz - origin;
         const float len = max(length(v), 1.0e-4);
-        const float t = tint_pack(rt_glass_shadow(origin, v / len, len - min(stopMetres, len * stopCap), cone));
+        const float t = tint_pack(rt_glass_shadow(origin, v / len, len - min(stopMetres, len * stopCap), cone, volumes));
         if (li == 0u) packed.y = t;
         if (li == 1u) packed.z = t;
         if (li == 2u) packed.w = t;

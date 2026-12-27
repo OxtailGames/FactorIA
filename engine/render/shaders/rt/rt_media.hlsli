@@ -14,6 +14,7 @@ static const uint kRtMaxMedia = 4u;
 static const uint kRtMaxShadowLayers = 8u;  // glass surfaces a shadow ray is tinted by; the light passes the rest
 static const uint kRtPriorityShift = 24u;
 static const uint kRtMaxProbeHits = 8u;  // surfaces rt_media_at_origin walks
+static const float kRtProbeReach = 10000.0f;  // how far a shadow ray looks for the walls of the volumes that hold its origin
 
 struct RtMedium {
     uint record;
@@ -132,9 +133,10 @@ float3 rt_media_transmit(RtMedia media, float distance) {
     return exp(-media.m[top].coef * distance);
 }
 
-// The volumes around the ray's origin (a camera inside glass or water): a volume whose first surface along the ray shows its back
-// holds the origin. The renderer asks for it only when the camera is inside the box of a volume.
-void rt_media_at_origin(float3 origin, float3 dir, float tmax, RtRayCone cone, inout RtMedia media) {
+// The volumes around the ray's origin (a camera inside glass or water, a shadow ray that starts under water): a volume of `mask`
+// whose first surface along the ray shows its back holds the origin. The renderer asks for it only when the camera is inside
+// the box of a volume, and for shadow rays when the scene has tinted volumes.
+void rt_media_at_origin(float3 origin, float3 dir, float tmax, uint mask, RtRayCone cone, inout RtMedia media) {
     uint seen[kRtMaxProbeHits] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
     RtMedia found = rt_media_none();
     uint seenCount = 0u;
@@ -144,7 +146,7 @@ void rt_media_at_origin(float3 origin, float3 dir, float tmax, RtRayCone cone, i
         uint record, prim;
         float2 bary;
         bool front;
-        if (!rt_closest_hit_ff(from, dir, 0.0, tmax, kRtMaskRefractive, cone, t, record, prim, bary, front)) break;
+        if (!rt_closest_hit_ff(from, dir, 0.0, tmax, mask, cone, t, record, prim, bary, front)) break;
         bool first = true;
         for (uint j = 0u; j < seenCount; ++j) {
             if (seen[j] == record) first = false;
@@ -168,11 +170,15 @@ float rt_media_f0(float n1, float n2) {
 }
 
 // What the glass along a shadow ray (kRtMaskTint) lets through, in colour: each surface its tint (the base colour times the
-// transmission) and the reflection head on, each volume Beer-Lambert over the distance travelled inside. The ray goes straight
-// on (no caustics). Below 1 once it has met any glass, which is how the lit pass knows a tinted texel.
-float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone) {
+// transmission) and the reflection head on, each volume Beer-Lambert over the distance travelled inside the medium that wins
+// there. The ray goes straight on (no caustics). `volumes`: the scene has tinted volumes, so the walk starts inside those that
+// hold the origin (a floor under water); the way out of one of them takes its tint too, the light crossed that surface.
+// Below 1 once it has met any glass, which is how the lit pass knows a tinted texel.
+float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone, bool volumes) {
     float3 through = float3(1.0, 1.0, 1.0);
     RtMedia media = rt_media_none();
+    if (volumes) rt_media_at_origin(origin, dir, max(tmax, kRtProbeReach), kRtMaskTint, cone, media);
+    RtMedia held = media;  // the volumes around the origin the ray has not left
     float3 from = origin;
     float gone = 0.0;
     for (uint i = 0u; i < kRtMaxShadowLayers; ++i) {
@@ -189,12 +195,17 @@ float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone) {
         if (r.volume.y > 0.0) {
             const RtMedium x = rt_medium_of(r, record);
             const RtInterface f = rt_media_interface(media, x, front);
-            if (f.at < 0 && !front) {
-                through *= exp(-x.coef * (gone + t));  // the ray began inside it
-            } else {
-                if (front) through *= tint;
+            if (front || f.at >= 0) {  // else the way out of a volume the stack had no room for: nothing to undo
+                int out = -1;  // the entry of `held` the ray leaves here
+                if (!front) {
+                    for (uint k = 0u; k < held.count; ++k) {
+                        if (held.m[k].record == media.m[f.at].record) out = int(k);
+                    }
+                }
+                if (front || out >= 0) through *= tint;
                 if (f.bends) through *= 1.0 - rt_media_f0(f.n1, f.n2);
                 rt_media_cross(media, x, f);
+                if (out >= 0) rt_media_remove(held, out);
             }
         } else {
             through *= tint * (1.0 - rt_media_f0(1.0, clamp(r.volume.x, 1.0, 3.0)));
@@ -204,6 +215,8 @@ float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone) {
         from += dir * step;
         gone += step;
     }
+    // A light inside a volume that holds the origin too: the rest of the way is in it.
+    if (held.count > 0u && tmax > gone) through *= rt_media_transmit(media, tmax - gone);
     return through;
 }
 

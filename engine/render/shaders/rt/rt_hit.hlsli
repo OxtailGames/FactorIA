@@ -135,7 +135,7 @@ bool rt_closest_hit(float3 origin, float3 dir, float tmin, float tmax, uint mask
 // refraction and path tracer kernels; the walk is rt_media.hlsli's). Without it glass is as solid as anything else.
 #ifdef FA_RT_TINT
 #define RtVis float3
-float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone);
+float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone, bool volumes);
 #else
 #define RtVis float
 #endif
@@ -163,7 +163,7 @@ RtVis rt_ray_visibility(float3 origin, float3 dir, float tmax, float width) {
 #endif
     if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return (RtVis)0.0;
 #ifdef FA_RT_TINT
-    if (g_hit.sunDir.w > 0.5) return rt_glass_shadow(origin, dir, tmax, cone);
+    if (g_hit.sunDir.w > 0.5) return rt_glass_shadow(origin, dir, tmax, cone, g_hit.sunDir.w > 1.5);
 #endif
     return (RtVis)1.0;
 }

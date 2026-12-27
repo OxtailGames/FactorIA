@@ -78,7 +78,7 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
     uint entered = 0u;
     RtMedia media;
     media.count = 0u;
-    if (params.user1.y > 0.5) rt_media_at_origin(tlas, res, records, origin0, dir, params.user0.w, cone, media);
+    if (params.user1.y > 0.5) rt_media_at_origin(tlas, res, records, origin0, dir, params.user0.w, kRtMaskRefractive, cone, media);
     float3 last = origin0;  // where the ray was last: Beer-Lambert takes the distance travelled
 #ifdef FA_RT_SCENE_LIGHT
     // What crosses the fog behind the first surface (the camera's part is on the glass' own colour), and the path's length so far.

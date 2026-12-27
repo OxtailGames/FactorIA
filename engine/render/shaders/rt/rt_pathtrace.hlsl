@@ -321,7 +321,7 @@ float4 pt_sample(float3 origin, float3 dir, float primaryLimit, uint maxBounces,
     float3 throughput = float3(1.0, 1.0, 1.0);
     float3 radiance = float3(0.0, 0.0, 0.0);
     RtMedia media = rt_media_none();
-    if (probe) rt_media_at_origin(origin, dir, kFar, cone, media);
+    if (probe) rt_media_at_origin(origin, dir, kFar, kRtMaskRefractive, cone, media);
     float3 last = origin;  // where the path was last: Beer-Lambert takes the distance travelled
     uint depth = 0u;
     uint glass = 0u;

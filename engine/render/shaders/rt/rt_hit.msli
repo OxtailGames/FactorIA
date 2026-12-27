@@ -134,7 +134,7 @@ typedef float3 RtVis;
 #define FA_RT_RECORDS(res) (res)
 #endif
 float3 rt_glass_shadow(instance_acceleration_structure tlas, FA_RT_RES_T res, const device RtInstanceRecord* records, float3 origin,
-                      float3 dir, float tmax, RtRayCone cone);
+                      float3 dir, float tmax, RtRayCone cone, bool volumes);
 #else
 typedef float RtVis;
 #endif
@@ -148,7 +148,7 @@ RtVis rt_ray_visibility(instance_acceleration_structure tlas, FA_RT_RES_T res, c
     cone.spread = 0.0;
 #ifdef FA_RT_TINT
     if (rt_closest_hit(tlas, res, origin, dir, 0.0, tmax, kRtMaskCastsShadow, true, cone, t, record, prim)) return RtVis(0.0);
-    if (hit.sunDir.w > 0.5) return rt_glass_shadow(tlas, res, FA_RT_RECORDS(res), origin, dir, tmax, cone);
+    if (hit.sunDir.w > 0.5) return rt_glass_shadow(tlas, res, FA_RT_RECORDS(res), origin, dir, tmax, cone, hit.sunDir.w > 1.5);
     return RtVis(1.0);
 #else
     return rt_closest_hit(tlas, res, origin, dir, 0.0, tmax, kRtMaskAnyCaster, true, cone, t, record, prim) ? 0.0 : 1.0;

@@ -1093,7 +1093,8 @@ static void fill_rt_hit_request(Renderer::Impl& r, const Renderer::Impl::DrawCon
     } else {
         hp.sunDir[1] = 1.0f;
     }
-    hp.sunDir[3] = r.rtScene.stats().tintCasters > 0 ? 1.0f : 0.0f;  // the kernels with FA_RT_TINT walk the glass
+    // The kernels with FA_RT_TINT walk the glass (1), from the volumes that hold the ray's origin where there are any (2).
+    hp.sunDir[3] = r.rtScene.stats().tintVolumes > 0 ? 2.0f : (r.rtScene.stats().tintCasters > 0 ? 1.0f : 0.0f);
     hp.ambient[0] = ctx.ss.ambientLight.r;
     hp.ambient[1] = ctx.ss.ambientLight.g;
     hp.ambient[2] = ctx.ss.ambientLight.b;
@@ -8090,6 +8091,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.lightDir[2] = toLight.z;
         for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
         req.user1[0] = ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
+        req.user1[2] = rtScene.stats().tintVolumes > 0 ? 1.0f : 0.0f;  // rays may start inside one
         if (ctx.rtLocal.traced) {
             req.user1[1] = float(ctx.rtLocal.pick.count);
             req.local = ctx.rtLocal.params;

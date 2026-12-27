@@ -780,21 +780,47 @@ void check_panes(Rig& rig, const char* what, const std::vector<Pane>& panes, int
     }
 }
 
-// What the shadow ray from `from` along `d` keeps of each colour through `panes` as far as the plane z = `zEnd`.
+// What the shadow ray from `from` along `d` (towards +z) keeps of each colour through `panes` as far as the plane z = `zEnd`:
+// between two faces the volume of the highest priority around is the medium (the volumes here never tie), a face inside a volume
+// of higher priority bends nothing, and a volume is tinted once, on the way in, or on the way out when it holds `from`.
 Vec3 expect_shadow(const std::vector<Pane>& panes, Vec3 from, Vec3 d, float zEnd) {
-    Vec3 through{1, 1, 1};
+    std::vector<float> faces{from.z, zEnd};
     for (const Pane& p : panes) {
-        if (!(p.zNear > from.z) || !(p.zNear < zEnd)) continue;
-        const float f = (1.0f - p.ior) / (1.0f + p.ior);
-        const float keep = 1.0f - f * f;
-        Vec3 c = p.albedo * (p.transmission * keep);
-        if (!p.thin()) {
-            const Vec3 coef = pane_coef(p);
-            const float len = (p.zNear - p.zFar) / std::fabs(d.z);
-            c = {c.x * keep * std::exp(-coef.x * len), c.y * keep * std::exp(-coef.y * len),
-                 c.z * keep * std::exp(-coef.z * len)};
+        if (p.zNear > from.z && p.zNear < zEnd) faces.push_back(p.zNear);
+        if (!p.thin() && p.zFar > from.z && p.zFar < zEnd) faces.push_back(p.zFar);
+    }
+    std::sort(faces.begin(), faces.end());
+    const auto medium = [&](float z, const Pane* skip) {
+        const Pane* top = nullptr;
+        for (const Pane& p : panes)
+            if (&p != skip && p.zFar < z && z < p.zNear && (!top || p.priority > top->priority)) top = &p;
+        return top;
+    };
+    const auto keep = [](float n1, float n2) { return 1.0f - (n1 - n2) * (n1 - n2) / ((n1 + n2) * (n1 + n2)); };
+    Vec3 through{1, 1, 1};
+    const auto take = [&](Vec3 c) { through = {through.x * c.x, through.y * c.y, through.z * c.z}; };
+    for (std::size_t i = 0; i + 1 < faces.size(); ++i) {
+        const float z0 = faces[i], z1 = faces[i + 1];
+        if (const Pane* m = medium(0.5f * (z0 + z1), nullptr)) {
+            const Vec3 coef = pane_coef(*m);
+            const float len = (z1 - z0) / std::fabs(d.z);
+            take({std::exp(-coef.x * len), std::exp(-coef.y * len), std::exp(-coef.z * len)});
         }
-        through = {through.x * c.x, through.y * c.y, through.z * c.z};
+        if (i + 2 == faces.size()) break;  // z1 is where the ray ends
+        for (const Pane& p : panes) {
+            if (p.zNear != z1 && (p.thin() || p.zFar != z1)) continue;
+            if (p.thin()) {
+                take(p.albedo * (p.transmission * keep(1.0f, p.ior)));
+                continue;
+            }
+            const Pane* around = medium(z1, &p);
+            const bool wayIn = p.zFar == z1, held = p.zFar < from.z;
+            if (wayIn || held) take(p.albedo * p.transmission);
+            if (!around || p.priority >= around->priority) {
+                const float k = keep(around ? around->ior : 1.0f, p.ior);
+                take({k, k, k});
+            }
+        }
     }
     return through;
 }
@@ -918,6 +944,8 @@ void check_tint(Rig& rig, const char* what, const std::vector<Pane>& panes) {
     for (int i = 0; i < 4; ++i) params.user0[i] = fa::render::kRtShadowUser0[i];
     params.user1[0] = 1.0f;
     params.user1[1] = 2.0f;
+    for (const Pane& p : panes)
+        if (!p.thin()) params.user1[2] = 1.0f;  // the scene has volumes: a ray may start inside one
     const float lightZ[2] = {0.0f, -3.5f};
     fa::render::RtLocalParams local{};
     local.header[0] = 2.0f;
@@ -1110,6 +1138,17 @@ TEST_CASE("rt shadow tint on Metal: the shadow through glass follows Beer-Lamber
     check_tint(rig, "three panes", {red, cyan, half});
     check_tint(rig, "a volume", {green});
     check_tint(rig, "a volume behind a pane", {red, green});
+
+    // The wall (z = -8) inside volumes. The second light (z = -3.5) is outside the first water and inside the deep one.
+    const Pane water{-6.0f, -9.0f, 1.33f, 0, {0.5f, 0.8f, 0.9f}, {0.9f, 1.0f, 0.95f}};
+    const Pane deep{-3.0f, -9.0f, 1.33f, 0, {0.6f, 0.8f, 0.9f}, {0.9f, 1.0f, 0.95f}};
+    const Pane outer{-5.0f, -10.0f, 1.5f, 0, {0.8f, 0.6f, 0.9f}, {1.0f, 0.9f, 0.8f}};
+    const Pane inner{-6.5f, -9.0f, 1.2f, 1, {0.4f, 0.7f, 0.9f}, {0.8f, 0.9f, 1.0f}};
+    check_tint(rig, "the bottom under coloured water", {water});
+    check_tint(rig, "a pane over the water", {red, water});
+    check_tint(rig, "a lamp under the water too", {deep});
+    check_tint(rig, "two nested volumes around the origin", {outer, inner});
+    check_tint(rig, "two nested volumes around the origin, listed the other way round", {inner, outer});
 }
 
 TEST_CASE(

@@ -77,9 +77,10 @@ kernel void rt_shadow_tint(instance_acceleration_structure tlas [[buffer(0)]],
     const float3 origin = pos + n * (params.user0.x + params.user0.y * depth);
     RtRayCone cone = rt_pixel_cone(params.rayOY.xyz, params.rayDY.xyz, depth, params.image.w);
     cone.spread = 0.0;
+    const bool volumes = params.user1.z > 0.5;
     float4 packed = float4(white, white, white, white);
     if (params.user1.x > 0.5 && s.g > 0.0)
-        packed.x = tint_pack(rt_glass_shadow(tlas, records, records, origin, params.lightDir.xyz, params.user0.w, cone));
+        packed.x = tint_pack(rt_glass_shadow(tlas, records, records, origin, params.lightDir.xyz, params.user0.w, cone, volumes));
     const uint count = min(uint(params.user1.y), min(uint(local.header.x), 3u));
     const float stopMetres = max(local.header.y, 0.0), stopCap = clamp(local.header.z, 0.0, 0.5);
     const uint bytes = uint(s.b);
@@ -93,7 +94,7 @@ kernel void rt_shadow_tint(instance_acceleration_structure tlas [[buffer(0)]],
         if ((kind == 3u || kind == 4u) && dot(-toLight, L.axisCos.xyz) < -0.01) continue;
         const float3 v = L.posReach.xyz - origin;
         const float len = max(length(v), 1.0e-4);
-        const float t = tint_pack(rt_glass_shadow(tlas, records, records, origin, v / len, len - min(stopMetres, len * stopCap), cone));
+        const float t = tint_pack(rt_glass_shadow(tlas, records, records, origin, v / len, len - min(stopMetres, len * stopCap), cone, volumes));
         if (li == 0u) packed.y = t;
         if (li == 1u) packed.z = t;
         if (li == 2u) packed.w = t;
