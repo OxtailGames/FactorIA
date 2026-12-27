@@ -325,9 +325,9 @@ Result<MeshSdf> build(const std::vector<Vec3>& positions, const std::vector<std:
         for (int k = 0; k < 3; ++k) {
             const std::uint32_t at = indices[i + std::size_t(k)];
             if (at >= positions.size())
-                return Error(std::format("triangle {} of the mesh points at vertex {} of {}", i / 3, at,
-                                         positions.size()),
-                             hint);
+                return Error(
+                    std::format("triangle {} of the mesh points at vertex {} of {}", i / 3, at, positions.size()),
+                    hint);
             const Vec3 p = positions[at];
             if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
                 std::max({std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)}) > 1e7f)
@@ -378,8 +378,8 @@ Result<MeshSdf> build(const std::vector<Vec3>& positions, const std::vector<std:
                 const int x = int(i % std::size_t(out.bricks[0]));
                 const int y = int(i / std::size_t(out.bricks[0]) % std::size_t(out.bricks[1]));
                 const int z = int(i / (std::size_t(out.bricks[0]) * std::size_t(out.bricks[1])));
-                const Vec3 centre = out.origin + Vec3{float(x), float(y), float(z)} * (2.0f * half) +
-                                    Vec3{half, half, half};
+                const Vec3 centre =
+                    out.origin + Vec3{float(x), float(y), float(z)} * (2.0f * half) + Vec3{half, half, half};
                 centres[i] = tree.distance(centre, reach * 1.01f);
                 near3[i] = centres[i] <= reach;
             }
@@ -525,8 +525,7 @@ Result<MeshSdf> deserialize(std::string_view bytes) {
     for (std::uint32_t n : h.bricks)
         if (n == 0 || n > kMaxBricksPerAxis) return bad("has a grid outside 1 .. 64 bricks");
     const std::uint64_t total = std::uint64_t(h.bricks[0]) * h.bricks[1] * h.bricks[2];
-    const std::uint64_t corners =
-        std::uint64_t(h.bricks[0] + 1) * (h.bricks[1] + 1) * (h.bricks[2] + 1);
+    const std::uint64_t corners = std::uint64_t(h.bricks[0] + 1) * (h.bricks[1] + 1) * (h.bricks[2] + 1);
     if (h.brickCount > total) return bad("counts more bricks than its grid has");
     const std::uint64_t size = sizeof(h) + total * 4 + corners * 2 + std::uint64_t(h.brickCount) * kBrickSize;
     if (size != bytes.size()) return bad("does not have the size its header says");
@@ -558,9 +557,8 @@ Result<MeshSdf> deserialize(std::string_view bytes) {
 
 std::string cache_path(const MeshGeometry& mesh, const BuildParams& params) {
     Sha256 sha;
-    const std::string head =
-        std::format("{};{};{};{};{};{};", kFileVersion, params.targetVoxel, params.minCells, params.maxCells,
-                    params.maxBricks, params.boundaryFraction);
+    const std::string head = std::format("{};{};{};{};{};{};", kFileVersion, params.targetVoxel, params.minCells,
+                                         params.maxCells, params.maxBricks, params.boundaryFraction);
     sha.update(head);
     sha.update(mesh.positions.data(), mesh.positions.size() * sizeof(Vec3));
     sha.update(mesh.indices.data(), mesh.indices.size() * sizeof(std::uint32_t));

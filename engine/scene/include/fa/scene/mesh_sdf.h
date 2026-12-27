@@ -61,14 +61,14 @@ struct TraceHit {
 
 struct MeshSdf {
     float voxel = 0.0f;
-    Vec3 origin{};         // the position of the grid's first sample, mesh space
-    int bricks[3]{};       // bricks per axis
+    Vec3 origin{};          // the position of the grid's first sample, mesh space
+    int bricks[3]{};        // bricks per axis
     bool twoSided = false;  // open or thin: the field is unsigned
     // Per brick (x fastest): the brick's slot in `data`, or -1 (no samples, outside) or -2 (no samples, inside).
     std::vector<std::int32_t> index;
-    float coarseRange = 0.0f;            // the largest coarse distance
-    std::vector<std::uint16_t> coarse;   // (bricks + 1)^3 unsigned distances at the brick corners, 0 .. coarseRange
-    std::vector<std::uint8_t> data;      // kBrickSize samples per stored brick (x fastest)
+    float coarseRange = 0.0f;           // the largest coarse distance
+    std::vector<std::uint16_t> coarse;  // (bricks + 1)^3 unsigned distances at the brick corners, 0 .. coarseRange
+    std::vector<std::uint8_t> data;     // kBrickSize samples per stored brick (x fastest)
 
     std::size_t brick_count() const { return data.size() / kBrickSize; }
     std::size_t bytes() const { return index.size() * 4 + coarse.size() * 2 + data.size(); }

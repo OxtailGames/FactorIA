@@ -38,7 +38,8 @@ struct Soup {
 Soup torus(float ring, float tube, int around, int across) {
     Soup s;
     const auto at = [&](int i, int j) {
-        const float u = 6.2831853f * float(i % around) / float(around), v = 6.2831853f * float(j % across) / float(across);
+        const float u = 6.2831853f * float(i % around) / float(around),
+                    v = 6.2831853f * float(j % across) / float(across);
         const float r = ring + tube * std::cos(v);
         return Vec3{r * std::cos(u), tube * std::sin(v), r * std::sin(u)};
     };
@@ -83,7 +84,8 @@ void compare(const std::vector<Vec3>& positions, const std::vector<std::uint32_t
             ++hits;
             if (!traced) ++missed;
             // A surface is never stepped over: the trace stops at the triangle's distance or before it.
-            else if (hit.t > ref.t + 0.01f * h) ++late;
+            else if (hit.t > ref.t + 0.01f * h)
+                ++late;
             if (traced) {
                 const Vec3 a = corners[std::size_t(ref.tri) * 3], b = corners[std::size_t(ref.tri) * 3 + 1],
                            c = corners[std::size_t(ref.tri) * 3 + 2];
@@ -102,8 +104,15 @@ void compare(const std::vector<Vec3>& positions, const std::vector<std::uint32_t
             for (int k = 0; k < 64 && nearest > 2.0f * h; ++k) {
                 RayHit probe;
                 Rng around(seed * 131 + std::uint64_t(k));
-                const Vec3 d = k < 6 ? Vec3{k == 0 ? 1.0f : k == 1 ? -1.0f : 0.0f, k == 2 ? 1.0f : k == 3 ? -1.0f : 0.0f,
-                                            k == 4 ? 1.0f : k == 5 ? -1.0f : 0.0f}
+                const Vec3 d = k < 6 ? Vec3{k == 0   ? 1.0f
+                                            : k == 1 ? -1.0f
+                                                     : 0.0f,
+                                            k == 2   ? 1.0f
+                                            : k == 3 ? -1.0f
+                                                     : 0.0f,
+                                            k == 4   ? 1.0f
+                                            : k == 5 ? -1.0f
+                                                     : 0.0f}
                                      : random_unit(around);
                 if (bvh.closest(p, d, 2.0f * h, -1, probe)) nearest = probe.t;
             }
@@ -215,8 +224,8 @@ TEST_CASE("mesh sdf: open meshes are two-sided, closed ones with flipped faces s
 
 TEST_CASE("mesh sdf: bad input, cancelling and the import setting") {
     CHECK_FALSE(sdf::build(std::vector<Vec3>{}, std::vector<std::uint32_t>{}));
-    CHECK_FALSE(sdf::build({{0, 0, 0}, {1, 0, 0}, {2, 0, 0}}, {0, 1, 2}));        // no area
-    CHECK_FALSE(sdf::build({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1, 3}));        // index out of range
+    CHECK_FALSE(sdf::build({{0, 0, 0}, {1, 0, 0}, {2, 0, 0}}, {0, 1, 2}));         // no area
+    CHECK_FALSE(sdf::build({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, {0, 1, 3}));         // index out of range
     CHECK_FALSE(sdf::build({{0, 0, 0}, {INFINITY, 0, 0}, {0, 1, 0}}, {0, 1, 2}));  // not finite
     std::atomic<bool> stop{true};
     const Soup s = torus(1.0f, 0.3f, 16, 8);
