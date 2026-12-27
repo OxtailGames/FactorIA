@@ -503,6 +503,36 @@ TEST_CASE("shadow pages: with more changing pages than a frame draws, every one 
     }
 }
 
+TEST_CASE("shadow pages: lamps that lose their picture every frame take turns and leave the still ones theirs") {
+    constexpr int kMost = 8, kLamps = 30, kStill = 6;
+    ShadowPagePool pool;
+    pool.reset(256);
+    std::vector<ShadowPageKey> keys;
+    for (int i = 0; i < kLamps; ++i) keys.push_back({std::uint32_t(i + 1), std::uint8_t(kShadowFaceMips - 1), 0, 0, 0});
+    for (int i = 0; i < kStill; ++i) keys.push_back({100, 0, 0, i * 2, 0});
+    std::vector<int> slots;
+    for (const ShadowPageKey& k : keys) slots.push_back(pool.request(k, 1));
+    PageRects rects;
+    build_page_rects(pool, 1, 1000, rects);
+    for (const int s : rects.slots) pool.set_drawn(s, 1);
+    REQUIRE(rects.slots.size() == keys.size());
+
+    std::vector<std::uint64_t> last(256, 1);
+    for (std::uint64_t frame = 2; frame <= 60; ++frame) {
+        for (const ShadowPageKey& k : keys) pool.request(k, frame);
+        for (int i = 0; i < kLamps; ++i) pool.dirty_light(std::uint32_t(i + 1), 0, true);
+        for (int i = 0; i < kStill; ++i) pool.set_dirty(slots[std::size_t(kLamps + i)]);
+        build_page_rects(pool, frame, kMost, rects);
+        CHECK(rects.slots.size() == std::size_t(kMost));
+        for (const int s : rects.slots) {
+            last[std::size_t(s)] = frame;
+            pool.set_drawn(s, frame);
+        }
+        // Six places a frame for the thirty lamps, two for the six pages that keep a picture.
+        for (const int s : slots) CHECK(frame - last[std::size_t(s)] <= 6);
+    }
+}
+
 TEST_CASE("shadow pages: more wide pages changing than a frame draws leave no fine page behind") {
     // Lamps that move dirty the one wide page of each face every frame; the sun's coarse levels do the same when it turns.
     constexpr int kMost = 8, kCoarsest = 9;

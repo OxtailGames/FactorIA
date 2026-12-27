@@ -319,9 +319,15 @@ void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, P
         // dirtied every frame waits its turn like any other.
         const int pc = p.drawn ? 2 : wide(p.key) ? 0 : 1, qc = q.drawn ? 2 : wide(q.key) ? 0 : 1;
         if (pc != qc) return pc < qc;
-        if (p.drawn && p.drawnAt != q.drawnAt) return p.drawnAt < q.drawnAt;
-        return a < b;  // `order` is in page_order
+        if (p.drawnAt != q.drawnAt) return p.drawnAt < q.drawnAt;  // 0 = never
+        return a < b;                                              // `order` is in page_order
     });
+    // Lamps that jump every frame lose their pictures every frame: a quarter of the pages stays for those that keep one.
+    const auto old = std::partition_point(out.service.begin(), out.service.end(),
+                                          [&](int i) { return !pages[std::size_t(out.order[std::size_t(i)])].drawn; });
+    const std::ptrdiff_t fresh = old - out.service.begin(), kept = out.service.end() - old;
+    const std::ptrdiff_t most = std::max(maxPages, 0), reserve = std::min<std::ptrdiff_t>(most / 4, kept);
+    if (fresh > most - reserve) std::rotate(out.service.begin() + (most - reserve), old, old + reserve);
     // Only the first `maxPages` of that line are drawn: a rectangle takes no neighbour from further back, which would be
     // one page less for those that have waited longer.
     for (std::size_t j = std::size_t(std::max(maxPages, 0)); j < n; ++j) {
