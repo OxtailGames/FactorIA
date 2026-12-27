@@ -203,8 +203,8 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         texture(RtEffectBindings::kViewMaterial, 4, 3, 6);  // t4 / binding 6 / texture(3)
     }
     if (spec.usesAtlas)
-        texture(RtEffectBindings::kViewAlbedo, 3, 2, 5);             // t3 / binding 5 / texture(2): the probe atlas
-    if (spec.usesAux) texture(RtEffectBindings::kViewAux, 5, 4, 9);  // t5 / binding 9 / texture(4)
+        texture(RtEffectBindings::kViewAlbedo, 3, 2, 5);                 // t3 / binding 5 / texture(2): the probe atlas
+    if (spec.usesAux) texture(RtEffectBindings::kViewAux, 5, 4, 9);      // t5 / binding 9 / texture(4)
     if (spec.usesAux2) texture(RtEffectBindings::kViewAux2, 15, 7, 25);  // t15 / binding 25 / texture(7)
     if (spec.usesOut2) {                                                 // u2 / binding 26 / texture(8)
         ShaderStorageImageView& second = d.views[RtEffectBindings::kViewOut2].storageImage;
@@ -222,7 +222,7 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
         m.binding.spirvSet = 0;
         m.binding.spirvBinding = 8;
     }
-    if (spec.usesHit || spec.usesLocal) {                            // b1 / binding 7 / buffer(3)
+    if (spec.usesHit || spec.usesLocal) {  // b1 / binding 7 / buffer(3)
         ShaderUniformBlock& h = d.uniformBlocks[RtEffectBindings::kUniformHit];
         h.stage = ShaderStage::Compute;
         h.size = std::uint32_t(spec.usesLocal ? sizeof(RtLocalParams) : sizeof(RtHitParams));
@@ -561,13 +561,13 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         return graph.import_target(old.label, std::uint64_t(image.image.id), old);
     };
     if (spec->usesAux)
-        pass.reads.push_back(!auxFromImage            ? req.aux.res
-                             : req.auxRes.valid()     ? req.auxRes
-                                                      : imported(*req.auxImage, "-history"));
+        pass.reads.push_back(!auxFromImage        ? req.aux.res
+                             : req.auxRes.valid() ? req.auxRes
+                                                  : imported(*req.auxImage, "-history"));
     if (spec->usesAux2)
-        pass.reads.push_back(!req.aux2Image           ? req.aux2.res
-                             : req.aux2Res.valid()    ? req.aux2Res
-                                                      : imported(*req.aux2Image, "-history2"));
+        pass.reads.push_back(!req.aux2Image        ? req.aux2.res
+                             : req.aux2Res.valid() ? req.aux2Res
+                                                   : imported(*req.aux2Image, "-history2"));
     if (spec->usesGbuffer) {
         pass.reads.push_back(req.gbufferAlbedo.res);
         pass.reads.push_back(req.gbufferMaterial.res);

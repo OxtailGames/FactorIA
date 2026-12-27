@@ -327,7 +327,7 @@ void Renderer::Impl::rt_gi_pixel_finish() {
             many.raysPerPixel = rtManyFrame.raysPerPixel;
             many.denoiser = rtManyFrame.denoiser;
         } else {
-            many.reason = !rtManyFrame.why.empty()  ? rtManyFrame.why
+            many.reason = !rtManyFrame.why.empty()   ? rtManyFrame.why
                           : rtManyFrame.imgs.empty() ? std::string("no camera drew the scene this frame")
                                                      : std::string("nothing drawn read the traced light (no light, "
                                                                    "or only surfaces that keep the raster's lights)");

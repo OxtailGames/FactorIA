@@ -446,8 +446,8 @@ std::string Renderer::Impl::rr_refusal(bool linear, bool dynamicResolution, bool
 // frame is not linear when the upscaler runs), `wantReflect` / `wantGi` the effects this camera runs. Free when off: nothing is asked of the provider
 // unless the setting is on AND a signal is wanted. The guides' images and the provider's own evaluation are not known yet: a frame that fails there
 // shows the noisy signals once (rrFailed turns the decision off for the next frame).
-Renderer::Impl::RrSignals Renderer::Impl::rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect,
-                                                     bool wantGi, bool wantMany) {
+Renderer::Impl::RrSignals Renderer::Impl::rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi,
+                                                     bool wantMany) {
     RrSignals s;
     if (!upscaler.rayReconstruction) {
         rrSignalsLost = false;

@@ -1124,7 +1124,8 @@ TEST_CASE("rt local shadows: the volumetric fog's march reads the maps, so a tra
     CHECK(noFog < shining);    // no fog: the same
 }
 
-TEST_CASE("rt many: the mode adds its passes and draws no map of the lights the rays shadow; other modes have nothing of it") {
+TEST_CASE("rt many: the mode adds its passes and draws no map of the lights the rays shadow; other modes have nothing "
+          "of it") {
     const auto frame_of = [](render::RtLocalShadows mode, bool enabled) {
         Rig r;
         render::RayTracingSettings s;
@@ -1144,7 +1145,8 @@ TEST_CASE("rt many: the mode adds its passes and draws no map of the lights the 
         const std::vector<std::string> lines = r.lines();
         const render::RtManyStatus st = r.renderer.ray_tracing_many_status();
         const RendererTestAccess::RtShadowDraws draws = RendererTestAccess::rt_shadow_draws(r.renderer);
-        return std::tuple<std::vector<std::string>, render::RtManyStatus, RendererTestAccess::RtShadowDraws>{lines, st, draws};
+        return std::tuple<std::vector<std::string>, render::RtManyStatus, RendererTestAccess::RtShadowDraws>{lines, st,
+                                                                                                             draws};
     };
     {
         const auto [lines, st, draws] = frame_of(render::RtLocalShadows::Many, true);

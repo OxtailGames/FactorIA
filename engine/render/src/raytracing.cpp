@@ -71,12 +71,12 @@ Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string
             std::string(where) + ": expected an object like {\"enabled\": true, \"shadows\": \"soft\"}, got " +
                 describe_json_value(j),
             "Every key is optional: enabled, shadows (off, hard, soft), ao, reflections, translucency, gi (off, "
-            "probes, perPixel), localShadows (traced, many), surfaces (flat, full), raysPerPixel (1 to 16), maxInstances "
+            "probes, perPixel), localShadows (traced, many), surfaces (flat, full), raysPerPixel (1 to 16), "
+            "maxInstances "
             "(1 to 1048576), lightRays (1 to 4), maxCustomMaterials (0 to 32), glassLayers (1 to 16).");
     static const std::vector<std::string> keys = {
-        "enabled",       "shadows",            "ao",           "reflections",  "translucency",
-        "gi",            "localShadows",       "surfaces",     "raysPerPixel", "maxInstances",
-        "lightRays",     "maxCustomMaterials", "glassLayers"};
+        "enabled",  "shadows",      "ao",           "reflections", "translucency",       "gi",         "localShadows",
+        "surfaces", "raysPerPixel", "maxInstances", "lightRays",   "maxCustomMaterials", "glassLayers"};
     for (auto e = j.begin(); e != j.end(); ++e)
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
             return make_error(std::string(where) + "/" + e.key() + ": '" + e.key() + "' is not a ray tracing setting",

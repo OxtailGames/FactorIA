@@ -3486,7 +3486,7 @@ Json Engine::ray_tracing_status() {
     const bool manyActive = manyOn && supported && many.active;
     std::string manyReason;
     if (manyOn && !manyActive)
-        manyReason = !supported          ? std::string("this device cannot trace rays")
+        manyReason = !supported            ? std::string("this device cannot trace rays")
                      : many.reason.empty() ? std::string("no frame has been drawn yet")
                                            : many.reason;
     else if (!manyOn && render::rt_many_lights_wanted(impl_->rayTracing))
@@ -3599,8 +3599,7 @@ Json Engine::ray_tracing_status() {
                               std::to_string(render::kRtLocalShadowMaxLights) +
                               " most important ones of each camera (by brightness, range and distance), the others "
                               "keep their shadow maps; the last frame traced " +
-                              std::to_string(localTraced) + " of " + std::to_string(localCandidates) +
-                              " that asked)"));
+                              std::to_string(localTraced) + " of " + std::to_string(localCandidates) + " that asked)"));
         if (aoOn)
             add("the ambient occlusion of the main camera (the one whose meshes are the traced scene's; rays around "
                 "the surface's normal, denoised; the radius and intensity are the screen-space occlusion's)");

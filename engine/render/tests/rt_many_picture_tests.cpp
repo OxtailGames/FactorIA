@@ -24,12 +24,12 @@ using namespace fa::test;
 namespace {
 
 struct ManyScene {
-    int lights = 1;          // point lights on a grid above the floor
-    bool firstOn = true;     // false: the first light is off (intensity 0)
-    float boxX = 0.0f;       // the box's place
-    float cameraX = 0.0f;    // the camera's
-    bool shadows = true;     // Light.castShadows
-    bool terrain = false;    // the floor is a flat Terrain3D
+    int lights = 1;        // point lights on a grid above the floor
+    bool firstOn = true;   // false: the first light is off (intensity 0)
+    float boxX = 0.0f;     // the box's place
+    float cameraX = 0.0f;  // the camera's
+    bool shadows = true;   // Light.castShadows
+    bool terrain = false;  // the floor is a flat Terrain3D
 };
 
 void fill_world(World& w, const ManyScene& s) {
@@ -63,7 +63,8 @@ void fill_world(World& w, const ManyScene& s) {
         auto& l = w.add<Light>(light);
         l.type = LightType::Point;
         l.range = s.lights > 50 ? 5.0f : 14.0f;
-        l.intensity = (i == 0 && !s.firstOn) ? 0.0f : 6.0f / float(std::max(1, s.lights > 50 ? s.lights / 8 : s.lights));
+        l.intensity =
+            (i == 0 && !s.firstOn) ? 0.0f : 6.0f / float(std::max(1, s.lights > 50 ? s.lights / 8 : s.lights));
         l.castShadows = s.shadows;
     }
 }
@@ -221,8 +222,9 @@ TEST_CASE("rt many picture: a light switched off is gone within a few frames") {
     if (!runs_many(g)) return;
     g.renderer.set_ray_tracing(many_settings());
     // What is left of the light after 8 and after 32 frames, as a share of what it gave the block it lit most.
-    for (const auto& [lights, at8, at32] : {std::array<float, 3>{2.0f, 0.2f, 0.1f}, std::array<float, 3>{9.0f, 0.3f, 0.15f},
-                                            std::array<float, 3>{100.0f, 0.45f, 0.25f}}) {
+    for (const auto& [lights, at8, at32] :
+         {std::array<float, 3>{2.0f, 0.2f, 0.1f}, std::array<float, 3>{9.0f, 0.3f, 0.15f},
+          std::array<float, 3>{100.0f, 0.45f, 0.25f}}) {
         ManyScene s;
         s.lights = int(lights);
         CAPTURE(s.lights);
@@ -276,7 +278,8 @@ TEST_CASE("rt many picture: a moved box leaves no trail, and a still scene does 
             const Blocks now = single(g, w);
             if (k != 4 && k != 8) continue;
             const float left = worst(now, steady) / worst(start, steady);
-            MESSAGE(lights << " lights, " << k << " frames after the box stopped: " << left << " of the change is left");
+            MESSAGE(lights << " lights, " << k << " frames after the box stopped: " << left
+                           << " of the change is left");
             CHECK(left < 0.15f);
         }
     }
@@ -316,7 +319,8 @@ TEST_CASE("rt many picture: a moved box leaves no trail, and a still scene does 
     }
 }
 
-TEST_CASE("rt many picture: two runs give the same pictures, and neither a camera cut nor a second view mixes histories") {
+TEST_CASE(
+    "rt many picture: two runs give the same pictures, and neither a camera cut nor a second view mixes histories") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     const Settings restore{g};
@@ -426,7 +430,8 @@ TEST_CASE("rt many picture: area lights, emissive surfaces and the colour of gla
     REQUIRE(g.ok);
     const Settings restore{g};
     if (!runs_many(g)) return;
-    for (const int what : {0, 1, 2}) {  // an area light, an emissive cube, a red pane between a point light and the floor
+    for (const int what :
+         {0, 1, 2}) {  // an area light, an emissive cube, a red pane between a point light and the floor
         CAPTURE(what);
         ManyScene s;
         s.lights = 1;

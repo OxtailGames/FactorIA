@@ -1565,8 +1565,9 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     ctx.rtMany = {};
     ctx.rtMany.want = wantRtMany && ctx.doPrepass && ctx.doGbuffer && rtScene.active();
     if (wantRtMany && !ctx.rtMany.want)
-        rtManyFrame.why = !rtScene.active() ? "this device cannot trace rays here (render.supports raytracing says why)"
-                                            : "this camera has no prepass or G-buffer (the GPU cannot make their images)";
+        rtManyFrame.why = !rtScene.active()
+                              ? "this device cannot trace rays here (render.supports raytracing says why)"
+                              : "this camera has no prepass or G-buffer (the GPU cannot make their images)";
     ctx.rtLocal = {};
     ctx.rtLocal.want = wantRtLocal && ctx.doPrepass && rtScene.active() && !ctx.rtMany.want;
     if (ctx.rtLocal.want) {
@@ -1653,8 +1654,8 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // Without Upscalers there is no Ray Reconstruction (and without RayTracing no signal to take): ctx.rr stays empty.
     if (upscalers_on() && raytracing_on()) {
         const bool upscaleCamera = draws && upscaleTaa.on && !plan.view;
-        RrSignals r = rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want,
-                                 ctx.rtMany.want);
+        RrSignals r =
+            rr_signals(upscaleCamera, ctx.postPlan.final_pass(), ctx.rtReflect.want, ctx.giPixel.want, ctx.rtMany.want);
         if (r.asked && (upscaleCamera || !rrSignalsDeclared)) {
             ctx.rr = r;
             rrSignalsFrame = r;
@@ -4085,10 +4086,11 @@ bool Renderer::Impl::rt_many_ready() {
         rtManyFrame.why = std::string("this graphics backend has no code for the kernel ") + kernel;
         if (!rtWarnedMany) {
             rtWarnedMany = true;
-            FA_WARN("render",
-                    "rayTracing.localShadows is \"many\" but {}: the lights keep their shadow maps and the other traced "
-                    "shadows. Hint: set rayTracing.localShadows to \"traced\" to silence this.",
-                    rtManyFrame.why);
+            FA_WARN(
+                "render",
+                "rayTracing.localShadows is \"many\" but {}: the lights keep their shadow maps and the other traced "
+                "shadows. Hint: set rayTracing.localShadows to \"traced\" to silence this.",
+                rtManyFrame.why);
         }
         return false;
     }
@@ -4186,9 +4188,9 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
     req.many.cfg[2] = kRtManyHistoryCap;
     req.many.cfg[3] = kRtManyNeighbours;
     req.many.reuse[0] = std::max(8.0f, 30.0f * float(height) / 1080.0f);  // the neighbours' radius in pixels
-    req.many.reuse[1] = 0.05f;    // the depth two surfaces may differ by, of the depth
-    req.many.reuse[2] = 0.906f;   // the least cosine between their normals (25 degrees)
-    req.many.reuse[3] = 0.04f;    // the specular light is divided by the surface's f0, at least this
+    req.many.reuse[1] = 0.05f;   // the depth two surfaces may differ by, of the depth
+    req.many.reuse[2] = 0.906f;  // the least cosine between their normals (25 degrees)
+    req.many.reuse[3] = 0.04f;   // the specular light is divided by the surface's f0, at least this
     req.scene = &rtScene;
     req.drawCalls = &stats.drawCalls;
 
@@ -4196,10 +4198,11 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
         rtManyFrame.why = why;
         if (rtWarnedMany) return;
         rtWarnedMany = true;
-        FA_WARN("render",
-                "rayTracing.localShadows is \"many\" but its passes cannot run on this device ({}): the lights keep the "
-                "raster loop and their shadow maps. Hint: set rayTracing.localShadows to \"traced\" to silence this.",
-                why);
+        FA_WARN(
+            "render",
+            "rayTracing.localShadows is \"many\" but its passes cannot run on this device ({}): the lights keep the "
+            "raster loop and their shadow maps. Hint: set rayTracing.localShadows to \"traced\" to silence this.",
+            why);
     };
     const RtEffectOutput gathered = rtEffects.add_pass(graph, gpu, req);
     if (!gathered.valid) return failed(gathered.why);
@@ -4922,7 +4925,8 @@ void Renderer::Impl::fill_probe_fs(const DrawContext& ctx, const MeshItem& mi, b
 // does. A part with a layer (coat, sheen, anisotropy, hair, leaf light, a changed specular term), with a material of its
 // own, with subsurface scattering, an impostor card or water keeps the raster's lights and their maps.
 bool Renderer::Impl::rt_many_takes(const MeshItem& mi, const SubMesh& part, bool sssOn, bool linear) const {
-    if (mi.impostor || mi.water || mi.shell || (mi.material && mi.material->ok) || (sssOn && sss_scatters(mi))) return false;
+    if (mi.impostor || mi.water || mi.shell || (mi.material && mi.material->ok) || (sssOn && sss_scatters(mi)))
+        return false;
     mesh_fa_mesh_fs_params_t fu{};
     fill_layers(fu, *mi.mr, part, mi.material != nullptr, linear,
                 !qualityOn || quality.vegetationQuality == render::VegetationQuality::Full);

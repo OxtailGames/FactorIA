@@ -175,7 +175,8 @@ inline constexpr std::string_view kRtGiPixelParamNames[] = {"e", "tail"};
 struct RtManyParams {
     float prevViewProj[4][4];  // the rows of the previous frame's unjittered view-projection (renderer space)
     std::uint32_t cfg[4];      // x: candidates, y: kRtMany flags, z: the most a reservoir's count M is, w: neighbours
-    float reuse[4];  // x: the neighbours' radius in pixels, y: depth tolerance, z: least cosine of normals, w: the specular floor
+    float reuse
+        [4];  // x: the neighbours' radius in pixels, y: depth tolerance, z: least cosine of normals, w: the specular floor
 };
 static_assert(sizeof(RtManyParams) == 6 * 16, "RtManyParams is 6 float4 (rt_many.hlsli and rt_many.msli say the same)");
 inline constexpr std::string_view kRtManyParamNames[] = {"prevViewProj0", "prevViewProj1", "prevViewProj2",

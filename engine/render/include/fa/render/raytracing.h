@@ -72,7 +72,7 @@ struct RayTracingSettings {
         false;  // refraction through glass and liquids traced with rays, instead of the screen-space refraction
     RtGi gi = RtGi::Off;
     RtLocalShadows localShadows = RtLocalShadows::Traced;  // read only while shadows are not "off"
-    RtSurfaceDetail surfaces = RtSurfaceDetail::Full;  // every effect and the path tracer
+    RtSurfaceDetail surfaces = RtSurfaceDetail::Full;      // every effect and the path tracer
     int raysPerPixel =
         kRtDefaultRaysPerPixel;  // rays of each effect per pixel and frame (1 to 16); the denoiser makes up the rest
     int maxInstances =
@@ -128,11 +128,11 @@ struct RtGiPixelStatus {
 
 // M125: the shadows of many lights (rayTracing.localShadows "many") as of the last whole frame (Renderer::ray_tracing_many_status).
 struct RtManyStatus {
-    bool wanted = false;  // localShadows is "many" (under the preset's caps) with shadows on
-    bool active = false;  // the last whole frame lit the main camera's opaque surfaces from the reservoirs
-    std::string reason;   // why not, when wanted and not active (empty when active or not wanted)
-    int lights = 0;       // point, spot and area lights the reservoirs choose among
-    int emitters = 0;     // emissive meshes they choose among too (with gi "off")
+    bool wanted = false;   // localShadows is "many" (under the preset's caps) with shadows on
+    bool active = false;   // the last whole frame lit the main camera's opaque surfaces from the reservoirs
+    std::string reason;    // why not, when wanted and not active (empty when active or not wanted)
+    int lights = 0;        // point, spot and area lights the reservoirs choose among
+    int emitters = 0;      // emissive meshes they choose among too (with gi "off")
     int raysPerPixel = 0;  // shadow rays a lit pixel casts (1 or 2)
     std::string denoiser;  // "engine", "rayReconstruction" or "off" (empty: not drawn)
 };

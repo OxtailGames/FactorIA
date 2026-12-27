@@ -895,8 +895,9 @@ struct Renderer::Impl {
     // them that also took the cascades' (the scene had casters the rays do not see). Reset by rt_begin_frame.
     struct RtShadowDraws {
         int mask = 0, withCascades = 0,
-            local = 0,  // local (M79-P2a-3): the draws that took a point, spot or area light's shadow from the traced image
-            many = 0;   // M125.3b: the draws whose local lights came from the reservoirs' image
+            local =
+                0,  // local (M79-P2a-3): the draws that took a point, spot or area light's shadow from the traced image
+            many = 0;  // M125.3b: the draws whose local lights came from the reservoirs' image
     } rtShadowDraws;
     // Tests (RendererTestAccess::rt_gi_pixel_draws): while the per-pixel GI image is bound, the opaque draws that read it (`on`) and those that keep the
     // probes and the ambient light (`off`: baked light, no prepass image of their own, a terrain node, an impostor card). Reset by rt_begin_frame.
