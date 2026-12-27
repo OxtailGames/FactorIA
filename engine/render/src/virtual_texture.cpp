@@ -197,7 +197,8 @@ int VirtualCache::take_slot(Pool& pool) {
         const Texture* t = find(s.texture);
         if (s.level == int(t->levelFirst.size()) - 1) continue;  // the coarsest page never leaves
         const std::uint64_t wanted =
-            t->pages[std::size_t(t->levelFirst[std::size_t(s.level)] + s.y * t->geometry.pages_x(s.level) + s.x)].wanted;
+            t->pages[std::size_t(t->levelFirst[std::size_t(s.level)] + s.y * t->geometry.pages_x(s.level) + s.x)]
+                .wanted;
         if (wanted + kVtKeepFrames > frame_) continue;
         if (wanted < oldest) {
             oldest = wanted;
@@ -216,7 +217,8 @@ const std::vector<VtLoad>& VirtualCache::plan(int max) {
     pinned.assign(pools_.size(), 0);
     for (std::uint32_t id = 1; id <= textures_.size(); ++id) {
         const Texture* t = textures_[id - 1].get();
-        if (!t || pinned[std::size_t(t->pool)]++ >= pools_[std::size_t(t->pool)].side * pools_[std::size_t(t->pool)].side / 2)
+        if (!t ||
+            pinned[std::size_t(t->pool)]++ >= pools_[std::size_t(t->pool)].side * pools_[std::size_t(t->pool)].side / 2)
             continue;
         if (t->pages.back().slot < 0) want(id, int(t->levelFirst.size()) - 1, 0, 0);
     }
@@ -300,7 +302,9 @@ VtCacheStats VirtualCache::stats() const {
     out.wanted = wanted_;
     for (const Request& r : requests_) {
         const Texture* t = find(r.texture);
-        if (t && t->pages[std::size_t(t->levelFirst[std::size_t(r.level)] + r.y * t->geometry.pages_x(r.level) + r.x)].slot < 0)
+        if (t &&
+            t->pages[std::size_t(t->levelFirst[std::size_t(r.level)] + r.y * t->geometry.pages_x(r.level) + r.x)].slot <
+                0)
             ++out.missing;
     }
     out.evictions = evictions_;

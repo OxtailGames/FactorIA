@@ -31,11 +31,11 @@ struct VtLoad {
 
 struct VtCacheStats {
     int textures = 0;
-    int resident = 0;   // pages in the atlases
-    int loading = 0;    // slots kept for a page on its way
-    int capacity = 0;   // slots of all atlases
-    int wanted = 0;     // pages the last frame asked for
-    int missing = 0;    // of them, not resident and not on their way
+    int resident = 0;                        // pages in the atlases
+    int loading = 0;                         // slots kept for a page on its way
+    int capacity = 0;                        // slots of all atlases
+    int wanted = 0;                          // pages the last frame asked for
+    int missing = 0;                         // of them, not resident and not on their way
     std::uint64_t evictions = 0, loads = 0;  // since the start
 };
 
@@ -78,7 +78,7 @@ public:
 
 private:
     struct Page {
-        std::int32_t slot = -1;    // in the atlas, resident or on its way
+        std::int32_t slot = -1;  // in the atlas, resident or on its way
         bool resident = false;
         std::uint64_t wanted = 0;  // the last frame
     };

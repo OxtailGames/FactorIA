@@ -21,7 +21,9 @@ namespace {
 
 constexpr std::size_t kMaxBuilds = 1;  // a page file at a time: the picture is decoded whole
 
-std::string cache_file(const std::string& path) { return ".factoria/cache/vt/" + sha256_hex(path).substr(0, 32) + ".fvt"; }
+std::string cache_file(const std::string& path) {
+    return ".factoria/cache/vt/" + sha256_hex(path).substr(0, 32) + ".fvt";
+}
 
 // What a dev page file was made from: the sizes and times of its pictures and the colour space of its mips.
 std::string source_note(const std::vector<std::vector<std::string>>& tiles, bool srgb) {
@@ -33,7 +35,8 @@ std::string source_note(const std::vector<std::vector<std::string>>& tiles, bool
 }
 
 std::uint64_t page_key(const VtLoad& p) {
-    return std::uint64_t(p.texture) << 40 | std::uint64_t(p.level) << 32 | std::uint64_t(p.y) << 16 | std::uint64_t(p.x);
+    return std::uint64_t(p.texture) << 40 | std::uint64_t(p.level) << 32 | std::uint64_t(p.y) << 16 |
+           std::uint64_t(p.x);
 }
 
 std::size_t page_bytes(gpu::PixelFormat format) {
@@ -85,7 +88,8 @@ std::string AssetVirtual::setting(const std::string& path) {
         defaultMode_ = "auto";
         if (const auto d = manifest.find("defaults"); d != manifest.end() && d->is_object())
             if (const auto k = d->find("texture"); k != d->end() && k->is_object())
-                if (const auto m = k->find("virtual"); m != k->end() && m->is_string()) defaultMode_ = m->get<std::string>();
+                if (const auto m = k->find("virtual"); m != k->end() && m->is_string())
+                    defaultMode_ = m->get<std::string>();
         manifestVersion_ = version;
         defaultsRead_ = true;
     }
@@ -266,7 +270,8 @@ bool AssetVirtual::attach(TextureAsset& t, Entry& e) {
     const std::uint32_t id = cache_.add_texture(*info, pool);
     Source source;
     source.pool = pool;
-    source.provider = [read, info, limits, name, format, ktx2](int l, int x, int y) -> Result<std::vector<std::uint8_t>> {
+    source.provider = [read, info, limits, name, format, ktx2](int l, int x,
+                                                               int y) -> Result<std::vector<std::uint8_t>> {
         auto bytes = read_vt_page(read, *info, info->page_index(l, x, y), name);
         if (!bytes || !ktx2) return bytes;
         auto page = transcode_ktx2_as(bytes->data(), bytes->size(), format, limits, name);
@@ -311,7 +316,8 @@ const VtView* AssetVirtual::view(TextureAsset& t) {
     if (t.atlas && t.atlas->path == t.path) asset = t.atlas;
     if (asset->atlas || asset->placeholder || asset->live || Assets::is_runtime_id(asset->path)) return nullptr;
     const auto it = entries_.find(asset);
-    if (it != entries_.end()) return it->second.view.id && cache_.ready(it->second.view.id) ? &it->second.view : nullptr;
+    if (it != entries_.end())
+        return it->second.view.id && cache_.ready(it->second.view.id) ? &it->second.view : nullptr;
     Entry e;
     const auto d = assets_.dataTextures_.find(asset->path);
     e.data = d != assets_.dataTextures_.end() && d->second.get() == asset;
@@ -471,9 +477,8 @@ void AssetVirtual::collect(bool wait) {
         } else {
             bad_.insert(page_key(it->page));
             cache_.failed(it->page);
-            const auto e = std::find_if(entries_.begin(), entries_.end(), [&](const auto& kv) {
-                return kv.second.view.id == it->page.texture;
-            });
+            const auto e = std::find_if(entries_.begin(), entries_.end(),
+                                        [&](const auto& kv) { return kv.second.view.id == it->page.texture; });
             failed(e != entries_.end() ? e->second.path : std::string("(composed)"), r.error, r.hint);
         }
         it = loading_.erase(it);

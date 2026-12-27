@@ -94,9 +94,8 @@ bool ready(Gfx& g) {
         return false;
     }
     // A dev run (one that compiles) makes the page files itself.
-    g.renderer.set_shader_compiler([](const std::string&, const std::string&) -> Result<Json> {
-        return Error{"no compiler in this test", ""};
-    });
+    g.renderer.set_shader_compiler(
+        [](const std::string&, const std::string&) -> Result<Json> { return Error{"no compiler in this test", ""}; });
     g.renderer.set_texture_streaming({}, 16.0);
     return true;
 }
@@ -295,11 +294,11 @@ TEST_CASE("virtual texture: pages made by a function instead of a file") {
     g.draw(w);
     VtGeometry geometry{1024, 1024};
     std::atomic<int> asked{0};
-    const std::uint32_t id = vt->add(geometry, gpu::PixelFormat::Rgba8,
-                                     [&asked](int, int, int) -> Result<std::vector<std::uint8_t>> {
-                                         ++asked;
-                                         return std::vector<std::uint8_t>(kVtPageBytes, 128);
-                                     });
+    const std::uint32_t id =
+        vt->add(geometry, gpu::PixelFormat::Rgba8, [&asked](int, int, int) -> Result<std::vector<std::uint8_t>> {
+            ++asked;
+            return std::vector<std::uint8_t>(kVtPageBytes, 128);
+        });
     REQUIRE(id != 0);
     CHECK(vt->generated(id) == nullptr);  // nothing resident yet
     CHECK(g.renderer.complete_texture_streaming() > 0);

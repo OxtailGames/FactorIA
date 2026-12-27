@@ -1170,7 +1170,7 @@ struct MaterialAsset {
     bool full = false;  // mode "full": the file is the whole shader; `passes` say how it is drawn
     bool outline =
         false;  // mesh: "outline": the main pass draws each part again as an inverted hull (the twin's "outline")
-    bool prepass = true;  // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
+    bool prepass = true;     // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
     bool readsMaps = false;  // its shader samples fa_tex or another of the maps itself (virtual textures: whole)
     bool usesSun =
         false;  // sky: the snippet reads the sun direction (the twin's "usesSun"): only then is the sun part of the environment's key
@@ -1963,7 +1963,7 @@ private:
     friend class AssetVirtual;
     TextureAsset* find_texture(const std::string& path, bool stream);
     std::unique_ptr<AssetVirtual> virtual_;  // virtual textures (assets_virtual.h); never null
-    std::uint64_t atlasBytes_ = 0;           // atlases and copies of virtual textures, last taken out of the streaming budget
+    std::uint64_t atlasBytes_ = 0;  // atlases and copies of virtual textures, last taken out of the streaming budget
     void apply_streaming_budget();
     std::unique_ptr<AssetStreaming> streaming_;  // null while off
     TextureStreamingSettings streamingSettings_;

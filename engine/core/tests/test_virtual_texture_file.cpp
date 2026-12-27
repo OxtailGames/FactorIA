@@ -82,7 +82,7 @@ TEST_CASE("virtual texture file: levels and pages") {
 
 TEST_CASE("virtual texture file: pages hold the mip chain, borders repeating the picture") {
     check_pages(pattern(1024, 1024), false);
-    check_pages(pattern(700, 901), true);   // odd sizes, several page rows cut while rows arrive
+    check_pages(pattern(700, 901), true);    // odd sizes, several page rows cut while rows arrive
     check_pages(pattern(1300, 200), false);  // wide and short
     check_pages(pattern(130, 3), false);
     check_pages(pattern(64, 64), true);

@@ -3352,7 +3352,7 @@ Json Assets::report() const {
                       {"height", t->height},
                       {"format", texture_format_name(t->format)},
                       {"bytes", t->bytes}};
-        if (t->atlas) entry["atlas"] = t->atlas->path;  // packed: the bytes are the atlas's
+        if (t->atlas) entry["atlas"] = t->atlas->path;          // packed: the bytes are the atlas's
         if (virtual_->is_virtual(*t)) entry["virtual"] = true;  // the bytes are its small whole copy
         tex.push_back(std::move(entry));
     }

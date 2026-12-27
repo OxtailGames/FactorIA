@@ -56,48 +56,49 @@ void register_background_load_commands(Engine& engine, Engine::Impl& I) {
                                                                  BackgroundLoader::Origin::Tool));
                    });
 
-    I.commands.add({"assets.preload", "Read a list of asset files in the background, ready for their first use.",
-                    "Starts a background load of the listed files: textures, models, fonts and sounds are decoded into "
-                    "the engine's "
-                    "caches (a .gltf brings its buffers and textures, a .prefab.json or .material.json what it names); "
-                    "any other file "
-                    "is read into memory. Answers at once with `loadId` and the status; it advances in the frames the "
-                    "game runs. A "
-                    "missing file is an error with \"did you mean\"; a folder is an error too. With `area`, the pages "
-                    "of that part of each listed virtual texture (docs/assets/ASSETS_VIRTUAL_TEXTURES.md) are read ahead "
-                    "too, over the next frames. Example: "
-                    "assets.preload {\"paths\":[\"assets/boss.glb\",\"sounds/boss_theme.ogg\"]}",
-                    parse_schema(R"({"type":"object","required":["paths"],"properties":{
+    I.commands.add(
+        {"assets.preload", "Read a list of asset files in the background, ready for their first use.",
+         "Starts a background load of the listed files: textures, models, fonts and sounds are decoded into "
+         "the engine's "
+         "caches (a .gltf brings its buffers and textures, a .prefab.json or .material.json what it names); "
+         "any other file "
+         "is read into memory. Answers at once with `loadId` and the status; it advances in the frames the "
+         "game runs. A "
+         "missing file is an error with \"did you mean\"; a folder is an error too. With `area`, the pages "
+         "of that part of each listed virtual texture (docs/assets/ASSETS_VIRTUAL_TEXTURES.md) are read ahead "
+         "too, over the next frames. Example: "
+         "assets.preload {\"paths\":[\"assets/boss.glb\",\"sounds/boss_theme.ogg\"]}",
+         parse_schema(R"({"type":"object","required":["paths"],"properties":{
                "paths":{"type":"array","minItems":1,"items":{"type":"string"},"description":"Project-relative files to read ahead."},
                "fullTextures":{"type":"boolean","description":"With texture streaming on (factoria.json render.textureStreaming): load the textures with every mip level instead of only the small ones, so that they are sharp from the first frame they are seen. They still count in the budget and lose levels if nothing draws them for a while. Default false."},
                "area":{"type":"array","minItems":4,"maxItems":4,"items":{"type":"number","minimum":0,"maximum":1},"description":"[u0, v0, u1, v1] in texture coordinates: the part of the listed virtual textures whose pages are read ahead (at most 256 pages). Ignored for other files and on devices without virtual texturing."},
                "level":{"type":"integer","minimum":0,"maximum":15,"description":"The mip level of `area` (0 = full size). Without it, the finest at which the area is at most 256 pages; a finer one than that is raised to it."}}})"),
-                    false, "assets"},
-                   [&I](const Json& a) {
-                       if (!I.loader) throw CommandError("unavailable", "The engine is not running.", "");
-                       std::vector<std::string> paths;
-                       for (const Json& p : a["paths"]) paths.push_back(p.get<std::string>());
-                       std::optional<Json> options;
-                       if (a.value("fullTextures", false)) options = Json::object({{"fullTextures", true}});
-                       std::optional<std::array<float, 4>> area;
-                       if (a.contains("area")) {
-                           area.emplace();
-                           for (std::size_t i = 0; i < 4; ++i) (*area)[i] = a["area"][i].get<float>();
-                           if ((*area)[0] >= (*area)[2] || (*area)[1] >= (*area)[3])
-                               throw CommandError("invalid_arguments", "/area: [u0, v0, u1, v1] is empty.",
-                                                  "u0 is below u1 and v0 below v1, e.g. [0, 0, 0.5, 0.5].");
-                       } else if (a.contains("level")) {
-                           throw CommandError("invalid_arguments", "/level: there is no area it is the level of.",
-                                              "Add \"area\": [u0, v0, u1, v1], or leave \"level\" out.");
-                       }
-                       const Json result = started(I, I.start_background_load(BackgroundLoader::Kind::Assets, paths, options,
-                                                                        BackgroundLoader::Origin::Tool));
-                       if (area && I.renderer && I.renderer->initialized()) {
-                           const int level = a.value("level", -1);
-                           for (const std::string& p : paths) I.renderer->preload_virtual_area(p, *area, level);
-                       }
-                       return result;
-                   });
+         false, "assets"},
+        [&I](const Json& a) {
+            if (!I.loader) throw CommandError("unavailable", "The engine is not running.", "");
+            std::vector<std::string> paths;
+            for (const Json& p : a["paths"]) paths.push_back(p.get<std::string>());
+            std::optional<Json> options;
+            if (a.value("fullTextures", false)) options = Json::object({{"fullTextures", true}});
+            std::optional<std::array<float, 4>> area;
+            if (a.contains("area")) {
+                area.emplace();
+                for (std::size_t i = 0; i < 4; ++i) (*area)[i] = a["area"][i].get<float>();
+                if ((*area)[0] >= (*area)[2] || (*area)[1] >= (*area)[3])
+                    throw CommandError("invalid_arguments", "/area: [u0, v0, u1, v1] is empty.",
+                                       "u0 is below u1 and v0 below v1, e.g. [0, 0, 0.5, 0.5].");
+            } else if (a.contains("level")) {
+                throw CommandError("invalid_arguments", "/level: there is no area it is the level of.",
+                                   "Add \"area\": [u0, v0, u1, v1], or leave \"level\" out.");
+            }
+            const Json result = started(I, I.start_background_load(BackgroundLoader::Kind::Assets, paths, options,
+                                                                   BackgroundLoader::Origin::Tool));
+            if (area && I.renderer && I.renderer->initialized()) {
+                const int level = a.value("level", -1);
+                for (const std::string& p : paths) I.renderer->preload_virtual_area(p, *area, level);
+            }
+            return result;
+        });
 
     I.commands.add(
         {"load.status", "Show the background loads: progress, items, bytes, errors.",

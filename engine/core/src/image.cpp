@@ -219,9 +219,9 @@ void downsample_rows(const std::uint8_t* first, const std::uint8_t* second, int 
                                p10 = second[std::size_t(x0) * 4 + c], p11 = second[std::size_t(x1) * 4 + c];
             std::uint8_t& to = out[std::size_t(x) * 4 + c];
             if (tables && c < 3) {  // the colour of an sRGB texture averages in linear light (alpha is not encoded)
-                const float mean = (tables->toLinear[p00] + tables->toLinear[p01] + tables->toLinear[p10] +
-                                    tables->toLinear[p11]) *
-                                   0.25f;
+                const float mean =
+                    (tables->toLinear[p00] + tables->toLinear[p01] + tables->toLinear[p10] + tables->toLinear[p11]) *
+                    0.25f;
                 to = tables->toByte[std::clamp(int(mean * float(SrgbTables::kLinearSteps) + 0.5f), 0,
                                                SrgbTables::kLinearSteps)];
             } else {

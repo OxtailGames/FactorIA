@@ -1063,7 +1063,7 @@ void Renderer::begin_frame() {
     // before sokol's frame begins: the copy of the last depth pyramid is queued after the frame that made it (Terrain: the
     // occlusion and the depth pyramid are part of the big-world feature, the slim player has none)
     if (feature_on(player_features(), Feature::Terrain)) impl_->hiz_submit();
-    impl_->vsm_submit();  // the same for the marks of the shadow pages
+    impl_->vsm_submit();      // the same for the marks of the shadow pages
     impl_->vt_submit(false);  // and for the pages of the virtual textures
     if (feature_on(player_features(), Feature::RayTracing))
         impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before

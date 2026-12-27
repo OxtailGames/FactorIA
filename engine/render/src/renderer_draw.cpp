@@ -4294,7 +4294,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     // A paged view's image is kept from frame to frame, so a still one uploads nothing (the page table alone is 200 KB),
     // and so do the tables of the virtual textures.
     ctx.lightView = (ctx.vsm || !ctx.vtUse.empty() ? gpu.write_kept_light_image(tex.height, tex.texels.data())
-                             : gpu.write_light_image(tex.height, tex.texels.data()))
+                                                   : gpu.write_light_image(tex.height, tex.texels.data()))
                         .view;
     ctx.fuScene.fa_counts[1] = tex.uniforms.decalBase;
     mesh_fa_mesh_fs_params_t& fu = ctx.fuScene;
@@ -5776,7 +5776,8 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     // The counting views (M88: overdraw, cost, uvDensity) draw an image of their own (plan_debug_view), never the prepass.
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
                            debugView != DebugView::Occlusion && debugView != DebugView::ShadowPages &&
-                           debugView != DebugView::VirtualPages && !is_counting_view(debugView) && (debugView != DebugView::MotionVectors || ctx.collectPrev);
+                           debugView != DebugView::VirtualPages && !is_counting_view(debugView) &&
+                           (debugView != DebugView::MotionVectors || ctx.collectPrev);
     // An eye whose depth a headset's runtime was promised (xr.depthLayer "prepass").
     const bool eyeDepthAsked = ctx.plan.eye >= 0 && stereoView && stereoView->depth == render::EyeDepth::Prepass;
     if (!(ctx.plan.gi || ctx.hiz || ctx.vsm || pp.needsDepth || pp.needsNormals ||
@@ -6559,8 +6560,8 @@ void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render:
     copy_mat(vu.fa_light_vp, ctx.fr.cam.view);
     if (!vtExact) {
         // Halton (2, 3): where in its texel the sample of this frame is.
-        constexpr float kJitter[8][2] = {{0.0f, -0.167f},    {-0.25f, 0.167f},  {0.25f, -0.389f},  {-0.375f, -0.056f},
-                                         {0.125f, 0.278f},   {-0.125f, -0.278f}, {0.375f, 0.056f}, {-0.438f, 0.389f}};
+        constexpr float kJitter[8][2] = {{0.0f, -0.167f},  {-0.25f, 0.167f},   {0.25f, -0.389f}, {-0.375f, -0.056f},
+                                         {0.125f, 0.278f}, {-0.125f, -0.278f}, {0.375f, 0.056f}, {-0.438f, 0.389f}};
         const auto& j = kJitter[frameSerial % 8];
         const float dx = 2.0f * j[0] / float(t.w), dy = 2.0f * j[1] / float(t.h);
         for (int c = 0; c < 4; ++c) {
@@ -9188,8 +9189,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (!ctx.vtUse.empty() && ctx.camPx.w > 0 && ctx.camPx.h > 0 && gpu.debug_view_float_counts() &&
             gpu.debug_view_ready()) {
             const int longest = std::max(ctx.camPx.w, ctx.camPx.h);
-            const int div = vtExact ? (longest + render::kVtFeedbackExact - 1) / render::kVtFeedbackExact
-                                    : render::kVtFeedbackDiv;
+            const int div =
+                vtExact ? (longest + render::kVtFeedbackExact - 1) / render::kVtFeedbackExact : render::kVtFeedbackDiv;
             TransientDesc dd;
             dd.width = std::max(ctx.camPx.w / div, 1);
             dd.height = std::max(ctx.camPx.h / div, 1);

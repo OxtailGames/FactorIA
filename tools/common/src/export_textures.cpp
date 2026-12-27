@@ -259,7 +259,9 @@ struct Shipper {
             if (mode != "none") {
                 options.encoding = VtEncoding::Ktx2;
                 const bool uastc = mode == "uastc";
-                options.encoder = [uastc](const std::vector<std::uint8_t>& rgba) { return encode_page_ktx2(rgba, uastc); };
+                options.encoder = [uastc](const std::vector<std::uint8_t>& rgba) {
+                    return encode_page_ktx2(rgba, uastc);
+                };
             }
             const auto bytes = encode_virtual_texture_tiles(
                 tiles,
@@ -271,7 +273,8 @@ struct Shipper {
                 options);
             std::string why = bytes.ok() ? std::string() : bytes.error().message;
             if (bytes.ok() &&
-                !write_file(cached, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), &why))
+                !write_file(cached, std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()),
+                            &why))
                 why = "cannot write " + generic(cached) + ": " + why;
             if (!why.empty()) {
                 ea.report.warnings.push_back("Texture " + path + " could not be cut into pages (" + why +

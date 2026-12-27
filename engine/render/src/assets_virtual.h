@@ -32,9 +32,9 @@ inline constexpr std::size_t kVtAreas = 64;            // areas that wait at onc
 
 // Where the draws of a virtual texture read it from.
 struct VtView {
-    std::uint32_t id = 0;     // in the cache (table(), want())
+    std::uint32_t id = 0;  // in the cache (table(), want())
     gpu::View atlas{};
-    int atlasTexels = 0;      // the atlas's side
+    int atlasTexels = 0;  // the atlas's side
     int width = 0, height = 0;
 };
 
@@ -97,9 +97,9 @@ public:
 
 private:
     struct Entry {
-        std::string path;      // of the texture
-        std::string file;      // of its pages
-        std::string note;      // what a dev page file must say it was made from
+        std::string path;                             // of the texture
+        std::string file;                             // of its pages
+        std::string note;                             // what a dev page file must say it was made from
         std::vector<std::vector<std::string>> tiles;  // the files of a picture still in dev, tile row 0 first
         bool data = false;
         bool isVirtual = false;

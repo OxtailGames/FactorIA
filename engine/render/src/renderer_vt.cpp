@@ -102,8 +102,7 @@ VtFeedback::Copy* VtFeedback::begin(gpu::Device& device, int w, int h) {
 void VtFeedback::copy(Gpu& gpu, gpu::CommandList& list, Copy& c, gpu::View image) {
     if (!tried_) {
         tried_ = true;
-        shader_ = make_shader(gpu.device(),
-                              gpu::generated_shader_desc(gpu.device(), vt_feedback_copy_shader_desc),
+        shader_ = make_shader(gpu.device(), gpu::generated_shader_desc(gpu.device(), vt_feedback_copy_shader_desc),
                               "vt_feedback_copy");
     }
     if (!shader_.id) return;
@@ -149,8 +148,8 @@ void VtFeedback::submit(Gpu& gpu, VirtualCache& cache, bool wait) {
         c.written = false;
         for (Flight& f : flights_) {
             if (f.active) continue;
-            const Result<gpu::ReadTicket> asked = device.request_buffer_read(
-                c.cells, 0, std::size_t(c.w) * std::size_t(c.h) * 4 * sizeof(float));
+            const Result<gpu::ReadTicket> asked =
+                device.request_buffer_read(c.cells, 0, std::size_t(c.w) * std::size_t(c.h) * 4 * sizeof(float));
             // No ticket (every slot of the device in flight, or an error): the next frame's image serves.
             if (!asked || !asked.value().valid()) break;
             f.ticket = asked.value();

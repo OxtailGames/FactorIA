@@ -16,9 +16,9 @@
 
 namespace fa::render {
 
-inline constexpr int kVtMaps = 5;             // base colour, normal, metallic-roughness, occlusion, emissive
-inline constexpr int kVtMaxSets = 2047;       // what the half float of the image counts exactly
-inline constexpr int kVtFeedbackDiv = 8;      // the image is this much smaller than the view, each way
+inline constexpr int kVtMaps = 5;              // base colour, normal, metallic-roughness, occlusion, emissive
+inline constexpr int kVtMaxSets = 2047;        // what the half float of the image counts exactly
+inline constexpr int kVtFeedbackDiv = 8;       // the image is this much smaller than the view, each way
 inline constexpr int kVtFeedbackExact = 1920;  // the longer side of a capture's image, which is not jittered
 
 // A virtual texture a view draws this frame: where its pages are, and where its table went in the light data texture.

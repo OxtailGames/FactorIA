@@ -28,18 +28,19 @@ std::uint32_t get32(const std::uint8_t* p) {
 std::uint64_t get64(const std::uint8_t* p) { return std::uint64_t(get32(p)) | std::uint64_t(get32(p + 4)) << 32; }
 
 Error bad(std::string_view name, const std::string& what) {
-    return Error{"'" + std::string(name) + "' is not a usable virtual texture page file: " + what,
-                 "Delete the file (the dev cache under .factoria/cache/vt is made again), or export the project again."};
+    return Error{
+        "'" + std::string(name) + "' is not a usable virtual texture page file: " + what,
+        "Delete the file (the dev cache under .factoria/cache/vt is made again), or export the project again."};
 }
 
 // One level while the picture goes by row after row: keeps the rows its next pages need, the first rows (the last pages wrap
 // onto them) and hands every pair of rows, averaged, to the next level.
 struct Level {
     int level = 0, width = 0, height = 0, pagesX = 0, pagesY = 0, firstPage = 0;
-    int cap = 0;        // rows kept: all of a short level
-    int head = 0;       // rows [0, head) are kept apart
+    int cap = 0;   // rows kept: all of a short level
+    int head = 0;  // rows [0, head) are kept apart
     int received = 0;
-    int nextRow = 1;    // the next page row to cut while the rows arrive (row 0 wraps, so it waits for the end)
+    int nextRow = 1;  // the next page row to cut while the rows arrive (row 0 wraps, so it waits for the end)
     std::vector<std::uint8_t> first, ring, pair;
 
     const std::uint8_t* row(int y) const {
@@ -344,9 +345,10 @@ bool vt_wanted(std::string_view mode, int width, int height, bool set) {
     return side > kVtAutoSide && std::min(width, height) >= kVtAutoShortSide;
 }
 
-Result<std::vector<std::uint8_t>> encode_virtual_texture_tiles(
-    const std::vector<std::vector<std::string>>& tiles, const std::function<Result<Image>(const std::string&)>& load,
-    const VtWriteOptions& options) {
+Result<std::vector<std::uint8_t>>
+encode_virtual_texture_tiles(const std::vector<std::vector<std::string>>& tiles,
+                             const std::function<Result<Image>(const std::string&)>& load,
+                             const VtWriteOptions& options) {
     if (tiles.empty() || tiles.front().empty()) return Error{"a tile set with no tiles", ""};
     const int rows = int(tiles.size()), columns = int(tiles.front().size());
     auto first = load(tiles.front().front());

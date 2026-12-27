@@ -22,11 +22,11 @@
 
 namespace fa {
 
-inline constexpr int kVtPageSize = 128;                              // texels of the picture a page holds, each way
-inline constexpr int kVtBorder = 4;                                  // texels of the neighbours around them
-inline constexpr int kVtPageTexels = kVtPageSize + 2 * kVtBorder;    // side of a stored page
+inline constexpr int kVtPageSize = 128;                            // texels of the picture a page holds, each way
+inline constexpr int kVtBorder = 4;                                // texels of the neighbours around them
+inline constexpr int kVtPageTexels = kVtPageSize + 2 * kVtBorder;  // side of a stored page
 inline constexpr std::size_t kVtPageBytes = std::size_t(kVtPageTexels) * kVtPageTexels * 4;  // one page as RGBA8
-inline constexpr int kVtMaxSide = 32768;                             // of the whole picture
+inline constexpr int kVtMaxSide = 32768;                                                     // of the whole picture
 inline constexpr const char* kVirtualTextureExtension = ".fvt";
 
 enum class VtEncoding : std::uint32_t {
@@ -104,8 +104,9 @@ std::vector<std::vector<std::string>> vt_tile_set(const std::string& path,
 // Whether a picture of `width` x `height`, or a set of tiles, is cut into pages under the import setting "virtual".
 bool vt_wanted(std::string_view mode, int width, int height, bool set);
 // The page file of a picture or of a tile set (every tile the same size), `load` giving each file's pixels.
-Result<std::vector<std::uint8_t>> encode_virtual_texture_tiles(
-    const std::vector<std::vector<std::string>>& tiles, const std::function<Result<Image>(const std::string&)>& load,
-    const VtWriteOptions& options);
+Result<std::vector<std::uint8_t>>
+encode_virtual_texture_tiles(const std::vector<std::vector<std::string>>& tiles,
+                             const std::function<Result<Image>(const std::string&)>& load,
+                             const VtWriteOptions& options);
 
 }  // namespace fa
