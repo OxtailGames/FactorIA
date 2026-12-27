@@ -100,5 +100,8 @@ A closed mesh of 1,000,000 triangles (an Apple M5, Release build): built in 2.2 
 bytes per source triangle on disk with all levels, 98 triangles at its coarsest level, and one page decoded on one
 thread in about 0.25 ms.
 
+The file is built while `assets.import` runs, so the command (and the editor, if it was asked there) waits for it: the
+2 seconds above for a million triangles, once per version of the model.
+
 The format, the invariants and the limits are in a [design page](../design/ARCHITECTURE_MESH_CLUSTERS.md) (repository
 only, not in the binary).
