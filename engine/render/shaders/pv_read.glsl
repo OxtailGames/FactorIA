@@ -97,12 +97,14 @@ vec4 fa_pv_volume(int region, int vol, vec3 n, vec3 v, out float spacing, out ve
         vec3 here = vec3(0.0);
         float total = 0.0;
         float present = 0.0;
+        vec4 blocks = vec4(-1.0);  // of the two probes along x: they share a texel
         for (int k = 0; k < probes; ++k) {
             vec3 d = vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1));
             float w = (d.x > 0.5 ? f.x : 1.0 - f.x) * (d.y > 0.5 ? f.y : 1.0 - f.y) * (d.z > 0.5 ? f.z : 1.0 - f.z);
             vec3 p = i0 + d;
             int idx = int(p.x + 4.0 * p.y + 16.0 * p.z + 0.5);
-            int blk = int(fa_light_texel(base + at + 1 + idx / 4)[idx & 3]);
+            if ((k & 1) == 0) { blocks = fa_light_texel(base + at + 1 + idx / 4); }
+            int blk = int(blocks[idx & 3]);
             if (blk >= 0) { present += 0.125; }
             if (!(w > 0.0) || blk < 0) { continue; }
             vec2 org = vec2(float(blk % 102) * 10.0, 1024.0 + float(blk / 102) * 11.0);  // gi_block_origin
@@ -184,6 +186,10 @@ void fa_pv_apply(vec3 n, vec3 v) {
         vec4 one = fa_pv_volume(region, i, n, v, spacing, info);
         if (!(one.a > 0.0)) { continue; }
         if (spacing < s0) { fa_pv_info = info; }
+        if (count == 1) {  // nothing to order: the one volume of almost every scene skips the slots
+            f0 = one;
+            continue;
+        }
         bool moving = false;
         fa_pv_sift(f0, s0, one, spacing, moving);
         fa_pv_sift(f1, s1, one, spacing, moving);

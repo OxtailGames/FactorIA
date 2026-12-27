@@ -712,8 +712,8 @@ TEST_CASE("probe volumes on the GPU: the pixels read what the CPU twin reads, wi
     double worst = 0;
     auto compare = [&](Vec3 p, Vec3 n) {
         const Vec3 view = normalize(eye - p);
-        const render::PvSample s = render::probe_table_sample(table, blocks, volumes[0].minSpacing,
-                                                              volumes[0].maxDistance, p, &n, &view);
+        const render::PvSample s =
+            render::probe_table_sample(table, blocks, volumes[0].minSpacing, volumes[0].maxDistance, p, &n, &view);
         const render::PvSample flat =
             render::probe_table_sample(table, blocks, volumes[0].minSpacing, volumes[0].maxDistance, p);
         const float want = std::min(1.0f, sh_irradiance(s.sh, n).x * s.coverage);
@@ -767,7 +767,8 @@ TEST_CASE("probe volumes on the GPU: two volumes that overlap are combined as th
         const ProbeVolumeSpec& spec = specs.value()[at];
         BakeScene scene;
         ProbePlacement placement = spec.placement;
-        add_bake_box(scene, placement, {-2, -2, -2}, {3, 0, 2});  // the ground alone: its light differs from the first one's
+        add_bake_box(scene, placement, {-2, -2, -2},
+                     {3, 0, 2});  // the ground alone: its light differs from the first one's
         scene.sky.zenith = scene.sky.horizon = scene.sky.ground = {1, 1, 1};
         auto layout = place_probe_bricks(placement);
         REQUIRE(layout);
@@ -1461,6 +1462,8 @@ TEST_CASE("probe volumes on the GPU: a scene without one is drawn as before one 
         add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
         add_two_rooms_meshes(w);
         draw_frames(renderer, w, 30);
+        for (int i = 0; i < 300 && !RendererTestAccess::probe_volume_counters(renderer).settled; ++i)
+            draw_frames(renderer, w, 1);
         CHECK(RendererTestAccess::probe_volume_counters(renderer).settled);
         CHECK(dev->alive().size() > aliveBefore.size());
     }

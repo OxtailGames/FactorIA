@@ -386,7 +386,7 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
 - **Residency** (`PvResidency`). By cell: the box of a brick of the coarse level, the finest whose lattice points take a quarter of the
   pool at most. A cell holds all its bricks or the one coarse brick that covers it. The coarse brick of every cell comes first, then
   whole cells nearest to any eye (a fine one counts a metre nearer). A cell shows a level once all its probes are up. The first frame of
-  a bake uploads the coarse level of every cell (a quarter of the pool at most); the fine one and every later change take 128
+  a bake uploads the coarse level of every cell (a quarter of the pool at most); the fine one and every later change take 32
   blocks a frame. A staging buffer over 1 MiB (the first fill's) goes with its frame. A capture by command asks `complete()` and
   takes everything at once. A camera that gathers for itself (a capture, a probe's face) reads the pool as the picture's cameras
   planned it.
