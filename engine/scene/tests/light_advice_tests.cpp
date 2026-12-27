@@ -116,6 +116,19 @@ TEST_CASE("light advice: nothing about a right scene, never baked and older than
     CHECK(light_advice(w).empty());
 }
 
+TEST_CASE("light advice: the small pool advice counts the volumes captured while the game runs") {
+    AdviceProject project;
+    World w;
+    const Entity e = volume(w);
+    w.get<ProbeVolumeComponent>(e)->mode = ProbeVolumeMode::Realtime;  // no .probes file: placed when the game runs
+    w.add<MeshRenderer>(w.create("floor")).mesh = "cube";
+    CHECK(light_advice(w).empty());
+    const auto list = light_advice(w, 1);
+    REQUIRE(list.size() == 1);
+    CHECK(list[0].entity == w.id_of(e));
+    CHECK(about(list, "the GPU holds at most 1 at once") == 1);
+}
+
 TEST_CASE("light advice: a baked light with nothing to hold it, and two kinds of probes over one box") {
     AdviceProject project;
     World w;

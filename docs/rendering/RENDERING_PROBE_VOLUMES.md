@@ -233,7 +233,7 @@ pixel with occlusion costs.
 - `hours` without an active `TimeOfDay`, and a `TimeOfDay` over a baked volume with neither `hours` nor `skyOcclusion`;
 - a `RealtimeGI` box over a `ProbeVolume`;
 - a baked volume never baked, or older than the geometry of the scene;
-- a pool too small for all the probes, with the blocks wanted.
+- a pool too small for all the probes of the volumes (baked, or captured while the game runs), with the number wanted.
 
 ## Commands
 

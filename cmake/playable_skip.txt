@@ -128,6 +128,7 @@ case: floating origin: the world points components hold move with a rebase
 case: floating origin: an additive load places what it loads at its absolute position
 # light_advice_tests.cpp: all its cases put a ProbeVolume in a World
 case: light advice: nothing about a right scene, never baked and older than the scene
+case: light advice: the small pool advice counts the volumes captured while the game runs
 case: light advice: a baked light with nothing to hold it, and two kinds of probes over one box
 case: light advice: hours without a TimeOfDay, and a TimeOfDay the volume cannot follow
 # test_probe_volume.cpp: the cases that put a ProbeVolume in a World (Feature::Lighting3D; the other cases bake plain triangles)
