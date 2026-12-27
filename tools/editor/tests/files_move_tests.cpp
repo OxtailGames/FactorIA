@@ -424,3 +424,19 @@ TEST_CASE("files move: an AI's or an MCP client's call is answered when the job 
     CHECK_FALSE(refused.ok);
     CHECK(refused.error.value("code", "") == "not_found");
 }
+
+TEST_CASE("files move: platform settings already loaded are read again when the move rewrites factoria.json") {
+    Rig r;
+    r.write("assets/icon.png", "png");
+    r.write("factoria.json", R"({"format":"factoria.project/1","name":"Move","id":"com.example.move",)"
+                             R"("mainScene":"scenes/main.scene.json","icon":"assets/icon.png"})");
+    r.ed->platformSettings_.load(r.ed->projectDir_);
+    REQUIRE(r.ed->platformSettings_.project.icon == "assets/icon.png");
+    std::string err;
+    REQUIRE_MESSAGE(r.ed->edit_command("test:move", "assets.move",
+                                       Json{{"from", "assets/icon.png"}, {"to", "art/icon.png"}}, &err)
+                        .ok,
+                    err);
+    CHECK(r.ed->platformSettings_.project.icon == "art/icon.png");
+    CHECK_FALSE(r.ed->platformSettings_.dirty());  // the next save writes what is on disk
+}
