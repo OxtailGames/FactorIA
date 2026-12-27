@@ -515,6 +515,9 @@ const std::vector<DocManifestEntry>& manifest() {
         {"rendering-virtual-shadows",
          "Rendering, part: virtual shadow maps (shadowMethod virtual): pages, budget, what redraws them.",
          aud({kGameAi})},
+        {"rendering-tinted-shadows",
+         "Rendering, part: shadow-map shadows of glass (coloured), leaves and hair (soft) and particles (castShadow).",
+         aud({kGameAi})},
         {"rendering-2d-water",
          "Rendering, part: Water2D, DistortionZone2D and fa_scene_color (the picture drawn so far) in sprite "
          "materials.",
