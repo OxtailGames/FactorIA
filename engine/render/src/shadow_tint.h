@@ -1,7 +1,7 @@
 // Shadows of what is not solid, without rays (M127.2): the transmittance maps of the translucent casters and the screen pass that
 // writes from them the image the lit pass reads for the traced shadows (view depth, visibility and the colour that reaches each
 // pixel from the sun and three local lights). shadow_tint.glsl has the programs; renderer_draw.cpp decides who casts and into
-// which maps. docs/design/ARCHITECTURE_RENDERING_SHADOW_TINT.md.
+// which maps. docs/design/ARCHITECTURE_SHADOW_TINT.md.
 #pragma once
 
 #include <array>
@@ -37,7 +37,7 @@ TintTerms tint_film_terms(const Color& base);
 
 // One shadow view of a tinted light and its tile in the maps' image.
 struct TintView {
-    int x = 0, y = 0, size = 0;   // texels, y from the top
+    int x = 0, y = 0, size = 0;  // texels, y from the top
     Mat4 viewProj;
     float light[4]{};  // caster_fs_params.light
 };
@@ -85,9 +85,9 @@ struct TintCaster {
 };
 
 struct ShadowTintPlan {
-    bool on = false;        // this job writes the image
-    bool sun = false;       // the sun's colour is in it
-    int locals = 0;         // local lights in it (their LightData::rtSlot is 1 to locals)
+    bool on = false;            // this job writes the image
+    bool sun = false;           // the sun's colour is in it
+    int locals = 0;             // local lights in it (their LightData::rtSlot is 1 to locals)
     int width = 0, height = 0;  // of the maps' image
     std::vector<TintView> views;
     std::vector<TintDraw> draws;
@@ -115,14 +115,14 @@ struct TintViewsIn {
     Mat4 invViewProj;  // of the camera the prepass is drawn with
     Vec3 eye, forward;
     bool zeroToOne = true, isGl = false;
-    int width = 0, height = 0;           // of the prepass
-    int sunCascades = 0;                 // 0: the sun casts no shadow
-    const Mat4* sunViewProj = nullptr;   // [sunCascades]
-    const float* sunSplits = nullptr;    // [sunCascades]
-    int sunViewFirst = 0;                // the shadow view of the first cascade
-    Vec3 sunDirection;                   // toward the sun
+    int width = 0, height = 0;            // of the prepass
+    int sunCascades = 0;                  // 0: the sun casts no shadow
+    const Mat4* sunViewProj = nullptr;    // [sunCascades]
+    const float* sunSplits = nullptr;     // [sunCascades]
+    int sunViewFirst = 0;                 // the shadow view of the first cascade
+    Vec3 sunDirection;                    // toward the sun
     int sunTile = 1024, localTile = 512;  // texels per side of a map
-    std::vector<TintLight> lights;       // those with a shadow
+    std::vector<TintLight> lights;        // those with a shadow
 };
 
 // Picks the views and the (at most three) local lights whose casters are coloured, places the maps' tiles and writes the draws and
@@ -141,8 +141,7 @@ public:
     static TargetFormat maps_format() { return TargetFormat{gpu::PixelFormat::Rgba16F, gpu::PixelFormat::None, 1}; }
     static TargetFormat screen_format() { return TargetFormat{gpu::PixelFormat::Rgba32F, gpu::PixelFormat::None, 1}; }
     // Draws the casters of the plan into the maps (a pass cleared to 0).
-    void draw_maps(gpu::CommandList& list, const ShadowTintPlan& plan, gpu::Sampler sampler,
-                   int& drawCalls);
+    void draw_maps(gpu::CommandList& list, const ShadowTintPlan& plan, gpu::Sampler sampler, int& drawCalls);
     // Writes the image (twice as wide as the prepass).
     void draw_screen(gpu::CommandList& list, const ShadowTintPlan& plan, gpu::Buffer triangle, gpu::View prepass,
                      gpu::View maps, gpu::Sampler nearest, int& drawCalls);

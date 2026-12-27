@@ -266,7 +266,8 @@ the camera's view: the first one covers the stretch nearest the camera, with the
 (0 evenly, 1 logarithmic: a lot of detail near the camera) and `shadowCascadeBlend` the part of a cascade over which it fades into the
 next, so no seam shows. Each cascade is a square map of `shadowResolution` texels (0 = 2048 for one cascade, 1024 for several), all of
 them in one shadow atlas that has the size they need, at most `shadowAtlasSize` and the GPU's own limit; when they do not fit, the
-farthest cascade is shrunk first (down to 128) and then dropped, the same on every frame.
+farthest cascade is shrunk first (down to 128) and then dropped, the same on every frame. A map holds solid shadows; glass
+and `MeshRenderer.translucentShadow` meshes throw [coloured ones](RENDERING_TINTED_SHADOWS.md).
 
 - **Stable.** A cascade is a sphere around its slice of the view, so it does not change size as the camera turns, and its centre moves
   in whole texels: a still shadow stays on the same texels while the camera moves (no shimmer, no crawling edges).

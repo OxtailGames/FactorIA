@@ -166,7 +166,7 @@ pass, `rt-shadows-tint`, walks each pixel's ray to the sun and to each traced lo
 colour x `transmission` x (1 - `metallic`) x (1 - F0), a volume the same with Beer-Lambert inside and F0 at each face, also from within. The light is multiplied by the result: no bending (no caustics), no textures, not denoised (sharp in `soft`).
 `MeshRenderer.solidShadow: true` keeps it solid, as do a backend without the kernel, a light that is not traced and a view with no traced
 shadows. Cut-outs, LOD fades, full materials, blended surfaces, impostors, shells and fog get a traced light as if it were not there.
-The path tracer tints too, reflections and `gi` not.
+The path tracer tints too, reflections and `gi` not. Without rays: [maps](rendering/RENDERING_TINTED_SHADOWS.md).
 
 ### Soft shadows
 

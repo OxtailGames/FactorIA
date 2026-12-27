@@ -91,8 +91,8 @@ std::uint64_t gather_tint_casters(const MeshItem& mi, bool linear, TextureAsset*
         bool authored = false;
         const Color pc = part_base_color(mr, part, &authored);
         const float alpha = mr.color.a * pc.a;
-        const bool film = !glass && mr.translucentShadow &&
-                          (mat ? mat->alphaMode == "blend" : part.blended || alpha < 0.999f);
+        const bool film =
+            !glass && mr.translucentShadow && (mat ? mat->alphaMode == "blend" : part.blended || alpha < 0.999f);
         if (!glass && !film) continue;
         // The colour the rays take (rt_scene.cpp) without the tint of the instance, which travels with it.
         Color base = to_scene(mr.color, linear) * (authored ? to_scene(pc, linear) : pc);
@@ -128,8 +128,8 @@ static void build_tint_draws(ShadowTintPlan& plan, const std::vector<TintCaster>
     auto same = [](const TintCaster& a, const TintCaster& b) {
         return a.vertices.id == b.vertices.id && a.indices.id == b.indices.id && a.indexOffset == b.indexOffset &&
                a.indexCount == b.indexCount && a.texture.id == b.texture.id && a.textureFix == b.textureFix &&
-               a.uvScale[0] == b.uvScale[0] &&
-               a.uvScale[1] == b.uvScale[1] && std::memcmp(&a.terms, &b.terms, sizeof a.terms) == 0;
+               a.uvScale[0] == b.uvScale[0] && a.uvScale[1] == b.uvScale[1] &&
+               std::memcmp(&a.terms, &b.terms, sizeof a.terms) == 0;
     };
     std::vector<std::size_t> group(casters.size());  // the first caster each one is drawn with
     for (std::size_t i = 0; i < casters.size(); ++i) {
@@ -327,11 +327,15 @@ bool ShadowTint::ready(gpu::Device& device) {
     device_ = &device;
     const gpu::PixelFormatCaps maps = device.pixel_format_caps(maps_format().color);
     const gpu::PixelFormatCaps image = device.pixel_format_caps(screen_format().color);
-    if (!maps.render || !maps.blend || !image.render) return false;  // render.supports says why
-    casterShader_ = make_shader(device, gpu::generated_shader_desc(device, shadow_tint_caster_shader_desc),
-                                "shadow_tint_caster");
-    screenShader_ = make_shader(device, gpu::generated_shader_desc(device, shadow_tint_screen_shader_desc),
-                                "shadow_tint_screen");
+    if (!maps.render || !maps.blend || !image.render) {
+        FA_WARN("render", "This GPU cannot draw coloured shadows from shadow maps: translucent meshes cast solid "
+                          "shadows. Hint: render.supports {{\"feature\": \"translucentShadows\"}} says why.");
+        return false;
+    }
+    casterShader_ =
+        make_shader(device, gpu::generated_shader_desc(device, shadow_tint_caster_shader_desc), "shadow_tint_caster");
+    screenShader_ =
+        make_shader(device, gpu::generated_shader_desc(device, shadow_tint_screen_shader_desc), "shadow_tint_screen");
     if (casterShader_.id && screenShader_.id && device.state(casterShader_) == gpu::ResourceState::Valid &&
         device.state(screenShader_) == gpu::ResourceState::Valid) {
         gpu::PipelineDesc d{};
@@ -393,8 +397,7 @@ void ShadowTint::release() {
     device_ = nullptr;
 }
 
-void ShadowTint::draw_maps(gpu::CommandList& list, const ShadowTintPlan& plan, gpu::Sampler sampler,
-                           int& drawCalls) {
+void ShadowTint::draw_maps(gpu::CommandList& list, const ShadowTintPlan& plan, gpu::Sampler sampler, int& drawCalls) {
     list.set_pipeline(caster_);
     for (const TintDraw& d : plan.draws) {
         const TintView& v = plan.views[std::size_t(d.tintView)];

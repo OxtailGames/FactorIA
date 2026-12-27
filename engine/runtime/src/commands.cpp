@@ -1453,7 +1453,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "frames they hold and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. "
          "translucentShadowCasters counts the draws of translucent casters into the maps of the coloured shadows made "
          "without ray tracing and translucentShadowBytes is the memory of those maps and images: both 0 with no such "
-         "caster in view (docs/RAY_TRACING.md, \"Shadows through glass\"). "
+         "caster in view (docs/rendering/RENDERING_TINTED_SHADOWS.md). "
          "rtCustomMaterials counts the passes that run a custom material's surface() where ray traced reflections and "
          "GI hit (one per material and set of textures), "
          "rtCustomMaterialsDropped those render.rayTracing.maxCustomMaterials left out and rtCustomMaterialsFailed "

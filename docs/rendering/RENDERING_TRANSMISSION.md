@@ -75,6 +75,9 @@ its reflections and darkens what is behind it by what it lets through (tinted by
 cameras, the log says so once per picture size, and the frame is otherwise the normal one. `render.supports {"feature":"transmission"}` answers true on every GPU
 (the glass is always drawn, plainly in the worst case); `game.render_stats` tells which of the two happened. A format the GPU makes no copy pipeline for is found out before any image is acquired, so a camera that cannot copy does not take and give back its images every frame.
 
+The shadow of a transmissive mesh takes its colour, with shadow maps ([Coloured shadows](RENDERING_TINTED_SHADOWS.md)) or
+with rays ([Shadows](../RAY_TRACING.md#shadows)); `MeshRenderer.solidShadow` keeps it solid.
+
 ## The material cost view
 
 `render.material_cost {id}` answers what the material of one entity's `MeshRenderer` costs the renderer, in the words of the renderer's own decision (the

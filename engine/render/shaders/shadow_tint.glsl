@@ -8,7 +8,7 @@
 //           (the colour that reaches the pixel from the sun and from the local lights of the slots 1 to 3, packed RGB8; white = 16777215).
 //
 // The factors of a surface are the ones the shadow rays use (rt_media.msli, rt_glass_shadow; render::translucent_terms in C++).
-// docs/design/ARCHITECTURE_RENDERING_SHADOW_TINT.md.
+// docs/design/ARCHITECTURE_SHADOW_TINT.md.
 @module shadow_tint
 
 @include shadow_common.glsl
