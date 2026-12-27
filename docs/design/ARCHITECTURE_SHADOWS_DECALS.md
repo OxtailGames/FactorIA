@@ -190,10 +190,13 @@ CPU: `engine/render/src/local_shadows.{h,cpp}` (no GPU; `tests/local_shadows_tes
 
 ## Virtual shadow maps (M127)
 
-`SceneSettings.shadowMethod "virtual"`, the sun only; point and spot lights keep their tiles. User page:
+`SceneSettings.shadowMethod "virtual"`: the sun, and (M127.1b) the point, spot and area lights. User page:
 `docs/rendering/RENDERING_VIRTUAL_SHADOWS.md`. Code: `engine/render/src/shadow_pages.{h,cpp}` (no GPU: levels, keys, the
 toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shadow_pages_tests.cpp`), `renderer_vsm.{h,cpp}`
 (the passes), `shaders/vsm.glsl` and `fa_shadow_sun` / `fa_vsm_page_at` / `fa_vsm_lookup` in `shaders/shadow_common.glsl`; `tests/shadow_pages_render_tests.cpp`.
+The lights' part: `shadow_light_pages.{h,cpp}` (no GPU: faces, mips, page rectangles of a box, matrices, what a change
+dirties, the order of requests; `tests/shadow_light_pages_tests.cpp`), `fa_vsm_light_lookup` in `shadow_common.glsl`;
+`tests/shadow_light_pages_render_tests.cpp`. The sun's description follows; "The lights' pages" says what differs.
 
 - **Grid.** 12 levels of 64 x 64 pages of 128 texels; a page of level L is `0.125 * 2^L` m wide. The grid is fixed in absolute
   light space (origin + local, in double) from an anchor that moves only when the light turns, so camera steps and
@@ -219,9 +222,23 @@ toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shad
 - **Per camera.** `ShadowPageKey.view` is the camera's id: each camera's casters come from its own gather (mask, levels of
   detail), so its pages, its dirty boxes, its depth range and its table hold only its own. A camera that has not drawn for
   `kVsmViewLife` frames takes its pages with it.
-- **Order.** `build_page_rects` serves the coarsest levels, then the pages with no picture, then the longest since drawn.
+- **Order.** `build_page_rects` serves the pages with no picture (the widest first), then the longest since drawn; past
+  the bound of a frame it takes no other page into a rectangle.
 - **Turned light.** The absolute grid turns with the light, so every page is lost (`lose_all`): an old picture cannot be read
   through the new basis. Keeping it would need the old basis per page in the shader.
+- **The lights' pages.** A face of a light is a pyramid of 32 x 32 pages down to 1 (4096 texels). A page key holds the
+  light's number (stable while its entity lives, forgotten after `kVsmViewLife` frames unused), the face, the mip, x and y.
+  They share the pool, the atlas and the mark buffer (1536 words of the sun, then 256 per light). The compute pass asks for
+  the pages of at most 8 lights of each pixel's cluster; every face of a light in view also asks for its one-page mip, so a
+  pixel past the eighth still has a shadow. Requests go: the sun's coarsest, the lights' coarsest by rank, then the rest by
+  rank. A paged light takes no tile of the atlas; its record (kinds 3 and 4) is in the light data texture, not in
+  `fa_shadows`, and each face's table is a few rows after it. Casters are culled by the light's range, then per rectangle.
+  One `CasterTracker` per camera holds the casters in absolute world boxes for the sun and the lights: the boxes that
+  changed are turned along the sun's light and into each light's faces, and a floating-origin shift changes none. It finds a
+  caster by its place in the last frame's list before it searches, and a caster drawn every frame has no signature. Without
+  a sun its pages are dirtied once. Cameras do not share a tracker: each picks its own levels of detail.
+- **Budget.** `step_page_bias` works on one `PageDemand` per light and one for the sun: over the budget, as many as it takes
+  get half a level coarser in one call, the least important first (one a call would take seconds with a hundred lights).
 - **Limits.** 8 cameras, 196 pages a normal frame, an atlas of at most 512 MB; past them the job takes cascades and warns once.
 - **Upload.** The table is appended to the light data texture; a paged job's texture is kept between frames
   (`Gpu::write_kept_light_image`, one image per job) and only the rows that differ are copied into it.
@@ -233,4 +250,8 @@ toroidal window, the pool, the LRU, the bias step, dirty rectangles; `tests/shad
   (`metal_out_of_line`, `shader_cache.h`; custom materials go through it too). The cascades stay inlined, so a scene without
   pages costs what it did (keeping all of `fa_shadow_sun` out of line cost it over 2 ms a frame here). A change that renames
   `fa_vsm_lookup` must keep the name there.
+  A lamp's look-up, `fa_vsm_light_lookup`, is a call too, but only in the programs that shade with `fa_shadow_local`: the
+  fog's march reads it from `vol_shadow_local`, and as a call there Apple's compiler built a program that wrote garbage into
+  blocks of the fog with no error to show for it, even with no lamp in the scene. A repeated still frame that differs is how
+  the render tests see it.
 

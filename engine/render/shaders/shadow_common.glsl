@@ -19,6 +19,15 @@ int fa_cube_face(vec3 d) {
     vec3 a = abs(d);
     return (a.x >= a.y && a.x >= a.z) ? (d.x > 0.0 ? 0 : 1) : (a.y >= a.z ? (d.y > 0.0 ? 2 : 3) : (d.z > 0.0 ? 4 : 5));
 }
+// (right, up, forward) of a vector in a cube face's frame: the table of cube_face_basis (local_shadows.cpp).
+vec3 fa_vsm_face_coords(int face, vec3 v) {
+    if (face == 0) { return vec3(v.z, v.y, v.x); }
+    if (face == 1) { return vec3(-v.z, v.y, -v.x); }
+    if (face == 2) { return vec3(v.x, v.z, v.y); }
+    if (face == 3) { return vec3(v.x, -v.z, -v.y); }
+    if (face == 4) { return vec3(-v.x, v.y, v.z); }
+    return vec3(v.x, v.y, -v.z);
+}
 @end
 
 @block fa_shadow_common
@@ -40,13 +49,13 @@ layout(binding=7) uniform fa_shadows {
     vec4 fa_vsm_ay;             // its up axis, w = one over the depth range
     vec4 fa_vsm_az;             // its forward axis, w = pages per row of the atlas
     vec4 fa_vsm_sel;            // how a level is chosen (x, y = a pixel's width is x * depth + y metres, z = bias in levels, w = the coarsest)
-    vec4 fa_vsm_atlas;          // xy = the atlas's size in texels, z = the depth range in metres, w = the first row of the pages
+    vec4 fa_vsm_atlas;          // xy = the atlas's size in texels, z = the depth range in metres
 };
 
 float fa_shadow_rmax = 16.0;  // the widest blur of fa_shadow_filter in texels (a page of a virtual map keeps a guard of 4)
 float fa_shadow_want = 0.0;   // the blur the last pcss asked for, in texels
-int fa_vsm_level = -1;        // the level of the pages the sun was read from (the debug view), and whether this picture
-float fa_vsm_fresh = 0.0;     // drew that page
+int fa_vsm_level = -1;        // the level of the pages the last shadow was read from (the debug view; a light's mip), and
+float fa_vsm_fresh = 0.0;     // whether this picture drew that page
 
 // A rotation per pixel that no neighbour shares (interleaved gradient noise): the same in every frame, so a still picture never shimmers.
 // It is a function of gl_FragCoord, whose y runs the other way on OpenGL than on Metal and D3D11, so the pattern (not its quality) is
@@ -85,9 +94,11 @@ float fa_shadow_fetch(vec2 uv, vec4 rect, vec3 conv) {
 // The filter of every shadow map: the fraction of light (1 lit) at uv of the tile `rect`, for a receiver at depth zr (bias taken off),
 // in the unit of the tile's depth: `unit` metres each (the cascade's range; 1 for a perspective tile, whose unit is the metre). texel_m is
 // the width of a texel at the receiver in metres, `plane` how much deeper the surface gets per texel to the side, `reach` how far in
-// metres PCSS looks for casters, `k` the tangent of the light's angular size (pcss). mode: 0 pcf, 1 hard, 2 pcss.
+// metres PCSS looks for casters, `k` the tangent of the light's angular size (pcss). mode: 0 pcf, 1 hard, 2 pcss. `need`: a try at
+// a coarser page is kept only for a penumbra wider than this many texels; a narrower one returns 1 after the blocker search,
+// without the taps of the blur (-1: always filter).
 float fa_shadow_filter(vec2 uv, vec4 rect, float zr, float texel_m, float unit, float reach, float plane, vec3 conv, int mode,
-                       float k) {
+                       float k, float need) {
     vec2 texel_uv = fa_shadow_bias.zw;
     if (mode == 1) {  // hard: one tap
         return (zr <= fa_shadow_fetch(uv, rect, conv)) ? 1.0 : 0.0;
@@ -114,6 +125,7 @@ float fa_shadow_filter(vec2 uv, vec4 rect, float zr, float texel_m, float unit, 
         float mean_d = sum / cnt;
         float penumbra_m = max(zr - mean_d, 0.0) * unit * (k < 0.0 ? -k / max(mean_d, 0.05) : k);
         fa_shadow_want = penumbra_m / texel_m;
+        if (fa_shadow_want <= need) { return 1.0; }
         radius = clamp(fa_shadow_want, 1.5, fa_shadow_rmax);
         dir = vec2(cos(phi), sin(phi));  // the search turned it: the filter starts again from the pixel's rotation
     }
@@ -208,7 +220,7 @@ int fa_vsm_lookup(vec4 found, vec4 a, vec4 b, out vec2 uv, out vec4 rect, out ve
     vec2 local = (a.xy + a.zw * off - found.xy) / page_m;
     local = clamp(local * 128.0, vec2(-4.0), vec2(132.0));
     vec2 origin = vec2(float(slot - (slot / per_row) * per_row), float(slot / per_row)) * 136.0 +
-                  vec2(4.0, 4.0 + fa_vsm_atlas.w);
+                  vec2(4.0, 4.0);
     uv = (origin + local) / fa_vsm_atlas.xy;
     rect = vec4((origin - vec2(3.5)) / fa_vsm_atlas.xy, (origin + vec2(131.5)) / fa_vsm_atlas.xy);
     float range = max(fa_vsm_atlas.z, 1e-3);
@@ -219,12 +231,64 @@ int fa_vsm_lookup(vec4 found, vec4 a, vec4 b, out vec2 uv, out vec4 rect, out ve
     return (bits >> 14) & 15;
 }
 
+// ---- virtual shadow maps of the point, spot and area lights ----
+// Their pages live in the same atlas as the sun's (shadow_light_pages.h): a face of a light is a pyramid of pages, 32 x 32 of
+// them at mip 0 and one at mip 5. The record of such a light is in the shadow region like an atlas record: (kind 3 = one face,
+// 4 = a cube; the fade distance; the filter; the softness), (depth bias, normal bias, level bias, its place in the marks),
+// (near, far, metres per texel of mip 0 at distance 1, tan of the face's half angle), one texel per face (the first texel of
+// its table, the finest mip in it or -1 = no page, the finest mip the light draws), and for one face its right, up and
+// forward axes. A table lists, from that finest mip to mip 5, the drawn page of every place (slot + 1 + its mip * 16384, the
+// same entry as the sun's table; a place with no page of its own holds the coarser one's; 0 = none).
+
+// What the filter reads of the drawn page of a face that holds q (the position in the face's frame) at mip `want` or coarser:
+// face = (its table's first texel, the finest mip in the table, tan of the half angle, unused), dq = the normal offset's
+// direction in the face's frame, biases = (depth bias, normal bias, slope, unused). z = (the receiver's distance along the
+// face's axis with the bias taken off, metres per texel, how much deeper the surface gets per texel to the side, 0).
+// Returns the page's mip, or -1 when nothing is drawn there. Metal keeps it a call (metal_out_of_line, shader_cache.h).
+int fa_vsm_light_lookup(int want, vec4 face, vec3 q, vec3 dq, vec4 biases, out vec2 uv, out vec4 rect, out vec4 z) {
+    uv = vec2(0.0);
+    rect = vec4(0.0);
+    z = vec4(0.0);
+    int finest = int(face.y + 0.5);
+    int mip = want < finest ? finest : want;
+    int first = 32 >> finest;
+    int n = 32 >> mip;
+    vec2 at = q.xy / (2.0 * face.z * q.z) + vec2(0.5);  // the face's uv
+    ivec2 page = ivec2(clamp(floor(at * float(n)), vec2(0.0), vec2(float(n - 1))));
+    int entry = (first * first - n * n) * 4 / 3 + page.y * n + page.x;
+    vec4 e = fa_light_texel(int(face.x + 0.5) + (entry >> 2));
+    int c = entry & 3;
+    float stored = c == 0 ? e.x : (c == 1 ? e.y : (c == 2 ? e.z : e.w));
+    if (stored < 0.5) { return -1; }
+    int bits = int(stored + 0.5);
+    int got = (bits >> 14) & 15;
+    n = 32 >> got;
+    page = ivec2(clamp(floor(at * float(n)), vec2(0.0), vec2(float(n - 1))));
+    int slot = (bits & 16383) - 1;
+    int per_row = int(fa_vsm_az.w + 0.5);
+    float texel_m = 2.0 * face.z * q.z / (float(n) * 128.0);  // the bias and the normal offset follow the texel that is read
+    float nbias = biases.y > 0.0 ? biases.y : 1.5 * texel_m;
+    vec3 p = q + dq * nbias;
+    vec2 puv = p.xy / (2.0 * face.z * max(p.z, 1e-4)) + vec2(0.5);
+    vec2 local = clamp((puv * float(n) - vec2(page)) * 128.0, vec2(-4.0), vec2(132.0));
+    vec2 origin = vec2(float(slot - (slot / per_row) * per_row), float(slot / per_row)) * 136.0 +
+                  vec2(4.0, 4.0);
+    uv = (origin + local) / fa_vsm_atlas.xy;
+    rect = vec4((origin - vec2(3.5)) / fa_vsm_atlas.xy, (origin + vec2(131.5)) / fa_vsm_atlas.xy);
+    float bias_m = (biases.x > 0.0 ? biases.x : 1.5 * texel_m) * (1.0 + 0.5 * biases.z);
+    z = vec4(p.z - bias_m, texel_m, texel_m * min(biases.z, 3.0) * 0.5, 0.0);
+    fa_vsm_fresh = float(bits >> 18);
+    return got;
+}
+
 // The light that reaches a world position from the shadow of the point or spot light li of the light table (1 lit, 0 in shadow); n the
 // geometric normal, l the direction to the light. 1 when the light has no shadow map this frame, when the MeshRenderer does not receive
 // shadows, and past the light's shadow distance (it fades out over its last quarter). The record of the light is in the shadow region of
 // the light data texture: [base + li] = the texel of its record or -1; the record is 2 header texels (kind 1 = one tile, 2 = a cube; the
 // fade distance; the filter; the softness k / the biases) and 6 texels per tile (4 rows of the sample matrix, the tile's rectangle, and
-// metres per texel at distance 1, the near and far plane); a cube's faces are in the order +X -X +Y -Y +Z -Z.
+// metres per texel at distance 1, the near and far plane); a cube's faces are in the order +X -X +Y -Y +Z -Z. Kinds 3 and 4
+// are lights whose shadow is in pages (above): the level is the one whose texels match the pixel's width, and a pcss blur
+// wider than a page's guard is read from two levels coarser, as the sun's.
 // `lpos` is the light's position (its first texel): the caller knows the light's stride, this file does not.
 float fa_shadow_local(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
     if (fa_pbr.z < 0.5 || fa_shadow_lcfg.x < 0.5) { return 1.0; }
@@ -238,40 +302,108 @@ float fa_shadow_local(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
         fade = 1.0 - smoothstep(0.75 * h0.y, h0.y, length(world - fa_shadow_eye.xyz));
         if (fade <= 0.0) { return 1.0; }
     }
+    bool paged = h0.x > 2.5;
     int face = 0;
-    if (h0.x > 1.5) {  // a cube: the face of the major axis of the direction from the light (the table of cube_face_basis)
+    if (h0.x > 3.5 || (!paged && h0.x > 1.5)) {  // a cube: the face of the major axis of the direction from the light
         vec3 d = world - lpos;
         face = fa_cube_face(d);
     }
-    int t = rec + 2 + face * 6;
-    vec4 r0 = fa_light_texel(t);
-    vec4 r1 = fa_light_texel(t + 1);
-    vec4 r3 = fa_light_texel(t + 3);
-    vec4 rect = fa_light_texel(t + 4);
-    vec4 tinfo = fa_light_texel(t + 5);  // x = metres per texel at distance 1, y = near plane, z = far plane
-    float texel_m = tinfo.x * max(dot(r3, vec4(world, 1.0)), 1e-3);
     float nl = clamp(dot(n, l), 0.0, 1.0);
     float sin_t = sqrt(1.0 - nl * nl);
-    float pw0 = max(dot(r3, vec4(world, 1.0)), 1e-3);
-    // The depth that is compared is the distance along the tile's AXIS, so how much it changes per texel across the surface is measured
-    // against the axis, not against the light's ray: with a = the axis (the xyz of row 3) and r = the ray from the light divided by
-    // pw0 (its component along the axis is 1), a plane of normal n has dw/dtexel = texel_m * sqrt(1 - (n.a)^2) / |n.r|. A surface that
-    // faces the light at a cube face's diagonal has up to 0.5 where the angle between n and l says 0; one square to the axis has 0.
-    vec3 axis = r3.xyz;
-    float na = clamp(dot(n, axis), -1.0, 1.0);
-    float nr = abs(dot(n, world - lpos)) / pw0;
-    float slope = min(sqrt(1.0 - na * na) / max(nr, 0.2), 4.0);
-    float nbias = h1.y > 0.0 ? h1.y : 1.5 * texel_m;
-    vec4 wp = vec4(world + n * (nbias * sin_t), 1.0);
-    float pw = dot(r3, wp);  // the receiver's distance along the tile's axis, in metres
-    if (pw < tinfo.y) { return 1.0; }
-    vec2 uv = vec2(dot(r0, wp), dot(r1, wp)) / pw;
-    if (uv.x < rect.x || uv.x > rect.z || uv.y < rect.y || uv.y > rect.w) { return 1.0; }
-    float bias_m = (h1.x > 0.0 ? h1.x : 1.5 * texel_m) * (1.0 + 0.5 * slope);
-    float plane = texel_m * min(slope, 3.0) * 0.5;
-    float s = fa_shadow_filter(uv, rect, pw - bias_m, texel_m, 1.0, tinfo.z * 0.25, plane, vec3(1.0, tinfo.y, tinfo.z),
-                               int(h0.z + 0.5), h0.w);
-    return mix(1.0, s, fade);
+    int mode = int(h0.z + 0.5);
+    vec2 uv = vec2(0.0);
+    vec4 rect = vec4(0.0);
+    vec4 z = vec4(0.0);      // (the receiver's depth less the bias, metres per texel, depth per texel to the side, 0)
+    vec2 planes = vec2(0.0);  // the near and far plane of the face
+    vec4 page_face = vec4(0.0);  // paged: what fa_vsm_light_lookup takes
+    vec4 biases = vec4(0.0);
+    vec3 q = vec3(0.0);
+    vec3 dq = vec3(0.0);
+    int own = 0;  // paged: the mip of the pixel
+    bool wide = false;
+    int tries = 1;
+    if (paged) {
+        vec4 h2 = fa_light_texel(rec + 2);  // near, far, metres per texel of mip 0 at distance 1, tan of the half angle
+        vec4 held = fa_light_texel(rec + 3 + face);
+        if (held.y < -0.5) { return 1.0; }  // no page of this face is drawn
+        vec3 v = world - lpos;
+        vec3 axis;
+        if (h0.x > 3.5) {
+            q = fa_vsm_face_coords(face, v);
+            dq = fa_vsm_face_coords(face, n) * sin_t;
+            axis = fa_vsm_face_coords(face, n);
+        } else {
+            vec3 right = fa_light_texel(rec + 4).xyz;
+            vec3 up = fa_light_texel(rec + 5).xyz;
+            vec3 fwd = fa_light_texel(rec + 6).xyz;
+            q = vec3(dot(v, right), dot(v, up), dot(v, fwd));
+            axis = vec3(dot(n, right), dot(n, up), dot(n, fwd));
+            dq = axis * sin_t;
+        }
+        planes = h2.xy;
+        if (q.z < planes.x || q.z > planes.y || abs(q.x) > h2.w * q.z || abs(q.y) > h2.w * q.z) { return 1.0; }
+        float na = clamp(axis.z, -1.0, 1.0);
+        float nr = abs(dot(n, v)) / max(q.z, 1e-3);
+        biases = vec4(h1.x, h1.y, min(sqrt(1.0 - na * na) / max(nr, 0.2), 4.0), 0.0);
+        page_face = vec4(held.x, held.y, h2.w, 0.0);
+        float d = dot(world - fa_shadow_eye.xyz, fa_shadow_fwd.xyz);
+        float footprint = max(fa_vsm_sel.x * d + fa_vsm_sel.y, 0.0);
+        float lod = log2(max(footprint / max(h2.z * q.z, 1e-9), 1e-6)) + h1.z;
+        own = clamp(int(floor(lod)), int(held.z + 0.5), 5);
+        wide = mode == 2 && own < 5;
+        tries = wide ? 2 : 1;
+        fa_shadow_rmax = 3.5;
+    } else {
+        int t = rec + 2 + face * 6;
+        vec4 r0 = fa_light_texel(t);
+        vec4 r1 = fa_light_texel(t + 1);
+        vec4 r3 = fa_light_texel(t + 3);
+        rect = fa_light_texel(t + 4);
+        vec4 tinfo = fa_light_texel(t + 5);  // x = metres per texel at distance 1, y = near plane, z = far plane
+        float texel_m = tinfo.x * max(dot(r3, vec4(world, 1.0)), 1e-3);
+        float pw0 = max(dot(r3, vec4(world, 1.0)), 1e-3);
+        // The depth that is compared is the distance along the tile's AXIS, so how much it changes per texel across the surface is
+        // measured against the axis, not against the light's ray: with a = the axis (the xyz of row 3) and r = the ray from the
+        // light divided by pw0 (its component along the axis is 1), a plane of normal n has dw/dtexel = texel_m *
+        // sqrt(1 - (n.a)^2) / |n.r|. A surface that faces the light at a cube face's diagonal has up to 0.5 where the angle
+        // between n and l says 0; one square to the axis has 0.
+        vec3 axis = r3.xyz;
+        float na = clamp(dot(n, axis), -1.0, 1.0);
+        float nr = abs(dot(n, world - lpos)) / pw0;
+        float slope = min(sqrt(1.0 - na * na) / max(nr, 0.2), 4.0);
+        float nbias = h1.y > 0.0 ? h1.y : 1.5 * texel_m;
+        vec4 wp = vec4(world + n * (nbias * sin_t), 1.0);
+        float pw = dot(r3, wp);  // the receiver's distance along the tile's axis, in metres
+        if (pw < tinfo.y) { return 1.0; }
+        uv = vec2(dot(r0, wp), dot(r1, wp)) / pw;
+        if (uv.x < rect.x || uv.x > rect.z || uv.y < rect.y || uv.y > rect.w) { return 1.0; }
+        float bias_m = (h1.x > 0.0 ? h1.x : 1.5 * texel_m) * (1.0 + 0.5 * slope);
+        z = vec4(pw - bias_m, texel_m, texel_m * min(slope, 3.0) * 0.5, 0.0);
+        planes = tinfo.yz;
+    }
+    // ONE call of fa_shadow_filter for both kinds of map, in a loop bound by data (D3D's compiler inlines each call).
+    float s = -1.0;
+    for (int i = 0; i < tries; i++) {
+        int got = 0;
+        if (paged) {
+            got = fa_vsm_light_lookup(wide ? min(own + 2, 5) : own, page_face, q, dq, biases, uv, rect, z);
+            if (got < 0) {
+                wide = false;
+                continue;
+            }
+        }
+        float need = wide ? 3.5 * exp2(float(own - got)) : -1.0;  // 3.5 texels of the pixel's own mip
+        float v = fa_shadow_filter(uv, rect, z.x, z.y, 1.0, planes.y * 0.25, z.z, vec3(1.0, planes.x, planes.y), mode, h0.w, need);
+        if (wide) {
+            wide = false;
+            if (!(v < 1.0)) { continue; }  // nothing in the way, or too sharp a penumbra: the pixel's own mip
+        }
+        s = v;
+        if (paged) { fa_vsm_level = got; }
+        break;
+    }
+    fa_shadow_rmax = 16.0;
+    return s < 0.0 ? 1.0 : mix(1.0, s, fade);
 }
 
 // The fraction of light that reaches a world position (1 = lit) from the directional light's shadow, n the geometric normal, l the
@@ -343,11 +475,11 @@ float fa_shadow_sun(vec3 world, vec3 n, vec3 l) {
             has = fa_shadow_cascade_at(m, world, n, l, uv, rect, z);
         }
         float v = -1.0;
-        if (has) { v = fa_shadow_filter(uv, rect, z.x, z.y, z.z, z.z * 0.25, z.w, vec3(0.0), mode, fa_shadow_cfg.w); }
+        float need = wide ? 3.5 * exp2(float(own - m)) : -1.0;  // 3.5 texels of the pixel's own level
+        if (has) { v = fa_shadow_filter(uv, rect, z.x, z.y, z.z, z.z * 0.25, z.w, vec3(0.0), mode, fa_shadow_cfg.w, need); }
         if (wide) {
             wide = false;
-            bool soft = v >= 0.0 && v < 1.0 && fa_shadow_want * exp2(float(m - own)) > 3.5;
-            if (!soft) {
+            if (!(v >= 0.0 && v < 1.0)) {  // no page, nothing in the way, or too sharp a penumbra: the pixel's own level
                 m = own;
                 continue;
             }
@@ -402,7 +534,7 @@ float fa_shadow_sun(vec3 world, vec3 n, vec3 l) {
 // read, six colours that repeat, pale when this picture drew the page. Unchanged while the view is off.
 vec3 fa_shadow_debug(vec3 color, vec3 world) {
     if (fa_shadow_eye.w < 0.5) { return color; }
-    if (fa_shadow_lcfg.y > 0.5) {
+    if (fa_shadow_lcfg.y > 0.5 || fa_vsm_level >= 0) {
         vec3 paint = vec3(0.35);
         if (fa_vsm_level >= 0) {
             int h = fa_vsm_level - (fa_vsm_level / 6) * 6;

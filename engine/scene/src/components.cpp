@@ -3330,7 +3330,9 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "down to a power of two; 0 = from the distance to the camera (1024, 512 per face of a point light, "
             "smaller as the camera moves away from the light's range). When the maps do not fit the atlas "
             "(SceneSettings.shadowAtlasSize) the largest are halved, the least important first, down to 128 for "
-            "the sun and 64 for the others.")
+            "the sun and 64 for the others. With SceneSettings.shadowMethod virtual the sun ignores it, and for "
+            "a point, spot or area light it caps the finest level of its pages (rounded up to a power of two from "
+            "128; 0 = up to 4096).")
         .range(0, 4096)
         .field(
             "shadowBias", &Light::shadowBias,
@@ -7001,16 +7003,17 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .enum_field(
             "shadowMethod", &SceneSettings::shadowMethod, {"cascades", "virtual"},
             "How the shadows of the lights are stored. cascades (default): shadowCascades maps of the sun and one "
-            "map a face for each lamp, all in one atlas. virtual: the sun's map is made of pages of 128 x 128 texels "
-            "around the camera, only the pages the screen looks at exist, their texel is about the size of a pixel "
-            "near and far, and a page is kept until something in it changes, so a still picture draws no shadow. "
-            "Needs compute shaders (render.supports virtualShadows); elsewhere, and in the captures of probes, the "
-            "cascades are drawn, with one warning. Lamps use the atlas with both values "
+            "map a face for each lamp, all in one atlas. virtual: the maps of the sun and of the point, spot and area "
+            "lights are made of pages of 128 x 128 texels, only the pages the screen looks at exist, their texel is "
+            "about the size of a pixel near and far, and a page is kept until something in it changes, so a still "
+            "picture draws no shadow. Needs compute shaders (render.supports virtualShadows); elsewhere, and in the "
+            "captures of probes, the cascades and the atlas are drawn, with one warning "
             "(docs/rendering/RENDERING_VIRTUAL_SHADOWS.md).")
         .field("shadowPageBudget", &SceneSettings::shadowPageBudget,
                "shadowMethod virtual: the most pages resident at once, 64..3600. 900 (default) = 64 MB; 3600 = "
                "256 MB. A quality preset may lower it. When the screen asks for more, the shadows get coarser in "
-               "half-level steps, never missing.")
+               "half-level steps, the least important lamp first and the sun last; only if even the coarsest pages "
+               "do not fit do the least important lamps cast none.")
         .range(64, 3600)
         .field("shadowPageBias", &SceneSettings::shadowPageBias,
                "shadowMethod virtual: levels added to the one each pixel asks for, -2..4. 0 (default) = a shadow "

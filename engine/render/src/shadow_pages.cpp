@@ -1,5 +1,7 @@
 #include "shadow_pages.h"
 
+#include "shadow_light_pages.h"
+
 #include <algorithm>
 #include <bitset>
 #include <cmath>
@@ -196,6 +198,14 @@ void ShadowPagePool::lose_view(std::uint32_t view) {
         }
 }
 
+void ShadowPagePool::dirty_light(std::uint32_t light, std::uint32_t view, bool lose) {
+    for (ShadowPage& p : pages_)
+        if (p.used && p.key.light == light && p.key.view == view) {
+            p.dirty = true;
+            if (lose) p.drawn = false;
+        }
+}
+
 void ShadowPagePool::release_view(std::uint32_t view) {
     for (int s = 0; s < size(); ++s)
         if (pages_[std::size_t(s)].used && pages_[std::size_t(s)].key.view == view) release(s);
@@ -229,26 +239,40 @@ bool step_page_bias(std::span<PageDemand> demands, int budget, int& cooldown) {
         return false;
     }
     std::int64_t total = 0;
-    for (const PageDemand& d : demands) total += d.asked;
-    PageDemand* pick = nullptr;
+    for (PageDemand& d : demands) {
+        total += d.asked;
+        d.stepped = false;
+    }
+    bool changed = false;
     if (total > budget) {
-        for (PageDemand& d : demands)
-            if (d.bias < kShadowPageBiasMax && (!pick || d.importance < pick->importance)) pick = &d;
-        if (!pick) return false;
-        pick->bias += kShadowPageBiasStep;
-        cooldown = 3;
-        return true;
+        // Least important first, as many as it takes to fit: one a call would need seconds with a hundred lights. A step
+        // is taken to halve what a demand asks beyond its floor (half a level coarser is half the pages of an area).
+        while (total > budget) {
+            PageDemand* pick = nullptr;
+            for (PageDemand& d : demands)
+                if (!d.stepped && d.asked > d.floor && d.bias < kShadowPageBiasMax &&
+                    (!pick || d.importance < pick->importance))
+                    pick = &d;
+            if (!pick) break;
+            pick->bias += kShadowPageBiasStep;
+            pick->stepped = changed = true;
+            total -= (pick->asked - pick->floor) - (pick->asked - pick->floor) / 2;
+        }
+        if (changed) cooldown = 3;
+        return changed;
     }
     // Half a level sharper asks for twice the pages at most, so under 40 % of the budget it fits again.
-    if (total * 5 < std::int64_t(budget) * 2) {
+    while (total * 5 < std::int64_t(budget) * 2) {
+        PageDemand* pick = nullptr;
         for (PageDemand& d : demands)
-            if (d.bias > 0.0f && (!pick || d.importance > pick->importance)) pick = &d;
-        if (!pick) return false;
+            if (!d.stepped && d.bias > 0.0f && (!pick || d.importance > pick->importance)) pick = &d;
+        if (!pick || (changed && (total + pick->asked) * 5 >= std::int64_t(budget) * 2)) break;
+        total += pick->asked;
         pick->bias = std::max(0.0f, pick->bias - kShadowPageBiasStep);
-        cooldown = 8;
-        return true;
+        pick->stepped = changed = true;
     }
-    return false;
+    if (changed) cooldown = 8;
+    return changed;
 }
 
 // ---- dirty rectangles ----
@@ -288,12 +312,28 @@ void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, P
     std::sort(out.service.begin(), out.service.end(), [&](int a, int b) {
         const ShadowPage &p = pages[std::size_t(out.order[std::size_t(a)])],
                          &q = pages[std::size_t(out.order[std::size_t(b)])];
-        const bool pc = int(p.key.level) >= coarsest, qc = int(q.key.level) >= coarsest;
-        if (pc != qc) return pc;
-        if (p.drawn != q.drawn) return q.drawn;
-        if (p.drawn && p.drawnAt != q.drawnAt) return p.drawnAt < q.drawnAt;
-        return a < b;  // `order` is in page_order
+        const auto wide = [coarsest](const ShadowPageKey& k) {
+            return int(k.level) >= (k.light == 0 ? coarsest : kShadowFaceMips - 1);
+        };
+        // Those with no picture first, the wide ones of them before the rest; then by age, whatever their size: a wide page
+        // dirtied every frame waits its turn like any other.
+        const int pc = p.drawn ? 2 : wide(p.key) ? 0 : 1, qc = q.drawn ? 2 : wide(q.key) ? 0 : 1;
+        if (pc != qc) return pc < qc;
+        if (p.drawnAt != q.drawnAt) return p.drawnAt < q.drawnAt;  // 0 = never
+        return a < b;                                              // `order` is in page_order
     });
+    // Lamps that jump every frame lose their pictures every frame: a quarter of the pages stays for those that keep one.
+    const auto old = std::partition_point(out.service.begin(), out.service.end(),
+                                          [&](int i) { return !pages[std::size_t(out.order[std::size_t(i)])].drawn; });
+    const std::ptrdiff_t fresh = old - out.service.begin(), kept = out.service.end() - old;
+    const std::ptrdiff_t most = std::max(maxPages, 0), reserve = std::min<std::ptrdiff_t>(most / 4, kept);
+    if (fresh > most - reserve) std::rotate(out.service.begin() + (most - reserve), old, old + reserve);
+    // Only the first `maxPages` of that line are drawn: a rectangle takes no neighbour from further back, which would be
+    // one page less for those that have waited longer.
+    for (std::size_t j = std::size_t(std::max(maxPages, 0)); j < n; ++j) {
+        int& later = out.order[std::size_t(out.service[j])];
+        later = -1 - later;
+    }
     int left = maxPages;
     for (std::size_t j = 0; j < n && left > 0; ++j) {
         const std::size_t i = std::size_t(out.service[j]);
@@ -507,12 +547,16 @@ bool update_depth_range(PageDepthRange& range, double casterMin, double casterMa
 void CasterTracker::begin() {
     ++frame_;
     seen_ = 0;
+    last_.swap(now_);
+    now_.clear();
 }
 
 void CasterTracker::add(std::uint64_t id, std::uint64_t signature, const LightBox& box, bool always) {
-    const auto [it, inserted] = casters_.try_emplace(id);
-    Caster& c = it->second;
-    if (inserted) c.fresh = true;
+    const std::size_t at = now_.size();
+    Caster* found = at < last_.size() && last_[at].first == id ? last_[at].second : nullptr;
+    if (!found) found = &casters_.try_emplace(id).first->second;
+    now_.emplace_back(id, found);
+    Caster& c = *found;
     if (c.seen == frame_) {  // two casters with one id: one shadow that is both
         c.next = mix(c.next, signature);
         c.nextBox =
@@ -529,14 +573,17 @@ void CasterTracker::add(std::uint64_t id, std::uint64_t signature, const LightBo
 }
 
 void CasterTracker::end(std::vector<LightBox>& changed) {
-    const bool gone = seen_ != casters_.size();
-    for (auto it = casters_.begin(); it != casters_.end();) {
-        Caster& c = it->second;
-        if (gone && c.seen != frame_) {
-            changed.push_back(c.box);
-            it = casters_.erase(it);
-            continue;
-        }
+    // The map is walked only when something left it. `now_` holds what was seen, so none of it goes here.
+    if (seen_ != casters_.size())
+        std::erase_if(casters_, [&](const auto& entry) {
+            if (entry.second.seen == frame_) return false;
+            changed.push_back(entry.second.box);
+            return true;
+        });
+    for (const auto& entry : now_) {  // the order they were made in: close in memory, unlike the order of the map
+        Caster& c = *entry.second;
+        if (c.compared == frame_) continue;  // two casters with one id
+        c.compared = frame_;
         const bool moved = !same_box(c.box, c.nextBox);
         if (c.fresh) {
             changed.push_back(c.nextBox);
@@ -548,12 +595,13 @@ void CasterTracker::end(std::vector<LightBox>& changed) {
         if (c.fresh || moved || c.signature != c.next || c.always) c.box = c.nextBox;
         c.signature = c.next;
         c.fresh = false;
-        ++it;
     }
 }
 
 void CasterTracker::clear() {
     casters_.clear();
+    now_.clear();
+    last_.clear();
     seen_ = 0;
 }
 

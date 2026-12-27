@@ -112,6 +112,8 @@ public:
     // Forgets the picture of every page (the atlas was made again): nothing is readable until drawn.
     void lose_all();
     void lose_view(std::uint32_t view);
+    // The pages of one light in a view: dirty (the picture stays readable until it is drawn again) or, with `lose`, forgotten.
+    void dirty_light(std::uint32_t light, std::uint32_t view, bool lose);
     void release(int slot);
     void release_light(std::uint32_t light);
     void release_view(std::uint32_t view);
@@ -133,9 +135,12 @@ struct PageDemand {
     int asked = 0;         // distinct pages it asked for
     float importance = 0;  // higher = keeps its sharpness longer
     float bias = 0;        // levels coarser than the pixel asks for (grown here when the pool is short)
+    int floor = 0;  // pages no bias takes away (the coarsest ones): with no more than these it is not made coarser
+    bool stepped = false;  // scratch of step_page_bias
 };
-// The deterministic budget step: over the budget, the least important demand (ties: the first) that can still grow gets coarser by
-// kShadowPageBiasStep; under 40 % of it, the most important one with a bias gets sharper again. `cooldown` counts the calls to
+// The deterministic budget step: over the budget, the demands that can still grow get coarser by kShadowPageBiasStep, the least
+// important first (ties: the first), until the predicted total fits; under 40 % of it, those with a bias get sharper again, the
+// most important first, while the predicted total stays under it. None moves twice in one call. `cooldown` counts the calls to
 // wait after a change (the marks that show its effect arrive late). Returns true when a bias changed.
 bool step_page_bias(std::span<PageDemand> demands, int budget, int& cooldown);
 
@@ -159,10 +164,11 @@ struct PageRects {
     std::vector<int> service;  // ... and places of `order`, in the order they are served
     int rounds = 0;
 };
-// The dirty pages of `view` that were asked for since `since`, at most `maxPages` of them: the levels from `coarsest` up
-// first, then the pages with no picture, then the ones drawn longest ago (ties: page_order), so with more changing pages than
-// the limit every one has its turn. A dirty page of the view that was not asked for since then is released: nothing keeps its
-// old picture.
+// The dirty pages of `view` that were asked for since `since`, at most `maxPages` of them: the pages with no picture first
+// (the wide ones before the rest: the sun's levels from `coarsest` up and the coarsest page of a light's face), then all the
+// others; in each group the ones drawn longest ago first (ties: page_order). A quarter of `maxPages` is kept for those that
+// have a picture, however many have none, so every page has its turn. A dirty page of the view that was not asked for since
+// then is released: nothing keeps its old picture.
 void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, PageRects& out,
                       std::uint32_t view = kShadowAnyView, int coarsest = kShadowSunLevels);
 // Places the rectangles on shelves of a `side` x `side` scratch target (side >= the largest rectangle), round after round.
@@ -201,11 +207,12 @@ bool update_depth_range(PageDepthRange& range, double casterMin, double casterMa
 
 // What casts, from one frame to the next: each caster has an id, a signature of everything that shapes its shadow, and a box. The
 // boxes whose shadows changed (old and new) are what dirties pages. No allocation while the same casters come with the same
-// signatures.
+// signatures; an id that comes in the same place of the list as the last time is found without a search.
 class CasterTracker {
 public:
     void begin();
-    // `always`: it changes with time (skinned, wind, a vertex shader): its box is changed every frame it is here.
+    // `always`: it changes with time (wind, a geometry animation, a vertex shader): its box is changed every frame it is
+    // here.
     void add(std::uint64_t id, std::uint64_t signature, const LightBox& box, bool always);
     // Appends the boxes of what appeared, changed or went since the last end().
     void end(std::vector<LightBox>& changed);
@@ -216,10 +223,13 @@ private:
     struct Caster {
         std::uint64_t signature = 0, next = 0;
         LightBox box, nextBox;
-        std::uint64_t seen = 0;
+        std::uint64_t seen = 0, compared = 0;
         bool always = false, fresh = true;
     };
-    std::unordered_map<std::uint64_t, Caster> casters_;
+    std::unordered_map<std::uint64_t, Caster>
+        casters_;  // its elements never move, so the lists below can point at them
+    // The ids of add() in its order, this frame and the last: every one of `last_` is still in the map.
+    std::vector<std::pair<std::uint64_t, Caster*>> now_, last_;
     std::uint64_t frame_ = 0;
     std::size_t seen_ = 0;
 };

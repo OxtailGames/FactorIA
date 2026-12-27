@@ -172,6 +172,8 @@ struct Renderer::Impl::DrawContext {
     Vec3 lightDirForShadow{0, -1, 0};
     bool haveShadowCaster = false;
     bool doShadows = false;
+    // Whether the sun has a shadow map in this job: cascades, or pages of its own.
+    bool sun_shadowed() const;
     // The sun's shadow (collect_lights, shadow_bounds): the light's own settings, the cascades planned for this job (their maps, where each
     // sits in the atlas and where each ends), the atlas this job draws into (a copy of the target: a later job may replace the renderer's
     // when it needs more room) and the block the mesh fragment shaders read (fill_shadow_block).
@@ -475,6 +477,8 @@ struct Renderer::Impl::DrawContext {
     std::vector<TextureAsset*> cookieCells;
     gpu::View cookieView{};
 };
+
+bool Renderer::Impl::DrawContext::sun_shadowed() const { return cascades > 0 || (vsm && vsmJob->sun); }
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
@@ -503,7 +507,7 @@ void fill_page_block(const render::VsmJob& job, mesh_fa_shadows_t& u) {
         {up.x, up.y, up.z, float(1.0 / range)},
         {f.x, f.y, f.z, float(job.perRow)},
         {job.footprint, job.footprintBase, job.bias, float(job.coarsest)},
-        {float(job.atlas.w), float(job.atlas.h), float(range), float(job.pageRow0)},
+        {float(job.atlas.w), float(job.atlas.h), float(range), 0.0f},
     };
     std::memcpy(u.fa_vsm_ax, rows[0], sizeof u.fa_vsm_ax);
     std::memcpy(u.fa_vsm_ay, rows[1], sizeof u.fa_vsm_ay);
@@ -1413,7 +1417,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
             vss.volumetricQuality = std::min(vss.volumetricQuality, quality.volumetricQuality);
         }
         ctx.postPlan.vol = make_vol_plan(vss, fr.cam, ctx.lights, fr.linear, ctx.camPx.w, ctx.camPx.h, ctx.doShadows,
-                                         ctx.doShadows && (ctx.cascades > 0 || ctx.vsm) && ctx.haveShadowCaster);
+                                         ctx.doShadows && ctx.sun_shadowed() && ctx.haveShadowCaster);
         // An absolute height like the fog's (its +-10000 range is on the authored value); subtracted in double (M75.4b).
         ctx.postPlan.vol.heightBase = float(double(ctx.postPlan.vol.heightBase) - world.origin().y);
         // Only a camera that can draw it asks for the prepass: on a GPU without RGBA16F, or after a shader failure, no prepass is made for it.
@@ -1457,8 +1461,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // A camera that cannot make the prepass keeps the cascades.
     // A frame without shadows or without cascades takes no mask (the lit pass ignores it), so it asks for no rays either.
     const bool wantRtShadow = rtView && draws && !fr.cam.studio && ctx.rtCollected && ctx.haveShadowCaster &&
-                              ctx.doShadows && (ctx.cascades > 0 || ctx.vsm) &&
-                              rtSettings.shadows != render::RtShadows::Off;
+                              ctx.doShadows && ctx.sun_shadowed() && rtSettings.shadows != render::RtShadows::Off;
     if (wantRtShadow) ctx.postPlan.needsDepth = true;
     // Ray traced shadows of point, spot and area lights (M79-P2a-3) read the prepass too. They need no sun: the lights the maps were planned for (shadow_bounds)
     // are the candidates, and a frame whose shadows are off (no map placed: nothing receives) traces none.
@@ -2697,9 +2700,11 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     const SceneSettings& settings = ctx.world.settings();
     // The sun's tiles: texels per side of a cascade's map: the light's shadowResolution, else 2048 for one cascade and 1024 for several
     // (the atlas stays 2048 x 2048 for four).
-    // The sun in pages (SceneSettings.shadowMethod "virtual"): no cascades, the atlas of the tiles keeps the point and spot
-    // lights alone. A graphics preset without cascades has no sun shadow with either method.
-    const bool paged = haveSun && !(qualityOn && quality.shadowCascades <= 0) && vsm_wanted(ctx);
+    // Pages (SceneSettings.shadowMethod "virtual"): the sun has no cascades and the point, spot and area lights no tiles; all
+    // their shadows are pages of one atlas. A graphics preset without cascades has no sun shadow with either method.
+    const bool sunAllowed = haveSun && !(qualityOn && quality.shadowCascades <= 0);
+    bool paged = (sunAllowed || anyLocal) && vsm_wanted(ctx);
+    const bool sunPaged = paged && sunAllowed;
     int want = haveSun && !paged ? std::clamp(int(settings.shadowCascades), 1, render::kMaxShadowCascades) : 0;
     if (qualityOn)
         want = std::min(want, std::max(quality.shadowCascades, 0));  // the graphics preset's cap on the cascades
@@ -2751,11 +2756,13 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
         in.shadowDistance = ld.shadow.distance;
         ctx.localInputs.push_back(in);
     }
+    if (!sunPaged && ctx.localInputs.empty()) paged = false;
     if (want == 0 && ctx.localInputs.empty() && !paged) return;
     int atlasMax = std::min(std::clamp(int(settings.shadowAtlasSize), 512, 8192),
                             std::max(64, gpu.device().limits().maxImageSize2d));
     if (qualityOn) atlasMax = std::max(64, std::min(atlasMax, quality.shadowAtlasSize));
-    ctx.localPlan = render::plan_local_shadows(atlasMax, requests, ctx.localInputs, fr.cam.position);
+    static const std::vector<render::LocalShadowInput> kInPages;  // the lights in pages take no tile
+    ctx.localPlan = render::plan_local_shadows(atlasMax, requests, paged ? kInPages : ctx.localInputs, fr.cam.position);
     ctx.atlas = ctx.localPlan.atlas;
     if (!ctx.localPlan.lost.empty() && !warnedShadowBudget) {
         warnedShadowBudget = true;
@@ -2837,11 +2844,38 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     in.distance = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
     in.boxMin = bmin;
     in.boxMax = bmax;
-    if (!ctx.localPlan.lights.empty()) {
-        in.localW = ctx.atlas.width;
-        in.localH = ctx.atlas.height;
-        in.localSourceH = ctx.shadowTgt.h;
-        in.localSource = ctx.shadowTgt.texView;
+    in.sun = sunPaged;
+    // The lights in pages, the most important first (the order the atlas gives its tiles in): the last to lose detail.
+    std::vector<render::VsmLightIn>& pagedLights = vsm->lightIn;
+    pagedLights.clear();
+    for (const render::LocalShadowInput& input : ctx.localInputs) {
+        const LightData& ld = ctx.lights[std::size_t(input.light)];
+        render::VsmLightIn l;
+        l.id = ld.id;
+        l.index = input.light;
+        l.position = input.position;
+        l.direction = Vec3{ld.dir.x, ld.dir.y, ld.dir.z};
+        l.range = input.range;
+        l.spotAngle = input.spotAngle;
+        l.cube = render::local_light_is_cube(input);
+        l.importance =
+            render::local_shadow_importance(input.brightness, input.range, length(input.position - fr.cam.position));
+        l.resolution = input.resolution;
+        l.fog = ld.volumetric > 0.0f;
+        pagedLights.push_back(l);
+    }
+    std::sort(pagedLights.begin(), pagedLights.end(), [](const render::VsmLightIn& a, const render::VsmLightIn& b) {
+        return a.importance != b.importance ? a.importance > b.importance : a.id < b.id;
+    });
+    in.lights = pagedLights;
+    if (pagedLights.size() > std::size_t(render::kShadowPagedLights) && !warnedPagedLights) {
+        warnedPagedLights = true;
+        FA_WARN(
+            "render",
+            "{} point, spot or area lights ask for a shadow and at most {} have one in virtual shadow maps: the least "
+            "important ones (by brightness, range and distance to the camera) go without. Hint: set "
+            "Light.shadowDistance, or turn castShadows off on lights that matter less.",
+            pagedLights.size(), render::kShadowPagedLights);
     }
     in.budget = settings.shadowPageBudget;
     if (qualityOn) in.budget = std::min(in.budget, quality.shadowPageBudget);
@@ -2852,10 +2886,12 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     if (!job) {
         if (!warnedVsmViews) {
             warnedVsmViews = true;
-            FA_WARN("render",
-                    "SceneSettings.shadowMethod \"virtual\": {} draws the sun with cascades: {}. Hint: lower "
-                    "SceneSettings.shadowPageBudget, or set shadowMethod to \"cascades\".",
-                    ctx.plan.name, why);
+            FA_WARN(
+                "render",
+                "SceneSettings.shadowMethod \"virtual\": {} draws the sun with cascades and the point and spot lights "
+                "with the atlas: {}. Hint: lower SceneSettings.shadowPageBudget, or set shadowMethod to "
+                "\"cascades\".",
+                ctx.plan.name, why);
         }
         doShadows = false;
         ctx.noVsm = true;
@@ -2960,7 +2996,7 @@ void Renderer::Impl::vsm_release() {
 void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
     render::VsmJob& job = *ctx.vsmJob;
     const int rounds = job.rects.rounds;
-    if (job.rects.rects.empty() && !job.clearAtlas && job.localW == 0) return;
+    if (job.rects.rects.empty() && !job.clearAtlas) return;
     gpu::CommandList& cl = gpu.commands();
     mesh_fa_mesh_vs_params_t u = ctx.vuScene;
     for (int round = 0; round < std::max(rounds, 1); ++round) {
@@ -2977,7 +3013,7 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
                 if (rect.round != round) continue;
                 cl.set_viewport(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
                 cl.set_scissor(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
-                copy_mat(u.fa_light_vp, render::vsm_page_matrix(job, rect, ctx.z01, gpu.is_gl()));
+                copy_mat(u.fa_light_vp, render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()));
                 for (const render::VsmRun& run : job.runs) {
                     if (run.rect != int(r)) continue;
                     const bool blend = run.list != 0;
@@ -3117,7 +3153,10 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
         stats.shadowPagesAsked = vsm->asked;
         stats.shadowPagesDrawn = vsm->drawn;
         stats.shadowPagesMissing = vsm->missing;
+        // The most detail any of them gave up: the sun or a light.
         stats.shadowPagesBias = vsm->demand.bias;
+        for (const render::VsmLight& l : vsm->lights)
+            if (l.lastUsed == vsm->frame) stats.shadowPagesBias = std::max(stats.shadowPagesBias, l.demand.bias);
     }
 }
 
@@ -4122,29 +4161,55 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     // The shadow records of the point and spot lights that got maps this frame (local_shadows.h): where each tile is in the atlas, its
     // matrix and its depth convention.
     std::vector<LocalShadowRecord> records;
-    if (ctx.doShadows && ctx.shadowSample.color.id) {
-        // With the sun in pages the lights' tiles are copied under them in the pages' atlas (VsmJob::localY rows down).
+    // What a record says of its light, whether its shadow is in tiles or in pages.
+    const auto record_of = [](const LightData& ld, int index) {
+        LocalShadowRecord rec;
+        rec.light = index;
+        rec.fade = std::max(ld.shadow.distance, 0.0f);
+        rec.filter = ld.shadow.filter;
+        // A negative softness is an area light's emitter size in metres (fa_shadow_filter: PCSS sizes the penumbra by the
+        // emitter over the distance to the blocker); otherwise the tangent of the light's angular size.
+        rec.softness = ld.shadow.emitter > 0.0f
+                           ? -ld.shadow.emitter * std::clamp(ld.shadow.softness, 0.0f, 10.0f) - 1e-4f
+                           : std::tan(0.05f * std::clamp(ld.shadow.softness, 0.0f, 10.0f));
+        rec.bias = std::clamp(ld.shadow.bias, 0.0f, 1.0f);
+        rec.normalBias = std::clamp(ld.shadow.normalBias, 0.0f, 1.0f);
+        return rec;
+    };
+    if (ctx.vsm) {
+        // The lights in pages: their place in the marks is their place in the job.
+        render::vsm_light_tables(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages);
+        const render::VsmJob& job = *ctx.vsmJob;
+        for (std::size_t i = 0; i < job.lights.size(); ++i) {
+            const render::VsmJobLight& l = job.lights[i];
+            LocalShadowRecord rec = record_of(lights[std::size_t(l.index)], l.index);
+            rec.kind = l.cube ? 4 : 3;
+            render::PagedShadow& p = rec.paged;
+            p.levelBias = l.bias;
+            p.markSlot = int(i);
+            p.nearPlane = l.faces[0].nearPlane;
+            p.farPlane = l.faces[0].farPlane;
+            p.tanHalf = l.faces[0].tanHalf;
+            p.right = l.faces[0].right;
+            p.up = l.faces[0].up;
+            p.forward = l.faces[0].forward;
+            for (int f = 0; f < l.faceCount; ++f) {
+                const std::size_t at = std::size_t(f);
+                p.faces[at] = {l.finest[at], l.finestCap,
+                               l.finest[at] >= 0 ? job.tables.data() + l.tableAt[at] : nullptr, l.tableCount[at]};
+            }
+            records.push_back(std::move(rec));
+        }
+    } else if (ctx.doShadows && ctx.shadowSample.color.id) {
         const int aw = ctx.shadowSample.w, ah = ctx.shadowSample.h;
-        const int tilesY = ctx.vsm ? ctx.vsmJob->localY : 0;
         const float tu = 1.0f / float(aw), tv = 1.0f / float(ah);
         for (const render::LocalShadowLight& l : ctx.localPlan.lights) {
             const LightData& ld = lights[std::size_t(l.light)];
-            LocalShadowRecord rec;
-            rec.light = l.light;
+            LocalShadowRecord rec = record_of(ld, l.light);
             rec.kind = l.cube ? 2 : 1;
-            rec.fade = std::max(ld.shadow.distance, 0.0f);
-            rec.filter = ld.shadow.filter;
-            // A negative softness is an area light's emitter size in metres (fa_shadow_filter: PCSS sizes the penumbra by the emitter
-            // over the distance to the blocker); otherwise the tangent of the light's angular size.
-            rec.softness = ld.shadow.emitter > 0.0f
-                               ? -ld.shadow.emitter * std::clamp(ld.shadow.softness, 0.0f, 10.0f) - 1e-4f
-                               : std::tan(0.05f * std::clamp(ld.shadow.softness, 0.0f, 10.0f));
-            rec.bias = std::clamp(ld.shadow.bias, 0.0f, 1.0f);
-            rec.normalBias = std::clamp(ld.shadow.normalBias, 0.0f, 1.0f);
             for (int f = 0; f < l.tiles; ++f) {
                 const std::size_t tileView = std::size_t(l.firstTile + f);
-                render::ShadowTile tile = ctx.atlas.tiles[tileView];
-                tile.y += tilesY;
+                const render::ShadowTile tile = ctx.atlas.tiles[tileView];
                 const render::LocalTileFit& fit = ctx.localFits[tileView - std::size_t(ctx.sunViews)];
                 LocalShadowTileRecord t;
                 t.sample = render::local_sample_matrix(fit, tile, aw, ah, gpu.is_gl());
@@ -4163,7 +4228,9 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
                        records.empty() ? nullptr : &records, haveDecals ? &decalPack : nullptr,
                        giCount > 0 ? gis.records.data() : nullptr, giCount, haveCover ? fr.cover : nullptr);
     ctx.localShadowBase = tex.shadowBase;
-    ctx.pageTableBase = ctx.vsm ? append_page_table(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages, tex) : -1;
+    ctx.pageTableBase = ctx.vsm && ctx.vsmJob->sun
+                            ? append_page_table(*vsm, *ctx.vsmJob, debugView == DebugView::ShadowPages, tex)
+                            : -1;
     // A paged view's image is kept from frame to frame, so a still one uploads nothing (the page table alone is 200 KB).
     ctx.lightView = (ctx.vsm ? gpu.write_kept_light_image(tex.height, tex.texels.data())
                              : gpu.write_light_image(tex.height, tex.texels.data()))
@@ -7839,11 +7906,9 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         add("light-buffer", std::move(lightReads), {lightRes}, [this, &ctx](const PassContext&) { light_pass(ctx); });
     }
     if (mesh3d_on() && ctx.doShadows) {  // no shadow caster, no pass
-        std::vector<ResourceId> tileRes;
-        if (ctx.shadowTgt.color.id && (!ctx.vsm || !ctx.localPlan.lights.empty())) {
+        if (ctx.shadowTgt.color.id && !ctx.vsm) {
             shadowRes = shared(sharedShadow, "shadow-map", ctx.shadowTgt.color.id,
                                import_desc(ctx.shadowTgt.w, ctx.shadowTgt.h, ctx.shadowTgt.format, "shadow-map"));
-            tileRes.push_back(shadowRes);
             if (ctx.plan.eye != 1)  // the first eye's map holds what both see
                 add("shadow", {}, {shadowRes}, [this, &ctx](const PassContext&) { shadow_pass(ctx); });
         }
@@ -7851,9 +7916,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             const Target& pages = ctx.shadowSample;
             shadowRes = shared(sharedShadowPages, "shadow-pages", pages.color.id,
                                import_desc(pages.w, pages.h, pages.format, "shadow-pages"));
-            add(
-                "shadow-pages", std::move(tileRes), {shadowRes},
-                [this, &ctx](const PassContext&) { vsm_pages_pass(ctx); }, true);
+            add("shadow-pages", {}, {shadowRes}, [this, &ctx](const PassContext&) { vsm_pages_pass(ctx); }, true);
         }
     }
     // The 2D GI field (gi2d_plan): its passes run before the camera's main pass, which P3b's cascades will read it in.
@@ -7940,10 +8003,22 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 "shadow-pages-mark", {prepassRes}, {},
                 [this, &ctx, prepassRes](const PassContext& c) {
                     const Target* t = transient_targets().get(c.handle(prepassRes));
-                    if (t)
+                    if (t) {
+                        const mesh_fa_mesh_fs_params_t& fu = ctx.fuScene;
+                        render::VsmMarkLights lamps;
+                        lamps.table = ctx.lightView;
+                        lamps.vpx = fu.fa_cl_vpx;
+                        lamps.vpy = fu.fa_cl_vpy;
+                        lamps.vpw = fu.fa_cl_vpw;
+                        lamps.fwd = fu.fa_cl_fwd;
+                        lamps.grid = fu.fa_cl_grid;
+                        lamps.info = fu.fa_cl_info;
+                        lamps.shadowBase = int(ctx.localShadowBase);
+                        lamps.stride = fu.fa_ambient[3] > 4.5f ? 8 : 4;
                         render::vsm_mark(*vsm, gpu, *ctx.vsmJob, t->texView, t->w, t->h, ctx.fr.cam,
                                          ctx.sun.filter == ShadowFilter::Pcss,
-                                         std::clamp(ctx.ss.shadowCascadeBlend, 0.0f, 0.5f));
+                                         std::clamp(ctx.ss.shadowCascadeBlend, 0.0f, 0.5f), lamps);
+                    }
                 },
                 true);
         }

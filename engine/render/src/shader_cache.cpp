@@ -307,7 +307,17 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
     } else if (backend == gpu::Backend::Metal && desc.fragmentFunc.source) {
         gpu::ShaderDesc copy = desc;
         std::string fragment;
-        const bool changed = metal_out_of_line(desc.fragmentFunc.source, "fa_vsm_lookup", fragment);
+        bool changed = metal_out_of_line(desc.fragmentFunc.source, "fa_vsm_lookup", fragment);
+        // The page look-up of the point, spot and area lights: the same way in the lit programs, which call it from
+        // fa_shadow_local. The fog's march reads it from vol_shadow_local and keeps it inline: with a call there Apple's
+        // compiler made a program that wrote garbage into blocks of the fog, even with no such light in the scene.
+        std::string lights;
+        if (std::string_view(desc.fragmentFunc.source).find(" fa_shadow_local(") != std::string_view::npos &&
+            metal_out_of_line(changed ? std::string_view(fragment) : std::string_view(desc.fragmentFunc.source),
+                              "fa_vsm_light_lookup", lights)) {
+            fragment = std::move(lights);
+            changed = true;
+        }
         if (changed) copy.fragmentFunc.source = fragment.c_str();
         shader = make(changed ? &copy : nullptr);  // the backend compiles the text during this call
     } else {

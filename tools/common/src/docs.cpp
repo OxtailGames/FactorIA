@@ -505,7 +505,7 @@ const std::vector<DocManifestEntry>& manifest() {
          "Rendering, part: reflection probes: realtime and baked captures, probe.bake, render.probes, the atlas.",
          aud({kGameAi})},
         {"rendering-virtual-shadows",
-         "Rendering, part: virtual shadow maps of the sun (shadowMethod virtual): pages, budget, what redraws them.",
+         "Rendering, part: virtual shadow maps (shadowMethod virtual): pages, budget, what redraws them.",
          aud({kGameAi})},
         {"rendering-2d-water",
          "Rendering, part: Water2D, DistortionZone2D and fa_scene_color (the picture drawn so far) in sprite "
