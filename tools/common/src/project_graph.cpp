@@ -354,14 +354,15 @@ struct Builder {
             const bool manifest = rel == assets::kManifestFile;
             std::string kind = rel == kProjectFileName ? "project" : manifest ? "manifest" : json_kind(lower);
             if (ends_with(lower, ".scene.json") || ends_with(lower, ".prefab.json")) kind = "string";
-            scan_json_text(*text, cancel, [&](const std::string& s, bool isKey, const auto& pointer, std::size_t, std::size_t) {
-                if (perFile >= kMaxEdgesPerFile) return false;
-                if (isKey ? !(manifest && s.find('.') != std::string::npos)
-                          : !(s.size() >= 3 && s.size() <= 512 && s.find('.') != std::string::npos))
-                    return true;
-                reference(rel, s, kind, pointer(), 0, manifest, false, perFile);
-                return true;
-            });
+            scan_json_text(*text, cancel,
+                           [&](const std::string& s, bool isKey, const auto& pointer, std::size_t, std::size_t) {
+                               if (perFile >= kMaxEdgesPerFile) return false;
+                               if (isKey ? !(manifest && s.find('.') != std::string::npos)
+                                         : !(s.size() >= 3 && s.size() <= 512 && s.find('.') != std::string::npos))
+                                   return true;
+                               reference(rel, s, kind, pointer(), 0, manifest, false, perFile);
+                               return true;
+                           });
             return;
         }
         auto parsed = parse_json(*text, rel);
@@ -1089,8 +1090,9 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
             out["fixes"] = capped(fixes);
             out["toExists"] = toExists;
             out["fixedByCommand"] = true;
-            out["note"] = "assets.move {from, to} renames or moves and rewrites these references; its dryRun lists what "
-                          "it would write and what it cannot (a path built in code, a comment).";
+            out["note"] =
+                "assets.move {from, to} renames or moves and rewrites these references; its dryRun lists what "
+                "it would write and what it cannot (a path built in code, a comment).";
             if (toExists && !caseOnlyRename)
                 warnings.push_back("'" + target + "' already exists in the project: a move would overwrite it.");
             if (caseOnlyRename)

@@ -1603,16 +1603,16 @@ public:
     Json run_editor_asset_move(const Json& args);  // the command, as the editor runs it
     void start_files_move(Json args);
     void write_files_move();
-    void poll_files_move();                  // every frame
-    bool files_move_running() const;         // a job of a move is under way
-    bool files_move_writing() const;         // ... the one that writes
+    void poll_files_move();                   // every frame
+    bool files_move_running() const;          // a job of a move is under way
+    bool files_move_writing() const;          // ... the one that writes
     std::size_t files_move_question() const;  // > 0: it waits for an answer; how many other files it rewrites
     void answer_files_move(bool move);
     std::shared_ptr<struct FilesMove> filesMove_;
     bool replayingHistory_ = false;  // undo or redo is running commands
-    void declare_files_panel();    // the toolkit's panel, in its room in the dock
-    void declare_files_dialogs();  // "Delete file?" and an art action: over the whole window, after the dock
-    void track_files();            // the autotest's and the agents' handles on it, once the frame is built
+    void declare_files_panel();      // the toolkit's panel, in its room in the dock
+    void declare_files_dialogs();    // "Delete file?" and an art action: over the whole window, after the dock
+    void track_files();              // the autotest's and the agents' handles on it, once the frame is built
     std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
     toolui::menus::Item rename_menu_item(const std::string& key, bool folder);
     toolui::DropVerdict move_verdict(const toolui::DragData& data, const std::string& folder) const;

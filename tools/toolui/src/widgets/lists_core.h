@@ -88,9 +88,9 @@ struct ViewState {
     std::string renaming, renameColumn, renameText;
     bool renameNew = false;
     std::size_t renameSelect = 0;  // of the name, the bytes selected when its field opens
-    Stamp renameStamp;        // of the model when the row being renamed was last declared
-    std::string renameValue;  // the name the field was given
-    int cuts = 0;             // builds in a row during which the model changed, up to kMostCuts
+    Stamp renameStamp;             // of the model when the row being renamed was last declared
+    std::string renameValue;       // the name the field was given
+    int cuts = 0;                  // builds in a row during which the model changed, up to kMostCuts
     // What the row check of the last build asks: kept here so that the check is one pointer (RowCheck).
     std::weak_ptr<const void> checkedLife;
     const ListModel* checked = nullptr;

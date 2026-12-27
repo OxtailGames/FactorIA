@@ -53,12 +53,11 @@ struct Project {
     }
 };
 
-const char* const kScene =
-    "{\"format\":\"factoria.scene/1\",\r\n"
-    "  \"entities\":[\r\n"
-    "  {\"id\":\"a\",\"components\":{\"Sprite\":{\"texture\":\"assets/hero.png\"}}},\r\n"
-    "  {\"id\":\"b\",\"prefab\":\"prefabs/hero.prefab.json\"}],\r\n"
-    "  \"note\":\"assets/heroine.png\"}\r\n";
+const char* const kScene = "{\"format\":\"factoria.scene/1\",\r\n"
+                           "  \"entities\":[\r\n"
+                           "  {\"id\":\"a\",\"components\":{\"Sprite\":{\"texture\":\"assets/hero.png\"}}},\r\n"
+                           "  {\"id\":\"b\",\"prefab\":\"prefabs/hero.prefab.json\"}],\r\n"
+                           "  \"note\":\"assets/heroine.png\"}\r\n";
 
 void make_project(const testing::TempDir& tmp) {
     put(tmp, "factoria.json",
@@ -113,8 +112,8 @@ TEST_CASE("assets.move: a texture takes its sidecar and every reference; only th
     REQUIRE_MESSAGE(r.ok, error_text(r));
     CHECK(r.result["dryRun"] == false);
     // The dry run answered what the move did.
-    for (const char* key : {"moved", "rewritten", "filesRewritten", "references", "scripts", "notRewritten",
-                            "notRewrittenTotal"})
+    for (const char* key :
+         {"moved", "rewritten", "filesRewritten", "references", "scripts", "notRewritten", "notRewrittenTotal"})
         CHECK(dry.result[key] == r.result[key]);
 
     CHECK_FALSE(there(p.tmp, "assets/hero.png"));
@@ -164,8 +163,7 @@ TEST_CASE("assets.move: a folder keeps its scripts, models, tables and dialogues
     put(p.tmp, "scripts/user.js",
         "import { b } from \"scripts/old/b\";\nimport A from \"./old/a.js?v=2\";\nconst p = \"scripts/old/\" + n;\n");
     put(p.tmp, "assets/data/one.json", "{}");
-    put(p.tmp, "assets/kit/box.gltf",
-        R"({"buffers":[{"uri":"box%20data.bin"}],"images":[{"uri":"tex/skin.png"}]})");
+    put(p.tmp, "assets/kit/box.gltf", R"({"buffers":[{"uri":"box%20data.bin"}],"images":[{"uri":"tex/skin.png"}]})");
     put(p.tmp, "assets/kit/box data.bin", "b");
     put(p.tmp, "assets/kit/tex/skin.png", "s");
     put(p.tmp, "assets/kit/crate.obj", "mtllib crate.mtl\r\nv 0 0 0\r\n");
@@ -173,8 +171,7 @@ TEST_CASE("assets.move: a folder keeps its scripts, models, tables and dialogues
     const auto r = p.move({{"from", Json::array({"scripts/old", "assets/kit", "assets/data"})}, {"to", "stuff"}});
     CHECK(error_code(r) == "not_found");  // several paths move into a folder that exists
     put(p.tmp, "stuff/deep/keep.txt", "k");
-    const auto m =
-        p.move({{"from", Json::array({"scripts/old", "assets/kit", "assets/data"})}, {"to", "stuff/deep"}});
+    const auto m = p.move({{"from", Json::array({"scripts/old", "assets/kit", "assets/data"})}, {"to", "stuff/deep"}});
     REQUIRE_MESSAGE(m.ok, error_text(m));
     CHECK(there(p.tmp, "stuff/deep/kit/tex/skin.png"));
     CHECK(there(p.tmp, "stuff/deep/kit/box data.bin"));
@@ -231,7 +228,8 @@ TEST_CASE("assets.move: what a model can only read from beside it goes along, or
 TEST_CASE("assets.move: names the engine reads by convention follow (tables, dialogues, voices, calls)") {
     Project p;
     put(p.tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g"})");
-    put(p.tmp, "assets/items.table.json", R"({"format":"factoria.table/1","columns":[{"name":"id","type":"string"}],"rows":[]})");
+    put(p.tmp, "assets/items.table.json",
+        R"({"format":"factoria.table/1","columns":[{"name":"id","type":"string"}],"rows":[]})");
     put(p.tmp, "assets/shop.table.json",
         R"({"format":"factoria.table/1","columns":[{"name":"item","type":"row","table":"items"}],"rows":[]})");
     put(p.tmp, "scripts/give.js", "export default function give() {}\n");
@@ -245,7 +243,8 @@ TEST_CASE("assets.move: names the engine reads by convention follow (tables, dia
 
     const auto c = p.move("scripts/give.js", "scripts/hand.js");
     REQUIRE_MESSAGE(c.ok, error_text(c));
-    CHECK(get(p.tmp, "assets/guard.dialogue") == "== start\nguard: Halt! #id:halt\ncall hand(1)\n  call  hand(2)\nend\n");
+    CHECK(get(p.tmp, "assets/guard.dialogue") ==
+          "== start\nguard: Halt! #id:halt\ncall hand(1)\n  call  hand(2)\nend\n");
 
     const auto d = p.move("assets/guard.dialogue", "assets/sentry.dialogue");
     REQUIRE_MESSAGE(d.ok, error_text(d));
@@ -290,8 +289,7 @@ TEST_CASE("assets.move: what it refuses, with a way out") {
     Project p;
     make_project(p.tmp);
     put(p.tmp, "locales/en.json", "{}");
-    put(p.tmp, "factoria.json",
-        R"({"format":"factoria.project/1","name":"g","localization":{"languages":["en"]}})");
+    put(p.tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g","localization":{"languages":["en"]}})");
     put(p.tmp, "build/out.txt", "o");
     put(p.tmp, "assets/sub/x.txt", "x");
     put(p.tmp, "assets/walk.anim.json", "{}");
@@ -380,7 +378,8 @@ TEST_CASE("assets.move: the open scene of a running engine follows, and its file
         register_project_commands(engine, cfg.projectDir, false);
         auto& commands = engine.commands();
         REQUIRE(commands
-                    .call("scene.spawn", Json::parse(R"({"id":"hero","components":{"Sprite":{"texture":"assets/hero.png"}}})"))
+                    .call("scene.spawn",
+                          Json::parse(R"({"id":"hero","components":{"Sprite":{"texture":"assets/hero.png"}}})"))
                     .ok);
         REQUIRE(commands.call("scene.save", Json::object()).ok);
         const std::string scene = engine.world().scene_path();

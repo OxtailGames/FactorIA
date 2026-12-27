@@ -39,9 +39,8 @@ struct Rig {
         stdfs::create_directories(dir / "art");
         write("factoria.json", R"({"format":"factoria.project/1","name":"Move","id":"com.example.move",)"
                                R"("mainScene":"scenes/main.scene.json"})");
-        write("scenes/main.scene.json",
-              R"({"format":"factoria.scene/1","entities":[{"id":"radio","components":)"
-              R"({"AudioSource":{"clip":"assets/a.wav"}}}]})");
+        write("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[{"id":"radio","components":)"
+                                        R"({"AudioSource":{"clip":"assets/a.wav"}}}]})");
         write("scripts/play.js", "const clip = \"assets/a.wav\";\n");
         write("assets/a.wav", "a");
         write("assets/b.wav", "b");
@@ -84,9 +83,7 @@ struct Rig {
         return out.str();
     }
     bool exists(const char* path) const { return stdfs::exists(dir / path); }
-    std::string clip() const {
-        return ed->world().get<AudioSource>(ed->world().find("radio"))->clip;
-    }
+    std::string clip() const { return ed->world().get<AudioSource>(ed->world().find("radio"))->clip; }
 
     toolui::Ui& ui() { return ed->shell_->ui(); }
     void frame() {
@@ -171,9 +168,7 @@ TEST_CASE("files move: what the panel refuses as a name, and what a drop asks to
         f.path = path;
         pb.listing.files.push_back(f);
     }
-    const auto problem = [&](const char* value) {
-        return !rename_problem(pb, "assets/a.wav", false, value).empty();
-    };
+    const auto problem = [&](const char* value) { return !rename_problem(pb, "assets/a.wav", false, value).empty(); };
     CHECK_FALSE(problem("a.wav"));  // as it was
     CHECK_FALSE(problem("A.wav"));  // only the case
     CHECK_FALSE(problem("c.wav"));
@@ -184,8 +179,8 @@ TEST_CASE("files move: what the panel refuses as a name, and what a drop asks to
     CHECK(stem_bytes("a.wav") == 1);
     CHECK(stem_bytes("LICENSE") == 0);
 
-    CHECK_FALSE(move_into_args({"assets"}, "assets"));       // onto itself
-    CHECK_FALSE(move_into_args({"assets"}, "assets/deep"));  // into its child
+    CHECK_FALSE(move_into_args({"assets"}, "assets"));        // onto itself
+    CHECK_FALSE(move_into_args({"assets"}, "assets/deep"));   // into its child
     CHECK_FALSE(move_into_args({"assets/a.wav"}, "assets"));  // there already
     CHECK(*move_into_args({"assets/a.wav", "art/c.wav"}, "art") == Json{{"from", "assets/a.wav"}, {"to", "art/a.wav"}});
     CHECK(*move_into_args({"art/c.wav"}, "") == Json{{"from", "art/c.wav"}, {"to", "c.wav"}});

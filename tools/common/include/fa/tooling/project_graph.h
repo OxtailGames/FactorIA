@@ -31,7 +31,8 @@ struct GraphEdge {
     bool weak = false;      // does not keep `to` alive (assets.json)
     bool relative =
         false;  // a script path written relative to the script ("./lib/x.js", "../assets/a.png"): it breaks when the script moves
-    std::string spec;  // script imports and literals: the path exactly as the script wrote it (`written` is where it lands)
+    std::string
+        spec;  // script imports and literals: the path exactly as the script wrote it (`written` is where it lands)
 };
 
 struct ProjectGraph {

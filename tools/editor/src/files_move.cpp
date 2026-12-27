@@ -57,7 +57,8 @@ void Editor::check_asset_move(const AssetMove& move) {
         return !path.empty() && (rewritten.count(fs::normalize(path)) != 0 || !now_at(move, path).empty());
     };
     const auto unsaved = [](const std::string& what, const std::string& path) {
-        throw CommandError("unsaved_changes", "The " + what + " '" + path + "' has unsaved changes and the move writes it.",
+        throw CommandError("unsaved_changes",
+                           "The " + what + " '" + path + "' has unsaved changes and the move writes it.",
                            "Save it (or discard the changes) first.");
     };
     // The open scene follows in memory whatever its mark; only its file must not be rewritten under unsaved changes.

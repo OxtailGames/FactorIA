@@ -109,7 +109,7 @@ struct FilesPanel : toolui::ThumbnailSource {
     std::string project;
     std::string seenSelected;  // ProjectBrowser::selected as the view shows it
     std::string reveal;        // a file the grid scrolls to at the next build
-    std::string renameAsk;  // the row whose rename the menu asked for, and whether it is a folder
+    std::string renameAsk;     // the row whose rename the menu asked for, and whether it is a folder
     bool renameFolder = false;
     std::vector<menus::Item> menu;
     toolui::Overlay menuAt;
@@ -713,8 +713,8 @@ void Editor::declare_files_panel() {
     if (files.changed) {
         const toolui::KeySet& chosen = panel.view.keys;  // the cursor may sit on a row that was just let go
         pb.selected = panel.seenSelected = chosen.contains(panel.view.cursor) ? panel.view.cursor
-                                           : chosen.empty()                  ? std::string()
-                                                                             : *chosen.begin();
+                                           : chosen.empty()                   ? std::string()
+                                                                              : *chosen.begin();
     }
     if (files.context && !files.context->empty()) {
         pb.selected = panel.seenSelected = *files.context;

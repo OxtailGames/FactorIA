@@ -169,14 +169,13 @@ std::string spliced(const std::string& source, std::vector<Edit>& edits,
 std::string kind_suffix(const std::string& path) {
     const std::string lower = to_lower(name_of(path));
     for (const char* s :
-         {".anim.json",       ".anim.js",    ".animgraph.json", ".archive.json",  ".audio.json",    ".biomes.json",
-          ".daycycle.json",   ".image.json", ".impostor.json",  ".import.json",   ".kit.json",      ".level.json",
-          ".levelbake.json",  ".lightmap.json",                 ".material.json", ".mcp.js",        ".model.json",
-          ".moods.json",      ".motiondb.json",                 ".note.json",     ".perf.json",     ".prefab.json",
-          ".probe.json",      ".rewrite.json",                  ".rig.json",      ".scene.json",    ".scriptmap.json",
-          ".sfx.json",        ".song.json",  ".table.json",     ".terrains.json", ".test.js",       ".tileset.json",
-          ".timeline.json",   ".vfx.json",   ".visemes.json",   ".voxel.json",    ".weather.json",  ".world.json",
-          ".worldmap.json"})
+         {".anim.json",      ".anim.js",       ".animgraph.json", ".archive.json",  ".audio.json", ".biomes.json",
+          ".daycycle.json",  ".image.json",    ".impostor.json",  ".import.json",   ".kit.json",   ".level.json",
+          ".levelbake.json", ".lightmap.json", ".material.json",  ".mcp.js",        ".model.json", ".moods.json",
+          ".motiondb.json",  ".note.json",     ".perf.json",      ".prefab.json",   ".probe.json", ".rewrite.json",
+          ".rig.json",       ".scene.json",    ".scriptmap.json", ".sfx.json",      ".song.json",  ".table.json",
+          ".terrains.json",  ".test.js",       ".tileset.json",   ".timeline.json", ".vfx.json",   ".visemes.json",
+          ".voxel.json",     ".weather.json",  ".world.json",     ".worldmap.json"})
         if (ends_with(lower, s)) return s;
     return fs::extension(lower);
 }
@@ -243,15 +242,16 @@ std::string clean_argument(const Json& v, const std::string& pointer, bool rootA
     }
     const auto normal = fs::normalize_checked(p);
     if (fs::is_absolute(p) || p[0] == '/' || !normal || *normal != p || p.find('\0') != std::string::npos)
-        refuse("invalid_argument", pointer + ": '" + v.get<std::string>() + "' is not a plain path inside the project.",
-               "Give the path relative to the project folder, with forward slashes and no \"..\": \"assets/hero.png\".");
+        refuse(
+            "invalid_argument", pointer + ": '" + v.get<std::string>() + "' is not a plain path inside the project.",
+            "Give the path relative to the project folder, with forward slashes and no \"..\": \"assets/hero.png\".");
     return p;
 }
 
 // The folders whose names the engine looks for.
 bool convention_folder(const std::string& path) {
-    for (const char* name : {"assets", "scenes", "scripts", "locales", "tools", "tests", "shaders", "materials",
-                             "prefabs"})
+    for (const char* name :
+         {"assets", "scenes", "scripts", "locales", "tools", "tests", "shaders", "materials", "prefabs"})
         if (path == name) return true;
     return false;
 }
@@ -609,7 +609,8 @@ struct AssetMoveBuilder {
                         r.to.substr(0, r.to.size() - 11) + ".import.json");
             if (tooling_detail::is_audio_file(r.from) && !shares_stem(r.from, {".wav", ".ogg", ".mp3", ".qoa"}, out))
                 sidecar(out, stem + ".visemes.json", newStem + ".visemes.json");
-            if ((ext == ".glb" || ext == ".gltf" || ext == ".obj") && !shares_stem(r.from, {".glb", ".gltf", ".obj"}, out))
+            if ((ext == ".glb" || ext == ".gltf" || ext == ".obj") &&
+                !shares_stem(r.from, {".glb", ".gltf", ".obj"}, out))
                 for (const char* s : {".impostor.json", ".impostor.png", ".impostor.normal.png"})
                     sidecar(out, stem + s, newStem + s);
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp") {
@@ -722,11 +723,11 @@ struct AssetMoveBuilder {
         for (const GraphEdge* e : edges) byPointer.emplace(e->pointer, e);
         std::set<std::string> manifestKeys;
         if (file == kManifestName) {
-            tooling_detail::scan_json_text(text, cancel,
-                                           [&](const std::string& s, bool isKey, const auto&, std::size_t, std::size_t) {
-                                               if (isKey) manifestKeys.insert(s);
-                                               return true;
-                                           });
+            tooling_detail::scan_json_text(
+                text, cancel, [&](const std::string& s, bool isKey, const auto&, std::size_t, std::size_t) {
+                    if (isKey) manifestKeys.insert(s);
+                    return true;
+                });
         }
         tooling_detail::scan_json_text(
             text, cancel,
@@ -907,8 +908,8 @@ struct AssetMoveBuilder {
     }
 
     static bool found_by_convention(const std::string& dialogue, const std::string& was, const std::string& now) {
-        const std::string stem = name_of(dialogue).substr(0, name_of(dialogue).size() -
-                                                                 std::string_view(kDialogueSuffix).size());
+        const std::string stem =
+            name_of(dialogue).substr(0, name_of(dialogue).size() - std::string_view(kDialogueSuffix).size());
         const std::vector<std::string> parts = split(now, '/');
         return parts.size() == 5 && parts[0] == "assets" && parts[1] == "voice" &&
                dialogue_file_key(parts[3]) == dialogue_file_key(stem) && name_of(was) == parts[4];
@@ -1064,7 +1065,9 @@ struct AssetMoveBuilder {
                 std::string content(trim(shown.substr(lineStart, end - lineStart)));
                 const bool comment = script && p < m.code.size() && m.code[p] == ' ' && text[p] != ' ';
                 d.mention(d.new_name(file), line, std::move(content),
-                          comment ? "comment" : script ? "built in code" : "text");
+                          comment  ? "comment"
+                          : script ? "built in code"
+                                   : "text");
             }
         }
         for (const std::string& s : graph.skipped) {
@@ -1181,8 +1184,9 @@ struct AssetMoveBuilder {
             const stdfs::path held = r.folder ? fs::find_file_in_use(disk.os(r.from), {}, kMaxGraphFiles)
                                               : (fs::file_in_use(disk.os(r.from)) ? disk.os(r.from) : stdfs::path());
             if (!held.empty())
-                refuse("file_in_use", "'" + fs::path_to_utf8(held.filename()) + "' in '" + r.from +
-                                          "' is open in another program; nothing was moved.",
+                refuse("file_in_use",
+                       "'" + fs::path_to_utf8(held.filename()) + "' in '" + r.from +
+                           "' is open in another program; nothing was moved.",
                        "Close it there and run assets.move again.");
         }
         for (const Rewrite& w : d.rewrites)
@@ -1344,17 +1348,11 @@ void AssetMove::commit(const AssetMoveFault& fault) {
     AssetMoveBuilder::remember(*d_);
 }
 
-bool AssetMove::dry_run() const {
-    return d_->dryRun;
-}
+bool AssetMove::dry_run() const { return d_->dryRun; }
 
-std::string AssetMove::moved_to(const std::string& path) const {
-    return d_->moved_to(path);
-}
+std::string AssetMove::moved_to(const std::string& path) const { return d_->moved_to(path); }
 
-const std::vector<std::pair<std::string, std::string>>& AssetMove::renames() const {
-    return d_->pairs;
-}
+const std::vector<std::pair<std::string, std::string>>& AssetMove::renames() const { return d_->pairs; }
 
 std::vector<std::pair<std::string, std::string>> AssetMove::rewrites() const {
     std::vector<std::pair<std::string, std::string>> out;
@@ -1454,14 +1452,15 @@ void register_asset_move_command(CommandRegistry& registry, const std::string& p
              "`dryRun: true` answers the same and writes nothing. `notRewritten` lists the mentions it could not "
              "rewrite (a path built in code, a comment) with file and line: check them. Never use fs.write/fs.delete "
              "to rename.",
-         .inputSchema = {{"type", "object"},
-                         {"properties",
-                          {{"from", std::move(from)},
-                           {"to", std::move(to)},
-                           {"dryRun",
-                            {{"type", "boolean"}, {"description", "Only answer what would happen."}, {"default", false}}}}},
-                         {"required", Json::array({"from", "to"})},
-                         {"additionalProperties", false}},
+         .inputSchema =
+             {{"type", "object"},
+              {"properties",
+               {{"from", std::move(from)},
+                {"to", std::move(to)},
+                {"dryRun",
+                 {{"type", "boolean"}, {"description", "Only answer what would happen."}, {"default", false}}}}},
+              {"required", Json::array({"from", "to"})},
+              {"additionalProperties", false}},
          .category = "assets"},
         [projectDir, hooks = std::move(hooks)](const Json& args) { return run_asset_move(projectDir, args, hooks); });
     declare_command_capabilities(registry, {{"assets.move", capability_sets::writes_project()}});

@@ -2858,7 +2858,8 @@ void Engine::files_moved(const std::function<std::string(const std::string&)>& m
         if (p == I.currentScene) {  // the world already holds the new paths: the file must not be loaded over it
             if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
         } else if (p == kProjectFileName) {
-            if (auto project = load_project(fs::path_to_utf8(fs::project_root())); project.ok()) I.project = project.value();
+            if (auto project = load_project(fs::path_to_utf8(fs::project_root())); project.ok())
+                I.project = project.value();
         } else if (!has_ext(p, {".json", ".js", ".mjs"}) || ends_with(p, ".material.json")) {
             assets.push_back(p);
         }

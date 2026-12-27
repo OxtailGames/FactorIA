@@ -314,7 +314,7 @@ struct ListProps {
     Selection* selection = nullptr;     // null: the list keeps it
     bool multiple = true;               // Shift and Cmd/Ctrl select more than one
     bool renamable = false;             // F2 renames the row of the cursor
-    RenameCheck renameCheck;             // none: every name is one
+    RenameCheck renameCheck;            // none: every name is one
     bool typeToFind = true;             // typing goes to the next row that starts with it
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;                   // shown while there are no rows
@@ -346,7 +346,7 @@ struct TreeProps {
     std::string filter;        // only the nodes whose text holds it, and their parents, opened
     bool multiple = true;
     bool renamable = false;
-    RenameCheck renameCheck;             // none: every name is one
+    RenameCheck renameCheck;            // none: every name is one
     bool typeToFind = true;             // typing goes to the next row that starts with it
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;
@@ -408,7 +408,7 @@ struct TableProps {
     std::function<void(Ui&, const CellInfo&)> cell;  // what a cell holds; else its text
     bool multiple = true;
     bool renamable = false;
-    RenameCheck renameCheck;             // none: every name is one
+    RenameCheck renameCheck;  // none: every name is one
     Text placeholder;
     DragSource drag;
     DropCheck accept;
@@ -460,7 +460,7 @@ struct GridProps {
     ThumbnailSource* thumbnails = nullptr;
     bool multiple = true;
     bool renamable = false;
-    RenameCheck renameCheck;             // none: every name is one
+    RenameCheck renameCheck;            // none: every name is one
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;
     DragSource drag;
