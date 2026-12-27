@@ -438,8 +438,10 @@ its popups draw above. ImGui's DockSpace is not used.
 - **Other windows of the system.** The editor opens none: the dock lives in the main window. `Shell` is the dock's
   only host, so that is where a panel in a window of its own would be attached.
 - **Dragging between the two.** `panel_payload` and `drag_from_payload` translate what is dragged
-  ([TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop"). The editor's toolkit parts neither drag nor take drops, so
-  its host passes nothing on yet: the first one that does has to.
+  ([TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop"). The editor offers what its toolkit drags to ImGui's
+  targets as an external source of ImGui's (`Editor::carry_panel_drag`), and the router sends ImGui the pointer and the
+  button meanwhile (`FrameRouter::carrying`): a file of the Project panel reaches the Viewport and the fields of the
+  panels not ported yet. That bridge goes with the last of those panels. Nothing is carried the other way.
 
 ## Panels and windows, and where each goes
 

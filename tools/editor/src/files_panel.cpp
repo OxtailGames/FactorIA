@@ -256,6 +256,40 @@ void Editor::project_files_changed() {
     forget_script_check();  // the Export window's check of the scripts reads them again
 }
 
+toolui::DropVerdict Editor::prefab_verdict(const toolui::DragData& data, const std::string& folder) const {
+    using toolui::operator""_k;
+    if (data.kind != "entity" || !data.data.is_string()) return toolui::drop_refuse();
+    if (play_ != PlayState::Edit) return toolui::drop_refuse("editor.files.prefabPlaying"_k);
+    const std::string id = data.data.get<std::string>();
+    if (selection_.size() > 1 && selection_.contains(id)) return toolui::drop_refuse("editor.files.prefabOne"_k);
+    const std::string path = prefab_path_in(folder, id);
+    if (find_file(projBrowser_.listing, path))
+        return toolui::drop_refuse(toolui::Text("editor.files.prefabExists"_k, Json::object({{"path", path}})));
+    return toolui::drop_accept();
+}
+
+void Editor::save_prefab_into(const toolui::DragData& data, const std::string& folder) {
+    if (!data.data.is_string() || !engine_) return;
+    const std::string id = data.data.get<std::string>(), path = prefab_path_in(folder, id);
+    const Json args = Json::object({{"id", id}, {"path", path}});
+    std::string err;
+    if (!edit_command("proj:prefab", "prefab.save", args, &err).ok) {
+        notify("Could not save the prefab: " + err, 2);
+        return;
+    }
+    // Undo deletes the file, unless something else wrote it since.
+    Json remove = Json::object({{"path", path}});
+    const CommandResult written = engine_->commands().call("fs.read", remove);
+    if (written.ok && written.result.contains("revision")) remove["expectedRevision"] = written.result["revision"];
+    if (undo_.push_command({{.cmd = "prefab.save", .args = args}}, {{.cmd = "fs.delete", .args = remove}}, false,
+                           CoalesceMode::Replace))
+        redo_.clear();
+    lastEditKey_.clear();
+    lastEditKind_ = UndoEntry::Kind::Command;
+    project_files_changed();
+    notify("Saved " + path);
+}
+
 // Every frame: what the jobs finished is taken and what is due is started. Nothing here reads a file.
 void Editor::poll_files() {
     ProjectBrowser& pb = projBrowser_;
@@ -619,6 +653,10 @@ void Editor::declare_files_panel() {
                 }
             };
             tree.layout.grow = 1.0f;
+            tree.dropBetween = false;
+            tree.accept = [&](const toolui::DragData& data, const toolui::DropPlace& place) {
+                return prefab_verdict(data, place.key == kRootFolder ? std::string() : place.key);
+            };
             treeId = ui.child_id("folders");
             folders = toolui::tree(ui, "folders", tree);
         },
@@ -703,7 +741,9 @@ void Editor::declare_files_panel() {
                                                               : "editor.files.noMatch"_k;
                 grid.drag = file_drag;
                 grid.dropInto = true;
-                grid.accept = [](const toolui::DragData&, const toolui::DropPlace&) { return toolui::drop_refuse(); };
+                grid.accept = [&](const toolui::DragData& data, const toolui::DropPlace&) {
+                    return prefab_verdict(data, q.folder);
+                };
                 grid.layout.grow = 1.0f;
                 if (!panel.reveal.empty() && panel.rows.index_of(panel.reveal))
                     ui.reveal(gridId, std::exchange(panel.reveal, {}));
@@ -724,6 +764,11 @@ void Editor::declare_files_panel() {
         for (std::size_t i = files.first; i < files.first + files.declared && i < panel.rows.count(); ++i)
             note("proj:file:" + panel.rows.key(i), toolui::view_row_id(gridId, panel.rows.key(i)));
 
+    if (folders.dropped) {
+        const std::string& key = folders.dropped->place.key;
+        save_prefab_into(folders.dropped->data, key == kRootFolder ? std::string() : key);
+    }
+    if (files.dropped) save_prefab_into(files.dropped->data, q.folder);
     if (folders.changed && !panel.folderView.cursor.empty())
         q.folder = panel.folderView.cursor == kRootFolder ? std::string() : panel.folderView.cursor;
     if (files.changed) pb.selected = panel.seenSelected = panel.view.cursor;

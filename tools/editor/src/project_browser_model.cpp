@@ -860,4 +860,12 @@ std::string browser_action_done(BrowserAction a, const Json& r, std::string& fil
     return "Done.";
 }
 
+std::string prefab_path_in(const std::string& folder, const std::string& entityId) {
+    std::string name = entityId.substr(0, 120);
+    for (char& c : name)
+        if (static_cast<unsigned char>(c) < 32 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos) c = '_';
+    if (name.empty() || name.front() == '.') name.insert(0, "entity");
+    return (folder.empty() ? std::string("prefabs") : folder) + "/" + name + ".prefab.json";
+}
+
 }  // namespace fa::editor

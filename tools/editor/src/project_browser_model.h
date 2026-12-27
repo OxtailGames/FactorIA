@@ -379,4 +379,9 @@ struct ProjectBrowser {
     double meaningStart = 0;  // editor time at which the job for meaningKey may start
 };
 
+// The file a prefab of `entityId` is saved as when the entity is dropped on `folder` ("": the project's root, where
+// prefabs/ is used, as that is where project.info and project.validate look for them). Characters no file name may hold
+// become '_'.
+std::string prefab_path_in(const std::string& folder, const std::string& entityId);
+
 }  // namespace fa::editor

@@ -57,6 +57,7 @@
 #include "fa/mcp/http_server.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/play_session.h"
+#include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/menus.h"
 #include "fa/render/billboard.h"
 #include "fa/scene/bones2d.h"
@@ -582,6 +583,8 @@ public:
     // with its text and caret (shell_editor.cpp).
     void note_panel_field();
     void return_panel_field();
+    void carry_panel_drag();  // shell_editor.cpp: what the toolkit drags, offered to ImGui's targets
+    std::optional<toolui::PanelPayload> panelDrag_;
     ImGuiID panelField_ = 0;
     bool panelFieldNumber_ = false;  // it is a number's box, opened to be typed in
     int panelFieldReturning_ = 0;    // frames until it has the keyboard again: its keys act on nothing else meanwhile
@@ -1587,6 +1590,10 @@ public:
     void poll_files();          // every frame: takes what the jobs read and starts what is due; reads no file
     bool poll_files_meaning();  // its "Meaning" search; true: what it shows changed
     bool files_busy() const;    // a read, a search or a thumbnail is on its way
+    // An entity dragged from the Hierarchy onto a folder of the panel is saved there as a prefab: one undo step, which
+    // deletes the file again.
+    toolui::DropVerdict prefab_verdict(const toolui::DragData& data, const std::string& folder) const;
+    void save_prefab_into(const toolui::DragData& data, const std::string& folder);
     void declare_files_panel();  // the toolkit's panel, in its room in the dock
     void declare_files_dialogs();  // "Delete file?" and an art action: over the whole window, after the dock
     void track_files();            // the autotest's and the agents' handles on it, once the frame is built

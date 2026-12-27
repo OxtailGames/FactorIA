@@ -15,6 +15,7 @@
 #include "fa/platform/accessibility.h"
 #include "fa/platform/appearance.h"
 #include "fa/tooling/user_config.h"
+#include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/basic.h"
 #include "ui_backend.h"
 
@@ -544,6 +545,26 @@ void Editor::return_panel_field() {
     wake_in(0.0, "panels");
 }
 
+// The toolkit's drag as ImGui's own, so that the panels still drawn with ImGui take a file from the Project panel
+// without knowing where it comes from. The router sends ImGui the pointer and the button meanwhile
+// (FrameRouter::carrying). All of it goes with the last of those panels (M165.8).
+void Editor::carry_panel_drag() {
+    if (const toolui::DragData* data = shell_->ui().drag_data())
+        if (auto payload = toolui::panel_payload(*data)) panelDrag_ = std::move(*payload);
+    if (!panelDrag_) return;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (shell_->router().carrying())
+            wake_in(0.0, "panels");  // ImGui has not read the press yet
+        else
+            panelDrag_.reset();
+        return;
+    }
+    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern | ImGuiDragDropFlags_SourceNoPreviewTooltip)) {
+        ImGui::SetDragDropPayload(panelDrag_->type.c_str(), panelDrag_->bytes.data(), panelDrag_->bytes.size());
+        ImGui::EndDragDropSource();
+    }
+}
+
 bool Editor::route_event(const sapp_event& e) {
     if (!shell_) {
         ui::handle_event(&e);
@@ -599,6 +620,14 @@ bool Editor::route_event(const sapp_event& e) {
     const bool tab = e.type == SAPP_EVENTTYPE_KEY_DOWN && e.key_code == SAPP_KEYCODE_TAB;
     if ((e.type == SAPP_EVENTTYPE_MOUSE_DOWN || tab) && !to.toPanels && !inField) note_panel_field();
     if (to.dropPanelFocus) ImGui::ClearActiveID();
+    if (to.pressPanels || to.releasePanels) {
+        if (to.releasePanels) ImGui::ClearDragDrop();
+        sapp_event button = e;
+        button.type = to.pressPanels ? SAPP_EVENTTYPE_MOUSE_DOWN : SAPP_EVENTTYPE_MOUSE_UP;
+        button.mouse_button = SAPP_MOUSEBUTTON_LEFT;
+        button.mouse_x = button.mouse_y = -1.0e7f;
+        ui::handle_event(&button);
+    }
     if (to.leavePanels) {
         sapp_event away = e;
         away.mouse_x = away.mouse_y = -1.0e7f;

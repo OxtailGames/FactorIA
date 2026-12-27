@@ -195,6 +195,50 @@ TEST_CASE("the frame's router: a drag stays with the side it started on") {
     CHECK_FALSE(w.router.panels_hold());
 }
 
+TEST_CASE("the frame's router: a file the toolkit drags takes ImGui's pointer and button with it") {
+    FrameWindow w;
+    w.build();
+    w.build();
+    const fa::Vec2 from = w.middle("bar/name");  // the field: a node of this window that can be dragged
+    const fa::Vec2 to = w.middle("panel");
+    const auto send = [&](const InputEvent& e) { return w.router.route(w.ui, e, {}); };
+    const auto drag = [&](const char* kind) {
+        (void)send(InputEvent::down(from.x, from.y, 1.0));
+        (void)send(InputEvent::move(from.x + 8.0f, from.y, 1.05));
+        w.build();
+        fa::toolui::DragData data;
+        data.kind = kind;
+        data.data = "art/hero.png";
+        w.ui.start_drag("editor/bar/name", data);
+        REQUIRE(w.ui.drag_data() != nullptr);
+    };
+
+    drag("asset");
+    Routed r = send(InputEvent::move(to.x, to.y, 1.1));
+    CHECK(r.pressPanels);  // once
+    CHECK(r.toPanels);
+    CHECK_FALSE(r.leavePanels);
+    r = send(InputEvent::move(to.x + 5.0f, to.y, 1.2));
+    CHECK_FALSE(r.pressPanels);
+    CHECK(r.toPanels);
+    r = send(InputEvent::up(to.x + 5.0f, to.y, 1.3));
+    CHECK(r.toPanels);
+    CHECK_FALSE(r.releasePanels);
+    CHECK_FALSE(w.router.carrying());
+
+    drag("asset");
+    (void)send(InputEvent::move(to.x, to.y, 2.1));
+    r = send(InputEvent::key_down(UiKey::Escape, 0, 2.2));
+    CHECK(r.releasePanels);
+    CHECK_FALSE(w.router.carrying());
+    (void)send(InputEvent::up(to.x, to.y, 2.3));
+
+    drag("paintSwatch");  // nothing ImGui's panels know: the drag stays the toolkit's
+    r = send(InputEvent::move(to.x, to.y, 3.1));
+    CHECK_FALSE(r.pressPanels);
+    CHECK_FALSE(r.toPanels);
+}
+
 TEST_CASE("the frame's router: a press over a floating ImGui window takes the keyboard from the toolkit") {
     FrameWindow w;
     w.build();

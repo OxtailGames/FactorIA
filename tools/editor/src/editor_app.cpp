@@ -2695,8 +2695,14 @@ void Editor::step_history(bool forward) {
         timeline_.dirtyPose = true;
         tod_unpose();
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
+        // A step that only wrote a file (a prefab saved from the Project panel) leaves the scene as saved as it was.
+        const bool fileOnly = entry.forward.size() == 1 && entry.forward[0].cmd == "prefab.save";
         const bool ok = run_undo_commands(forward ? entry.forward : entry.inverse, forward);
         if (ok) to.push_back(std::move(entry));
+        if (fileOnly) {
+            project_files_changed();
+            return;
+        }
         note_scene_edit();
         cells_.note_edit(world());
         return;
@@ -2817,6 +2823,7 @@ void Editor::build_ui() {
             resetLayout_ = false;
         }
         shell_->sync(flags);
+        carry_panel_drag();
         const bool full = full_play();
         // Below the menu bar of the window, which is ImGui's (macOS draws its own above the window).
         if (!full) menuTop_ = std::max(menuTop_, ImGui::GetMainViewport()->WorkPos.y);

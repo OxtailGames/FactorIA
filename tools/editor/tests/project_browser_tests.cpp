@@ -851,3 +851,13 @@ TEST_CASE("files panel: pictures not looked at make room, those on screen stay")
     CHECK(p.thumbs.reads() == reads);
     CHECK(p.alive.size() == p.thumbs.held());
 }
+
+TEST_CASE("files panel: the prefab an entity dropped on a folder is saved as") {
+    CHECK(fa::editor::prefab_path_in("", "enemy") == "prefabs/enemy.prefab.json");
+    CHECK(fa::editor::prefab_path_in("prefabs/foes", "enemy_2") == "prefabs/foes/enemy_2.prefab.json");
+    // No character of a file name's place, and never a hidden file.
+    CHECK(fa::editor::prefab_path_in("art", "a/b:c*d?\"e<f>g|h\\i") == "art/a_b_c_d__e_f_g_h_i.prefab.json");
+    CHECK(fa::editor::prefab_path_in("", ".dot") == "prefabs/entity.dot.prefab.json");
+    CHECK(fa::editor::prefab_path_in("", "") == "prefabs/entity.prefab.json");
+    CHECK(fa::editor::prefab_path_in("", std::string(500, 'x')).size() < 150);
+}

@@ -212,7 +212,10 @@ Json frame_strings() {
                     {"noticeName", "Out of date assets"},
                     {"outOfDate",
                      {{"one", "{count} asset is out of date: a source it was made from changed ({first})."}, {"other", "{count} assets are out of date: a source they were made from changed (first, {first})."}}},
-                    {"notNow", "Not now"}}}}}};
+                    {"prefabPlaying", "Stop the game to save a prefab"},
+                      {"prefabOne", "A prefab is made from one entity"},
+                      {"prefabExists", "{path} already exists"},
+                      {"notNow", "Not now"}}}}}};
 }
 
 }  // namespace fa::editor
