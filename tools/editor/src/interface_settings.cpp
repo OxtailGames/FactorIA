@@ -83,6 +83,17 @@ void read_person_settings(const std::filesystem::path& file, InterfaceSettings& 
         else
             wrong_value(warnings, path + " /uiScale", *it, "a number from 0.75 to 2");
     }
+    const auto whole = [&](const char* key, int least, int most, int& into, const char* hint) {
+        const auto it = json.find(key);
+        if (it == json.end()) return;
+        const double value = it->is_number_integer() ? it->get<double>() : 0.0;
+        if (value >= least && value <= most)
+            into = static_cast<int>(value);
+        else
+            wrong_value(warnings, path + " /" + key, *it, hint);
+    };
+    whole("logLines", 1000, 2'000'000, settings.logLines, "a whole number from 1000 to 2000000");
+    whole("logMemoryMb", 4, 1024, settings.logMemoryMb, "a whole number from 4 to 1024");
 }
 
 Result<void> write_person_settings(const std::filesystem::path& file, const InterfaceSettings& settings,

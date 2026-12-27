@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "editor_internal.h"
+#include "log_panel.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/platform/accessibility.h"
@@ -99,10 +100,12 @@ void Editor::build_shell() {
     read_person_interface(wrong);
     for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
     apply_interface();
+    keep_log_history();  // as the person's file says
     shell_->set_view_header([this] { declare_view_header(); });
     shell_->set_panel_body("hierarchy", [this] { declare_hierarchy_panel(); });
     shell_->set_panel_body("project", [this] { declare_files_panel(); });
     shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });
+    shell_->set_panel_body("console", [this] { declare_log_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
@@ -342,7 +345,9 @@ void Editor::declare_status_bar() {
         errors.tooltip = "editor.scriptTip"_k;
         errors.layout.height = 20.0f;
         if (toolui::button(ui, "errors", errors).clicked) {
-            consoleLevel_ = 4;
+            LogQuery query = log_panel().query();
+            query.level = LogLevel::Error;
+            log_panel().set_query(query);
             showConsole_ = true;
             focus_window("Console");
             wake_in(0.0, "panels");  // a closed Console is opened by the next frame

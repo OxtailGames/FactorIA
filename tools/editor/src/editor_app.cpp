@@ -133,22 +133,13 @@ bool contains_ci(const std::string& hay, const std::string& needle) {
     if (needle.empty()) return true;
     return lower_str(hay).find(lower_str(needle)) != std::string::npos;
 }
+
 std::string editor_window_title(std::string_view version, std::string_view projectName) {
     std::string title = "FactorIA " + std::string(version);
     if (!projectName.empty()) title += " \xE2\x80\x94 " + std::string(projectName);  // U+2014 EM DASH, UTF-8
     return title;
 }
 
-ImVec4 level_color(LogLevel l) {
-    switch (l) {
-        case LogLevel::Trace: return ImVec4(0.5f, 0.5f, 0.55f, 1);
-        case LogLevel::Debug: return ImVec4(0.55f, 0.65f, 0.75f, 1);
-        case LogLevel::Info: return ImVec4(0.85f, 0.87f, 0.9f, 1);
-        case LogLevel::Warn: return ImVec4(1.0f, 0.78f, 0.3f, 1);
-        case LogLevel::Error: return ImVec4(1.0f, 0.4f, 0.38f, 1);
-    }
-    return ImVec4(1, 1, 1, 1);
-}
 
 // ------------------------------------------------------------------------------------------
 // MainThreadQueue
@@ -366,6 +357,7 @@ void Editor::on_init() {
     // inherit it (fa/tooling/project_trust.h): `factoria editor` dropped it already, the autotest binary drops it here.
     drop_trusted_projects_env();
     set_log_level(LogLevel::Debug);
+    keep_log_history();  // before the project is opened, so that its first lines are there
     logSink_ = add_log_sink([ui = std::this_thread::get_id()](const LogEntry& e) {
         if (e.level >= LogLevel::Info && std::this_thread::get_id() != ui) app_wake("log");
     });
@@ -628,6 +620,7 @@ void Editor::on_init() {
 void Editor::on_cleanup() {
     view_camera_save();
     remove_log_sink(logSink_);
+    set_log_history({});
     diskFile_.reset();
     atWatchdogStop_ = true;
     if (atWatchdog_.joinable()) atWatchdog_.join();
@@ -1845,6 +1838,7 @@ void Editor::on_frame(double dt) {
         }
         ai_drain_events();
         console_poll_device();
+        update_log_panel();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -2926,6 +2920,7 @@ void Editor::build_ui() {
         track_hierarchy();
         track_files();
         track_inspector();
+        track_log();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2945,7 +2940,6 @@ void Editor::build_ui() {
         for (std::size_t i = 0; i < kShellPanels; ++i)
             if (!*flags[i]) panel_closed(i);
         if (showViewport_) draw_viewport();
-        if (showConsole_) draw_console();
         if (showAi_) draw_ai_panel();
         if (showFeedback_) {
             draw_feedback_panel();

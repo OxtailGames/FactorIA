@@ -623,7 +623,13 @@ public:
     // Back to the welcome screen (no project): the UI and the engine are torn down on the next frame like in open_project.
     void close_project() { pendingWelcome_ = true; }
     void draw_viewport();
-    void draw_console();
+    // The Log (log_editor.cpp, log_panel.cpp).
+    class LogPanel& log_panel();
+    struct LogHost log_host();
+    void keep_log_history();
+    void declare_log_panel();
+    void update_log_panel();
+    void track_log();
     void draw_ai_panel();
     void draw_ai_roles_tab(const ai::AiConfig& cfg, const std::vector<ai::ProviderStatus>& status);
     std::string ai_roles_summary();  // the current roles, one per line (tooltip of the AI menu's Roles...)
@@ -2506,13 +2512,7 @@ public:
     std::unordered_map<std::string, ImageSizeEntry> imageSizes_;
 
     // console
-    int consoleLevel_ = 2;  // index into {trace, debug, info, warn, error}
-    std::string consoleFilter_;
-    bool consoleAutoScroll_ = true;
-    std::string consoleInput_;
-    std::vector<std::string> consoleHistory_;
-    int consoleHistoryPos_ = -1;
-    bool consoleFocusInput_ = false;
+    std::shared_ptr<class LogPanel> log_;  // what the toolkit's Log remembers (log_panel.cpp)
 
     // validation / docs
     ValidationReport validation_;
@@ -3218,7 +3218,6 @@ std::string lower_str(std::string s);
 std::string home_dir();           // HOME, else USERPROFILE (Windows sets no HOME), else ""
 Key engine_key(int sappKeycode);  // the engine's key of a sokol one; Key::Unknown: none
 bool contains_ci(const std::string& hay, const std::string& needle);
-ImVec4 level_color(LogLevel l);
 
 // folder_picker.cpp: the system's folder dialog, opened at `start` (blocks until it closes). "" when cancelled, or
 // when there is no dialog (Linux without zenity or kdialog).

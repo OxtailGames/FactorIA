@@ -27,6 +27,9 @@ struct InterfaceSettings {
     bool reduceMotion = false;  // besides the system's own setting
     bool playFullWindow = true;
     bool drawOnDemand = true;
+    // What the Log keeps of what was logged, the oldest dropped first (a person's, no control of their own: the file).
+    int logLines = 200'000;
+    int logMemoryMb = 64;
     bool operator==(const InterfaceSettings&) const = default;
 };
 
@@ -36,9 +39,10 @@ InterfaceSettings read_interface_settings(const Json& settings, std::vector<std:
 // The same keys, as they are written.
 Json interface_settings_json(const InterfaceSettings& settings);
 
-// The file of the user's folder that keeps "theme" and "uiScale", the same for every project.
+// The file of the user's folder that keeps "theme" and "uiScale", the same for every project, and "logLines" (1000 to
+// 2000000) and "logMemoryMb" (4 to 1024).
 inline constexpr const char* kPersonSettingsFile = "editor_interface.json";
-// The two, from `file` into `settings`. With no file nothing changes; a file or a value that is wrong leaves what
+// Those, from `file` into `settings`. With no file nothing changes; a file or a value that is wrong leaves what
 // `settings` had and adds a sentence to `warnings`.
 void read_person_settings(const std::filesystem::path& file, InterfaceSettings& settings,
                           std::vector<std::string>& warnings);
