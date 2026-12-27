@@ -41,7 +41,9 @@ public:
     int pending() const { return pending_; }
     int fresh() const { return fresh_; }  // blocks never captured
     std::uint64_t captures() const { return serial_; }
-    bool used(int slot) const { return slot >= 0 && std::size_t(slot) < slots_.size() && slots_[std::size_t(slot)].used; }
+    bool used(int slot) const {
+        return slot >= 0 && std::size_t(slot) < slots_.size() && slots_[std::size_t(slot)].used;
+    }
     Vec3 at(int slot) const { return slots_[std::size_t(slot)].at; }
 
     // A probe is near an eye within this many metres, and seen unless it is behind the eye and farther than kBeside.

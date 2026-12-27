@@ -447,7 +447,8 @@ TEST_CASE("Probe volume pool: cells in and out many times keep the same blocks")
     CHECK(int(slots.size()) == w.residency.used());
 }
 
-TEST_CASE("Probe volume pool: a live volume shows nothing until captured, the coarse level first, and no upload budget") {
+TEST_CASE(
+    "Probe volume pool: a live volume shows nothing until captured, the coarse level first, and no upload budget") {
     const std::vector<ProbeVolumeData> volumes = one_volume(true);
     PvResidency r;
     r.reset(volumes, 8192, {1});
@@ -483,7 +484,8 @@ TEST_CASE("Probe volume pool: a live volume shows nothing until captured, the co
     CHECK(uploads.empty());
 }
 
-TEST_CASE("Probe volume capture queue: never captured, then seen and near, then near a change, then the longest waiting") {
+TEST_CASE(
+    "Probe volume capture queue: never captured, then seen and near, then near a change, then the longest waiting") {
     CHECK(probe_settle_captures(0.9f) == 40);
     CHECK(probe_settle_captures(0.0f) == 1);
     CHECK(probe_settle_captures(0.5f) == 6);
@@ -501,7 +503,7 @@ TEST_CASE("Probe volume capture queue: never captured, then seen and near, then 
     q.pick(eyes, {3}, 3, picks);
     REQUIRE(picks.size() == 3);
     CHECK(picks[0].slot == 3);  // urgent before all
-    CHECK(picks[0].replace);  // never captured
+    CHECK(picks[0].replace);    // never captured
     CHECK(picks[1].slot == 0);
     CHECK(picks[2].slot == 1);  // never captured: by distance
     for (int s : {0, 1, 2, 3}) q.done(s);

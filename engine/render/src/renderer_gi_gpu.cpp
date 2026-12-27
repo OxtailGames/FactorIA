@@ -112,8 +112,8 @@ void ProbeGpu::release_gi() {
     dist_.clear();
     nearest_ = {};
     // The programs and pipelines of the GI are in the arrays release() empties; a failed gi_ready() leaves the half it made in them.
-    for (Prog p : {Prog::FaceGi, Prog::GiDist, Prog::GiDepth, Prog::GiMeta, Prog::ShBlend, Prog::BlitBlend,
-                   Prog::PvMeta}) {
+    for (Prog p :
+         {Prog::FaceGi, Prog::GiDist, Prog::GiDepth, Prog::GiMeta, Prog::ShBlend, Prog::BlitBlend, Prog::PvMeta}) {
         if (device && pipelines_[int(p)].id) device->destroy_pipeline(pipelines_[int(p)]);
         pipelines_[int(p)] = {};
         if (device && p != Prog::ShBlend && p != Prog::BlitBlend && shaders_[int(p)].id)

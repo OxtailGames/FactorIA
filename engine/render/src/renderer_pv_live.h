@@ -57,8 +57,9 @@ public:
 private:
     struct Volume {  // of a realtime component
         std::string id;
-        std::uint64_t hash = 0;                       // ProbeVolumeSpec::hash
-        std::shared_ptr<const ProbeVolumeData> data;  // placed here; null while the file's is used or none is placed yet
+        std::uint64_t hash = 0;  // ProbeVolumeSpec::hash
+        std::shared_ptr<const ProbeVolumeData>
+            data;  // placed here; null while the file's is used or none is placed yet
         bool fromFile = false;
         float intensity = 1.0f, maxDistance = 30.0f;
     };
@@ -76,15 +77,15 @@ private:
     std::shared_ptr<Pending> pending_;
     jobs::Handle job_;
     bool anyLive_ = false;
-    bool warned_ = false;     // the GPU cannot capture
-    std::string problem_;     // what collect_probe_volumes said last: warned once
+    bool warned_ = false;      // the GPU cannot capture
+    std::string problem_;      // what collect_probe_volumes said last: warned once
     std::uint64_t scene_ = 0;  // of the components and the scene live_ was made for, 0 = none
     std::uint64_t key_ = 0;    // of what set_ holds
     std::uint64_t serial_ = 0;
 
     PvCauses lights_, sky_, meshes_;
     PvCauses::List lightNow_, skyNow_, meshNow_;  // kept, so a frame allocates nothing
-    std::uint64_t meshStamp_ = 0;  // of the world's state the meshes were last read in
+    std::uint64_t meshStamp_ = 0;                 // of the world's state the meshes were last read in
 };
 
 }  // namespace fa::render

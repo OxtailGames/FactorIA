@@ -254,8 +254,8 @@ bool Renderer::Impl::pv_frame(World& world, const std::vector<PvEye>& cameras, b
     eyes.clear();
     if (!capture) ps.pvViews.clear();
     for (const PvEye& c : cameras) {
-        eyes.push_back(Vec3{float(double(c.at.x) + origin.x), float(double(c.at.y) + origin.y),
-                            float(double(c.at.z) + origin.z)});
+        eyes.push_back(
+            Vec3{float(double(c.at.x) + origin.x), float(double(c.at.y) + origin.y), float(double(c.at.z) + origin.z)});
         if (!capture) ps.pvViews.push_back({eyes.back(), c.forward});
     }
     const bool capable = world.any<ProbeVolumeComponent>() && ps.gpu.ready(gpu) && !ps.gpu.rgba8() &&

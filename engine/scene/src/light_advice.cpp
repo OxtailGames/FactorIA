@@ -103,8 +103,9 @@ std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
             });
             if (reached || groups) continue;
             out.push_back({id,
-                           "Light '" + id + "' is baked, and the scene has no lightmaps and no ProbeVolume that reaches "
-                           "it: it lights nothing",
+                           "Light '" + id +
+                               "' is baked, and the scene has no lightmaps and no ProbeVolume that reaches "
+                               "it: it lights nothing",
                            "bake the scene (lightmap.bake), add a ProbeVolume over it and bake, or set /Light/mode to "
                            "\"realtime\" (scene.set_component)"});
         }
@@ -125,8 +126,9 @@ std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
         }
         if (!hours && day && !v.c->skyOcclusion)
             out.push_back({v.id,
-                           "ProbeVolume '" + v.id + "' has neither hours nor sky occlusion: its light stays as baked "
-                           "while the TimeOfDay goes on",
+                           "ProbeVolume '" + v.id +
+                               "' has neither hours nor sky occlusion: its light stays as baked "
+                               "while the TimeOfDay goes on",
                            "set /ProbeVolume/hours (for example [6, 9, 12, 17, 20, 0]) or /ProbeVolume/skyOcclusion "
                            "true (scene.set_component), then bake again (lightmap.bake)"});
     }
@@ -142,8 +144,9 @@ std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
             for (const Volume& v : volumes) {
                 if (!v.box.meets(box)) continue;
                 out.push_back({id,
-                               "RealtimeGI '" + id + "' and ProbeVolume '" + v.id + "' cover the same space: both are "
-                               "paid for and one of them is not seen there",
+                               "RealtimeGI '" + id + "' and ProbeVolume '" + v.id +
+                                   "' cover the same space: both are "
+                                   "paid for and one of them is not seen there",
                                "keep one: deactivate the entity of the RealtimeGI or set /ProbeVolume/mode to "
                                "\"realtime\" and remove the RealtimeGI (scene.set_component)"});
                 break;
@@ -156,12 +159,13 @@ std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
     if (wantsBake && !hoursWithoutDay) {
         const auto specs = collect_probe_volumes(world);
         if (!specs) {
-            out.push_back({volumes.front().id, "the ProbeVolumes of the scene cannot be baked: " + specs.error().message,
+            out.push_back({volumes.front().id,
+                           "the ProbeVolumes of the scene cannot be baked: " + specs.error().message,
                            specs.error().hint});
         } else {
             for (const ProbeVolumeSpec& spec : *specs) {
-                const auto at = std::find_if(volumes.begin(), volumes.end(),
-                                             [&](const Volume& v) { return v.id == spec.id; });
+                const auto at =
+                    std::find_if(volumes.begin(), volumes.end(), [&](const Volume& v) { return v.id == spec.id; });
                 if (at == volumes.end() || at->c->mode != ProbeVolumeMode::Baked) continue;
                 const ProbeVolumeData* held = nullptr;
                 if (file)
@@ -172,8 +176,9 @@ std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
                                    "bake the scene (lightmap.bake)"});
                 else if (held->hash != spec.hash)
                     out.push_back({spec.id,
-                                   "ProbeVolume '" + spec.id + "' is older than the scene: its geometry or its fields "
-                                   "changed after the bake",
+                                   "ProbeVolume '" + spec.id +
+                                       "' is older than the scene: its geometry or its fields "
+                                       "changed after the bake",
                                    "bake the scene again (lightmap.bake)"});
             }
         }

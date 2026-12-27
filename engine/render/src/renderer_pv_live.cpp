@@ -87,10 +87,11 @@ const PvSet& PvLive::volumes(World& world, const LightmapSetAsset* file, bool ca
     }
     if (any && !capable && !warned_) {
         warned_ = true;
-        FA_WARN("render",
-                "ProbeVolume mode realtime: this GPU cannot capture probes (it cannot blend into RGBA16F images), so the "
-                "volumes show the light baked in the scene's .probes file, or else only the ambient light and the sky. "
-                "Hint: bake them too (lightmap.bake), so that these devices have the file");
+        FA_WARN(
+            "render",
+            "ProbeVolume mode realtime: this GPU cannot capture probes (it cannot blend into RGBA16F images), so the "
+            "volumes show the light baked in the scene's .probes file, or else only the ambient light and the sky. "
+            "Hint: bake them too (lightmap.bake), so that these devices have the file");
     }
     anyLive_ = false;
     if (!any || !capable) {

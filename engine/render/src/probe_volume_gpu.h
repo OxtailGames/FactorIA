@@ -170,7 +170,8 @@ public:
     // Every volume of a set as one whole part each (part i is volume i), nothing resident. The volumes must outlive this.
     // `live` (one per volume, or empty): the volumes whose blocks are captured while the game runs, not uploaded.
     void reset(const std::vector<ProbeVolumeData>& volumes, int pool, const std::vector<std::uint8_t>& live = {});
-    void reset(const std::vector<const ProbeVolumeData*>& volumes, int pool, const std::vector<std::uint8_t>& live = {});
+    void reset(const std::vector<const ProbeVolumeData*>& volumes, int pool,
+               const std::vector<std::uint8_t>& live = {});
     // `tables` volumes and no part yet (add_part).
     void reset_streamed(int tables, int pool);
     // A part of volume `table`: `data`, `cells` and `sight` (prepare_probe_part), which `owner` keeps alive. Returns the part's

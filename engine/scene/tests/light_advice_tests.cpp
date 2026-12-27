@@ -111,7 +111,8 @@ TEST_CASE("light advice: nothing about a right scene, never baked and older than
     REQUIRE(list.size() == 1);
     CHECK(about(list, "older than the scene") == 1);
 
-    w.get<ProbeVolumeComponent>(e)->mode = ProbeVolumeMode::Realtime;  // captured while the game runs: no bake to be old
+    w.get<ProbeVolumeComponent>(e)->mode =
+        ProbeVolumeMode::Realtime;  // captured while the game runs: no bake to be old
     CHECK(light_advice(w).empty());
 }
 

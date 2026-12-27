@@ -228,8 +228,7 @@ void keep_probes(const Rays& rays, const ProbeBrickLayout& layout, const std::ve
 std::vector<Vec3> settle_directions() {
     std::vector<Vec3> dirs(kSettleRays);
     for (int i = 0; i < kSettleRays; ++i)
-        dirs[std::size_t(i)] =
-            bake_detail::probe_direction(kProbeSeed, std::uint32_t(i), std::uint32_t(kSettleRays));
+        dirs[std::size_t(i)] = bake_detail::probe_direction(kProbeSeed, std::uint32_t(i), std::uint32_t(kSettleRays));
     return dirs;
 }
 
@@ -399,7 +398,6 @@ Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHo
     return {};
 }
 
-
 Result<ProbeVolumeData> settle_probe_volume(const BakeScene& scene, const ProbeBrickLayout& layout,
                                             const ProbeVolumeBakeSettings& volume) {
     if (!(volume.backfaceTolerance >= 0.02f && volume.backfaceTolerance <= 0.9f))
@@ -423,14 +421,13 @@ Result<ProbeVolumeData> settle_probe_volume(const BakeScene& scene, const ProbeB
     const Rays rays = std::move(built.value());
     const std::vector<Vec3> dirs = settle_directions();
     std::vector<Settled> settled(layout.probes.size());
-    auto done = jobs::parallel_map_chunks<int>("probe volume settle", layout.probes.size(), 64,
-                                               [&](const jobs::Chunk& c) {
-                                                   for (std::size_t i = c.begin; i < c.end; ++i)
-                                                       settled[i] = settle(
-                                                           rays, dirs, layout.position(layout.probes[i]),
-                                                           layout.spacing(layout.levels[i]), volume.backfaceTolerance);
-                                                   return 0;
-                                               });
+    auto done =
+        jobs::parallel_map_chunks<int>("probe volume settle", layout.probes.size(), 64, [&](const jobs::Chunk& c) {
+            for (std::size_t i = c.begin; i < c.end; ++i)
+                settled[i] = settle(rays, dirs, layout.position(layout.probes[i]), layout.spacing(layout.levels[i]),
+                                    volume.backfaceTolerance);
+            return 0;
+        });
     if (!done) return done.error();
     ProbeVolumeData out;
     keep_probes(rays, layout, settled, out);

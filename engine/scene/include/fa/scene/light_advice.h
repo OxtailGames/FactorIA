@@ -2,6 +2,7 @@
 // project.validate and render.light_probes. It reads the scene and the header of its .probes file, no GPU.
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 

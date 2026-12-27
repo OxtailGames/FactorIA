@@ -370,7 +370,8 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     lastResolved_ = int(rects_.size() + liveRects_.size());
     if (!rects_.empty()) probes.pv_resolve(gpu, atlasTarget, sourceView_, rects_, regionRows, paramBase, drawCalls);
     // The captured image's parameter rows stay as it was made, zero: its blocks are the light as it is.
-    if (!liveRects_.empty()) probes.pv_resolve(gpu, atlasTarget, captured, liveRects_, regionRows, paramBase, drawCalls);
+    if (!liveRects_.empty())
+        probes.pv_resolve(gpu, atlasTarget, captured, liveRects_, regionRows, paramBase, drawCalls);
 
     build_tables();
 }

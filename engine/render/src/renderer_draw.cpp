@@ -4460,8 +4460,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     // The ProbeVolumes of the view, after everything else (mesh_common.glsl: fa_pv).
     volumeRegion_.clear();
     const DVec3& origin = ctx.world.origin();
-    const int volumes = probes.pv.view_region(view.position, origin.x, origin.y, origin.z, fr.giCapture,
-                                             volumeRegion_);
+    const int volumes = probes.pv.view_region(view.position, origin.x, origin.y, origin.z, fr.giCapture, volumeRegion_);
     const std::size_t volumeBase = volumes > 0 ? append_light_region(tex, volumeRegion_) : 0;
     // A view with pages or volumes keeps its image from frame to frame, so a still one uploads nothing (the page table alone is
     // 200 KB, the tables of a big ProbeVolume more).

@@ -30,13 +30,13 @@ struct PvRect {
 
 // What the system did and holds, for the stats and the tests.
 struct PvCounters {
-    int pool = 0, used = 0;  // blocks
-    int uploads = 0;         // blocks uploaded by the last update
-    int resolved = 0;        // rectangles of blocks resolved by the last update
-    int bricks = 0;          // in the tables
+    int pool = 0, used = 0;    // blocks
+    int uploads = 0;           // blocks uploaded by the last update
+    int resolved = 0;          // rectangles of blocks resolved by the last update
+    int bricks = 0;            // in the tables
     std::uint64_t wanted = 0;  // probes of all the volumes: the blocks that would hold everything
     std::uint64_t bytes = 0;   // of the source image, the sets of light by hours included
-    bool settled = false;    // every cell shows what the cameras ask
+    bool settled = false;      // every cell shows what the cameras ask
     // A streamed set (chunks of the file by world cell).
     int chunks = 0;    // in the file's directory
     int chunksIn = 0;  // read and in the residency
@@ -56,7 +56,7 @@ struct PvCaptureJob {
     int slot = 0, part = 0, volume = 0;
     std::uint32_t probe = 0;
     bool replace = false;  // the capture replaces the block (never captured, or the last of its settling)
-    Vec3 at, offset;     // the capture point, and how far it was moved from its lattice point
+    Vec3 at, offset;       // the capture point, and how far it was moved from its lattice point
 };
 
 // One copy out of a staging buffer into the source image.
