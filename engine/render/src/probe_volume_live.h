@@ -36,6 +36,10 @@ public:
     void changed_everywhere();
     // Up to `budget` pending probes: never captured (those of `urgent` first), then seen and near an eye, then those a
     // change is near, then the rest; within each the one waiting longest, then the nearest, then the lower slot.
+    // With more pending than the budget, a quarter of it (a budget under 4: one pick of every 4th call) goes first to
+    // whoever has waited longest, whatever its place in that order, ties by slot: with a change every frame the better
+    // places never run dry. While no probe is new, each pending one is captured within ceil(pending / (budget / 4))
+    // calls, or 4 * pending calls with a budget under 4.
     void pick(const std::vector<PvEye>& eyes, const std::vector<int>& urgent, int budget, std::vector<PvPick>& out);
     void done(int slot);  // a capture of this block was drawn
     int pending() const { return pending_; }
@@ -60,6 +64,7 @@ private:
     std::vector<Slot> slots_;
     std::uint64_t serial_ = 0;
     int pending_ = 0, fresh_ = 0;
+    std::uint32_t turn_ = 0;  // the calls with a budget under 4
 };
 
 // Something whose change makes probes capture again. `global`: it reaches everywhere (a directional light).
