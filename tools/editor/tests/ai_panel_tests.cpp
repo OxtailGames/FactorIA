@@ -9,7 +9,11 @@
 #include <string>
 #include <vector>
 
+#include <fstream>
+
+#include "ai_link.h"
 #include "ai_panel_view.h"
+#include "fa/core/fs.h"
 #include "fa/platform/clipboard.h"
 #include "shell.h"
 
@@ -406,4 +410,49 @@ TEST_CASE("the AI panel: no provider says how to get one") {
     CHECK(window.click_button("Open AI_PROVIDERS.md"));
     CHECK(window.click_button("Re-detect"));
     CHECK(window.did == std::vector<std::string>{"docs", "redetect"});
+}
+
+TEST_CASE("a link or a picture of a chat goes to the web, the project or an entity, and nowhere else") {
+    using fa::editor::AiLinkKind;
+    const stdfs::path base = stdfs::temp_directory_path() / "fa_ai_links";
+    stdfs::remove_all(base);
+    const stdfs::path root = base / "project";
+    stdfs::create_directories(root / "scripts");
+    stdfs::create_directories(root / ".factoria" / "ai" / "attachments");
+    std::ofstream(root / "scripts" / "a.js") << "x";
+    std::ofstream(root / ".factoria" / "ai" / "attachments" / "shot.png") << "x";
+    std::ofstream(base / "secret.txt") << "x";
+    const auto entity = [](const std::string& name) { return name == "Door"; };
+    const auto kind = [&](const std::string& target) { return fa::editor::ai_link(target, root, entity).kind; };
+
+    CHECK(kind("https://example.com/a?b=1") == AiLinkKind::Web);
+    CHECK(kind("HTTP://example.com") == AiLinkKind::Web);
+    CHECK(kind("scripts/a.js") == AiLinkKind::File);
+    CHECK(kind("res://scripts/a.js") == AiLinkKind::File);
+    CHECK(kind("Door") == AiLinkKind::Entity);
+    for (const char* refused :
+         {"", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "vscode://open", "https:example.com",
+          "https://", "https://exa mple.com", "https://ex\xc3\xa1mple.com", "../secret.txt", "scripts/../../secret.txt",
+          "res://../secret.txt", "//server/share/a.js", "\\\\server\\share\\a.js", "res:////server/a.js", "Window"}) {
+        CAPTURE(refused);
+        CHECK(kind(refused) == AiLinkKind::None);
+    }
+    const std::string outside = fa::fs::path_to_utf8(base / "secret.txt");
+    CHECK(kind(outside) == AiLinkKind::None);
+
+    CHECK(fa::editor::ai_picture_file(root, ".factoria/ai/attachments/shot.png"));
+    CHECK(fa::editor::ai_picture_file(root, fa::fs::path_to_utf8(root / "scripts" / "a.js")));
+    for (const std::string& refused : {std::string("../secret.txt"), outside, std::string("file:///etc/hosts"),
+                                       std::string("//server/x.png"), std::string("https://example.com/x.png")}) {
+        CAPTURE(refused);
+        CHECK_FALSE(fa::editor::ai_picture_file(root, refused));
+    }
+    // A link of the project that leaves it is followed to where it goes, and refused there.
+    std::error_code ec;
+    stdfs::create_symlink(base / "secret.txt", root / "scripts" / "out.txt", ec);
+    if (!ec) {
+        CHECK(kind("scripts/out.txt") == AiLinkKind::None);
+        CHECK_FALSE(fa::editor::ai_picture_file(root, "scripts/out.txt"));
+    }
+    stdfs::remove_all(base);
 }

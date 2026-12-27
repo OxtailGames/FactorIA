@@ -41,6 +41,8 @@ struct AiTranscriptHost {
     std::function<void(const std::string& target)> openLink;
     // The picture at a path; none while it is not read, or cannot be.
     std::function<std::optional<toolui::Thumbnail>(const std::string& path)> picture;
+    // The same for the picture seen large; without one, `picture` is shown large.
+    std::function<std::optional<toolui::Thumbnail>(const std::string& path)> full;
     // A tool call or a reasoning is to be unfolded or folded (AiConversation::set_open, which needs the items).
     std::function<void(std::size_t block, bool open)> fold;
     // The buttons under a block, asked again at each build: which ones there are must follow from what the block says.
@@ -66,6 +68,7 @@ public:
     void select_all(const AiConversation& conversation);
     // The buttons of the last build that have a name for an autotest: (name, node).
     const std::vector<std::pair<std::string, std::string>>& tracked() const { return tracked_; }
+    const std::vector<toolui::menus::Item>& menu() const { return menu_; }  // the context menu that is open
     // Another conversation: what was read, selected and laid out is let go.
     void reset();
     bool has_selection() const { return anchor_.set && !(anchor_ == head_); }

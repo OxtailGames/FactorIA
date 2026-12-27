@@ -63,6 +63,7 @@ public:
     // The height the user dragged the field to, in logical units; 0: it grows with its text.
     float height() const { return height_; }
     void set_height(float height) { height_ = height; }
+    const std::vector<toolui::menus::Item>& menu() const { return menu_; }  // the context menu that is open
 
 private:
     enum class Act { None, Cut, Copy, Paste, SelectAll };

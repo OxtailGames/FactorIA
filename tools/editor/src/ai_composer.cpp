@@ -211,9 +211,11 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
         menuAt_ = {at.x + pointer.x * ui.scale(), at.y + pointer.y * ui.scale(), 1.0f, 1.0f};
         menu_.clear();
         const bool selected = !editor_.selected_text().empty();
-        const auto item = [this, &ui](const char* name, const toolui::Text& label, Act act, const char* why) {
+        const auto item = [this, &ui](const char* name, const char* at, const toolui::Text& label, Act act,
+                                      const char* why) {
             toolui::menus::Item out = toolui::menus::action(ui.strings().resolve(label), [this, act] { act_ = act; });
-            out.key = out.atName = name;
+            out.key = name;
+            out.atName = at;  // the names the text menus have everywhere (agent_ui_person.cpp)
             if (why) {
                 out.enabled = false;
                 out.reason = ui.strings().resolve(toolui::literal_text(why));
@@ -222,10 +224,10 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
         };
         const std::string nothing = ui.strings().resolve("editor.ai.menu.nothing"_k);
         const std::string noText = ui.strings().resolve("editor.ai.compose.noText"_k);
-        item("cut", "editor.ai.compose.cut"_k, Act::Cut, selected ? nullptr : nothing.c_str());
-        item("copy", "editor.ai.menu.copy"_k, Act::Copy, selected ? nullptr : nothing.c_str());
-        item("paste", "editor.ai.compose.paste"_k, Act::Paste, ui.clipboard().get().empty() ? noText.c_str() : nullptr);
-        item("all", "editor.ai.menu.all"_k, Act::SelectAll, draft.empty() ? nothing.c_str() : nullptr);
+        item("cut", "textmenu:Cut", "editor.ai.compose.cut"_k, Act::Cut, selected ? nullptr : nothing.c_str());
+        item("copy", "textmenu:Copy", "editor.ai.menu.copy"_k, Act::Copy, selected ? nullptr : nothing.c_str());
+        item("paste", "textmenu:Paste", "editor.ai.compose.paste"_k, Act::Paste, ui.clipboard().get().empty() ? noText.c_str() : nullptr);
+        item("all", "textmenu:Select all", "editor.ai.menu.all"_k, Act::SelectAll, draft.empty() ? nothing.c_str() : nullptr);
         ui.invalidate();
     }
 

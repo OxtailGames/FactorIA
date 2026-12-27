@@ -96,7 +96,7 @@ const Loose kLoose[] = {
     {"Documentation", "dialogs.cpp", "ImGui window", kHelp},
     {"Audio", "log_views.cpp", "toolkit view", "Log"},
     {"Validation report", "log_views.cpp", "toolkit view", "Log"},
-    {"AI reviews", "ai_review.cpp", "ImGui window", "Play sessions"},
+    {"AI reviews", "ai_panel_view.cpp", "toolkit view", "AI Assistant"},
     {"Play on phone", "phone_panel.cpp", "ImGui window", "Devices"},
     {"Art check", "art_check_panel.cpp", "ImGui window", "Image"},
     {"Animation sheets", "anim3d_panel.cpp", "ImGui window", "Animation"},
@@ -107,7 +107,6 @@ const Loose kLoose[] = {
 // the time bar, the shell's panels. A new call is a window to put in the list.
 const std::map<std::string, int> kBegins = {
     {"ai_memory_panel.cpp", 1},
-    {"ai_review.cpp", 1},
     {"ai_settings.cpp", 1},
     {"anim3d_panel.cpp", 1},
     {"art_check_panel.cpp", 1},

@@ -1842,6 +1842,7 @@ void Editor::on_frame(double dt) {
         ai_drain_events();
         console_poll_device();
         update_log_panel();
+        update_ai_panel();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -2924,6 +2925,7 @@ void Editor::build_ui() {
         track_files();
         track_inspector();
         track_log();
+        track_ai();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2943,7 +2945,6 @@ void Editor::build_ui() {
         for (std::size_t i = 0; i < kShellPanels; ++i)
             if (!*flags[i]) panel_closed(i);
         if (showViewport_) draw_viewport();
-        if (showAi_) draw_ai_panel();
         if (showFeedback_) {
             draw_feedback_panel();
             draw_feedback_windows();

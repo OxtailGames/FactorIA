@@ -579,49 +579,4 @@ void Editor::ai_revert_apply(bool includeShared) {
     notify(req.undo ? "Revert undone" : "Run reverted (Ctrl+Z undoes the scene part)");
 }
 
-void Editor::draw_ai_run_item(ChatItem& c, AiChat& chat, int index) {
-    const bool disabled = ai_chat_busy(chat.id) || play_ != PlayState::Edit;
-    auto files = [&] {
-        CheckpointDiff d{c.modified, c.added, c.deleted};
-        const int n = file_count(c);
-        if (n == 0) return;
-        if (n <= 5) {
-            list_files(d, 5);
-        } else if (ImGui::TreeNodeEx("##files", ImGuiTreeNodeFlags_SpanAvailWidth, "files (%d)", n)) {
-            list_files(d, kMaxListedFiles);
-            if (c.omitted) ImGui::TextDisabled("   ... and %d more", c.omitted);
-            ImGui::TreePop();
-        }
-    };
-    if (c.kind == ChatItem::Kind::Run) {
-        const bool reverted = !c.revertedBy.empty();
-        const int n = file_count(c);
-        const ImVec4 col = reverted ? ImVec4(0.6f, 0.6f, 0.6f, 1) : ImVec4(0.95f, 0.8f, 0.45f, 1);
-        std::string what = n ? std::to_string(n) + (n == 1 ? " file" : " files") : std::string();
-        if (c.sceneChanged) what += n ? " and the open scene" : "the open scene";
-        ImGui::TextColored(col, "This run changed %s%s", what.c_str(), reverted ? " (reverted)" : "");
-        files();
-        if (!reverted) {
-            ImGui::BeginDisabled(disabled);
-            if (ImGui::SmallButton("Revert")) ai_revert_request(chat.id, index);
-            ImGui::EndDisabled();
-            at_track("ai:revert", !disabled);
-            ImGui::SetItemTooltip("Put the project's files and the open scene back as they were before this run.\nAsks "
-                                  "first; the scene part is one Ctrl+Z step.");
-        }
-    } else {
-        ImGui::TextColored(ImVec4(0.6f, 0.75f, 0.95f, 1), "%s", c.text.c_str());
-        files();
-        if (!c.isUndo && !c.undone) {
-            ImGui::BeginDisabled(disabled);
-            if (ImGui::SmallButton("Undo revert")) ai_revert_request(chat.id, index);
-            ImGui::EndDisabled();
-            at_track("ai:undo-revert", !disabled);
-            ImGui::SetItemTooltip("Take the revert back: the project returns to how it was just before you reverted.");
-        } else if (c.undone) {
-            ImGui::TextDisabled("(undone)");
-        }
-    }
-}
-
 }  // namespace fa::editor

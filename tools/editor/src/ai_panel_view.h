@@ -113,6 +113,7 @@ struct AiPanelHost {
     std::function<void(std::size_t item)> revert, undoRevert;  // the item of a run, or of a revert
     std::function<bool(const std::string& target)> isLink;
     std::function<void(const std::string& target)> openLink;
+    std::function<std::optional<toolui::Thumbnail>(const std::string& path)> fullPicture;  // for the large view
     AiComposerHost compose;
 };
 

@@ -385,9 +385,10 @@ TEST_CASE("the conversation view: the buttons under a block are pressed, and say
     REQUIRE(text);
     CHECK(yes->rect.y >= text->rect.y + text->rect.h);
     CHECK_FALSE(no->enabled);
-    REQUIRE(window.view.tracked().size() == 2);
-    CHECK(window.view.tracked()[0].first == "ai:approve:yes");
-    CHECK(window.view.tracked()[0].second == yes->id);
+    REQUIRE(window.view.tracked().size() == 3);
+    CHECK(window.view.tracked()[0].first == "ai:message");
+    CHECK(window.view.tracked()[1].first == "ai:approve:yes");
+    CHECK(window.view.tracked()[1].second == yes->id);
     // Return with nothing focused presses nothing.
     window.press(UiKey::Enter);
     CHECK(pressed.empty());

@@ -517,12 +517,14 @@ void AiTranscript::input(Ui& ui, const AiConversation& conversation) {
             return out;
         };
         toolui::menus::Item copy = label(item("copy", Act::Copy), "editor.ai.menu.copy"_k);
+        copy.atName = "textmenu:Copy";  // the names the text menus have everywhere (agent_ui_person.cpp)
         toolui::menus::Item markdown = label(item("copyMarkdown", Act::CopyMarkdown), "editor.ai.menu.markdown"_k);
         copy.enabled = markdown.enabled = has_selection();
         if (!copy.enabled) copy.reason = markdown.reason = ui.strings().resolve("editor.ai.menu.nothing"_k);
         menu_.push_back(std::move(copy));
         menu_.push_back(std::move(markdown));
         menu_.push_back(label(item("selectAll", Act::SelectAll), "editor.ai.menu.all"_k));
+        menu_.back().atName = "textmenu:Select all";
         if (i && conversation.block(*i).kind == AiBlockKind::Code) {
             actBlock_ = *i;
             menu_.push_back(label(item("copyCode", Act::CopyCode), "editor.ai.menu.code"_k));
@@ -756,7 +758,9 @@ void AiTranscript::declare_menu(Ui& ui, const AiConversation& conversation, cons
 
 void AiTranscript::declare_large(Ui& ui, const AiTranscriptHost& host) {
     if (large_.empty()) return;
-    const std::optional<toolui::Thumbnail> t = host.picture ? host.picture(large_) : std::nullopt;
+    // The whole picture when the host has it read; the small one stands in until then.
+    std::optional<toolui::Thumbnail> t = host.full ? host.full(large_) : std::nullopt;
+    if (!t && host.picture) t = host.picture(large_);
     const Rect window{0.0f, 0.0f, float(ui.frame_size().width), float(ui.frame_size().height)};  // the whole window
     const std::string id = ui.child_id("large");
     if (!t || ui.response(id).dismissed || ui.response(id + "/close").clicked()) {

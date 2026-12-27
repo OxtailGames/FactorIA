@@ -490,6 +490,7 @@ void AiPanel::talk(toolui::Ui& ui, const AiPanelState& state, const AiPanelHost&
         });
     };
     view.picture = host.compose.picture;
+    view.full = host.fullPicture;
     view.fold = [this, &items](std::size_t i, bool open) { conversation_.set_open(i, open, items); };
     view.buttons = [&state](const AiBlock& b, std::vector<AiBlockButton>& out) {
         const auto add = [&out](const char* key, const char* track, const toolui::Text& name, const toolui::Text& tip) {

@@ -952,7 +952,6 @@ void Editor::at_section_W(AtScript& at) {
                 chat_.clear();
             }
             while (chat_.tabs.size() > 1) chat_.close(static_cast<int>(chat_.tabs.size()) - 1);
-            aiTabForce_ = 2;
         };
         auto info_warnings = [](const AiChat* c) {
             int n = 0;
@@ -1000,7 +999,6 @@ void Editor::at_section_W(AtScript& at) {
             chat_.add(static_cast<i64>(std::time(nullptr)));
             ai_start("Probe C [A]");  // the third: no slot
             v->c = chat_.current().id;
-            aiTabForce_ = 2;
         });
         step(3, [this, v] {
             at_check(ai_run_count() == 2 && ai_chat_running(v->a) && ai_chat_running(v->b),
@@ -1062,7 +1060,6 @@ void Editor::at_section_W(AtScript& at) {
                          !read_file(project_file("scripts/u_b.js")).empty(),
                      "both runs' files are on disk");
             chat_.select(chat_.index_of(v->a));
-            aiTabForce_ = 2;
         });
         step(3, [] {});
         scroll_to("ai:revert", "AI Assistant");  // A's warnings push it below the fold of a small display
@@ -1096,7 +1093,6 @@ void Editor::at_section_W(AtScript& at) {
             ai_start("Probe L [L]");
             v->b = chat_.current().id;
             chat_.select(chat_.index_of(v->a));
-            aiTabForce_ = 2;
             atWaitCount_ = 0;
             atWaitUntil_ = [this, v] { return ai_chat_running(v->a) && ai_chat_running(v->b); };
         });
@@ -1208,7 +1204,6 @@ void Editor::at_section_W(AtScript& at) {
             aiLocks_.release_run(b);
             stand_in(chat_.current().id);
             ai_folder_lock_check(chat_.current().id, "fs.write", Json::object({{"path", "assets/lock_probe.png"}}));
-            aiTabForce_ = 2;
         });
         step(3, [this] {
             at_check(at_visible("ai:lock:release:assets"), "the status line has a Release button for each held folder");
