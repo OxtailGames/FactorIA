@@ -1383,7 +1383,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "materialResolves is the 2D material lookups (one per material and params). "
          "sortKeyFallbacks counts, since the renderer started, the times the 3D scene "
          "of a frame (or of a capture of one entity) had more distinct meshes, textures or materials than a sort key "
-         "holds, so its opaque meshes were sorted by the slower comparator (the picture is the same; 0 is normal; it "
+         "holds, so its opaque meshes used the slower comparator (the picture is the same; 0 is normal; it "
          "is "
          "not reset each frame, it only grows). "
          "Pass times: render.frame_graph. " FA_COMMAND_DETAILS
