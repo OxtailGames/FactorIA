@@ -163,6 +163,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     diffuse /= float(samples);
     specular /= float(samples) * max(p.shade.f0, (float3)g_many.reuse.w);
+    // The images are 16-bit floats (largest value 65504): a very bright light must not become an infinity when it is stored.
+    diffuse = min(diffuse, float3(65000.0, 65000.0, 65000.0));
+    specular = min(specular, float3(65000.0, 65000.0, 65000.0));
     if (!all(isfinite(diffuse))) diffuse = float3(0.0, 0.0, 0.0);
     if (!all(isfinite(specular))) specular = float3(0.0, 0.0, 0.0);
     g_out[id.xy] = float4(diffuse, 1.0);

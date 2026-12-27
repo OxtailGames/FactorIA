@@ -183,6 +183,9 @@ kernel void rt_many_shade(instance_acceleration_structure tlas [[buffer(0)]],
     }
     diffuse /= float(samples);
     specular /= float(samples) * max(p.shade.f0, float3(many.reuse.w));
+    // The images are 16-bit floats (largest value 65504): a very bright light must not become an infinity when it is stored.
+    diffuse = min(diffuse, float3(65000.0, 65000.0, 65000.0));
+    specular = min(specular, float3(65000.0, 65000.0, 65000.0));
     if (!all(isfinite(diffuse))) diffuse = float3(0.0, 0.0, 0.0);
     if (!all(isfinite(specular))) specular = float3(0.0, 0.0, 0.0);
     out_img.write(float4(diffuse, 1.0), id);

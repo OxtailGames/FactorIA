@@ -264,6 +264,8 @@ RtVis rt_scene_visible(instance_acceleration_structure tlas, FA_RT_RES_T res, co
 // picks and the directional ones), which averages to the sum of all of them. The grid's emitters are not lights here (a
 // surface's glow reaches a hit through the path tracer alone): neither counted nor evaluated. `found[0..cells)`: the cells of
 // the hit (rt_light_grid_cells).
+// Never inlined: see rt_ray_visibility (rt_hit.msli).
+__attribute__((noinline))
 float3 rt_scene_direct_found(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
                              float hitT, float width, const thread RtGridFound (&found)[RT_LIGHT_GRID_FOUND], uint cells,
                              thread uint& state) {

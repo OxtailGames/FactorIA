@@ -1623,13 +1623,19 @@ vec3 fa_rt_many(vec3 world, vec3 diffuse_color, vec3 spec_color) {
     }
     // None of the nine shows a surface (a wire thinner than a pixel against the sky, under MSAA): further out, to three
     // texels, the nearest in depth that has light.
-    for (int r = 2; r <= 3 && fa_rt_many_px.x < 0; ++r) {
-        for (int k = -r; k <= r; ++k) {
-            fa_rt_many_tap(px + ivec2(k, -r), size, d);
-            fa_rt_many_tap(px + ivec2(k, r), size, d);
-            fa_rt_many_tap(px + ivec2(-r, k), size, d);
-            fa_rt_many_tap(px + ivec2(r, k), size, d);
-        }
+    if (fa_rt_many_px.x < 0) {
+        fa_rt_many_tap(px + ivec2(-2, 0), size, d);
+        fa_rt_many_tap(px + ivec2(2, 0), size, d);
+        fa_rt_many_tap(px + ivec2(0, -2), size, d);
+        fa_rt_many_tap(px + ivec2(0, 2), size, d);
+        fa_rt_many_tap(px + ivec2(-2, -2), size, d);
+        fa_rt_many_tap(px + ivec2(2, -2), size, d);
+        fa_rt_many_tap(px + ivec2(-2, 2), size, d);
+        fa_rt_many_tap(px + ivec2(2, 2), size, d);
+        fa_rt_many_tap(px + ivec2(-3, 0), size, d);
+        fa_rt_many_tap(px + ivec2(3, 0), size, d);
+        fa_rt_many_tap(px + ivec2(0, -3), size, d);
+        fa_rt_many_tap(px + ivec2(0, 3), size, d);
     }
     if (fa_rt_many_px.x < 0) { return vec3(0.0); }
     vec3 diffuse = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), fa_rt_many_px + ivec2(2 * size.x, 0), 0).rgb;

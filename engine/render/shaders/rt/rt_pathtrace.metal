@@ -283,6 +283,7 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
                  uint maxBounces, bool useLights, bool probe, RtRayCone cone, thread uint& rng) {
     float3 throughput = float3(1.0, 1.0, 1.0);
     float3 radiance = float3(0.0, 0.0, 0.0);
+    float covered = 1.0;  // 0 when the camera's own ray finds nothing: the raster's pixel stays
     RtMedia media;
     media.count = 0u;
     if (probe) rt_media_at_origin(tlas, res, records, origin, dir, kFar, kRtMaskRefractive, cone, media);
@@ -300,7 +301,10 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
     for (uint seg = 0u; seg < kMaxSegments; ++seg) {
         RtSurface s;
         if (!rt_trace_surface_mask(tlas, res, hit, origin, dir, 0.0, kFar, kRtMaskSurfaces, cone, s)) {
-            if (seg == 0u) return float4(0.0, 0.0, 0.0, 0.0);
+            if (seg == 0u) {
+                covered = 0.0;
+                break;
+            }
 #ifdef FA_RT_SCENE_LIGHT
             // The sky's entry holds the whole sky; without one, the gradient and the flat ambient.
             radiance += throughput * ((res.scene->cfg.y & kRtSceneSkyTile) != 0u
@@ -311,7 +315,10 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
 #endif
             break;
         }
-        if (seg == 0u && s.t > primaryLimit) return float4(0.0, 0.0, 0.0, 0.0);
+        if (seg == 0u && s.t > primaryLimit) {
+            covered = 0.0;
+            break;
+        }
         throughput *= rt_media_transmit(media, length(s.position - last));
         last = s.position;
         const device RtInstanceRecord& r = records[s.record];
@@ -511,7 +518,7 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
         origin = shadowOrigin;
         dir = normalize(next);
     }
-    return float4(radiance, 1.0);
+    return float4(radiance, covered);
 }
 
 kernel void rt_pathtrace(instance_acceleration_structure tlas [[buffer(0)]],
