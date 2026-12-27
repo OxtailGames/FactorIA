@@ -11,6 +11,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/image.h"
 #include "fa/core/math.h"
+#include "fa/core/strings.h"
 #include "file_kinds.h"
 #include "file_thumbnails.h"
 #include "project_browser_model.h"
@@ -852,6 +853,30 @@ TEST_CASE("files panel: pictures not looked at make room, those on screen stay")
     CHECK(p.alive.size() == p.thumbs.held());
 }
 
+TEST_CASE("files panel: a build lets go of the tiles it no longer asks for") {
+    FakePictures p;
+    p.thumbs.get("a_8x8", 1, 64);
+    p.thumbs.get("b_8x8", 1, 64);
+    p.thumbs.end_build();
+    p.thumbs.get("a_8x8", 1, 64);
+    p.thumbs.end_build();  // b is no longer shown: still waiting, so it is not read
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.reads() == 1);
+    CHECK(p.thumbs.held() == 1);
+
+    // A whole folder left while no grid is declared (a search shows a list instead): its pictures may make room.
+    const int fit = int(FileThumbnails::kBudget / (256u * 256u * 4u));
+    const auto name = [](int i) { return "p" + std::to_string(i) + "_256x256"; };
+    for (int i = 0; i < fit; ++i) p.thumbs.get(name(i), 1, 256);
+    p.thumbs.end_build();
+    REQUIRE(p.settle());
+    p.thumbs.end_build();  // a build that asks for none
+    for (int i = fit; i < fit + 8; ++i) p.thumbs.get(name(i), 1, 256);
+    p.thumbs.end_build();
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.bytes() <= FileThumbnails::kBudget);
+}
+
 TEST_CASE("files panel: the prefab an entity dropped on a folder is saved as") {
     CHECK(fa::editor::prefab_path_in("", "enemy") == "prefabs/enemy.prefab.json");
     CHECK(fa::editor::prefab_path_in("prefabs/foes", "enemy_2") == "prefabs/foes/enemy_2.prefab.json");
@@ -860,4 +885,8 @@ TEST_CASE("files panel: the prefab an entity dropped on a folder is saved as") {
     CHECK(fa::editor::prefab_path_in("", ".dot") == "prefabs/entity.dot.prefab.json");
     CHECK(fa::editor::prefab_path_in("", "") == "prefabs/entity.prefab.json");
     CHECK(fa::editor::prefab_path_in("", std::string(500, 'x')).size() < 150);
+    // A long id is cut between characters, never inside one.
+    const std::string accented = "a" + std::string(reinterpret_cast<const char*>(u8"ññññññññññññññññññññññññññññññ")) +
+                                 std::string(reinterpret_cast<const char*>(u8"ññññññññññññññññññññññññññññññ"));
+    CHECK(fa::is_valid_utf8(fa::editor::prefab_path_in("", accented + accented)));
 }

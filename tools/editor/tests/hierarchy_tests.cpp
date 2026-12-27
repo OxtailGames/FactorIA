@@ -5,6 +5,10 @@
 
 #include "doctest.h"
 #include "fa/scene/world.h"
+#include "fa/toolui/data.h"
+#include "fa/toolui/theme.h"
+#include "fa/toolui/tree.h"
+#include "fa/toolui/widgets/lists.h"
 #include "hierarchy_model.h"
 #include "selection.h"
 
@@ -274,4 +278,40 @@ TEST_CASE("hierarchy: 100,000 entities: a search looks at a fixed number at each
     while (search.step(w)) ++steps;
     CHECK(steps == 100000 / HierarchySearch::kPerStep);
     CHECK(search.count() == 1);
+}
+
+TEST_CASE("hierarchy: a tree over 100,000 entities declares the rows on screen, and a still one asks for no frame") {
+    World w;
+    for (int i = 0; i < 100000; ++i) w.create("Crate", "c" + std::to_string(i));
+    toolui::OpenKeys open;
+    HierarchyTree model;
+    model.look(&w, open);
+    REQUIRE(model.root_count() == 100000);
+
+    toolui::Strings strings;
+    toolui::Ui ui{"test", strings};
+    const toolui::Theme theme = toolui::Theme::graphite();
+    toolui::Selection selection;
+    double now = 0.0;
+    const auto build = [&] {
+        ui.begin({400, 600, 1.0f}, theme);
+        toolui::TreeProps props;
+        props.name = toolui::literal_text("Entities");
+        props.model = &model;
+        props.selection = &selection;
+        props.open = &open;
+        props.layout.width = 400.0f;
+        props.layout.height = 600.0f;
+        (void)toolui::tree(ui, "tree", props);
+        ui.end();
+    };
+    // What the first builds leave to do (the rows of the tree are found a part at a time) ends, and then it is still.
+    int builds = 0;
+    while (builds < 100 && ui.next_frame(now += 5.0, {400, 600, 1.0f}).build) {
+        build();
+        ++builds;
+    }
+    CHECK(builds < 100);  // a big tree is laid out a part at each build
+    CHECK(ui.errors().empty());
+    CHECK(ui.find(toolui::Role::TreeItem, "Crate").size() < 60);
 }

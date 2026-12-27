@@ -18,6 +18,13 @@ const ThumbnailPicture* FileThumbnails::get(const std::string& path, std::uint64
     Entry& e = at->second;
     e.used = ++clock_;
     e.shown = true;
+    if (!large) {
+        e.askedIn = build_;
+        if (!e.listed) {
+            e.listed = true;
+            listed_.push_back(path);
+        }
+    }
     const bool known = (e.texture != 0 || e.failed) && e.stamp == stamp;
     if (!known && !e.waiting) {
         e.waiting = true;
@@ -35,6 +42,26 @@ void FileThumbnails::release(const std::string& path, bool large) {
     at->second.shown = false;
     // One with nothing to keep goes: what the thread may still bring for it is thrown away.
     if (at->second.texture == 0 && !at->second.failed) entries.erase(at);
+}
+
+void FileThumbnails::end_build() {
+    std::size_t kept = 0;
+    for (std::size_t i = 0; i < listed_.size(); ++i) {
+        const auto at = entries_[0].find(listed_[i]);
+        // Gone, or twice in the list: released and asked for again within one build.
+        if (at == entries_[0].end() || at->second.countedIn == build_) continue;
+        Entry& e = at->second;
+        if (e.askedIn == build_) {
+            e.countedIn = build_;
+            if (kept != i) listed_[kept] = std::move(listed_[i]);
+            ++kept;
+        } else {
+            e.listed = false;
+            release(listed_[i]);
+        }
+    }
+    listed_.resize(kept);
+    ++build_;
 }
 
 bool FileThumbnails::pump() {
@@ -143,6 +170,7 @@ void FileThumbnails::make_room() {
 }
 
 void FileThumbnails::clear() {
+    listed_.clear();
     job_.cancel();
     queue_.clear();
     arrived_.clear();

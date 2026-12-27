@@ -41,6 +41,9 @@ public:
     const ThumbnailPicture* get(const std::string& path, std::uint64_t stamp, int side);
     // It is not looked at any more: if it was still waiting it is not read, and what was read may make room.
     void release(const std::string& path, bool large = false);
+    // Once a build, after it asked for its tiles: the tiles not asked for since the last call are released, whatever
+    // showed them (a grid, a list) and whether it was declared again or not.
+    void end_build();
     // Takes what the thread finished and starts it on what is waiting. True: something to draw changed.
     bool pump();
     bool busy() const;  // something asked for is still to come
@@ -62,6 +65,9 @@ private:
         bool shown = false;
         bool waiting = false;  // queued, being read, or read and not yet uploaded
         bool failed = false;
+        bool listed = false;           // in listed_
+        std::uint64_t askedIn = 0;     // the build that last asked for it
+        std::uint64_t countedIn = 0;   // the end_build() that last kept it
     };
     struct Ask {
         std::string path;
@@ -82,6 +88,8 @@ private:
     Decode decode_;
     std::unordered_map<std::string, Entry> entries_[2];  // tiles, large
     std::vector<Ask> queue_;                             // the last asked for is read first
+    std::vector<std::string> listed_;                    // the tiles asked for and not released since
+    std::uint64_t build_ = 1;
     std::deque<Read> arrived_;
     BackgroundJob<std::vector<Read>> job_;
     std::size_t bytes_ = 0;

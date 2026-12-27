@@ -2838,8 +2838,8 @@ void Editor::build_ui() {
             declare_status_bar();
             declare_hierarchy_dialog();
             declare_files_dialogs();
-            declare_recipe_notice();
         }
+        declare_recipe_notice();  // over the game too: a saved source is noticed while playing full-window
         declare_interface_dialog();
         shell_->end(flags);
         stageShown_ = full;

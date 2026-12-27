@@ -859,7 +859,11 @@ std::string browser_action_done(BrowserAction a, const Json& r, std::string& fil
 }
 
 std::string prefab_path_in(const std::string& folder, const std::string& entityId) {
-    std::string name = entityId.substr(0, 120);
+    std::size_t length = std::min<std::size_t>(entityId.size(), 120);
+    // Not in the middle of a character: a byte 10xxxxxx continues the one before it.
+    while (length > 0 && length < entityId.size() && (static_cast<unsigned char>(entityId[length]) & 0xC0) == 0x80)
+        --length;
+    std::string name = entityId.substr(0, length);
     for (char& c : name)
         if (static_cast<unsigned char>(c) < 32 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos)
             c = '_';
