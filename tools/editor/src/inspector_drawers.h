@@ -17,6 +17,7 @@
 #include "fa/toolui/tree.h"
 #include "fa/toolui/widgets/menus.h"
 #include "inspector_model.h"
+#include "project_browser_model.h"
 
 namespace fa::editor {
 
@@ -50,8 +51,11 @@ class InspectorHost {
 public:
     virtual ~InspectorHost() = default;
     // The files a field of this asset type can take, as choices with "(none)" first, and a number that moves when they
-    // do. Asked at every build of a file field: the host keeps them, so that asking costs nothing.
-    virtual std::span<const toolui::DropOption> asset_options(const std::string& type, std::uint64_t& revision) = 0;
+    // do. Asked at every build of a file field, so that the host keeps its list of files fresh; `looked`: somebody is at
+    // the list (open, pointed at, or a key or a tool has something for it). Without that nothing is listed and the span
+    // may be empty.
+    virtual std::span<const toolui::DropOption> asset_options(const std::string& type, bool looked,
+                                                              std::uint64_t& revision) = 0;
     // Every entity as a choice (key = id). `revision` moves when the list does. Asked only while a picker is open.
     virtual std::span<const toolui::DropOption> entities(std::uint64_t& revision) = 0;
     virtual std::string entity_label(const std::string& id) = 0;
@@ -174,6 +178,27 @@ private:
     std::uint64_t revision_ = 0, list_ = 0, generation_ = 0, edits_ = 0;
     double lookedAt_ = -1e9;
     bool made_ = false;
+};
+
+// The choices of the file fields: for each type of asset, made from the list of the project's files when somebody first
+// looks at them, and again when that list has changed.
+class AssetChoices {
+public:
+    // "(none)", then the files of the project this type takes (palettes: the built-in ones first), and in `revision`
+    // the number of the list they were made of. The span stands until a list of this type is made again. A list that is
+    // due is asked for (`browser.wanted`): the walk of the disk then runs with the Files panel hidden too. With `looked`
+    // false nobody is at the list: nothing is made and the span is empty.
+    std::span<const toolui::DropOption> read(const std::string& type, ProjectBrowser& browser, bool looked,
+                                             std::uint64_t& revision);
+    std::uint64_t made() const { return made_; }  // choices made so far: what the lists have cost
+
+private:
+    struct Of {
+        std::uint64_t listing = ~std::uint64_t{0};
+        std::vector<toolui::DropOption> options;
+    };
+    std::map<std::string, Of> types_;
+    std::uint64_t made_ = 0;
 };
 
 // The value as JSON in a box, applied when the keyboard leaves it. What every field can always be edited with.

@@ -107,11 +107,7 @@ struct InspectorPanel final : InspectorViewHost {
 
     std::pair<std::string, Json> clipboard;  // (component, its values)
 
-    struct Files {
-        std::uint64_t revision = ~std::uint64_t{0};
-        std::vector<toolui::DropOption> options;
-    };
-    std::map<std::string, Files> files;
+    AssetChoices assets;
 
     EntityChoices entityChoices;
 
@@ -187,25 +183,9 @@ struct InspectorPanel final : InspectorViewHost {
 
     // ---- what the drawers ask
 
-    std::span<const toolui::DropOption> asset_options(const std::string& type, std::uint64_t& revision) override {
-        ProjectBrowser& pb = ed.projBrowser_;
-        // The Files panel's walk of the disk, off this thread: it runs for this list too while that panel is hidden.
-        if (!pb.scanned || pb.stale) pb.wanted = true;
-        Files& f = files[type];
-        if (f.revision != pb.revision) {  // once per type and list of the project's files, not at every build
-            f.revision = pb.revision;
-            f.options.clear();
-            f.options.push_back(inspector_no_file_option(type));
-            const auto add = [&](const std::string& path) {
-                f.options.push_back({.key = path, .name = literal_text(path)});
-            };
-            if (type == "palette")
-                for (const std::string& name : builtin_palette_names()) add(name);
-            for (const BrowserFile& file : pb.listing.files)
-                if (asset_file_matches(type, file.path)) add(file.path);
-        }
-        revision = f.revision;
-        return f.options;
+    std::span<const toolui::DropOption> asset_options(const std::string& type, bool looked,
+                                                      std::uint64_t& revision) override {
+        return assets.read(type, ed.projBrowser_, looked, revision);
     }
 
     std::span<const toolui::DropOption> entities(std::uint64_t& revision) override {

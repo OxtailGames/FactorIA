@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "fa/core/math.h"
+#include "fa/core/palette.h"
 #include "fa/scene/world.h"
 #include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/basic.h"
@@ -23,9 +24,9 @@ using toolui::literal_text;
 
 constexpr std::string_view kDash = "\xE2\x80\x94";  // the values of the selection differ
 
-// The picker of an entity: whether its list was open in the last build, so that the list of every entity is only made
-// while somebody looks at it.
-struct EntityPick {
+// The picker of an entity or of a file: whether its list was open in the last build, so that the list of every entity or
+// file is only made while somebody looks at it.
+struct ListPick {
     bool open = false;
 };
 
@@ -284,23 +285,32 @@ InspectorChange draw_asset(InspectorField& f) {
 
     // The list. "(none)" has its own key: an empty value shows nothing chosen, so that the list stays narrow. The host
     // keeps the choices and hands them out as they are: what a build costs does not depend on how many files there are.
-    name_widget(f, f.ui.child_id("pick"), ":pick");
+    const std::string pickId = f.ui.child_id("pick");
+    name_widget(f, pickId, ":pick");
+    ListPick& list = target_state<ListPick>(f.ui, pickId);
+    const toolui::Response at = f.ui.response(pickId);
+    // The files are listed once somebody is at the list: a closed field needs none of them.
+    const bool looked = list.open || at.hovered || at.clicked() || at.setValue || !at.input.empty();
     toolui::DropDownProps pick;
     pick.name = "editor.inspector.pickFile"_k;
     std::uint64_t revision = 0;
-    pick.options = f.host.asset_options(type, revision);
+    pick.options = f.host.asset_options(type, looked, revision);
     pick.revision = (revision << 1) | 1u;
     pick.tooltip = literal_text(
         type == "palette" ? std::format("Pick a built-in palette or one of the project's palette files. Empty is not "
                                         "\"no palette\": it means the default palette, {}",
                                         kEmptyPaletteIs)
-        : pick.options.size() <= 1 ? std::format("No {} files in the project.", type)
-                                   : std::format("Pick one of the project's {} files", type));
+        : looked && pick.options.size() <= 1 ? std::format("No {} files in the project.", type)
+                                             : std::format("Pick one of the project's {} files", type));
     pick.enabled = f.enabled;
     pick.reason = literal_text(f.reason);
     pick.layout.width = f.ui.theme().size(toolui::Size::Control) * 2.0f;
     pick.layout.shrink = 0.0f;
     const auto picked = toolui::drop_down(f.ui, "pick", pick);
+    if (picked.open != list.open) {
+        list.open = picked.open;
+        f.ui.invalidate();
+    }
     if (picked.changed && !picked.value.empty()) {
         out.value = picked.value == kInspectorNoFile ? std::string() : picked.value;
         out.done = true;
@@ -332,7 +342,7 @@ InspectorChange draw_entity(InspectorField& f) {
     f.ui.row("entity", row_of(toolui::Space::X4));
     const std::string box = f.ui.child_id("v");
     name_widget(f, box);
-    EntityPick& state = target_state<EntityPick>(f.ui, box);
+    ListPick& state = target_state<ListPick>(f.ui, box);
     std::vector<toolui::DropOption> one;
     std::uint64_t revision = 0;
     toolui::DropDownProps p;
@@ -422,6 +432,28 @@ toolui::DropOption inspector_no_file_option(const std::string& type) {
     return {.key = std::string(kInspectorNoFile),
             .name = literal_text(type == "palette" ? std::format("(empty: default palette {})", kEmptyPaletteIs)
                                                    : std::string(kInspectorNoFile))};
+}
+
+std::span<const toolui::DropOption> AssetChoices::read(const std::string& type, ProjectBrowser& browser, bool looked,
+                                                       std::uint64_t& revision) {
+    if (!browser.scanned || browser.stale) browser.wanted = true;
+    revision = browser.revision;
+    if (!looked) return {};
+    Of& of = types_[type];
+    if (of.listing != browser.revision || of.options.empty()) {  // once per type and list of the files
+        of.listing = browser.revision;
+        of.options.clear();
+        of.options.push_back(inspector_no_file_option(type));
+        const auto add = [&](const std::string& path) {
+            of.options.push_back({.key = path, .name = literal_text(path)});
+        };
+        if (type == "palette")
+            for (const std::string& name : builtin_palette_names()) add(name);
+        for (const BrowserFile& file : browser.listing.files)
+            if (asset_file_matches(type, file.path)) add(file.path);
+        made_ += of.options.size();
+    }
+    return of.options;
 }
 
 Json inspector_number(double v, bool whole) {

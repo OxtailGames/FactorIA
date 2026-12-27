@@ -697,6 +697,47 @@ bool Editor::open_project(const std::string& dir) {
     return true;
 }
 
+// What belongs to the open project and does not come with the next one: panels, documents, selection and undo.
+void Editor::forget_project() {
+    textures_.clear();
+    imageSizes_.clear();
+    timeline_ = TimelineUi{};  // its file, selection, Saved fields and ids belong to the old project's world
+    table_ = TableUi{};        // its file, rows and "Used by" scan belong to the old project
+    dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
+    worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
+    voxel_ = VoxelUi{};        // its document and stroke belong to the old project
+    level_ = LevelUi{};        // its document belongs to the old project
+    anim_ = AnimUi{};
+    hierarchy_.reset();  // its rows are the old project's
+    files_.reset();      // and its pictures: the job that decodes them is told to stop
+    inspector_.reset();  // its entity and file choices, and what was being edited
+    undo_.clear();
+    redo_.clear();
+    selection_.clear();
+    play_ = PlayState::Edit;
+    playTerrains_.clear();  // the held terrains belonged to the old engine
+    playHoldsTerrain_ = false;
+    dirty_ = false;
+    cells_.reset();
+    feedbackMtime_ = INT64_MIN;
+    feedbackDoc_ = Json();
+    drop_shell();  // the next project has its own layout
+    profView_.reset();
+    reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
+    levelGen_.clear({});         // its job belonged to the old engine, which is gone: nothing to cancel
+    levelGenOpt_.sampleEntity.clear();
+    levelGenOpt_.sampleFile.clear();
+    levelGenMessage_.clear();
+    levelGenSelId_.clear();
+    levelGenSampleStale_ = true;
+    levelGenSelTilemap_ = false;
+    levelGenSolid_.clear();
+    bootError_.clear();
+    projectDir_.clear();
+    projectName_.clear();
+    scenePath_.clear();
+}
+
 bool Editor::boot(const std::string& dirIn) {
     std::string dir = dirIn;
     trust_check_join();         // a trust check of the project that closes ends first, and its answer is dropped
@@ -774,42 +815,7 @@ bool Editor::boot(const std::string& dirIn) {
         if (gfxUp_) ui::gfx_shutdown();
     }
     gfxUp_ = false;
-    textures_.clear();
-    imageSizes_.clear();
-    timeline_ = TimelineUi{};  // its file, selection, Saved fields and ids belong to the old project's world
-    table_ = TableUi{};        // its file, rows and "Used by" scan belong to the old project
-    dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
-    worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
-    voxel_ = VoxelUi{};        // its document and stroke belong to the old project
-    level_ = LevelUi{};        // its document belongs to the old project
-    anim_ = AnimUi{};
-    hierarchy_.reset();  // its rows are the old project's
-    files_.reset();      // and its pictures: the job that decodes them is told to stop
-    undo_.clear();
-    redo_.clear();
-    selection_.clear();
-    play_ = PlayState::Edit;
-    playTerrains_.clear();  // the held terrains belonged to the old engine
-    playHoldsTerrain_ = false;
-    dirty_ = false;
-    cells_.reset();
-    feedbackMtime_ = INT64_MIN;
-    feedbackDoc_ = Json();
-    drop_shell();  // the next project has its own layout
-    profView_.reset();
-    reset_audio_log(audioLog_);  // a new engine has a new play log that starts at seq 1
-    levelGen_.clear({});         // its job belonged to the old engine, which is gone: nothing to cancel
-    levelGenOpt_.sampleEntity.clear();
-    levelGenOpt_.sampleFile.clear();
-    levelGenMessage_.clear();
-    levelGenSelId_.clear();
-    levelGenSampleStale_ = true;
-    levelGenSelTilemap_ = false;
-    levelGenSolid_.clear();
-    bootError_.clear();
-    projectDir_.clear();
-    projectName_.clear();
-    scenePath_.clear();
+    forget_project();
 
     if (!dir.empty()) {
         auto ps = load_project(dir);

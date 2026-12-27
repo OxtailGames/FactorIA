@@ -24,17 +24,21 @@ struct FakeHost : InspectorHost {
     Json info;
     std::map<std::string, std::string> names;  // autotest name -> node
     std::string shown;
-    std::vector<toolui::DropOption> options;
-    bool keepOptions = false;
-    std::size_t read = 0;  // elements of long arrays read
+    AssetChoices assets;
+    ProjectBrowser browser;
+    std::uint64_t listing = 1;  // moves when `files` does
+    std::size_t read = 0;       // elements of long arrays read
 
-    std::span<const toolui::DropOption> asset_options(const std::string& type, std::uint64_t& revision) override {
-        if (options.empty() || !keepOptions) {  // as the editor's: built once for the same list
-            options.assign(1, inspector_no_file_option(type));
-            for (const std::string& file : files) options.push_back({.key = file, .name = toolui::literal_text(file)});
+    std::span<const toolui::DropOption> asset_options(const std::string& type, bool looked,
+                                                      std::uint64_t& revision) override {
+        if (browser.revision != listing) {  // as the editor's: its list of files, the choices made by AssetChoices
+            browser.revision = listing;
+            browser.listing.files.clear();
+            for (const std::string& file : files) browser.listing.files.push_back({.path = file});
         }
-        revision = 1;
-        return options;
+        browser.scanned = true;
+        browser.stale = false;
+        return assets.read(type, browser, looked, revision);
     }
     FieldRange range(const std::string&, const std::string&, std::size_t from, std::size_t count) override {
         FieldRange out;
@@ -282,21 +286,41 @@ TEST_CASE("inspector drawers: a curve, a gradient, an asset and an entity declar
     CHECK(entity.no_errors());
 }
 
-TEST_CASE("inspector drawers: a closed file field costs the same with no files and with 50,000") {
-    // What one build of a closed field with a file costs the toolkit once the list has been looked through.
-    const auto cost = [](int files) {
-        Draw d("Sprite", "texture", "art/file-0.png");
-        d.host.files.clear();
-        d.host.keepOptions = true;
-        for (int i = 0; i < files; ++i) d.host.files.push_back("art/file-" + std::to_string(i) + ".png");
-        d.settle();
-        d.build();
-        const std::uint64_t before = d.ui.work();
-        d.build();
-        CHECK(d.no_errors());
-        return d.ui.work() - before;
+TEST_CASE("inspector drawers: a closed file field lists no file, and an open one lists them once") {
+    Draw d("Sprite", "texture", "art/file-0.png");
+    d.host.files.clear();
+    for (int i = 0; i < 50000; ++i) d.host.files.push_back("art/file-" + std::to_string(i) + ".png");
+    d.settle();
+    d.build();
+    CHECK(d.host.assets.made() == 0);
+    d.press(d.node("insp:Sprite.texture:pick"));
+    CHECK(d.host.assets.made() == 50001);  // "(none)" and the files
+    d.build();
+    d.settle();
+    CHECK(d.host.assets.made() == 50001);
+    CHECK(d.no_errors());
+}
+
+TEST_CASE("inspector drawers: a new file reaches a list that is open") {
+    Draw d("Sprite", "texture", "art/a.png");
+    d.settle();
+    d.press(d.node("insp:Sprite.texture:pick"));
+    d.settle();
+    CHECK(d.host.assets.made() == 3);
+    const auto listed = [&](std::string_view file) {
+        for (const toolui::Node& node : d.ui.nodes())
+            if (node.name == file) return true;
+        return false;
     };
-    CHECK(cost(50000) == cost(1));
+    CHECK(listed("art/b.png"));
+    CHECK_FALSE(listed("art/c.png"));
+    d.host.files.push_back("art/c.png");
+    ++d.host.listing;
+    d.ui.invalidate();
+    d.settle();
+    CHECK(listed("art/c.png"));
+    CHECK(d.host.assets.made() == 7);
+    CHECK(d.no_errors());
 }
 
 TEST_CASE("inspector drawers: an overridden texture is declared, and a vector param keeps its range") {

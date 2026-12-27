@@ -28,7 +28,7 @@ struct ViewHost : InspectorViewHost {
     const InspectorModel* model = nullptr;
     std::vector<std::string> targets;  // of each edit: the primary it would be written to
 
-    std::span<const toolui::DropOption> asset_options(const std::string&, std::uint64_t& revision) override {
+    std::span<const toolui::DropOption> asset_options(const std::string&, bool, std::uint64_t& revision) override {
         revision = 1;
         return none;
     }
@@ -500,4 +500,30 @@ TEST_CASE("inspector view: only the rows in sight are read, and what comes into 
     p.build();
     p.settle();
     CHECK(p.model.fresh(p.model.blocks().back().rows.back()));
+}
+
+TEST_CASE("inspector view: in Play a long array is read ten times a second, not at every frame") {
+    View p;
+    const Entity map = p.make("map", {"Tilemap"});
+    const TypeInfo& type = *TypeRegistry::global().find("Tilemap");
+    void* data = p.world.get(map, type);
+    REQUIRE(field_from_json(*type.field("width"), data, 64).ok());
+    REQUIRE(field_from_json(*type.field("height"), data, 64).ok());
+    Json tiles = Json::array();
+    for (int i = 0; i < 64 * 64; ++i) tiles.push_back(1);
+    REQUIRE(field_from_json(*type.field("tiles"), data, tiles).ok());
+    p.ids = {"map"};
+    p.settle();
+    REQUIRE(p.has("insp:Tilemap.tiles[0]"));
+    const std::size_t page = p.host.elementsRead;  // what one reading of the rows on screen is
+    REQUIRE(page > 0);
+    p.host.elementsRead = 0;
+    for (int frame = 1; frame <= 60; ++frame) {  // one second of a game at 60 fps
+        tiles[0] = frame;
+        REQUIRE(field_from_json(*type.field("tiles"), p.world.get(map, type), tiles).ok());
+        p.model.tick(100.0 + frame / 60.0, true);
+        p.build();
+    }
+    CHECK(p.host.elementsRead >= 8 * page);
+    CHECK(p.host.elementsRead <= 11 * page);
 }

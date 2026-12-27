@@ -309,6 +309,7 @@ public:
     // autotest (unless a section turns it on: atCoverOn_) and for a flat (blank) frame.
     void write_project_cover(bool always);
     bool boot(const std::string& dir);  // immediate (tears down and rebuilds graphics)
+    void forget_project();              // of boot(): what was of the project that closes
     bool has_project() const { return engine_ != nullptr; }
     World& world() { return engine_->world(); }
     // The project's importLimits (factoria.json), for the panels that decode a project picture; the defaults with no project.
