@@ -709,6 +709,7 @@ TEST_CASE("virtual shadows: glass with nothing opaque behind it takes the shadow
         const Image paged = settle(g, w);
         CHECK(g.renderer.stats().shadowPagesResident > 0);
         CHECK(g.renderer.stats().shadowPagesMissing == 0);
+        for (int again = 0; again < 4; ++again) CHECK(differing(g.draw(w), paged) == 0);  // nothing is left to chance
         w.settings().shadowMethod = ShadowMethod::Cascades;
         const Image cascades = settle(g, w);
         w.get<Light>(sun)->castShadows = false;
