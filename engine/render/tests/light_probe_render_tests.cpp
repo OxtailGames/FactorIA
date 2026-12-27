@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -20,6 +21,7 @@
 #include "fa/scene/probe_volume_world.h"
 #include "fa/scene/world_index.h"
 #include "gpu/recording_device.h"
+#include "probe_volume_gpu.h"
 #include "render_internal.h"
 #include "render_scene.h"
 #include "renderer_probe_volumes.h"
@@ -38,6 +40,27 @@ void add_camera(World& w, Vec3 pos, Vec3 lookAt) {
     const Vec3 f = normalize(lookAt - pos);
     w.get<Transform>(cam)->rotation = {degrees(std::asin(f.y)), degrees(std::atan2(-f.x, -f.z)), 0};
 }
+// The blocks of a residency on the CPU, for probe_table_sample().
+struct TwinBlocks : render::PvBlocks {
+    std::vector<float> data;
+    const float* texel(int block, int x, int y) const override {
+        return data.data() + std::size_t(block - render::kPvFirstBlock) * render::kPvBlockFloats +
+               4 * std::size_t(y * render::kGiBlockW + x);
+    }
+    void put(const ProbeVolumeData& v, const render::PvResidency::Upload& u, const ProbeSkyTransfer& sky) {
+        const std::size_t need = std::size_t(u.slot + 1) * render::kPvBlockFloats;
+        if (data.size() < need) data.resize(need, 0.0f);
+        float* block = data.data() + std::size_t(u.slot) * render::kPvBlockFloats;
+        render::probe_volume_block(v, u.probe, block);
+        const ShL2 sh = render::probe_volume_resolve(v, u.probe, {}, &sky);
+        float* row = block + 4 * std::size_t((render::kGiBlockH - 1) * render::kGiBlockW);
+        for (std::size_t k = 0; k < 9; ++k) {
+            row[4 * k] = sh.c[k].x;
+            row[4 * k + 1] = sh.c[k].y;
+            row[4 * k + 2] = sh.c[k].z;
+        }
+    }
+};
 // The picture with every probe volume block in, as a capture by command gets it: after a load they arrive over some frames.
 Image with_all_blocks(Gfx& g, World& w) {
     const Image first = g.render(w);
@@ -645,6 +668,63 @@ TEST_CASE("probe volumes on the GPU: no light comes through a 10 cm wall, on the
                                   << mean_red(litFog, 140, 60, 180, 100));
     CHECK(max_red(darkFog, 60, 0, 260, darkFog.height) < 0.08f);
     CHECK(mean_red(litFog, 140, 60, 180, 100) > 0.1f);
+}
+
+TEST_CASE("probe volumes on the GPU: the pixels read what the CPU twin reads, with the normal and the view") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    const ProbeSet set = write_two_rooms(w, "twin", ProbeSkySource::None, 2.0f);
+    black_sky(w);
+    const Vec3 eye{2.4f, 2.6f, 1.1f};
+    add_camera(w, eye, {0.6f, 0.2f, -0.2f});
+    add_two_rooms_meshes(w);
+    const Image img = with_all_blocks(g, w);
+
+    // The same probes on the CPU: the residency the renderer plans, its blocks and its table.
+    const std::vector<ProbeVolumeData>& volumes = set.volumes;
+    render::PvResidency residency;
+    residency.reset(volumes, int(volumes[0].probe_count()));
+    residency.plan({eye});
+    std::vector<render::PvResidency::Upload> uploads;
+    residency.step(std::numeric_limits<int>::max(), uploads);
+    REQUIRE(residency.settled());
+    TwinBlocks blocks;
+    const ProbeSkyTransfer sky = probe_sky_transfer(volumes[0].bakedSky);
+    for (const render::PvResidency::Upload& u : uploads) blocks.put(volumes[0], u, sky);
+    const render::PvTable table = render::build_probe_table(residency.shown(0), volumes[0].maxLevel);
+
+    int points = 0, moved = 0;
+    double worst = 0;
+    auto compare = [&](Vec3 p, Vec3 n) {
+        const Vec3 view = normalize(eye - p);
+        const render::PvSample s = render::probe_table_sample(table, blocks, volumes[0].minSpacing,
+                                                              volumes[0].maxDistance, p, &n, &view);
+        const render::PvSample flat =
+            render::probe_table_sample(table, blocks, volumes[0].minSpacing, volumes[0].maxDistance, p);
+        const float want = std::min(1.0f, sh_irradiance(s.sh, n).x * s.coverage);
+        moved += std::fabs(want - std::min(1.0f, sh_irradiance(flat.sh, n).x * flat.coverage)) > 4.0f / 255.0f;
+        const Vec2 at = g.renderer.world_to_screen(p);
+        REQUIRE(at.x >= 1);
+        REQUIRE(at.x < float(img.width - 1));
+        REQUIRE(at.y >= 1);
+        REQUIRE(at.y < float(img.height - 1));
+        // The pixel the point falls in: its centre is up to half a pixel off, where the light hardly changes.
+        const float have = img.pixel(int(at.x), int(at.y)).r;
+        worst = std::max(worst, double(std::fabs(have - want)));
+        INFO("point " << p.x << ", " << p.y << ", " << p.z << ": pixel " << have << ", CPU " << want);
+        CHECK(std::fabs(have - want) <= 4.0f / 255.0f);
+        ++points;
+    };
+    for (int i = 0; i < 6; ++i)  // the floor of the lit side
+        for (int k = 0; k < 6; ++k) compare({0.43f + 0.25f * float(i), 0.0f, -1.2f + 0.45f * float(k)}, {0, 1, 0});
+    for (int i = 0; i < 4; ++i)  // and the face of the wall
+        for (int k = 0; k < 4; ++k) compare({0.28f, 0.12f + 0.4f * float(i), -1.0f + 0.6f * float(k)}, {1, 0, 0});
+    MESSAGE(points << " points, worst " << worst * 255.0 << "/255, " << moved << " where the normal matters");
+    CHECK(points == 52);
+    CHECK(moved > 3);  // or the offset and the backface weight are not under test
 }
 
 TEST_CASE("probe volumes on the GPU: a RealtimeGI or a ReflectionProbe that goes stops lighting, the volume stays") {
