@@ -214,6 +214,8 @@ struct Renderer::Impl {
     ShellsRenderer shells;       // the layers of the Shells components and their program (renderer_shells.h)
     ClipMaterial clipMaterial;   // the programs of a standard material with alphaMode "clip" (renderer_clip.h)
     TerrainRenderer terrains;    // the Terrain components' height textures, patch and program (renderer_terrain.h)
+    GroundTextures grounds;      // the composed pages of the terrains with a ground texture (renderer_ground.h)
+    bool completeGrounds = false;  // a picture asked for by command: every page it needs is composed at once
     WaterRenderer waters;        // the Water components' grids, ribbons and program (renderer_water.h)
     // The ocean's FFT detail (renderer_ocean_fft.h): one tile a frame. The job that planned it first claims the frame (oceanFftFrame) and records
     // the passes; `oceanFftPlan` is what it records (the spectrum of the first ocean it found, the water clock, the scale of the tile).

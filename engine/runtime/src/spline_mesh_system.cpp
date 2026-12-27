@@ -388,6 +388,7 @@ struct SplineMeshSystem {
         mr.texture = sm.texture;
         mr.color = sm.color;
         mr.castShadows = sm.castShadows;
+        mr.inGroundTexture = sm.inGroundTexture;
         world.bump_revision(st.child);
 
         st.vertices = g.mesh.vertex_count();

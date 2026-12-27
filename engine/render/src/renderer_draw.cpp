@@ -99,6 +99,7 @@ struct Renderer::Impl::MaterialInputs {
     // A texture for the VERTEX stage's copy of a slot, where it differs from the fragment stage's (null = the same one). The terrain binds
     // its splat array to the fragment stage and the holes texture to the vertex stage of the same slot.
     TextureAsset* vsTextures[kMaxMaterialTextures]{};
+    bool ground = false;  // a terrain node that reads its ground texture: bind_textures puts the atlases at the maps' slots
     bool water =
         false;  // the draw of a Water surface (M109): bind_textures puts the scene depth at its first material texture
 };
@@ -201,6 +202,8 @@ struct Renderer::Impl::DrawContext {
     long long localShadowBase = -1;             // upload_lights: the shadow region in the light data texture
     long long pageTableBase = -1;               // upload_lights: the first texel of the sun's page table there
     std::span<render::VtUse> vtUse;             // upload_lights: the virtual textures the job draws (Impl::vtLists)
+    bool ground = false;  // gather_meshes: the job draws a terrain with a ground texture (renderer_ground.h)
+    std::vector<std::uint64_t> composedDecals;  // gather_meshes: the decals that are in it, sorted
     std::uint64_t vtSignature = 0;              // ... and a hash of where it draws them
     Target shadowTgt;
     mesh_fa_shadows_t shadowU{};
@@ -2171,8 +2174,29 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         if (qualityOn) tv.lodQuality = quality.terrainLodQuality;
         tv.gpu = &gpu;
         tv.albedoFormat = gpu.texture_format(gpu::PixelFormat::Rgba8);
+        const std::size_t ownMeshes = meshes.size();
         terrains.gather(tv, ctx.terrainDraws, meshes);
         meshBlended.resize(meshes.size(), 0);
+        // The ground textures (M128.3): a capture for a probe or the GI keeps the layers and draws everything.
+        if (lighting3d_on() && !fr.noProbes && !fr.giCapture) {
+            GroundGather gg;
+            gg.textures = &grounds;
+            gg.gpu = &gpu;
+            gg.world = &world;
+            gg.scopeRoot = fr.scopeRoot;
+            gg.drawn = tv.drawn;
+            gg.assets = assets.get();
+            gg.view.viewProj = fr.cam.viewProj;
+            gg.view.z01 = z01;
+            gg.view.camera = fr.cam.position;
+            gg.view.ortho = !fr.cam.perspective;
+            gg.view.pixel = 2.0f / (std::max(std::fabs(fr.cam.proj.at(1, 1)), 1e-6f) * float(std::max(ctx.camPx.h, 1)));
+            gg.linear = fr.linear;
+            gg.serial = frameSerial;
+            gg.complete = completeGrounds;
+            ctx.ground =
+                gather_ground(gg, ctx.terrainDraws, meshes, meshBlended, ownMeshes, ctx.composedDecals);
+        }
     }
     // The Water surfaces (plane, spline and mesh shapes; renderer_water.h): blended items, sorted far to near with the other blended meshes.
     if (mesh3d_on()) {
@@ -4409,6 +4433,8 @@ void Renderer::Impl::collect_decals(DrawContext& ctx) {
                         render::kMaxDecalTextures);
             }
         }
+        if (std::binary_search(ctx.composedDecals.begin(), ctx.composedDecals.end(), e.bits()))
+            return;  // it is in a terrain's ground texture
         const Mat4 m = world.world_matrix(e);
         if (!box_in_frustum(fr.cam.viewProj, ctx.z01, kLo, kHi, m)) return;
         if (ctx.decals.size() >= std::size_t(render::kMaxDecals)) {
@@ -4458,7 +4484,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     // The page tables of the virtual textures the job draws ride in it too.
     vt_plan_job(ctx);
     if ((lights.empty() && ctx.decals.empty() && giCount == 0 && !haveCover && ctx.vtUse.empty() &&
-         !probes.pv.active()) ||
+         !probes.pv.active() && !ctx.ground) ||
         (ctx.opaque.empty() && ctx.blended.empty()) || ctx.camPx.w < 1 || ctx.camPx.h < 1)
         return;
     int directional = 0;
@@ -4620,9 +4646,10 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     const std::size_t volumeBase = volumes > 0 ? append_light_region(tex, volumeRegion_) : 0;
     // Last: the page tables of the virtual textures start on a row of their own.
     render::append_vt_tables(ctx.vtUse, assets->virtual_textures().cache(), tex);
+    if (ctx.ground) grounds.append(tex.texels, tex.height);
     // A view with pages, volumes or virtual textures keeps its image from frame to frame, so a still one uploads nothing (the
     // page table alone is 200 KB, the tables of a big ProbeVolume more).
-    const bool kept = ctx.vsm || volumes > 0 || !ctx.vtUse.empty();
+    const bool kept = ctx.vsm || volumes > 0 || !ctx.vtUse.empty() || ctx.ground;
     ctx.lightView = (kept ? gpu.write_kept_light_image(tex.height, tex.texels.data())
                           : gpu.write_light_image(tex.height, tex.texels.data()))
                         .view;
@@ -5885,6 +5912,10 @@ void Renderer::Impl::material_inputs(const MeshItem& mi, MaterialAsset* mat, Mat
         std::memset(in.params, 0, sizeof(in.params));
         std::memcpy(in.params, mi.terrain->params, std::min(sizeof(in.params), sizeof(mi.terrain->params)));
         for (int i = 0; i < 4; ++i) in.textures[i] = mi.terrain->textures[i];
+        // The ground texture's rows follow the terrain's own (terrain.glsl); -1 in the first says there is none.
+        constexpr std::size_t kOwnRows = sizeof(mi.terrain->params) / sizeof(mi.terrain->params[0]);
+        std::memcpy(in.params[kOwnRows], mi.terrain->ground, sizeof(mi.terrain->ground));
+        in.ground = mi.terrain->ground[0][0] >= 0.0f;
         in.vsTextures[3] =
             mi.terrain->holes;  // the vertex copy of the "control" slot (renderer_terrain.cpp, material())
         return;
@@ -5968,6 +5999,11 @@ void Renderer::Impl::bind_textures(DrawContext& ctx, gpu::Bindings& b, const Par
             b.samplers[kMaterialVsFirstSampler + int(i)] = b.samplers[kMaterialFirstSampler + int(i)];
             if (in.vsTextures[i]) b.views[kMaterialVsFirstView + int(i)] = in.vsTextures[i]->gpu_view();
         }
+    if (in.ground) {  // the terrain's maps are white: the ground's atlases and the light data (their page table) instead
+        b.views[VIEW_mesh_fa_tex] = grounds.colour_atlas();
+        b.views[VIEW_mesh_fa_mr_tex] = grounds.surface_atlas();
+        b.views[VIEW_mesh_fa_light_tex] = ctx.lightView;
+    }
     for (int i = 0; i < gpu::kMaxViews; ++i)
         if (!((prog->viewMask >> i) & 1u)) b.views[i] = {};
     for (int i = 0; i < gpu::kMaxSamplers; ++i)

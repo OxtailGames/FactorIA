@@ -109,6 +109,12 @@ bool VirtualCache::resident(std::uint32_t id, int level, int x, int y) const {
     return t->pages[std::size_t(t->levelFirst[std::size_t(level)] + y * t->geometry.pages_x(level) + x)].resident;
 }
 
+int VirtualCache::slot(std::uint32_t id, int level, int x, int y) const {
+    if (!resident(id, level, x, y)) return -1;
+    const Texture* t = find(id);
+    return t->pages[std::size_t(t->levelFirst[std::size_t(level)] + y * t->geometry.pages_x(level) + x)].slot;
+}
+
 void VirtualCache::begin_frame(std::uint64_t frame) {
     if (frame <= frame_) return;
     frame_ = frame;

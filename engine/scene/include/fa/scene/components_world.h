@@ -101,6 +101,9 @@ struct StreamedWorld {
         0.0f;  // metres from an anchor within which a cell that is not loaded draws its HLOD proxy; 0 = none drawn
 };
 
+// Terrain.groundTexture (M128.3): compose the layers, the roads and the ground decals into pages and read them once.
+enum class GroundTextureMode : std::int32_t { Off, On };
+
 // The visual and collision terrain: a heightmap drawn with GPU LOD and splat-mapped material layers. M75.5. The component is
 // called "Terrain" in scenes and scripts; the C++ type is Terrain3D because fa::Terrain is the autotile terrain of fa/scene/autotile.h.
 struct Terrain3D {
@@ -120,6 +123,8 @@ struct Terrain3D {
     bool collision = true;           // an automatic Heightfield3D collider on this entity (static, holes included)
     float weatherResponse = 1.0f;    // M109: 0..1, how much the Weather's wet and snowy look shows on the terrain
     std::int32_t lightChannels = 1;  // M127.3: MeshRenderer.lightChannels for the ground
+    GroundTextureMode groundTexture = GroundTextureMode::Off;  // M128.3
+    float groundTexelsPerMetre = 32.0f;                        // M128.3: the finest level of the ground texture
 };
 
 // MeshRenderer.cutoutShadow and Foliage.cutoutShadow (M127.2): the shadow-map shadow of a cut-out (alpha-tested) mesh.

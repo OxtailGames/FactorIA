@@ -1715,6 +1715,9 @@ struct MeshRenderer {
     MeshFilter filter = MeshFilter::Inherit;        // M80.4: sampler of the base texture
     std::int32_t colorDepth = -1;                   // M80.4: -1 = inherit, 0 = off, else bits per colour channel 1..8
     Retro3dToggle colorDither = Retro3dToggle::Inherit;  // M80.4: 4x4 ordered dither of the colour depth
+    // M128.3, the ground texture of a terrain (Terrain.groundTexture).
+    bool inGroundTexture = false;  // the mesh is composed into the ground texture it lies on and not drawn by itself
+    float groundBlend = 0.0f;      // metres above the ground over which the mesh fades into its look; 0 = off
 };
 // M73.5b: a texture projected onto the 3D meshes inside the box of the entity (docs/rendering/RENDERING_DECALS_FOG.md,
 // "Decals"). The box is the entity's world transform applied to the cube [-0.5, 0.5]^3; the decal projects along the
@@ -1728,6 +1731,7 @@ struct Decal {
     float angleFade = 60.0f;      // degrees 0..90: fades out where the surface turns away from the decal
     std::int32_t sortOrder = 0;   // decals draw in ascending order, a larger one on top
     std::int32_t layers = 0;      // bit mask of the MeshRenderer.decalLayer values that receive it; 0 = every layer
+    bool inGroundTexture = false;  // M128.3: composed into the ground texture under it instead of projected every frame
 };
 // M73.3b: a reflection probe captures the scene around its position into a small octahedral map (and its diffuse
 // spherical harmonics) that fills the engine's probe atlas (docs/rendering/RENDERING_LIGHTING.md, "Reflection probes").
