@@ -63,11 +63,11 @@ struct RtHitParams {
 };
 // END RtHitParams
 // A kernel that traces only (rt_shadow_tint: b1 is its lights') moves the block, which it never reads, out of the way.
-#ifndef FA_RT_HIT_REGISTER
-#define FA_RT_HIT_REGISTER b1
-#define FA_RT_HIT_BINDING 7
-#endif
+#ifdef FA_RT_HIT_REGISTER
 [[vk::binding(FA_RT_HIT_BINDING, 0)]] ConstantBuffer<RtHitParams> g_hit : register(FA_RT_HIT_REGISTER);
+#else
+[[vk::binding(7, 0)]] ConstantBuffer<RtHitParams> g_hit : register(b1);
+#endif
 
 static const float kRtHitPi = 3.14159265358979;
 
