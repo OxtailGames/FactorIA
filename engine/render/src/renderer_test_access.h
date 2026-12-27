@@ -149,9 +149,14 @@ struct RendererTestAccess {
     // M79-P2a-2: the draws of the last frame that read the sun's shadow from the ray traced image, and those that took
     // min(image, cascades).
     struct RtShadowDraws {
-        int mask = 0, withCascades = 0, local = 0;
+        int mask = 0, withCascades = 0, local = 0,
+            many = 0;  // M125.3b: the draws lit by the reservoirs' image
     };
     static RtShadowDraws rt_shadow_draws(Renderer& r);
+    // Whether the last frame's reservoirs of rayTracing.localShadows "many" joined those of the frame before.
+    static bool rt_many_reused(Renderer& r);
+    // The light of "many" without the denoiser, so that a test sees what the reservoirs themselves give.
+    static void rt_many_raw(Renderer& r, bool raw);
     // M79-P4b-1: the opaque draws of the last frame that read the per-pixel GI image (`on`) and those drawn with it
     // bound that kept the probes (`off`).
     struct GiPixelDraws {
@@ -365,6 +370,7 @@ struct RendererTestAccess {
     static bool mfx_read_prep(Renderer& r, int x, int y, float out[3], std::string* error);
     static void set_post_history_budget(Renderer& r, std::uint64_t bytes);
     static void refuse_post_history(Renderer& r, bool refuse);
+    static void withhold_rt_tint_kernel(Renderer& r);  // the frames after it run as with no code for rt_shadow_tint
     static int post_history_attempts(Renderer& r);
     static void force_post_effects(Renderer& r, std::uint32_t effects);
     static void force_output(Renderer& r, const HdrOutputInfo* info);

@@ -105,6 +105,11 @@ Json RenderStats::to_json() const {
         out["uiCanvases"] = uiCanvases;
         out["uiCanvasRedraws"] = uiCanvasRedraws;
     }
+    if (rtCustomMaterials > 0 || rtCustomMaterialsDropped > 0 || rtCustomMaterialsFailed > 0) {
+        out["rtCustomMaterials"] = rtCustomMaterials;
+        out["rtCustomMaterialsDropped"] = rtCustomMaterialsDropped;
+        out["rtCustomMaterialsFailed"] = rtCustomMaterialsFailed;
+    }
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;
@@ -825,7 +830,8 @@ void Renderer::shutdown() {
                 im.gpu);  // the effects' shaders and images (the pass reads the scene's records buffer): before the scene's buffers go
             im.rtGi.release(im.gpu);  // its band image and kernel (the pass reads the scene's records buffer too)
             im.rtDenoiser.release();
-            im.lightGrid.release();  // its buffers, while the device is open
+            im.rtCustom.release(im.gpu);  // the hit buffer and the material passes' shaders
+            im.lightGrid.release();       // its buffers, while the device is open
             im.rtScene
                 .release();  // its BLASes, TLAS and buffers, while the device is open and before the assets that its BLASes read
             im.rt_release_skin_shader();
@@ -1140,6 +1146,10 @@ void Renderer::set_shader_compiler(ShaderCompiler compiler) {
 std::string Renderer::shader_dialect() const {
     return initialized() ? backend_dialect(impl_->gpu.device().info()) : std::string();
 }
+void Renderer::set_shader_compile_wait(bool wait) {
+    if (impl_ && impl_->assets) impl_->assets->set_shader_compile_wait(wait);
+}
+bool Renderer::shader_compile_wait() const { return !impl_ || !impl_->assets || impl_->assets->shader_compile_wait(); }
 void Renderer::set_geometry_cache_wait(bool wait) {
     if (impl_ && impl_->assets) impl_->assets->set_geometry_cache_wait(wait);
 }
@@ -1835,9 +1845,14 @@ void RendererTestAccess::gi_pixel_last_not_run(Renderer& r, bool on) {
 }
 std::size_t RendererTestAccess::path_trace_jobs(Renderer& r) { return r.impl_ ? r.impl_->ptState.jobs.size() : 0; }
 render::RtDenoiser* RendererTestAccess::rt_denoiser(Renderer& r) { return r.impl_ ? &r.impl_->rtDenoiser : nullptr; }
+void RendererTestAccess::rt_many_raw(Renderer& r, bool raw) { r.impl_->rtManyRaw = raw; }
+
+bool RendererTestAccess::rt_many_reused(Renderer& r) { return r.impl_->rtManyFrame.reused; }
+
 RendererTestAccess::RtShadowDraws RendererTestAccess::rt_shadow_draws(Renderer& r) {
     if (!r.impl_) return {};
-    return {r.impl_->rtShadowDraws.mask, r.impl_->rtShadowDraws.withCascades, r.impl_->rtShadowDraws.local};
+    return {r.impl_->rtShadowDraws.mask, r.impl_->rtShadowDraws.withCascades, r.impl_->rtShadowDraws.local,
+            r.impl_->rtShadowDraws.many};
 }
 RendererTestAccess::GiPixelDraws RendererTestAccess::rt_gi_pixel_draws(Renderer& r) {
     if (!r.impl_) return {};
@@ -2045,6 +2060,9 @@ void RendererTestAccess::set_post_history_budget(Renderer& r, std::uint64_t byte
 }
 void RendererTestAccess::refuse_post_history(Renderer& r, bool refuse) {
     if (r.impl_) r.impl_->customPost.set_history_refused(refuse);
+}
+void RendererTestAccess::withhold_rt_tint_kernel(Renderer& r) {
+    if (r.impl_) r.impl_->rtTintWithheld = true;
 }
 int RendererTestAccess::post_history_attempts(Renderer& r) {
     return r.impl_ ? r.impl_->customPost.history_attempts() : 0;

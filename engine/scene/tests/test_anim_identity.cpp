@@ -306,10 +306,10 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
                             "fc459034df2bc8ef aa8232fd649c3017 69654648873af5d7 a3a2dc8175e88898");
     CHECK(hex(directAt) == "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "
                            "7f66eaf5063e1651 190eef416c014925 f904181beae155a1 1423c09365f718c1");
-    // Recorded again with MeshRenderer.lightChannels (M127.3): the world state hash covers every field, so a new one
-    // moves it. The bones and events above did not move, and without the field the old digests come back.
-    CHECK(hex(hashAt) == "1f90671c5c6a161c 9613c56ad78ffd73 b27aa97fafb58e6a 1d3eacbe61a63a3a "
-                         "53ed9680ee08b5b3 1b4ab0e5a6b1db34 a8d0f7409561ca50 d97a69cd6da7527a");
+    // hashAt recorded again, on purpose, when MeshRenderer got lightChannels, volumePriority and solidShadow: the state
+    // hash covers every reflected field of the entity. Events, machine, motion and poses did not move.
+    CHECK(hex(hashAt) == "8d51bcad1b3206c8 a93dea6ca28a6a7d 3cba66d22a891065 cae98ce8028c5ac7 "
+                         "c93a048cc32426b1 d0dac62076306b6f b5fff7e22887cd19 53f87dccc854a26c");
 }
 
 TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, layers, events)") {
@@ -427,7 +427,8 @@ TEST_CASE("anim identity: a graph file with a blend gives the recorded bits") {
     CHECK(hex({events.h}) == "c32933a37462ef8b");
     CHECK(hex(poseAt) == "b151aea722acbcdb 512e481f7cac950a 0cd74cbfc97ed33c a21788623434787d "
                          "33ca3ef2e6fd3210 e8fe5ffc4005593c d1572a2cf36535d7 0df1e35c2fcacf1c");
-    // Recorded again with MeshRenderer.lightChannels (M127.3), as above: the poses and events did not move.
-    CHECK(hex(hashAt) == "2954330b1eb3167b be1db4c83b0750a8 f5f5aa2b5911a4cf 986bc5ead33d5070 "
-                         "036e6eb4760e9263 8ddc07cd9047ceb9 000bdaa3af589c7e c566501ab022c481");
+    // hashAt recorded again, on purpose, when MeshRenderer got lightChannels, volumePriority and solidShadow: the state
+    // hash covers every reflected field of the entity. Events, machine, motion and poses did not move.
+    CHECK(hex(hashAt) == "2ff6402806ed2ea7 a8e8447617ec2adb 0da31718da11d777 c88a7b0dd7061ac2 "
+                         "8ada5fb283a0650d 4d26a979b5cc1484 f603149f3ac09cd9 338859101e0743a5");
 }

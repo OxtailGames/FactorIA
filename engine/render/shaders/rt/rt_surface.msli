@@ -89,6 +89,13 @@ struct RtSurfaceFull {
     float3 emissive;
     float occlusion;
     float lod;
+#ifdef FA_RT_SCENE_LIGHT
+    float area;  // of the hit triangle, in the world
+#endif
+#ifdef FA_RT_CUSTOM
+    float3 vertexNormal;  // before the normal map, on the side the ray came from
+    float tangentSign;    // of the bitangent
+#endif
     bool unlit;
     bool front;
     bool full;
@@ -190,6 +197,10 @@ RtSurfaceFull load_surface(const device RtInstanceRecord* records, const device 
     o.lod = -32.0;
     o.unlit = (r.flags & kRtFlagUnlit) != 0;
     o.front = true;
+#ifdef FA_RT_CUSTOM
+    o.vertexNormal = o.normal;
+    o.tangentSign = 1.0;
+#endif
     if (s.vertexOffset == 0 || hit.prim >= s.triangleCount) return o;
     const uint first = s.indexOffset + hit.prim * 3;
     const uint i0 = geometry[first];
@@ -215,6 +226,9 @@ RtSurfaceFull load_surface(const device RtInstanceRecord* records, const device 
     const float3 across = cross(p1 - p0, p2 - p0) * mirror;  // towards the front face, twice the triangle's area long
     const float3 face = rt_unit_or(across, -hit.dir);
     o.front = dot(face, hit.dir) <= 0.0;
+#ifdef FA_RT_SCENE_LIGHT
+    o.area = 0.5 * length(across);
+#endif
     o.geomNormal = o.front ? face : -face;
 
     // A deformed part (skinned, morphed) has its normal and tangent behind each deformed position (rt_skin.glsl). One whose
@@ -287,6 +301,10 @@ RtSurfaceFull load_surface(const device RtInstanceRecord* records, const device 
                                     (s.texInfo >> kRtTexEmissiveFixShift) & 3);
         o.emissive = r.emissive.rgb + s.modelEmissive.rgb * (c - 1.0);
     }
+#ifdef FA_RT_CUSTOM
+    o.vertexNormal = o.front ? n : -n;
+    o.tangentSign = tangentWords.w * mirror < 0.0 ? -1.0 : 1.0;
+#endif
     if (s.normalTex != 0 && !faceOnly) {
         float3 m = rt_tex_fix(rt_sample(table, s.normalTex, s.texInfo, o.uv, o.lod).xyz,
                               (s.texInfo >> kRtTexNormalFixShift) & 3) * 2.0 - 1.0;
@@ -351,13 +369,48 @@ struct RtRes {
     const device RtSurfaceRecord* surfaces;
     const device uint* geometry;
     device const FaTexture* table;
+#ifdef FA_RT_SCENE_LIGHT
+    constant RtSceneLightParams* scene;
+    const device RtGridLight* lights;
+    const device RtGridTriangle* triangles;
+    const device RtGridCell* cells;
+    const device RtGridEntry* entries;
+    texture2d<float, access::read> lightAtlas;
+    texture2d<float, access::read> probes;
+#endif
 };
 #define FA_RT_RES_T thread const RtRes&
-#define FA_RT_RES_DECL const RtRes res = {records, surfaces, geometry, table};
 // The arguments a `_full` kernel has besides the records (with a comma after them).
+#ifdef FA_RT_SCENE_LIGHT
+#define FA_RT_RES_DECL                                                                                                  \
+    const RtRes res = {records,   surfaces,     geometry,  table,       &sceneLight, gridLights, gridTriangles, gridCells, \
+                       gridEntries, lightAtlas, probeAtlas};
+#define FA_RT_SURFACE_ARGS                                                                               \
+    const device RtSurfaceRecord* surfaces [[buffer(13)]], const device uint* geometry [[buffer(12)]], \
+        device const FaTexture* table [[buffer(24)]],                                                   \
+        constant RtSceneLightParams& sceneLight [[buffer(5)]],                                          \
+        const device RtGridLight* gridLights [[buffer(9)]],                                             \
+        const device RtGridTriangle* gridTriangles [[buffer(10)]],                                      \
+        const device RtGridCell* gridCells [[buffer(11)]],                                              \
+        const device RtGridEntry* gridEntries [[buffer(14)]],                                           \
+        texture2d<float, access::read> lightAtlas [[texture(5)]],                                       \
+        texture2d<float, access::read> probeAtlas [[texture(6)]],
+#else
+#define FA_RT_RES_DECL const RtRes res = {records, surfaces, geometry, table};
 #define FA_RT_SURFACE_ARGS                                                                               \
     const device RtSurfaceRecord* surfaces [[buffer(13)]], const device uint* geometry [[buffer(12)]], \
         device const FaTexture* table [[buffer(24)]],
+#endif
+// A `_custom` kernel takes a clip card whose alpha only its surface() knows (no base colour texture) as solid: the
+// material's pass says whether the ray goes on. Shadow rays (`anyHit`, rt_closest_hit_ff's) pass it as ever.
+#ifdef FA_RT_CUSTOM
+constant uint kRtFlagCustomPass = 1u << 11;
+#define RT_ALPHA_SOLID(q, res)                                                             \
+    (!anyHit && (res.records[q.get_candidate_user_instance_id()].flags & kRtFlagCustomPass) != 0u && \
+     res.surfaces[q.get_candidate_user_instance_id()].alphaCutoff > 1.5)
+#else
+#define RT_ALPHA_SOLID(q, res) false
+#endif
 // The candidate loop of a query `q`: a candidate that passes the alpha test is committed. `res` is the kernel's RtRes.
 #define RT_ALPHA_PROCEED(q, res, rayDir, cone)                                                                        \
     {                                                                                                                 \
@@ -365,7 +418,7 @@ struct RtRes {
         while (q.next()) {                                                                                            \
             if (q.get_candidate_intersection_type() != intersection_type::triangle) continue;                        \
             ++rtCandidates;                                                                                           \
-            if (rtCandidates > kRtMaxCandidates ||                                                                    \
+            if (rtCandidates > kRtMaxCandidates || RT_ALPHA_SOLID(q, res) ||                                         \
                 rt_alpha_passes(res.records, res.surfaces, res.geometry, res.table, q.get_candidate_user_instance_id(), \
                                 q.get_candidate_primitive_id(), q.get_candidate_triangle_barycentric_coord(), rayDir, \
                                 q.get_candidate_triangle_distance(), cone))                                           \

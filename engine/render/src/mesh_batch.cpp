@@ -114,6 +114,18 @@ bool material_less(const MeshItem& a, const MeshItem& b) { return order_key(a) <
 // the same order as one std::stable_sort).
 constexpr std::size_t kParallelSortItems = 1024;
 constexpr std::size_t kSortGrain = 256;
+
+// The casters of shadow view `view` among items[first, end), in the order their instances go into the buffers. With
+// `glass`, the items with rtGlass come last: a draw that leaves them out draws a shorter run.
+template <class F>
+void for_each_caster(const std::vector<MeshItem>& items, std::size_t first, std::size_t end, std::uint32_t view,
+                     bool glass, F&& f) {
+    for (int tail = 0; tail < (glass ? 2 : 1); ++tail)
+        for (std::size_t i = first; i < end; ++i) {
+            const MeshItem& it = items[i];
+            if (it.casts && ((it.castMask >> view) & 1u) && (!glass || (it.rtGlass != 0) == (tail != 0))) f(it);
+        }
+}
 }  // namespace
 
 PrevModelRows prev_model_rows(const Mat4& m) {
@@ -183,17 +195,27 @@ void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vecto
         MeshBatch& b = batches[bi];
         b.shadowEnd = std::uint32_t(end);
         std::uint64_t views = 0;
+        bool glass = false;
         for (std::size_t i = b.rep; i < end; ++i)
-            if (items[i].casts) views |= items[i].castMask;
+            if (items[i].casts) {
+                views |= items[i].castMask;
+                glass = glass || items[i].rtGlass != 0;
+            }
         b.runFirst = std::uint32_t(runs.size());
         for (int v = 0; v < kMaxShadowViews; ++v) {
             if (!(views >> v & 1u)) continue;
             ShadowRun r;
             r.view = std::uint32_t(v);
             r.first = std::uint32_t(shadowMats.size());
-            for (std::size_t i = b.rep; i < end; ++i)
-                if (items[i].casts && ((items[i].castMask >> v) & 1u)) shadowMats.push_back(items[i].model);
+            std::uint64_t parts = ~std::uint64_t(0);
+            for_each_caster(items, b.rep, end, r.view, glass, [&](const MeshItem& it) {
+                shadowMats.push_back(it.model);
+                if (it.rtGlass == 0) return;
+                ++r.glass;
+                parts &= it.rtGlass;
+            });
             r.count = std::uint32_t(shadowMats.size()) - r.first;
+            if (r.glass > 0) r.glassParts = parts;
             runs.push_back(r);
         }
         b.runCount = std::uint32_t(runs.size()) - b.runFirst;
@@ -283,9 +305,8 @@ void pack_instance_extras(const std::vector<MeshItem>& items, std::vector<MeshBa
         for (std::uint32_t k = 0; k < b.runCount; ++k) {
             ShadowRun& r = (*runs)[b.runFirst + k];
             r.extra = std::uint32_t(shadowData.size());
-            for (std::size_t i = b.rep; i < b.shadowEnd; ++i)
-                if (items[i].casts && ((items[i].castMask >> r.view) & 1u))
-                    append_instance_extra(shadowData, items[i], *mat, cache);
+            for_each_caster(items, b.rep, b.shadowEnd, r.view, r.glass > 0,
+                            [&](const MeshItem& it) { append_instance_extra(shadowData, it, *mat, cache); });
         }
     }
 }

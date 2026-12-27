@@ -2081,6 +2081,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_path_tracer(I.pathTracer);     // the same
             // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
             I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
+            I.renderer->set_shader_compile_wait(
+                !I.windowed);  // no frame of a window, the editor's neither, waits for one
             // The low-latency setting: a window the game draws into only (the editor's own loop and a headless run have no display to pace).
             if (I.windowed && !config.editorMode) I.renderer->set_latency(I.latency);
             if (I.windowed && !config.editorMode) I.renderer->set_frame_generation(I.frameGeneration);
@@ -2876,6 +2878,13 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         bool before;
         ~CacheWaitGuard() { r.set_geometry_cache_wait(before); }
     } caches{*I.renderer, I.renderer->geometry_cache_wait()};
+    // The same for the shaders a frame makes on demand: a picture drawn here waits for them.
+    struct ShaderWaitGuard {
+        Renderer& r;
+        bool before;
+        ~ShaderWaitGuard() { r.set_shader_compile_wait(before); }
+    } shaders{*I.renderer, I.renderer->shader_compile_wait()};
+    if (!I.inFrame) I.renderer->set_shader_compile_wait(true);
     const bool cachesBehind = !I.inFrame && I.renderer->geometry_caches_behind();
     I.renderer->set_geometry_cache_wait(true);
     if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame
@@ -3485,9 +3494,29 @@ Json Engine::ray_tracing_status() {
                                    {"effective", render::ray_tracing_to_json(rt)}});
     j["pathTracer"] = path_tracer_status();
     // M79-P2a-3: the shadows of point, spot and area lights (render::kRtLocalShadowMaxLights per camera); the counts are those of the last whole frame.
-    j["localShadows"] = Json::object({{"cap", render::kRtLocalShadowMaxLights},
+    // M125: in mode "many" the object says what the reservoirs did; `mode` is the setting under the preset's caps.
+    render::RtManyStatus many;
+    if (impl_->renderer) many = impl_->renderer->ray_tracing_many_status();
+    const bool manyOn = render::rt_many_lights_wanted(rt);
+    const bool manyActive = manyOn && supported && many.active;
+    std::string manyReason;
+    if (manyOn && !manyActive)
+        manyReason = !supported            ? std::string("this device cannot trace rays")
+                     : many.reason.empty() ? std::string("no frame has been drawn yet")
+                                           : many.reason;
+    else if (!manyOn && render::rt_many_lights_wanted(impl_->rayTracing))
+        manyReason = "the graphics preset \"" + std::string(render::graphics_preset_name(impl_->graphicsPreset)) +
+                     "\" does not allow localShadows \"many\" (presetCap.effective)";
+    j["localShadows"] = Json::object({{"mode", std::string(render::rt_local_shadows_name(rt.localShadows))},
+                                      {"cap", render::kRtLocalShadowMaxLights},
                                       {"candidates", shadowsOn && active ? localCandidates : 0},
-                                      {"traced", shadowsOn && active ? localTraced : 0}});
+                                      {"traced", shadowsOn && active ? localTraced : 0},
+                                      {"active", manyActive},
+                                      {"reason", manyReason},
+                                      {"lights", manyActive ? many.lights : 0},
+                                      {"emitters", manyActive ? many.emitters : 0},
+                                      {"raysPerPixel", manyActive ? many.raysPerPixel : 0},
+                                      {"denoiser", manyActive ? many.denoiser : std::string()}});
     // M79-P4a: the realtime GI probes updated by rays (gi "probes"), as of the last whole frame. `active` is true when that frame updated probes.
     {
         const bool giActive = rt.enabled && supported && giProbesOn && giStatus.active;
@@ -3578,11 +3607,14 @@ Json Engine::ray_tracing_status() {
                 (rt.shadows == render::RtShadows::Soft
                      ? "shadows \"soft\" casts raysPerPixel rays over the sun's angular size and denoises them"
                      : "shadows \"hard\" casts one ray per pixel") +
-                "; the point, spot and area lights that cast shadows are traced too, the " +
-                std::to_string(render::kRtLocalShadowMaxLights) +
-                " most important ones of each camera (by brightness, range and distance), the others keep their shadow "
-                "maps; the last frame traced " +
-                std::to_string(localTraced) + " of " + std::to_string(localCandidates) + " that asked)");
+                (manyOn ? std::string("; every point, spot and area light is lit and shadowed by rays that choose "
+                                      "among them (localShadows \"many\"): ") +
+                              (manyActive ? "the last frame drew it)" : "not drawn: " + manyReason + ")")
+                        : "; the point, spot and area lights that cast shadows are traced too, the " +
+                              std::to_string(render::kRtLocalShadowMaxLights) +
+                              " most important ones of each camera (by brightness, range and distance), the others "
+                              "keep their shadow maps; the last frame traced " +
+                              std::to_string(localTraced) + " of " + std::to_string(localCandidates) + " that asked)"));
         if (aoOn)
             add("the ambient occlusion of the main camera (the one whose meshes are the traced scene's; rays around "
                 "the surface's normal, denoised; the radius and intensity are the screen-space occlusion's)");

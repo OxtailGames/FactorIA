@@ -17,8 +17,11 @@ struct GridGlow {
     std::uint64_t entity = 0;
     std::uint32_t part = 0;  // of the mesh
     bool twoSided = false;
-    Vec3 radiance{0, 0, 0};  // linear
-    float distance = 0;      // of its centre to the camera: which stay when there are more than the grid takes
+    Vec3 radiance{0, 0, 0};      // linear
+    float distance = 0;          // of its centre to the camera: which stay when there are more than the grid takes
+    const void* mesh = nullptr;  // the mesh it is of: with entity, part and model, the instance a ray hits
+    std::int32_t light = -1;     // set by submit(): which of the grid's lights it became (-1: none)
+    std::uint32_t made = 1;      // glows its instance part made: a hit on it is told from a light only with all of them
     const EmitterGeometry* geometry = nullptr;
     Mat4 model;  // to renderer space
 };
@@ -59,6 +62,15 @@ public:
     // The constants that go with the buffers: those of the last upload that was complete, not grid.params(), which a build may
     // have moved past them. All zero (no light: a kernel takes its fallback) before the first one and after a failed one.
     const RtGridParams& params() const { return published_; }
+    // For what keeps a light's index from one frame to the next (the reservoirs of rt_many): the number of the lights the
+    // buffers hold. It steps by one when an upload brings other lights, or the same in other places, and then the table
+    // below goes from the indices of serial() - 1 to those of serial(). After a failed upload or a release() it steps by
+    // more, so that nothing made before matches. A move or a new colour leaves it as it is.
+    std::uint64_t serial() const { return serial_; }
+    // The table old index -> new index (-1: gone), in entries_buffer() as the `light` of the entries from
+    // remap_offset() on, past those of the lists.
+    std::uint32_t remap_offset() const { return remapOffset_; }
+    std::uint32_t remap_count() const { return std::uint32_t(remap_.size()); }
     // Invalid until the first record(). Elements: RtGridLight, RtGridTriangle, RtGridCell, RtGridEntry.
     gpu::Buffer lights_buffer() const { return streams_[0].buffer; }
     gpu::Buffer triangles_buffer() const { return streams_[1].buffer; }
@@ -80,7 +92,15 @@ private:
     bool live_ = false;  // something to release
     bool warned_ = false;
     RtGridParams published_{};
+    void forget();                    // nothing made with the buffers as they were matches them any more
+    std::vector<GridLightKey> keys_;  // of the lights the buffers hold
+    std::vector<std::int32_t> remap_;
+    std::vector<RtGridEntry> entriesAndRemap_;  // upload's work
+    std::uint64_t serial_ = 1;
+    std::uint32_t remapOffset_ = 0;
     std::vector<GridTriangle> placed_;
+    std::vector<std::int32_t> glowLights_;  // of the last fill, in the order of the glows
+    std::vector<std::int32_t> gridOf_;      // fill's work: input light -> grid light
     std::uint64_t inputHash_ = 0;
     bool filled_ = false;  // inputHash_ is that of what the grid holds
     std::uint32_t leftOut_ = 0;

@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "fa/core/image.h"
+#include "fa/core/jobs.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/video.h"
@@ -1795,6 +1797,14 @@ public:
     // null when the material has none (a twin without them, mode "full") or the driver rejected it (said once). The clip material's
     // are made with it (renderer_clip.cpp).
     const MaterialProgram* morph_program(MaterialAsset& m, int slot);
+    // The twin of the compute shader of a material's surface() at a ray hit (rt_custom.h), read or compiled for this
+    // device. Nothing while it compiles on a job (set_shader_compile_wait(false)): ask again in a later frame.
+    // `generation`: the material's; a result of another one is dropped.
+    std::optional<Result<Json>> rt_material_twin(const std::string& materialPath, int generation);
+    // Whether rt_material_twin compiles before it returns (the default: headless runs and tests show the whole picture)
+    // or on a job (a window: no frame waits for a shader compiler).
+    void set_shader_compile_wait(bool wait) { shaderWait_ = wait; }
+    bool shader_compile_wait() const { return shaderWait_; }
     // The bytes of twin data the materials hold for their morph variants between draws (a few words per material: the twin text itself is
     // read again by morph_program, never kept). The tests of "no twin text stays in memory" read it.
     std::size_t morph_twin_bytes() const;
@@ -2165,6 +2175,14 @@ private:
     std::uint32_t materialResolves_ = 0;
     MaterialRef resolve_kind_material(const std::string& path, const Json& overrides, MaterialKind want);
     ShaderCompiler shaderCompiler_;
+    // The ray-hit twins that are compiling, by material path.
+    struct RtTwinJob {
+        int generation = -1;
+        jobs::Handle handle;
+        std::shared_ptr<std::optional<Result<Json>>> result;  // written by the job, read once handle.done()
+    };
+    std::map<std::string, RtTwinJob> rtTwinJobs_;
+    bool shaderWait_ = true;
 };
 
 bool build_primitive(const std::string& name, std::vector<MeshVertex>& v, std::vector<std::uint32_t>& idx);

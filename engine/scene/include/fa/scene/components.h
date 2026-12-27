@@ -1681,8 +1681,11 @@ struct MeshRenderer {
     float thickness = 0.0f;  // M73.6: metres the light travels inside (KHR_materials_volume)
     Color attenuationColor{1, 1, 1, 1};
     float attenuationDistance = 0.0f;  // metres until attenuationColor is reached; 0 = the light is not tinted inside
-    float subsurface = 0.0f;           // M73.5: screen-space subsurface scattering, for skin and wax (the strength)
-    float subsurfaceRadius = 0.01f;    // M73.5: metres the diffuse light spreads (of the widest colour channel)
+    std::int32_t volumePriority =
+        0;                     // M125: ray tracing, 0..255: of two glass volumes that overlap the higher one is there
+    bool solidShadow = false;  // M125: ray traced shadows treat this glass as solid (no light through it)
+    float subsurface = 0.0f;   // M73.5: screen-space subsurface scattering, for skin and wax (the strength)
+    float subsurfaceRadius = 0.01f;  // M73.5: metres the diffuse light spreads (of the widest colour channel)
     Color subsurfaceColor{1.0f, 0.4f, 0.25f, 1.0f};  // M73.5: the spread of each colour channel, relative to the radius
     bool receiveDecals = true;                       // M73.5b: Decal components project onto this mesh
     std::int32_t decalLayer = 0;     // M73.5b: 0..15, the layer a Decal's `layers` mask is tested against

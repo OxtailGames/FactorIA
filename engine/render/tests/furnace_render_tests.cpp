@@ -785,3 +785,85 @@ TEST_CASE("furnace: the path tracer, in a gamma and in a linear scene") {
                        modelled_gain(1.0, 0, inner_radius()), 0.03, 0.4);
     }
 }
+
+// The random numbers of the ray traced passes are seeded by pixel and sample: two renderers that draw the same scene give the same
+// bytes. A kernel the GPU's compiler gets wrong shows here first (rt_ray_visibility in rt_hit.msli).
+TEST_CASE(
+    "ray traced pictures repeat: the path tracer, reflections, global illumination, translucency and many lights") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!g.renderer.supports("raytracing")) {
+        MESSAGE("no ray tracing here (" << g.renderer.backend_name() << "): nothing to compare");
+        return;
+    }
+    write_file("assets/furnace_pt.hdr", flat_hdr(kFurnace));
+    enum class What { PathTracer, Reflections, Gi, Translucency, Many };
+    const auto picture = [&g](What what, bool lamps) {
+        Own o(g);
+        REQUIRE_MESSAGE(o.ok, o.error);
+        Furnace f(what == What::Reflections ? 0.1f : 1.0f, what == What::Reflections ? 1.0f : 0.0f);
+        f.w.settings().environmentMap = "assets/furnace_pt.hdr";
+        const Entity floor = make(f.w, "floor", {0, -1.2f, 0});
+        f.w.get<Transform>(floor)->scale = {8, 0.2f, 8};
+        f.w.add<MeshRenderer>(floor).mesh = "cube";
+        const Entity pane = make(f.w, "pane", {0.8f, 0, 1.5f});
+        auto& glass = f.w.add<MeshRenderer>(pane);
+        glass.mesh = "sphere";
+        glass.transmission = 1.0f;
+        glass.color = Color{0.7f, 0.9f, 1.0f, 1.0f};
+        for (int i = 0; lamps && i < 12; ++i) {
+            const float a = float(i) * 0.5236f;
+            const Entity e =
+                make(f.w, ("lamp" + std::to_string(i)).c_str(), {2.0f * std::cos(a), 1.0f, 2.0f * std::sin(a)});
+            auto& l = f.w.add<Light>(e);
+            l.type = LightType::Point;
+            l.range = 6.0f;
+            l.intensity = 0.5f;
+            l.castShadows = true;
+        }
+        if (what == What::PathTracer) {
+            render::PathTracerSettings s;
+            s.enabled = true;
+            s.maxBounces = 4;
+            s.samplesPerFrame = 8;
+            s.maxSamples = 32;
+            o.r.set_path_tracer(s);
+        } else {
+            render::RayTracingSettings s;
+            s.enabled = true;
+            s.reflections = what == What::Reflections;
+            s.gi = what == What::Gi ? render::RtGi::PerPixel : render::RtGi::Off;
+            s.translucency = what == What::Translucency;
+            s.shadows = render::RtShadows::Soft;
+            if (what == What::Many) s.localShadows = render::RtLocalShadows::Many;
+            o.r.set_ray_tracing(s);
+        }
+        for (int i = 0; i < 4; ++i) o.frame(f.w);
+        return o.picture(f.w);
+    };
+    const std::pair<What, const char*> all[] = {{What::PathTracer, "path tracer"},
+                                                {What::Reflections, "reflections"},
+                                                {What::Gi, "global illumination"},
+                                                {What::Translucency, "translucency"},
+                                                {What::Many, "many lights"}};
+    for (const auto& [what, name] : all) {
+        for (const bool lamps : {false, true}) {
+            CAPTURE(std::string(name));
+            CAPTURE(lamps);
+            picture(what, lamps);  // builds the pipelines: the frame each one is ready on is not what is compared
+            const Image first = picture(what, lamps);
+            for (int again = 0; again < 2; ++again) {
+                const Image other = picture(what, lamps);
+                REQUIRE(other.width == first.width);
+                int differ = 0;
+                for (int y = 0; y < first.height; ++y) {
+                    for (int x = 0; x < first.width; ++x) {
+                        const Color a = first.pixel(x, y), b = other.pixel(x, y);
+                        if (a.r != b.r || a.g != b.g || a.b != b.b) ++differ;
+                    }
+                }
+                CHECK(differ == 0);
+            }
+        }
+    }
+}

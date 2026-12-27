@@ -23,7 +23,7 @@ default, and free when off.
 ```json
 { "render": { "rayTracing": { "enabled": true, "shadows": "soft", "ao": true, "reflections": false,
                               "translucency": false, "gi": "off", "surfaces": "full", "raysPerPixel": 1,
-                              "maxInstances": 65536 } } }
+                              "lightRays": 1, "maxInstances": 65536 } } }
 ```
 
 Every key is optional; a key you leave out keeps its default, and a project with no `render.rayTracing` (or with every key at its
@@ -33,13 +33,17 @@ default) writes nothing to `factoria.json`.
 |---|---|---|---|
 | `enabled` | `true`, `false` | `false` | The master switch. `false`: nothing below is read, no acceleration structure is made, no pass is added to the frame, no memory is held. |
 | `shadows` | `off`, `hard`, `soft` | `off` | `off` = the shadow maps of the lighting. `hard` = one ray per pixel towards the sun, the shadow of the directional light that has `castShadows`, and of up to three point, spot and area lights (a sharp edge; "Shadows", below). `soft` = `raysPerPixel` rays towards points of the sun's disc, denoised (the edge softens with the distance to the caster; "Soft shadows", below). |
+| `localShadows` | `traced`, `many` | `traced` | Rays for three point, spot and area lights, or all ([RAY_TRACING_MANY_LIGHTS.md](RAY_TRACING_MANY_LIGHTS.md)). |
 | `ao` | `true`, `false` | `false` | Ambient occlusion traced with rays, instead of the screen-space one ("Ambient occlusion", below). |
 | `reflections` | `true`, `false` | `false` | Reflections traced with rays: a surface smoother than roughness 0.25 gets one mirror ray per pixel; one from 0.25 to 0.65 gets `raysPerPixel` rays spread by its roughness, denoised, and fades into the screen-space reflections and the probes towards 0.65 ("Reflections" below). Rougher surfaces keep the old reflections. |
-| `translucency` | `true`, `false` | `false` | Refraction through glass and liquids traced with rays: a ray bent at every interface of the closed mesh, tinted by the volume, instead of the screen-space refraction ("Translucency", below). Coloured shadows are not made. |
+| `translucency` | `true`, `false` | `false` | Refraction through glass and liquids traced with rays: a ray bent at every interface of the closed mesh, tinted by the volume, instead of the screen-space refraction ("Translucency", below). |
+| `glassLayers` | 1 to 16 | `4` | How many panes and volumes a refracted ray goes through ("Translucency"). |
 | `gi` | `off`, `probes`, `perPixel` | `off` | Global illumination. `off` = the engine's own (light probes and the ambient). `probes` = the probes of the `RealtimeGI` grids updated with rays instead of raster captures ("Global illumination", below). `perPixel` = one bounce traced for every pixel of the main camera, denoised, in place of the probes' and the ambient light of the lit meshes (the most expensive: `raysPerPixel` rays per pixel; "Global illumination", below). |
 | `surfaces` | `flat`, `full` | `full` | What a ray sees where it lands. `full`: the surface as the mesh draws it: smooth and normal mapped shading, the base colour, roughness, metallic, emission and occlusion textures, and the holes of cutouts (alpha clip). `flat`: the material's flat colour and factors on faceted triangles, and no cutout is alpha tested ("What a ray sees", below); cheaper, for a slow GPU. The path tracer reads it too, also with `enabled` false. |
 | `raysPerPixel` | whole number, 1 to 16 | `1` | Rays of each effect per pixel and frame; the denoiser makes up the rest. A value outside the range is **clamped**, not an error. |
+| `lightRays` | whole number, 1 to 4 | `1` | Shadow rays at every hit towards the point, spot and area lights (`surfaces` `full`; [RAY_TRACING_HITS.md](RAY_TRACING_HITS.md)). More = less noise where many lights overlap, more cost. Clamped. |
 | `maxInstances` | whole number, 1 to 1048576 | `65536` | The most instances the top-level acceleration structure holds; when a scene has more, the nearest to the camera come first. Clamped like `raysPerPixel`. |
+| `maxCustomMaterials` | whole number, 0 to 32 | `8` | Passes of custom materials whose `surface()` runs where reflections and per-pixel GI hit ([SHADERS.md](SHADERS.md)): one per material and set of textures; the rest show their constants. Clamped. |
 
 Rays are asked for only when `enabled` is true **and** at least one effect is on (`shadows` other than `off`, `ao`, `reflections`,
 `translucency`, or `gi` other than `off`). The master switch alone, or an effect with the switch off, asks for nothing.
@@ -97,7 +101,7 @@ It returns the settings plus:
 | `supported` | what `render.supports {"feature":"raytracing"}` answers on this device (false without a renderer, for example with `--no-graphics`). |
 | `active` | whether an effect that draws with rays is on and the device traces: in this version `enabled` with `shadows` other than `off`, or `ao`, `reflections`, `translucency` or `gi` = `probes` or `perPixel` on, on a device that can trace. It does not look at the scene: a scene with no directional light that casts shadows has nothing to trace (see "Shadows"). |
 | `reason` | empty while `enabled` is false; otherwise what is traced, or why nothing is (the device's reason, or that no effect that draws with rays is on). |
-| `localShadows` | `{cap, candidates, traced}`: the most point, spot and area lights traced per camera and frame (3), how many asked for a shadow in the last frame, and how many of them were traced (the rest keep their maps). 0 and 0 while `shadows` is `off` or nothing is active. |
+| `localShadows` | `{mode, cap, candidates, traced}`: the local lights of the last frame; [RAY_TRACING_MANY_LIGHTS.md](RAY_TRACING_MANY_LIGHTS.md) has the rest. |
 | `giProbes` | `{active, wanted, reason, grids, probesPerFrame, budget}` for `gi` = `probes`: `wanted` is whether the setting, after the graphics preset's caps (`presetCap.effective.gi`), asks for the probes (a preset below ultra caps `gi` to `off`: `wanted` is false and `reason` names the preset); whether rays updated at least one probe in the last frame, why not when they did not (no `RealtimeGI` in the scene, no probe due, the device refused the kernel, no traced scene yet), the grids updated, the probes updated and the most the settings allow per frame. All zero and empty while `gi` is not `probes`. |
 | `giPixel` | `{active, wanted, reason}` for `gi` = `perPixel`: `wanted` is whether the setting, after the graphics preset's caps (`presetCap.effective.gi`), asks for it (a preset below ultra caps `gi` to `off`: `wanted` is false and `reason` names the preset); whether the last frame's lit meshes read the traced bounce, and why not when they did not (the device refused the kernel, no traced scene or prepass, no image the lit shader can read on this device, the fallback is running, no camera drew the scene). Inactive and empty while `gi` is not `perPixel`. |
 | `denoiser` | `{reflections, gi, reason}`: who denoises the traced reflections and the per-pixel GI in the last frame: `"rayReconstruction"` (DLSS Ray Reconstruction, which draws the frame with their noisy images), `"engine"` (the engine's denoiser) or `"off"` (the effect is not drawn, or no camera traced it in the last frame). The ambient occlusion and the shadows always keep the engine's denoiser. `reason` is empty unless `render.upscaler` `rayReconstruction` is on and does not take them (docs/UPSCALING_VENDORS.md, "DLSS Ray Reconstruction"). |
@@ -122,22 +126,13 @@ if (!rt.supported) { /* keep the shadow maps and the screen-space effects */ }
 
 ## What a ray sees
 
-With `surfaces` `full` (the default) a ray that hits a mesh reads that point of it: the position, the smooth normal and the normal map, and the
-base colour, roughness, metallic, emission and occlusion, factors times textures as the mesh draw combines them (the `MeshRenderer`'s overrides
-before the model's own). Skinned and morphed meshes turn their normals and tangents with their positions. A **cutout** (alpha clip) is tested
-against its alpha texture, so shadows, occlusion, reflections and the bounces of light have its holes; one ray tests at most 64 cutout triangles
-and takes the next one as solid. The texture's mip level follows the width of the ray (wider after a rough bounce), so a
-far textured floor seen in a mirror does not shimmer; there is no anisotropic filter, so a surface seen at a grazing angle in a reflection is
-softer than in the picture. A custom material (`material`) is **not evaluated**: the rays see the textures and factors of the `MeshRenderer` and
-the model, and treat it as opaque unless its `alphaMode` is "clip" (tested against 0.5).
-
-With `surfaces` `flat`, on a GPU without the texture table (`raytracingTextures`), or for geometry that did not fit (the log says it once), a hit
-has the flat colour, roughness and metallic of its material and the faceted normal of its triangle, and the rays do not alpha test: they **pass
-through** a cutout (its sun shadow is the shadow map's), except the ambient occlusion's, for which it is **solid**.
+With `surfaces` `full` (the default) a ray that hits a mesh reads its textures, normals and the holes of its cutouts, and the point is lit
+by the sun, the lights around it, the sky and the fog; with `flat` it has flat colours under the sun alone. A custom material's `surface()`
+runs where reflections and per-pixel GI hit it ([SHADERS.md](SHADERS.md), "`surface()` at a ray hit"). The surface, the light and what still differs from the screen are in [RAY_TRACING_HITS.md](RAY_TRACING_HITS.md).
 
 The cost of `full` on the CPU side is one copy of the traced meshes' geometry in a GPU buffer (about 1.3 MiB for a floor of 40 models; skinned
-and morphed instances are copied every frame); on the GPU, the texture reads at every hit and the alpha test of every cutout a ray crosses
-("What it costs", below). Design: docs/design/ARCHITECTURE_RT_SURFACE.md (repository only, not in the binary).
+and morphed instances are copied every frame); on the GPU, the texture reads at every hit, the alpha test of every cutout a ray crosses and
+the shadow rays of the lights ("What it costs", below). Design: docs/design/ARCHITECTURE_RT_SURFACE.md (repository only, not in the binary).
 
 ## Shadows
 
@@ -150,7 +145,7 @@ factoria call --no-graphics --project my_game render.ray_tracing '{"enabled":tru
 
 What the renderer does each frame, for the main camera:
 
-1. The camera's prepass (depth and normals) is drawn as usual.
+1. The camera's prepass (depth and normals) is drawn.
 2. One compute pass, `rt-shadows`, casts **one ray per pixel** from the surface the pixel sees toward the sun and stops at the first
    triangle it finds. The ray starts a little in front of the surface (along the normal, more far away from the camera, so a distant
    pixel that covers more of the world does not shadow itself). It writes one image of the camera's size: the sun's visibility, 1 lit and 0 in shadow.
@@ -164,7 +159,14 @@ cost of one ray per pixel and one image (RGBA32F, the size of the camera: 16 byt
 
 What casts: every traced mesh whose `MeshRenderer.castShadows` is on (the scene's acceleration structures, "Which objects are traced"). A **blended**
 (translucent) mesh casts a solid shadow, as it does in the shadow map; a cutout casts the shadow of its opaque texels ("What a ray sees"). No
-caster loses its shadow ("Soft shadows", below).
+caster loses its shadow ("Soft shadows", below; glass can, see next).
+
+**Glass throws a coloured shadow.** A mesh with `transmission` above 0 that casts shadows does not block the shadow rays. A second
+pass, `rt-shadows-tint`, walks each pixel's ray to the sun and to each traced local light through up to 8 layers of glass: a thin sheet keeps
+colour x `transmission` x (1 - `metallic`) x (1 - F0), a volume the same with Beer-Lambert inside and F0 at each face, also from within. The light is multiplied by the result: no bending (no caustics), no textures, not denoised (sharp in `soft`).
+`MeshRenderer.solidShadow: true` keeps it solid, as do a backend without the kernel, a light that is not traced and a view with no traced
+shadows. Cut-outs, LOD fades, full materials, blended surfaces, impostors, shells and fog get a traced light as if it were not there.
+The path tracer tints too, reflections and `gi` not.
 
 ### Soft shadows
 
@@ -187,13 +189,13 @@ edge. The price of the rule is that in
 such a frame the soft edge of every ray traced shadow is cut where the cascade is darker; to keep the full softness, avoid those casters or turn
 their `castShadows` off.
 
-**Point, spot and area lights.** With `shadows` on, the point, spot and area lights that have `castShadows` are traced too, **up to three per
+**Point, spot and area lights.** With `localShadows` `traced`, those with `castShadows` are traced too, **up to three per
 camera and frame**: the most important ones (brightness, range and distance from the camera; a light keeps its slot while it stays among the
 best, so the shadows do not flicker). The lights beyond the three keep their shadow maps, and a map no traced light needs is not drawn. In
 `hard` every ray goes to the light's centre; in `soft` a point or spot light's rays spread over a cone as wide as the penumbra of its shadow
 map (`shadowSoftness`) and an area light's rays go to points of its emitter, so its penumbra is the real one; a light with no softness is hard
 in both. The result is denoised like the sun's. A caster the rays do not see (the list above) keeps its shadow from the map, as for the sun.
-`render.ray_tracing` answers `localShadows` (`cap`, `candidates`, `traced`: the last frame) and its `reason` says it. A light with a full-shader
+`render.ray_tracing`'s `reason` says it. A light with a full-shader
 material, or a frame with a blended mesh, a decal, terrain, a transmissive or a subsurface draw still draws its maps (those draws read them), and so does
 a traced light with `Light.volumetric` above 0 in a camera that draws the volumetric fog (the light shafts march through the maps); with the fog off or
 `volumetric` 0 the map is skipped.
@@ -264,9 +266,9 @@ What the renderer does each frame, for each camera that draws meshes:
    GGX distribution of the normals the camera sees (alpha = roughness squared), so the reflection is as blurred as the surface is rough; the
    draws are fixed by the pixel and the frame, so a frame renders the same twice. A pixel of the sky, a pixel with no G-buffer texel and a surface
    at 0.65 or rougher are not traced.
-2. Where a ray ends on a mesh of the scene, the kernel shades that point: the sun (Lambert and GGX, with one shadow ray), the scene's ambient
-   light, the environment's gradient seen by a mirror there, and the emission; an `unlit` mesh is its colour. A metal tints the reflection with
-   its own colour. The rays of a pixel that hit are averaged; the rays that left the scene add nothing.
+2. Where a ray ends on a mesh of the scene, the kernel shades that point ("What a ray sees": the lights, the indirect light, the sky and the
+   fog; an `unlit` mesh is its colour). A metal tints the reflection with its own colour. The rays of a pixel that hit are averaged; the rays
+   that left the scene add nothing.
 3. The glossy pixels are denoised, the sharp ones are not (a mirror has no noise, and a history would drag a reflection that moves differently
    from the surface). The denoiser keeps two signals of the camera, the radiance and the share of pixels whose rays hit, reprojects them to where
    the **reflected image** was (the point behind the mirror, not the surface), and filters only between pixels of a similar roughness. With DLSS Ray
@@ -280,14 +282,14 @@ What the renderer does each frame, for each camera that draws meshes:
 
 Everything else stays as it was: the sky, every pixel of roughness 0.65 or more, and the whole picture on a device that cannot trace.
 
-What a ray sees in a reflection is what `surfaces` says ("What a ray sees", above): textures and smooth normals with `full`, flat colours on
-faceted triangles with `flat`. Limits of this version, in both: the **sun only** (no point or spot light, no second bounce, no fog), and a sky that is a material,
-a physical sky or an HDRI appears as the plain gradient. A pixel whose rays only partly hit shows the hit colour at full weight (the share of
+A reflection shows what "What a ray sees", above, says. Limits of this version: one bounce (a mirror seen in a mirror has no reflection of
+its own). A pixel whose rays only partly hit shows the hit colour at full weight (the share of
 rays is not kept, only whether any hit), so a reflection's silhouette is a little harder than the exact one. A sharp ray that leaves the scene
 now lets the screen-space march look for the reflection (before, the pixel kept the lit picture as it was).
 
 **Cost.** Off: nothing, and no denoiser history. On: one compute dispatch (a ray per sharp pixel and `raysPerPixel` per glossy pixel, each with
-one more ray at a hit with `surfaces` `full`, the shadow ray, and three with `flat`: two parallel rays for the normal and the shadow ray), one image (RGBA32F, the camera's size), the denoiser's history
+a shadow ray towards the sun at every hit and up to `lightRays` more towards the lights with `surfaces` `full`, and three rays with `flat`:
+two parallel ones for the normal and the sun's), one image (RGBA32F, the camera's size), the denoiser's history
 for two signals (four images each), plus the acceleration structures.
 
 **Water.** A visible 3D `Water` with `reflection` above 0 gets its own mirror ray per pixel from the same kernel: its surfaces are drawn into an
@@ -311,28 +313,26 @@ factoria call --no-graphics --project my_game render.ray_tracing '{"enabled":tru
 What the renderer does each frame, for a camera that draws glass:
 
 1. One compute pass, `rt-translucency`, casts for every pixel one ray along the view ray as far as the opaque picture (the nearest surface of the
-   scene that is not glass). If it meets a glass first, the ray is **bent by Snell's law** with the material's `ior` where it enters, goes through
-   the **closed volume** and is bent again where it leaves (a total internal reflection stays inside), up to **six interfaces**. Inside, the light is
-   tinted by **Beer-Lambert absorption** with `attenuationColor` and `attenuationDistance`; a surface with `thickness` 0 is a thin sheet that the ray
-   passes straight through, unbent and untinted.
+   scene that is not glass). If it meets a glass first, the ray is **bent by Snell's law** with the material's `ior` at every face, and goes on
+   through the glass behind, up to `glassLayers` panes and volumes (past that, glass is passed straight and untinted). Inside a **closed volume**
+   the light is absorbed by **Beer-Lambert** (`attenuationColor`, `attenuationDistance`) over the distance travelled; a total internal reflection
+   stays inside. A surface with `thickness` 0 is a thin sheet, passed straight: behind the first, each tints the ray by its colour and
+   `transmission`. Volumes **nest** (water in a glass, ice in water): where two overlap, the one with the higher `MeshRenderer.volumePriority`
+   is there (equal: the one entered last), so no stretch counts twice. A camera inside a volume sees out through it.
 2. Where the ray ends on a surface, it takes that surface's colour from the picture the camera already drew, if the picture shows the same surface
-   at the point (textures, lights and shadows included); otherwise the kernel shades the hit (the surface of `surfaces`, the sun with one shadow
-   ray, the ambient and the environment). A ray that leaves the scene sees the sky gradient.
+   at the point (textures, lights and shadows included); otherwise the kernel shades the hit, as it sees a ray that leaves the scene ("What a
+   ray sees").
 3. A **rough** glass (`roughness` above 0) widens the bent ray into a cone, once, at the first interface: one sample per pixel and frame from a
    sequence that depends on the frame and the pixel only, so the same frame draws the same image. The glass's own shader averages a few neighbours
    (a box of up to 5 x 5 pixels, wider with the roughness): there is no denoiser for this effect.
 
-Glass **casts a solid shadow** when `castShadows` is on (as the shadow map has always done) and a traced reflection sees glass as a solid surface
-with its own colour; the ambient occlusion ignores it. Coloured shadows are not made.
+A traced reflection sees glass as a solid surface with its own colour; the ambient occlusion ignores it. Its shadow: "Shadows".
 
 **Falls back, per pixel, to the screen-space refraction** (then the probes or the sky) where the kernel traced nothing: a device that cannot trace,
 a pixel whose ray meets no glass, a camera that cannot make the refraction images, a mesh left out of the traced scene (terrain, impostors,
 meshes over `maxInstances`, a mesh whose structure is not built yet). The engine warns once when the device refuses the kernel.
 
-Limits of this version: the pixel shows the **nearest** glass surface along its ray (a second pane behind it is the screen-space blend over it);
-two volumes inside one another are not nested; a shell thinner than 2 cm (the offset a ray starts at after an interface) is not refracted
-correctly; where the ray meets an edge or a silhouette of the glass it passes unbent; a ray sees the sun only, and with `surfaces` `flat` flat
-colours and faceted glass. **Cost:** off, nothing. On: one compute dispatch (a ray per pixel, and a few more per glass interface), one image (RGBA32F, the camera's
+Limits: a shell thinner than 1 mm (the offset after an interface, plus 0.1 mm per metre) is not refracted correctly; where the ray meets an edge or a silhouette of the glass it passes unbent; with `surfaces` `flat` the glass is faceted. **Cost:** off, nothing. On: one compute dispatch (a ray per pixel, and a few more per glass interface), one image (RGBA32F, the camera's
 size) and the acceleration structures.
 
 ## Global illumination
@@ -340,8 +340,7 @@ size) and the acceleration structures.
 `gi: "probes"` changes who updates the light probes of the scene's **`RealtimeGI`** grids (the grids that give indirect light and bounces to
 everything lit; see the component's doc strings). Without it the engine captures six pictures of the scene from every probe with the
 rasteriser; with it a compute shader with ray queries traces `raysPerProbe` rays from the probe (64 by default; 16 to 256 on the component) on
-a sphere set that turns a little every update, shades what they hit with the sun, the emissive colours and the environment (a ray that leaves the
-scene sees the sky), adds the light the grid's own probes already hold at the hit point (times the grid's `bounce`: the second, third... bounce
+a sphere set that turns a little every update, shades what they hit ("What a ray sees"; a ray that leaves the scene sees the sky), adds the light the grid's own probes already hold at the hit point (times the grid's `bounce`: the second, third... bounce
 come from the following updates), and stores the result as the same nine spherical harmonics, depth moments and meta texel as before, blended
 with the old value by the grid's `hysteresis`. The lit pass reads the grids as it always did, so nothing in your materials changes; what changes is
 that an **emissive surface, a moving sun or a moved object** shows in the probes without any capture, and that the update cost is rays instead of
@@ -374,12 +373,11 @@ six scene renders.
 
 For every pixel of the **main camera** (the one whose meshes are the traced scene's) a compute shader sends `raysPerPixel` rays (1 to 16, 1 by
 default) from the surface, spread over the hemisphere around its normal with a cosine weight, seeded from the frame and the pixel (the same
-frame draws the same rays). What a ray hits is lit like the reflections' hits (the sun and its shadow, the emissive colour, the environment) plus
-the light the `RealtimeGI` grids hold at that point; a ray that leaves the scene sees the sky. The average is the **indirect diffuse light** of the
+frame draws the same rays). What a ray hits is lit as "What a ray sees" says, plus the light the `RealtimeGI` grids hold at that point; a ray that leaves the scene sees the sky. The average is the **indirect diffuse light** of the
 pixel: the denoiser (the diffuse one, its own history; DLSS Ray Reconstruction does it instead when it draws the frame and the device filters 32-bit float images) filters it, and the lit meshes use it in place of the term they read from the probes and the
 ambient, multiplied by the surface's own albedo, so textures stay sharp. The direct light, the specular and the reflections do not change.
 
-- **Cost.** Off, nothing, and no denoiser history. On: one compute dispatch (`raysPerPixel` rays per pixel, plus a shadow ray at every hit), one
+- **Cost.** Off, nothing, and no denoiser history. On: one compute dispatch (`raysPerPixel` rays per pixel, plus shadow rays at every hit), one
   image (RGBA32F, the camera's size: 16 bytes a pixel), the denoiser's passes (a temporal accumulation and a few filter iterations, full-screen
   passes, the camera's guide pass shared with the other denoised effects) and its history (four images and the transient filter buffers), the
   prepass with its normals (the camera draws one if nothing else asked for it), plus the acceleration structures. It is the most expensive effect:
@@ -423,14 +421,15 @@ itself: `render.rayTracing.enabled` does not have to be on. Off (the default) it
 | `samplesPerFrame` | 1 to 64 | `1` | Paths per pixel each frame adds. More makes the picture converge in fewer frames at a slower frame rate. A frame adds at most 16.7 million paths of 4 bounces divided by the image's pixels (and by `maxBounces / 4` when `maxBounces` is above 4), so at the default a 1080p image adds at most 8 samples a frame and a 4K one 2, and at `maxBounces` 32 one and one (the rest comes over more frames, so the picture needs the same samples and more frames). |
 | `maxSamples` | 0 to 16777216 | `0` | The accumulation stops (and the GPU rests) after this many samples per pixel; `0` = never. |
 | `fireflyClamp` | 0 or more | `0` | Clamps the brightness of one path to this value: fewer white dots, a little energy lost. `0` = off. |
-| `lights` | `true`, `false` | `true` | Direct light from up to 8 point and spot lights of the frame. The sun is always sampled. |
+| `lights` | `true`, `false` | `true` | Direct light from the lights and emissive surfaces around each point ([RAY_TRACING_HITS.md](RAY_TRACING_HITS.md); with `flat`, up to 8 point and spot lights). The sun is always sampled. |
 | `seed` | 0 to 1073741824 | `0` | Changes the noise pattern. The same seed gives the same picture on the same device. |
 
 A number outside its range is **clamped**; a wrong name or type is an error with the JSON pointer and a "did you mean", and nothing changes.
 
-**What it draws.** The same BRDF as the raster (Lambert plus GGX), the sun with a shadow ray, up to 8 point and spot lights with one shadow ray each
-(one of them per bounce, chosen at random), emission, the sky as the environment light plus the ambient, and **glass** that reflects and refracts (Fresnel,
-Snell's law, the tint of `attenuationColor`). The pixels where the rays hit nothing keep the raster's sky, and a surface the raster draws and the rays
+**What it draws.** The same BRDF as the raster (Lambert plus GGX), the sun with a shadow ray, the lights and emissive surfaces around each point
+(`surfaces` `full`; with `flat`, one of up to 8 point and spot lights per bounce), emission, the sky (and the ambient, when the sky has no
+picture of its own), the fog, and **glass** that reflects and refracts (Fresnel,
+Snell's law, the tint of `attenuationColor`, nested volumes, coloured shadows). The pixels where the rays hit nothing keep the raster's sky, and a surface the raster draws and the rays
 do not trace (terrain, impostors, meshes over `maxInstances`) stays as the raster drew it. The post stack and the tonemap apply to the result as to
 the raster's picture.
 
@@ -456,12 +455,12 @@ result has `format`, `holds` and `peak`.
 | frame cost | the lowest | one dispatch per effect | many rays per pixel, and many frames for a clean picture |
 | indirect light | the ambient and the probes | the effects' own | traced: bounces off every surface |
 | textures, normal maps | yes | yes (`surfaces` `full`) | yes (`surfaces` `full`) |
-| custom materials | yes | **no** (their textures and factors) | **no** (their textures and factors) |
+| custom materials | yes | `surface()` in reflections and per-pixel GI | **no** (their textures and factors) |
 
-Limits of this version: the rays see the surfaces that `surfaces` says ("What a ray sees", above), **never a custom material's shader**, and with
+Limits of this version: the rays see the surfaces that `surfaces` says ("What a ray sees", above), **never a custom material's shader** in the path tracer, and with
 `flat` no textures or normal maps, so a textured scene then looks flatter than the raster's; the sun's shadow is hard (no penumbra from
-`shadowSoftness`); an area light is a point light at its centre and only the 8 strongest point and spot lights are sampled; the ambient colour lights every
-escaped ray equally, as a dome; the raster glass is drawn again over the path traced picture; `render.pathtrace` cannot run from inside a frame (a
+`shadowSoftness`); with `flat` an area light is a point light at its centre, only the 8 strongest point and spot lights are sampled and there is
+no fog; the raster glass is drawn again over the path traced picture; `render.pathtrace` cannot run from inside a frame (a
 script callback). On a wall seen almost edge on, the check that drops a path traced pixel behind a raster surface can keep the raster's pixel for a
 thin line. The kernel is described in docs/design/ARCHITECTURE_RT_PATHTRACER.md (repository only, not in the binary).
 

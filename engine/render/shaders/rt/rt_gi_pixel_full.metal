@@ -6,6 +6,9 @@ using namespace metal;
 using namespace metal::raytracing;
 
 #define FA_RT_SURFACES 1
+#define FA_RT_SCENE_LIGHT 1
+#include "rt_scene_light.msli"
 #include "rt_surface.msli"
 #define rt_gi_pixel rt_gi_pixel_full
 #include "rt_gi_pixel.metal"
+#include "rt_scene_light_fn.msli"

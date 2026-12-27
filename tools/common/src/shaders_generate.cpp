@@ -349,12 +349,7 @@ using shaders_detail::ident_char;
 using shaders_detail::line_of;
 using shaders_detail::normalize_snippet;
 
-struct Function {
-    std::size_t begin = 0, end = 0;  // [begin, end) of `name(...) { ... }` in the snippet
-    bool isVertex = false;           // vertex stage; else the fragment stage
-    bool isSurface = false, isLight = false, isAmbient = false,
-         isLighting = false;  // isSurface: surface() or, in a sprite material, fragment()
-};
+using Function = shaders_detail::EntryFunction;
 
 // The definitions of void <fragmentName>(...) (surface, or fragment in a sprite material), void vertex(...) and, with lighting
 // "custom", vec3 light(...) and vec3 ambient(...) at the top level of the (comment-blanked) snippet. In a pbr or unlit
@@ -445,31 +440,6 @@ std::vector<Function> find_entry_points(const std::string& s, const std::string&
     return out;
 }
 
-// Builds the top file line by line, remembering which lines hold the snippet.
-struct TopFile {
-    GeneratedShader& g;
-
-    void generated(std::string_view text) {
-        g.top += text;
-        for (char c : text)
-            if (c == '\n') g.snippetLine.push_back(0);
-    }
-    // The snippet text [begin, end), starting on a new line of the top file.
-    void snippet(const std::string& src, std::size_t begin, std::size_t end) {
-        if (begin >= end) return;
-        int line = line_of(src, begin);
-        for (std::size_t i = begin; i < end;) {
-            std::size_t nl = src.find('\n', i);
-            const std::size_t stop = (nl == std::string::npos || nl >= end) ? end : nl;
-            g.top.append(src, i, stop - i);
-            g.top += '\n';
-            g.snippetLine.push_back(line);
-            ++line;
-            i = stop + 1;
-        }
-    }
-};
-
 std::string block_members(const std::vector<MaterialParam>& params) {
     std::string out;
     int pad = 0;
@@ -489,6 +459,30 @@ std::string block_members(const std::vector<MaterialParam>& params) {
 }  // namespace
 
 namespace shaders_detail {
+
+void TopFile::generated(std::string_view text) {
+    g.top += text;
+    for (char c : text)
+        if (c == '\n') g.snippetLine.push_back(0);
+}
+
+void TopFile::snippet(const std::string& src, std::size_t begin, std::size_t end) {
+    if (begin >= end) return;
+    int line = line_of(src, begin);
+    for (std::size_t i = begin; i < end;) {
+        std::size_t nl = src.find('\n', i);
+        const std::size_t stop = (nl == std::string::npos || nl >= end) ? end : nl;
+        g.top.append(src, i, stop - i);
+        g.top += '\n';
+        g.snippetLine.push_back(line);
+        ++line;
+        i = stop + 1;
+    }
+}
+
+std::vector<EntryFunction> mesh_entry_functions(const std::string& blanked, bool customLighting) {
+    return find_entry_points(blanked, "surface", customLighting, true);
+}
 
 std::string material_prologue(const MaterialDef& material, std::string& vsUndefs) {
     const bool sprite = material.kind == "sprite", post = material.kind == "post";
@@ -620,7 +614,7 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
 
     const InstanceLayout instLayout = instance_layout(material.params);
 
-    TopFile t{g};
+    shaders_detail::TopFile t{g};
     t.generated("@module fa_mat\n@block fa_user\n");
     std::string vsUndefs;
     t.generated(shaders_detail::material_prologue(material, vsUndefs));

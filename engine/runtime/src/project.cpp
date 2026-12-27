@@ -1722,13 +1722,40 @@ constexpr const char* kSchemaText =
               "maximum": 1048576,
               "default": 65536,
               "description": "The most instances the top-level acceleration structure holds; the nearest to the camera come first. A value outside 1 to 1048576 is clamped. Default 65536."
+            },
+            "lightRays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4,
+              "default": 1,
+              "description": "Shadow rays each hit of a reflection, refraction, GI or path tracer ray casts towards the point, spot, area and extra directional lights, one light chosen per ray by how much it gives there; the sun has its own ray. More rays, less noise, more cost. Only with surfaces \"full\". A value outside 1 to 4 is clamped. Default 1."
+            },
+            "maxCustomMaterials": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32,
+              "default": 8,
+              "description": "The most custom materials (a material with a surface() shader or graph) that reflections and per-pixel GI run where their rays hit, one compute pass each per frame and per set of textures it is used with, the nearest to the camera first; the others, and all of them with 0, show their constants there. Only with surfaces \"full\". A value outside 0 to 32 is clamped. Default 8."
+            },
+            "localShadows": {
+              "type": "string",
+              "enum": ["traced", "many"],
+              "default": "traced",
+              "description": "Who makes the shadows of point, spot and area lights while shadows are on (docs/RAY_TRACING_MANY_LIGHTS.md). traced = the rays shadow the 3 most important lights of each camera and the rest keep their shadow maps; many = every point, spot and area light of the scene is lit and shadowed by one or two rays per pixel that choose among them (reservoirs), and no shadow map is drawn for the lights the rays do. Read only while shadows is not off; the graphics presets under ultra keep traced. Default traced."
+            },
+            "glassLayers": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16,
+              "default": 4,
+              "description": "How many panes and glass volumes a refracted ray goes into (translucency); past them glass is passed straight and untinted. A value outside 1 to 16 is clamped. Default 4."
             }
           }
         },
 )JSON"
     R"JSON(        "pathTracer": {
           "type": "object",
-          "description": "The path traced reference mode (M79, docs/RAY_TRACING.md, \"The path tracer\"): instead of the raster's lit colour the main camera shows a progressive unidirectional path trace of the same scene (the same materials, the sun and up to 8 point or spot lights sampled directly, the sky as the environment), accumulated over frames while nothing changes; the post stack and the tonemap apply. For comparing the raster against a converged picture, not for play. It needs a device that traces rays (D3D12, Vulkan or Metal) and builds the scene's acceleration structures by itself. Off by default and free when off. The command render.path_tracer reads and changes it at run time; render.pathtrace writes a converged image to a file.",
+          "description": "The path traced reference mode (M79, docs/RAY_TRACING.md, \"The path tracer\"): instead of the raster's lit colour the main camera shows a progressive unidirectional path trace of the same scene (the same materials, the sun, the lights and emissive surfaces around each point sampled directly, the sky as the environment), accumulated over frames while nothing changes; the post stack and the tonemap apply. For comparing the raster against a converged picture, not for play. It needs a device that traces rays (D3D12, Vulkan or Metal) and builds the scene's acceleration structures by itself. Off by default and free when off. The command render.path_tracer reads and changes it at run time; render.pathtrace writes a converged image to a file.",
           "additionalProperties": false,
           "properties": {
             "enabled": {
@@ -1766,7 +1793,7 @@ constexpr const char* kSchemaText =
             "lights": {
               "type": "boolean",
               "default": true,
-              "description": "Direct light from the point and spot lights (the 8 strongest of the frame; an area light counts as a point). The sun is always sampled. Default true."
+              "description": "Direct light from point, spot and area lights and emissive surfaces (with surfaces flat: the 8 strongest point and spot lights, an area light as a point). The sun is always sampled. Default true."
             },
             "seed": {
               "type": "integer",
@@ -3169,6 +3196,12 @@ constexpr const char* kSchemaText =
           "enum": ["error", "warn", "off"],
           "default": "error",
           "description": "What an export does with the licences of the assets (the check of assets.check_licenses, the game counted as sold). \"error\" (the default) stops the export, listing the assets, when an asset's licence does not allow a game that is sold (a non-commercial one such as CC-BY-NC-4.0); \"warn\" reports those in the export's warnings and goes on; \"off\" does not check at all. In every mode but \"off\", an asset with no provenance record or no licence, a licence text that is not an SPDX id, a credit the licence asks for that has no author or attribution, and share-alike or no-derivatives licences are warnings, never errors, so a game made before licences were recorded still exports. See docs/EXPORTING.md, \"Asset source and licence check\"."
+        },
+        "rayTracingShaders": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "Whether an export ships each custom material's surface() as the compute shader that runs it where a reflection or per-pixel GI ray hits (<material>.json.<slang>.rt.shader, for Metal and Vulkan players). \"auto\" (the default) ships them when render.rayTracing.enabled is true, or when something that ships can turn ray tracing on: a .js or .json file that names ray_tracing (a settings menu, a scene, a UI screen) or a native plugin. \"on\" always ships them; \"off\" never does, and a game that traces rays then shows those materials' constants at hits. The export's report gives their number and size (`rayShaders`). See docs/SHADERS.md, \"surface() at a ray hit\"."
         },
         "scriptDebugInfo": {
           "type": "boolean",

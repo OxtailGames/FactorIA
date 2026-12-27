@@ -71,6 +71,9 @@ bool fa_light_reaches(int li) {
 }
 // Whether light li is baked (Light.mode Baked): a lightmapped fragment skips it, its direct light is in the lightmap.
 bool fa_light_baked(int li) { return fa_light_texel(fa_light_base(li) + 3).w > 0.5; }
+// The light loop does the light also where the image of the many lights replaces it (LightData::looped): baked, a light
+// function, or off light channel 0.
+bool fa_light_looped(int li) { return fa_light_texel(fa_light_base(li) + 3).w > 0.1; }
 
 // The light atlas (light_atlas.h; view 25): the LTC tables, the cookies and the IES profiles in one RGBA16F image. `texel` is a
 // position in texels (the centre of the first texel is (0.5, 0.5)); the lookup is bilinear and never reads a mip.

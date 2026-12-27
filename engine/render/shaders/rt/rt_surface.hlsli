@@ -90,6 +90,13 @@ struct RtSurfaceFull {
     float3 emissive;
     float occlusion;
     float lod;  // the mip level of a texture of 1 x 1 texel: add half the log2 of a texture's texel count
+#ifdef FA_RT_SCENE_LIGHT
+    float area;  // of the hit triangle, in the world
+#endif
+#ifdef FA_RT_CUSTOM
+    float3 vertexNormal;  // before the normal map, on the side the ray came from
+    float tangentSign;    // of the bitangent
+#endif
     bool unlit;
     bool front;  // the ray came from the triangle's front face
     bool full;   // false: no geometry, the values are the instance record's and the normal faces the ray
@@ -187,6 +194,10 @@ RtSurfaceFull load_surface(RtHit hit, RtRayCone cone) {
     o.lod = -32.0;
     o.unlit = (r.flags & kRtFlagUnlit) != 0;
     o.front = true;
+#ifdef FA_RT_CUSTOM
+    o.vertexNormal = o.normal;
+    o.tangentSign = 1.0;
+#endif
     if (s.vertexOffset == 0 || hit.prim >= s.triangleCount) return o;
     const uint first = s.indexOffset + hit.prim * 3;
     const uint i0 = g_geometry[first];
@@ -212,6 +223,9 @@ RtSurfaceFull load_surface(RtHit hit, RtRayCone cone) {
     const float3 across = cross(p1 - p0, p2 - p0) * mirror;  // towards the front face, twice the triangle's area long
     const float3 face = rt_unit_or(across, -hit.dir);
     o.front = dot(face, hit.dir) <= 0.0;
+#ifdef FA_RT_SCENE_LIGHT
+    o.area = 0.5 * length(across);
+#endif
     o.geomNormal = o.front ? face : -face;
 
     // A deformed part (skinned, morphed) has its normal and tangent behind each deformed position (rt_skin.glsl). One whose
@@ -282,6 +296,10 @@ RtSurfaceFull load_surface(RtHit hit, RtRayCone cone) {
                                     (s.texInfo >> kRtTexEmissiveFixShift) & 3);
         o.emissive = r.emissive.rgb + s.modelEmissive.rgb * (c - 1.0);
     }
+#ifdef FA_RT_CUSTOM
+    o.vertexNormal = o.front ? n : -n;
+    o.tangentSign = tangentWords.w * mirror < 0.0 ? -1.0 : 1.0;
+#endif
     if (s.normalTex != 0 && !faceOnly) {
         float3 m = rt_tex_fix(rt_sample(s.normalTex, s.texInfo, o.uv, o.lod).xyz,
                               (s.texInfo >> kRtTexNormalFixShift) & 3) * 2.0 - 1.0;
@@ -338,6 +356,17 @@ bool rt_alpha_passes(uint record, uint prim, float2 bary, float3 dir, float t, R
 }
 
 #ifdef FA_RT_SURFACES
+// A `_custom` kernel takes a clip card whose alpha only its surface() knows (no base colour texture) as solid: the
+// material's pass says whether the ray goes on. Shadow rays (the first hit ends their search) pass it as ever.
+#ifdef FA_RT_CUSTOM
+static const uint kRtFlagCustomPass = 1u << 11;
+#define RT_ALPHA_SOLID(q)                                                              \
+    ((q.RayFlags() & RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) == 0 &&                 \
+     (g_records[NonUniformResourceIndex(q.CandidateInstanceID())].flags & kRtFlagCustomPass) != 0u && \
+     g_surfaces[NonUniformResourceIndex(q.CandidateInstanceID())].alphaCutoff > 1.5)
+#else
+#define RT_ALPHA_SOLID(q) false
+#endif
 // The candidate loop of a query `q`: a candidate that passes the alpha test is committed. A macro, since not every compiler
 // takes a RayQuery as a function's argument.
 #define RT_ALPHA_PROCEED(q, rayDir, cone)                                                                             \
@@ -346,7 +375,7 @@ bool rt_alpha_passes(uint record, uint prim, float2 bary, float3 dir, float t, R
         while (q.Proceed()) {                                                                                         \
             if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;                                         \
             ++rtCandidates;                                                                                           \
-            if (rtCandidates > kRtMaxCandidates ||                                                                    \
+            if (rtCandidates > kRtMaxCandidates || RT_ALPHA_SOLID(q) ||                                              \
                 rt_alpha_passes(q.CandidateInstanceID(), q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), \
                                 rayDir, q.CandidateTriangleRayT(), cone))                                             \
                 q.CommitNonOpaqueTriangleHit();                                                                       \

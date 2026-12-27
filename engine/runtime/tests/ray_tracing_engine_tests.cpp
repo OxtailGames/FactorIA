@@ -105,6 +105,7 @@ TEST_CASE("render.ray_tracing: reads, sets and refuses without changing anything
     CHECK(r.result["gi"] == "off");
     CHECK(r.result["raysPerPixel"] == 1);
     CHECK(r.result["maxInstances"] == 65536);
+    CHECK(r.result["lightRays"] == 1);
     // Whether this machine's GPU can trace rays (a Mac with Metal ray tracing says true, a runner without says false and why):
     // `active` is false while no effect is on, whatever the device.
     REQUIRE(r.result["supported"].is_boolean());
@@ -138,6 +139,11 @@ TEST_CASE("render.ray_tracing: reads, sets and refuses without changing anything
     CHECK(r.result["changed"] == true);  // maxInstances moved (clamped to 1048576)
     CHECK(r.result["maxInstances"] == 1048576);
     CHECK(r.result["raysPerPixel"] == 4);
+    CHECK(r.result["glassLayers"] == 4);
+    r = c.call("render.ray_tracing", Json::parse(R"({"shadows":"hard","glassLayers":99})"));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["glassLayers"] == 16);
+    CHECK(e.ray_tracing().glassLayers == 16);
     r = c.call("render.ray_tracing", Json::parse(R"({"shadows":"hard"})"));
     REQUIRE(r.ok);
     CHECK(r.result["changed"] == false);

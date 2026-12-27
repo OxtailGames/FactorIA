@@ -304,7 +304,8 @@ void pack_light_texture(const std::vector<LightData>& lights, int directional, c
             for (int k = 0; k < 4; ++k)
                 for (int c = 0; c < 4; ++c) p[16 + k * 4 + c] = l.ext[k][c];
         }
-        p[15] = l.baked ? 1.0f : 0.0f;  // texel +3, w: the flags (1 = Light.mode Baked), see light_data.glsl
+        // Texel +3, w: 1 = Light.mode Baked, 0.25 = only the light loop can do it (LightData::looped); light_data.glsl.
+        p[15] = l.baked ? 1.0f : l.looped ? 0.25f : 0.0f;
     }
     if (shadowTexels > 0) {
         if (shadows && !shadows->empty()) {

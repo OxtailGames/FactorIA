@@ -192,6 +192,7 @@ Buffer VulkanDevice::make_buffer(const BufferDesc& desc) {
             usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
         if (u.indexBuffer || u.stagingIndexBuffer) usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
         if (u.storageBuffer) usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        if (u.indirect) usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
         // Ray tracing: what a build reads, where a structure lives, its scratch; each is named by its device address
         // (make_raw_buffer then takes memory with VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT).
         if (u.accelBuildInput) usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;

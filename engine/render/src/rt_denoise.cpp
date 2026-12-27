@@ -82,6 +82,7 @@ std::uint64_t config_key(DenoiseKind kind, const DenoiseSettings& s, bool halfRe
     h = mix_hash(h, float_bits(s.maxHistory));
     h = mix_hash(h, float_bits(s.fireflyClamp));
     h = mix_hash(h, float_bits(s.depthTolerance));
+    h = mix_hash(h, float_bits(s.antiLag));
     return h;
 }
 
@@ -128,6 +129,7 @@ DenoiseSettings sanitize_denoise_settings(const DenoiseSettings& in) {
     s.normalPower = clamped(in.normalPower, 1.0f, 256.0f, d.normalPower);
     s.lumaSigma = clamped(in.lumaSigma, 0.5f, 16.0f, d.lumaSigma);
     s.roughness = clamped(in.roughness, 0.0f, 1.0f, d.roughness);
+    s.antiLag = clamped(in.antiLag, 0.0f, 16.0f, d.antiLag);
     return s;
 }
 
@@ -838,7 +840,7 @@ DenoiseOutput RtDenoiser::add_passes(FrameGraph& graph, TransientTargets& target
         set4(u.pb, cam.proj[4], cam.proj[5], cam.proj[6], cam.proj[7]);
         for (int i = 0; i < 16; ++i) u.m[i] = cam.prevFromView.m[i];
         world_columns(cam.view, u.wx, u.wy, u.wz);
-        set4(u.sv, st.depthTolerance, kMinNormalDot, 0.0f, 0.0f);
+        set4(u.sv, st.depthTolerance, kMinNormalDot, st.antiLag, 0.0f);
         set4(u.rr, plan.roughMin, plan.roughMax, useRough ? 1.0f : 0.0f, 0.0f);
         set4(u.hf, half ? 1.0f : 0.0f, fw, fh, 0.0f);
         std::vector<ResourceId> reads{chainGuideRes};

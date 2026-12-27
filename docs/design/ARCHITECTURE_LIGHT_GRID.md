@@ -37,12 +37,14 @@ point gets the same lights.
 
 ## A cell's list and the random choice
 
-A cell holds an entry for EVERY light that reaches it, sorted by what the light can contribute there (its luminance times
-the falloff, measured from the cell; an emitter by power over distance squared), ties by entity id. The first 32 are the
-cell's short list (`count`); the rest are counted as dropped (`lightGridDropped`) and are still chosen by `pick`
-(`total`). Each entry carries the cumulative probability inside its cell, and no light weighs less than 1/64 of the
-heaviest, so every light that can reach the point has a probability above zero: an estimator that divides by it stays
-unbiased when a cell is full.
+A cell holds an entry for EVERY light that reaches it: the lamps first, then the emitters, each sorted by what the light
+can contribute there (its luminance times the falloff, measured from the cell; an emitter by power over distance squared),
+ties by entity id. The first 32 are the cell's short list (`count`); the rest are counted as dropped (`lightGridDropped`)
+and are still chosen by `pick` (`total`). Each entry carries the cumulative probability inside its cell. No lamp weighs
+less than 1/64 of the heaviest lamp and no emitter less than 1/64 of the heaviest light, so every light that can reach the
+point has a probability above zero: an estimator that divides by it stays unbiased when a cell is full. Since the lamps
+come first, the shaders can also choose among them alone (`rt_light_grid_pick_found` with `lamps`): the hits that sample
+no emitter spend no ray on one.
 
 `pick(point, u)` takes one `u` in [0, 1): it chooses a cell (one per level, plus the global list) by the cells' weights,
 then binary-searches the cell's entries with what is left of `u`. The pdf it returns is the product of the two. Directional
@@ -50,23 +52,32 @@ lights are not in it: a caller treats them one by one.
 
 ## Emissive meshes
 
-A mesh part that glows is a light of type `Emitter`: at most 64 triangles, picked at even steps of
-cumulative area (each stands for the area of its steps), placed with the instance's transform. Its radiance is what the lit
+A mesh part that glows is a light of type `Emitter`: at most 1024 triangles (`kLightGridTrianglesPerEmitter`, every
+primitive mesh fits), placed with the instance's transform. A part with more is picked at even steps of cumulative area
+and is not `whole` (`EmitterGeometry::whole`): the renderer leaves it out of the grid. The path tracer weighs a point it
+samples on an emitter against the same point found by a bounce, so it needs the chance of EVERY point of the surface;
+what the grid does not hold whole is lit by bouncing alone. Its radiance is what the lit
 shader emits, `MeshRenderer.emissive` plus the glTF `emissiveFactor`, times `emissiveStrength`, the factor times the
 AVERAGE of the emissive texture (its smallest mip; a picture without mips, or a KTX2 file of one level, is averaged when
 it is loaded). It reaches as far as `sqrt(luminance * area * 256 / pi)` past its own
 size. The triangles of a part are picked only while ray tracing is on: a model file's when it is loaded, those of a mesh
-made at run time (`mesh.create`, a voxel chunk) the first time it glows after each change.
+made at run time (`mesh.create`, a voxel chunk) the first time it glows with the path tracer drawing after each change.
+Only the path tracer samples emitters, so only while it draws are the glows gathered, placed and uploaded.
+
+A hit on an instance counts as a hit on a light only when every glow the instance made is in the grid
+(`GridGlow::made`): where the caps keep some colours of a voxel chunk and leave others, the bounces alone light it.
 
 A chunk of a voxel volume is told triangle by triangle instead: its emission texture is the whole palette, so what glows
 is what the palette entries its triangles read give off (the colour times the material's `emissive`; a smooth triangle
 takes the mean of its three corners). Its triangles are grouped by that colour, each group a light of its own (at most 8
-per part: past it the dimmest become one, of their mean by area), and a chunk with no glowing entry adds nothing.
+per part: past it the dimmest become one, of their mean by area), and a chunk with no glowing entry adds nothing. A chunk
+drawn by a `MeshRenderer` whose own `emissive` is not black is left out: the triangles no entry lights give off that
+colour and are in no group.
 
 What the grid does not see, so it lights nothing through it:
 
 - meshes outside the ray tracing scene (water, terrain, shells, crowds, geometry caches, impostors, materials that draw
-  from buffers) and parts a skeleton deforms; morph targets are taken in their base shape;
+  from buffers), parts a skeleton or morph targets deform, and parts of more than 1024 triangles;
 - what a custom material's shader emits on its own;
 - a texture an export packed into an atlas, and a float (HDR or EXR) image, count as white. So does a KTX2 file of one
   level too large for `importLimits` to be read back a second time.
@@ -93,7 +104,7 @@ Grid build alone on an Apple M5, `clang -O2`, lights in a city-like layout, all 
 | 10,000 | 2.8 ms | 0.5 ms | 2.5 MB |
 
 The whole gathering of a frame on the main thread (the grid build included) with 1,000 lights and 500 emissive parts, the
-renderer's grid files at `-O2`:
+renderer's grid files at `-O2` (measured when a part kept 64 triangles and the grid 16,384 in all):
 
 | Emissive parts | All of them moved | Unchanged, or only the camera turned | Buffers |
 |---|---|---|---|
@@ -103,7 +114,8 @@ renderer's grid files at `-O2`:
 ## Limits
 
 16,384 point, spot, area and emissive lights (past that the ones nearest to the camera stay), 1,024 emissive parts (each
-colour of a voxel chunk is one) and 16,384 of their triangles (the nearest stay), and 64 directional lights (those with the
+colour of a voxel chunk is one) and 65,536 of their triangles (the nearest stay; a voxel chunk goes in with all of its
+colours or with none), and 64 directional lights (those with the
 lowest entity ids stay: they have no distance). A light with a NaN or infinite value, a range of 0 or less, or a position
 past 1e7 units is refused.
 `game.render_stats` counts what was left out (`lightGridOverCap`, `lightGridRefused`).

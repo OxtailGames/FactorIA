@@ -30,6 +30,21 @@ std::uint64_t path_trace_camera_hash(const RtEffectParams& p) {
     return f.h;
 }
 
+std::uint64_t path_trace_scene_light_hash(std::uint64_t hash, const RtSceneLightParams& lit, std::uint64_t gridFills,
+                                          std::uint64_t skyKey) {
+    Fnv f;
+    f.h = hash;
+    f.value(gridFills);
+    f.value(skyKey);
+    f.value(lit.cfg[0]);
+    f.value(lit.cfg[1]);
+    f.value(lit.sky);
+    f.value(lit.fog);
+    f.value(lit.fogHeight);
+    f.value(lit.fogLinear);
+    return f.h;
+}
+
 std::uint64_t path_trace_settings_hash(const PathTracerSettings& s, const RtHitParams& hit,
                                        const RtLightParams& lights) {
     Fnv f;

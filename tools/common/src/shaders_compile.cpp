@@ -1,5 +1,6 @@
 // Running sokol-shdc for a material: the cache, the error mapping back to the author's snippet (with hints for the frequent
 // mistakes), and the twin documents (docs/design/CUSTOM_SHADERS.md, "How it is compiled" and "Errors that teach").
+#include "fa/render/rt_custom.h"
 #include "fa/core/engine_version.h"
 #include <algorithm>
 #include <cctype>
@@ -141,6 +142,7 @@ struct MapContext {
     const std::string& snippet;   // normalized
     const std::string& stripped;  // comment-blanked snippet
     const std::string& projectDir;
+    bool rtSurface = false;  // the compute shader of surface() at a ray hit
 };
 
 bool word_at(const std::string& s, std::size_t pos, const std::string& word) {
@@ -682,7 +684,14 @@ std::string hint_for(const std::string& message, const std::string& token, const
                        ctx.material.path + " (e.g. \"" + t.name + "Map\"), or do not use `" + t.name +
                        "` in vertex() or in helpers.";
     if (message.find("no such field in structure") != std::string::npos) return field_hint(token, source, ctx);
-    if (message.find("undeclared identifier") != std::string::npos) return undeclared_hint(token, ctx, line, false);
+    if (message.find("undeclared identifier") != std::string::npos) {
+        if (ctx.rtSurface && token.rfind("gl_", 0) == 0)
+            return "`" + token +
+                   "` does not exist at a ray hit, where surface() runs in a compute shader: the material keeps its "
+                   "constants in reflections and per-pixel GI. Use what SurfaceInput gives (docs/SHADERS.md, "
+                   "\"surface() at a ray hit\").";
+        return undeclared_hint(token, ctx, line, false);
+    }
     if (message.find("no matching overloaded function found") != std::string::npos && token.rfind("texture", 0) == 0) {
         // texture(waves, uv) on a separate texture.
         for (const MaterialTexture& t : ctx.material.textures) {
@@ -1192,7 +1201,8 @@ namespace {
 
 // The twins of the requested slangs from sokol-shdc's reflection YAML and the source files it points to.
 Result<std::map<std::string, Json>> build_twins(const stdfs::path& work, const std::string& yamlText,
-                                                const MaterialDef& material, const std::vector<std::string>& slangs) {
+                                                const MaterialDef& material, const std::vector<std::string>& slangs,
+                                                bool rtSurface) {
     auto yaml = parse_shdc_yaml(yamlText);
     if (!yaml.ok()) return yaml.error();
     if (!yaml->is_object() || !yaml->contains("shaders") || !(*yaml)["shaders"].is_array())
@@ -1225,6 +1235,11 @@ Result<std::map<std::string, Json>> build_twins(const stdfs::path& work, const s
         // A twin without "kind" is a mesh twin: mesh twins stay as they were before M72, so no committed or exported one is
         // made stale by the kinds.
         if (material.kind != "mesh") twin["kind"] = material.kind;
+        if (rtSurface) {
+            twin["kind"] = "rtSurface";
+            twin["rtSurface"] = render::kRtCustomTwinVersion;
+            twin["workgroupSize"] = Json::array({render::kRtCustomGroupSize, 1, 1});
+        }
         if (spirv) twin["binary"] = "base64";  // "vs"/"fs"/"cs" are base64 SPIR-V, not source text
         if (instLayout.vec4Count > 0) {
             twin["instanced"] = instancedSlots;
@@ -1250,7 +1265,8 @@ Result<std::map<std::string, Json>> build_twins(const stdfs::path& work, const s
             Json reflection = prog;
             reflection.erase("name");
             if (spirv) normalize_spirv_numbers(reflection);
-            if (material.kind == "compute") {  // one compute function ("cs") instead of a vertex and a fragment one
+            if (rtSurface ||
+                material.kind == "compute") {  // one compute function ("cs") instead of a vertex and a fragment one
                 const Json cf = prog.value("compute_func", Json::object());
                 reflection["compute_func"] = func_reflection(cf);
                 const std::string csText = spirv ? read_spirv_base64(work, cf.value("path", std::string()))
@@ -1387,9 +1403,19 @@ Result<ShaderCompileResult> compile_material(const std::string& projectDir, cons
                           "Check the \"shader\" path of the material.");
     const std::string snippet = normalize_snippet(*raw);
     const std::string stripped = blank_comments(snippet);
-    res.generated = generate_material_shader(res.material, snippet);
-    res.errors = res.material.full ? precheck_full(res.material, snippet, stripped)
-                                   : precheck_snippet(res.material, res.generated, snippet, stripped);
+    if (options.rtSurface) {
+        res.generated = generate_rt_surface_shader(res.material, snippet);
+        if (!res.generated.hasSurface) {  // nothing to run at a hit: the constants are all there is
+            for (const std::string& slang : res.dialects)
+                res.twins[slang] = Json::object({{"format", kShaderTwinFormat}, {"slang", slang}, {"rtSurface", 0}});
+            res.ok = true;
+            return res;
+        }
+    } else {
+        res.generated = generate_material_shader(res.material, snippet);
+        res.errors = res.material.full ? precheck_full(res.material, snippet, stripped)
+                                       : precheck_snippet(res.material, res.generated, snippet, stripped);
+    }
     if (!res.errors.empty()) return res;
     if (shader_template_hash(res.generated.kind).empty())
         return make_error("this factoria build has no " + res.generated.kind +
@@ -1450,7 +1476,7 @@ Result<ShaderCompileResult> compile_material(const std::string& projectDir, cons
                           "Run it by hand on the generated top file to see where it hangs.");
 
     if (ran->exitCode != 0) {
-        MapContext ctx{res.material, res.generated, snippet, stripped, projectDir};
+        MapContext ctx{res.material, res.generated, snippet, stripped, projectDir, options.rtSurface};
         res.errors = map_diagnostics(parse_diagnostics(ran->stderrText + "\n" + ran->stdoutText), ctx);
         if (res.errors.empty()) {
             ShaderIssue i;
@@ -1474,7 +1500,7 @@ Result<ShaderCompileResult> compile_material(const std::string& projectDir, cons
         return make_error(
             "sokol-shdc succeeded but wrote no reflection file",
             "The pinned sokol-shdc writes it with --format bare_yaml; reinstall it with `factoria setup shaders`.");
-    auto twins = build_twins(work.path, yamlText, res.material, missing);
+    auto twins = build_twins(work.path, yamlText, res.material, missing, options.rtSurface);
     if (!twins.ok()) return twins.error();
     if (!res.errors.empty()) return res;
     for (auto& [slang, twin] : *twins) {

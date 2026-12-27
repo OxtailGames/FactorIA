@@ -284,7 +284,8 @@ layout(binding=1) uniform rtd_temporal_params {
     vec4 wx;    // the rotation of the view matrix, as in rtd_guide_params
     vec4 wy;
     vec4 wz;
-    vec4 sv;    // x = the depth share the spatial variance estimate takes as one plane, y = the least cosine of the normals there
+    vec4 sv;    // x = the depth share the spatial variance estimate takes as one plane, y = the least cosine of the normals there, z = the anti-lag
+                // (0 = off): how many times the noise the samples around may differ from their history before it is shortened
     vec4 rr;    // x, y = the roughness window of a reflection kind: a pixel outside it is not denoised, z = 1 when the roughness is bound
     vec4 hf;    // x = 1 for a half size chain (tex_g is the half guide, tex_c the full guide, the velocity has the full size), yz = the size of the full images in pixels
 };
@@ -468,6 +469,38 @@ void main() {
 
     // The accumulation: a running mean over the history length, which stops growing at the longest history (an exponential mean from there).
     float len = hv ? min(hlen / wsum + 1.0, s.z) : 1.0;
+    // Anti-lag: a light that was switched off or a shadow that moved leaves a history that no sample of this frame agrees with. The mean of
+    // this frame's samples of the surface around is held against the mean of their histories (nine pixels, three apart); a difference of more
+    // than sv.z times the noise of those histories shortens this pixel's history, to two frames at twice that.
+    if (sv.z > 0.0 && hv && len > 2.0) {
+        float cur1 = 0.0;
+        float old1 = 0.0;
+        float oldVar = 0.0;
+        float sw = 0.0;
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                vec2 q = ip + vec2(float(x), float(y)) * 3.0;
+                if (q.x < 0.0 || q.y < 0.0 || q.x >= a.y || q.y >= a.z) continue;
+                vec2 was = floor(((q + 0.5) / a.yz + mv) * a.yz);
+                if (was.x < 0.0 || was.y < 0.0 || was.x >= a.y || was.y >= a.z) continue;
+                vec2 tq = rtd_uv(q);
+                vec4 pq = textureLod(sampler2D(tex_g, smp_pt), tq, 0.0);
+                if (!(pq.r > 0.0) || abs(pq.r - d) > sv.x * d + 3.0 * slope * max(abs(float(x)), abs(float(y)))) continue;
+                if (dot(pq.gba, nw) < sv.y) continue;
+                vec4 hm = textureLod(sampler2D(tex_hm, smp_pt), rtd_uv(was), 0.0);
+                if (!(hm.b > 0.0)) continue;
+                cur1 += min(rtd_luma(rtd_read(textureLod(sampler2D(tex_n, smp_pt), tq, 0.0)), s.x), RTD_LUMA_MOM);
+                old1 += hm.r;
+                oldVar += max(hm.g - hm.r * hm.r, 0.0);
+                sw += 1.0;
+            }
+        }
+        if (sw > 3.0) {
+            float noise = sqrt(2.0 * oldVar / (sw * sw)) + 0.02 * old1 / sw + 0.001;  // neighbours' samples are not independent
+            float change = clamp((abs(cur1 - old1) / sw / noise - sv.z) / sv.z, 0.0, 1.0);
+            len = mix(len, 2.0, change);
+        }
+    }
     float alpha = 1.0 / len;
     float l = min(rtd_luma(cur, s.x), RTD_LUMA_MOM);
     float m1 = hv ? mix(hmom.x / wsum, l, alpha) : l;

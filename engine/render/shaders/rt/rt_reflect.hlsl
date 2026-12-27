@@ -90,7 +90,24 @@ float3 oct_decode(float2 e) {
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
+#ifdef FA_RT_CUSTOM
+    // One band of rows at a time (rt_custom.hlsli, "The phases"). The resolve takes its pixel from the list of hits.
+    if (g_customBand.phase == 2u) {
+        if (id.x == 0u && id.y == 0u) rt_custom_reset(g_customBand.capacity);
+        return;
+    }
+    const bool resolve = g_customBand.phase == 1u;
+    uint2 cell = id.xy;
+    if (resolve && !rt_custom_listed(g_customBand.capacity, (uint)g_params.image.x, cell)) return;
+    id.xy = cell;
+    const uint slotAt = id.y * (uint)g_params.image.x + id.x;  // the record and the pass's id of this pixel
+    const uint recordAt = g_customBand.capacity + slotAt * kRtCustomRecordWords;
+    id.y += g_customBand.rowStart;
+#endif
     if (id.x >= (uint)g_params.image.x || id.y >= (uint)g_params.image.y) return;
+#ifdef FA_RT_CUSTOM
+    if (!resolve) g_customHits[slotAt] = 0u;
+#endif
     const float4 pre = g_prepass.Load(int3(id.xy, 0));
     const float4 mat = g_material.Load(int3(id.xy, 0));
     const float limit = max(g_params.user1.x, g_params.user0.z);
@@ -128,7 +145,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 sum = float3(0.0, 0.0, 0.0);
     float distSum = 0.0;
     uint hits = 0;
-    for (uint i = 0; i < count; ++i) {
+    uint loops = count;
+#ifdef FA_RT_CUSTOM
+    // Phase 0 keeps one of the rays that met a custom material, each with the same chance; phase 1 lights that one.
+    RtCustomHit kept = (RtCustomHit)0;
+    uint keptCount = 0;
+    uint pick = pcg(state ^ 0x9e3779b9u);  // its own sequence: the rays stay those of a kernel without custom materials
+    RtCustomPixel px = (RtCustomPixel)0;
+    if (resolve) loops = 1u;
+#endif
+    for (uint i = 0; i < loops; ++i) {
         float3 dir = r;
         if (glossy) {
             state = pcg(state);
@@ -139,13 +165,71 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 w = normalize(tx * l.x + ty * l.y + n * l.z);
             if (l.z > 1.0e-3) dir = w;  // a sample under the surface is the mirror direction instead
         }
-        RtSurface s;
-        if (rt_trace_surface(origin, dir, 0.0, g_params.user0.w, cone, s)) {
-            sum += rt_shade_hit(s, -dir, cone) * tint;
+        RtSurface s = (RtSurface)0;
+        bool found = true;
+        bool traced = true;
+        float3 from = origin;
+        float travelled = 0.0;
+        RtRayCone rayCone = cone;
+#ifdef FA_RT_CUSTOM
+        if (resolve) {
+            bool discarded;
+            s = rt_custom_load(recordAt, dir, discarded, px);
+            traced = discarded;  // surface() let the ray through: it goes on from there, and what it meets is lit as it is
+            if (discarded) {
+                travelled = s.t;
+                from = s.position + dir * offset;
+                rayCone = rt_cone_at(cone, travelled, 0.0);
+            }
+        }
+#endif
+        if (traced) {
+            found = rt_trace_surface(from, dir, 0.0, g_params.user0.w, rayCone, s);
+            if (found) s.t += travelled;
+        }
+#ifdef FA_RT_CUSTOM
+        if (!resolve && found && rt_custom_slot(s.record) != 0u) {
+            ++keptCount;
+            pick = pcg(pick);
+            if (unit(pick) * float(keptCount) < 1.0) {
+                kept.dir = dir;
+                kept.t = s.t;
+                kept.bary = s.bary;
+                kept.record = s.record;
+                kept.prim = s.prim;
+                kept.front = s.front;
+            }
+            continue;
+        }
+#endif
+        if (found) {
+            float3 seen = rt_shade_hit(s, -dir, rayCone);
+#ifdef FA_RT_SCENE_LIGHT
+            // The fog between the mirror and what it shows; the camera's part is on the mirror's own colour.
+            const float d0 = rt_scene_fog_distance(pos);
+            seen = rt_scene_fogged(seen, pos, s.position, d0, d0 + s.t);
+#endif
+            sum += seen * tint;
             distSum += s.t;
             ++hits;
         }
     }
+#ifdef FA_RT_CUSTOM
+    if (resolve) {  // the recorded ray stands for `px.k` of them
+        sum = px.partial + sum * float(px.k);
+        distSum = px.partialDist + distSum * float(px.k);
+        hits = px.hits + hits * px.k;
+    } else if (keptCount > 0) {
+        px.partial = sum;
+        px.partialDist = distSum;
+        px.hits = hits;
+        px.k = keptCount;
+        rt_custom_store(recordAt, origin, cone, kept, rt_custom_row(kept.record), px);
+        g_customHits[slotAt] = rt_custom_slot(kept.record);
+        rt_custom_append(g_customBand.capacity, slotAt, g_customHits[slotAt]);
+        return;
+    }
+#endif
     if (hits > 0) {
         g_out[id.xy] = float4(sum / float(hits), max(distSum / float(hits), 0.0001));
     } else {

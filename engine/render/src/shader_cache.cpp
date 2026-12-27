@@ -318,6 +318,14 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
             fragment = std::move(lights);
             changed = true;
         }
+        // The light the ray traced effect solved, spread to the full-size pixels: twenty-five texels of two images, which
+        // the cut-out programs of the mesh have no room for inline.
+        std::string many;
+        if (metal_out_of_line(changed ? std::string_view(fragment) : std::string_view(desc.fragmentFunc.source),
+                              "fa_rt_many", many)) {
+            fragment = std::move(many);
+            changed = true;
+        }
         if (changed) copy.fragmentFunc.source = fragment.c_str();
         shader = make(changed ? &copy : nullptr);  // the backend compiles the text during this call
     } else {

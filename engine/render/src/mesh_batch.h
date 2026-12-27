@@ -168,6 +168,9 @@ struct MeshItem {
     std::uint32_t prevIdx = 0;
     // Virtual shadow maps (renderer_vsm.cpp): its box on the light's plane in the job's list, -1 = it casts nothing there.
     int vsmBox = -1;
+    // M125: the mesh's parts (bit p: part p) whose shadow the rays make this frame with the colour of what they let through
+    // (RtScene::mark_glass): the shadow pass leaves them out of the maps of the lights whose colour is traced.
+    std::uint64_t rtGlass = 0;
 };
 
 // Whether the triangles of `item` wind the other way round on a camera with this view: one of the two mirrors, not both. The card of
@@ -220,6 +223,12 @@ inline float weather_response_of(const MeshRenderer& mr) {
 // The light channels of a mesh (MeshRenderer.lightChannels) and of a light (Light.lightChannels): 8 bits, -1 = every channel.
 // Part of every batch key of the views: a draw has one mask (fill_fs).
 inline int light_channels_of(const MeshRenderer& mr) { return int(mr.lightChannels & 255); }
+
+// Whether the lit pass's light loop does this light where the many lights' reservoirs do the others (M125.3b): they know
+// neither the lightmaps, nor the picture of a light function, nor a light that channel 0 does not have.
+inline bool light_in_loop(const Light& l) {
+    return l.mode == LightMode::Baked || !l.function.empty() || !(l.lightChannels & 1);
+}
 
 // What the subsurface pass of the shader reads of a mesh (MeshRenderer.subsurface*, M73.5): strength, radius in metres and the three channel
 // spreads, each finite and clamped; all zero when the strength is 0 (the radius and the colour of a mesh that does not scatter are not part
@@ -368,6 +377,9 @@ constexpr int kMaxShadowViews = 64;
 // shadowData[extra ..) (a material with "instanced" params).
 struct ShadowRun {
     std::uint32_t view = 0, first = 0, count = 0, extra = 0;
+    // The last `glass` casters of the run are items with MeshItem::rtGlass; `glassParts` is what all of them have set.
+    std::uint32_t glass = 0;
+    std::uint64_t glassParts = 0;
 };
 
 struct MeshBatch {
@@ -484,6 +496,8 @@ struct LightData {
     } shadow;
     bool baked =
         false;  // Light.mode Baked: its direct light is in the lightmaps, so a lightmapped surface skips it (M73.4a)
+    // The light loop does it even where the reservoirs of the many lights replace the loop's local lights (light_in_loop).
+    bool looped = false;
     // Light.volumetric (M73.5): the strength of this light's shafts in the volumetric fog; 0 = none.
     float volumetric = 0.0f;
     // Light.contactShadowLength (M73.2c) in metres when SceneSettings.contactShadows is on and the frame draws contact shadows; 0 = none.

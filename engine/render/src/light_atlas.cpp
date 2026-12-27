@@ -39,7 +39,14 @@ int pow2_at_least(int v) {
 
 }  // namespace
 
-LightAtlasLayout layout_light_atlas(std::vector<LightAtlasKey> keys) {
+namespace {
+
+// The shelves, filled in the order of `keys`.
+LightAtlasLayout place_tiles(const std::vector<LightAtlasKey>& keys);
+
+}  // namespace
+
+LightAtlasLayout layout_light_atlas(std::vector<LightAtlasKey> keys, const std::vector<LightAtlasKey>& first) {
     std::sort(keys.begin(), keys.end());
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
     // The tallest first (a shelf takes tiles up to its own height), ties by key: a stable order that does not depend on the
@@ -47,6 +54,21 @@ LightAtlasLayout layout_light_atlas(std::vector<LightAtlasKey> keys) {
     std::stable_sort(keys.begin(), keys.end(), [](const LightAtlasKey& a, const LightAtlasKey& b) {
         return tile_size(a.kind).h > tile_size(b.kind).h;
     });
+    LightAtlasLayout out = place_tiles(keys);
+    if (out.dropped == 0 || first.empty()) return out;
+    std::vector<LightAtlasKey> ordered;
+    std::set<LightAtlasKey> taken;
+    const std::set<LightAtlasKey> asked(keys.begin(), keys.end());
+    for (const LightAtlasKey& k : first)
+        if (asked.count(k) && taken.insert(k).second) ordered.push_back(k);
+    for (const LightAtlasKey& k : keys)
+        if (!taken.count(k)) ordered.push_back(k);
+    return place_tiles(ordered);
+}
+
+namespace {
+
+LightAtlasLayout place_tiles(const std::vector<LightAtlasKey>& keys) {
     struct Shelf {
         int y, h, x;
     };
@@ -78,6 +100,8 @@ LightAtlasLayout layout_light_atlas(std::vector<LightAtlasKey> keys) {
     out.height = pow2_at_least(used);
     return out;
 }
+
+}  // namespace
 
 std::uint16_t light_atlas_half(float f) {
     const std::uint32_t b = std::bit_cast<std::uint32_t>(f);
@@ -363,11 +387,35 @@ LightAtlasSource load_light_atlas_source(const LightAtlasKey& key, const ImportL
     return s;
 }
 
-void LightAtlas::request(LightAtlasKind kind, const std::string& path) {
+void LightAtlas::request(LightAtlasKind kind, const std::string& path, bool onScreen) {
     if (path.empty()) return;
     LightAtlasKey k{kind, path};
     if (keys_.insert(k).second) dirty_ = true;
     lastUse_[k] = tick_;
+    if (!onScreen) return;
+    lastScreen_[k] = tick_;
+    // Left out by a layout that did not know it was on screen: laid out again (once: it then has that place).
+    if (leftOut_.count(k) && !laidOnScreen_.count(k)) dirty_ = true;
+}
+
+LightAtlasLayout LightAtlas::lay_out() {
+    dirty_ = false;
+    std::vector<std::pair<std::uint64_t, LightAtlasKey>> screen;
+    for (const auto& [k, tick] : lastScreen_)
+        if (tick_ - tick <= kKeyIdleTicks) screen.emplace_back(tick, k);
+    std::stable_sort(screen.begin(), screen.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<LightAtlasKey> first;
+    laidOnScreen_.clear();
+    for (const auto& [tick, k] : screen) {
+        first.push_back(k);
+        laidOnScreen_.insert(k);
+    }
+    LightAtlasLayout out = layout_light_atlas(std::vector<LightAtlasKey>(keys_.begin(), keys_.end()), first);
+    leftOut_.clear();
+    if (out.dropped > 0)
+        for (const LightAtlasKey& k : keys_)
+            if (!out.find(k)) leftOut_.insert(k);
+    return out;
 }
 
 void LightAtlas::end_requests() {
@@ -377,6 +425,7 @@ void LightAtlas::end_requests() {
     for (auto it = keys_.begin(); it != keys_.end();) {
         if (tick_ - lastUse_[*it] > kKeyIdleTicks) {
             lastUse_.erase(*it);
+            lastScreen_.erase(*it);
             tiles_.erase(*it);
             it = keys_.erase(it);
             forgot = true;
@@ -450,7 +499,7 @@ bool LightAtlas::sync(gpu::Device& device, const Loader& load, const FailureFn& 
                                                                : bake_ies_tile(src.ies);
         }
     }
-    LightAtlasLayout layout = layout_light_atlas(std::vector<LightAtlasKey>(keys_.begin(), keys_.end()));
+    LightAtlasLayout layout = lay_out();
     if (layout.dropped > 0)
         FA_WARN("render",
                 "{} light cookies, IES profiles or light functions do not fit the light atlas ({} rows of {} texels at "

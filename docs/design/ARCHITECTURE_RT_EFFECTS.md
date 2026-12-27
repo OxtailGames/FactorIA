@@ -366,7 +366,8 @@ TMax; w: the differential rays' offset as a fraction of the hit distance).
 **The flat kernel's limits.** A hit has the record's constants only, no texel (a textured mesh is its flat colour). It binds no vertex buffer, so
 the normal is the face's: two more rays parallel to the first, offset by `limits.w` of the distance, give two more points of the plane; when they land on another
 triangle or instance (an edge, a thin mesh) the surface faces the ray. A cutout is never a hit (its triangles are candidates and the kernels commit
-none); a blended mesh is solid. One shadow ray, for the sun only; no fog, decals, probes or second bounce. The Metal twin makes all of a kernel's
+none); a blended mesh is solid. One shadow ray, for the sun only; no fog, decals, probes or second bounce (the `_full` kernels have the
+lights, the sky, the fog and the probes: [ARCHITECTURE_RT_SURFACE.md](ARCHITECTURE_RT_SURFACE.md), "The light at a hit"). The Metal twin makes all of a kernel's
 rays through one function (`rt_closest_hit`, with an `anyHit` flag for the shadow ray): a second `intersection_query` with other parameters in the
 same kernel made Apple's GPU compiler service crash (`XPC_ERROR_CONNECTION_INTERRUPTED` at pipeline creation).
 

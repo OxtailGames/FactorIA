@@ -877,7 +877,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
                                 // the image of the ray traced shadows kernel and the sun's shadow of this draw is read from it (fa_shadow_factor);
                                 // z = 1 when the scene has casters the rays do not see: the sun's shadow is then the darker of the mask and the cascades
                                 // (and the traced lights' shadow the darker of the mask and their map), w = 1 when view 28 holds the ray traced
-                                // visibility of up to three point, spot and area lights (fa_shadow_local_rt; M79-P2a-3)
+                                // visibility of up to three point, spot and area lights (fa_shadow_local_rt; M79-P2a-3); y or w = 2: the image is
+                                // twice as wide and its right half holds what the glass lets through (M125, fa_rt_unpack)
     vec4 fa_ct_vpx;             // row 0 of the view-projection matrix: clip x of a world position
     vec4 fa_ct_vpy;             // row 1: clip y
     vec4 fa_ct_vpw;             // row 3: clip w
@@ -908,7 +909,10 @@ layout(binding=1) uniform fa_mesh_fs_params {
                                 // below runs), z = 1 when the draw belongs to a capture of the grid's own probes (the grid's light is times its bounce),
                                 // w = the LOD cross-fade of the draw (fa_lod_dither): 0 = none, +a = the level fading in, -a = the level fading out
     vec4 fa_gi_px;              // x = 1 when view 26 (fa_lightmap) holds the per-pixel ray traced GI of the camera (M79-P4b-1; fa_indirect_diffuse reads it
-                                // at the pixel the fragment's world position projects to, with the fa_ct_vp* rows and size), 0 = not; yzw = 0
+                                // at the pixel the fragment's world position projects to, with the fa_ct_vp* rows and size), 0 = not. y = 1 +
+                                // the mesh's light channels, 0 = every light of the view reaches it (fa_light_reaches). z = 1 when view 28 holds
+                                // the light of the local lights for this draw (M125.3b, fa_rt_many), 2 when besides no local light is left to the
+                                // light loop (it ends at the directional ones); w = 0
     vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = bits per colour channel of the lit colour (0 = off), y = 1 for the 4x4
                                 // ordered dither, z = 1 when the scene is linear (the quantising is done on the sRGB-encoded colour), w = 1 for the
                                 // linear fog (the scene's own fog from fa_retro_b.x to fa_retro_b.y; the exp2 fog of fa_fog.w is not used then)
@@ -1521,10 +1525,22 @@ float fa_rt_slope = 0.0;
 // ONE call site of fa_shadow_sun, here and in every function below (D3D's compiler inlines each call: a second call site of a big helper
 // costs a full copy and the compile time grows about quadratically with the size, "The shader files of the mesh program" in ARCHITECTURE_RENDERING_LIGHTING.md):
 // the traced visibility is read first, the cascades are asked once afterwards, when they are needed.
+//
+// Glass (M125): the traced rays do not see the casters that let light through; their colour is in the image's right half
+// (rt_shadow_tint.hlsl) and lands in fa_rt_tint, which the caller multiplies into the light. While the image holds it the
+// renderer leaves that glass out of the maps of the traced lights (shadow_pass), so the map of fa_ct_b.z holds only what
+// no ray sees of the rest. What reads no colour is lit as if the glass were not there: a draw with no mask, a texel that
+// does not match, and the programs with the engine's discard (FA_ALPHA_CLIP, and FA_LOD_DITHER while a level of detail
+// cross-fades): Apple's pipeline compiler fails on them with the extra code.
+vec3 fa_rt_tint = vec3(1.0);  // of the light the last fa_shadow_factor / fa_shadow_local_rt answered for
+vec3 fa_rt_unpack(float v) { return vec3(mod(v, 256.0), mod(floor(v / 256.0), 256.0), floor(v / 65536.0)) / 255.0; }
+
 float fa_shadow_factor(vec3 n, vec3 l) {
     bool rt_hit = false;
     float rt_vis = 1.0;
-    if (fa_ct_b.y > 0.5 && fa_pbr.z > 0.5) {
+    fa_rt_tint = vec3(1.0);
+    float mode = fa_ct_b.y;  // 0 no mask, 1 the mask, 2 the mask with the glass's colour beside it
+    if (mode > 0.5 && fa_pbr.z > 0.5) {
         float d = dot(fa_ct_fwd.xyz, fa_world_pos) + fa_ct_fwd.w;
         float slope = fa_rt_slope;
         vec4 pv = vec4(fa_world_pos, 1.0);
@@ -1538,23 +1554,94 @@ float fa_shadow_factor(vec3 n, vec3 l) {
                 if (rt.a > 0.5 && abs(d - rt.r) <= 0.002 * d + 0.01 + slope) {
                     rt_hit = true;
                     rt_vis = rt.g;
+#if !defined(FA_ALPHA_CLIP) && !defined(FA_LOD_DITHER)
+                    if (mode > 1.5) {
+                        float packed = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), px + ivec2(int(fa_ct_a.z), 0), 0).r;
+                        if (packed < 16777214.5) { fa_rt_tint = fa_rt_unpack(packed); }
+                    }
+#endif
                 }
             }
         }
     }
     float sun = 1.0;
-    if (!rt_hit || fa_ct_b.z > 0.5) { sun = fa_shadow_sun(fa_world_pos, n, l); }  // the cascades: no traced answer, or casters the rays do not see
-    if (rt_hit) { return fa_ct_b.z > 0.5 ? min(rt_vis, sun) : rt_vis; }
+    bool both = fa_ct_b.z > 0.5;  // casters the rays do not see: the darker of the two
+    if (!rt_hit || both) { sun = fa_shadow_sun(fa_world_pos, n, l); }  // the cascades: no traced answer, or those casters
+    if (rt_hit) { return both ? min(rt_vis, sun) : rt_vis; }
     return sun;
 }
 
 // One texel of the 3 x 3 block around the fragment's own, for fa_shadow_local_rt: `best` darkened by this texel's visibility of the light (the byte
 // of the integer in b that `div` selects) when the texel shows the fragment's surface. A function called eight times, not a loop: a `for` over
 // the nine texels with a texelFetch in it made the in-box WARP of Windows Server 2022 (D3D12 10.0.20348) lose the device on its first use.
+ivec2 fa_rt_tap_px = ivec2(0);  // the last texel that showed the surface (the glass's colour is read there)
 float fa_rt_local_tap(ivec2 p, ivec2 size, float d, float tol, float div, float best) {
-    vec4 rt = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(p, ivec2(0), size - 1), 0);
-    if (rt.a > 0.5 && abs(d - rt.r) <= tol) { best = min(best, mod(floor(rt.b / div), 256.0) / 255.0); }
+    ivec2 at = clamp(p, ivec2(0), size - 1);
+    vec4 rt = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), at, 0);
+    if (rt.a > 0.5 && abs(d - rt.r) <= tol) {
+        best = min(best, mod(floor(rt.b / div), 256.0) / 255.0);
+        fa_rt_tap_px = at;
+    }
     return best;
+}
+
+// M125.3b (rayTracing.localShadows "many", ARCHITECTURE_RT_MANY_LIGHTS.md): what every point, spot and area light that is not baked
+// (and the emissive meshes) give this fragment, shadows included: the light loop leaves those lights out. View 28 is then three images wide:
+// the sun's (as above), then the glass's colour with the specular light in gba (divided by max(f0, 0.04)), then the diffuse light divided by the
+// diffuse colour. The texel read is the fragment's own when it shows the same surface; where it does not, the one of its eight neighbours whose
+// depth is nearest. Written out tap by tap, as fa_rt_local_tap.
+ivec2 fa_rt_many_px = ivec2(-1);  // the best texel found (x < 0 = none)
+float fa_rt_many_err = 1e20;
+void fa_rt_many_tap(ivec2 p, ivec2 size, float d) {
+    ivec2 at = clamp(p, ivec2(0), size - 1);
+    vec4 rt = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), at, 0);
+    float err = abs(d - rt.r);
+    if (rt.a > 0.5 && err < fa_rt_many_err) {
+        fa_rt_many_err = err;
+        fa_rt_many_px = at;
+    }
+}
+vec3 fa_rt_many(vec3 world, vec3 diffuse_color, vec3 spec_color) {
+    vec4 pv = vec4(world, 1.0);
+    float w = max(dot(fa_ct_vpw, pv), 1e-4);
+    vec2 ndc = vec2(dot(fa_ct_vpx, pv), dot(fa_ct_vpy, pv)) / w;
+    vec2 uv = vec2(ndc.x * 0.5 + 0.5, fa_ct_a.y > 0.5 ? ndc.y * 0.5 + 0.5 : 0.5 - ndc.y * 0.5);
+    ivec2 size = ivec2(fa_ct_a.zw);
+    ivec2 px = clamp(ivec2(uv * fa_ct_a.zw), ivec2(0), size - 1);
+    float d = dot(fa_ct_fwd.xyz, world) + fa_ct_fwd.w;
+    fa_rt_many_px = ivec2(-1);
+    fa_rt_many_err = 1e20;
+    fa_rt_many_tap(px, size, d);
+    if (fa_rt_many_err > 0.01 + 0.004 * d) {
+        fa_rt_many_tap(px + ivec2(-1, 0), size, d);
+        fa_rt_many_tap(px + ivec2(1, 0), size, d);
+        fa_rt_many_tap(px + ivec2(0, -1), size, d);
+        fa_rt_many_tap(px + ivec2(0, 1), size, d);
+        fa_rt_many_tap(px + ivec2(-1, -1), size, d);
+        fa_rt_many_tap(px + ivec2(1, -1), size, d);
+        fa_rt_many_tap(px + ivec2(-1, 1), size, d);
+        fa_rt_many_tap(px + ivec2(1, 1), size, d);
+    }
+    // None of the nine shows a surface (a wire thinner than a pixel against the sky, under MSAA): further out, to three
+    // texels, the nearest in depth that has light.
+    if (fa_rt_many_px.x < 0) {
+        fa_rt_many_tap(px + ivec2(-2, 0), size, d);
+        fa_rt_many_tap(px + ivec2(2, 0), size, d);
+        fa_rt_many_tap(px + ivec2(0, -2), size, d);
+        fa_rt_many_tap(px + ivec2(0, 2), size, d);
+        fa_rt_many_tap(px + ivec2(-2, -2), size, d);
+        fa_rt_many_tap(px + ivec2(2, -2), size, d);
+        fa_rt_many_tap(px + ivec2(-2, 2), size, d);
+        fa_rt_many_tap(px + ivec2(2, 2), size, d);
+        fa_rt_many_tap(px + ivec2(-3, 0), size, d);
+        fa_rt_many_tap(px + ivec2(3, 0), size, d);
+        fa_rt_many_tap(px + ivec2(0, -3), size, d);
+        fa_rt_many_tap(px + ivec2(0, 3), size, d);
+    }
+    if (fa_rt_many_px.x < 0) { return vec3(0.0); }
+    vec3 diffuse = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), fa_rt_many_px + ivec2(2 * size.x, 0), 0).rgb;
+    vec3 specular = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), fa_rt_many_px + ivec2(size.x, 0), 0).gba;
+    return diffuse_color * diffuse + spec_color * specular;
 }
 
 // M79-P2a-3: the shadow of a point, spot or area light. A light the renderer traced this frame (its texel of the shadow region has z = 1 + its slot,
@@ -1569,6 +1656,7 @@ float fa_rt_local_tap(ivec2 p, ivec2 size, float d, float tol, float div, float 
 float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
     bool traced = false;  // the light has a traced slot this frame (its visibility is in view 28, the maps may or may not have been drawn)
     float best = 2.0;     // the darkest visibility among the texels that show this surface (2 = none does)
+    fa_rt_tint = vec3(1.0);
     if (fa_ct_b.w > 0.5 && fa_pbr.z > 0.5 && fa_shadow_lcfg.x > 0.5) {
         float slot = fa_light_texel(int(fa_shadow_lcfg.x + 0.5) - 1 + li).z;
         if (slot > 0.5) {
@@ -1588,6 +1676,7 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                     vec4 rt0 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), px0, 0);
                     if (rt0.a > 0.5 && abs(d - rt0.r) <= tol) {
                         best = mod(floor(rt0.b / div), 256.0) / 255.0;
+                        fa_rt_tap_px = px0;
                     } else {
                         // Else the eight around it, written out (a loop here made the Windows Server 2022 WARP lose the device).
                         best = fa_rt_local_tap(px0 + ivec2(-1, -1), size, d, tol, div, best);
@@ -1599,6 +1688,16 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                         best = fa_rt_local_tap(px0 + ivec2(0, 1), size, d, tol, div, best);
                         best = fa_rt_local_tap(px0 + ivec2(1, 1), size, d, tol, div, best);
                     }
+#if !defined(FA_ALPHA_CLIP) && !defined(FA_LOD_DITHER)
+                    // The glass's colour, beside the texel that answered. One load at whole coordinates in a dynamic branch,
+                    // the kind rt0 above and the eight taps already are: no derivative, no sampler state and no loop of its
+                    // own, which is what the WARP of the comment above fails on.
+                    if (fa_ct_b.w > 1.5 && best <= 1.0) {
+                        vec4 glass = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), fa_rt_tap_px + ivec2(size.x, 0), 0);
+                        float packed = slot < 1.5 ? glass.g : (slot < 2.5 ? glass.b : glass.a);
+                        if (packed < 16777214.5) { fa_rt_tint = fa_rt_unpack(packed); }
+                    }
+#endif
                 }
             }
         }
@@ -1913,6 +2012,7 @@ void main() {
 #endif
 @include_block fa_light_loop
 #if !defined(FA_CUSTOM_LIGHT) && !defined(FA_SSS)
+        if (fa_gi_px.z > 0.5) { lit += fa_rt_many(i.world_pos, diffuse_color, max(f0, vec3(0.04))); }
         // Image-based lighting: the sky reflected, weighted by the environment BRDF (fa_layers_ibl; a fragment without layers has the neutral
         // FaLayers of fa_layers_setup and gets the plain term, fa_sky_reflection * occlusion, from the same code: ONE call site of fa_environment).
         lit += fa_layers_ibl(lay, n, v, f0, roughness, s.occlusion);

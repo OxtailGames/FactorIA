@@ -71,6 +71,7 @@
 #include "mesh_batch.h"
 #include "mesh_buffer_draw.h"
 #include "hiz.h"
+#include "rt_custom_passes.h"
 #include "rt_denoise.h"
 #include "rt_effect.h"
 #include "rt_gi.h"
@@ -448,9 +449,10 @@ struct Renderer::Impl {
         bool asked = false;        // render.upscaler rayReconstruction is on and an effect that makes a signal is on
         bool reflections = false;  // the reflections (Specular and Coverage) go to Ray Reconstruction
         bool gi = false;           // the per-pixel GI (Diffuse) goes to Ray Reconstruction
+        bool many = false;         // M125.3b: the light of rayTracing.localShadows "many" goes to Ray Reconstruction
         std::string why;           // asked and not (fully) taken: what stops it
     };
-    RrSignals rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi);
+    RrSignals rr_signals(bool upscaleCamera, bool postFinal, bool wantReflect, bool wantGi, bool wantMany);
     // The conditions of one frame that stop Ray Reconstruction, shared by the decision above and by vendor_upscale: empty when none does.
     std::string rr_refusal(bool linear, bool dynamicResolution, bool perspective, bool* permanent);
     RrSignals rrSignalsFrame;
@@ -873,11 +875,23 @@ struct Renderer::Impl {
     PathTraceState ptState;
     bool rtWarnedPathTrace = false;  // the one-time message of the kernel
     RtScene rtScene;
+    RtCustomMaterials rtCustom;  // the surface() passes of custom materials at ray hits (rt_custom_passes.h)
     // The grid of lights in world space (light_grid_scene.h, renderer_light_grid.cpp): what a traced hit asks for its lights.
     // Filled by the job whose meshes are the ray tracing scene's, from every Light of the world and the meshes that glow.
     render::LightGridScene lightGrid;
     void collect_light_grid(World& world, const Frame& fr, const std::vector<MeshItem>& opaque,
                             const std::vector<MeshItem>& blended);
+    // A light of the grid with a cookie or an IES profile: the tiles collect_lights asks the light atlas for.
+    struct GridAtlasUse {
+        std::size_t light = 0;  // of lightGrid.input.lights
+        std::string cookie, ies;
+        bool cube = false;  // the cookie is a point light's (six faces)
+    };
+    std::vector<GridAtlasUse> gridAtlas;
+    // After collect_lights (the atlas has its tiles): builds the grid and flags the meshes of the ray scene that it holds.
+    void submit_light_grid();
+    DVec3 gridOrigin{};
+    Vec3 gridCamera{0, 0, 0};
     bool rtWarnedUnsupported = false;
     // M79-P2a-1 (rt_effect.h): the effects' shaders and images, and the one-time message (a device that traces but cannot run an effect).
     RtEffects rtEffects;
@@ -886,7 +900,8 @@ struct Renderer::Impl {
     struct RtShadowDraws {
         int mask = 0, withCascades = 0,
             local =
-                0;  // local (M79-P2a-3): the draws that took a point, spot or area light's shadow from the traced image
+                0,  // local (M79-P2a-3): the draws that took a point, spot or area light's shadow from the traced image
+            many = 0;  // M125.3b: the draws whose local lights came from the reservoirs' image
     } rtShadowDraws;
     // Tests (RendererTestAccess::rt_gi_pixel_draws): while the per-pixel GI image is bound, the opaque draws that read it (`on`) and those that keep the
     // probes and the ambient light (`off`: baked light, no prepass image of their own, a terrain node, an impostor card). Reset by rt_begin_frame.
@@ -903,6 +918,8 @@ struct Renderer::Impl {
     std::atomic<int> rtLocalCandidatesShown{0},
         rtLocalTracedShown{0};  // rtLocalFrame of the last whole frame (Renderer::ray_tracing_local_shadows)
     bool rtWarnedLocal = false;
+    bool rtWarnedTint = false;
+    bool rtTintWithheld = false;  // tests: as on a backend with no code for rt_shadow_tint
     // M79-P4a (rt_gi.h, renderer_gi.cpp): the GI probes updated by rays. build_graph keeps the name of the main camera's `rt-accel` pass and the
     // constants of the kernels that shade a hit (both reset by rt_begin_frame): gi_plan, which runs after the cameras' jobs, orders its pass
     // after that one. `rtGiStatus` is what Renderer::ray_tracing_gi_status says (the last whole frame).
@@ -910,8 +927,10 @@ struct Renderer::Impl {
     std::string rtAccelPass;
     RtHitParams rtGiHit{};
     bool rtGiHitValid = false;
+    std::function<void(RtSceneLightFrame&)> rtGiSceneLight;  // goes with rtGiHit
     mutable std::mutex rtGiStatusMutex;
     render::RtGiStatus rtGiStatus;
+    render::RtManyStatus rtManyStatus;  // M125: rayTracing.localShadows "many", under rtGiStatusMutex
     // M79-P4b-1 (rt_gi_pixel, ARCHITECTURE_RT_GI.md "Per pixel"): the main camera's per-pixel traced GI. `rtGiPixelFrame` is what build_graph did this
     // frame (reset by rt_begin_frame); the fallback state counts frames like the probes' (kGiRtMissFrames, kGiRtRetryFrames); rt_gi_pixel_finish, after
     // the frame graph ran, settles it and writes `rtGiPixelStatus` (under rtGiStatusMutex).
@@ -944,6 +963,32 @@ struct Renderer::Impl {
     bool rtWarnedTranslucency = false;  // M79-P3b: the one-time message of the translucency kernel
     bool rtWarnedAo = false;            // M79-P2b: the one-time message of the occlusion kernel
     bool rtWarnedSurfaces = false;      // M125: rayTracing.surfaces is full and the hits are flat
+    // M125.3b (rayTracing.localShadows "many"): the reservoir history of a camera (by entity bits): which of its two
+    // images holds the last frame's, and what that frame was.
+    struct RtManyHistory {
+        std::uint64_t postSerial = 0, sceneKey = 0, originShifts = 0, lastUsed = 0;
+        int width = 0, height = 0;
+        bool second = false;
+        std::string job;
+        std::uint64_t gridSerial = 0;  // LightGridScene::serial() of the lights the reservoirs name
+    };
+    std::map<std::uint64_t, RtManyHistory> rtManyHistory;
+    // What build_graph did for it this frame (reset by rt_begin_frame); rt_gi_pixel_finish writes rtManyStatus from it.
+    struct RtManyFrame {
+        std::vector<const RtEffectImage*> imgs;  // the pack images declared
+        std::string why, denoiser;
+        int raysPerPixel = 0;
+        bool reused = false;  // the gather pass read the frame before's reservoirs (tests)
+    } rtManyFrame;
+    bool rtWarnedMany = false;
+    bool rtManyRaw = false;  // tests: the light as the reservoirs give it, without the denoiser
+    static constexpr std::uint32_t kRtManyCandidates = 16, kRtManyHistoryCap = 128, kRtManyNeighbours = 3;
+    static constexpr std::uint32_t kRtManyDiffuseSignalId = 8, kRtManySpecularSignalId = 9;
+    static constexpr float kRtManyAntiLag = 1.0f;  // DenoiseSettings::antiLag of those two
+    bool rt_many_ready();
+    bool rt_many_takes(const MeshItem& mi, const SubMesh& part, bool sssOn, bool linear) const;
+    void rt_many_skip_maps(DrawContext& ctx);
+    void rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, ResourceId& unpackedRes);
     static constexpr std::uint32_t kRtShadowSignalId = 1;
     static constexpr std::uint32_t kRtAoSignalId =
         2;  // DenoiseSignal::id of the occlusion (a camera denoises several signals)
@@ -1018,10 +1063,12 @@ struct Renderer::Impl {
     // Frame start: the marks of the frame before.
     void vsm_submit();
     void vsm_release();
-    // One instanced run of casters into a shadow view (a cascade, a tile of a local light, a rectangle of pages).
+    // One instanced run of casters into a shadow view (a cascade, a tile of a local light, a rectangle of pages). `glass`:
+    // its last casters whose parts in `glassParts` the rays shadow with their colour (M125): those parts leave them out.
     void draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mesh_fa_mesh_vs_params_t& u,
                          const std::vector<MeshItem>& items, const render::MeshBatch& batch, std::uint32_t first,
-                         std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf);
+                         std::uint32_t count, std::uint32_t extra, gpu::Buffer inst, gpu::Buffer extraBuf,
+                         std::uint32_t glass = 0, std::uint64_t glassParts = 0);
     // The light atlas (light_atlas.h; view 25): the LTC tables, the cookies and the IES profiles, made at the first light that needs them.
     LightAtlas lightAtlas;
     // M127.3, Light.function (renderer_light_functions.cpp): the material of one light of a view and its tile.

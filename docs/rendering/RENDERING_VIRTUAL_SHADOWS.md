@@ -72,6 +72,10 @@ not apply. A lamp's `shadowResolution` caps the finest level it draws (rounded u
 - **Distance.** `shadowDistance` (the light's, else the scene's) is how far the sun casts (0 fits the casters, between 10 m
   and 4 km) and where a lamp's shadow fades out.
 
+- **Glass whose shadow the rays colour** (`render.rayTracing`). The pages draw it as a solid caster. Where a pixel reads the pages as
+  well as the rays (the scene has casters the rays do not trace, or the pixel has no traced answer) its shadow is dark, not
+  coloured.
+
 ## Limits of the lamps
 
 - 256 lamps with shadows a camera; past them the least important cast none, with one warning.

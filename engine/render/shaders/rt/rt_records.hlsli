@@ -28,6 +28,8 @@ static const uint kRtMaskCastsShadow = 0x08;
 static const uint kRtMaskFoliage = 0x10;
 static const uint kRtMaskEmissive = 0x20;
 static const uint kRtMaskRefractive = 0x40;
+static const uint kRtMaskTint = 0x80;  // glass that casts a tinted shadow
+static const uint kRtMaskAnyCaster = 0x88;  // kRtMaskCastsShadow | kRtMaskTint
 static const uint kRtMaskSurfaces = 0x07;
 
 struct RtInstanceRecord {
