@@ -372,7 +372,8 @@ struct PixelFormatCaps {
 // Optional features of the device (sg_features).
 struct Features {
     bool originTopLeft = false;             // framebuffer y goes down (D3D, Metal, Vulkan)
-    bool dispatchIndirect = false;          // CommandList::dispatch_indirect (Metal, Vulkan)
+    // CommandList::dispatch_indirect (Metal, Vulkan, Direct3D 11 and 12, OpenGL 4.3)
+    bool dispatchIndirect = false;
     bool clipDistance = false;              // the vertex stage's gl_ClipDistance clips (two eyes in one pass, M124)
     bool shadingRateImage = false;          // PassDesc::shadingRate coarsens the fragment rate by tile (foveation)
     bool imageClampToBorder = false;        // Wrap::ClampToBorder works
@@ -540,7 +541,8 @@ struct BufferUsage {
     bool vertexBuffer = false;
     bool indexBuffer = false;
     bool storageBuffer = false;       // a compute or vertex shader reads (or writes) it through a storage view
-    bool indirect = false;            // the GPU reads arguments from it: dispatch_indirect, draw_indexed_indirect
+    // The GPU reads arguments from it: dispatch_indirect, draw_indexed_indirect. Direct3D 11: not with writeTransient.
+    bool indirect = false;
     bool stagingBuffer = false;       // only a copy source (written with write_buffer)
     bool stagingIndexBuffer = false;  // a staging buffer for index data (backends with separate buffer types)
     bool writeUnsealed = false;       // written after creation while unsealed (sokol; unused by the engine today)

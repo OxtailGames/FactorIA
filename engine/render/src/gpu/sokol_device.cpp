@@ -962,6 +962,12 @@ Features from_sg(const sg_features& f) {
     o.dispatchIndirect = true;
     o.drawIndirect = true;
     o.drawIndirectFirstInstance = true;  // [[instance_id]] counts from it too
+#elif defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
+    // Feature level 11_0 or OpenGL 4.3, as compute. SV_InstanceID and gl_InstanceID do not count from the first
+    // instance; per-instance vertex streams do.
+    o.dispatchIndirect = f.compute;
+    o.drawIndirect = f.compute;
+    o.drawIndirectFirstInstance = f.compute;
 #endif
     return o;
 }
@@ -1340,8 +1346,38 @@ void SokolCommandList::draw_indexed_indirect(Buffer args, std::size_t offset, in
     if (!indirect_ready(args, offset, drawCount, stride) || drawCount == 0) return;
 #if defined(SOKOL_METAL)
     metal_draw_indexed_indirect(args, offset, drawCount, stride, bindings_.indexBuffer, Pipeline{pipelineId_});
+#elif defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
+    // sokol_gfx has no indirect draws: after its own pipeline and bindings, on the context they are set in.
+    const sg_pipeline_desc desc = sg_query_pipeline_desc(sg_pipeline{pipelineId_});
+    native_draw_indexed_indirect(device_, args, offset, drawCount, stride,
+                                 static_cast<PrimitiveType>(desc.primitive_type),
+                                 static_cast<IndexType>(desc.index_type));
 #endif
 }
+
+#if defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
+bool SokolCommandList::dispatch_indirect_ready(Buffer args, std::size_t offset) const {
+    const auto wrong = [](const char* what) {
+        FA_ERROR("render", "gpu: CommandList::dispatch_indirect: {}; the dispatch is skipped", what);
+        return false;
+    };
+    if (sg_query_pass_state() != SG_PASSSTATE_COMPUTE) return wrong("no compute pass is open");
+    const sg_pipeline pipeline{pipelineId_};
+    if (!pipelineId_ || sg_query_pipeline_state(pipeline) != SG_RESOURCESTATE_VALID) return false;
+    if (!sg_query_pipeline_desc(pipeline).compute) return wrong("the pipeline set is not a compute pipeline");
+    if (!device_.indirectBuffers_.count(args.id)) return wrong("`args` was not made with BufferUsage::indirect");
+    if (sg_query_buffer_state(sg_buffer{args.id}) != SG_RESOURCESTATE_VALID) return false;
+    const std::size_t size = sg_query_buffer_size(sg_buffer{args.id});
+    if (offset % 4 != 0 || size < 12 || offset > size - 12)
+        return wrong("`offset` must be a multiple of 4 with three group counts (12 bytes) inside the buffer");
+    // As sg_dispatch: nothing runs when what the bindings name is not usable.
+    if (bound_) {
+        for (const View& v : bindings_.views)
+            if (v.valid() && sg_query_view_state(sg_view{v.id}) != SG_RESOURCESTATE_VALID) return false;
+    }
+    return true;
+}
+#endif
 
 void SokolCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
     device_.check_thread("CommandList::dispatch_indirect");
@@ -1353,6 +1389,9 @@ void SokolCommandList::dispatch_indirect(Buffer args, std::size_t offset) {
         sg_query_buffer_state(sg_buffer{args.id}) != SG_RESOURCESTATE_VALID)
         return;  // sg_dispatch leaves these out too
     if (it != device_.pipelineGroups_.end()) metal_dispatch_indirect(args, offset, it->second.data());
+#elif defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
+    if (!device_.features_.dispatchIndirect || !dispatch_indirect_ready(args, offset)) return;
+    native_dispatch_indirect(device_, args, offset);
 #else
     (void)args;
     (void)offset;
@@ -1848,9 +1887,37 @@ Buffer SokolDevice::make_buffer(const BufferDesc& desc) {
         sg_fail_buffer(failed);
         return from_sg(failed);
     }
-    const sg_buffer_desc d = to_sg(desc);
+    sg_buffer_desc d = to_sg(desc);
+    bool readsArguments = desc.usage.indirect;
+#if defined(SOKOL_D3D11)
+    // Direct3D 11 reads arguments only from a buffer made for it, which sokol_gfx cannot ask for: made here and injected.
+    const void* injected = nullptr;
+    if (desc.usage.indirect && features_.drawIndirect) {
+        if (desc.usage.writeTransient || desc.usage.stagingBuffer || desc.usage.stagingIndexBuffer) {
+            FA_ERROR("render",
+                     "gpu: make_buffer '{}': on Direct3D 11 a buffer with usage.indirect cannot be writeTransient or a "
+                     "staging buffer; it is made without indirect arguments. Write it with a compute kernel or "
+                     "copy_buffer_to_buffer",
+                     desc.label ? desc.label : "");
+        } else {
+            injected = native_d3d11_make_indirect_buffer(*this, desc);
+            if (!injected) {
+                FA_ERROR("render", "gpu: make_buffer '{}': Direct3D 11 could not create the indirect buffer",
+                         desc.label ? desc.label : "");
+                const sg_buffer failed = sg_alloc_buffer();
+                sg_fail_buffer(failed);
+                return from_sg(failed);
+            }
+        }
+    }
+    d.d3d11_buffer = injected;
+    readsArguments = injected != nullptr;
+#endif
     const Buffer buffer = from_sg(sg_make_buffer(&d));
-    if (desc.usage.indirect) indirectBuffers_.insert(buffer.id);
+#if defined(SOKOL_D3D11)
+    native_d3d11_release_buffer(injected);
+#endif
+    if (readsArguments) indirectBuffers_.insert(buffer.id);
 #if defined(SOKOL_METAL)
     if (accel_ && sg_query_buffer_state(to_sg(buffer)) == SG_RESOURCESTATE_VALID)
         accel_->note_buffer(buffer, desc.usage, desc.size ? desc.size : desc.data.size, desc.label);

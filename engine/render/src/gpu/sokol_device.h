@@ -168,6 +168,9 @@ private:
     // Whether a draw from `args` may be encoded. A call that is wrong is logged; a resource that is not ready
     // leaves the draw out in silence, as sokol_gfx does for a direct one.
     bool indirect_ready(Buffer args, std::size_t offset, int drawCount, int stride) const;
+#if defined(SOKOL_D3D11) || defined(SOKOL_GLCORE)
+    bool dispatch_indirect_ready(Buffer args, std::size_t offset) const;
+#endif
     friend class SokolDevice;
 };
 

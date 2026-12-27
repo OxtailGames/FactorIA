@@ -19,6 +19,40 @@
 
 namespace fa::gpu {
 
+#if defined(SOKOL_GLCORE)  // OpenGL ES 3.0 and WebGL2 have no indirect calls (Features::drawIndirect is false)
+// Neither GL_DRAW_INDIRECT_BUFFER nor GL_DISPATCH_INDIRECT_BUFFER is in sokol_gfx's state cache, which is therefore still
+// right after these. The arguments may come from a compute kernel: sokol_gfx issues no barrier for a buffer it does not
+// bind, so each call asks for GL_COMMAND_BARRIER_BIT itself.
+void native_draw_indexed_indirect(Device& device, Buffer args, std::size_t offset, int drawCount, int stride,
+                                  PrimitiveType primitive, IndexType index) {
+    const GLuint buffer = device.native_buffer(args).glBuffer;
+    if (!buffer) return;
+    GLenum mode = GL_TRIANGLES;
+    switch (primitive) {
+        case PrimitiveType::Points: mode = GL_POINTS; break;
+        case PrimitiveType::Lines: mode = GL_LINES; break;
+        case PrimitiveType::LineStrip: mode = GL_LINE_STRIP; break;
+        case PrimitiveType::TriangleStrip: mode = GL_TRIANGLE_STRIP; break;
+        case PrimitiveType::Default:
+        case PrimitiveType::Triangles: break;
+    }
+    glMemoryBarrier(GL_COMMAND_BARRIER_BIT);
+    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, buffer);
+    glMultiDrawElementsIndirect(mode, index == IndexType::Uint16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT,
+                                reinterpret_cast<const void*>(offset), drawCount, stride);
+    glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
+}
+
+void native_dispatch_indirect(Device& device, Buffer args, std::size_t offset) {
+    const GLuint buffer = device.native_buffer(args).glBuffer;
+    if (!buffer) return;
+    glMemoryBarrier(GL_COMMAND_BARRIER_BIT);
+    glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, buffer);
+    glDispatchComputeIndirect(static_cast<GLintptr>(offset));
+    glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, 0);
+}
+#endif
+
 bool native_read_image_rgba8(Device& device, Image image, int width, int height, std::vector<std::uint8_t>& out,
                              std::string* error) {
     const GLuint tex = device.native_image(image).glTexture;

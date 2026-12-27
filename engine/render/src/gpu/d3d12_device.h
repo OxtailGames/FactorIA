@@ -682,6 +682,12 @@ private:
     void apply_viewport(const char* what, float x, float y, float width, float height, bool originTopLeft);
     // draw and draw_ex: the checks, the barriers and the (indexed) instanced draw.
     void record_draw(const char* what, int base, int count, int instances, int baseVertex, int baseInstance);
+    // The buffer of an indirect call: live, made with BufferUsage::indirect and not bound for writing. Null
+    // (reported) when not; `size` is its bytes.
+    std::shared_ptr<TrackedResource> indirect_args(const char* what, Buffer args, std::size_t& size);
+    // `t` in INDIRECT_ARGUMENT, together with the read states this list already has it in (a buffer that is also
+    // a vertex buffer or a shader resource of the same command).
+    [[nodiscard]] bool require_indirect(const std::shared_ptr<TrackedResource>& t);
     // Copies texels from CPU memory into an image through the upload ring: a width x height region at (x, y) of mip
     // `mip`, `count` layers from `layer` (2D, cube, array) or `count` depth slices from `layer` (3D). Source rows are
     // `srcRowPitch` apart, slices `srcSlicePitch`. False (and errors()) when no upload room could be had.
@@ -732,6 +738,7 @@ private:
     bool rootCompute_ = false;
     std::uint32_t uniformsSet_ = 0;  // bit per uniform block slot set since set_pipeline
     bool bindingsSet_ = false;
+    int indexOffset_ = 0;  // of the index buffer set_bindings bound (draw_indexed_indirect wants 0)
     // begin_pass failed (reported): the pass is open so end_pass matches it, but its commands are skipped.
     bool passFailed_ = false;
     // set_pipeline, set_bindings or set_uniforms failed (reported): the draws and dispatches are skipped until the next
@@ -1300,6 +1307,9 @@ private:
     Com<IDXGIFactory4> factory_;
     Com<IDXGIAdapter1> adapter_;
     Com<ID3D12Device> device_;
+    // ExecuteIndirect's signatures: one indexed draw (stride 20) and one dispatch, arguments only.
+    Com<ID3D12CommandSignature> drawSignature_;
+    Com<ID3D12CommandSignature> dispatchSignature_;
     Com<ID3D12InfoQueue> infoQueue_;
     Com<ID3D12CommandQueue> queue_;  // the direct queue (Graphics), with its fence
     Com<ID3D12Fence> fence_;
