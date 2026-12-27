@@ -669,13 +669,6 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
     }
     planned_ = true;
     plannedFor_ = eyes;
-    std::uint64_t all = 0;
-    for (const Part& v : parts_) all += v.data ? v.data->probe_count() : 0;
-    if (all <= std::uint64_t(pool_)) {  // everything fits: the camera does not matter
-        for (Part& v : parts_)
-            for (PvCell& c : v.cells) c.target = PvDetail::Fine;
-        return;
-    }
     std::vector<std::pair<float, std::size_t>> byDistance;  // (distance, index in order_)
     byDistance.reserve(order_.size());
     for (std::size_t i = 0; i < order_.size(); ++i) {
@@ -687,6 +680,22 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
             best = std::min(best, length(e - q));
         }
         byDistance.emplace_back(best, i);
+    }
+    // The order step() uploads in: nearest first, also when everything fits.
+    auto upload_nearest_first = [&] {
+        std::vector<std::pair<int, int>> nearest;
+        nearest.reserve(order_.size());
+        for (const auto& [d, i] : byDistance) nearest.push_back(order_[i]);
+        order_ = std::move(nearest);
+    };
+    std::uint64_t all = 0;
+    for (const Part& v : parts_) all += v.data ? v.data->probe_count() : 0;
+    if (all <= std::uint64_t(pool_)) {  // everything fits: every cell is fine wherever the eyes are
+        for (Part& v : parts_)
+            for (PvCell& c : v.cells) c.target = PvDetail::Fine;
+        std::sort(byDistance.begin(), byDistance.end());
+        upload_nearest_first();
+        return;
     }
     // A cell that is fine now counts as a metre nearer, so it does not flip with a camera going to and fro. Never nearer
     // than the eye itself: of two at zero, the one the eye is really in wins.
@@ -718,10 +727,7 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
     for (const auto& [d, i] : byDistance)
         take(i, PvDetail::Coarse);  // the coarse level first: everything has some light
     for (const auto& w : wanted) take(std::get<2>(w), PvDetail::Fine);
-    std::vector<std::pair<int, int>> nearest;  // the order step() uploads in
-    nearest.reserve(order_.size());
-    for (const auto& [d, i] : byDistance) nearest.push_back(order_[i]);
-    order_ = std::move(nearest);
+    upload_nearest_first();
 }
 
 void PvResidency::release(Part& v, const std::vector<std::uint32_t>& probes) {

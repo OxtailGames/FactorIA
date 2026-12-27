@@ -406,6 +406,26 @@ TEST_CASE("Probe volume pool: the coarse level of a part just added goes up at o
     }
 }
 
+TEST_CASE("Probe volume pool: the blocks nearest an eye go up first, also when everything fits") {
+    Rig w{one_volume()};
+    w.start(int(w.volumes[0].probe_count()));
+    const Vec3 eye{5, 1, 5};
+    w.residency.plan({eye});
+    std::vector<PvResidency::Upload> uploads;
+    w.residency.step(64, uploads, int(w.volumes[0].probe_count()));  // the coarse level, then 64 of the fine one
+    const std::size_t first = uploads.size();
+    w.residency.step(64, uploads);
+    REQUIRE(uploads.size() == first + 64);
+    float picked = 0.0f, average = 0.0f;
+    const ProbeVolumeData& v = w.volumes[0];
+    for (std::size_t i = 0; i < uploads.size(); ++i) {
+        const float d = length(v.position(uploads[i].probe) - eye);
+        if (i >= first) picked += d / 64.0f;
+    }
+    for (std::uint32_t p = 0; p < v.probe_count(); ++p) average += length(v.position(p) - eye) / float(v.probe_count());
+    CHECK(picked < average);
+}
+
 TEST_CASE("Probe volume pool: cells in and out many times keep the same blocks") {
     Rig w{one_volume()};
     const int half = int(w.volumes[0].probe_count()) / 2;
