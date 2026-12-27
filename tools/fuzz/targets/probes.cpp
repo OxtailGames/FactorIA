@@ -1,4 +1,5 @@
-// The baked light probe file of a scene (decode_probe_set): groups, positions, spherical harmonics and validity flags. Every
+// The baked light probe file of a scene (decode_probe_set): groups, positions, spherical harmonics and validity flags, and
+// since version 2 the chunks of the probe volumes. Every
 // count is checked against the size of the file before anything is allocated. A set that decodes must encode again to a set
 // that decodes.
 #include <cstddef>

@@ -15,6 +15,8 @@
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_bake.h"
 #include "fa/scene/probe_volume.h"
+#include "fa/scene/probe_volume_world.h"
+#include "fa/scene/world.h"
 
 using namespace fa;
 
@@ -485,4 +487,147 @@ TEST_CASE("probe volume file: a set without volumes is still version 1, and dama
     std::vector<std::uint8_t> longer = bytes;
     longer.push_back(0);
     CHECK_FALSE(decode_probe_set(longer.data(), longer.size(), "long.probes").ok());
+}
+
+TEST_CASE("probe volume: a thin wall keeps the light on its side, both ways, on every axis") {
+    for (int axis = 0; axis < 3; ++axis) {
+        for (const float side : {-1.0f, 1.0f}) {
+            CAPTURE(axis);
+            CAPTURE(side);
+            auto along = [axis](float d, float u, float w) {
+                float c[3];
+                c[axis] = d;
+                c[(axis + 1) % 3] = u;
+                c[(axis + 2) % 3] = w;
+                return Vec3{c[0], c[1], c[2]};
+            };
+            // A closed room cut in two by a wall 0.1 m thick, with a lamp on one side of it.
+            BakeScene sc;
+            sc.meshes.push_back(box_mesh({-3, -3, -3}, {3, 3, 3}, true));
+            sc.meshes.push_back(box_mesh(along(-0.05f, -3, -3), along(0.05f, 3, 3)));
+            BakeLight lamp;
+            lamp.kind = BakeLightKind::Point;
+            lamp.position = along(side * 1.5f, 0.6f, -0.4f);
+            lamp.range = 20;
+            lamp.intensity = 8;
+            sc.lights = {lamp};
+            BakeSettings st = quick();
+            st.samples = 48;
+            const ProbeVolumeData v = baked(sc, layout_of(sc, 0.5f, 2), st);
+            auto brightest = [&](Vec3 p) {
+                const ProbeVolumeSample s = sample_probe_volume(v, p, ProbeHourBlend{}, nullptr);
+                CHECK(s.coverage > 0);
+                float most = 0;
+                for (const Vec3 n : {Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1},
+                                     Vec3{0, 0, -1}})
+                    most = std::max(most, sh_irradiance(s.sh, n).x);
+                return most;
+            };
+            for (const auto& [u, w] : {std::pair<float, float>{0.3f, 0.2f}, std::pair<float, float>{-1.1f, 0.9f}}) {
+                // 0.1 m off the faces of the wall: the nearest probes of the other side are inside the same cell.
+                const float lit = brightest(along(side * 0.15f, u, w));
+                const float dark = brightest(along(-side * 0.15f, u, w));
+                CHECK(lit > 0.1f);
+                CHECK(dark < 0.1f * lit);
+            }
+        }
+    }
+}
+
+TEST_CASE("probe volume: no step in the light where bricks of two levels meet") {
+    // A floor and a box on it, lit from well above: the light the probes hold changes smoothly in the air.
+    BakeScene sc;
+    sc.meshes.push_back(box_mesh({-6, -0.5f, -6}, {6, 0, 6}));
+    sc.meshes.push_back(box_mesh({1, 0, 1}, {2, 1, 2}));
+    BakeLight lamp;
+    lamp.kind = BakeLightKind::Point;
+    lamp.position = {-2, 14, -1};
+    lamp.range = 80;
+    lamp.intensity = 200;
+    sc.lights = {lamp};
+    sc.sky.zenith = sc.sky.horizon = sc.sky.ground = {0.3f, 0.3f, 0.3f};
+    BakeSettings st = quick();
+    st.samples = 96;
+    ProbeVolumeBakeSettings keep;
+    keep.skySeparate = false;
+    const ProbeVolumeData v = baked(sc, layout_of(sc, 0.5f, 4), st, keep);
+    const ProbeHourBlend hours;
+    auto up = [&](const ProbeVolumeSample& s) { return sh_irradiance(s.sh, {0, 1, 0}).x; };
+    int seams = 0;
+    float worst = 0, most = 0;
+    for (const ProbeBrick& b : v.bricks) {
+        const float cell = v.spacing(b.level);
+        float lo[3];
+        for (int a = 0; a < 3; ++a) lo[a] = (float(b.at[std::size_t(a)]) + kProbeLatticeShift) * v.minSpacing;
+        for (int axis = 0; axis < 3; ++axis) {
+            // Points on the upper face of the brick, and the light just inside and just outside of it.
+            for (const float fu : {0.4f, 1.3f, 2.6f}) {
+                for (const float fw : {0.2f, 1.7f, 2.9f}) {
+                    float c[3];
+                    c[axis] = lo[axis] + cell * float(kProbeBrickCells);
+                    c[(axis + 1) % 3] = lo[(axis + 1) % 3] + fu * cell;
+                    c[(axis + 2) % 3] = lo[(axis + 2) % 3] + fw * cell;
+                    float before[3] = {c[0], c[1], c[2]}, after[3] = {c[0], c[1], c[2]};
+                    before[axis] -= 0.0005f;
+                    after[axis] += 0.0005f;
+                    if (before[1] < 0.6f) continue;  // next to the floor a probe's own view of it differs
+                    const ProbeVolumeSample in = sample_probe_volume(v, {before[0], before[1], before[2]}, hours, nullptr);
+                    const ProbeVolumeSample out =
+                        sample_probe_volume(v, {after[0], after[1], after[2]}, hours, nullptr);
+                    if (!(in.coverage > 0.99f) || !(out.coverage > 0.99f) || in.spacing == out.spacing) continue;
+                    ++seams;
+                    most = std::max(most, up(in));
+                    worst = std::max(worst, std::abs(up(in) - up(out)));
+                }
+            }
+        }
+    }
+    CHECK(seams > 20);
+    // The tolerance: a step of 0.1 % of the light at the seams (without the stitching of the bake it is about 0.4 %).
+    INFO("seam points " << seams << ", worst step " << worst << " of " << most);
+    CHECK(most > 0.1f);
+    CHECK(worst < 0.001f * most);
+}
+
+TEST_CASE("probe volume: probe_light_at prefers a volume, leaves the rest to the groups and follows the present sky") {
+    BakeScene sc;
+    sc.meshes.push_back(box_mesh({-3, -0.5f, -3}, {3, 0, 3}));
+    sc.sky.zenith = sc.sky.horizon = sc.sky.ground = {0.5f, 0.5f, 0.5f};
+    ProbeVolumeData v = baked(sc, layout_of(sc, 1, 2), quick());
+    v.id = "gi";
+    v.skySource = ProbeSkySource::Ambient;
+    v.bakedSky = probe_sky_sh(sc.sky);
+    ProbeSet set;
+    set.volumes = {v};
+    CHECK(set.any());
+    CHECK_FALSE(set.baked());
+
+    World world;
+    world.settings().ambientLight = {0.5f, 0.5f, 0.5f, 1.0f};
+    const Entity e = world.create("gi", "gi");
+    world.add<ProbeVolumeComponent>(e);
+    const Vec3 p{0.2f, 1.0f, 0.3f};
+    auto light = [&](float* coverage = nullptr) {
+        const std::vector<ProbeVolumeRead> reads = probe_volume_reads(world, set.volumes);
+        const ProbeLight l = probe_light_at(set, p, &reads);
+        if (coverage) *coverage = l.coverage;
+        return sh_irradiance(l.sh, {0, 1, 0}).x;
+    };
+    float coverage = 0;
+    const float day = light(&coverage);
+    CHECK(coverage > 0.99f);
+    CHECK(day > 0.2f);
+    // The sky of the scene now, not of the bake.
+    world.settings().ambientLight = {0.0f, 0.0f, 0.0f, 1.0f};
+    CHECK(light() < 0.25f * day);
+    world.settings().ambientLight = {0.5f, 0.5f, 0.5f, 1.0f};
+    world.get<ProbeVolumeComponent>(e)->intensity = 2.0f;
+    CHECK(light() == doctest::Approx(2.0f * day));
+    // Without reads it is as baked.
+    CHECK(sh_irradiance(probe_light_at(set, p).sh, {0, 1, 0}).x > 0.2f);
+    CHECK(probe_light_at(set, {40, 1, 0}).coverage == 0.0f);
+    // The component gone: the volume lights nothing.
+    world.destroy_immediate(e);
+    light(&coverage);
+    CHECK(coverage == 0.0f);
 }
