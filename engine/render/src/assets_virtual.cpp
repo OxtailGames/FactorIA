@@ -211,7 +211,10 @@ bool AssetVirtual::attach(TextureAsset& t, Entry& e) {
 
     // The whole copy: what shadows, rays and every other use of the texture read, and the picture of a device that cannot
     // page.
-    const int level = vt_level_within(*info, paging_ ? kVtCoarsePaged : kVtCoarseWhole);
+    // What a copy of 1024 takes with its mips; with many textures the later ones keep a small one.
+    constexpr std::uint64_t kPagedCopy = std::uint64_t(kVtCoarsePaged) * kVtCoarsePaged * 4 * 4 / 3;
+    const int paged = coarseBytes_ + kPagedCopy <= budget_ / 4 ? kVtCoarsePaged : kVtCoarseMany;
+    const int level = vt_level_within(*info, paging_ ? paged : kVtCoarseWhole);
     Result<Image> coarse = Error{"", ""};
     if (!ktx2) {
         coarse = assemble_vt_level(read, *info, level, name);
@@ -483,7 +486,8 @@ int AssetVirtual::upload(std::vector<std::pair<VtLoad, std::shared_ptr<void>>>& 
     for (const auto& [page, value] : pages) total += static_cast<std::vector<std::uint8_t>*>(value.get())->size();
     gpu::Device& device = assets_.gpu_.device();
     assets_.gpu_.begin_transient_writes();
-    if (total > stageBytes_) {
+    // A buffer copied from in this frame takes no second write (complete() uploads batch after batch in one frame).
+    if (total > stageBytes_ || stageFrame_ == device.frame_index() + 1) {
         if (stage_.id) device.destroy_buffer(stage_);
         stageBytes_ = std::max(total, std::size_t(kVtUploadsPerFrame) * kVtPageBytes);
         stage_ = make_staging_buffer(device, stageBytes_, "virtual-texture-staging");
@@ -505,6 +509,7 @@ int AssetVirtual::upload(std::vector<std::pair<VtLoad, std::shared_ptr<void>>>& 
     w.data = gpu::Range{staged_.data(), staged_.size()};
     w.buffer = stage_;
     list.write_buffer(w);
+    stageFrame_ = device.frame_index() + 1;
     at = 0;
     int entered = 0;
     for (const auto& [page, value] : pages) {
@@ -532,12 +537,39 @@ int AssetVirtual::upload(std::vector<std::pair<VtLoad, std::shared_ptr<void>>>& 
     return entered;
 }
 
+void AssetVirtual::preload_area(const std::string& path, const std::array<float, 4>& uv, int level) {
+    if (!paging_) return;
+    if (areas_.size() >= kVtAreas) areas_.erase(areas_.begin());
+    areas_.push_back({path, uv, level, frame_ + kVtAreaUpdates});
+}
+
+void AssetVirtual::want_areas() {
+    std::erase_if(areas_, [this](const Area& area) {
+        bool found = false, whole = true;
+        for (const auto& [t, e] : entries_) {  // the colour one and the data one
+            if (e.path != area.path || !e.view.id) continue;
+            const VtGeometry* g = cache_.geometry(e.view.id);
+            if (!g) continue;
+            found = true;
+            const VtPageRange r = vt_area_pages(*g, area.uv, area.level);
+            for (int y = r.y0; y < r.y1; ++y)
+                for (int x = r.x0; x < r.x1; ++x) {
+                    if (cache_.resident(e.view.id, r.level, x, y)) continue;
+                    whole = false;
+                    cache_.want(e.view.id, r.level, x, y);
+                }
+        }
+        return (found && whole) || frame_ >= area.until;
+    });
+}
+
 void AssetVirtual::update() {
     update_builds(false);
     if (sources_.empty()) return;
     collect(false);
     upload(ready_);
     ready_.clear();
+    want_areas();
     start_loads(std::min(kVtUploadsPerFrame, kVtMaxInFlight - int(loading_.size())));
     last_ = cache_.stats();
     cache_.begin_frame(++frame_);
@@ -548,6 +580,7 @@ int AssetVirtual::complete() {
     while (!builds_.empty()) changed += update_builds(true);
     if (sources_.empty()) return changed;
     for (;;) {
+        want_areas();
         start_loads(kVtUploadsPerFrame);
         if (loading_.empty()) break;
         collect(true);

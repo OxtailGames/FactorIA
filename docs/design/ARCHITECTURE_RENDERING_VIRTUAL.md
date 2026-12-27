@@ -56,7 +56,8 @@ The free channel of the G-buffer has 8 bits, which cannot name a texture, a leve
 `VirtualCache` knows textures as levels of pages and atlases as squares of slots. Each frame `plan()` hands out at most 16
 loads (32 in flight), coarsest first, into free or least recently wanted slots. A page wanted in the last 8 frames is not
 evicted, so a set that does not fit stays put and the coarser pages stand in; without that it would churn. The coarsest
-page of each texture is asked for by the cache itself and pinned. A still frame allocates nothing: the request list, the
+page of each texture is asked for by the cache itself and pinned, up to half of its atlas (in the order the textures
+came): past that a texture is drawn from its whole copy. A still frame allocates nothing: the request list, the
 plan and the read-back buffer keep their capacity.
 
 One atlas per pixel format, `sqrt(budget / 4 / page bytes)` slots a side, clamped to 4..30. The budget is texture
@@ -66,7 +67,8 @@ IO threads.
 
 ## The coarse copy
 
-The texture object itself holds a whole copy (1024 pixels at most when paged, 4096 where the device cannot page), so
+The texture object itself holds a whole copy (when paged, 1024 pixels at most, or 256 once the copies take a quarter of
+the budget; 4096 where the device cannot page), so
 everything that is not a mesh surface draw works unchanged: shadows and clipped shadows, ray tracing (hit shading reads
 the bound bindless or material texture, which is this copy), probe and GI captures (deterministic: they never depend on
 what happens to be resident), custom shaders that sample `fa_tex` and friends themselves, 2D.

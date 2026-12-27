@@ -4,6 +4,7 @@
 // composes them).
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -116,9 +117,20 @@ private:
     std::vector<Pool> pools_;
     std::vector<Request> requests_;  // of this frame, not resident
     std::vector<VtLoad> plan_;
+    std::vector<int> pinned_;  // coarsest pages asked for, a pool
     std::uint64_t frame_ = 1, serial_ = 0, evictions_ = 0, loads_ = 0;
     int wanted_ = 0;
 };
+
+// The pages a part of a picture covers at one level.
+struct VtPageRange {
+    int level = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // x1 and y1 are one past
+    int count() const { return (x1 - x0) * (y1 - y0); }
+};
+inline constexpr int kVtAreaPages = 256;  // what one preloaded area asks for at most
+// `uv` = {u0, v0, u1, v1}, clamped to the picture. `level` below 0: the finest at which the area is at most kVtAreaPages
+// pages; a given level finer than that is raised to it.
+VtPageRange vt_area_pages(const VtGeometry& geometry, const std::array<float, 4>& uv, int level);
 
 // The mip level a surface needs: `dx` and `dy` are the steps of the texel coordinates of level 0 from one pixel to the
 // next, anisotropy up to `maxAniso`. The shader (mesh_common.glsl fa_vt_level) does the same.

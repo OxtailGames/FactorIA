@@ -2273,16 +2273,16 @@ void Assets::set_streaming_budget_cap(int megabytes) {
 void Assets::apply_streaming_budget() {
     const int mb = std::min(texture_streaming_platform_budget_mb(streamingSettings_), streamingBudgetCapMB_);
     const std::uint64_t budget = std::uint64_t(std::max(mb, 0)) << 20;
-    // Virtual textures page with streaming off too (a texture is virtual by its own import setting); their atlases come
-    // out of the same budget.
+    // Virtual textures page with streaming off too (a texture is virtual by its own import setting); their atlases and
+    // whole copies come out of the same budget.
     virtual_->configure(true, budget);
-    atlasBytes_ = virtual_->atlas_bytes();
+    atlasBytes_ = virtual_->budget_bytes();
     if (streaming_) streaming_->set_budget(budget - std::min(budget, atlasBytes_), uploadPerFrame_);
 }
 
 void Assets::update_streaming() {
     virtual_->update();
-    if (virtual_->atlas_bytes() != atlasBytes_) apply_streaming_budget();
+    if (virtual_->budget_bytes() != atlasBytes_) apply_streaming_budget();
     if (streaming_) streaming_->update();
 }
 
@@ -3338,6 +3338,7 @@ std::size_t Assets::texture_bytes() const {
     for (const auto& [k, p] : palettes_) total += p->bytes;
     for (const auto& [k, d] : dithers_) total += d->bytes;
     for (const auto& [k, h] : hdris_) total += h->bytes;
+    total += std::size_t(virtual_->atlas_bytes());  // the pages of virtual textures
     return total;
 }
 
@@ -3352,6 +3353,7 @@ Json Assets::report() const {
                       {"format", texture_format_name(t->format)},
                       {"bytes", t->bytes}};
         if (t->atlas) entry["atlas"] = t->atlas->path;  // packed: the bytes are the atlas's
+        if (virtual_->is_virtual(*t)) entry["virtual"] = true;  // the bytes are its small whole copy
         tex.push_back(std::move(entry));
     }
     for (const auto& [k, t] : dataTextures_) {
@@ -3398,6 +3400,7 @@ Json Assets::report() const {
         mats.push_back(std::move(entry));
     }
     j["textures"] = tex;
+    if (const std::uint64_t atlases = virtual_->atlas_bytes()) j["virtualAtlasBytes"] = atlases;
     j["materials"] = mats;
     j["meshes"] = meshes;
     j["failures"] = fails;

@@ -5031,7 +5031,9 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     mesh_fa_mesh_fs_params_t fu = fuScene;
     for (int k = 0; k < render::kVtMaps; ++k)
         if (const render::VtUse* use = d.vt[k]) {
-            fu.fa_vt[k][0] = float(use->base);
+            // A negative start asks the shader to colour what it reads by level and page (the virtualPages view).
+            const bool shown = k == 0 && debugView == DebugView::VirtualPages;
+            fu.fa_vt[k][0] = shown ? -float(use->base) - 1.0f : float(use->base);
             fu.fa_vt[k][1] = float(use->view.width);
             fu.fa_vt[k][2] = float(use->view.height);
             fu.fa_vt[k][3] = float(use->view.atlasTexels);
@@ -5774,7 +5776,7 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     // The counting views (M88: overdraw, cost, uvDensity) draw an image of their own (plan_debug_view), never the prepass.
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
                            debugView != DebugView::Occlusion && debugView != DebugView::ShadowPages &&
-                           !is_counting_view(debugView) && (debugView != DebugView::MotionVectors || ctx.collectPrev);
+                           debugView != DebugView::VirtualPages && !is_counting_view(debugView) && (debugView != DebugView::MotionVectors || ctx.collectPrev);
     // An eye whose depth a headset's runtime was promised (xr.depthLayer "prepass").
     const bool eyeDepthAsked = ctx.plan.eye >= 0 && stereoView && stereoView->depth == render::EyeDepth::Prepass;
     if (!(ctx.plan.gi || ctx.hiz || ctx.vsm || pp.needsDepth || pp.needsNormals ||

@@ -26,6 +26,20 @@ Under under(const VtGeometry& g, int level, int x, int y, int down) {
 
 }  // namespace
 
+VtPageRange vt_area_pages(const VtGeometry& g, const std::array<float, 4>& uv, int level) {
+    VtPageRange r;
+    for (r.level = std::clamp(level, 0, g.levels() - 1);; ++r.level) {
+        const auto range = [](float from, float to, int texels, int pages, int& first, int& end) {
+            const float a = std::clamp(from, 0.0f, 1.0f), b = std::clamp(to, 0.0f, 1.0f);
+            first = std::min(int(a * float(texels)) / kVtPageSize, pages - 1);
+            end = std::clamp(int(std::ceil(b * float(texels) / float(kVtPageSize))), first + 1, pages);
+        };
+        range(uv[0], uv[2], g.level_width(r.level), g.pages_x(r.level), r.x0, r.x1);
+        range(uv[1], uv[3], g.level_height(r.level), g.pages_y(r.level), r.y0, r.y1);
+        if (r.count() <= kVtAreaPages || r.level == g.levels() - 1) return r;
+    }
+}
+
 float vt_level_of(float dxu, float dxv, float dyu, float dyv, float maxAniso) {
     const float a = std::sqrt(dxu * dxu + dxv * dxv), b = std::sqrt(dyu * dyu + dyv * dyv);
     const float major = std::max(a, b), minor = std::min(a, b);
@@ -196,9 +210,15 @@ int VirtualCache::take_slot(Pool& pool) {
 
 const std::vector<VtLoad>& VirtualCache::plan(int max) {
     plan_.clear();
+    // The pinned coarsest pages take half of an atlas at most (in the order the textures came): the rest is what the
+    // picture can be read at. A texture past that has none yet and is drawn from its whole copy.
+    std::vector<int>& pinned = pinned_;
+    pinned.assign(pools_.size(), 0);
     for (std::uint32_t id = 1; id <= textures_.size(); ++id) {
         const Texture* t = textures_[id - 1].get();
-        if (t && t->pages.back().slot < 0) want(id, int(t->levelFirst.size()) - 1, 0, 0);
+        if (!t || pinned[std::size_t(t->pool)]++ >= pools_[std::size_t(t->pool)].side * pools_[std::size_t(t->pool)].side / 2)
+            continue;
+        if (t->pages.back().slot < 0) want(id, int(t->levelFirst.size()) - 1, 0, 0);
     }
     // The coarsest pages first (without one nothing of the texture can be drawn), then coarse to fine; the same requests
     // give the same order.

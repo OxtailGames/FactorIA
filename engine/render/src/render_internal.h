@@ -1963,7 +1963,7 @@ private:
     friend class AssetVirtual;
     TextureAsset* find_texture(const std::string& path, bool stream);
     std::unique_ptr<AssetVirtual> virtual_;  // virtual textures (assets_virtual.h); never null
-    std::uint64_t atlasBytes_ = 0;           // of them, last taken out of the streaming budget
+    std::uint64_t atlasBytes_ = 0;           // atlases and copies of virtual textures, last taken out of the streaming budget
     void apply_streaming_budget();
     std::unique_ptr<AssetStreaming> streaming_;  // null while off
     TextureStreamingSettings streamingSettings_;

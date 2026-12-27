@@ -798,7 +798,7 @@ vec4 fa_vt_texel(int t) {
 // Where the picture's uv is in the atlas at mip `level` (or at the finest level resident over it): xy = the
 // coordinates, zw = atlas units per unit of uv.
 vec4 fa_vt_page(vec4 info, vec2 uv, int level) {
-    int base = int(info.x);
+    int base = int(info.x < 0.0 ? -info.x - 1.0 : info.x);
     vec4 head = fa_vt_texel(base + (level >> 1));
     vec2 first_across = (level & 1) == 0 ? head.xy : head.zw;
     vec2 size = max(floor(info.yz * exp2(-float(level))), vec2(1.0));
@@ -841,6 +841,14 @@ vec4 fa_vt_grad(vec2 dx, vec2 dy, vec4 tap, float side) {
     float scale = longest > 4.0 ? 4.0 / longest : 1.0;
     return vec4(gx * scale, gy * scale);
 }
+// The virtualPages debug view: the colour of the level `tap` reads, black along the edges of its page.
+vec4 fa_vt_tint(vec4 info, vec4 tap, float alpha) {
+    float held = floor(log2(info.y / max(tap.z * info.w, 1.0)) + 0.5);
+    vec2 inside = mod(tap.xy * info.w - 4.0, 136.0);
+    vec2 to_edge = min(inside, 128.0 - inside);
+    vec3 hue = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + held * 0.19));
+    return vec4(min(to_edge.x, to_edge.y) < 2.0 ? vec3(0.0) : hue, alpha);
+}
 // `result` = the map `tex` at `uv`, from its pages when it is virtual. The derivatives are taken outside the branch.
 #define FA_VT_READ(result, tex, info, uv) \
     { \
@@ -853,6 +861,7 @@ vec4 fa_vt_grad(vec2 dx, vec2 dy, vec4 tap, float side) {
             vec4 fa_gb = fa_vt_grad(fa_vdx, fa_vdy, fa_vb, info.w); \
             result = mix(textureGrad(sampler2D(tex, fa_smp), fa_va.xy, fa_ga.xy, fa_ga.zw), \
                          textureGrad(sampler2D(tex, fa_smp), fa_vb.xy, fa_gb.xy, fa_gb.zw), fa_vf); \
+            if (info.x < 0.0) result = fa_vt_tint(info, fa_va, result.a); \
         } else { \
             result = texture(sampler2D(tex, fa_smp), uv, fa_mip_bias); \
         } \

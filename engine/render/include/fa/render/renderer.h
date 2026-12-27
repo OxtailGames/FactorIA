@@ -108,7 +108,8 @@ enum class DebugView : std::uint8_t {
     Material,
     Overdraw,
     Cost,
-    UvDensity
+    UvDensity,
+    VirtualPages  // virtual textures: the base colour coloured by the mip level it is read at, lines between pages
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
@@ -826,6 +827,9 @@ public:
     render::TextureStreamingStats texture_streaming_stats() const;
     // Virtual textures (import "virtual", docs/assets/ASSETS_VIRTUAL_TEXTURES.md): their pages and atlases.
     render::VirtualTextureStats virtual_texture_stats() const;
+    // Reads ahead the pages of the part `uv` = {u0, v0, u1, v1} of the virtual texture at `path`, at mip `level` (below 0:
+    // the finest at which that is at most 256 pages), over the next frames. The texture itself is loaded as usual.
+    void preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level);
     // For a picture that is asked for (a screenshot, a capture): every texture the draws since the last frame began
     // asked for is loaded whole now. Returns how many changed; above 0, draw again. 0 with streaming off.
     int complete_texture_streaming();

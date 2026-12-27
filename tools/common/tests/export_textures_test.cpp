@@ -9,6 +9,7 @@
 #include "fa/core/image.h"
 #include "fa/core/json.h"
 #include "fa/core/ktx2_file.h"
+#include "fa/core/virtual_texture_file.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
 #include "test_helpers.h"
@@ -386,4 +387,33 @@ TEST_CASE("export textures: with texture streaming a texture ships with its mip 
     auto compressed = f.export_to("linux");
     CHECK_FALSE(has_warning(*compressed, "multiples of 4 pixels"));
     CHECK(stdfs::exists(f.game("linux") / "assets/big.png.ktx2"));
+}
+
+TEST_CASE("export textures: a virtual texture and a tile set ship as page files, the same bytes each time") {
+    TextureFixture f;
+    write_png(stdfs::path(f.proj) / "assets/big.png", gradient(300, 200, 3));
+    write_png(stdfs::path(f.proj) / "assets/plain.png", gradient(64, 64, 1));
+    write_png(stdfs::path(f.proj) / "assets/rock.1001.png", gradient(256, 256, 2));
+    write_png(stdfs::path(f.proj) / "assets/rock.1002.png", gradient(256, 256, 4));
+    f.manifest(R"({"format": "factoria.assets/1", "assets": {"assets/big.png": {"import": {"virtual": "on"}}}})");
+    auto r = f.export_to("linux");
+    const stdfs::path game = f.game("linux");
+    CHECK_FALSE(texture_warnings(*r));
+    CHECK_FALSE(stdfs::exists(game / "assets/big.png"));
+    CHECK_FALSE(stdfs::exists(game / "assets/rock.1001.png"));
+    CHECK_FALSE(stdfs::exists(game / "assets/rock.1002.png"));
+    CHECK(stdfs::exists(game / "assets/plain.png"));
+    REQUIRE(stdfs::exists(game / "assets/big.png.fvt"));
+    REQUIRE(stdfs::exists(game / "assets/rock.1001.png.fvt"));
+
+    const std::string bytes = testing::read_all(game / "assets/rock.1001.png.fvt");
+    const Ktx2Reader read = ktx2_memory_reader(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+    auto info = read_vt_info(read, bytes.size(), "rock");
+    REQUIRE(info.ok());
+    CHECK(info->width == 512);  // two tiles side by side
+    CHECK(info->height == 256);
+    CHECK(info->encoding == VtEncoding::Rgba8Zstd);
+
+    CHECK(f.export_to("linux").ok());
+    CHECK(testing::read_all(game / "assets/rock.1001.png.fvt") == bytes);
 }

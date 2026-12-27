@@ -56,8 +56,12 @@ uncompressed, 16 MB in BC7). Its size comes out of the texture budget: a quarter
 `render.textureStreaming.budgetMB` (or the mobile or web one, and never more than the quality preset's cap) per atlas,
 with streaming on or off. With streaming on, the streamed textures get what the atlases leave.
 
-Beside its pages each virtual texture keeps a **coarse copy** of at most 1024 x 1024 pixels as an ordinary texture. That
-copy is what shadows, rays, probes and every use that is not a mesh's surface read.
+Beside its pages each virtual texture keeps a **coarse copy** as an ordinary texture: at most 1024 x 1024 pixels, and at
+most 256 x 256 for the textures loaded once those copies fill a quarter of the budget. That copy is what shadows, rays,
+probes and every use that is not a mesh's surface read. Atlases and copies count in `textureMB`.
+
+The coarsest page of a virtual texture stays resident, up to half of an atlas's slots; with more virtual textures than
+that, the ones loaded last are drawn from their coarse copy. So the budget holds with any number of textures.
 
 A still camera stops loading: the pages it needs are resident and `uploads` in `render.stats` stops growing. When a view
 needs more pages than the atlas holds, what is resident stays and the rest is shown from coarser pages (`missing` above
@@ -73,8 +77,8 @@ needs more pages than the atlas holds, what is resident stays and the rest is sh
 | | Custom shaders that sample `fa_tex` and the other map samplers themselves |
 | | 2D sprites, tilemaps, UI, particles, decals, terrain |
 
-So a shadow of an alpha clipped leaf cut out of a virtual texture, and what a mirror ray hits, show the picture at 1024
-pixels at most.
+So a shadow of an alpha clipped leaf cut out of a virtual texture, and what a mirror ray hits, show the picture at the
+size of the coarse copy.
 
 ## Devices that cannot page
 

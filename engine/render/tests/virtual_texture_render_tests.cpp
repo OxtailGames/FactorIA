@@ -3,9 +3,13 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/image.h"
 #include "fa/core/virtual_texture_file.h"
+#include "../src/assets_virtual.h"
+#include "../src/renderer_test_access.h"
 #include "test_util.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 
@@ -97,6 +101,16 @@ bool ready(Gfx& g) {
     return true;
 }
 
+// Looking down at the middle of the floor from close by, or at all of it from far.
+void w_near(Floor& f) {
+    f.w.get<Transform>(f.cam)->position = {1.5f, 0.5f, 1.0f};
+    f.w.get<Transform>(f.cam)->rotation = {-45, 30, 0};
+}
+void w_far(Floor& f) {
+    f.w.get<Transform>(f.cam)->position = {0, 30, 30};
+    f.w.get<Transform>(f.cam)->rotation = {-45, 0, 0};
+}
+
 Image settle(Gfx& g, World& w, int frames) {
     for (int i = 0; i + 1 < frames; ++i) g.draw(w);
     return g.draw(w);
@@ -131,4 +145,201 @@ TEST_CASE("virtual texture: a still camera shows what the whole texture shows, a
     const std::uint64_t uploads = s.uploads;
     settle(g, paged.w, 20);
     CHECK(g.renderer.virtual_texture_stats().uploads == uploads);
+}
+
+TEST_CASE("virtual texture: after a camera cut nothing is missing, and it sharpens") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    Floor whole(put_picture(g, "cut_off", 2048, "off"));
+    w_near(whole);
+    const Image expected = settle(g, whole.w, 4);
+    Floor paged(put_picture(g, "cut_on", 2048, "on"));
+    settle(g, paged.w, 40);  // the far view first: coarse pages only
+    w_near(paged);
+    const Image first = g.draw(paged.w);
+    const Difference cut = difference(expected, first);
+    INFO("first frame: mean " << cut.mean << " off " << cut.off);
+    CHECK(cut.mean < 0.2);  // blurrier (a coarser page stands in), never black or another picture
+    const Image later = settle(g, paged.w, 40);
+    const Difference d = difference(expected, later);
+    INFO("later: mean " << d.mean << " off " << d.off);
+    CHECK(d.mean < 0.01);
+    CHECK(d.mean <= cut.mean);
+}
+
+TEST_CASE("virtual texture: a normal map, two cameras and two eyes read their pages") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    const auto scene = [&](Floor& f, const std::string& normal) {
+        const Entity sun = make(f.w, "sun", {0, 4, 0});
+        f.w.add<Light>(sun).type = LightType::Directional;
+        f.w.get<Transform>(sun)->rotation = {-50, 30, 0};
+        f.w.settings().ambientLight = Color{0.3f, 0.3f, 0.3f, 1};
+        f.w.get<MeshRenderer>(f.floor)->normalMap = normal;
+    };
+    Floor whole(put_picture(g, "both_off", 2048, "off"));
+    scene(whole, put_picture(g, "normal_off", 2048, "off"));
+    Floor paged(put_picture(g, "both_on", 2048, "on"));
+    scene(paged, put_picture(g, "normal_on", 2048, "on"));
+
+    SUBCASE("one camera") {
+        const Image expected = settle(g, whole.w, 4);
+        const Difference d = difference(expected, settle(g, paged.w, 60));
+        INFO("mean " << d.mean << " off " << d.off);
+        CHECK(d.mean < 0.01);
+        CHECK(g.renderer.virtual_texture_stats().textures == 2);
+    }
+    SUBCASE("two cameras") {
+        for (Floor* f : {&whole, &paged}) {
+            f->w.get<Camera>(f->cam)->viewport = {0, 0, 0.5f, 1};
+            const Entity second = make(f->w, "cam2", {3, 0.8f, 1});
+            auto& c = f->w.add<Camera>(second);
+            c.projection = Projection::Perspective;
+            c.viewport = {0.5f, 0, 0.5f, 1};
+            f->w.get<Transform>(second)->rotation = {-30, 60, 0};
+        }
+        const Image expected = settle(g, whole.w, 4);
+        const Difference d = difference(expected, settle(g, paged.w, 60));
+        INFO("mean " << d.mean << " off " << d.off);
+        CHECK(d.mean < 0.01);
+    }
+    SUBCASE("two eyes") {
+        const auto eyes = [&](Floor& f, int frames) {
+            render::StereoView view;
+            view.head = f.cam;
+            view.width = view.height = 160;
+            view.eyes[0].offset = {-0.2f, 0, 0};
+            view.eyes[1].offset = {0.2f, 0, 0};
+            g.renderer.set_stereo(&view);
+            settle(g, f.w, frames);
+            std::array<Image, 2> out;
+            for (int i = 0; i < 2; ++i) {
+                std::string error;
+                REQUIRE_MESSAGE(g.renderer.capture_eye(i, out[std::size_t(i)], &error), error);
+            }
+            g.renderer.set_stereo(nullptr);
+            return out;
+        };
+        const auto expected = eyes(whole, 4);
+        const auto got = eyes(paged, 60);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const Difference d = difference(expected[i], got[i]);
+            INFO("eye " << i << " mean " << d.mean << " off " << d.off);
+            CHECK(d.mean < 0.01);
+        }
+        CHECK(g.renderer.virtual_texture_stats().failed == 0);
+    }
+}
+
+TEST_CASE("virtual texture: a hundred of them keep to the budget") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    render::TextureStreamingSettings settings;
+    settings.budgetMB = settings.mobileBudgetMB = settings.webBudgetMB = 16;
+    g.renderer.set_texture_streaming(settings, 16.0);
+    World w;
+    const Entity cam = make(w, "cam", {0, 0, 14});
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    w.settings().ambientLight = Color{1, 1, 1, 1};
+    for (int i = 0; i < 100; ++i) {
+        const std::string path = put_picture(g, "many" + std::to_string(i), 512, "on");
+        const Entity e = make(w, ("quad" + std::to_string(i)).c_str(), {float(i % 10) - 4.5f, float(i / 10) - 4.5f, 0});
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = "cube";
+        m.texture = path;
+    }
+    settle(g, w, 60);
+    const render::VirtualTextureStats s = g.renderer.virtual_texture_stats();
+    INFO("textures " << s.textures << " resident " << s.residentPages << "/" << s.capacityPages << " atlas "
+                     << s.atlasBytes << " coarse " << s.coarseBytes << " evictions " << s.evictions);
+    CHECK(s.textures == 100);
+    CHECK(s.failed == 0);
+    CHECK(s.atlasBytes <= 4u * 1024 * 1024);
+    CHECK(s.residentPages <= s.capacityPages);
+    CHECK(s.coarseBytes <= 40u * 1024 * 1024);  // copies of 256 once a quarter of the budget is taken
+    const std::uint64_t evictions = s.evictions;
+    settle(g, w, 20);
+    CHECK(g.renderer.virtual_texture_stats().evictions == evictions);  // a set that does not fit stays put
+}
+
+TEST_CASE("virtual texture: an area is read ahead, and the debug view colours what is read") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    const std::string path = put_picture(g, "area", 4096, "on");
+    Floor f(path);
+    w_far(f);
+    settle(g, f.w, 40);
+    const std::uint64_t before = g.renderer.virtual_texture_stats().uploads;
+    g.renderer.preload_virtual_area(path, {0.5f, 0.5f, 0.75f, 0.75f}, 0);  // 8 x 8 pages of level 0
+    settle(g, f.w, 40);
+    CHECK(g.renderer.virtual_texture_stats().uploads >= before + 64);
+
+    // From close by, where the floor fills the lower half of the picture.
+    f.w.get<Transform>(f.cam)->position = {0, 1.6f, 5};
+    f.w.get<Transform>(f.cam)->rotation = {-20, 0, 0};
+    const Image lit = settle(g, f.w, 40);
+    g.renderer.set_debug_view(DebugView::VirtualPages);
+    const Image tinted = settle(g, f.w, 4);
+    g.renderer.set_debug_view(DebugView::None);
+    CHECK(difference(lit, tinted).off > 0.2);
+}
+
+TEST_CASE("virtual texture: pages made by a function instead of a file") {
+    Gfx g(64, 64);
+    if (!ready(g)) return;
+    render::AssetVirtual* vt = RendererTestAccess::virtual_textures(g.renderer);
+    REQUIRE(vt);
+    World w;
+    make(w, "cam", {0, 0, 5});
+    g.draw(w);
+    VtGeometry geometry{1024, 1024};
+    std::atomic<int> asked{0};
+    const std::uint32_t id = vt->add(geometry, gpu::PixelFormat::Rgba8,
+                                     [&asked](int, int, int) -> Result<std::vector<std::uint8_t>> {
+                                         ++asked;
+                                         return std::vector<std::uint8_t>(kVtPageBytes, 128);
+                                     });
+    REQUIRE(id != 0);
+    CHECK(vt->generated(id) == nullptr);  // nothing resident yet
+    CHECK(g.renderer.complete_texture_streaming() > 0);
+    REQUIRE(vt->generated(id) != nullptr);
+    CHECK(vt->generated(id)->width == 1024);
+    CHECK(asked == 1);  // its coarsest page
+    vt->cache().want(id, 0, 3, 4);
+    g.renderer.complete_texture_streaming();
+    CHECK(vt->cache().resident(id, 0, 3, 4));
+    vt->remove(id);
+    CHECK(vt->generated(id) == nullptr);
+}
+
+TEST_CASE("virtual texture: a traced mirror reads its coarse copy") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    if (!g.renderer.supports("raytracing") || !g.renderer.supports("raytracingTextures")) {
+        MESSAGE("this device does not trace textured surfaces: the test did not run");
+        return;
+    }
+    render::RayTracingSettings rays;
+    rays.enabled = rays.reflections = true;
+    g.renderer.set_ray_tracing(rays);
+    const auto mirror = [&](Floor& f) {
+        const Entity wall = make(f.w, "mirror", {0, 1.5f, -3});
+        f.w.get<Transform>(wall)->scale = {8, 3, 0.1f};
+        auto& m = f.w.add<MeshRenderer>(wall);
+        m.mesh = "cube";
+        m.metallic = 1.0f;
+        m.roughness = 0.0f;
+        f.w.get<Transform>(f.cam)->rotation = {-8, 0, 0};
+    };
+    Floor whole(put_picture(g, "rays_off", 1024, "off"));
+    mirror(whole);
+    const Image expected = settle(g, whole.w, 12);
+    Floor paged(put_picture(g, "rays_on", 1024, "on"));
+    mirror(paged);
+    // The copy of a picture of 1024 is the picture: rays see the same, whatever pages are resident.
+    const Difference d = difference(expected, settle(g, paged.w, 40));
+    INFO("mean " << d.mean << " off " << d.off);
+    CHECK(d.mean < 0.01);
+    CHECK(g.renderer.virtual_texture_stats().coarseBytes >= 1024u * 1024 * 4);
 }

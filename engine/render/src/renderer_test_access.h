@@ -35,6 +35,7 @@ class WaterRenderer;
 class ShellsRenderer;
 class OceanFft;
 class Ssgi;
+class AssetVirtual;
 
 // The targets the frame graph's transients are made of (target_pool.h's TargetPoolStats).
 struct TransientPoolStats {
@@ -101,6 +102,8 @@ struct RendererTestAccess {
     static void geo_cache_anim_limits(Renderer& r, std::uint64_t total, std::uint64_t keepBuilds);
     static bool geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi);
     static render::Gpu* gpu(Renderer& r);
+    // M128.2: the virtual textures of the asset cache; null before init.
+    static render::AssetVirtual* virtual_textures(Renderer& r);
     static gpu::Device* device(Renderer& r);  // null before init
     // Where eye `eye` of the last frame drawn in two eyes was: position and view direction in the world. False without one.
     static bool eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward);

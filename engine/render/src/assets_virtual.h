@@ -3,6 +3,7 @@
 // of pages is VirtualCache (virtual_texture.h).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <set>
@@ -22,9 +23,12 @@
 namespace fa::render {
 
 inline constexpr int kVtCoarsePaged = 1024;  // the whole copy a paged texture keeps beside its pages
+inline constexpr int kVtCoarseMany = 256;    // ... once those copies fill a quarter of the budget
 inline constexpr int kVtCoarseWhole = 4096;  // and the copy of a device that cannot page
 inline constexpr int kVtUploadsPerFrame = 16;
 inline constexpr int kVtMaxInFlight = 32;
+inline constexpr std::uint64_t kVtAreaUpdates = 1800;  // how long a preloaded area waits
+inline constexpr std::size_t kVtAreas = 64;            // areas that wait at once (the oldest goes)
 
 // Where the draws of a virtual texture read it from.
 struct VtView {
@@ -59,6 +63,15 @@ public:
     // What a mesh that draws `t` binds; null while it is not virtual or has nothing resident (it draws `t` as it is).
     // The first call of a virtual picture whose page file is missing starts making it.
     const VtView* view(TextureAsset& t);
+    // Reads the pages of a part of the virtual texture at `path` over the next updates, before a draw asks for them
+    // (assets.preload "area"; vt_area_pages says which). Kept until they are resident, kVtAreaUpdates at most: the texture
+    // may still be loading. Nothing on a device that cannot page.
+    void preload_area(const std::string& path, const std::array<float, 4>& uv, int level);
+    // `t` holds the small whole copy of a virtual texture.
+    bool is_virtual(const TextureAsset& t) const {
+        const auto it = entries_.find(&t);
+        return it != entries_.end() && it->second.attached;
+    }
     // The texture, or its file, is going away.
     void forget(TextureAsset& t);
 
@@ -78,6 +91,8 @@ public:
     int complete();
 
     std::uint64_t atlas_bytes() const;
+    // What virtual textures take of the texture budget: the atlases and the whole copies.
+    std::uint64_t budget_bytes() const { return atlas_bytes() + coarseBytes_; }
     VirtualTextureStats stats() const;
 
 private:
@@ -103,6 +118,12 @@ private:
         IoQueue::Ticket ticket = 0;
         bool srgb = false;
     };
+    struct Area {
+        std::string path;
+        std::array<float, 4> uv{};
+        int level = -1;
+        std::uint64_t until = 0;
+    };
     struct Load {
         VtLoad page;
         IoQueue::Ticket ticket = 0;
@@ -125,6 +146,7 @@ private:
     // Gives `t` the picture `chain` in place of the one it holds.
     bool replace_picture(TextureAsset& t, const std::vector<Image>& chain, bool data);
     void collect(bool wait);
+    void want_areas();
     int pool_of(gpu::PixelFormat format);  // -1: the GPU said no
     void start_loads(int max);
     int upload(std::vector<std::pair<VtLoad, std::shared_ptr<void>>>& pages);
@@ -137,12 +159,14 @@ private:
     std::unordered_map<std::uint32_t, Source> sources_;
     std::unordered_map<std::uint32_t, VtView> generated_;
     std::deque<Build> builds_;
+    std::vector<Area> areas_;
     std::deque<Load> loading_;
     std::vector<std::pair<VtLoad, std::shared_ptr<void>>> ready_;
     std::set<std::uint64_t> bad_;  // pages that could not be made: not asked again
     std::vector<std::uint8_t> staged_;
     gpu::Buffer stage_{};
     std::size_t stageBytes_ = 0;
+    std::uint64_t stageFrame_ = 0;  // device frame_index() + 1 of its last write
     IoQueue io_;
     bool any_ = false;
     bool paging_ = false;

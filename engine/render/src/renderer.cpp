@@ -1675,6 +1675,9 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+render::AssetVirtual* RendererTestAccess::virtual_textures(Renderer& r) {
+    return r.impl_ && r.impl_->assets ? &r.impl_->assets->virtual_textures() : nullptr;
+}
 bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
     if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
     const CameraInfo& c = r.impl_->stereoFrame->eyes[std::size_t(eye)];
@@ -1769,6 +1772,7 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::Overdraw, "overdraw", "Overdraw"},
     {DebugView::Cost, "cost", "Shading cost"},
     {DebugView::UvDensity, "uvDensity", "Texel density"},
+    {DebugView::VirtualPages, "virtualPages", "Virtual texture pages"},
 };
 }  // namespace
 
@@ -2273,6 +2277,10 @@ void Renderer::set_texture_streaming(const render::TextureStreamingSettings& set
 
 render::TextureStreamingStats Renderer::texture_streaming_stats() const {
     return impl_ && impl_->assets ? impl_->assets->streaming_stats() : render::TextureStreamingStats{};
+}
+
+void Renderer::preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level) {
+    if (impl_ && impl_->assets) impl_->assets->virtual_textures().preload_area(std::string(path), uv, level);
 }
 
 render::VirtualTextureStats Renderer::virtual_texture_stats() const {
