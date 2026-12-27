@@ -356,5 +356,5 @@ TEST_CASE("the conversation view: a selection dragged past the edge scrolls, and
     CHECK(window.view.first_shown() > 0);
     window.send(InputEvent::up(x + 40.0f, below, window.time, toolui::PointerButton::Primary));
     CHECK(window.still());
-    CHECK(window.view.selected_text(window.conversation, false).starts_with("essage 0"));
+    CHECK(window.view.selected_text(window.conversation, false).starts_with("message 0"));
 }
