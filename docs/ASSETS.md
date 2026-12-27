@@ -118,11 +118,20 @@ assets.move {"from": "prefabs/enemies", "to": "prefabs/foes"}
   the engine reads by convention follow too: a table's or a dialogue's name in code and the voice files of a dialogue.
 - **The answer.** `moved` (each rename), `rewritten` (each file, with how many references), `scripts` (the scripts among
   them), `filesRewritten`, `references` and `notRewritten` with `notRewrittenTotal`: mentions it could not rewrite (a path
-  built in code, a comment), with file, line and why. Check those. After a real move, `files` (what was touched) and `undo`
+  built in code, a comment), with file, line and why. Check those. Mentions are looked for with at most 200 search texts
+  (the old paths and names): a move too big for that says in `note` how many renamed paths were searched for. After a real
+  move, `files` (what was touched) and `undo`
   (the call that takes it back). `dryRun: true` answers the same without `files` and `undo`, and writes nothing.
 - **All or nothing.** Every new content is written next to its file first, then renamed. A failure puts back what was
-  changed and says so. A file another program holds open stops the move and is named.
+  changed and says so. A file another program holds open stops the move and is named, and so does one that was saved, or a
+  name that appeared, while the move was writing. This does not cover the program being killed (or the computer stopping)
+  in the middle of the writes: some files may then be renamed or rewritten and others not, with `.fa-tmp` files beside
+  them. Restore the project from version control (or a backup).
+- **Not scanned.** Folders reached through a symlink are not read: what names a moved file from inside one keeps the old
+  path.
+- **Undo** (`undo` in the answer) also rewrites what has named the new paths since the move.
 - **Refused, with the way out:** `from` missing (with "did you mean"), a destination that exists (nothing is overwritten),
+  two files that would get one name (ignoring case), a file with more than 200,000 references,
   another extension than the file had, a path outside the project or in `build/`, `exports/` or `node_modules/`, the files
   and folders the engine finds by their name (`factoria.json`, `assets.json`, `scenes/`...), the table of a language, and a
   Play session that is running. In the editor also: unsaved changes in a document it would rewrite and, for a move a

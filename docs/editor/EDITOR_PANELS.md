@@ -42,7 +42,9 @@ and the count line says so when a project has more.
   and Shift select several files to drag together. A folder does not go into itself. When more than one other file would be
   rewritten, the editor asks first and says how many. The panel then shows the file where it is, the open scene and the
   open documents follow, one **Undo** takes it all back, and each mention that could not be rewritten goes to the Console.
-  Refused while the game runs and while a document that would be rewritten has unsaved changes. **Delete** still takes one
+  Every move (also the AI's, the Console's, Undo and Redo) works in the background and commands wait for it; while it writes
+  and the open scene follows, key presses, clicks, Play and saving are left out. Refused while the game runs and while a
+  document that would be rewritten has unsaved changes; an Undo refused for a reason like that stays to be tried again. **Delete** still takes one
   file at a time.
 - **Drag a file** (its project-relative path). Onto an Inspector file field: only a file of the field's type is taken (a
   picture on `Sprite.texture`; a sound there is refused) and it is written like picking it from the list. Onto the Viewport:
