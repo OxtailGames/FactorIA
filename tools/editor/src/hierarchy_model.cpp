@@ -42,8 +42,9 @@ std::string id_tip(const World* world, std::string_view id) {
 
 // ---------------------------------------------------------------------------------------------------------- the tree
 
-void HierarchyTree::look(const World* world, toolui::OpenKeys& open) {
-    if (world == world_ && (!world || (world->scene_generation() == generation_ && world->list_revision() == list_)))
+void HierarchyTree::look(const World* world, toolui::OpenKeys& open, bool hold) {
+    if (world == world_ &&
+        (!world || (world->scene_generation() == generation_ && (hold || world->list_revision() == list_))))
         return;
     world_ = world;
     ++revision_;
@@ -140,13 +141,13 @@ bool HierarchySearch::matches(const EntityInfo& info) {
                        [&](const std::string& word) { return hay_.find(word) != std::string::npos; });
 }
 
-bool HierarchySearch::step(const World& world, std::size_t budget) {
+bool HierarchySearch::step(const World& world, std::size_t budget, bool hold) {
     if (!active()) return false;
     if (world_ && world_ != &world) forget();
     world_ = &world;
     const Stamp now{world.scene_generation(), world.list_revision(), world.revision()};
     if (!running_) {
-        if (!first_ && now == stamp_) return false;
+        if (!first_ && (now == stamp_ || (hold && now.generation == stamp_.generation))) return false;
         if (!first_ && now.generation != stamp_.generation) forget(), world_ = &world;
         stamp_ = now;
         pass_ = world.entities();

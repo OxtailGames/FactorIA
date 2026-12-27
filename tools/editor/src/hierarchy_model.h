@@ -27,7 +27,8 @@ class HierarchyTree final : public toolui::TreeModel {
 public:
     // Before the tree is declared: the world it reads from here on (null: none). The roots are gathered again only when
     // the world's list of entities changed. A root with children is opened in `open` the first time it is seen with them.
-    void look(const World* world, toolui::OpenKeys& open);
+    // `hold`: a change of the list of the same scene waits for a later look (a running game is read 10 times a second).
+    void look(const World* world, toolui::OpenKeys& open, bool hold = false);
     std::size_t root_count() const { return roots_.size(); }
 
     std::size_t child_count(std::string_view key) const override;
@@ -55,7 +56,8 @@ public:
     bool active() const { return !words_.empty(); }
     // Looks at up to `budget` more entities. True while the pass over the World is not finished. A World that changed
     // since the last pass is gone through again; what was found stays shown until that pass is done.
-    bool step(const World& world, std::size_t budget = kPerStep);
+    // `hold`: no new pass over the same scene starts yet; one under way goes on.
+    bool step(const World& world, std::size_t budget = kPerStep, bool hold = false);
     void forget();  // the World read is another, or gone
 
     std::size_t count() const override { return found_.ids.size(); }

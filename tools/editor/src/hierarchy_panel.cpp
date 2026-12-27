@@ -44,6 +44,7 @@ struct HierarchyPanel {
     // "Attach to bone...": the thing and the character it is offered.
     std::string attachId, attachHost, attachFilter;
     bool attaching = false;
+    double readAt = 0.0;  // when the rows were last read from the world (the toolkit's clock)
 };
 
 namespace {
@@ -464,9 +465,12 @@ void Editor::declare_hierarchy_panel() {
         h.shownPrimary = selection_.primary();
     }
 
-    h.tree.look(&w, h.open);
+    // A running game can change its entities every frame: they are read again 10 times a second at most.
+    const bool hold = play_ == PlayState::Playing && hierRevealId_.empty() && ui.now() - h.readAt < 0.1;
+    if (!hold) h.readAt = ui.now();
+    h.tree.look(&w, h.open, hold);
     h.search.query(h.filter);
-    if (h.search.step(w)) ui.invalidate();
+    if (h.search.step(w, HierarchySearch::kPerStep, hold)) ui.invalidate();
 
     const std::string primary = selection_.size() > 1 ? selection_.primary() : std::string();
     const auto content = [&](toolui::Ui& u, const toolui::RowInfo& row) {

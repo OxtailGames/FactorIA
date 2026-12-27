@@ -80,6 +80,41 @@ TEST_CASE("hierarchy: the tree lists roots and children, not what the streamer d
     CHECK(tree.text("house").empty());
 }
 
+TEST_CASE("hierarchy: a held read keeps the old rows, and what is gone meanwhile has no row") {
+    World w;
+    const Entity first = w.create("A", "a");
+    w.create("B", "b");
+    HierarchyTree tree;
+    toolui::OpenKeys open;
+    tree.look(&w, open);
+    const std::uint64_t before = tree.revision();
+    w.create("C", "c");
+    w.destroy_immediate(first);
+    tree.look(&w, open, true);
+    CHECK(tree.revision() == before);
+    CHECK(tree.child_count("") == 2);
+    CHECK(tree.child("", 0).empty());
+    CHECK(tree.text("a").empty());
+    tree.look(&w, open);
+    CHECK(tree.revision() != before);
+    CHECK(children_of(tree, "") == Ids{"b", "c"});
+
+    // A search: what goes while a pass is under way is skipped; a held one starts no new pass.
+    HierarchySearch search;
+    search.query("item");
+    for (int i = 0; i < 20; ++i) w.create("Item", "item_" + std::to_string(i));
+    CHECK(search.step(w, 10));
+    w.destroy_immediate(w.find_by_id("item_15"));
+    while (search.step(w, 10, true)) {
+    }
+    CHECK(search.count() == 19);
+    w.create("Item", "item_late");
+    CHECK_FALSE(search.step(w, 100, true));
+    CHECK(search.count() == 19);
+    CHECK_FALSE(search.step(w, 100));
+    CHECK(search.count() == 20);
+}
+
 TEST_CASE("hierarchy: the search takes every word of name or id, a part of the world at a time") {
     World w;
     for (int i = 0; i < 25; ++i) w.create(i % 2 ? "Red Coin" : "Blue Gem", "item_" + std::to_string(i));
