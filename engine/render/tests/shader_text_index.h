@@ -250,6 +250,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &probe_gi_meta_shader_desc,
     &probe_oct_cube_shader_desc,
     &probe_oct_ggx_shader_desc,
+    &probe_pv_resolve_shader_desc,
     &probe_sh_shader_desc,
     &probe_sh_cube_shader_desc,
     &quad_quad_shader_desc,

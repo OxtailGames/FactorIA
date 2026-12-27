@@ -55,6 +55,7 @@ namespace {
 //   bakedAnimationTexels  256 Ki  1 Mi    2 Mi    4 Mi (no limit)
 //   textureBudgetMB       192     384     768     65536 (no limit)
 //   realtimeGiProbes      2       4       8       32
+//   probeVolumeBlocks     2048    4096    8192    8192
 //   rtShadows             off     off     hard    soft (no limit)
 //   rt localShadows many  no      no      no      yes (only where rtShadows allows soft)
 //   rtAo                  off     off     on      on
@@ -102,6 +103,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.gi2dResolutionScale = 0.25f;
             q.lightScale = 0.5f;
             q.realtimeGiProbesPerFrame = 2;
+            q.probeVolumeBlocks = 2048;
             q.maxActiveMorphTargets = 4;
             q.maxSkinInfluences = 4;
             q.animationFullRateDistance = 12.0f;
@@ -153,6 +155,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.gi2dResolutionScale = 0.25f;
             q.lightScale = 0.75f;
             q.realtimeGiProbesPerFrame = 4;
+            q.probeVolumeBlocks = 4096;
             q.maxActiveMorphTargets = 8;
             q.animationFullRateDistance = 25.0f;
             q.animationBakedDistance = 60.0f;
@@ -329,6 +332,7 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_NUM(gi2dResolutionScale),
         FA_KNOB_NUM(lightScale),
         FA_KNOB_INT(realtimeGiProbesPerFrame),
+        FA_KNOB_INT(probeVolumeBlocks),
         FA_KNOB_INT(maxActiveMorphTargets),
         FA_KNOB_INT(maxSkinInfluences),
         FA_KNOB_NUM(animationFullRateDistance),

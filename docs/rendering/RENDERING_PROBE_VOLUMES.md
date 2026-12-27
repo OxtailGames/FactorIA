@@ -7,9 +7,9 @@ A `LightProbeGroup` is a grid you size and place by hand. A **`ProbeVolume`** pl
 props that receive light, sparse in the open air, none inside solid geometry. `lightmap.bake` bakes them, and they follow the hour of the day
 and the sky of the scene.
 
-**What reads them today:** meshes without a lightmap (moving objects, skinned meshes, `lightmapScale` 0) get the light at their probe point,
-exactly as they do from a `LightProbeGroup` ([who receives them](RENDERING_LIGHT_PROBES.md#who-receives-them)). Lightmapped meshes keep their
-lightmap. The volume does not yet light pixel by pixel, and a world's cells do not yet load their parts of it one by one (see "Not done yet").
+**What reads them:** every lit surface but water, pixel by pixel: meshes (opaque and transparent, skinned, instanced, terrain, foliage),
+graph materials and `surface()` shaders, billboards and canvases that receive light, and the volumetric fog
+([what each pixel gets](#what-a-pixel-gets)). Without a GPU (`render.light_probes`) the volume is read on the CPU, per object.
 
 ## What you set
 
@@ -90,6 +90,56 @@ A probe takes 348 bytes in the file, plus 54 for each hour beyond the first (18 
 Probes are dense on both sides of a wall, so count them with `probes.preview`: a closed room of 12 x 3 x 6 m with a wall inside has 6,799
 probes (2.4 MB) at `minSpacing` 1 and 28,501 (10 MB) at 0.5.
 
+## What a pixel gets
+
+The baked light of an object is taken from the first of these that has it: its **lightmap**, the **ProbeVolume** at the pixel, a
+**RealtimeGI** grid, a **LightProbeGroup**, the ambient light. A volume takes the share it covers (1 inside its bricks, fading to 0 over one
+cell past them) and leaves the rest to the next. A mesh with `receiveGI` off reads none.
+
+- The pixel reads one brick: the 8 probes around it, each weighed by the distance the probe measured toward the pixel (so light does not
+  pass through walls), by how far it faces the surface, and after a small step off the surface toward the normal and the camera. On a face
+  two levels share, the light blends within the last cell of the finer one.
+- Near a corner of a closed room with walls thinner than the probe spacing, a probe on the far side of a wall can still be within a cell of
+  the pixel and give a little light: use a finer `minSpacing` or a thicker wall where that shows.
+- A thin floating floor (a slab thinner than the probe spacing with open air below it) has probes under it that see the sky, and they can
+  lighten a narrow band of the floor at the foot of a dark wall: give the floor a solid body below, or use a finer `minSpacing`.
+- **Sky.** With `skyOcclusion` the pixel adds the present sky to the baked light, so changing the sky or the hour uploads nothing.
+- **Reflections.** The volume holds no sharp directions: a rough surface's reflection of the sky and the probes is darkened where the
+  volume sees less light than the open air. Smooth surfaces keep their reflection.
+- **Fog.** The volumetric fog takes its ambient light from the finest volume at four points of each ray, from the same bricks a
+  surface reads there, without the directional detail.
+- 3D particles take no probe light, of a volume or of a group.
+- A view reads at most 8 volumes, the nearest to the camera.
+
+## On the GPU
+
+The probes a view needs are kept in a **pool** of blocks in the light probe atlas, shared by all cameras (and both eyes):
+`probeVolumeBlocks` of the graphics preset ([UPSCALING_PRESETS.md](../UPSCALING_PRESETS.md)), 8,192 on desktop and 2,048 at most on mobile
+and web. When everything fits, the camera does not matter. When it does not, each part of the volume keeps a coarse brick (the finest
+spacing whose probes take a quarter of the pool at most), and the parts nearest the cameras get all their probes while they fit, so a
+surface is never left without light by a full pool. The first frame after a load uploads the coarse level of everything, and in a
+streamed world the frame a cell's chunk arrives uploads its coarse level (up to a quarter of the pool); the rest arrives at 32
+blocks a frame. A screenshot or a capture by command waits for every block the pool's plan asks for. That plan is the game cameras': where the pool
+is short, a screenshot from another camera shows the parts far from them at their coarse level. A reflection probe's capture by
+command plans for the probe's position and those cameras together, and the picture takes its blocks back over the next frames. A still camera uploads nothing. A scene without a `ProbeVolume` draws as before: no pass, no texture, the same pixels.
+
+A GPU that cannot make the pool's images gets a log line and half the blocks, down to 1,024; if not even those fit, the
+volumes light no pixel and each object takes one value of the volume instead. The renderer asks again after a new bake or
+another `probeVolumeBlocks`. On a GPU whose probe atlas is RGBA8 (no half-float target) it is always one value per object.
+
+In a streamed world (`StreamedWorld`) the probes follow the cells. The renderer reads the header and the directory of the
+`.probes` file with the scene, then the chunk of each world cell on a job when the cell loads, and gives its blocks back
+when the cell unloads; a read still in flight is cancelled. A brick belongs to the cell that holds its centre; one outside
+every cell of the world index is always read. The nearest cells are read first, four at a time, and two are taken in a
+frame (a replay, a headless run and the editor wait for those two, so the same frames give the same state). A loaded cell
+has no probe light until its chunk is in: `world.stream_status` `probesReady` says when everything of the loaded cells is
+there, and a screenshot waits for it. It is about the picture: decide nothing of the simulation by it. Without world
+streaming (the editor outside Play, a `cellSize` of 0 in the bake), and on a GPU that cannot light the pixels by volumes,
+the whole file is read with the scene.
+
+`render.debug_view {"view":"probeVolumes"}` paints each mesh by the brick its pixels read: green, yellow, orange or red by level (finest
+first), a checker of the probe cells, magenta where probes are not used (inside geometry, or not loaded), dark where no volume answers.
+
 ## Commands
 
 - `probes.preview` places the bricks and reports counts, bytes and warnings. No rays.
@@ -98,10 +148,11 @@ probes (2.4 MB) at `minSpacing` 1 and 28,501 (10 MB) at 0.5.
 - `render.light_probes`: `volumes: [{id, bricks, probes, invalid, moved, levels: [{spacing, bricks}], hours, bytes, enabled, stale}]` and
   `unbakedVolumes`.
 
-The volumes have no editor gizmo yet: `showGizmo` is stored for it.
+## In the editor
+
+With View > Show light probes on, the viewport draws the bricks of a baked volume as wire boxes, coloured by level as the debug view is,
+where the component's `showGizmo` is on and its entity is active (512 boxes at most: a scene with more shows every second, third... one).
 
 ## Not done yet
 
-Per-pixel light from the volumes (static meshes without a lightmap, large moving objects, fog), loading a streamed world's chunks one by
-one, probes that update while the game runs, and editor gizmos. A baked volume does not change when a wall breaks or a lamp moves: use a
-`RealtimeGI` grid for that.
+Probes that update while the game runs. A baked volume does not change when a wall breaks or a lamp moves: use a `RealtimeGI` grid for that.

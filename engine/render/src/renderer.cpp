@@ -1270,7 +1270,9 @@ Json Renderer::supports_report() const {
 const ProbeSet* Renderer::light_probes(World& world) {
     if (!initialized() || !impl_->assets || world.settings().lightmaps.empty()) return nullptr;
     const LightmapSetAsset* set = impl_->assets->lightmaps(world.settings().lightmaps);
-    return set && set->probes.any() ? &set->probes : nullptr;
+    if (!set) return nullptr;
+    const ProbeSet& probes = impl_->assets->whole_probes(*set);  // a streamed world's chunks too
+    return probes.any() ? &probes : nullptr;
 }
 
 namespace {
@@ -1682,6 +1684,9 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+render::PvCounters RendererTestAccess::probe_volume_counters(const Renderer& r) {
+    return r.impl_ ? r.impl_->probes.pv.counters() : render::PvCounters{};
+}
 bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
     if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
     const CameraInfo& c = r.impl_->stereoFrame->eyes[std::size_t(eye)];
@@ -1776,6 +1781,7 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::Overdraw, "overdraw", "Overdraw"},
     {DebugView::Cost, "cost", "Shading cost"},
     {DebugView::UvDensity, "uvDensity", "Texel density"},
+    {DebugView::ProbeVolumes, "probeVolumes", "Probe volumes"},
 };
 }  // namespace
 
@@ -2296,6 +2302,24 @@ bool Renderer::shadow_pages_cut() const {
     return impl_ && impl_->vsm && impl_->vsm->cut && impl_->vsm->frame == impl_->vsmFrame;
 }
 
+void Renderer::set_streamed_cells(World& world, const WorldCellSet* cells, bool exact) {
+    if (!impl_ || !impl_->assets) return;
+    Impl& im = *impl_;
+    // Cell by cell only where the pixels read the volumes: the per-object fallback reads whole sets.
+    const bool pixels = cells && initialized() && feature_on(player_features(), Feature::Lighting3D) &&
+                        feature_on(player_features(), Feature::Mesh3D) && !im.probes.gpu.pv_unusable() &&
+                        !im.probes.pv.failed();
+    im.assets->set_probe_streaming(pixels);
+    im.probes.pv.set_cells(cells, exact);
+    im.probes.pv.stream(world);
+}
+
+int Renderer::complete_probe_volumes() { return impl_ && initialized() ? impl_->probes.pv.complete() : 0; }
+
+bool Renderer::probe_volumes_ready(const World& world, bool drawn) const {
+    return !impl_ || impl_->probes.pv.ready(world, drawn);
+}
+
 int Renderer::complete_shadow_pages() {
     return impl_ && initialized() && impl_->vsm ? render::vsm_complete(*impl_->vsm, impl_->gpu) : 0;
 }
@@ -2762,6 +2786,16 @@ void Renderer::Impl::render(World& world, float dt) {
             world);  // the boxes the meshes pick their reflection probes from (the probes captured in earlier frames)
     else
         probeVolumes.clear();
+    // The ProbeVolumes, before the scene's meshes are gathered: where they light the pixels, no mesh reads them for itself.
+    bool volumesOnGpu = false;
+    if (lighting3d && feature_on(player_features(), Feature::Mesh3D)) {
+        std::vector<Vec3>& cameras = probes.pvCameras;
+        cameras.clear();
+        for (const Frame& f : frames)
+            if (f.wantWorld) cameras.push_back(f.cam.position);
+        volumesOnGpu = pv_frame(world, cameras);
+    }
+    renderScene.set_volumes_on_gpu(volumesOnGpu);
     // Without Mesh3D no mesh is ever drawn, so the scene of meshes is not built: it would load the mesh and texture assets of
     // every MeshRenderer of the world for nothing (its list stays empty).
     if (feature_on(player_features(), Feature::Mesh3D))

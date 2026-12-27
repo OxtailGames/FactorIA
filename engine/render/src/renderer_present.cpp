@@ -473,7 +473,9 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
         gpu.note_commit();
         if (!completed) {
             completed = true;
-            if (assets->complete_streaming() > 0) {
+            // Streamed assets and the probe volumes: a picture asked for by command has all of what it shows.
+            const bool late = probes.pv.complete() > 0;
+            if (assets->complete_streaming() > 0 || late) {
                 if (withCustom) customPost.reset_history(historyCamera);
                 frame = -1;  // from the start, with the same pictures whatever was resident
             }

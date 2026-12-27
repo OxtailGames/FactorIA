@@ -561,9 +561,14 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     const LightmapSetAsset* lightmaps = assets.lightmaps(world.settings().lightmaps);
     const ProbeSet* probes = lightmaps && lightmaps->probes.any() ? &lightmaps->probes : nullptr;
     hasProbes_ = probes != nullptr;
-    // The ProbeVolumes follow the present hour and sky: read once here, for every mesh.
-    const std::vector<ProbeVolumeRead> volumeReads =
-        probes ? probe_volume_reads(world, probes->volumes, &probeSkies_) : std::vector<ProbeVolumeRead>{};
+    // The ProbeVolumes follow the present hour and sky: read once here, for every mesh. Where they light the pixels instead,
+    // a mesh reads the groups alone.
+    const bool volumesPerMesh = probes && !probes->volumes.empty() && !volumesOnGpu_;
+    std::vector<ProbeVolumeRead> volumeReads;
+    if (volumesPerMesh)
+        volumeReads = probe_volume_reads(world, probes->volumes, &probeSkies_);
+    else if (probes)
+        volumeReads.assign(probes->volumes.size(), ProbeVolumeRead{{}, {}, 1.0f, false});
     if (probes)
         probeLights_.assign(meshes_.size(), ProbeLight{});
     else
@@ -699,9 +704,9 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                 if (std::isfinite(own.x)) {
                     // The light of a node is a pure function of it, so a mesh on a node an earlier mesh of this chunk
                     // already read gets that result (a field of coins is a few lookups): the same value, whatever the order.
-                    const Vec3 at = probe_node(own, !probes->volumes.empty());
+                    const Vec3 at = probe_node(own, volumesPerMesh);
                     // The key has 21 bits an axis: a node farther than they count is read, not cached.
-                    const float heightStep = probes->volumes.empty() ? kProbeSnap : kProbeHeightSnap;
+                    const float heightStep = volumesPerMesh ? kProbeHeightSnap : kProbeSnap;
                     const bool cacheable = std::fabs(at.x) < 1.0e5f && std::fabs(at.z) < 1.0e5f &&
                                            std::fabs(at.y) < std::min(1.0e5f, heightStep * float(1 << 20));
                     std::uint64_t key = 0;
@@ -721,7 +726,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                         if (cacheable && probeCache.size() < kProbeCacheMax) probeCache.emplace(key, node);
                     }
                     // With ProbeVolumes the node may be across a wall from the mesh: it reads its own point too.
-                    probeLights_[i] = probe_drawn_light(*probes, own, volumeReads, node);
+                    probeLights_[i] = volumesPerMesh ? probe_drawn_light(*probes, own, volumeReads, node) : node;
                 } else {
                     probeLights_[i] = ProbeLight{};
                 }
@@ -747,6 +752,11 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                     sm.bmin = {-h, -h, -h};
                     sm.bmax = {h, h, h};
                 }
+            }
+            if (volumesOnGpu_ && !mr.receiveGI && !mr.unlit && !sm.billboard && !sm.canvasMesh) {
+                sm.noVolumeLight = true;
+                sm.probeKey =
+                    1;  // its draw takes other uniforms: it never shares one with a mesh that reads the volumes
             }
             if (probeVolumes && !probeVolumes->empty() && !mr.unlit) {
                 // The reflection probes of the mesh (M73-P3c): chosen at the centre of its box, a pure function of the position, so the

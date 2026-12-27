@@ -364,3 +364,55 @@ a noisy variance and may leak a little or darken a little. A grid answers for up
 - The GPU tests ran on Metal (the hardware of the developer's Mac), the RGBA8 fallback only forced on Metal. OpenGL, D3D11 and the
   software backends (llvmpipe, WARP) are checked by CI; the read-back flip of the face jobs on GL (`flipH`) is the part with the
   least cover on this host.
+
+## Probe volumes on the GPU (M126.2b)
+
+The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_BAKING.md), "Probe volumes"; the user's side in
+[RENDERING_PROBE_VOLUMES.md](../rendering/RENDERING_PROBE_VOLUMES.md). Code, all in `engine/render`:
+
+| What | File |
+|---|---|
+| Pure: the block of a probe, the table that finds it, which probes are resident, and the CPU twin of the pixel's reading | `src/probe_volume_gpu.{h,cpp}` |
+| The GPU side: source image, uploads, resolve, the view's region in the light data | `src/renderer_probe_volumes.{h,cpp}`, `Renderer::Impl::pv_frame` (`renderer_probes.cpp`) |
+| The pixel's reading | `shaders/pv_read.glsl` (lit programs), `shaders/volumetric.glsl` (fog) |
+
+- **Pool.** Slots are blocks of `gi.h` (10 x 11 texels) in the band of the probe atlas (view 14), after the RealtimeGI grids'
+  (`kPvFirstBlock`). The pool is the next step of 1,024 that holds every probe, up to the preset's `probeVolumeBlocks`; the atlas is
+  made as tall as it needs. No texture unit and no sampler is added.
+- **Two images.** A block is uploaded once into a source image (the depth map and one SH row with the sky visibility in alpha; a second block holds the
+  rows of the other hour sets);
+  a draw resolves it into the atlas: the blend of the two hours plus the sky the probe sees times the present sky's SH. The parameters
+  of the hour and the sky are one row per volume of the source, so a change of them redraws SH rows and uploads no block. The
+  atlas' SH row holds the 27 values one after another in seven texels (`probe_volume_pack_sh`), not a texel per coefficient.
+- **Residency** (`PvResidency`). By cell: the box of a brick of the coarse level, the finest whose lattice points take a quarter of the
+  pool at most. A cell holds all its bricks or the one coarse brick that covers it. The coarse brick of every cell comes first, then
+  whole cells nearest to any eye (a fine one counts a metre nearer). A cell shows a level once all its probes are up. The first frame of
+  a bake uploads the coarse level of every cell (a quarter of the pool at most); so does the frame that takes a chunk of a
+  streamed world for its cells (up to a quarter of the pool, besides the budget). The fine level and every other change
+  take 32 blocks a frame. A staging buffer over 1 MiB (the first fill's) goes with its frame. A volume's cells and sights, a frame's blocks (blocks side by side in the
+  source image are one copy) and the tables whose shown bricks changed are made with `parallel_for`. A capture by command asks `complete()` and
+  takes at once every block the plan asks. A camera that gathers for itself (a screenshot from another camera, a realtime probe's
+  face) reads the pool as the picture's cameras planned it; a probe's capture by command adds its position to that plan
+  (`capture_eye`).
+- **Table.** Per volume, in the view's light data texture (view 24): a grid of root cells, under each an octree down to the brick (its
+  level, corner and the 64 slots); a leaf outside every brick lists the bricks within one cell. Built from the bricks the residency
+  shows, so the pixel never sees a slot that is not uploaded. The level carries two flags (`kPvBrickOpen`, `kPvBrickStill`): no probe
+  of the brick hides anything from a point of its cells (the smallest mean of each depth map, taken when the data is read), so the
+  pixel reads no depth moments; the bake moved none, so it reads no offset. A brick read through a list is never open. `probe_table_sample` walks it as the shader does, and the tests compare it
+  with `sample_probe_volume`.
+- **Pixel.** `fa_pv_apply` takes at most 8 volumes, one brick each, the finest first, each the part of the fragment the ones before
+  left. It shares no call with `fa_gi_grid`: its result is the grid chain's first value (see the Metal note above `fa_indirect_diffuse`).
+  The `render.debug_view` view `probeVolumes` paints what it read.
+- **Fog.** `vol_pv` reads the finest volume alone at four points of the part of the ray inside the volumes' boxes, without the backface
+  weight and the bias; the bricks and their weights are a surface's (all those of a list leaf, so no seam between leaves).
+- **Streaming.** With a streamed world (`WorldStreamer::cell_set`, a versioned `WorldCellSet` the engine gives the renderer
+  every frame, `Renderer::set_streamed_cells`), `Assets` reads the header and directory of the `.probes` file only, and
+  `PvSystem::stream` reads each wanted chunk with its own `IoQueue` (`fs::read_range`, then `decode_probe_chunk` and
+  `prepare_probe_part` on the job). A chunk is one **part** of the residency: `add_part` when it is taken, `remove_part` when its
+  cell leaves; a table merges the cells that two parts share. The coarse level comes from the directory's probe counts, so it
+  does not depend on what is in. A chunk is wanted when its cell is in the world or on its way in, or the world index has no
+  such cell. Four reads in flight, two taken a frame of those that are done (one without job threads, on the main thread).
+  An exact run (a replay, headless, the editor, as for the loader's budget) takes two a frame whether or not they are done,
+  waiting for the read, so the same calls leave the same chunks in (a capture is one more call). Another scene cancels
+  everything; `probe_volumes_ready` is the `probesReady` of `world.stream_status`. `Renderer::light_probes` (reports, the
+  editor's bricks) reads the whole file on its own the first time it is asked.

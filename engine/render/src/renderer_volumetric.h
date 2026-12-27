@@ -83,6 +83,12 @@ struct VolLightPick {
 };
 VolLightPick pick_volumetric_lights(const std::vector<LightData>& lights, int maxLocal);
 
+// The ProbeVolumes the march reads (M126.2b): the probe atlas and where the view's volume region is in the light data.
+struct VolVolumes {
+    gpu::View atlas{};  // any filterable image where the view has no volume (count 0): it is not read
+    int base = 0, count = 0;
+};
+
 // What a camera's passes draw: the settings after clamping and the lights, laid out as the shader's uniform blocks read them.
 struct VolPlan {
     bool on = false;
@@ -92,6 +98,7 @@ struct VolPlan {
     float distance = 100.0f, density = 0.0f, heightBase = 0.0f, heightFalloff = 0.0f, anisotropy = 0.0f;
     float albedo[3]{0.5f, 0.6f, 0.7f};   // the colour of the medium, in the scene's colour space
     float ambient[3]{0.0f, 0.0f, 0.0f};  // ambientLight * volumetricAmbient, in the scene's colour space
+    float ambientScale = 1.0f;           // volumetricAmbient: what the ProbeVolumes' light is multiplied by too
     int directionalCount = 0, localCount = 0;
     float directional[kVolMaxDirectional * 2]
                      [4]{};  // per light: direction to it + 1 when the sun's shadow applies; colour * strength
@@ -131,7 +138,8 @@ public:
     // of the plan has one); `shadows`: the block of the mesh shaders, of which only the filter mode
     // is changed (one tap).
     void march(Gpu& gpu, const VolPlan& plan, const Target& dst, gpu::View prepass, gpu::View shadowTex,
-               gpu::View lightTex, gpu::View lightAtlas, const mesh_fa_shadows_t& shadows, int* drawCalls);
+               gpu::View lightTex, gpu::View lightAtlas, const VolVolumes& volumes, const mesh_fa_shadows_t& shadows,
+               int* drawCalls);
 
     // Declares the pass that blends the march image `vol` over the camera's rectangle `rect` of the picture (`game`, drawn into `dst`). Returns 1
     // when the pass was declared (0: nothing to draw).

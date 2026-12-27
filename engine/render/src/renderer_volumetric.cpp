@@ -37,6 +37,7 @@ static_assert(UB_volumetric_apply_params == 1, "the apply's parameters are unifo
 static_assert(VIEW_volumetric_tex_p == 0, "the march reads the prepass at view 0");
 static_assert(VIEW_volumetric_fa_shadow_tex == 1, "the march reads the shadow atlas at view 1");
 static_assert(VIEW_volumetric_fa_light_tex == 2, "the march reads the light data at view 2");
+static_assert(VIEW_volumetric_tex_atlas == 4, "the march reads the probe atlas at view 4");
 static_assert(VIEW_volumetric_tex_av == 0, "the apply reads the march image at view 0");
 static_assert(VIEW_volumetric_tex_ap == 1, "the apply reads the prepass at view 1");
 static_assert(VIEW_volumetric_fa_light_atlas == 3, "the march reads the light atlas at view 3");
@@ -150,6 +151,7 @@ VolPlan make_vol_plan(const SceneSettings& ss, const CameraGeometry& cam, const 
     p.anisotropy = std::clamp(finite_or(ss.volumetricAnisotropy, 0.0f), -0.99f, 0.99f);
     p.distance = std::clamp(finite_or(ss.volumetricDistance, 100.0f), 1.0f, 10000.0f);
     const float ambientK = std::clamp(finite_or(ss.volumetricAmbient, 1.0f), 0.0f, 10.0f);
+    p.ambientScale = ambientK;
     const Color fog = to_scene(ss.fogColor, linear);
     const Color amb = to_scene(ss.ambientLight, linear);
     p.albedo[0] = std::clamp(finite_or(fog.r, 0.0f), 0.0f, 100.0f);
@@ -365,8 +367,10 @@ bool VolumetricFx::can_draw(TransientTargets& targets, gpu::Device& device, cons
 }
 
 void VolumetricFx::march(Gpu& gpu, const VolPlan& plan, const Target& dst, gpu::View prepass, gpu::View shadowTex,
-                         gpu::View lightTex, gpu::View lightAtlas, const mesh_fa_shadows_t& shadows, int* drawCalls) {
-    if (!dst.colorAtt.id || !prepass.id || !shadowTex.id || !lightTex.id || !lightAtlas.id || !ready(gpu, Prog::March))
+                         gpu::View lightTex, gpu::View lightAtlas, const VolVolumes& volumes,
+                         const mesh_fa_shadows_t& shadows, int* drawCalls) {
+    if (!dst.colorAtt.id || !prepass.id || !shadowTex.id || !lightTex.id || !lightAtlas.id || !volumes.atlas.id ||
+        !ready(gpu, Prog::March))
         return;
     PassDesc pd = pass_into(dst, "vol-march");
     pd.colorLoad = gpu::LoadAction::DontCare;
@@ -381,6 +385,7 @@ void VolumetricFx::march(Gpu& gpu, const VolPlan& plan, const Target& dst, gpu::
     b.views[VIEW_volumetric_fa_light_atlas] = lightAtlas;
     b.samplers[SMP_volumetric_smp_pt] = gpu.sampler(SamplerKind::Nearest);
     b.samplers[SMP_volumetric_smp_lin] = gpu.sampler(SamplerKind::LinearClamp);
+    b.views[VIEW_volumetric_tex_atlas] = volumes.atlas;
     list.set_bindings(b);
 
     const float gl = gpu.is_gl() ? 1.0f : 0.0f;
@@ -420,6 +425,9 @@ void VolumetricFx::march(Gpu& gpu, const VolPlan& plan, const Target& dst, gpu::
         u.albedo[i] = plan.albedo[i];
         u.amb[i] = plan.ambient[i];
     }
+    u.pvv[0] = float(volumes.base);
+    u.pvv[1] = float(volumes.count);
+    u.pvv[2] = plan.ambientScale;
     list.set_uniforms(UB_volumetric_vol_params, gpu::Range{&u, sizeof(u)});
 
     volumetric_vol_lights_t lu{};

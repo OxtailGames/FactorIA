@@ -249,6 +249,15 @@ int light_texture_rows(std::size_t texels) {
     return int(r);
 }
 
+std::size_t append_light_region(LightTexture& tex, const std::vector<float>& data) {
+    const std::size_t base = tex.usedTexels;
+    tex.usedTexels += data.size() / 4;
+    tex.height = light_texture_rows(std::max<std::size_t>(tex.usedTexels, 1));
+    tex.texels.resize(std::size_t(tex.width) * std::size_t(tex.height) * 4, 0.0f);
+    std::copy(data.begin(), data.end(), tex.texels.begin() + std::ptrdiff_t(base * 4));
+    return base;
+}
+
 void pack_light_texture(const std::vector<LightData>& lights, int directional, const ClusterCamera& camera,
                         const ClusterLists* lists, LightTexture& out, const std::vector<LocalShadowRecord>* shadows,
                         const DecalPack* decals, const float* gi, int giCount, const float* cover) {

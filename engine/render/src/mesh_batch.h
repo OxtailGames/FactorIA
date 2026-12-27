@@ -143,6 +143,7 @@ struct MeshItem {
     std::uint64_t probeKey = 0;  // also folds in `refl`: items that reflect other probes never share a draw either
     // The reflection probes the item reflects (M73-P3c, probe_select.h): up to two, with their shares of the light; none = the sky.
     ProbePick refl;
+    bool noVolumeLight = false;  // SceneMesh::noVolumeLight; items that differ in it differ in probeKey
     // A node of a Terrain (renderer_terrain.h): the draw it belongs to (its material block and textures) and the eight floats of
     // instance data the terrain program reads (first column, first row, step, level, morph start and end).
     const TerrainDraw* terrain = nullptr;

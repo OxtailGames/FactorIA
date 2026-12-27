@@ -2666,7 +2666,14 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
         }
         return nullptr;
     }
-    if (manifestPath == lightmapSetPath_) return lightmapSet_ && lightmapSet_->ok ? lightmapSet_.get() : nullptr;
+    if (manifestPath == lightmapSetPath_) {
+        if (!lightmapSet_ || !lightmapSet_->ok) return nullptr;
+        if (lightmapSet_->probesCellular && lightmapSet_->probesStreamed != probeStreaming_) {
+            load_lightmap_probes(*lightmapSet_, manifestPath);
+            lightmapSet_->serial = ++probeBakeSerial_;
+        }
+        return lightmapSet_.get();
+    }
     destroy_lightmap_set();
     lightmapSetPath_ = manifestPath;
     failures_.erase(std::remove_if(failures_.begin(), failures_.end(),
@@ -2677,6 +2684,8 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
                     failures_.end());
     lightmapSet_ = std::make_unique<LightmapSetAsset>();
     lightmapSet_->path = manifestPath;
+    lightmapSet_->serial = ++probeBakeSerial_;
+    lightmapSet_->bakeSerial = lightmapSet_->serial;
     const std::string path = fs::normalize(manifestPath);
     auto manifest = load_lightmap_manifest(path);
     if (!manifest) {
@@ -2789,26 +2798,63 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
         set.bytes += page.bytes;
         page.ok = true;
     }
-    // The light probes (M73.4d) of the same bake: a file that cannot be read leaves the moving objects on the sky's ambient light.
-    if (!set.manifest.probes.file.empty()) {
-        const std::string& file = set.manifest.probes.file;
-        auto probes = load_probe_set(fs::normalize(file));
-        if (!probes) {
-            note_failure("lightmap-probes", file,
-                         manifestPath + "/probes/file: " + probes.error().message +
-                             " Moving objects are lit by the sky's ambient light.",
-                         probes.error().hint);
-        } else if (std::int64_t(probes->size()) != std::int64_t(set.manifest.probes.count)) {
-            note_failure("lightmap-probes", file,
-                         std::format("{}/probes/count: the manifest says {} probes but '{}' holds {}. Moving objects "
-                                     "are lit by the sky's ambient light.",
-                                     manifestPath, set.manifest.probes.count, file, probes->size()),
-                         "The probe file and the manifest are from different bakes: bake the lightmap again.");
-        } else {
-            set.probes = std::move(*probes);
-        }
-    }
+    load_lightmap_probes(set, manifestPath);
     return &set;
+}
+
+// The light probes (M73.4d) of the bake: a file that cannot be read leaves the moving objects on the sky's ambient light.
+void Assets::load_lightmap_probes(LightmapSetAsset& set, const std::string& manifestPath) {
+    set.probes = {};
+    set.wholeProbes.reset();
+    set.probesStreamed = false;
+    set.probesCellular = false;
+    if (set.manifest.probes.file.empty()) return;
+    const std::string& file = set.manifest.probes.file;
+    set.probesFile = fs::normalize(file);
+    // M126.2b: a streamed world takes the header and the directory of the volumes that follow its cells, not their bricks.
+    auto read = [&]() -> Result<ProbeSet> {
+        if (!probeStreaming_) return load_probe_set(set.probesFile);
+        auto dir = load_probe_directory(set.probesFile);
+        if (!dir) return dir;
+        const bool cellular = std::any_of(dir->volumes.begin(), dir->volumes.end(),
+                                          [](const ProbeVolumeData& v) { return v.cellSize > 0.0; });
+        if (!cellular) return load_probe_set(set.probesFile);
+        for (ProbeVolumeData& v : dir->volumes) {
+            if (v.cellSize > 0.0 || v.chunks.empty()) continue;
+            auto whole = load_probe_chunk(set.probesFile, v, 0);
+            if (!whole) return whole.error();
+            v = std::move(*whole);
+        }
+        set.probesStreamed = true;
+        return dir;
+    };
+    auto probes = read();
+    if (!probes) {
+        note_failure("lightmap-probes", file,
+                     manifestPath + "/probes/file: " + probes.error().message +
+                         " Moving objects are lit by the sky's ambient light.",
+                     probes.error().hint);
+    } else if (std::int64_t(probes->size()) != std::int64_t(set.manifest.probes.count)) {
+        note_failure("lightmap-probes", file,
+                     std::format("{}/probes/count: the manifest says {} probes but '{}' holds {}. Moving objects "
+                                 "are lit by the sky's ambient light.",
+                                 manifestPath, set.manifest.probes.count, file, probes->size()),
+                     "The probe file and the manifest are from different bakes: bake the lightmap again.");
+    } else {
+        set.probes = std::move(*probes);
+        set.probesCellular = std::any_of(set.probes.volumes.begin(), set.probes.volumes.end(),
+                                         [](const ProbeVolumeData& v) { return v.cellSize > 0.0; });
+    }
+    if (set.probes.volumes.empty()) set.probesStreamed = false;
+}
+
+const ProbeSet& Assets::whole_probes(const LightmapSetAsset& set) {
+    if (!set.probesStreamed) return set.probes;
+    if (!set.wholeProbes) {
+        auto whole = load_probe_set(set.probesFile);
+        set.wholeProbes = std::make_unique<ProbeSet>(whole ? std::move(*whole) : set.probes);
+    }
+    return *set.wholeProbes;
 }
 
 bool Assets::lightmap_use(const LightmapSetAsset& set, const std::string& entityId, MeshAsset& mesh,

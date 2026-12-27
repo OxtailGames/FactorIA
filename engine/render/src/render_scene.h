@@ -153,8 +153,11 @@ struct SceneMesh {
     // a vector of the RenderScene (null = no probes reach it, or none are baked), probeKey = probe_light_key of it.
     const ProbeLight* probe = nullptr;
     std::uint64_t probeKey =
-        0;                 // the light probe key with the reflection pick folded in (they choose different draws too)
-    ProbePick refl;        // the reflection probes that reach the mesh (probe_select.h); none without volumes
+        0;           // the light probe key with the reflection pick folded in (they choose different draws too)
+    ProbePick refl;  // the reflection probes that reach the mesh (probe_select.h); none without volumes
+    // MeshRenderer.receiveGI is off and the ProbeVolumes are read per pixel: the draw must not read them (billboards and
+    // canvases have receiveGI off only because they are never lightmapped, so they do read them).
+    bool noVolumeLight = false;
     bool hasLods = false;  // MeshRenderer.lods: mesh, box and blending are chosen again per camera
     // The LodGroups above the mesh (M75.1): chain entries lodChains()[chainFirst .. + chainCount), each (group index << 4) | child
     // index of the group (15 = a child past the ninth level, never drawn). The mesh is drawn only when every group above it shows that child.
@@ -258,6 +261,9 @@ public:
     const SortKeyTable& sort_table() const { return sortTable_; }
     // True when the scene's lightmap manifest carries baked light probes this frame.
     bool has_probes() const { return hasProbes_; }
+    // True: the ProbeVolumes light the pixels (renderer_probe_volumes.cpp), so the next build reads only the LightProbeGroups
+    // per mesh.
+    void set_volumes_on_gpu(bool onGpu) { volumesOnGpu_ = onGpu; }
     // Sky tables of the probe volumes worked out since this scene was made: a frame with the same sky adds none. A test
     // looks at it.
     std::size_t sky_tables_computed() const { return probeSkies_.computed; }
@@ -288,6 +294,7 @@ private:
     // Work buffers of build(), kept between frames.
     std::vector<ProbeLight> probeLights_;  // SceneMesh::probe points here; sized once per build, only with baked probes
     bool hasProbes_ = false;
+    bool volumesOnGpu_ = false;
     ProbeSkyCache probeSkies_;  // the sky tables of the probe volumes: a frame with the same sky works out none
     std::vector<SortFields> fields_;
     std::vector<std::string_view> lodNames_;

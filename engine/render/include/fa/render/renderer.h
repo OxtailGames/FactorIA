@@ -72,7 +72,8 @@ struct ImageF;
 
 class Renderer;
 class Compute;
-struct ProbeSet;  // fa/scene/light_probes.h
+struct ProbeSet;      // fa/scene/light_probes.h
+struct WorldCellSet;  // fa/scene/world_index.h
 // Test accessors (GPU objects, the frame graph, pool counts, history images) live in
 // engine/render/src/renderer_test_access.h: the one friend below opens Impl for the render tests; the public API has no
 // test hooks.
@@ -95,6 +96,8 @@ struct RendererTestAccess;
 // 16, 64 and more. UvDensity: the texels of the base colour texture per screen pixel of the nearest surface (blue too few, green one per
 // pixel, red too many), a checker where the mesh has no texture coordinates. See Renderer::debug_view_precision for the GPUs without
 // blendable float images.
+// ProbeVolumes (M126.2b) paints the meshes by the ProbeVolume brick they read: its level as green, yellow, orange or red, the probe
+// cells as a checker, toward magenta where probes are not in use, dark where no volume answers.
 enum class DebugView : std::uint8_t {
     None,
     Depth,
@@ -108,7 +111,8 @@ enum class DebugView : std::uint8_t {
     Material,
     Overdraw,
     Cost,
-    UvDensity
+    UvDensity,
+    ProbeVolumes  // M126.2b: the level of the ProbeVolume brick each pixel reads, the probes in use (pv_read.glsl)
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None
@@ -1189,6 +1193,16 @@ public:
     // The baked light probes of the scene's lightmap manifest (SceneSettings.lightmaps, M73.4d), loaded on first use and kept until the files change; null
     // when the scene has no manifest, it lists no probes or the file did not load (asset_report lists the failure). Valid until the next frame.
     const ProbeSet* light_probes(World& world);
+    // The probes of a streamed world (M126.2b): the renderer reads the chunks of the .probes file cell by cell, following the
+    // cells the world streaming has, on jobs, and gives the blocks of a cell that left back. Null: nothing streams them, every
+    // probe is read with the scene. Once a frame, drawn or not. `exact` (a replay, a headless run): the chunks are taken by
+    // count, waiting for the jobs, so the same calls leave the same cells ready on every machine.
+    void set_streamed_cells(World& world, const WorldCellSet* cells, bool exact = false);
+    // For a picture that is asked for: reads every chunk of a loaded cell now and has the next frame upload every block its
+    // views ask. Above 0, draw again.
+    int complete_probe_volumes();
+    // False while a chunk of a loaded cell is unread or (`drawn`: this run draws its frames) a block is still to go up.
+    bool probe_volumes_ready(const World& world, bool drawn) const;
     // The answer of the `render.light_probes` command: {lightmaps, baked, probes, invalid, groups: [{id, kind, count, invalid}]} and, for
     // `entity` (kNullEntity: none), {entity: {id, name, source: "probes" | "lightmap" | "sky", position, coverage, probesUsed, sh, ambient}}: what
     // that MeshRenderer receives, by the rules of the frame. Needs init().

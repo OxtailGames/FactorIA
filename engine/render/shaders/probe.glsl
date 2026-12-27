@@ -18,6 +18,7 @@
 //   sh         the nine coefficients of the 16 x 16 pyramid image, one texel each (env_ggx.glsl, env_sh_project: the code of the sky)
 //   sh_cube    the sky's nine coefficients, copied from mip 5 of its prefiltered cube
 //   blit       a rectangle of a 2D image copied to the atlas or to a scratch image (a baked page in, a tile out for the read-back)
+//   pv_resolve rectangles of the band from the source image of the ProbeVolumes: the hour blend and the sky each probe sees
 //
 // The realtime GI grid (M73-P5d-1, include/fa/render/gi.h) adds four programs, all reading with a NEAREST sampler (a distance is never
 // blended) and drawing the blocks of the atlas's band:
@@ -265,6 +266,68 @@ void main() {
 }
 @end
 
+// ---- pv_resolve: the blocks of the ProbeVolumes (renderer_probe_volumes.cpp) --------------------------------------------------------
+// A rectangle of whole blocks (or of their SH rows alone) of the atlas' band from the source image: the depth map and the meta texel
+// as they are, and in the nine texels of the SH row `the blend of two sets of light + the sky the probe sees`. The source holds the
+// first set in the SH row with the sky's visibility in alpha, set 1 + r in row r of a second block dst.z rows below, and one row of
+// parameters per volume from row src.z: texel 0 = (first set, second set, how far between, 1 = the sky is apart), then the sky
+// transfer, nine texels per coefficient. The volume of a block is its meta texel's w, less one.
+@fs fs_pv_resolve
+layout(binding=0) uniform texture2D probe_tex;
+layout(binding=0) uniform sampler probe_smp;
+layout(binding=1) uniform probe_pv_params {
+    vec4 dst;   // xy = the memory origin of the rectangle drawn, z = rows from a block to the block of its other sets
+    vec4 src;   // xy = the source texel of the rectangle's first texel, z = the first row of parameters
+};
+out vec4 frag_color;
+
+vec4 pv_fetch(int x, int y) {
+    return texelFetch(sampler2D(probe_tex, probe_smp), ivec2(x, y), 0);
+}
+
+// Coefficient n of the block whose SH row is at (left, y) of the source: the blend of the two sets + the sky the probe sees.
+// `prow` = the row of its volume's parameters, `hours` = the row of the source where its other sets start.
+vec3 pv_light(int left, int y, int n, int prow, int hours) {
+    vec4 head = pv_fetch(0, prow);
+    int first = int(head.x + 0.5);
+    int second = int(head.y + 0.5);
+    vec3 c = pv_fetch(left + n, y).rgb;
+    vec3 a = first == 0 ? c : pv_fetch(left + n, hours + first - 1).rgb;
+    vec3 b = second == 0 ? c : pv_fetch(left + n, hours + second - 1).rgb;
+    vec3 light = mix(a, b, head.z);
+    if (head.w > 0.5) {
+        for (int j = 0; j < 9; ++j) {
+            light += pv_fetch(1 + n * 9 + j, prow).rgb * pv_fetch(left + j, y).a;
+        }
+    }
+    return clamp(light, -65000.0, 65000.0);
+}
+
+void main() {
+    int x = int(src.x) + int(floor(gl_FragCoord.x - dst.x));
+    int y = int(src.y) + int(floor(gl_FragCoord.y - dst.y));
+    vec4 c = pv_fetch(x, y);
+    int col = x / 10;
+    int row = y / 11;
+    int lx = x - col * 10;
+    if (y - row * 11 == 10 && lx < 7) {
+        // Texel lx of the atlas' SH row holds values 4 lx .. 4 lx + 3 of the 27 (probe_volume_pack_sh): parts of two
+        // coefficients, or of the last one alone.
+        int prow = int(src.z) + int(pv_fetch(col * 10 + 9, y).w + 0.5) - 1;
+        int hours = int(dst.z) + row * 11;
+        int n = (4 * lx) / 3;
+        int off = 4 * lx - 3 * n;
+        vec3 a = pv_light(col * 10, y, n, prow, hours);
+        vec3 b = vec3(0.0);
+        if (n < 8) { b = pv_light(col * 10, y, n + 1, prow, hours); }
+        c = vec4(a, b.r);
+        if (off == 1) { c = vec4(a.gb, b.rg); }
+        if (off == 2) { c = vec4(a.b, b); }
+    }
+    frag_color = c;
+}
+@end
+
 // ---- gi_dist: the distance picture of a capture face -----------------------------------------------------------------------------
 // The prepass images (mesh_common.glsl, prepass_fs: r = linear view depth along the camera's axis, a = 1 where a mesh was drawn) of the face's
 // camera: one drew only the front faces, the other only the back faces. Row 0 of the output is the top of the picture on every backend
@@ -397,3 +460,4 @@ void main() {
 @program gi_dist vs_rect fs_gi_dist
 @program gi_depth vs_rect fs_gi_depth
 @program gi_meta vs_rect fs_gi_meta
+@program pv_resolve vs_rect fs_pv_resolve

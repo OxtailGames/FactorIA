@@ -204,6 +204,7 @@ layout(binding=1) uniform fa_mesh_fs_params {
     // The realtime GI grids and the LOD cross-fade (w): see mesh_common.glsl. A full shader never fades (the renderer switches its levels at once).
     vec4 fa_gi;
     vec4 fa_gi_px;  // see mesh_common.glsl (internal: the roof map; a full shader does not read it)
+    vec4 fa_pv;  // see mesh_common.glsl (internal: the ProbeVolumes; a full shader does not read it)
     vec4 fa_retro;    // the retro 3D look (M80.4), see mesh_common.glsl (internal: the roof map; a full shader does not read it)
     vec4 fa_retro_b;  // see mesh_common.glsl (internal: the roof map; a full shader does not read it)
     vec4 fa_layers_e;  // the hair shading (M82), see mesh_common.glsl (internal: the roof map; a full shader does not read it)

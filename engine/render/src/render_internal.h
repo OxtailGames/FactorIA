@@ -668,9 +668,18 @@ struct LightmapPageGpu {
 // The scene's lightmap manifest and its pages (SceneSettings.lightmaps), loaded by Assets::lightmaps.
 struct LightmapSetAsset {
     std::string path;
+    std::uint64_t serial = 0;  // a new number each time the manifest is read
+    // Of the manifest alone: `serial` also changes when the probes are read another way (streamed or whole).
+    std::uint64_t bakeSerial = 0;
     LightmapManifest manifest;
     std::vector<LightmapPageGpu> pages;
     ProbeSet probes;  // M73.4d: the light probes of the bake (CPU only); probes.baked() false = none
+    // M126.2b: the .probes file, whether a ProbeVolume's bricks follow world cells (its chunks can be streamed), and whether
+    // `probes` holds those volumes' headers and directory alone (their chunks are read by the renderer as the cells come in).
+    std::string probesFile;
+    bool probesCellular = false;
+    bool probesStreamed = false;
+    mutable std::unique_ptr<ProbeSet> wholeProbes;  // a streamed set read whole, for reports (Assets::whole_probes)
     bool ok = false;  // false: the manifest did not load (reported once); nothing is lightmapped
     std::size_t bytes = 0;
 };
@@ -1891,6 +1900,11 @@ public:
     // one logged error, null from then on, until a file of it changes on disk and reload() forgets it). Null for "" or a manifest that did
     // not load. Asking with another path drops the set of the old one.
     const LightmapSetAsset* lightmaps(const std::string& manifestPath);
+    // M126.2b: read the volumes of a streamed world by their directory (the renderer then reads chunks as cells come in).
+    // Takes effect at the next lightmaps().
+    void set_probe_streaming(bool on) { probeStreaming_ = on; }
+    // Every probe of the set: `set.probes`, or for a streamed one the whole file, read on the first call (editor and reports).
+    const ProbeSet& whole_probes(const LightmapSetAsset& set);
     // Whether `entityId` (EntityInfo.id) is lit by a lightmap of `set` when drawn with `mesh` (MeshRenderer.mesh `meshName`): it has an
     // entry for that mesh, the mesh still has the geometry the bake saw (a changed model is reported once, the entity is drawn without a
     // lightmap) and its page loaded. Builds the mesh's lightmap vertices on the first ask.
@@ -2063,6 +2077,8 @@ private:
     std::uint64_t hdriSerial_ = 0;
     std::unordered_map<std::string, std::unique_ptr<ProbeBakeAsset>> probeBakes_;
     std::uint64_t probeBakeSerial_ = 0;
+    bool probeStreaming_ = false;
+    void load_lightmap_probes(LightmapSetAsset& set, const std::string& manifestPath);
     void destroy_hdri(HdriAsset& h);
     std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshes_;
     struct MeshSubset {

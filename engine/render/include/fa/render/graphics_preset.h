@@ -118,6 +118,7 @@ struct QualityLimits {
 
     // Realtime global illumination (M73).
     int realtimeGiProbesPerFrame = 32;  // caps RealtimeGI.probesPerFrame (1..32): how fast the probe grid updates
+    int probeVolumeBlocks = 8192;       // ProbeVolume probes held on the GPU at once, at most (2048 on mobile and web)
     // Ray tracing (M79, docs/RAY_TRACING.md): what render.rayTracing may ask for. A preset only CAPS the project's setting, never turns it on:
     // a game whose `render.rayTracing.enabled` is false traces nothing under any preset, and an effect the game left off stays off. The
     // defaults are the loosest value, so `custom` and ultra leave the game's own setting as it is. A device that cannot trace rays is not

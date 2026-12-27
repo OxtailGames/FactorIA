@@ -1497,6 +1497,13 @@ struct Renderer::Impl {
     // probes_finish() runs after run_frame_graph(): it copies the faces into the scratch cubes, filters the completed captures into the
     // atlas, uploads the baked pages and writes the sky's entry.
     void probes_plan(World& world);
+    // The ProbeVolumes of this frame (renderer_probe_volumes.cpp), for cameras at `cameras` (in the world being drawn): what
+    // is resident, its uploads and the resolve into the probe atlas. True when they light the pixels. Outside any pass.
+    bool pv_frame(World& world, const std::vector<Vec3>& cameras, bool capture = false);
+    // Makes the probe atlas at least `height` tall (again when it is shorter, forgetting what was in it). False when the GPU
+    // refuses the image.
+    bool probe_atlas_ensure(int height, bool replace = false);
+    std::vector<float> volumeRegion_;  // scratch of upload_lights: a view's ProbeVolume headers and tables
     void probes_finish();
     // The boxes of this frame's probes that hold a capture (probe_select.h), built once per frame before the scene's meshes pick theirs
     // (gather_meshes); kept for fill_fs, which looks the picked probes' tiles up through them. Empty = every mesh reflects the sky.
@@ -1526,6 +1533,8 @@ struct Renderer::Impl {
     void probe_face_frame(Frame& fr, World& world, const ReflectionProbe& rp, Vec3 position, int face, int resolution);
     void
     probes_release();  // the atlas, the scratch cubes and the programs (shutdown, and when the world has no probe left)
+    // What ReflectionProbes and RealtimeGI grids keep, when they are gone and the atlas stays for the ProbeVolumes.
+    void probes_release_captures();
     bool probe_sync_capture(World& world, Entity probe, Renderer::ProbePage& out, std::string* error);
     bool probe_read_atlas(int x, int y, int w, int h, std::vector<float>& out, std::string* error);
     // The drawing of Renderer::capture_world and capture_camera: `frames` frames (the passes that keep a history see

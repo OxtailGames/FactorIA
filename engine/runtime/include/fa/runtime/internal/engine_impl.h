@@ -451,6 +451,9 @@ struct Engine::Impl {
     // scene load replaces a scene change asked for before it in this frame.
     Result<int> start_background_load(BackgroundLoader::Kind kind, const std::vector<std::string>& paths,
                                       std::optional<Json> props, BackgroundLoader::Origin origin);
+    // Work that arrives from jobs is taken by count, waiting for it: a replay, a headless run and the editor, unless timed
+    // loads were asked for. A game window takes what is done.
+    bool exact_loading() const { return replaying || !((windowed && !cfg.editorMode) || cfg.timedLoads); }
     BackgroundLoader::Budget load_budget();
     void tick_background_loads();
     void cancel_background_scene_loads();  // a scene change was asked for: the async scene loads before it stop
@@ -554,6 +557,12 @@ struct Engine::Impl {
     void auto_rebase_origin();
     // The local world position of the project's anchor ("camera": the first rendering camera; "entity:<id>"). False when there is none.
     bool origin_anchor_position(Vec3& out);
+    // The cells the world streaming has, for the probe volumes of a streamed world; null when nothing streams them (an
+    // editor that is not playing, a player without the feature).
+    const WorldCellSet* probe_cells() {
+        if (!player_features().has(Feature::Terrain) || !streamer || (cfg.editorMode && !playWorld)) return nullptr;
+        return streamer->cell_set();
+    }
     void render(double dt);  // per-frame: draws in Always mode, only simulates visuals in OnDemand
     void draw(double dt,
               bool settled = false);  // draws the world now; settled = settle_visuals() already ran since the last step

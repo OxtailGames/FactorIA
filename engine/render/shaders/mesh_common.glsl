@@ -52,6 +52,7 @@
 @include shadow_common.glsl
 @include light_loop.glsl
 @include brdf_layers.glsl
+@include pv_read.glsl
 
 // The snippet contract (docs/SHADERS.md).
 @block fa_types
@@ -913,6 +914,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
                                 // the mesh's light channels, 0 = every light of the view reaches it (fa_light_reaches). z = 1 when view 28 holds
                                 // the light of the local lights for this draw (M125.3b, fa_rt_many), 2 when besides no local light is left to the
                                 // light loop (it ends at the directional ones); w = 0
+    vec4 fa_pv;                 // the ProbeVolumes of the view (pv_read.glsl): x = the first texel of their region in the light data texture, y = how
+                                // many there are (0 = none: nothing of them is read), z = 1 in the debug view probeVolumes, w = 0
     vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = bits per colour channel of the lit colour (0 = off), y = 1 for the 4x4
                                 // ordered dither, z = 1 when the scene is linear (the quantising is done on the sRGB-encoded colour), w = 1 for the
                                 // linear fog (the scene's own fog from fa_retro_b.x to fa_retro_b.y; the exp2 fog of fa_fog.w is not used then)
@@ -950,6 +953,7 @@ in vec2 fa_uv;
 in vec4 fa_vertex_color;
 
 @include_block fa_types
+@include_block fa_pv_globals
 
 // The dithered cross-fade between two levels of detail (MeshRenderer.lodCrossFade, LodGroup.crossFade): the renderer draws both levels
 // for a few frames, the one fading in with fa_gi.w = +a and the one fading out with -a (0 < a < 1). A screen-space pattern (interleaved
@@ -1843,11 +1847,10 @@ vec3 fa_gi_grid(int rec, vec3 n, vec3 v, out float cover) {
     return max(acc / wsum, vec3(0.0)) * gain;
 }
 
-// The light of the ready grids at the fragment: `left` is the part the grids do not answer for (1 = none reaches it). The first grid that
+// The light of the ready grids at the fragment, added to `acc`, the light already there: `left` comes in as the part of the fragment
+// that light does not answer for and goes out as what the grids do not answer for either (1 = none reaches it). The first grid that
 // reaches the fragment takes its cover, the next ones what is left.
-vec3 fa_gi_light(vec3 n, out float left) {
-    left = 1.0;
-    vec3 acc = vec3(0.0);
+vec3 fa_gi_light(vec3 n, vec3 acc, inout float left) {
     vec3 v = normalize(fa_camera_pos.xyz - fa_world_pos);
     int first = int(fa_gi.x + 0.5);
     int count = int(fa_gi.y + 0.5);
@@ -1862,17 +1865,21 @@ vec3 fa_gi_light(vec3 n, out float left) {
     return acc;
 }
 
-// The diffuse light of a fragment no baked data reaches: the realtime GI where a ready grid covers it, the ambient light (the reflection
-// probes' SH and the sky's) for the rest.
+@include_block fa_pv_find
+@include_block fa_pv_read
+
+// The diffuse light of a fragment no mesh's baked data reaches: the ProbeVolumes where they cover it (fa_pv_apply), the realtime GI
+// where a ready grid covers what is left, the ambient light (the reflection probes' SH and the sky's) for the rest.
 vec3 fa_realtime_or_ambient(vec3 n) {
-    vec3 gi = vec3(0.0);
-    float left = 1.0;
-    if (fa_gi.y > 0.5) { gi = fa_gi_light(n, left); }
+    vec3 gi = fa_pv_light;
+    float left = 1.0 - fa_pv_cover;
+    if (fa_gi.y > 0.5 && left > 0.0) { gi = fa_gi_light(n, gi, left); }
     if (left <= 0.0) { return gi; }
     return gi + fa_ambient_light(n) * left;
 }
 
-// The diffuse indirect light toward n, by order: the baked texel of a lightmapped surface; else the baked light probes where they cover
+// The diffuse indirect light toward n, by order: the baked texel of a lightmapped surface; else the ProbeVolumes where they cover the
+// pixel (main calls fa_pv_apply), and for the rest: the baked light probes of a LightProbeGroup where they cover
 // the point (blended with the ambient light by their coverage: the part they do not cover gets the ambient light, not the realtime GI
 // grid, a known deviation, docs/design/ARCHITECTURE_PROBES.md); else the realtime GI grid where a ready one covers it (blended with the
 // ambient over the half spacing outside its probes); else the ambient light or the sky's irradiance (with the SH of a reflection probe
@@ -1895,14 +1902,16 @@ vec3 fa_indirect_diffuse(vec3 n) {
         vec2 ndc = vec2(dot(fa_ct_vpx, pv), dot(fa_ct_vpy, pv)) / w;
         vec2 uv = vec2(ndc.x * 0.5 + 0.5, fa_ct_a.y > 0.5 ? ndc.y * 0.5 + 0.5 : 0.5 - ndc.y * 0.5);
         ivec2 px = clamp(ivec2(uv * fa_ct_a.zw), ivec2(0), ivec2(fa_ct_a.zw) - 1);
-        return texelFetch(sampler2D(fa_lightmap, fa_env_smp), px, 0).rgb;  // the image is RGBA16F, or RGBA32F on a device that filters it (main_pass); a new sampler pair would pass the 16 of WebGL2
+        // (RGBA16F, or RGBA32F on a device that filters it, main_pass; a new sampler pair would pass the 16 of WebGL2)
+        return fa_pv_light + texelFetch(sampler2D(fa_lightmap, fa_env_smp), px, 0).rgb * (1.0 - fa_pv_cover);
     }
     if (fa_probe_sh[0].w > 0.0) {
         // Baked light probes (M73.4d): a mesh without a lightmap reads the SH its position got on the CPU, blended into the ambient
         // light where the probes only partly reach it.
         vec3 c[9];
         for (int k = 0; k < 9; k++) { c[k] = fa_probe_sh[k].xyz; }
-        return mix(fa_ambient_light(n), fa_sh_eval(c, n), clamp(fa_probe_sh[0].w, 0.0, 1.0));
+        vec3 group = mix(fa_ambient_light(n), fa_sh_eval(c, n), clamp(fa_probe_sh[0].w, 0.0, 1.0));
+        return fa_pv_light + group * (1.0 - fa_pv_cover);
     }
     return fa_realtime_or_ambient(n);
 }
@@ -1984,6 +1993,8 @@ void main() {
         vec3 gn = i.world_normal;
         vec3 n = normalize(s.normal);
         vec3 v = i.view_dir;
+        // The ProbeVolumes, before anything asks for the indirect light or what a Baked light still adds (a lightmap goes first).
+        if (fa_pv.y > 0.5 && fa_lm.z <= 0.5) { fa_pv_apply(n, v); }
 #ifdef FA_HAS_LIGHTING
         // lighting "custom" with the snippet's lighting(): it writes the light loop and the ambient and sky terms itself.
         s.normal = n;
@@ -2015,7 +2026,7 @@ void main() {
         if (fa_gi_px.z > 0.5) { lit += fa_rt_many(i.world_pos, diffuse_color, max(f0, vec3(0.04))); }
         // Image-based lighting: the sky reflected, weighted by the environment BRDF (fa_layers_ibl; a fragment without layers has the neutral
         // FaLayers of fa_layers_setup and gets the plain term, fa_sky_reflection * occlusion, from the same code: ONE call site of fa_environment).
-        lit += fa_layers_ibl(lay, n, v, f0, roughness, s.occlusion);
+        lit += fa_layers_ibl(lay, n, v, f0, roughness, s.occlusion) * fa_pv_reflect(n, roughness);
         if (tr > 0.0) {
             lit += fa_transmitted(s, n, v, roughness, f0, lay.on ? lay.f90 : 1.0, lay.on ? lay.base_scale : 1.0, tr, fa_tr_blend);
         }
@@ -2029,6 +2040,7 @@ void main() {
 #endif
     result += s.emission;
     result = fa_shadow_debug(result, i.world_pos);
+    result = fa_pv_debug(result);
 #endif
     if (fa_fog.w > 0.0 || fa_fog_b.y > 0.0) {
         // The same formula as the fog of the post stack (fog.glsl): from fogStart along the view ray, the distance fog

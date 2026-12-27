@@ -28,6 +28,7 @@ struct PreparedMesh;
 struct MeshAsset;
 class RtScene;
 class RtEffects;
+struct PvCounters;
 class LightGridScene;
 class RtGiProbes;
 class RtDenoiser;
@@ -101,6 +102,8 @@ struct RendererTestAccess {
     static void geo_cache_anim_limits(Renderer& r, std::uint64_t total, std::uint64_t keepBuilds);
     static bool geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi);
     static render::Gpu* gpu(Renderer& r);
+    // M126.2b: the pool of the ProbeVolumes after the last frame (renderer_probe_volumes.h).
+    static render::PvCounters probe_volume_counters(const Renderer& r);
     static gpu::Device* device(Renderer& r);  // null before init
     // Where eye `eye` of the last frame drawn in two eyes was: position and view direction in the world. False without one.
     static bool eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward);

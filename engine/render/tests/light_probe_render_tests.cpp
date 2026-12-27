@@ -2,20 +2,29 @@
 // probes' SH in place of the sky's ambient, a Baked light lights it only through them, and a scene without probes is drawn as before.
 #include "test_util.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "fa/core/image_float.h"
+#include "fa/core/jobs.h"
 #include "fa/render/lightmap_geometry.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
 #include "fa/scene/probe_volume.h"
 #include "fa/scene/probe_volume_world.h"
+#include "fa/scene/world_index.h"
+#include "gpu/recording_device.h"
+#include "probe_volume_gpu.h"
 #include "render_internal.h"
 #include "render_scene.h"
+#include "renderer_probe_volumes.h"
 #include "renderer_test_access.h"
 
 using namespace fa;
@@ -30,6 +39,48 @@ void add_camera(World& w, Vec3 pos, Vec3 lookAt) {
     c.fov = 60;
     const Vec3 f = normalize(lookAt - pos);
     w.get<Transform>(cam)->rotation = {degrees(std::asin(f.y)), degrees(std::atan2(-f.x, -f.z)), 0};
+}
+// The blocks of a residency on the CPU, for probe_table_sample().
+struct TwinBlocks : render::PvBlocks {
+    std::vector<float> data;
+    const float* texel(int block, int x, int y) const override {
+        return data.data() + std::size_t(block - render::kPvFirstBlock) * render::kPvBlockFloats +
+               4 * std::size_t(y * render::kGiBlockW + x);
+    }
+    void put(const ProbeVolumeData& v, const render::PvResidency::Upload& u, const ProbeSkyTransfer& sky) {
+        const std::size_t need = std::size_t(u.slot + 1) * render::kPvBlockFloats;
+        if (data.size() < need) data.resize(need, 0.0f);
+        float* block = data.data() + std::size_t(u.slot) * render::kPvBlockFloats;
+        render::probe_volume_block(v, u.probe, block);
+        const ShL2 sh = render::probe_volume_resolve(v, u.probe, {}, &sky);
+        render::probe_volume_pack_sh(sh, block + 4 * std::size_t((render::kGiBlockH - 1) * render::kGiBlockW));
+    }
+};
+// The same probes on the CPU: the residency the renderer plans for one camera, its blocks and a table per volume.
+struct Twin {
+    TwinBlocks blocks;
+    std::vector<render::PvTable> tables;
+    Twin(const std::vector<ProbeVolumeData>& volumes, Vec3 eye) {
+        std::size_t probes = 0;
+        for (const ProbeVolumeData& v : volumes) probes += v.probe_count();
+        render::PvResidency residency;
+        residency.reset(volumes, int(probes));
+        residency.plan({eye});
+        std::vector<render::PvResidency::Upload> uploads;
+        residency.step(std::numeric_limits<int>::max(), uploads);
+        REQUIRE(residency.settled());
+        for (const render::PvResidency::Upload& u : uploads) {
+            const ProbeVolumeData& v = volumes[std::size_t(u.volume)];
+            blocks.put(v, u, probe_sky_transfer(v.bakedSky));
+        }
+        for (std::size_t i = 0; i < volumes.size(); ++i)
+            tables.push_back(render::build_probe_table(residency.shown(int(i)), volumes[i].maxLevel));
+    }
+};
+// The picture with every probe volume block in, as a capture by command gets it: after a load they arrive over some frames.
+Image with_all_blocks(Gfx& g, World& w) {
+    const Image first = g.render(w);
+    return g.renderer.complete_probe_volumes() > 0 ? g.render(w) : first;
 }
 Entity add_mesh(World& w, const char* mesh, Vec3 pos, Color color, Vec3 scale = {1, 1, 1}) {
     Entity e = make(w, mesh, pos);
@@ -430,9 +481,25 @@ void add_bake_box(BakeScene& scene, ProbePlacement& placement, Vec3 lo, Vec3 hi)
     scene.meshes.push_back(std::move(m));
 }
 
+// `set` as the baked probes of scenes/<name>, and `w` reading them, with no ambient light of its own.
+void write_probe_bake(World& w, const char* name, const ProbeSet& set) {
+    const std::vector<std::uint8_t> bytes = encode_probe_set(set);
+    const std::string base = std::string("scenes/") + name + ".lightmap";
+    REQUIRE(fs::write_bytes(base + ".probes", bytes.data(), bytes.size()));
+    LightmapManifest m;
+    m.uvVersion = kLightmapUvVersion;
+    m.settingsHash = "0123456789abcdef";
+    m.probes.file = base + ".probes";
+    REQUIRE(fs::write_text(base + ".json", lightmap_manifest_to_json(m).dump(2)));
+    w.settings().lightmaps = base + ".json";
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+}
+
 // A dark closed room (x < 0.18) next to open ground under a grey sky (x > 0.28), a 10 cm wall between them, with a ProbeVolume over
 // both baked as `scenes/<name>`. The world holds the volume only: what the tests draw is what they add.
-void write_two_rooms(World& w, const char* name, ProbeSkySource sky = ProbeSkySource::None) {
+// `cellSize` above 0: the chunks of the file follow world cells that wide, from the origin.
+ProbeSet write_two_rooms(World& w, const char* name, ProbeSkySource sky = ProbeSkySource::None, float ground = 0.2f,
+                         double cellSize = 0.0) {
     Entity gi = make(w, "gi", {0.5f, 1.25f, 0});
     auto& v = w.add<ProbeVolumeComponent>(gi);
     v.fitScene = false;
@@ -445,7 +512,7 @@ void write_two_rooms(World& w, const char* name, ProbeSkySource sky = ProbeSkySo
     const ProbeVolumeSpec& spec = specs.value()[0];
     BakeScene scene;
     ProbePlacement placement = spec.placement;
-    add_bake_box(scene, placement, {-2, -0.2f, -2}, {3, 0, 2});              // ground
+    add_bake_box(scene, placement, {-2, -ground, -2}, {3, 0, 2});            // ground
     add_bake_box(scene, placement, {-1.9f, 0, -1.6f}, {-1.8f, 2, 1.6f});     // the dark room: back,
     add_bake_box(scene, placement, {-1.9f, 0, -1.6f}, {0.28f, 2, -1.5f});    // sides,
     add_bake_box(scene, placement, {-1.9f, 0, 1.5f}, {0.28f, 2, 1.6f});      //
@@ -463,16 +530,9 @@ void write_two_rooms(World& w, const char* name, ProbeSkySource sky = ProbeSkySo
     set.volumes[0].id = spec.id;
     set.volumes[0].hash = spec.hash;
     set.volumes[0].skySource = sky;
-    const std::vector<std::uint8_t> bytes = encode_probe_set(set);
-    const std::string base = std::string("scenes/") + name + ".lightmap";
-    REQUIRE(fs::write_bytes(base + ".probes", bytes.data(), bytes.size()));
-    LightmapManifest m;
-    m.uvVersion = kLightmapUvVersion;
-    m.settingsHash = "0123456789abcdef";
-    m.probes.file = base + ".probes";
-    REQUIRE(fs::write_text(base + ".json", lightmap_manifest_to_json(m).dump(2)));
-    w.settings().lightmaps = base + ".json";
-    w.settings().ambientLight = Color{0, 0, 0, 1};
+    set.volumes[0].cellSize = cellSize;
+    write_probe_bake(w, name, set);
+    return set;
 }
 
 }  // namespace
@@ -543,4 +603,967 @@ TEST_CASE("light probes: equal meshes in even light of a ProbeVolume share draws
     const int open = draws({1.5f, 0.1f, -0.5f}), atWall = draws({0.3f, 0.1f, -0.5f}), dim = draws({-1.0f, 0.1f, -0.5f});
     MESSAGE("draws of 100 coins: open " << open << ", at the wall " << atWall << ", dark room " << dim);
     CHECK(open < 100 / 2);
+}
+
+namespace {
+
+// A black sky and clear colour, so a pixel that sees no mesh is black.
+void black_sky(World& w) { w.settings().skyColor = w.settings().horizonColor = Color{0, 0, 0, 1}; }
+
+// The floor and the wall of the two rooms as meshes (the bake's boxes are not drawn).
+void add_two_rooms_meshes(World& w) {
+    add_mesh(w, "cube", {-0.81f, -0.1f, 0}, Color::white(), {1.98f, 0.2f, 3});
+    add_mesh(w, "cube", {1.14f, -0.1f, 0}, Color::white(), {1.72f, 0.2f, 3});
+    add_mesh(w, "cube", {0.23f, 1, 0}, Color::white(), {0.1f, 2, 3});
+}
+
+Image crop(const Image& img, int x, int y, int w, int h) {
+    Image out{w, h, std::vector<std::uint8_t>(std::size_t(w) * std::size_t(h) * 4)};
+    for (int j = 0; j < h; ++j)
+        for (int i = 0; i < w; ++i) out.set_pixel(i, j, img.pixel(x + i, y + j));
+    return out;
+}
+
+float max_red(const Image& img, int x0, int y0, int x1, int y1) {
+    float best = 0.0f;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) best = std::max(best, img.pixel(x, y).r);
+    return best;
+}
+float mean_red(const Image& img, int x0, int y0, int x1, int y1) {
+    double sum = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) sum += img.pixel(x, y).r;
+    return float(sum / double((x1 - x0) * (y1 - y0)));
+}
+float min_red(const Image& img, int x0, int y0, int x1, int y1) {
+    float best = 1.0f;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) best = std::min(best, img.pixel(x, y).r);
+    return best;
+}
+
+}  // namespace
+
+TEST_CASE("probe volumes on the GPU: no light comes through a 10 cm wall, on the floor, the wall or in the fog") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    ProbeSet set;
+    auto picture = [&](Vec3 eye, Vec3 at, bool fog) {
+        g.renderer.clear_asset_cache();
+        World w;
+        // On solid ground: under a thin slab is open sky, and the probes there would light the foot of the wall from below.
+        set = write_two_rooms(w, "floors", ProbeSkySource::None, 2.0f);
+        black_sky(w);
+        add_camera(w, eye, at);
+        add_two_rooms_meshes(w);
+        // The fog is drawn where a mesh is: a black board across the way out, past the volume, so the open air ahead shows alone.
+        add_mesh(w, "cube", {3.5f, 1.4f, 0}, Color{0, 0, 0, 1}, {0.1f, 3, 3});
+        w.settings().volumetricFog = fog;
+        w.settings().volumetricDensity = 0.3f;
+        return with_all_blocks(g, w);
+    };
+    const Image dark = picture({-1.2f, 1.4f, 0}, {0.18f, 0, 0}, false);
+    // The middle of the picture: the wall and the floor up to 1.2 m to each side. Nearer than 30 cm to the room's side walls
+    // the probes beyond them (10 cm too) are within a cell and give some light, to sample_probe_volume as much as here.
+    CHECK(max_red(dark, 60, 0, 260, dark.height) < 0.08f);
+    const Image lit = picture({1.6f, 1.4f, 0}, {0.6f, 0, 0}, false);
+    MESSAGE("dark side: max " << max_red(dark, 60, 0, 260, dark.height));
+    MESSAGE("lit side: centre " << lit.pixel(lit.width / 2, lit.height / 2).r);
+    CHECK(min_red(lit, lit.width / 2 - 20, lit.height / 2 - 20, lit.width / 2 + 20, lit.height / 2 + 20) > 0.3f);
+    // The pixel reads what the CPU reads (the GPU reads a little off the surface, where this open floor is as lit).
+    const ProbeVolumeSample cpu = sample_probe_volume(set.volumes[0], {0.6f, 0.08f, 0}, {}, nullptr);
+    CHECK(cpu.coverage == doctest::Approx(1.0f));
+    CHECK(lit.pixel(lit.width / 2, lit.height / 2).r ==
+          doctest::Approx(sh_irradiance(cpu.sh, {0, 1, 0}).x).epsilon(0.08));
+    // The medium in the dark room gets none of the sky either, that outside does.
+    const Image darkFog = picture({-1.2f, 1.4f, 0}, {0.18f, 0, 0}, true);
+    const Image litFog = picture({1.6f, 1.4f, 0}, {2.6f, 1.4f, 0}, true);
+    MESSAGE("fog: dark room max " << max_red(darkFog, 60, 0, 260, darkFog.height) << ", outside "
+                                  << mean_red(litFog, 140, 60, 180, 100));
+    CHECK(max_red(darkFog, 60, 0, 260, darkFog.height) < 0.08f);
+    CHECK(mean_red(litFog, 140, 60, 180, 100) > 0.1f);
+}
+
+TEST_CASE("probe volumes on the GPU: the pixels read what the CPU twin reads, with the normal and the view") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    const ProbeSet set = write_two_rooms(w, "twin", ProbeSkySource::None, 2.0f);
+    black_sky(w);
+    const Vec3 eye{2.4f, 2.6f, 1.1f};
+    add_camera(w, eye, {0.6f, 0.2f, -0.2f});
+    add_two_rooms_meshes(w);
+    const Image img = with_all_blocks(g, w);
+
+    const std::vector<ProbeVolumeData>& volumes = set.volumes;
+    const Twin twin(volumes, eye);
+    const render::PvTable& table = twin.tables[0];
+    const TwinBlocks& blocks = twin.blocks;
+    int points = 0, moved = 0;
+    double worst = 0;
+    auto compare = [&](Vec3 p, Vec3 n) {
+        const Vec3 view = normalize(eye - p);
+        const render::PvSample s =
+            render::probe_table_sample(table, blocks, volumes[0].minSpacing, volumes[0].maxDistance, p, &n, &view);
+        const render::PvSample flat =
+            render::probe_table_sample(table, blocks, volumes[0].minSpacing, volumes[0].maxDistance, p);
+        const float want = std::min(1.0f, sh_irradiance(s.sh, n).x * s.coverage);
+        moved += std::fabs(want - std::min(1.0f, sh_irradiance(flat.sh, n).x * flat.coverage)) > 4.0f / 255.0f;
+        const Vec2 at = g.renderer.world_to_screen(p);
+        REQUIRE(at.x >= 1);
+        REQUIRE(at.x < float(img.width - 1));
+        REQUIRE(at.y >= 1);
+        REQUIRE(at.y < float(img.height - 1));
+        // The pixel the point falls in: its centre is up to half a pixel off, where the light hardly changes.
+        const float have = img.pixel(int(at.x), int(at.y)).r;
+        worst = std::max(worst, double(std::fabs(have - want)));
+        INFO("point " << p.x << ", " << p.y << ", " << p.z << ": pixel " << have << ", CPU " << want);
+        CHECK(std::fabs(have - want) <= 4.0f / 255.0f);
+        ++points;
+    };
+    for (int i = 0; i < 6; ++i)  // the floor of the lit side
+        for (int k = 0; k < 6; ++k) compare({0.43f + 0.25f * float(i), 0.0f, -1.2f + 0.45f * float(k)}, {0, 1, 0});
+    for (int i = 0; i < 4; ++i)  // and the face of the wall
+        for (int k = 0; k < 4; ++k) compare({0.28f, 0.12f + 0.4f * float(i), -1.0f + 0.6f * float(k)}, {1, 0, 0});
+    MESSAGE(points << " points, worst " << worst * 255.0 << "/255, " << moved << " where the normal matters");
+    CHECK(points == 52);
+    CHECK(moved > 3);  // or the offset and the backface weight are not under test
+}
+
+TEST_CASE("probe volumes on the GPU: two volumes that overlap are combined as the CPU twin combines them") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    const ProbeSet first = write_two_rooms(w, "overlap", ProbeSkySource::None, 2.0f);
+    black_sky(w);
+    // A finer volume over a part of the first one, second in the scene and darker: it goes over the first where it covers.
+    Entity fine = make(w, "fine", {1.3f, 0.5f, 0});
+    {
+        auto& v = w.add<ProbeVolumeComponent>(fine);
+        v.fitScene = false;
+        v.size = {1.4f, 1.0f, 1.4f};
+        v.minSpacing = 0.25f;
+        v.skyOcclusion = false;
+        v.intensity = 0.4f;
+    }
+    auto specs = collect_probe_volumes(w);
+    REQUIRE(specs);
+    REQUIRE(specs.value().size() == 2);
+    ProbeSet set = first;
+    set.volumes.resize(2);
+    {
+        const std::size_t at = specs.value()[0].id == first.volumes[0].id ? 1 : 0;
+        const ProbeVolumeSpec& spec = specs.value()[at];
+        BakeScene scene;
+        ProbePlacement placement = spec.placement;
+        add_bake_box(scene, placement, {-2, -2, -2},
+                     {3, 0, 2});  // the ground alone: its light differs from the first one's
+        scene.sky.zenith = scene.sky.horizon = scene.sky.ground = {1, 1, 1};
+        auto layout = place_probe_bricks(placement);
+        REQUIRE(layout);
+        BakeSettings st;
+        st.samples = 64;
+        st.bounces = 0;
+        REQUIRE(bake_probe_volume(scene, {}, layout.value(), st, spec.bake, {}, set.volumes[1]));
+        set.volumes[1].id = spec.id;
+        set.volumes[1].hash = spec.hash;
+        set.volumes[1].skySource = ProbeSkySource::None;
+    }
+    write_probe_bake(w, "overlap", set);
+    const Vec3 eye{2.4f, 2.6f, 1.1f};
+    add_camera(w, eye, {0.9f, 0.1f, -0.2f});
+    add_two_rooms_meshes(w);
+    const Image img = with_all_blocks(g, w);
+
+    const Twin twin(set.volumes, eye);
+    std::vector<render::PvVolumeView> views;
+    for (std::size_t i = 0; i < set.volumes.size(); ++i)
+        views.push_back({&twin.tables[i], set.volumes[i].minSpacing, set.volumes[i].maxDistance, i == 0 ? 1.0f : 0.4f});
+    const std::vector<render::PvVolumeView> alone{views[0]};
+
+    int points = 0, mixed = 0;
+    for (int i = 0; i < 9; ++i)
+        for (int k = 0; k < 7; ++k) {
+            const Vec3 p{0.4f + 0.18f * float(i), 0.0f, -0.93f + 0.31f * float(k)};  // on the lit floor
+            const Vec3 n{0, 1, 0}, view = normalize(eye - p);
+            const render::PvSample s = render::probe_tables_sample(views, twin.blocks, p, &n, &view);
+            const render::PvSample one = render::probe_tables_sample(alone, twin.blocks, p, &n, &view);
+            const float want = std::min(1.0f, sh_irradiance(s.sh, n).x * s.coverage);
+            mixed += std::fabs(want - std::min(1.0f, sh_irradiance(one.sh, n).x * one.coverage)) > 4.0f / 255.0f;
+            const Vec2 at = g.renderer.world_to_screen(p);
+            REQUIRE(at.x >= 1);
+            REQUIRE(at.x < float(img.width - 1));
+            REQUIRE(at.y >= 1);
+            REQUIRE(at.y < float(img.height - 1));
+            const float have = img.pixel(int(at.x), int(at.y)).r;
+            INFO("point " << p.x << ", " << p.z << ": pixel " << have << ", CPU " << want);
+            CHECK(std::fabs(have - want) <= 6.0f / 255.0f);
+            ++points;
+        }
+    MESSAGE(points << " points, " << mixed << " where the second volume matters");
+    CHECK(points == 63);
+    CHECK(mixed > 8);
+}
+
+TEST_CASE("probe volumes on the GPU: a RealtimeGI or a ReflectionProbe that goes stops lighting, the volume stays") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    write_two_rooms(w, "leftovers");
+    black_sky(w);
+    add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+    add_two_rooms_meshes(w);
+    const std::string bake = w.settings().lightmaps;
+    const Entity gi = make(w, "gi", {0, 1.5f, 0});
+    auto add_grid = [&] {
+        auto& c = w.add<RealtimeGI>(gi);
+        c.size = {4, 2, 4};
+        c.spacing = 2.0f;
+        c.resolution = 16;
+    };
+    const Entity probe = make(w, "probe", {1.6f, 1.4f, 0});
+    auto add_probe = [&] {
+        auto& c = w.add<ReflectionProbe>(probe);
+        c.mode = ProbeMode::Realtime;
+        c.resolution = 64;
+    };
+    auto frames = [&](int n) {
+        Image img;
+        for (int i = 0; i < n; ++i) img = with_all_blocks(g, w);
+        return img;
+    };
+    const Image alone = frames(3);
+    REQUIRE(g.renderer.gi_report().empty());
+    REQUIRE(g.renderer.probe_report().empty());
+    const int used = RendererTestAccess::probe_volume_counters(g.renderer).used;
+    REQUIRE(used > 0);
+
+    // Each goes (removed, or its entity disabled) in one frame, with nothing else left but the volume, and comes back.
+    for (const bool disable : {false, true}) {
+        INFO("disable " << disable);
+        add_grid();
+        frames(3);
+        const Json grids = g.renderer.gi_report();
+        if (!grids.empty()) REQUIRE(grids["grids"].size() == 1);  // empty: this GPU keeps no report of it
+        if (disable)
+            w.set_active(gi, false);
+        else
+            w.remove<RealtimeGI>(gi);
+        frames(1);
+        CHECK(g.renderer.gi_report().empty());
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).used == used);
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).uploads == 0);  // the volume's pool stayed
+        if (disable) {
+            w.set_active(gi, true);
+            frames(3);
+            CHECK(g.renderer.gi_report().empty() == grids.empty());
+            w.remove<RealtimeGI>(gi);
+        }
+
+        add_probe();
+        frames(8);
+        REQUIRE(g.renderer.probe_report()["probes"].size() == 1);
+        if (disable)
+            w.set_active(probe, false);
+        else
+            w.remove<ReflectionProbe>(probe);
+        frames(1);
+        CHECK(g.renderer.probe_report().empty());
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).uploads == 0);
+        if (disable) {
+            w.set_active(probe, true);
+            frames(8);
+            CHECK(g.renderer.probe_report()["probes"].size() == 1);
+            w.remove<ReflectionProbe>(probe);
+        }
+        const Image after = frames(2);
+        CHECK(diff_images(after, alone, 0.0f).maxError <= 2.0 / 255.0);
+    }
+
+    // The volume goes (the scene names no bake) with each of the two there, and comes back: the atlas is made again both
+    // times and they capture again.
+    for (const bool grid : {true, false}) {
+        INFO("grid " << grid);
+        grid ? add_grid() : add_probe();
+        auto ready = [&] {
+            const char* list = grid ? "grids" : "probes";
+            Json report;
+            for (int i = 0; i < 120; ++i) {
+                frames(1);
+                report = grid ? g.renderer.gi_report() : g.renderer.probe_report();
+                if (grid && report.empty()) return;  // this GPU keeps no grid
+                if (!report.empty() && report[list][0]["state"] == "ready") break;
+            }
+            INFO("report " << report.dump(2));
+            REQUIRE(!report.empty());
+            CHECK(report[list][0]["state"] == "ready");
+        };
+        ready();
+        w.settings().lightmaps.clear();
+        ready();
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).used == 0);
+        w.settings().lightmaps = bake;
+        ready();
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).used == used);
+        grid ? w.remove<RealtimeGI>(gi) : w.remove<ReflectionProbe>(probe);
+        frames(1);
+    }
+}
+
+TEST_CASE("probe volumes on the GPU: cells of a streamed world come and go, memory and pool flat, no job left") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    struct JobsGuard {
+        bool started = jobs::threads_supported() && jobs::start(jobs::Settings::threads(2)).ok();
+        ~JobsGuard() {
+            if (started) jobs::stop();
+        }
+    } jobsGuard;
+    g.renderer.clear_asset_cache();
+    World w;
+    const ProbeSet baked = write_two_rooms(w, "streamed", ProbeSkySource::None, 0.2f, 2.0);
+    black_sky(w);
+    add_camera(w, {1.6f, 1.4f, 1.0f}, {1.2f, 0, 0});
+    add_two_rooms_meshes(w);
+
+    // The world's cells: everything in, the lit side alone (x >= 0), nothing.
+    WorldCellSet all, lit, none;
+    for (std::int32_t j = -4; j <= 4; ++j)  // sorted by j, then i; past every brick of the volume
+        for (std::int32_t i = -4; i <= 4; ++i) {
+            all.all.push_back({i, j});
+            all.in.push_back({i, j});
+            if (i >= 0) lit.in.push_back({i, j});
+        }
+    lit.all = none.all = all.all;
+    std::uint64_t version = 1;
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(g.renderer); };
+    const Image whole = with_all_blocks(g, w);
+    REQUIRE(counters().chunks == 0);
+
+    const WorldCellSet* cells = nullptr;
+    auto frame = [&] {
+        g.renderer.set_streamed_cells(w, cells);
+        return g.render(w);
+    };
+    auto use = [&](WorldCellSet& set) {
+        set.version = ++version;
+        cells = &set;
+    };
+    auto until_ready = [&] {
+        Image img = frame();
+        for (int i = 0; i < 1000 && !g.renderer.probe_volumes_ready(w, true); ++i) img = frame();
+        REQUIRE(g.renderer.probe_volumes_ready(w, true));
+        return frame();
+    };
+    auto floor_red = [](const Image& img) {
+        return min_red(img, img.width / 2 - 10, img.height / 2 - 10, img.width / 2 + 10, img.height / 2 + 10);
+    };
+
+    use(all);
+    const Image streamed = until_ready();
+    CHECK(diff_images(streamed, whole, 0.0f).maxError <= 2.0 / 255.0);
+    const render::PvCounters full = counters();
+    CHECK(full.chunks == int(baked.volumes[0].chunks.empty() ? full.chunks : baked.volumes[0].chunks.size()));
+    CHECK(full.chunks > 1);
+    CHECK(full.chunksIn == full.chunks);
+    CHECK(full.used > 0);
+    // Reports still see every probe of the file.
+    const ProbeSet* seen = g.renderer.light_probes(w);
+    REQUIRE(seen);
+    REQUIRE(seen->volumes.size() == 1);
+    CHECK(seen->volumes[0].probe_count() == baked.volumes[0].probe_count());
+
+    use(lit);
+    until_ready();
+    const render::PvCounters half = counters();
+    CHECK(half.chunksIn < full.chunksIn);
+    CHECK(half.chunksIn > 0);
+    CHECK(half.used < full.used);
+    CHECK(half.used > 0);
+
+    for (int round = 0; round < 100; ++round) {
+        INFO("round " << round);
+        WorldCellSet& next = round % 2 == 0 ? all : lit;
+        use(next);
+        float darkest = 1.0f;
+        for (int i = 0; i < 1000; ++i) {
+            darkest = std::min(darkest, floor_red(frame()));
+            if (g.renderer.probe_volumes_ready(w, true)) break;
+        }
+        CHECK(darkest > 0.2f);  // the lit floor's cell stays: never black while the others come and go
+        const render::PvCounters c = counters();
+        const render::PvCounters& want = &next == &all ? full : half;
+        CHECK(c.pool == full.pool);
+        CHECK(c.used == want.used);
+        CHECK(c.chunksIn == want.chunksIn);
+        CHECK(c.pending == 0);
+        CHECK(c.failed == 0);
+        CHECK(c.queued == 0);
+    }
+
+    // A cell that leaves before its chunk is in: the read is cancelled.
+    use(none);
+    until_ready();
+    CHECK(counters().used == 0);
+    use(all);
+    frame();
+    CHECK(!g.renderer.probe_volumes_ready(w, true));
+    use(none);
+    frame();
+    CHECK(counters().queued == 0);
+    CHECK(counters().pending == 0);
+    CHECK(counters().chunksIn == 0);
+    CHECK(counters().used == 0);
+
+    // The scene goes while chunks are being read: everything of it is dropped at once.
+    use(all);
+    frame();
+    w.bump_scene_generation();
+    g.renderer.set_streamed_cells(w, cells);
+    CHECK(counters().chunks == 0);
+    CHECK(counters().queued == 0);
+    CHECK(until_ready().width > 0);
+    CHECK(counters().chunksIn == full.chunks);
+
+    // A picture that is asked for waits for every chunk.
+    use(lit);
+    frame();
+    use(all);
+    g.renderer.set_streamed_cells(w, cells);
+    CHECK(g.renderer.complete_probe_volumes() > 0);
+    const Image asked = g.render(w);
+    CHECK(counters().pending == 0);
+    CHECK(diff_images(asked, streamed, 0.0f).maxError <= 2.0 / 255.0);
+
+    // An exact run (a replay, headless) takes two chunks a frame whether or not the jobs are done with them.
+    use(none);
+    until_ready();
+    use(all);
+    for (int n = 1; n <= full.chunks / 2 + 2; ++n) {
+        g.renderer.set_streamed_cells(w, cells, true);
+        CHECK(counters().chunksIn == std::min(2 * (n - 1), full.chunks));
+    }
+
+    // No world streaming: the whole file again.
+    cells = nullptr;
+    frame();
+    CHECK(diff_images(with_all_blocks(g, w), whole, 0.0f).maxError <= 2.0 / 255.0);
+    CHECK(counters().chunks == 0);
+}
+
+TEST_CASE("probe volumes on the GPU: a change of the sky uses the same bake and uploads nothing") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    write_two_rooms(w, "skyswap", ProbeSkySource::Ambient);
+    black_sky(w);
+    add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+    add_two_rooms_meshes(w);
+    w.settings().ambientLight = Color{0.5f, 0.5f, 0.5f, 1};
+    const Image grey = with_all_blocks(g, w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).uploads > 0);
+    w.settings().ambientLight = Color{0.6f, 0.2f, 0.2f, 1};
+    const Image red = g.render(w);
+    const render::PvCounters after = RendererTestAccess::probe_volume_counters(g.renderer);
+    CHECK(after.uploads == 0);
+    CHECK(after.resolved > 0);
+    const Color a = grey.pixel(grey.width / 2, grey.height / 2), b = red.pixel(red.width / 2, red.height / 2);
+    MESSAGE("grey " << a.r << " " << a.b << ", red " << b.r << " " << b.b);
+    CHECK(std::fabs(a.r - a.b) < 0.03f);
+    CHECK(b.r > b.b + 0.1f);
+    g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).resolved == 0);
+}
+
+TEST_CASE("probe volumes on the GPU: a pool smaller than the volume keeps every point lit while the camera moves") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    struct Run {
+        Image first, back;
+        float darkest = 1.0f;
+        int most = 0;
+        render::PvCounters end;
+    };
+    auto run = [&]() {
+        g.renderer.clear_asset_cache();
+        World w;
+        write_two_rooms(w, "smallpool");
+        black_sky(w);
+        add_camera(w, {1.0f, 1.4f, 1.2f}, {0.8f, 0, 0.6f});
+        add_two_rooms_meshes(w);
+        Run out;
+        const auto camera = w.find("cam");
+        auto look = [&](Vec3 eye, Vec3 at) {
+            w.get<Transform>(camera)->position = eye;
+            const Vec3 f = normalize(at - eye);
+            w.get<Transform>(camera)->rotation = {degrees(std::asin(f.y)), degrees(std::atan2(-f.x, -f.z)), 0};
+        };
+        auto frame = [&](bool onLitFloor) {
+            const Image img = g.render(w);
+            const render::PvCounters c = RendererTestAccess::probe_volume_counters(g.renderer);
+            CHECK(c.used <= c.pool);
+            if (onLitFloor)
+                out.darkest = std::min(out.darkest, min_red(img, img.width / 2 - 10, img.height / 2 - 10,
+                                                            img.width / 2 + 10, img.height / 2 + 10));
+            return img;
+        };
+        auto settle = [&]() {
+            Image img = frame(true);
+            out.most = 0;
+            for (int i = 0; i < 40 && !RendererTestAccess::probe_volume_counters(g.renderer).settled; ++i) {
+                img = frame(true);
+                out.most = std::max(out.most, RendererTestAccess::probe_volume_counters(g.renderer).uploads);
+            }
+            return img;
+        };
+        out.first = settle();
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).pool == 768);
+        look({1.8f, 1.4f, -1.2f}, {1.6f, 0, -0.6f});
+        settle();
+        look({1.0f, 1.4f, 1.2f}, {0.8f, 0, 0.6f});
+        out.back = settle();
+        CHECK(out.most <= render::kPvUploadsPerFrame);
+        frame(true);
+        out.end = RendererTestAccess::probe_volume_counters(g.renderer);
+        return out;
+    };
+    render::QualityLimits tight;
+    tight.probeVolumeBlocks = 768;  // under half of what the two rooms take
+    g.renderer.set_quality(tight);
+    const Run a = run(), b = run();
+    g.renderer.set_quality({});
+    MESSAGE("darkest lit floor " << a.darkest << ", used " << a.end.used << " of " << a.end.pool);
+    CHECK(a.darkest > 0.3f);
+    CHECK(a.end.settled);
+    CHECK(a.end.uploads == 0);  // a still camera
+    CHECK(a.end.resolved == 0);
+    // Back where it was: the floor at the camera's own cell is the same; a neighbour may keep the fine level it took on the way
+    // (hysteresis), which is a slightly different light, never none.
+    CHECK(diff_images(crop(a.back, 170, 60, 100, 80), crop(a.first, 170, 60, 100, 80), 0.0f).maxError <= 4.0 / 255.0);
+    CHECK(diff_images(a.back, a.first, 0.0f).maxError <= 32.0 / 255.0);
+    // Two runs of the same are the same.
+    CHECK(a.first.rgba == b.first.rgba);
+    CHECK(a.back.rgba == b.back.rgba);
+}
+
+namespace {
+
+// The recording GPU, which keeps count of the images and buffers that are alive and can refuse a tall probe atlas.
+class ProbeGpuSpy : public gpu::RecordingDevice {
+public:
+    using gpu::RecordingDevice::RecordingDevice;
+    int tallest = 1 << 20;  // no probe atlas taller than this is made
+    int refused = 0;
+    std::map<std::uint32_t, std::string> images, buffers;  // alive: "label size"
+
+    gpu::Image make_image(const gpu::ImageDesc& d) override {
+        const std::string label = d.label ? d.label : "";
+        if (label == "probe-atlas" && d.height > tallest) {
+            ++refused;
+            return {};
+        }
+        const gpu::Image out = gpu::RecordingDevice::make_image(d);
+        // Without the "job/" a pooled target's label starts with: which job asked first is not what is alive.
+        images[out.id] = label.substr(label.find('/') + 1) + " " + std::to_string(d.width) + "x" +
+                         std::to_string(d.height) + "x" + std::to_string(d.numSlices);
+        return out;
+    }
+    gpu::Buffer make_buffer(const gpu::BufferDesc& d) override {
+        const gpu::Buffer out = gpu::RecordingDevice::make_buffer(d);
+        buffers[out.id] = std::string(d.label ? d.label : "") + " " + std::to_string(d.size);
+        return out;
+    }
+    void destroy_image(gpu::Image image) override {
+        images.erase(image.id);
+        gpu::RecordingDevice::destroy_image(image);
+    }
+    void destroy_buffer(gpu::Buffer buffer) override {
+        buffers.erase(buffer.id);
+        gpu::RecordingDevice::destroy_buffer(buffer);
+    }
+    std::vector<std::string> alive() const {
+        std::vector<std::string> out;
+        for (const auto& [id, what] : images) out.push_back("image " + what);
+        for (const auto& [id, what] : buffers) out.push_back("buffer " + what);
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+};
+
+// add_camera(), answering the entity.
+Entity a_camera(World& w, const char* name, Vec3 pos, Vec3 lookAt) {
+    const Entity cam = make(w, name, pos);
+    auto& c = w.add<Camera>(cam);
+    c.projection = Projection::Perspective;
+    c.fov = 60;
+    const Vec3 f = normalize(lookAt - pos);
+    w.get<Transform>(cam)->rotation = {degrees(std::asin(f.y)), degrees(std::atan2(-f.x, -f.z)), 0};
+    return cam;
+}
+
+// A renderer of 160 x 96 on a ProbeGpuSpy.
+ProbeGpuSpy* init_on_spy(Renderer& renderer, Gfx& g) {
+    gpu::RecordingDevice defaults;
+    gpu::DeviceInit init;
+    init.recordingDefaultCaps = false;
+    init.recordingFeatures = defaults.features();
+    init.recordingLimits = defaults.limits();
+    auto owned = std::make_unique<ProbeGpuSpy>(init);
+    ProbeGpuSpy* dev = owned.get();
+    RendererDeviceAccess::set_next_device(std::move(owned));
+    RendererDesc desc;
+    desc.designWidth = 160;
+    desc.designHeight = 96;
+    desc.headless = true;
+    desc.backend = GpuBackend::Recording;
+    std::string error;
+    const bool ok = renderer.init(desc, g.gpu.environment(), &error);
+    RendererDeviceAccess::set_next_device(nullptr);
+    REQUIRE_MESSAGE(ok, error);
+    return dev;
+}
+
+void draw_frames(Renderer& renderer, World& w, int n) {
+    for (int i = 0; i < n; ++i) {
+        renderer.update(w);
+        renderer.begin_frame();
+        renderer.render_world(w, 0.0f);
+        renderer.end_frame();
+    }
+}
+
+}  // namespace
+
+TEST_CASE("probe volumes on the GPU: a probe atlas the GPU refuses is asked for once, and reflections go on") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    Renderer renderer;
+    ProbeGpuSpy* dev = init_on_spy(renderer, g);
+
+    World w;
+    const ProbeSet baked = write_two_rooms(w, "refused");
+    add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+    add_two_rooms_meshes(w);
+    const Entity probe = make(w, "probe", {1.6f, 1.4f, 0});
+    auto& reflection = w.add<ReflectionProbe>(probe);
+    reflection.mode = ProbeMode::Realtime;
+    reflection.resolution = 64;
+    REQUIRE(baked.volumes[0].probe_count() > 1024);  // so there is a smaller pool to fall back to
+
+    int clears = 0;  // of a probe atlas, one for each that is made
+    auto frames = [&](int n) {
+        dev->clear_commands();
+        draw_frames(renderer, w, n);
+        clears = 0;
+        for (const gpu::RecordedCommand& c : dev->commands())
+            clears += c.kind == gpu::CommandKind::BeginPass && c.text.find("probe-atlas-clear") != std::string::npos;
+    };
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(renderer); };
+
+    // No atlas taller than the reflections' own: the volume is off, and it asks for its two sizes once.
+    dev->tallest = render::probe_volume_atlas_height(0);
+    frames(3);
+    CHECK(counters().pool == 0);
+    CHECK(dev->refused == 2);
+    CHECK(clears >= 1);  // the reflections have their atlas
+    REQUIRE(renderer.probe_report()["probes"].size() == 1);
+    frames(5);
+    CHECK(dev->refused == 2);  // not asked for again every frame
+    CHECK(clears == 0);        // and the atlas the reflections are in stays
+
+    // Other blocks in the preset, and a GPU that has room for the smallest pool: tried again, with fewer probes.
+    dev->tallest = render::probe_volume_atlas_height(1024);
+    render::QualityLimits q;
+    q.probeVolumeBlocks = 4096;
+    renderer.set_quality(q);
+    frames(3);
+    CHECK(counters().pool == 1024);
+    CHECK(counters().used > 0);
+    CHECK(counters().used <= 1024);
+    const int refused = dev->refused;
+    CHECK(refused == 3);
+    frames(5);
+    CHECK(dev->refused == refused);
+    CHECK(clears == 0);
+
+    // A new bake is asked for in full again; what is refused then leaves the atlas there is, with the volume in it.
+    renderer.clear_asset_cache();
+    frames(3);
+    CHECK(dev->refused == refused + 1);
+    CHECK(counters().pool == 1024);
+    CHECK(clears == 0);
+
+    // And with room for all of it, the next change of the preset takes all of it.
+    dev->tallest = 1 << 20;
+    renderer.set_quality({});
+    frames(3);
+    CHECK(counters().pool > 1024);
+    CHECK(dev->refused == refused + 1);
+    CHECK(dev->errors().empty());
+    renderer.shutdown();
+}
+
+TEST_CASE("probe volumes on the GPU: the first fill is bounded a frame after the coarse level, a capture has it all") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    Renderer renderer;
+    ProbeGpuSpy* dev = init_on_spy(renderer, g);
+    World w;
+    write_two_rooms(w, "first-fill");
+    const Entity camera = a_camera(w, "cam", {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+    add_two_rooms_meshes(w);
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(renderer); };
+    auto biggest_staging = [&] {
+        std::size_t most = 0;
+        for (const auto& [id, what] : dev->buffers)
+            if (what.rfind("probe-volume-staging ", 0) == 0)
+                most = std::max(most, std::size_t(std::stoull(what.substr(what.find(' ') + 1))));
+        return most;
+    };
+
+    draw_frames(renderer, w, 1);
+    const int first = counters().uploads;
+    CHECK_FALSE(counters().settled);
+    CHECK(first > render::kPvUploadsPerFrame);  // the coarse level of everything
+    int most = 0, total = first, frames = 1;
+    for (; frames < 100 && !counters().settled; ++frames) {
+        draw_frames(renderer, w, 1);
+        most = std::max(most, counters().uploads);
+        total += counters().uploads;
+    }
+    CHECK(counters().settled);
+    CHECK(most == render::kPvUploadsPerFrame);
+    CHECK(total == counters().used);
+    CHECK(first < total / 2);
+    draw_frames(renderer, w, 1);
+    CHECK(biggest_staging() <= 1024 * 1024);  // what a bounded frame needs
+
+    // A picture asked for by command right after a load waits for all of it.
+    renderer.clear_asset_cache();
+    Renderer::CameraCapture shot;
+    shot.camera = camera;
+    shot.width = 160;
+    shot.height = 96;
+    Image img;
+    std::string error;
+    REQUIRE_MESSAGE(renderer.capture_camera(w, shot, img, &error), error);
+    CHECK(counters().settled);
+    CHECK(counters().used == total);
+    CHECK(dev->errors().empty());
+    renderer.shutdown();
+}
+
+TEST_CASE("probe volumes on the GPU: a capture from another camera leaves the pool as the picture's cameras have it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    Renderer renderer;
+    ProbeGpuSpy* dev = init_on_spy(renderer, g);
+    render::QualityLimits tight;
+    tight.probeVolumeBlocks = 768;  // not all of it fits: where the eyes are matters
+    renderer.set_quality(tight);
+    World w;
+    write_two_rooms(w, "elsewhere");
+    const Entity camera = a_camera(w, "cam", {3.5f, 1.4f, 0}, {0.6f, 0, 0});
+    add_two_rooms_meshes(w);
+    const Vec3 there{-3.5f, 1.4f, 0};
+    const Entity other = a_camera(w, "other", there, {-0.6f, 0, 0});
+    w.get<Camera>(other)->primary = false;
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(renderer); };
+    draw_frames(renderer, w, 30);
+    REQUIRE(counters().settled);
+    REQUIRE(counters().uploads == 0);
+    const int used = counters().used;
+
+    Renderer::CameraCapture shot;
+    shot.camera = other;
+    shot.width = 160;
+    shot.height = 96;
+    Image img;
+    std::string error;
+    REQUIRE_MESSAGE(renderer.capture_camera(w, shot, img, &error), error);
+    CHECK(counters().uploads == 0);
+    CHECK(counters().used == used);
+    draw_frames(renderer, w, 1);
+    CHECK(counters().uploads == 0);
+
+    // A reflection probe's capture goes into the project: the pool is planned for its position as well, and the picture
+    // takes its blocks back afterwards.
+    const Entity probe = make(w, "probe", there);
+    w.add<ReflectionProbe>(probe).resolution = 64;
+    Renderer::ProbePage page;
+    REQUIRE_MESSAGE(renderer.probe_capture(w, probe, page, &error), error);
+    CHECK(counters().used <= counters().pool);
+    draw_frames(renderer, w, 1);
+    CHECK(counters().uploads > 0);
+    draw_frames(renderer, w, 30);
+    REQUIRE(counters().settled);
+    REQUIRE(counters().uploads == 0);
+
+    // It does matter where a picture's camera is.
+    w.get<Transform>(camera)->position = there;
+    draw_frames(renderer, w, 1);
+    CHECK(counters().uploads > 0);
+    CHECK(dev->errors().empty());
+    renderer.shutdown();
+}
+
+TEST_CASE("probe volumes on the GPU: a scene without one is drawn as before one was") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    auto plain = [&](std::uint32_t* draws) {
+        g.renderer.clear_asset_cache();
+        World w;
+        add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+        add_light(w, LightMode::Realtime);
+        add_two_rooms_meshes(w);
+        w.settings().volumetricFog = true;
+        const Image img = g.render(w);
+        *draws = std::uint32_t(g.renderer.stats().drawCalls);
+        return img;
+    };
+    std::uint32_t before = 0, after = 0;
+    const Image first = plain(&before);
+    {
+        World w;
+        write_two_rooms(w, "between");
+        add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+        add_two_rooms_meshes(w);
+        with_all_blocks(g, w);
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).used > 0);
+    }
+    const Image second = plain(&after);
+    CHECK(second.rgba == first.rgba);
+    CHECK(after == before);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).pool == 0);
+
+    // The same passes and commands of a frame, and the same images and buffers alive.
+    Renderer renderer;
+    ProbeGpuSpy* dev = init_on_spy(renderer, g);
+    std::vector<std::string> commands, alive;
+    auto recorded = [&] {
+        renderer.clear_asset_cache();
+        World w;
+        add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+        add_light(w, LightMode::Realtime);
+        add_two_rooms_meshes(w);
+        w.settings().volumetricFog = true;
+        draw_frames(renderer, w, 3);
+        dev->clear_commands();
+        draw_frames(renderer, w, 1);
+        commands.clear();
+        for (const gpu::RecordedCommand& c : dev->commands()) commands.push_back(c.text);
+        alive = dev->alive();
+    };
+    recorded();
+    const std::vector<std::string> commandsBefore = commands, aliveBefore = alive;
+    for (const std::string& what : aliveBefore) CHECK(what.find("probe") == std::string::npos);  // nothing of theirs
+    {
+        World w;
+        write_two_rooms(w, "between-recorded");
+        add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+        add_two_rooms_meshes(w);
+        draw_frames(renderer, w, 30);
+        for (int i = 0; i < 300 && !RendererTestAccess::probe_volume_counters(renderer).settled; ++i)
+            draw_frames(renderer, w, 1);
+        CHECK(RendererTestAccess::probe_volume_counters(renderer).settled);
+        CHECK(dev->alive().size() > aliveBefore.size());
+    }
+    recorded();
+    CHECK(commands == commandsBefore);
+    // The one thing a volume leaves: its lookup table's place in the GPU's pool of data textures, which holds on to them
+    // as it does to every other one.
+    for (const char* pooled : {"image light-data-kept 1024x2x0", "buffer light-data-kept-staging 32768"}) {
+        const auto at = std::find(alive.begin(), alive.end(), pooled);
+        CHECK(at != alive.end());
+        if (at != alive.end()) alive.erase(at);
+    }
+    CHECK(alive == aliveBefore);
+    renderer.shutdown();
+}
+
+TEST_CASE("probe volumes on the GPU: no seam where two levels of probes meet on a flat floor") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    Entity gi = make(w, "gi", {0, 1.0f, 0});
+    auto& v = w.add<ProbeVolumeComponent>(gi);
+    v.fitScene = false;
+    v.size = {12, 2.5f, 8};
+    v.minSpacing = 0.5f;
+    v.maxSpacing = 2;
+    v.skyOcclusion = false;
+    auto specs = collect_probe_volumes(w);
+    REQUIRE(specs);
+    REQUIRE(specs.value().size() == 1);
+    const ProbeVolumeSpec& spec = specs.value()[0];
+    BakeScene scene;
+    ProbePlacement placement = spec.placement, unplaced = spec.placement;
+    add_bake_box(scene, unplaced, {-9, -0.2f, -7}, {9, 0, 7});              // ground: it lights, but draws no probes
+    add_bake_box(scene, placement, {-4.1f, 0, -3}, {-3.9f, 1.5f, 3});       // a wall: probes are dense beside it
+    add_bake_box(scene, placement, {5.4f, 0, -2.5f}, {5.5f, 0.1f, -2.4f});  // two pebbles stretch the volume over there
+    add_bake_box(scene, placement, {5.4f, 0, 2.4f}, {5.5f, 0.1f, 2.5f});
+    scene.sky.zenith = scene.sky.horizon = scene.sky.ground = {1, 1, 1};
+    auto layout = place_probe_bricks(placement);
+    REQUIRE(layout);
+    BakeSettings st;
+    st.samples = 256;
+    st.bounces = 0;
+    ProbeSet set;
+    set.volumes.resize(1);
+    REQUIRE(bake_probe_volume(scene, {}, layout.value(), st, spec.bake, {}, set.volumes[0]));
+    set.volumes[0].id = spec.id;
+    set.volumes[0].hash = spec.hash;
+    set.volumes[0].skySource = ProbeSkySource::None;
+    write_probe_bake(w, "seam", set);
+    black_sky(w);
+    add_camera(w, {0, 8, 0.01f}, {0, 0, 0});
+    add_mesh(w, "cube", {0, -0.1f, 0}, Color::white(), {18, 0.2f, 14});
+
+    // The floor of the picture crosses levels: the debug view paints the finest green and the coarser ones with red in them.
+    int fine = 0, coarse = 0;
+    {
+        g.renderer.set_debug_view(DebugView::ProbeVolumes);
+        const Image img = with_all_blocks(g, w);
+        g.renderer.set_debug_view(DebugView::None);
+        for (int x = 100; x < 260; ++x) {
+            const Color c = img.pixel(x, img.height / 2);
+            fine += c.g > 0.3f && c.r < 0.4f * c.g ? 1 : 0;
+            coarse += c.r > 0.3f && c.r > 0.7f * c.g && c.b < 0.5f * c.r ? 1 : 0;
+        }
+    }
+    CHECK(fine > 10);
+    CHECK(coarse > 10);
+
+    // And no step shows where they meet: two pixels side by side differ by a few values at most, along x and along z.
+    const Image img = g.render(w);
+    float step = 0, lo = 1, hi = 0;
+    for (int y = 20; y < 160; ++y)
+        for (int x = 104; x < 260; ++x) {  // from where the levels meet: further left the wall shades the floor steeply
+            const float here = img.pixel(x, y).r;
+            lo = std::min(lo, here);
+            hi = std::max(hi, here);
+            step = std::max({step, std::abs(here - img.pixel(x + 1, y).r), std::abs(here - img.pixel(x, y + 1).r)});
+        }
+    MESSAGE("fine " << fine << ", coarse " << coarse << " pixels; floor " << lo << " to " << hi << ", largest step "
+                    << step);
+    CHECK(lo > 0.5f);
+    CHECK(step <= 5.0f / 255.0f);
 }
