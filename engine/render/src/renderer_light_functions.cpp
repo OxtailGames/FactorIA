@@ -116,7 +116,10 @@ void Renderer::Impl::draw_light_functions(const std::vector<LightFunctionUse>& u
             const int view = kMaterialSkyFirstView + int(i), smp = kMaterialSkyFirstSampler + int(i);
             if (!((prog.viewMask >> view) & 1u) || !((prog.samplerMask >> smp) & 1u)) continue;
             d.textures[i] = material_texture(mat, int(i), slot.params, *assets, "functionParams", "Light");
-            if (d.textures[i]) mix(d.textures[i]->gpu_view().id);
+            if (!d.textures[i]) continue;
+            mix(d.textures[i]->gpu_view().id);
+            // A camera's picture or a compute image changes under the same view: drawn again in every frame.
+            if (d.textures[i]->live) mix(frameSerial);
         }
         wanted.push_back({use.slot, generation, mat.animated});
         draws.push_back(d);

@@ -388,3 +388,27 @@ TEST_CASE("light functions: equal pictures share a tile, the tiles are limited a
     CHECK(slots.request(content(1000), Json::object(), 3) == 0);
     CHECK(slots.size() == kMaxLightFunctionTiles + 1);
 }
+
+TEST_CASE("light functions: lights whose parameters change every frame keep their pictures") {
+    // Every light asks for a new picture in every frame, up to as many lights as there are tiles.
+    for (const LightFunctionShape shape : {LightFunctionShape::Point, LightFunctionShape::Spot}) {
+        const int lights = shape == LightFunctionShape::Point ? kMaxLightFunctionCubes : kMaxLightFunctionTiles;
+        LightFunctionSlots slots;
+        for (std::uint64_t frame = 1; frame <= 6; ++frame) {
+            std::vector<int> used;
+            for (int i = 0; i < lights; ++i) {
+                LightFunctionContent c;
+                c.material = "materials/flicker.material.json";
+                c.params = std::to_string(i) + "/" + std::to_string(frame);
+                c.shape = shape;
+                const int slot = slots.request(c, Json::object(), frame);
+                CAPTURE(frame);
+                CAPTURE(i);
+                CHECK(slot >= 0);
+                CHECK(std::find(used.begin(), used.end(), slot) == used.end());
+                used.push_back(slot);
+            }
+        }
+        CHECK(slots.size() == lights);
+    }
+}

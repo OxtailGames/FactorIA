@@ -5,7 +5,7 @@
 namespace fa::render {
 
 int LightFunctionSlots::request(const LightFunctionContent& content, const Json& params, std::uint64_t frame) {
-    int stale = -1, same = 0;
+    int stale = -1, oldest = -1, same = 0;
     for (int i = 0; i < size(); ++i) {
         LightFunctionSlot& s = slots_[std::size_t(i)];
         if (s.what == content) {
@@ -14,10 +14,16 @@ int LightFunctionSlots::request(const LightFunctionContent& content, const Json&
         }
         if (s.what.cube() != content.cube()) continue;
         ++same;
-        if (s.lastUsed + 1 < frame && (stale < 0 || s.lastUsed < slots_[std::size_t(stale)].lastUsed)) stale = i;
+        if (s.lastUsed < frame && (oldest < 0 || s.lastUsed < slots_[std::size_t(oldest)].lastUsed)) oldest = i;
+    }
+    if (oldest >= 0 && slots_[std::size_t(oldest)].lastUsed + 1 < frame) stale = oldest;
+    // Every tile has a picture of the frame before: one that nobody asked for yet in this frame gives way, so lights
+    // whose parameters change every frame (each one a new picture) need one tile each, not two.
+    if (stale < 0 && same >= (content.cube() ? kMaxLightFunctionCubes : kMaxLightFunctionTiles)) {
+        if (oldest < 0) return -1;
+        stale = oldest;
     }
     if (stale < 0) {
-        if (same >= (content.cube() ? kMaxLightFunctionCubes : kMaxLightFunctionTiles)) return -1;
         stale = size();
         slots_.emplace_back();
     }

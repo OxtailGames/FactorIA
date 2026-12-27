@@ -5962,7 +5962,8 @@ void Renderer::Impl::plan_water3d(DrawContext& ctx, bool draws) {
     Vec3 sun{0.0f, 1.0f, 0.0f}, colour{0.0f, 0.0f, 0.0f};
     if (!ctx.lights.empty()) {
         const LightData& l = ctx.lights[0];
-        if (l.color.w == 0.0f && l.pos.w == 0.0f && l.color.x + l.color.y + l.color.z > 0.0f) {
+        // Water is on light channel 0: a sun off it neither lights it nor makes caustics.
+        if ((l.channels & 1) != 0 && l.color.w == 0.0f && l.pos.w == 0.0f && l.color.x + l.color.y + l.color.z > 0.0f) {
             sun = Vec3{l.pos.x, l.pos.y, l.pos.z};  // pos = the direction toward the light
             colour = Vec3{l.color.x, l.color.y, l.color.z};
         }

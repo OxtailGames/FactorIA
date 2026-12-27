@@ -93,8 +93,8 @@ exterior.
 - Ambient, sky, emission, reflection probes, lightmaps and light probes are not lights and are not filtered. A lightmap bake, the
   realtime GI grid and ray traced effects ignore the channels: a `baked` light reaches every lightmapped mesh.
 - The volumetric fog is not a mesh: it shows every light with `volumetric` above 0.
-- What has no mask of its own is on channel 0 (mask 1), so a light without bit 0 does not light it: water, foliage, voxels, sprites
-  in 3D (billboards), world canvases and HLOD proxies.
+- What has no mask of its own is on channel 0 (mask 1), so a light without bit 0 does not light it: water (its
+  caustics too), foliage, voxels, geometry caches, sprites in 3D (billboards), world canvases and HLOD proxies.
 - Meshes with different masks are drawn apart (they do not share an instanced draw); meshes with equal masks do. Each draw tests the
   masks only when a light of the view or the mesh is not on the default channel.
 

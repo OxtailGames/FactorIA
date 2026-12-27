@@ -3341,7 +3341,7 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "`function` is empty.")
         .field("lightChannels", &Light::lightChannels,
                "Bit mask of the light channels this light shines on, bits 0..7 (1 = channel 0, 2 = channel 1, 4 = "
-               "channel 2 ...; -1 = every channel): it lights a mesh only when the MeshRenderer's (or Terrain3D's) "
+               "channel 2 ...; -1 = every channel): it lights a mesh only when the MeshRenderer's (or Terrain's) "
                "lightChannels share a bit with it. Default 1, so a scene that sets no channels is lit as before. It "
                "filters light only: shadows are still cast by every mesh that casts them, and the volumetric fog, "
                "lightmap bakes and ray traced bounces ignore it (docs/rendering/RENDERING_LIGHT_FUNCTIONS.md).")

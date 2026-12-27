@@ -57,7 +57,8 @@ struct LightFunctionWanted {
 class LightFunctionSlots {
 public:
     // The slot of `content`: the one that holds it, else one of the same size nobody used in this frame or the one
-    // before, else a new one. -1 when all of that size are taken.
+    // before, else a new one, else (all of that size taken) the oldest one nobody used yet in this frame. -1 when every
+    // one of that size was asked for in this frame.
     int request(const LightFunctionContent& content, const Json& params, std::uint64_t frame);
     const LightFunctionSlot& slot(int index) const { return slots_[std::size_t(index)]; }
     int size() const { return int(slots_.size()); }

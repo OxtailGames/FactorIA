@@ -424,8 +424,8 @@ bool LightAtlas::sync(gpu::Device& device, const Loader& load, const FailureFn& 
     if (!device.pixel_format_caps(gpu::PixelFormat::Rgba16F).filter) {
         unsupported_ = true;
         FA_WARN("render", "this GPU cannot filter RGBA16F textures, which the light atlas (area lights, cookies, IES "
-                          "profiles) needs: area "
-                          "lights shine like point lights and cookies and profiles are ignored.");
+                          "profiles, light functions) needs: area lights shine like point lights and the others are "
+                          "ignored.");
         return false;
     }
     // The tiles the layout needs: loaded (and baked) once each, again after invalidate().
@@ -453,9 +453,8 @@ bool LightAtlas::sync(gpu::Device& device, const Loader& load, const FailureFn& 
     LightAtlasLayout layout = layout_light_atlas(std::vector<LightAtlasKey>(keys_.begin(), keys_.end()));
     if (layout.dropped > 0)
         FA_WARN("render",
-                "{} light cookies or IES profiles do not fit the light atlas ({} rows of {} texels at most): the "
-                "lights that "
-                "use them are drawn without. Hint: use fewer different cookies and profiles.",
+                "{} light cookies, IES profiles or light functions do not fit the light atlas ({} rows of {} texels at "
+                "most): the lights that use them are drawn without. Hint: use fewer different ones.",
                 layout.dropped, kLightAtlasMaxHeight, kLightAtlasWidth);
     const std::vector<std::uint16_t> pixels = assemble_light_atlas(layout, tiles_);
     gpu::ImageDesc d{};
