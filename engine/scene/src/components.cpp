@@ -3763,9 +3763,8 @@ static void register_lighting3d(TypeRegistry& r) {
                "graphics preset may cap it and RealtimeGI grids take their share of the same 32 first. Default 4.")
         .range(1, 32)
         .field("resolution", &ProbeVolumeComponent::resolution,
-               "mode realtime: texels per side of one of the six pictures of a capture, 16 (default) or 32; a number "
-               "between "
-               "them is taken as 16.")
+               "mode realtime: texels per side of one of the six pictures of a capture, 16 (default) or 32; any "
+               "number between them is taken as 16.")
         .range(16, 32)
         .field("hysteresis", &ProbeVolumeComponent::hysteresis,
                "mode realtime, 0..0.99: how much of a probe's old value a new capture keeps. Higher flickers less and "
