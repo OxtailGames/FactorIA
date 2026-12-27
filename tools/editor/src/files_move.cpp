@@ -313,15 +313,17 @@ void Editor::poll_files_move() {
     if (!filesMove_) return;
     FilesMove& m = *filesMove_;
     if (m.stage == FilesMove::Stage::Following) {
-        if (!m.follow->step(kFollowMs)) return;
+        if (!m.follow->step(kFollowMs)) return wake_in(0.0, "files");  // no job wakes the loop for the rest
         const Json result = m.move->result();
         if (m.record) push_asset_move_undo(m.args, result);
         end_files_move(answered(result));
         return;
     }
     const bool writing = m.stage == FilesMove::Stage::Writing;
-    if (!writing && m.abandoned && m.abandoned->load())  // nothing is written for a caller that gave up
+    if (!writing && m.abandoned && m.abandoned->load()) {  // nothing is written for a caller that gave up
+        m.job.cancel();                                    // it ends by itself: this frame does not wait for it
         return end_files_move(refusal(error_of("cancelled", "The move was stopped before it wrote anything.", "")));
+    }
     if (!m.job.ready()) return;
     FilesMoveStep step = m.job.take();
     if (!step.error.is_null()) {
@@ -341,6 +343,7 @@ void Editor::poll_files_move() {
     m.stage = FilesMove::Stage::Following;
     m.follow = std::make_unique<AssetMoveFollow>(*engine_, *m.move);
     follow_moved_documents(*m.move);
+    wake_in(0.0, "files");
 }
 
 void Editor::end_files_move(const CommandResult& r) {
@@ -388,8 +391,10 @@ void Editor::drop_files_move() {
 bool Editor::files_move_running() const { return filesMove_ && filesMove_->stage != FilesMove::Stage::Asking; }
 
 bool Editor::files_move_writing() const {
-    return filesMove_ &&
-           (filesMove_->stage == FilesMove::Stage::Writing || filesMove_->stage == FilesMove::Stage::Following);
+    if (!filesMove_) return false;
+    // An undo or a redo has its step out of both stacks from its plan on: an edit in between would go under it.
+    return !filesMove_->record || filesMove_->stage == FilesMove::Stage::Writing ||
+           filesMove_->stage == FilesMove::Stage::Following;
 }
 
 std::size_t Editor::files_move_question() const {

@@ -1258,7 +1258,7 @@ void Editor::on_event(const sapp_event* e) {
         typedAt_ = std::chrono::steady_clock::now();
     }
     if (!uiUp_) return;
-    // While a move writes and the open scene follows it nothing else may edit or save: presses, typing and drops are
+    // While a move writes, the open scene follows it or one is undone nothing else may edit or save: presses, typing and drops are
     // left out (releases pass, so nothing stays held).
     if (files_move_writing() && (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR ||
                                  e->type == SAPP_EVENTTYPE_MOUSE_DOWN || e->type == SAPP_EVENTTYPE_TOUCHES_BEGAN ||

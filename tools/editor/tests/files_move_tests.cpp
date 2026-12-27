@@ -361,6 +361,50 @@ TEST_CASE("files move: files and folders dragged onto a folder move there, and o
     CHECK(r.ed->projBrowser_.query.folder == "scripts/pictures");
 }
 
+TEST_CASE("files move: every frame a scene needs to follow a move is asked for") {
+    Rig r;
+    for (int i = 0; i < 20000; ++i) r.ed->world().add<AudioSource>(r.ed->world().create()).clip = "assets/b.wav";
+    REQUIRE(r.settled());
+    r.ed->start_files_move(Json{{"from", "scenes/main.scene.json"}, {"to", "scenes/first.scene.json"}});
+    int following = 0;
+    const bool ended = r.until([&] {
+        // The editor's own path moves when the files are written; from there on no job is left to wake the loop.
+        if (r.ed->filesMove_ && r.ed->scenePath_ == "scenes/first.scene.json") {
+            ++following;
+            const auto [at, owner] = r.ed->wakes_.next();
+            CHECK(owner != nullptr);
+            CHECK(at <= r.ed->time_);
+        }
+        const bool done = !r.ed->filesMove_;
+        r.ed->wakes_.begin_frame(r.ed->time_ += 0.016);
+        return done;
+    });
+    REQUIRE(ended);
+    CHECK(following > 0);
+}
+
+TEST_CASE("files move: nothing edits or saves from the first moment of an undo, or its step would lose its place") {
+    Rig r;
+    std::string err;
+    REQUIRE_MESSAGE(
+        r.ed->edit_command("test:move", "assets.move", Json{{"from", "assets/a.wav"}, {"to", "art/hero.wav"}}, &err).ok,
+        err);
+    r.ed->undo();
+    REQUIRE(r.ed->filesMove_);
+    CHECK(r.ed->files_move_writing());
+    const CommandResult saved = r.ed->engine_->commands().call("scene.save", Json::object());
+    CHECK_FALSE(saved.ok);
+    CHECK(saved.error.value("code", "") == "busy");
+    REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
+    CHECK(r.ed->redo_depth() == 1);
+
+    // A new move only plans at first, and the scene stays free meanwhile.
+    r.ed->start_files_move(Json{{"from", "assets/b.wav"}, {"to", "art/b.wav"}});
+    REQUIRE(r.ed->filesMove_);
+    CHECK_FALSE(r.ed->files_move_writing());
+    REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
+}
+
 TEST_CASE("files move: an undo refused for a passing reason stays; one whose files are gone is dropped") {
     Rig r;
     std::string err;

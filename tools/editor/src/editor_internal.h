@@ -1616,10 +1616,11 @@ public:
     void step_asset_move(UndoEntry entry, bool forward);  // undo or redo of a move
     void write_files_move();
     void end_files_move(const CommandResult& r);
-    void drop_files_move();                   // the project is closing
-    void poll_files_move();                   // every frame
-    bool files_move_running() const;          // a move is under way (and not waiting for an answer)
-    bool files_move_writing() const;          // ... and writing, or the open scene is following it
+    void drop_files_move();           // the project is closing
+    void poll_files_move();           // every frame
+    bool files_move_running() const;  // a move is under way (and not waiting for an answer)
+    bool files_move_writing()
+        const;  // ... and nothing may edit or save: it writes, the scene follows it, or it is an undo or a redo
     std::size_t files_move_question() const;  // > 0: it waits for an answer; how many other files it rewrites
     void answer_files_move(bool move);
     std::shared_ptr<struct FilesMove> filesMove_;
