@@ -1428,6 +1428,12 @@ struct Renderer::Impl {
     // probes_finish() runs after run_frame_graph(): it copies the faces into the scratch cubes, filters the completed captures into the
     // atlas, uploads the baked pages and writes the sky's entry.
     void probes_plan(World& world);
+    // The ProbeVolumes of this frame (renderer_probe_volumes.cpp), for cameras at `cameras` (in the world being drawn): what
+    // is resident, its uploads and the resolve into the probe atlas. True when they light the pixels. Outside any pass.
+    bool pv_frame(World& world, const std::vector<Vec3>& cameras);
+    // Makes the probe atlas at least `height` tall (again when it is shorter, forgetting what was in it). False when the GPU
+    // refuses the image.
+    bool probe_atlas_ensure(int height);
     void probes_finish();
     // The boxes of this frame's probes that hold a capture (probe_select.h), built once per frame before the scene's meshes pick theirs
     // (gather_meshes); kept for fill_fs, which looks the picked probes' tiles up through them. Empty = every mesh reflects the sky.

@@ -32,7 +32,7 @@ inline constexpr int kPvMaxNearList = 8;            // bricks a leaf outside eve
 inline constexpr int kPvMaxRootCells = 4096;        // of the table's root grid
 inline constexpr int kPvBlockFloats = kGiBlockW * kGiBlockH * 4;
 inline constexpr int kPvBrickTexels = 1 + kProbeBrickProbes / 4;  // header, then the blocks of the 64 probes
-inline constexpr int kPvVolumeTexels = 5;                         // of a volume's record
+inline constexpr int kPvVolumeTexels = 3;                         // of a volume's header in a view's light data
 inline constexpr int kPvSourceWidth = kGiBlocksPerRow * kGiBlockW;
 
 // The limit of this build's platform, `asked` (a graphics preset) lowering it.

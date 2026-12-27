@@ -24,6 +24,7 @@
 #include "fa/render/probe.h"
 #include "frame.h"
 #include "render_internal.h"
+#include "renderer_probe_volumes.h"
 
 namespace fa {
 struct ImageF;
@@ -118,6 +119,13 @@ public:
     // atlas for all of them, one draw (counted in `drawCalls`) a block.
     void blit_gi(Gpu& gpu, Atlas& atlas, gpu::View band, const std::vector<int>& blocks, int* drawCalls);
 
+    // ---- the ProbeVolumes (renderer_probe_volumes.cpp) ----
+    // Makes the program of pv_resolve on first use. False (logged once) when this GPU cannot.
+    bool pv_ready();
+    // The rectangles of the atlas's band from the ProbeVolumes' source image, in one pass (probe.glsl, fs_pv_resolve).
+    void pv_resolve(Gpu& gpu, gpu::View atlasTarget, gpu::View source, const std::vector<PvRect>& rects, int hourRows,
+                    int paramRow, int* drawCalls);
+
     void release();
 
 private:
@@ -136,6 +144,7 @@ private:
         GiMeta,
         ShBlend,
         BlitBlend,
+        PvResolve,
         All  // the ones gi_ready() makes (ShBlend, BlitBlend: the Sh and Blit programs that blend)
     };
     struct DistImage {
@@ -145,6 +154,7 @@ private:
     };
     void release_gi();
     int giState_ = 0;  // 0 = not made, 1 = ready, -1 = failed (logged)
+    int pvState_ = 0;  // the same, of pv_ready()
     gpu::Sampler nearest_{};
     std::vector<DistImage> dist_;
     struct Scratch {
@@ -319,6 +329,9 @@ struct ProbeSystem {
     std::vector<std::uint64_t> uploads;
     std::string skyState;  // "ready", "noSky" (the scene draws no sky material: the meshes keep the gradient), "failed"
     GiSystem gi;           // the RealtimeGI grids (they share the atlas)
+    PvSystem pv;           // the ProbeVolumes (their blocks are in the band too)
+    std::uint64_t atlasMade = 0, atlasSeen = 0;  // atlases made, and the count the RealtimeGI grids were planned with
+    bool atlasForVolumes = false;                // the atlas is as tall as the ProbeVolumes need
 };
 
 }  // namespace fa::render

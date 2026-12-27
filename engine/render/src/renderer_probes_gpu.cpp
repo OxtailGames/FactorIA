@@ -483,6 +483,7 @@ bool ProbeGpu::read_region_end(gpu::Device& device, gpu::Image scratch, int w, i
 }
 
 void ProbeGpu::release() {
+    pvState_ = 0;  // its program goes with the others
     release_gi();
     for (Scratch& s : scratch_) destroy_scratch(s);
     if (gpu_ && gpu_->has_device()) {

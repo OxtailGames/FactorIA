@@ -666,6 +666,7 @@ struct LightmapPageGpu {
 // The scene's lightmap manifest and its pages (SceneSettings.lightmaps), loaded by Assets::lightmaps.
 struct LightmapSetAsset {
     std::string path;
+    std::uint64_t serial = 0;  // a new number each time the manifest is read
     LightmapManifest manifest;
     std::vector<LightmapPageGpu> pages;
     ProbeSet probes;  // M73.4d: the light probes of the bake (CPU only); probes.baked() false = none

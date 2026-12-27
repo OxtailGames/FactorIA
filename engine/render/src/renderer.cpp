@@ -2744,6 +2744,15 @@ void Renderer::Impl::render(World& world, float dt) {
             world);  // the boxes the meshes pick their reflection probes from (the probes captured in earlier frames)
     else
         probeVolumes.clear();
+    // The ProbeVolumes, before the scene's meshes are gathered: where they light the pixels, no mesh reads them for itself.
+    bool volumesOnGpu = false;
+    if (lighting3d && feature_on(player_features(), Feature::Mesh3D)) {
+        std::vector<Vec3> cameras;
+        for (const Frame& f : frames)
+            if (f.wantWorld) cameras.push_back(f.cam.position);
+        volumesOnGpu = pv_frame(world, cameras);
+    }
+    renderScene.set_volumes_on_gpu(volumesOnGpu);
     // Without Mesh3D no mesh is ever drawn, so the scene of meshes is not built: it would load the mesh and texture assets of
     // every MeshRenderer of the world for nothing (its list stays empty).
     if (feature_on(player_features(), Feature::Mesh3D))

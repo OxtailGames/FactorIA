@@ -258,6 +258,9 @@ public:
     const SortKeyTable& sort_table() const { return sortTable_; }
     // True when the scene's lightmap manifest carries baked light probes this frame.
     bool has_probes() const { return hasProbes_; }
+    // True: the ProbeVolumes light the pixels (renderer_probe_volumes.cpp), so the next build reads only the LightProbeGroups
+    // per mesh.
+    void set_volumes_on_gpu(bool onGpu) { volumesOnGpu_ = onGpu; }
     // Sky tables of the probe volumes worked out since this scene was made: a frame with the same sky adds none. A test
     // looks at it.
     std::size_t sky_tables_computed() const { return probeSkies_.computed; }
@@ -288,6 +291,7 @@ private:
     // Work buffers of build(), kept between frames.
     std::vector<ProbeLight> probeLights_;  // SceneMesh::probe points here; sized once per build, only with baked probes
     bool hasProbes_ = false;
+    bool volumesOnGpu_ = false;
     ProbeSkyCache probeSkies_;  // the sky tables of the probe volumes: a frame with the same sky works out none
     std::vector<SortFields> fields_;
     std::vector<std::string_view> lodNames_;

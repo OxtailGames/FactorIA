@@ -1756,6 +1756,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         if (lighting3d_on())
             probes_build_volumes(
                 world);  // the boxes the meshes pick their reflection probes from (fill_probe_fs reads the same list)
+        renderScene.set_volumes_on_gpu(lighting3d_on() && pv_frame(world, {fr.cam.position}));
         renderScene.build(world, *assets, fr.scopeRoot, false, &probeVolumes);
     }
     const std::vector<SceneMesh>& shared = renderScene.meshes();

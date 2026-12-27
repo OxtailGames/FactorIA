@@ -130,7 +130,7 @@ struct TableBuilder {
 
     // The builder measures in HALF lattice units: an empty node may split once below level 0, to cells of one and a half.
     // True when the brick, grown by a cell of its own, reaches the node.
-    bool near(int brick, const ProbeCell& org, std::int32_t size) const {
+    bool reaches(int brick, const ProbeCell& org, std::int32_t size) const {
         const PvBrick& b = bricks[std::size_t(brick)];
         const std::int32_t reach = std::int32_t(2) << b.level;
         for (std::size_t a = 0; a < 3; ++a) {
@@ -209,7 +209,7 @@ struct TableBuilder {
             std::vector<int>& sub = scratch[depth + 1];
             sub.clear();
             for (int c : scratch[depth])
-                if (near(c, at, half)) sub.push_back(c);
+                if (reaches(c, at, half)) sub.push_back(c);
             child[i] = build(level - 1, at, depth + 1);
         }
         if (std::all_of(child, child + 8, [&](int e) { return e == child[0]; })) {
@@ -560,8 +560,8 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
             for (Cell& c : v.cells) c.target = PvDetail::Fine;
         return;
     }
-    std::vector<std::pair<float, std::size_t>> near;  // (distance, index in order_)
-    near.reserve(order_.size());
+    std::vector<std::pair<float, std::size_t>> byDistance;  // (distance, index in order_)
+    byDistance.reserve(order_.size());
     for (std::size_t i = 0; i < order_.size(); ++i) {
         const Cell& c = volumes_[std::size_t(order_[i].first)].cells[std::size_t(order_[i].second)];
         float best = 1e30f;
@@ -570,15 +570,15 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
                          std::clamp(e.z, c.lo.z, c.hi.z)};
             best = std::min(best, length(e - q));
         }
-        near.emplace_back(best, i);
+        byDistance.emplace_back(best, i);
     }
     // A cell that is fine now counts as nearer, by a fifth of its distance and half a metre.
-    std::vector<std::pair<float, std::size_t>> wanted = near;
+    std::vector<std::pair<float, std::size_t>> wanted = byDistance;
     for (auto& [d, i] : wanted) {
         const Cell& c = volumes_[std::size_t(order_[i].first)].cells[std::size_t(order_[i].second)];
         if (c.target == PvDetail::Fine) d = d * 0.8f - 0.5f;
     }
-    std::sort(near.begin(), near.end());
+    std::sort(byDistance.begin(), byDistance.end());
     std::sort(wanted.begin(), wanted.end());
     std::vector<std::vector<std::uint8_t>> taken(volumes_.size());
     for (std::size_t v = 0; v < volumes_.size(); ++v) taken[v].assign(volumes_[v].data->probe_count(), 0);
@@ -597,7 +597,7 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
         return true;
     };
     for (const auto& [vi, ci] : order_) volumes_[std::size_t(vi)].cells[std::size_t(ci)].target = PvDetail::None;
-    for (const auto& [d, i] : near) take(i, PvDetail::Coarse);  // the coarse level first: everything has some light
+    for (const auto& [d, i] : byDistance) take(i, PvDetail::Coarse);  // the coarse level first: everything has some light
     for (const auto& [d, i] : wanted) take(i, PvDetail::Fine);
 }
 

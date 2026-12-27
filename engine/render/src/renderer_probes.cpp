@@ -130,6 +130,8 @@ void Renderer::Impl::probes_release() {
     ps.frames.clear();
     ps.uploads.clear();
     ps.overLimit = 0;
+    if (gpu.has_device()) ps.pv.release(gpu.device());
+    ps.atlasForVolumes = false;
     gi_release();
 }
 
@@ -190,6 +192,52 @@ void Renderer::Impl::probes_write_sky() {
     ps.skyWrittenFrame = std::max<std::uint64_t>(ps.frame, 1);
 }
 
+bool Renderer::Impl::probe_atlas_ensure(int height) {
+    ProbeSystem& ps = probes;
+    if (ps.atlas.valid() && ps.atlas.height < height) ps.gpu.destroy_atlas(ps.atlas);
+    if (ps.atlas.valid()) return true;
+    // A new atlas is empty: nothing in the allocator is in it any more.
+    ps.allocator = ProbeAtlasAllocator();
+    ps.skyPlaced = false;
+    ps.skyWrittenFrame = 0;
+    ps.skyKey = 0;
+    ps.atlasForVolumes = false;
+    for (auto& [id, en] : ps.entries) {
+        en.placed = false;
+        en.tileValid = false;  // the new atlas is empty
+        en.uploadedTile = ProbeTile{};
+        en.uploadedGain = 0.0f;
+        en.bakedSerial = 0;
+    }
+    ++ps.atlasMade;
+    return ps.gpu.make_atlas(ps.atlas, kProbeAtlasSize, "probe-atlas", height);
+}
+
+bool Renderer::Impl::pv_frame(World& world, const std::vector<Vec3>& cameras) {
+    ProbeSystem& ps = probes;
+    const LightmapSetAsset* set = assets->lightmaps(world.settings().lightmaps);
+    const DVec3& origin = world.origin();
+    std::vector<Vec3> eyes;  // in the baked world's coordinates
+    eyes.reserve(cameras.size());
+    for (const Vec3& c : cameras)
+        eyes.push_back(Vec3{float(double(c.x) + origin.x), float(double(c.y) + origin.y),
+                            float(double(c.z) + origin.z)});
+    const int height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks);
+    if (height == 0) {
+        // An atlas as tall as the volumes needed is not kept for what is left.
+        if (ps.atlasForVolumes && ps.atlas.valid()) ps.gpu.destroy_atlas(ps.atlas);
+        ps.atlasForVolumes = false;
+        return false;
+    }
+    if (!probe_atlas_ensure(height)) {
+        ps.pv.release(gpu.device());
+        return false;
+    }
+    ps.atlasForVolumes = true;
+    ps.pv.update(gpu, ps.gpu, world, ps.atlas.att, ps.atlasMade, &ps.drawCalls);
+    return ps.pv.active();
+}
+
 void Renderer::Impl::probes_plan(World& world) {
     ProbeSystem& ps = probes;
     ps.jobs.clear();
@@ -235,7 +283,8 @@ void Renderer::Impl::probes_plan(World& world) {
     // probe in it. The cameras were planned before this call, so envJobs says whether this frame's meshes sample the sky.
     const bool skyWanted = envFrame == frameSerial && !envJobs.empty();
     if (wants.empty() && !skyWanted && ps.gi.wants.empty()) {
-        if (!ps.entries.empty() || ps.atlas.valid() || ps.syncAtlas.valid() || ps.skyPlaced || !ps.gi.grids.empty())
+        if (!ps.pv.active() &&
+            (!ps.entries.empty() || ps.atlas.valid() || ps.syncAtlas.valid() || ps.skyPlaced || !ps.gi.grids.empty()))
             probes_release();
         probeVolumes.clear();
         return;
@@ -300,28 +349,14 @@ void Renderer::Impl::probes_plan(World& world) {
     // A RealtimeGI needs the band of blocks below the square (gi.h): an atlas made without it is made again, once.
     // (not on a GPU that cannot blend into RGBA16F: the grids are "unsupported" there and the band would be 1 MB of nothing)
     const int atlasHeight = ps.gi.wants.empty() || ps.gpu.rgba8() ? 0 : kGiAtlasHeight;
-    if (ps.atlas.valid() && ps.atlas.height < atlasHeight) ps.gpu.destroy_atlas(ps.atlas);
-    bool atlasRemade = false;
-    if (!ps.atlas.valid()) {
-        atlasRemade = true;
-        // A new atlas is empty: nothing in the allocator is in it any more.
-        ps.allocator = ProbeAtlasAllocator();
-        ps.skyPlaced = false;
-        ps.skyWrittenFrame = 0;
-        ps.skyKey = 0;
-        for (auto& [id, en] : ps.entries) {
-            en.placed = false;
-            en.tileValid = false;  // the new atlas is empty
-            en.uploadedTile = ProbeTile{};
-            en.uploadedGain = 0.0f;
-            en.bakedSerial = 0;
-        }
-        if (!ps.gpu.make_atlas(ps.atlas, kProbeAtlasSize, "probe-atlas", atlasHeight)) {
-            fail_all("the " + std::to_string(kProbeAtlasSize) + " x " + std::to_string(kProbeAtlasSize) +
-                     " probe atlas could not be created (out of GPU memory?)");
-            return;
-        }
+    if (!probe_atlas_ensure(atlasHeight)) {
+        fail_all("the " + std::to_string(kProbeAtlasSize) + " x " + std::to_string(kProbeAtlasSize) +
+                 " probe atlas could not be created (out of GPU memory?)");
+        return;
     }
+    // Also when the ProbeVolumes made it again before this: what the grids had in it is gone.
+    const bool atlasRemade = ps.atlasMade != ps.atlasSeen;
+    ps.atlasSeen = ps.atlasMade;
 
     std::vector<std::uint64_t> evicted;
     const auto evict = [&]() {

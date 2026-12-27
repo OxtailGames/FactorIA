@@ -1,0 +1,416 @@
+// M126.2b: the GPU side of the probe volumes (renderer_probe_volumes.h; the parts without a GPU: probe_volume_gpu.cpp).
+#include "renderer_probe_volumes.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "fa/core/log.h"
+#include "fa/scene/world.h"
+#include "renderer_env.h"
+#include "renderer_probes.h"
+#include "shader_cache.h"
+#include "gpu/sokol_shaders.h"
+#include "shaders/probe.glsl.h"
+
+namespace fa::render {
+namespace {
+
+constexpr int kBytesPerTexel = 8;       // RGBA16F
+constexpr int kBlockRowBytes = 256;     // a block's row in a staging buffer: the alignment every backend accepts
+constexpr int kParamTexels = 1 + 9 * 9;  // the sets and their blend, then the sky transfer (fs_pv_resolve)
+constexpr int kParamRowBytes = (kParamTexels * kBytesPerTexel + 255) / 256 * 256;
+
+std::uint16_t half_of(float f) {
+    if (!std::isfinite(f)) return 0;
+    return std::uint16_t((f < 0.0f ? 0x8000u : 0u) | float_to_half_bits(std::fabs(f)));
+}
+
+struct Copy {
+    std::size_t offset = 0;
+    int bytesPerRow = 0;
+    int x = 0, y = 0, width = 0, height = 0;
+};
+
+// The staging bytes of one update and the copies out of them.
+struct Batch {
+    std::vector<std::uint8_t> bytes;
+    std::vector<Copy> copies;
+    void add(const float* texels, int width, int height, int rowBytes, int x, int y) {
+        const std::size_t at = bytes.size();
+        bytes.resize(at + std::size_t(rowBytes) * std::size_t(height), 0);
+        for (int row = 0; row < height; ++row) {
+            std::uint8_t* out = bytes.data() + at + std::size_t(row) * std::size_t(rowBytes);
+            for (int i = 0; i < width * 4; ++i) {
+                const std::uint16_t half = half_of(texels[std::size_t(row) * std::size_t(width) * 4 + std::size_t(i)]);
+                std::memcpy(out + std::size_t(i) * 2, &half, 2);
+            }
+        }
+        copies.push_back(Copy{at, rowBytes, x, y, width, height});
+    }
+};
+
+}  // namespace
+
+int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set,
+                   const std::vector<Vec3>& eyes, int presetBlocks) {
+    gpu::Device& device = gpu.device();
+    if (set == nullptr || set->probes.volumes.empty() || failed_ || !probes.ready(gpu) || probes.rgba8() ||
+        !probes.pv_ready()) {
+        release(device);
+        return 0;
+    }
+    const std::vector<ProbeVolumeData>& volumes = set->probes.volumes;
+    const int limit = probe_volume_pool_limit(presetBlocks);
+    if (set->serial != serial_ || &world != world_ || world.scene_generation() != sceneGeneration_ ||
+        limit != limit_) {
+        release(device);
+        serial_ = set->serial;
+        world_ = &world;
+        sceneGeneration_ = world.scene_generation();
+        limit_ = limit;
+        std::uint64_t total = 0;
+        for (const ProbeVolumeData& v : volumes) {
+            total += v.probe_count();
+            hours_ = hours_ || v.sets() > 1;
+        }
+        const int pool = probe_volume_pool_size(total, limit);
+        residency_.reset(volumes, pool);
+        filled_.assign(std::size_t(pool), 0);
+        dirty_.assign(std::size_t(pool), 0);
+        params_.assign(volumes.size(), {});
+    }
+    set_ = set;
+    residency_.plan(eyes);
+    active_ = true;
+    return probe_volume_atlas_height(residency_.pool());
+}
+
+bool PvSystem::ensure_images(gpu::Device& device) {
+    const int height = probe_volume_source_height(residency_.pool(), hours_) + int(kMaxProbeVolumes);
+    if (source_.id && sourceHeight_ == height) return true;
+    gpu::ImageDesc d{};
+    d.usage.copyDst = true;
+    d.width = kPvSourceWidth;
+    d.height = height;
+    d.pixelFormat = gpu::PixelFormat::Rgba16F;
+    d.label = "probe-volume-source";
+    source_ = device.make_image(d);
+    sourceHeight_ = height;
+    if (source_.id && device.state(source_) == gpu::ResourceState::Valid) {
+        gpu::ViewDesc vd{};
+        vd.texture.image = source_;
+        vd.label = "probe-volume-source";
+        sourceView_ = device.make_view(vd);
+    }
+    if (sourceView_.id && device.state(sourceView_) == gpu::ResourceState::Valid) return true;
+    FA_ERROR("render",
+             "The source image of the probe volumes ({} x {}) could not be made: the ProbeVolumes of the scene light "
+             "nothing. Hint: lower the graphics preset (its probeVolumeBlocks) or bake with a larger minSpacing",
+             kPvSourceWidth, height);
+    release_gpu(device);
+    failed_ = true;
+    return false;
+}
+
+void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasTarget, std::uint64_t atlasGeneration,
+                      int* drawCalls) {
+    if (!active_) return;
+    gpu::Device& device = gpu.device();
+    if (!ensure_images(device)) {
+        active_ = false;
+        return;
+    }
+    const std::vector<ProbeVolumeData>& volumes = set_->probes.volumes;
+    const int pool = residency_.pool();
+    const int regionRows = probe_volume_source_height(pool, false);
+    const int paramBase = sourceHeight_ - int(kMaxProbeVolumes);
+    if (atlasGeneration != atlasGeneration_) {  // the atlas is new and empty: every block is drawn again from the source
+        atlasGeneration_ = atlasGeneration;
+        for (std::size_t slot = 0; slot < dirty_.size(); ++slot) dirty_[slot] = filled_[slot] ? 2 : 0;
+    }
+
+    Batch batch;
+    uploads_.clear();
+    residency_.step(kPvUploadsPerFrame, uploads_);
+    std::array<float, kPvBlockFloats> block{};
+    for (const PvResidency::Upload& u : uploads_) {
+        const ProbeVolumeData& v = volumes[std::size_t(u.volume)];
+        probe_volume_block(v, u.probe, block.data());
+        block[4 * ((kGiBlockH - 1) * kGiBlockW + 9) + 3] = float(u.volume + 1);  // the meta texel: whose parameters
+        const GiTexel at = probe_volume_source_origin(u.slot, pool, false);
+        batch.add(block.data(), kGiBlockW, kGiBlockH, kBlockRowBytes, at.x, at.y);
+        if (hours_ && v.sets() > 1) {
+            probe_volume_hour_block(v, u.probe, block.data());
+            const GiTexel more = probe_volume_source_origin(u.slot, pool, true);
+            batch.add(block.data(), kGiBlockW, kGiBlockH, kBlockRowBytes, more.x, more.y);
+        }
+        filled_[std::size_t(u.slot)] = 1;
+        dirty_[std::size_t(u.slot)] = 2;
+    }
+    lastUploads_ = int(uploads_.size());
+
+    // The hour and the sky of each volume: a row of the source. Compared as the half floats it holds, so what a row says is
+    // a function of the present values alone, and a change too small to store costs nothing.
+    reads_ = probe_volume_reads(world, volumes, &skies_);
+    for (std::size_t i = 0; i < volumes.size() && i < std::size_t(kMaxProbeVolumes); ++i) {
+        const ProbeVolumeData& v = volumes[i];
+        const ProbeVolumeRead& read = reads_[i];
+        std::array<float, kParamTexels * 4> row{};
+        const std::size_t last = std::min(v.sets() - 1, std::size_t(kGiBlockH));
+        row[0] = float(std::min(read.hours.first, last));
+        row[1] = float(std::min(read.hours.second, last));
+        row[2] = read.hours.t;
+        row[3] = v.skySeparate ? 1.0f : 0.0f;
+        if (v.skySeparate) {
+            for (std::size_t k = 0; k < 9; ++k)
+                for (std::size_t j = 0; j < 9; ++j)
+                    for (std::size_t c = 0; c < 3; ++c) row[4 * (1 + k * 9 + j) + c] = read.sky.m[k][j][c];
+        }
+        std::vector<std::uint16_t> half(row.size());
+        for (std::size_t n = 0; n < row.size(); ++n) half[n] = half_of(row[n]);
+        if (half == params_[i]) continue;
+        params_[i] = std::move(half);
+        batch.add(row.data(), kParamTexels, 1, kParamRowBytes, 0, paramBase + int(i));
+        for (int slot : residency_.slots(int(i)))
+            if (filled_[std::size_t(slot)] && dirty_[std::size_t(slot)] == 0) dirty_[std::size_t(slot)] = 1;
+    }
+
+    if (!batch.copies.empty()) {
+        gpu.begin_transient_writes();
+        if (stagingFrame_ != gpu.frame()) {
+            stagingFrame_ = gpu.frame();
+            stagingUsed_ = 0;
+        }
+        if (stagingUsed_ >= staging_.size()) staging_.emplace_back();
+        Staging& stage = staging_[stagingUsed_++];
+        if (!stage.buffer.id || stage.capacity < batch.bytes.size()) {
+            if (stage.buffer.id) device.destroy_buffer(stage.buffer);
+            std::size_t capacity = 64 * 1024;
+            while (capacity < batch.bytes.size()) capacity *= 2;
+            gpu::BufferDesc bd{};
+            bd.size = capacity;
+            bd.usage.stagingBuffer = true;
+            bd.usage.writeTransient = true;
+            bd.usage.copySrc = true;
+            bd.label = "probe-volume-staging";
+            stage.buffer = device.make_buffer(bd);
+            stage.capacity = capacity;
+        }
+        gpu::CommandList& cmd = gpu.commands();
+        gpu::BufferWrite write;
+        write.data = {batch.bytes.data(), batch.bytes.size()};
+        write.buffer = stage.buffer;
+        cmd.write_buffer(write);
+        for (const Copy& c : batch.copies) {
+            gpu::BufferImageCopy copy;
+            copy.src = stage.buffer;
+            copy.srcOffset = c.offset;
+            copy.bytesPerRow = c.bytesPerRow;
+            copy.bytesPerSlice = c.bytesPerRow * c.height;
+            copy.dst.image = source_;
+            copy.dst.x = c.x;
+            copy.dst.y = c.y;
+            copy.size.width = c.width;
+            copy.size.height = c.height;
+            copy.size.numSlices = 1;
+            cmd.copy_buffer_to_image(copy);
+        }
+        gpu.note_work();
+    }
+
+    // The resolve: whole blocks after an upload, the SH row alone after a change of the hour or the sky. Blocks side by side
+    // in a row of the atlas are one rectangle.
+    std::vector<PvRect> rects;
+    int previous = -2;
+    std::uint8_t previousKind = 0;
+    for (int slot = 0; slot < pool; ++slot) {
+        const std::uint8_t kind = dirty_[std::size_t(slot)];
+        if (kind == 0) continue;
+        dirty_[std::size_t(slot)] = 0;
+        if (slot == previous + 1 && kind == previousKind && (kPvFirstBlock + slot) % kGiBlocksPerRow != 0) {
+            rects.back().width += kGiBlockW;
+        } else {
+            PvRect r;
+            r.atlas = gi_block_origin(kPvFirstBlock + slot);
+            r.source = probe_volume_source_origin(slot, pool, false);
+            r.width = kGiBlockW;
+            r.height = kind == 2 ? kGiBlockH : 1;
+            if (kind == 1) {
+                r.atlas.y += kGiBlockH - 1;
+                r.source.y += kGiBlockH - 1;
+            }
+            rects.push_back(r);
+        }
+        previous = slot;
+        previousKind = kind;
+    }
+    lastResolved_ = int(rects.size());
+    if (!rects.empty()) probes.pv_resolve(gpu, atlasTarget, sourceView_, rects, regionRows, paramBase, drawCalls);
+
+    if (tableVersion_ != residency_.version() || tables_.size() != volumes.size()) {
+        tableVersion_ = residency_.version();
+        tables_.resize(volumes.size());
+        for (std::size_t i = 0; i < volumes.size(); ++i)
+            tables_[i] = build_probe_table(residency_.shown(int(i)), volumes[i].maxLevel);
+    }
+}
+
+int PvSystem::view_region(const Vec3& eye, double originX, double originY, double originZ,
+                          std::vector<float>& out) const {
+    if (!active_) return 0;
+    const Vec3 baked{float(double(eye.x) + originX), float(double(eye.y) + originY), float(double(eye.z) + originZ)};
+    std::vector<std::pair<float, std::size_t>> picks;  // (distance, volume)
+    const std::vector<ProbeVolumeData>& volumes = set_->probes.volumes;
+    for (std::size_t i = 0; i < volumes.size() && i < tables_.size() && i < reads_.size(); ++i) {
+        if (tables_[i].empty() || !reads_[i].enabled) continue;
+        const ProbeVolumeData& v = volumes[i];
+        float distance = 0.0f;
+        if (v.boundsLo.x <= v.boundsHi.x) {
+            const float dx = std::max({v.boundsLo.x - baked.x, baked.x - v.boundsHi.x, 0.0f});
+            const float dy = std::max({v.boundsLo.y - baked.y, baked.y - v.boundsHi.y, 0.0f});
+            const float dz = std::max({v.boundsLo.z - baked.z, baked.z - v.boundsHi.z, 0.0f});
+            distance = dx * dx + dy * dy + dz * dz;
+        }
+        picks.emplace_back(distance, i);
+    }
+    std::sort(picks.begin(), picks.end());
+    if (picks.size() > std::size_t(kPvMaxViewVolumes)) picks.resize(std::size_t(kPvMaxViewVolumes));
+    // In the order of the volumes: of two bricks as fine at a point, the first volume's counts first (probe_light_at).
+    std::sort(picks.begin(), picks.end(),
+              [](const auto& a, const auto& b) { return a.second < b.second; });
+    const std::size_t headers = picks.size() * std::size_t(kPvVolumeTexels);
+    std::size_t table = headers;  // texels from the start of the region
+    const double origin[3] = {originX, originY, originZ};
+    for (const auto& [distance, i] : picks) {
+        const ProbeVolumeData& v = volumes[i];
+        const PvTable& t = tables_[i];
+        for (std::size_t a = 0; a < 3; ++a)
+            out.push_back(float((double(t.origin[a]) + double(kProbeLatticeShift)) * double(v.minSpacing) - origin[a]));
+        out.push_back(v.minSpacing);
+        for (std::size_t a = 0; a < 3; ++a) out.push_back(float(t.dims[a]));
+        out.push_back(float(t.rootLevel));
+        out.push_back(float(table));
+        out.push_back(v.maxDistance);
+        out.push_back(reads_[i].intensity);
+        out.push_back(0.0f);
+        table += t.texels.size() / 4;
+    }
+    for (const auto& [distance, i] : picks)
+        out.insert(out.end(), tables_[i].texels.begin(), tables_[i].texels.end());
+    return int(picks.size());
+}
+
+PvCounters PvSystem::counters() const {
+    PvCounters c;
+    if (!active_) return c;
+    c.pool = residency_.pool();
+    c.used = residency_.used();
+    c.uploads = lastUploads_;
+    c.resolved = lastResolved_;
+    for (const PvTable& t : tables_) c.bricks += t.bricks;
+    c.settled = residency_.settled();
+    return c;
+}
+
+void PvSystem::release_gpu(gpu::Device& device) {
+    if (sourceView_.id) device.destroy_view(sourceView_);
+    if (source_.id) device.destroy_image(source_);
+    sourceView_ = {};
+    source_ = {};
+    sourceHeight_ = 0;
+    for (Staging& s : staging_)
+        if (s.buffer.id) device.destroy_buffer(s.buffer);
+    staging_.clear();
+    stagingUsed_ = 0;
+}
+
+void PvSystem::release(gpu::Device& device) {
+    release_gpu(device);
+    residency_.clear();
+    set_ = nullptr;
+    serial_ = 0;
+    world_ = nullptr;
+    sceneGeneration_ = 0;
+    limit_ = 0;
+    active_ = false;
+    hours_ = false;
+    reads_.clear();
+    skies_ = ProbeSkyCache{};
+    filled_.clear();
+    dirty_.clear();
+    params_.clear();
+    tables_.clear();
+    tableVersion_ = 0;
+    lastUploads_ = lastResolved_ = 0;
+}
+
+bool ProbeGpu::pv_ready() {
+    if (pvState_ != 0) return pvState_ > 0;
+    if (state_ <= 0 || !gpu_) return false;  // ready(gpu) first, and it said why when it failed
+    gpu::Device& device = gpu_->device();
+    const int at = int(Prog::PvResolve);
+    bool ok = format_ == gpu::PixelFormat::Rgba16F;
+    if (ok) {
+        shaders_[at] = make_shader(device, gpu::generated_shader_desc(device, probe_pv_resolve_shader_desc),
+                                   "probe_pv_resolve");
+        ok = device.state(shaders_[at]) == gpu::ResourceState::Valid;
+    }
+    if (ok) {
+        gpu::PipelineDesc d{};
+        d.shader = shaders_[at];
+        d.layout.attrs[ATTR_probe_face_pos].format = gpu::VertexFormat::Float2;
+        d.depth.compare = gpu::CompareFunc::Always;
+        d.depth.writeEnabled = false;
+        d.depth.pixelFormat = gpu::PixelFormat::None;
+        d.colorCount = 1;
+        d.colors[0].pixelFormat = format_;
+        d.sampleCount = 1;
+        d.faceWinding = gpu::FaceWinding::Ccw;
+        d.label = "probe-volume";
+        pipelines_[at] = device.make_pipeline(d);
+        ok = device.state(pipelines_[at]) == gpu::ResourceState::Valid;
+    }
+    pvState_ = ok ? 1 : -1;
+    if (!ok)
+        FA_ERROR("render", "The ProbeVolumes cannot be drawn: the program that resolves their probes failed to compile "
+                           "for this graphics backend (see the sokol log lines above). Hint: update the graphics driver");
+    return ok;
+}
+
+void ProbeGpu::pv_resolve(Gpu& gpu, gpu::View atlasTarget, gpu::View source, const std::vector<PvRect>& rects,
+                          int hourRows, int paramRow, int* drawCalls) {
+    if (!atlasTarget.id || !source.id || pvState_ != 1 || rects.empty()) return;
+    gpu::PassDesc pd;
+    pd.label = "probe-volumes";
+    pd.color = atlasTarget;
+    pd.format = gpu::TargetFormat{format_, gpu::PixelFormat::None, 1};
+    pd.colorLoad = gpu::LoadAction::Load;  // the rest of the atlas stays
+    pd.colorStore = gpu::StoreAction::Store;
+    gpu::CommandList& cmd = gpu.commands();
+    cmd.begin_pass(pd);
+    cmd.set_pipeline(pipelines_[int(Prog::PvResolve)]);
+    gpu::Bindings b{};
+    b.vertexBuffers[0] = gpu.fullscreen_triangle();
+    b.views[VIEW_probe_probe_tex] = source;
+    b.samplers[SMP_probe_probe_smp] = sampler_;
+    cmd.set_bindings(b);
+    for (const PvRect& r : rects) {
+        // The rectangle in MEMORY rows: OpenGL counts its window from the bottom (see pass_rect).
+        cmd.set_viewport(r.atlas.x, r.atlas.y, r.width, r.height, !isGl_);
+        cmd.set_scissor(r.atlas.x, r.atlas.y, r.width, r.height, !isGl_);
+        probe_probe_pv_params_t u{};
+        u.dst[0] = float(r.atlas.x);
+        u.dst[1] = float(r.atlas.y);
+        u.dst[2] = float(hourRows);
+        u.src[0] = float(r.source.x);
+        u.src[1] = float(r.source.y);
+        u.src[2] = float(paramRow);
+        cmd.set_uniforms(UB_probe_probe_pv_params, gpu::Range{&u, sizeof(u)});
+        cmd.draw(0, 3, 1);
+        if (drawCalls) ++*drawCalls;
+    }
+    cmd.end_pass();
+}
+
+}  // namespace fa::render
