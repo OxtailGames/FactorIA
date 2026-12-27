@@ -103,6 +103,8 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"rebuilt: read from files or computed from the World when next asked",
           "visemeTracks moodDocs geoCaches lastMoodsPath lastMoodsEntry characterTextures characterAppearance buoyancy "
           "cpuCameras cpuText liveLipSync liveLipSyncStep liveLipSyncSamples renderer renderStale"},
+         {"left: says what each hidden mesh of the room was made from, and the meshes are no snapshot's either",
+          "roomMeshes"},
          {"left, their voices go on (see the systems below)", "weatherAudio vehiclePresentation"},
          {"left: this run's and the host's",
           "self cfg startup firstGameFrameMarked loadTrace traceOwner logSeqAtInit project initialized jobsStarted "
@@ -120,12 +122,18 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"left: the machines at the other end do not go back, so play.restore is refused while a session runs",
           "netHub netSession netLobby netRoster testPlay"},
          {"left: of the scene that was loaded, and a restore stays in its scene", "sceneFromJson"},
+         {"left: the headset, a device; what the game knows of it is in Input",
+          "xrPlay xrStartPending xrOffPending xrReturnButton"},
+         {"left: the session's say on who may take a thing (Engine::set_xr_ownership), not state", "xrOwnership"},
+         {"left: how this run draws for the headset: its images, a screenshot's switch and a warning already said",
+          "xrGraphics xrPrepared xrImagesApi flatPicture warnedFlatHead"},
+         {"left: what the run was started as (a replay) and how it ends, not state", "xrReplay xrRequiredFailure"},
          {"left: the ring and the named snapshots themselves, and the switches that are on only while a step is played "
           "again or while a step of a match runs",
           "rewind resimulating"},
          {"left: the player's picture settings and what measures them",
           "heldScale playerScale dynRes injectedFrameMs injectedGpuMs drawCount tickDrawCount dynSource "
-          "gpuFrameScratch "
+          "gpuFrameScratch xrGpuTimed xrTargetMs "
           "dynSettle dynFreezeS gpuMissFrames appliedProjectDynRes appliedProjectScreen appliedProjectLowRes latency "
           "appliedProjectLatency latencyProfileCache frameGenProfileCache frameGeneration appliedProjectFrameGen "
           "rayTracing appliedProjectRayTracing pathTracer appliedProjectPathTracer injectedRefreshHz "
@@ -232,7 +240,8 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
         "imeCaretValid_ chartHover_ chartHoverSeries_ chartHoverIndex_ viewDrag_ viewLast_ drag_ dragCand_ "
         "dragCandFrom_ dropRules_ worldDrop_ dragImage_ lastDragPos_ lastDragTarget_ lastDragAccepts_ lastPointer_ "
         "manualAt_ scriptTooltips_ worldTooltip_ tooltipRest_ tooltipDelay_ tooltipShown_ tooltipManual_ "
-        "tooltipAnchor_ tooltipTarget_ tooltipManualContent_";
+        "tooltipAnchor_ tooltipTarget_ tooltipManualContent_ canvasStates_ canvasInput_ "
+        "mouseCanvas_ kbFocus_ kbPressed_ kbHolds_ submitKey_";
     // Both sides of each assignment: the member of this one and the same one of the other.
     const std::string copy = function_of(code_of("engine/ui/src/ui_state.cpp"), "void UiSystem::copy_state_from(");
     check_named(copy, "UiSystem::copy_state_from", "other.", carried);
@@ -245,11 +254,11 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
                  {{"captured (copy_state_from)", carried},
                   {"left: hooks and what the host gave",
                    "project_ mask_ blocked_ surface_ pageAim_ textInput_ designToWindow_ clipboard_ dropHooks_ "
-                   "tooltipHooks_ i18n_"},
+                   "tooltipHooks_ i18n_ canvasRay_ keyboard_"},
                   {"left: who holds the platform's keyboard and input method now",
                    "imeUpdate_ imeField_ platformField_ askedField_ keyboardRaised_"},
                   {"left: warnings said once",
-                   "warnedCounterEasing_ warnedClip_ warnedFit_ warnedBaked_ warnedKnobs_ tooltipWarned_"},
+                   "warnedCounterEasing_ warnedClip_ warnedFit_ warnedBaked_ warnedKnobs_ tooltipWarned_ kbWarned_"},
                   {"not a member", "operator"}});
 
     // (VoiceTap is how the parser names `std::unique_ptr<VoiceTap[]> taps`)

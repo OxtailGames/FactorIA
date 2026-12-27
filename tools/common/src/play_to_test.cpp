@@ -168,7 +168,7 @@ private:
     bool mouseDown_[3] = {false, false, false};
     Vec2 mousePos_;
     std::uint8_t mods_ = 0, modsUsed_ = 0;
-    int gamepadFrames_ = 0, clipboardFrames_ = 0, httpFrames_ = 0;
+    int gamepadFrames_ = 0, clipboardFrames_ = 0, httpFrames_ = 0, xrFrames_ = 0;
 
     static int hold_between(std::uint64_t from, std::uint64_t to) {
         return static_cast<int>(std::clamp<std::uint64_t>(to > from ? to - from : 1, 1, 100000));
@@ -341,12 +341,16 @@ private:
         if (e.contains("gamepad")) ++gamepadFrames_;
         if (e.contains("clipboard")) ++clipboardFrames_;
         if (e.contains("http")) ++httpFrames_;
+        if (e.contains("xr")) ++xrFrames_;
     }
 
     void note_counts_() {
         if (gamepadFrames_)
             out_.skipped.push_back("gamepad input in " + std::to_string(gamepadFrames_) +
                                    " recorded frame(s) is not turned into steps: drive it with game.gamepad() by hand");
+        if (xrFrames_)
+            out_.skipped.push_back("the headset poses of " + std::to_string(xrFrames_) +
+                                   " recorded frame(s) are not replayed by the test");
         if (clipboardFrames_)
             out_.skipped.push_back("the clipboard text of " + std::to_string(clipboardFrames_) +
                                    " recorded frame(s) is not replayed by the test");

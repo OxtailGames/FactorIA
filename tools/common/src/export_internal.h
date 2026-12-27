@@ -510,7 +510,45 @@ struct AndroidPlan {
     bool hasIcon = false;
     Image icon;
     AdaptiveIcon adaptive;
+    std::string headset;  // "" = phones and tablets; else "quest", "pico" or "androidxr" (export_headset.cpp)
+    int minSdk = 0, targetSdk = 0, compileSdk = 0;
 };
+
+// ---- headsets (export_headset.cpp) --------------------------------------------------------------------
+
+// What a headset build adds to the Android manifest.
+struct HeadsetManifest {
+    std::vector<std::string> permissions;  // names, each a <uses-permission>
+    std::vector<std::string> features;     // whole <uses-feature> elements
+    std::string manifestAttributes;        // on <manifest>
+    std::string queries;                   // inside <queries>
+    std::string application;               // the first children of <application>
+    std::string activityAttributes;        // on each activity
+    std::string launchCategories;          // in the launcher's intent filter
+};
+// What of factoria.json's `xr` changes the manifest: each is a setting the game turns on.
+struct HeadsetUses {
+    bool eyeGaze = false;  // xr.eyeGaze
+    bool room = false;     // xr.room: the player's room is read
+    bool anchors = false;  // xr.anchors: anchors are kept
+    bool depth = false;    // xr.depth: the depth of the surroundings is measured
+};
+// `headset` is "quest", "pico" or "androidxr". "" answers nothing.
+HeadsetManifest headset_manifest(const std::string& headset, const HeadsetUses& uses);
+
+struct HeadsetSdk {
+    int minSdk = 0, targetSdk = 0;
+};
+// factoria.json parsed, or a discarded value when it is not JSON (the export's own parse says what is wrong).
+Json project_json(const Project& p);
+// The SDK levels of the app: the project's, except that a "quest" build uses its shop's in place of a level that
+// factoria.json (`game`) does not write.
+HeadsetSdk headset_sdk(const std::string& headset, const AndroidExportSettings& s, const Json& game);
+// The headset an Android export is made for: the option's, else factoria.json's; "" for phones and tablets. A name the
+// engine does not know comes back as it is: plan_android refuses it.
+std::string android_headset_of(const ExportOptions& o, const AndroidExportSettings& s);
+// What the headset's shop publishes and this export can read before a build, each warning with its fix.
+void check_headset(const AndroidPlan& a, const Project& p, std::vector<std::string>& warnings);
 
 // Resolves and checks everything an Android export needs: the format, the icons, the toolchain (apk/aab), the release
 // signing. Appends non-fatal findings to `warnings`.
@@ -553,6 +591,18 @@ Result<void> build_android(const ExportOptions& o, const Project& p, const Mobil
 Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSetup& setup, const stdfs::path& outRoot,
                         const std::vector<std::string>& files, const Image& icon, ExportReport& report);
 
+// export.ios.privacy plus what the engine adds for this game (analytics), with a next step that says so: the privacy
+// manifest of the iOS and the visionOS app.
+IosPrivacySettings app_privacy_settings(const Project& p, ExportReport& report);
+
+// ---- visionos (export_visionos.cpp) ------------------------------------------------------------------
+
+// The game, build_visionos.sh and what the app needs next to it. `setup` is an engine checkout (there are no prebuilt
+// visionOS players); `icon` empty = no icon.
+Result<void> export_visionos(const ExportOptions& o, const Project& p, const MobileSetup& setup,
+                             const stdfs::path& outRoot, const std::vector<std::string>& files, const Image& icon,
+                             ExportReport& report);
+
 // export.protect on iOS (export_protect_ios.cpp): the app's player is linked by Xcode after the export, so the keys go
 // to the build as the 120 bytes of the slot that matter (marker, version, flags, mask, masked pack key, public key; the
 // pack key is hidden behind the mask as in the finished app, the signing seed is never in it), written to
@@ -576,7 +626,7 @@ Result<void> check_ios_player_slot(const std::filesystem::path& dir, const std::
 // assets/hero.png.ktx2: the engine loads such a twin in place of the original), add files or drop them.
 struct ExportAssets {
     Project& project;
-    const std::string& platform;      // linux | windows | macos | android | ios | web
+    const std::string& platform;      // linux | windows | macos | android | ios | visionos | web
     std::vector<std::string>& files;  // shipped project-relative paths (sorted again after the steps)
     stdfs::path cacheDir;       // <project>/.factoria/export-cache/<platform>: converted files, kept between exports
     Json manifest;              // the assets.json that ships: import settings, no provenance; steps may add to it
@@ -584,7 +634,7 @@ struct ExportAssets {
     const SetupContext& setup;  // how sokol-shdc is found and started (convert_shaders)
     bool vulkan =
         false;  // ExportOptions::vulkan: convert_shaders adds the spirv_vk twin where the platform can run Vulkan
-    bool mobile() const { return platform == "android" || platform == "ios"; }
+    bool mobile() const { return platform == "android" || platform == "ios" || platform == "visionos"; }
     // Devices whose GPUs may sample only 2048 px on a side (GLES3 phones, and browsers, which run on them too): atlas pages stay
     // that small. The web otherwise ships PNGs like the desktop: WebGL2 guarantees no compressed texture format.
     bool small_textures() const { return mobile() || platform == "web"; }

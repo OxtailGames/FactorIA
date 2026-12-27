@@ -1230,6 +1230,7 @@ struct NumberCounter {
 struct TextField : UiControl {
     std::string text;
     std::string placeholder;
+    std::string keyboard;         // virtual keyboard layout; "" = the language's (virtual_keyboard.h)
     std::int32_t maxLength = 64;  // code points; 0 = unlimited
     bool caret = false;           // runtime: the caret is in the visible half of its blink
     // The editing contract (M98.6): code-point indices into `text`. selectionStart == selectionEnd means no selection.

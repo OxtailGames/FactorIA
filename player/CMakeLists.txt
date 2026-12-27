@@ -47,12 +47,21 @@ elseif(FA_PLATFORM STREQUAL "web")
     #   ALLOW_MEMORY_GROWTH            the pack and the assets live in memory; the heap grows as needed
     #   STACK_SIZE                     QuickJS and the layout code recurse deeper than the 64 KB default allows
     #   ENVIRONMENT=web                no node/worker glue
+    set(web_exports _main,_fa_web_save_restored,_fa_web_http_done,_fa_web_ws_ready,_fa_web_ime_event)
+    string(APPEND web_exports ,_emscripten_stack_get_current,__emscripten_stack_restore)
+    # The headsets of the browser (WebXR): platforms/web/webxr.js goes into the module's script, and calls fa_web_xr_frame
+    # once per frame of the headset. The playable profile has neither.
+    if(NOT FA_PLAYER_PROFILE STREQUAL "playable")
+        string(APPEND web_exports ,_fa_web_xr_frame)
+        target_link_options(factoria_player PRIVATE "SHELL:--pre-js ${FA_ROOT}/platforms/web/webxr.js")
+        set_property(TARGET factoria_player APPEND PROPERTY LINK_DEPENDS ${FA_ROOT}/platforms/web/webxr.js)
+    endif()
     target_link_options(factoria_player PRIVATE
         -sMODULARIZE=1 -sEXPORT_NAME=createFactoriaPlayer -sENVIRONMENT=web
         -sUSE_WEBGL2=1 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2
         -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=2097152 -sINITIAL_MEMORY=67108864
         -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS -lidbfs.js
-        -sEXPORTED_FUNCTIONS=_main,_fa_web_save_restored,_fa_web_http_done,_fa_web_ws_ready,_fa_web_ime_event,_emscripten_stack_get_current,__emscripten_stack_restore
+        -sEXPORTED_FUNCTIONS=${web_exports}
         -sEXIT_RUNTIME=0)
     target_link_options(factoria_player PRIVATE "$<$<CONFIG:Debug>:-sASSERTIONS=1>")
     if(FA_WEB_SIZE)
@@ -79,8 +88,23 @@ elseif(FA_PLATFORM STREQUAL "ios")
     option(FA_GAME_NON_EXEMPT_ENCRYPTION "ITSAppUsesNonExemptEncryption true in Info.plist" OFF)
 
     set(FA_PLIST_OUT ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
-    include(${FA_ROOT}/platforms/ios/plist.cmake)  # fa_ios_configure_plist(): orientations + XML-escaped name -> Info.plist.in
-    fa_ios_configure_plist(${FA_PLIST_OUT})
+    if(FA_VISIONOS)
+        # The visionOS app: SwiftUI's shell (one Swift file) over the engine (engine/platform/src/app_visionos.mm).
+        enable_language(Swift)
+        option(FA_GAME_IMMERSIVE "visionOS: the game is played in the headset (an immersive space), not in a window" OFF)
+        set(FA_GAME_IMMERSION "full" CACHE STRING "visionOS immersion style: full | mixed")
+        option(FA_GAME_FOVEATION "visionOS: ask the compositor for a rasterization rate map" ON)
+        if(NOT "${FA_GAME_PLUGINS}" STREQUAL "")
+            message(FATAL_ERROR "Native plugins (FA_GAME_PLUGINS) are not supported on visionOS: their libraries are built "
+                "for iOS. Remove them from the game to build it for Apple Vision Pro.")
+        endif()
+        include(${FA_ROOT}/platforms/ios/plist.cmake)  # fa_ios_add_privacy_manifest()
+        include(${FA_ROOT}/platforms/visionos/plist.cmake)  # fa_visionos_configure_plist()
+        fa_visionos_configure_plist(${FA_PLIST_OUT})
+    else()
+        include(${FA_ROOT}/platforms/ios/plist.cmake)  # fa_ios_configure_plist(): orientations + XML-escaped name
+        fa_ios_configure_plist(${FA_PLIST_OUT})
+    endif()
 
     set_source_files_properties(ios_bundle.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     include(${FA_ROOT}/platforms/ios/plugins.cmake)
@@ -112,6 +136,26 @@ elseif(FA_PLATFORM STREQUAL "ios")
         target_link_libraries(${app} PRIVATE "-framework UIKit" "-framework CoreGraphics" "-framework Metal" "-framework MetalKit"
             "-framework QuartzCore" "-framework Foundation" "-framework AudioToolbox" "-framework AVFoundation")
         fa_ios_link_plugins(${app})
+        if(FA_VISIONOS)
+            fa_visionos_add_shell(${app})
+        endif()
+    endfunction()
+
+    # visionOS: the Swift file of the app, with the engine's C header as its bridging header.
+    function(fa_visionos_add_shell app)
+        set(bridging ${FA_ROOT}/engine/platform/include/fa/platform/visionos_shell.h)
+        target_sources(${app} PRIVATE ${FA_ROOT}/platforms/visionos/shell/FactoriaApp.swift)
+        set_target_properties(${app} PROPERTIES XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "7")
+        if(CMAKE_GENERATOR STREQUAL "Xcode")
+            set_target_properties(${app} PROPERTIES
+                XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
+                XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${bridging}")
+        else()
+            set_target_properties(${app} PROPERTIES Swift_LANGUAGE_VERSION 5)
+            target_compile_options(${app} PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-import-objc-header \"${bridging}\">")
+        endif()
+        target_compile_options(${app} PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>")
+        target_link_libraries(${app} PRIVATE "-framework SwiftUI" "-framework CompositorServices" "-framework ARKit")
     endfunction()
 
     # The game folder, copied into the bundle of the app after its link.

@@ -462,6 +462,22 @@ void android_tab(Editor& ed, PlatformSettings& ps, const SettingsProblems& probl
                                   : "Building needs a JDK 17+ and the Android SDK (see This computer, below). Release "
                                     "builds use the signing key below.");
 
+        form.row("Headset", "factoria.json: export.android.headset. The headset the app is made for: its manifest, "
+                            "processors, SDK levels and the checks of its shop (docs/EXPORTING.md, Android headsets). "
+                            "For the game to start in the headset, factoria.json needs \"xr\": {\"start\": \"auto\"}.");
+        const SettingsChoice* headset = find_choice(android_headsets_choices(), a.headset);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
+        if (ImGui::BeginCombo("##headset", headset ? headset->label : a.headset.c_str())) {
+            for (const SettingsChoice& c : android_headsets_choices()) {
+                if (ImGui::Selectable(c.label, a.headset == c.value)) a.headset = c.value;
+                tip(c.note);
+            }
+            ImGui::EndCombo();
+        }
+        ed.at_track("platform:android-headset");
+        if (headset) tip(headset->note);
+        field_problems(problems, "/export/android/headset");
+
         form.row("Version code", "factoria.json: export.android.versionCode. A whole number that must grow with every "
                                  "upload to Google Play. "
                                  "0: derived from the game's version (1.2.3 becomes 10203).");

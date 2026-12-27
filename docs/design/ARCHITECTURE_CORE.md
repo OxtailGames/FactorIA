@@ -187,7 +187,7 @@ one definition of that, shared by the player, the CLI's export checks and the te
 
 - **`enum class Feature`** lists the parts (`Mesh3D`, `Lighting3D`, `Terrain`, `RayTracing`, `Upscalers`, `Physics3D`, `PostFx3D`,
   `ComputeShaders`, `CustomShaders`, `KTX2`, `ComplexText`, `GenerativeAudio`, `Soundfont`, `Mp3`, `Video`, `DevCommands`,
-  `PlatformServices`). `FeatureSet` is a bit set: `full()`, `playable()` (today none of them: a 2D renderer, 2D physics, WAV and
+  `PlatformServices`, `XR`). `FeatureSet` is a bit set: `full()`, `playable()` (today none of them: a 2D renderer, 2D physics, WAV and
   OGG, scripts and UI stay), `none()`, `has/with/without`, `FeatureSet::name(f)` and `FeatureSet::doc(f)` (a noun phrase, one
   line, that fits "the 'playable' profile has no <doc>"), and `FeatureSet::parse("full,-RayTracing")` (names in any case, `-name`
   removes, `full`/`playable`/`none` replace the set; an error names the bad word with a "did you mean").

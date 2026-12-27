@@ -35,6 +35,10 @@ struct PresenterDesc {
         true;
 #endif
     bool warp = false;  // the WARP software rasterizer instead of the graphics card (tests on a machine without one)
+    // The graphics card of this LUID instead of the default one (a headset is plugged into one of them).
+    bool adapterSet = false;
+    std::uint32_t adapterLow = 0;
+    std::int32_t adapterHigh = 0;
 };
 
 enum class PresentResult {
@@ -101,6 +105,8 @@ private:
 // The presenter of sokol_app's window, made on the first call (app_gfx_environment). Null when it could not be made
 // (the error was logged once) or there is no window yet.
 Presenter* window_presenter_ensure();
+// The graphics card the window's device is made on when window_presenter_ensure() makes it (app_set_gpu_luid).
+void window_presenter_adapter(std::uint32_t low, std::int32_t high);
 // The window's presenter when it exists and can present (valid(): its views are made). No creation.
 Presenter* window_presenter();
 // The window's presenter when it exists and is not lost, with or without its views: app.cpp resizes it every frame,

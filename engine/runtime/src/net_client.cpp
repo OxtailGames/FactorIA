@@ -5,6 +5,8 @@
 
 #include "fa/core/build_info.h"
 #include "fa/scene/components.h"
+#include "net_grab.h"
+#include "net_rig.h"
 #include "net_internal.h"
 #include "net_match.h"
 #include "net_predict.h"
@@ -133,11 +135,17 @@ void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double 
     const RefToEntity refs = [&s](const NetRef& ref, Entity& out) { return find_ref(s, ref, out); };
     // A child's values are local to its parent: the floating origin is only a root's business.
     const DVec3 origin = r.parent.null() && world.parent(r.e) == kNullEntity ? world.origin() : DVec3{};
+    const bool inHand = s.grab && s.grab->mine(r.netId);  // where it is, is this machine's to say
+    const bool rigged = s.rig && s.rig->mine(r.e);        // and so is where its headset and hands are
     for (std::size_t i = 0; i < r.fields.size() && i < a.values.size(); ++i) {
         if (!a.values[i]) continue;
         const NetField& field = r.fields[i];
         // The values are local to a parent that is not here: it stays where it was until there is one.
         if (r.orphaned && !field.script() && field.type->name == "Transform") continue;
+        if (inHand && !field.script() &&
+            (field.type->name == "Transform" || field.type->name == "RigidBody3D" || field.type->name == "RigidBody2D"))
+            continue;
+        if (rigged && !field.script() && field.type->name == "Transform" && field.name != "scale") continue;
         NetValue blended;
         const NetValue* value = &a.values[i]->value;
         if (b && i < b->values.size() && b->values[i] && b->values[i] != a.values[i]) {
@@ -158,8 +166,10 @@ bool decide_predicted(State& s, Remote& r) {
     Networked* n = s.world().get<Networked>(r.e);
     const bool mine = r.owner == static_cast<std::int32_t>(c.localPeer);
     if (n && n->predict && mine) s.client->wanted = true;
-    const bool predicted = n && n->predict && !c.unpredictable && r.relevant && (mine || r.adopted);
-    if (n && n->remote == predicted) n->remote = !predicted;
+    // Simulated here, and nothing of the server's corrects it: a thing in hand, or this player's headset and hands.
+    const bool inHand = (s.grab && s.grab->mine(r.netId)) || (s.rig && s.rig->mine(r.e));
+    const bool predicted = !inHand && n && n->predict && !c.unpredictable && r.relevant && (mine || r.adopted);
+    if (n && n->remote == (predicted || inHand)) n->remote = !(predicted || inHand);
     return predicted;
 }
 
@@ -627,6 +637,10 @@ bool read_match(State& s, BitReader& in) {
     if (!in.ok() || m.players < 2 || m.players > kMaxPlayers || m.inputDelay > kMaxInputDelay || m.maxRollback < 1 ||
         m.maxRollback > kMaxMatchRollback)
         return false;
+    if (const auto headset = headset_forbids_match(s.game)) {
+        stop(s, headset->message + ". " + headset->hint);
+        return true;
+    }
     if (version != engine_version()) {
         stop(s, "the engines differ: the host runs " + version + " and this client " + engine_version() +
                     ", and a match needs the same one on every machine");
@@ -668,6 +682,10 @@ bool on_welcome(State& s, BitReader& in) {
     c.resume.token = secret;
     c.localPeer = peer;
     c.generation = generation;
+    // Which rigs are this player's (network_elsewhere). A match has none of another: every machine runs the same.
+    s.world().set_net_peer(s.match ? -1 : static_cast<std::int32_t>(peer));
+    if (s.grab) s.grab->reset();
+    if (s.rig) s.rig->reset();
     c.scene = scene;
     c.rosterHash = hash;
     c.looseScene = looseScene;
@@ -796,6 +814,9 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
             }
             break;
         case Msg::Heirs: client_heirs(s, in, ok); break;
+        case Msg::GrabRefused: ok = !s.grab || s.grab->on_refused(in); break;
+        case Msg::RigPose: ok = !s.rig || s.rig->on_pose(in); break;
+        case Msg::RigPlace: ok = !s.rig || s.rig->on_place(in); break;
         case Msg::ServerCall: ok = on_server_call(s, in); break;
         case Msg::InputAck: ok = !c.ready || !s.prediction || s.prediction->on_input_ack(in); break;
         case Msg::SpawnKeys: ok = !c.ready || !s.prediction || s.prediction->on_spawn_keys(in); break;
@@ -865,6 +886,7 @@ void client_apply(State& s) {
             hidden = true;
         }
     for (auto& [netId, r] : c.remotes) apply(s, r, at);
+    if (s.rig) s.rig->apply(at);
     // What a predicted behaviour made and the server has not named yet is simulated here too.
     c.predicting = c.predicting || !c.provisional.empty();
 }
@@ -873,6 +895,8 @@ void client_scene_loaded(State& s) {
     ClientState& c = *s.client;
     c.provisional.clear();  // gone with the scene
     c.spawnKeys.clear();
+    if (s.grab) s.grab->reset();
+    if (s.rig) s.rig->reset();
     if (!c.welcomed) return;  // the client's own game, before the server answered
     if (c.awaitingScene && s.game.currentScene == c.scene) return send_ready(s);
     if (!c.awaitingScene) stop(s, "this client loaded another scene");
@@ -882,6 +906,7 @@ void client_apply_newest(State& s) {
     client_stop_predicting(s);
     s.client->unpredictable = true;  // what the server said last is the state, for the entities of this peer too
     for (auto& [netId, r] : s.client->remotes) apply(s, r, kNow);
+    if (s.rig) s.rig->apply(kNow);
 }
 
 void client_stop_predicting(State& s) {

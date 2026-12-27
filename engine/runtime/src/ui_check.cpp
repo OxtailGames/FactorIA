@@ -2,13 +2,16 @@
 // do not fit. The test for "does not fit" is the engine's own (ui.state's `overflowed`, fa/scene/text_fit.h), not a second one;
 // this file adds the loop, the overlap and off-screen checks and the report. docs/LOCALIZATION.md says when to run it.
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 
 #include "engine_impl.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/scene/world_canvas.h"
 #include "fa/ui/ui.h"
+#include "fa/ui/xr_layout.h"
 
 namespace fa {
 
@@ -95,7 +98,14 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
          "RELOADS scenes: afterwards the running scene is loaded again and the language, text size, "
          "interface scale and pseudo mode are restored, but the game state is lost, so run it on a fresh "
          "game or session. Refused while a frame runs. The warnings, errors and scripts of each load behave "
-         "as in scene.load. With `current: true` it does not load anything: it measures the scene that runs, "
+         "as in scene.load. A scene with an XROrigin (a headset game) also gets the headset rules, once, from "
+         "where the player starts: `xrTextSize` (text under about 1 degree tall at the distance it is read, a "
+         "rule of thumb: 20 pixels of a headset), `xrTargetSize` (a widget of a WorldCanvas under 2 cm within "
+         "reach, or under 1.5 degrees further), `xrDistance` (a canvas under 0.35 m from the eyes), "
+         "`xrOutOfView` and `xrHud` (screen-space UI the eyes never see, XROrigin.uiDistance 0, or see too "
+         "close); those issues carry {scene, kind, entity, path, value, message, fix} and no cases "
+         "(docs/UI_WORLD.md, \"Layout checks\"). With `current: true` it does not load anything: it measures the scene "
+         "that runs, "
          "with the panels a test or the player has opened, in every language, text size and interface scale "
          "of the cases (it steps a few frames per case so the layout settles, then puts the language, text "
          "size and scale back; the game state is kept), and `scenes` and `steps` are not allowed. A test "
@@ -209,6 +219,7 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
 
             std::vector<Issue> issues;
             Json checked = Json::array(), skipped = Json::array(), loadProblems = Json::array();
+            Json headsetIssues = Json::array();
             std::map<std::string, Item> now;  // the visible items of the case being checked, by id
             auto describe = [&](const std::string& id) {
                 Json j = Json::object({{"entity", id}});
@@ -280,7 +291,19 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                                                "Click the button that opens it first, or add {\"frames\": n} so a "
                                                "script has time to show it.");
                         const Rect box = clip ? ui_intersect(*r, *clip) : *r;
-                        I.input.on_mouse_move({box.x + box.w / 2, box.y + box.h / 2});
+                        Vec2 at{box.x + box.w / 2, box.y + box.h / 2};
+                        if (canvas_of(I.world, e) != kNullEntity) {  // its rectangle is in the canvas's pixels
+                            const UiClickAim aim = I.ui.click_aim(I.world, e, screen, I.measure());
+                            if (!aim.point)
+                                throw CommandError(
+                                    "invalid_state",
+                                    where + ": click: '" + name + "' (" + path_of(I.world, e) +
+                                        ") cannot be clicked: " + aim.problem + ".",
+                                    "Move the camera so the pointer reaches the widget, or add {\"frames\": n} "
+                                    "so what covers it has time to leave.");
+                            at = *aim.point;
+                        }
+                        I.input.on_mouse_move(at);
                         I.input.on_mouse_button(MouseButton::Left, true);
                         engine.step(1);
                         I.input.on_mouse_button(MouseButton::Left, false);
@@ -329,6 +352,18 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                 } catch (...) {
                     restore();
                     throw;
+                }
+                // The headset rules (fa/ui/xr_layout.h) look at the scene as the player finds it, not at each case.
+                I.ui.layout(I.world, screen, I.measure(), false);
+                for (const XrUiFinding& f : xr_ui_findings(I.world, screen)) {
+                    const Entity e = I.world.find_by_id(f.entity);
+                    headsetIssues.push_back(Json::object({{"scene", scene},
+                                                          {"kind", f.kind},
+                                                          {"entity", f.entity},
+                                                          {"path", e ? path_of(I.world, e) : std::string()},
+                                                          {"value", std::round(double(f.value) * 100.0) / 100.0},
+                                                          {"message", f.message},
+                                                          {"fix", f.fix}}));
                 }
                 int uiItems = 0;
                 Json caseList = Json::array();
@@ -387,9 +422,17 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                         if (size.x > screen.x - 8.0f || size.y > screen.y - 8.0f)
                             add_issue(scene, "tooltip", id, "", c);
                     }
+                    // The widgets of a WorldCanvas live on its own picture, not on the screen.
+                    auto surface_of = [&](const Item& it) {
+                        const Entity e = I.world.find_by_id(it.id);
+                        return e != kNullEntity ? canvas_of(I.world, e) : kNullEntity;
+                    };
                     for (const Item& it : items) {
-                        if (it.rect.x < -0.5f || it.rect.y < -0.5f || it.rect.x + it.rect.w > screen.x + 0.5f ||
-                            it.rect.y + it.rect.h > screen.y + 0.5f)
+                        const Entity canvas = surface_of(it);
+                        const Vec2 area =
+                            canvas != kNullEntity ? canvas_pixels(*I.world.get<WorldCanvas>(canvas)) : screen;
+                        if (it.rect.x < -0.5f || it.rect.y < -0.5f || it.rect.x + it.rect.w > area.x + 0.5f ||
+                            it.rect.y + it.rect.h > area.y + 0.5f)
                             add_issue(scene, "offscreen", it.id, "", c);
                     }
                     for (std::size_t i = 0; i < items.size(); ++i)
@@ -398,6 +441,7 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                             if (!(p.x < q.x + q.w - 0.5f && q.x < p.x + p.w - 0.5f && p.y < q.y + q.h - 0.5f &&
                                   q.y < p.y + p.h - 0.5f))
                                 continue;
+                            if (surface_of(items[i]) != surface_of(items[j])) continue;
                             const Entity ea = I.world.find_by_id(items[i].id), eb = I.world.find_by_id(items[j].id);
                             if (ea != kNullEntity && eb != kNullEntity &&
                                 (is_ancestor(I.world, ea, eb) || is_ancestor(I.world, eb, ea)))
@@ -429,6 +473,7 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                 j["cases"] = i.cases;
                 out.push_back(std::move(j));
             }
+            for (Json& j : headsetIssues) out.push_back(std::move(j));
             Json result = Json::object({{"ok", out.empty()},
                                         {"checked", checked},
                                         {"skipped", skipped},

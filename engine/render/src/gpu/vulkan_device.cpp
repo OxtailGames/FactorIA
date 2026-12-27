@@ -78,6 +78,20 @@ bool has_extension(const std::vector<VkExtensionProperties>& list, const char* n
     return false;
 }
 
+// What a headset runtime asked for, added to what the engine enables: an extension the system does not list is left
+// out with a warning (a promoted one the runtime still names; a needed one fails the creation or the session).
+void add_asked_extensions(const std::vector<std::string>& asked, const std::vector<VkExtensionProperties>& available,
+                          std::vector<const char*>& enabled, const char* kind) {
+    for (const std::string& e : asked) {
+        if (std::any_of(enabled.begin(), enabled.end(), [&e](const char* have) { return e == have; })) continue;
+        if (has_extension(available, e.c_str()))
+            enabled.push_back(e.c_str());
+        else
+            FA_WARN("render", "gpu vulkan: the headset's runtime asks for the {} extension {}, which is not there",
+                    kind, e);
+    }
+}
+
 // ---- device hooks (gpu/device_hooks.h) ----
 
 // A feature struct of the device's create info chain, as the hooks' structs of the same type merge into it.
@@ -504,6 +518,8 @@ Result<void> VulkanDevice::init_instance(const VulkanOptions& options) {
         if (added) instanceAdders.push_back(h.get());
     }
     for (const std::string& e : hookExtensions) enabled.push_back(e.c_str());
+    if (const AdapterRequest* const asked = options.init.adapter.get())
+        add_asked_extensions(asked->instanceExtensions, extensions, enabled, "instance");
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -542,7 +558,16 @@ Result<void> VulkanDevice::init_instance(const VulkanOptions& options) {
         std::lock_guard<std::mutex> lock(msgMutex_);
         errorsBefore = errors_.size();
     }
-    VkResult r = fn_.vkCreateInstance(&ci, nullptr, &instance_);
+    // A headset runtime makes the instance itself (XR_KHR_vulkan_enable2).
+    const AdapterRequest* const wanted = options.init.adapter.get();
+    auto create_instance = [&]() -> VkResult {
+        if (!wanted || !wanted->createInstance) return fn_.vkCreateInstance(&ci, nullptr, &instance_);
+        void* made = nullptr;
+        const int result = wanted->createInstance(reinterpret_cast<void*>(gipa), &ci, &made);
+        instance_ = static_cast<VkInstance>(made);
+        return static_cast<VkResult>(result);
+    };
+    VkResult r = create_instance();
     if (r == VK_ERROR_LAYER_NOT_PRESENT && !layers.empty()) {
         // The loader lists the layer but cannot open its library (a manifest whose library path does not resolve):
         // run without it, as when it is not installed, and keep what the failed attempt reported as warnings.
@@ -573,7 +598,7 @@ Result<void> VulkanDevice::init_instance(const VulkanOptions& options) {
         ci.ppEnabledExtensionNames = enabled.data();
         ci.enabledLayerCount = 0;
         ci.ppEnabledLayerNames = nullptr;
-        r = fn_.vkCreateInstance(&ci, nullptr, &instance_);
+        r = create_instance();
     }
     if (r != VK_SUCCESS && !hookExtensions.empty() && r != VK_ERROR_INCOMPATIBLE_DRIVER) {
         // The loader listed the hooks' extensions but the instance does not come up with them: made again without
@@ -592,7 +617,7 @@ Result<void> VulkanDevice::init_instance(const VulkanOptions& options) {
         ci.enabledExtensionCount = std::uint32_t(enabled.size());
         ci.ppEnabledExtensionNames = enabled.data();
         instance_ = VK_NULL_HANDLE;
-        r = fn_.vkCreateInstance(&ci, nullptr, &instance_);
+        r = create_instance();
     }
     if (r == VK_ERROR_INCOMPATIBLE_DRIVER)
         return make_error("gpu vulkan: no Vulkan device: the loader " + library_.path +
@@ -649,6 +674,7 @@ Result<void> VulkanDevice::init_instance(const VulkanOptions& options) {
     }
     apiVersion_ = requested;
     syncValidation_ = syncValidation;
+    extensionsInUse_.assign(enabled.begin(), enabled.end());
     for (const auto& h : hooks_)
         if (h->available()) h->vulkan_instance_created(instance_, reinterpret_cast<HookProcAddr>(gipa));
     return {};
@@ -660,6 +686,15 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     std::vector<VkPhysicalDevice> devices(n);
     if (n) r = fn_.vkEnumeratePhysicalDevices(instance_, &n, devices.data());
     devices.resize(r == VK_SUCCESS || r == VK_INCOMPLETE ? n : 0);
+
+    const AdapterRequest* const wanted = options.init.adapter.get();
+    if (wanted && wanted->physicalDevice) {  // only the card the headset is on
+        void* const named = wanted->physicalDevice(instance_);
+        if (!named)
+            return make_error("gpu vulkan: the headset's runtime did not say which GPU the headset is on",
+                              "start the headset's software, then start the game again");
+        devices.assign(1, static_cast<VkPhysicalDevice>(named));
+    }
 
     std::string tried;
     int best = -1;
@@ -811,6 +846,8 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     const bool deferredExtension = has_extension(extensions, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     const bool maint1Extension = has_extension(extensions, VK_KHR_RAY_TRACING_MAINTENANCE_1_EXTENSION_NAME);
     rayTracingPipeline_ = has_extension(extensions, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+    // A shading rate attachment (foveated rendering, M124): opt-in like ray tracing, never a reason to fail.
+    const bool rateExtension = has_extension(extensions, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
 
     // What the device has.
     VkPhysicalDeviceVulkan12Features q12{};
@@ -827,6 +864,8 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     qRayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
     VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR qMaint1{};
     qMaint1.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR;
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR qRate{};
+    qRate.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
     VkPhysicalDeviceFeatures2 q2{};
     q2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     q2.pNext = &q12;
@@ -841,6 +880,10 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     if (portability_) {
         *tail = &qPort;
         tail = &qPort.pNext;
+    }
+    if (rateExtension) {
+        *tail = &qRate;
+        tail = &qRate.pNext;
     }
     if (accelExtension) {  // an extension's struct is queried only on a device that has the extension
         *tail = &qAccel;
@@ -926,6 +969,15 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         *tail = &ePort;
         tail = &ePort.pNext;
     }
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR eRate{};
+    eRate.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
+    shadingRate_ = rateExtension && qRate.attachmentFragmentShadingRate;
+    if (shadingRate_) {
+        eRate.attachmentFragmentShadingRate = VK_TRUE;
+        *tail = &eRate;
+        tail = &eRate.pNext;
+        enabled.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME);
+    }
     // Ray tracing goes last in the engine's chain (`rtLink` is where it hangs: the retry without it unlinks it there).
     void** const rtLink = tail;
     if (wantRt) {
@@ -952,6 +1004,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     e.samplerAnisotropy = q.samplerAnisotropy;
     e.independentBlend = q.independentBlend;
     e.dualSrcBlend = q.dualSrcBlend;
+    e.shaderClipDistance = q.shaderClipDistance;
     e.depthBiasClamp = q.depthBiasClamp;
     e.imageCubeArray = q.imageCubeArray;
     e.shaderStorageImageReadWithoutFormat = q.shaderStorageImageReadWithoutFormat;
@@ -967,6 +1020,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     features_.mrtIndependentBlendState = q.independentBlend == VK_TRUE;
     features_.mrtIndependentWriteMask = q.independentBlend == VK_TRUE;
     features_.dualSourceBlending = q.dualSrcBlend == VK_TRUE;
+    features_.clipDistance = q.shaderClipDistance == VK_TRUE;
 
     // The queues of each family: as many as its highest index needs (the async compute queue may be the graphics
     // family's second).
@@ -978,6 +1032,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     // struct of the chain gets the hooks' own feature structs after it; the snapshots undo every merge for the retry.
     void* chainEnd = useMaint1                 ? static_cast<void*>(&eMaint1)
                      : wantRt                  ? static_cast<void*>(&eRayQuery)
+                     : shadingRate_            ? static_cast<void*>(&eRate)
                      : portability_            ? static_cast<void*>(&ePort)
                      : core13                  ? static_cast<void*>(&e13)
                      : eSync2.synchronization2 ? static_cast<void*>(&eSync2)
@@ -990,6 +1045,8 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     const VkPhysicalDeviceVulkan13Features snap13 = e13;
     const VkPhysicalDeviceSynchronization2FeaturesKHR snapSync2 = eSync2;
     const VkPhysicalDevicePortabilitySubsetFeaturesKHR snapPort = ePort;
+    const VkPhysicalDeviceFragmentShadingRateFeaturesKHR snapRate = eRate;
+    if (wanted) add_asked_extensions(wanted->deviceExtensions, extensions, enabled, "device");
     const std::size_t engineExtensions = enabled.size();
     std::vector<std::uint32_t> familyQueues = engineQueues;    // with the hooks' queues
     std::vector<VulkanDeviceRequest> requests(hooks_.size());  // their strings and structs live to vkCreateDevice
@@ -1169,7 +1226,16 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
     // (vkCreateDevice goes to the engine's own: the device is made as without that hook).
     if (std::any_of(hooks_.begin(), hooks_.end(), [](const auto& h) { return !h->available(); }))
         reload_instance_functions();
-    r = fn_.vkCreateDevice(physical_, &dci, nullptr, &device_);
+    // A headset runtime makes the device itself (XR_KHR_vulkan_enable2).
+    auto create_device = [&]() -> VkResult {
+        if (!wanted || !wanted->createDevice) return fn_.vkCreateDevice(physical_, &dci, nullptr, &device_);
+        void* made = nullptr;
+        const int result =
+            wanted->createDevice(reinterpret_cast<void*>(library_.getInstanceProcAddr), physical_, &dci, &made);
+        device_ = static_cast<VkDevice>(made);
+        return static_cast<VkResult>(result);
+    };
+    r = create_device();
     if (r != VK_SUCCESS && !deviceAdders.empty()) {
         // Not with what the hooks asked: the device is made again as the engine alone would make it, and those hooks
         // are unavailable.
@@ -1187,6 +1253,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         eAccel = snapAccel;
         eRayQuery = snapRayQuery;
         eMaint1 = snapMaint1;
+        eRate = snapRate;
         enabled.resize(engineExtensions);
         queue_infos(engineQueues);
         dci.queueCreateInfoCount = std::uint32_t(queueInfos.size());
@@ -1195,7 +1262,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         dci.ppEnabledExtensionNames = enabled.data();
         device_ = VK_NULL_HANDLE;
         reload_instance_functions();
-        r = fn_.vkCreateDevice(physical_, &dci, nullptr, &device_);
+        r = create_device();
     }
     if (r != VK_SUCCESS && wantRt) {
         // Ray tracing is never a reason to have no device: made again without it (and without the hooks' additions,
@@ -1210,6 +1277,7 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         e13 = snap13;
         eSync2 = snapSync2;
         ePort = snapPort;
+        eRate = snapRate;
         *rtLink = nullptr;
         e12.bufferDeviceAddress = VK_FALSE;
         enabled.resize(engineExtensions);
@@ -1227,9 +1295,10 @@ Result<void> VulkanDevice::init_device(const VulkanOptions& options) {
         device_ = VK_NULL_HANDLE;
         for (std::size_t i : deviceAdders) hookGrants_[i] = HookGrant{};
         reload_instance_functions();
-        r = fn_.vkCreateDevice(physical_, &dci, nullptr, &device_);
+        r = create_device();
     }
     if (r != VK_SUCCESS || !device_) return vk_error("vkCreateDevice on " + deviceName_, r, "update the GPU driver");
+    extensionsInUse_.insert(extensionsInUse_.end(), enabled.begin(), enabled.end());
 
     // A function the driver does not give: the device is destroyed here (the destructor may not have
     // vkDestroyDevice) and the error names the function.
@@ -1553,6 +1622,28 @@ void VulkanDevice::init_caps() {
     l.maxStorageImageBindingsPerStage = std::min(clamp_int(d.maxPerStageDescriptorStorageImages), kMaxViews);
     l.vkMinUniformBufferOffsetAlignment = clamp_int(d.minUniformBufferOffsetAlignment);
     l.maxStorageBufferRange = d.maxStorageBufferRange;
+
+    features_.shadingRateImage = false;
+    if (shadingRate_ && fn_.vkGetPhysicalDeviceProperties2) {
+        VkPhysicalDeviceFragmentShadingRatePropertiesKHR rate{};
+        rate.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR;
+        VkPhysicalDeviceProperties2 p2{};
+        p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        p2.pNext = &rate;
+        fn_.vkGetPhysicalDeviceProperties2(physical_, &p2);
+        VkFormatProperties r8{};
+        fn_.vkGetPhysicalDeviceFormatProperties(physical_, VK_FORMAT_R8_UINT, &r8);
+        const std::uint32_t lo = std::max(rate.minFragmentShadingRateAttachmentTexelSize.width,
+                                          rate.minFragmentShadingRateAttachmentTexelSize.height);
+        const std::uint32_t hi = std::min(rate.maxFragmentShadingRateAttachmentTexelSize.width,
+                                          rate.maxFragmentShadingRateAttachmentTexelSize.height);
+        if (lo > 0 && lo <= hi &&
+            (r8.optimalTilingFeatures & VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR)) {
+            features_.shadingRateImage = true;
+            l.shadingRateTile = int(std::clamp(std::uint32_t(16), lo, hi));
+            l.shadingRateMaxSide = rate.maxFragmentSize.width >= 4 && rate.maxFragmentSize.height >= 4 ? 4 : 2;
+        }
+    }
 
     // DepthStencil: D24S8 where the device renders to it (most desktop GPUs), D32S8 elsewhere (Apple GPUs).
     VkFormatProperties ds{};

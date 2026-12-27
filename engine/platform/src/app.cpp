@@ -1,4 +1,5 @@
 // Windowed application shell on top of sokol_app (desktop + iOS/Android).
+#include <chrono>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -10,6 +11,7 @@
 #endif
 
 #include "fa/platform/app.h"
+#include "fa/platform/webxr.h"
 #include "fa/platform/clipboard.h"
 #include "fa/platform/gamepad.h"
 #include "fa/platform/sokol_entry.h"
@@ -33,6 +35,7 @@
 #include <android/native_activity.h>
 
 #include "activity_end.h"
+#include "headset_pump.h"
 #include "ime_android.h"
 #endif
 #include "d3d11_present.h"
@@ -66,6 +69,11 @@ struct AppState {
     bool active = false;
     bool focused = true;  // pads are not polled while the window is in the background
     bool vsync = true;    // as asked for: AppDesc::vsync, then app_set_vsync
+#if defined(FA_WEB_XR)
+    double lastFrameMs = 0.0;   // when the game last ran a frame (emscripten_get_now)
+    double lastXrMs = -1.0e12;  // and when a headset's browser last gave one
+    bool lastWasXr = false;
+#endif
     bool borderlessWanted =
         false;  // full screen was asked for as "borderless" (Windows, Linux: the same window as "fullscreen")
     bool touchLogged = false;  // the first touch is logged once (the mobile smoke tests wait for it)
@@ -244,13 +252,12 @@ void on_init() {
     if (g.desc.init) g.desc.init();
 }
 
-void on_frame() {
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
-    if (g.watchdog) g.watchdog->frame();
+#if defined(__ANDROID__)
+std::chrono::steady_clock::time_point last_frame{};  // when the latest frame started, sokol_app's or a headset tick's
 #endif
-    double dt = sapp_frame_duration();
-    if (!(dt > 0.0)) dt = 1.0 / 60.0;
-    dt = std::min(dt, 0.25);
+
+void run_frame(double dt) {
+    dt = std::min(dt > 0.0 ? dt : 1.0 / 60.0, 0.25);
     if (g.desc.input && g.focused) {
         poll_gamepads(*g.desc.input);  // pads have no events: read them before the game runs
         refresh_gamepad_rumble_support(
@@ -277,6 +284,45 @@ void on_frame() {
     }
 #endif
 }
+
+void on_frame() {
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+    if (g.watchdog) g.watchdog->frame();
+#endif
+#if defined(__ANDROID__)
+    if (headset_pump_pacing()) return;  // the headset's ticks run the game (headset_pump_android.cpp)
+    last_frame = std::chrono::steady_clock::now();
+#endif
+    double dt = sapp_frame_duration();
+#if defined(FA_WEB_XR)
+    // While a headset's browser gives frames they drive the game (fa_web_xr_frame), not the window's. When it goes
+    // quiet (the headset is off and the page is not), the window takes over until it speaks again.
+    const double now = emscripten_get_now();
+    if (now - g.lastXrMs < 250.0) return;
+    if (g.lastWasXr) dt = (now - g.lastFrameMs) / 1000.0;  // from the last frame the game ran, whoever gave it
+    g.lastWasXr = false;
+    g.lastFrameMs = now;
+#endif
+    run_frame(dt);
+}
+
+#if defined(FA_WEB_XR)
+// Called by webxr.js: inside XRSession.requestAnimationFrame (release 0), and when the session ended (release 1).
+}  // namespace
+extern "C" EMSCRIPTEN_KEEPALIVE void fa_web_xr_frame(int release) {
+    if (!g.active) return;
+    if (release != 0) {
+        g.lastXrMs = -1.0e12;
+        return;
+    }
+    const double now = emscripten_get_now();
+    const double dt = g.lastFrameMs > 0.0 ? (now - g.lastFrameMs) / 1000.0 : 1.0 / 60.0;
+    g.lastFrameMs = g.lastXrMs = now;
+    g.lastWasXr = true;
+    run_frame(dt);
+}
+namespace {
+#endif
 
 #if !(defined(__ANDROID__) ||                                                                                          \
       (defined(__APPLE__) && TARGET_OS_IPHONE))  // phones never reach run_app() or the macOS exit below
@@ -549,6 +595,15 @@ GfxEnvironment app_gfx_formats() {
     static_assert(sizeof(env) <= sizeof(out.storage));
     std::memcpy(out.storage, &env, sizeof(env));
     return out;
+}
+
+void app_set_gpu_luid(std::uint32_t low, std::int32_t high) {
+#if defined(FA_D3D11_PRESENTER)
+    d3d11::window_presenter_adapter(low, high);
+#else
+    (void)low;
+    (void)high;
+#endif
 }
 
 GfxEnvironment app_gfx_environment() {
@@ -881,6 +936,7 @@ bool app_set_window_size(int width, int height) {
 }
 
 bool app_vsync() { return app_is_mobile() || g.vsync; }  // a phone's display always syncs
+void app_set_minimised_wait(bool on) { fa_sapp_set_minimised_wait(on); }
 bool app_set_vsync(bool on) {
     // A D3D12 or Vulkan device presents into the window with its own swapchain's present mode: the platform's vsync
     // switch does not reach it.
@@ -900,8 +956,25 @@ bool app_set_vsync(bool on) {
     return true;
 }
 
+bool app_set_headset_frames(HeadsetFrames frames) {
 #if defined(__ANDROID__)
+    return g.active && headset_pump_set(frames);
+#else
+    (void)frames;
+    return false;
+#endif
+}
+
+#if defined(__ANDROID__)
+void app_headset_frame() {
+    if (!g.active) return;
+    const auto now = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(now - last_frame).count();
+    last_frame = now;
+    run_frame(dt);
+}
 void app_android_end() {
+    headset_pump_stop();
     if (g.active) emit(AppEvent::Type::Ending);
 }
 #endif

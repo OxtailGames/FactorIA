@@ -112,7 +112,9 @@ static EGLBoolean fa_egl_make_current(EGLDisplay display, EGLSurface draw, EGLSu
     return fa_egl_handover_make_current(&fa_egl, (void*)display, (void*)draw, (void*)read, (void*)context) ? EGL_TRUE
                                                                                                            : EGL_FALSE;
 }
+static bool fa_egl_swap_held = false;  // a headset paces the frames: fa_sapp_android_hold_swap
 static EGLBoolean fa_egl_swap_buffers(EGLDisplay display, EGLSurface surface) {
+    if (fa_egl_swap_held) return EGL_TRUE;  // a swap could wait for the flat window's display
     return fa_egl_handover_swap_buffers(&fa_egl, (void*)display, (void*)surface) ? EGL_TRUE : EGL_FALSE;
 }
 static EGLBoolean fa_egl_query_surface(EGLDisplay display, EGLSurface surface, EGLint attribute, EGLint* value) {
@@ -883,6 +885,29 @@ int fa_sapp_gl_surface_state(void) { return fa_egl.state; }
 void fa_sapp_gl_surface_set_window_listener(void (*listener)(void* window, void* user), void* user) {
     fa_egl_handover_set_listener(&fa_egl, listener, user);
 }
+bool fa_sapp_android_window_state(bool* resumed, bool* focused, bool* surface) {
+    if (!_sapp.valid || _sapp.android.is_thread_stopping || _sapp.android.context == EGL_NO_CONTEXT) return false;
+    *resumed = _sapp.android.has_resumed;
+    *focused = _sapp.android.has_focus;
+    *surface = _sapp.android.surface != EGL_NO_SURFACE;
+    return true;
+}
+void fa_sapp_android_hold_swap(bool held) { fa_egl_swap_held = held; }
+bool fa_sapp_android_make_current(void) {
+    // sokol_app unbinds the context when the window goes; it binds it again itself on the next window.
+    if (eglGetCurrentContext() == _sapp.android.context) return true;
+    EGLSurface surface = _sapp.android.surface;
+    if (surface == EGL_NO_SURFACE) {
+        static EGLSurface pixel = EGL_NO_SURFACE;  // goes with the display, at sokol_app's shutdown
+        if (pixel == EGL_NO_SURFACE) {
+            void* made = fa_egl_op_create_pbuffer(NULL, (void*)_sapp.android.display, (void*)_sapp.android.config);
+            pixel = made ? (EGLSurface)made : EGL_NO_SURFACE;
+        }
+        surface = pixel;
+        if (surface == EGL_NO_SURFACE && !fa_egl_op_surfaceless(NULL, (void*)_sapp.android.display)) return false;
+    }
+    return eglMakeCurrent(_sapp.android.display, surface, surface, _sapp.android.context) == EGL_TRUE;
+}
 #else
 bool fa_sapp_gl_surface_release(char* err, size_t errLen) {
 #if defined(_SAPP_LINUX) && defined(_SAPP_EGL)
@@ -910,6 +935,20 @@ void fa_sapp_gl_surface_set_window_listener(void (*listener)(void* window, void*
 // The CAMetalLayer of a macOS window is sokol_impl_apple.m's: nothing to save or restore elsewhere.
 void fa_sapp_window_claimed(void) {}
 void fa_sapp_window_returned(void) {}
+
+void fa_sapp_set_minimised_wait(bool on) {
+#if defined(_SAPP_WIN32)
+    static int interval = 1;  // the one the window was made with
+    if (!on && _sapp.desc.swap_interval != 0) {
+        interval = _sapp.desc.swap_interval;
+        _sapp.desc.swap_interval = 0;
+    } else if (on && _sapp.desc.swap_interval == 0) {
+        _sapp.desc.swap_interval = interval;
+    }
+#else
+    (void)on;
+#endif
+}
 
 // Windows (FA_SOKOL_APP_NOAPI): the swapchain is the engine's, so are vsync and its kind (d3d11_present_win32.cpp).
 #if !defined(FA_SOKOL_APP_NOAPI)

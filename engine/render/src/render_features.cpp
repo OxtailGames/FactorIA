@@ -164,6 +164,21 @@ std::vector<FeatureDef> build_table() {
         {"raytracingPipeline", FeatureKind::Capability, bit(FeatureBackend::Metal), "", nullptr,
          "The GPU has ray tracing pipelines and shader binding tables (DXR 1.0 and VK_KHR_ray_tracing_pipeline). "
          "Reported only: the engine traces with inline ray queries in compute shaders and never uses them."});
+    // Two eyes in one pass (M124): the device's answer (Features::clipDistance), like ray tracing's rows.
+    t.push_back(
+        {"singlePassStereo", FeatureKind::Capability, bit(FeatureBackend::Metal) | bit(FeatureBackend::D3d11), "",
+         nullptr,
+         "A headset's two eyes drawn in one pass (instanced double-wide, docs/design/XR.md): Metal, Direct3D 11 and "
+         "12, "
+         "and Vulkan with shaderClipDistance. OpenGL, GLES3 and WebGL2 draw the eyes in two passes. Which one a frame "
+         "used, and why, is in render stats and xr.info; factoria.json \"xr\": {\"stereo\"} chooses."});
+    // Foveation (M124): the device's answer too (Features::shadingRateImage).
+    t.push_back(
+        {"xrFoveation", FeatureKind::Capability, 0u, "", nullptr,
+         "A headset's eyes shaded more coarsely towards their edges (factoria.json \"xr\": {\"foveation\"}; "
+         "docs/XR.md): "
+         "variable rate shading with a rate image, on a Vulkan or Direct3D 12 GPU that has it. No other backend of the "
+         "engine has a way. xr.info says whether it is on."});
     // The engine features built on them.
     t.push_back(
         {"linearColor", FeatureKind::Engine, kEveryGpu, "", nullptr,
@@ -664,19 +679,61 @@ std::vector<FeatureDef> build_table() {
          "moves, never while it holds), and the temporal upscaler keeps its history across the steps. Off by default; "
          "every "
          "GPU backend (M76-P6c).",
+         nullptr},
+        {"xrEyes", "",
+         "The two eyes of an XR view (docs/XR.md): with a headset on and an XROrigin over a perspective camera the 3D "
+         "scene is drawn once per eye, with its own asymmetric projection, into images of the eye's size; the window "
+         "shows the left one cropped, with the HUD, and game.screenshot {\"eye\"} captures them. Shadow maps, probes "
+         "and the 2D gather are done once for both. Two passes, or one where singlePassStereo says so. "
+         "Tested with the simulated headset (xr.simulate).",
+         nullptr},
+        // Headsets (M124). The row's answer is the backend's (feature_supported), not a headset's being there.
+        {"xr", "",
+         "Showing the game in a headset through the OpenXR runtime of the machine or of the headset (docs/XR.md): the "
+         "engine finds it, runs a session and hands it the pictures of the two eyes (xrEyes) on Direct3D 11, Direct3D "
+         "12, Vulkan, OpenGL and, on Android, OpenGL ES; never Metal or the web. Supported means this backend can; "
+         "xr.info says whether a headset is there. Not yet verified on a headset: every test runs against the "
+         "engine's simulated runtime, so send what you see on a real one with `factoria feedback`.",
+         nullptr},
+        {"xrQuadLayer", "",
+         "The XROrigin.uiDistance panel of screen-space items as a quad layer of the OpenXR runtime's own, which the "
+         "headset samples once instead of twice (XROrigin.uiLayer; docs/XR.md, \"The panel\"). Supported where xr is. "
+         "xr.info uiLayer says where the panel is and why. Not yet verified on a headset.",
+         nullptr},
+        {"xrDepthLayer", "",
+         "The depth of each eye handed to the OpenXR runtime with the picture (XR_KHR_composition_layer_depth), which "
+         "corrects the picture for the head's movement with it (factoria.json xr.depthLayer; docs/XR.md, \"Depth\"). "
+         "Supported where xr is, with a runtime that takes it; xr.info depthLayer says whether it is sent and why "
+         "not. Not yet verified on a headset.",
+         nullptr},
+        // What a headset or a browser measures of the room in mixed reality (docs/XR_MIXED_REALITY.md).
+        {"environmentDepth", "",
+         "Real things in front of virtual ones: in mixed reality the eyes lose what is behind the depth measured of "
+         "the "
+         "surroundings (XROrigin.realOcclusion). A browser's depth and the simulated headset's are drawn on every GPU "
+         "backend; a headset's own (XR_META_environment_depth) on OpenGL, OpenGL ES and Vulkan, not on Direct3D. "
+         "xr.info environmentDepth says whether there is a depth now. Tested only with the simulated runtime.",
+         nullptr},
+        {"lightEstimation", "",
+         "The room's light on virtual things: in mixed reality the estimated ambient colour and main light replace "
+         "the scene's in the eyes' pictures (XROrigin.lightEstimation). Every GPU backend draws it; the estimate comes "
+         "from a browser (WebXR light estimation) or the simulated headset, never from an OpenXR headset. xr.info "
+         "lightEstimation says whether there is one now. Tested only with the simulated runtime and a fake browser.",
          nullptr}};
     for (const Planned& p : kLighting) {
         const std::string_view row = p.name;
         // metalfx: Metal only. xess: D3D11 is the one backend of this table it runs on (its D3D12 and Vulkan runs are not a column of it
         // yet; XeSS on D3D11 needs an Intel GPU, which only the probe knows); dlss, fsr and the latency SDKs (reflex, antilag2, xell) run on
         // D3D12 and Vulkan only, so no column is set. The row's answer always comes from the provider's probe, whatever this column says.
-        const unsigned backends = row == "metalfx" ? bit(FeatureBackend::Metal)
-                                  : row == "xess"  ? bit(FeatureBackend::D3d11)
-                                  : row == "dlss" || row == "dlssRayReconstruction" || row == "fsr" ||
-                                          row == "reflex" || row == "antilag2" || row == "xell" ||
-                                          framegen_row_index(row) >= 0
-                                      ? 0u
-                                      : kEveryGpu;
+        const unsigned backends =
+            row == "metalfx" ? bit(FeatureBackend::Metal)
+            : row == "xr" || row == "xrQuadLayer" || row == "xrDepthLayer"
+                ? bit(FeatureBackend::Gl) | bit(FeatureBackend::Gles3) | bit(FeatureBackend::D3d11)
+            : row == "xess" ? bit(FeatureBackend::D3d11)
+            : row == "dlss" || row == "dlssRayReconstruction" || row == "fsr" || row == "reflex" || row == "antilag2" ||
+                    row == "xell" || framegen_row_index(row) >= 0
+                ? 0u
+                : kEveryGpu;
         t.push_back({p.name, FeatureKind::Engine, backends, p.needs, p.planned, p.doc});
     }
     for (int i = 0; i < kPostEffectCount; ++i)
@@ -762,6 +819,11 @@ constexpr RowFeature kRowFeatures[] = {
     {"dlssFrameGen", Feature::Upscalers},
     {"fsrFrameGen", Feature::Upscalers},
     {"xessFrameGen", Feature::Upscalers},
+    {"xr", Feature::XR},
+    {"xrDepthLayer", Feature::XR},
+    {"xrQuadLayer", Feature::XR},
+    {"environmentDepth", Feature::XR},
+    {"lightEstimation", Feature::XR},
 };
 
 // The feature of the profile that carries a row, when the profile does not have it (the row then says "not in this player").
@@ -896,6 +958,48 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
         }
         return yes;
     }
+    if (std::strcmp(f.name, "xr") == 0 || std::strcmp(f.name, "xrQuadLayer") == 0 ||
+        std::strcmp(f.name, "xrDepthLayer") == 0) {
+        // The APIs a headset takes images from (xr_api_for, xr_graphics.cpp). Before the Headless check, as above:
+        // D3D12 and Vulkan are Headless in the table's columns.
+        bool yes = env.backend == FeatureBackend::Gl || env.backend == FeatureBackend::D3d11 ||
+                   env.gpuBackend == gpu::Backend::D3d12 || env.gpuBackend == gpu::Backend::Vulkan;
+#if defined(__ANDROID__)
+        yes = yes || env.backend == FeatureBackend::Gles3;
+#endif
+        if (!yes && why)
+            *why = env.backend == FeatureBackend::Headless
+                       ? "there is no GPU (the headless backend draws nothing)"
+                       : "a headset takes no images from this graphics backend (it takes them from Direct3D, Vulkan, "
+                         "OpenGL and OpenGL ES on Android)";
+        return yes;
+    }
+    if (std::strcmp(f.name, "xrFoveation") == 0) {
+        // Before the Headless check, as above.
+        if (!env.shadingRateImage && why)
+            *why =
+                env.backend == FeatureBackend::Headless && env.gpuBackend == gpu::Backend::Recording
+                    ? "there is no GPU (the headless backend draws nothing)"
+                    : "this GPU layer shades every pixel (foveation needs a Vulkan or Direct3D 12 GPU with a shading "
+                      "rate image)";
+        return env.shadingRateImage;
+    }
+    if (std::strcmp(f.name, "environmentDepth") == 0 || std::strcmp(f.name, "lightEstimation") == 0) {
+        // Any GPU draws them. Before the Headless check, as above.
+        const bool yes = env.backend != FeatureBackend::Headless || env.gpuBackend == gpu::Backend::D3d12 ||
+                         env.gpuBackend == gpu::Backend::Vulkan;
+        if (!yes && why) *why = "there is no GPU (the headless backend draws nothing)";
+        return yes;
+    }
+    if (std::strcmp(f.name, "singlePassStereo") == 0) {
+        // Before the Headless check, as ray tracing: D3D12 and Vulkan are Headless in the table's columns.
+        if (!env.clipDistance && why)
+            *why = env.backend == FeatureBackend::Headless && env.gpuBackend == gpu::Backend::Recording
+                       ? "there is no GPU (the headless backend draws nothing)"
+                       : "this graphics backend draws the two eyes in two passes (one pass needs Direct3D, Metal or "
+                         "Vulkan with shaderClipDistance)";
+        return env.clipDistance;
+    }
     if (env.backend == FeatureBackend::Headless) {
         if (why) *why = "there is no GPU (the headless backend draws nothing)";
         return false;
@@ -1024,6 +1128,8 @@ FeatureEnv feature_env_from_device(const gpu::Device& device) {
     std::string why;
     device.ray_tracing_status(&why);
     set_ray_tracing_env(env, device.features(), why);
+    env.clipDistance = device.features().clipDistance;
+    env.shadingRateImage = device.features().shadingRateImage;
     return env;
 }
 
@@ -1059,6 +1165,10 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
         } else if (const int fg = framegen_row_index(f.name); upscalers && fg >= 0) {
             // XeSS frame generation: D3D12 only; whatever provider is registered, the slot's SDK says.
             sdkRuns = framegen_slot_backends(FrameGenSlot(fg + 1));
+        } else if (std::strcmp(f.name, "singlePassStereo") == 0 || std::strcmp(f.name, "xr") == 0 ||
+                   std::strcmp(f.name, "xrFoveation") == 0 || std::strcmp(f.name, "environmentDepth") == 0 ||
+                   std::strcmp(f.name, "lightEstimation") == 0) {
+            sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));
         } else if (raytracing_row_index(f.name) >= 0) {
             // Ray tracing runs on D3D12 and Vulkan (and Metal, the table's column) once their packages land (M79).
             sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));

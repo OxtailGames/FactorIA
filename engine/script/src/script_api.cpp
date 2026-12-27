@@ -555,10 +555,26 @@ Json ScriptSystem::Impl::api_manifest() const {
             "desktop tools for it.";
     out["components"] = TypeRegistry::global().describe_all();
     out["plugins"] = plugins_json();  // plugins.<name>.<function>(...args)
-    out["lifecycle"] =
-        Json::array({"onStart()", "onEnable()", "onDisable()", "onUpdate(dt)", "onFixedUpdate(dt)", "onLateUpdate(dt)",
-                     "onDestroy()", "onCollisionEnter(other, info)", "onCollisionExit(other)", "onTriggerEnter(other)",
-                     "onTriggerExit(other)", "onEvent(name, data, source)"});
+    out["lifecycle"] = Json::array({"onStart()",
+                                    "onEnable()",
+                                    "onDisable()",
+                                    "onUpdate(dt)",
+                                    "onFixedUpdate(dt)",
+                                    "onLateUpdate(dt)",
+                                    "onDestroy()",
+                                    "onCollisionEnter(other, info)",
+                                    "onCollisionExit(other)",
+                                    "onTriggerEnter(other)",
+                                    "onTriggerExit(other)",
+                                    "onEvent(name, data, source)",
+                                    "onHover(by, on)",
+                                    "onGrab(other)",
+                                    "onRelease(other)",
+                                    "onSocket(other)",
+                                    "onUnsocket(other)",
+                                    "onValue(by, value)",
+                                    "onPress(by, pressed)",
+                                    "onTeleport(by, point)"});
     out["notes"] =
         Json::array({"Component views are live: body.velocity.x = 3 writes into the engine.",
                      "Enums are lowercase strings; asset fields are path strings; Json fields are plain-object copies.",

@@ -37,6 +37,7 @@ public:
     // In place of a frame's fixed steps: false when no match runs and the frame runs them as usual.
     virtual bool match_steps(double dt, int steps) = 0;
     virtual bool match_running() const = 0;       // the fixed steps are the match's, on its inputs
+    virtual bool in_match() const = 0;            // a rollback or lockstep match: waiting, running or played back
     virtual bool holds_scene_change() const = 0;  // not applied until every input before it is known
     // For input read after an `await`, where nothing says whose code runs: null when this machine's devices are right.
     virtual Input* input_after_await(Input& local) = 0;

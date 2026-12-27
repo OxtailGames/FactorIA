@@ -77,7 +77,7 @@ const char* decoded(const Pack& pack) {
     auto done = decompress_into(Codec::Zstd, std::span<const std::uint8_t>(pack.frame, pack.frameSize),
                                 std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(buffer.get()), pack.textSize));
     if (!done) {
-        FA_ERROR("render", "the embedded GLSL text of a built-in shader is damaged: {}", done.error().message);
+        FA_ERROR("render", "the embedded text of a built-in shader is damaged: {}", done.error().message);
         if (bucket.empty()) c.packs.erase(key);
         return nullptr;
     }

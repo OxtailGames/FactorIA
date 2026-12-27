@@ -5,6 +5,7 @@
 #   *_linux.cpp  *_win32.cpp  *_android.cpp  *_apple.mm / *_apple.m  *_web.cpp
 #   *_posix.cpp  (linux, macos, ios, android)
 #   *_egl.cpp    (linux, android)
+#   *_visionos.cpp / .mm  (visionOS, which is also "ios")
 
 add_library(fa_warnings INTERFACE)
 if(MSVC)
@@ -15,9 +16,17 @@ if(MSVC)
         target_compile_options(fa_warnings INTERFACE /WX)
     endif()
 else()
-    target_compile_options(fa_warnings INTERFACE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+    set(_fa_warning_flags -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
     if(FA_WARNINGS_AS_ERRORS)
-        target_compile_options(fa_warnings INTERFACE -Werror)
+        list(APPEND _fa_warning_flags -Werror)
+    endif()
+    if(FA_VISIONOS)
+        # Not the Swift compiler's flags: the visionOS app has one Swift file (player/CMakeLists.txt).
+        foreach(_flag IN LISTS _fa_warning_flags)
+            target_compile_options(fa_warnings INTERFACE "$<$<NOT:$<COMPILE_LANGUAGE:Swift>>:${_flag}>")
+        endforeach()
+    else()
+        target_compile_options(fa_warnings INTERFACE ${_fa_warning_flags})
     endif()
 endif()
 
@@ -33,6 +42,8 @@ function(_fa_filter_platform_sources out_var)
         elseif(stem MATCHES "_android$" AND NOT FA_PLATFORM STREQUAL "android")
             set(keep OFF)
         elseif(stem MATCHES "_apple$" AND NOT APPLE)
+            set(keep OFF)
+        elseif(stem MATCHES "_visionos$" AND NOT FA_VISIONOS)
             set(keep OFF)
         elseif(stem MATCHES "_web$" AND NOT FA_PLATFORM STREQUAL "web")
             set(keep OFF)
@@ -86,7 +97,7 @@ function(fa_add_tests name)
     if(NOT FA_BUILD_TESTS)
         return()
     endif()
-    cmake_parse_arguments(ARG "" "" "DEPS;LABELS;ARGS" ${ARGN})
+    cmake_parse_arguments(ARG "" "PARTS" "DEPS;LABELS;ARGS" ${ARGN})
     file(GLOB_RECURSE tsrcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
     list(FILTER tsrcs EXCLUDE REGEX "/tests/programs/")  # programs the tests run (their own main()), built by the module
     if(NOT tsrcs)
@@ -96,6 +107,26 @@ function(fa_add_tests name)
     add_executable(fa_test_${name} ${tsrcs} ${FA_ROOT}/cmake/doctest_main.cpp)
     target_link_libraries(fa_test_${name} PRIVATE fa_${name} ${ARG_DEPS} fa_ext_doctest fa_warnings)
     target_include_directories(fa_test_${name} PRIVATE ${FA_GENERATED_DIR})  # fa_test_paths.h: FA_REPO_ROOT...
+    # PARTS <n>: the test files, by name, over the entries <name>_1 ... <name>_<n>, which `ctest -j` runs at the same time, each
+    # in its own process (docs/design/ARCHITECTURE.md, "Testing"). The label <name> runs them all, and <name>_split_check
+    # fails unless together they run every test case once. A new test file needs no edit.
+    if(ARG_PARTS)
+        set(entries "")
+        set(part_labels ${name} ${ARG_LABELS})
+        foreach(part RANGE 1 ${ARG_PARTS})
+            add_test(NAME ${name}_${part} COMMAND fa_test_${name} ${ARG_ARGS} "--fa-part=${part}/${ARG_PARTS}"
+                WORKING_DIRECTORY ${FA_ROOT})
+            set_tests_properties(${name}_${part} PROPERTIES LABELS "${part_labels}")
+            list(APPEND entries "--fa-part=${part}/${ARG_PARTS}")
+        endforeach()
+        string(REPLACE ";" "|" entries "${entries}")
+        add_test(NAME ${name}_split_check
+            COMMAND ${CMAKE_COMMAND} -DFA_TEST_EXE=$<TARGET_FILE:fa_test_${name}> "-DFA_SPLIT_ENTRIES=${entries}"
+                -P ${FA_ROOT}/cmake/fa_doctest_split_check.cmake
+            WORKING_DIRECTORY ${FA_ROOT})
+        set_tests_properties(${name}_split_check PROPERTIES LABELS "${name}")
+        return()
+    endif()
     add_test(NAME ${name} COMMAND fa_test_${name} ${ARG_ARGS} WORKING_DIRECTORY ${FA_ROOT})
     if(ARG_LABELS)
         set_tests_properties(${name} PROPERTIES LABELS "${ARG_LABELS}")

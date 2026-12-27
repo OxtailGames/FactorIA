@@ -2,6 +2,8 @@
 #include "fa/scene/bones2d.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/sprite_stack.h"
+#include "fa/scene/ui_rect.h"
+#include "fa/scene/world_canvas.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +15,7 @@
 #include "fa/scene/soft_body2d_draw.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/ui_rect.h"
+#include "fa/scene/world_canvas.h"
 
 namespace fa {
 
@@ -355,13 +358,14 @@ std::optional<Rect> entity_world_rect(const World& W, Entity e, const VisualMeas
 }
 
 Mat4 footprint_matrix(const World& w, Entity e, const VisualFootprint& part, Vec2 designSize) {
-    Mat4 m = part.space == RenderSpace::Screen ? w.world_matrix(e)
+    Mat4 m = part.space == RenderSpace::Screen ? ui_surface_matrix(w, e)
                                                : visual_world_matrix(w, e);  // world parts: moved by Parallax
     if (part.space == RenderSpace::Screen) {
         const float k = ui_scale_clamped(w.ui_scale());
         m = Mat4::scale({k, k, 1.0f}) * m;
         if (part.mirrored) m.at(3, 0) = -m.at(3, 0);  // a mirrored part: its box and anchor are flipped already
-        const Vec2 a = anchor_point(part.anchor, part.safeArea, designSize, w.safe_insets());
+        const Vec2 a = anchor_point(part.anchor, part.safeArea, ui_design_size(w, e, designSize),
+                                    canvas_of(w, e) ? EdgeInsets{} : w.safe_insets());
         m.at(3, 0) += a.x;
         m.at(3, 1) += a.y;
     }

@@ -25,8 +25,8 @@ TEST_CASE("features: every Feature has a unique name and a one-line doc, in enum
         CHECK(FeatureSet::from_name(name, back));
         CHECK(back == all[i]);
     }
-    CHECK(FeatureSet::name(Feature::PlatformServices) == "PlatformServices");  // the last one
-    CHECK(static_cast<std::size_t>(Feature::PlatformServices) + 1 == kFeatureCount);
+    CHECK(FeatureSet::name(Feature::XR) == "XR");  // the last one
+    CHECK(static_cast<std::size_t>(Feature::XR) + 1 == kFeatureCount);
 }
 
 TEST_CASE("features: full, playable and none") {

@@ -346,6 +346,33 @@ test("a listener that takes a screenshot and then works a little is not cut", ()
     CHECK(count_errors(h.scripts, "took too long") == 0);
 }
 
+// A software renderer draws on threads of its own while the script's thread waits: that wait does not count for the cap on
+// the clock either, up to a limit that still stops a script capturing for ever.
+TEST_CASE("watchdog: waiting for the frame the engine draws does not use up the cap on the clock, up to a limit") {
+    const auto cuts = [](double maxEngineSeconds) {
+        TestHost h("watchdog_engine_wait", Json::object());
+        h.screenshotWaitSeconds = 2.6;  // over the listener's 2 s, which is also the cap with a factor of 1
+        h.file("tests/draw.test.js", R"(
+import { test, game } from "factoria:test";
+import { world } from "factoria";
+test("a listener that waits for a screenshot", () => {
+  world.on("shot", () => {
+    try { game.screenshot(".factoria/shot.png"); } catch (e) {}
+    for (let i = 0; i < 200000; i++) globalThis.after = i;
+  });
+  world.emit("shot", {});
+  game.step(1);
+});
+)");
+        REQUIRE(h.start());
+        h.scripts.set_wall_cap_factor(1.0, maxEngineSeconds);
+        (void)h.scripts.run_tests({"tests/draw.test.js"});
+        return count_errors(h.scripts, "took too long");
+    };
+    CHECK(cuts(60.0) == 0);
+    CHECK(cuts(0.1) == 1);
+}
+
 // A build exported without debug info has no file and no line in a stack: two cuts of the same callback must still be one
 // error, not one per frame (the key of a "took too long" error carries no frame).
 TEST_CASE("watchdog: the report of a cut is deduplicated on stripped bytecode (no line table)") {

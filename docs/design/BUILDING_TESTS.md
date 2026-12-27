@@ -264,6 +264,7 @@ cmake -S . -B build/fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_CO
 cmake --build build/fuzz --target fa_fuzz_all
 tools/fuzz/run.sh build/fuzz 60            # every target, 60 s each
 tools/fuzz/run.sh build/fuzz 600 pak json  # two targets, ten minutes each
+FA_FUZZ_JOBS=4 tools/fuzz/run.sh build/fuzz 60  # four targets at once (CI does this)
 ```
 
 `FA_FUZZ` builds the whole tree with AddressSanitizer, UndefinedBehaviorSanitizer (a finding aborts) and coverage

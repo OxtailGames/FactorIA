@@ -22,6 +22,7 @@
 #include "fa/scene/material_layers.h"
 #include "fa/scene/mesh_geometry.h"
 #include "fa/scene/skeleton.h"
+#include "fa/scene/world_canvas.h"
 #include "decal_atlas.h"
 #include "geo_cache_draw.h"
 #include "morph.h"
@@ -1894,6 +1895,7 @@ TextureAsset* Assets::video_texture(const std::shared_ptr<VideoDecoder>& decoder
         v.decoder = decoder;
         v.tex = std::make_unique<TextureAsset>();
         v.tex->path = "<video>";
+        v.tex->live = true;  // every frame writes the same image: never a once-only copy
         it = videoTextures_.emplace(decoder.get(), std::move(v)).first;
     }
     VideoTexture& v = it->second;
@@ -2381,6 +2383,42 @@ MeshAsset* Assets::sprite_quad(const TextureAsset* tex, const Rect& region, bool
     mesh->parts.push_back(sm);
     if (clipPartHook_) clipPartHook_();
     return spriteQuads_.emplace(key, std::move(mesh)).first->second.get();
+}
+
+std::unique_ptr<MeshAsset> Assets::canvas_mesh(const WorldCanvas& canvas) {
+    const Vec2 px = canvas_pixels(canvas);
+    const int columns = canvas_curve_radius(canvas) > 0.0f ? 48 : 1;
+    std::vector<MeshVertex> v;
+    std::vector<std::uint32_t> idx;
+    const int faces = canvas.doubleSided ? 2 : 1;
+    for (int face = 0; face < faces; ++face) {
+        const float side = face == 0 ? 1.0f : -1.0f;
+        const auto base = std::uint32_t(v.size());
+        for (int i = 0; i <= columns; ++i) {
+            const float u = float(i) / float(columns);
+            for (int row = 0; row < 2; ++row) {  // 0 = top, 1 = bottom
+                const Vec2 at{u * px.x, float(row) * px.y};
+                const Vec3 p = canvas_local_point(canvas, at), n = canvas_local_normal(canvas, at) * side;
+                v.push_back({p.x, p.y, p.z, n.x, n.y, n.z, face == 0 ? u : 1.0f - u, float(row)});
+            }
+        }
+        for (int i = 0; i < columns; ++i) {
+            const std::uint32_t tl = base + std::uint32_t(i) * 2, bl = tl + 1, tr = tl + 2, br = tl + 3;
+            if (face == 0)
+                idx.insert(idx.end(), {bl, br, tr, bl, tr, tl});
+            else
+                idx.insert(idx.end(), {bl, tr, br, bl, tl, tr});
+        }
+    }
+    generate_tangents(v, idx);
+    auto mesh = std::make_unique<MeshAsset>();
+    mesh->key = "<world canvas>";
+    SubMesh sm = upload_submesh(gpu_.device(), v, idx, "world-canvas", accelInput_);
+    sm.blended = true;
+    mesh->bmin = sm.bmin;
+    mesh->bmax = sm.bmax;
+    mesh->parts.push_back(sm);
+    return mesh;
 }
 
 MeshAsset* Assets::mesh(const std::string& name) {

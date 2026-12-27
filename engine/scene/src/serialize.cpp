@@ -3,6 +3,7 @@
 #include "fa/scene/net_codec.h"
 #include "fa/scene/networked.h"
 #include "fa/scene/terrain.h"
+#include "fa/scene/xr_origin.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1032,6 +1033,9 @@ Json component_to_json(const World& world, Entity e, const TypeInfo& type, bool 
             continue;
         }
         Json v = json_for_field(world, f, obj);
+        // A hand of capsules is drawn in the entity's MeshRenderer: a file gets the mesh that was there.
+        if (!includeRuntime && f.name == "mesh" && type.name == "MeshRenderer")
+            if (const std::string* own = xr_own_mesh(world, e)) v = *own;
         // A NumberCounter that is counting writes a half-counted number into Text.text: the file gets the final one.
         if (!includeRuntime && f.name == "text" && type.name == "Text")
             if (const NumberCounter* nc = world.get<NumberCounter>(e); nc && nc->counting && nc->started)
@@ -1195,7 +1199,9 @@ Json entity_to_json(const World& world, Entity e, const EntityJsonOptions& opts)
         for (const auto& t : inf.tags) tags.push_back(t);
         j["tags"] = tags;
     }
-    if (!inf.active || opts.includeDefaults) j["active"] = inf.active;
+    // What a headset's lost pose switched off is on in the file, and so is what it added off it.
+    const bool active = inf.active || (!opts.includeRuntime && xr_hid(world, e));
+    if (!active || opts.includeDefaults) j["active"] = active;
     if (opts.prefabs == PrefabSave::Marks) {
         if (!inf.prefab.empty()) j["$prefab"] = inf.prefab;
         if (inf.fromPrefab) j["$fromPrefab"] = true;
@@ -1203,7 +1209,7 @@ Json entity_to_json(const World& world, Entity e, const EntityJsonOptions& opts)
 
     Json comps = Json::object();
     for (const TypeInfo* t : world.components_of(e)) {
-        if (t->name == "EntityInfo") continue;
+        if (t->name == "EntityInfo" || (!opts.includeRuntime && xr_added_component(world, e, *t))) continue;
         Json c = component_to_json(world, e, *t, opts.includeDefaults, opts.includeRuntime);
         if (opts.poseRest) apply_pose_rest(*opts.poseRest, e, *t, opts.includeDefaults, c);
         if (t->name == "Transform" && c.empty()) continue;  // default transform is implicit

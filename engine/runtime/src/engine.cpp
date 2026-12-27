@@ -5,7 +5,13 @@
 #include <filesystem>
 
 #include "engine_impl.h"
+#include "fa/runtime/xr_interaction.h"
+#include "xr_hand_look.h"
+#include "xr_canvas.h"
+#include "xr_play.h"
 #include "net_lobby.h"
+#include "xr_anchor_entities.h"
+#include "xr_room_entities.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -37,6 +43,7 @@
 #include "fa/scene/feel.h"
 #include "fa/scene/interpolation.h"
 #include "fa/scene/mesh_surface.h"
+#include "fa/scene/real_world.h"
 #include "fa/scene/terrain_spline.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
@@ -59,6 +66,7 @@
 #include "fa/scene/vfx.h"
 #include "fa/scene/video.h"
 #include "fa/scene/voxel_volume.h"
+#include "fa/scene/xr_origin.h"
 #include "fa/runtime/net_play.h"
 
 namespace fa {
@@ -210,7 +218,29 @@ void Engine::Impl::sync_dynamic_resolution() {
 // frames late), the seconds after a scene load (shaders compile, assets arrive) and, where the GPU timer never
 // answers (a driver that reports every query as disjoint), the GPU time is given up for the time between frames.
 void Engine::Impl::dynamic_resolution_tick(double dt) {
-    if (!renderer || cfg.editorMode || !dynRes.settings().enabled) return;
+    if (!renderer || cfg.editorMode) return;
+    // A headset's frames are timed for xr.info and for the foveation even with the dynamic resolution off.
+    const bool headset = xrPlay && renderer->stereo();
+    if (!headset) xrTargetMs = 0.0;
+    if (!headset && std::exchange(xrGpuTimed, false))
+        renderer->set_gpu_frame_timing(dynRes.settings().enabled && windowed && !injectedFrameMs);
+    if (!headset && !dynRes.settings().enabled) return;
+    if (headset && !dynRes.settings().enabled) {
+        gpuFrameScratch.clear();
+        if (injectedGpuMs) {
+            if (*injectedGpuMs >= 0.0) gpuFrameScratch.push_back(*injectedGpuMs);
+        } else if (!xrPlay->simulated() && renderer->gpu_timing_supported()) {
+            renderer->set_gpu_frame_timing(true);
+            xrGpuTimed = true;
+            renderer->take_gpu_frame_ms(gpuFrameScratch);
+        }
+        for (double v : gpuFrameScratch) xrPlay->timing().gpu(v);
+        return;
+    }
+    if (headset && !injectedGpuMs && !injectedFrameMs && windowed) {
+        renderer->set_gpu_frame_timing(true);
+        xrGpuTimed = true;
+    }
     double sample = -1.0;
     bool exact = false;
     const char* source = "none";
@@ -229,6 +259,8 @@ void Engine::Impl::dynamic_resolution_tick(double dt) {
             } else {
                 renderer->take_gpu_frame_ms(gpuFrameScratch);
             }
+            if (headset)
+                for (double v : gpuFrameScratch) xrPlay->timing().gpu(v);
             if (!gpuFrameScratch.empty()) {
                 double sum = 0.0;
                 for (double v : gpuFrameScratch) sum += v;
@@ -257,7 +289,12 @@ void Engine::Impl::dynamic_resolution_tick(double dt) {
         --dynSettle;
         sample = -1.0;
     }
-    const double target = render::dynamic_target_ms(dynRes.settings(), refreshHz);  // 0: the default rate
+    double target = render::dynamic_target_ms(dynRes.settings(), refreshHz);  // 0: the default rate
+    // In a headset the budget is its display's: a GPU time leaves room for the runtime's own work, and the time between
+    // frames (which the headset pins at its period) is held at it.
+    const double budget = headset ? xrPlay->timing().budget_ms() : 0.0;
+    xrTargetMs = budget > 0.0 ? (exact ? 0.85 * budget : budget) : 0.0;
+    if (xrTargetMs > 0.0) target = xrTargetMs;
     if (sample > 3.0 * target)
         sample = 3.0 * target;  // a hitch (a load, a window drag) moves the average, not the whole way
     if (dynRes.update(sample, dt * 1000.0, target, exact)) {
@@ -630,6 +667,10 @@ void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string
         else
             FA_WARN("scene", "{}", m.to_string());
     }
+    for (const XrOriginProblem& p : xr_origin_problems(world)) {
+        sceneIssues.push_back("Entity '" + p.entity + "': " + p.message + " (" + p.hint + ")");
+        FA_WARN("xr", "{}", sceneIssues.back());
+    }
     physics.sync(world);        // bodies exist (and can be queried) right after the load, before the first step
     bind_pending_skins(world);  // a SpriteSkin records the pose the scene was authored in, before any clip moves a bone
     ui.reset();
@@ -815,6 +856,136 @@ void Engine::set_force_touch(bool on) {
     I.renderStale = true;
 }
 
+int Engine::Impl::xr_foveation_level() const {
+    const std::string& s = project.xr.foveation;
+    if (s == "low") return 1;
+    if (s == "medium") return 2;
+    if (s == "high") return 3;
+    if (s == "dynamic") return xrPlay ? xrPlay->timing().dynamic_level() : 1;
+    return 0;
+}
+
+void Engine::Impl::sync_stereo() {
+    // A replay touches no headset, and the editor's view of a scene that is not playing is the camera's.
+    const xr::FrameData* data = xrPlay && !xrReplay && (!cfg.editorMode || playWorld) ? &xrPlay->frame() : nullptr;
+    // The camera and the hands are drawn where this frame says they are; the steps read them from the input.
+    xr_draw_late(world, data ? xrPlay->tracking() : xr::Tracking{}, data);
+    const bool tracked = !flatPicture && data && data->eyeCount == 2 && data->head.orientationValid;
+    const Entity origin = tracked ? xr_active_origin(world) : kNullEntity;
+    const Entity head = origin != kNullEntity ? xr_head_camera(world, origin) : kNullEntity;
+    const XROrigin* settings = origin != kNullEntity ? world.get<XROrigin>(origin) : nullptr;
+    const Camera* camera = head != kNullEntity ? world.get<Camera>(head) : nullptr;
+    const bool flat = camera && camera->projection != Projection::Perspective;
+    if (flat && !warnedFlatHead)
+        FA_WARN("render",
+                "A headset is on and the head camera \"{}\" is orthographic: the frame is drawn flat. Hint: give it "
+                "projection \"perspective\", or name another Camera in XROrigin.camera.",
+                world.id_of(head));
+    if (camera) warnedFlatHead = flat;
+    if (!camera || !settings || flat) {
+        if (xrPlay) xrPlay->set_see_through(false);
+        renderer->set_stereo(nullptr);
+        return;
+    }
+    const Mat4 place = world.drawn_matrix(origin);                   // as the rest of the scene is drawn this frame
+    const float scale = length(place.transform_dir(Vec3{1, 0, 0}));  // the player's size
+    render::StereoView view;
+    view.head = head;
+    // The head of THIS frame's headset frame, not the camera's Transform (a fixed step's, and interpolated): the runtime
+    // gets the picture back with this pose and corrects from it.
+    if (const std::optional<xr::Tracking> now = xrPlay->frame_tracking()) {
+        const xr::Pose pose = xr_origin_pose(*settings, *now);
+        view.hasHeadPlace = true;
+        view.headPlace = place * Mat4::translate(pose.position) * Mat4::from_quat(pose.orientation);
+    }
+    const std::array<int, 2> size = xrPlay->eye_size();
+    view.width = size[0];
+    view.height = size[1];
+    // The eyes as the head sees them: a recentred origin moves both alike, so it needs no part here.
+    const Quat toHead = data->head.orientation.conjugate();
+    for (std::size_t i = 0; i < view.eyes.size(); ++i) {
+        const xr::Eye& from = data->eyes[i];
+        render::StereoEye& eye = view.eyes[i];
+        eye.offset = toHead.rotate(from.pose.position - data->head.position) * scale;
+        eye.turn = toHead * from.pose.orientation;
+        eye.left = from.fov.left;
+        eye.right = from.fov.right;
+        eye.up = from.fov.up;
+        eye.down = from.fov.down;
+    }
+    view.nearClip = settings->nearClip * scale;
+    view.farClip = settings->farClip * scale;
+    view.screenEffects = settings->screenEffects;
+    view.unitsPerMetre = scale;
+    // An operating system's compositor wants the depth too, to move the picture to where the head went; one that puts
+    // the room behind the picture by that depth cannot do with the frames that happen to draw one.
+    const bool keepsDepth =
+        xrPlay->takes_eye_images() || (xrGraphics && !xrPlay->simulated() && xrGraphics->depth_block().empty());
+    if (keepsDepth && project.xr.depthLayer != "off")
+        view.depth = project.xr.depthLayer == "prepass" || xrPlay->blends_by_depth() ? render::EyeDepth::Prepass
+                                                                                     : render::EyeDepth::IfThere;
+    // Seeing through: where the origin asks for the real world behind the scene, or something is a RealSurface.
+    render::SeeThrough& see = view.seeThrough;
+    see.background = settings->background == XrBackground::Passthrough;
+    // The surfaces of a RealRoom (onlyInPassthrough) do not ask for it by themselves.
+    bool surfaces = false;
+    for (Entity e : world.entities_with<RealSurface>())
+        surfaces = surfaces || !std::as_const(world).get<RealSurface>(e)->onlyInPassthrough;
+    see.on = (see.background || surfaces) && xrPlay->can_see_through();
+    see.background = see.background && see.on;
+    xrPlay->set_see_through(see.on);
+    if (const std::string real = see.on ? xrPlay->simulated_real_world() : std::string(); !real.empty()) {
+        Color colour;
+        if (real == "pattern") {
+            see.realWorld = render::RealWorld::Pattern;
+        } else if (parse_color(real, colour)) {
+            see.realWorld = render::RealWorld::Color;
+            see.color = {colour.r, colour.g, colour.b, 1.0f};
+        } else {
+            see.realWorld = render::RealWorld::Picture;
+            see.picture = real;
+        }
+    }
+    if (see.background && data->depth.picture) {
+        see.depth = data->depth;
+        for (real_depth::View& measured : see.depth.views) {
+            measured.pose.position = toHead.rotate(measured.pose.position - data->head.position) * scale;
+            measured.pose.orientation = toHead * measured.pose.orientation;
+        }
+        see.depthScale = scale;
+    }
+    if (const RealLightShown& shown = xrPlay->real_light(); see.background && shown.weight > 0.0f) {
+        see.light = shown.light;
+        see.lightWeight = shown.weight;
+        if (see.light.hasMain) see.light.toMain = normalize(place.transform_dir(see.light.toMain));
+    }
+    view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
+                  : project.xr.stereo == "onePass" ? render::StereoPasses::One
+                                                   : render::StereoPasses::Auto;
+    view.samples = project.xr.msaa;
+    view.foveation = xr_foveation_level();
+    // Where the player looks, for a headset that says and a game that asked for it; else the lenses' middle.
+    if (project.xr.eyeGaze && data->gaze.orientationValid)
+        view.gaze = toHead.rotate(data->gaze.orientation.rotate(Vec3{0, 0, -1}));
+    if (settings->uiDistance > 0.0f) {
+        const float height = settings->space == XrSpace::Local ? 0.0f : settings->heightWithoutFloor;
+        view.hasPanel = true;
+        view.panel = place * Mat4::translate(Vec3{0, height, -settings->uiDistance}) *
+                     Mat4::scale(Vec3{0.6f * settings->uiDistance, 0.6f * settings->uiDistance, 1});
+        view.panelLayer = ui_layer_block(*settings).empty();
+        view.tracking = place * xrPlay->tracking_to_origin(*settings);
+    }
+    renderer->set_stereo(&view);
+}
+
+std::string Engine::Impl::ui_layer_block(const XROrigin& origin) const {
+    if (origin.uiLayer == XrUiLayer::Off) return "XROrigin.uiLayer is off";
+    if (!xrPlay || xrPlay->simulated()) return "a simulated headset has no compositor to give a layer to";
+    if (xrPlay->takes_eye_images()) return "the system's compositor takes the two eyes and no layer of its own";
+    if (!xrGraphics) return "the session takes no images from the engine (xr.info \"images\"), so no layer either";
+    return xrGraphics->panel_block();
+}
+
 void Engine::Impl::draw(double dt, bool settled) {
     if (!renderer) return;
     if (!settled)
@@ -830,22 +1001,31 @@ void Engine::Impl::draw(double dt, bool settled) {
     for (const auto& [e, scroll] : scrolls)
         if (ScrollList* s = world.get<ScrollList>(e)) s->scroll = scroll;
     if (input.force_touch() || matchRunning)
-        ui.sync_touch_controls(world, input, design_size());  // a scene loaded since the last step
+        ui.sync_touch_controls(world, input, design_size());      // a scene loaded since the last step
+    if (xrPlay && !xrReplay && !cfg.editorMode) xrPlay->latch();  // the newest poses a compositor has
+    sync_stereo();
     renderer->begin_frame();
     ++drawCount;
     renderer->render_world(world, float(dt));
     renderer->end_frame();
+    if (xrPlay)  // a browser's headset is drawn into its page layer; a native one gets the images from the renderer
+        if (const xr::PageLayer* layer = xrPlay->page_layer()) renderer->present_layer(*layer);
     // HDR output (docs/RENDERING.md, "HDR output"): the window's swapchain follows SceneSettings.hdrOutput and the display the
     // window is on, before the swapchain of this frame is taken. The editor's window shows its own UI: it never switches.
-    if (windowed && !gpu) {
+    const bool toCompositor = xrPlay && xrPlay->takes_eye_images();  // no window: the eyes are all there is
+    if (windowed && !gpu && !toCompositor) {
         static const std::string kEditorBlocked = "the editor shows the game in its own view, in the standard range";
         static const std::string kNotBlocked;  // no string is built or copied per frame
         renderer->update_output(world.settings(), cfg.editorMode ? kEditorBlocked : kNotBlocked);
     }
-    if (gpu)
-        gpu->end_frame();
-    else if (windowed && !cfg.editorMode)
+    if (gpu) gpu->end_frame();
+    if (toCompositor) {
+        xr::EyeImages eyes;
+        (void)renderer->eye_images(eyes);  // without two eyes the frame still ends, and nothing is shown
+        xrPlay->submit_eyes(eyes);
+    } else if (!gpu && windowed && !cfg.editorMode) {
         renderer->present(app_gfx_swapchain(), app_framebuffer_width(), app_framebuffer_height(), project.scaleMode);
+    }
     renderStale = false;
     lastRenderDt = dt;
     renderedFrame = inFrame || frame == 0 ? frame : frame - 1;  // index of the frame this picture shows
@@ -1054,6 +1234,32 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
             // scene.preload / assets.preload / async scene.load: this frame's share, then their handles hear it
             tick_background_loads();
         }
+        // The headset: its frame begins here (a real one waits for the display) and its pose joins the input. A replay
+        // and a step played again have theirs already.
+        // A headset is asked for the room, and the player for the permission, only by a game that uses it: an enabled
+        // RealRoom, game.xr.room() or a listener of the room's events.
+        const auto want_room = [&] {
+            if (!xrPlay) return;
+            bool roomWanted = input.room_wanted();
+            for (Entity e : world.entities_with<RealRoom>())
+                roomWanted = roomWanted || std::as_const(world).get<RealRoom>(e)->enabled;
+            xrPlay->set_room_wanted(roomWanted);
+            const Entity origin = xr_active_origin(world);
+            const XROrigin* o = origin != kNullEntity ? std::as_const(world).get<XROrigin>(origin) : nullptr;
+            // Mixed reality only: in a world of its own a real thing cutting through it would be a fault.
+            const bool mixed = o && o->background == XrBackground::Passthrough;
+            xrPlay->set_real_wanted(mixed && o->realOcclusion, !o || o->realOcclusionHands,
+                                    mixed && o->lightEstimation);
+        };
+        want_room();  // before the headset's frame, so a simulated room comes with it
+        if (!resimulating && !replaying && !xrReplay && (xrPlay || xrStartPending || xrOffPending))
+            xr_frame_begin(dt, fixedSteps);
+        // A headset shows 72 to 120 frames a second of a simulation at another rate: with one on, what moves is drawn
+        // between the last two steps whatever render.interpolation says (only drawing reads it). Head and hands are
+        // drawn from the frame's own pose (xr_draw_late).
+        world.interp().enabled = project.renderInterpolation || input.xr_tracking().state != xr::SessionState::Off;
+        want_room();  // a headset whose session has just started
+        xr_update_hold();
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         // In a match, a handler that runs here runs on one machine: what it does to the world the others do not do.
         std::uint64_t revision = 0;
@@ -1074,6 +1280,8 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         local_handlers([&] { scripts.dispatch_back(); });
         // Pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
         local_handlers([&] { scripts.dispatch_gamepads(); });
+        // The headset changed state or was recentred: game.on("xrState" ...)
+        local_handlers([&] { scripts.dispatch_xr(); });
         if (changed && netSession && netSession->match_running() && !warnedOutsideStep) {
             warnedOutsideStep = true;
             FA_WARN(
@@ -1103,6 +1311,18 @@ void Engine::Impl::simulate_step() {
         Input::FixedScope fixedInput(input);
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
         if (netSession) netSession->before_step();
+        // The head camera takes the headset's pose first, so everything below (and the scripts) reads it there.
+        const bool headsetOn = input.xr_tracking().state != xr::SessionState::Off;
+        if (headsetOn) xr_update_hold();
+        if (!cfg.editorMode || playWorld) {
+            if (headsetOn) xr_apply_head(world, input.xr_tracking());
+            xr_apply_tracked(world, input.xr_tracking());  // also once after a session ended: what it lost is lost
+            // The player's room as entities, before the physics sync gives them bodies.
+            if (player_features().has(Feature::XR)) {
+                update_room_entities(world, input.xr_room(), input.xr_tracking(), roomMeshes);
+                update_anchor_entities(world, input.xr_anchors(), input.xr_tracking());
+            }
+        }
         // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
         // the world, so a step sees the same whether a frame was drawn before it or not.
         prepare_bone_attachments(world);
@@ -1117,6 +1337,8 @@ void Engine::Impl::simulate_step() {
         }
         bind_pending_skins(
             world);  // skins added since the last step bind at the pose they have now, before the animators move bones
+        scripts.dispatch_room();  // pieces of the room that came, changed or went: game.on("roomAdded" ...)
+        scripts.dispatch_anchors();
         {
             ProfSystemScope prof(ProfSystem::ScriptsFixedUpdate);
             scripts.fixed_update(fdt);
@@ -1151,6 +1373,27 @@ void Engine::Impl::simulate_step() {
             {
                 ProfSystemScope prof(ProfSystem::Physics);
                 const std::size_t vehicleEvents = world.events().game.size();  // gear changes and landings from here
+                // Hands on things (XRGrabber, XRSocket, XRMechanism, XRLocomotion), before the bodies move.
+                {
+                    XrInteractionContext hands{world, input, physics, float(fixedDt * scale), xrOwnership, {}, {}};
+                    hands.mouseRay = [this](Vec3& origin, Vec3& dir) {
+                        const Vec2 at = input.mouse_position();
+                        if (renderer && renderer->initialized())
+                            renderer->screen_ray(at, origin, dir);
+                        else if (!cpuCameras.all().empty())
+                            cpuCameras.screen_ray(at, origin, dir);
+                        else
+                            return false;
+                        return true;
+                    };
+                    hands.replaceTracked = [this] {
+                        if (input.xr_tracking().state != xr::SessionState::Off)
+                            xr_apply_head(world, input.xr_tracking());
+                        xr_apply_tracked(world, input.xr_tracking());
+                    };
+                    hands.stickTaken = {ui.canvas_scrolls("left"), ui.canvas_scrolls("right")};
+                    xr_interaction_step(hands);
+                }
                 // A Ragdoll told to go limp (or back) lets its bodies go before they are stepped.
                 if (feature_on(player_features(), Feature::Physics3D)) {
                     ragdoll_apply(world, physics, float(fixedDt * scale));
@@ -1228,6 +1471,8 @@ void Engine::Impl::simulate_step() {
             if (player_features().has(Feature::Mesh3D)) update_face_eyes(world, float(fixedDt * scale));
             // Twist bones, eyes and helpers follow their source bones once the arm is solved and before anything hangs from
             // them swings (docs/animation/ANIMATION_3D_CONSTRAINTS.md).
+            // The hands of a headset's player (XRHand) take the tracked joints over their clips, and their twist bones follow.
+            if (player_features().has(Feature::Mesh3D)) xr_pose_hands(world, input.xr_tracking());
             if (player_features().has(Feature::Mesh3D)) update_bone_constraints(world);
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
             // "Spring bones"): the last writer of the 3D palettes.
@@ -1236,6 +1481,8 @@ void Engine::Impl::simulate_step() {
             update_bone_attachments(world);
         } else {
             physics.skip_step();  // what scripts move meanwhile is not a velocity of the bodies on bones
+            // The player's hands move in a paused game too.
+            if (player_features().has(Feature::Mesh3D)) xr_pose_hands(world, input.xr_tracking());
         }
         {
             // Videos follow the game clock: they stop with time.scale 0, and a play / pause / seek a script made still applies.
@@ -1347,6 +1594,30 @@ void Engine::Impl::frame_game(double dt) {
         ProfSystemScope prof(ProfSystem::Ui);
         // Text a plugin's platform keyboard returned (api->submit_text), for the field that took it.
         for (const std::string& typed : plugin_take_submitted_text()) ui.submit_text(world, typed);
+        ui.set_canvas_pointers(xr_canvas_pointers(world, input, physics, ui, float(dt)));
+        UiKeyboardContext keys;
+        keys.mode = project.uiVirtualKeyboard == "always"    ? UiKeyboardMode::Always
+                    : project.uiVirtualKeyboard == "gamepad" ? UiKeyboardMode::Gamepad
+                    : project.uiVirtualKeyboard == "off"     ? UiKeyboardMode::Off
+                                                             : UiKeyboardMode::Headset;
+        if (const xr::Tracking& t = input.xr_tracking(); t.state != xr::SessionState::Off && t.head.orientationValid)
+            keys.head = xr_world_from_tracking(world, t) * Mat4::translate(t.head.position) *
+                        Mat4::from_quat(t.head.orientation);
+        keys.layout = [](std::string_view name) -> std::optional<std::string> {
+            const std::string path = "keyboards/" + std::string(name) + ".json";
+            if (!fs::exists(path)) return std::nullopt;
+            if (fs::file_size(path) > 65536) return std::string();  // no layout is that big: said as a broken one
+            Result<std::string> text = fs::read_text(path);
+            if (!text.ok()) return std::nullopt;
+            return std::move(text.value());
+        };
+        keys.layouts = [] {
+            std::vector<std::string> names;
+            for (const std::string& path : fs::list("keyboards", false, ".json"))
+                names.push_back(path.substr(10, path.size() - 15));  // keyboards/<name>.json
+            return names;
+        };
+        ui.set_keyboard_context(std::move(keys));
         ui.update(world, input, design_size(), float(dt), measure());
         // The timed reveal of screen-space Text (Text.revealSpeed) runs on the frame time like the UI: a dialogue box keeps
         // typing at time.scale 0. Its events are dispatched with the UI's just below.
@@ -1409,6 +1680,14 @@ void Engine::Impl::frame_present(double dt, int fixedSteps, bool profiled) {
         }
     }
     inFrame = false;
+    // The headset's controllers follow what the game asked for this frame; a replayed past frame vibrates nothing.
+    const std::vector<HapticRequest> haptics = input.take_haptics();
+    const std::vector<anchors::Request> anchorRequests = input.take_anchor_requests();
+    if (xrPlay && !resimulating) {
+        xrPlay->anchor_requests(anchorRequests);
+        xrPlay->frame_end(haptics);
+        xr_after_runtime();
+    }
     if (profiled && renderer && Profiler::on())
         Profiler::get().set_latency_ms(
             renderer->take_latency_ms());  // this frame's input-to-present (M78), -1 when none
@@ -1612,6 +1891,23 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         Renderer* r = I.matchViewDepth > 0 ? nullptr : I.renderer.get();
         return pointer && r && r->initialized() && !r->cameras().empty() && !r->design_to_view(*pointer);
     });
+    // The mouse on a panel in the world (WorldCanvas): the ray of the camera that draws under it, and how far along it
+    // something solid stands.
+    I.ui.set_canvas_ray([&I](Vec2 screen) -> std::optional<UiCanvasRay> {
+        Renderer* r = I.renderer.get();
+        UiCanvasRay ray;
+        if (r && r->initialized() && !r->cameras().empty()) {
+            if (!r->design_to_view(screen)) return std::nullopt;  // a bar of the low-resolution picture
+            r->screen_ray(screen, ray.origin, ray.direction, r->camera_at(screen));
+        } else if (!r && !I.cpuCameras.all().empty()) {
+            I.cpuCameras.screen_ray(screen, ray.origin, ray.direction, I.cpuCameras.camera_at(screen));
+        } else {
+            return std::nullopt;
+        }
+        if (const auto hit = I.physics.raycast3d(I.world, ray.origin, ray.direction, 1000.0f))
+            ray.blockedAt = hit->distance;
+        return ray;
+    });
     I.ui.set_surface_pointer(make_ui_surface_pointer(I));  // the pointer through a render target shown on a mesh
     I.ui.set_page_aim(make_ui_page_aim(I));  // ...and the way back: where to click a widget only such a mesh shows
 
@@ -1625,6 +1921,12 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.setup_localization();
     // The fonts of the start language, for the CPU measurer of a run with no renderer (the renderer gets them below).
     I.apply_fallback_fonts();
+
+    // "xr": {"start"}: a game with a window (never the editor's) looks for a headset at its first frame. Known before
+    // the graphics, whose device goes on the headset's GPU. So is a replay, which asks no headset for anything.
+    I.xrReplay = config.replayHeadset;
+    I.xrStartPending = I.project.xr.start != "off" && player_features().has(Feature::XR) && !config.editorMode &&
+                       (I.windowed || config.xrWithoutWindow);
 
     // Graphics.
     if (config.graphics) {
@@ -1661,9 +1963,12 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                 why += " (and the window's OpenGL surface could not come back on it: " + back + ")";
             I.windowClaimed = false;
         };
-        auto start = [&](GpuBackend backend) -> std::string {
+        bool headsetDeviceFailed = false;  // the last start: a device of its own, made for a headset, was not made
+        auto start_once = [&](GpuBackend backend) -> std::string {
+            headsetDeviceFailed = false;
             RendererDesc d = rd;
             d.backend = backend;
+            I.xr_prepare(backend, d);  // before any device is made, the window's D3D11 included
             GfxEnvironment env = I.windowed ? *gfx : I.gpu->environment();
             if (I.windowed && !gpu_backend_on_context(backend)) {
                 if (config.editorMode)
@@ -1706,13 +2011,32 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                     Renderer* renderer = I.renderer.get();
                     app_set_native_window_listener([renderer](const void* w) { renderer->set_native_window(w); });
                 }
+                if (I.xrGraphics) I.xrGraphics->attach(I.renderer.get());
                 return "";
             }
             I.renderer->shutdown();
             I.renderer.reset();
+            I.xr_release_images();
+            headsetDeviceFailed = d.gpuAdapter && !gpu_backend_on_context(backend);
             if (why.empty()) why = "Renderer::init failed";
             release_window(why);  // the renderer destroyed its swapchain: the window is free again
             return why;
+        };
+        // What the headset's runtime asks of a D3D12 or Vulkan device may be more than it can give: the same backend
+        // starts once more without the headset, unless the game needs one.
+        auto start = [&](GpuBackend backend) -> std::string {
+            const std::string why = start_once(backend);
+            if (why.empty() || !headsetDeviceFailed || I.project.xr.start == "required") return why;
+            I.xrStartPending = false;
+            if (!start_once(backend).empty()) {
+                I.xrStartPending = true;  // it is not the headset: the fallback backend may still draw into it
+                return why;
+            }
+            const std::string left = std::string("the headset is left out, and the game runs without it: the ") +
+                                     gpu_backend_name(backend) + " device could not be made for it (" + why + ")";
+            FA_WARN("xr", "{}", left);
+            I.startupProblems.push_back("xr: " + left);
+            return "";
         };
         if (const char* why = Renderer::context_refusal()) {
             // Before making a headless context: it would take the thread from the one the other engine draws with.
@@ -1744,6 +2068,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                 "Graphics unavailable (" + gerr + "); running with graphics=false: no rendering or screenshots.";
             FA_WARN("engine", "{}", msg);
             I.startupProblems.push_back(msg);
+            I.xr_release_images();
             if (I.renderer) I.renderer->shutdown();
             I.renderer.reset();
             if (I.gpu) I.gpu->shutdown();
@@ -1972,6 +2297,13 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                     return ev;
                 }
                 ev.recording = impl->recorder.input();
+                if (ev.recording.contains("frames") && replay_has_real_world(ev.recording["frames"])) {
+                    ev.recording = Json::object();
+                    ev.error =
+                        "the run's recording holds what was found of the player's real room (its shape or the game's "
+                        "anchors), which is not sent anywhere; submit with { proof: \"limits\" }";
+                    return ev;
+                }
                 ev.frames = impl->recorder.frame_count();
                 ev.ok = true;
                 return ev;
@@ -2070,6 +2402,18 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         }));
         I.removalObservers.push_back(I.world.on_destroy([&I](Entity e) { ragdoll_let_go(I.world, e); }));
     }
+    // The capsule hand of an XRHand is the engine's: its mesh goes with the entity.
+    if (const TypeInfo* t = World::type_of_or_null<XRHand>()) {
+        I.removalObservers.push_back(I.world.on_destroy([&I](Entity e) {
+            if (std::as_const(I.world).get<XRHand>(e)) xr_release_hand(I.world, e);
+        }));
+        I.removalObservers.push_back(I.world.on_component_removed(*t, [&I](Entity e) {
+            xr_give_back(I.world, e);
+            xr_release_hand(I.world, e);
+        }));
+    }
+    if (const TypeInfo* t = World::type_of_or_null<XRTracked>())
+        I.removalObservers.push_back(I.world.on_component_removed(*t, [&I](Entity e) { xr_give_back(I.world, e); }));
     I.lipSyncHooks.track = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const VisemeTrack> {
         auto it = I.visemeTracks.find(path);
         if (it == I.visemeTracks.end()) {
@@ -2134,6 +2478,8 @@ void Engine::shutdown() {
     for (auto& hook : I.shutdownHooks) hook();  // a long job of a command is told to stop before the wait below
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
+    I.xrPlay.reset();           // the headset's session ends while the window and the renderer are still there
+    I.xr_release_images();
     I.netLobby.reset();
     I.testPlay.reset();  // its clients speak to this engine's session
     I.netSession.reset();
@@ -2285,7 +2631,15 @@ void Engine::frame(double dt) {
         if (I.cfg.editorMode && feature_on(player_features(), Feature::Mesh3D)) update_voxel_volumes(I.world);
         // The editor edits splines and terrains while paused: the ground follows them.
         if (player_features().has(Feature::Terrain)) terrain_splines_refresh(I.world);
+        if (I.xrPlay) {
+            I.xrPlay->idle(I.input.take_haptics());  // the headset keeps getting frames
+            I.xr_after_runtime();
+        }
         I.render(0.0);
+        if (I.xrPlay) {
+            I.xrPlay->frame_end({});  // idle() took what the game asked the controllers for
+            I.xr_after_runtime();
+        }
         I.end_of_frame(dt, false);
         I.inFrame = false;
         jobs::end_frame(&I.jobOwner);
@@ -2374,7 +2728,15 @@ void Engine::reload_scene() {
 
 bool Engine::plugins_held_back_for_trust() const { return impl_->pluginsHeldBackForTrust; }
 bool Engine::play_world() const { return impl_->playWorld; }
-void Engine::set_play_world(bool on) { impl_->playWorld = on; }
+void Engine::set_play_world(bool on) {
+    impl_->playWorld = on;
+    // The editor's Stop: the headset stops with the game.
+    if (!on && impl_->cfg.editorMode && impl_->xrPlay) impl_->xr_drop();
+}
+void Engine::reset_simulated_headset() {
+    if (impl_->xrPlay && impl_->xrPlay->simulated()) impl_->xr_drop();
+}
+void Engine::set_replay_headset(std::optional<bool> xrEntries) { impl_->xrReplay = xrEntries; }
 void Engine::set_host_rewind(std::optional<ProjectSettings::RewindSettings> settings) {
     if (impl_->rewind) impl_->rewind->set_host(settings);
 }
@@ -2424,8 +2786,14 @@ bool Engine::capture_linear(ImageF& out, double scale, std::string* error) {
     return capture_picture(scale, nullptr, &out, error);
 }
 
+bool Engine::capture_eyes(Image* left, Image* right, double scale, std::string* error) {
+    Image window;  // drawn and read first: the eyes are what that frame made
+    return capture_picture(scale, &window, nullptr, error, left, right);
+}
+
 // One of `display` (the picture as shown) and `linear` (the scene's light) is filled.
-bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::string* error) {
+bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::string* error, Image* left,
+                             Image* right) {
     Impl& I = *impl_;
     auto fail = [&](const std::string& m) {
         if (error) *error = m;
@@ -2475,6 +2843,11 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
             if (r) r->set_screen_items(true);
         }
     } items{linear ? I.renderer.get() : nullptr};
+    struct FlatGuard {  // the two eyes have no common picture in scene light: an .exr is the head camera's own view
+        bool& flat;
+        ~FlatGuard() { flat = false; }
+    } flatView{I.flatPicture};
+    flatView.flat = linear != nullptr;
     if (linear) {
         I.renderer->set_screen_items(false);
         I.renderStale = true;
@@ -2508,6 +2881,9 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
     std::string cerr;
     if (!(linear ? I.renderer->capture_linear(*linear, &cerr) : I.renderer->capture(*display, &cerr)))
         return fail("Screenshot capture failed: " + cerr);
+    // Here, before the scale goes back: that makes the eyes' images again.
+    if ((left && !I.renderer->capture_eye(0, *left, &cerr)) || (right && !I.renderer->capture_eye(1, *right, &cerr)))
+        return fail(cerr);
     if (linear) I.renderStale = true;  // the next picture has the interface again
     return true;
 }
@@ -2813,6 +3189,9 @@ void start_recording(Engine::Impl& I, bool withHttp) {
     for (const Touch& t : in.touches()) I.recorder.touch_begin(f, t.id, t.position);
     for (const std::string& name : in.action_overrides())
         I.recorder.action(f, name, true);  // game.input actions held now
+    if (in.xr_tracking().state != xr::SessionState::Off) I.recorder.xr_tracking(f, in.xr_tracking());
+    if (in.xr_room()) I.recorder.xr_room(f, nullptr, in.xr_room());
+    if (in.xr_anchors()) I.recorder.xr_anchors(f, in.xr_anchors());
 }
 }  // namespace
 
@@ -3243,7 +3622,7 @@ render::DynamicResolutionState Engine::dynamic_resolution_state() const {
     if (!s.enabled) return st;
     st.scale = I.dynamic_factor();
     st.frameMs = I.dynRes.smoothedMs();
-    st.targetMs = render::dynamic_target_ms(s, I.refreshHz);
+    st.targetMs = I.xrTargetMs > 0.0 ? I.xrTargetMs : render::dynamic_target_ms(s, I.refreshHz);
     st.source = I.dynSource;
     return st;
 }
@@ -3487,6 +3866,11 @@ void Engine::profile_latency(std::string* driver, std::string* reason) {
     if (reason) *reason = why;
 }
 
+double Engine::profile_headset_budget_ms() const {
+    const Impl& I = *impl_;
+    return I.xrPlay && I.renderer && I.renderer->stereo() ? I.xrPlay->timing().budget_ms() : 0.0;
+}
+
 Json Engine::profile_frame_generation() {
     Json j = frame_generation_report();
     if (j.is_object() && !j.empty() &&
@@ -3536,6 +3920,7 @@ const TextMeasurer* Engine::text_measurer() const {
     return impl_->matchViewDepth > 0 ? impl_->matchText.get() : &impl_->cpuText;
 }
 const CameraSet* Engine::camera_set() const { return &impl_->cpuCameras; }
+void Engine::set_xr_ownership(XrOwnership* ownership) { impl_->xrOwnership = ownership; }
 void Engine::set_text_scale(float scale) {  // the callers (ui.textScale, ui.set_text_scale) check the range
     if (impl_->matchViewDepth > 0) impl_->localScreen.textSet = true;
     ScriptHost::set_text_scale(scale);

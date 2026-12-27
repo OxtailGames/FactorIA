@@ -90,6 +90,9 @@ The server is the engine that runs the game: it simulates, and the clients are t
 | `port` | integer | no | UDP port; default 7777, 0 takes a free one. |
 | `address` | string | no | Address to listen on; default 127.0.0.1 (this machine only), "*" every address. |
 | `radius` | number | no | How far from a client's entities an entity with relevance distance still travels; 0 (default) is no limit, or the camera load radius of a streamed world. |
+| `grabReach` | number | no | Replicate mode: how far (m) a grabbable may be from something a client owns for it to take it in an XR hand; 0 is no limit, default 6. |
+| `rigMaxSpeed` | number | no | Replicate mode: the speed (m/s) a client may move its XROrigin at, with 1.5 seconds of it saved up for a teleport; 0 is no limit, default 20. |
+| `rigMaxReach` | number | no | Replicate mode: how far (m) from its XROrigin a client may say its head and hands are; 0 is no limit, default 5. |
 | `maxPeers` | integer | no | Clients at once; default 32. |
 | `kilobytesPerSecond` | integer | no | State sent to each client at most; default 64. |
 | `sendRate` | integer | no | State packets per second at most; default 30. |
@@ -346,6 +349,9 @@ The members join with the server's key, so nobody else passes for it. A server a
 | `address` | string | no | Reached directly: the address to listen on (default "*"). |
 | `advertise` | string | no | Reached directly: the "host:port" the members join, when address does not say it. |
 | `radius` | number | no | As in net.host. |
+| `grabReach` | number | no | As in net.host. |
+| `rigMaxSpeed` | number | no | As in net.host. |
+| `rigMaxReach` | number | no | As in net.host. |
 | `maxPeers` | integer | no | As in net.host; default the lobby's players. |
 | `kilobytesPerSecond` | integer | no | As in net.host. |
 | `sendRate` | integer | no | As in net.host. |

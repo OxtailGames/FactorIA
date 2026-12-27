@@ -643,6 +643,42 @@ TEST_CASE("sun shafts: rays stream from the sun's place, stronger near it; nothi
     }
 }
 
+TEST_CASE("sun shafts: a sun that only the right eye of a headset sees is not lost when the eyes share a pass") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // Each eye sees 52 degrees to its own side and 40 to the other's: 57 degrees to the right the sun is in the margin of
+    // the right eye (which fades the shafts out past the edge) and out of the left one's.
+    Image right[2];
+    for (const int i : {0, 1}) {
+        Own own(g);
+        REQUIRE_MESSAGE(own.ok, own.error);
+        SunScene s;
+        s.shafts(1.0f, 0.1f, 1.0f);
+        s.w.get<Transform>(s.sun)->rotation = Vec3{0, 123, 0};
+        render::StereoView v;
+        v.head = s.cam;
+        v.width = v.height = 128;
+        for (const int eye : {0, 1}) {
+            v.eyes[std::size_t(eye)].left = radians(eye == 0 ? -52.0f : -40.0f);
+            v.eyes[std::size_t(eye)].right = radians(eye == 0 ? 40.0f : 52.0f);
+        }
+        v.screenEffects = true;
+        v.passes = i == 0 ? render::StereoPasses::Two : render::StereoPasses::Auto;
+        own.r.set_stereo(&v);
+        own.draw(s.w);
+        INFO("why: " << own.r.stats().stereoWhy);
+        INFO(joined(own.order()));
+        CHECK(has_pass(own.order(), "shafts-add"));
+        CHECK(own.r.stats().stereoPasses == "twoPass");
+        // For the right eye's sun, not for a prepass that the left eye asked for. A backend with no one-pass path says that.
+        if (i == 1 && own.r.supports("singlePassStereo"))
+            CHECK(own.r.stats().stereoWhy.find("sun shafts") != std::string::npos);
+        std::string err;
+        REQUIRE_MESSAGE(own.r.capture_eye(1, right[i], &err), err);
+    }
+    CHECK(max_diff(right[0], right[1]) == 0);
+}
+
 TEST_CASE("sun shafts: in a split screen each camera has its own sun place and rectangle") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

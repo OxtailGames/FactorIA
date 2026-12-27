@@ -316,8 +316,8 @@ void apply_fill(World& w, Entity e, Vec2 design, const VisualMeasure& m) {
     }
     float room = p->size.y;
     if (p->fit) {
-        const EdgeInsets in = ui_layout_insets(w);
-        const float screenH = ui_layout_screen(w, design).y;
+        const EdgeInsets in = ui_layout_insets(w, parent);
+        const float screenH = ui_layout_screen(w, ui_design_size(w, parent, design)).y;
         room = p->safeArea ? screenH - in.top - in.bottom : screenH;
         if (p->maxSize.y > 0) room = std::min(room, p->maxSize.y);
     }
@@ -374,7 +374,7 @@ bool leaves_screen(const World& w, Entity e, const Panel& p, Vec2 design, const 
         if (!up || !up->fit || used_layout(*up) == UiLayout::None) break;
         need = up->size;
     }
-    const Vec2 screen = ui_layout_screen(w, design);
+    const Vec2 screen = ui_layout_screen(w, ui_design_size(w, e, design));
     const bool wide = need.x > screen.x + 0.5f, tall = need.y > screen.y + 0.5f;
     return (wide && (p.layout == UiLayout::Row || p.layout == UiLayout::Grid)) ||
            (tall && (p.layout == UiLayout::Column || p.layout == UiLayout::Grid));
@@ -392,9 +392,9 @@ std::optional<Rect> rect_of(const World& w, Entity e, Vec2 designSize, const Vis
     } else if (ui_box(w, e)) {
         return ui_rect(w, e, designSize);  // pixels: the callers of ui_screen_rect want those
     }
-    const Mat4 m = layoutSpace ? ui_layout_matrix(w, e) : w.world_matrix(e);
-    const Vec2 uiScreen = ui_layout_screen(w, designSize);
-    const EdgeInsets uiInsets = ui_layout_insets(w);
+    const Mat4 m = layoutSpace ? ui_layout_matrix(w, e) : ui_surface_matrix(w, e);
+    const Vec2 uiScreen = ui_layout_screen(w, ui_design_size(w, e, designSize));
+    const EdgeInsets uiInsets = ui_layout_insets(w, e);
     bool any = false;
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     for (const VisualFootprint& f : visual_footprints(w, e, measure, true)) {
@@ -531,7 +531,7 @@ void UiSystem::layout(World& w, Vec2 design, const VisualMeasure& m, bool warn) 
             warnedFit_.erase(e.bits());
             continue;
         }
-        const Vec2 screen = ui_layout_screen(w, design);
+        const Vec2 screen = ui_layout_screen(w, ui_design_size(w, e, design));
         if (p->size.x > screen.x + 0.5f || p->size.y > screen.y + 0.5f) {
             if (warnedFit_.insert(e.bits()).second)
                 FA_WARN("ui",

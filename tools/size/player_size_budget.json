@@ -13,8 +13,8 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 54242365,
-      "baselineBytes": 41724896,
+      "maxBytes": 50079286,
+      "baselineBytes": 45526624,
       "note": "GNU ld link map (the per-library numbers count what the linker places, without .bss and debug sections).",
       "baselineLibraries": {
         "fa_scene": 12049135,
@@ -52,8 +52,8 @@
         }
       ],
       "map": "player/factoria_player_vulkan.map",
-      "maxBytes": 62447882,
-      "baselineBytes": 48036832,
+      "maxBytes": 57017981,
+      "baselineBytes": 51834528,
       "note": "GNU ld link map. Set from the first CI run of M77 (0.37.0). The fa_render sources compiled again for Vulkan count as fa_render_vulkan.",
       "baselineLibraries": {
         "fa_scene": 12049068,
@@ -122,8 +122,8 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 52169062,
-      "baselineBytes": 40130048,
+      "maxBytes": 47705293,
+      "baselineBytes": 43368448,
       "note": "MSVC /MAP: the per-library numbers are the gaps between the public symbols, so a static function counts for the public symbol before it.",
       "baselineLibraries": {
         "fa_render": 15014144,
@@ -330,29 +330,9 @@
           "strip": "none"
         }
       ],
-      "maxBytes": 33574734,
-      "baselineBytes": 30522485,
-      "note": "No `map` is named for this entry: the per-library numbers are the sizes of the archives the player links (player/player_libs-Release.txt, written with FA_PLAYER_LINK_MAP=ON). The link now also writes wasm-ld's map (web-playable reads it).",
-      "baselineLibraries": {
-        "fa_scene": 54554460,
-        "fa_render": 30323988,
-        "fa_runtime": 24509306,
-        "fa_core": 9078280,
-        "fa_audio": 7375000,
-        "fa_script": 5506472,
-        "fa_physics": 3814756,
-        "fa_platform": 3310702,
-        "fa_services": 2672548,
-        "fa_ui": 1791236,
-        "fa_ext_basisu_transcoder": 1458368,
-        "fa_ext_quickjs": 1305872,
-        "fa_ext_manifold": 1302330,
-        "fa_ext_harfbuzz": 967924,
-        "fa_ext_box2d": 483812,
-        "fa_ext_xatlas": 286568,
-        "fa_ext_meshoptimizer": 206644,
-        "fa_ext_sheenbidi": 114796
-      }
+      "maxBytes": 37674157,
+      "baselineBytes": 34249233,
+      "note": "No `map` is named for this entry: the per-library numbers are the sizes of the archives the player links (player/player_libs-Release.txt, written with FA_PLAYER_LINK_MAP=ON). The link now also writes wasm-ld's map (web-playable reads it)."
     },
     "web-playable-wasm": {
       "description": "factoria_player.js + factoria_player.wasm of the small web player for playable ads: preset web-playable (Emscripten, -Oz and wasm-opt -Oz, Closure on the glue), uncompressed, built with the profile fixed to 'playable' (FA_PLAYER_PROFILE=playable, core/features.h: no 3D, ray tracing, upscalers, 3D physics, compute or custom shaders, KTX2, complex text, generative audio, MP3, video, dev commands or platform services) and without the data a web player never uses (ray tracing kernels, a Latin-only font, api.json). What a game loses by it: docs/exporting/EXPORTING_PLAYABLE.md. Measured by ci.yml (job web-playable).",

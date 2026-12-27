@@ -5,9 +5,9 @@ function is available to tools as `fa::export_project` (`fa/tooling/export.h`), 
 `project.export`, and in the editor as the **Export Game** item of the menu bar ([From the editor](#from-the-editor)).
 
 ```bash
-factoria export [project] --platform <linux|windows|macos|android|ios|web|playable> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
+factoria export [project] --platform <linux|windows|macos|android|ios|visionos|web|playable> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
                 [--player PATH] [--engine-root DIR | --mobile-dir DIR] [--allow-player-mismatch] [--allow-missing-plugins]
-                [--single-file [--single-file-max-mb N]] [--server] [--json]
+                [--single-file [--single-file-max-mb N]] [--headset quest|pico|androidxr|none] [--server] [--json]
 ```
 
 `--format` is for Android (`apk` by default, `aab` for Google Play, `gradle` for only the project): see [Android](exporting/EXPORTING_MOBILE.md#android);
@@ -19,14 +19,14 @@ player and `game.pak`, plus a zip itch.io takes as an HTML5 game; with `--single
 
 Before anything is written the project is validated: `factoria.json` must exist,
 `name` must be set, `mainScene` must exist and `id` must be a reverse-DNS
-identifier (required for Android and iOS: `com.example.spacedodge`, letters,
+identifier (required for Android, iOS and visionOS: `com.example.spacedodge`, letters,
 digits and underscores, every part starting with a letter; Java keywords such
 as `new` are rejected for Android). Errors name the file, the JSON pointer and
 the fix.
 
 The result goes to `<out>/<game-slug>-<platform>/` (default `--out`:
-`<project>/build/export`). That folder is deleted and recreated on every
-export, but only when it is empty or an export wrote it: a folder of yours that happens to have that name is never
+`<project>/build/export`; a headset's Android export to `<out>/<game-slug>-android-<headset>/`). That folder is deleted
+and recreated on every export, but only when it is empty or an export wrote it: a folder of yours that happens to have that name is never
 deleted ([Replacing an earlier export](exporting/EXPORTING_CONTENTS.md#replacing-an-earlier-export)). `--json` prints the report: `outputDir`, `mode` (Android and iOS only, see [Mobile exports](exporting/EXPORTING_MOBILE.md#mobile-exports-prebuilt-or-source)),
 `format` and `artifact` (Android: the format, and the absolute path of the APK/AAB that was built; Linux with `appimage`: the AppImage; web: `zip` and the zip), `mode` also tells where the web player came from,
 `notices` (see [License notices](exporting/EXPORTING_CONTENTS.md#license-notices)), `pack` and `packed` (a `--release` desktop export: the pack and the paths in it), `files`
@@ -43,13 +43,80 @@ gets `AI_CONTENT_DISCLOSURE.md` ([AI content disclosure](exporting/EXPORTING_CON
 - [Mobile](exporting/EXPORTING_MOBILE.md): Mobile exports: prebuilt or source, Android and iOS export details.
 - [Uploading to stores and store page material](exporting/EXPORTING_STORES.md): Uploading to stores and the store page material.
 
+## Android headsets
+
+`--headset quest|pico|androidxr` (or `export.android.headset` in `factoria.json`, the editor's **Headset** menu of the
+Android settings, or the `headset` argument of `project.export`) makes the Android export an app for that headset;
+`none`, or nothing, is the app for phones and tablets. The option wins over the setting. See
+[Headsets](XR.md#android-headsets) for the whole way to the device. Not yet verified on a headset.
+
+One project exports the phone app and each headset's app, each to its own folder
+(`build/export/<game>-android/`, `build/export/<game>-android-quest/`...), so one export keeps the others. They all
+have the same application id and version code: a device holds one of them at a time, and Google Play takes a version
+code once per app, so set `export.android.versionCode` before building a second bundle for the same listing.
+
+Every headset build is named `<game>-<headset>[-debug].apk` (or `.aab`), is landscape, asks for no touch screen,
+declares the permissions OpenXR asks for (`OPENXR_SYSTEM`, the detailed hand data) and the `<queries>` that let it find
+the runtime. On top of that:
+
+| Headset | Manifest | Processors and SDK levels |
+|---|---|---|
+| `quest` | head tracking required, hand tracking, the supported devices (`quest2`, `questpro`, `quest3`, `quest3s`, `vrglasses`), the VR launch category; eye tracking only with `"xr": {"eyeGaze": true}` | arm64; `minSdk` 32 and `targetSdk` 34 unless `factoria.json` writes others |
+| `pico` | head tracking, the VR application type | arm64; the project's levels |
+| `androidxr` | the OpenXR feature required, controllers and hand tracking, full-space start, the immersive launch category; eye tracking only with `eyeGaze` | arm64 and x86_64, as a phone app; the project's levels |
+
+The export warns, with the fix, about what it can read in the project that the shop would refuse or the player would
+notice: no `"xr": {"start": ...}`, SDK levels outside the shop's, permissions Meta's store does not take, an App Bundle
+for Meta, `INTERNET` with no network host declared, textures shipped uncompressed, no `xr.msaa` (with the settings
+proposed for a headset) and, once built, a Quest APK over 1 GB. The warnings are not the shop's review: read the shop's
+current rules before you submit.
+
+## Apple Vision Pro
+
+`--platform visionos` (also `xros`, `visionpro`) writes the game and `build_visionos.sh`, which configures an Xcode
+project from a FactorIA source checkout with the game inside. It is an export of the command line and of
+`project.export`: the editor's Export window does not list it. There are no prebuilt players: name the checkout with
+`--engine-root` or `FACTORIA_ENGINE_DIR` (a `factoria` built from source finds its own). Building needs a Mac, Xcode with
+the visionOS platform (Xcode > Settings > Components; `factoria setup xcode` says whether it is there) and CMake 3.28 or
+newer. **The visionOS player has been compiled
+and linked, and never run on a device or in a simulator.**
+
+```bash
+./build_visionos.sh                                   # the Xcode project for a device, opened
+./build_visionos.sh --simulator --run                 # build, install and start in the visionOS Simulator
+FA_IOS_DEVELOPMENT_TEAM=<TEAMID> ./build_visionos.sh --run    # on a paired Apple Vision Pro
+```
+
+| The game | The app |
+|---|---|
+| `"xr": {"start": "auto"}` or `"required"` | an immersive space, drawn for each eye; `export.visionos.immersion` `"full"` (default) hides the room, `"mixed"` shows it where the picture covers nothing, while the game sees through ([XR_MIXED_REALITY.md](XR_MIXED_REALITY.md)) |
+| no `xr`, or `"start": "off"` | a window with the flat game, played with touch (look and pinch) or a game controller |
+
+Signing, the icon, its background colour, the build number, the privacy manifest and `usesNonExemptEncryption` are those
+of `export.ios`. The icon becomes a layered icon: the background colour behind, the icon in front, both cut round by the
+system. `Info.plist` gets a usage text only for what the game uses: the local network with `network.lan`; in a headset
+game, hand tracking with `handsAsControllers` or a `XRHand`, the surroundings with `xr.room`, `anchors` or `light`, and
+spatial controllers. No entitlement is needed for them. The texts are the engine's English ones.
+`xr.foveation` other than `"off"` asks the system for its foveated layer. `export.protect` works as on iOS.
+
+What it does not have yet, each said by the export when the game asks for it:
+
+- The gaze is never readable by an app, so there is no `xr.eyeGaze` and no hover before a pinch; the depth of the
+  surroundings (`xr.depth`) is not measured. Hands, look and pinch, spatial controllers, the room, its light and anchors
+  have never run on a device; how they behave is in [XR.md](XR.md#apple-vision-pro-hands-and-look-and-pinch)
+  (repository only, not in the binary).
+- By default the system turns a game controller's presses into pinches at what the player looks at; the player's window
+  opts out of it, but an immersive space has no view that could, and what happens there has not been tried on a device.
+- No native plugins (so no ads, purchases or platform services), no `--live`, no `devices.deploy`; a window game has no
+  on-screen keyboard.
+
 ## From an AI: `project.export`
 
 The same export is the command `project.export` (MCP tool `project_export`, also `factoria call project.export`, the
 editor console and `fa.call` in scripts), so an AI connected over MCP can build a Windows folder or the Android
 APK without a shell. Arguments are all optional: `platform` (default: this machine), `format` (Android: `apk`, `aab` or
 `gradle`; Linux: `appimage`), `out` (parent folder, relative to the project and inside it like the `fs.*` commands, default `build/export`),
-`release` and `server` ([a server of its own](#a-server-of-its-own)). It returns the report (`outputDir`, `mode` (Android, iOS, web), `format`, `artifact`, `notices`, `pack` and `packed` for a release desktop export, `pluginsLeftOut` with `allowMissingPlugins`, `materials` when the game has custom materials, `files`, `nextSteps`, `warnings`); an
+`headset` (Android: [above](#android-headsets)), `release` and `server` ([a server of its own](#a-server-of-its-own)). It returns the report (`outputDir`, `mode` (Android, iOS, web), `format`, `artifact`, `notices`, `pack` and `packed` for a release desktop export, `pluginsLeftOut` with `allowMissingPlugins`, `materials` when the game has custom materials, `files`, `nextSteps`, `warnings`); an
 unknown platform or format or a failed validation is an error with a hint. An Android export runs Gradle, which takes from
 seconds to minutes (the first one much longer): the call returns when the build is done.
 `dryRun: true` runs every check of the export and writes nothing: it returns `platform`, `outputDir` (the folder an

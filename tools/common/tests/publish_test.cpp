@@ -1113,6 +1113,30 @@ TEST_CASE("publish.appstore: a missing xcrun says how to get Xcode") {
     }
 }
 
+TEST_CASE(
+    "publish.googleplay: an Android XR project's bundle is found in its own folder, and the other app's is named") {
+    MobileFixture f;
+    f.edit([](Json& j) { j["export"]["android"]["headset"] = "androidxr"; });
+    const std::string out = stdfs::weakly_canonical(f.dir + "/build/export").generic_string();
+    const std::string xr = out + "/space-dodge-android-androidxr/space-dodge-androidxr.aab";
+
+    Error e = f.fails(f.store("googleplay"));  // only the phone's is there: not taken for the headset's
+    CHECK(has(e.message, "space-dodge-androidxr.aab"));
+    CHECK(has(e.hint, "phone's bundle exists"));
+    CHECK(has(e.hint, f.aab));
+
+    testing::write_all(xr, "PK\x03\x04 aab");
+    CHECK(f.ok(f.store("googleplay")).uploads[0].folder == xr);
+
+    // A Quest project's Google Play app is the phone's: its own export goes to another shop.
+    f.edit([](Json& j) { j["export"]["android"]["headset"] = "quest"; });
+    CHECK(f.ok(f.store("googleplay")).uploads[0].folder == f.aab);
+    stdfs::remove(f.aab);
+    e = f.fails(f.store("googleplay"));
+    CHECK(has(e.hint, "--headset none"));
+    CHECK(has(e.hint, "Android XR bundle exists"));
+}
+
 TEST_CASE("publish.googleplay dry run: the exact fastlane supply command line, the release notes files and no secret "
           "anywhere") {
     MobileFixture f;

@@ -146,6 +146,17 @@ Vec3 ui_layout_translation(const World& w, Entity e);
 // on the old path, where the group's scale multiplies the child's own offset and the anchor stays where it is.
 bool ui_widget_ancestor_turns(const World& w, Entity e);
 
+// Below a WorldCanvas (world_canvas.h) a widget or a screen-space visual is laid out in the canvas's pixels and not the
+// screen's: the functions above that take a designSize swap it for the canvas's, and nothing above the canvas entity
+// turns, scales or moves it. These give the same to whoever does that arithmetic itself.
+// The size in pixels of the surface `e` is on: the canvas's above it, else `designSize`.
+Vec2 ui_design_size(const World& w, Entity e, Vec2 designSize);
+// ui_layout_insets of that surface: none on a canvas.
+EdgeInsets ui_layout_insets(const World& w, Entity e);
+// The matrix a screen-space visual at `e` is placed with: its world matrix, or, on a canvas, the one from the canvas
+// down. blended as in World::drawn_matrix (what is drawn: true).
+Mat4 ui_surface_matrix(const World& w, Entity e, bool blended = false);
+
 // The map from layout space to the screen, both in UI units, of everything drawn for `e`: its own scale and rotation about its
 // origin, then each ancestor's about its own. Identity when no entity from `e` up has rotation.z or scale.x/.y other than 0 / 1.
 UiAffine ui_transform(const World& w, Entity e, Vec2 designSize);

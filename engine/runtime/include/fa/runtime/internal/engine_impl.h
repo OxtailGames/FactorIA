@@ -28,8 +28,10 @@
 #include "fa/runtime/entity_input.h"
 #include "fa/runtime/internal/net_hooks.h"
 #include "fa/scene/networked.h"
+#include "fa/platform/room.h"
 #include "fa/platform/websocket.h"
 #include "fa/render/text_measure.h"
+#include "fa/render/xr_graphics.h"
 #include "fa/runtime/character_appearance.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/footprints.h"
@@ -67,6 +69,10 @@ constexpr double kMaxFrameDt = 0.25;  // Engine::frame clamps dt to this (a repl
 
 // The game window as scripts see it (`window.*`): fa/platform/app.h plus the frame cap. Engine::window() hands it out only
 // for a game that owns a window (not headless, not the editor's game view); window_control.cpp.
+class XrPlay;
+class XrOwnership;
+struct XROrigin;
+
 class AppWindowControl final : public WindowControl {
 public:
     std::string mode() const override;
@@ -373,8 +379,47 @@ struct Engine::Impl {
     std::uint64_t frame = 0;
     std::uint64_t sceneSerial = 0;       // counts scene loads: a snapshot of another scene cannot be restored
     std::unique_ptr<PlayRewind> rewind;  // play.snapshot, play.restore and the ring of runtime.rewind
-    bool resimulating = false;    // steps already run are played again: nothing towards the outside happens twice
-    std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
+    XrOwnership* xrOwnership = nullptr;  // who may take a networked thing in the hand (Engine::set_xr_ownership)
+    // The headset (xr_play.h): null unless the game asked for one, so a flat game has none of it. A device, not state:
+    // what the simulation knows of it is Input::xr_tracking, which snapshots and replays keep.
+    std::unique_ptr<XrPlay> xrPlay;
+    // Which piece of the room each entity's hidden mesh was made from (src/xr_room_entities.h): no snapshot holds them.
+    std::map<std::uint32_t, real_room::PiecePtr> roomMeshes;
+    bool xrStartPending = false;    // factoria.json "xr": {"start"}: tried at the first frame, with the scene there
+    bool xrOffPending = false;      // xr_start ended a session: the next frame tells the game, whatever came after
+    std::string xrRequiredFailure;  // "xr": {"start": "required"} found no headset: what the player is told
+    bool xrReturnButton = false;    // the next session waits for the page's button: the player left the last one
+    // Set while a replay feeds the input: whether the recording has "xr" entries (Engine::set_replay_headset).
+    std::optional<bool> xrReplay;
+    // The headset's images (fa/render/xr_graphics.h): the binding of the renderer that started, null where no runtime
+    // takes its images (Metal, OpenGL ES, a game without a window), and the session then has no pictures.
+    std::shared_ptr<render::XrGraphics> xrGraphics;
+    std::shared_ptr<xr::PreparedRuntime> xrPrepared;  // opened before the device was made, for the first session
+    std::optional<render::XrApi> xrImagesApi;         // the API the renderer can give a headset images through
+    std::optional<render::XrApi> xr_images_for(GpuBackend backend) const;
+    xr::SessionOptions xr_session_options() const;
+    // Before the renderer of `backend` makes its device: asks the runtime which GPU the headset is on (`desc`).
+    void xr_prepare(GpuBackend backend, RendererDesc& desc);
+    void xr_release_images();  // before the renderer goes
+    void xr_after_runtime();   // after a frame's calls of the runtime: the GL state, the window's vsync and waits
+    // A real session (xr.start and the project setting); Ok with a simulated headset on. `waitForClick`: a browser's
+    // session waits for the page's button even inside a gesture.
+    Result<void> xr_start(bool waitForClick = false);
+    std::string xr_button_text() const;  // of a browser page's button (export.web.xr), in the game's language
+    void xr_frame_begin(double dt, int fixedSteps);  // before the frame's steps: the pose and state into the input
+    void xr_update_hold();                           // factoria.json "xr": {"pauseUnfocused"}
+    void xr_leave_page();         // the game ends: a browser's session ends first, so the window's frames run again
+    void xr_drop();               // the headset is off at once, and nothing is told to the game
+    bool flatPicture = false;     // an .exr: the head camera's own view, not the eyes
+    bool warnedFlatHead = false;  // the headset is on and the head camera is orthographic: said once
+    void sync_stereo();           // before a picture: the two eyes of the headset, or one view
+    // Why XROrigin.uiDistance's panel is not a layer of the runtime's own ("" = it can be).
+    std::string ui_layer_block(const XROrigin& origin) const;
+    int xr_foveation_level() const;  // factoria.json xr.foveation as 0 (off) to 3 (high), now
+    bool xrGpuTimed = false;         // the headset turned the renderer's GPU timing on
+    double xrTargetMs = 0.0;         // the dynamic resolution's GPU target while a headset sets it; 0: the window's
+    bool resimulating = false;       // steps already run are played again: nothing towards the outside happens twice
+    std::uint64_t fixedStep = 0;     // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;
     bool wasUserPaused =
         false;  // scripts.user_time_scale() was 0 at the start of the last frame (pad rumble stops on the edge)
@@ -638,6 +683,7 @@ void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_
 void register_net_commands(Engine& engine,
                            Engine::Impl& impl);  // net_commands.cpp: net.host, .join, .leave, .info, .stats, ...
 void register_water_commands(Engine& engine, Engine::Impl& impl);  // water_commands.cpp: water.sample
+void register_xr_commands(Engine& engine, Engine::Impl& impl);     // xr_commands.cpp: xr.info
 void register_crowd_commands(Engine& engine,
                              Engine::Impl& impl);  // crowd_commands.cpp: crowd.spawn, .clear, .set_goal, .info
 void register_ragdoll_play_commands(Engine& engine,

@@ -2032,3 +2032,342 @@ TEST_CASE("project.protect_player puts the project's keys into a player library 
     CHECK_FALSE(call(Json::object({{"file", other}, {"sign", true}})).ok);
     CHECK(testing::read_all(other) == "no slot here");
 }
+
+// ---- headsets (export.android.headset) --------------------------------------------------------------
+
+namespace {
+
+// A manifest's elements as lines: comments and empty lines out, indentation kept.
+std::vector<std::string> xml_lines(const std::string& text) {
+    std::string bare;
+    std::size_t at = 0;
+    for (std::size_t open = text.find("<!--"); open != std::string::npos; open = text.find("<!--", at)) {
+        const std::size_t close = text.find("-->", open);
+        REQUIRE(close != std::string::npos);
+        bare += text.substr(at, open - at);
+        at = close + 3;
+    }
+    bare += text.substr(at);
+    std::vector<std::string> lines;
+    std::string line;
+    for (char c : bare + "\n") {
+        if (c == '\r') continue;
+        if (c != '\n') {
+            line += c;
+            continue;
+        }
+        if (line.find_first_not_of(' ') != std::string::npos) lines.push_back(line);
+        line.clear();
+    }
+    return lines;
+}
+
+// The lines of `from` that `other` does not have (each line of `other` answers for one of `from`), trimmed, in order.
+std::vector<std::string> lines_missing_in(const std::vector<std::string>& from, std::vector<std::string> other) {
+    std::vector<std::string> out;
+    for (const std::string& line : from) {
+        const auto found = std::find(other.begin(), other.end(), line);
+        if (found != other.end())
+            other.erase(found);
+        else
+            out.push_back(line.substr(line.find_first_not_of(' ')));
+    }
+    return out;
+}
+
+struct HeadsetExport {
+    std::string manifest, gradle, properties;  // "\r\n" read as "\n": a Windows checkout has the templates with CRLF
+    std::vector<std::string> warnings;
+    std::string folder;                         // the name of the output folder
+    bool armPlayer = false, x86Player = false;  // which prebuilt players the project took
+};
+
+HeadsetExport export_headset_game(const std::string& headset, const std::string& members) {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp, members);
+    ExportOptions o = options(game, tmp, "gradle");
+    o.headset = headset;
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(r->headset == (headset == "none" ? "" : headset));
+    const stdfs::path root = r->outputDir;
+    const stdfs::path libs = root / "app/src/main/jniLibs";
+    return {testing::read_text(root / "app/src/main/AndroidManifest.xml"),
+            testing::read_text(root / "app/build.gradle"),
+            testing::read_text(root / "gradle.properties"),
+            r->warnings,
+            root.filename().generic_string(),
+            stdfs::exists(libs / "arm64-v8a" / "libfactoria_player.so"),
+            stdfs::exists(libs / "x86_64" / "libfactoria_player.so")};
+}
+
+}  // namespace
+
+TEST_CASE("android export: each headset's manifest says what OpenXR and its maker ask, and nothing else") {
+    const std::string start = R"("xr": {"start": "auto"})";
+    const HeadsetExport phone = export_headset_game("none", start);
+    const std::vector<std::string> base = xml_lines(phone.manifest);
+    CHECK(phone.manifest.find("{{") == std::string::npos);
+    CHECK(phone.manifest.find("openxr") == std::string::npos);
+    CHECK(phone.manifest.find("headtracking") == std::string::npos);
+    CHECK(phone.manifest.find("android:screenOrientation=\"sensorLandscape\"") != std::string::npos);
+    CHECK(phone.gradle.find("abiFilters 'arm64-v8a', 'x86_64'") != std::string::npos);
+    CHECK(phone.gradle.find("minSdk 26") != std::string::npos);
+    CHECK(phone.gradle.find("targetSdk 36") != std::string::npos);
+    CHECK(phone.gradle.find("compileSdk 36") != std::string::npos);
+    CHECK(phone.folder == "space-dodge-android");
+    CHECK(phone.armPlayer);
+    CHECK(phone.x86Player);
+
+    const std::vector<std::string> queries = {
+        "<provider android:authorities=\"org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker\" "
+        "/>",
+        "<intent>",
+        "<action android:name=\"org.khronos.openxr.OpenXRRuntimeService\" />",
+        "</intent>",
+        "<intent>",
+        "<action android:name=\"org.khronos.openxr.OpenXRApiLayerService\" />",
+        "</intent>"};
+    const auto joined = [](std::initializer_list<std::vector<std::string>> parts) {
+        std::vector<std::string> all;
+        for (const auto& part : parts) all.insert(all.end(), part.begin(), part.end());
+        std::sort(all.begin(), all.end());
+        return all;
+    };
+    const std::vector<std::string> permissions = {
+        "<uses-permission android:name=\"org.khronos.openxr.permission.OPENXR_SYSTEM\" />",
+        "<uses-permission android:name=\"org.khronos.openxr.permission.ACCESS_DETAILED_HAND_DATA\" />"};
+    const std::vector<std::string> features = {
+        "<uses-feature android:name=\"android.hardware.touchscreen\" android:required=\"false\" />",
+        "<uses-feature android:name=\"android.hardware.faketouch\" android:required=\"false\" />",
+        "<uses-feature android:name=\"org.khronos.openxr.detailed_hand_data\" android:required=\"false\" />"};
+    const auto added = [&](const HeadsetExport& h) {
+        std::vector<std::string> lines = lines_missing_in(xml_lines(h.manifest), base);
+        std::sort(lines.begin(), lines.end());
+        return lines;
+    };
+    // The only lines of the phone's manifest a headset rewrites: the root element and the orientation.
+    const std::vector<std::string> rewritten = {"android:screenOrientation=\"sensorLandscape\""};
+
+    SUBCASE("quest") {
+        const std::vector<std::string> quest = {
+            "<uses-feature android:name=\"android.hardware.vr.headtracking\" android:version=\"1\" "
+            "android:required=\"true\" />",
+            "<uses-feature android:name=\"oculus.software.handtracking\" android:required=\"false\" />",
+            "<uses-feature android:name=\"com.oculus.feature.PASSTHROUGH\" android:required=\"false\" />",
+            "<uses-permission android:name=\"com.oculus.permission.HAND_TRACKING\" />",
+            "<meta-data android:name=\"com.oculus.supportedDevices\" "
+            "android:value=\"quest2|questpro|quest3|quest3s|vrglasses\" />",
+            "android:excludeFromRecents=\"true\"",
+            "android:resizeableActivity=\"false\">",
+            "android:theme=\"@android:style/Theme.Black.NoTitleBar.Fullscreen\"",
+            "<category android:name=\"com.oculus.intent.category.VR\" />",
+            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"",
+            "android:installLocation=\"auto\">",
+            "android:screenOrientation=\"landscape\""};
+        const HeadsetExport h = export_headset_game("quest", start);
+        CHECK(added(h) == joined({queries, permissions, features, quest}));
+        std::vector<std::string> gone = rewritten;
+        gone.push_back("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">");
+        gone.push_back("android:theme=\"@android:style/Theme.Black.NoTitleBar.Fullscreen\">");
+        CHECK(joined({lines_missing_in(base, xml_lines(h.manifest))}) == joined({gone}));
+        CHECK(h.manifest.find("eye") == std::string::npos);
+        CHECK(h.gradle.find("abiFilters 'arm64-v8a'\n") != std::string::npos);
+        CHECK(h.gradle.find("x86_64") == std::string::npos);
+        CHECK(h.gradle.find("minSdk 32") != std::string::npos);
+        CHECK(h.gradle.find("targetSdk 34") != std::string::npos);
+        CHECK(h.gradle.find("compileSdk 36") != std::string::npos);
+        CHECK(h.properties.find("factoria.compileSdk=36") != std::string::npos);
+        // Its own folder, so the phone's export of the same project keeps its APK; no x86_64 player.
+        CHECK(h.folder == "space-dodge-android-quest");
+        CHECK(h.armPlayer);
+        CHECK_FALSE(h.x86Player);
+        // Where each new element lands.
+        const std::size_t application = h.manifest.find("<application");
+        CHECK(h.manifest.find("org.khronos.openxr.runtime_broker") < h.manifest.find("</queries>"));
+        CHECK(h.manifest.find("com.oculus.supportedDevices") > application);
+        CHECK(h.manifest.find("com.oculus.supportedDevices") < h.manifest.find("<activity"));
+        CHECK(h.manifest.find("android.hardware.vr.headtracking") < application);
+        CHECK(h.manifest.find("com.oculus.intent.category.VR") < h.manifest.find("</intent-filter>"));
+    }
+    SUBCASE("quest with eye gaze") {
+        const HeadsetExport h = export_headset_game("quest", R"("xr": {"start": "auto", "eyeGaze": true})");
+        CHECK(h.manifest.find(
+                  "<uses-feature android:name=\"oculus.software.eye_tracking\" android:required=\"false\" />") !=
+              std::string::npos);
+        CHECK(h.manifest.find("<uses-permission android:name=\"com.oculus.permission.EYE_TRACKING\" />") !=
+              std::string::npos);
+    }
+    SUBCASE("quest with the player's room and anchors") {
+        const HeadsetExport h = export_headset_game("quest", R"("xr": {"start": "auto", "room": true})");
+        CHECK(h.manifest.find("<uses-permission android:name=\"com.oculus.permission.USE_SCENE\" />") !=
+              std::string::npos);
+        CHECK(h.manifest.find("USE_ANCHOR_API") == std::string::npos);
+        const HeadsetExport kept = export_headset_game("quest", R"("xr": {"start": "auto", "anchors": true})");
+        CHECK(kept.manifest.find("<uses-permission android:name=\"com.oculus.permission.USE_ANCHOR_API\" />") !=
+              std::string::npos);
+        CHECK(kept.manifest.find("USE_SCENE") == std::string::npos);
+        const HeadsetExport xr = export_headset_game("androidxr", R"("xr": {"start": "auto", "anchors": true})");
+        CHECK(xr.manifest.find("<uses-permission android:name=\"android.permission.SCENE_UNDERSTANDING_COARSE\" />") !=
+              std::string::npos);
+        const HeadsetExport pico = export_headset_game("pico", R"("xr": {"start": "auto", "room": true})");
+        CHECK(pico.manifest.find("SCENE") == std::string::npos);
+        // The depth of the surroundings is behind the room's permission on Quest.
+        const HeadsetExport depth = export_headset_game("quest", R"("xr": {"start": "auto", "depth": true})");
+        CHECK(depth.manifest.find("<uses-permission android:name=\"com.oculus.permission.USE_SCENE\" />") !=
+              std::string::npos);
+    }
+    SUBCASE("pico") {
+        const std::vector<std::string> pico = {
+            "<uses-feature android:name=\"android.hardware.vr.headtracking\" android:version=\"1\" "
+            "android:required=\"false\" />",
+            "<meta-data android:name=\"pvr.app.type\" android:value=\"vr\" />",
+            "android:screenOrientation=\"landscape\""};
+        const HeadsetExport h = export_headset_game("pico", start);
+        CHECK(added(h) == joined({queries, permissions, features, pico}));
+        CHECK(joined({lines_missing_in(base, xml_lines(h.manifest))}) == joined({rewritten}));
+        CHECK(h.gradle.find("abiFilters 'arm64-v8a'\n") != std::string::npos);
+        CHECK(h.gradle.find("minSdk 26") != std::string::npos);
+        CHECK(h.gradle.find("targetSdk 36") != std::string::npos);
+        CHECK(h.folder == "space-dodge-android-pico");
+        CHECK_FALSE(h.x86Player);
+        CHECK_FALSE(any_contains(h.warnings, "xr/eyeGaze"));
+
+        const HeadsetExport gaze = export_headset_game("pico", R"("xr": {"start": "auto", "eyeGaze": true})");
+        CHECK(gaze.manifest.find("eye") == std::string::npos);
+        CHECK(any_contains(gaze.warnings, "factoria.json#/xr/eyeGaze"));
+    }
+    SUBCASE("a level factoria.json writes is kept, even the engine's default") {
+        const HeadsetExport h =
+            export_headset_game("quest", R"("xr": {"start": "auto"}, "export": {"android": {"targetSdk": 36}})");
+        CHECK(h.gradle.find("targetSdk 36") != std::string::npos);
+        CHECK(h.gradle.find("minSdk 32") != std::string::npos);
+        CHECK(any_contains(h.warnings, "factoria.json#/export/android/targetSdk: Meta's store takes"));
+    }
+    SUBCASE("androidxr") {
+        const std::vector<std::string> xr = {
+            "<uses-feature android:name=\"android.software.xr.api.openxr\" android:version=\"0x00010000\" "
+            "android:required=\"true\" />",
+            "<uses-feature android:name=\"android.hardware.xr.input.controller\" android:required=\"false\" />",
+            "<uses-feature android:name=\"android.hardware.xr.input.hand_tracking\" android:required=\"false\" />",
+            "<uses-permission android:name=\"android.permission.HAND_TRACKING\" />",
+            "<property android:name=\"android.window.PROPERTY_XR_ACTIVITY_START_MODE\"",
+            "android:value=\"XR_ACTIVITY_START_MODE_FULL_SPACE_UNMANAGED\" />",
+            "<uses-native-library android:name=\"libopenxr.google.so\" android:required=\"false\" />",
+            "<category android:name=\"org.khronos.openxr.intent.category.IMMERSIVE_HMD\" />",
+            "android:screenOrientation=\"landscape\""};
+        const HeadsetExport h = export_headset_game("androidxr", start);
+        CHECK(added(h) == joined({queries, permissions, features, xr}));
+        CHECK(joined({lines_missing_in(base, xml_lines(h.manifest))}) == joined({rewritten}));
+        CHECK(h.manifest.find("headtracking") == std::string::npos);
+        CHECK(h.gradle.find("abiFilters 'arm64-v8a', 'x86_64'") != std::string::npos);
+        CHECK(h.folder == "space-dodge-android-androidxr");
+        CHECK(h.x86Player);
+        CHECK(h.manifest.find("PROPERTY_XR_ACTIVITY_START_MODE") > h.manifest.find("<application"));
+        CHECK(h.manifest.find("PROPERTY_XR_ACTIVITY_START_MODE") < h.manifest.find("<activity"));
+
+        const HeadsetExport gaze = export_headset_game("androidxr", R"("xr": {"start": "auto", "eyeGaze": true})");
+        CHECK(gaze.manifest.find("android.hardware.xr.input.eye_tracking\" android:required=\"false\"") !=
+              std::string::npos);
+        CHECK(gaze.manifest.find("android.permission.EYE_TRACKING_FINE") != std::string::npos);
+    }
+}
+
+TEST_CASE("android export: the headset of factoria.json, the option that wins over it, and the names it takes") {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp, R"("xr": {"start": "auto"}, "export": {"android": {"headset": "quest"}})");
+    ExportOptions o = options(game, tmp, "gradle");
+    auto plan = plan_export(o);
+    REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().to_string()));
+    CHECK(plan->headset == "quest");
+    CHECK(plan->to_json()["headset"] == "quest");
+    CHECK(stdfs::path(plan->outputDir).filename().generic_string() == "space-dodge-android-quest");
+
+    o.headset = "Pico";  // the option wins, and its case does not matter
+    plan = plan_export(o);
+    REQUIRE(plan.ok());
+    CHECK(plan->headset == "pico");
+    CHECK(stdfs::path(plan->outputDir).filename().generic_string() == "space-dodge-android-pico");
+
+    // A live export of a headset keeps its manifest and adds what the link needs.
+    for (const char* abi : {"arm64-v8a", "x86_64"})
+        testing::write_all(stdfs::path(o.mobileDir) / "android" / "jniLibs" / abi / "libfactoria_player_dev.so",
+                           std::string("fake dev ") + abi);
+    o.live = true;
+    auto live = export_project(o);
+    REQUIRE_MESSAGE(live.ok(), (live.ok() ? "" : live.error().to_string()));
+    const std::string manifest = testing::read_text(stdfs::path(live->outputDir) / "app/src/main/AndroidManifest.xml");
+    CHECK(manifest.find("android.permission.INTERNET") != std::string::npos);
+    CHECK(manifest.find("org.khronos.openxr.permission.OPENXR_SYSTEM") != std::string::npos);
+    CHECK(manifest.find("pvr.app.type") != std::string::npos);
+    o.live = false;
+
+    o.headset = "none";
+    plan = plan_export(o);
+    REQUIRE(plan.ok());
+    CHECK(plan->headset.empty());
+    CHECK_FALSE(plan->to_json().contains("headset"));
+
+    o.headset = "picco";
+    plan = plan_export(o);
+    REQUIRE_FALSE(plan.ok());
+    CHECK(plan.error().message.find("unknown headset 'picco'") != std::string::npos);
+    CHECK(plan.error().hint.find("pico") != std::string::npos);
+
+    const std::string bad = tmp.sub("bad");
+    stdfs::create_directories(bad);
+    testing::write_all(stdfs::path(bad) / "factoria.json",
+                       R"({"name": "B", "export": {"android": {"headset": "oculus-go"}}})");
+    auto settings = load_export_settings(bad);
+    REQUIRE_FALSE(settings.ok());
+    CHECK(settings.error().message.find("/export/android/headset") != std::string::npos);
+}
+
+TEST_CASE("android export: what a headset's shop would refuse is a warning with its fix") {
+    testing::TempDir tmp;
+    FakeToolchain tc(tmp);
+    const std::string game =
+        make_game(tmp, R"("export": {"android": {"headset": "quest", "targetSdk": 35, "minSdk": 28, "permissions": [
+             "android.permission.INTERNET", "android.permission.READ_SMS",
+             "android.permission.BIND_VPN_SERVICE"]}})");
+    testing::write_all(stdfs::path(game) / "assets.json",
+                       R"({"assets": {"assets/a.png": {"import": {"compression": "none"}},
+                                      "assets/b.png": {"import": {"compression": "auto"}}}})");
+    ExportOptions o = options(game, tmp, "aab");
+    o.androidSearch = &tc.search;
+    auto plan = plan_export(o);
+    REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().to_string()));
+    const auto& w = plan->warnings;
+    CHECK(any_contains(w, "factoria.json#/xr/start"));
+    CHECK(any_contains(w, "factoria.json#/xr/msaa: not set"));
+    CHECK(any_contains(w, "\"msaa\": 4, \"cpuLevel\": \"sustainedHigh\", \"gpuLevel\": \"sustainedHigh\""));
+    CHECK(any_contains(w,
+                       "factoria.json#/export/android/targetSdk: Meta's store takes immersive apps with targetSdk 34"));
+    CHECK(any_contains(w, "factoria.json#/export/android/minSdk: Meta's store takes a minSdk from 29 to 34"));
+    CHECK(any_contains(w, "permissions/1: Meta's store does not take android.permission.READ_SMS"));
+    CHECK(any_contains(w, "permissions/2: Meta's store does not take android.permission.BIND_VPN_SERVICE"));
+    CHECK_FALSE(any_contains(w, "does not take android.permission.INTERNET"));
+    CHECK(any_contains(w, "permissions/0: the app asks for INTERNET and factoria.json declares no network host"));
+    CHECK(any_contains(w, "takes an APK, not an Android App Bundle"));
+    CHECK(any_contains(w, "1 texture(s) ship uncompressed (import setting compression \"none\": assets/a.png)"));
+    CHECK(stdfs::path(plan->artifact).filename().generic_string() == "space-dodge-quest-debug.aab");
+
+    // A phone export of the same game says none of it.
+    o.headset = "none";
+    plan = plan_export(o);
+    REQUIRE(plan.ok());
+    for (const char* text : {"Meta", "xr/start", "xr/msaa", "uncompressed", "network host"})
+        CHECK_FALSE(any_contains(plan->warnings, text));
+
+    // Android XR: Google Play's floor.
+    testing::TempDir second;
+    const std::string old = make_game(
+        second,
+        R"("xr": {"start": "auto", "msaa": 1}, "export": {"android": {"headset": "androidxr", "targetSdk": 33}})");
+    ExportOptions xr = options(old, tmp, "gradle");
+    auto oldPlan = plan_export(xr);
+    REQUIRE_MESSAGE(oldPlan.ok(), (oldPlan.ok() ? "" : oldPlan.error().to_string()));
+    CHECK(any_contains(oldPlan->warnings, "Android XR apps for targetSdk 34"));
+    CHECK_FALSE(any_contains(oldPlan->warnings, "xr/start"));
+    CHECK_FALSE(any_contains(oldPlan->warnings, "xr/msaa"));  // written, even as 1: the project's own choice
+}

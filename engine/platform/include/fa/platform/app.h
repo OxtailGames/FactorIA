@@ -104,6 +104,9 @@ bool gfx_device_active();
 // (sokol_app owns none there). While a GPU device has claimed the window (app_claim_native_window: D3D12, Vulkan) it
 // makes nothing and returns app_gfx_formats(), whose null device makes sg_setup() fail (logged once).
 GfxEnvironment app_gfx_environment();
+// Windows: the D3D11 device of the window is made on the graphics card of this LUID (a headset is plugged into one of
+// them). Before the first app_gfx_environment(); no effect on a device that exists, nor on other platforms.
+void app_set_gpu_luid(std::uint32_t low, std::int32_t high);
 // The window's default formats (colour, depth, sample count) without making any device: what a D3D12 or Vulkan renderer
 // reads before it makes its own swapchain. Windows: the formats the D3D11 presenter would have (BGRA8, depth-stencil
 // when asked, the window's sample count), with no device in it; elsewhere sokol_app's environment, as
@@ -266,6 +269,17 @@ bool app_vsync();
 // iOS, a Linux driver without GLX_EXT_swap_control). macOS only stops presents from waiting for the display: the frame
 // rate stays at the display's.
 bool app_set_vsync(bool on);
+// Windows: a minimised window slows the loop to about 60 Hz; false while a headset paces the frames, which go on at its
+// rate. True (the default) gives the wait back. Nothing on other platforms.
+void app_set_minimised_wait(bool on);
+// Android: what a headset session needs from the loop, which sokol_app runs only while the activity is resumed, focused
+// and has a window, at the pace of that window. Off: no session. Waiting: a session that shows no frames yet (or any
+// more); the game goes on being run so that it hears the runtime, also while the flat window gives no frames. Pacing:
+// xrWaitFrame paces the game; frames come back to back and nothing is swapped on the flat window. Returns true while
+// nothing is to be presented to that window (a swapchain of the engine's own too: Renderer::set_window_held). Nothing
+// on other platforms, where it returns false. Call it on the frame thread.
+enum class HeadsetFrames : std::uint8_t { Off, Waiting, Pacing };
+bool app_set_headset_frames(HeadsetFrames frames);
 // Mouse lock: the pointer is hidden and held in the window, and Input::mouse_delta() reports raw movement. The window
 // system may unlock it by itself (focus lost), so the caller asks again when the window regains focus.
 void app_lock_mouse(bool lock);

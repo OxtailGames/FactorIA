@@ -77,6 +77,12 @@ void Renderer::present(const GfxSwapchain& swapchain, int fbW, int fbH, ScaleMod
     if (!initialized()) return;
     Impl& im = *impl_;
     gpu::Device& device = im.gpu.device();
+    if (im.windowHeld) {
+        im.gpu.commit_frame();
+        im.gpu.note_commit();
+        im.inFrame = false;
+        return;
+    }
     // A window that came back (Renderer::set_native_window), or a swapchain the device lost: made again on the window,
     // at this frame's size. Without one there is no image to draw into: the frame ends here, not shown.
     if (im.windowManaged && !device.has_swapchain()) {

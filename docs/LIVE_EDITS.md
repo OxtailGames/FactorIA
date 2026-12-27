@@ -34,6 +34,7 @@ One deploy of a project runs at a time: a second one, from the same or another p
 | `platform` | `android` or `ios`; the platform of the device when left out |
 | `device` | An adb serial, a UDID, or an iOS device's name. Needed when several are attached; `devices.list` shows them in `attached` |
 | `lan` | The device reaches the computer over the network instead of the cable. An iPhone needs it |
+| `headset` | Android: `quest`, `pico` or `androidxr` for that headset's app, `none` for the phone app; `export.android.headset` of `factoria.json` when left out ([Android headsets](EXPORTING.md#android-headsets)) |
 | `dryRun` | Only check what an export checks and return the steps (needs `platform`); no device is asked for anything |
 
 It needs what an export to that platform needs ([Exporting](EXPORTING.md)): for Android the Android SDK and a JDK

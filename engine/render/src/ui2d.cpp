@@ -10,6 +10,7 @@
 #include <format>
 #include <vector>
 
+#include "fa/scene/world_canvas.h"
 #include "fa/core/features.h"
 #include "fa/scene/chart.h"
 #include "fa/scene/nine_slice.h"
@@ -19,6 +20,8 @@
 #include "sprite_fx.h"
 
 namespace fa::render {
+
+bool other_surface(const World& world, Entity e, const Frame& f) { return canvas_of(world, e) != f.canvas; }
 
 bool screen_clip(const World& world, Entity e, const Frame& f, Rect& clip) {
     clip = Rect{};
@@ -704,6 +707,8 @@ void draw_widget(Frame& f, const World& world, Entity e, UiKind kind, const UiBo
 void visit(Frame& f, const World& world, Entity e) {
     if (!world.info(e).active) return;
     if (const UiKind kind = ui_kind(world, e); kind != UiKind::None) draw_widget(f, world, e, kind, *ui_box(world, e));
+    // What is below a WorldCanvas belongs to its image (gather_ui_canvas), not to the screen or to a canvas around it.
+    if (world.any<WorldCanvas>() && world.get<WorldCanvas>(e)) return;
     for (Entity child : world.children(e)) visit(f, world, child);
 }
 
@@ -743,6 +748,13 @@ void gather_ui(World& world, Frame& f) {
         for (Entity root : world.roots()) visit(f, world, root);
     draw_tooltip(f, world);
     f.assets->end_video_frame();  // the textures of videos that were not drawn this frame are freed
+}
+
+void gather_ui_canvas(World& world, Frame& f) {
+    f.reduceMotion = world.feel().reduce_motion();
+    for (Entity a = f.canvas; a; a = world.parent(a))
+        if (!world.info(a).active) return;
+    for (Entity child : world.children(f.canvas)) visit(f, world, child);
 }
 
 }  // namespace fa::render

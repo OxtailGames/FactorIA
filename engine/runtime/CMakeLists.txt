@@ -1,11 +1,19 @@
 fa_add_module(runtime
     DEPS fa_core fa_scene fa_platform fa_render fa_physics fa_audio fa_ui fa_services fa_script)
-fa_add_tests(runtime)
-# Under ASan + UBSan this test is one of the two heaviest of the suite: PROCESSORS 2 makes `ctest
-# --parallel 4` give it two of the four slots, so at most two of the three heaviest run at once (the CI runner died
+fa_add_tests(runtime PARTS 4)  # one process passed the 600 s a test has on the macOS runner (0.82)
+if(TARGET fa_test_runtime)
+    target_include_directories(fa_test_runtime PRIVATE ${FA_ROOT}/engine/render/src)  # xr_stereo_tests.cpp counts the renderer's images (renderer_test_access.h)
+    target_include_directories(fa_test_runtime PRIVATE ${FA_ROOT}/engine/runtime/src)  # xr_timing_tests.cpp (xr_timing.h)
+    target_include_directories(fa_test_runtime PRIVATE ${FA_ROOT}/engine/platform/src)  # xr_compositor_play_tests.cpp
+endif()
+if(TARGET fa_test_runtime AND TARGET fa_xr_fake)
+    fa_target_uses_xr_fake(fa_test_runtime)  # xr_commands_tests.cpp
+endif()
+# Under ASan + UBSan these tests are among the heaviest of the suite: PROCESSORS 2 makes `ctest
+# --parallel 4` give each two of the four slots, so at most two of the heaviest run at once (the CI runner died
 # with four heavy tests at once; scripts/ctest_shard.py).
 if(FA_SANITIZE_ADDRESS AND TARGET fa_test_runtime)
-    set_tests_properties(runtime PROPERTIES PROCESSORS 2)
+    set_tests_properties(runtime_1 runtime_2 runtime_3 runtime_4 PROPERTIES PROCESSORS 2)
 endif()
 
 # The post-processing and vehicle presets are data (postprocess_presets.h, vehicle_presets.h), embedded in the binary

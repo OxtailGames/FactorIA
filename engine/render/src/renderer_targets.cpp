@@ -66,7 +66,13 @@ void Renderer::Impl::create_targets(int w, int h, bool settle) {
     destroy_targets();
     targetW = std::max(1, w);
     targetH = std::max(1, h);
-    if (lowActive) {
+    if (stereoView) {
+        // Two eyes: the images are one eye's. targetW / targetH stay the window's (renderer_stereo.cpp).
+        renderScale = requestedScale;
+        renderBaseScale = requestedBase;
+        physW = std::max(1, int(std::lround(double(stereoView->width) * renderScale)));
+        physH = std::max(1, int(std::lround(double(stereoView->height) * renderScale)));
+    } else if (lowActive) {
         // An absolute size: the render scale is what it amounts to at the design size (the glyphs and the CameraViews follow it), the player's
         // scale and the dynamic resolution are not read.
         const render::LowResSize s = low_size();
@@ -105,7 +111,7 @@ void Renderer::Impl::create_targets(int w, int h, bool settle) {
         make_game_targets();
         if (refused()) continue;
         FA_WARN("render", "The GPU cannot make the {}x{} game target in {}{}, but can in {}: the game is drawn in {}{}",
-                physW, physH, pixel_format_name(firstFormat), gpu.sample_count() > 1 ? " with multisampling" : "",
+                physW, physH, pixel_format_name(firstFormat), game_samples() > 1 ? " with multisampling" : "",
                 pixel_format_name(gpu.scene_format()), pixel_format_name(gpu.scene_format()),
                 gpu.scene_is_float()
                     ? ""
@@ -118,14 +124,19 @@ void Renderer::Impl::create_targets(int w, int h, bool settle) {
     make_game_targets();
 }
 
-// SceneSettings.colorSpace of the world about to be drawn: a change of the scene's format (RGBA8 <-> SRGB8A8; RGBA16F stays)
-// makes the game target again; the textures, the pipelines and every other resource are kept (the shaders fix the textures that
+// SceneSettings.colorSpace of the world about to be drawn, and whether the eyes see the real world (their picture needs an
+// alpha): a change of the scene's format (RGBA8 <-> SRGB8A8; RGBA16F stays) makes the game target again; the textures, the pipelines and every other resource are kept (the shaders fix the textures that
 // were made for the other colour space, TextureAsset::tex_fix).
 void Renderer::Impl::sync_color_space(const World& world) {
     const bool linear = world.settings().colorSpace == ColorSpace::Linear;
-    if (linear == gpu.linear()) return;
-    if (!linear) destroy_target(gpu.device(), editorTarget);  // back in gamma the viewport shows the game image itself
-    if (gpu.set_linear(linear)) create_targets(targetW, targetH, true);
+    const bool alphaChanged = gpu.set_need_alpha(see_through());
+    bool formatChanged = false;
+    if (linear != gpu.linear()) {
+        if (!linear)
+            destroy_target(gpu.device(), editorTarget);  // back in gamma the viewport shows the game image itself
+        formatChanged = gpu.set_linear(linear);
+    }
+    if (formatChanged || alphaChanged) create_targets(targetW, targetH, true);
 }
 
 bool Renderer::Impl::editor_copy_wanted() const {
@@ -192,16 +203,33 @@ void Renderer::Impl::update_editor_copy() {
     cl.end_pass();
 }
 
+int Renderer::Impl::game_samples() {
+    const int base = gpu.sample_count();
+    if (!player_features().has(Feature::XR) || !stereoView || stereoView->samples <= base) return base;
+    if (!gpu.device().pixel_format_caps(gpu.scene_format()).msaa) {
+        if (!warnedStereoSamples) {
+            warnedStereoSamples = true;
+            FA_WARN("render",
+                    "Two eyes: this GPU cannot multisample the {} of the scene, so the eyes are drawn with 1 sample "
+                    "instead of {} (\"xr\": {{\"msaa\"}}).",
+                    pixel_format_name(gpu.scene_format()), stereoView->samples);
+        }
+        return base;
+    }
+    return stereoView->samples;
+}
+
 void Renderer::Impl::make_game_targets() {
     TargetDesc d;
     d.label = "game";
     d.width = physW;
     d.height = physH;
     d.colorFormat = gpu.scene_format();
-    d.samples = gpu.sample_count();
+    d.samples = game_samples();
     d.resolveAsColor = true;  // PostProcess bloom adds its glow to the resolved image
     d.depthFormat = kSceneDepthFormat;
     gameTarget = make_target(gpu.device(), d);
+    gpu.set_scene_samples(gameTarget.samples);
 }
 
 bool Renderer::Impl::game_targets_valid() const { return gameTarget.valid(gpu.device()); }
@@ -266,6 +294,7 @@ void Renderer::Impl::destroy_targets() {
         autoExposures.clear();
     }
     destroy_target(gpu.device(), editorTarget);
+    free_stereo_images();
     free_read_image();
     destroy_target(gpu.device(), gameTarget);
 }
@@ -612,7 +641,7 @@ bool Renderer::Impl::ensure_hud_target() {
     d.width = physW;
     d.height = physH;
     d.colorFormat = gpu.display_format();
-    d.samples = gpu.sample_count();
+    d.samples = game_samples();
     d.depthFormat = kSceneDepthFormat;
     hudTarget = make_target(gpu.device(), d);
     if (!hudTarget.valid(gpu.device())) {

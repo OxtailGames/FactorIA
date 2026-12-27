@@ -1,0 +1,669 @@
+{
+  "format": "factoria.scene/1",
+  "settings": {
+    "ambientLight": [0.45, 0.45, 0.5, 1],
+    "skyColor": [0.12, 0.13, 0.17, 1]
+  },
+  "entities": [
+    {
+      "id": "player",
+      "components": {
+        "Transform": {},
+        "XROrigin": {},
+        "XRLocomotion": {
+          "marker": "marker"
+        },
+        "CharacterController3D": {
+          "radius": 0.2,
+          "height": 1.7,
+          "center": [0, 0.85, 0]
+        },
+        "Script": {
+          "path": "scripts/player.js"
+        }
+      },
+      "children": [
+        {
+          "id": "head",
+          "components": {
+            "Transform": {
+              "position": [0, 1.6, 0],
+              "rotation": [-27, 0, 0]
+            },
+            "Camera": {
+              "projection": "perspective",
+              "fov": 70,
+              "primary": true
+            },
+            "XRGrabber": {
+              "pointer": "mouse",
+              "farGrab": "hold",
+              "distance": 3
+            }
+          }
+        },
+        {
+          "id": "rightHand",
+          "components": {
+            "Transform": {},
+            "XRTracked": {
+              "track": "rightHand"
+            },
+            "XRGrabber": {}
+          }
+        },
+        {
+          "id": "leftHand",
+          "components": {
+            "Transform": {},
+            "XRTracked": {
+              "track": "leftHand"
+            },
+            "XRGrabber": {}
+          }
+        },
+        {
+          "id": "rightShape",
+          "components": {
+            "Transform": {},
+            "XRHand": {
+              "hand": "right",
+              "whenLost": "hide"
+            }
+          }
+        },
+        {
+          "id": "leftShape",
+          "components": {
+            "Transform": {},
+            "XRHand": {
+              "hand": "left",
+              "whenLost": "hide"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "room",
+      "components": {
+        "Transform": {},
+        "Script": {
+          "path": "scripts/room.js"
+        }
+      }
+    },
+    {
+      "id": "sun",
+      "components": {
+        "Transform": {
+          "position": [0, 4, 0],
+          "rotation": [-55, 30, 0]
+        },
+        "Light": {
+          "type": "directional",
+          "intensity": 0.8,
+          "color": [1, 0.96, 0.9, 1]
+        }
+      }
+    },
+    {
+      "id": "lamp",
+      "components": {
+        "Transform": {
+          "position": [0, 2.4, -1]
+        },
+        "Light": {
+          "type": "point",
+          "intensity": 0,
+          "range": 7,
+          "color": [1, 0.85, 0.55, 1]
+        }
+      }
+    },
+    {
+      "id": "bulb",
+      "components": {
+        "Transform": {
+          "position": [0, 2.6, -1],
+          "scale": [0.18, 0.18, 0.18]
+        },
+        "MeshRenderer": {
+          "mesh": "sphere",
+          "color": [0.9, 0.9, 0.85, 1],
+          "roughness": 0.8
+        }
+      }
+    },
+    {
+      "id": "floor",
+      "components": {
+        "Transform": {
+          "position": [0, -0.1, 0],
+          "scale": [6, 0.2, 6]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.35, 0.3, 0.28, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "id": "wallBack",
+      "components": {
+        "Transform": {
+          "position": [0, 1.5, -3.1],
+          "scale": [6.4, 3, 0.2]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.66, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "id": "wallFront",
+      "components": {
+        "Transform": {
+          "position": [0, 1.5, 3.1],
+          "scale": [6.4, 3, 0.2]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.66, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "id": "wallLeft",
+      "components": {
+        "Transform": {
+          "position": [-3.1, 1.5, 0],
+          "scale": [0.2, 3, 6]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.66, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "id": "wallRight",
+      "components": {
+        "Transform": {
+          "position": [3.1, 1.5, 0],
+          "scale": [0.2, 3, 6]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.66, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "id": "tableTop",
+      "components": {
+        "Transform": {
+          "position": [0, 0.75, -0.85],
+          "scale": [1.4, 0.05, 0.5]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.38, 0.22, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "id": "tableLegLeft",
+      "components": {
+        "Transform": {
+          "position": [-0.67, 0.3625, -0.85],
+          "scale": [0.06, 0.725, 0.5]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.38, 0.22, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "id": "tableLegRight",
+      "components": {
+        "Transform": {
+          "position": [0.67, 0.3625, -0.85],
+          "scale": [0.06, 0.725, 0.5]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.38, 0.22, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "id": "drawer",
+      "components": {
+        "Transform": {
+          "position": [0.43, 0.6, -0.75]
+        },
+        "Collider3D": {
+          "size": [0.32, 0.03, 0.3]
+        },
+        "RigidBody3D": {
+          "mass": 1
+        },
+        "Joint3D": {
+          "type": "slider",
+          "axis": [0, 0, 1],
+          "useLimits": true,
+          "lowerLimit": 0,
+          "upperLimit": 0.3
+        },
+        "XRMechanism": {
+          "kind": "slider",
+          "value": 0,
+          "friction": 15
+        }
+      },
+      "children": [
+        {
+          "id": "drawerTray",
+          "components": {
+            "Transform": {
+              "position": [0, 0, 0],
+              "scale": [0.32, 0.03, 0.3]
+            },
+            "MeshRenderer": {
+              "mesh": "cube",
+              "color": [0.55, 0.38, 0.22, 1],
+              "roughness": 0.8
+            }
+          }
+        },
+        {
+          "id": "drawerFront",
+          "components": {
+            "Transform": {
+              "position": [0, 0.015, 0.155],
+              "scale": [0.34, 0.09, 0.02]
+            },
+            "MeshRenderer": {
+              "mesh": "cube",
+              "color": [0.2, 0.22, 0.26, 1],
+              "roughness": 0.8
+            }
+          }
+        },
+        {
+          "id": "drawerKnob",
+          "components": {
+            "Transform": {
+              "position": [0, 0.015, 0.175],
+              "scale": [0.08, 0.025, 0.025]
+            },
+            "MeshRenderer": {
+              "mesh": "cube",
+              "color": [0.85, 0.75, 0.35, 1],
+              "roughness": 0.8
+            }
+          }
+        },
+        {
+          "id": "drawerSlot",
+          "components": {
+            "Transform": {
+              "position": [0, 0.05, 0]
+            },
+            "XRSocket": {
+              "radius": 0.08,
+              "tags": ["battery"],
+              "holds": "battery"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "battery",
+      "components": {
+        "Transform": {
+          "position": [0.43, 0.65, -0.75],
+          "scale": [0.05, 0.07, 0.05]
+        },
+        "MeshRenderer": {
+          "mesh": "cylinder",
+          "color": [0.95, 0.75, 0.1, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        },
+        "RigidBody3D": {
+          "mass": 0.3
+        },
+        "XRGrabbable": {}
+      },
+      "tags": ["battery"]
+    },
+    {
+      "id": "chargerBase",
+      "components": {
+        "Transform": {
+          "position": [-0.45, 0.785, -0.85],
+          "scale": [0.14, 0.02, 0.14]
+        },
+        "MeshRenderer": {
+          "mesh": "cylinder",
+          "color": [0.15, 0.55, 0.35, 1],
+          "roughness": 0.8
+        }
+      }
+    },
+    {
+      "id": "charger",
+      "components": {
+        "Transform": {
+          "position": [-0.45, 0.83, -0.85]
+        },
+        "XRSocket": {
+          "radius": 0.14,
+          "tags": ["battery"]
+        }
+      }
+    },
+    {
+      "id": "leverPost",
+      "components": {
+        "Transform": {
+          "position": [0.85, 0.45, -0.8],
+          "scale": [0.16, 0.9, 0.16]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.2, 0.22, 0.26, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        }
+      }
+    },
+    {
+      "id": "lever",
+      "components": {
+        "Transform": {
+          "position": [0.85, 1.08, -0.8],
+          "scale": [0.05, 0.3, 0.05]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.8, 0.15, 0.12, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        },
+        "RigidBody3D": {
+          "mass": 1,
+          "gravityScale": 0
+        },
+        "Joint3D": {
+          "type": "hinge",
+          "anchor": [0, -0.5, 0],
+          "axis": [1, 0, 0],
+          "useLimits": true,
+          "lowerLimit": -45,
+          "upperLimit": 45
+        },
+        "XRMechanism": {
+          "kind": "lever",
+          "value": 0,
+          "friction": 3
+        }
+      }
+    },
+    {
+      "id": "redCube",
+      "components": {
+        "Transform": {
+          "position": [-0.1, 0.825, -0.75],
+          "scale": [0.1, 0.1, 0.1]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.85, 0.2, 0.18, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        },
+        "RigidBody3D": {
+          "mass": 0.4
+        },
+        "XRGrabbable": {}
+      }
+    },
+    {
+      "id": "blueCube",
+      "components": {
+        "Transform": {
+          "position": [0.08, 0.825, -0.75],
+          "scale": [0.1, 0.1, 0.1]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.2, 0.4, 0.9, 1],
+          "roughness": 0.8
+        },
+        "Collider3D": {
+          "size": [1, 1, 1]
+        },
+        "RigidBody3D": {
+          "mass": 0.4
+        },
+        "XRGrabbable": {}
+      }
+    },
+    {
+      "id": "ball",
+      "components": {
+        "Transform": {
+          "position": [0.26, 0.83, -0.75],
+          "scale": [0.11, 0.11, 0.11]
+        },
+        "MeshRenderer": {
+          "mesh": "sphere",
+          "color": [0.25, 0.75, 0.35, 1],
+          "roughness": 0.5
+        },
+        "Collider3D": {
+          "shape": "sphere",
+          "radius": 0.5
+        },
+        "RigidBody3D": {
+          "mass": 0.2
+        },
+        "XRGrabbable": {}
+      }
+    },
+    {
+      "id": "settings",
+      "components": {
+        "Transform": {
+          "position": [-0.8, 1.35, -1.15],
+          "rotation": [0, 35, 0]
+        },
+        "WorldCanvas": {
+          "size": [0.6, 0.5]
+        },
+        "Script": {
+          "path": "scripts/settings.js"
+        }
+      },
+      "children": [
+        {
+          "id": "settingsBack",
+          "components": {
+            "Panel": {
+              "anchor": [0.5, 0.5],
+              "pivot": [0.5, 0.5],
+              "size": [600, 500],
+              "fit": false,
+              "color": [0.09, 0.1, 0.14, 0.96]
+            }
+          }
+        },
+        {
+          "id": "settingsTitle",
+          "components": {
+            "Text": {
+              "space": "screen",
+              "anchor": [0.5, 0.11],
+              "pivot": [0.5, 0.5],
+              "align": "center",
+              "text": "Settings",
+              "fontSize": 44,
+              "layer": 210
+            }
+          }
+        },
+        {
+          "id": "turnButton",
+          "components": {
+            "Button": {
+              "anchor": [0.5, 0.31],
+              "pivot": [0.5, 0.5],
+              "size": [540, 92],
+              "text": "Turning: snap",
+              "fontSize": 34
+            }
+          }
+        },
+        {
+          "id": "vignetteButton",
+          "components": {
+            "Button": {
+              "anchor": [0.5, 0.51],
+              "pivot": [0.5, 0.5],
+              "size": [540, 92],
+              "text": "Vignette: on",
+              "fontSize": 34
+            }
+          }
+        },
+        {
+          "id": "lowerButton",
+          "components": {
+            "Button": {
+              "anchor": [0.27, 0.71],
+              "pivot": [0.5, 0.5],
+              "size": [260, 92],
+              "text": "Lower",
+              "fontSize": 34
+            }
+          }
+        },
+        {
+          "id": "higherButton",
+          "components": {
+            "Button": {
+              "anchor": [0.73, 0.71],
+              "pivot": [0.5, 0.5],
+              "size": [260, 92],
+              "text": "Higher",
+              "fontSize": 34
+            }
+          }
+        },
+        {
+          "id": "heightText",
+          "components": {
+            "Text": {
+              "space": "screen",
+              "anchor": [0.5, 0.9],
+              "pivot": [0.5, 0.5],
+              "align": "center",
+              "text": "Height 0.0 m",
+              "fontSize": 34,
+              "layer": 210
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sign",
+      "components": {
+        "Transform": {
+          "position": [0, 1.7, -2.95]
+        },
+        "WorldCanvas": {
+          "size": [1.6, 0.6],
+          "interactable": false
+        }
+      },
+      "children": [
+        {
+          "id": "signText",
+          "components": {
+            "Text": {
+              "space": "screen",
+              "anchor": [0.5, 0.5],
+              "pivot": [0.5, 0.5],
+              "align": "center",
+              "text": "1. Open the drawer\n2. Charge the battery\n3. Pull the lever",
+              "fontSize": 72,
+              "layer": 210
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "marker",
+      "active": false,
+      "components": {
+        "Transform": {
+          "scale": [0.4, 0.01, 0.4]
+        },
+        "MeshRenderer": {
+          "mesh": "cylinder",
+          "color": [0.3, 0.8, 1, 1],
+          "unlit": true,
+          "castShadows": false
+        }
+      }
+    }
+  ]
+}

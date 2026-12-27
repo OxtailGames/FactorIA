@@ -107,6 +107,9 @@ public:
                                    "Run 'factoria run --headless --frames 5' to see the same problem, and fix the "
                                    "scene or script it names.");
         }
+        const bool headset = std::any_of(entries.begin(), entries.end(),
+                                         [](const auto& e) { return e.second.is_object() && e.second.contains("xr"); });
+        engine_->set_replay_headset(headset);
         hz_ = engine_->fixed_dt() > 0.0 ? 1.0 / engine_->fixed_dt() : 60.0;
     }
     ~Replayer() {

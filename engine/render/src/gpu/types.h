@@ -371,17 +371,19 @@ struct PixelFormatCaps {
 
 // Optional features of the device (sg_features).
 struct Features {
-    bool originTopLeft = false;                        // framebuffer y goes down (D3D, Metal, Vulkan)
-    bool imageClampToBorder = false;                   // Wrap::ClampToBorder works
-    bool mrtIndependentBlendState = false;             // each colour target can blend differently
-    bool mrtIndependentWriteMask = false;              // each colour target can have its own ColorMask
-    bool compute = false;                              // compute passes and storage buffers / images
-    bool msaaTextureBindings = false;                  // a multisampled image can be bound as a texture
-    bool separateBufferTypes = false;                  // index and vertex buffers are separate kinds (WebGL2)
-    bool drawBaseVertex = false;                       // CommandList::draw_ex's baseVertex works
-    bool drawBaseInstance = false;                     // CommandList::draw_ex's baseInstance works
-    bool dualSourceBlending = false;                   // the Src1 blend factors work
-    bool vertexFormatInt10N2 = false;                  // VertexFormat::Int10N2 works
+    bool originTopLeft = false;             // framebuffer y goes down (D3D, Metal, Vulkan)
+    bool clipDistance = false;              // the vertex stage's gl_ClipDistance clips (two eyes in one pass, M124)
+    bool shadingRateImage = false;          // PassDesc::shadingRate coarsens the fragment rate by tile (foveation)
+    bool imageClampToBorder = false;        // Wrap::ClampToBorder works
+    bool mrtIndependentBlendState = false;  // each colour target can blend differently
+    bool mrtIndependentWriteMask = false;   // each colour target can have its own ColorMask
+    bool compute = false;                   // compute passes and storage buffers / images
+    bool msaaTextureBindings = false;       // a multisampled image can be bound as a texture
+    bool separateBufferTypes = false;       // index and vertex buffers are separate kinds (WebGL2)
+    bool drawBaseVertex = false;            // CommandList::draw_ex's baseVertex works
+    bool drawBaseInstance = false;          // CommandList::draw_ex's baseInstance works
+    bool dualSourceBlending = false;        // the Src1 blend factors work
+    bool vertexFormatInt10N2 = false;       // VertexFormat::Int10N2 works
     bool copyBufferToImageRelaxedBufferType = false;   // any buffer can be the source of copy_buffer_to_image
     bool copyBufferToImageRelaxedBytesPerRow = false;  // copy_buffer_to_image accepts any row pitch
     bool glTextureViews = false;                       // GL: views can name a mip/slice range of an image
@@ -412,6 +414,8 @@ struct Features {
 // Limits of the device (sg_limits).
 struct Limits {
     int maxImageSize2d = 0;
+    int shadingRateTile = 0;     // Features::shadingRateImage: the side in pixels of one texel of the rate image
+    int shadingRateMaxSide = 0;  // and the coarsest rate it takes: 2 (up to 2x2) or 4 (up to 4x4)
     int maxImageSizeCube = 0;
     int maxImageSize3d = 0;
     int maxImageSizeArray = 0;
@@ -533,9 +537,14 @@ struct ImageUsage {
     bool writeUnsealed = false;           // sokol; unused by the engine today
     bool writeTransient = false;          // rewritten with CommandList::write_image
     bool copySrc = false;
-    bool copyDst = false;    // a destination of copy_buffer_to_image
-    bool immutable = false;  // explicit immutability (the default when nothing else is set)
+    bool copyDst = false;      // a destination of copy_buffer_to_image
+    bool immutable = false;    // explicit immutability (the default when nothing else is set)
+    bool shadingRate = false;  // a PassDesc::shadingRate image (R8Ui, kShadingRate* values; Features::shadingRateImage)
 };
+
+// A texel of a shading rate image: (log2(width) << 2) | log2(height) of the block one fragment covers, the values of
+// D3D12_SHADING_RATE and of Vulkan's fragment shading rate attachments.
+inline constexpr std::uint8_t kShadingRate1x1 = 0, kShadingRate2x1 = 4, kShadingRate2x2 = 5, kShadingRate4x4 = 10;
 
 // The initial contents of an image: one range per mip level, each holding every slice (cube faces, array layers,
 // 3D slices) of that level, tightly packed.
@@ -558,6 +567,24 @@ struct ImageDesc {
     int sampleCount = 0;
     ImageData data{};  // initial contents of an immutable image; read during make_image only
     const char* label = "";
+};
+
+// An image that something else made (a headset runtime's swapchain image), for Device::import_image: the device draws
+// into it and never destroys it. A colour format makes a colour attachment. DEPTH (no other depth format) with one layer
+// makes a depth attachment, which its owner hands over ready to be written (DEPTH_WRITE,
+// DEPTH_STENCIL_ATTACHMENT_OPTIMAL); with 2 to 8 layers, a depth texture to read (a headset's depth of the
+// surroundings), which its owner hands over ready to be sampled (SHADER_READ_ONLY_OPTIMAL).
+struct ImageImport {
+    // ID3D11Texture2D*, ID3D12Resource*, VkImage, the GL texture name or id<MTLTexture>, as a number.
+    std::uint64_t handle = 0;
+    int width = 0;
+    int height = 0;
+    // The format of the views made of it (a D3D resource may be typeless).
+    PixelFormat format = PixelFormat::None;
+    int layers = 1;  // above 1: an array texture (depth only, which has at least 2)
+    // The VkFormat of the image where it is not the one `format` stands for (a 16 bit depth); 0: that one.
+    std::uint32_t nativeFormat = 0;
+    const char* label = "imported image";
 };
 
 // A sampler (sg_sampler_desc).
@@ -1039,6 +1066,10 @@ struct PassDesc {
     View resolve{};  // MSAA: the ResolveAttachment view `color` resolves into at the end; id 0 when not resolving
     View depth{};    // the DepthStencilAttachment view; id 0 without depth
     const Swapchain* swapchain = nullptr;  // a pass into the window (not owned, valid for begin_pass)
+    // A texture view of an image with ImageUsage::shadingRate: the pass shades each tile of Limits::shadingRateTile
+    // pixels at the rate of its texel. It holds ceil(width / tile) x ceil(height / tile) texels at least. id 0: every
+    // pixel. Ignored without Features::shadingRateImage.
+    View shadingRate{};
 
     TargetFormat format{};  // the formats and sample count of the attachments (what its pipelines must match)
 

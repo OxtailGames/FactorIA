@@ -673,9 +673,9 @@ bool supported(const FeatureEnv& env, const char* name, std::string* why = nullp
 
 TEST_CASE("features: the table has the capabilities, the engine features and every post effect once") {
     const std::vector<std::string> names = feature_names();
-    // 4 capabilities + 3 engine features + the 21 lighting rows of M73 + the 10 rows of M74 + the 8 rows of M75 + the 5 planned rows of M76 + the 3 vendor upscaler rows of M78 + the 3 low-latency rows of M78 + the 3 frame generation rows of M78 + the DLSS Ray Reconstruction row of M78 + the 2 ray tracing rows of M79 + the lowRes, retro3d and 5 display screen rows of M80 + the hair row of M82 + the billboards row of M109 + the water3d row of M109 + the effects
-    CHECK(names.size() ==
-          4 + 1 + 3 + 21 + 10 + 8 + 5 + 3 + 3 + 3 + 1 + 2 + 2 + 5 + 1 + 1 + 1 + std::size_t(kPostEffectCount));
+    // 4 capabilities + 3 engine features + the 21 lighting rows of M73 + the 10 rows of M74 + the 8 rows of M75 + the 5 planned rows of M76 + the 3 vendor upscaler rows of M78 + the 3 low-latency rows of M78 + the 3 frame generation rows of M78 + the DLSS Ray Reconstruction row of M78 + the 2 ray tracing rows of M79 + the lowRes, retro3d and 5 display screen rows of M80 + the hair row of M82 + the billboards row of M109 + the water3d row of M109 + the xr, xrQuadLayer, xrDepthLayer, xrEyes, singlePassStereo, xrFoveation, environmentDepth and lightEstimation rows of M124 + the effects
+    CHECK(names.size() == 4 + 1 + 3 + 21 + 10 + 8 + 5 + 3 + 3 + 3 + 1 + 2 + 2 + 5 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 +
+                              2 + std::size_t(kPostEffectCount));
     CHECK(std::set<std::string>(names.begin(), names.end()).size() == names.size());
     for (const char* n : {"floatTargets", "r11g11b10", "linearColor", "hdrOutput", "sampledDepth", "computeShaders",
                           "postMaterials", "float32Targets"})
@@ -707,6 +707,18 @@ TEST_CASE("features: the capabilities follow what each backend's GPU reports") {
         CHECK_FALSE(supported(gpu_env(b, true, true, false), "sampledDepth", &why));
         CHECK(why.find("depth") != std::string::npos);
     }
+}
+
+TEST_CASE("features: a headset takes images from the backends that have a binding for it") {
+    CHECK(supported(gpu_env(FeatureBackend::D3d11), "xr"));
+    CHECK(supported(gpu_env(FeatureBackend::Gl), "xr"));
+    std::string why;
+    CHECK_FALSE(supported(gpu_env(FeatureBackend::Metal), "xr", &why));
+    CHECK(why.find("takes no images") != std::string::npos);
+    CHECK_FALSE(supported(gpu_env(FeatureBackend::WebGl2), "xr"));
+    FeatureEnv vulkan = gpu_env(FeatureBackend::Headless);  // D3D12 and Vulkan are no column of the table
+    vulkan.gpuBackend = gpu::Backend::Vulkan;
+    CHECK(supported(vulkan, "xr"));
 }
 
 TEST_CASE("features: compute shaders exist on GL, D3D11 and Metal and never on GLES3 or WebGL2") {

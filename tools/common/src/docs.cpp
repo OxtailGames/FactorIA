@@ -601,7 +601,17 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi})},
         {"ui", "Declared UI motion: transitions for appear, leave, hover and press with no tween code.",
          aud({kGameAi})},
+        {"ui-world",
+         "UI on a rectangle in the world (WorldCanvas): headset rays and finger tips, the virtual keyboard.",
+         aud({kGameAi, kUser, kEngineDev})},
         {"vector", "Vector illustration: the vector.* commands and SVG import.", aud({kGameAi})},
+        {"xr", "Headsets (VR/AR): finding the OpenXR runtime, xr.info, and what works on each platform today.",
+         aud({kGameAi, kUser, kEngineDev})},
+        {"xr-interaction", "Grab and throw, sockets, levers and buttons, teleport and other moving: XR and flat games.",
+         aud({kGameAi, kUser, kEngineDev})},
+        {"xr-mixed-reality",
+         "The real world in a headset: passthrough, holes and shadows on it, and testing without one.",
+         aud({kGameAi, kUser, kEngineDev})},
     };
     return m;
 }

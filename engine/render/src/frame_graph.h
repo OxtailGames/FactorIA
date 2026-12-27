@@ -106,6 +106,9 @@ public:
     // targets). The compiled plan stays valid (the handle is not part of it). False, and
     // nothing changes, when `r` is not an imported resource of this graph.
     bool set_import_handle(ResourceId r, std::uint64_t handle, const TransientDesc* desc = nullptr);
+    // Appended to the name of every resource declared from here on (an empty one ends it; clear() too): the two eyes of a
+    // stereo frame declare the same names over, and a graph's resources have one name each.
+    void set_resource_suffix(std::string suffix) { suffix_ = std::move(suffix); }
     // A target that exists only inside the frame, made by the pool when its first pass starts.
     ResourceId create_transient(const TransientDesc& desc);
 
@@ -183,6 +186,7 @@ private:
     const std::string& resource_name(ResourceId r) const;
 
     std::vector<Resource> resources_;
+    std::string suffix_;  // set_resource_suffix
     std::vector<GraphPass> passes_;
     std::vector<bool> culled_;
     std::vector<int> order_;  // live passes in execution order (indices into passes_)

@@ -183,7 +183,8 @@ struct ProjectSettings {
     Json inputSchemes = Json::
         object();  // "input.schemes": the key sets local players can use (Input::set_key_schemes checks them at start)
     bool uiMirrorRtl =
-        true;              // "ui": {"mirrorRtl"}: mirror the screen-space UI in a right-to-left language (ui.mirrorRtl)
+        true;  // "ui": {"mirrorRtl"}: mirror the screen-space UI in a right-to-left language (ui.mirrorRtl)
+    std::string uiVirtualKeyboard = "headset";  // "ui": {"virtualKeyboard"}: headset | gamepad | always | off
     float uiScale = 1.0f;  // "ui": {"scale"}: the interface scale a run starts with (ui.scale, 0.5 .. 3; ui_rect.h)
     UiTooltipSettings
         uiTooltip;  // "ui": {"tooltipDelay", "tooltipOnTouch", "tooltip"}: when a tooltip shows and how it looks (ui_tooltip.h)
@@ -211,6 +212,26 @@ struct ProjectSettings {
         double memoryMB = 128.0;  // what the ring may hold; the oldest goes first
     };
     RewindSettings rewind;
+    // "xr": the headset (docs/XR.md).
+    struct XrSettings {
+        std::string start = "off";   // "off", "auto" (when a runtime with a headset answers) or "required"
+        bool pauseUnfocused = true;  // the game clock stands still while a headset is on and the game is not focused
+        bool handsAsControllers = true;  // a tracked hand's pinch is the trigger and its fist the grip
+        bool eyeGaze = false;            // ask the headset where the eyes look (the player is asked for permission)
+        bool room = false;            // the game uses the player's room: what it needs for that is asked and declared
+        bool anchors = false;         // the game keeps anchors (game.xr.anchors): asked and declared like the room
+        bool depth = false;           // real things hide virtual ones: their depth is asked and declared likewise
+        bool light = false;           // the room's light lights the scene: a browser is asked for its estimate
+        std::string stereo = "auto";  // "auto", "onePass" or "twoPass": how the two eyes are drawn (docs/design/XR.md)
+        int msaa = 1;                 // 1, 2 or 4: samples per pixel of the eyes' images
+        double renderScale = 1.0;     // 0.5 to 1.5: the eyes' images, against the size the headset recommends
+        std::string foveation = "off";    // "off", "low", "medium", "high" or "dynamic" (follows the GPU's load)
+        std::string depthLayer = "auto";  // "auto", "off" or "prepass": the depth handed to the headset (docs/XR.md)
+        double refreshRate = 0.0;         // display refreshes per second asked of the headset; 0 leaves its own
+        std::string cpuLevel;             // "powerSavings", "sustainedLow", "sustainedHigh" or "boost"; "" leaves the
+        std::string gpuLevel;             // headset's own choice
+    };
+    XrSettings xr;
     // "net": {"server": {...}} (docs/EXPORTING.md, "A server of its own"): what a player started as a server hosts
     // with. The keys are net.host's, plus "scene" (the scene the server runs). Null without the section.
     Json netServer;

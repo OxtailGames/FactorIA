@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/xr_origin.h"
 #include "serialize_internal.h"
 
 namespace fa {
@@ -282,10 +283,11 @@ private:
             ++changes_;
             note(p, "EntityInfo", "/tags", tags_json(ci.tags), tags_json(bi.tags), tags_json(ci.tags));
         }
-        if (ci.active != bi.active) {
-            node["active"] = ci.active;
+        const bool active = ci.active || xr_hid(cw_, p.c);  // a headset's lost pose is no edit
+        if (active != bi.active) {
+            node["active"] = active;
             ++changes_;
-            note(p, "EntityInfo", "/active", ci.active, bi.active, ci.active);
+            note(p, "EntityInfo", "/active", active, bi.active, active);
         }
 
         for (const TypeInfo* t : bw_.components_of(p.b)) {
@@ -298,7 +300,7 @@ private:
 
         Json comps = Json::object();
         for (const TypeInfo* t : cw_.components_of(p.c)) {
-            if (t->name == "EntityInfo") continue;
+            if (t->name == "EntityInfo" || xr_added_component(cw_, p.c, *t)) continue;
             const void* co = cw_.get(p.c, *t);
             const void* bo = bw_.get(p.b, *t);
             if (!bo) {  // a component the prefab does not have: written whole

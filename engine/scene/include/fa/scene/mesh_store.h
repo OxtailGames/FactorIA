@@ -208,6 +208,10 @@ public:
     // A mesh of the engine's own (skid marks): its id counts apart, so the ids a game's meshes get do not depend on it,
     // and ids() leaves it out.
     Result<std::string> create_hidden(const MeshInput& in);
+    // A hidden mesh whose id comes from `key` alone and not from how many were made before it: for a mesh a component
+    // names (the hand of a XRHand), so that a replay writes the same text. Made the first time, updated after.
+    static std::string keyed_id(std::uint32_t key);
+    Result<std::string> put_hidden(std::uint32_t key, const MeshInput& in);
     Result<void> update(const std::string& id, const MeshInput& in);
     Result<void> destroy(const std::string& id);
     // nullptr when the id is not alive. `why` (optional) gets the teaching error.

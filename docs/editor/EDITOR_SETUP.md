@@ -55,6 +55,8 @@ how to finish them.
   that installs it: **Install Android build tools**, **Download Windows player** (or macOS / Linux: the other OS's
   player), **Download mobile libraries**, **Install CMake**, **Open App Store (Xcode)**. Details:
   [Setting up this computer](#setting-up-this-computer).
+- **Headset** (the Android settings): none, Quest, Pico or Android XR, saved as `export.android.headset`; it makes the
+  Android export an app for that headset ([Android headsets](../EXPORTING.md#android-headsets)).
 - **Android format**: the Android row has a **Format** menu (APK, Android App Bundle, Gradle project only). It saves
   `export.android.format` in `factoria.json` right away, like the AI would, and leaves any other unsaved edit of the
   Platform settings window alone.

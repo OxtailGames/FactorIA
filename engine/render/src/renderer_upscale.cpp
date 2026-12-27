@@ -141,7 +141,7 @@ render::UpscalerMode Renderer::Impl::effective_upscaler_mode() {
 // The stage runs when the game is drawn below the output size, and at the output size too when the spatial mode has a sharpen to do
 // (sharpness above 0): then it is that one pass and nothing else. Spatial with sharpness 0 at scale 1, and stretch, draw nothing.
 bool Renderer::Impl::upscale_active() {
-    if (!upscaleStage || physW <= 0 || physH <= 0) return false;
+    if (stereoView || !upscaleStage || physW <= 0 || physH <= 0) return false;
     if (lowActive)
         return low_staged();  // the picture is placed in the design-size image, the HUD drawn over it (hud "native")
     if (physW < targetW || physH < targetH) return true;

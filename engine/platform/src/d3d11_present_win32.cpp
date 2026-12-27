@@ -193,6 +193,30 @@ struct Presenter::Impl {
 };
 
 Presenter::Presenter() = default;
+namespace {
+
+// The adapter of a LUID, or null (logged): the device is then made on the default one.
+IDXGIAdapter1* adapter_of_luid(std::uint32_t low, std::int32_t high) {
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) return nullptr;
+    IDXGIAdapter1* adapter = nullptr;
+    for (UINT i = 0; factory->EnumAdapters1(i, &adapter) == S_OK; ++i) {
+        DXGI_ADAPTER_DESC1 d{};
+        if (SUCCEEDED(adapter->GetDesc1(&d)) && static_cast<std::uint32_t>(d.AdapterLuid.LowPart) == low &&
+            static_cast<std::int32_t>(d.AdapterLuid.HighPart) == high) {
+            factory->Release();
+            return adapter;
+        }
+        adapter->Release();
+        adapter = nullptr;
+    }
+    factory->Release();
+    FA_WARN("platform", "D3D11: no graphics card has the LUID that was asked for; the default one is used");
+    return nullptr;
+}
+
+}  // namespace
+
 Presenter::~Presenter() { destroy(); }
 
 bool Presenter::valid() const { return impl_ && impl_->rtv && !impl_->lost; }
@@ -220,12 +244,16 @@ bool Presenter::create(const PresenterDesc& desc, std::string* error) {
     const D3D_DRIVER_TYPE type = desc.warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE;
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     D3D_FEATURE_LEVEL got{};
+    IDXGIAdapter1* chosen =
+        desc.adapterSet && !desc.warp ? adapter_of_luid(desc.adapterLow, desc.adapterHigh) : nullptr;
+    // With an adapter named, D3D11 asks for the "unknown" driver type.
+    const D3D_DRIVER_TYPE driver = chosen ? D3D_DRIVER_TYPE_UNKNOWN : type;
     auto make = [&](UINT f) {
         HRESULT hr =
-            D3D11CreateDevice(nullptr, type, nullptr, f, levels, 2, D3D11_SDK_VERSION, &m.device, &got, &m.context);
+            D3D11CreateDevice(chosen, driver, nullptr, f, levels, 2, D3D11_SDK_VERSION, &m.device, &got, &m.context);
         // A runtime that does not know 11.1 (Windows 7 without its platform update) refuses the whole list.
         if (hr == E_INVALIDARG)
-            hr = D3D11CreateDevice(nullptr, type, nullptr, f, levels + 1, 1, D3D11_SDK_VERSION, &m.device, &got,
+            hr = D3D11CreateDevice(chosen, driver, nullptr, f, levels + 1, 1, D3D11_SDK_VERSION, &m.device, &got,
                                    &m.context);
         return hr;
     };
@@ -236,6 +264,7 @@ bool Presenter::create(const PresenterDesc& desc, std::string* error) {
                             "running without it");
         hr = make(flags & ~UINT(D3D11_CREATE_DEVICE_DEBUG));
     }
+    if (chosen) chosen->Release();  // the device holds its own reference
     if (FAILED(hr) || !m.device || !m.context)
         return fail(std::format("D3D11CreateDevice failed for the {} adapter (HRESULT {}): this PC has no Direct3D 11 "
                                 "graphics. Install the latest graphics driver; on Windows Server, install the Desktop "
@@ -558,11 +587,20 @@ namespace {
 // Made with new and deleted only by window_presenter_release: a presenter sokol_gfx still uses at exit is left to the
 // OS.
 Presenter* g_window = nullptr;
+bool g_adapterSet = false;  // window_presenter_adapter
+std::uint32_t g_adapterLow = 0;
+std::int32_t g_adapterHigh = 0;
 bool g_windowFailed = false;  // the error was logged once: no new attempt every frame
 }  // namespace
 
 Presenter* window_presenter() { return g_window && g_window->valid() ? g_window : nullptr; }
 Presenter* window_presenter_live() { return g_window && !g_window->lost() ? g_window : nullptr; }
+
+void window_presenter_adapter(std::uint32_t low, std::int32_t high) {
+    g_adapterSet = true;
+    g_adapterLow = low;
+    g_adapterHigh = high;
+}
 
 Presenter* window_presenter_ensure() {
     if (g_window) return g_window->valid() ? g_window : nullptr;
@@ -570,6 +608,9 @@ Presenter* window_presenter_ensure() {
     void* hwnd = const_cast<void*>(sapp_win32_get_hwnd());
     if (!hwnd) return nullptr;
     PresenterDesc desc;
+    desc.adapterSet = g_adapterSet;
+    desc.adapterLow = g_adapterLow;
+    desc.adapterHigh = g_adapterHigh;
     desc.hwnd = hwnd;
     desc.width = sapp_width();
     desc.height = sapp_height();

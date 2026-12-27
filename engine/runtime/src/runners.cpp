@@ -24,6 +24,7 @@
 #include "fa/runtime/play_session.h"
 #include "fa/runtime/replication.h"
 #include "fa/runtime/startup_sequence.h"
+#include "xr_play.h"
 
 namespace fa {
 
@@ -40,6 +41,7 @@ struct WindowedState {
     int replayFrame = 0;     // windowed frames run so far, the frame number of EngineConfig::inputReplayPath
     std::map<int, Json> replay;
     int replayLast = -1;         // the last frame the replay has an entry for
+    bool replayHasXr = false;    // the replay has "xr" entries
     int framesSinceResume = -1;  // -1: not waiting for the post-resume marker; else drawn frames since Resumed
     // The player's date when it came from the wall clock (no --date): read again when the app comes back, see refresh_clock_date.
     std::optional<CalendarDate> clockDate;
@@ -52,7 +54,8 @@ struct WindowedState {
     bool contextOpened =
         false;  // d.init opened the graphics context (Renderer::open_context): d.cleanup closes it if still open
     // The run asks for D3D12 or Vulkan on a window that can take their swapchain: d.init opened no sokol context and
-    // made no platform swapchain, the engine claims the window (Engine::init).
+    // made no platform swapchain, the engine claims the window (Engine::init). Also Direct3D 11 with "xr": {"start"}:
+    // the engine makes the platform's swapchain, on the headset's GPU.
     bool deviceWindow = false;
     bool firstGameFrame = true;
     bool startupLogged = false;
@@ -76,6 +79,7 @@ void apply_input_requests(WindowedState& st) {
     in.clear_playable_events();
     apply_gamepad_rumble(in);  // the motors of the pads follow Input's rumble (XInput, the browser's Gamepad API)
     in.clear_rumble_requests();
+    in.clear_haptic_requests();
 }
 
 // A player whose date came from the clock reads it again about once a minute and when the app comes back (resume, focus), before
@@ -174,25 +178,12 @@ bool start_game(WindowedState& st) {
     // that device, and makes the platform's swapchain itself when it falls back (Engine::init).
     GfxEnvironment env = st.deviceWindow ? app_gfx_formats() : app_gfx_environment();
     std::string err;
-    st.ok = st.engine.init(st.cfg, &env, &err);
-    if (!st.ok) {
-        if (const auto& quit = st.engine.startup_quit()) {
-            // A plugin ended the game before it started (a store that wants its own launcher): not an error of the engine.
-            // Where a player cannot show the message (the mobile and web players have no box) this line is where it is read.
-            FA_INFO("engine", "a plugin ended the game before it started ({}, exit code {}){}", quit->plugin,
-                    quit->exitCode, quit->message.empty() ? "" : ": " + quit->message);
-            if (!quit->message.empty() && st.cfg.startupMessage) st.cfg.startupMessage(quit->message);
-            st.exitCode = quit->exitCode;
-        } else {
-            FA_ERROR("engine", "Cannot start: {}", err);
-            st.exitCode = 1;
-        }
-        app_request_quit();
-        return false;
-    }
-    apply_expand(st.engine, app_framebuffer_width(), app_framebuffer_height());
+    // The replay is read first: the engine must know before its graphics start that it asks no headset for anything.
     if (!st.cfg.inputReplayPath.empty()) {
-        auto r = load_json_file(st.cfg.inputReplayPath);
+        // A relative path is the project's, as it is once the engine has started.
+        const std::string& file = st.cfg.inputReplayPath;
+        auto r = load_json_file(fs::is_absolute(file) || st.cfg.projectDir.empty() ? file
+                                                                                   : fs::join(st.cfg.projectDir, file));
         const Json* frames =
             r.ok() && r.value().is_object() && r.value().contains("frames") ? &r.value()["frames"] : nullptr;
         if (frames && r.value().contains("match"))
@@ -214,9 +205,28 @@ bool start_game(WindowedState& st) {
                     FA_WARN("player", "replay: frame key '{}' is not a number", it.key());
                 }
             }
+            st.replayHasXr = replay_has_xr(*frames);
+            st.cfg.replayHeadset = st.replayHasXr;
             FA_INFO("player", "replaying {} ({} frames with input)", st.cfg.inputReplayPath, st.replay.size());
         }
     }
+    st.ok = st.engine.init(st.cfg, &env, &err);
+    if (!st.ok) {
+        if (const auto& quit = st.engine.startup_quit()) {
+            // A plugin ended the game before it started (a store that wants its own launcher): not an error of the engine.
+            // Where a player cannot show the message (the mobile and web players have no box) this line is where it is read.
+            FA_INFO("engine", "a plugin ended the game before it started ({}, exit code {}){}", quit->plugin,
+                    quit->exitCode, quit->message.empty() ? "" : ": " + quit->message);
+            if (!quit->message.empty() && st.cfg.startupMessage) st.cfg.startupMessage(quit->message);
+            st.exitCode = quit->exitCode;
+        } else {
+            FA_ERROR("engine", "Cannot start: {}", err);
+            st.exitCode = 1;
+        }
+        app_request_quit();
+        return false;
+    }
+    apply_expand(st.engine, app_framebuffer_width(), app_framebuffer_height());
     // The rectangle of a TextField for the platform's keyboard (a plugin's text input handler) is in window pixels.
     // A raw pointer: the engine keeps this function and `st` owns the engine (a shared_ptr would never be freed).
     st.engine.set_design_to_window([s = &st](Vec2 p) {
@@ -277,6 +287,12 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
                 choose_gpu_backend(make_gpu_backend_inputs(st->cfg.gpuBackend, !st->cfg.memoryStorage,
                                                            st->cfg.gpuBackendAuto, st->project.renderBackend, nullptr));
             st->deviceWindow = chosen && !gpu_backend_on_context(chosen->backend) && app_native_window().busy.empty();
+#if defined(_WIN32)
+            // A headset is plugged into one GPU: the window's D3D11 device is made once the runtime has said which
+            // (Engine::init), so no context is opened here either.
+            if (chosen && st->project.xr.start != "off" && render::xr_api_of(chosen->backend) == render::XrApi::D3d11)
+                st->deviceWindow = true;
+#endif
         }
         std::string err;
         // The wall clock is read here and in refresh_clock_date only: the player's date goes into the config like the
@@ -347,6 +363,8 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
             // While the replay has frames, those without "loadUnits" take the fixed share of background loads, not what is
             // ready (it would differ). Once it is over the game plays on with the timed budget, which never waits for a file.
             st->engine.runtime_impl().replaying = st->replayFrame <= st->replayLast;
+            st->engine.set_replay_headset(st->replayFrame <= st->replayLast ? std::optional<bool>(st->replayHasXr)
+                                                                            : std::nullopt);
             if (auto it = st->replay.find(st->replayFrame); it != st->replay.end()) {
                 std::vector<std::string> problems;
                 st->engine.apply_input_entry(it->second, problems, st->replayFrame);
@@ -384,7 +402,14 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
             FA_INFO("player", "60 frames rendered after resume");
             st->framesSinceResume = -1;
         }
-        if (st->engine.quit_requested()) app_request_quit();
+        if (const std::string& why = st->engine.runtime_impl().xrRequiredFailure; !why.empty() && st->exitCode == 0) {
+            st->exitCode = 1;  // the game needs a headset: said where a start that failed is said
+            if (st->cfg.startupMessage) st->cfg.startupMessage(why);
+        }
+        if (st->engine.quit_requested()) {
+            st->engine.runtime_impl().xr_leave_page();  // the window's own frames end the program
+            app_request_quit();
+        }
         if (st->cfg.maxFrames > 0 && ++st->framesRun >= st->cfg.maxFrames) {
             for (const ScriptError& e : st->engine.scripts().errors()) {
                 FA_ERROR("player", "script error: {}", e.to_string());
@@ -484,13 +509,15 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
     }
     {
         // Misspelled entry fields used to be ignored silently ("pres" => nothing pressed).
-        static const std::vector<std::string> known = {"press",   "release", "keys",      "mouse", "gamepad",  "touch",
-                                                       "actions", "back",    "clipboard", "http",  "loadUnits"};
+        static const std::vector<std::string> known = {"press",     "release", "keys", "mouse",     "gamepad",
+                                                       "touch",     "actions", "back", "clipboard", "http",
+                                                       "loadUnits", "xr",      "room", "anchors"};
         for (auto it = entry.begin(); it != entry.end(); ++it)
             if (std::find(known.begin(), known.end(), it.key()) == known.end())
-                note("unknown field '" + it.key() + "' (ignored). " + did_you_mean(it.key(), known) +
-                     " A frame entry takes press, release, keys, actions, mouse, gamepad, touch, back, clipboard, http "
-                     "and loadUnits.");
+                note(
+                    "unknown field '" + it.key() + "' (ignored). " + did_you_mean(it.key(), known) +
+                    " A frame entry takes press, release, keys, actions, mouse, gamepad, touch, back, clipboard, http, "
+                    "loadUnits, xr, room and anchors.");
     }
     for (const char* key : {"press", "release"}) {
         if (!entry.contains(key)) continue;
@@ -505,6 +532,33 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
             }
             if (!I.inject_named(n.get<std::string>(), std::string(key) == "press", &err)) note(err);
         }
+    }
+    if (entry.contains("xr")) {
+        // What the game knew of a headset from this frame on: the replay needs none (docs/XR.md).
+        xr::Tracking tracking = I.input.xr_tracking();
+        std::string why;
+        if (xr_tracking_from_json(entry["xr"], tracking, why)) {
+            I.xrPlay.reset();  // the recording is the headset from here on: a live or simulated one stops
+            I.xr_after_runtime();
+            I.xrStartPending = false;
+            I.input.on_xr_tracking(tracking);
+        } else
+            note(why);
+    }
+    if (entry.contains("room")) {
+        // The player's room from this frame on, as what changed of it (docs/design/XR.md, "The room").
+        const Result<real_room::RoomPtr> next = real_room::apply_delta(I.input.xr_room(), entry["room"], "/room");
+        if (next)
+            I.input.on_xr_room(next.value());
+        else
+            note(next.error().to_string());
+    }
+    if (entry.contains("anchors")) {
+        const Result<anchors::SetPtr> next = anchors::from_json(entry["anchors"], "/anchors");
+        if (next)
+            I.input.on_xr_anchors(next.value());
+        else
+            note(next.error().to_string());
     }
     if (entry.contains("clipboard")) {
         // What the player had copied: clipboard.read() and a TextField's Ctrl+V give it from this frame on.
@@ -673,6 +727,7 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
                 effective.dateUtcOffsetMinutes = r.value().value("utcOffsetMinutes", 0);
             }
         }
+        effective.replayHeadset = replay_has_xr(*frames);
         for (auto it = frames->begin(); it != frames->end(); ++it) {
             try {
                 replay[std::stoi(it.key())] = *it;
@@ -1122,6 +1177,10 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     if (report.contains("match") && report["match"].contains("desync")) code = 1;
     if (videoFailed || videoStopped)
         code = 2;  // a video that stopped early is a problem of the run, though its file is there
+    if (!I.xrRequiredFailure.empty()) {
+        report["error"] = I.xrRequiredFailure;
+        code = std::max(code, 1);
+    }
     engine.shutdown();
     return finish(code);
 }

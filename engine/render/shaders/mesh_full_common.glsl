@@ -21,6 +21,8 @@
 
 @block fa_full_vs_head
 @include_block fa_vs_common
+// One draw per eye here: the author's fa_view_proj is the uniform, which holds the eye being drawn.
+#undef fa_view_proj
 #ifdef FA_SKIN
 @include_block fa_skin_common
 #endif
@@ -212,6 +214,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
     vec4 fa_weather2;  // the rain, the snow and the wind, see mesh_common.glsl
     vec4 fa_weather3;  // the roof map of the weather look, see mesh_common.glsl (internal: the roof map; a full shader does not read it)
     vec4 fa_weather4;  // the world origin of the puddles, see mesh_common.glsl (internal; a full shader does not read it)
+    vec4 fa_camera_pos_r;  // two eyes (M124), see mesh_common.glsl: a full shader is drawn once per eye and does not read them
+    vec4 fa_stereo_px;
 };
 
 // The texture LOD bias of the frame (M76-P4b): negative while the temporal upscaler or the temporal antialiasing accumulates jittered
@@ -227,6 +231,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
 @include_block fa_cube_face
 @include_block fa_light_data
 @include_block fa_decals
+// fa_shadow_common's noise takes the pixel inside the eye's half (M124, mesh_common.glsl).
+#define FA_FRAG_XY (gl_FragCoord.xy - vec2(gl_FragCoord.x >= fa_stereo_px.x ? fa_stereo_px.x : 0.0, 0.0))
 @include_block fa_shadow_common
 @include_block fa_user
 

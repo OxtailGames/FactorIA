@@ -1,5 +1,6 @@
 #include "fa/core/web_host.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -303,6 +304,38 @@ WebAccessRules web_access_rules(const Json& projectRaw) {
     strings("frameAncestors", rules.frameAncestors);
     if (const auto it = web->find("fallbackUrl"); it != web->end() && it->is_string())
         rules.fallbackUrl = it->get<std::string>();
+    return rules;
+}
+
+WebXrRules web_xr_rules(const Json& projectRaw) {
+    WebXrRules rules;
+    const auto child = [](const Json* object, const char* key) -> const Json* {
+        if (!object || !object->is_object()) return nullptr;
+        const auto it = object->find(key);
+        return it == object->end() ? nullptr : &*it;
+    };
+    const Json* xr = child(child(child(&projectRaw, "export"), "web"), "xr");
+    const auto text = [&](const Json* object, const char* key, std::string& out) {
+        const Json* value = child(object, key);
+        if (value && value->is_string() && !value->get_ref<const std::string&>().empty())
+            out = value->get<std::string>();
+    };
+    const auto number = [&](const char* key, double lowest, double highest, float& out) {
+        const Json* value = child(xr, key);
+        if (value && value->is_number()) out = static_cast<float>(std::clamp(value->get<double>(), lowest, highest));
+    };
+    std::string mode, position;
+    text(xr, "mode", mode);
+    rules.augmented = mode == "ar";
+    const Json* button = child(xr, "button");
+    text(button, "text", rules.buttonText);
+    text(button, "key", rules.buttonKey);
+    text(button, "color", rules.buttonColor);
+    text(button, "background", rules.buttonBackground);
+    text(button, "position", position);
+    rules.buttonCentre = position == "center";
+    number("framebufferScale", 0.25, 2.0, rules.framebufferScale);
+    number("foveation", 0.0, 1.0, rules.foveation);
     return rules;
 }
 

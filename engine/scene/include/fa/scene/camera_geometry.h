@@ -84,9 +84,11 @@ Rect sanitize_camera_viewport(const Rect& viewport, std::string& warned);
 // image of that size whatever its viewport says (a CameraView / render target); `renderTarget` then also skips the Expand growth.
 // `blended`: the view is built from the render-interpolated pose of the camera (what is DRAWN); false = the real pose, which
 // scripts, picking and UI hit tests use (fa/scene/interpolation.h).
-// `warnedViewport` is the caller's "bad viewport already logged" memory.
+// `warnedViewport` is the caller's "bad viewport already logged" memory. `place`: the camera's world matrix to use
+// instead of the entity's (a headset's head, whose pose is taken per frame and never written to the World).
 CameraGeometry camera_geometry(World& world, Entity camera, const CameraTarget& target, std::string& warnedViewport,
-                               const Vec2* viewSize = nullptr, bool renderTarget = false, bool blended = true);
+                               const Vec2* viewSize = nullptr, bool renderTarget = false, bool blended = true,
+                               const Mat4* place = nullptr);
 
 // Picks, for a query, among `cameras` (the ones a frame draws, in draw order): `camera` when it is one of them; else (a
 // `screenPoint` given, in target pixels) the topmost whose viewport contains the point; else the first. Null when `cameras` is empty.

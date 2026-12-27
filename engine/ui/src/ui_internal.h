@@ -43,7 +43,16 @@ struct Item {
     Vec2 trackA{}, trackB{};     // slider: the screen points of the minimum and the maximum end of the track
     bool surface = false;  // seen on a page (a render target shown on a mesh): `quad` and `at` are in the page's pixels
     Vec2 at{};             // the pointer in the space of `quad`: the mouse, or where it lands on the page
+    Entity canvas;         // the WorldCanvas it is drawn on (kNullEntity: the screen); rect and quad are its pixels
 };
+
+// The modal Panel that scopes the widgets of a canvas (kNullEntity: none), like ui_modal_panel() does for the screen.
+Entity canvas_modal(const World& w, Entity canvas);
+// A widget of a VirtualKeyboard that types into a TextField of the modal Panel `modal`: the keyboard stands outside it,
+// and its keys work like the rest of the modal.
+bool keyboard_in_modal(const World& w, Entity e, Entity modal);
+// Does a ScrollList have more content than it shows?
+bool scrollable(const World& w, Entity e, Vec2 design, const VisualMeasure& measure);
 
 using ProjectFn = UiProjectFn;
 
@@ -66,5 +75,9 @@ Item widget_item(const World& w, Entity e, UiKind kind, Vec2 design, int layer, 
 
 // Snaps `v` into [lo, max(lo, hi)] on the grid `step` from lo (0 = no grid), like a Slider.
 float snap_value(float v, float lo, float hi, float step);
+float snap_slider(const Slider& s, float v);
+float snap_slider(const Interactable& s, float v);
+// The value of a built-in slider for a pointer at `at`, in the pixels of the surface it is drawn on.
+float slider_value_at(const World& w, const Item& it, const Slider& s, Vec2 at, Vec2 design);
 
 }  // namespace fa::ui_detail

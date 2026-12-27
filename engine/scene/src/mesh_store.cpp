@@ -331,6 +331,24 @@ Result<std::string> MeshStore::create_hidden(const MeshInput& in) {
     return id;
 }
 
+std::string MeshStore::keyed_id(std::uint32_t key) {
+    constexpr std::uint64_t kKeyed = 9'000'000'000'000'000'000ull;  // far above where create_hidden counts
+    return "mesh:" + std::to_string(kKeyed + key);
+}
+
+Result<std::string> MeshStore::put_hidden(std::uint32_t key, const MeshInput& in) {
+    const std::string id = keyed_id(key);
+    if (find(id)) {
+        if (auto r = update(id, in); !r) return r.error();
+        return id;
+    }
+    const std::uint64_t games = next_;
+    next_ = std::stoull(id.substr(5));
+    auto made = create(in);
+    next_ = games;
+    return made;
+}
+
 Result<const MeshStore::Entry*> MeshStore::get(const std::string& id) const {
     if (const Entry* e = find(id)) return e;
     std::vector<std::string> live = ids();

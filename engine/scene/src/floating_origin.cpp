@@ -3,12 +3,14 @@
 
 #include <cmath>
 #include <format>
+#include <utility>
 
 #include "fa/scene/follow_camera.h"
 #include "fa/scene/ground_fx.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/world.h"
+#include "fa/scene/xr_interaction.h"
 
 namespace fa {
 
@@ -161,6 +163,28 @@ void World::rebase(Vec3 offset) {
         if (!alive(root)) return;
         while (!parent(root).is_null()) root = parent(root);
         if (follows_floating_origin(*this, root)) camera.lastTarget -= root_shift(*this, root, offset);
+    });
+    // The interaction kit's world points (fa/scene/xr_interaction.h) move as their entity does.
+    const auto shift_of = [&](Entity e) {
+        while (!parent(e).is_null()) e = parent(e);
+        return follows_floating_origin(*this, e) ? root_shift(*this, e, offset) : Vec3{};
+    };
+    each<XRGrabber>([&](Entity e, XRGrabber& g) {
+        const Vec3 d = shift_of(e);
+        const XRGrabbable* what = alive(g.held) ? std::as_const(*this).get<XRGrabbable>(g.held) : nullptr;
+        if (what && what->mode == XrGrabMode::Climb) g.heldPosition -= d;
+        if (g.memory.size() < kXrGrabberWorldPoint + 3) return;
+        g.memory[kXrGrabberWorldPoint] -= d.x;
+        g.memory[kXrGrabberWorldPoint + 1] -= d.y;
+        g.memory[kXrGrabberWorldPoint + 2] -= d.z;
+    });
+    each<XRSocket>([&](Entity e, XRSocket& s) {
+        if (!s.holds.is_null()) s.fromPosition -= shift_of(e);
+    });
+    each<XRLocomotion>([&](Entity e, XRLocomotion& l) {
+        const Vec3 d = shift_of(e);
+        l.aimPoint -= d;
+        if (l.teleportRequest) l.teleportTo -= d;
     });
     // 3. What the world keeps between frames: particles, queued feel actions.
     particles_->shift(*this, offset);

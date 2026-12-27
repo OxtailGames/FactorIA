@@ -286,6 +286,17 @@ TEST_CASE("devices.deploy: a dry run lists the steps and asks no device for anyt
     CHECK(b.log("xcrun.log").empty());
     CHECK_FALSE(live_host().running());
     CHECK_FALSE(stdfs::exists(b.game / "build"));
+    CHECK(steps.find("android-quest") == std::string::npos);
+    o.build.headset = "quest";  // the development app of a headset, in its own folder
+    auto quest = deploy_to_device(o);
+    REQUIRE_MESSAGE(quest.ok(), (quest.ok() ? "" : quest.error().to_string()));
+    CHECK((*quest)["steps"].dump().find("-android-quest") != std::string::npos);
+    o.build.headset.clear();
+    CommandRegistry reg;  // the command takes the same names, and refuses one it does not know
+    register_live_commands(reg, b.game.string());
+    const auto bad = reg.call("devices.deploy", Json{{"platform", "android"}, {"dryRun", true}, {"headset", "quset"}});
+    CHECK_FALSE(bad.ok);
+    CHECK(bad.error.dump().find("headset") != std::string::npos);
     o.platform = "ios";
     CHECK(deploy_to_device(o).ok());
     o.platform = "web";

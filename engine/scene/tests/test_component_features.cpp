@@ -45,7 +45,7 @@ TEST_CASE("component features: each feature lists the components of its block") 
                                 "BoneConstraints", "BoneAttachment", "Crowd",         "MotionMatcher",   "MorphWeights",
                                 "LodGroup",        "Occluder",       "OcclusionArea", "OcclusionPortal", "SpringBones",
                                 "SplineMesh",      "SplineJunction", "Water",         "Shells",          "VoxelVolume",
-                                "LevelGeometry",   "GeometryCache",  "FollowCamera"});
+                                "LevelGeometry",   "GeometryCache",  "FollowCamera",  "WorldCanvas"});
     CHECK(names_of(Feature::Lighting3D) == std::set<std::string>{"ReflectionProbe", "LightProbeGroup", "RealtimeGI"});
     CHECK(names_of(Feature::Terrain) ==
           std::set<std::string>{"Terrain", "Foliage", "ScatterRule", "StreamedWorld", "StreamingAnchor"});
@@ -54,10 +54,13 @@ TEST_CASE("component features: each feature lists the components of its block") 
                                 "NavMesh3D", "NavLink3D", "Buoyancy", "Ragdoll", "Vehicle", "Wheel", "VehicleEffects",
                                 "Propeller", "Sail", "Tracks", "HoverCushion", "AeroSurface", "Rotor", "Aircraft"});
     CHECK(names_of(Feature::Video) == std::set<std::string>{"Video"});
+    CHECK(names_of(Feature::XR) == std::set<std::string>{"XROrigin", "XRGrabber", "XRGrabbable", "XRSocket",
+                                                         "XRMechanism", "XRLocomotion", "RealSurface", "RealRoom",
+                                                         "RealPiece", "RealAnchor"});
     for (const ComponentFeature& c : component_features()) {
         const Feature f = c.feature;
         CHECK((f == Feature::Mesh3D || f == Feature::Lighting3D || f == Feature::Terrain || f == Feature::Physics3D ||
-               f == Feature::Video));
+               f == Feature::Video || f == Feature::XR));
     }
 }
 

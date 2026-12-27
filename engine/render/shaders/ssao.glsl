@@ -16,6 +16,8 @@
 // coordinates is in view space at depth 1 (a perspective camera: 1 / proj[0][0] and 1 / proj[1][1]; an orthographic one: the half
 // extents), z = 1 for an orthographic camera (the depth does not scale x and y), w = 1 when render targets have their origin at the bottom
 // (OpenGL), which also means "every lookup is flipped": ssao_tex turns the picture's top-down uv into the uv of the image on that backend.
+// `lean` of every program: xy = where the middle of the picture is in view space at depth 1. 0, except for a perspective camera whose
+// frustum has unequal sides (an eye of a headset).
 //
 // Every program works in the picture's top-down coordinates on every backend: uv.y and the texel rows run down from the top of the
 // camera's rectangle, and only a texture fetch turns that into the image's own uv (ssao_tex: flipped on OpenGL, whose images are
@@ -67,10 +69,10 @@ vec2 ssao_tex(vec2 t, vec4 cam) {
 }
 
 // The view-space position of the surface at the top-down uv of the picture with linear depth d.
-vec3 ssao_view_pos(vec2 uv, float d, vec4 cam) {
+vec3 ssao_view_pos(vec2 uv, float d, vec4 cam, vec4 lean) {
     vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - 2.0 * uv.y);
     float s = cam.z > 0.5 ? 1.0 : d;
-    return vec3(ndc.x * cam.x * s, ndc.y * cam.y * s, -d);
+    return vec3(ndc.x * cam.x * s + lean.x * s, ndc.y * cam.y * s + lean.y * s, -d);
 }
 
 // The depth of a texel of the prepass image: the far value where no mesh was drawn.
@@ -94,7 +96,7 @@ float ssao_bayer(vec2 pixel) {
 }
 
 // The cosine of the horizon seen at uv `suv` from the point P (view vector V), pulled to `lowCos` (no occluder) the farther the sample is.
-float ssao_horizon(vec2 suv, vec3 P, vec3 V, float lowCos, vec4 cam, vec2 fall, vec2 psz) {
+float ssao_horizon(vec2 suv, vec3 P, vec3 V, float lowCos, vec4 cam, vec4 lean, vec2 fall, vec2 psz) {
     if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) {
         return lowCos;
     }
@@ -122,7 +124,7 @@ float ssao_horizon(vec2 suv, vec3 P, vec3 V, float lowCos, vec4 cam, vec2 fall, 
             depth = 1.0 / inv;
         }
     }
-    vec3 delta = ssao_view_pos(suv, depth, cam) - P;
+    vec3 delta = ssao_view_pos(suv, depth, cam, lean) - P;
     float dist = length(delta);
     float w = clamp((fall.x - dist) / fall.y, 0.0, 1.0);
     // A small bias: a sample must rise above the tangent plane to count, so the rounding of the depth and of the normal does not darken a flat floor.
@@ -136,6 +138,7 @@ layout(binding=0) uniform texture2D pre_tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform ssao_ao_params {
     vec4 cam;       // see the top of the file
+    vec4 lean;      // see the top of the file
     vec4 p;         // x = radius in world units, y = directions (slices), z = steps per direction and side
     vec4 sz;        // xy = size of the occlusion image, zw = size of the prepass image
     vec4 q;         // x = prepass pixels per texel of the occlusion image (1 or 2)
@@ -153,7 +156,7 @@ void main() {
         return;
     }
     float d = c.r;
-    vec3 P = ssao_view_pos(puv, d, cam);
+    vec3 P = ssao_view_pos(puv, d, cam, lean);
     vec3 V = normalize(-P);
     vec3 n = ssao_oct_decode(c.gb);
 
@@ -210,8 +213,8 @@ void main() {
             float s = (float(j) + noise_step) / float(steps);
             s = min(s * s + min_s, 1.0);
             vec2 off = omega * s;
-            hc0 = max(hc0, ssao_horizon(puv + off, P, V, low0, cam, fall, sz.zw));
-            hc1 = max(hc1, ssao_horizon(puv - off, P, V, low1, cam, fall, sz.zw));
+            hc0 = max(hc0, ssao_horizon(puv + off, P, V, low0, cam, lean, fall, sz.zw));
+            hc1 = max(hc1, ssao_horizon(puv - off, P, V, low1, cam, lean, fall, sz.zw));
         }
         float h0 = -acos(clamp(hc1, -1.0, 1.0));
         float h1 = acos(clamp(hc0, -1.0, 1.0));
@@ -236,6 +239,7 @@ layout(binding=1) uniform ssao_blur_params {
     vec4 sz;        // xy = size of the occlusion image, zw = size of the prepass image
     vec4 q;         // x = prepass pixels per texel of the occlusion image (1 or 2), y = tolerance off the plane, a fraction of the depth
     vec4 cam;       // see the top of the file
+    vec4 lean;      // see the top of the file
 };
 in vec2 uv;
 out vec4 frag_color;
@@ -249,7 +253,7 @@ void main() {
         frag_color = vec4(1.0, 0.0, 0.0, 1.0);
         return;
     }
-    vec3 Pc = ssao_view_pos(cuv, pc.r, cam);
+    vec3 Pc = ssao_view_pos(cuv, pc.r, cam, lean);
     vec3 nc = ssao_oct_decode(pc.gb);
     float sigma = pc.r * q.y;
     float sum = 0.0;
@@ -263,7 +267,7 @@ void main() {
         vec2 nuv = (t * q.x + 0.5) / sz.zw;
         vec4 pn = textureLod(sampler2D(pre_tex, smp), ssao_tex(nuv, cam), 0.0);
         // The ends of the five taps weigh half: together they are one tap of the 4-texel period of the noise.
-        float w = k == 0 ? 1.0 : (pn.a < 0.5 ? 0.0 : ssao_plane_weight(Pc, nc, ssao_view_pos(nuv, pn.r, cam), sigma));
+        float w = k == 0 ? 1.0 : (pn.a < 0.5 ? 0.0 : ssao_plane_weight(Pc, nc, ssao_view_pos(nuv, pn.r, cam, lean), sigma));
         w *= (k == 2 || k == -2 ? 0.5 : 1.0);
         sum += w * ao;
         wsum += w;
@@ -280,6 +284,7 @@ layout(binding=1) uniform ssao_apply_params {
     vec4 a;         // x = the power the visibility is raised to (intensity, and the encode of a gamma scene), y = prepass pixels per texel of the occlusion image (1 or 2), z = tolerance off the plane, a fraction of the depth
     vec4 sz;        // xy = size of the occlusion image, zw = size of the prepass image
     vec4 cam;       // see the top of the file
+    vec4 lean;      // see the top of the file
 };
 in vec2 uv;
 out vec4 frag_color;
@@ -298,7 +303,7 @@ void main() {
         vis = textureLod(sampler2D(ao_tex, smp), ssao_tex((pixel + 0.5) / sz.xy, cam), 0.0).r;
     } else {
         // A bilateral upsample: the four texels around the pixel, bilinear weights times the weight of their depth.
-        vec3 Pc = ssao_view_pos(cuv, c.r, cam);
+        vec3 Pc = ssao_view_pos(cuv, c.r, cam, lean);
         vec3 nc = ssao_oct_decode(c.gb);
         float sigma = c.r * a.z * a.y;
         // Texel t was computed at the prepass pixel a.y * t (see the top of the file), so it sits at t, not at t + 0.5 of a block.
@@ -314,7 +319,7 @@ void main() {
                 float ao = textureLod(sampler2D(ao_tex, smp), ssao_tex((t + 0.5) / sz.xy, cam), 0.0).r;
                 vec2 nuv = (t * a.y + 0.5) / sz.zw;
                 vec4 pn = textureLod(sampler2D(pre_tex, smp), ssao_tex(nuv, cam), 0.0);
-                float w = wb * (pn.a < 0.5 ? 0.0 : ssao_plane_weight(Pc, nc, ssao_view_pos(nuv, pn.r, cam), sigma)) + 0.0001;
+                float w = wb * (pn.a < 0.5 ? 0.0 : ssao_plane_weight(Pc, nc, ssao_view_pos(nuv, pn.r, cam, lean), sigma)) + 0.0001;
                 sum += w * ao;
                 wsum += w;
             }

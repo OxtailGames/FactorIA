@@ -25,6 +25,8 @@ else()
 endif()
 if(APPLE)
     set_source_files_properties(src/sokol_impl_apple.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-w")
+    set_source_files_properties(src/xr/eye_copy_apple.mm src/xr/compositor_host_visionos.mm src/xr/senses_visionos.mm
+        src/app_visionos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     set_source_files_properties(src/headless_apple.mm src/gamepad_apple.mm src/mobile_apple.mm src/speech_apple.mm src/http_apple.mm src/websocket_apple.mm src/ime_apple.mm src/display_watchdog_apple.mm src/integrity_apple.mm src/secret_store_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 
@@ -58,10 +60,47 @@ elseif(FA_PLATFORM STREQUAL "ios")
         "-framework MetalKit" "-framework AudioToolbox" "-framework AVFoundation" "-framework Foundation"
         "-framework GameController" "-framework CoreHaptics" "-framework Network"
         "-framework Security")
+    # visionOS builds as iOS with a shell of its own (src/app_visionos.mm): the immersive space's frames and poses.
+    if(FA_VISIONOS)
+        target_link_libraries(fa_platform PUBLIC "-framework CompositorServices" "-framework ARKit")
+    endif()
 elseif(FA_PLATFORM STREQUAL "android")
     target_link_libraries(fa_platform PUBLIC GLESv3 EGL android log aaudio)
 endif()
 fa_add_tests(platform)
+# The copy of the eyes into a compositor's textures (visionOS) is Metal, which a Mac has too.
+if(TARGET fa_test_platform AND FA_PLATFORM STREQUAL "macos")
+    set_source_files_properties(tests/eye_copy_tests_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_sources(fa_test_platform PRIVATE tests/eye_copy_tests_apple.mm)
+    target_include_directories(fa_test_platform PRIVATE ${FA_ROOT}/engine/platform/src)
+    # Again under Metal's validation, which aborts on what a Mac's GPU lets through and a headset's may not.
+    add_test(NAME platform_eye_copy_validated COMMAND fa_test_platform "-tc=eye copy*" WORKING_DIRECTORY ${FA_ROOT})
+    set_property(TEST platform_eye_copy_validated APPEND PROPERTY ENVIRONMENT "MTL_DEBUG_LAYER=1")
+endif()
+# A simulated OpenXR runtime (tests/programs/xr_fake): a shared library and its manifest for the tests of this module and
+# of the runtime's (fa_target_uses_xr_fake). Nothing ships it.
+if(FA_BUILD_TESTS AND FA_PLATFORM MATCHES "^(linux|windows|macos)$")
+    add_library(fa_xr_fake MODULE tests/programs/xr_fake/fake_runtime.cpp)
+    target_include_directories(fa_xr_fake PRIVATE include)
+    target_link_libraries(fa_xr_fake PRIVATE fa_warnings)
+    set_target_properties(fa_xr_fake PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    # library_path is relative to the manifest, as most installed runtimes write it.
+    file(GENERATE OUTPUT "$<TARGET_FILE_DIR:fa_xr_fake>/fa_xr_fake_runtime.json" CONTENT "{
+    \"file_format_version\": \"1.0.0\",
+    \"runtime\": { \"name\": \"FactorIA simulated runtime\", \"library_path\": \"./$<TARGET_FILE_NAME:fa_xr_fake>\" }
+}
+")
+    function(fa_target_uses_xr_fake target)
+        add_dependencies(${target} fa_xr_fake)
+        target_include_directories(${target} PRIVATE ${FA_ROOT}/engine/platform/src ${FA_ROOT}/engine/platform/tests)
+        target_compile_definitions(${target} PRIVATE
+            FA_XR_FAKE_LIBRARY="$<TARGET_FILE:fa_xr_fake>"
+            FA_XR_FAKE_MANIFEST="$<TARGET_FILE_DIR:fa_xr_fake>/fa_xr_fake_runtime.json")
+    endfunction()
+    if(TARGET fa_test_platform)
+        fa_target_uses_xr_fake(fa_test_platform)
+    endif()
+endif()
 # The threaded WebSocket clients and the loopback test server (a reader thread per connection) belong to the CI job linux-tsan
 # (`ctest -L tsan`); the rest of the platform tests stay out of it.
 if(FA_SANITIZE_THREAD AND TARGET fa_test_platform)

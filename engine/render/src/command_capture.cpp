@@ -108,6 +108,13 @@ void CommandCapture::set_scissor(int x, int y, int width, int height, bool origi
     calls_.push_back(c);
 }
 
+void CommandCapture::set_full_rate(bool full) {
+    Call c;
+    c.op = Op::SetFullRate;
+    c.i[0] = full ? 1 : 0;
+    calls_.push_back(c);
+}
+
 void CommandCapture::draw(int base, int count, int instances) {
     Call c;
     c.op = Op::Draw;
@@ -254,6 +261,7 @@ void CommandCapture::replay(gpu::CommandList& list) const {
             case Op::SetViewport: list.set_viewport(c.i[0], c.i[1], c.i[2], c.i[3], c.i[4] != 0); break;
             case Op::SetViewportF: list.set_viewport_f(c.f[0], c.f[1], c.f[2], c.f[3], c.i[4] != 0); break;
             case Op::SetScissor: list.set_scissor(c.i[0], c.i[1], c.i[2], c.i[3], c.i[4] != 0); break;
+            case Op::SetFullRate: list.set_full_rate(c.i[0] != 0); break;
             case Op::Draw: list.draw(c.i[0], c.i[1], c.i[2]); break;
             case Op::DrawEx: list.draw_ex(c.i[0], c.i[1], c.i[2], c.i[3], c.i[4]); break;
             case Op::Dispatch: list.dispatch(c.i[0], c.i[1], c.i[2]); break;

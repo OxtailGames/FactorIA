@@ -49,7 +49,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <vector>
@@ -93,6 +95,10 @@ public:
     virtual void set_viewport_f(float x, float y, float width, float height, bool originTopLeft = true) = 0;
     // The scissor rectangle in pixels; the whole attachment until set.
     virtual void set_scissor(int x, int y, int width, int height, bool originTopLeft = true) = 0;
+    // Inside a pass with PassDesc::shadingRate: `full` draws what follows at every pixel (a full-screen effect over what
+    // is already drawn, which blocks of pixels would leave with stair-stepped edges), until turned off or the pass ends.
+    // It takes effect at once, before or after set_pipeline. Nothing to do in a pass without a rate.
+    virtual void set_full_rate(bool full) = 0;
     // Draws `count` vertices (or indices, with an index buffer) from `base`, `instances` times.
     virtual void draw(int base, int count, int instances = 1) = 0;
     // The same with a vertex offset added to every index and a first instance (Features::drawBaseVertex /
@@ -260,6 +266,27 @@ public:
     virtual void split_commit() = 0;
 };
 
+// What a device has to be made like for something that shares it: a headset runtime names the graphics card and, on
+// Vulkan, the extensions it needs, or makes the instance and the device itself. Read by the D3D12 and Vulkan backends
+// (the D3D11 window's card is the platform's: app_set_gpu_luid). Vulkan's handles and pointers travel as void*.
+struct AdapterRequest {
+    bool luidSet = false;  // D3D12: the card of this LUID
+    std::uint32_t luidLow = 0;
+    std::int32_t luidHigh = 0;
+    // Vulkan, XR_KHR_vulkan_enable: extensions to enable besides the engine's own.
+    std::vector<std::string> instanceExtensions, deviceExtensions;
+    // Vulkan, XR_KHR_vulkan_enable2: the instance and the device are made through these instead of vkCreateInstance
+    // and vkCreateDevice (they answer the VkResult).
+    std::function<int(void* getInstanceProcAddr, const void* createInfo, void** instance)> createInstance;
+    std::function<int(void* getInstanceProcAddr, void* physicalDevice, const void* createInfo, void** device)>
+        createDevice;
+    // Vulkan, either: the only VkPhysicalDevice to use; null when it could not be asked.
+    std::function<void*(void* instance)> physicalDevice;
+};
+
+// What is wrong with an import, or "" (every backend asks).
+std::string import_problem(const ImageImport& import, const PixelFormatCaps& caps);
+
 // The per-backend settings of make_device().
 struct DeviceInit {
     // The window's environment: the default formats and the native device. Read by a SokolDevice that opens its own
@@ -292,6 +319,8 @@ struct DeviceInit {
     // backends only; make_device() adds the registered hooks (register_device_hook) and marks every hook unavailable
     // on a backend that calls none.
     DeviceHooks hooks;
+    // D3D12 and Vulkan: the card (and, on Vulkan, the extensions or the calls) a headset asks for; null without one.
+    std::shared_ptr<const AdapterRequest> adapter;
 };
 
 // ---- the window: swapchain and present (Device::create_swapchain and the calls after it) --------------------------
@@ -349,6 +378,16 @@ public:
     // ---- resources -------------------------------------------------------------------------------------------------
     virtual Buffer make_buffer(const BufferDesc& desc) = 0;
     virtual Image make_image(const ImageDesc& desc) = 0;
+    // An image made elsewhere, as a 2D colour attachment of one mip and one sample (ImageImport). destroy_image()
+    // forgets it and leaves the native object alone; on D3D12 and Vulkan it is taken to be in the state a headset
+    // runtime hands it over in (RENDER_TARGET, COLOR_ATTACHMENT_OPTIMAL), and has to be left there. The invalid handle
+    // (logged) for a null handle, an empty size or a format nothing draws into.
+    virtual Image import_image(const ImageImport& import) = 0;
+    // Holds the graphics queue against the device's own submissions, for code that shares the queue with another user
+    // (a headset runtime on Vulkan). Empty where the API synchronises the queue itself. No device call while held.
+    virtual std::unique_lock<std::mutex> lock_queue() { return {}; }
+    // Vulkan: the instance and device extensions in use; empty on the other backends.
+    virtual std::vector<std::string> native_extensions() const { return {}; }
     virtual View make_view(const ViewDesc& desc) = 0;
     virtual Sampler make_sampler(const SamplerDesc& desc) = 0;
     virtual Shader make_shader(const ShaderDesc& desc) = 0;

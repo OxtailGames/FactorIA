@@ -284,6 +284,75 @@ bool spirv_writes_point_size(const std::vector<std::uint32_t>& words) {
     return false;
 }
 
+// Takes gl_ClipDistance out of a stage's (checked) SPIR-V, for a device without shaderClipDistance (M124: every vertex
+// shader that can draw both eyes in one pass declares and stores it, and such a device never draws that way): the
+// ClipDistance capability, every access chain into the built-in, every store to it, and the names and decorations of
+// what went. A load of it becomes an undefined value. The member of gl_PerVertex stays declared, which needs no
+// capability (glslang declares it in shaders that never write it), and the arithmetic that only fed a store stays as
+// dead code. A module without the capability comes back as it was.
+void strip_clip_distance(std::vector<std::uint32_t>& words) {
+    constexpr std::uint32_t kOpUndef = 1, kOpName = 5, kOpCapability = 17, kOpTypePointer = 32, kOpConstant = 43,
+                            kOpVariable = 59, kOpLoad = 61, kOpStore = 62, kOpAccessChain = 65,
+                            kOpInBoundsAccessChain = 66, kOpDecorate = 71, kOpMemberDecorate = 72, kBuiltIn = 11,
+                            kClipDistance = 3, kCapabilityClipDistance = 32;
+    std::unordered_map<std::uint32_t, std::uint32_t> blockMember;    // struct type -> its ClipDistance member
+    std::unordered_map<std::uint32_t, std::uint32_t> blockPointer;   // pointer type to such a struct -> the member
+    std::unordered_map<std::uint32_t, std::uint32_t> blockVariable;  // variable of such a struct -> the member
+    std::unordered_map<std::uint32_t, std::uint32_t> constants;      // 32-bit integer constant -> its value
+    std::unordered_set<std::uint32_t> pointers;                      // variables and chains that are the built-in
+    std::unordered_set<std::uint32_t> chains;                        // of those, the access chains (they go)
+    bool declared = false;
+    for (std::size_t i = 5; i < words.size();) {
+        const std::uint32_t count = words[i] >> 16, op = words[i] & 0xFFFFu;
+        if (count == 0 || count > words.size() - i) return;  // spirv_words checked it already
+        const std::uint32_t* w = words.data() + i;
+        if (op == kOpCapability && count == 2 && w[1] == kCapabilityClipDistance) declared = true;
+        if (op == kOpDecorate && count >= 4 && w[2] == kBuiltIn && w[3] == kClipDistance) pointers.insert(w[1]);
+        if (op == kOpMemberDecorate && count >= 5 && w[3] == kBuiltIn && w[4] == kClipDistance)
+            blockMember[w[1]] = w[2];
+        if (op == kOpConstant && count == 4) constants[w[2]] = w[3];
+        if (op == kOpTypePointer && count == 4) {
+            const auto m = blockMember.find(w[3]);
+            if (m != blockMember.end()) blockPointer[w[1]] = m->second;
+        }
+        if (op == kOpVariable && count >= 4) {
+            const auto m = blockPointer.find(w[1]);
+            if (m != blockPointer.end()) blockVariable[w[2]] = m->second;
+        }
+        if ((op == kOpAccessChain || op == kOpInBoundsAccessChain) && count >= 4) {
+            bool clip = pointers.count(w[3]) != 0;
+            const auto v = blockVariable.find(w[3]);
+            if (v != blockVariable.end() && count >= 5) {
+                const auto c = constants.find(w[4]);
+                clip = c != constants.end() && c->second == v->second;
+            }
+            if (clip) {
+                pointers.insert(w[2]);
+                chains.insert(w[2]);
+            }
+        }
+        i += count;
+    }
+    if (!declared) return;
+    std::vector<std::uint32_t> out(words.begin(), words.begin() + 5);
+    out.reserve(words.size());
+    for (std::size_t i = 5; i < words.size();) {
+        const std::uint32_t count = words[i] >> 16, op = words[i] & 0xFFFFu;
+        const std::uint32_t* w = words.data() + i;
+        i += count;  // the first walk checked every count
+        if (op == kOpCapability && count == 2 && w[1] == kCapabilityClipDistance) continue;
+        if ((op == kOpName || op == kOpDecorate) && count >= 2 && chains.count(w[1])) continue;
+        if ((op == kOpAccessChain || op == kOpInBoundsAccessChain) && count >= 4 && chains.count(w[2])) continue;
+        if (op == kOpStore && count >= 3 && pointers.count(w[1])) continue;
+        if (op == kOpLoad && count >= 4 && pointers.count(w[3])) {
+            out.insert(out.end(), {(3u << 16) | kOpUndef, w[1], w[2]});
+            continue;
+        }
+        out.insert(out.end(), w, w + count);
+    }
+    words = std::move(out);
+}
+
 namespace {
 
 // The state structs of a graphics pipeline. The create info points into this struct: it is filled in place and never
@@ -336,7 +405,8 @@ std::string RenderPassKey::text() const {
     for (std::uint64_t v :
          {std::uint64_t(color[0]), std::uint64_t(color[1]), std::uint64_t(colorCount), std::uint64_t(depth),
           std::uint64_t(resolve), std::uint64_t(samples), std::uint64_t(colorLoad), std::uint64_t(colorStore),
-          std::uint64_t(depthLoad), std::uint64_t(depthStore), std::uint64_t(stencilLoad), std::uint64_t(stencilStore)})
+          std::uint64_t(depthLoad), std::uint64_t(depthStore), std::uint64_t(stencilLoad), std::uint64_t(stencilStore),
+          std::uint64_t(shadingRateTexel)})
         k.add(v);
     return k.s;
 }
@@ -489,6 +559,7 @@ Shader VulkanDevice::make_shader(const ShaderDesc& desc) {
         }
         entry = fn.entry && *fn.entry ? fn.entry : "main";
         if (&out == &info->vs) info->pointSize = spirv_writes_point_size(words);
+        if (!features_.clipDistance) strip_clip_distance(words);
         if (moveSets) move_descriptor_sets(words, setMoves);
         h.update(std::string(stage) + ":" + std::to_string(words.size()) + ":" + entry + ":");
         h.update(words.data(), words.size() * 4);
@@ -744,9 +815,11 @@ void VulkanDevice::destroy_shader(Shader shader) {
     auto users = codeUsers_.find(codeKey);
     if (users == codeUsers_.end() || --users->second > 0) return;
     codeUsers_.erase(users);
-    const std::string compute = "compute|" + codeKey + "|", render = "render|" + codeKey + "|";
+    const std::string compute = "compute|" + codeKey + "|", render = "render|" + codeKey + "|",
+                      rated = "rated|" + codeKey + "|";
     for (auto it = pipelineObjects_.begin(); it != pipelineObjects_.end();) {
-        if (it->first.compare(0, compute.size(), compute) == 0 || it->first.compare(0, render.size(), render) == 0) {
+        if (it->first.compare(0, compute.size(), compute) == 0 || it->first.compare(0, render.size(), render) == 0 ||
+            it->first.compare(0, rated.size(), rated) == 0) {
             gone.push_back(std::move(it->second));
             it = pipelineObjects_.erase(it);
         } else {
@@ -834,7 +907,71 @@ VkRenderPass VulkanDevice::render_pass(const RenderPassKey& key, std::string& er
     ci.subpassCount = 1;
     ci.pSubpasses = &sub;
     VkRenderPass made = VK_NULL_HANDLE;
-    const VkResult r = fn_.vkCreateRenderPass(device_, &ci, nullptr, &made);
+    VkResult r = VK_SUCCESS;
+    if (key.shadingRateTexel == 0) {
+        r = fn_.vkCreateRenderPass(device_, &ci, nullptr, &made);
+    } else {
+        // The same pass with the shading rate attachment last, which only vkCreateRenderPass2 can name.
+        std::vector<VkAttachmentDescription2> att2;
+        auto add2 = [&att2](const VkAttachmentDescription& a) {
+            VkAttachmentDescription2 b{};
+            b.sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2;
+            b.format = a.format;
+            b.samples = a.samples;
+            b.loadOp = a.loadOp;
+            b.storeOp = a.storeOp;
+            b.stencilLoadOp = a.stencilLoadOp;
+            b.stencilStoreOp = a.stencilStoreOp;
+            b.initialLayout = a.initialLayout;
+            b.finalLayout = a.finalLayout;
+            att2.push_back(b);
+        };
+        for (const VkAttachmentDescription& a : att) add2(a);
+        VkAttachmentDescription rateDesc{};
+        rateDesc.format = VK_FORMAT_R8_UINT;
+        rateDesc.samples = VK_SAMPLE_COUNT_1_BIT;
+        rateDesc.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        rateDesc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        rateDesc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        rateDesc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        rateDesc.initialLayout = rateDesc.finalLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+        add2(rateDesc);
+        auto ref2 = [](const VkAttachmentReference& a, VkImageAspectFlags aspect) {
+            VkAttachmentReference2 b{};
+            b.sType = VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2;
+            b.attachment = a.attachment;
+            b.layout = a.layout;
+            b.aspectMask = aspect;
+            return b;
+        };
+        const VkAttachmentReference2 color2[2] = {ref2(colorRefs[0], VK_IMAGE_ASPECT_COLOR_BIT),
+                                                  ref2(colorRefs[1], VK_IMAGE_ASPECT_COLOR_BIT)};
+        const VkAttachmentReference2 resolve2[2] = {ref2(resolveRefs[0], VK_IMAGE_ASPECT_COLOR_BIT),
+                                                    ref2(resolveRefs[1], VK_IMAGE_ASPECT_COLOR_BIT)};
+        const VkAttachmentReference2 depth2 = ref2(depthRef, VK_IMAGE_ASPECT_DEPTH_BIT);
+        const VkAttachmentReference2 rate2 =
+            ref2({std::uint32_t(att2.size() - 1), VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR},
+                 VK_IMAGE_ASPECT_COLOR_BIT);
+        VkFragmentShadingRateAttachmentInfoKHR rate{};
+        rate.sType = VK_STRUCTURE_TYPE_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR;
+        rate.pFragmentShadingRateAttachment = &rate2;
+        rate.shadingRateAttachmentTexelSize = {key.shadingRateTexel, key.shadingRateTexel};
+        VkSubpassDescription2 sub2{};
+        sub2.sType = VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2;
+        sub2.pNext = &rate;
+        sub2.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        sub2.colorAttachmentCount = std::uint32_t(colors);
+        sub2.pColorAttachments = colors > 0 ? color2 : nullptr;
+        sub2.pResolveAttachments = resolve ? resolve2 : nullptr;
+        sub2.pDepthStencilAttachment = key.depth != VK_FORMAT_UNDEFINED ? &depth2 : nullptr;
+        VkRenderPassCreateInfo2 ci2{};
+        ci2.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2;
+        ci2.attachmentCount = std::uint32_t(att2.size());
+        ci2.pAttachments = att2.data();
+        ci2.subpassCount = 1;
+        ci2.pSubpasses = &sub2;
+        r = fn_.vkCreateRenderPass2(device_, &ci2, nullptr, &made);
+    }
     if (r != VK_SUCCESS) {
         error = "vkCreateRenderPass (" + std::to_string(att.size()) + " attachments) failed with " + result_text(r) +
                 " (hint: the validation layer (VulkanOptions::validation) says which attachment is wrong)";
@@ -1156,7 +1293,7 @@ std::shared_ptr<const PipelineObject> VulkanDevice::pipeline_object(const std::s
     auto object = std::make_shared<PipelineObject>();
     object->device = this;
     object->pipeline = made;
-    // The key is "compute|<code>|..." or "render|<code>|...": the cache keeps it while a live shader has that code (a
+    // The key is "compute|<code>|...", "render|<code>|..." or "rated|<code>|...": the cache keeps it while a live shader has that code (a
     // shader destroyed while the pipeline was made leaves it to its pipeline state alone).
     const std::size_t codeAt = key.find('|') + 1;
     const std::string code = key.substr(codeAt, key.find('|', codeAt) - codeAt);
@@ -1247,8 +1384,31 @@ Pipeline VulkanDevice::make_pipeline(const PipelineDesc& desc) {
                 gi.layout = layout->layout;
                 gi.renderPass = pass;
                 gi.subpass = 0;
-                st->object =
-                    pipeline_object("render|" + shader->codeKey + "|" + layout->key + "|" + g->key.s, &gi, nullptr, e);
+                const std::string key = "render|" + shader->codeKey + "|" + layout->key + "|" + g->key.s;
+                st->object = pipeline_object(key, &gi, nullptr, e);
+                if (st->object && features_.shadingRateImage) {
+                    // Kept to make the same pipeline for a pass with a shading rate attachment: its stages' modules
+                    // and names are the shader's, its layout the layout's, both held by the state that holds this.
+                    std::shared_ptr<GraphicsBuild> build = std::move(g);
+                    const std::uint32_t texel = std::uint32_t(limits_.shadingRateTile);
+                    st->makeShadingRate = [this, build, key, texel](bool full, std::string& why) {
+                        RenderPassKey rated = build->pass;
+                        rated.shadingRateTexel = texel;
+                        const VkRenderPass renderPass = render_pass(rated, why);
+                        if (!renderPass) return std::shared_ptr<const PipelineObject>();
+                        VkPipelineFragmentShadingRateStateCreateInfoKHR rate{};
+                        rate.sType = VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR;
+                        rate.fragmentSize = {1, 1};
+                        rate.combinerOps[0] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
+                        rate.combinerOps[1] = full ? VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR
+                                                   : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
+                        VkGraphicsPipelineCreateInfo info = build->info;
+                        info.pNext = &rate;
+                        info.renderPass = renderPass;
+                        return pipeline_object((full ? "ratedfull" : "rated") + key.substr(key.find('|')), &info,
+                                               nullptr, why);
+                    };
+                }
             }
         }
         if (st->object) st->pipeline = st->object->pipeline;

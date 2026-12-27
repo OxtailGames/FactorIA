@@ -42,7 +42,7 @@ std::string qname(const std::string& s) { return "'" + s + "'"; }
 
 ResourceId FrameGraph::import_target(const std::string& name, std::uint64_t handle, const TransientDesc& desc) {
     Resource r;
-    r.name = name;
+    r.name = name + suffix_;
     r.imported = true;
     r.handle = handle;
     r.desc = desc;
@@ -66,7 +66,7 @@ bool FrameGraph::set_import_handle(ResourceId r, std::uint64_t handle, const Tra
 
 ResourceId FrameGraph::create_transient(const TransientDesc& desc) {
     Resource r;
-    r.name = desc.label.empty() ? "transient" + std::to_string(resources_.size()) : desc.label;
+    r.name = (desc.label.empty() ? "transient" + std::to_string(resources_.size()) : desc.label) + suffix_;
     r.desc = desc;
     resources_.push_back(std::move(r));
     compiled_ = false;
@@ -92,6 +92,7 @@ bool FrameGraph::add_after(const std::string& pass, const std::string& before) {
 
 void FrameGraph::clear() {
     resources_.clear();
+    suffix_.clear();
     passes_.clear();
     culled_.clear();
     order_.clear();
