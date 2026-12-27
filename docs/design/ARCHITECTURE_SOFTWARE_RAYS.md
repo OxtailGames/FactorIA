@@ -38,7 +38,8 @@ broken pieces) go the same way and are not cached. A mesh whose geometry changes
 Four levels round the first camera of the frame, each a window of 16 x 16 x 16 pages of 8 voxels: voxels of 0.25, 0.5, 1 and 2 m, so
 windows of 32, 64, 128 and 256 m. A page exists only where a surface can be within a voxel of it, and stores 9 x 9 x 9 values (the
 border repeated) of 16 bits of distance over -4 .. +4 voxels of its level plus the 16-bit index of the instance that is nearest, and
-16 header words: the instances near it (8 at most) and the lights that reach it (8 at most). 745 words; the pool has 4096 slots (12 MB).
+16 header words: whether every mesh near it has its field, and the lights that reach it (8 at most). 745 words; the pool has 4096
+slots (12 MB).
 
 A table per level maps a page to its slot, addressed toroidally: a window that moves keeps what it has and only the pages that came
 in are composed. Positions are kept in the floating origin's absolute coordinates, so an origin shift rebuilds nothing.
@@ -48,9 +49,11 @@ pages are composed nearest first, finest level first, 96 per frame at most. Terr
 
 ## Tracing
 
-`soft_march` walks the finest window that holds the point. An empty page is skipped whole. In the finest level, next to a surface, the
-ray samples the instances' own fields (or their exact boxes) named in the page header, so near geometry is as fine as its field;
-farther on it steps through the page values. A step is the value minus 0.87 voxels. 96 steps at most; a ray that runs out counts as a
+`soft_march` walks the finest window that holds the point. An empty page is skipped whole. In the finest level, within 1.5 voxels of a
+surface and for the first 8 m of a ray, it samples the own fields (or exact boxes) of the instances that are nearest at the 8
+corners of the voxel, so near geometry is as fine as its field; elsewhere it steps through the page values. An instance that is
+nearest at no corner is smaller than the voxel; farther than 8 m a hit is taken a voxel wide, so the pages are enough. A step is the
+value minus 0.87 voxels. 96 steps at most; a ray that runs out counts as a
 hit, so light never passes what the march could not cross. `ClipWorld::trace` is the CPU twin of the march over the pages.
 
 ## The lit points
@@ -73,7 +76,8 @@ and the lights shadowed by marches, the bounce from 4 cosine-distributed rays th
 where they leave the world). Each update takes half of the new value for the first 40 updates of a page and the last 8 are averaged;
 a page then rests. A change anywhere in the world (a mesh or a light that moved) starts every page's updates again, with the value
 it has counting half, because a wall that goes lights pages far from it. A cell whose nearest instance changed starts from the new
-value. 96 pages a frame, never lit first, then the ones updated least, nearest level first.
+value. 48 pages a frame, never lit first, then the longest without an update, nearest level first: a world where something
+always moves lights every page in turn, at the same cost per frame.
 
 Why 48 updates: each update carries the light one bounce on, and in a room of albedo 0.8 what is left of a removed lamp after `n`
 updates is about `0.9^n` of it: 1% after 40.
@@ -92,6 +96,10 @@ updates is about `0.9^n` of it: 1% after 40.
 
 Buffers: pages 12 MB, fields 16 MB, lit points 2 x 16 MB, staging 4 MB, instances 256 KB, table 64 KB. All are made when the first
 scene asks and released 60 frames after the last one that did.
+
+Time at 1080p on an Apple M5 (market scene of the example `clockwork-courier` with 13 lamps, 200 meshes, 2800 pages), measured as the
+difference of frame wall time: Metal has no per-pass GPU timers here. The gather's march costs about 17 ms, the prepass attributes,
+denoiser and apply about 5 ms, lighting 48 pages about 2 ms; the CPU part is under 0.5 ms a frame. The march is where to work next.
 
 ## Not done
 

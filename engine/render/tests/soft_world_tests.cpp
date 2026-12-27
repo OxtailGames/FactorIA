@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <set>
 
 #include "soft_world.h"
 
@@ -143,4 +144,23 @@ TEST_CASE("soft world: lit points are computed a bounded number of pages per fra
     CHECK(world.lights_changed());
     CHECK_FALSE(world.headers().empty());
     CHECK_FALSE(world.light_pages().empty());
+}
+
+TEST_CASE("soft world: a world that keeps changing lights every page in turn") {
+    ClipWorld world;
+    std::vector<Source> scene{box(1, {0, -1, 0}, {40, 0.5f, 40})};
+    REQUIRE(settle(world, scene) > 0);
+    const int pages = world.counts().pages;
+    REQUIRE(pages > 3 * kCachePagesPerFrame);
+    std::set<std::uint32_t> lit;
+    const int round = (pages + kCachePagesPerFrame - 1) / kCachePagesPerFrame;
+    for (int frame = 0; frame < round; ++frame) {
+        const Light lamp{Vec3{0.01f * float(frame), 1, 0}, 100.0f, Vec3{1, 1, 1}};  // moves every frame
+        world.begin(DVec3{}, Vec3{0, 0, 0});
+        world.add(scene[0]);
+        world.set_lights({&lamp, 1}, Vec3{0, 1, 0}, Vec3{0, 0, 0});
+        world.compose();
+        for (const CacheEntry& e : world.light_pages()) lit.insert(e.slot);
+    }
+    CHECK(int(lit.size()) == pages);
 }

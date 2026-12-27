@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -27,15 +28,15 @@ inline constexpr int kPageWords = kHeaderWords + kPageValues;
 inline constexpr int kMaxPages = 4096;
 inline constexpr int kMaxInstances = 2048;
 inline constexpr int kInstanceWords = 32;
-inline constexpr int kPageList = 8;  // instances and lights one page names
+inline constexpr int kPageList = 8;  // lights one page names
 inline constexpr int kMaxLights = 64;
 inline constexpr int kPagesPerFrame = 96;       // pages composed per frame at most
-inline constexpr int kCachePagesPerFrame = 96;  // pages whose lit points are computed again per frame at most
+inline constexpr int kCachePagesPerFrame = 48;  // pages whose lit points are computed again per frame at most
 inline constexpr int kCacheUpdates = 48;        // updates after which a page rests
 inline constexpr float kVoxel = 0.25f;          // level 0; each level doubles it (windows of 32, 64, 128 and 256 m)
 inline constexpr float kRangeVoxels = 4.0f;     // the values of a page hold -4..4 voxels of its level
 inline constexpr float kBandVoxels = 4.0f;      // instances this close to a page are composed into it
-inline constexpr float kNearVoxels = 2.0f;      // instances this close to a page are named in its header (near tracing)
+inline constexpr float kNearVoxels = 2.0f;      // a mesh this close to a page needs its field for near tracing there
 inline constexpr float kReachVoxels = 1.0f;     // a page exists when a surface can be this close to it
 inline constexpr std::uint32_t kNoField = 0xffffffffu;
 inline constexpr std::uint32_t kTerrainId = 0xffffu;
@@ -137,6 +138,7 @@ private:
         DVec3 lo, hi;         // absolute box
         Vec3 albedo, emissive;
         Vec3 bmin, bmax;
+        Vec3 boundsLo, boundsHi;  // the box in the local coordinates, as `model`
         Mat4 model, inverse;  // local coordinates of the frame that last added it
         const sdf::MeshSdf* field = nullptr;
         std::uint32_t fieldOffset = kNoField;
@@ -154,13 +156,14 @@ private:
         std::int64_t x = 0, y = 0, z = 0;  // absolute page coordinates
         int age = 0;                       // updates its lit points have had
         int todo = 0;                      // updates they still get
+        std::uint64_t lit = 0;             // when they were last computed (0: never)
     };
 
     void dirty_box(const DVec3& lo, const DVec3& hi);
     void write_instance(std::size_t index);
     void move_window(int level);
     void compose_page(int level, int entry, std::int64_t x, std::int64_t y, std::int64_t z);
-    void write_header(int slot, std::span<const int> near, bool complete);
+    void write_header(int slot, bool complete);
     void page_lights(const Page& p, std::uint32_t* header) const;
     void release(int level, int entry);
     void relight();
@@ -192,7 +195,9 @@ private:
     std::vector<int> freePages_;
     std::vector<int> rewritten_, headers_, fresh_;
     std::vector<CacheEntry> lightList_;
-    std::vector<int> candidates_, near_;  // scratch of compose_page
+    std::vector<int> candidates_;  // scratch of compose_page
+    std::vector<std::pair<std::uint64_t, int>> order_lit_;  // scratch of light_pages: (turn, slot)
+    std::uint64_t litClock_ = 0;
     bool tableChanged_ = false, instancesChanged_ = false, lightsChanged_ = false;
     bool sceneChanged_ = false;
     int updated_ = 0, dropped_ = 0, lost_ = 0, unsettled_ = 0;

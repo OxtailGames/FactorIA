@@ -63,6 +63,12 @@ even with `softwareRays` off.
 
 `game.render_stats` reports `softwareRays`: meshes, pages, fields, memory, and what is still being updated.
 
+## What it costs
+
+It is not cheap yet: on an Apple M5 at 1920 x 1080 a street scene with a dozen lamps takes about 23 ms more per frame on the GPU,
+most of it in the one ray per 2x2 pixels. Use it where the frame has that room (a slow-paced game, a high-end target, still
+pictures), or leave it to the quality presets of your game to turn on: a script can set it (`world.settings.softwareRays = "on"`).
+
 ## Limits
 
 | | |
@@ -71,8 +77,8 @@ even with `softwareRays` off.
 | Pages of surface | 4096 (of 2 m at the finest level); what does not fit is left out (`dropped`) |
 | Meshes | 2048 (`instancesLost` counts the rest) |
 | Fields on the GPU | 16 MB (`fieldsLeft` counts those that did not fit) |
-| Per frame | 96 pages rebuilt and 96 lit again |
-| Memory | about 65 MB on the GPU, plus one picture-sized image per camera and the denoiser's history |
+| Per frame | 96 pages rebuilt and 48 lit again, in turn |
+| Memory | about 65 MB of buffers on the GPU, plus one picture-sized image per camera (16 MB at 1080p) and the denoiser's history |
 
 ## With other effects
 

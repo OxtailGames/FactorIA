@@ -282,18 +282,32 @@ bool soft_march(vec3 from, vec3 dir, float tmax, bool near_fields, out float t, 
         uint who;
         float v = soft_value(slot, (rel - vec3(page)) * 8.0, grad, who) * h;
         uint head = soft_pool.data[slot * SOFT_PAGE_WORDS].v;
-        if (near_fields && level == 0 && v < 2.0 * h && (head & 0x80000000u) != 0u && t < 16.0) {
-            float best = 2.0 * h;  // what is not named in the header is farther than this
+        // Past eight metres a hit is a clipmap voxel wide anyway (the threshold below), so the pages alone are enough.
+        if (near_fields && level == 0 && v < 1.5 * h && (head & 0x80000000u) != 0u && t < 8.0) {
+            // The meshes nearest at the corners of this voxel: a mesh that is the nearest at none of them is smaller
+            // than the voxel and not nearer than what the pages hold.
+            float best = 2.0 * h;
             int nearest = -1;
             float voxel = 0.0;
-            int count = int(head & 15u);
-            for (int k = 0; k < count; ++k) {
-                int candidate = int(soft_pool.data[slot * SOFT_PAGE_WORDS + 1 + k].v);
+            vec3 c = (rel - vec3(page)) * 8.0;
+            ivec3 i = clamp(ivec3(c), ivec3(0), ivec3(7));
+            int at = slot * SOFT_PAGE_WORDS + SOFT_HEADER_WORDS + i.x + i.y * 9 + i.z * 81;
+            uint done0 = SOFT_NONE;
+            uint done1 = SOFT_NONE;
+            uint done2 = SOFT_NONE;
+            for (int k = 0; k < 8; ++k) {
+                uint candidate = soft_pool.data[at + (k & 1) + ((k >> 1) & 1) * 9 + (k >> 2) * 81].v >> 16;
+                if (candidate >= SOFT_NONE || candidate == done0 || candidate == done1 || candidate == done2) {
+                    continue;
+                }
+                done2 = done1;
+                done1 = done0;
+                done0 = candidate;
                 float own;
-                float d = soft_instance(candidate, p, own);
+                float d = soft_instance(int(candidate), p, own);
                 if (d < best) {
                     best = d;
-                    nearest = candidate;
+                    nearest = int(candidate);
                     voxel = own;
                 }
             }

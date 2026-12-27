@@ -7425,7 +7425,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "sees it, from lit points that hold the sun, the point and spot lights, emissive surfaces and one more "
             "bounce. off (default) = nothing is built and nothing changes. on = meshes that stand still in their "
             "shape and the terrain are in the traced world (import setting distanceField); it costs GPU time every "
-            "frame and about 70 MB of GPU memory. Needs compute shaders (render.supports softwareRays); not used in XR "
+            "frame and about 80 MB of GPU memory at 1080p. Needs compute shaders (render.supports softwareRays); not used in XR "
             "eyes. docs/SOFTWARE_RAYS.md.");
 
     // M103.4: fog-of-war memory of one viewer.
