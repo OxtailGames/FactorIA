@@ -849,12 +849,15 @@ vec4 fa_vt_tint(vec4 info, vec4 tap, float alpha) {
     vec3 hue = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + held * 0.19));
     return vec4(min(to_edge.x, to_edge.y) < 2.0 ? vec3(0.0) : hue, alpha);
 }
-// `result` = the map `tex` at `uv`, from its pages when it is virtual. The derivatives are taken outside the branch.
+// `result` = the map `tex` at `uv`, from its pages when it is virtual. The derivatives are taken outside the branch,
+// which stays a branch (`[branch]` in the HLSL; its condition is a uniform, so the implicit-gradient sample of the other
+// side is allowed there): a plain map does not pay for the page lookups and the two extra samples.
+#extension GL_EXT_control_flow_attributes : enable
 #define FA_VT_READ(result, tex, info, uv) \
     { \
         vec2 fa_vdx = dFdx(uv); \
         vec2 fa_vdy = dFdy(uv); \
-        if (info.z > 0.5) { \
+        [[dont_flatten]] if (info.z > 0.5) { \
             vec4 fa_va; vec4 fa_vb; float fa_vf; \
             fa_vt_taps(info, uv, fa_vdx, fa_vdy, fa_mip_bias, fa_va, fa_vb, fa_vf); \
             vec4 fa_ga = fa_vt_grad(fa_vdx, fa_vdy, fa_va, info.w); \

@@ -45,6 +45,10 @@ needs neither.
 Sampling is two `textureGrad` taps (the two levels around the footprint) mixed by hand: trilinear across pages whose
 slots are unrelated. Derivatives are taken from the uv before the branch, so page borders do not disturb the level.
 
+The branch is marked `[[dont_flatten]]` (`GL_EXT_control_flow_attributes`), which the HLSL carries as `[branch]`, so
+that D3D's compiler keeps it and a plain map does not pay for the page lookups. Its condition is a uniform, which is
+what lets the other side keep its implicit-gradient sample. What fxc makes of it has not been measured.
+
 ## Which pages: the feedback pass
 
 The meshes of a view that have a virtual map are drawn again at 1/8 of the resolution each way (jittered by a Halton
