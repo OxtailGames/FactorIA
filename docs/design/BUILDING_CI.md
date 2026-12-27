@@ -249,6 +249,8 @@ leaves the next run a warm cache. Four rules keep that cache from shrinking, pil
   cancelled job saves but deletes nothing (`if: !cancelled() && ...`): the newer round that cancelled it may be
   downloading the very cache it would delete; that round deletes them all once it has saved its own. `CI result` still
   deletes the older ccaches of the ref at the end of a round, as a net under that.
+- Only `main` saves the ccaches of the jobs `Fuzz` and `Coverage`, the two largest (1.4 to 1.7 GB each): a pull request restores
+  `main`'s and saves none. With both copies the caches passed GitHub's limit and `main`'s other jobs built cold (0.82.0).
 - The same script then keeps the repository's caches under a budget (`FA_CI_CACHE_BUDGET_BYTES`, 8.5e9 bytes by
   default, about what one round's jobs save at once below GitHub's 10 GB). GitHub evicts the least recently used caches
   past its limit, and those are `main`'s: a pull request restores them when its round starts and saves its own, newer

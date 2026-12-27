@@ -596,7 +596,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-2022  # the preset uses the "Visual Studio 17 2022" generator; windows-latest now ships VS 2026
-    timeout-minutes: 240  # a cold-ccache build took 132 to over 149 min in M113 (two shards cancelled at 150, twice), then a shard of the tests
+    timeout-minutes: 350  # a cold-ccache build took 3.5 hours in 0.82.0 and a shard of the tests did not fit in what was left of 4 (GitHub's own limit is 6 hours)
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (shard 1)
@@ -985,7 +985,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
-    timeout-minutes: 150  # a cold-ccache build (~70 min in M113) plus the suite (~11 min); the Test step has its own limit
+    timeout-minutes: 240  # a cold-ccache build took 133 min in 0.82.0 (cancelled at 150 with 60 of 226 tests run); the Test step has its own limit
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
@@ -1502,7 +1502,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.mobile == 'true'
     runs-on: macos-latest
-    timeout-minutes: 110
+    timeout-minutes: 170
     permissions:
       contents: read
       actions: read  # gh run download: the app of ios-build, from this same run
@@ -1519,8 +1519,9 @@ jobs:
       # macOS runner, the account's few are shared with the Release workflow's macOS jobs, and this job may get its own
       # runner long before the build gets one (a 19-minute queue and a 40-minute limit ran out before the app existed).
       # A build that ends without an app still stops the loop at once, so the limit only covers a build that runs.
+      # 130 minutes since 0.83.0: the build waited for a runner while this job already had one, and 75 ran out.
       - name: Boot the simulator and build the touch UI test while ios-build builds the app, then download the app
-        timeout-minutes: 75
+        timeout-minutes: 130
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -2391,15 +2392,17 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ccache --evict-older-than 18000s
 
+      # Only main saves this one: with the objects of a pull request too (1.4 to 1.7 GB) the repository passes GitHub's 10 GB
+      # and main's other caches are the ones that go. A pull request starts from main's.
       - name: Save ccache
-        if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
+        if: ${{ always() && github.ref == 'refs/heads/main' && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-fuzz-${{ github.run_id }}
 
       - name: Delete this ref's older ccaches
-        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2519,15 +2522,17 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ccache --evict-older-than 18000s
 
+      # Only main saves this one: with the objects of a pull request too (1.4 to 1.7 GB) the repository passes GitHub's 10 GB
+      # and main's other caches are the ones that go. A pull request starts from main's.
       - name: Save ccache
-        if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
+        if: ${{ always() && github.ref == 'refs/heads/main' && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-linux-coverage-${{ github.run_id }}
 
       - name: Delete this ref's older ccaches
-        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

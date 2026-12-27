@@ -154,7 +154,8 @@ Downloader curl_downloader(ProcessRunner run) {
         stdfs::remove(part, ec);
 
         ProcessOptions po;
-        po.argv = {curl, "-fL", "-sS", "--retry", "3", "--connect-timeout", "30", "--proto-redir", "=https",
+        // Six retries wait 1, 2, 4... 32 seconds: a server that answers 503 for half a minute is common.
+        po.argv = {curl, "-fL", "-sS", "--retry", "6", "--connect-timeout", "30", "--proto-redir", "=https",
                    "--speed-limit", "1024", "--speed-time", "60",
                    // Where the redirects ended is the only thing curl writes to stdout (the body goes to -o).
                    "-w", "%{url_effective}"};
