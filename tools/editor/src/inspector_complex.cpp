@@ -384,13 +384,14 @@ struct JsonDraft {
 InspectorChange draw_json_field(InspectorField& f) {
     InspectorChange out;
     const std::string id = f.ui.child_id("v");
-    f.host.named("insp:" + f.path, id, f.enabled);
     if (f.mix.mixed) {  // one box cannot show several values
+        f.host.named("insp:" + f.path, id, f.enabled);
         f.ui.text("v", literal_text(std::format("{} (differs: select one entity to edit)", kDash)), kNote);
         return out;
     }
     // A very long list as one text would be read and written whole each time it moves: its rows edit it.
     if (const auto n = inspector_array_length(f.value); n && *n > kInspectorArrayEditMax) {
+        f.host.named("insp:" + f.path, id, f.enabled);
         f.ui.text("v", literal_text(std::format("{} elements: too long to edit as one text", *n)), kNote);
         return out;
     }

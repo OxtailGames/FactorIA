@@ -97,6 +97,10 @@ struct InspectorPanel final : InspectorViewHost {
         std::string component, field;
         std::optional<std::size_t> element;  // of an array: that one alone is written
         std::size_t depth = 0;               // undo_depth() before it
+        // What tells whether the scene is unsaved by this gesture alone: the mark before it, the edit count after its
+        // last write, and whether anything else edited or saved the scene in between.
+        bool dirtyBefore = false, others = false, wrote = false;
+        std::uint64_t edits = 0;
         std::vector<std::pair<std::string, Json>> before;
     };
     Gesture gesture;
@@ -331,7 +335,11 @@ struct InspectorPanel final : InspectorViewHost {
             return (gesture.element ? element_of(b.first, gesture.component, gesture.field, *gesture.element)
                                     : values_of(b.first, gesture.component, gesture.field)) == b.second;
         });
-        if (same && ed.undo_depth() == gesture.depth + 1) ed.undo_.pop_back();
+        if (same && ed.undo_depth() == gesture.depth + 1) {
+            ed.undo_.pop_back();
+            // The scene is as it was: unsaved only if it was, or something else touched it (a save keeps its mark).
+            if (!gesture.others && gesture.edits == ed.sceneEdits_ && ed.dirty_) ed.dirty_ = gesture.dirtyBefore;
+        }
         if (ed.lastEditKey_ == gesture.key) ed.lastEditKey_.clear();
         gesture = {};
         ed.inspOvStale_ = true;
@@ -358,9 +366,17 @@ struct InspectorPanel final : InspectorViewHost {
         gesture.field = field;
         gesture.element = element;
         gesture.depth = ed.undo_depth();
+        gesture.dirtyBefore = ed.dirty_;
+        gesture.edits = ed.sceneEdits_;
         for (const std::string& id : model.ids())
             gesture.before.emplace_back(id, element ? element_of(id, component, field, *element)
                                                     : values_of(id, component, field));
+    }
+
+    // Before a write of the gesture: an edit or a save since its last one is somebody else's.
+    void watch_others() {
+        const bool saved = gesture.wrote && !ed.dirty_;
+        if (ed.sceneEdits_ != gesture.edits || saved) gesture.others = true;
     }
 
     // What a write to each of the selected entities came to.
@@ -371,6 +387,8 @@ struct InspectorPanel final : InspectorViewHost {
             ed.inspErrors_[path] = model.ids().size() > 1
                                        ? std::format("{} Changed {} of {} entities.", err, done, model.ids().size())
                                        : err;
+        gesture.wrote = true;
+        gesture.edits = ed.sceneEdits_;
         ed.lastEditTime_ = ed.time_;
         redraw();
     }
@@ -380,6 +398,7 @@ struct InspectorPanel final : InspectorViewHost {
         const std::string path = component + "." + field;
         const std::string key = "insp:" + model.ids().front() + ":" + path + "[" + std::to_string(index) + "]";
         begin_gesture(key, component, field, index);
+        watch_others();
         std::string err;
         std::size_t done = 0;
         for (const std::string& id : model.ids()) {
@@ -395,6 +414,7 @@ struct InspectorPanel final : InspectorViewHost {
         const std::string path = component + "." + field;
         const std::string key = "insp:" + model.ids().front() + ":" + path;
         begin_gesture(key, component, field, std::nullopt);
+        watch_others();
         const bool params = !material_field_of_params(field).empty() && value.is_object();
         const bool several = model.ids().size() > 1;
         const Json shown = as_shown(values_of(model.ids().front(), component, field));
