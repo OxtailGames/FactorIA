@@ -127,6 +127,9 @@ TEST_CASE("light advice: the small pool advice counts the volumes captured while
     REQUIRE(list.size() == 1);
     CHECK(list[0].entity == w.id_of(e));
     CHECK(about(list, "the GPU holds at most 1 at once") == 1);
+    // The renderer tells how many it placed: that count is the one that is measured.
+    CHECK(light_advice(w, 1, 1).empty());
+    CHECK(about(light_advice(w, 100, 4321), "hold 4321 probes and the GPU holds at most 100 at once") == 1);
 }
 
 TEST_CASE("light advice: a baked light with nothing to hold it, and two kinds of probes over one box") {

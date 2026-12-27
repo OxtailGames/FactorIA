@@ -108,7 +108,8 @@ std::uint64_t baked_probe_blocks(const World& world) {
     return set ? blocks_of(*set) : 0;
 }
 
-std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
+std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks,
+                                      std::optional<std::uint64_t> placedProbes) {
     std::vector<LightAdvice> out;
     std::vector<Volume> volumes;
     if (world.any<ProbeVolumeComponent>())
@@ -222,7 +223,7 @@ std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
         }
     }
 
-    const std::uint64_t probes = volume_probes(world, volumes, file);
+    const std::uint64_t probes = placedProbes ? *placedProbes : volume_probes(world, volumes, file);
     if (probes > maxBlocks)
         out.push_back(
             {volumes.front().id,

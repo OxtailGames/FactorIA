@@ -1372,8 +1372,12 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
     }
     report_probe_volumes(world, set, j);
     std::uint64_t mostBlocks = kProbeVolumeMostBlocks;
+    // Never placed again for this report, which callers repeat until the captures settle: until the renderer has placed
+    // the volumes, only those of the file count.
+    std::optional<std::uint64_t> placed;
     if (impl_ && initialized()) {
         const render::PvSystem& pv = impl_->probes.pv;
+        if (pv.active() && !impl_->probes.pvLive.placing()) placed = pv.counters().wanted;
         if (impl_->qualityOn) mostBlocks = std::uint64_t(std::max(impl_->quality.probeVolumeBlocks, 0));
         if (pv.active()) {
             const render::PvCounters c = pv.counters();
@@ -1392,7 +1396,9 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
                 {{"blocks", c.pool}, {"used", c.used}, {"wanted", c.wanted}, {"bytes", c.bytes + captured}});
         }
     }
-    if (const std::vector<LightAdvice> advice = light_advice(world, mostBlocks); !advice.empty()) {
+    if (const std::vector<LightAdvice> advice =
+            light_advice(world, mostBlocks, placed ? *placed : baked_probe_blocks(world));
+        !advice.empty()) {
         Json list = Json::array();
         for (const LightAdvice& a : advice)
             list.push_back(Json::object({{"entity", a.entity}, {"message", a.message}, {"hint", a.hint}}));
