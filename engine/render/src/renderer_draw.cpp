@@ -8171,7 +8171,9 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 shadows.fa_vsm_sel[2] = 0.0f;
                 shadows.fa_shadow_cfg[1] = 0.0f;  // no blend towards a second level
             }
-            volFx.march(gpu, ctx.postPlan.vol, *vt, pt->texView, shadowTex, ctx.lightView, shadows, &stats.drawCalls);
+            const gpu::View cookies = ctx.lightAtlasView.id ? ctx.lightAtlasView : ctx.white->view;
+            volFx.march(gpu, ctx.postPlan.vol, *vt, pt->texView, shadowTex, ctx.lightView, cookies, shadows,
+                        &stats.drawCalls);
         });
     }
     // The subsurface draw (M73.5): in this camera's own job, after its shadow and prepass passes (it reads this job's shadow atlas); the blur and the pass that

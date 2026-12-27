@@ -45,7 +45,9 @@ void main() {
 layout(binding=0) uniform texture2D tex_p;      // the prepass
 layout(binding=1) uniform texture2D fa_shadow_tex;
 layout(binding=2) uniform texture2D fa_light_tex;
+layout(binding=3) uniform texture2D fa_light_atlas;  // the cookies and light functions (light_atlas.h), read with filtering
 layout(binding=0) uniform sampler smp_pt;
+layout(binding=1) uniform sampler smp_lin;
 @image_sample_type tex_p unfilterable_float
 @image_sample_type fa_shadow_tex unfilterable_float
 @image_sample_type fa_light_tex unfilterable_float
@@ -69,9 +71,11 @@ layout(binding=1) uniform vol_params {
     vec4 amb;       // rgb = SceneSettings.ambientLight * volumetricAmbient (before the albedo)
 };
 layout(binding=2) uniform vol_lights {
-    vec4 dirs[8];   // directional light k: [2k] xyz = the direction TO the light, w = 1 when the sun's shadow applies (cascaded atlas); [2k+1] rgb = colour * intensity * strength
+    vec4 dirs[8];   // directional light k: [2k] xyz = the direction TO the light, w = 1 when the sun's shadow applies (cascaded atlas); [2k+1] rgb = colour * intensity * strength,
+                    // w = 1 + its index in the light table when it has a cookie, else 0
     vec4 loc[64];   // point or spot light k: [4k] xyz = position, w = range; [4k+1] rgb = colour * intensity * strength, w = cos of the inner cone;
-                    // [4k+2] xyz = the spot axis, w = cos of the outer cone (-2 for a point light); [4k+3] x = index in the light table, y = 1 when it has a shadow
+                    // [4k+2] xyz = the spot axis, w = cos of the outer cone (-2 for a point light); [4k+3] x = index in the light table, y = 1 when it has a shadow,
+                    // z = 1 when it has a cookie
 };
 in vec2 uv;
 out vec4 frag_color;
@@ -222,6 +226,10 @@ void main() {
     int ns = int(a.w + 0.5);
     float j = ign(floor(s * b.xy));
     vec3 acc = vec3(0.0);
+    // A cookie (or a light function) colours a shaft as it colours a surface: the projections of fa_light_sample (light_data.glsl),
+    // written out where they are read (no function of their own). A light with one stores its 8 texels in the light table, and a tile of
+    // the atlas is 256 texels with the picture in the inner 254.
+    vec2 atlas = vec2(textureSize(sampler2D(fa_light_atlas, smp_lin), 0));
 
     // Ambient light and the directional lights: `steps` samples along the whole ray, each the part of the medium it stands for.
     float dt = len / float(max(steps, 1));
@@ -241,7 +249,16 @@ void main() {
             vec4 d0 = dirs[2 * k];
             vec3 l = d0.xyz;
             float sh = d0.w > 0.5 ? fa_shadow_sun(p, l, l) : 1.0;
-            lit += dirs[2 * k + 1].rgb * (vol_phase(dot(l, r)) * sh);
+            vec3 tint = vec3(1.0);
+            if (dirs[2 * k + 1].w > 0.5) {
+                int base = (int(dirs[2 * k + 1].w + 0.5) - 1) * 8;
+                vec4 e4 = fa_light_texel(base + 4);
+                vec4 e5 = fa_light_texel(base + 5);
+                vec4 e6 = fa_light_texel(base + 6);
+                vec2 cuv = fract(vec2(dot(p, e4.xyz) * e4.w, -dot(p, e5.xyz) * e5.w) + vec2(0.5));
+                tint = textureLod(sampler2D(fa_light_atlas, smp_lin), (e6.xy + vec2(1.0) + cuv * 254.0) / atlas, 0.0).rgb;
+            }
+            lit += dirs[2 * k + 1].rgb * tint * (vol_phase(dot(l, r)) * sh);
         }
         acc += lit * absorb;
     }
@@ -264,6 +281,17 @@ void main() {
         vec4 meta = loc[4 * k + 3];
         vec3 col = loc[4 * k + 1].rgb;
         vec3 sum = vec3(0.0);
+        vec4 ax = loc[4 * k + 2];
+        bool cookie = meta.z > 0.5;
+        vec4 e4 = vec4(0.0);
+        vec4 e5 = vec4(0.0);
+        vec4 e6 = vec4(0.0);
+        if (cookie) {
+            int base = int(meta.x + 0.5) * 8;
+            e4 = fa_light_texel(base + 4);
+            e5 = fa_light_texel(base + 5);
+            e6 = fa_light_texel(base + 6);
+        }
         for (int q = 0; q < 24; q++) {
             if (q >= ns) { break; }
             float t = t0 + (float(q) + jl) * dtl;
@@ -273,7 +301,34 @@ void main() {
             if (att <= 0.0) { continue; }
             float sh = meta.y > 0.5 ? vol_shadow_local(int(meta.x + 0.5), loc[4 * k].xyz, p, l) : 1.0;
             float sg = dens_at(p.y);
-            sum += col * (att * sh * vol_phase(dot(l, r)) * min(sg * dtl, 1.0) * exp(-tau_at(t, r.y)));
+            vec3 tint = vec3(1.0);
+            if (cookie) {
+                vec3 rel = p - pr.xyz;
+                vec2 origin = e6.xy;
+                vec2 cuv = vec2(0.5);
+                if (ax.w > -1.5) {  // a spot: a perspective projection through the cone, the cone's edge on the picture's edge
+                    float tan_outer = sqrt(max(1.0 - ax.w * ax.w, 0.0)) / max(ax.w, 1e-3);
+                    float scale = 0.5 / max(dot(rel, ax.xyz) * tan_outer, 1e-4);
+                    cuv = vec2(0.5 + dot(rel, e4.xyz) * scale, 0.5 - dot(rel, e5.xyz) * scale);
+                } else {  // a point: a cube of 3 x 2 face tiles in the light's own frame (the faces of fa_cube_face_basis)
+                    vec3 c = vec3(dot(rel, e4.xyz), dot(rel, e5.xyz), dot(rel, cross(e4.xyz, e5.xyz)));
+                    int f = fa_cube_face(c);
+                    vec3 cf = vec3(0.0);
+                    vec3 cu = vec3(0.0, 1.0, 0.0);
+                    if (f == 0) { cf = vec3(1.0, 0.0, 0.0); }
+                    else if (f == 1) { cf = vec3(-1.0, 0.0, 0.0); }
+                    else if (f == 2) { cf = vec3(0.0, 1.0, 0.0); cu = vec3(0.0, 0.0, 1.0); }
+                    else if (f == 3) { cf = vec3(0.0, -1.0, 0.0); cu = vec3(0.0, 0.0, -1.0); }
+                    else if (f == 4) { cf = vec3(0.0, 0.0, 1.0); }
+                    else { cf = vec3(0.0, 0.0, -1.0); }
+                    vec2 st = vec2(dot(c, cross(cf, cu)), dot(c, cu)) / max(dot(c, cf), 1e-4);
+                    origin += vec2(float(f - (f / 3) * 3), float(f / 3)) * 256.0;
+                    cuv = vec2(0.5 + 0.5 * st.x, 0.5 - 0.5 * st.y);
+                }
+                tint = textureLod(sampler2D(fa_light_atlas, smp_lin),
+                                  (origin + vec2(1.0) + clamp(cuv, 0.0, 1.0) * 254.0) / atlas, 0.0).rgb;
+            }
+            sum += col * tint * (att * sh * vol_phase(dot(l, r)) * min(sg * dtl, 1.0) * exp(-tau_at(t, r.y)));
         }
         acc += sum;
     }
