@@ -27,7 +27,7 @@ The fields (ranges and defaults are in the component reference, `factoria docs c
 |---|---|
 | `mode` | `baked`, the only one so far |
 | `fitScene` | on: the volume covers the static geometry that receives light. Off: only the box `size` around `offset` |
-| `size`, `offset` | the box in metres when `fitScene` is off, carried by the entity |
+| `size`, `offset` | when `fitScene` is off, the box: `size` metres around the entity's world position plus `offset` |
 | `minSpacing` | metres between probes next to the geometry (1) |
 | `maxSpacing` | metres between probes in the air (8). It is `minSpacing` times 1, 2, 4, 8, 16, 32 or 64 |
 | `density` | how far from the geometry probes stay dense, in cells of their brick (0 to 8, default 1) |
@@ -47,8 +47,8 @@ it does not cover is left to the next, and then to the `LightProbeGroup`s.
 Probes come in **bricks** of 4 x 4 x 4 that span 3 cells on each side. A brick of level L has its probes `minSpacing * 2^L` apart. The bake
 starts with the coarsest bricks around the geometry and splits one into eight while a static triangle is within `density` of its cells;
 neighbouring bricks differ by one level at most, and two bricks that touch share their probes. The lattice is aligned with the world and
-starts 0.375 `minSpacing` off the origin, so floors and walls on whole numbers do not run through probes. Turning or scaling the entity does
-not turn the lattice; with `fitScene` off, a turned box becomes the world-aligned box around it.
+starts 0.375 `minSpacing` off the origin, so floors and walls on whole numbers do not run through probes. The lattice and the box of a volume
+with `fitScene` off are along the world axes: turning or scaling the entity changes neither.
 
 The geometry that places probes is every active `MeshRenderer` with `receiveGI` and `contributeGI` on that is not `unlit`, passes
 `showTags`/`hideTags` and does not move (no `RigidBody3D` other than a static one on it or above it). Other static meshes still block light.

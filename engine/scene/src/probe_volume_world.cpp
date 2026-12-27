@@ -41,22 +41,17 @@ bool moves(World& world, Entity e) {
 
 Error at(const std::string& id, const Error& e) { return make_error("entity '" + id + "': " + e.message, e.hint); }
 
-// The world-space box of a volume that does not fit the scene: its size around the offset, carried by the entity.
+// The box of a volume that does not fit the scene, as RealtimeGI: `size` metres around the entity's world position plus
+// `offset`, along the world axes. The entity's rotation and scale do not change it.
 bool world_box(World& world, Entity e, const ProbeVolumeComponent& v, ProbePlacement& out) {
     const float size[3] = {v.size.x, v.size.y, v.size.z};
     for (float s : size)
         if (!std::isfinite(s) || !(s > 0)) return false;
-    const Mat4 m = world.world_matrix(e);
-    Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
-    for (int k = 0; k < 8; ++k) {
-        const Vec3 local{v.offset.x + ((k & 1) ? 0.5f : -0.5f) * v.size.x,
-                         v.offset.y + ((k & 2) ? 0.5f : -0.5f) * v.size.y,
-                         v.offset.z + ((k & 4) ? 0.5f : -0.5f) * v.size.z};
-        const Vec3 p = m.transform_point(local);
-        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return false;
-        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
-        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
-    }
+    const Vec3 centre = world.world_matrix(e).transform_point(Vec3{}) + v.offset;
+    const Vec3 lo = centre - v.size * 0.5f;
+    const Vec3 hi = centre + v.size * 0.5f;
+    for (float x : {lo.x, lo.y, lo.z, hi.x, hi.y, hi.z})
+        if (!std::isfinite(x)) return false;
     out.boxMin = lo;
     out.boxMax = hi;
     return true;

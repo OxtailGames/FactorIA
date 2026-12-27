@@ -633,3 +633,29 @@ TEST_CASE("probe volume: probe_light_at prefers a volume, leaves the rest to the
     light(&coverage);
     CHECK(coverage == 0.0f);
 }
+
+TEST_CASE("probe volume: the box of fitScene off is `size` around position plus `offset`, whatever the rotation and scale") {
+    World world;
+    const Entity parent = world.create("parent", "parent");
+    world.get<Transform>(parent)->position = {10, 0, 0};
+    const Entity e = world.create("gi", "gi");
+    world.set_parent(e, parent);
+    Transform& t = *world.get<Transform>(e);
+    t.position = {1, 2, 3};
+    t.rotation = {0, 45, 0};
+    t.scale = {3, 2, 0.5f};
+    ProbeVolumeComponent& v = world.add<ProbeVolumeComponent>(e);
+    v.fitScene = false;
+    v.size = {8, 4, 6};
+    v.offset = {0, 1, -1};
+    const auto specs = collect_probe_volumes(world);
+    REQUIRE(specs);
+    REQUIRE(specs.value().size() == 1);
+    const ProbePlacement& box = specs.value()[0].placement;
+    CHECK(box.boxMin.x == doctest::Approx(7));
+    CHECK(box.boxMin.y == doctest::Approx(1));
+    CHECK(box.boxMin.z == doctest::Approx(-1));
+    CHECK(box.boxMax.x == doctest::Approx(15));
+    CHECK(box.boxMax.y == doctest::Approx(5));
+    CHECK(box.boxMax.z == doctest::Approx(5));
+}
