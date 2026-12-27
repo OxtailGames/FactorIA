@@ -244,7 +244,7 @@ struct RtEffectKernelSpec {
     bool readsOut = false;
     bool usesLights = false;
     // M79-P4a (rt_gi.h): a kernel with its own constants block (the size in bytes at b0; 0 = RtEffectParams) and an
-    // RGBA16F output image (RtGiProbes; RtEffects makes RGBA32F images only, so a kernel it runs does not set outHalf).
+    // RGBA16F output images (RtGiProbes' atlas band; the many-lights shade pass's two images).
     std::uint32_t paramsSize = 0;
     bool outHalf = false;
     // M125: the output is this many times as wide as RtEffectRequest::width, which the camera, the inputs and the
@@ -442,7 +442,7 @@ private:
     void note_failure(const std::string& key, const std::string& why, const std::string& said = std::string());
     // The output image `key` of w x h, made (again) when it has none; null and `why` when the device cannot.
     RtEffectImage* image_for(Gpu& gpu, const std::string& key, const std::string& effect, const std::string& job, int w,
-                             int h, bool reads, std::string* why);
+                             int h, bool reads, gpu::PixelFormat format, std::string* why);
     friend struct RtEffectsTestAccess;
     void clear_failure(const std::string& key);
 

@@ -7,8 +7,8 @@
 #include "rt_hit.hlsli"
 #include "rt_media.hlsli"
 
-[[vk::binding(1, 0)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> g_out : register(u0);
-[[vk::binding(26, 0)]] [[vk::image_format("rgba32f")]] RWTexture2D<float4> g_spec : register(u2);
+[[vk::binding(1, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> g_out : register(u0);
+[[vk::binding(26, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> g_spec : register(u2);
 
 // BEGIN RtEffectParams
 struct RtEffectParams {

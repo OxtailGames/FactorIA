@@ -56,6 +56,7 @@ const RtEffectKernelSpec kSpecs[] = {
      .usesGbuffer = true,
      .usesHit = true,
      .usesAux = true,
+     .outHalf = true,  // its two images go to the denoiser: light, which half floats hold
      .auxColumns = 2,
      .usesMany = true,
      .usesOut2 = true,
@@ -389,7 +390,7 @@ const RtEffectImage* RtEffects::find_image(const std::string& job, const std::st
 }
 
 RtEffectImage* RtEffects::image_for(Gpu& gpu, const std::string& key, const std::string& effect, const std::string& job,
-                                    int w, int h, bool reads, std::string* why) {
+                                    int w, int h, bool reads, gpu::PixelFormat format, std::string* why) {
     gpu::Device& device = gpu.device();
     std::unique_ptr<RtEffectImage>& slot = images_[key];
     if (!slot) slot = std::make_unique<RtEffectImage>();
@@ -401,9 +402,9 @@ RtEffectImage* RtEffects::image_for(Gpu& gpu, const std::string& key, const std:
         img = RtEffectImage{};
     }
     if (!img.image.id) {
-        const gpu::PixelFormatCaps caps = device.pixel_format_caps(gpu::PixelFormat::Rgba32F);
+        const gpu::PixelFormatCaps caps = device.pixel_format_caps(format);
         if (!caps.write || !caps.sample) {
-            *why = "this device cannot write a 32-bit float RGBA image from a compute shader and sample it";
+            *why = "this device cannot write a float RGBA image from a compute shader and sample it";
             images_.erase(key);
             return nullptr;
         }
@@ -419,7 +420,7 @@ RtEffectImage* RtEffects::image_for(Gpu& gpu, const std::string& key, const std:
         id.height = h;
         id.numMipmaps = 1;
         id.sampleCount = 1;
-        id.pixelFormat = gpu::PixelFormat::Rgba32F;
+        id.pixelFormat = format;
         id.usage.storageImage = true;
         const std::string label = "rt " + effect + " " + job;
         id.label = label.c_str();
@@ -517,12 +518,15 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     // The output image: one per effect and camera, made again when the camera's rectangle changes size.
     const std::string key = req.job + "/" + req.effect;
     const int outWidth = req.width * spec->outColumns;
-    RtEffectImage* made = image_for(gpu, key, req.effect, req.job, outWidth, req.height, spec->readsOut, &result.why);
+    const gpu::PixelFormat format = spec->outHalf ? gpu::PixelFormat::Rgba16F : gpu::PixelFormat::Rgba32F;
+    RtEffectImage* made =
+        image_for(gpu, key, req.effect, req.job, outWidth, req.height, spec->readsOut, format, &result.why);
     if (!made) return result;
     RtEffectImage& img = *made;
     RtEffectImage* second = nullptr;
     if (spec->usesOut2) {
-        second = image_for(gpu, key + "#2", req.effect + "#2", req.job, outWidth, req.height, false, &result.why);
+        second =
+            image_for(gpu, key + "#2", req.effect + "#2", req.job, outWidth, req.height, false, format, &result.why);
         if (!second) return result;
         second->ran = false;
         second->lastUsed = req.frameSerial;
@@ -545,7 +549,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     TransientDesc imp;
     imp.width = outWidth;
     imp.height = req.height;
-    imp.format = TargetFormat{gpu::PixelFormat::Rgba32F, gpu::PixelFormat::None, 1};
+    imp.format = TargetFormat{format, gpu::PixelFormat::None, 1};
     imp.label = req.job + "/rt-" + req.effect + "-image";
     result.res = graph.import_target(imp.label, std::uint64_t(img.image.id), imp);
 
