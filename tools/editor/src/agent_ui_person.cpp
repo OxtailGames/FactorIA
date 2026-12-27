@@ -122,6 +122,7 @@ constexpr Rule kRules[] = {
     // The AI panel and its windows: the person's, but for reading and writing (not sending) in the message box.
     {"ai:*", kAiSetup},
     {"ai:approve*", kApprove},
+    {"ai:approve:cancel", kApprove},  // saying no for the person is deciding too
     {"ai:revert*", kRevert},
     {"ai:undo-revert", kRevert},
     {"ai:lock:release:**", "only the person releases another chat's folder"},
@@ -129,7 +130,7 @@ constexpr Rule kRules[] = {
     {"ai:input", nullptr},
     {"ai:input:grip", nullptr},
     {"ai:jump", nullptr},
-    {"ai:message", nullptr},
+    {"ai:message", "a reply may hold a link, which only the person opens"},
     {"ai:status", nullptr},
     {"ai:stuck", nullptr},
     {"aiset:*", kAiSetup},
