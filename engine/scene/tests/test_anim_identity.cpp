@@ -306,10 +306,10 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
                             "fc459034df2bc8ef aa8232fd649c3017 69654648873af5d7 a3a2dc8175e88898");
     CHECK(hex(directAt) == "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "
                            "7f66eaf5063e1651 190eef416c014925 f904181beae155a1 1423c09365f718c1");
-    // hashAt recorded again, on purpose, when MeshRenderer got translucentShadow and cutoutShadow: the state hash covers
+    // hashAt recorded again, on purpose, when MeshRenderer got inGroundTexture and groundBlend: the state hash covers
     // every reflected field of the entity. Events, machine, motion and poses did not move.
-    CHECK(hex(hashAt) == "969c6acc487073ad 33668d44a2c37ecc 8a81b7a6c23ff7b3 aecba45a4b81cb00 "
-                         "40c110930f220553 3a9c3ffd22cda5b6 237e20f2c7398a3e fcf23c19652ea6aa");
+    CHECK(hex(hashAt) == "7f5f961e05701758 57e9b87f53d5cb7b 10171e2787c76db3 c8be1dd485d9283e "
+                         "5d2476c43e9f595a c5a99bb41c13bab8 393204f856199c3a a3267c56abc75725");
 }
 
 TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, layers, events)") {
@@ -427,8 +427,8 @@ TEST_CASE("anim identity: a graph file with a blend gives the recorded bits") {
     CHECK(hex({events.h}) == "c32933a37462ef8b");
     CHECK(hex(poseAt) == "b151aea722acbcdb 512e481f7cac950a 0cd74cbfc97ed33c a21788623434787d "
                          "33ca3ef2e6fd3210 e8fe5ffc4005593c d1572a2cf36535d7 0df1e35c2fcacf1c");
-    // hashAt recorded again, on purpose, when MeshRenderer got translucentShadow and cutoutShadow: the state hash covers
+    // hashAt recorded again, on purpose, when MeshRenderer got inGroundTexture and groundBlend: the state hash covers
     // every reflected field of the entity. Events, machine, motion and poses did not move.
-    CHECK(hex(hashAt) == "cab044cffb41c9b1 fb6502b50bc33622 555a105bda58bd58 303067ea732248c5 "
-                         "ef92f3d692aa54b6 16ff8bc529ff7b3c e4fecf281c0cd817 2951a81d07c25228");
+    CHECK(hex(hashAt) == "b584598c75bd821a d7f78afd53b99f57 9f36263da46f06ba a6050e77d94cbce6 "
+                         "72974cb950609c1f 4b39364cb5d2ce19 9f17ad790c91e3a2 75236e37464d1e70");
 }
