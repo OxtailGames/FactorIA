@@ -9,6 +9,7 @@
 #include "fa/core/image_float.h"
 #include "fa/render/lightmap_geometry.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/probe_volume_world.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/world.h"
@@ -226,11 +227,26 @@ Result<VolumeBake> bake_probe_volumes(const Plan& plan, const BakeScene& scene, 
     return out;
 }
 
+Result<VolumeMeshGeometry> volume_mesh_geometry(const std::string& mesh) {
+    VolumeMeshGeometry out;
+    auto lightmap = render::lightmap_mesh_geometry(mesh);
+    if (lightmap) {
+        out.geo = std::move(lightmap.value());
+        return out;
+    }
+    auto plain = load_mesh_geometry(mesh);
+    if (!plain || plain.value()->indices.size() < 3) return lightmap.error();
+    out.geo.positions = plain.value()->positions;
+    out.geo.indices = plain.value()->indices;
+    out.noLightmap = lightmap.error().message;
+    return out;
+}
+
 Result<Json> preview_probe_volumes(const Plan& plan) {
     // The world triangles of every mesh a volume places bricks around, each mesh file read once.
     std::map<std::string, const PlanMesh*> byId;
     for (const PlanMesh& m : plan.meshes) byId.emplace(m.id, &m);
-    std::map<std::string, Result<render::LightmapMeshGeometry>> files;
+    std::map<std::string, Result<VolumeMeshGeometry>> files;
     std::map<std::string, std::vector<Vec3>> triangles;
     std::vector<std::string> warnings = plan.warnings;
     Json volumes = Json::array();
@@ -244,11 +260,11 @@ Result<Json> preview_probe_volumes(const Plan& plan) {
             if (isNew) {
                 const PlanMesh& m = *mesh->second;
                 auto file = files.find(m.mesh);
-                if (file == files.end()) file = files.emplace(m.mesh, render::lightmap_mesh_geometry(m.mesh)).first;
+                if (file == files.end()) file = files.emplace(m.mesh, volume_mesh_geometry(m.mesh)).first;
                 if (!file->second) {
                     warnings.push_back("entity '" + id + "' is left out: " + file->second.error().message);
                 } else {
-                    const render::LightmapMeshGeometry& g = *file->second;
+                    const render::LightmapMeshGeometry& g = file->second->geo;
                     made->second.reserve(g.indices.size());
                     for (std::uint32_t i : g.indices) made->second.push_back(m.world.transform_point(g.positions[i]));
                 }

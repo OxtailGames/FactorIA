@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -24,6 +25,7 @@
 #include "fa/render/lightmap_geometry.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
+#include "fa/scene/lightmap_bake.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
@@ -1816,6 +1818,75 @@ TEST_CASE("lightmap.bake: a bake that would have no lightmap and no probe is an 
     CHECK_MESSAGE(said.find("Nothing was written") != std::string::npos, said);
     REQUIRE(p.files() == files);
     for (std::size_t i = 0; i < files.size(); ++i) CHECK(p.read("scenes/" + files[i]) == bytes[i]);
+    e.shutdown();
+}
+
+TEST_CASE("lightmap.bake: a mesh over the unwrap's triangle limit still places a ProbeVolume's bricks and stops light") {
+    // A black sheet of 354 x 354 cells, 250,632 triangles: the unwrap takes 250,000.
+    constexpr std::uint32_t kCells = 354;
+    static_assert(2u * kCells * kCells > kLightmapUvMaxTriangles);
+    std::vector<float> positions;
+    std::vector<std::uint32_t> indices;
+    for (std::uint32_t z = 0; z <= kCells; ++z)
+        for (std::uint32_t x = 0; x <= kCells; ++x)
+            positions.insert(positions.end(), {8.0f * float(x) / float(kCells) - 4.0f, 0.0f,
+                                               8.0f * float(z) / float(kCells) - 4.0f});
+    for (std::uint32_t z = 0; z < kCells; ++z)
+        for (std::uint32_t x = 0; x < kCells; ++x) {
+            const std::uint32_t a = z * (kCells + 1) + x, c = a + kCells + 1;
+            indices.insert(indices.end(), {a, c, c + 1, a, c + 1, a + 1});  // facing up
+        }
+    const std::size_t pb = positions.size() * sizeof(float), ib = indices.size() * sizeof(std::uint32_t);
+    const std::string gltf = std::format(
+        R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],)"
+        R"("meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}],)"
+        R"("buffers":[{{"uri":"sheet.bin","byteLength":{}}}],)"
+        R"("bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":{}}},{{"buffer":0,"byteOffset":{},"byteLength":{}}}],)"
+        R"("accessors":[{{"bufferView":0,"componentType":5126,"count":{},"type":"VEC3","min":[-4,0,-4],"max":[4,0,4]}},)"
+        R"({{"bufferView":1,"componentType":5125,"count":{},"type":"SCALAR"}}]}})",
+        pb + ib, pb, pb, ib, positions.size() / 3, indices.size());
+    const std::string scene = std::string(R"({
+  "format": "factoria.scene/1",
+  "settings": { "ambientLight": "#808080" },
+  "entities": [
+    { "id": "sheet", "name": "sheet", "components": { "Transform": { "position": [0, 0, 0] }, "MeshRenderer": { "mesh": "assets/sheet.gltf", "color": "#000000" } } })") +
+                              volume_entity(R"("minSpacing": 1, "maxSpacing": 2, "skyOcclusion": false)") +
+                              "\n  ]\n}";
+    TempProject p("bigsheet", scene);
+    stdfs::create_directories(p.dir / "assets");
+    {
+        std::ofstream bin(p.dir / "assets/sheet.bin", std::ios::binary);
+        bin.write(reinterpret_cast<const char*>(positions.data()), std::streamsize(pb));
+        bin.write(reinterpret_cast<const char*>(indices.data()), std::streamsize(ib));
+        std::ofstream(p.dir / "assets/sheet.gltf", std::ios::binary) << gltf;
+    }
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto preview = e.commands().call("probes.preview", Json::object());
+    REQUIRE_MESSAGE(preview.ok, preview.error.dump());
+    CHECK(preview.result["probes"].get<int>() > 0);
+    auto r = e.commands().call("lightmap.bake", small());
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["probes"]["volumes"][0]["probes"] == preview.result["probes"]);
+    REQUIRE(r.result["skipped"].size() == 1);
+    CHECK_MESSAGE(r.result["skipped"][0]["reason"].get<std::string>().find("triangles") != std::string::npos,
+                  r.result.dump());
+    auto set = load_probe_set(r.result["probes"]["file"].get<std::string>());
+    REQUIRE_MESSAGE(set.ok(), set.error().message);
+    // The lowest valid probe over the sheet: the sky above it, the black sheet below.
+    const ProbeVolumeData& v = set->volumes[0];
+    float height = 1e9f, up = 0, down = 0;
+    for (std::size_t i = 0; i < v.probe_count(); ++i) {
+        const Vec3 at = v.position(i);
+        if (!v.valid[i] || at.y <= 0.05f || at.y >= height || std::fabs(at.x) > 2 || std::fabs(at.z) > 2) continue;
+        height = at.y;
+        up = sh_irradiance(v.sh[i], {0, 1, 0}).x;
+        down = sh_irradiance(v.sh[i], {0, -1, 0}).x;
+    }
+    REQUIRE(height < 1.0f);
+    CHECK(up > 0.05f);
+    CHECK(down < 0.3f * up);
     e.shutdown();
 }
 

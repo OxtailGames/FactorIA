@@ -154,7 +154,9 @@ interpolation), `sample_probes` in `lightmap_bake.cpp`, the `probes` phase in `t
 - **Interpolation.** `probe_light_at(set, p)`: per grid, trilinear over the eight corners with the invalid ones left out and renormalised, times a
   coverage that falls from 1 to 0 over one `spacing` outside the box; a point probe weighs `(1 - d / 5 m)^2`. The groups are summed by weight and
   the mean SH is `ProbeLight.sh`, with `coverage = min(1, total weight)`. `probe_light_key` quantises SH and coverage to 1/1024 into a hash
-  (0 = none). `probe_point()` snaps the sample point to a 0.25 m lattice, so nearby meshes share one key and one instanced draw;
+  (0 = none). `probe_node()` snaps the sample point to a 0.25 m lattice, so nearby meshes share one key and one instanced draw;
+  with ProbeVolumes `probe_drawn_light()` also reads the mesh's own point and takes the node's light (height snapped to 1/32 m) only
+  where the two differ by at most 1/16 of that light's brightest side (a rounded point can lie in or past a thin wall);
   `build_batches` ignores the key for the shadow runs (the shadow pass never reads the SH).
 - **Where the per-draw SH lives.** The nine coefficients are `vec4 fa_probe_sh[9]` at the end of `fa_mesh_fs_params` (and its copy in
   `mesh_full_common.glsl`, which must stay the same size): `[k].xyz` is coefficient k, `[0].w` the coverage (0 = no probe). No texture unit is

@@ -52,7 +52,8 @@ starts 0.375 `minSpacing` off the origin, so floors and walls on whole numbers d
 with `fitScene` off are along the world axes: turning or scaling the entity changes neither.
 
 The geometry that places probes is every active `MeshRenderer` with `receiveGI` and `contributeGI` on that is not `unlit`, passes
-`showTags`/`hideTags` and does not move (no `RigidBody3D` other than a static one on it or above it). Other static meshes still block light.
+`showTags`/`hideTags` and does not move (no `RigidBody3D` other than a static one on it or above it). Other static meshes still block light. A volume needs no lightmap UVs:
+a mesh that cannot be lightmapped (more than 250,000 triangles and no `TEXCOORD_1`) is in the bake with its plain triangles.
 
 A volume holds at most 65,536 probes and 4,096 bricks. A volume that would pass that gets coarser finest bricks, and a warning names the
 `minSpacing` that fits; only a level too big for the coarsest bricks is an error.

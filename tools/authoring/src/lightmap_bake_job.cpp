@@ -362,6 +362,7 @@ struct Geometry {
     bool ok = false;
     std::string error, hint;
     render::LightmapMeshGeometry geo;
+    std::string noLightmap;  // with volumes: the mesh has plain triangles only, and why it has no lightmap
 };
 
 struct Square {
@@ -565,10 +566,17 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
         for (const std::string& name : names) {
             if (cancelled()) return cancelled_error();
             Geometry g;
-            auto r = render::lightmap_mesh_geometry(name);
+            // A volume needs no UVs: with one, a mesh that cannot be unwrapped still stops light and places bricks.
+            auto r = [&]() -> Result<VolumeMeshGeometry> {
+                if (!plan.volumes.empty()) return volume_mesh_geometry(name);
+                auto lightmap = render::lightmap_mesh_geometry(name);
+                if (!lightmap) return lightmap.error();
+                return VolumeMeshGeometry{std::move(lightmap.value()), {}};
+            }();
             if (r) {
                 g.ok = true;
-                g.geo = std::move(r.value());
+                g.geo = std::move(r->geo);
+                g.noLightmap = std::move(r->noLightmap);
             } else {
                 g.error = r.error().message;
                 g.hint = r.error().hint;
@@ -593,6 +601,12 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
         used.push_back(&m);
         squareOf.push_back(std::size_t(-1));
         if (!m.receiver) continue;
+        if (!g.noLightmap.empty()) {
+            skipped.push_back(Json::object({{"id", m.id}, {"reason", g.noLightmap}}));
+            warnings.push_back("entity '" + m.id + "' gets no lightmap (it still stops light and places the bricks " +
+                               "of the probe volumes): " + g.noLightmap);
+            continue;
+        }
         const double area = world_area(g.geo, m.world);
         if (!(area > 1e-9)) {
             skipped.push_back(Json::object(
@@ -655,12 +669,14 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
         BakeMesh bm;
         bm.name = m.id;
         bm.positions.reserve(g.positions.size());
-        bm.normals.reserve(g.positions.size());
-        const Mat4 normalMatrix = m.world.inverse().transposed();
-        for (std::size_t i = 0; i < g.positions.size(); ++i) {
-            bm.positions.push_back(m.world.transform_point(g.positions[i]));
-            const Vec3 n = i < g.normals.size() ? normalMatrix.transform_dir(g.normals[i]) : Vec3{};
-            bm.normals.push_back(length_sq(n) > 1e-20f ? normalize(n) : Vec3{0, 1, 0});
+        for (const Vec3& p : g.positions) bm.positions.push_back(m.world.transform_point(p));
+        if (!g.normals.empty()) {  // none: a mesh with plain triangles only, lit flat
+            bm.normals.reserve(g.positions.size());
+            const Mat4 normalMatrix = m.world.inverse().transposed();
+            for (std::size_t i = 0; i < g.positions.size(); ++i) {
+                const Vec3 n = i < g.normals.size() ? normalMatrix.transform_dir(g.normals[i]) : Vec3{};
+                bm.normals.push_back(length_sq(n) > 1e-20f ? normalize(n) : Vec3{0, 1, 0});
+            }
         }
         bm.indices = g.indices;
         bm.materials.assign(g.indices.size() / 3, material_of(m));

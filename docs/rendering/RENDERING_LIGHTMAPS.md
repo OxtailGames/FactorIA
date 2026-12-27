@@ -24,7 +24,7 @@ of one build (single-threaded, no seed, the engine's own trigonometry), and it i
 the model). Another compiler or platform is not guaranteed to give the same bits, and the manifest stores a hash of the geometry with its
 unwrap UVs: when it differs, the entity is reported as `lightmap-stale` and drawn without a lightmap until it is baked again on that
 build. A project that ships to several platforms should give its meshes their own `TEXCOORD_1`, which every build reads as it is. A mesh with more than 250,000 triangles and no `TEXCOORD_1` cannot be
-unwrapped: give it one or use a lower-poly mesh for the bake. The unwrap splits vertices along the seams of its charts, so a
+unwrapped: give it one or use a lower-poly mesh for the bake (with a `ProbeVolume` in the scene it gets no lightmap but still blocks light). The unwrap splits vertices along the seams of its charts, so a
 lightmapped entity is drawn from vertices of its own, and it is not batched with other entities.
 
 **Files.** The manifest is JSON (`version`, `uvVersion`, `settingsHash`, `pages`, `entities`); a page is a Radiance `.hdr` or an `.exr` whose first row

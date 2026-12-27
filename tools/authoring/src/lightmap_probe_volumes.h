@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "fa/render/lightmap_geometry.h"
 #include "fa/scene/probe_volume.h"
 #include "lightmap_bake_job.h"
 
@@ -22,6 +23,15 @@ struct VolumeBake {
     std::vector<ProbeVolumeData> volumes;
     std::uint64_t rays = 0;
 };
+
+// The triangles a bake with ProbeVolumes takes of a mesh: its lightmap geometry, or, where it cannot have one (more
+// triangles than the unwrap takes, a TEXCOORD_1 that is no atlas), its plain triangles, without normals or UVs, and why in
+// `noLightmap`. The error is the lightmap's where the mesh has no triangles to read either.
+struct VolumeMeshGeometry {
+    render::LightmapMeshGeometry geo;
+    std::string noLightmap;
+};
+Result<VolumeMeshGeometry> volume_mesh_geometry(const std::string& mesh);
 
 // Places and bakes the volumes of the plan against `scene` (its meshes are named by entity id). Progress goes from `from` to
 // `to`. A volume that gets no probe is left out, with a warning. With `nothingElse` (the bake has no lightmap and no probe
