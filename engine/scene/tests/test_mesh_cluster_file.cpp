@@ -153,6 +153,23 @@ void check_round_trip(const Built& b) {
 
 }  // namespace
 
+TEST_CASE("mesh cluster file: a long material name is cut between two characters") {
+    Source s = torus(16, 8);
+    if (s.parts.empty()) {
+        SourcePart all;
+        all.indexCount = std::uint32_t(s.indices.size());
+        s.parts.push_back(all);
+    }
+    // Byte 255 falls inside the two bytes of an "e" with an acute accent.
+    s.parts[0].name = std::string(254, 'a') + "\xC3\xA9" + "tail";
+    auto built = build(s, {});
+    REQUIRE(built.ok());
+    const std::vector<std::uint8_t> file = file_of(*built);
+    auto info = read_cluster_info(ktx2_memory_reader(file.data(), file.size()), file.size(), "test.fclu");
+    REQUIRE(info.ok());
+    CHECK(info->parts[0].name == std::string(254, 'a'));
+}
+
 TEST_CASE("mesh cluster file: what a page decodes to is what the builder made") {
     check_round_trip(built_of(torus(150, 60)));
     check_round_trip(built_of(sheet(60)));

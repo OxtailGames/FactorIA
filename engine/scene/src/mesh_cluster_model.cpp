@@ -150,8 +150,14 @@ Source source_of(const cgltf_data& data) {
             if (mirrored)
                 for (std::size_t i = 0; i + 2 < corners; i += 3) std::swap(idx[i + 1], idx[i + 2]);
 
+            // Primitives often share one big vertex buffer: each takes only the vertices its triangles use.
+            constexpr std::uint32_t kUnused = 0xffffffffu;
+            std::vector<std::uint32_t> placed(count, kUnused);
+            for (const std::uint32_t i : idx) placed[i] = 0;
+
             std::vector<float> pos(count * 3), nrm, uv(count * 2, 0.0f);
             for (std::size_t i = 0; i < count; ++i) {
+                if (placed[i] == kUnused) continue;
                 float v[3] = {0, 0, 0};
                 cgltf_accessor_read_float(position, i, v, 3);
                 const Vec3 w = world.transform_point({v[0], v[1], v[2]});
@@ -162,6 +168,7 @@ Source source_of(const cgltf_data& data) {
             if (normal) {
                 nrm.resize(count * 3);
                 for (std::size_t i = 0; i < count; ++i) {
+                    if (placed[i] == kUnused) continue;
                     float v[3] = {0, 1, 0};
                     gltf_read_vec3(normal, i, v);
                     const Vec3 w = normalize(normalMat.transform_dir({v[0], v[1], v[2]}));
@@ -174,12 +181,13 @@ Source source_of(const cgltf_data& data) {
             }
             if (uv0)
                 for (std::size_t i = 0; i < count && i < uv0->count; ++i)
-                    cgltf_accessor_read_float(uv0, i, &uv[i * 2], 2);
+                    if (placed[i] != kUnused) cgltf_accessor_read_float(uv0, i, &uv[i * 2], 2);
             std::vector<float> tan;
             if (tangents && !tangent) mesh_attributes::compute_tangents(pos, nrm, uv, idx, tan);
 
-            const std::uint32_t first = std::uint32_t(s.positions.size());
             for (std::size_t i = 0; i < count; ++i) {
+                if (placed[i] == kUnused) continue;
+                placed[i] = std::uint32_t(s.positions.size());
                 s.positions.push_back({pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]});
                 s.normals.push_back({nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]});
                 if (anyUv0) s.uv0.push_back({uv[i * 2], uv[i * 2 + 1]});
@@ -214,7 +222,7 @@ Source source_of(const cgltf_data& data) {
                 gathered.push_back({prim.material, {}});
                 at = gathered.end() - 1;
             }
-            for (const std::uint32_t i : idx) at->indices.push_back(first + i);
+            for (const std::uint32_t i : idx) at->indices.push_back(placed[i]);
         }
     }
     for (const Gathered& g : gathered) {

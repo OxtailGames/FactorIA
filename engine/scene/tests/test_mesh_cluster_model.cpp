@@ -231,6 +231,32 @@ TEST_CASE("mesh cluster model: a mirrored node keeps its faces outward, and a br
     CHECK_FALSE(cluster_model("models/absent.glb", Mode::On, ImportLimits{}).ok());
 }
 
+TEST_CASE("mesh cluster model: primitives that share a vertex buffer take only the vertices they use") {
+    TempProject project;
+    // 130 primitives over one buffer of 200,000 vertices: a copy of it in each would be 26 million, over the limit.
+    Source s = torus(130, 32);
+    s.parts.clear();
+    const ModelClusters whole = clusters_of(write_model("whole", s), Mode::On);
+    s.positions.resize(200'000);
+    if (!s.normals.empty()) s.normals.resize(200'000, Vec3{0, 1, 0});
+    if (!s.uv0.empty()) s.uv0.resize(200'000);
+    const std::uint32_t slice = std::uint32_t(s.indices.size()) / 130;
+    REQUIRE(slice % 3 == 0);
+    for (std::uint32_t p = 0; p < 130; ++p) {
+        SourcePart part;
+        part.firstIndex = p * slice;
+        part.indexCount = slice;
+        s.parts.push_back(part);
+    }
+    // One material, as a scan cut into pieces has.
+    const std::string path = write_model("shared", s, [](Json& d) {
+        for (Json& p : d["meshes"][0]["primitives"]) p["material"] = 0;
+    });
+    const ModelClusters shared = clusters_of(path, Mode::On);
+    CHECK(shared.triangles == whole.triangles);
+    CHECK(shared.clusters > 0);
+}
+
 TEST_CASE("mesh cluster model: the import setting and its mistakes") {
     std::string warning;
     CHECK(mode_of(Json::object(), &warning) == Mode::Auto);

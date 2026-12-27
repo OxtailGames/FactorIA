@@ -36,7 +36,7 @@ clusters::Mode setting_of(const std::string& path, std::vector<std::string>& war
 
 Json clusters_json(const clusters::ModelClusters& c) {
     Json j = Json::object();
-    j["triangles"] = c.triangles;
+    if (c.triangles > 0) j["triangles"] = c.triangles;  // 0: the model was not looked at
     if (!c.why.empty()) {
         j["why"] = c.why;
         j["fix"] = c.fix;

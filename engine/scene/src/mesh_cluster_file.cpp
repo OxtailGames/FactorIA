@@ -9,12 +9,21 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 #include "fa/core/jobs.h"
 
 namespace fa::clusters {
 namespace {
+
+// How much of a material's name the file keeps: 255 bytes at most, never half a UTF-8 character.
+std::size_t name_bytes(std::string_view name) {
+    if (name.size() <= 255) return name.size();
+    std::size_t n = 255;
+    while (n > 0 && (std::uint8_t(name[n]) & 0xC0) == 0x80) --n;
+    return n;
+}
 
 constexpr std::uint32_t kFileMagic = 0x554C4346u;  // "FCLU"
 constexpr std::uint32_t kPageMagic = 0x47504346u;  // "FCPG"
@@ -327,12 +336,11 @@ Result<std::vector<std::uint8_t>> write_cluster_file(const Built& b, const Key& 
         tables.put(part.material);
         tables.put(std::uint32_t((part.doubleSided ? 1u : 0u) | (part.alphaClip ? 2u : 0u)));
         tables.put(std::uint32_t(part.indexCount / 3));
-        const std::size_t length = std::min<std::size_t>(part.name.size(), 255);
+        const std::size_t length = name_bytes(part.name);
         tables.put(std::uint32_t(length));
         nameBytes += length;
     }
-    for (const SourcePart& part : b.parts)
-        tables.put_bytes(part.name.data(), std::min<std::size_t>(part.name.size(), 255));
+    for (const SourcePart& part : b.parts) tables.put_bytes(part.name.data(), name_bytes(part.name));
     tables.align(4);
     for (const Group& g : b.groups) {
         tables.put_vec(g.sphere.center);
