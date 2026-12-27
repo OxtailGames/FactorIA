@@ -269,6 +269,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &rt_skin_rt_skin_shader_desc,
     &screen_screen_shader_desc,
     &shadow_tint_caster_shader_desc,
+    &shadow_tint_particle_shader_desc,
     &shadow_tint_screen_shader_desc,
     &shells_prepass_shader_desc,
     &shells_prepass_skin_shader_desc,

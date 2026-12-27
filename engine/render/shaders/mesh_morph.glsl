@@ -138,6 +138,7 @@ out vec3 fa_world_normal;
 out vec4 fa_world_tangent;
 out vec2 fa_uv;
 out vec4 fa_vertex_color;
+out vec3 fa_hash_pos;
 #endif
 void main() {
     fa_anim_header = FA_INST_SKIN_BASE;  // a geometry cache on the GPU (fa_morph_common)
@@ -158,6 +159,7 @@ void main() {
     fa_world_tangent = v.world_tangent;
     fa_uv = v.uv;
     fa_vertex_color = v.color;
+    fa_hash_pos = fa_position;
 #endif
     gl_Position = fa_light_vp * vec4(v.world_pos, 1.0);
 #else
@@ -195,6 +197,7 @@ out vec3 fa_world_normal;
 out vec4 fa_world_tangent;
 out vec2 fa_uv;
 out vec4 fa_vertex_color;
+out vec3 fa_hash_pos;
 #endif
 void main() {
     mat4 model = FA_INST_MODEL * fa_skin_matrix(fa_joints, fa_weights, FA_INST_SKIN_BASE);
@@ -214,6 +217,7 @@ void main() {
     fa_world_tangent = v.world_tangent;
     fa_uv = v.uv;
     fa_vertex_color = v.color;
+    fa_hash_pos = fa_position;
 #endif
     gl_Position = fa_light_vp * vec4(v.world_pos, 1.0);
 #else

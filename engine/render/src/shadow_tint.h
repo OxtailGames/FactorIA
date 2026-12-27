@@ -17,6 +17,8 @@
 
 namespace fa::render {
 
+struct Frame;
+
 inline constexpr int kTintLocalLights = 3;  // the slots of the lit pass's image (LightData::rtSlot 1 to 3)
 inline constexpr int kTintMapWidth = 2048;  // of the image that holds the transmittance maps
 
@@ -52,7 +54,8 @@ struct TintDraw {
     TintTerms terms;
     float uvScale[2]{1.0f, 1.0f};
     int textureFix = 0;
-    Vec3 centre;  // of the mesh's bounds, in its own space
+    Vec3 centre;             // of the mesh's bounds, in its own space
+    bool particles = false;  // the instances are particle records, six vertices each, no mesh
 };
 
 // What the screen pass needs besides the camera: screen_params.
@@ -82,6 +85,9 @@ struct TintCaster {
     std::uint32_t tint = 0;  // pack_instance_tint of the instance's tint
     Vec3 bmin, bmax;         // of the mesh, in its own space
     bool noCull = false;
+    // A particle emitter's: one Mat4-sized record per particle (centre and half size; colour; uv rectangle; cos and sin of
+    // its turn and the weight of its depth). Not empty: there is no mesh, `model` is the identity and the box is the world's.
+    std::vector<Mat4> quads;
 };
 
 struct ShadowTintPlan {
@@ -101,6 +107,14 @@ struct ShadowTintPlan {
 // it, and the blended parts of a MeshRenderer with translucentShadow. 0: the item casts as ever. `linear`: the scene's colours are.
 std::uint64_t gather_tint_casters(const MeshItem& item, bool linear, TextureAsset* white, std::vector<TintCaster>& out);
 
+// The particles of the emitters with castShadow that `frame`'s camera shows, one caster per emitter (and per sub-emitter),
+// appended to `out`. An emitter with more than kTintParticleQuads live particles is drawn with every n-th of them, each
+// n times as dense.
+void gather_tint_particles(World& world, Frame& frame, std::vector<TintCaster>& out);
+inline constexpr int kTintParticleQuads = 4096;
+// A map that only particles are in is drawn with at most this many texels a side (half for a point or spot light's).
+inline constexpr int kTintParticleTile = 512;
+
 // A local light that may be tinted.
 struct TintLight {
     int light = 0;             // its index in the frame's light table
@@ -119,7 +133,6 @@ struct TintViewsIn {
     int sunCascades = 0;                  // 0: the sun casts no shadow
     const Mat4* sunViewProj = nullptr;    // [sunCascades]
     const float* sunSplits = nullptr;     // [sunCascades]
-    int sunViewFirst = 0;                 // the shadow view of the first cascade
     Vec3 sunDirection;                    // toward the sun
     int sunTile = 1024, localTile = 512;  // texels per side of a map
     std::vector<TintLight> lights;        // those with a shadow
@@ -149,8 +162,8 @@ public:
 private:
     int state_ = 0;  // 0 not tried, 1 ready, -1 failed
     gpu::Device* device_ = nullptr;
-    gpu::Shader casterShader_{}, screenShader_{};
-    gpu::Pipeline caster_{}, screen_{};
+    gpu::Shader casterShader_{}, particleShader_{}, screenShader_{};
+    gpu::Pipeline caster_{}, particle_{}, screen_{};
 };
 
 }  // namespace fa::render

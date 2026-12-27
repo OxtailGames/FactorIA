@@ -44,6 +44,40 @@ void main() {
 }
 @end
 
+// The particles of an emitter with castShadow: a quad per record, turned to face the light it shadows, six vertices and no
+// mesh. caster_fs takes it from there (mode 3 a soft dot, 4 a textured square).
+@vs particle_vs
+layout(binding=0) uniform caster_vs_params {
+    mat4 light_vp;
+    vec4 uv_scale;  // unused
+    vec4 centre;    // the light, as caster_fs_params.light
+};
+layout(location=0) in vec4 inst_m0;  // xyz: the particle; w: half its size
+layout(location=1) in vec4 inst_m1;  // its colour and alpha, in the scene's colour space
+layout(location=2) in vec4 inst_m2;  // the uv of its top left and bottom right corners
+layout(location=3) in vec4 inst_m3;  // x, y: cos and sin of its turn; z: how many particles it stands for
+out vec3 v_world;
+out vec2 v_uv;
+out vec4 v_color;
+out vec4 v_centre;
+out float v_tint;  // inst_m3.z
+void main() {
+    int id = gl_VertexIndex;
+    vec2 corner = vec2(id == 1 || id == 2 || id == 4 ? 1.0 : -1.0, id == 2 || id == 4 || id == 5 ? 1.0 : -1.0);
+    vec3 dir = centre.w > 0.5 ? normalize(inst_m0.xyz - centre.xyz + vec3(0.0, 1e-5, 0.0)) : normalize(centre.xyz);
+    vec3 r = normalize(cross(dir, abs(dir.y) > 0.99 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+    vec3 u = cross(r, dir);
+    vec3 world = inst_m0.xyz +
+                 ((r * inst_m3.x + u * inst_m3.y) * corner.x + (u * inst_m3.x - r * inst_m3.y) * corner.y) * inst_m0.w;
+    v_world = world;
+    v_uv = mix(inst_m2.xy, inst_m2.zw, vec2(corner.x * 0.5 + 0.5, 0.5 - corner.y * 0.5));
+    v_color = inst_m1;
+    v_centre = vec4(inst_m0.xyz, 0.0);
+    v_tint = inst_m3.z;
+    gl_Position = light_vp * vec4(world, 1.0);
+}
+@end
+
 @fs caster_fs
 layout(binding=0) uniform texture2D base_tex;
 layout(binding=0) uniform sampler base_smp;
@@ -69,13 +103,26 @@ vec3 stc_srgb(vec3 c) {
 
 void main() {
     vec3 tint = vec3(1.0);
-    if (v_tint >= 0.5) {
+    if (mode.x < 2.5 && v_tint >= 0.5) {
         int packed = 16777215 - clamp(int(v_tint), 0, 16777215);
         tint = vec3(float(packed >> 16), float((packed >> 8) & 255), float(packed & 255)) / 255.0;
     }
     float least = 1.0 / 1024.0;
     vec3 tau = vec3(0.0);
-    if (mode.x > 1.5) {
+    if (mode.x > 2.5) {
+        vec4 t = vec4(1.0);
+        if (mode.x > 3.5) {
+            t = texture(sampler2D(base_tex, base_smp), v_uv);
+            if (mode.y > 1.5) { t.rgb = stc_srgb(t.rgb); } else if (mode.y > 0.5) { t.rgb = stc_linear(t.rgb); }
+        } else {  // the soft dot (quad_common.glsl, mode 3); v_uv spans -1..1
+            float e = clamp(1.0 - length(v_uv), 0.0, 1.0);
+            t.a = e * e * (3.0 - 2.0 * e);
+        }
+        float a = clamp(t.a * v_color.a, 0.0, 1.0);
+        if (a < 1.0 / 2048.0) { discard; }  // many faint particles make a thick cloud
+        vec3 c = clamp(v_color.rgb * t.rgb, 0.0, 1.0);
+        tau = -log(clamp((1.0 - a) * mix(vec3(1.0), c, a), least, 1.0)) * v_tint;
+    } else if (mode.x > 1.5) {
         vec4 t = texture(sampler2D(base_tex, base_smp), v_uv);
         if (mode.y > 1.5) { t.rgb = stc_srgb(t.rgb); } else if (mode.y > 0.5) { t.rgb = stc_linear(t.rgb); }  // TextureAsset::tex_fix
         float a = clamp(factor.a * t.a * v_color.a, 0.0, 1.0);
@@ -209,4 +256,5 @@ void main() {
 @end
 
 @program caster caster_vs caster_fs
+@program particle particle_vs caster_fs
 @program screen screen_vs screen_fs

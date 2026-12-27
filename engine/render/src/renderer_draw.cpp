@@ -2872,9 +2872,15 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     ctx.shadowSample = Target{};
     ctx.vsm = false;
     ctx.vsmJob = nullptr;
+    ctx.tint.casters.clear();
     bool anyLocal = false;
     for (const LightData& ld : ctx.lights) anyLocal = anyLocal || (ld.rank == 2 && ld.shadow.casts);
     if (!haveSun && !anyLocal) return;
+    // M127.2: the particles that cast a shadow. They are in the maps of the coloured shadows alone, but their box counts for
+    // the lights that take a map and for the fit of the sun's.
+    if (tint_wanted(ctx)) render::gather_tint_particles(ctx.world, ctx.fr, ctx.tint.casters);
+    if (!ctx.tint.casters.empty() && (!gpu.prepass_ready() || !shadowTint.ready(gpu.device())))
+        ctx.tint.casters.clear();
     // The world box of each caster's parts as jobs, joined here in the order of the items.
     Vec3 bmin{1e30f, 1e30f, 1e30f}, bmax{-1e30f, -1e30f, -1e30f};
     bool any = false;
@@ -2926,6 +2932,15 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
             bmax = max(bmax, b.hi);
             any = true;
         }
+    }
+    // The box of the solid casters (the pages keep to it: particles that move would draw them all again), then with the
+    // particles'.
+    const Vec3 solidMin = bmin, solidMax = bmax;
+    const bool solid = any;
+    for (const render::TintCaster& c : ctx.tint.casters) {
+        bmin = min(bmin, c.bmin);
+        bmax = max(bmax, c.bmax);
+        any = true;
     }
     if (!any) return;
     const Frame& fr = ctx.fr;
@@ -3074,8 +3089,8 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     in.pixelsHigh = float(ctx.camPx.h);
     in.lightDir = ctx.lightDirForShadow;
     in.distance = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
-    in.boxMin = bmin;
-    in.boxMax = bmax;
+    in.boxMin = solid ? solidMin : bmin;
+    in.boxMax = solid ? solidMax : bmax;
     in.sun = sunPaged;
     ctx.tint.boxMin = bmin;
     ctx.tint.boxMax = bmax;
@@ -3272,15 +3287,19 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
 // `castMask` (the cascades whose map holds the item), ctx.opaqueBatches / ctx.blendedBatches, ctx.mainMats / ctx.shadowMats (instance
 // matrices), stats.meshesCulled / shadowCasters.
 // M127.2, shadows of what is not solid without rays (shadow_tint.h).
-void Renderer::Impl::tint_mark(DrawContext& ctx) {
-    ctx.tint.candidate = false;
-    ctx.tint.casters.clear();
+bool Renderer::Impl::tint_wanted(const DrawContext& ctx) const {
     const Frame& fr = ctx.fr;
     // Where the rays trace the shadows they write the image themselves (and mark their own glass, gather_meshes).
     const bool traced = raytracing_on() && ctx.rtCollected && rtScene.active() &&
                         (rtSettings.shadows != render::RtShadows::Off || render::rt_many_lights_wanted(rtSettings));
-    if (traced || !ctx.doShadows || ctx.plan.gi || ctx.plan.view || ctx.plan.eye >= 0 || !fr.wantWorld || fr.cam.studio)
-        return;
+    return !traced && !ctx.plan.gi && !ctx.plan.view && ctx.plan.eye < 0 && fr.wantWorld && !fr.cam.studio;
+}
+
+// The particle casters are in ctx.tint.casters already (shadow_bounds): the meshes join them here.
+void Renderer::Impl::tint_mark(DrawContext& ctx) {
+    ctx.tint.candidate = false;
+    if (!ctx.doShadows || !tint_wanted(ctx)) return;
+    const Frame& fr = ctx.fr;
     TextureAsset* white = assets->white();  // (ctx.white is set later)
     for (MeshItem& mi : ctx.blended) {
         const std::uint64_t mask = render::gather_tint_casters(mi, fr.linear, white, ctx.tint.casters);
@@ -3424,7 +3443,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
     if (ctx.vsm) {
         vsm_receiver_pages(ctx);
         render::vsm_casters(*vsm, *ctx.vsmJob, opaque, blended, quality.vegetationQuality != VegetationQuality::Off,
-                            vsmFrame);
+                            gpu.scene_a2c(false), vsmFrame);
     }
     for (auto* list : {&opaque, &blended}) {
         if (doShadows)
@@ -6272,6 +6291,10 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
             if (prog->has_ub(UB_mesh_fa_mesh_fs_params)) {
                 mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
                 fu.fa_env_horizon[3] = 0.0f;  // a shadow map is not the jittered picture: no texture LOD bias
+                // MeshRenderer.cutoutShadow (M127.2): 2 tells shadow_fs to vary the cut over the surface.
+                const CutoutShadow cutout = rep.mr->cutoutShadow;
+                if (cutout == CutoutShadow::Soft || (cutout == CutoutShadow::Auto && pd.clip && gpu.scene_a2c(false)))
+                    fu.fa_layers_c[3] = 2.0f;
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fu);
             }
             if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -9116,7 +9139,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         sd.format = render::ShadowTint::screen_format();
         sd.label = plan.name + "/shadow-tint";
         const ResourceId tintRes = ctx.tint.res = graph.create_transient(sd);
-        stats.translucentShadowCasters += int(tint.instanceData.size());
+        for (const render::TintDraw& d : tint.draws) stats.translucentShadowCasters += d.instances;
         stats.translucentShadowBytes += std::uint64_t(md.width) * std::uint64_t(md.height) * 8u +
                                         std::uint64_t(sd.width) * std::uint64_t(sd.height) * 16u;
         add("shadow-tint-maps", {}, {mapsRes}, [this, &ctx, mapsRes](const PassContext& c) {

@@ -24,6 +24,11 @@ struct TintScene {
     ShadowMethod method = ShadowMethod::Cascades;
     int cascades = 1;
     bool rays = false;
+    int smoke = 0;           // particle emitters on the same line, at paneY
+    int puffs = 1;           // particles of each
+    bool smokeCasts = true;  // ParticleEmitter.castShadow
+    bool floorCasts = true;
+    Color smokeColour{0.2f, 0.2f, 0.2f, 0.6f};
 };
 
 // A white floor seen from above and in front.
@@ -55,7 +60,7 @@ void build(World& w, const TintScene& s) {
         m.color = Color{0.8f, 0.8f, 0.8f, 1};
         return m;
     };
-    box("floor", {0, -0.1f, 0}, {14, 0.2f, 14});
+    box("floor", {0, -0.1f, 0}, {14, 0.2f, 14}).castShadows = s.floorCasts;
     for (int i = 0; i < s.panes; ++i) {
         const float y = s.paneY + float(i) * 0.7f;
         MeshRenderer& m = box("pane" + std::to_string(i), {-y, y, 0}, {1.6f, 0.05f, 1.6f});
@@ -63,6 +68,23 @@ void build(World& w, const TintScene& s) {
         m.transmission = s.blended ? 0.0f : 1.0f;
         m.translucentShadow = s.option;
         m.solidShadow = s.solid;
+    }
+    for (int i = 0; i < s.smoke; ++i) {
+        const float y = s.paneY;
+        const Vec3 at{-y + 0.01f * float(i % 8), y, 0.01f * float(i / 8)};
+        auto& p = w.add<ParticleEmitter>(make(w, ("smoke" + std::to_string(i)).c_str(), at));
+        p.is3D = true;
+        p.emitting = false;
+        p.rate = 0;
+        p.burst = s.puffs;
+        p.maxParticles = s.puffs;
+        p.lifetime = 1000;
+        p.lifetimeVariance = 0;
+        p.speed = 0;
+        p.gravity = {0, 0, 0};
+        p.startSize = p.endSize = 2.0f;
+        p.startColor = p.endColor = s.smokeColour;
+        p.castShadow = s.smokeCasts;
     }
 }
 
@@ -75,7 +97,7 @@ Image picture(Gfx& g, const TintScene& s) {
     g.renderer.set_ray_tracing(rt);
     Image img;
     for (int i = 0; i < (s.rays ? 4 : 2); ++i) {
-        g.renderer.update(w);
+        g.update(w, 1.0f / 30.0f);  // the emitters' bursts are born at the first step
         img = g.draw(w);
     }
     for (int round = 0; round < 4 && g.renderer.complete_shadow_pages() > 0; ++round) g.draw(w);
@@ -227,4 +249,92 @@ TEST_CASE("shadow tint: the maps and the rays give the glass's shadow the same c
         CHECK(std::fabs(rays.b - maps.b) < 0.05f);
     }
     g.renderer.set_ray_tracing(render::RayTracingSettings{});
+}
+
+TEST_CASE("shadow tint: particles that cast darken and colour what is under them") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (LightType light : {LightType::Directional, LightType::Point, LightType::Spot}) {
+        INFO("light type " << int(light));
+        TintScene s;
+        s.light = light;
+        const Color lit = middle(picture(g, s));
+        s.smoke = 1;
+        s.smokeCasts = false;
+        const Color off = middle(picture(g, s));
+        CHECK(g.renderer.stats().translucentShadowBytes == 0);
+        CHECK(std::fabs(off.r - lit.r) < 0.02f);
+        s.smokeCasts = true;
+        const Color grey = middle(picture(g, s));
+        CHECK(g.renderer.stats().translucentShadowBytes > 0);
+        CHECK(g.renderer.stats().translucentShadowCasters >= 1);
+        s.smokeColour = Color{1.0f, 0.1f, 0.1f, 0.8f};
+        const Color red = middle(picture(g, s));
+        s.paneY = -2.5f;  // behind the floor, seen from the light
+        const Color under = middle(picture(g, s));
+        INFO("lit " << lit.r << " " << lit.g << ", grey " << grey.r << " " << grey.g << ", red " << red.r << " "
+                    << red.g << ", under " << under.r << " " << under.g);
+        CHECK(grey.r < 0.85f * lit.r);
+        CHECK(grey.r > 0.2f * lit.r);
+        CHECK(std::fabs(grey.r - grey.g) < 0.02f);
+        CHECK(red.r > 1.7f * red.g);  // it keeps its own colour of what it does not take
+        CHECK(std::fabs(under.r - lit.r) < 0.02f);
+        CHECK(std::fabs(under.g - lit.g) < 0.02f);
+    }
+}
+
+TEST_CASE("shadow tint: 32 emitters and virtual maps; the maps are freed when the smoke is gone") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (ShadowMethod method : {ShadowMethod::Cascades, ShadowMethod::Virtual}) {
+        INFO("method " << int(method));
+        TintScene s;
+        s.method = method;
+        const Image none = picture(g, s);
+        s.smoke = 32;
+        s.puffs = 2;
+        s.smokeColour.a = 0.05f;
+        const Color cloud = middle(picture(g, s));
+        const int casters = g.renderer.stats().translucentShadowCasters;
+        const Color lit = middle(none);
+        INFO("lit " << lit.r << ", cloud " << cloud.r << ", casters " << casters);
+        CHECK(cloud.r < 0.8f * lit.r);
+        CHECK(casters >= 64);  // every particle, once for each map that holds it
+        const Image again = picture(g, TintScene{.method = method});
+        CHECK(g.renderer.stats().translucentShadowBytes == 0);
+        CHECK(differing(none, again) == 0);
+    }
+}
+
+TEST_CASE("shadow tint: an emitter with more particles than a map takes draws every n-th, denser") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    TintScene s;
+    const Color lit = middle(picture(g, s));
+    s.smoke = 1;
+    s.puffs = 100;
+    s.smokeColour.a = 0.006f;
+    const Color few = middle(picture(g, s));
+    s.puffs = 10000;
+    const Color many = middle(picture(g, s));
+    CHECK(g.renderer.stats().translucentShadowCasters > 0);
+    CHECK(g.renderer.stats().translucentShadowCasters <= 4096);
+    INFO("lit " << lit.r << ", few " << few.r << ", many " << many.r);
+    CHECK(many.r < few.r);
+}
+
+TEST_CASE("shadow tint: smoke alone, with no solid caster in the scene, still darkens") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (ShadowMethod method : {ShadowMethod::Cascades, ShadowMethod::Virtual}) {
+        INFO("method " << int(method));
+        TintScene s;
+        s.method = method;
+        s.floorCasts = false;
+        const Color lit = middle(picture(g, s));
+        s.smoke = 1;
+        const Color smoke = middle(picture(g, s));
+        INFO("lit " << lit.r << ", smoke " << smoke.r);
+        CHECK(smoke.r < 0.85f * lit.r);
+    }
 }

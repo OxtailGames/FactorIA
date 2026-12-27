@@ -1,4 +1,4 @@
-# Coloured shadows from shadow maps
+# Coloured and soft shadows from shadow maps
 
 A shadow map stores one depth, so by itself it makes every caster solid. Glass is the exception: it throws a shadow in
 its own colour, with no ray tracing hardware. With [ray traced shadows](../RAY_TRACING.md#shadows) on, the rays do it
@@ -34,7 +34,8 @@ the depth of the first caster.
   shadow at all from the coloured casters: the light reaches them whole.
 - A receiver between two coloured casters takes the colour of both: the map holds one product and one depth per texel.
   Ray traced shadows do not have this limit.
-- Skinned, morphed, vertex-animated and GPU-driven meshes, water, terrain and particles keep the shadow they had.
+- Skinned, morphed, vertex-animated and GPU-driven meshes, water and terrain keep the shadow they had. Fog and cloud
+  volumes cast nothing here.
 - Camera views and render targets (`CameraView`, `Camera.renderTarget`), XR eyes and global illumination captures draw
   no colour: the glass casts a solid shadow there.
 
@@ -51,5 +52,46 @@ light, six per point light), `shadow-tint` reads it and the depth prepass at the
 few frames after the last caster leaves. `render.stats` gives `translucentShadowCasters` (instances drawn into those
 maps) and `translucentShadowBytes`; `render.frame_graph` gives the time of each pass.
 
-The maps are as fine as their view: a sun cascade or a local light's face uses up to 1024 texels a side (512 per face
+`translucentShadowCasters` counts particles too. The maps are as fine as their view: a sun cascade or a local light's face uses up to 1024 texels a side (512 per face
 with more than six local views). A shadow from a small pane far from the camera is softer than the solid ones.
+
+## Shadows of particles
+
+`ParticleEmitter.castShadow: true` puts an emitter's particles (its sub-emitters' too) into the same maps: smoke, dust,
+steam or a flock of leaves darken and colour what is under them.
+
+```json
+{"type": "ParticleEmitter", "is3D": true, "rate": 30, "startColor": "#404040a0", "castShadow": true}
+```
+
+- Each particle faces the light: a soft-edged disc without a `texture` (a square in `pixelMode`), the texture's alpha and colour (the
+  current flipbook frame) with one. It takes its alpha of the light and keeps its colour of that part, the formula of a
+  blended mesh.
+- One draw per emitter and map. A map holding only particles is at most 512 texels a side for a sun cascade and 256 for a
+  local light's face. An emitter with more than 4096 live particles puts every second, third, ... one into the map, each
+  that many times as dense.
+- Cast nothing: `blend: "additive"` (it adds light), screen-space emitters, trail ribbons, an emitter the camera does not
+  see (its layer mask). The look of an emitter's own material is not reproduced.
+- Where the rays trace a light's shadows, particles cast nothing on it.
+- The receivers are those above, so particles and blended surfaces are not shadowed by the smoke themselves.
+
+## Soft shadows of leaves and hair
+
+A cut-out mesh (`alphaMode: "clip"`, glTF `MASK`: leaves, hair cards, fences) casts its shadow with holes cut at
+`alphaCutoff`: each texel of the map is in or out. `MeshRenderer.cutoutShadow`, and `Foliage.cutoutShadow` for every
+instance, choose otherwise:
+
+```json
+{"type": "MeshRenderer", "mesh": "quad", "material": "materials/leaf.mat.json", "cutoutShadow": "soft"}
+```
+
+| Value | Shadow |
+| --- | --- |
+| `hard` (default) | The cut at `alphaCutoff`, as before. |
+| `soft` | The cut varies over the mesh's surface around `alphaCutoff`, and the light's shadow filter averages kept and dropped texels: with a cutoff of 0.5 a surface of alpha 0.3 takes about 30 % of the light. Alpha 0 never casts and alpha 1 always does. |
+| `auto` | `soft` where the picture itself smooths the cut with alpha to coverage (a model's own cut-out parts, camera with `sampleCount` above 1), `hard` elsewhere: a material of its own included. |
+
+The pattern is fixed to the mesh in object space, one cell per shadow-map texel, so it does not swim when the camera or
+the light moves; it moves with the mesh. It works with cascades, virtual shadow maps and the local lights' atlas. With a
+`shadowFilter` of `hard`, or where the map is coarser than the eye, it reads as grain rather than a shade. No extra pass
+or memory: the shadow draw of that mesh runs a few more instructions per texel.

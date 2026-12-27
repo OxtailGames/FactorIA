@@ -378,6 +378,7 @@ FoliageRenderer::Counts FoliageRenderer::gather(const View& view, std::vector<Me
         }
         for (MeshRenderer& mr : en.mrs) {
             mr.castShadows = f.castShadows;
+            mr.cutoutShadow = f.cutoutShadow;
             // What the GPU wind of a mesh with the wind channel reads (write_instance_rows packs it into each instance); the shear of the
             // others is made here. The values go through as the Foliage has them: the packing clamps them.
             mr.windStrength = f.windStrength;

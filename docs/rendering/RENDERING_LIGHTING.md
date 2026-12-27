@@ -428,7 +428,8 @@ The edge is not a hard staircase:
   smooths it.
 - With MSAA (the camera's `sampleCount` above 1) the pipeline has alpha to coverage on and the pixel's coverage is the alpha measured against the
   cutoff in screen space, so the edge is anti-aliased by the samples.
-- The shadow maps cut at `alphaCutoff` alone (no band), so the holes of a shadow do not shimmer. The depth prepass has no MSAA of its own: it
+- The shadow maps cut at `alphaCutoff` alone (no band), so the holes of a shadow do not shimmer, unless `MeshRenderer.cutoutShadow` asks for a
+  [soft one](RENDERING_TINTED_SHADOWS.md#soft-shadows-of-leaves-and-hair). The depth prepass has no MSAA of its own: it
   uses the dither band.
 
 The parts of a clip material that the `MeshRenderer` draws with the engine's own shading use a second compiled set of the standard programs

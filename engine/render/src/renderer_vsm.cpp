@@ -45,7 +45,7 @@ void forget_view(gpu::Device& device, VsmView& v) {
 }
 
 // Everything that shapes the shadow of an item but its box.
-std::uint64_t caster_signature(const MeshItem& mi) {
+std::uint64_t caster_signature(const MeshItem& mi, bool alphaToCoverage) {
     std::uint64_t h = mix(0x51ull, std::uint64_t(reinterpret_cast<std::uintptr_t>(mi.mesh)));
     h = mix(h, mi.mesh ? mi.mesh->geometryVersion : 0);
     if (mi.mesh)
@@ -63,6 +63,9 @@ std::uint64_t caster_signature(const MeshItem& mi) {
     h = mix(h, mi.paramsHash);
     h = mix(h, mi.colorsHash);
     h = mix(h, mi.rtGlass);  // the parts a coloured shadow may leave out of the pages (M127.2)
+    // MeshRenderer.cutoutShadow: "auto" follows the alpha to coverage of the picture.
+    const CutoutShadow cutout = mi.mr->cutoutShadow;
+    h = mix(h, std::uint64_t(cutout) * 2 + std::uint64_t(cutout == CutoutShadow::Auto && alphaToCoverage));
     if (mi.material) {
         h = mix(h, std::uint64_t(reinterpret_cast<std::uintptr_t>(mi.material)));
         h = mix(h, std::uint64_t(mi.material->generation));
@@ -654,7 +657,7 @@ void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span
 }
 
 void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended, bool wind,
-                 std::uint64_t frame) {
+                 bool alphaToCoverage, std::uint64_t frame) {
     VsmView& view = s.views[std::size_t(job.view)];
     const std::size_t total = opaque.size() + blended.size();
     job.boxes.resize(total);
@@ -680,7 +683,7 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
             mi.material && mi.material->ok &&
             (mi.material->programs[kProgShadow].shader.id || mi.material->programs[kProgShadowSkin].shader.id);
         const bool always = windy || mi.geoAnim || shaded || (mi.tex && mi.tex->live);
-        job.signatures[i] = always ? 0 : caster_signature(mi);
+        job.signatures[i] = always ? 0 : caster_signature(mi, alphaToCoverage);
         job.kinds[i] = always ? 2 : 1;
     };
     // One reference for the workers: std::function keeps that inside itself, so a still frame allocates nothing here.

@@ -205,6 +205,11 @@ std::vector<ParticleProblem> particle_emitter_problems(const ParticleEmitter& em
     if (em.noiseStrength != 0.0f && !(em.noiseScale > 0.0f))
         out.push_back(
             {false, "/noiseScale", "noiseScale must be positive for the turbulence to do anything", "Try 64."});
+    if (em.castShadow && em.blend == BlendMode::Additive)
+        out.push_back({false, "/castShadow", "an additive emitter gives light and takes none, so it casts no shadow",
+                       "Set blend to \"alpha\" (smoke, dust) or castShadow to false."});
+    if (em.castShadow && em.space == RenderSpace::Screen && !em.is3D)
+        out.push_back({false, "/castShadow", "a screen-space emitter casts no shadow", "Use a world-space emitter."});
     if (em.pixelMode && !(em.pixelSize > 0.0f))
         out.push_back({false, "/pixelSize", "pixelSize must be positive in pixel mode",
                        "Use 1 for one world unit (one design pixel)."});

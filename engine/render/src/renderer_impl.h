@@ -1612,6 +1612,7 @@ struct Renderer::Impl {
     void shadow_bounds(DrawContext& ctx);
     // Shadows of what is not solid, without rays (M127.2). tint_mark, before the casters are batched: the parts of the translucent casters of a job that can
     // write the image (they go last in their shadow runs). tint_plan, once the prepass is planned: the views, the lights and the draws.
+    bool tint_wanted(const DrawContext& ctx) const;  // whether this job may write the image at all
     void tint_mark(DrawContext& ctx);
     void tint_plan(DrawContext& ctx);
     void tint_pages(DrawContext& ctx);  // called by tint_plan

@@ -44,6 +44,22 @@ the acceleration structures hold it), so skinned, morphed, geometry-cache and bu
 shadow. CameraView, render-target and eye jobs have no prepass of their own image here and stay solid. Fog reads the
 shadow maps, which no longer hold the coloured casters of a tinted light: it sees through them, as it does with rays.
 
+## Particles
+
+`gather_tint_particles` (in `shadow_bounds`, so particles widen what the cascades fit) turns every group of a
+`castShadow` emitter into a `TintCaster` with `quads`: one `Mat4` per kept particle (position, half size, colour, UV
+rectangle, rotation, the decimation step). `build_tint_draws` uploads them once, each view draws them in one instanced
+call of the `particle` program (`particle_vs` turns the quad toward the light), and alpha takes their depth like any
+caster's. They add nothing to the box the virtual pages are fitted to when there are solid casters.
+
+## Soft cut-outs
+
+No new pass or map: `shadow_fs` (`mesh_common.glsl`, the programs with `FA_ALPHA_CLIP`) compares the alpha with a
+threshold hashed on the object-space position (`fa_shadow_threshold`), and the filter the shadow already has does the
+averaging. The cell of the hash is one texel of the map being drawn, from the derivatives of that position, blended
+between two powers of two. `draw_shadow_run` turns it on with `fa_layers_c.w = 2`, so the sun's cascades, the local
+atlas and the virtual pages share it; `cutoutShadow` is part of the batch keys and of the page cache's signature.
+
 ## Cost
 
 Two passes and two transients only while a coloured caster is in a view that holds a map; the transient pool destroys

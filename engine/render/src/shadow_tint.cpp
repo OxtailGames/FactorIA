@@ -6,7 +6,10 @@
 #include <cstddef>
 #include <cstring>
 
+#include "fa/core/det_math.h"
 #include "fa/core/log.h"
+#include "fa/scene/particle_store.h"
+#include "frame.h"
 #include "fullscreen_gpu.h"
 #include "gpu/sokol_shaders.h"
 #include "mesh_batch.h"
@@ -120,15 +123,82 @@ std::uint64_t gather_tint_casters(const MeshItem& mi, bool linear, TextureAsset*
     return mask;
 }
 
+void gather_tint_particles(World& world, Frame& f, std::vector<TintCaster>& out) {
+    auto& all = world.particles();
+    TextureAsset* white = f.assets->white();
+    world.each<ParticleEmitter>([&](Entity e, ParticleEmitter& em) {
+        const ParticleEmitterState* st = all.find(e);
+        if (!st || st->sim.empty() || particle_screen_space(em) || !entity_active(world, f, e) ||
+            !f.mask.draws(world, e))
+            return;
+        const ParticleSim& sim = st->sim;
+        const Mat4 m = world.world_matrix(e);
+        const Color tint = inherited_tint(world, f, e, true);
+        for (int g = 0; g < sim.group_count(); ++g) {
+            const ParticleEmitter& c = sim.group_emitter(g, em);
+            const int live = sim.live(g);
+            if (!c.castShadow || c.blend == BlendMode::Additive || live <= 0) continue;
+            const ParticleStyle& style = sim.group_style(g);
+            const bool soft = c.texture.empty() && !c.pixelMode;
+            TextureAsset* tex = c.texture.empty() || c.pixelMode ? white : f.assets->texture(c.texture);
+            const bool flipbook = !soft && !c.pixelMode && flipbook_frame_count(c) > 1;
+            const float cw = float(tex->width) / float(std::max(1, c.flipbookColumns));
+            const float ch = float(tex->height) / float(std::max(1, c.flipbookRows));
+            const int step = (live + kTintParticleQuads - 1) / kTintParticleQuads;
+            TintCaster caster;
+            caster.quads.reserve(std::size_t((live + step - 1) / step));
+            caster.texture = tex->gpu_view();
+            caster.textureFix = tex == white ? 0 : tex->tex_fix(f.linear, true);
+            caster.terms.mode = soft ? 3.0f : 4.0f;
+            caster.model = Mat4::identity();
+            caster.bmin = Vec3{1e30f, 1e30f, 1e30f};
+            caster.bmax = caster.bmin * -1.0f;
+            int at = 0;
+            for (const Particle& p : sim.particles) {
+                if (p.group != g || at++ % step != 0) continue;
+                const float t = p.age / p.life;
+                const float half = 0.5f * lerp(c.startSize, c.endSize, t) * style.size.eval_or(t, 1.0f) * p.sizeScale;
+                Color colour = (style.color.empty() ? lerp(c.startColor, c.endColor, t) : style.color.eval(t)) * tint;
+                const float alpha = std::clamp(colour.a * style.alpha.eval_or(t, 1.0f), 0.0f, 1.0f);
+                if (!(half > 0.0f) || !(alpha > 0.0f)) continue;
+                colour = to_scene(colour, f.linear);
+                const Vec3 pos = em.worldSpace ? p.pos : m.transform_point(p.pos);
+                Vec2 a{-1.0f, 1.0f}, b{1.0f, -1.0f};  // the soft dot
+                if (!soft) {
+                    if (flipbook) {
+                        const FlipbookFrame fr = flipbook_frame(c, p.age, p.life, p.random);
+                        a = tex->uv(float(fr.column) * cw, float(fr.row) * ch);
+                        b = tex->uv(float(fr.column + 1) * cw, float(fr.row + 1) * ch);
+                    } else {
+                        a = tex->uv(0.0f, 0.0f);
+                        b = tex->uv(float(tex->width), float(tex->height));
+                    }
+                }
+                float sn = 0.0f, cs = 1.0f;
+                det::sin_cos(radians(p.rotation), sn, cs);
+                Mat4 q;
+                const float record[16] = {pos.x, pos.y, pos.z, half, colour.r, colour.g, colour.b,    alpha,
+                                          a.x,   a.y,   b.x,   b.y,  cs,       sn,       float(step), 0.0f};
+                std::memcpy(q.m, record, sizeof record);
+                caster.quads.push_back(q);
+                const Vec3 reach{half * 1.415f, half * 1.415f, half * 1.415f};
+                caster.bmin = min(caster.bmin, pos - reach);
+                caster.bmax = max(caster.bmax, pos + reach);
+            }
+            if (!caster.quads.empty()) out.push_back(std::move(caster));
+        }
+    });
+}
+
 // The draws of the plan's views: the casters each one sees, those of one mesh part and material as one instanced draw.
 static void build_tint_draws(ShadowTintPlan& plan, const std::vector<TintCaster>& casters, bool zeroToOne) {
     plan.draws.clear();
     plan.instanceData.clear();
     // Casters that differ only in where they stand (and in their tint) share a draw.
     auto same = [](const TintCaster& a, const TintCaster& b) {
-        return a.vertices.id == b.vertices.id && a.indices.id == b.indices.id && a.indexOffset == b.indexOffset &&
-               a.indexCount == b.indexCount && a.texture.id == b.texture.id && a.textureFix == b.textureFix &&
-               a.uvScale[0] == b.uvScale[0] && a.uvScale[1] == b.uvScale[1] &&
+        return a.quads.empty() && b.quads.empty() && a.vertices.id == b.vertices.id && a.indices.id == b.indices.id &&
+               a.indexOffset == b.indexOffset && a.indexCount == b.indexCount && a.texture.id == b.texture.id &&
+               a.textureFix == b.textureFix && a.uvScale[0] == b.uvScale[0] && a.uvScale[1] == b.uvScale[1] &&
                std::memcmp(&a.terms, &b.terms, sizeof a.terms) == 0;
     };
     std::vector<std::size_t> group(casters.size());  // the first caster each one is drawn with
@@ -139,6 +209,12 @@ static void build_tint_draws(ShadowTintPlan& plan, const std::vector<TintCaster>
                 group[i] = k;
                 break;
             }
+    }
+    // The particles' records are uploaded once, whatever the number of views that draw them.
+    std::vector<int> recordsAt(casters.size(), 0);
+    for (std::size_t i = 0; i < casters.size(); ++i) {
+        recordsAt[i] = int(plan.instanceData.size() * sizeof(Mat4));
+        plan.instanceData.insert(plan.instanceData.end(), casters[i].quads.begin(), casters[i].quads.end());
     }
     for (std::size_t v = 0; v < plan.views.size(); ++v) {
         std::vector<char> seen(casters.size(), 0);
@@ -151,7 +227,12 @@ static void build_tint_draws(ShadowTintPlan& plan, const std::vector<TintCaster>
             const TintCaster& c = casters[first];
             TintDraw d;
             d.instanceOffset = int(plan.instanceData.size() * sizeof(Mat4));
-            for (std::size_t i = first; i < casters.size(); ++i) {
+            if (!c.quads.empty() && seen[first]) {
+                d.particles = true;
+                d.instanceOffset = recordsAt[first];
+                d.instances = int(c.quads.size());
+            }
+            for (std::size_t i = first; c.quads.empty() && i < casters.size(); ++i) {
                 if (group[i] != first || !seen[i]) continue;
                 Mat4 m = casters[i].model;
                 set_instance_extra(m, -1, -1, casters[i].tint);
@@ -264,6 +345,13 @@ void plan_tint_views(ShadowTintPlan& plan, const TintViewsIn& in, const std::vec
             used.push_back(plan.views[v]);
         }
     for (TintDraw& d : plan.draws) d.tintView = place[std::size_t(d.tintView)];
+    // A map that only particles are in needs no more texels than a soft cloud has detail.
+    std::vector<char> solid(used.size(), 0);
+    for (const TintDraw& d : plan.draws)
+        if (!d.particles) solid[std::size_t(d.tintView)] = 1;
+    for (std::size_t v = 0; v < used.size(); ++v)
+        if (!solid[v])
+            used[v].size = std::min(used[v].size, used[v].light[3] > 0.5f ? kTintParticleTile / 2 : kTintParticleTile);
     plan.height = place_tint_tiles(used);
     plan.width = kTintMapWidth;
     plan.views = std::move(used);
@@ -334,6 +422,8 @@ bool ShadowTint::ready(gpu::Device& device) {
     }
     casterShader_ =
         make_shader(device, gpu::generated_shader_desc(device, shadow_tint_caster_shader_desc), "shadow_tint_caster");
+    particleShader_ = make_shader(device, gpu::generated_shader_desc(device, shadow_tint_particle_shader_desc),
+                                  "shadow_tint_particle");
     screenShader_ =
         make_shader(device, gpu::generated_shader_desc(device, shadow_tint_screen_shader_desc), "shadow_tint_screen");
     if (casterShader_.id && screenShader_.id && device.state(casterShader_) == gpu::ResourceState::Valid &&
@@ -369,11 +459,20 @@ bool ShadowTint::ready(gpu::Device& device) {
         d.sampleCount = 1;
         d.label = "shadow-tint-caster";
         caster_ = device.make_pipeline(d);
+        d.shader = particleShader_;
+        d.layout = {};
+        d.layout.buffers[0].stride = kMeshInstanceBytes;
+        d.layout.buffers[0].stepFunc = gpu::VertexStep::PerInstance;
+        for (int i = 0; i < 4; ++i) attr(ATTR_shadow_tint_particle_inst_m0 + i, gpu::VertexFormat::Float4, i * 16, 0);
+        d.indexType = gpu::IndexType::None;
+        d.label = "shadow-tint-particle";
+        if (particleShader_.id && device.state(particleShader_) == gpu::ResourceState::Valid)
+            particle_ = device.make_pipeline(d);
         screen_ = make_triangle_pipeline(device, screenShader_, screen_format(), "shadow-tint-screen",
                                          ATTR_shadow_tint_screen_pos);
     }
-    if (caster_.id && screen_.id && device.state(caster_) == gpu::ResourceState::Valid &&
-        device.state(screen_) == gpu::ResourceState::Valid) {
+    if (caster_.id && particle_.id && device.state(particle_) == gpu::ResourceState::Valid && screen_.id &&
+        device.state(caster_) == gpu::ResourceState::Valid && device.state(screen_) == gpu::ResourceState::Valid) {
         state_ = 1;
         return true;
     }
@@ -388,27 +487,34 @@ void ShadowTint::release() {
     if (!device_) return;
     gpu::Device& device = *device_;
     if (caster_.id) device.destroy_pipeline(caster_);
+    if (particle_.id) device.destroy_pipeline(particle_);
     if (screen_.id) device.destroy_pipeline(screen_);
     if (casterShader_.id) device.destroy_shader(casterShader_);
+    if (particleShader_.id) device.destroy_shader(particleShader_);
     if (screenShader_.id) device.destroy_shader(screenShader_);
-    caster_ = screen_ = {};
-    casterShader_ = screenShader_ = {};
+    caster_ = particle_ = screen_ = {};
+    casterShader_ = particleShader_ = screenShader_ = {};
     state_ = 0;
     device_ = nullptr;
 }
 
 void ShadowTint::draw_maps(gpu::CommandList& list, const ShadowTintPlan& plan, gpu::Sampler sampler, int& drawCalls) {
-    list.set_pipeline(caster_);
     for (const TintDraw& d : plan.draws) {
+        list.set_pipeline(d.particles ? particle_ : caster_);
         const TintView& v = plan.views[std::size_t(d.tintView)];
         list.set_viewport(v.x, v.y, v.size, v.size, true);
         list.set_scissor(v.x, v.y, v.size, v.size, true);
         gpu::Bindings b;
-        b.vertexBuffers[0] = d.vertices;
-        b.vertexBuffers[1] = plan.instances;
-        b.vertexBufferOffsets[1] = d.instanceOffset;
-        b.indexBuffer = d.indices;
-        b.indexBufferOffset = d.indexOffset;
+        if (d.particles) {
+            b.vertexBuffers[0] = plan.instances;
+            b.vertexBufferOffsets[0] = d.instanceOffset;
+        } else {
+            b.vertexBuffers[0] = d.vertices;
+            b.vertexBuffers[1] = plan.instances;
+            b.vertexBufferOffsets[1] = d.instanceOffset;
+            b.indexBuffer = d.indices;
+            b.indexBufferOffset = d.indexOffset;
+        }
         b.views[VIEW_shadow_tint_base_tex] = d.texture;
         b.samplers[SMP_shadow_tint_base_smp] = sampler;
         list.set_bindings(b);
@@ -420,6 +526,7 @@ void ShadowTint::draw_maps(gpu::CommandList& list, const ShadowTintPlan& plan, g
         vu.centre[0] = d.centre.x;
         vu.centre[1] = d.centre.y;
         vu.centre[2] = d.centre.z;
+        if (d.particles) std::memcpy(vu.centre, v.light, sizeof vu.centre);
         list.set_uniforms(UB_shadow_tint_caster_vs_params, gpu::Range{&vu, sizeof vu});
         shadow_tint_caster_fs_params_t fu{};
         std::memcpy(fu.factor, d.terms.factor, sizeof fu.factor);
@@ -428,7 +535,7 @@ void ShadowTint::draw_maps(gpu::CommandList& list, const ShadowTintPlan& plan, g
         fu.mode[0] = d.terms.mode;
         fu.mode[1] = float(d.textureFix);
         list.set_uniforms(UB_shadow_tint_caster_fs_params, gpu::Range{&fu, sizeof fu});
-        list.draw(0, d.indexCount, d.instances);
+        list.draw(0, d.particles ? 6 : d.indexCount, d.instances);
         ++drawCalls;
     }
 }

@@ -249,7 +249,7 @@ void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span
                    float fogPixel, bool pcss, float blend, std::uint64_t frame);
 // The casters of the job: dirties the pages under what changed and picks the rectangles this frame draws.
 void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended, bool wind,
-                 std::uint64_t frame);
+                 bool alphaToCoverage, std::uint64_t frame);
 // Whether a caster is drawn into one of the job's rectangles.
 bool vsm_caster_drawn(const VsmJob& job, const MeshItem& item);
 // The instanced draws of the rectangles and the copies that follow them.

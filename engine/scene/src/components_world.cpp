@@ -933,7 +933,11 @@ static void register_terrain_components(TypeRegistry& r) {
                "Default 100.")
         .range(0, 100000)
         .field("castShadows", &Foliage::castShadows,
-               "Whether the instances cast shadows. false (default): grass seldom needs them and they cost a lot.");
+               "Whether the instances cast shadows. false (default): grass seldom needs them and they cost a lot.")
+        .enum_field("cutoutShadow", &Foliage::cutoutShadow, {"hard", "soft", "auto"},
+                    "The shadow-map shadow of the instances' cut-out parts, as MeshRenderer.cutoutShadow: hard "
+                    "(default), soft, or auto (soft where alpha to coverage smooths the picture's edges). It needs "
+                    "castShadows.");
 
     r.add<ScatterRule>(
          "ScatterRule",

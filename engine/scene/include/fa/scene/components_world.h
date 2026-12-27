@@ -122,6 +122,9 @@ struct Terrain3D {
     std::int32_t lightChannels = 1;  // M127.3: MeshRenderer.lightChannels for the ground
 };
 
+// MeshRenderer.cutoutShadow and Foliage.cutoutShadow (M127.2): the shadow-map shadow of a cut-out (alpha-tested) mesh.
+enum class CutoutShadow : std::int32_t { Hard, Soft, Auto };
+
 // GPU-instanced vegetation or rocks: many copies of a few meshes read from a data file. M75.6.
 struct Foliage {
     Json meshes = Json::array(
@@ -145,6 +148,7 @@ struct Foliage {
     float fadeStart = 80.0f;  // metres where instances start to fade out
     float fadeEnd = 100.0f;   // metres beyond which instances are not drawn; above fadeStart
     bool castShadows = false;
+    CutoutShadow cutoutShadow = CutoutShadow::Hard;  // as MeshRenderer.cutoutShadow, for every instance
 };
 
 // The rule that foliage.scatter fills a Foliage's instances file from: where, how dense and which meshes. M75.6.
