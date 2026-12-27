@@ -15,7 +15,7 @@ Source box(std::uint64_t id, Vec3 at, Vec3 size, Vec3 albedo = Vec3{0.5f, 0.5f, 
     Source s;
     s.id = id;
     s.shape = 1;
-    s.model = Mat4::translation(at) * Mat4::scale(size);
+    s.model = Mat4::translate(at) * Mat4::scale(size);
     s.bmin = Vec3{-0.5f, -0.5f, -0.5f};
     s.bmax = Vec3{0.5f, 0.5f, 0.5f};
     s.albedo = albedo;
@@ -108,7 +108,7 @@ TEST_CASE("soft world: a camera that travels and a floating origin keep the worl
     REQUIRE(settle(world, scene) > 0);
     CHECK(world.counts().pages == here);
     // The origin moves 1024 m: the same scene in new local coordinates rewrites nothing.
-    for (Source& s : scene) s.model = Mat4::translation(Vec3{-1024, 0, 0}) * s.model;
+    for (Source& s : scene) s.model = Mat4::translate(Vec3{-1024, 0, 0}) * s.model;
     world.begin(DVec3{1024, 0, 0}, Vec3{-1024, 0, 0});
     for (const Source& s : scene) world.add(s);
     world.compose();
