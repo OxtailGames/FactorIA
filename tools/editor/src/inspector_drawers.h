@@ -93,8 +93,8 @@ struct InspectorSelection {
 
 // A block of the panel that is not a component: a tool that works on the selection adds one.
 struct InspectorSection {
-    std::string id;  // unique: add_section() of the same id replaces it
-    int order = 0;   // below 0: above the components; else under them
+    std::string id;                                          // unique: add_section() of the same id replaces it
+    int order = 0;                                           // below 0: above the components; else under them
     std::function<bool(const InspectorSelection&)> applies;  // null: always
     std::function<void(toolui::Ui&, InspectorHost&, const InspectorSelection&)> draw;
 };

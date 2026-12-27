@@ -173,7 +173,8 @@ struct Pass {
         std::string tip = row.tip;
         if (!row.readOnly.empty()) tip += "\n" + row.readOnly;
         if (row.overridden)
-            tip += "\nOverridden: the prefab has " + row.prefabValue + ". Right-click to revert it or apply it to the prefab.";
+            tip += "\nOverridden: the prefab has " + row.prefabValue +
+                   ". Right-click to revert it or apply it to the prefab.";
         const std::string rowId = ui.child_id(info.name);
         host.named("insp:label:" + row.path, rowId + "/name", true);
         toolui::FormRowProps props;
@@ -182,17 +183,8 @@ struct Pass {
         props.menu = row.overridden;
         props.tooltip = literal_text(tip);
         const auto control = [&] {
-            InspectorField f{ui,
-                             host,
-                             row.path,
-                             *block.type,
-                             info,
-                             value,
-                             row.mix,
-                             row.readOnly.empty(),
-                             row.readOnly,
-                             tip,
-                             row.readAt};
+            InspectorField f{ui,           host, row.path,  *block.type, info, value, row.mix, row.readOnly.empty(),
+                             row.readOnly, tip,  row.readAt};
             f.sibling = [&](std::string_view name) -> const Json* {
                 for (InspectorRow& other : block.rows)
                     if (other.field->name == name) return &model.read(world, block, other).value;
@@ -286,17 +278,16 @@ struct Pass {
             menu.tooltip = "editor.inspector.componentMenu"_k;
             menu.items.push_back(item("reset", "editor.inspector.reset"_k));
             menu.items.push_back(item("copy", "editor.inspector.copy"_k));
-            menu.items.push_back(item("paste", "editor.inspector.paste"_k, host.can_paste(type),
-                                      "editor.inspector.pasteNothing"_k));
+            menu.items.push_back(
+                item("paste", "editor.inspector.paste"_k, host.can_paste(type), "editor.inspector.pasteNothing"_k));
             menu.items.push_back(
                 item("remove", "editor.inspector.remove"_k, block.removable, "editor.inspector.cannotRemove"_k));
             if (context.instance && (block.added || block.overrides > 0)) {
                 menu.items.push_back(item("revert", block.added ? "editor.inspector.revertAdded"_k
                                                                 : "editor.inspector.revertComponent"_k));
-                menu.items.push_back(item("apply",
-                                          block.added ? "editor.inspector.applyAdded"_k
-                                                      : "editor.inspector.applyComponent"_k,
-                                          !context.playing, "editor.inspector.applyWhilePlaying"_k));
+                menu.items.push_back(
+                    item("apply", block.added ? "editor.inspector.applyAdded"_k : "editor.inspector.applyComponent"_k,
+                         !context.playing, "editor.inspector.applyWhilePlaying"_k));
             }
             std::vector<toolui::menus::Item> items = menu.items;
             const auto chosen = toolui::menu_button(ui, "menu", menu);
@@ -344,7 +335,8 @@ struct Pass {
             toolui::LabelProps p;
             p.text = literal_text(std::format("{}  ({} of {})", type->name, count, model.ids().size()));
             p.dim = true;
-            p.tooltip = literal_text(type->doc + "\nOnly some of the selected entities have it: select one to edit it.");
+            p.tooltip =
+                literal_text(type->doc + "\nOnly some of the selected entities have it: select one to edit it.");
             toolui::label(ui, type->name, p);
         }
         ui.close();
@@ -387,8 +379,7 @@ struct Pass {
         p.reset = view.searchReset;
         if (host.wants_names()) {  // the rows of the results, as the search box names them
             const std::string rows = ui.child_id("add.results") + "/rows/o:";
-            for (const toolui::SearchEntry& e : view.addable)
-                host.named("insp:add:" + e.key, rows + e.key, true);
+            for (const toolui::SearchEntry& e : view.addable) host.named("insp:add:" + e.key, rows + e.key, true);
         }
         const auto r = toolui::search_box(ui, "add", p);
         if (!r.chosen.empty()) {

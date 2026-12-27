@@ -35,9 +35,9 @@ public:
 
 // What the panel remembers from build to build.
 struct InspectorViewState {
-    std::string filter;                        // the search of fields
+    std::string filter;                         // the search of fields
     std::set<std::string, std::less<>> closed;  // components whose section is folded
-    std::vector<std::string> recent;           // components added, the newest first
+    std::vector<std::string> recent;            // components added, the newest first
     // The field being edited and what the user has in it: what the world says (a running game) does not reach it.
     std::string editPath;
     Json editValue;

@@ -2142,8 +2142,9 @@ void Editor::at_section_M4(AtScript& at) {
         });
         snap("editor_multi_inspector.png");
         click("insp:Transform.position.0");
-        step(3,
-             [this] { at_check(shell_->ui().text_input().wanted, "a number of a field that differs opens for typing"); });
+        step(3, [this] {
+            at_check(shell_->ui().text_input().wanted, "a number of a field that differs opens for typing");
+        });
         step(3, [this] {
             for (char c : std::string("100")) inject_char(unsigned(static_cast<unsigned char>(c)));
         });

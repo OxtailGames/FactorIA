@@ -218,7 +218,7 @@ struct FilesPanel : toolui::ThumbnailSource {
     int side = 128;          // pixels of a tile's picture at the window's scale
     float treeWidth = 0.0f;  // what the splitter starts at, from the panel's first width
     std::uint64_t focusSeen = 0;
-    std::string hitsFor;  // what hits.changes was bumped for
+    std::string hitsFor;                    // what hits.changes was bumped for
     std::vector<toolui::DropOption> types;  // the type filter's choices
     std::uint64_t typesRevision = 0;        // file_kinds_revision() of `types`, plus one
     // Sheet preview.

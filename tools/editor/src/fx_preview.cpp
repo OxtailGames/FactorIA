@@ -39,7 +39,6 @@ void fx_motion_targets(const World& w, Entity root, bool (&has)[2]) {
     }
 }
 
-
 int fx_motion_transition_of(const std::string& field) {
     for (int i = 0; i < kUiMotionTransitions; ++i)
         if (field == kTransitionNames[i]) return i;

@@ -145,10 +145,9 @@ struct InspectorPanel final : InspectorViewHost {
             if (!selection.primary().empty()) ids.push_back(selection.primary());
             for (const std::string& id : selection.ids())
                 if (id != selection.primary()) ids.push_back(id);
-            const std::string shown = ids.empty() ? std::string()
-                                      : ids.size() == 1
-                                          ? ids.front()
-                                          : "multi:" + ids.front() + ":" + std::to_string(ids.size());
+            const std::string shown = ids.empty()       ? std::string()
+                                      : ids.size() == 1 ? ids.front()
+                                                        : "multi:" + ids.front() + ":" + std::to_string(ids.size());
             if (shown != ed.inspEntity_) {  // text being edited and messages of the last one do not carry over
                 ed.inspEntity_ = shown;
                 ed.inspErrors_.clear();
@@ -238,10 +237,12 @@ struct InspectorPanel final : InspectorViewHost {
         if (type == "mesh" && MeshStore::is_id(path)) {
             const auto* mesh = std::as_const(ed.world()).meshes().find(path);
             if (!mesh)
-                return "This procedural mesh no longer exists (destroyed, or its scene was unloaded): a placeholder box "
+                return "This procedural mesh no longer exists (destroyed, or its scene was unloaded): a placeholder "
+                       "box "
                        "is drawn.";
-            return std::format("Procedural mesh: {} vertices, {} triangles, {} submeshes (mesh.save writes it as a .glb)",
-                               mesh->data.vertex_count(), mesh->data.triangle_count(), mesh->data.submeshes.size());
+            return std::format(
+                "Procedural mesh: {} vertices, {} triangles, {} submeshes (mesh.save writes it as a .glb)",
+                mesh->data.vertex_count(), mesh->data.triangle_count(), mesh->data.submeshes.size());
         }
         if (type != "material") return {};
         if (ed.assetReportAt_ + 0.5 < ed.time_ || ed.assetReport_.is_null()) {
@@ -346,8 +347,8 @@ struct InspectorPanel final : InspectorViewHost {
         if (done == model.ids().size())
             ed.inspErrors_.erase(path);
         else  // the entities before the refused one were written (one undo step covers them)
-            ed.inspErrors_[path] = several ? std::format("{} Changed {} of {} entities.", err, done, model.ids().size())
-                                           : err;
+            ed.inspErrors_[path] =
+                several ? std::format("{} Changed {} of {} entities.", err, done, model.ids().size()) : err;
         ed.lastEditTime_ = ed.time_;
         redraw();
     }
@@ -368,8 +369,8 @@ struct InspectorPanel final : InspectorViewHost {
                                  Json::object({{"id", id}, {"component", type}, {"fields", Json::object()}}), &err)
                      .ok) {
                 ed.notify(single() ? "Could not add " + type + ": " + err
-                                   : std::format("Could not add {} to {}: {} Added to {} of {} entities.", type, id, err,
-                                                 done, lacking.size()),
+                                   : std::format("Could not add {} to {}: {} Added to {} of {} entities.", type, id,
+                                                 err, done, lacking.size()),
                           2);
                 break;
             }
@@ -506,8 +507,8 @@ struct InspectorPanel final : InspectorViewHost {
                          ? toolui::Text("editor.inspector.previewNoTime"_k)
                          : toolui::Text("editor.inspector.previewNoPreset"_k);
         }
-        const toolui::Text label = playing ? toolui::Text("editor.inspector.stopPreview"_k)
-                                   : !all  ? toolui::Text("editor.inspector.preview"_k)
+        const toolui::Text label = playing           ? toolui::Text("editor.inspector.stopPreview"_k)
+                                   : !all            ? toolui::Text("editor.inspector.preview"_k)
                                    : transition == 0 ? toolui::Text("editor.inspector.previewAllAppear"_k)
                                                      : toolui::Text("editor.inspector.previewAllLeave"_k);
         const toolui::Text tip = playing ? toolui::Text("editor.inspector.previewStopTip"_k)
@@ -701,8 +702,7 @@ struct InspectorPanel final : InspectorViewHost {
         for (const std::string& id : model.ids()) {
             const Entity e = w.find_by_id(id);
             if (!e || !w.get(e, type)) break;
-            const Json args =
-                physical_preset_args(id, type.name, preset, component_to_json(w, e, type, true, false));
+            const Json args = physical_preset_args(id, type.name, preset, component_to_json(w, e, type, true, false));
             if (args.is_null() || !ed.edit_command(key, "scene.set_component", args, &err).ok) break;
             ++done;
         }

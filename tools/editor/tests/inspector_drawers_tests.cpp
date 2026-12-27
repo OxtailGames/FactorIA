@@ -70,8 +70,8 @@ struct Draw {
     void build() {
         ui.begin({360, 800, 1.0f}, theme);
         ui.column("f");
-        InspectorField f{ui, host, type->name + "." + field->name, *type, *field, value, mix, true, "", "the doc",
-                         readAt};
+        InspectorField f{ui,        host,  type->name + "." + field->name, *type, *field, value, mix, true, "",
+                         "the doc", readAt};
         f.sibling = [this](std::string_view n) -> const Json* {
             const auto it = siblings.find(std::string(n));
             return it == siblings.end() ? nullptr : &it->second;

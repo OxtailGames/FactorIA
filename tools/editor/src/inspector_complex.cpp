@@ -23,8 +23,8 @@ namespace {
 using toolui::operator""_k;
 using toolui::literal_text;
 
-constexpr std::size_t kPlainRows = 24;    // a list or map up to so long is rows of the panel, a longer one scrolls
-constexpr std::size_t kShownRows = 8;     // rows the box of a long one shows
+constexpr std::size_t kPlainRows = 24;  // a list or map up to so long is rows of the panel, a longer one scrolls
+constexpr std::size_t kShownRows = 8;   // rows the box of a long one shows
 constexpr std::string_view kDash = "\xE2\x80\x94";
 
 toolui::Layout grow() {
@@ -59,8 +59,8 @@ bool short_number_list(const Json& v) {
            std::all_of(v.begin(), v.end(), [](const Json& n) { return n.is_number(); });
 }
 
-Edit draw_element(toolui::Ui& ui, std::string_view key, const std::string& name, const Json& v, bool whole, bool enabled,
-                  const std::string& reason) {
+Edit draw_element(toolui::Ui& ui, std::string_view key, const std::string& name, const Json& v, bool whole,
+                  bool enabled, const std::string& reason) {
     Edit out;
     if (v.is_boolean()) {
         toolui::CheckboxProps p;
@@ -253,9 +253,7 @@ public:
     bool live = false;  // a gesture is under way: what the world says waits
 
     std::size_t curve_count() const override { return 1; }
-    toolui::CurveInfo curve(std::size_t) const override {
-        return {.key = "v", .name = "value", .modes = 0};
-    }
+    toolui::CurveInfo curve(std::size_t) const override { return {.key = "v", .name = "value", .modes = 0}; }
     std::uint64_t revision() const override { return changes; }
     std::uint64_t curve_revision(std::size_t) const override { return changes; }
     std::size_t key_count(std::size_t) const override { return keys.size(); }
@@ -435,8 +433,7 @@ InspectorChange draw_array_field(InspectorField& f) {
     return out;
 }
 
-InspectorChange draw_map_field(InspectorField& f,
-                               const std::function<const InspectorDrawer*(const std::string&)>& of) {
+InspectorChange draw_map_field(InspectorField& f, const std::function<const InspectorDrawer*(const std::string&)>& of) {
     InspectorChange out;
     if (f.mix.mixed) return draw_json_field(f);
     f.ui.column("map", grow());
@@ -463,8 +460,8 @@ InspectorChange draw_map_field(InspectorField& f,
             info.name = k;
             info.kind = FieldKind::Json;
             const FieldMix mix;
-            InspectorField sub{f.ui,  f.host, f.path + "." + k, f.type,   info,     v,
-                               mix,   f.enabled, f.reason,      f.tip,    f.readAt, f.sibling};
+            InspectorField sub{f.ui, f.host,    f.path + "." + k, f.type, info,     v,
+                               mix,  f.enabled, f.reason,         f.tip,  f.readAt, f.sibling};
             InspectorChange inner = draw_inspector_field(custom, sub);
             e = {std::move(inner.value), inner.done};
         } else {
@@ -489,9 +486,9 @@ InspectorChange draw_map_field(InspectorField& f,
     toolui::ButtonProps add;
     add.name = "editor.inspector.addElement"_k;
     add.enabled = f.enabled && !c.newKey.empty() && !taken;
-    add.reason = !f.enabled      ? literal_text(f.reason)
-                 : taken         ? toolui::Text("editor.inspector.keyTaken"_k)
-                                 : toolui::Text("editor.inspector.keyEmpty"_k);
+    add.reason = !f.enabled ? literal_text(f.reason)
+                 : taken    ? toolui::Text("editor.inspector.keyTaken"_k)
+                            : toolui::Text("editor.inspector.keyEmpty"_k);
     const bool added = (toolui::button(f.ui, "add", add).clicked || typed.submitted) && add.enabled;
     f.ui.close();
     f.ui.close();
@@ -626,8 +623,7 @@ InspectorChange draw_material_params_field(InspectorField& f) {
         const std::string key = "p." + s.name;
         const std::string rowId = f.ui.child_id(key);
         f.host.named("insp:" + material_param_key(f.type.name, "matparam", s.name), rowId + "/control/v", f.enabled);
-        f.host.named("insp:" + material_param_key(f.type.name, "matreset", s.name), rowId + "/reset",
-                     f.enabled && set);
+        f.host.named("insp:" + material_param_key(f.type.name, "matreset", s.name), rowId + "/reset", f.enabled && set);
         toolui::FormRowProps row;
         row.name = literal_text(s.name);
         row.changed = set;

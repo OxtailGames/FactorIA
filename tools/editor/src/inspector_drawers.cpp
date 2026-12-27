@@ -53,7 +53,7 @@ InspectorChange draw_bool(InspectorField& f) {
     toolui::CheckboxProps p;
     p.name = literal_text(f.field.name);
     p.hideName = true;
-    p.value = f.mix.mixed ? toolui::CheckState::Mixed
+    p.value = f.mix.mixed                                   ? toolui::CheckState::Mixed
               : f.value.is_boolean() && f.value.get<bool>() ? toolui::CheckState::On
                                                             : toolui::CheckState::Off;
     p.tooltip = literal_text(f.tip);
@@ -114,8 +114,8 @@ InspectorChange draw_vector(InspectorField& f) {
         p.max = f.field.maxValue;
     }
     p.limitsTyped = false;  // as draw_number
-    p.step = drag_speed_for(f.field, std::max({std::fabs(p.values[0]), std::fabs(p.values[1]),
-                                               n > 2 ? std::fabs(p.values[2]) : 0.0}));
+    p.step = drag_speed_for(
+        f.field, std::max({std::fabs(p.values[0]), std::fabs(p.values[1]), n > 2 ? std::fabs(p.values[2]) : 0.0}));
     p.tooltip = literal_text(f.tip);
     p.enabled = f.enabled;
     p.reason = literal_text(f.reason);
@@ -286,9 +286,10 @@ InspectorChange draw_asset(InspectorField& f) {
     const std::vector<std::string>& files = f.host.assets(type);
     std::vector<toolui::DropOption> options;
     options.reserve(files.size() + 1);
-    options.push_back({.key = std::string(kNone),
-                       .name = literal_text(type == "palette" ? std::format("(empty: default palette {})", kEmptyPaletteIs)
-                                                              : std::string(kNone))});
+    options.push_back(
+        {.key = std::string(kNone),
+         .name = literal_text(type == "palette" ? std::format("(empty: default palette {})", kEmptyPaletteIs)
+                                                : std::string(kNone))});
     for (const std::string& file : files) options.push_back({.key = file, .name = literal_text(file)});
     const std::string pickId = f.ui.child_id("pick");
     name_widget(f, pickId, ":pick");
@@ -485,9 +486,9 @@ InspectorChange draw_inspector_field(const InspectorDrawer* drawer, InspectorFie
     while (field.ui.depth() > depth) field.ui.close();
     while (field.ui.scope_depth() > scopes) field.ui.pop_scope();
     field.ui.column("plain", grow());
-    field.ui.text("why", literal_text(std::format("The drawer of {} failed: {}. The plain value is shown.", field.path,
-                                                  failure)),
-                  toolui::TextLook{.font = toolui::FontStep::Small, .wrap = true});
+    field.ui.text(
+        "why", literal_text(std::format("The drawer of {} failed: {}. The plain value is shown.", field.path, failure)),
+        toolui::TextLook{.font = toolui::FontStep::Small, .wrap = true});
     InspectorChange out = draw_json_field(field);
     field.ui.close();
     return out;

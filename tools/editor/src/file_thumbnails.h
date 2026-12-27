@@ -65,9 +65,9 @@ private:
         bool shown = false;
         bool waiting = false;  // queued, being read, or read and not yet uploaded
         bool failed = false;
-        bool listed = false;           // in listed_
-        std::uint64_t askedIn = 0;     // the build that last asked for it
-        std::uint64_t countedIn = 0;   // the end_build() that last kept it
+        bool listed = false;          // in listed_
+        std::uint64_t askedIn = 0;    // the build that last asked for it
+        std::uint64_t countedIn = 0;  // the end_build() that last kept it
     };
     struct Ask {
         std::string path;

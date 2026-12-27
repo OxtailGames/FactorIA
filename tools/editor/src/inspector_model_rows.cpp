@@ -124,7 +124,8 @@ void InspectorModel::clear() {
 }
 
 bool InspectorModel::sync(const World& world, std::span<const std::string> ids, std::uint64_t generation) {
-    const bool sameAsked = generation == generation_ && std::equal(ids.begin(), ids.end(), asked_.begin(), asked_.end());
+    const bool sameAsked =
+        generation == generation_ && std::equal(ids.begin(), ids.end(), asked_.begin(), asked_.end());
     const std::uint64_t revision = world.revision(), list = world.list_revision();
     if (sameAsked && revision == revision_ && list == list_) return false;
     revision_ = revision;
