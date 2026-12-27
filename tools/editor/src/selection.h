@@ -5,8 +5,10 @@
 // so the unit tests need no window and no engine.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace fa::editor {
@@ -18,6 +20,9 @@ public:
     // Replaces the whole selection by `ids` in that order (empty and repeated ids are skipped) and makes `primary` the
     // primary; a `primary` that is not in the list (or empty) leaves the last id as the primary.
     void set(const std::vector<std::string>& ids, const std::string& primary);
+    // As set(), for ids already known to be different and not empty, which are moved in: nothing is looked up, so taking a
+    // hundred thousand costs a move.
+    void take(std::vector<std::string> ids, const std::string& primary);
     // Adds an id at the end and makes it the primary (an id already in the set only becomes the primary).
     void add(const std::string& id);
     // Adds the id when it is not selected, removes it when it is (Ctrl-click). Removing the primary promotes the last
@@ -42,12 +47,16 @@ public:
     const std::string& primary() const { return primary_; }
     // The selected ids in the order they were selected (the primary is the last one unless a toggle changed it).
     const std::vector<std::string>& ids() const { return ids_; }
+    std::uint64_t revision() const { return revision_; }  // moves when the ids or the primary may have changed
 
 private:
     int index_of(const std::string& id) const;
     void erase_at(size_t i);
     std::vector<std::string> ids_;
     std::string primary_;
+    std::uint64_t revision_ = 0;
+    mutable std::unordered_set<std::string> index_;  // of ids_, for a long selection: made when first asked
+    mutable bool indexed_ = false;
 };
 
 // ---------------------------------------------------------------------------------------------- what a click does

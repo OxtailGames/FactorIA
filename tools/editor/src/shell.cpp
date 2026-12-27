@@ -268,12 +268,19 @@ void Shell::declare_dock() {
         if (i >= kShellPanels) return;
         if (i == 0 && viewHeader_) viewHeader_();
         toolui::NodeDesc area;
-        area.kind = "panelArea";
         area.name = toolui::Text(shell_panels()[i].key);
         area.layout.grow = 1.0f;
-        area.input.foreign = true;
-        area.input.focus = true;
-        ui_.open("area", area);
+        if (toolkitBodies_[i]) {
+            area.kind = "panelBody";
+            area.layout.minWidth = area.layout.minHeight = 0.0f;
+            ui_.open("area", area);
+            toolkitBodies_[i]();
+        } else {
+            area.kind = "panelArea";
+            area.input.foreign = true;
+            area.input.focus = true;
+            ui_.open("area", area);
+        }
         ui_.close();
     };
     const toolui::DockResult r = toolui::dock(ui_, "dock", layout(), panels_, props);
@@ -281,11 +288,28 @@ void Shell::declare_dock() {
         dockFocus_ = r.focusedPanel;
         // A tab picked in the dock takes the keyboard to its panel, as a click on an ImGui tab did.
         const std::size_t i = shell_panel_index(dockFocus_);
-        if (i < kShellPanels && ImGui::GetCurrentContext() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+        if (i < kShellPanels && toolkitBodies_[i]) {
+            keysFor_ = i;
+            ui_.invalidate();
+            if (ImGui::GetCurrentContext() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup))
+                ImGui::SetWindowFocus(nullptr);
+        } else if (i < kShellPanels && ImGui::GetCurrentContext() &&
+                   !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
             const ImGuiWindow* nav = ImGui::GetCurrentContext()->NavWindow;
             if (!nav || shell_window_index(nav->RootWindow->Name) != i) ImGui::SetWindowFocus(shell_panels()[i].window);
         }
     }
+}
+
+void Shell::set_panel_body(std::string_view id, std::function<void()> body) {
+    const std::size_t i = shell_panel_index(id);
+    if (i < kShellPanels) toolkitBodies_[i] = std::move(body);
+}
+
+bool Shell::take_keys(std::string_view id) {
+    if (keysFor_ >= kShellPanels || keysFor_ != shell_panel_index(id)) return false;
+    keysFor_ = kShellPanels;
+    return true;
 }
 
 void Shell::declare_stage() {

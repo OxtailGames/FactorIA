@@ -400,8 +400,6 @@ public:
     // What a delete, a duplicate, a reparent or a gizmo drag of the selection acts on: the selected entities that exist and have
     // no selected ancestor, in the order the Hierarchy shows them (the tree order of the scene). Prunes the set first.
     std::vector<std::string> selection_roots();
-    // A click on a Hierarchy row (hierarchy_panel.cpp) with the modifier keys of the moment.
-    void hier_click(const std::string& id);
     // Records an undo snapshot (coalesced per key) and marks the scene dirty. Call BEFORE mutating.
     // Returns true when it pushed a new snapshot entry (false: coalesced into the last one, or not in edit mode).
     bool begin_edit(const std::string& key);
@@ -1616,15 +1614,18 @@ public:
     // field edit into a key of the Animation panel's record mode: the Console and the AI edit the scene itself.
     CommandResult edit_command(const std::string& key, const std::string& name, const Json& args,
                                std::string* error = nullptr, bool snapshot = false, bool record = true);
-    void draw_hierarchy_panel();
+    void declare_hierarchy_panel();   // the toolkit's Hierarchy, in its room in the dock
+    void declare_hierarchy_dialog();  // "Attach to bone...": declared over the whole window, after the dock
+    void track_hierarchy();           // the autotest's and the agents' handles on it, once the frame is built
+    bool hierarchy_shows(const std::string& id) const;  // it has a row for this entity, on screen or not
     void draw_inspector_panel();
-    void draw_hierarchy_node(Entity e, const std::string& filter);
     void hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components = Json::object());
-    void hierarchy_interaction_menu(const std::string& parentId);  // "Create interaction": the kit of XR_INTERACTION.md
-    void hierarchy_world_panel_item(const std::string& parentId);
-    void create_world_panel(const std::string& parentId);  // what the item above does
-    void hierarchy_soft_body_menu(
-        const std::string& parentId);      // "Create soft body": jelly, slime, balloon and tyre with no asset
+    void create_world_panel(const std::string& parentId);  // "Create world panel" (docs/UI_WORLD.md)
+    // The items of a Hierarchy context menu that make a ready thing under `parentId` ("": at the top level): "Create soft
+    // body" (jelly, slime, balloon and tyre with no asset), "Create interaction" (the kit of XR_INTERACTION.md) and
+    // "Create world panel".
+    void hierarchy_create_items(const std::string& parentId, std::vector<toolui::menus::Item>& out);
+    std::vector<toolui::menus::Item> entity_menu_items(const std::string& id);  // the menu of a row
     void hierarchy_duplicate_selection();  // one copy of every selected entity (and its children), one undo step
     // Copy, Cut and Paste of entities (entity_clipboard.cpp). Copy puts the selected entities and their children on the system
     // clipboard as scene.copy_entities text and returns whether it did; Cut is a Copy and a delete (one undo step); Paste
@@ -1639,7 +1640,6 @@ public:
     // Moves `dragged` under `parentId` ("" = the top level); when `dragged` is selected the whole selection moves, in tree order,
     // as one undo step.
     void hierarchy_reparent(const std::string& dragged, const std::string& parentId);
-    void draw_attach_popup();  // "Attach to bone...": a character and one of its bones, roles or sockets
     void attach_to_bone(const std::string& id, const std::string& hostId, const std::string& bone);
     void draw_inspector_component(Entity e, const TypeInfo& type);
     // Several entities selected (inspector_panel.cpp): the components all of them have, a field shows "—" where their values
@@ -2519,18 +2519,8 @@ public:
 
     // Hierarchy / Inspector
     bool showHierarchy_ = true, showInspector_ = true;
-    std::string hierFilter_;
-    std::string hierRenameId_, hierRenameText_;                     // the entity being renamed (popup)
-    bool hierRenameOpen_ = false;                                   // request to open the rename popup this frame
-    std::string hierAttachId_, hierAttachHost_, hierAttachFilter_;  // "Attach to bone...": the thing, the character
-    bool hierAttachOpen_ = false;                                   // request to open that popup this frame
-    std::string hierLastSelected_;  // selection the tree last scrolled to (a viewport click moves the tree)
-    std::string hierRevealId_;      // entity whose ancestors open and which scrolls into view next frame
-    std::vector<std::string> hierRows_,
-        hierRowsPrev_;        // the rows drawn this frame / last frame, in the order shown (Shift range)
-    std::string hierAnchor_;  // the row a Shift click selects from (the last one clicked without Shift)
-    std::string
-        hierClickPending_;  // a plain click on a selected row of a multi-selection waits for the mouse release (a drag moves them all)
+    std::shared_ptr<struct HierarchyPanel> hierarchy_;  // what the toolkit's Hierarchy remembers (hierarchy_panel.cpp)
+    std::string hierRevealId_;  // entity whose ancestors open and which scrolls into view at the next build
     // The rectangle dragged on empty space in the viewport (viewport.cpp): `pending` from the press, `active` once the mouse moved
     // far enough, in panel pixels.
     struct Marquee {

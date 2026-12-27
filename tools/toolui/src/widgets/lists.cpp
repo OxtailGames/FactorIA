@@ -413,7 +413,9 @@ void View::pointer_input() {
         }
     }
     const Response body = ui_.response(bodyId_);
-    if (body.clicked() && !selection_->keys.empty()) {
+    // With Shift or Cmd/Ctrl held the click is a miss while selecting more: it takes nothing away.
+    const std::uint8_t adding = mods::kShift | (ui_.input_settings().mac ? mods::kSuper : mods::kCtrl);
+    if (body.clicked() && (body.modifiers & adding) == 0 && !selection_->keys.empty()) {
         selection_->keys.clear();
         out_.changed = true;
     }
@@ -718,6 +720,10 @@ RowInfo View::row_desc(std::size_t row, NodeDesc& desc) const {
     desc.kind = "row";
     desc.role = spec_.rowRole;
     desc.name = literal_text(clipped(info.text, kMaxRowName));
+    if (const std::string tip = model_->tip(row); !tip.empty()) {
+        desc.tooltip = literal_text(clipped(tip, kMaxRowName));
+        desc.input.hover = true;
+    }
     desc.selected = info.selected;
     desc.decor.skin = Skin::Row;
     desc.decor.cursor = info.cursor && keys_shown();
@@ -751,7 +757,8 @@ bool View::rename_field(const std::string& key, const std::string& column, const
 }
 
 void View::row_content(std::size_t row, const RowInfo& info) {
-    if (rename_field(info.key, "", info.text)) return;
+    // The field starts with what is edited of the row, which need not be all that is shown.
+    if (mem_.renaming == info.key && rename_field(info.key, "", rename_value(row, mem_.renameColumn))) return;
     if (spec_.content && *spec_.content) {
         (*spec_.content)(ui_, info);
         return;
@@ -1036,6 +1043,8 @@ void View::run() {
     keyboard(own);
     seek_more();
     if (refresh()) measure();
+    if (spec_.rename)
+        if (const auto i = find_row(*spec_.rename)) begin_rename(*i);
     if (!mem_.renaming.empty() && (!model_ || !model_->index_of(mem_.renaming))) cancel_rename();  // its row went away
     if (std::optional<std::string> asked = ui_.take_reveal(id_)) {
         mem_.reveal = std::move(asked);
@@ -1099,6 +1108,7 @@ void View::run() {
         end_rename();
     }
     out_.focused = out_.focused || (!mem_.renaming.empty());
+    if (!mem_.renaming.empty()) out_.renameField = rename_id();
     out_.settled = settled() && mem_.seek.empty();
     if (!out_.settled) ui_.invalidate();
 }
@@ -1112,6 +1122,7 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
     spec.name = props.name;

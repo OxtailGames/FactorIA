@@ -300,8 +300,13 @@ refused with the reason. Right-click: Create empty child, Create soft body
 (jelly, slime, balloon or tyre, also in the menu of the empty space), Create interaction (an XR player, things to
 take, sockets and levers: docs/XR_INTERACTION.md; the Scene view shows attach points and socket reach), Create world
 panel (with size handles in the viewport: [UI in the world](UI_WORLD.md#in-the-editor)), Duplicate (the entity and its children get new ids), Copy, Cut,
-Paste (see "Copy, cut, paste and duplicate"), Rename, Active, Move to the top level, Delete (also the Del key). **+** and the right-click menu of the empty space create a
-top-level entity. The search box keeps the entities whose name or id contains every word typed.
+Paste (see "Copy, cut, paste and duplicate"), Rename (in the row itself, also F2; Enter keeps the new name, Esc leaves the
+old one), Active, Attach to bone, Move to the top level, Delete (also the Del key). **+** and the right-click menu of the empty space create a
+top-level entity; that menu also makes a geometry cache. The search box keeps the entities whose name or id contains every
+word typed, as a flat list in the order they were made. The keyboard moves through the rows: the arrows (Left and Right
+close and open a row), Shift to select a range, typing the start of a name to jump to it, Shift+F10 for the row menu. Only
+the rows on screen are built, so a scene of 100,000 entities scrolls like a small one; there a search fills in over a few
+frames.
 
 **Inspector.** One collapsing header per component of the selected entity (hover the header for the component's
 description, the x removes it; Transform and EntityInfo stay). One row per field, built from reflection: tick box for
@@ -379,7 +384,7 @@ primary (the removed row stays the anchor of the next Shift click). Copy and pas
 
 - **Hierarchy:** a click selects one row; **Ctrl+click** toggles a row; **Shift+click** selects the rows from the last row
   clicked without Shift to this one, in the order the tree shows them (rows hidden inside a collapsed parent are not in that
-  order); **Ctrl+Shift+click** adds that range. Selected rows are highlighted and the primary has a yellow bar. Right-click on
+  order); **Ctrl+Shift+click** adds that range. Selected rows are highlighted and, of several, the primary is in bold. Right-click on
   a row that is not selected selects it; on a selected row it keeps the selection. A click on empty space clears the selection
   (not with Ctrl or Shift held). Dragging a selected row drags the whole selection (the preview says "N entities"): the
   entities keep their order, and one whose ancestor is also selected is skipped because it moves with that ancestor.

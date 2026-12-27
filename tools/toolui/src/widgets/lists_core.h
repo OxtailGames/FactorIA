@@ -118,6 +118,7 @@ struct ViewSpec {
     const DropCheck* accept = nullptr;
     const std::function<void(Ui&, const RowInfo&)>* content = nullptr;
     const std::function<void(Ui&, const RowInfo&)>* tail = nullptr;
+    const std::string* rename = nullptr;  // the row whose rename starts at this build
     Text tooltip, reason;
     bool enabled = true, shown = true;
     Layout layout;
@@ -164,7 +165,9 @@ protected:
         return rowId + "/rename";
     }
     virtual bool can_rename(std::size_t row) const { return model_->can_rename(row); }
-    virtual std::string rename_value(std::size_t row, const std::string& /*column*/) const { return model_->text(row); }
+    virtual std::string rename_value(std::size_t row, const std::string& /*column*/) const {
+        return model_->edit_text(row);
+    }
     virtual std::string rename_column() const { return {}; }
     // The model the caller gave, or what stands for it: its stamp, and whether it has a row for the key of a node.
     virtual Stamp source_stamp() const;

@@ -1,19 +1,123 @@
-// Hierarchy panel: the entity tree (roots and children), selection shared with the viewport (Ctrl/Cmd+click toggles, Shift+click
-// selects the rows between, selection.h), drag and drop to reparent (scene.set_parent; the whole selection moves when the dragged
-// row is selected), a context menu (create child, duplicate, rename, active, delete) and a search box. Nothing here edits the
-// world directly: every change is a command call through Editor::edit_command, the path the Console and the AI use, so undo and
-// the scene file come with it; a command on several entities shares one edit key, so it is one undo step. The logic that can be
-// tested without a window is in inspector_model.h and selection.h.
+// Hierarchy panel: the entity tree (roots and children) on the toolkit's virtual tree, its selection shared with the
+// viewport (Ctrl/Cmd+click toggles, Shift+click selects the rows between), drag and drop to reparent (scene.set_parent;
+// the whole selection moves when the dragged row is selected), a context menu (create child, duplicate, rename, active,
+// delete) and a search box. Nothing here edits the world directly: every change is a command call through
+// Editor::edit_command, the path the Console and the AI use, so undo and the scene file come with it; a command on
+// several entities shares one edit key, so it is one undo step. What the tree and the search read of the World is in
+// hierarchy_model.h.
 #include <algorithm>
-#include <cfloat>
-#include <set>
+#include <utility>
 
 #include "editor_internal.h"
 #include "fa/core/strings.h"
 #include "fa/scene/bone_attachment.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/feedback.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/lists.h"
+#include "fa/toolui/widgets/menus.h"
+#include "hierarchy_model.h"
 #include "undo_inverse.h"
 
 namespace fa::editor {
+
+namespace menus = toolui::menus;
+using toolui::operator""_k;
+
+// What the toolkit's Hierarchy remembers between builds.
+struct HierarchyPanel {
+    HierarchyTree tree;
+    HierarchySearch search;
+    toolui::Selection view;  // the rows selected: the editor's selection, as the tree and the list take it
+    toolui::OpenKeys open;
+    std::uint64_t seenSelection = ~std::uint64_t(0);  // Selection::revision() the view shows
+    std::string shownPrimary;                         // the entity the tree last scrolled to
+    std::string filter;
+    std::optional<std::string> rename;  // the name field of this row opens at the next build
+    std::vector<menus::Item> menu;      // the context menu while it is open, else empty
+    toolui::Overlay menuAt;
+    bool menuKeyboard = false;
+    std::string treeId;  // the node that holds the keyboard: the tree, or the list of what was found
+    std::string renameFieldId;
+    std::vector<std::pair<std::string, std::string>> rows;  // (entity id, its label's node) declared by the last build
+    std::vector<std::pair<std::string, std::string>> dialogNodes;  // (autotest's name, node) of the dialog
+    // "Attach to bone...": the thing and the character it is offered.
+    std::string attachId, attachHost, attachFilter;
+    bool attaching = false;
+};
+
+namespace {
+
+constexpr const char* kEntityDrag = "entity";
+
+// A ready soft body in one step, with no asset: a SoftBody2D of one preset and the Shape2D that fills its outline.
+struct SoftReady {
+    const char *label, *preset, *shape, *color;
+    bool filled;
+    float radius;
+};
+constexpr SoftReady kSoftReady[] = {{"Jelly", "jelly", "box", "#59d98ce6", true, 32},
+                                    {"Slime", "slime", "circle", "#8ccc40f2", true, 32},
+                                    {"Balloon", "balloon", "circle", "#f25966ff", true, 36},
+                                    {"Tyre", "tyre", "circle", "#292b33ff", false, 32}};
+
+// The interaction kit as entities that work as they are (docs/XR_INTERACTION.md).
+struct Interaction {
+    const char *label, *key, *entity;
+};
+constexpr Interaction kInteractions[] = {
+    {"XR player", "player",
+     R"({"components":{"Transform":{},"XROrigin":{},"XRLocomotion":{},
+         "CharacterController3D":{"radius":0.25,"height":1.7,"center":[0,0.85,0]}},"children":[
+         {"name":"Head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+         {"name":"Right hand","components":{"Transform":{},"XRTracked":{"track":"rightHand"},"XRGrabber":{}}},
+         {"name":"Left hand","components":{"Transform":{},"XRTracked":{"track":"leftHand"},"XRGrabber":{}}},
+         {"name":"Right hand model","components":{"Transform":{},"XRHand":{"hand":"right"}}},
+         {"name":"Left hand model","components":{"Transform":{},"XRHand":{"hand":"left"}}}]})"},
+    {"Grabbable box", "box",
+     R"({"components":{"Transform":{"position":[0,1,0],"scale":[0.2,0.2,0.2]},"MeshRenderer":{"mesh":"cube"},
+         "Collider3D":{},"RigidBody3D":{"mass":1},"XRGrabbable":{}}})"},
+    {"Socket", "socket", R"({"components":{"Transform":{"position":[0,1,0]},"XRSocket":{}}})"},
+    {"Lever", "lever",
+     R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.06,0.4,0.06]},
+         "RigidBody3D":{"mass":1},"XRMechanism":{"kind":"lever"},
+         "Joint3D":{"type":"hinge","anchor":[0,-0.2,0],"axis":[1,0,0],"useLimits":true,"lowerLimit":-45,
+                    "upperLimit":45}},
+         "children":[{"name":"Look","components":{"Transform":{"scale":[0.06,0.4,0.06]},
+                      "MeshRenderer":{"mesh":"cube"}}}]})"},
+    {"Wheel", "wheel",
+     R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.4,0.4,0.05]},
+         "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"wheel"},
+         "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-180,"upperLimit":180}},
+         "children":[{"name":"Look","components":{"Transform":{"scale":[0.4,0.4,0.05]},
+                      "MeshRenderer":{"mesh":"cube"}}}]})"},
+    {"Drawer", "drawer",
+     R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.3,0.15,0.3]},
+         "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"slider"},
+         "Joint3D":{"type":"slider","axis":[0,0,1],"useLimits":true,"lowerLimit":0,"upperLimit":0.3}},
+         "children":[{"name":"Look","components":{"Transform":{"scale":[0.3,0.15,0.3]},
+                      "MeshRenderer":{"mesh":"cube"}}}]})"},
+    {"Door", "door",
+     R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.9,2,0.05]},
+         "RigidBody3D":{"mass":10},"XRMechanism":{"kind":"door"},
+         "Joint3D":{"type":"hinge","anchor":[-0.45,0,0],"axis":[0,1,0],"useLimits":true,"lowerLimit":0,
+                    "upperLimit":110}},
+         "children":[{"name":"Look","components":{"Transform":{"scale":[0.9,2,0.05]},
+                      "MeshRenderer":{"mesh":"cube"}}}]})"},
+    {"Push button", "button",
+     R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.04,0.1]},
+         "RigidBody3D":{"mass":0.2},"XRMechanism":{"kind":"button"},
+         "Joint3D":{"type":"slider","axis":[0,-1,0],"useLimits":true,"lowerLimit":0,"upperLimit":0.03}},
+         "children":[{"name":"Look","components":{"Transform":{"scale":[0.1,0.04,0.1]},
+                      "MeshRenderer":{"mesh":"cube"}}}]})"},
+    {"Dial", "dial",
+     R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.1,0.04]},
+         "RigidBody3D":{"mass":0.3},"XRMechanism":{"kind":"dial","steps":5},
+         "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-135,"upperLimit":135}},
+         "children":[{"name":"Look","components":{"Transform":{"scale":[0.1,0.1,0.04]},
+                      "MeshRenderer":{"mesh":"cube"}}}]})"}};
+
+}  // namespace
 
 CommandResult Editor::edit_command(const std::string& key, const std::string& name, const Json& args,
                                    std::string* error, bool forceSnapshot, bool record) {
@@ -169,22 +273,10 @@ void Editor::hierarchy_spawn(const std::string& parentId, const std::string& nam
     select_id(r.result.value("id", std::string()));
 }
 
-// A ready soft body in one step, with no asset: a SoftBody2D of one preset and the Shape2D that fills its outline.
-void Editor::hierarchy_soft_body_menu(const std::string& parentId) {
-    struct Ready {
-        const char *label, *preset, *shape, *color;
-        bool filled;
-        float radius;
-    };
-    static constexpr Ready kReady[] = {{"Jelly", "jelly", "box", "#59d98ce6", true, 32},
-                                       {"Slime", "slime", "circle", "#8ccc40f2", true, 32},
-                                       {"Balloon", "balloon", "circle", "#f25966ff", true, 36},
-                                       {"Tyre", "tyre", "circle", "#292b33ff", false, 32}};
-    const bool open = ImGui::BeginMenu("Create soft body");
-    at_track("tree:ctx:softbody");
-    if (!open) return;
-    for (const Ready& ready : kReady) {
-        if (ImGui::MenuItem(ready.label)) {
+void Editor::hierarchy_create_items(const std::string& parentId, std::vector<menus::Item>& out) {
+    std::vector<menus::Item> soft;
+    for (const SoftReady& ready : kSoftReady) {
+        menus::Item item = menus::action(ready.label, [this, parentId, &ready] {
             Json body = Json::object({{"preset", ready.preset}, {"shape", ready.shape}});
             if (std::string_view(ready.shape) == "box")
                 body["size"] = Json::array({96, 64});
@@ -193,10 +285,41 @@ void Editor::hierarchy_soft_body_menu(const std::string& parentId) {
             Json look = Json::object({{"color", ready.color}, {"filled", ready.filled}});
             if (!ready.filled) look["thickness"] = 12;
             hierarchy_spawn(parentId, ready.label, Json::object({{"SoftBody2D", body}, {"Shape2D", look}}));
-        }
-        at_track(std::string("tree:ctx:softbody:") + ready.preset);
+        });
+        item.key = ready.preset;
+        item.atName = std::string("tree:ctx:softbody:") + ready.preset;
+        soft.push_back(std::move(item));
     }
-    ImGui::EndMenu();
+    menus::Item softMenu = menus::submenu("Create soft body", std::move(soft));
+    softMenu.key = softMenu.atName = "tree:ctx:softbody";
+    out.push_back(std::move(softMenu));
+    if (TypeRegistry::global().find("XRGrabbable")) {  // not in a build or a project without XR
+        std::vector<menus::Item> kit;
+        for (const Interaction& ready : kInteractions) {
+            menus::Item item = menus::action(ready.label, [this, parentId, &ready] {
+                Json spec = Json::parse(ready.entity);
+                spec["name"] = ready.label;
+                Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
+                if (!parentId.empty()) args["parent"] = parentId;
+                std::string err;
+                CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
+                if (!r.ok)
+                    notify("Could not create the entity: " + err, 2);
+                else
+                    select_id(r.result.value("id", std::string()));
+            });
+            item.key = ready.key;
+            item.atName = std::string("tree:ctx:interaction:") + ready.key;
+            kit.push_back(std::move(item));
+        }
+        menus::Item kitMenu = menus::submenu("Create interaction", std::move(kit));
+        kitMenu.key = kitMenu.atName = "tree:ctx:interaction";
+        out.push_back(std::move(kitMenu));
+    }
+    menus::Item panel = menus::action("Create world panel", [this, parentId] { create_world_panel(parentId); });
+    panel.tooltip = "Widgets on a rectangle of the world, that a mouse, a ray or a finger can press";
+    panel.atName = "tree:ctx:worldpanel";
+    out.push_back(std::move(panel));
 }
 
 // A panel standing in the world (docs/UI_WORLD.md): ordinary widgets on a WorldCanvas.
@@ -219,90 +342,6 @@ void Editor::create_world_panel(const std::string& parentId) {
         notify("Could not create the entity: " + err, 2);
     else
         select_id(r.result.value("id", std::string()));
-}
-
-void Editor::hierarchy_world_panel_item(const std::string& parentId) {
-    if (ImGui::MenuItem("Create world panel")) create_world_panel(parentId);
-    ImGui::SetItemTooltip("Widgets on a rectangle of the world, that a mouse, a ray or a finger can press");
-    at_track("tree:ctx:worldpanel");
-}
-
-// The interaction kit as entities that work as they are (docs/XR_INTERACTION.md).
-void Editor::hierarchy_interaction_menu(const std::string& parentId) {
-    if (!TypeRegistry::global().find("XRGrabbable")) return;  // a build or a project without XR
-    struct Ready {
-        const char *label, *key, *entity;
-    };
-    static constexpr Ready kReady[] = {
-        {"XR player", "player",
-         R"({"components":{"Transform":{},"XROrigin":{},"XRLocomotion":{},
-             "CharacterController3D":{"radius":0.25,"height":1.7,"center":[0,0.85,0]}},"children":[
-             {"name":"Head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
-             {"name":"Right hand","components":{"Transform":{},"XRTracked":{"track":"rightHand"},"XRGrabber":{}}},
-             {"name":"Left hand","components":{"Transform":{},"XRTracked":{"track":"leftHand"},"XRGrabber":{}}},
-             {"name":"Right hand model","components":{"Transform":{},"XRHand":{"hand":"right"}}},
-             {"name":"Left hand model","components":{"Transform":{},"XRHand":{"hand":"left"}}}]})"},
-        {"Grabbable box", "box",
-         R"({"components":{"Transform":{"position":[0,1,0],"scale":[0.2,0.2,0.2]},"MeshRenderer":{"mesh":"cube"},
-             "Collider3D":{},"RigidBody3D":{"mass":1},"XRGrabbable":{}}})"},
-        {"Socket", "socket", R"({"components":{"Transform":{"position":[0,1,0]},"XRSocket":{}}})"},
-        {"Lever", "lever",
-         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.06,0.4,0.06]},
-             "RigidBody3D":{"mass":1},"XRMechanism":{"kind":"lever"},
-             "Joint3D":{"type":"hinge","anchor":[0,-0.2,0],"axis":[1,0,0],"useLimits":true,"lowerLimit":-45,
-                        "upperLimit":45}},
-             "children":[{"name":"Look","components":{"Transform":{"scale":[0.06,0.4,0.06]},
-                          "MeshRenderer":{"mesh":"cube"}}}]})"},
-        {"Wheel", "wheel",
-         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.4,0.4,0.05]},
-             "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"wheel"},
-             "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-180,"upperLimit":180}},
-             "children":[{"name":"Look","components":{"Transform":{"scale":[0.4,0.4,0.05]},
-                          "MeshRenderer":{"mesh":"cube"}}}]})"},
-        {"Drawer", "drawer",
-         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.3,0.15,0.3]},
-             "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"slider"},
-             "Joint3D":{"type":"slider","axis":[0,0,1],"useLimits":true,"lowerLimit":0,"upperLimit":0.3}},
-             "children":[{"name":"Look","components":{"Transform":{"scale":[0.3,0.15,0.3]},
-                          "MeshRenderer":{"mesh":"cube"}}}]})"},
-        {"Door", "door",
-         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.9,2,0.05]},
-             "RigidBody3D":{"mass":10},"XRMechanism":{"kind":"door"},
-             "Joint3D":{"type":"hinge","anchor":[-0.45,0,0],"axis":[0,1,0],"useLimits":true,"lowerLimit":0,
-                        "upperLimit":110}},
-             "children":[{"name":"Look","components":{"Transform":{"scale":[0.9,2,0.05]},
-                          "MeshRenderer":{"mesh":"cube"}}}]})"},
-        {"Push button", "button",
-         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.04,0.1]},
-             "RigidBody3D":{"mass":0.2},"XRMechanism":{"kind":"button"},
-             "Joint3D":{"type":"slider","axis":[0,-1,0],"useLimits":true,"lowerLimit":0,"upperLimit":0.03}},
-             "children":[{"name":"Look","components":{"Transform":{"scale":[0.1,0.04,0.1]},
-                          "MeshRenderer":{"mesh":"cube"}}}]})"},
-        {"Dial", "dial",
-         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.1,0.04]},
-             "RigidBody3D":{"mass":0.3},"XRMechanism":{"kind":"dial","steps":5},
-             "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-135,"upperLimit":135}},
-             "children":[{"name":"Look","components":{"Transform":{"scale":[0.1,0.1,0.04]},
-                          "MeshRenderer":{"mesh":"cube"}}}]})"}};
-    const bool open = ImGui::BeginMenu("Create interaction");
-    at_track("tree:ctx:interaction");
-    if (!open) return;
-    for (const Ready& ready : kReady) {
-        if (ImGui::MenuItem(ready.label)) {
-            Json spec = Json::parse(ready.entity);
-            spec["name"] = ready.label;
-            Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
-            if (!parentId.empty()) args["parent"] = parentId;
-            std::string err;
-            CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
-            if (!r.ok)
-                notify("Could not create the entity: " + err, 2);
-            else
-                select_id(r.result.value("id", std::string()));
-        }
-        at_track(std::string("tree:ctx:interaction:") + ready.key);
-    }
-    ImGui::EndMenu();
 }
 
 void Editor::hierarchy_destroy_selection() {
@@ -352,347 +391,432 @@ void Editor::hierarchy_reparent(const std::string& dragged, const std::string& p
     if (moved) hierRevealId_ = dragged;
 }
 
-void Editor::hier_click(const std::string& id) {
-    const ImGuiIO& io = ImGui::GetIO();
-    click_in_list(selection_, id, SelectMods{io.KeyCtrl, io.KeyShift}, hierAnchor_, hierRowsPrev_);
-    // The tree made this change itself: the panel must not take it for the viewport's and reset the anchor to the primary
-    // (a Shift click moves the primary to the clicked row, and the next Shift click still starts from the anchor).
-    hierLastSelected_ = selection_.primary();
+// ------------------------------------------------------------------------------------------------------------ the panel
+
+bool Editor::hierarchy_shows(const std::string& id) const {
+    return hierarchy_ && hierarchy_->tree.parent(id).has_value();
 }
 
-void Editor::draw_hierarchy_node(Entity e, const std::string& filter) {
-    World& w = world();
-    const std::string id = w.id_of(e);
-    const EntityInfo& info = w.info(e);
-    std::vector<Entity> kids = w.children(e);  // a copy: a command below may change the tree
-    // The layers of a CharacterAppearance (EntityInfo::streamedProxy, made by the engine, never saved) are not listed.
-    std::erase_if(kids, [&](Entity c) { return std::as_const(w).info(c).streamedProxy; });
-    const bool filtered = !filter.empty();
-    const bool leaf = filtered || kids.empty();
-    const bool isSelected = selection_.contains(id);  // selection_peek(): no pruning while drawing
-    const bool isPrimary = selection_.size() > 1 && id == selection_.primary();
-    hierRows_.push_back(id);
+namespace {
 
-    ImGuiTreeNodeFlags fl = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
-    if (leaf) fl |= ImGuiTreeNodeFlags_Leaf;
-    if (isSelected) fl |= ImGuiTreeNodeFlags_Selected;
-    if (!filtered && !w.parent(e)) fl |= ImGuiTreeNodeFlags_DefaultOpen;
-    if (!filtered && !hierRevealId_.empty() && id != hierRevealId_) {
-        // The selected entity may be deep: open the chain of its parents so it is on screen.
-        for (Entity p = w.parent(w.find_by_id(hierRevealId_)); !p.is_null(); p = w.parent(p))
-            if (p == e) {
-                ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-                break;
-            }
-    }
-
-    ImGui::PushID(id.c_str());
-    const bool dim = !info.active;
-    if (dim) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    // Of several selected rows the primary (the one the Inspector and the gizmo follow) is brighter and has a bar at its left.
-    if (isPrimary) ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.30f, 0.52f, 0.85f, 0.70f));
-    const std::string label = tree_label(info.name, id) + "###node";
-    const bool open = ImGui::TreeNodeEx(label.c_str(), fl);
-    if (isPrimary) {
-        ImGui::PopStyleColor();
-        ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(),
-                                                  ImVec2(ImGui::GetItemRectMin().x + 3.0f, ImGui::GetItemRectMax().y),
-                                                  IM_COL32(255, 205, 60, 255));
-    }
-    if (dim) ImGui::PopStyleColor();
-    at_track("tree:" + id);
-    if (id == hierRevealId_) {
-        if (!ImGui::IsItemVisible()) ImGui::SetScrollHereY(0.3f);
-        hierRevealId_.clear();
-    }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
-        const ImGuiIO& io = ImGui::GetIO();
-        if (!io.KeyCtrl && !io.KeyShift && isSelected && selection_.size() > 1)
-            hierClickPending_ =
-                id;  // a drag from here moves all of them; a plain click selects this row on the release
-        else
-            hier_click(id);
-    }
-    if (hierClickPending_ == id && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        const ImVec2 dragged = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
-        if (ImGui::IsItemHovered() && dragged.x == 0.0f && dragged.y == 0.0f) {
-            select_id(id);
-            hierAnchor_ = id;
-            hierLastSelected_ = selection_.primary();
-        }
-        hierClickPending_.clear();
-    }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Right) &&
-        !isSelected) {  // on a selected row the menu acts on the whole selection
-        select_id(id);
-        hierAnchor_ = id;
-        hierLastSelected_ = selection_.primary();
-    }
-    if (ImGui::IsItemHovered() && !info.name.empty()) ImGui::SetItemTooltip("id: %s", id.c_str());
-
-    // Drag this entity onto another one to make it a child, onto the empty space under the tree to make it a root.
-    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-        ImGui::SetDragDropPayload("FA_ENTITY", id.c_str(), id.size() + 1);
-        if (isSelected && selection_.size() > 1)
-            ImGui::Text("%zu entities", selection_.size());
-        else
-            ImGui::Text("%s", tree_label(info.name, id).c_str());
-        ImGui::EndDragDropSource();
-    }
-    if (ImGui::BeginDragDropTarget()) {
-        if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("FA_ENTITY")) {
-            hierarchy_reparent(std::string(static_cast<const char*>(p->Data)), id);
-        }
-        ImGui::EndDragDropTarget();
-    }
-
-    if (ImGui::BeginPopupContextItem("##ctx")) {
-        if (ImGui::MenuItem("Create empty child")) hierarchy_spawn(id, "New Entity");
-        at_track("tree:ctx:child");
-        hierarchy_soft_body_menu(id);
-        hierarchy_interaction_menu(id);
-        hierarchy_world_panel_item(id);
-        const std::string many = selection_.size() > 1 ? " (" + std::to_string(selection_.size()) + ")" : std::string();
-        if (ImGui::MenuItem(("Duplicate" + many).c_str())) hierarchy_duplicate_selection();
-        at_track("tree:ctx:duplicate");
-        if (ImGui::MenuItem(("Copy" + many).c_str(), menu::shortcut_label("Ctrl+C", menu::kApple).c_str()))
-            entity_copy();
-        at_track("tree:ctx:copy");
-        if (ImGui::MenuItem(("Cut" + many).c_str(), menu::shortcut_label("Ctrl+X", menu::kApple).c_str())) entity_cut();
-        at_track("tree:ctx:cut");
-        if (ImGui::MenuItem("Paste", menu::shortcut_label("Ctrl+V", menu::kApple).c_str(), false, clipboard_has_text()))
-            entity_paste();
-        at_track("tree:ctx:paste");
-        if (ImGui::MenuItem("Rename...")) {
-            hierRenameId_ = id;
-            hierRenameText_ = info.name;
-            hierRenameOpen_ = true;
-        }
-        at_track("tree:ctx:rename");
-        if (ImGui::MenuItem("Active", nullptr, info.active)) {
-            std::string err;
-            CommandResult r = edit_command("hier:active:" + id, "scene.set_component",
-                                           field_edit_args(id, "EntityInfo", "active", !info.active), &err);
-            if (!r.ok) notify("Could not change Active: " + err, 2);
-        }
-        at_track("tree:ctx:active");
-        if (ImGui::MenuItem("Attach to bone...")) {
-            hierAttachId_ = id;
-            hierAttachHost_.clear();
-            hierAttachFilter_.clear();
-            hierAttachOpen_ = true;
-        }
-        at_track("tree:ctx:attach");
-        if (!w.parent(e).is_null() && ImGui::MenuItem("Move to the top level")) {
-            std::string err;
-            CommandResult r = edit_command("hier:parent:" + std::to_string(uiFrame_), "scene.set_parent",
-                                           Json::object({{"id", id}, {"parent", nullptr}}), &err);
-            if (!r.ok) notify("Could not move the entity: " + err, 2);
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem(("Delete" + many).c_str(), "Del")) hierarchy_destroy_selection();
-        at_track("tree:ctx:delete");
-        ImGui::EndPopup();
-    }
-
-    if (open) {
-        if (!leaf) {
-            for (Entity c : kids)
-                if (w.alive(c)) draw_hierarchy_node(c, filter);
-        }
-        ImGui::TreePop();
-    }
-    ImGui::PopID();
+menus::Item menu_item(const char* at, std::string label, std::function<void()> run) {
+    menus::Item item = menus::action(std::move(label), std::move(run));
+    item.key = item.atName = at;
+    return item;
 }
 
-// The HLOD proxies of a streamed world (EntityInfo::streamedProxy: "hlod i,j", made and destroyed by the streamer, never saved) are
-// not listed: nothing a user could edit there would last.
-void Editor::draw_hierarchy_panel() {
-    if (!begin_panel("hierarchy", "Hierarchy")) {
-        ImGui::End();
-        return;
-    }
+}  // namespace
+
+void Editor::declare_hierarchy_panel() {
+    toolui::Ui& ui = shell_->ui();
+    if (!hierarchy_) hierarchy_ = std::make_shared<HierarchyPanel>();
+    HierarchyPanel& h = *hierarchy_;
+    h.rows.clear();
+    h.renameFieldId.clear();
+    if (!engine_) return;
+    selection();  // Edit: what no longer exists leaves it
     World& w = world();
-    draw_play_banner(*this);
-    if (selected_id() != hierLastSelected_) {  // the viewport (or a command) moved the selection: show it in the tree
-        hierLastSelected_ = selected_id();
-        hierRevealId_ = selected_id();
-        hierAnchor_ = selected_id();
+    const std::string area = ui.child_id("");  // "<the panel's body>/"
+    h.treeId = ui.child_id(h.filter.empty() ? "tree" : "found");
+
+    if (play_ != PlayState::Edit) {
+        toolui::BadgeProps banner;
+        banner.text = "editor.hierarchy.playBanner"_k;
+        banner.tone = toolui::Tone::Warning;
+        banner.tooltip = "editor.hierarchy.playBannerTip"_k;
+        toolui::badge(ui, "play", banner);
     }
-    hierRows_.clear();
 
-    ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::InputTextWithHint("##hierfilter", "Search name or id...", &hierFilter_);
-    at_track("tree:filter");
-    ImGui::SetItemTooltip("Show only entities whose name or id contains every word typed here");
-    ImGui::SameLine();
-    if (ImGui::Button("+", ImVec2(ImGui::GetFrameHeight(), 0))) hierarchy_spawn("", "New Entity");
-    at_track("tree:add");
-    ImGui::SetItemTooltip("Create an empty entity at the top level (scene.spawn)");
+    ui.row("top", toolui::Layout{.gap = toolui::Space::X4,
+                                 .paddingX = toolui::Space::X4,
+                                 .paddingY = toolui::Space::X4,
+                                 .align = toolui::Align::Center});
+    toolui::TextFieldProps search;
+    search.name = "editor.hierarchy.search"_k;
+    search.value = h.filter;
+    search.placeholder = "editor.hierarchy.searchHint"_k;
+    search.search = true;
+    search.reportsEdits = false;
+    search.tooltip = "editor.hierarchy.searchTip"_k;
+    search.layout.grow = 1.0f;
+    search.layout.minWidth = 0.0f;
+    const std::string filterId = ui.child_id("filter");
+    const toolui::TextFieldResult typed = toolui::text_field(ui, "filter", search);
+    if (typed.changed || typed.value != h.filter) {
+        h.filter = typed.value;
+        ui.invalidate();
+    }
+    toolui::ButtonProps add;
+    add.name = "editor.hierarchy.add"_k;
+    add.icon = toolui::Icon::Add;
+    add.bare = true;
+    add.tooltip = "editor.hierarchy.addTip"_k;
+    const std::string addId = ui.child_id("add");
+    if (toolui::button(ui, "add", add).clicked) hierarchy_spawn("", "New Entity");
+    ui.close();
 
-    ImGui::BeginChild("##tree", ImVec2(0, 0), ImGuiChildFlags_None);
-    if (hierFilter_.empty()) {
-        for (Entity r : w.roots())
-            if (w.alive(r) && !w.info(r).streamedProxy) draw_hierarchy_node(r, hierFilter_);
+    // The editor's selection moved elsewhere (the viewport, a command): the tree shows it.
+    if (h.seenSelection != selection_.revision()) {
+        h.seenSelection = selection_.revision();
+        hierarchy_show_selection(selection_, h.view);
+        if (selection_.primary() != h.shownPrimary && !selection_.primary().empty())
+            hierRevealId_ = selection_.primary();
+        h.shownPrimary = selection_.primary();
+    }
+
+    h.tree.look(&w, h.open);
+    h.search.query(h.filter);
+    if (h.search.step(w)) ui.invalidate();
+
+    const std::string primary = selection_.size() > 1 ? selection_.primary() : std::string();
+    const auto content = [&](toolui::Ui& u, const toolui::RowInfo& row) {
+        const Entity e = w.find_by_id(row.key);
+        const EntityInfo* info = e.is_null() ? nullptr : &std::as_const(w).info(e);
+        toolui::LabelProps label;
+        label.text = toolui::literal_text(row.text);
+        label.dim = info && !info->active;
+        label.bold = row.key == primary;  // of several, the one the Inspector and the gizmo follow
+        label.layout.grow = 1.0f;
+        label.layout.minWidth = 0.0f;
+        h.rows.emplace_back(row.key, u.child_id("label"));
+        toolui::label(u, "label", label);
+    };
+    const auto drag = [&](const std::vector<std::string>& keys) -> std::optional<toolui::DragData> {
+        if (keys.empty()) return std::nullopt;
+        toolui::DragData data;
+        data.kind = kEntityDrag;
+        data.data = keys.front();
+        const Entity e = w.find_by_id(keys.front());
+        data.label = keys.size() > 1 ? std::to_string(keys.size()) + " entities"
+                     : e.is_null()   ? keys.front()
+                                     : hierarchy_label(w, e);
+        return data;
+    };
+    const auto accept = [](const toolui::DragData& data, const toolui::DropPlace&) {
+        return data.kind == kEntityDrag ? toolui::drop_accept() : toolui::drop_refuse();
+    };
+
+    toolui::ListResult r;
+    if (h.filter.empty()) {
+        toolui::TreeProps tree;
+        tree.name = "editor.hierarchy.entities"_k;
+        tree.model = &h.tree;
+        tree.selection = &h.view;
+        tree.open = &h.open;
+        tree.renamable = true;
+        tree.rename = std::exchange(h.rename, std::nullopt);
+        tree.placeholder = "editor.hierarchy.empty"_k;
+        tree.content = content;
+        tree.drag = drag;
+        tree.accept = accept;
+        tree.dropBetween = false;
+        tree.layout.grow = 1.0f;
+        if (!hierRevealId_.empty()) ui.reveal(h.treeId, std::exchange(hierRevealId_, {}));
+        r = toolui::tree(ui, "tree", tree);
     } else {
-        for (Entity e : w.entities())
-            if (w.alive(e) && !w.info(e).streamedProxy && tree_matches(hierFilter_, w.info(e).name, w.id_of(e)))
-                draw_hierarchy_node(e, hierFilter_);
+        toolui::ListProps list;
+        list.name = "editor.hierarchy.found"_k;
+        list.model = &h.search;
+        list.selection = &h.view;
+        list.renamable = true;
+        list.rename = std::exchange(h.rename, std::nullopt);
+        list.placeholder = "editor.hierarchy.noMatch"_k;
+        list.content = content;
+        list.drag = drag;
+        list.accept = accept;
+        list.dropBetween = false;
+        list.dropInto = true;
+        list.layout.grow = 1.0f;
+        if (!hierRevealId_.empty() && h.search.index_of(hierRevealId_))
+            ui.reveal(h.treeId, std::exchange(hierRevealId_, {}));
+        r = toolui::list(ui, "found", list);
+    }
+    h.renameFieldId = r.renameField;
+
+    // The space under the rows: drop an entity here to move it to the top level, right-click to create one, click to
+    // deselect.
+    toolui::NodeDesc strip;
+    strip.role = toolui::Role::Group;
+    strip.name = "editor.hierarchy.emptySpace"_k;
+    strip.tooltip = "editor.hierarchy.emptySpaceTip"_k;
+    strip.layout.height = 24.0f;
+    strip.layout.shrink = 0.0f;
+    strip.input.click = true;
+    strip.input.context = true;
+    const std::string stripId = ui.child_id("empty");
+    ui.leaf("empty", strip);
+    const toolui::Response under = ui.response(stripId);
+    bool emptyMenu = under.context;
+    const std::uint8_t adding =
+        toolui::mods::kShift | (ui.input_settings().mac ? toolui::mods::kSuper : toolui::mods::kCtrl);
+    bool pressed = false;
+    if (under.clicked()) {
+        pressed = true;
+        if ((under.modifiers & adding) == 0) select_id("");
+    }
+    std::optional<std::pair<std::string, std::string>> move;  // (dragged, new parent)
+    if (const toolui::DropHover over = ui.drop_target(stripId); over.data && over.data->kind == kEntityDrag) {
+        ui.drop_verdict(toolui::drop_accept());
+        if (over.dropped && over.data->data.is_string()) move.emplace(over.data->data.get<std::string>(), "");
     }
 
-    // The space under the tree: drop an entity here to move it to the top level; right-click to create one; click to deselect.
-    ImGui::InvisibleButton("##tree_empty", ImVec2(-FLT_MIN, std::max(24.0f, ImGui::GetContentRegionAvail().y)));
-    at_track("tree:empty");
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift)
-        select_id("");
-    if (ImGui::BeginDragDropTarget()) {
-        if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("FA_ENTITY"))
-            hierarchy_reparent(std::string(static_cast<const char*>(p->Data)), std::string());
-        ImGui::EndDragDropTarget();
+    if (r.changed) {
+        hierarchy_take_selection(h.view, selection_);
+        h.seenSelection = selection_.revision();
+        h.shownPrimary = selection_.primary();
     }
-    if (ImGui::BeginPopupContextItem("##ctx_empty")) {
-        if (ImGui::MenuItem("Create empty entity")) hierarchy_spawn("", "New Entity");
-        at_track("tree:ctx:new");
-        if (ImGui::MenuItem("Create geometry cache")) {
-            std::string err;
-            const CommandResult r = edit_command(
-                "hier:spawn:" + std::to_string(uiFrame_), "scene.spawn",
-                Json::object(
-                    {{"name", "Geometry Cache"},
-                     {"components", Json::object({{"Transform", Json::object()}, {"GeometryCache", Json::object()}})}}),
-                &err);
-            if (!r.ok)
-                notify("Could not create the entity: " + err, 2);
-            else
-                select_id(r.result.value("id", std::string()));
+    if (r.dropped && r.dropped->data.data.is_string())
+        move.emplace(r.dropped->data.data.get<std::string>(), r.dropped->place.key);
+    if (r.renamed) {
+        std::string err;
+        const CommandResult done =
+            edit_command("hier:rename:" + r.renamed->key, "scene.set_component",
+                         field_edit_args(r.renamed->key, "EntityInfo", "name", r.renamed->value), &err);
+        if (!done.ok) notify("Could not rename: " + err, 2);
+    }
+
+    // A press gives the keyboard to the rows: the editor's frame does not do that by itself. Before the menu is declared,
+    // which gives the keyboard back to where it was when it opened. A tab picked in the dock gives it to the panel too,
+    // unless it is already in it (a menu that closes over a name being typed).
+    if (r.context || emptyMenu) pressed = true;
+    const bool picked = shell_->take_keys("hierarchy") && !ui.focus().starts_with(area);
+    if (pressed || r.clicked || r.changed || r.activated || picked) ui.set_focus(h.treeId);
+
+    // The menu of a row, or of the empty space.
+    if (r.context || emptyMenu) {
+        const std::string row = r.context ? *r.context : std::string();
+        h.menu.clear();
+        h.menuKeyboard = false;
+        h.menuAt = {};
+        const std::optional<Vec2> pointer = ui.pointer();
+        if (row.empty()) {
+            h.menu.push_back(
+                menu_item("tree:ctx:new", "Create empty entity", [this] { hierarchy_spawn("", "New Entity"); }));
+            menus::Item cache = menu_item("tree:ctx:geocache", "Create geometry cache", [this] {
+                hierarchy_spawn("", "Geometry Cache",
+                                Json::object({{"Transform", Json::object()}, {"GeometryCache", Json::object()}}));
+            });
+            cache.tooltip = "An entity with a GeometryCache: choose its .fageo in the Inspector";
+            h.menu.push_back(std::move(cache));
+            hierarchy_create_items("", h.menu);
+        } else {
+            h.menu = entity_menu_items(row);
         }
-        ImGui::SetItemTooltip("An entity with a GeometryCache: choose its .fageo in the Inspector");
-        at_track("tree:ctx:geocache");
-        hierarchy_soft_body_menu("");
-        hierarchy_interaction_menu("");
-        hierarchy_world_panel_item("");
-        ImGui::EndPopup();
-    }
-    ImGui::EndChild();
-
-    hierRowsPrev_.swap(hierRows_);  // the order a Shift click of the next frame selects over
-    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) hierClickPending_.clear();
-
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) hierFocusFrame_ = uiFrame_;
-    // Delete removes the selected entities while the tree has the focus (not while typing in a box).
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
-        ImGui::IsKeyPressed(ImGuiKey_Delete, false) && !selection_.empty())
-        hierarchy_destroy_selection();
-
-    if (hierRenameOpen_) {
-        ImGui::OpenPopup("Rename entity");
-        hierRenameOpen_ = false;
-    }
-    if (ImGui::BeginPopup("Rename entity")) {
-        ImGui::TextDisabled("Name of '%s'", hierRenameId_.c_str());
-        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        const bool enter = ImGui::InputText("##rename", &hierRenameText_,
-                                            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-        at_track("tree:rename:text");
-        if (enter) {
-            std::string err;
-            CommandResult r = edit_command("hier:rename:" + hierRenameId_, "scene.set_component",
-                                           field_edit_args(hierRenameId_, "EntityInfo", "name", hierRenameText_), &err);
-            if (!r.ok) notify("Could not rename: " + err, 2);
-            ImGui::CloseCurrentPopup();
+        // At the pointer, unless the keyboard asked for it and the pointer is elsewhere: then under its row.
+        std::string label;
+        for (const auto& [id, node] : h.rows)
+            if (id == row) label = node;
+        const Rect at = ui.last_rect(label.empty() ? stripId : label);
+        const bool onIt =
+            pointer &&
+            ui.last_rect(row.empty() ? area.substr(0, area.size() - 1) : label).contains(*pointer);
+        if (onIt) {
+            h.menuAt.rect = Rect{pointer->x, pointer->y, 1.0f, 1.0f};
+        } else {
+            h.menuAt.rect = at;
+            h.menuKeyboard = true;
         }
-        ImGui::EndPopup();
+        ui.invalidate();
     }
-    draw_attach_popup();
-    ImGui::End();
+    if (!h.menu.empty()) {
+        toolui::PopupMenuProps popup;
+        popup.name = "editor.hierarchy.menu"_k;
+        popup.items = h.menu;
+        popup.where = h.menuAt;
+        popup.keyboard = h.menuKeyboard;
+        if (toolui::popup_menu(ui, "menu", popup).closed) {
+            h.menu.clear();
+            ui.invalidate();
+        }
+    }
+
+    if (move) hierarchy_reparent(move->first, move->second);
+    if (!r.remove.empty()) hierarchy_destroy_selection();
+
+    const std::string& focus = ui.focus();
+    if (focus.compare(0, area.size(), area) == 0) {
+        // No window of ImGui keeps the keyboard with it, so that its keys (Delete, the gizmo's) are not two panels'.
+        if (hierFocusFrame_ == 0 || hierFocusFrame_ + 1 < uiFrame_) ImGui::SetWindowFocus(nullptr);
+        hierFocusFrame_ = uiFrame_;
+    }
 }
 
-void Editor::draw_attach_popup() {
-    if (hierAttachOpen_) {
-        ImGui::OpenPopup("Attach to bone");
-        hierAttachOpen_ = false;
+// The menu of a row (the selection has it): what it does is done to the whole selection, or to the row.
+std::vector<menus::Item> Editor::entity_menu_items(const std::string& id) {
+    std::vector<menus::Item> out;
+    World& w = world();
+    const Entity e = w.find_by_id(id);
+    if (e.is_null()) return out;
+    const std::string many = selection_.size() > 1 ? " (" + std::to_string(selection_.size()) + ")" : std::string();
+    out.push_back(menu_item("tree:ctx:child", "Create empty child", [this, id] { hierarchy_spawn(id, "New Entity"); }));
+    hierarchy_create_items(id, out);
+    out.push_back(menu_item("tree:ctx:duplicate", "Duplicate" + many, [this] { hierarchy_duplicate_selection(); }));
+    out.push_back(menu_item("tree:ctx:copy", "Copy" + many, [this] { entity_copy(); }));
+    out.back().shortcut = "Mod+C";
+    out.push_back(menu_item("tree:ctx:cut", "Cut" + many, [this] { entity_cut(); }));
+    out.back().shortcut = "Mod+X";
+    out.push_back(menu_item("tree:ctx:paste", "Paste", [this] { entity_paste(); }));
+    out.back().shortcut = "Mod+V";
+    out.back().enabled = clipboard_has_text();
+    out.back().reason = "The clipboard holds no text: copy entities first.";
+    out.push_back(menu_item("tree:ctx:rename", "Rename...", [this, id] {
+        hierarchy_->rename = id;
+        shell_->ui().invalidate();
+    }));
+    out.back().shortcut = "F2";
+    const bool active = std::as_const(w).info(e).active;
+    out.push_back(menu_item("tree:ctx:active", "Active", [this, id, active] {
+        std::string err;
+        const CommandResult r = edit_command("hier:active:" + id, "scene.set_component",
+                                             field_edit_args(id, "EntityInfo", "active", !active), &err);
+        if (!r.ok) notify("Could not change Active: " + err, 2);
+    }));
+    out.back().checked = active;
+    out.push_back(menu_item("tree:ctx:attach", "Attach to bone...", [this, id] {
+        hierarchy_->attachId = id;
+        hierarchy_->attachHost.clear();
+        hierarchy_->attachFilter.clear();
+        hierarchy_->attaching = true;
+        shell_->ui().invalidate();
+    }));
+    if (!w.parent(e).is_null()) {
+        out.push_back(menu_item("tree:ctx:unparent", "Move to the top level", [this, id] {
+            std::string err;
+            const CommandResult r = edit_command("hier:parent:" + std::to_string(uiFrame_), "scene.set_parent",
+                                                 Json::object({{"id", id}, {"parent", nullptr}}), &err);
+            if (!r.ok) notify("Could not move the entity: " + err, 2);
+        }));
     }
-    if (!ImGui::BeginPopup("Attach to bone")) return;
-    World& w = engine_->world();
-    const Entity e = w.find_by_id(hierAttachId_);
+    out.push_back(menus::separator());
+    out.push_back(menu_item("tree:ctx:delete", "Delete" + many, [this] { hierarchy_destroy_selection(); }));
+    out.back().shortcut = "Delete";
+    return out;
+}
+
+// "Attach to bone...": a character and one of its bones, roles or sockets.
+void Editor::declare_hierarchy_dialog() {
+    if (!hierarchy_ || !shell_) return;
+    HierarchyPanel& h = *hierarchy_;
+    if (!h.menu.empty() && !shell_->shown("hierarchy")) h.menu.clear();
+    if (!h.attaching || !engine_) return;
+    toolui::Ui& ui = shell_->ui();
+    World& w = world();
+    const Entity e = w.find_by_id(h.attachId);
     if (e.is_null()) {
-        ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        h.attaching = false;
         return;
     }
     // Who it can hang from: every entity with a glTF model that does not hang from the thing itself.
     std::vector<Entity> hosts;
-    const auto offer = [&](Entity h) {
-        for (Entity p = h; !p.is_null(); p = w.parent(p))
+    const auto offer = [&](Entity host) {
+        for (Entity p = host; !p.is_null(); p = w.parent(p))
             if (p == e) return;
-        if (!skinned_model_path(w, h).empty()) hosts.push_back(h);
+        if (!skinned_model_path(w, host).empty()) hosts.push_back(host);
     };
-    w.each<Animator>([&](Entity h, Animator&) { offer(h); });
-    w.each<MeshRenderer>([&](Entity h, MeshRenderer&) {
-        if (!w.has<Animator>(h)) offer(h);
+    w.each<Animator>([&](Entity host, Animator&) { offer(host); });
+    w.each<MeshRenderer>([&](Entity host, MeshRenderer&) {
+        if (!w.has<Animator>(host)) offer(host);
     });
-    if (hosts.empty()) {
-        ImGui::TextUnformatted("No entity has a glTF model with bones to hang it from.");
-        at_track("tree:attach:none");
-        ImGui::EndPopup();
-        return;
-    }
-    Entity host = w.find_by_id(hierAttachHost_);
-    if (std::find(hosts.begin(), hosts.end(), host) == hosts.end()) {
-        host = hosts.front();  // the character it hangs under already, else the first one
-        for (Entity p = w.parent(e); !p.is_null(); p = w.parent(p))
-            if (std::find(hosts.begin(), hosts.end(), p) != hosts.end()) {
-                host = p;
-                break;
-            }
-        hierAttachHost_ = w.id_of(host);
-    }
-    const auto label = [&](Entity h) {
-        const EntityInfo* info = w.get<EntityInfo>(h);
-        return (info && !info->name.empty() ? info->name : w.id_of(h)) + "##" + w.id_of(h);
-    };
-    ImGui::SetNextItemWidth(240);
-    if (ImGui::BeginCombo("Character", label(host).c_str())) {
-        for (Entity h : hosts) {
-            if (ImGui::Selectable(label(h).c_str(), h == host)) hierAttachHost_ = w.id_of(h);
-            at_track("tree:attach:host:" + w.id_of(h));
-        }
-        ImGui::EndCombo();
-    }
-    at_track("tree:attach:host");
-    ImGui::SetNextItemWidth(240);
-    ImGui::InputTextWithHint("##filter", "Filter", &hierAttachFilter_);
-    at_track("tree:attach:filter");
+
+    toolui::DialogProps props;
+    props.title = "editor.hierarchy.attachTitle"_k;
+    props.buttons = {{.key = "cancel", .name = "editor.hierarchy.cancel"_k, .cancel = true}};
+    props.layout.width = 340.0f;
+    toolui::DialogResult dialog = toolui::dialog_begin(ui, "editor/attach", props);
     std::string picked;
-    if (ImGui::BeginChild("##places", ImVec2(300, 220), ImGuiChildFlags_Borders)) {
-        const Result<AttachNames> names = model_attach_names(w, host);
+    std::vector<std::pair<std::string, std::string>> tracked;  // (autotest's name, node)
+    if (hosts.empty()) {
+        tracked.emplace_back("tree:attach:none", ui.child_id("none"));
+        ui.text("none", "editor.hierarchy.attachNone"_k, toolui::TextLook{.wrap = true});
+    } else {
+        Entity host = w.find_by_id(h.attachHost);
+        if (std::find(hosts.begin(), hosts.end(), host) == hosts.end()) {
+            host = hosts.front();  // the character it hangs under already, else the first one
+            for (Entity p = w.parent(e); !p.is_null(); p = w.parent(p))
+                if (std::find(hosts.begin(), hosts.end(), p) != hosts.end()) {
+                    host = p;
+                    break;
+                }
+            h.attachHost = w.id_of(host);
+        }
+        std::vector<toolui::DropOption> options;
+        for (const Entity each : hosts) {
+            const std::string& name = std::as_const(w).info(each).name;
+            options.push_back(
+                {.key = w.id_of(each), .name = toolui::literal_text(name.empty() ? w.id_of(each) : name)});
+        }
+        toolui::DropDownProps character;
+        character.name = "editor.hierarchy.character"_k;
+        character.options = options;
+        character.value = h.attachHost;
+        tracked.emplace_back("tree:attach:host", ui.child_id("host"));
+        const toolui::DropDownResult chosen = toolui::drop_down(ui, "host", character);
+        if (chosen.changed) h.attachHost = chosen.value;
+
+        toolui::TextFieldProps filter;
+        filter.name = "editor.hierarchy.attachFilter"_k;
+        filter.value = h.attachFilter;
+        filter.placeholder = "editor.hierarchy.attachFilter"_k;
+        filter.search = true;
+        filter.reportsEdits = false;
+        tracked.emplace_back("tree:attach:filter", ui.child_id("filter"));
+        const toolui::TextFieldResult typed = toolui::text_field(ui, "filter", filter);
+        h.attachFilter = typed.value;
+
+        ui.scroll("places", toolui::Layout{.height = 220.0f, .shrink = 1.0f});
+        const Result<AttachNames> names = model_attach_names(w, w.find_by_id(h.attachHost));
         if (!names) {
-            ImGui::TextWrapped("%s", names.error().message.c_str());
+            ui.text("error", toolui::literal_text(names.error().message), toolui::TextLook{.wrap = true});
         } else {
-            const std::string filter = to_lower(hierAttachFilter_);
-            const auto group = [&](const char* title, const std::vector<std::string>& list) {
+            const std::string wanted = to_lower(h.attachFilter);
+            const auto group = [&](std::string_view key, const toolui::Text& title,
+                                   const std::vector<std::string>& list) {
                 bool titled = false;
-                for (const std::string& n : list) {
-                    if (to_lower(n).find(filter) == std::string::npos) continue;
-                    if (!titled) ImGui::SeparatorText(title);
+                for (const std::string& name : list) {
+                    if (to_lower(name).find(wanted) == std::string::npos) continue;
+                    if (!titled) ui.text(std::string(key) + ":title", title, toolui::TextLook{.bold = true});
                     titled = true;
-                    ImGui::PushID(title);
-                    if (ImGui::Selectable(n.c_str())) picked = n;
-                    ImGui::PopID();
-                    at_track("tree:attach:bone:" + n);
+                    toolui::ButtonProps place;
+                    place.name = toolui::literal_text(name);
+                    const std::string node = std::string(key) + ":" + name;
+                    tracked.emplace_back("tree:attach:bone:" + name, ui.child_id(node));
+                    if (toolui::button(ui, node, place).clicked) picked = name;
                 }
             };
-            group("Sockets", names->sockets);
-            group("Bones", names->bones);
-            group("Rig roles", names->roles);
+            group("socket", "editor.hierarchy.sockets"_k, names->sockets);
+            group("bone", "editor.hierarchy.bones"_k, names->bones);
+            group("role", "editor.hierarchy.roles"_k, names->roles);
         }
+        ui.close();
     }
-    ImGui::EndChild();
-    if (!picked.empty()) {
-        attach_to_bone(hierAttachId_, hierAttachHost_, picked);
-        ImGui::CloseCurrentPopup();
+    toolui::dialog_end(ui, props, dialog);
+    h.dialogNodes = std::move(tracked);
+    if (!picked.empty()) attach_to_bone(h.attachId, h.attachHost, picked);
+    if (!picked.empty() || !dialog.chosen.empty()) {
+        h.attaching = false;
+        ui.invalidate();
     }
-    ImGui::EndPopup();
+}
+
+void Editor::track_hierarchy() {
+    if (!at_recording() || !shell_ || !hierarchy_ || shell_->stage()) return;
+    const HierarchyPanel& h = *hierarchy_;
+    toolui::Ui& ui = shell_->ui();
+    const auto of = [&](const char* name, const std::string& node) {
+        if (ui.find(node)) at_track_node(name, node);
+    };
+    // The rows on screen, under the names the autotest and the agents have always used.
+    for (const auto& [id, node] : h.rows)
+        if (const toolui::Node* label = ui.find(node); label && label->parent != toolui::kNoNode)
+            at_track_node("tree:" + id, std::string(ui.node(label->parent).id));
+    if (h.attaching)
+        for (const auto& [name, node] : h.dialogNodes) of(name.c_str(), node);
+    const std::string area = h.treeId.substr(0, h.treeId.rfind('/') + 1);
+    of("tree:filter", area + "filter");
+    of("tree:add", area + "add");
+    of("tree:empty", area + "empty");
+    of("tree:rename:text", h.renameFieldId);
+    at_track_menu(h.menu);
 }
 
 void Editor::attach_to_bone(const std::string& id, const std::string& hostId, const std::string& bone) {

@@ -11,8 +11,6 @@ namespace fa::editor {
 
 void Editor::select_ids(const std::vector<std::string>& ids, const std::string& primary) {
     selection_.set(ids, primary);
-    hierAnchor_ = selection_.primary();  // the next Shift click selects from here, and the tree scrolls to it
-    hierLastSelected_ = selection_.primary();
 }
 
 namespace {

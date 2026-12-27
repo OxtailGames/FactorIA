@@ -2799,3 +2799,69 @@ TEST_CASE("list: two rows with one key are told once, and each is pressed where 
     l.click("c", mods::kShift);
     CHECK(l.chosen() == "a c");  // the range starts at the third row, so "b" is not in it
 }
+
+namespace {
+
+// A model whose rows show one text and offer another to be renamed.
+struct Titled : VectorModel {
+    std::string edit_text(std::size_t i) const override { return "new " + items[i].key; }
+    std::string tip(std::size_t i) const override { return "key " + items[i].key; }
+};
+
+}  // namespace
+
+TEST_CASE("list: the owner asks for a rename, and the field starts with the model's text for it") {
+    Titled model;
+    model.items.push_back({"a", "Door (wood)", {}});
+    model.items.push_back({"b", "Wall", {}});
+    Selection selection;
+    std::optional<std::string> ask;
+    ListResult last;
+    std::string field;
+    Stage stage([&](Ui& ui) {
+        ListProps props;
+        props.name = literal_text("Things");
+        props.model = &model;
+        props.selection = &selection;
+        props.renamable = true;
+        props.rename = std::exchange(ask, std::nullopt);
+        props.layout = toolui_test::sized(200, 240);
+        const ListResult r = list(ui, "l", props);
+        field = r.renameField;
+        if (r.renamed) last = r;
+    });
+    stage.frame();
+    CHECK(field.empty());
+    // A row with a tip is still pressed as a whole.
+    toolui_test::click(stage, "l/view/rows/b/label");
+    stage.frame();
+    CHECK(selection.keys.contains("b"));
+    ask = "a";
+    stage.ui.invalidate();
+    stage.frame();
+    stage.frame();
+    CHECK(field == "test/l/view/rows/a/rename");
+    CHECK(stage.ui.focus() == field);
+    stage.press(UiKey::End);
+    stage.type("x");  // typed after the model's text, which is what the field started with
+    stage.press(UiKey::Enter);
+    stage.frame();
+    REQUIRE(last.renamed);
+    CHECK(last.renamed->key == "a");
+    CHECK(last.renamed->value == "new ax");
+    CHECK(field.empty());
+}
+
+TEST_CASE("list: a click beside the rows with Shift or the command key takes nothing away") {
+    Listed l(3);
+    l.click("k1");
+    const Node& rows = l.stage.at("l/view/rows");
+    const fa::Vec2 below{rows.rect.x + 10, rows.rect.y + rows.rect.h - 5};
+    for (const std::uint8_t held : {std::uint8_t(mods::kShift), l.stage.mod()}) {
+        l.stage.ui.feed(InputEvent::down(below.x, below.y, l.time, PointerButton::Primary, held));
+        l.stage.ui.feed(InputEvent::up(below.x, below.y, l.time, PointerButton::Primary, held));
+        l.time += 1.0;
+        l.stage.frame();
+        CHECK(l.chosen() == "k1");
+    }
+}

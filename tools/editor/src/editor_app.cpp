@@ -783,6 +783,7 @@ bool Editor::boot(const std::string& dirIn) {
     voxel_ = VoxelUi{};        // its document and stroke belong to the old project
     level_ = LevelUi{};        // its document belongs to the old project
     anim_ = AnimUi{};
+    hierarchy_.reset();  // its rows are the old project's
     undo_.clear();
     redo_.clear();
     selection_.clear();
@@ -2821,6 +2822,7 @@ void Editor::build_ui() {
             declare_toolbar();
             shell_->declare_dock();
             declare_status_bar();
+            declare_hierarchy_dialog();
         }
         declare_interface_dialog();
         shell_->end(flags);
@@ -2831,6 +2833,7 @@ void Editor::build_ui() {
         for (const char* mode : {"select", "move", "rotate", "scale"})
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
         track_view_header();
+        track_hierarchy();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2850,7 +2853,6 @@ void Editor::build_ui() {
         for (std::size_t i = 0; i < kShellPanels; ++i)
             if (!*flags[i]) panel_closed(i);
         if (showViewport_) draw_viewport();
-        if (showHierarchy_) draw_hierarchy_panel();
         if (showInspector_) draw_inspector_panel();
         if (showConsole_) draw_console();
         if (showProject_) draw_project_panel();

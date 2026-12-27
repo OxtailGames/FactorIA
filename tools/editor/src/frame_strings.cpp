@@ -124,7 +124,30 @@ Json frame_strings() {
                     {"objects", "Objects"},
                     {"files", "Files"},
                     {"askGroup", "Assistant"},
-                    {"ask", "Ask the AI Assistant"}}}}}};
+                    {"ask", "Ask the AI Assistant"}}},
+                  {"hierarchy",
+                   {{"playBanner", "Game running"},
+                    {"playBannerTip", "Edits change the running game and are lost on Stop."},
+                    {"search", "Search entities"},
+                    {"searchHint", "Search name or id..."},
+                    {"searchTip", "Show only entities whose name or id contains every word typed here"},
+                    {"add", "New entity"},
+                    {"addTip", "Create an empty entity at the top level (scene.spawn)"},
+                    {"entities", "Entities"},
+                    {"found", "Entities found"},
+                    {"empty", "The scene has no entities."},
+                    {"noMatch", "No entity matches."},
+                    {"emptySpace", "Below the entities"},
+                    {"emptySpaceTip", "Drop an entity here to move it to the top level. Right-click to create one."},
+                    {"menu", "Entity"},
+                    {"attachTitle", "Attach to bone"},
+                    {"attachNone", "No entity has a glTF model with bones to hang it from."},
+                    {"character", "Character"},
+                    {"attachFilter", "Filter"},
+                    {"sockets", "Sockets"},
+                    {"bones", "Bones"},
+                    {"roles", "Rig roles"},
+                    {"cancel", "Cancel"}}}}}};
 }
 
 }  // namespace fa::editor

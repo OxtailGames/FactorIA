@@ -120,6 +120,10 @@ public:
     // While the old rows are shown, one of a node that left the model is not asked about.
     bool gone(std::size_t i) const { return shows_old() && !model->parent(rows[i].key); }
     std::string text(std::size_t i) const override { return gone(i) ? std::string() : model->text(rows[i].key); }
+    std::string edit_text(std::size_t i) const override {
+        return gone(i) ? std::string() : model->edit_text(rows[i].key);
+    }
+    std::string tip(std::size_t i) const override { return gone(i) ? std::string() : model->tip(rows[i].key); }
     std::optional<Icon> icon(std::size_t i) const override { return gone(i) ? std::nullopt : model->icon(rows[i].key); }
     bool can_rename(std::size_t i) const override { return !gone(i) && model->can_rename(rows[i].key); }
     std::uint64_t revision() const override { return built; }
@@ -512,6 +516,7 @@ ListResult tree(Ui& ui, std::string_view key, const TreeProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
     spec.name = props.name;

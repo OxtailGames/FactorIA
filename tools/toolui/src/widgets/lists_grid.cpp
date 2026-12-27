@@ -151,7 +151,7 @@ private:
         desc.layout.paddingX = desc.layout.paddingY = Space::X4;
         ui_.open(nodeKey, desc);
         picture(row, info.key);
-        if (!rename_field(info.key, "", info.text)) {
+        if (mem_.renaming != info.key || !rename_field(info.key, "", rename_value(row, ""))) {
             NodeDesc label;
             label.kind = "text";
             label.role = Role::Text;
@@ -179,6 +179,7 @@ ListResult grid(Ui& ui, std::string_view key, const GridProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
     spec.name = props.name;

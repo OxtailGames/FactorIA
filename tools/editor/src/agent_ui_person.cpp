@@ -56,6 +56,9 @@ constexpr Rule kRules[] = {
     {"editor/panelsList/reset", "it replaces the person's arrangement of the panels"},
     {"editor/dock/panel/viewport/viewHeader/**", nullptr},
     {"editor/dock/panel/viewport/viewHeader/view.menu/list/onDemand", nullptr, kAnywhere},
+    // The Hierarchy changes the open scene only, undo included: its rows, its menu and the dialog it opens.
+    {"editor/dock/panel/hierarchy/**", nullptr},
+    {"editor/attach/**", nullptr},
 
     // The menus' items, one by one: a new one is nobody's until it is here.
     {"menu:ai", nullptr},

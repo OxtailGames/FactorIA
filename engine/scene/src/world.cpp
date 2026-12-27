@@ -105,6 +105,7 @@ Mat4 compose_bone_frame(const Mat4& target, const World::BoneFrame& f, const Fee
 struct World::Impl {
     using Slot = WorldSlot;
     std::uint64_t revClock = 0;
+    std::uint64_t listClock = 0;  // World::list_revision()
     bool unedited = false;  // World::unedited
 
     // The hierarchy cache (docs/design/ARCHITECTURE_CORE.md, "The hierarchy cache"): per entity index, the world matrix and the
@@ -372,6 +373,7 @@ Entity World::create(std::string_view name, std::string_view id) {
     slot.parent = kNullEntity;
     slot.children.clear();
     slot.revision = ++d.revClock;
+    ++d.listClock;
     ++d.aliveCount;
 
     std::string finalId;
@@ -406,6 +408,8 @@ bool World::pending_destroy(Entity e) const { return impl_->pending_destroy(e); 
 
 std::uint64_t World::revision() const { return impl_->revClock; }
 
+std::uint64_t World::list_revision() const { return impl_->listClock; }
+
 std::size_t World::entity_count() const { return impl_->aliveCount; }
 
 std::size_t World::index_bound() const { return impl_->slots.size(); }
@@ -417,6 +421,7 @@ void World::destroy(Entity e) {
     Impl::Slot& s = impl_->slots[e.index];
     if (s.pending) return;
     s.pending = true;
+    ++impl_->listClock;
     impl_->pending.push_back(e);
     // The entity (and its children) stop being findable right away and their ids become reusable; the memory and
     // components live until flush() so systems can keep iterating.
@@ -433,6 +438,8 @@ void World::destroy(Entity e) {
 void World::destroy_immediate(Entity e) {
     Impl& d = *impl_;
     if (!alive(e)) return;
+
+    ++d.listClock;
 
     // Collect the subtree (parents before children).
     std::vector<Entity> subtree{e};
@@ -629,6 +636,7 @@ Result<void> World::set_id(Entity e, std::string_view newId) {
     impl_->unregister_id(e);
     inf.id = std::string(newId);
     impl_->ids[inf.id] = e;
+    ++impl_->listClock;
     bump_revision(e);
     return {};
 }
@@ -813,7 +821,10 @@ void World::set_parent(Entity child, Entity parent, bool keepWorldTransform, int
     }
     d.dirty_world(child);
     d.dirty_active(child);
-    if (oldParent != parent || oldPos != newPos) bump_revision(child);  // putting it back where it was is not an edit
+    if (oldParent != parent || oldPos != newPos) {
+        ++d.listClock;
+        bump_revision(child);  // putting it back where it was is not an edit
+    }
     // Only a move to ANOTHER parent changes where the child is. Re-inserting under the same parent (reordering the
     // children of a Panel, scene.set_parent with an index) leaves the layout offset and the Transform alone: the world
     // does not change.
@@ -1230,6 +1241,7 @@ void Access<World>::restore(const WorldState& in, World& world, ArrayStamps& sta
         if (!same && live.alive) live.revision = ++d.revClock;
     }
     ++d.revClock;  // World::revision() moves: something read from the whole scene is read again
+    ++d.listClock;
     // The hierarchy cache is filled again as it is read.
     d.hstate.clear();
     d.hstate.resize(count);

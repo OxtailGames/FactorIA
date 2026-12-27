@@ -904,3 +904,40 @@ TEST_CASE("world: the portable state hash takes every NaN for the same one") {
     options.portable = &b;
     CHECK(world_state_hash(b, options).hash == one);
 }
+
+TEST_CASE("world: list_revision moves when which entities there are or how they hang changes, not on edits") {
+    World w;
+    std::uint64_t seen = w.list_revision();
+    const auto moved = [&] {
+        const bool out = w.list_revision() != seen;
+        seen = w.list_revision();
+        return out;
+    };
+    const Entity a = w.create("a", "a");
+    CHECK(moved());
+    const Entity b = w.create("b", "b");
+    const Entity c = w.create("c", "c");
+    CHECK(moved());
+    const Json move = Json::object({{"position", Json::array({1.0, 2.0, 3.0})}});
+    CHECK(patch_component(w, a, World::type_of<Transform>(), move).ok());
+    w.set_active(a, false);
+    w.bump_revision(a);
+    (void)w.info(a);
+    CHECK_FALSE(moved());
+    w.set_parent(b, a);
+    CHECK(moved());
+    w.set_parent(c, a);
+    CHECK(moved());
+    w.set_parent(c, a, false, 0);  // before its sibling
+    CHECK(moved());
+    w.set_parent(c, a, false, 0);  // where it already is
+    CHECK_FALSE(moved());
+    CHECK(w.set_id(c, "c2").ok());
+    CHECK(moved());
+    w.destroy(b);
+    CHECK(moved());
+    w.flush();
+    seen = w.list_revision();
+    w.destroy_immediate(a);
+    CHECK(moved());
+}
