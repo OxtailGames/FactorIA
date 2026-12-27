@@ -1,0 +1,409 @@
+// The AI Assistant panel as a whole, headless and with scripted data: what a still one costs, the frames a run at work
+// asks for, what only the person can answer, and that each control reaches the editor.
+#include <doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "ai_panel_view.h"
+#include "fa/platform/clipboard.h"
+#include "shell.h"
+
+namespace stdfs = std::filesystem;
+namespace toolui = fa::toolui;
+using fa::Json;
+using fa::editor::AiAnswer;
+using fa::editor::AiChatRow;
+using fa::editor::AiPanel;
+using fa::editor::AiPanelCard;
+using fa::editor::AiPanelHost;
+using fa::editor::AiPanelState;
+using fa::editor::ChatHistoryEntry;
+using fa::editor::ChatItem;
+using toolui::InputEvent;
+using toolui::UiKey;
+
+namespace {
+
+struct Board : fa::Clipboard {
+    std::string text;
+    bool supported() const override { return true; }
+    std::string get() override { return text; }
+    void set(const std::string& value) override { text = value; }
+};
+
+ChatItem said(ChatItem::Kind kind, std::string text) {
+    ChatItem c;
+    c.kind = kind;
+    c.text = std::move(text);
+    return c;
+}
+
+struct Window {
+    stdfs::path dir;
+    fa::editor::Shell shell;
+    AiPanel panel;
+    AiPanelState state;
+    AiPanelHost host;
+    std::vector<ChatItem> items;
+    std::vector<AiPanelCard> cards;
+    std::vector<fa::ai::Review> reviews;
+    std::vector<ChatHistoryEntry> history;
+    std::string draft, focus;
+    int count = 2;
+    Board board;
+    std::array<bool, fa::editor::kShellPanels> on{};
+    std::array<bool*, fa::editor::kShellPanels> flags{};
+    std::vector<std::string> did;  // what the panel asked for, in order
+    double time = 0.0;
+    static constexpr float kWidth = 1024.0f, kHeight = 800.0f;
+
+    explicit Window(const char* name)
+        : dir(stdfs::temp_directory_path() / name),
+          shell((stdfs::remove_all(dir), stdfs::create_directories(dir), dir / "layout.json"), dir / "missing.ini",
+                {}) {
+        for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
+        shell.ui().set_clipboard(&board);
+        state.chats = {{"a", "First", true, false, false}};
+        state.chat = "a";
+        state.items = &items;
+        state.draft = &draft;
+        state.reviewCount = &count;
+        state.reviewFocus = &focus;
+        state.maxReviewers = 5;
+        state.now = 1800000000;
+        host.newChat = [this] { did.push_back("new"); };
+        host.selectChat = [this](const std::string& id) { did.push_back("select " + id); };
+        host.closeChat = [this](const std::string& id) { did.push_back("close " + id); };
+        host.history = [this] { return history; };
+        host.chatBusy = [](const std::string& id) { return id == "busy"; };
+        host.reopenChat = [this](const std::string& id) { did.push_back("reopen " + id); };
+        host.eraseChat = [this](const std::string& id) {
+            did.push_back("erase " + id);
+            std::erase_if(history, [&id](const ChatHistoryEntry& h) { return h.id == id; });
+        };
+        host.openProviderDocs = [this] { did.push_back("docs"); };
+        host.redetect = [this] { did.push_back("redetect"); };
+        host.startReview = [this](const std::string& kind) { did.push_back("review " + kind); };
+        host.showReviews = [this](bool shown) {
+            did.push_back(shown ? "reviews" : "back");
+            state.reviewsShown = shown;
+        };
+        host.selectReview = [this](const std::string& id) { did.push_back("choose " + id); };
+        host.sendReview = [this](const fa::ai::Review& r) { did.push_back("post " + r.id); };
+        host.releaseLock = [this](const std::string& folder) { did.push_back("release " + folder); };
+        host.stuckStop = [this] { did.push_back("stuck stop"); };
+        host.stuckCheck = [this] { did.push_back("stuck check"); };
+        host.answer = [this](std::uint64_t card, AiAnswer answer) {
+            did.push_back("answer " + std::to_string(card) + " " + std::to_string(int(answer)));
+        };
+        host.revert = [this](std::size_t item) { did.push_back("revert " + std::to_string(item)); };
+        host.undoRevert = [this](std::size_t item) { did.push_back("undo " + std::to_string(item)); };
+        host.compose.send = [this](const std::string& text) { did.push_back("send " + text); };
+        host.compose.stop = [this] { did.push_back("stop"); };
+        host.compose.attachSession = [this] { did.push_back("session"); };
+    }
+    ~Window() {
+        std::error_code ec;
+        stdfs::remove_all(dir, ec);
+    }
+
+    void frame() {
+        state.cards = cards;
+        state.reviews = &reviews;
+        shell.sync(flags);
+        shell.begin(int(kWidth), int(kHeight), 1.0f, 0.0f);
+        toolui::Ui& ui = shell.ui();
+        toolui::NodeDesc area;
+        area.layout.width = 420.0f;
+        area.layout.height = 760.0f;
+        area.layout.shrink = 0.0f;
+        ui.open("host", area);
+        panel.declare(ui, state, host);
+        ui.close();
+        shell.end(flags);
+    }
+    void settle() {
+        for (int i = 0; i < 6; ++i) frame();
+    }
+    toolui::FrameNeed need() {
+        toolui::Ui& ui = shell.ui();
+        return ui.next_frame(ui.now(), {int(kWidth), int(kHeight), 1.0f});
+    }
+    bool still() {
+        toolui::Ui& ui = shell.ui();
+        const toolui::FrameNeed n = ui.next_frame(ui.now() + 100.0, {int(kWidth), int(kHeight), 1.0f});
+        return !n.build && !n.draw && n.wakeIn < 0.0;
+    }
+    void send(const InputEvent& event) {
+        (void)shell.ui().feed(event);
+        settle();
+    }
+    void press(UiKey key, std::uint8_t modifiers = 0) {
+        send(InputEvent::key_down(key, modifiers, time));
+        send(InputEvent::key_up(key, modifiers));
+    }
+    void click(const toolui::Node& node) {
+        const float x = node.rect.x + node.rect.w * 0.5f, y = node.rect.y + node.rect.h * 0.5f;
+        time += 1.0;
+        send(InputEvent::move(x, y, time));
+        send(InputEvent::down(x, y, time, toolui::PointerButton::Primary));
+        send(InputEvent::up(x, y, time, toolui::PointerButton::Primary));
+    }
+    // The node an autotest and an agent know as `name`; nullptr when the panel does not show it.
+    const toolui::Node* at(const std::string& name) {
+        for (const auto& [known, id] : panel.nodes())
+            if (known == name) return shell.ui().find(id);
+        return nullptr;
+    }
+    const toolui::Node* button(const std::string& name) {
+        const auto found = shell.ui().find(toolui::Role::Button, name);
+        return found.empty() ? nullptr : found.front();
+    }
+    bool click_at(const std::string& name) {
+        const toolui::Node* n = at(name);
+        if (!n) return false;
+        click(*n);
+        return true;
+    }
+    bool click_button(const std::string& name) {
+        const toolui::Node* n = button(name);
+        if (!n) return false;
+        click(*n);
+        return true;
+    }
+    bool says(const std::string& text) {
+        for (const toolui::Node& n : shell.ui().nodes())
+            if (n.name.find(text) != std::string::npos) return true;
+        return false;
+    }
+    bool asked(const std::string& what) const { return std::find(did.begin(), did.end(), what) != did.end(); }
+};
+
+}  // namespace
+
+TEST_CASE("the AI panel: with nothing running it asks for no frame") {
+    Window window("fa_ai_panel_still");
+    window.items = {said(ChatItem::Kind::User, "make a door"), said(ChatItem::Kind::Assistant, "Done.")};
+    window.state.contextTokens = 12000;
+    window.state.contextWindow = 200000;
+    window.state.cost = 0.02;
+    window.state.usage.inputTokens = 100;
+    window.settle();
+    CHECK(window.still());
+    CHECK(window.says("Context 12k / 200k"));
+    for (const char* name : {"ai:input", "ai:input:grip", "ai:run", "ai:message", "ai:review:art", "ai:review:game",
+                             "ai:review:list"}) {
+        CAPTURE(name);
+        CHECK(window.at(name));
+    }
+    CHECK_FALSE(window.at("ai:status"));
+    CHECK_FALSE(window.at("ai:approve:yes"));
+}
+
+TEST_CASE("the AI panel: a run at work asks for its few frames, and none once it ends") {
+    Window window("fa_ai_panel_run");
+    window.state.running = true;
+    window.state.elapsed = 75.0;
+    window.state.idle = 4.0;
+    window.state.locks = {{"scripts", "scripts/"}};
+    window.settle();
+    CHECK(window.at("ai:status"));
+    CHECK(window.says("running 1 min"));
+    toolui::FrameNeed n = window.need();
+    CHECK(n.wakeIn > 0.0);
+    CHECK(n.wakeIn <= 0.2);
+    CHECK(window.click_at("ai:lock:release:scripts"));
+    CHECK(window.asked("release scripts"));
+
+    window.state.running = false;
+    window.state.locks.clear();
+    window.settle();
+    CHECK_FALSE(window.at("ai:status"));
+    CHECK(window.still());
+}
+
+TEST_CASE("the AI panel: a run that looks stuck offers to stop it or to look at it") {
+    Window window("fa_ai_panel_stuck");
+    window.state.running = window.state.stuck = window.state.detached = true;
+    window.state.idle = 600.0;
+    window.settle();
+    CHECK(window.at("ai:stuck"));
+    CHECK(window.at("ai:detached"));
+    CHECK(window.click_at("ai:stuck:check"));
+    CHECK(window.click_at("ai:stuck:stop"));
+    CHECK(window.click_at("ai:stop"));
+    CHECK(window.did == std::vector<std::string>{"stuck check", "stuck stop", "stop"});
+}
+
+TEST_CASE("the AI panel: only the person answers a paid call, and no key does it by habit") {
+    Window window("fa_ai_panel_ask");
+    window.items = {said(ChatItem::Kind::User, "a picture of a door")};
+    window.settle();
+    window.cards = {{7, "Generate an image", "provider / model", "0.04 USD", "a wooden door"}};
+    window.state.running = true;
+    window.settle();
+    REQUIRE(window.at("ai:approve:yes"));
+    REQUIRE(window.at("ai:approve:all"));
+    REQUIRE(window.at("ai:approve:cancel"));
+    CHECK(window.says("a wooden door"));
+    CHECK(window.says("0.04 USD"));
+    // Enter, Space and Escape with the keyboard where the question left it answer nothing.
+    window.press(UiKey::Enter);
+    window.press(UiKey::Space);
+    window.press(UiKey::Escape);
+    window.press(UiKey::Enter, toolui::mods::kCtrl);
+    window.press(UiKey::Enter, toolui::mods::kSuper);
+    CHECK(window.did.empty());
+    CHECK(window.click_at("ai:approve:yes"));
+    CHECK(window.asked("answer 7 0"));
+    window.did.clear();
+    CHECK(window.click_at("ai:approve:cancel"));
+    CHECK(window.asked("answer 7 2"));
+    // From the keyboard: the person puts it on the button and presses it.
+    window.did.clear();
+    const toolui::Node* all = window.at("ai:approve:all");
+    REQUIRE(all);
+    window.shell.ui().set_focus(std::string(all->id));
+    window.settle();
+    window.press(UiKey::Space);
+    CHECK(window.asked("answer 7 1"));
+}
+
+TEST_CASE("the AI panel: Revert is on the run's block, and off while the chat may still write") {
+    Window window("fa_ai_panel_revert");
+    ChatItem run = said(ChatItem::Kind::Run, "");
+    run.modified = {"scripts/a.js"};
+    run.checkpointId = "c1";
+    window.items = {said(ChatItem::Kind::User, "change it"), run};
+    window.settle();
+    CHECK(window.click_at("ai:revert"));
+    CHECK(window.asked("revert 1"));
+    window.did.clear();
+    window.state.busy = true;
+    window.settle();
+    const toolui::Node* off = window.at("ai:revert");
+    REQUIRE(off);
+    CHECK_FALSE(off->enabled);
+    CHECK_FALSE(off->reason.empty());
+    window.click(*off);
+    CHECK(window.did.empty());
+}
+
+TEST_CASE("the AI panel: after Stop the play session can be attached") {
+    Window window("fa_ai_panel_notice");
+    window.settle();
+    CHECK_FALSE(window.button("Attach"));
+    window.state.playNotice = "The play session logged 2 errors.";
+    window.settle();
+    CHECK(window.says("logged 2 errors"));
+    CHECK(window.click_button("Attach"));
+    CHECK(window.asked("session"));
+}
+
+TEST_CASE("the AI panel: a tab picks its chat, and the history deletes in two presses") {
+    Window window("fa_ai_panel_history");
+    window.state.chats = {{"a", "First", true, false, false}, {"b", "Second", false, false, false}};
+    window.history = {{"a", "First", 1800000000}, {"old", "The old one", 1700000000}, {"busy", "At work", 1690000000}};
+    window.settle();
+    const auto tabs = window.shell.ui().find(toolui::Role::Tab, "Second");
+    REQUIRE_FALSE(tabs.empty());
+    window.click(*tabs.front());
+    CHECK(window.asked("select b"));
+    CHECK(window.click_button("New chat"));
+    CHECK(window.asked("new"));
+
+    CHECK(window.click_button("History"));
+    CHECK(window.says("The old one"));
+    CHECK(window.says("First  (open)"));
+    CHECK(window.click_button("The old one"));
+    CHECK(window.asked("reopen old"));
+    CHECK_FALSE(window.says("The old one"));  // it closed
+
+    CHECK(window.click_button("History"));
+    window.did.clear();
+    const auto deletes = window.shell.ui().find(toolui::Role::Button, "Delete");
+    REQUIRE(deletes.size() == 3);
+    CHECK_FALSE(deletes[2]->enabled);  // its chat is at work
+    window.click(*deletes[1]);
+    CHECK(window.did.empty());
+    CHECK(window.click_button("Delete for good?"));
+    CHECK(window.asked("erase old"));
+    CHECK_FALSE(window.says("The old one"));
+}
+
+TEST_CASE("the AI panel: a review costs tokens, so its button only asks") {
+    Window window("fa_ai_panel_review");
+    window.host.reviewRole = [](const std::string& kind) {
+        return fa::editor::AiPanelReviewRole{kind == "art" ? "Art critic" : "Reviewer", "claude", "opus", false};
+    };
+    window.settle();
+    CHECK(window.click_at("ai:review:art"));
+    CHECK(window.did.empty());
+    REQUIRE(window.at("ai:review:start"));
+    CHECK(window.says("Art critique: 2 reviewers"));
+    CHECK(window.says("claude / opus"));
+    // Enter with the keyboard where the question left it starts nothing.
+    window.press(UiKey::Enter);
+    CHECK_FALSE(window.asked("review art"));
+
+    CHECK(window.click_at("ai:review:cancel"));
+    CHECK_FALSE(window.at("ai:review:start"));
+    CHECK(window.did.empty());
+    CHECK(window.click_at("ai:review:game"));
+    REQUIRE(window.at("ai:review:start"));
+    CHECK(window.click_at("ai:review:start"));
+    CHECK(window.asked("review game"));
+    CHECK_FALSE(window.at("ai:review:start"));
+
+    window.state.gameRuns = true;
+    window.settle();
+    const toolui::Node* art = window.at("ai:review:art");
+    REQUIRE(art);
+    CHECK_FALSE(art->enabled);
+    CHECK(art->reason.find("press Stop") != std::string::npos);
+}
+
+TEST_CASE("the AI panel: the saved reviews, their report and its way to the orchestrator") {
+    Window window("fa_ai_panel_reviews");
+    fa::ai::Review one;
+    one.id = "r1";
+    one.role = "artCritic";
+    one.persona = "Painter";
+    one.time = "2026-10-28T21:03:01";
+    one.text = "The palette is flat.";
+    one.score = 6.5;
+    one.pixelArt = Json::parse(R"({"outline": {"score": 4, "note": "uneven"}, "odd": 3, "bad": {"score": "x"}})");
+    window.reviews = {one};
+    window.settle();
+    CHECK(window.click_at("ai:review:list"));
+    CHECK(window.asked("reviews"));
+    CHECK(window.says("6.5 / 10"));
+    CHECK(window.says("outline 4.0"));
+    CHECK(window.says("odd -"));
+    CHECK(window.click_at("ai:review:send"));
+    CHECK(window.asked("post r1"));
+    CHECK(window.click_button("Copy"));
+    CHECK(window.board.text == "The palette is flat.");
+    CHECK(window.still());
+    CHECK(window.click_at("ai:review:back"));
+    CHECK(window.asked("back"));
+    CHECK(window.at("ai:input"));
+}
+
+TEST_CASE("the AI panel: no provider says how to get one") {
+    Window window("fa_ai_panel_none");
+    window.state.providers = fa::editor::AiProviders::None;
+    window.state.noProvider = true;
+    window.state.configError = "ai.json line 3: expected a value";
+    window.settle();
+    CHECK(window.says("No AI provider is configured."));
+    CHECK(window.says("ai.json line 3"));
+    CHECK(window.click_button("Open AI_PROVIDERS.md"));
+    CHECK(window.click_button("Re-detect"));
+    CHECK(window.did == std::vector<std::string>{"docs", "redetect"});
+}

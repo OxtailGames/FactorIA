@@ -671,6 +671,8 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
         text.canvas = canvas;
         text.layout.width = canvas->width / s;
         text.layout.height = text.layout.minHeight = canvas->height / s;
+        // The last of the assistant's paragraphs in sight is what an autotest right-clicks.
+        if (b.kind == AiBlockKind::Paragraph && !b.plain) tracked_.emplace_back("ai:message", ui.child_id("text"));
         ui.open("text", text);
         for (std::size_t l = 0; l < laid.links.size(); ++l) {
             const Link& link = laid.links[l];
@@ -940,6 +942,7 @@ void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& convers
                           : toolui::Text("editor.ai.transcript.end"_k);
         go.style = toolui::ButtonStyle::Primary;
         go.tooltip = "editor.ai.transcript.endTip"_k;
+        tracked_.emplace_back("ai:jump", ui.child_id("go"));
         if (toolui::button(ui, "go", go).clicked) {
             follow_ = true;
             ui.invalidate();
