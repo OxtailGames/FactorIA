@@ -2957,6 +2957,10 @@ enum class ShadowMethod : std::int32_t { Cascades, Virtual };
 // (needs compute shaders; a backend without them uses Cpu, with one warning); Auto = Gpu where the backend has compute shaders, else Cpu.
 enum class OcclusionMode : std::int32_t { Cpu, Gpu, Auto };
 
+// SceneSettings.softwareRays (M126.3): a world of distance fields that compute shaders trace, for light that bounces on a GPU without
+// ray tracing hardware.
+enum class SoftwareRays : std::int32_t { Off, On };
+
 // Scene-wide settings (stored in the scene file under "settings").
 struct SceneSettings {
     Color ambientLight{0.25f, 0.25f, 0.3f, 1.0f};
@@ -3035,6 +3039,7 @@ struct SceneSettings {
     std::int32_t retro3dColorDepth = 0;               // 0 = off, else bits per colour channel 1..8
     bool retro3dColorDither = false;                  // 4x4 ordered dither of the colour depth
     std::int32_t skidMarkPoints = 4000;               // M122: points of all the vehicles' skid marks together; 0 = none
+    SoftwareRays softwareRays = SoftwareRays::Off;    // M126.3: traced bounced light without ray tracing hardware
 };
 
 // M103.4: which cells of a Tilemap one viewer has seen (fog of war). Written by tilemap.fov with `memory`; read with

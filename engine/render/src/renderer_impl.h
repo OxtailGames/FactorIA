@@ -87,6 +87,7 @@
 #include "renderer_ssao.h"
 #include "shadow_tint.h"
 #include "renderer_ssgi.h"
+#include "soft_rays.h"
 #include "font_set.h"
 #include "frame_graph.h"
 #include "gi2d.h"
@@ -255,6 +256,9 @@ struct Renderer::Impl {
     Ssao ssao;    // PostProcess.ssao*: the ambient occlusion passes of each camera (renderer_ssao.h)
     render::ShadowTint shadowTint;  // the coloured shadows without rays (M127.2, shadow_tint.h)
     Ssgi ssgi;  // PostProcess.ssgi*: the bounced light of each camera and its history (renderer_ssgi.h)
+    render::SoftRays softRays;          // SceneSettings.softwareRays (M126.3): the traced world and its passes (soft_rays.h)
+    std::uint64_t softLastUsed = 0;     // the frame (frameSerial) a camera last traced
+    bool softWarned = false;            // "this GPU cannot" was said
     SceneFx
         sceneFx;  // depth of field and motion blur (renderer_dof.h): its shaders, pipelines and the autofocus of each camera
     TaaFx taa;  // temporal antialiasing (renderer_taa.h): its shaders, pipelines and the history of each camera
@@ -1711,6 +1715,10 @@ struct Renderer::Impl {
     // effect reads) and ends; 2 goes on from what that stored.
     void main_pass(DrawContext& ctx, const PassContext& pc, int phase);
     void fill_ssgi_ambient(DrawContext& ctx);  // ctx.ssgiAmbient, once the sky's bake is known
+    // The software rays (soft_rays.h): what a camera asks of the prepass, the passes it declares, and their end of the frame.
+    void soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws);
+    void soft_declare(DrawContext& ctx, FrameGraph& graph, std::vector<ResourceId>& reads, ResourceId envRes);
+    void soft_end_frame();
     SsgiFrame ssgi_frame(const DrawContext& ctx, const JobPlan& plan, ResourceId game);
     void hud_pass(DrawContext& ctx, const Target& into, const char* label);
     // Declares the job's passes in `graph` (plan_job).

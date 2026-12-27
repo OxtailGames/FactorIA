@@ -113,6 +113,8 @@ public:
     Vec3 window_min(int level) const { return windowMin_[level]; }
     const int* window_base(int level) const { return windowBase_[level]; }
     Vec3 terrain_albedo() const { return groundAlbedo_; }
+    Vec3 sun_direction() const { return sunDirection_; }  // toward the sun
+    Vec3 sun_color() const { return sunColor_; }          // black: no sun
 
     // The pages to light again this frame, at most `maxPages`: never lit first, then near levels. Each one counts as lit.
     std::span<const CacheEntry> light_pages(int maxPages = kCachePagesPerFrame);

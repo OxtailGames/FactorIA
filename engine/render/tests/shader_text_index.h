@@ -42,6 +42,7 @@
 #include "shaders/shells.glsl.h"
 #include "shaders/sky.glsl.h"
 #include "shaders/sky_physical.glsl.h"
+#include "shaders/softrays.glsl.h"
 #include "shaders/ssao.glsl.h"
 #include "shaders/ssgi.glsl.h"
 #include "shaders/ssr.glsl.h"
@@ -120,6 +121,7 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &sky_glsl430_pack_texts,
     &sky_physical_glsl300es_pack_texts,
     &sky_physical_glsl430_pack_texts,
+    &softrays_glsl430_pack_texts,
     &ssao_glsl300es_pack_texts,
     &ssao_glsl430_pack_texts,
     &ssgi_glsl300es_pack_texts,
@@ -285,6 +287,9 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &skyphys_sky_shader_desc,
     &skyphys_skyview_shader_desc,
     &skyphys_transmittance_shader_desc,
+    &softrays_apply_shader_desc,
+    &softrays_gather_shader_desc,
+    &softrays_light_shader_desc,
     &ssao_ao_shader_desc,
     &ssao_apply_shader_desc,
     &ssao_blur_shader_desc,

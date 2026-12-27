@@ -846,6 +846,8 @@ void Renderer::shutdown() {
         im.sceneFx.release();
         im.taa.release();
         im.ssgi.release();
+        im.softRays.release();
+        im.rtDenoiser.release();  // the software rays use it in players with no ray tracing
         im.spatial.release();
         im.latency.detach();  // the low-latency SDK's context goes before the device does
         if (feature_on(player_features(), Feature::Upscalers)) {
@@ -1840,6 +1842,9 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::UvDensity, "uvDensity", "Texel density"},
     {DebugView::ProbeVolumes, "probeVolumes", "Probe volumes"},
     {DebugView::VirtualPages, "virtualPages", "Virtual texture pages"},
+    {DebugView::SoftwareFields, "softwareFields", "Software rays: fields"},
+    {DebugView::SoftwareClipmap, "softwareClipmap", "Software rays: clipmap"},
+    {DebugView::SoftwareCache, "softwareCache", "Software rays: lit points"},
 };
 }  // namespace
 

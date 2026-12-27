@@ -113,7 +113,10 @@ enum class DebugView : std::uint8_t {
     Cost,
     UvDensity,
     ProbeVolumes,  // M126.2b: the level of the ProbeVolume brick each pixel reads, the probes in use (pv_read.glsl)
-    VirtualPages   // virtual textures: the base colour coloured by the mip level it is read at, lines between pages
+    VirtualPages,     // virtual textures: the base colour coloured by the mip level it is read at, lines between pages
+    SoftwareFields,   // software rays: what a ray from the camera hits in the distance fields, its normal as a colour
+    SoftwareClipmap,  // the same march through the clipmaps alone, coloured by level
+    SoftwareCache     // the lit points where those rays land
 };
 
 // The one list of the debug views: the name render.debug_view and FA_RENDER_DEBUG_VIEW use, and the label a menu shows. In menu order, None

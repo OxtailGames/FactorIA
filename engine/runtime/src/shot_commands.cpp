@@ -2276,6 +2276,10 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "with black lines between pages (docs/assets/ASSETS_VIRTUAL_TEXTURES.md); a page still coarse shows the "
          "colour "
          "of its coarser level. "
+         "`softwareFields`, `softwareClipmap` and `softwareCache` (docs/SOFTWARE_RAYS.md) replace the opaque picture "
+         "with what a ray from the camera finds in the world of the software rays: the normal where it hits, the "
+         "clipmap level it hits, or the lit point there (magenta: none); choosing one builds that world even with "
+         "SceneSettings.softwareRays off. "
          "`motionVectors` paints the per-pixel motion image the prepass "
          "writes for temporal antialiasing (the direction "
          "of the motion as a hue, its length as the brightness, black = still, grey = no object wrote a vector: the "
@@ -2318,11 +2322,12 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "normals\"; `cascades` needs only a directional light with castShadows). Errors: `invalid_arguments` for a "
          "`view` that is not none, depth, normals, ao, cascades, shadowPages, occlusion, motionVectors, albedo, "
          "material, "
-         "overdraw, cost, uvDensity, probeVolumes or virtualPages (with a "
+         "overdraw, cost, uvDensity, probeVolumes, virtualPages, softwareFields, softwareClipmap or softwareCache "
+         "(with a "
          "did-you-mean); "
          "`unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.",
          debug_view_schema(R"({"type":"object","properties":{
-               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), shadowPages (tinted by the level of the virtual shadow maps' page they read, bright where just drawn), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment), uvDensity (texels per pixel: blue too few, green 1, red too many), probeVolumes (the ProbeVolume brick each pixel reads: green, yellow, orange, red by level, magenta where probes are not in use, dark where none) or virtualPages (virtual textures coloured by the level they read, lines between pages). Omitted: report the current view."}}})"),
+               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), shadowPages (tinted by the level of the virtual shadow maps' page they read, bright where just drawn), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment), uvDensity (texels per pixel: blue too few, green 1, red too many), probeVolumes (the ProbeVolume brick each pixel reads: green, yellow, orange, red by level, magenta where probes are not in use, dark where none), virtualPages (virtual textures coloured by the level they read, lines between pages), softwareFields, softwareClipmap or softwareCache (the software rays' world). Omitted: report the current view."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a, {"view"}, "render.debug_view");
