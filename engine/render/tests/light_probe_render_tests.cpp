@@ -2,8 +2,11 @@
 // probes' SH in place of the sky's ambient, a Baked light lights it only through them, and a scene without probes is drawn as before.
 #include "test_util.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -978,35 +981,56 @@ TEST_CASE("probe volumes on the GPU: a pool smaller than the volume keeps every 
 
 namespace {
 
-// A GPU that makes no probe atlas taller than `tallest`.
-class ShortAtlasGpu : public gpu::RecordingDevice {
+// The recording GPU, which keeps count of the images and buffers that are alive and can refuse a tall probe atlas.
+class ProbeGpuSpy : public gpu::RecordingDevice {
 public:
     using gpu::RecordingDevice::RecordingDevice;
-    int tallest = 1 << 20;
+    int tallest = 1 << 20;  // no probe atlas taller than this is made
     int refused = 0;
+    std::map<std::uint32_t, std::string> images, buffers;  // alive: "label size"
+
     gpu::Image make_image(const gpu::ImageDesc& d) override {
-        if (std::string_view(d.label ? d.label : "") == "probe-atlas" && d.height > tallest) {
+        const std::string label = d.label ? d.label : "";
+        if (label == "probe-atlas" && d.height > tallest) {
             ++refused;
             return {};
         }
-        return gpu::RecordingDevice::make_image(d);
+        const gpu::Image out = gpu::RecordingDevice::make_image(d);
+        images[out.id] = label + " " + std::to_string(d.width) + "x" + std::to_string(d.height) + "x" +
+                         std::to_string(d.numSlices);
+        return out;
+    }
+    gpu::Buffer make_buffer(const gpu::BufferDesc& d) override {
+        const gpu::Buffer out = gpu::RecordingDevice::make_buffer(d);
+        buffers[out.id] = std::string(d.label ? d.label : "") + " " + std::to_string(d.size);
+        return out;
+    }
+    void destroy_image(gpu::Image image) override {
+        images.erase(image.id);
+        gpu::RecordingDevice::destroy_image(image);
+    }
+    void destroy_buffer(gpu::Buffer buffer) override {
+        buffers.erase(buffer.id);
+        gpu::RecordingDevice::destroy_buffer(buffer);
+    }
+    std::vector<std::string> alive() const {
+        std::vector<std::string> out;
+        for (const auto& [id, what] : images) out.push_back("image " + what);
+        for (const auto& [id, what] : buffers) out.push_back("buffer " + what);
+        std::sort(out.begin(), out.end());
+        return out;
     }
 };
 
-}  // namespace
-
-TEST_CASE("probe volumes on the GPU: a probe atlas the GPU refuses is asked for once, and reflections go on") {
-    Gfx& g = gfx();
-    REQUIRE(g.ok);
-    std::filesystem::create_directories(g.projectDir / "scenes");
+// A renderer of 160 x 96 on a ProbeGpuSpy.
+ProbeGpuSpy* init_on_spy(Renderer& renderer, Gfx& g) {
     gpu::RecordingDevice defaults;
     gpu::DeviceInit init;
     init.recordingDefaultCaps = false;
     init.recordingFeatures = defaults.features();
     init.recordingLimits = defaults.limits();
-    auto owned = std::make_unique<ShortAtlasGpu>(init);
-    ShortAtlasGpu* dev = owned.get();
-    Renderer renderer;
+    auto owned = std::make_unique<ProbeGpuSpy>(init);
+    ProbeGpuSpy* dev = owned.get();
     RendererDeviceAccess::set_next_device(std::move(owned));
     RendererDesc desc;
     desc.designWidth = 160;
@@ -1017,6 +1041,26 @@ TEST_CASE("probe volumes on the GPU: a probe atlas the GPU refuses is asked for 
     const bool ok = renderer.init(desc, g.gpu.environment(), &error);
     RendererDeviceAccess::set_next_device(nullptr);
     REQUIRE_MESSAGE(ok, error);
+    return dev;
+}
+
+void draw_frames(Renderer& renderer, World& w, int n) {
+    for (int i = 0; i < n; ++i) {
+        renderer.update(w);
+        renderer.begin_frame();
+        renderer.render_world(w, 0.0f);
+        renderer.end_frame();
+    }
+}
+
+}  // namespace
+
+TEST_CASE("probe volumes on the GPU: a probe atlas the GPU refuses is asked for once, and reflections go on") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    Renderer renderer;
+    ProbeGpuSpy* dev = init_on_spy(renderer, g);
 
     World w;
     const ProbeSet baked = write_two_rooms(w, "refused");
@@ -1031,12 +1075,7 @@ TEST_CASE("probe volumes on the GPU: a probe atlas the GPU refuses is asked for 
     int clears = 0;  // of a probe atlas, one for each that is made
     auto frames = [&](int n) {
         dev->clear_commands();
-        for (int i = 0; i < n; ++i) {
-            renderer.update(w);
-            renderer.begin_frame();
-            renderer.render_world(w, 0.0f);
-            renderer.end_frame();
-        }
+        draw_frames(renderer, w, n);
         clears = 0;
         for (const gpu::RecordedCommand& c : dev->commands())
             clears += c.kind == gpu::CommandKind::BeginPass && c.text.find("probe-atlas-clear") != std::string::npos;
@@ -1115,6 +1154,48 @@ TEST_CASE("probe volumes on the GPU: a scene without one is drawn as before one 
     CHECK(second.rgba == first.rgba);
     CHECK(after == before);
     CHECK(RendererTestAccess::probe_volume_counters(g.renderer).pool == 0);
+
+    // The same passes and commands of a frame, and the same images and buffers alive.
+    Renderer renderer;
+    ProbeGpuSpy* dev = init_on_spy(renderer, g);
+    std::vector<std::string> commands, alive;
+    auto recorded = [&] {
+        renderer.clear_asset_cache();
+        World w;
+        add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+        add_light(w, LightMode::Realtime);
+        add_two_rooms_meshes(w);
+        w.settings().volumetricFog = true;
+        draw_frames(renderer, w, 3);
+        dev->clear_commands();
+        draw_frames(renderer, w, 1);
+        commands.clear();
+        for (const gpu::RecordedCommand& c : dev->commands()) commands.push_back(c.text);
+        alive = dev->alive();
+    };
+    recorded();
+    const std::vector<std::string> commandsBefore = commands, aliveBefore = alive;
+    for (const std::string& what : aliveBefore) CHECK(what.find("probe") == std::string::npos);  // nothing of theirs
+    {
+        World w;
+        write_two_rooms(w, "between-recorded");
+        add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+        add_two_rooms_meshes(w);
+        draw_frames(renderer, w, 3);
+        CHECK(RendererTestAccess::probe_volume_counters(renderer).used > 0);
+        CHECK(dev->alive().size() > aliveBefore.size());
+    }
+    recorded();
+    CHECK(commands == commandsBefore);
+    // The one thing a volume leaves: its lookup table's place in the GPU's pool of data textures, which holds on to them
+    // as it does to every other one.
+    for (const char* pooled : {"image light-data-kept 1024x2x0", "buffer light-data-kept-staging 32768"}) {
+        const auto at = std::find(alive.begin(), alive.end(), pooled);
+        CHECK(at != alive.end());
+        if (at != alive.end()) alive.erase(at);
+    }
+    CHECK(alive == aliveBefore);
+    renderer.shutdown();
 }
 
 TEST_CASE("probe volumes on the GPU: no seam where two levels of probes meet on a flat floor") {
