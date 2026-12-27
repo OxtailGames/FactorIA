@@ -88,7 +88,8 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
     in.lights.clear();
     in.glows.clear();
     gridAtlas.clear();
-    const bool many = render::rt_many_lights_wanted(rtSettings);
+    // Not on a backend without the reservoirs' kernels: nothing there would read what they alone ask for.
+    const bool many = render::rt_many_lights_wanted(rtSettings) && rt_many_ready();
     if (fr.wantWorld && !fr.cam.studio)
         world.each<Light>([&](Entity e, Light& l) {
             if (!entity_active(world, e)) return;
