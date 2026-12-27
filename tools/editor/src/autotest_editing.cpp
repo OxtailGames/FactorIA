@@ -1793,6 +1793,24 @@ void Editor::at_section_N(AtScript& at) {
                      "a sound dropped on a texture field is refused (the field keeps its value)");
         });
 
+        // An entity of the Hierarchy dropped on a folder is saved there as a prefab; over a file that exists it is refused.
+        wait_until([this] { return at_visible("tree:coin_1") && at_visible("proj:folder:assets"); });
+        step(2, [this, bz] { bz->undo = undo_depth(); });
+        drag_to("tree:coin_1", [this] { return at_widget("proj:folder:assets"); });
+        step(5, [this, bz] {
+            at_check(stdfs::exists(projectDir_ + "/assets/coin_1.prefab.json") && undo_depth() == bz->undo + 1,
+                     "an entity dropped on a folder is saved there as a prefab, as one undo step");
+        });
+        drag_to("tree:coin_1", [this] { return at_widget("proj:folder:assets"); });
+        step(5, [this, bz] {
+            at_check(undo_depth() == bz->undo + 1, "...a second drop over the file that exists does nothing");
+        });
+        ctrl_z();
+        step(5, [this, bz] {
+            at_check(!stdfs::exists(projectDir_ + "/assets/coin_1.prefab.json") && undo_depth() == bz->undo,
+                     "...and Undo deletes the file");
+        });
+
         // Delete: the right-click menu, a confirmation, fs.delete; the listing follows without Refresh.
         search_for("autotest_trash");
         wait_until([this] { return at_visible("proj:file:assets/autotest_trash.txt"); });
