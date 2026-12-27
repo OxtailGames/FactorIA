@@ -26,27 +26,41 @@ void append_vt_tables(std::vector<VtUse>& uses, const VirtualCache& cache, Light
 
 void want_from_feedback(const float* texels, std::size_t count, const std::vector<VtSet>& sets, float bias,
                         VirtualCache& cache) {
-    std::array<std::uint64_t, kVtMaps> last{};
-    for (std::size_t i = 0; i < count; ++i) {
-        const float* t = texels + i * 4;
+    // Neighbouring texels mostly share their set and their pages: a set's maps are looked up when it changes.
+    struct Map {
+        std::uint32_t id = 0;
+        int width = 0, height = 0, top = 0;
+        float shift = 0.0f;  // log2 of the longer side, plus the bias
+        std::uint64_t last = 0;
+    };
+    std::array<Map, kVtMaps> maps{};
+    int used = 0;
+    std::size_t current = 0;  // the set of `maps`, counted from 1
+    const float limit = float(sets.size()) + 0.5f;
+    for (const float *t = texels, *end = texels + count * 4; t != end; t += 4) {
         // 0 is the cleared image; anything out of range (a NaN too) is not a set.
-        if (!(t[3] >= 0.5f) || !(t[3] < float(sets.size()) + 0.5f)) continue;
-        const VtSet& set = sets[std::size_t(t[3] + 0.5f) - 1];
+        if (!(t[3] >= 0.5f) || !(t[3] < limit)) continue;
+        const std::size_t set = std::size_t(t[3] + 0.5f);
+        if (set != current) {
+            current = set;
+            used = 0;
+            const VtSet& s = sets[set - 1];
+            for (std::size_t k = 0; k < std::size_t(kVtMaps); ++k)
+                if (const VtGeometry* g = s.ids[k] ? cache.geometry(s.ids[k]) : nullptr)
+                    maps[std::size_t(used++)] =
+                        Map{s.ids[k], g->width, g->height, g->levels() - 1, std::log2(s.side[k]) + bias, 0};
+        }
         const float u = std::clamp(t[0], 0.0f, 1.0f), v = std::clamp(t[1], 0.0f, 1.0f);
-        for (std::size_t k = 0; k < std::size_t(kVtMaps); ++k) {
-            const std::uint32_t id = set.ids[k];
-            const VtGeometry* g = id ? cache.geometry(id) : nullptr;
-            if (!g) continue;
-            const float wanted = t[2] + std::log2(set.side[k]) + bias;
-            const int level = wanted > 0.0f ? int(std::min(wanted, float(g->levels() - 1))) : 0;
-            const int x = int(u * float(g->level_width(level))) / kVtPageSize;
-            const int y = int(v * float(g->level_height(level))) / kVtPageSize;
-            // Neighbouring texels mostly name the same page.
-            const std::uint64_t key = (std::uint64_t(id) << 40) | (std::uint64_t(level + 1) << 32) |
-                                      (std::uint64_t(y) << 16) | std::uint64_t(x);
-            if (key == last[k]) continue;
-            last[k] = key;
-            cache.want(id, level, x, y);
+        for (int k = 0; k < used; ++k) {
+            Map& m = maps[std::size_t(k)];
+            const float wanted = t[2] + m.shift;
+            const int level = wanted > 0.0f ? int(std::min(wanted, float(m.top))) : 0;
+            const int x = int(u * float(std::max(m.width >> level, 1))) / kVtPageSize;
+            const int y = int(v * float(std::max(m.height >> level, 1))) / kVtPageSize;
+            const std::uint64_t key = (std::uint64_t(level + 1) << 32) | (std::uint64_t(y) << 16) | std::uint64_t(x);
+            if (key == m.last) continue;
+            m.last = key;
+            cache.want(m.id, level, x, y);
         }
     }
 }

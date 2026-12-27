@@ -79,6 +79,14 @@ what happens to be resident), custom shaders that sample `fa_tex` and friends th
 instead of a file (a composed surface). It shares the atlases, the budget and the LRU; `generated(id)` gives what a draw
 binds once its coarsest page is there.
 
+## Cost
+
+- Memory, 8 textures of 16384 x 16384: whole, 1.33 GB each uncompressed (10.7 GB in all) or 341 MB in BC7; paged, one
+  atlas (67 MB, or 17 MB in BC7) and eight copies of 1024 (45 MB, or 11 MB).
+- Main thread, a frame: reading a 240 x 135 feedback image (1080p) takes about 0.6 ms on an Apple M5; an upload batch
+  copies 1.2 MB at most.
+- The page tables of the textures a view draws go up with the light data texture each frame: 87 KB for a 16384 texture.
+
 ## Tests
 
 `engine/core/tests/test_virtual_texture_file.cpp` (file, hostile input, determinism), `engine/render/tests/virtual_texture_tests.cpp`
