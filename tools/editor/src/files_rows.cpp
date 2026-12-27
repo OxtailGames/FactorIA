@@ -155,9 +155,7 @@ toolui::Text rename_problem(const ProjectBrowser& browser, const std::string& pa
     if (to_lower(value) == to_lower(old)) return {};  // only the case of its letters
     const std::string up = folder_of(path), wanted = to_lower(up.empty() ? value : up + "/" + value);
     // A name that differs only in case is the same one on Windows and macOS.
-    bool taken = browser.folders.count(up.empty() ? value : up + "/" + value) != 0;
-    for (const BrowserFile& f : browser.listing.files) taken = taken || to_lower(f.path) == wanted;
-    if (taken) return toolui::Text("editor.files.renameExists"_k, Json::object({{"name", value}}));
+    if (browser.names.count(wanted) != 0) return toolui::Text("editor.files.renameExists"_k, Json::object({{"name", value}}));
     return {};
 }
 

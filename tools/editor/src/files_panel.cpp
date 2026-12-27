@@ -283,6 +283,7 @@ void Editor::poll_files() {
         std::swap(pb.folders, got.folders);
         std::swap(pb.index, got.index);
         std::swap(pb.staleList, got.stale);
+        std::swap(pb.names, got.names);
         pb.inputsStamp = std::move(got.inputsStamp);
         pb.scanned = true;
         pb.recipesLoaded = true;
