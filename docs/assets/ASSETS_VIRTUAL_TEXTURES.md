@@ -25,7 +25,10 @@ Per texture, in `assets.json` (an entry's `import`, or `defaults.texture`):
 Then use the texture as any other: `MeshRenderer.texture`, `normalMap`, a material's maps. There is nothing to place or to
 size in the scene.
 
-A picture may be up to 32768 pixels on a side. Sources: `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tga`.
+Sources: `.png`, `.jpg`, `.jpeg`, `.bmp`, `.tga`. A single file may hold up to 268435456 pixels (16384 x 16384):
+`importLimits.maxVirtualTexturePixels` in `factoria.json`, a limit of its own, since a picture cut into pages is never one
+GPU texture. Making its pages takes about 8 bytes of memory per pixel (2 GB for 16384 x 16384). A larger picture, up to
+32768 on a side, needs that limit raised or a tile set, whose files are decoded one at a time.
 
 ## What "auto" pages
 
@@ -54,8 +57,9 @@ footprint, reaches 2 more, and 136 stays a multiple of the 4 x 4 blocks of the c
 settings give the same bytes.
 
 - **While you develop** the engine makes the file in the background the first time the texture is drawn (into the cache
-  folder, again when the source changes) and draws the whole picture meanwhile. A tile set draws white until its file is
-  made. These pages are RGBA8 packed with zstd.
+  folder, again when the source changes). Meanwhile the texture is flat grey (a normal map is left out): the picture
+  itself is not decoded a second time. If the pages cannot be made, the error says why and a single file that the GPU takes
+  is drawn whole. These pages are RGBA8 packed with zstd.
 - **An export** ships the `.fvt` file in place of the picture. With texture compression on, every page is a small KTX2
   file of its own, transcoded to the block format of the device (BC7, ASTC) when it is read; a device reads only the
   pages it asks for, never the whole file ([EXPORTING_CONTENTS.md](../exporting/EXPORTING_CONTENTS.md)).

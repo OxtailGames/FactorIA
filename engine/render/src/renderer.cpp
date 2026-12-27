@@ -3150,17 +3150,14 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
             const bool srgbMips =
                 !data && impl_ && impl_->gpu.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
             const bool ktx2 = feature_on(player_features(), Feature::KTX2);  // read here, not on the IO thread
-            // A virtual texture with a page file reads nothing ahead: its pages are read as the picture wants them.
-            const std::string pageFile = impl_ && assets::packed_texture(path).atlas.empty()
-                                             ? impl_->assets->virtual_textures().page_file(path, data)
-                                             : std::string();
-            if (!pageFile.empty()) {
+            // A virtual texture reads nothing ahead: its pages are read as the picture wants them.
+            if (impl_ && assets::packed_texture(path).atlas.empty() && impl_->assets->virtual_textures().claims(path)) {
                 w.read = [path]() -> Result<IoFile> { return IoFile{path, {}}; };
                 w.decode = [path, data](IoFile&) {
                     auto p = std::make_shared<PreparedTexture>();
                     p->key = path;
                     p->data = data;
-                    p->pageFile = true;
+                    p->virtualTexture = true;
                     IoResult r;
                     r.ok = true;
                     r.value = std::move(p);

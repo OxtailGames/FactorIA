@@ -260,6 +260,11 @@ struct Shipper {
         question.uses = [&](const std::string& rel) { return uses_of(rel); };
         const VtPlan plan = vt_plan(question);
         if (!plan.pages) return false;
+        if (const auto fits = vt_check_size(limits, plan.tileWidth, plan.tileHeight, path); !fits.ok()) {
+            ea.report.warnings.push_back("Texture " + path + " is not cut into pages: " + fits.error().message + " " +
+                                         fits.error().hint);
+            return false;
+        }
         const auto& tiles = plan.tiles;
         const bool srgb = linear && !uses_of(path).data;  // a data map is averaged as it is, as a dev run does
         const std::string mode = mode_of(path);
@@ -291,7 +296,8 @@ struct Shipper {
                 [&](const std::string& rel) -> Result<Image> {
                     const auto data = read_file(file(rel));
                     if (!data) return Error{"cannot read " + rel, ""};
-                    return decode_image(reinterpret_cast<const std::uint8_t*>(data->data()), data->size(), limits, rel);
+                    return decode_image(reinterpret_cast<const std::uint8_t*>(data->data()), data->size(),
+                                        vt_import_limits(limits), rel);
                 },
                 options);
             std::string why = bytes.ok() ? std::string() : bytes.error().message;

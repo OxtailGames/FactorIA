@@ -372,3 +372,51 @@ TEST_CASE("virtual texture: numbered tiles are joined only by \"on\" on the firs
     CHECK(g.renderer.virtual_texture_stats().uploads > one);
     CHECK(g.renderer.virtual_texture_stats().failed == 0);
 }
+
+TEST_CASE("virtual texture: it has a pixel limit of its own, and is flat while its pages are made") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    ImportLimits limits;
+    limits.maxImagePixels = 200000;  // under 512 x 512: a whole texture of that size is refused
+    g.renderer.set_import_limits(limits);
+    Floor paged(put_picture(g, "over_whole", 512, "on"));
+    const Image got = settle(g, paged.w, 30);
+    CHECK(g.renderer.virtual_texture_stats().textures == 1);
+    CHECK(g.renderer.virtual_texture_stats().failed == 0);
+    CHECK(g.renderer.virtual_texture_stats().residentPages > 1);
+    CHECK(got.width == 320);
+    limits.maxVirtualTexturePixels = 200000;
+    g.renderer.set_import_limits(limits);
+    Floor refused(put_picture(g, "over_both", 512, "on"));
+    clear_recent_logs();
+    settle(g, refused.w, 4);
+    CHECK(g.renderer.virtual_texture_stats().textures == 1);
+    CHECK(g.renderer.virtual_texture_stats().building == 0);
+    CHECK(g.renderer.virtual_texture_stats().failed == 1);
+    bool named = false;
+    for (const LogEntry& l : recent_logs(200, LogLevel::Error))
+        named = named || l.message.find("maxVirtualTexturePixels = 200000") != std::string::npos;
+    CHECK(named);
+}
+
+TEST_CASE("virtual texture: a preloaded one is paged like one loaded on first use") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    const std::string path = put_picture(g, "preloaded", 1024, "on");
+    const auto kind = Renderer::BackgroundKind::Texture;
+    // A preload, as the background loader runs it: read, decode, upload.
+    const auto preload = [&] {
+        Renderer::BackgroundWork work = g.renderer.background_work(path, kind);
+        auto file = work.read();
+        REQUIRE(file.ok());
+        IoResult r = work.decode(*file);
+        REQUIRE(r.ok);
+        g.renderer.adopt_background(path, kind, r, false);
+    };
+    preload();
+    Floor f(path);
+    settle(g, f.w, 30);
+    CHECK(g.renderer.virtual_texture_stats().textures == 1);
+    CHECK(g.renderer.virtual_texture_stats().failed == 0);
+    CHECK(g.renderer.virtual_texture_stats().residentPages > 1);
+}

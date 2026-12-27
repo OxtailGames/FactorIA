@@ -57,12 +57,16 @@ public:
     // load_texture: true when `path` is virtual and its page file is there: `t` then holds its small whole copy. A tile set
     // whose page file is still to be made holds a white picture meanwhile. `data`: read as linear values (a normal map).
     bool load(TextureAsset& t, const std::string& path, bool data);
-    // The page file of `path` when it is virtual and has one (a preload reads that instead of the picture); "" otherwise.
-    std::string page_file(const std::string& path, bool data);
+    // True when load() takes `path`: a preload then reads nothing ahead of it, neither the picture (which may be over what a
+    // whole texture holds) nor its pages (read as they are wanted).
+    bool claims(const std::string& path);
     // The loaded tile sets that `file` is a tile of (a changed file reloads them).
     std::vector<std::string> sets_with(const std::string& file) const;
     // A file of the project changed: what is cut into pages is asked again (a picture's size, who names it).
-    void forget_plans() { plans_.clear(); }
+    void forget_plans() {
+        plans_.clear();
+        noPages_.clear();
+    }
     // What a mesh that draws `t` binds; null while it is not virtual or has nothing resident (it draws `t` as it is).
     // The first call of a virtual picture whose page file is missing starts making it.
     const VtView* view(TextureAsset& t);
@@ -104,6 +108,8 @@ private:
         std::string file;                             // of its pages
         std::string note;                             // what a dev page file must say it was made from
         std::vector<std::vector<std::string>> tiles;  // the files of a picture still in dev, tile row 0 first
+        int width = 0, height = 0;                    // of that picture
+        bool joined = false;                          // ... which is a set of numbered tiles
         bool data = false;
         bool isVirtual = false;
         bool attached = false;  // the texture holds the coarse copy and the cache knows it
@@ -118,6 +124,8 @@ private:
         TextureAsset* asset = nullptr;  // null: forgotten while its job runs
         std::string path, file, note;
         std::vector<std::vector<std::string>> tiles;  // rows of files, tile row 0 first
+        int width = 0, height = 0;
+        bool joined = false, data = false;
         IoQueue::Ticket ticket = 0;
         bool srgb = false;
     };
@@ -156,6 +164,7 @@ private:
     void start_loads(int max);
     int upload(std::vector<std::pair<VtLoad, std::shared_ptr<void>>>& pages);
     void failed(const std::string& name, const std::string& message, const std::string& hint);
+    void no_pages(const Build& build);
 
     Assets& assets_;
     VirtualCache cache_;
@@ -163,6 +172,8 @@ private:
     std::unordered_map<const TextureAsset*, Entry> entries_;
     std::unordered_map<std::string, VtPlan> plans_;
     std::set<std::string> hinted_;  // numbered tiles the log has told how to join
+    std::set<std::string>
+        noPages_;  // over the limit, or the pages could not be made: loaded whole until a file changes
     std::unordered_map<std::uint32_t, Source> sources_;
     std::unordered_map<std::uint32_t, VtView> generated_;
     std::deque<Build> builds_;

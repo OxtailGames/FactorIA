@@ -4745,6 +4745,7 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     }
     d.tex = d.error ? white : mi.tex ? mi.tex : (part.texture ? part.texture : white);
     d.normal = d.error ? nullptr : (mi.normalTex ? mi.normalTex : part.normalTex);
+    if (d.normal && d.normal->pending) d.normal = nullptr;  // the flat grey that stands in for it is no normal map
     d.mr = d.error || !part.mrTex ? white : part.mrTex;
     d.occlusion = d.error || !part.occlusionTex ? white : part.occlusionTex;
     d.emissive = d.error || !part.emissiveTex ? white : part.emissiveTex;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <format>
 #include <set>
 
 #include "fa/core/fs.h"
@@ -31,9 +32,9 @@ bool left_out(const std::string& file) {
 }
 
 bool text_file(const std::string& extension) {
-    static const std::set<std::string> known = {".js",   ".mjs",  ".cjs", ".ts",  ".tmx",  ".tsx", ".csv",
-                                                ".txt",  ".xml",  ".yml", ".css", ".html", ".svg", ".yaml",
-                                                ".glsl", ".ldtk", ".ink"};
+    static const std::set<std::string> known = {".js",  ".mjs",  ".cjs",  ".ts",   ".tmx", ".tsx",
+                                                ".csv", ".txt",  ".xml",  ".yml",  ".css", ".html",
+                                                ".svg", ".yaml", ".glsl", ".ldtk", ".ink"};
     return known.count(extension) > 0;
 }
 
@@ -226,8 +227,8 @@ VtPlan vt_plan(const VtQuestion& q) {
             if (const auto size = q.size(file)) {
                 plan.tileWidth = size->first;
                 plan.tileHeight = size->second;
-                plan.width = static_cast<int>(std::min<std::int64_t>(
-                    std::int64_t(size->first) * std::int64_t(tiles.front().size()), INT32_MAX));
+                plan.width = static_cast<int>(
+                    std::min<std::int64_t>(std::int64_t(size->first) * std::int64_t(tiles.front().size()), INT32_MAX));
                 plan.height = static_cast<int>(
                     std::min<std::int64_t>(std::int64_t(size->second) * std::int64_t(tiles.size()), INT32_MAX));
             }
@@ -246,6 +247,28 @@ VtPlan vt_plan(const VtQuestion& q) {
         plan.pages = uses.mesh && !uses.other;
     }
     return plan;
+}
+
+ImportLimits vt_import_limits(const ImportLimits& limits) {
+    ImportLimits out = limits;
+    out.maxImagePixels = std::max(limits.maxImagePixels, limits.maxVirtualTexturePixels);
+    constexpr std::uint64_t kMost = std::uint64_t(1) << 60;
+    out.maxDecompressedBytes = std::max(limits.maxDecompressedBytes, std::min(out.maxImagePixels, kMost) * 4);
+    return out;
+}
+
+Result<void> vt_check_size(const ImportLimits& limits, int width, int height, const std::string& file) {
+    const std::uint64_t pixels = std::uint64_t(std::max(width, 0)) * std::uint64_t(std::max(height, 0));
+    ImportLimits most = limits;
+    most.maxVirtualTexturePixels = std::max(limits.maxImagePixels, limits.maxVirtualTexturePixels);
+    Result<void> ok = check_import_limit(most, ImportLimit::VirtualTexturePixels, pixels, file,
+                                         std::format("{} x {} pixels", width, height));
+    if (ok.ok()) return ok;
+    Error error = ok.error();
+    error.hint += std::format(" Cutting it into pages takes about {} MB of memory; or split it into the tiles of a "
+                              "set (name.1001.png, name.1002.png, ...), which are decoded one at a time.",
+                              pixels / 125000);
+    return error;
 }
 
 }  // namespace fa

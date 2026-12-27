@@ -415,6 +415,7 @@ struct TextureAsset {
     gpu::View view{};
     int width = 0, height = 0;  // pixels of the original file: what regions, sprite sizes and scripts work with
     bool placeholder = false;   // magenta/black checker standing in for a missing/broken file
+    bool pending = false;       // a virtual texture whose pages are being made: a flat picture stands in meanwhile
     // The average colour as the file stores it (the 1x1 end of its mips, made for this when the picture has none; white for
     // data, float images and pictures packed into an atlas): what an emissive map counts for in the grid of lights
     // (light_grid.h).
@@ -699,7 +700,7 @@ struct PreparedTexture {
     bool srgbMips = false;         // !ktx2: the chain was averaged in linear light (see decode_texture_file's srgbMips)
     bool data = false;             // for Assets::data_texture: uploaded as the file holds it (never as sRGB)
     TranscodedTexture transcoded;  // ktx2
-    bool pageFile = false;         // a virtual texture with a page file: nothing was read
+    bool virtualTexture = false;   // a virtual texture: nothing was read
 };
 struct PreparedTextureRef {  // one texture slot of a glTF material
     enum class Kind { None, Path, Image, Missing } kind = Kind::None;

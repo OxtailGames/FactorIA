@@ -430,3 +430,21 @@ TEST_CASE("export textures: a virtual texture and a tile set ship as page files,
     CHECK(f.export_to("linux").ok());
     CHECK(testing::read_all(game / "assets/rock.1001.png.fvt") == bytes);
 }
+
+TEST_CASE("export textures: a picture over the limit of a whole texture ships as pages within theirs") {
+    TextureFixture f;
+    write_png(stdfs::path(f.proj) / "assets/big.png", gradient(300, 200, 3));
+    f.manifest(R"({"format": "factoria.assets/1", "assets": {"assets/big.png": {"import": {"virtual": "on"}}}})");
+    Json settings = Json::parse(testing::read_all(stdfs::path(f.proj) / "factoria.json"));
+    settings["importLimits"] = {{"maxImagePixels", 50000}};  // 300 x 200 is over it
+    testing::write_all(stdfs::path(f.proj) / "factoria.json", settings.dump());
+    auto r = f.export_to("linux");
+    CHECK_FALSE(texture_warnings(*r));
+    CHECK(stdfs::exists(f.game("linux") / "assets/big.png.fvt"));
+    settings["importLimits"]["maxVirtualTexturePixels"] = 50000;
+    testing::write_all(stdfs::path(f.proj) / "factoria.json", settings.dump());
+    auto over = f.export_to("linux");
+    CHECK(texture_warnings(*over));
+    CHECK(has_warning(*over, "maxVirtualTexturePixels"));
+    CHECK_FALSE(stdfs::exists(f.game("linux") / "assets/big.png.fvt"));
+}

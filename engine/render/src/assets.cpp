@@ -1710,7 +1710,7 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
 }
 
 std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string> files, bool full) {
-    if (p.pageFile) {  // a virtual picture: the preload read nothing, the pages are read as they are wanted
+    if (p.virtualTexture) {  // the preload read nothing: loaded as on first use, which pages it
         TextureAsset* t = p.data ? data_texture(p.key) : streamed_texture(p.key);
         return t->bytes;
     }
@@ -2080,6 +2080,7 @@ TextureAsset* Assets::load_texture(const std::string& path, bool data, bool stre
     t.path = path;
     destroy_texture(t);
     t.placeholder = false;
+    t.pending = false;
     // A successful (re)load clears an older failure record.
     auto loaded = [&]() -> TextureAsset* {
         failures_.erase(std::remove_if(failures_.begin(), failures_.end(),

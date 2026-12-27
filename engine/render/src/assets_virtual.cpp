@@ -93,6 +93,7 @@ std::string AssetVirtual::setting(const std::string& path) {
         manifestVersion_ = version;
         defaultsRead_ = true;
         plans_.clear();
+        noPages_.clear();
     }
     const Json entry = assets::entry(path);
     if (const auto i = entry.find("import"); i != entry.end() && i->is_object())
@@ -145,9 +146,20 @@ bool AssetVirtual::locate(const std::string& path, int width, int height, Entry&
         e.file = shipped;
         return true;
     }
-    if (!vt_source(path)) return false;
+    // A player has what the export shipped; only a run that compiles makes page files.
+    if (!assets_.shaderCompiler_ || !vt_source(path) || noPages_.count(path)) return false;
     const VtPlan& made = plan(path, mode, width, height);
     if (!made.pages) return false;
+    if (const auto fits = vt_check_size(assets_.importLimits_, made.tileWidth, made.tileHeight, path); !fits.ok()) {
+        ++failed_;
+        assets_.note_failure("texture", path, std::format("virtual texture '{}': {}", path, fits.error().message),
+                             fits.error().hint, true);
+        noPages_.insert(path);
+        return false;
+    }
+    e.width = made.width;
+    e.height = made.height;
+    e.joined = made.joined;
     e.tiles = made.tiles;
     if (!made.joined && !fs::exists(path)) return false;
     const bool srgb = !e.data && assets_.gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
@@ -161,33 +173,33 @@ bool AssetVirtual::load(TextureAsset& t, const std::string& path, bool data) {
     e.data = data;
     if (!locate(path, 0, 0, e)) return false;
     any_ = true;
-    const bool set = e.tiles.size() > 1 || (e.tiles.size() == 1 && e.tiles.front().size() > 1);
     e.isVirtual = true;
     if (fs::exists(e.file) && attach(t, e)) {
         entries_[&t] = std::move(e);
         return true;
     }
-    // A set has no one picture to stand in for it: white until its pages are made.
-    if (!set || !assets_.shaderCompiler_) return false;
-    Image white;
-    white.width = white.height = 4;
-    white.rgba.assign(64, 255);
-    if (!replace_picture(t, mip_chain(white, false), data)) return false;
-    t.width = t.height = 4;
+    if (e.tiles.empty()) return false;  // a shipped file that cannot be read
+    // No pages yet: a flat picture until they are made. The picture itself is not decoded here (it may be over the pixel
+    // limit of a whole texture, or over what the GPU takes); a normal map is left out meanwhile (`pending`).
+    Image flat;
+    flat.width = flat.height = 4;
+    flat.rgba.assign(64, std::uint8_t{128});
+    for (std::size_t i = 0; i < flat.rgba.size(); i += 4) {
+        if (data) flat.rgba[i + 2] = 255;
+        flat.rgba[i + 3] = 255;
+    }
+    if (!replace_picture(t, mip_chain(flat, false), data)) return false;
+    t.width = e.width;
+    t.height = e.height;
+    t.pending = true;
     start_build(t, e);
     entries_[&t] = std::move(e);
     return true;
 }
 
-std::string AssetVirtual::page_file(const std::string& path, bool data) {
-    // Only what is there already (no picture is read to ask): the shipped file, or the one a dev run made.
-    const std::string mode = setting(path);
-    if (mode == "off") return {};
-    const std::string shipped = path + kVirtualTextureExtension;
-    if (fs::exists(shipped)) return shipped;
-    if (!vt_source(path) || !plan(path, mode, 0, 0).pages) return {};
-    const std::string made = cache_file(data ? path + "#data" : path);
-    return fs::exists(made) ? made : std::string();
+bool AssetVirtual::claims(const std::string& path) {
+    Entry e;
+    return locate(path, 0, 0, e);
 }
 
 std::vector<std::string> AssetVirtual::sets_with(const std::string& file) const {
@@ -215,6 +227,7 @@ bool AssetVirtual::replace_picture(TextureAsset& t, const std::vector<Image>& ch
     }
     t.atlas = nullptr;
     t.placeholder = false;
+    t.pending = false;
     t.image = next.image;
     t.view = next.view;
     t.bytes = next.bytes;
@@ -366,6 +379,10 @@ void AssetVirtual::start_build(TextureAsset& t, Entry& e) {
     b.file = e.file;
     b.note = e.note;
     b.tiles = e.tiles;
+    b.width = e.width;
+    b.height = e.height;
+    b.joined = e.joined;
+    b.data = e.data;
     b.srgb = !e.data && assets_.gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
     builds_.push_back(std::move(b));
 }
@@ -378,7 +395,7 @@ int AssetVirtual::update_builds(bool wait) {
         if (b.ticket == 0) {
             IoRead read = [path = b.path]() -> Result<IoFile> { return IoFile{path, {}}; };
             IoDecode decode = [tiles = b.tiles, file = b.file, note = b.note, srgb = b.srgb,
-                               limits = assets_.importLimits_](IoFile&) {
+                               limits = vt_import_limits(assets_.importLimits_)](IoFile&) {
                 IoResult r;
                 VtWriteOptions options;
                 options.srgb = srgb;
@@ -408,13 +425,27 @@ int AssetVirtual::update_builds(bool wait) {
         if (!done.asset) continue;
         const auto it = entries_.find(done.asset);
         if (it == entries_.end()) continue;
-        if (!r.ok) {
-            failed(done.path, r.error, r.hint);
+        if (!r.ok || !attach(*done.asset, it->second)) {
+            if (!r.ok) failed(done.path, r.error, r.hint);
+            no_pages(done);
             continue;
         }
-        if (attach(*done.asset, it->second)) ++made;
+        ++made;
     }
     return made;
+}
+
+// The pages of a picture could not be made: it is drawn whole where the GPU takes it, and not tried again until a file
+// changes. A set has no one picture and stays flat.
+void AssetVirtual::no_pages(const Build& build) {
+    noPages_.insert(build.path);
+    TextureAsset& t = *build.asset;
+    if (!t.pending) return;  // it holds the whole picture already
+    t.pending = false;
+    const int reported = assets_.gpu_.device().limits().maxImageSize2d;
+    const int most = reported > 0 ? reported : 4096;
+    if (!build.joined && std::max(build.width, build.height) <= most)
+        assets_.load_texture(build.path, build.data, false);
 }
 
 void AssetVirtual::failed(const std::string& name, const std::string& message, const std::string& hint) {

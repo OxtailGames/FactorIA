@@ -9,6 +9,9 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/import_limits.h"
+#include "fa/core/types.h"
+
 namespace fa {
 
 // Who names a picture in the files of a project.
@@ -53,5 +56,12 @@ struct VtPlan {
 // of a numbered set it joins the tiles, which nothing else does. "off": never. Any other word counts as "auto".
 VtPlan vt_plan(const VtQuestion& question);
 bool vt_mode_known(std::string_view mode);
+
+// What the page builder decodes a picture with: up to maxVirtualTexturePixels (or maxImagePixels when that is more), and
+// the bytes those pixels unpack to.
+ImportLimits vt_import_limits(const ImportLimits& limits);
+// Ok when a picture (or one tile) of `width` x `height` is within that; otherwise the import limit's error, whose hint also
+// names the tile set and says what memory the import takes.
+Result<void> vt_check_size(const ImportLimits& limits, int width, int height, const std::string& file);
 
 }  // namespace fa
