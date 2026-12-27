@@ -106,7 +106,7 @@ struct World::Impl {
     using Slot = WorldSlot;
     std::uint64_t revClock = 0;
     std::uint64_t listClock = 0;  // World::list_revision()
-    bool unedited = false;  // World::unedited
+    bool unedited = false;        // World::unedited
 
     // The hierarchy cache (docs/design/ARCHITECTURE_CORE.md, "The hierarchy cache"): per entity index, the world matrix and the
     // "active in hierarchy" answer, each with a valid bit. Invariant: a valid entry has valid ancestors, so an

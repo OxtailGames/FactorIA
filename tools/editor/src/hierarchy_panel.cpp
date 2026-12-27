@@ -608,8 +608,7 @@ void Editor::declare_hierarchy_panel() {
             if (id == row) label = node;
         const Rect at = ui.last_rect(label.empty() ? stripId : label);
         const bool onIt =
-            pointer &&
-            ui.last_rect(row.empty() ? area.substr(0, area.size() - 1) : label).contains(*pointer);
+            pointer && ui.last_rect(row.empty() ? area.substr(0, area.size() - 1) : label).contains(*pointer);
         if (onIt) {
             h.menuAt.rect = Rect{pointer->x, pointer->y, 1.0f, 1.0f};
         } else {

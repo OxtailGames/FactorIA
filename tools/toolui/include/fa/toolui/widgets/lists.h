@@ -300,13 +300,13 @@ struct ListResult : WidgetResult {
 // ---- List ------------------------------------------------------------------------------------------------------------
 
 struct ListProps {
-    Text name;                                         // what it is, for the registry and for tools
-    const ListModel* model = nullptr;                  // the rows; null: none
-    Selection* selection = nullptr;                    // null: the list keeps it
-    bool multiple = true;                              // Shift and Cmd/Ctrl select more than one
-    bool renamable = false;                            // F2 renames the row of the cursor
+    Text name;                          // what it is, for the registry and for tools
+    const ListModel* model = nullptr;   // the rows; null: none
+    Selection* selection = nullptr;     // null: the list keeps it
+    bool multiple = true;               // Shift and Cmd/Ctrl select more than one
+    bool renamable = false;             // F2 renames the row of the cursor
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
-    Text placeholder;                                  // shown while there are no rows
+    Text placeholder;                   // shown while there are no rows
     std::function<void(Ui&, const RowInfo&)> content;  // what a row holds; else its icon and its text
     std::function<void(Ui&, const RowInfo&)> tail;     // at the right end of a row: small buttons
     DragSource drag;                                   // rows can be dragged
