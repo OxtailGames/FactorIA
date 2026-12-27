@@ -960,6 +960,8 @@ bool same_name_ignoring_case(std::string_view a, std::string_view b) {
     return name_key(std::string(a)) == name_key(std::string(b));
 }
 
+std::u32string ignore_case_key(std::string_view utf8) { return name_key(std::string(utf8)); }
+
 bool is_managed_path(std::string_view relativePath) {
     if (is_scratch_path(relativePath)) return false;
     return is_same_or_below(relativePath, ".factoria") || is_same_or_below(relativePath, ".git") ||

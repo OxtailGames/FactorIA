@@ -33,7 +33,6 @@ namespace {
 constexpr std::uintmax_t kMaxJsonBytes = 32u << 20;
 constexpr std::uintmax_t kMaxDomBytes =
     4u << 20;  // a JSON document over this is scanned as text: no document tree for a data dump
-constexpr std::size_t kMaxEdgesPerFile = 20000;
 using tooling_detail::kMaxJsonDepth;
 using tooling_detail::pointer_escape;
 using tooling_detail::scan_json_text;
@@ -123,6 +122,7 @@ struct Builder {
     std::string dir;
     ProjectGraph g;
     std::set<std::string> fileSet;
+    std::size_t maxEdges = kMaxGraphEdgesPerFile;  // of one file
     std::map<std::string, std::vector<std::string>> byLower;  // lower-case path -> the files that have it
 
     // `written` -> the project file it names: exact match, else the only file that matches ignoring case.
@@ -141,7 +141,11 @@ struct Builder {
     }
 
     void add(GraphEdge e, std::size_t& perFile) {
-        if (perFile >= kMaxEdgesPerFile) return;
+        if (perFile >= maxEdges) {  // the first reference that does not fit marks the file, and the walks stop there
+            if (g.cut.empty()) g.cut = e.from;
+            perFile = maxEdges + 1;
+            return;
+        }
         ++perFile;
         g.edges.push_back(std::move(e));
     }
@@ -208,7 +212,7 @@ struct Builder {
     // Every string of a document that names a project file (and, with `keys`, every key too).
     void walk_strings(const std::string& from, const Json& j, const std::string& pointer, const std::string& kind,
                       bool weak, bool keys, const std::set<std::string>& done, int depth, std::size_t& perFile) {
-        if (depth > kMaxJsonDepth || perFile >= kMaxEdgesPerFile) return;
+        if (depth > kMaxJsonDepth || perFile > maxEdges) return;
         if (j.is_string()) {
             const std::string& s = j.get_ref<const std::string&>();
             if (s.size() >= 3 && s.size() <= 512 && s.find('.') != std::string::npos && !done.count(pointer))
@@ -356,7 +360,7 @@ struct Builder {
             if (ends_with(lower, ".scene.json") || ends_with(lower, ".prefab.json")) kind = "string";
             scan_json_text(*text, cancel,
                            [&](const std::string& s, bool isKey, const auto& pointer, std::size_t, std::size_t) {
-                               if (perFile >= kMaxEdgesPerFile) return false;
+                               if (perFile > maxEdges) return false;
                                if (isKey ? !(manifest && s.find('.') != std::string::npos)
                                          : !(s.size() >= 3 && s.size() <= 512 && s.find('.') != std::string::npos))
                                    return true;
@@ -530,7 +534,7 @@ struct Builder {
         const std::string folder = fs::parent(rel);
         int lineNo = 0;
         std::size_t at = 0;
-        while (at < text->size() && perFile < kMaxEdgesPerFile) {
+        while (at < text->size() && perFile <= maxEdges) {
             ++lineNo;
             if ((lineNo & 0xFFFF) == 0 && cancelled()) return;
             std::size_t end = text->find('\n', at);
@@ -630,7 +634,7 @@ struct Builder {
         const std::string& code = m.code;
         const std::string parentDir = fs::parent(rel);
         tooling_detail::for_each_plain_literal(code, [&](std::size_t start, std::size_t len) {
-            if (perFile >= kMaxEdgesPerFile) return false;
+            if (perFile > maxEdges) return false;
             if (len < 3 || len > 512) return true;
             std::string s = code.substr(start, len);
             if (s.find('.') == std::string::npos || s.find('\n') != std::string::npos) return true;
@@ -766,9 +770,11 @@ std::string at_text(const GraphEdge& e) {
 
 }  // namespace
 
-Result<ProjectGraph> build_project_graph(const std::string& projectDir, const std::atomic<bool>* cancel) {
+Result<ProjectGraph> build_project_graph(const std::string& projectDir, const std::atomic<bool>* cancel,
+                                         std::size_t maxEdgesPerFile) {
     Builder b;
     b.dir = projectDir;
+    b.maxEdges = maxEdgesPerFile;
     std::error_code ec;
     if (!stdfs::is_directory(fs::os_path(fs::path_from_utf8(projectDir)), ec))
         return make_error("'" + projectDir + "' is not a folder.",
@@ -1000,6 +1006,9 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         if (g.truncated)
             warnings.push_back("The project has more than " + std::to_string(kMaxGraphFiles) +
                                " files: the rest are not in the graph.");
+        if (!g.cut.empty())
+            warnings.push_back("'" + g.cut + "' names more than " + std::to_string(kMaxGraphEdgesPerFile) +
+                               " files or paths: the rest of its references are not in the graph.");
         for (const std::string& s : g.skipped) warnings.push_back("Skipped " + s + ".");
         auto list_json = [](const std::vector<GraphEdge>& edges, bool otherIsFrom) {
             Json all = Json::array();
