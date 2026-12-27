@@ -25,10 +25,71 @@ namespace fa {
 namespace {
 
 constexpr std::size_t kRingSize = 4096;
+constexpr std::size_t kHistoryBlock = 1024;
+
+// A block of the history: `count` of its `capacity` lines are written, and a written one never changes, so a reader that
+// took `count` under the lock reads them without it.
+struct LogBlock {
+    explicit LogBlock(std::size_t n) : lines(std::make_unique<LogEntry[]>(n)), capacity(n) {}
+    std::unique_ptr<LogEntry[]> lines;
+    std::size_t capacity;
+    std::size_t count = 0;
+    std::size_t bytes = 0;
+};
+
+struct History {
+    LogHistoryLimits limits;
+    std::deque<std::shared_ptr<LogBlock>> blocks;
+    std::size_t lines = 0;
+    std::size_t bytes = 0;
+};
+// Blocks dropped under the lock are freed after it: the caller holds them until then.
+using Dropped = std::vector<std::shared_ptr<LogBlock>>;
+
+void trim_history(History& h, Dropped& dropped) {
+    while (h.blocks.size() > 1 && (h.lines > h.limits.lines || h.bytes > h.limits.bytes)) {
+        h.lines -= h.blocks.front()->count;
+        h.bytes -= h.blocks.front()->bytes;
+        dropped.push_back(std::move(h.blocks.front()));
+        h.blocks.pop_front();
+    }
+}
+
+void add_to_history(History& h, const LogEntry& entry, Dropped& dropped) {
+    // A block is a sixty-fourth of the lines and a sixteenth of the bytes at most, so small limits are kept closely.
+    if (h.blocks.empty() || h.blocks.back()->count == h.blocks.back()->capacity ||
+        h.blocks.back()->bytes > h.limits.bytes / 16)
+        h.blocks.push_back(
+            std::make_shared<LogBlock>(std::clamp<std::size_t>(h.limits.lines / 64, 1, kHistoryBlock)));
+    LogBlock& block = *h.blocks.back();
+    LogEntry& line = block.lines[block.count];
+    if (entry.message.size() <= kLogHistoryLine) {
+        line = entry;
+    } else {
+        std::size_t cut = kLogHistoryLine;
+        while (cut > 0 && (static_cast<unsigned char>(entry.message[cut]) & 0xC0) == 0x80) --cut;  // not inside UTF-8
+        line.seq = entry.seq;
+        line.time = entry.time;
+        line.frame = entry.frame;
+        line.wallMs = entry.wallMs;
+        line.level = entry.level;
+        line.category = entry.category;
+        line.message = entry.message.substr(0, cut) +
+                       std::format("... (cut here: the line has {} bytes)", entry.message.size());
+    }
+    const std::size_t bytes = sizeof(LogEntry) + line.category.size() + line.message.size();
+    ++block.count;
+    block.bytes += bytes;
+    ++h.lines;
+    h.bytes += bytes;
+    trim_history(h, dropped);
+}
 
 struct LogState {
     std::mutex mutex;
     std::deque<LogEntry> ring;
+    History history;
+    std::uint64_t clears = 0;
     std::map<int, LogSink> sinks;
     int nextSink = 1;
     std::uint64_t nextSeq = 1;
@@ -183,6 +244,7 @@ void log(LogLevel level, std::string_view category, std::string message) {
     std::vector<LogSink> sinks;
     LogEntry entry;
     LogFormat format;
+    Dropped dropped;
     {
         std::lock_guard<std::mutex> lock(s.mutex);
         if (level < s.minLevel) return;
@@ -200,6 +262,7 @@ void log(LogLevel level, std::string_view category, std::string message) {
         if (level == LogLevel::Error) ++s.errors;
         s.ring.push_back(entry);
         if (s.ring.size() > kRingSize) s.ring.pop_front();
+        if (s.history.limits.lines > 0) add_to_history(s.history, entry, dropped);
         for (auto& [id, sink] : s.sinks) sinks.push_back(sink);
         format = s.format;
         if (!s.stderrFilter || s.stderrFilter(entry))
@@ -259,9 +322,64 @@ std::vector<LogEntry> recent_logs(std::size_t maxCount, LogLevel minLevel, std::
 }
 
 void clear_recent_logs() {
+    std::deque<std::shared_ptr<LogBlock>> dropped;  // freed after the lock
     std::lock_guard<std::mutex> lock(state().mutex);
     state().ring.clear();
     state().errors = 0;
+    dropped.swap(state().history.blocks);
+    state().history.lines = 0;
+    state().history.bytes = 0;
+    ++state().clears;
+}
+
+void set_log_history(LogHistoryLimits limits) {
+    if (limits.lines == 0) limits.bytes = 0;
+    Dropped dropped;
+    std::deque<std::shared_ptr<LogBlock>> off;
+    LogState& s = state();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    History& h = s.history;
+    const bool was = h.limits.lines > 0;
+    h.limits = limits;
+    if (limits.lines == 0) {
+        off.swap(h.blocks);
+        h.lines = 0;
+        h.bytes = 0;
+    } else if (was) {
+        trim_history(h, dropped);
+    } else {
+        for (const LogEntry& e : s.ring) add_to_history(h, e, dropped);
+    }
+}
+
+LogHistoryLimits log_history_limits() {
+    std::lock_guard<std::mutex> lock(state().mutex);
+    return state().history.limits;
+}
+
+LogHistory read_log_history(std::uint64_t afterSeq, std::vector<LogSpan>& spans) {
+    LogState& s = state();
+    LogHistory out;
+    std::lock_guard<std::mutex> lock(s.mutex);
+    const History& h = s.history;
+    out.clears = s.clears;
+    out.errors = s.errors;
+    out.bytes = h.bytes;
+    if (h.lines == 0) return out;
+    out.first = h.blocks.front()->lines[0].seq;
+    out.last = h.blocks.back()->lines[h.blocks.back()->count - 1].seq;
+    if (afterSeq >= out.last) return out;
+    // From the back: the new lines are there.
+    std::size_t from = h.blocks.size() - 1;
+    while (from > 0 && h.blocks[from]->lines[0].seq > afterSeq + 1) --from;
+    for (std::size_t i = from; i < h.blocks.size(); ++i) {
+        const std::shared_ptr<LogBlock>& block = h.blocks[i];
+        const std::uint64_t first = block->lines[0].seq;
+        const std::size_t skip = afterSeq >= first ? std::size_t(afterSeq - first + 1) : 0;
+        if (skip >= block->count) continue;
+        spans.push_back({block, block->lines.get() + skip, block->count - skip});
+    }
+    return out;
 }
 
 std::size_t error_count() {
