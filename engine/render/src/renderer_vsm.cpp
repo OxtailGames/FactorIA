@@ -686,6 +686,9 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
     job.ids.resize(total);
     job.signatures.resize(total);
     job.kinds.assign(total, 0);
+    const bool local = !view.lights.empty();  // the lights compare world boxes: one pair per item, packed below
+    job.localBoxes.clear();
+    if (local) job.localBoxes.resize(total * 2);
     auto item = [&](std::size_t i) -> MeshItem& { return i < opaque.size() ? opaque[i] : blended[i - opaque.size()]; };
     const auto box_of = [&](std::size_t i) {
         MeshItem& mi = item(i);
@@ -694,6 +697,10 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
         Vec3 lo, hi;
         caster_box(mi, lo, hi);
         if (!light_box(job.basis, job.origin, lo, hi, job.boxes[i])) return;
+        if (local) {
+            job.localBoxes[i * 2] = lo;
+            job.localBoxes[i * 2 + 1] = hi;
+        }
         job.ids[i] = caster_id(mi, job.origin);
         job.signatures[i] = caster_signature(mi);
         // What moves by itself: the wind of the plants, a geometry animation, a vertex shader of its own, a cut-out
@@ -709,24 +716,30 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
                [&box_of](const jobs::Chunk& ch) {
                    for (std::size_t i = ch.begin; i < ch.end; ++i) box_of(i);
                });
-    view.casters.begin();
-    job.localBoxes.clear();
+    // Without a sun nothing of its pages is compared: the ones it left are drawn anew if it comes back.
+    if (!job.sun && view.casters.size() > 0) {
+        view.casters.clear();
+        s.pool.dirty_light(0, view.id, true);
+    }
+    if (job.sun) view.casters.begin();
+    std::size_t packed = 0;
     for (std::size_t i = 0; i < total; ++i) {
         if (!job.kinds[i]) continue;
         const LightBox& b = job.boxes[i];
-        if (!view.lights.empty()) {
-            Vec3 lo, hi;
-            caster_box(item(i), lo, hi);
-            job.localBoxes.push_back(lo);
-            job.localBoxes.push_back(hi);
+        if (local) {
+            job.localBoxes[packed++] = job.localBoxes[i * 2];
+            job.localBoxes[packed++] = job.localBoxes[i * 2 + 1];
         }
         item(i).vsmBox = int(job.extents.size());
         job.extents.push_back({b.x0, b.y0, b.x1, b.y1});
-        view.casters.add(job.ids[i], job.signatures[i], b, job.kinds[i] == 2);
+        if (job.sun) view.casters.add(job.ids[i], job.signatures[i], b, job.kinds[i] == 2);
     }
-    s.changed.clear();
-    view.casters.end(s.changed);
-    dirty_pages(s.pool, 0, s.changed, view.id);
+    if (local) job.localBoxes.resize(packed);
+    if (job.sun) {
+        s.changed.clear();
+        view.casters.end(s.changed);
+        dirty_pages(s.pool, 0, s.changed, view.id);
+    }
     dirty_by_casters(s, job, view, total);
 
     // The bound of pages of a normal frame is shared between the cameras that are drawing.

@@ -282,7 +282,7 @@ TEST_CASE("shadow light pages: a full pool leaves out the least important, and i
     // Over the budget the least important light that has detail to lose loses it: not one with its coarse pages only.
     std::vector<PageDemand> demands = {{600, 1e30f, 0, 0}, {6, 0.1f, 0, 6}, {300, 0.5f, 0, 6}, {200, 2.0f, 0, 6}};
     int cooldown = 0;
-    CHECK(step_page_bias(demands, 900, cooldown));
+    CHECK(step_page_bias(demands, 1000, cooldown));  // what the first of them saves is enough
     CHECK(demands[0].bias == 0);
     CHECK(demands[1].bias == 0);
     CHECK(demands[2].bias == doctest::Approx(kShadowPageBiasStep));
@@ -308,9 +308,19 @@ TEST_CASE(
     std::array<PageDemand, 4> d{PageDemand{40, 1e30f, 0.0f, 0}, PageDemand{6, 0.1f, 0.0f, 6},
                                 PageDemand{40, 0.5f, 0.0f, 6}, PageDemand{40, 4.0f, 0.0f, 6}};
     int cooldown = 0;
-    CHECK(step_page_bias(d, 100, cooldown));
+    // One step of the least important that has something to give is enough here (half a level halves what it has
+    // beyond its coarsest pages: 126 asked becomes 109).
+    CHECK(step_page_bias(d, 110, cooldown));
     CHECK(d[0].bias == 0.0f);
     CHECK(d[1].bias == 0.0f);
     CHECK(d[2].bias == kShadowPageBiasStep);
     CHECK(d[3].bias == 0.0f);
+    // Where one is not enough, the next one steps in the same call: a hundred lights do not take a hundred calls. The
+    // sun, the most important, is left alone, and nothing steps twice.
+    for (PageDemand& p : d) p.bias = 0;
+    cooldown = 0;
+    CHECK(step_page_bias(d, 100, cooldown));
+    CHECK(d[0].bias == 0.0f);
+    CHECK(d[2].bias == kShadowPageBiasStep);
+    CHECK(d[3].bias == kShadowPageBiasStep);
 }

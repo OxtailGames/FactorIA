@@ -169,6 +169,26 @@ TEST_CASE("virtual shadows of lights: nothing old is left after a light or a cas
     check("a caster goes", [&] { r.w.destroy(r.pillar); });
 }
 
+TEST_CASE("virtual shadows of lights: a sun that goes and comes back leaves no old shadow") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) return;
+    Room r;
+    add_local(r.w, LightType::Spot, {0, 6, 2}, {-80, 0, 0}, 14);
+    const Entity sun = add_sun(r.w, {-50, 30, 0});
+    const Image before = settle(g, r.w);
+    // While there is no sun its casters are not compared: what moved then must not show where it was.
+    set_casts(r.w, sun, false);
+    settle(g, r.w);
+    r.w.get<Transform>(r.pillar)->position = {2, 1, -3};
+    settle(g, r.w);
+    set_casts(r.w, sun, true);
+    const Image kept = settle(g, r.w);
+    const Image anew = fresh(g, r.w);
+    CHECK(differing(before, anew) > 20);
+    CHECK(differing(kept, anew) <= 4);
+}
+
 TEST_CASE("virtual shadows of lights: more lights have a shadow than the atlas holds, and capture repeats") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

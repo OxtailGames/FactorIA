@@ -281,7 +281,8 @@ farthest cascade is shrunk first (down to 128) and then dropped, the same on eve
 ## Shadows of point and spot lights (M73.2b)
 
 A `Light` of type `spot` with `castShadows` has one shadow map, a perspective view along its axis; a `point` light (and an `area` light, from its centre) has six, one per face of a cube. A spot whose `spotAngle` is over 70 degrees takes the six faces too, because one
-view cannot hold it. They live in the same shadow atlas as the cascades of the sun (`SceneSettings.shadowAtlasSize`), so a scene that
+view cannot hold it. With `SceneSettings.shadowMethod` `"cascades"` (the default; for `"virtual"`, where they are pages, see
+[Virtual shadow maps](RENDERING_VIRTUAL_SHADOWS.md)) they live in the same shadow atlas as the cascades of the sun (`SceneSettings.shadowAtlasSize`), so a scene that
 casts from many lights shares one image and one pass.
 
 - **The budget.** The lights that cast are ranked every frame by how much they matter to the camera: their brightness (the largest colour

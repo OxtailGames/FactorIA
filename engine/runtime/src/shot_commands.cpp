@@ -2222,7 +2222,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"render.debug_view",
          "Show the depth or the normals of the depth and normal prepass, the ambient occlusion, the cascades of the "
-         "sun's shadow, the pages of its virtual shadow map, the occlusion culling, the overdraw, the shading cost or "
+         "sun's shadow, the pages of the virtual shadow maps, the occlusion culling, the overdraw, the shading cost or "
          "the texel density, instead of the "
          "game "
          "picture, or report which view is on.",
@@ -2243,8 +2243,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "{\"view\":\"depth\"}" FA_COMMAND_DETAILS
          "`cascades` tints every mesh by the cascade of the directional light's shadow it falls in (red, green, blue, "
          "yellow for the first to the fourth, grey past the last or with no shadow); `shadowPages` "
-         "(SceneSettings.shadowMethod \"virtual\") tints every mesh by the level of the page its sun shadow is read "
-         "from, brighter where this picture drew the page. "
+         "(SceneSettings.shadowMethod \"virtual\") tints every mesh by the level of the page its shadow is read "
+         "from (the sun's or a lamp's), brighter where this picture drew the page. "
          "`motionVectors` paints the per-pixel motion image the prepass "
          "writes for temporal antialiasing (the direction "
          "of the motion as a hue, its length as the brightness, black = still, grey = no object wrote a vector: the "
@@ -2288,7 +2288,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "did-you-mean); "
          "`unavailable` without graphics (graphics=false). The same is Renderer::set_debug_view in C++.",
          debug_view_schema(R"({"type":"object","properties":{
-               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), shadowPages (tinted by the level of the virtual shadow map's page they read, bright where just drawn), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment) or uvDensity (texels per pixel: blue too few, green 1, red too many). Omitted: report the current view."}}})"),
+               "view":{"type":"string","description":"none (the game picture), depth, normals, ao (the ambient occlusion), cascades (the meshes tinted by the cascade of the sun's shadow they fall in), shadowPages (tinted by the level of the virtual shadow maps' page they read, bright where just drawn), occlusion (wire boxes: Occluders green, meshes the occlusion culling hid red), motionVectors (the per-pixel motion of the opaque meshes: the direction as a hue, the length as brightness, grey where no mesh wrote a vector), albedo (the thin G-buffer's albedo), material (its roughness as red and metalness as green), overdraw (fragments per pixel as a heat map), cost (shading work per pixel: 1 + lights + the material's extra passes per fragment) or uvDensity (texels per pixel: blue too few, green 1, red too many). Omitted: report the current view."}}})"),
          false, "game"},
         [&I](const Json& a) {
             check_args_known(a, {"view"}, "render.debug_view");
