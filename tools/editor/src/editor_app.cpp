@@ -2349,7 +2349,8 @@ void Editor::play() {
     engine_->set_paused(false);
     play_ = PlayState::Playing;
     // Keys reach the game only while the viewport is focused: focus it now (draw_viewport), unless the user types elsewhere.
-    vpFocusNext_ = !(ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput);
+    vpFocusNext_ = !(ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput) &&
+                   !(shell_ && shell_->ui().text_input().wanted);
     if (vpFocusNext_ && shell_) shell_->keys_to_view();
 }
 

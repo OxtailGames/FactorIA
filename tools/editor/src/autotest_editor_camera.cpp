@@ -10,6 +10,7 @@
 #include "editor_camera_model.h"
 #include "editor_internal.h"
 #include "fa/core/fs.h"
+#include "shell.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -143,7 +144,8 @@ void Editor::at_section_CM(AtScript& at) {
     // ---- a camera drag takes the keyboard from a text field
     click("tree:filter");
     step(4, [this, m] {
-        at_check(ImGui::GetIO().WantTextInput, "the Hierarchy's search field has the keyboard");
+        const toolui::TextInputState typing = shell_->ui().text_input();  // the field is the toolkit's
+        at_check(typing.wanted && typing.id.ends_with("/filter"), "the Hierarchy's search field has the keyboard");
         m->kept = viewCam_.camera;
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, m->from);
     });
@@ -153,7 +155,8 @@ void Editor::at_section_CM(AtScript& at) {
     step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, m->from, 1); });
     step(3, [this, m] {
         const DVec3 moved = viewCam_.camera.eye() - m->kept.eye();
-        at_check(std::hypot(moved.x, std::hypot(moved.y, moved.z)) > 0.05 && !ImGui::GetIO().WantTextInput,
+        at_check(std::hypot(moved.x, std::hypot(moved.y, moved.z)) > 0.05 && !ImGui::GetIO().WantTextInput &&
+                     !shell_->ui().text_input().wanted,
                  "a right drag started while a field is being typed in flies with W");
     });
 

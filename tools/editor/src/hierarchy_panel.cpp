@@ -38,7 +38,7 @@ struct HierarchyPanel {
     toolui::Overlay menuAt;
     bool menuKeyboard = false;
     std::string treeId;  // the node that holds the keyboard: the tree, or the list of what was found
-    std::string renameFieldId;
+    std::string renameFieldId, filterId, addId;
     std::vector<std::pair<std::string, std::string>> rows;  // (entity id, its label's node) declared by the last build
     std::vector<std::pair<std::string, std::string>> dialogNodes;  // (autotest's name, node) of the dialog
     // "Attach to bone...": the thing and the character it is offered.
@@ -440,7 +440,7 @@ void Editor::declare_hierarchy_panel() {
     search.tooltip = "editor.hierarchy.searchTip"_k;
     search.layout.grow = 1.0f;
     search.layout.minWidth = 0.0f;
-    const std::string filterId = ui.child_id("filter");
+    h.filterId = ui.child_id("filter");
     const toolui::TextFieldResult typed = toolui::text_field(ui, "filter", search);
     if (typed.changed || typed.value != h.filter) {
         h.filter = typed.value;
@@ -451,7 +451,7 @@ void Editor::declare_hierarchy_panel() {
     add.icon = toolui::Icon::Add;
     add.bare = true;
     add.tooltip = "editor.hierarchy.addTip"_k;
-    const std::string addId = ui.child_id("add");
+    h.addId = ui.child_id("add");
     if (toolui::button(ui, "add", add).clicked) hierarchy_spawn("", "New Entity");
     ui.close();
 
@@ -811,8 +811,8 @@ void Editor::track_hierarchy() {
     if (h.attaching)
         for (const auto& [name, node] : h.dialogNodes) of(name.c_str(), node);
     const std::string area = h.treeId.substr(0, h.treeId.rfind('/') + 1);
-    of("tree:filter", area + "filter");
-    of("tree:add", area + "add");
+    of("tree:filter", h.filterId);
+    of("tree:add", h.addId);
     of("tree:empty", area + "empty");
     of("tree:rename:text", h.renameFieldId);
     at_track_menu(h.menu);
