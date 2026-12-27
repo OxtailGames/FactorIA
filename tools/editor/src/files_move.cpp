@@ -1,6 +1,8 @@
 // Renaming and moving files in the editor: assets.move (tools/common) with what only the editor can check before it
 // writes (the game is running, unsaved documents, another chat's lock) and what follows it afterwards (the open scene
-// and documents, the panel, one undo step). The Files panel's own moves plan and write on a job.
+// and documents, the panel, one undo step). Every move that does not come from a script plans and writes on a job: the
+// Files panel's, the AI's and MCP's, the Console's, and Undo and Redo. Only the open scene follows on the main thread,
+// a slice each frame.
 #include <chrono>
 #include <thread>
 
@@ -14,13 +16,34 @@ namespace fa::editor {
 
 namespace {
 
+constexpr double kFollowMs = 1.5;  // of each frame, for the open scene
+
 struct FilesMoveStep {
     std::shared_ptr<AssetMove> move;
-    std::string error;
+    Json error;  // null: it went well
 };
 
-std::string error_text(const CommandError& e) {
-    return e.hint.empty() ? std::string(e.what()) : std::string(e.what()) + " " + e.hint;
+Json error_of(const CommandError& e) {
+    Json out = {{"code", e.code}, {"message", e.what()}, {"hint", e.hint}};
+    if (!e.data.is_null()) out["data"] = e.data;
+    return out;
+}
+
+Json error_of(const char* code, const std::string& message, const std::string& hint) {
+    return {{"code", code}, {"message", message}, {"hint", hint}};
+}
+
+CommandResult refusal(Json error) {
+    CommandResult out;
+    out.error = std::move(error);
+    return out;
+}
+
+CommandResult answered(Json result) {
+    CommandResult out;
+    out.ok = true;
+    out.result = std::move(result);
+    return out;
 }
 
 // Where `path` ends up: "" when it does not move.
@@ -30,13 +53,17 @@ std::string now_at(const AssetMove& move, const std::string& path) {
 
 }  // namespace
 
-// The panel's move, from the plan to the last rename.
+// One move, from the plan to the last component that follows it.
 struct FilesMove {
-    enum class Stage { Planning, Asking, Writing };
+    enum class Stage { Planning, Asking, Writing, Following };
     Json args;
-    std::string project;
     Stage stage = Stage::Planning;
-    std::shared_ptr<AssetMove> move;  // planned
+    std::shared_ptr<AssetMove> move;          // planned
+    std::unique_ptr<AssetMoveFollow> follow;  // of the open scene
+    std::function<void(const CommandResult&)> answer;  // none: the panel's own, which asks first and says how it went
+    Editor::AiLockRecord locks;                        // what a chat holds for it
+    std::shared_ptr<std::atomic<bool>> abandoned;      // turns true when the caller gives it up (a chat's Stop)
+    bool record = true;                                // a new undo step (false: it is an undo or a redo)
     BackgroundJob<FilesMoveStep> job;
 
     ~FilesMove() {
@@ -105,10 +132,9 @@ void Editor::check_asset_move(const AssetMove& move) {
     }
 }
 
-void Editor::follow_asset_move(const AssetMove& move) {
+// What the editor itself holds by path, once the files are written.
+void Editor::follow_moved_documents(const AssetMove& move) {
     const auto to = [&](const std::string& path) { return now_at(move, path); };
-    apply_asset_move(*engine_, move);
-
     if (const std::string now = to(scenePath_); !now.empty()) {
         scenePath_ = now;
         world().set_scene_path(now);
@@ -166,6 +192,14 @@ void Editor::follow_asset_move(const AssetMove& move) {
     if (const std::string now = to(sheetPreviewPath_); !now.empty()) sheetPreviewPath_ = now;
     if (const std::string now = to(artCheck_.path); !now.empty()) artCheck_.path = now;
 
+    // Settings read from factoria.json would write the old paths back at their next save (they had nothing unsaved).
+    for (const auto& [before, after] : move.rewrites()) {
+        if (before != "factoria.json") continue;
+        if (!projectDir_.empty() && graphicsDir_ == projectDir_) graphics_settings_reload();
+        if (platformSettings_.loaded() && platformSettings_.project_dir() == projectDir_)
+            platformSettings_.reload_project();
+    }
+
     files_panel_follow(move);
     project_files_changed();
 }
@@ -187,61 +221,89 @@ Json Editor::run_editor_asset_move(const Json& args) {
     sync_scene_path();  // a scene loaded since the last frame is the open one
     AssetMoveHooks hooks;
     hooks.check = [this](const AssetMove& move) { check_asset_move(move); };
-    hooks.applied = [this](const AssetMove& move) { follow_asset_move(move); };
+    hooks.applied = [this](const AssetMove& move) {
+        apply_asset_move(*engine_, move);
+        follow_moved_documents(move);
+    };
     Json out = run_asset_move(projectDir_, args, hooks);
-    // An undo or a redo replays the command: it is a step already.
-    if (!replayingHistory_) push_asset_move_undo(args, out);
+    push_asset_move_undo(args, out);
     return out;
 }
 
-// ------------------------------------------------------------------------------------------------- the panel's moves
+// ------------------------------------------------------------------------------------------------------- on a job
 
-void Editor::start_files_move(Json args) {
-    if (!engine_) return;
-    if (filesMove_) {
-        notify("A move is still running.", 1);
-        return;
-    }
-    if (play_ != PlayState::Edit) {
-        notify("Stop the game to move files.", 1);
-        return;
-    }
+void Editor::begin_files_move(Json args) {
+    if (filesMove_) throw CommandError("busy", "Another move is still running.", "Try again when it has finished.");
+    if (play_ != PlayState::Edit)
+        throw CommandError("invalid_state", "The game is running: its files do not move under it.",
+                           "Stop the game first (play.stop).");
     filesMove_ = std::make_shared<FilesMove>();
     filesMove_->args = std::move(args);
-    filesMove_->project = projectDir_;
     filesMove_->job.start("files", [dir = projectDir_, args = filesMove_->args](const std::atomic<bool>& cancel) {
         FilesMoveStep step;
         try {
             step.move = std::make_shared<AssetMove>(AssetMove::plan(dir, args, &cancel));
         } catch (const CommandError& e) {
-            step.error = error_text(e);
+            step.error = error_of(e);
         } catch (const std::exception& e) {
-            step.error = e.what();
+            step.error = error_of("failed", e.what(), "");
         }
         return step;
     });
 }
 
-// Checks again (the confirm may have waited) and writes on a job.
-void Editor::write_files_move() {
-    FilesMove& m = *filesMove_;
+void Editor::start_files_move(Json args) {
+    if (!engine_) return;
     try {
-        sync_scene_path();
-        check_asset_move(*m.move);
+        begin_files_move(std::move(args));
     } catch (const CommandError& e) {
-        notify("Not moved: " + error_text(e), 2);
-        filesMove_.reset();
+        notify("Not moved: " + command_error_text(error_of(e)), 1);
+    }
+}
+
+void Editor::defer_asset_move(const Json& args, std::function<void(const CommandResult&)> answer,
+                              AiLockRecord locks, std::shared_ptr<std::atomic<bool>> abandoned, bool record) {
+    // The call goes through the registry, so what the caller may do and the project's command hooks are asked first; the
+    // handler then only starts the job (install_command_overrides).
+    deferMove_ = true;
+    CommandResult r = engine_->commands().call("assets.move", args);
+    const bool started = !std::exchange(deferMove_, false);
+    if (!r.ok || !started) {
+        ai_give_back_locks(locks, r);
+        answer(r);
         return;
     }
+    filesMove_->answer = std::move(answer);
+    filesMove_->locks = std::move(locks);
+    filesMove_->abandoned = std::move(abandoned);
+    filesMove_->record = record;
+}
+
+// The plan is ready: checks what only the editor can (a confirm may have waited since), then writes on a job.
+void Editor::write_files_move() {
+    FilesMove& m = *filesMove_;
+    sync_scene_path();
+    if (!m.locks.chat.empty() && !ai_run_of(m.locks.chat)) m.locks = {};  // its run ended: nothing to hold for it
+    aiLockTakenBy_ = m.locks.chat;
+    aiLockTaken_ = std::move(m.locks.folders);
+    Json error;
+    try {
+        check_asset_move(*m.move);
+    } catch (const CommandError& e) {
+        error = error_of(e);
+    }
+    m.locks = ai_take_lock_record();
+    if (!error.is_null()) return end_files_move(refusal(std::move(error)));
+    if (m.move->dry_run()) return end_files_move(answered(m.move->result()));
     m.stage = FilesMove::Stage::Writing;
     m.job.start("files", [move = m.move](const std::atomic<bool>&) {
         FilesMoveStep step{move, {}};
         try {
             move->commit();
         } catch (const CommandError& e) {
-            step.error = error_text(e);
+            step.error = error_of(e);
         } catch (const std::exception& e) {
-            step.error = e.what();
+            step.error = error_of("failed", e.what(), "");
         }
         return step;
     });
@@ -250,47 +312,84 @@ void Editor::write_files_move() {
 void Editor::poll_files_move() {
     if (!filesMove_) return;
     FilesMove& m = *filesMove_;
-    const bool writing = m.stage == FilesMove::Stage::Writing;
-    // Another project was opened: what was not written yet is dropped, a write ends on its own.
-    if (m.project != projectDir_ && !(writing && m.job.running())) {
-        filesMove_.reset();
+    if (m.stage == FilesMove::Stage::Following) {
+        if (!m.follow->step(kFollowMs)) return;
+        const Json result = m.move->result();
+        if (m.record) push_asset_move_undo(m.args, result);
+        end_files_move(answered(result));
         return;
     }
+    const bool writing = m.stage == FilesMove::Stage::Writing;
+    if (!writing && m.abandoned && m.abandoned->load())  // nothing is written for a caller that gave up
+        return end_files_move(refusal(error_of("cancelled", "The move was stopped before it wrote anything.", "")));
     if (!m.job.ready()) return;
     FilesMoveStep step = m.job.take();
-    if (!step.error.empty()) {
-        notify("Not moved: " + step.error, 2);
-        filesMove_.reset();
+    if (!step.error.is_null()) {
         if (writing) project_files_changed();
-        return;
+        return end_files_move(refusal(std::move(step.error)));
     }
     if (!writing) {
         m.move = std::move(step.move);
-        if (m.move->other_files_rewritten() > 1)
+        if (!m.answer && m.move->other_files_rewritten() > 1)
             m.stage = FilesMove::Stage::Asking;
         else
             write_files_move();
         return;
     }
-    const std::shared_ptr<FilesMove> done = std::move(filesMove_);  // what follows may start another
-    filesMove_.reset();
-    follow_asset_move(*step.move);
-    const Json result = step.move->result();
-    push_asset_move_undo(done->args, result);
+    // Written. The editor's own paths follow at once, so no frame sees a half-moved editor; the scene's components over
+    // as many frames as it takes, during which nothing else edits or saves.
+    m.stage = FilesMove::Stage::Following;
+    m.follow = std::make_unique<AssetMoveFollow>(*engine_, *m.move);
+    follow_moved_documents(*m.move);
+}
+
+void Editor::end_files_move(const CommandResult& r) {
+    const std::shared_ptr<FilesMove> done = std::move(filesMove_);
+    filesMove_.reset();  // the answer may start another
+    ai_give_back_locks(done->locks, r);
+    if (done->answer) return done->answer(r);
+
+    if (!r.ok) {
+        notify("Not moved: " + command_error_text(r.error), 2);
+        return;
+    }
+    const Json& result = r.result;
     const std::size_t moved = result["moved"].size(), left = result.value("notRewrittenTotal", std::size_t(0));
     for (const Json& mention : result["notRewritten"])
         FA_WARN("assets", "assets.move did not rewrite {}:{}: {}", mention.value("file", ""), mention.value("line", 0),
                 mention.value("why", ""));
+    if (result.contains("note")) FA_WARN("assets", "assets.move: {}", result.value("note", ""));
     std::string text = "Moved " + (moved == 1 ? result["moved"][0].value("to", "") : std::to_string(moved) + " items");
     if (left)
         text += ". " + std::to_string(left) + (left == 1 ? " mention was" : " mentions were") +
                 " not rewritten: see the Console";
-    notify(text, left ? 1 : 0);
+    else if (result.contains("note"))
+        text += ". Not every mention was looked for: see the Console";
+    notify(text, left || result.contains("note") ? 1 : 0);
+}
+
+// The project is closing: a write under way ends first; nothing that had not started is written.
+void Editor::drop_files_move() {
+    if (!filesMove_) return;
+    FilesMove& m = *filesMove_;
+    CommandResult r = refusal(error_of("project_closed", "The editor closed the project before the move started to write.",
+                                       "Open the project again and repeat the call."));
+    if (m.stage == FilesMove::Stage::Writing) {
+        while (m.job.running()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        FilesMoveStep step = m.job.take();
+        r = step.error.is_null() ? answered(m.move->result()) : refusal(std::move(step.error));
+    } else if (m.stage == FilesMove::Stage::Following) {
+        r = answered(m.move->result());  // written; the scene that was following is being closed
+    }
+    end_files_move(r);
 }
 
 bool Editor::files_move_running() const { return filesMove_ && filesMove_->stage != FilesMove::Stage::Asking; }
 
-bool Editor::files_move_writing() const { return filesMove_ && filesMove_->stage == FilesMove::Stage::Writing; }
+bool Editor::files_move_writing() const {
+    return filesMove_ &&
+           (filesMove_->stage == FilesMove::Stage::Writing || filesMove_->stage == FilesMove::Stage::Following);
+}
 
 std::size_t Editor::files_move_question() const {
     return filesMove_ && filesMove_->stage == FilesMove::Stage::Asking ? filesMove_->move->other_files_rewritten() : 0;
@@ -302,6 +401,28 @@ void Editor::answer_files_move(bool move) {
         write_files_move();
     else
         filesMove_.reset();
+}
+
+// Undo (forward false) or redo of a move. A step that is refused for a passing reason (a file in use, an unsaved
+// document, a locked folder) stays to be tried again; one whose files are gone is dropped, or it would block the rest.
+void Editor::step_asset_move(UndoEntry entry, bool forward) {
+    const UndoCommand c = (forward ? entry.forward : entry.inverse).front();
+    auto held = std::make_shared<UndoEntry>(std::move(entry));
+    defer_asset_move(
+        c.args,
+        [this, c, held, forward](const CommandResult& r) {
+            after_command(c.cmd, c.args, r);
+            project_files_changed();
+            if (r.ok) {
+                (forward ? undo_ : redo_).push_back(std::move(*held));
+                return;
+            }
+            const std::string code = r.error.value("code", "");
+            if (code != "not_found") (forward ? redo_ : undo_).push_back(std::move(*held));
+            notify("Could not " + std::string(forward ? "redo" : "undo") + " the move: " + command_error_text(r.error),
+                   2);
+        },
+        {}, nullptr, false);
 }
 
 }  // namespace fa::editor

@@ -67,6 +67,17 @@ void Editor::run_console_line(const std::string& raw) {
                 return;
             }
         }
+        if (name == "assets.move") {  // it plans and writes on a job
+            FA_INFO("console", "assets.move: working, the answer appears here");
+            defer_asset_move(
+                *args,
+                [this, name, args = *args](const CommandResult& done) {
+                    after_command(name, args, done);
+                    console_print(done);
+                },
+                {}, nullptr, true);
+            return;
+        }
         fx_preview_before_command(name);
         const CommandInfo* ci = engine_->commands().info(name);
         if (ci && !ci->readOnly && command_edits_scene(name, *args) && play_ == PlayState::Edit) {

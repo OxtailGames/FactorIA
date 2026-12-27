@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
 #include <random>
 #include <sstream>
@@ -170,6 +171,7 @@ TEST_CASE("files move: what the panel refuses as a name, and what a drop asks to
         f.path = path;
         pb.listing.files.push_back(f);
     }
+    pb.names = path_names(pb.listing, pb.folders);
     const auto problem = [&](const char* value) { return !rename_problem(pb, "assets/a.wav", false, value).empty(); };
     CHECK_FALSE(problem("a.wav"));  // as it was
     CHECK_FALSE(problem("A.wav"));  // only the case
@@ -212,7 +214,8 @@ TEST_CASE("files move: the open scene follows, one undo step takes it back and r
     dry["dryRun"] = true;
     CHECK(noted(dry, Json::object()).empty());
 
-    r.ed->undo();
+    r.ed->undo();  // on a job, like every move
+    REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
     CHECK(r.exists("assets/a.wav"));
     CHECK_FALSE(r.exists("art/hero.wav"));
     CHECK(r.clip() == "assets/a.wav");
@@ -222,6 +225,7 @@ TEST_CASE("files move: the open scene follows, one undo step takes it back and r
     CHECK_FALSE(r.ed->dirty());
 
     r.ed->redo();
+    REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
     CHECK(r.exists("art/hero.wav"));
     CHECK(r.clip() == "art/hero.wav");
     CHECK(r.ed->undo_depth() == 1);
@@ -332,6 +336,7 @@ TEST_CASE("files move: files and folders dragged onto a folder move there, and o
     REQUIRE(r.settled());
     CHECK(r.ed->undo_depth() == 1);
     r.ed->undo();
+    REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
     CHECK(r.exists("assets/a.wav"));
     CHECK(r.exists("assets/b.wav"));
 
@@ -354,4 +359,68 @@ TEST_CASE("files move: files and folders dragged onto a folder move there, and o
     REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
     CHECK(r.exists("scripts/pictures/keep.txt"));
     CHECK(r.ed->projBrowser_.query.folder == "scripts/pictures");
+}
+
+TEST_CASE("files move: an undo refused for a passing reason stays; one whose files are gone is dropped") {
+    Rig r;
+    std::string err;
+    REQUIRE_MESSAGE(r.ed->edit_command("test:move", "assets.move",
+                                       Json{{"from", "assets/a.wav"}, {"to", "art/hero.wav"}}, &err)
+                        .ok,
+                    err);
+    const auto undo = [&] {
+        r.ed->undo();
+        REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
+    };
+    r.ed->dirty_ = true;  // the scene names the file and has changes of its own
+    undo();
+    CHECK(r.exists("art/hero.wav"));
+    CHECK(r.ed->undo_depth() == 1);
+    CHECK(r.ed->redo_depth() == 0);
+    r.ed->dirty_ = false;
+    undo();
+    CHECK(r.exists("assets/a.wav"));
+    CHECK(r.ed->redo_depth() == 1);
+
+    stdfs::remove(r.dir / "assets" / "a.wav");  // what redo would move
+    r.ed->redo();
+    REQUIRE(r.until([&] { return !r.ed->filesMove_; }));
+    CHECK(r.ed->undo_depth() == 0);
+    CHECK(r.ed->redo_depth() == 0);
+}
+
+TEST_CASE("files move: an AI's or an MCP client's call is answered when the job ends, and commands wait for it") {
+    Rig r;
+    const auto run = [r_ = &r](const std::string& name, const Json& args) { return r_->ed->run_queued(name, args); };
+    const auto queued = [&](const Json& args) {
+        return std::async(std::launch::async,
+                          [&r, args] { return r.ed->queue_.call("assets.move", args, nullptr); });
+    };
+    const auto answer = [&](std::future<CommandResult>& pending) {
+        const bool done = r.until([&] {
+            if (!r.ed->files_move_running()) r.ed->queue_.pump(run, 10.0);
+            return pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        });
+        REQUIRE(done);
+        return pending.get();
+    };
+    auto dry = queued(Json{{"from", "assets/a.wav"}, {"to", "art/hero.wav"}, {"dryRun", true}});
+    const CommandResult planned = answer(dry);
+    REQUIRE_MESSAGE(planned.ok, planned.error.dump());
+    CHECK(planned.result.value("dryRun", false));
+    CHECK(r.exists("assets/a.wav"));
+    CHECK(r.ed->undo_depth() == 0);
+
+    auto moved = queued(Json{{"from", "assets/a.wav"}, {"to", "art/hero.wav"}});
+    const CommandResult done = answer(moved);
+    REQUIRE_MESSAGE(done.ok, done.error.dump());
+    CHECK(done.result["moved"][0].value("to", "") == "art/hero.wav");
+    CHECK(r.clip() == "art/hero.wav");
+    CHECK(r.ed->undo_depth() == 1);
+    CHECK_FALSE(r.ed->filesMove_);
+
+    auto none = queued(Json{{"from", "assets/nothing.wav"}, {"to", "art/x.wav"}});
+    const CommandResult refused = answer(none);
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.error.value("code", "") == "not_found");
 }
