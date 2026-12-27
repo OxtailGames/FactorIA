@@ -177,11 +177,23 @@ float rt_media_f0(float n1, float n2) {
 float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone, bool volumes) {
     float3 through = float3(1.0, 1.0, 1.0);
     RtMedia media = rt_media_none();
-    if (volumes) rt_media_at_origin(origin, dir, max(tmax, kRtProbeReach), kRtMaskTint, cone, media);
+    // Looking for the volumes around the origin costs a ray or more, and hardly any ray starts in one. A long ray that does
+    // meets the inside of a wall it never entered by: only then does it look, and starts again. A short one may end inside
+    // (a light in the same water) without meeting any wall, so it looks first.
+    // One call for both, at the top of the walk: with two, Metal's compiler leaves black pixels in the path tracer.
+    bool look = volumes && tmax < kRtProbeReach;
+    bool looked = !volumes || look;
     RtMedia held = media;  // the volumes around the origin the ray has not left
     float3 from = origin;
     float gone = 0.0;
-    for (uint i = 0u; i < kRtMaxShadowLayers; ++i) {
+    uint layer = 0u;
+    while (layer < kRtMaxShadowLayers) {
+        if (look) {
+            look = false;
+            rt_media_at_origin(origin, dir, max(tmax, kRtProbeReach), kRtMaskTint, cone, media);
+            held = media;
+        }
+        layer += 1u;
         float t;
         uint record, prim;
         float2 bary;
@@ -195,17 +207,27 @@ float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone, bo
         if (r.volume.y > 0.0) {
             const RtMedium x = rt_medium_of(r, record);
             const RtInterface f = rt_media_interface(media, x, front);
+            if (!looked && !front && f.at < 0) {  // the ray started inside this one
+                looked = true;
+                look = true;
+                media.count = 0u;
+                through = float3(1.0, 1.0, 1.0);
+                from = origin;
+                gone = 0.0;
+                layer = 0u;
+                continue;
+            }
             if (front || f.at >= 0) {  // else the way out of a volume the stack had no room for: nothing to undo
-                int out = -1;  // the entry of `held` the ray leaves here
+                int left = -1;  // the entry of `held` the ray leaves here
                 if (!front) {
                     for (uint k = 0u; k < held.count; ++k) {
-                        if (held.m[k].record == media.m[f.at].record) out = int(k);
+                        if (held.m[k].record == media.m[f.at].record) left = int(k);
                     }
                 }
-                if (front || out >= 0) through *= tint;
+                if (front || left >= 0) through *= tint;
                 if (f.bends) through *= 1.0 - rt_media_f0(f.n1, f.n2);
                 rt_media_cross(media, x, f);
-                if (out >= 0) rt_media_remove(held, out);
+                if (left >= 0) rt_media_remove(held, left);
             }
         } else {
             through *= tint * (1.0 - rt_media_f0(1.0, clamp(r.volume.x, 1.0, 3.0)));

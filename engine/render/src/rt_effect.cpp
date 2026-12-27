@@ -697,10 +697,12 @@ void RtEffects::note_failure(const std::string& key, const std::string& why, con
     }
     if (say)
         FA_WARN("render",
-                "A ray traced effect ({}) could not run: {}. The raster version of the effect is drawn instead. Hint: "
+                "A ray traced effect ({}) could not run: {}. The frame is drawn without it ({}). Hint: "
                 "`factoria call "
                 "render.ray_tracing` shows the reason; set render.rayTracing.shadows to \"off\" to silence this.",
-                key, why);
+                key, why,
+                key.find("shadows-tint") != std::string::npos ? "glass keeps a solid shadow"
+                                                              : "its raster version stays");
 }
 
 void RtEffects::clear_failure(const std::string& key) {

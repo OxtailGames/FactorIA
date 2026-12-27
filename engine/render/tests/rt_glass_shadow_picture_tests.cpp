@@ -9,6 +9,8 @@
 #include "fa/render/raytracing.h"
 #include "fa/render/renderer.h"
 #include "renderer_test_access.h"
+#include "gpu/device.h"
+#include "rt_effect.h"
 #include "rt_scene.h"
 using namespace fa;
 using namespace fa::test;
@@ -22,6 +24,7 @@ struct GlassScene {
     bool pane = false;
     bool far = false;  // the unseen caster off to the side: it covers nothing that is looked at
     Unseen unseen = Unseen::None;
+    bool terrain = false;  // the floor is a flat terrain
 };
 
 // A white floor seen from above and in front; a red pane up and to the left, on the line from the light to the floor's
@@ -53,7 +56,10 @@ Image glass_picture(Gfx& g, const GlassScene& s) {
         m.color = Color{0.8f, 0.8f, 0.8f, 1};
         return m;
     };
-    box("floor", {0, -0.1f, 0}, {14, 0.2f, 14});
+    if (s.terrain)
+        w.add<Terrain3D>(make(w, "floor", {0, 0, 0})).size = {14, 14};
+    else
+        box("floor", {0, -0.1f, 0}, {14, 0.2f, 14});
     if (s.pane) {
         MeshRenderer& m = box("pane", {-2.5f, 2.5f, 0}, {1.6f, 0.05f, 1.6f});
         m.transmission = 1.0f;
@@ -108,8 +114,10 @@ bool traces(Gfx& g) {
     rt.shadows = render::RtShadows::Hard;
     g.renderer.set_ray_tracing(rt);
     glass_picture(g, {});
-    if (RendererTestAccess::rt_shadow_draws(g.renderer).mask > 0) return true;
-    MESSAGE("this device does not trace rays: the pictures are not checked");
+    if (RendererTestAccess::rt_shadow_draws(g.renderer).mask > 0 &&
+        render::rt_effect_kernel_ready(RendererTestAccess::device(g.renderer)->backend(), "rt_shadow_tint"))
+        return true;
+    MESSAGE("this device does not trace the colour of glass: the pictures are not checked");
     g.renderer.set_ray_tracing(render::RayTracingSettings{});
     return false;
 }
@@ -164,6 +172,22 @@ TEST_CASE("rt glass shadow picture: an unseen caster elsewhere leaves no dark ri
             CHECK(lowest_red(beside) > lowest_red(alone) - 0.03f);
             CHECK(lowest_red(beside) > 0.8f * a.r);
         }
+    }
+    g.renderer.set_ray_tracing(render::RayTracingSettings{});
+}
+
+TEST_CASE("rt glass shadow picture: a terrain takes the glass's colour") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!traces(g)) return;
+    for (LightType light : {LightType::Directional, LightType::Point}) {
+        INFO("light type " << int(light));
+        const Color lit = middle(glass_picture(g, {light, false, false, Unseen::None, true}));
+        const Color tinted = middle(glass_picture(g, {light, true, false, Unseen::None, true}));
+        INFO("lit " << lit.r << " " << lit.g << ", tinted " << tinted.r << " " << tinted.g);
+        CHECK(lit.r > 0.05f);
+        CHECK(tinted.r > 0.5f * lit.r);
+        CHECK(tinted.g < 0.6f * lit.g);
     }
     g.renderer.set_ray_tracing(render::RayTracingSettings{});
 }
