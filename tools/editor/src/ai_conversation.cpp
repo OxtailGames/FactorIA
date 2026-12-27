@@ -111,21 +111,34 @@ struct Inline {
                 continue;
             }
             if (c == '`') {
-                const std::size_t end = s.find('`', i + 1);
-                if (end != npos && end > i + 1) {
-                    flush(i);
-                    const std::string_view code = s.substr(i + 1, end - i - 1);
-                    put(code, std::uint8_t(style | kAiCode), code.size() <= 300 ? std::string(code) : std::string());
-                    plain = i = end + 1;
-                    continue;
+                // A span of code opens and closes with the same number of backticks.
+                std::size_t ticks = 1;
+                while (i + ticks < s.size() && s[i + ticks] == '`') ++ticks;
+                std::size_t end = s.find('`', i + ticks);
+                while (end != npos) {
+                    std::size_t n = 1;
+                    while (end + n < s.size() && s[end + n] == '`') ++n;
+                    if (n == ticks) break;
+                    end = s.find('`', end + n);
                 }
+                if (end != npos) {
+                    flush(i);
+                    const std::string_view code = s.substr(i + ticks, end - i - ticks);
+                    put(code, std::uint8_t(style | kAiCode), code.size() <= 300 ? std::string(code) : std::string());
+                    plain = i = end + ticks;
+                } else {
+                    i += ticks;
+                }
+                continue;
             }
             if ((c == '*' || c == '_') && depth < 4 && (i == 0 || !word(s[i - 1]))) {
                 const bool two = i + 1 < s.size() && s[i + 1] == c;
                 const std::string_view mark = s.substr(i, two ? 2 : 1);
                 const std::size_t inner = i + mark.size();
                 if (inner < s.size() && !blank(s[inner]) && s[inner] != c) {
-                    const std::size_t end = closing(s, inner, mark);
+                    std::size_t end = closing(s, inner, mark);
+                    // "__init__", "__name__": two underscores around one word are a name, not bold.
+                    if (end != npos && mark == "__" && s.substr(inner, end - inner).find(' ') == npos) end = npos;
                     if (end != npos) {
                         flush(i);
                         run(s.substr(inner, end - inner), std::uint8_t(style | (two ? kAiBold : kAiItalic)), depth + 1);
@@ -213,8 +226,10 @@ void table_text(AiBlock& b) {
         std::string_view t = trim(line);
         if (t.starts_with("|")) t.remove_prefix(1);
         if (t.ends_with("|") && !t.ends_with("\\|")) t.remove_suffix(1);
-        if (!t.empty() && t.find('-') != npos && t.find_first_not_of("-:| \t") == npos) {
-            if (!rows.empty()) rules.push_back(rows.size() - 1);
+        // Only the line under the first row is the separator: a later "| - | - |" is a row of dashes.
+        if (!b.continued && rows.size() == 1 && rules.empty() && t.find('-') != npos &&
+            t.find_first_not_of("-:| \t") == npos) {
+            rules.push_back(0);
             return;
         }
         std::vector<Cell> row;
@@ -281,6 +296,11 @@ void render(AiBlock& b) {
             break;
         }
         default: {
+            if (b.plain) {
+                b.text = b.markdown;
+                std::erase(b.text, '\r');
+                break;
+            }
             bool first = true;
             each_line(b.markdown, [&](std::string_view line) {
                 if (!first) b.text += '\n';
@@ -320,6 +340,7 @@ void split(std::string_view src, std::size_t from, AiMarkState state, bool plain
         b.srcBegin = pos;
         b.state = at;
         b.continued = at.continued;
+        b.plain = plain;
         b.markdown.assign(src.substr(textBegin, textEnd - textBegin));
         curBegin = textBegin;
         lines = 1;
@@ -390,22 +411,24 @@ void split(std::string_view src, std::size_t from, AiMarkState state, bool plain
             AiBlockKind kind = AiBlockKind::Paragraph;
             bool quote = false, alone = false, fence = false;
             int level = 0;
+            // "```x``` is the command" opens no fence: with backticks, none may follow on the line.
+            std::size_t ticks = 0;
+            while (!t.empty() && ticks < t.size() && t[ticks] == t[0]) ++ticks;
+            const bool opens = ticks >= 3 && (t[0] == '~' || (t[0] == '`' && t.find('`', ticks) == npos));
             if (state.midLine) {
                 kind = state.line;
                 quote = state.quote;
                 level = state.level;
                 alone = kind == AiBlockKind::Heading;
-            } else if (t.empty()) {
+            } else if (t.empty() && !plain) {  // a plain text keeps its empty lines
                 cur = -1;
                 pos = next;
                 continue;
-            } else if (!plain && (t.starts_with("```") || t.starts_with("~~~"))) {
-                std::size_t n = 0;
-                while (n < t.size() && t[n] == t[0]) ++n;
+            } else if (!plain && opens) {
                 state.fence = fence = true;
                 state.mark = t[0];
-                state.length = static_cast<std::uint8_t>(std::min<std::size_t>(n, 255));
-                state.lang = std::string(trim(t.substr(n)).substr(0, 24));
+                state.length = static_cast<std::uint8_t>(std::min<std::size_t>(ticks, 255));
+                state.lang = std::string(trim(t.substr(ticks)).substr(0, 24));
                 state.token = 0;
                 kind = AiBlockKind::Code;
             } else if (!plain && (level = static_cast<int>(heading_level(t)))) {
@@ -420,7 +443,9 @@ void split(std::string_view src, std::size_t from, AiMarkState state, bool plain
                 kind = AiBlockKind::List;
             } else if (!plain && t.starts_with(">")) {
                 quote = true;
-            } else if (cur >= 0 && out[std::size_t(cur)].kind == AiBlockKind::List && t.size() < line.size()) {
+            } else if (t.size() < line.size() &&
+                       ((cur >= 0 && out[std::size_t(cur)].kind == AiBlockKind::List) ||
+                        (before.continued && state.line == AiBlockKind::List))) {  // cut here, read again from here
                 kind = AiBlockKind::List;
             }
             if (fence) {
@@ -446,6 +471,7 @@ void split(std::string_view src, std::size_t from, AiMarkState state, bool plain
 bool same_block(const AiBlock& a, const AiBlock& b) {
     return a.kind == b.kind && a.item == b.item && a.sub == b.sub && a.continued == b.continued && a.quote == b.quote &&
            a.level == b.level && a.depth == b.depth && a.open == b.open && a.isError == b.isError && a.user == b.user &&
+           a.plain == b.plain &&
            a.tool == b.tool && a.files == b.files && a.sceneChanged == b.sceneChanged && a.reverted == b.reverted &&
            a.undone == b.undone && a.isUndo == b.isUndo && a.state.token == b.state.token && a.info == b.info &&
            a.markdown == b.markdown && a.detail == b.detail && a.text == b.text && a.pictures == b.pictures;
@@ -699,6 +725,14 @@ void AiConversation::set_labels(const AiLabels& labels) {
 }
 
 void AiConversation::sync(const std::vector<ChatItem>& items) {
+    // Nothing new: nothing is made again (this runs at every build, with a question pending too).
+    const auto unchanged = [&] {
+        if (relabel_ || items.size() != items_.size()) return false;
+        for (std::size_t i = 0; i < items.size(); ++i)
+            if (!(stamp_of(items[i]) == items_[i].stamp)) return false;
+        return true;
+    };
+    if (unchanged()) return;
     drop_asks();
     if (items.size() < items_.size()) {
         const std::size_t end = items_[items.size()].first;

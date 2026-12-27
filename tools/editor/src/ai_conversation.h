@@ -74,7 +74,8 @@ struct AiBlock {
     int level = 0;                      // of a heading
     bool continued = false;             // no gap above: it goes on from the block before
     bool quote = false;
-    bool open = false;  // Tool, Thinking: unfolded
+    bool plain = false;  // not Markdown (what the person wrote, a note): shown and copied as it is
+    bool open = false;   // Tool, Thinking: unfolded
     bool isError = false;
     bool user = false;  // Speaker: the person, not the assistant
     AiToolState tool = AiToolState::Running;

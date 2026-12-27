@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "ai_conversation.h"
@@ -20,6 +21,18 @@
 #include "fa/toolui/widgets/menus.h"
 
 namespace fa::editor {
+
+// A button under a block: a change's "Revert", a revert's "Undo revert", the answers to what is asked. None of them
+// is ever the default of anything, and none has a shortcut.
+struct AiBlockButton {
+    std::string key;    // of the button, stable: what `press` is told
+    std::string track;  // what an autotest and an agent call it ("ai:revert"); "": nothing
+    toolui::Text name;
+    toolui::Text tooltip{};
+    bool enabled = true;
+    toolui::Text reason{};
+    bool primary = false;
+};
 
 struct AiTranscriptHost {
     // Whether what a reply names (a path, "res://...", a link's target) is something openLink can open. Asked once for
@@ -30,6 +43,11 @@ struct AiTranscriptHost {
     std::function<std::optional<toolui::Thumbnail>(const std::string& path)> picture;
     // A tool call or a reasoning is to be unfolded or folded (AiConversation::set_open, which needs the items).
     std::function<void(std::size_t block, bool open)> fold;
+    // The buttons under a block, asked again at each build: which ones there are must follow from what the block says.
+    std::function<void(const AiBlock& block, std::vector<AiBlockButton>& out)> buttons;
+    std::function<void(const AiBlock& block, const std::string& key)> press;
+    // A file dropped on the conversation.
+    std::function<void(const std::string& path)> attach;
 };
 
 // The words the model's blocks take from the language in use (AiConversation::set_labels).
@@ -46,6 +64,10 @@ public:
     bool following() const { return follow_; }
     std::size_t unseen() const { return unseen_; }  // messages since the reader left the end
     void select_all(const AiConversation& conversation);
+    // The buttons of the last build that have a name for an autotest: (name, node).
+    const std::vector<std::pair<std::string, std::string>>& tracked() const { return tracked_; }
+    // Another conversation: what was read, selected and laid out is let go.
+    void reset();
     bool has_selection() const { return anchor_.set && !(anchor_ == head_); }
     std::string selected_text(const AiConversation& conversation, bool markdown) const;
 
@@ -71,6 +93,7 @@ private:
         int height = 0;            // the whole block, pixels, the room above it included
         int above = 0, head = 0;   // that room, and the line over the text
         int body = 0;              // the text's box
+        int foot = 0;              // the row of buttons under it
         int textX = 0, textY = 0;  // where the text is in it
         std::shared_ptr<const render::UiTextLayout> text;
         std::shared_ptr<const toolui::Canvas> canvas;
@@ -121,6 +144,9 @@ private:
     std::vector<std::uint64_t> revisions_;  // of the block each height is of
     std::unordered_map<std::uint64_t, Laid> laid_;
     std::vector<Shown> shown_;
+    std::vector<AiBlockButton> buttons_;  // of the block being asked
+    std::vector<std::pair<std::string, std::string>> tracked_;
+    std::unordered_map<std::uint64_t, int> feet_;  // rows of buttons that took another height than expected
     std::uint64_t moved_ = 0, build_ = 0, laidOut_ = 0, look_ = 0;
     float scale_ = 1.0f, line_ = 18.0f, perLine_ = 60.0f;
     int width_ = 0, view_ = 0;  // of the blocks and of the view, pixels

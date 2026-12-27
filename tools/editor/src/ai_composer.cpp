@@ -55,11 +55,12 @@ void AiComposer::declare(toolui::Ui& ui, std::string_view key, const AiComposerS
     const std::string view = ui.child_id("message") + "/view";
 
     // The field holds what the chat's draft says: another chat, or the host writing to it, replaces it.
-    if (chat_ != state.chat) {
+    const bool other = chat_ != state.chat;
+    if (other) {
         chat_ = state.chat;
         recalled_.clear();
     }
-    if (draft != shadow_) {
+    if (other || draft != shadow_) {  // another chat: Ctrl+Z must not bring back the text of the one before
         editor_.set_text(draft);
         editor_.set_caret(editor_.buffer().size());
         shadow_ = draft;

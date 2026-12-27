@@ -73,33 +73,76 @@ TEST_CASE("ai conversation: a message becomes blocks") {
     ChatItem user = message(ChatItem::Kind::User, "move # it\n\n- really");
     user.images = {"art/in.png"};
     c.sync({user, message(ChatItem::Kind::Assistant, kReply)});
-    CHECK(kinds(c) == std::vector<K>{K::Speaker, K::Paragraph, K::Paragraph, K::Picture, K::Speaker, K::Heading,
+    CHECK(kinds(c) == std::vector<K>{K::Speaker, K::Paragraph, K::Picture, K::Speaker, K::Heading,
                                      K::Paragraph, K::Code, K::List, K::Table, K::Picture, K::Paragraph});
     CHECK(c.block(0).user);
     CHECK(c.block(0).text == "You");
-    CHECK(c.block(1).text == "move # it");  // the person's text is not Markdown
-    CHECK(c.block(2).text == "- really");
-    CHECK(c.block(3).pictures == std::vector<std::string>{"art/in.png"});
-    CHECK(c.block(5).text == "What I did");
-    CHECK(c.block(5).level == 1);
-    CHECK(c.block(6).text == "I moved the player and wrote scripts/player.js.\nSee the docs or res://art/hero.png.");
+    CHECK(c.block(1).text == "move # it\n\n- really");  // the person's text is not Markdown: kept whole
+    CHECK(c.block(2).pictures == std::vector<std::string>{"art/in.png"});
+    CHECK(c.block(4).text == "What I did");
+    CHECK(c.block(4).level == 1);
+    CHECK(c.block(5).text == "I moved the player and wrote scripts/player.js.\nSee the docs or res://art/hero.png.");
     std::vector<std::string> targets;
-    for (const auto& s : c.block(6).spans) targets.push_back(s.target);
+    for (const auto& s : c.block(5).spans) targets.push_back(s.target);
     CHECK(targets == std::vector<std::string>{"", "scripts/player.js", "docs/a.md", "res://art/hero.png"});
-    CHECK(c.block(7).info == "js");
-    CHECK(c.block(7).text == "const speed = 4; // per second\n\nplayer.move(speed);");
-    CHECK(c.block(8).text == "\xE2\x80\xA2 one\n\xE2\x80\xA2 two\n  still two");
-    CHECK(c.block(9).text == "name   value\n-----  -----\nspeed  4");
-    CHECK(c.block(10).pictures == std::vector<std::string>{"art/shot.png"});
-    CHECK(c.block(11).quote);
-    CHECK(c.block(11).text == "quoted\ntwice");
+    CHECK(c.block(6).info == "js");
+    CHECK(c.block(6).text == "const speed = 4; // per second\n\nplayer.move(speed);");
+    CHECK(c.block(7).text == "\xE2\x80\xA2 one\n\xE2\x80\xA2 two\n  still two");
+    CHECK(c.block(8).text == "name   value\n-----  -----\nspeed  4");
+    CHECK(c.block(9).pictures == std::vector<std::string>{"art/shot.png"});
+    CHECK(c.block(10).quote);
+    CHECK(c.block(10).text == "quoted\ntwice");
 }
 
 TEST_CASE("ai conversation: names with underscores stay, and an odd mark is text") {
     AiConversation c;
     c.sync({message(ChatItem::Kind::Assistant,
                     "call scene_list_entities with *care* and 2 * 3 * 4, a `tick and __init__.py")});
-    CHECK(c.block(1).text == "call scene_list_entities with care and 2 * 3 * 4, a `tick and init.py");
+    CHECK(c.block(1).text == "call scene_list_entities with care and 2 * 3 * 4, a `tick and __init__.py");
+    c.clear();
+    c.sync({message(ChatItem::Kind::Assistant, "__very bold__ pkg.__init__ __name__ ``a ` b`` done")});
+    CHECK(c.block(1).text == "very bold pkg.__init__ __name__ a ` b done");
+}
+
+TEST_CASE("ai conversation: what the person wrote is shown and copied as it is") {
+    const std::string typed = "C:\\proj\\.factoria\\ai `x` **y** [a](b)\n\n\n  # not a heading\n```\n- not a list";
+    AiConversation c;
+    c.sync({message(ChatItem::Kind::User, typed)});
+    REQUIRE(c.size() == 2);
+    CHECK(c.block(1).kind == K::Paragraph);
+    CHECK(c.block(1).text == typed);
+    CHECK(c.block(1).spans.empty());
+    CHECK(c.copy(1, 0, 1, c.block(1).text.size(), false) == typed);
+    // Typed on top of it: the same from the piece that arrives.
+    std::vector<ChatItem> items = {message(ChatItem::Kind::User, "**a**")};
+    c.clear();
+    c.sync(items);
+    items[0].text += " and `b`";
+    c.sync(items);
+    CHECK(c.block(1).text == "**a** and `b`");
+}
+
+TEST_CASE("ai conversation: rows of dashes stay, a line of backticks opens no fence, a long list stays a list") {
+    AiConversation c;
+    c.sync({message(ChatItem::Kind::Assistant, "| a | b |\n|---|---|\n| - | - |\n| 1 | 2 |")});
+    REQUIRE(c.size() == 2);
+    CHECK(c.block(1).text == "a  b\n-  -\n-  -\n1  2");
+    c.clear();
+    c.sync({message(ChatItem::Kind::Assistant, "```x``` is the command\n\nand more")});
+    CHECK(kinds(c) == std::vector<K>{K::Speaker, K::Paragraph, K::Paragraph});
+    CHECK(c.block(1).text == "x is the command");
+    // A list cut in blocks at a line that goes on from its item: read by pieces it is still the list.
+    std::string list;
+    for (int i = 0; i < 60; ++i) list += "- item " + std::to_string(i) + "\n  goes on\n  and on\n";
+    AiConversation whole, pieces;
+    whole.sync({message(ChatItem::Kind::Assistant, list)});
+    std::vector<ChatItem> items = {message(ChatItem::Kind::Assistant, "")};
+    for (std::size_t at = 0; at < list.size(); at += 5) {
+        items[0].text += list.substr(at, 5);
+        pieces.sync(items);
+    }
+    for (std::size_t i = 1; i < pieces.size(); ++i) REQUIRE(pieces.block(i).kind == K::List);
+    CHECK(dump(pieces) == dump(whole));
 }
 
 TEST_CASE("ai conversation: pieces that arrive end as the whole text and touch only the end") {

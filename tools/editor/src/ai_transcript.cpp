@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <utility>
 
 #include "fa/core/strings.h"
 #include "fa/platform/clipboard.h"
 #include "fa/toolui/canvas.h"
+#include "fa/toolui/drag.h"
 #include "fa/toolui/widgets/basic.h"
 
 namespace fa::editor {
@@ -32,10 +34,10 @@ bool word_byte(char c) {
 }
 
 std::string name_of(const AiBlock& b) {
-    std::string out = b.text.substr(0, std::min<std::size_t>(b.text.size(), 120));
-    while (!out.empty() && (static_cast<unsigned char>(out.back()) & 0xC0) == 0x80) out.pop_back();
-    if (!out.empty() && static_cast<unsigned char>(out.back()) >= 0xC0) out.pop_back();
-    return out;
+    std::size_t end = std::min<std::size_t>(b.text.size(), 120);
+    if (end < b.text.size())  // between two characters
+        while (end > 0 && (static_cast<unsigned char>(b.text[end]) & 0xC0) == 0x80) --end;
+    return b.text.substr(0, end);
 }
 
 bool mono(AiBlockKind k) {
@@ -44,8 +46,10 @@ bool mono(AiBlockKind k) {
 }
 bool welled(AiBlockKind k) { return k == AiBlockKind::Code || k == AiBlockKind::Tool; }
 bool folding(AiBlockKind k) { return k == AiBlockKind::Tool || k == AiBlockKind::Thinking; }
+bool warning(const AiBlock& b) { return b.kind == AiBlockKind::Info && b.isError; }
 bool headed(const AiBlock& b) {
-    return folding(b.kind) || (b.kind == AiBlockKind::Code && !b.continued) || b.kind == AiBlockKind::Change ||
+    return folding(b.kind) || (b.kind == AiBlockKind::Code && !b.continued) || (warning(b) && !b.continued) ||
+           b.kind == AiBlockKind::Change ||
            b.kind == AiBlockKind::Revert || b.kind == AiBlockKind::Permission || b.kind == AiBlockKind::Candidates;
 }
 
@@ -65,11 +69,13 @@ toolui::Text headline(const AiBlock& b) {
                                      : "editor.ai.block.change"_k,
                     Json{{"count", b.files}}};
         case AiBlockKind::Revert: return b.undone ? "editor.ai.block.revertUndone"_k : "editor.ai.block.revert"_k;
+        case AiBlockKind::Info: return "editor.ai.block.warning"_k;
         default: return toolui::literal_text(b.info);
     }
 }
 
 ColorRole ink_of(const AiBlock& b) {
+    if (warning(b)) return ColorRole::Text;  // a warning is marked by its sign, not painted as an error
     if (b.kind == AiBlockKind::Error || b.isError) return ColorRole::Danger;
     if (b.kind == AiBlockKind::Speaker || b.kind == AiBlockKind::Info || b.kind == AiBlockKind::Thinking || b.quote)
         return ColorRole::TextDim;
@@ -190,10 +196,22 @@ const AiTranscript::Laid& AiTranscript::measure(Ui& ui, const AiConversation& co
     const int indent = px(float(b.depth) * theme.space(Space::X12)) + (b.quote ? px(theme.space(Space::X12)) : 0);
     const int bodyWidth = std::max(px(80.0f), width_ - indent);
     if (b.kind == AiBlockKind::Picture) {
-        out.body = px(kThumb);
+        const int gap = px(theme.space(Space::X8)), side = px(kThumb);
+        const int per = std::max(1, (bodyWidth + gap) / (side + gap));
+        const int rows = (static_cast<int>(std::min<std::size_t>(b.pictures.size(), 10)) + per - 1) / per;
+        out.body = std::max(1, rows) * (side + gap) - gap;
         out.height = out.above + out.body;
         heights_.set(i, float(out.height));
         return out;
+    }
+    if (host.buttons) {
+        buttons_.clear();
+        host.buttons(b, buttons_);
+        if (!buttons_.empty()) {
+            const auto taken = feet_.find(id_of(b.item, b.sub));
+            out.foot = taken != feet_.end() ? taken->second
+                                            : px(theme.size(toolui::Size::Control) + theme.space(Space::X4));
+        }
     }
     const int pad = welled(b.kind) ? px(theme.space(Space::X8)) : 0;
     int textHeight = 0;
@@ -215,7 +233,7 @@ const AiTranscript::Laid& AiTranscript::measure(Ui& ui, const AiConversation& co
     out.textX = pad;
     out.textY = pad / 2;
     out.body = textHeight ? textHeight + 2 * out.textY : 0;
-    out.height = out.above + out.head + out.body;
+    out.height = out.above + out.head + out.body + out.foot;
     heights_.set(i, float(std::max(out.height, 1)));
     if (!out.text) return out;
     auto canvas = std::make_shared<toolui::Canvas>();
@@ -551,6 +569,15 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
                 ui.invalidate();
             }
         } else {
+            if (warning(b)) {
+                NodeDesc sign;
+                sign.kind = "aiSign";
+                sign.role = toolui::Role::Text;
+                sign.name = "editor.ai.block.warning"_k;
+                sign.decor.icon = toolui::Icon::Warning;
+                sign.layout.width = sign.layout.height = theme.font(FontStep::Body) + 3.0f;
+                ui.leaf("sign", sign);
+            }
             toolui::TextLook look;
             look.bold = b.kind != AiBlockKind::Code;
             look.font = b.kind == AiBlockKind::Code ? FontStep::Small : FontStep::Body;
@@ -579,6 +606,7 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
         row.width = bodyWidth;
         row.height = row.minHeight = logical(laid.body);
         row.gap = Space::X8;
+        row.wrap = true;
         ui.row("pictures", row);
         for (std::size_t p = 0; p < b.pictures.size() && p < 10; ++p) {
             const std::string& path = b.pictures[p];
@@ -662,6 +690,41 @@ void AiTranscript::declare_block(Ui& ui, const AiConversation& conversation, con
         }
         ui.close();
     }
+    if (laid.foot && host.buttons) {
+        buttons_.clear();
+        host.buttons(b, buttons_);
+        toolui::Layout row;
+        row.direction = toolui::Direction::Row;
+        row.width = bodyWidth;
+        row.gap = Space::X8;
+        row.paddingY = Space::X2;
+        row.align = toolui::Align::Center;
+        row.wrap = true;
+        row.shrink = 0.0f;
+        const std::string foot = ui.child_id("foot");
+        ui.row("foot", row);
+        for (const AiBlockButton& one : buttons_) {
+            toolui::ButtonProps props;
+            props.name = one.name;
+            props.tooltip = one.tooltip;
+            props.enabled = one.enabled;
+            props.reason = one.reason;
+            if (one.primary) props.style = toolui::ButtonStyle::Primary;
+            const std::string id = ui.child_id(one.key);
+            if (!one.track.empty()) tracked_.emplace_back(one.track, id);
+            if (toolui::button(ui, one.key, props).clicked && host.press) host.press(b, one.key);
+        }
+        ui.close();
+        // Narrow or with large text the buttons take more lines: the block takes what they took.
+        const Rect took = ui.last_rect(foot);
+        const int height = static_cast<int>(std::ceil(took.h));
+        if (took.h > 0.0f && std::abs(height - laid.foot) > 1) {
+            feet_[id_of(b.item, b.sub)] = height;
+            const auto again = laid_.find(id_of(b.item, b.sub));
+            if (again != laid_.end()) again->second.height = 0;
+            ui.invalidate();
+        }
+    }
     ui.close();
 }
 
@@ -692,7 +755,7 @@ void AiTranscript::declare_menu(Ui& ui, const AiConversation& conversation, cons
 void AiTranscript::declare_large(Ui& ui, const AiTranscriptHost& host) {
     if (large_.empty()) return;
     const std::optional<toolui::Thumbnail> t = host.picture ? host.picture(large_) : std::nullopt;
-    const Rect window = ui.last_rect(rootId_);
+    const Rect window{0.0f, 0.0f, float(ui.frame_size().width), float(ui.frame_size().height)};  // the whole window
     const std::string id = ui.child_id("large");
     if (!t || ui.response(id).dismissed || ui.response(id + "/close").clicked()) {
         large_.clear();
@@ -704,7 +767,7 @@ void AiTranscript::declare_large(Ui& ui, const AiTranscriptHost& host) {
     dialog.role = toolui::Role::Group;
     dialog.name = toolui::literal_text(large_);
     toolui::Overlay where;
-    where.anchor = rootId_;
+    where.rect = window;
     where.side = toolui::Side::Center;
     dialog.overlay = where;
     dialog.decor.skin = toolui::Skin::Dialog;
@@ -716,8 +779,9 @@ void AiTranscript::declare_large(Ui& ui, const AiTranscriptHost& host) {
     ui.open("large", dialog);
     // As large as fits, and no larger than it is.
     const float room = 0.9f / scale_;
-    const float fit = std::min(
-        {1.0f / scale_, window.w * room / std::max(1.0f, t->size.x), window.h * room / std::max(1.0f, t->size.y)});
+    const float beside = 2.0f * ui.theme().size(toolui::Size::Control);  // the button and the margins
+    const float fit = std::min({1.0f / scale_, window.w * room / std::max(1.0f, t->size.x),
+                                std::max(48.0f, window.h * room - beside) / std::max(1.0f, t->size.y)});
     NodeDesc picture;
     picture.kind = "aiPicture";
     picture.role = toolui::Role::Text;
@@ -736,8 +800,29 @@ void AiTranscript::declare_large(Ui& ui, const AiTranscriptHost& host) {
     ui.close();
 }
 
+void AiTranscript::reset() {
+    heights_ = Heights();
+    revisions_.clear();
+    laid_.clear();
+    feet_.clear();
+    shown_.clear();
+    tracked_.clear();
+    follow_ = true;
+    item_ = sub_ = 0;
+    index_ = 0;
+    delta_ = 0;
+    mark_ = unseen_ = 0;
+    jump_.reset();
+    barGrab_.reset();
+    anchor_ = head_ = Pos{};
+    selecting_ = false;
+    menu_.clear();
+    large_.clear();
+}
+
 void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& conversation, const AiTranscriptHost& host) {
     ++build_;
+    tracked_.clear();
     rootId_ = ui.child_id(key);
     const float s = ui.scale();
     const toolui::Theme& theme = ui.theme();
@@ -864,6 +949,13 @@ void AiTranscript::declare(Ui& ui, std::string_view key, AiConversation& convers
     declare_menu(ui, conversation, host);
     declare_large(ui, host);
     ui.close();
+    const toolui::DropHover hover = ui.drop_target(rootId_);
+    if (host.attach && hover.data && hover.data->kind == toolui::kFilesKind) {
+        ui.drop_verdict(toolui::drop_accept());
+        if (hover.dropped)
+            for (const Json& path : hover.data->data)
+                if (path.is_string()) host.attach(path.get<std::string>());
+    }
     // Laid out for the size it had: a build with another one asks for another.
     ui.expect_size(rootId_, {was.w, was.h});
 

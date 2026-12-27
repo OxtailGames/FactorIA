@@ -336,6 +336,80 @@ TEST_CASE("the conversation view: a picture is small, and large when pressed") {
     CHECK(window.still());
 }
 
+TEST_CASE("the conversation view: the pictures of a long message take more rows, a warning is named one") {
+    Window window("fa_ai_view_rows");
+    window.host.picture = [](const std::string&) -> std::optional<toolui::Thumbnail> {
+        toolui::Thumbnail t;
+        t.view = 7;
+        t.size = {64.0f, 64.0f};
+        return t;
+    };
+    ChatItem many = said(ChatItem::Kind::User, "ten of them");
+    for (int i = 0; i < 10; ++i) many.images.push_back(std::to_string(i) + ".png");
+    ChatItem warning = said(ChatItem::Kind::Info, "the run stopped early");
+    warning.isError = true;
+    window.items = {many, warning};
+    window.settle();
+    const toolui::Node* view = window.find(toolui::Role::Group, "Conversation");
+    const toolui::Node* first = window.find(toolui::Role::Button, "0.png");
+    const toolui::Node* last = window.find(toolui::Role::Button, "9.png");
+    const toolui::Node* after = window.said_node("the run stopped early");
+    REQUIRE(view);
+    REQUIRE(first);
+    REQUIRE(last);
+    REQUIRE(after);
+    CHECK(last->rect.y > first->rect.y);
+    CHECK(last->rect.x + last->rect.w <= view->rect.x + view->rect.w + 1.0f);
+    CHECK(after->rect.y >= last->rect.y + last->rect.h);
+    CHECK(window.find(toolui::Role::Text, "Warning"));
+    CHECK(window.still());
+}
+
+TEST_CASE("the conversation view: the buttons under a block are pressed, and say why when they cannot be") {
+    Window window("fa_ai_view_buttons");
+    std::vector<std::string> pressed;
+    window.host.buttons = [](const fa::editor::AiBlock& block, std::vector<fa::editor::AiBlockButton>& out) {
+        if (block.kind != fa::editor::AiBlockKind::Paragraph) return;
+        out.push_back({.key = "yes", .track = "ai:approve:yes", .name = toolui::literal_text("Approve"), .primary = true});
+        out.push_back({.key = "no", .track = "ai:approve:cancel", .name = toolui::literal_text("Cancel"), .enabled = false,
+                       .reason = toolui::literal_text("Not now")});
+    };
+    window.host.press = [&](const fa::editor::AiBlock&, const std::string& key) { pressed.push_back(key); };
+    window.items = {said(ChatItem::Kind::Assistant, "May I?")};
+    window.settle();
+    const toolui::Node* yes = window.find(toolui::Role::Button, "Approve");
+    const toolui::Node* no = window.find(toolui::Role::Button, "Cancel");
+    const toolui::Node* text = window.said_node("May I?");
+    REQUIRE(yes);
+    REQUIRE(no);
+    REQUIRE(text);
+    CHECK(yes->rect.y >= text->rect.y + text->rect.h);
+    CHECK_FALSE(no->enabled);
+    REQUIRE(window.view.tracked().size() == 2);
+    CHECK(window.view.tracked()[0].first == "ai:approve:yes");
+    CHECK(window.view.tracked()[0].second == yes->id);
+    // Return with nothing focused presses nothing.
+    window.press(UiKey::Enter);
+    CHECK(pressed.empty());
+    window.click(*yes);
+    window.click(*window.find(toolui::Role::Button, "Cancel"));
+    CHECK(pressed == std::vector<std::string>{"yes"});
+    CHECK(window.still());
+}
+
+TEST_CASE("the conversation view: files dropped on it are attached") {
+    Window window("fa_ai_view_drop");
+    std::vector<std::string> attached;
+    window.host.attach = [&](const std::string& path) { attached.push_back(path); };
+    window.talk(2);
+    window.settle();
+    const toolui::Node* view = window.find(toolui::Role::Group, "Conversation");
+    REQUIRE(view);
+    window.shell.ui().drop_files({"one.png", "two.png"}, view->rect.x + 30.0f, view->rect.y + view->rect.h * 0.5f);
+    window.settle();
+    CHECK(attached == std::vector<std::string>{"one.png", "two.png"});
+}
+
 TEST_CASE("the conversation view: a selection dragged past the edge scrolls, and asks for the frames to do it") {
     Window window("fa_ai_view_drag");
     window.talk(60);
@@ -346,7 +420,7 @@ TEST_CASE("the conversation view: a selection dragged past the edge scrolls, and
     const toolui::Node* first = window.said_node("message 0");
     REQUIRE(first);
     const toolui::Node* view = window.find(toolui::Role::Group, "Conversation");
-    const float x = first->rect.x + 2.0f, y = first->rect.y + first->rect.h * 0.5f;
+    const float x = first->rect.x + 2.0f, y = first->rect.y + 4.0f;  // on its first line
     const float below = view->rect.y + view->rect.h + 60.0f;
     window.time += 1.0;
     window.send(InputEvent::move(x, y, window.time));
