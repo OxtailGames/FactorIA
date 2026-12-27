@@ -192,9 +192,9 @@ public:
     };
     void step(int budget, std::vector<Upload>& uploads, int coarse = 0);
 
-    std::uint64_t version() const { return version_; }  // changes with what is shown
+    std::uint64_t version() const { return version_; }                               // changes with what is shown
     std::uint64_t version(int table) const { return shownAt_[std::size_t(table)]; }  // with what that table shows
-    bool settled() const;                               // every cell shows what the plan asks
+    bool settled() const;  // every cell shows what the plan asks
     // The bricks volume `table` shows. Cells of two parts with one box (a coarse cell across a world cell's border) show the
     // fine bricks of both, or one coarse brick with the corners of both: the bricks never overlap.
     std::vector<PvBrick> shown(int table) const;
