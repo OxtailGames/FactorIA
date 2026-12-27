@@ -30,7 +30,8 @@ A ground decal paints only the ground: it no longer projects onto other meshes, 
 
 `groundTexelsPerMetre` (32 by default, about 3 cm a texel) is the finest the composed texture gets. A 1080p camera with
 a 60 degree field of view has pixels of that size about 29 m away, so farther than that the pages hold all the detail
-there is to see. Closer, where one texel would cover more than one pixel, the layers are blended per pixel again, faded
+there is to see. A view that needs more pages than the atlases hold gets coarser ones where
+their texels cover the fewest pixels. Closer, where one texel would cover more than one pixel, the layers are blended per pixel again, faded
 in over one mip level, so there is no visible step. Composed roads and decals stay as composed (at most as sharp as the
 texels): raise the value for sharper marks, or leave a road as a mesh if it must be crisp underfoot.
 
@@ -59,5 +60,6 @@ different `showTags` / `hideTags` keep pages of their own.
 `groundBytes`. The debug view `virtualPages` (`render.debug_view`) colours the ground by the level of the page each pixel
 reads, with the page edges in black; where it keeps its own colours, the layers are blended per pixel.
 
-It pays off when the ground is costly to blend (many layers, several roads, many decals) and most of the screen is
-farther than the distance above. Measure with `perf.measure` before and after.
+It is not faster by itself: with 8 layers, a road and 50 decals on a 512 m terrain (1080p, Apple M5) a frame took the
+same time on and off, with one draw fewer and 57 MB more. Measure your own scene with `perf.measure` before keeping it on
+for speed.

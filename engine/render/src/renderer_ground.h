@@ -30,13 +30,13 @@ namespace fa::render {
 struct TerrainDraw;
 class TerrainTileBounds;
 
-inline constexpr int kGroundAtlasMaxSide = 16;         // pages a side of the two atlases
-inline constexpr int kGroundPagesPerFrame = 16;        // composed in one frame at most (a capture composes all it needs)
+inline constexpr int kGroundAtlasMaxSide = 16;   // pages a side of the two atlases
+inline constexpr int kGroundPagesPerFrame = 16;  // composed in one frame at most (a capture composes all it needs)
 // The pages the views of a frame ask for together at most: less than the atlases hold, so that a camera that moves finds slots
 // while the pages it leaves are still kept (kVtKeepFrames).
-inline constexpr int kGroundWantedShare = 7;           // eighths of the capacity
-inline constexpr int kGroundMaxTexels = 16384;         // a side of a terrain's virtual texture at most
-inline constexpr int kGroundRows = 4;                  // vec4 the terrain's block takes for it (terrain.glsl fa_t_g0..g3)
+inline constexpr int kGroundWantedShare = 7;    // eighths of the capacity
+inline constexpr int kGroundMaxTexels = 16384;  // a side of a terrain's virtual texture at most
+inline constexpr int kGroundRows = 4;           // vec4 the terrain's block takes for it (terrain.glsl fa_t_g0..g3)
 inline constexpr std::uint64_t kGroundKeepFrames = 120;  // a terrain nobody draws for this long gives its pages back
 
 // One terrain with a ground texture, as a view gathered it.
@@ -49,7 +49,7 @@ struct GroundSource {
     float heightOffset = 0.0f, heightScale = 0.0f;
     const TerrainHeights* heights = nullptr;
     const TerrainTileBounds* bounds = nullptr;  // the height range of its parts (null: lowest..highest everywhere)
-    Color grey;  // scene space: what a layer without a picture shows
+    Color grey;                                 // scene space: what a layer without a picture shows
     bool linear = false;
 };
 
@@ -83,10 +83,10 @@ struct GroundView {
 struct GroundStats {
     int terrains = 0;
     int residentPages = 0;
-    int composedFrame = 0;          // pages drawn in the last frame that had a terrain with a ground texture
-    std::uint64_t composed = 0;     // since the start
-    std::uint64_t bytes = 0;        // the atlases
-    int capacity = 0;               // pages the atlases hold
+    int composedFrame = 0;       // pages drawn in the last frame that had a terrain with a ground texture
+    std::uint64_t composed = 0;  // since the start
+    std::uint64_t bytes = 0;     // the atlases
+    int capacity = 0;            // pages the atlases hold
 };
 
 class GroundTextures {
@@ -161,8 +161,8 @@ private:
     const World* world_ = nullptr;
     std::uint64_t tags_ = 0;
     std::uint64_t serial_ = 0, jobs_ = 0;
-    GroundView view_;                        // of the job
-    int frameViews_ = 0, lastViews_ = 0;    // jobs with a ground in this frame and in the one before
+    GroundView view_;                     // of the job
+    int frameViews_ = 0, lastViews_ = 0;  // jobs with a ground in this frame and in the one before
     int composedFrame_ = 0;
     std::uint64_t composed_ = 0;
     bool complete_ = false;

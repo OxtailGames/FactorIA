@@ -1723,14 +1723,14 @@ struct MeshRenderer {
 // "Decals"). The box is the entity's world transform applied to the cube [-0.5, 0.5]^3; the decal projects along the
 // entity's forward (-Z) and faces +Z.
 struct Decal {
-    std::string albedo;           // texture painted onto the surface; empty = only `color`
-    std::string normal;           // optional normal map that bends the normal of the surface
-    Color color{1, 1, 1, 1};      // tint multiplied with the albedo (flat paint when there is no texture)
-    float opacity = 1.0f;         // 0..1 strength of the whole decal
-    float normalStrength = 1.0f;  // 0..4 how strongly `normal` bends the surface
-    float angleFade = 60.0f;      // degrees 0..90: fades out where the surface turns away from the decal
-    std::int32_t sortOrder = 0;   // decals draw in ascending order, a larger one on top
-    std::int32_t layers = 0;      // bit mask of the MeshRenderer.decalLayer values that receive it; 0 = every layer
+    std::string albedo;            // texture painted onto the surface; empty = only `color`
+    std::string normal;            // optional normal map that bends the normal of the surface
+    Color color{1, 1, 1, 1};       // tint multiplied with the albedo (flat paint when there is no texture)
+    float opacity = 1.0f;          // 0..1 strength of the whole decal
+    float normalStrength = 1.0f;   // 0..4 how strongly `normal` bends the surface
+    float angleFade = 60.0f;       // degrees 0..90: fades out where the surface turns away from the decal
+    std::int32_t sortOrder = 0;    // decals draw in ascending order, a larger one on top
+    std::int32_t layers = 0;       // bit mask of the MeshRenderer.decalLayer values that receive it; 0 = every layer
     bool inGroundTexture = false;  // M128.3: composed into the ground texture under it instead of projected every frame
 };
 // M73.3b: a reflection probe captures the scene around its position into a small octahedral map (and its diffuse

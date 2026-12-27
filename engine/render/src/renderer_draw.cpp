@@ -101,7 +101,8 @@ struct Renderer::Impl::MaterialInputs {
     // A texture for the VERTEX stage's copy of a slot, where it differs from the fragment stage's (null = the same one). The terrain binds
     // its splat array to the fragment stage and the holes texture to the vertex stage of the same slot.
     TextureAsset* vsTextures[kMaxMaterialTextures]{};
-    bool ground = false;  // a terrain node that reads its ground texture: bind_textures puts the atlases at the maps' slots
+    bool ground =
+        false;  // a terrain node that reads its ground texture: bind_textures puts the atlases at the maps' slots
     bool water =
         false;  // the draw of a Water surface (M109): bind_textures puts the scene depth at its first material texture
 };
@@ -2202,8 +2203,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             gg.linear = fr.linear;
             gg.serial = frameSerial;
             gg.complete = completeGrounds;
-            ctx.ground =
-                gather_ground(gg, ctx.terrainDraws, meshes, meshBlended, ownMeshes, ctx.composedDecals);
+            ctx.ground = gather_ground(gg, ctx.terrainDraws, meshes, meshBlended, ownMeshes, ctx.composedDecals);
             if (ctx.ground) {
                 const GroundStats gs = grounds.stats();
                 stats.groundPages = gs.residentPages;
@@ -5360,7 +5360,8 @@ Renderer::Impl::PartDraw Renderer::Impl::part_draw(DrawContext& ctx, const MeshI
     d.mr = d.error || !part.mrTex ? white : part.mrTex;
     d.occlusion = d.error || !part.occlusionTex ? white : part.occlusionTex;
     d.emissive = d.error || !part.emissiveTex ? white : part.emissiveTex;
-    d.groundBlend = !d.error && (!d.mat || d.clip) && mi.groundUnder && mi.groundUnder->groundRecord >= 0 && d.emissive == white;
+    d.groundBlend =
+        !d.error && (!d.mat || d.clip) && mi.groundUnder && mi.groundUnder->groundRecord >= 0 && d.emissive == white;
     if (mi.lm.mesh && mi.lm.page) d.lightmap = mi.lm.page->view;
     return d;
 }

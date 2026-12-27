@@ -3177,7 +3177,8 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "look down are not composed; its colour, normal, roughness, metallic and occlusion are. A composed "
                "mesh casts no shadow and rays (shadows, reflections, GI) do not see it, as they do not see the "
                "terrain. An unlit, glowing, blended, skinned or virtual textured mesh, one with levels of detail or a "
-               "custom material and one whose centre is over no such terrain are drawn by themselves as before. Moving or changing it "
+               "custom material and one whose centre is over no such terrain are drawn by themselves as before. Moving "
+               "or changing it "
                "recomposes the pages under it. Default false (docs/rendering/RENDERING_GROUND.md).")
         .field("groundBlend", &MeshRenderer::groundBlend,
                "Metres: for a mesh standing on a terrain with groundTexture on, its colour, normal and roughness fade "

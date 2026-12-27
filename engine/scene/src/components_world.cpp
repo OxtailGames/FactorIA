@@ -818,12 +818,13 @@ static void register_terrain_components(TypeRegistry& r) {
             "MeshRenderer.lightChannels: a Light lights the terrain only when its lightChannels share a bit with it. "
             "Default 1, the channel every light is on by default.")
         .range(-1, 255)
-        .enum_field("groundTexture", &Terrain3D::groundTexture, {"off", "on"},
-                    "on: the layers, the roads and the decals marked inGroundTexture are composed once into pages of a "
-                    "texture and the terrain reads them with one lookup, instead of blending its layers in every pixel "
-                    "every frame; a mesh with groundBlend fades into it. Only the pages a camera needs are made, a few a "
-                    "frame, and again where the terrain or what lies on it changes. Needs lit 3D. Default off "
-                    "(docs/rendering/RENDERING_GROUND.md).")
+        .enum_field(
+            "groundTexture", &Terrain3D::groundTexture, {"off", "on"},
+            "on: the layers, the roads and the decals marked inGroundTexture are composed once into pages of a "
+            "texture and the terrain reads them with one lookup, instead of blending its layers in every pixel "
+            "every frame; a mesh with groundBlend fades into it. Only the pages a camera needs are made, a few a "
+            "frame, and again where the terrain or what lies on it changes. Needs lit 3D. Default off "
+            "(docs/rendering/RENDERING_GROUND.md).")
         .field("groundTexelsPerMetre", &Terrain3D::groundTexelsPerMetre,
                "Texels per metre of the ground texture at its finest (groundTexture on). Closer than that, the layers "
                "are blended per pixel again, faded in over one level. A terrain's texture has at most 16384 texels a "

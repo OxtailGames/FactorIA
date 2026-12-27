@@ -57,8 +57,8 @@ std::array<float, 4> footprint(const GroundOverlay& o, const Mat4& toLocal, floa
     std::array<float, 4> out{big, big, -big, -big};
     const Mat4 m = toLocal * o.world;
     for (int i = 0; i < 8; ++i) {
-        const Vec3 p = m.transform_point(
-            Vec3{(i & 1) ? o.hi.x : o.lo.x, (i & 2) ? o.hi.y : o.lo.y, (i & 4) ? o.hi.z : o.lo.z});
+        const Vec3 p =
+            m.transform_point(Vec3{(i & 1) ? o.hi.x : o.lo.x, (i & 2) ? o.hi.y : o.lo.y, (i & 4) ? o.hi.z : o.lo.z});
         const float u = p.x / sizeX + 0.5f, v = p.z / sizeZ + 0.5f;
         out[0] = std::min(out[0], u);
         out[1] = std::min(out[1], v);
@@ -77,8 +77,8 @@ std::uint64_t overlay_hash(const GroundOverlay& o, const Mat4& toLocal) {
         h = mix_hash(h, static_cast<std::uint64_t>(std::llround(double(m.m[i]) * (i >= 12 ? 256.0 : 2048.0))));
     for (const TextureAsset* t : {o.albedo, o.normal, o.mr, o.occlusion}) h = mix_hash(h, t ? t->gpu_view().id : 0);
     for (float f : {o.color.r, o.color.g, o.color.b, o.color.a, o.roughness, o.metallic, o.normalScale,
-                    o.occlusionStrength, o.alphaCutoff, o.opacity, o.angleScale, o.uvScale.x, o.uvScale.y, o.lo.x, o.lo.y,
-                    o.lo.z, o.hi.x, o.hi.y, o.hi.z})
+                    o.occlusionStrength, o.alphaCutoff, o.opacity, o.angleScale, o.uvScale.x, o.uvScale.y, o.lo.x,
+                    o.lo.y, o.lo.z, o.hi.x, o.hi.y, o.hi.z})
         h = mix_float(h, f);
     if (o.part) h = mix_hash(mix_hash(h, o.part->vb.id), std::uint64_t(o.part->ibOffset));
     return h;
@@ -177,8 +177,8 @@ bool gather_ground(const GroundGather& in, std::deque<TerrainDraw>& terrains, st
         MeshItem& blends = meshes[i];
         if (i < meshCount && blended[i] == 0 && blends.mr && blends.mr->groundBlend > 0.0f && blends.mesh &&
             !blends.terrain && !blends.impostor && !blends.water && !blends.shell && !blends.canvas) {
-            const int under = stands_on(
-                grounds, toLocal, blends.model.transform_point((blends.mesh->bmin + blends.mesh->bmax) * 0.5f));
+            const int under = stands_on(grounds, toLocal,
+                                        blends.model.transform_point((blends.mesh->bmin + blends.mesh->bmax) * 0.5f));
             if (under >= 0) {
                 blends.groundUnder = grounds[std::size_t(under)];
                 blends.groundKey = blends.groundUnder->source.entity;
@@ -243,10 +243,11 @@ bool GroundTextures::available(Gpu& gpu) {
     state_ = -1;
     side_ = std::min(device.limits().maxImageSize2d / (2 * kPagePx), kGroundAtlasMaxSide);
     if (side_ < 4) {
-        FA_WARN("render",
-                "Terrain.groundTexture: this GPU's textures are too small for its page atlases ({} pixels at most); the "
-                "terrain blends its layers per pixel.",
-                device.limits().maxImageSize2d);
+        FA_WARN(
+            "render",
+            "Terrain.groundTexture: this GPU's textures are too small for its page atlases ({} pixels at most); the "
+            "terrain blends its layers per pixel.",
+            device.limits().maxImageSize2d);
         return false;
     }
     bool ok = true;
@@ -325,9 +326,10 @@ bool GroundTextures::available(Gpu& gpu) {
         }
     }
     if (!ok) {
-        FA_ERROR("render",
-                 "Terrain.groundTexture: the GPU refused the atlases or the programs of the ground texture (see the log "
-                 "lines above); the terrain blends its layers per pixel.");
+        FA_ERROR(
+            "render",
+            "Terrain.groundTexture: the GPU refused the atlases or the programs of the ground texture (see the log "
+            "lines above); the terrain blends its layers per pixel.");
         destroy();
         state_ = -1;
         return false;
@@ -505,7 +507,8 @@ void GroundTextures::want_pages() {
         float metres = v.pixel;
         if (!v.ortho) {
             const Vec3 cam = r.source.model.inverse().transform_point(v.camera);
-            const Vec3 closest{std::clamp(cam.x, lo.x, hi.x), std::clamp(cam.y, lo.y, hi.y), std::clamp(cam.z, lo.z, hi.z)};
+            const Vec3 closest{std::clamp(cam.x, lo.x, hi.x), std::clamp(cam.y, lo.y, hi.y),
+                               std::clamp(cam.z, lo.z, hi.z)};
             metres = length(cam - closest) * v.pixel;
         }
         const float texels = metres * std::max(float(g.width) / r.sizeX, float(g.height) / r.sizeZ);
@@ -528,9 +531,7 @@ void GroundTextures::add(const GroundSource& s, const GroundView& view) {
     if (state_ <= 0 || !s.draw || !s.heights || !(s.sizeX > 0.0f) || !(s.sizeZ > 0.0f)) return;
     Record& r = records_[{world_, tags_, s.entity}];
     const float tpm = std::clamp(s.texelsPerMetre, 0.25f, 512.0f);
-    auto texels = [&](float metres) {
-        return int(std::clamp(std::ceil(metres * tpm), 1.0f, float(kGroundMaxTexels)));
-    };
+    auto texels = [&](float metres) { return int(std::clamp(std::ceil(metres * tpm), 1.0f, float(kGroundMaxTexels))); };
     // One scale for both sides, so that a long terrain keeps square texels where the cap cuts it.
     const float fit = std::min(1.0f, float(kGroundMaxTexels) / (std::max(s.sizeX, s.sizeZ) * tpm));
     VtGeometry geometry;
@@ -593,7 +594,8 @@ void GroundTextures::add(const GroundSource& s, const GroundView& view) {
     view_ = view;
 }
 
-void GroundTextures::draw_page(Gpu& gpu, const TextureAsset* white, Record& r, int level, int x, int y, int slot, bool surfacePass) {
+void GroundTextures::draw_page(Gpu& gpu, const TextureAsset* white, Record& r, int level, int x, int y, int slot,
+                               bool surfacePass) {
     gpu::CommandList& list = gpu.commands();
     const VtGeometry& g = r.geometry;
     const float w = float(g.level_width(level)), h = float(g.level_height(level));
@@ -801,7 +803,7 @@ void GroundTextures::append(std::vector<float>& texels, int& rows) {
     for (Record* r : job_) {
         r->base = -1;
         r->source.draw->groundRecord = -1;
-        float(&ground)[kGroundRows][4] = r->source.draw->ground;
+        float (&ground)[kGroundRows][4] = r->source.draw->ground;
         ground[0][0] = -1.0f;
         if (!cache_.ready(r->id)) continue;
         const std::vector<float>& table = cache_.table(r->id);

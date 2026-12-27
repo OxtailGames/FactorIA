@@ -78,12 +78,15 @@ Entity add_terrain(World& w, const std::string& heightmap, const Vec3& at = {0, 
     t.size = {kSide, kSide};
     t.heightScale = 40.0f;
     t.layers = Json::array();
-    t.layers.push_back(Json{{"albedo", write_checks("gt_green.png", 64, 8, {0.2f, 0.5f, 0.15f, 1}, {0.3f, 0.6f, 0.2f, 1})},
-                            {"tileSize", 8.0}});
-    t.layers.push_back(Json{{"albedo", write_checks("gt_red.png", 64, 16, {0.6f, 0.2f, 0.1f, 1}, {0.7f, 0.3f, 0.2f, 1})},
-                            {"tileSize", 12.0}});
-    t.layers.push_back(Json{{"albedo", write_checks("gt_blue.png", 64, 32, {0.15f, 0.2f, 0.6f, 1}, {0.2f, 0.3f, 0.7f, 1})},
-                            {"tileSize", 16.0}});
+    t.layers.push_back(
+        Json{{"albedo", write_checks("gt_green.png", 64, 8, {0.2f, 0.5f, 0.15f, 1}, {0.3f, 0.6f, 0.2f, 1})},
+             {"tileSize", 8.0}});
+    t.layers.push_back(
+        Json{{"albedo", write_checks("gt_red.png", 64, 16, {0.6f, 0.2f, 0.1f, 1}, {0.7f, 0.3f, 0.2f, 1})},
+             {"tileSize", 12.0}});
+    t.layers.push_back(
+        Json{{"albedo", write_checks("gt_blue.png", 64, 32, {0.15f, 0.2f, 0.6f, 1}, {0.2f, 0.3f, 0.7f, 1})},
+             {"tileSize", 16.0}});
     std::string problem;
     auto heights = w.terrain().heights(w, e, &problem);
     REQUIRE(heights);
@@ -91,7 +94,8 @@ Entity add_terrain(World& w, const std::string& heightmap, const Vec3& at = {0, 
     map.size = 64;
     map.rgba.assign(std::size_t(64) * 64 * 4, 0);
     for (int y = 0; y < 64; ++y)
-        for (int x = 0; x < 64; ++x) map.rgba[std::size_t(y * 64 + x) * 4 + std::size_t(x < 22 ? 0 : x < 42 ? 1 : 2)] = 255;
+        for (int x = 0; x < 64; ++x)
+            map.rgba[std::size_t(y * 64 + x) * 4 + std::size_t(x < 22 ? 0 : x < 42 ? 1 : 2)] = 255;
     map.mark_dirty({0, 0, 63, 63});
     return e;
 }

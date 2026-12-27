@@ -93,7 +93,7 @@ struct SplineJunction {
     float uScale = 1.0f;
     float vScale = 1.0f;
     bool castShadows = true;
-    bool collider = false;  // a static mesh collider over the surface
+    bool collider = false;         // a static mesh collider over the surface
     bool inGroundTexture = false;  // MeshRenderer.inGroundTexture of the generated surface (M128.3)
 };
 

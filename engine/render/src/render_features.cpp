@@ -476,8 +476,10 @@ std::vector<FeatureDef> build_table() {
          "which.",
          nullptr},
         {"groundTexture", "",
-         "Ground texture (M128.3, Terrain.groundTexture): the terrain's layers, the roads and the ground decals composed "
-         "once into pages that the terrain reads with one lookup, and MeshRenderer.groundBlend. The pages are drawn (no "
+         "Ground texture (M128.3, Terrain.groundTexture): the terrain's layers, the roads and the ground decals "
+         "composed "
+         "once into pages that the terrain reads with one lookup, and MeshRenderer.groundBlend. The pages are drawn "
+         "(no "
          "compute) and chosen on the CPU, so every backend with textures of at least 1088 pixels a side has it; "
          "elsewhere the terrain blends its layers per pixel and the log says so "
          "(docs/rendering/RENDERING_GROUND.md).",
