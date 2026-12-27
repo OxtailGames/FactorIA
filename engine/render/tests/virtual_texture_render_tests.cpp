@@ -477,21 +477,31 @@ TEST_CASE("virtual texture: emptying the cache waits for the page file being mad
         Gfx g(320, 180);
         if (ready(g)) {
             ran = true;
-            const auto files = [&g] {  // the finished page files
+            // The page files in the cache: the finished ones, or the ones being written (beside their name).
+            const auto files = [&g](bool written) {
                 int n = 0;
                 std::error_code ec;
                 for (const auto& entry : std::filesystem::directory_iterator(g.projectDir / ".factoria/cache/vt", ec))
-                    if (entry.path().extension() == ".fvt") ++n;
+                    if ((entry.path().extension() == ".fvt") != written &&
+                        (!written || entry.path().filename().string().find(".fa-tmp") != std::string::npos))
+                        ++n;
                 return n;
             };
             Floor f(put_picture(g, "cut_short", 4096, "on"));
-            g.draw(f.w);
-            g.draw(f.w);  // the job starts
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            const int before = files(false);
+            // Frames without a capture, which would wait for the file, until the job writes it.
+            for (int i = 0; i < 20000 && files(true) == 0; ++i) {
+                g.renderer.begin_frame();
+                g.renderer.render_world(f.w, 1.0f / 60.0f);
+                g.renderer.end_frame();
+                g.gpu.end_frame();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            REQUIRE(files(true) == 1);
             g.renderer.clear_asset_cache();
-            const int before = files();
-            jobs::stop();  // runs what is left to the end
-            CHECK(files() == before);
+            CHECK(files(true) == 0);  // the job has ended: nothing writes into a folder that may be going away
+            jobs::stop();              // runs what is left to the end
+            CHECK(files(false) == before);
         }
     }
     if (!ran) jobs::stop();
