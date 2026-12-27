@@ -780,7 +780,8 @@ TEST_CASE("render.rayTracing: the defaults are off and free, and nothing asks fo
     on.gi = render::RtGi::Probes;
     CHECK(render::rt_any_effect(on));
     const Json j = render::ray_tracing_to_json(s);
-    CHECK(j.size() == 12);
+    CHECK(j.size() == 13);  // M125.3b added localShadows
+    CHECK(j["localShadows"] == "traced");
     CHECK(j["glassLayers"] == 4);
     CHECK(j["surfaces"] == "full");
     CHECK(j["enabled"] == false);
@@ -813,6 +814,10 @@ TEST_CASE("render.rayTracing: a settings object parses over the base, keeps keys
     REQUIRE(flat.ok());
     CHECK(flat->surfaces == render::RtSurfaceDetail::Flat);
     CHECK(render::ray_tracing_to_json(flat.value())["surfaces"] == "flat");
+    auto many = render::parse_ray_tracing_settings(Json::parse(R"({"localShadows":"many"})"), "x", r.value());
+    REQUIRE(many.ok());
+    CHECK(many->localShadows == render::RtLocalShadows::Many);
+    CHECK(render::ray_tracing_to_json(many.value())["localShadows"] == "many");
     auto back = render::parse_ray_tracing_settings(render::ray_tracing_to_json(r.value()), "x", RayTracingSettings{});
     REQUIRE(back.ok());
     CHECK(back.value() == r.value());
@@ -858,6 +863,9 @@ TEST_CASE("render.rayTracing: every mistake names the JSON pointer, what is wron
     e = fail(R"({"shadows":"sofft"})");
     CHECK(contains(e.message, "factoria.json#/render/rayTracing/shadows"));
     CHECK(contains(e.hint, "soft"));
+    e = fail(R"({"localShadows":"mny"})");
+    CHECK(contains(e.message, "/render/rayTracing/localShadows"));
+    CHECK(contains(e.hint, "many"));
     e = fail(R"({"surfaces":"ful"})");
     CHECK(contains(e.message, "/render/rayTracing/surfaces"));
     CHECK(contains(e.hint, "full"));
