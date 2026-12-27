@@ -403,3 +403,39 @@ TEST_CASE("export meshes: a damaged model ships as it is with a warning, a small
     CHECK(warned);
     CHECK(r->geometry.size() == 1);  // the good one still shipped compressed
 }
+
+TEST_CASE("export clusters: render.meshClusters packs the .fclu of a model, on a desktop only") {
+    MeshFixture f;
+    f.manifest(
+        R"({"format": "factoria.assets/1", "assets": {"assets/models/grid.glb": {"import": {"clusters": "on"}}}})");
+    const auto off = f.export_to("linux");
+    CHECK(off->meshClusters.empty());
+    CHECK_FALSE(stdfs::exists(f.game("linux") / "assets/models/grid.glb.fclu"));
+    CHECK_FALSE(off->to_json().contains("meshClusters"));
+    CHECK_FALSE(stdfs::exists(stdfs::path(f.proj) / ".factoria/cache/clusters"));
+
+    const stdfs::path settings = stdfs::path(f.proj) / "factoria.json";
+    Json project = Json::parse(testing::read_all(settings));
+    project["render"]["meshClusters"] = true;
+    testing::write_all(settings, project.dump());
+
+    const auto on = f.export_to("linux");
+    REQUIRE(on->meshClusters.size() == 1);
+    const ExportClusters& c = on->meshClusters[0];
+    CHECK(c.file == "assets/models/grid.glb");
+    CHECK(c.triangles == std::uint64_t(kGrid - 1) * (kGrid - 1) * 2);
+    CHECK(c.clusters > 1);
+    CHECK(c.coarsestTriangles <= 128);
+    const stdfs::path packed = f.game("linux") / "assets/models/grid.glb.fclu";
+    REQUIRE(stdfs::exists(packed));
+    CHECK(stdfs::file_size(packed) == c.bytes);
+    CHECK(testing::read_all(packed).substr(0, 4) == "FCLU");
+    CHECK(on->to_json()["meshClusters"][0]["bytes"] == c.bytes);
+    bool line = false;
+    for (const std::string& l : on->size_lines()) line = line || l.find("Mesh clusters: 1 model(s)") != std::string::npos;
+    CHECK(line);
+
+    const auto phone = f.export_to("android");
+    CHECK(phone->meshClusters.empty());
+    CHECK_FALSE(stdfs::exists(f.game("android") / "assets/models/grid.glb.fclu"));
+}
