@@ -150,6 +150,7 @@ void dialog_end(Ui& ui, const DialogProps& props, DialogResult& result) {
         }
         one.enabled = b->enabled;
         one.reason = b->reason;
+        one.tooltip = b->tooltip;
         if (button(ui, b->key, one).clicked) result.chosen = b->key;
     }
     ui.close();  // buttons

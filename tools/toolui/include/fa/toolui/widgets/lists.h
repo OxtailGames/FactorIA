@@ -326,6 +326,9 @@ struct ListProps {
     Layout layout;
 };
 ListResult list(Ui& ui, std::string_view key, const ListProps& props);
+// The id of the node of the row (or tile) `key` of the list, tree or grid whose id is `viewId`, declared or not:
+// ui.last_rect() of it is where it was, for a menu opened from the keyboard or a tool that points at it.
+std::string view_row_id(std::string_view viewId, std::string_view key);
 
 // ---- Tree ------------------------------------------------------------------------------------------------------------
 

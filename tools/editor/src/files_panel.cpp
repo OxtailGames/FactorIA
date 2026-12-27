@@ -1,0 +1,1222 @@
+// Files panel (Panels > Project): the project's files. A tree of folders on the left, the files of the chosen folder on the
+// right as tiles (thumbnails for pictures, a word for the rest), a type filter, a search box, "Meaning" (assets.search)
+// and the played preview of a selected sprite sheet. The project is read on a job (project_browser_model.h) when the
+// panel is shown and something may have changed, never per frame, and the pictures are read on another
+// (file_thumbnails.h).
+//
+// Actions, all through the commands the AI uses: dragging a file onto an Inspector asset field sets that field and a
+// prefab onto the Viewport spawns it (shell_editor.cpp hands the drag to the ImGui panels); a double click opens it;
+// the right-click menu reveals it, copies its path, regenerates it, runs an art action on it (files_actions.cpp) or
+// deletes it (fs.delete, after a confirmation).
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <utility>
+
+#include "sokol_app.h"
+
+#include "editor_internal.h"
+#include "fa/core/asset_manifest.h"
+#include "fa/core/jobs.h"
+#include "fa/core/strings.h"
+#include "fa/runtime/project.h"
+#include "fa/toolui/widgets/basic.h"
+#include "fa/toolui/widgets/feedback.h"
+#include "fa/toolui/widgets/fields.h"
+#include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/lists.h"
+#include "fa/toolui/widgets/menus.h"
+#include "file_thumbnails.h"
+#include "project_browser_model.h"
+#include "sheet_preview_model.h"
+#include "ui_backend.h"
+
+namespace fa::editor {
+
+namespace menus = toolui::menus;
+using toolui::operator""_k;
+
+namespace {
+
+constexpr const char* kRootFolder = "/";  // the tree's key of the project itself (a TreeModel's "" is above it)
+constexpr float kTile = 72.0f, kRankedRow = 64.0f, kRankedPicture = 56.0f;
+constexpr std::uint64_t kThumbnailBytes = 16u * 1024u * 1024u;  // a bigger file gets no picture
+constexpr std::uint64_t kPictureFile = 64u * 1024u * 1024u;     // nor is one past this read for the sheet preview
+constexpr int kSheetSide = 1024;
+
+std::uint64_t file_stamp(const BrowserFile& f) {
+    return (std::uint64_t(f.modified) * 1099511628211ull) ^ std::uint64_t(f.size);
+}
+
+const BrowserFile* find_file(const ProjectListing& listing, std::string_view path) {
+    const auto at = std::lower_bound(listing.files.begin(), listing.files.end(), path,
+                                     [](const BrowserFile& f, std::string_view p) { return f.path < p; });
+    return at != listing.files.end() && at->path == path ? &*at : nullptr;
+}
+
+std::string file_tip(const ProjectListing& listing, const BrowserFile& f, const FileKind* kind) {
+    std::string out = f.path + "\n" + f.type + ", " + size_text(f.size);
+    const bool opens = f.type == "scene" || (kind && (kind->open || !kind->opensWith.empty()) &&
+                                             kind->opensWith != "graph" && kind->opensWith != "anim3d");
+    if (opens)
+        out += "\nDouble-click to open";
+    else if (f.type == "prefab")
+        out += "\nDrag onto the Viewport to spawn it";
+    if (const AssetRecipeStatus* recipe = recipe_of_file(listing, f.path)) {
+        out += "\nMade by " + recipe->command;
+        if (!recipe->missing.empty())
+            out += ": input '" + recipe->missing.front() + "' is missing, so it cannot be made again";
+        else if (recipe->stale())
+            out += ": out of date ('" + recipe->changed.front() + "' changed). Right-click > Regenerate";
+        else
+            out += ": up to date";
+    }
+    return out;
+}
+
+menus::Item files_item(const char* at, std::string label, std::function<void()> run) {
+    menus::Item item = menus::action(std::move(label), std::move(run));
+    item.key = item.atName = at;
+    return item;
+}
+
+// A file picked up in the grid or in the results: what the Inspector, the Viewport and the other fields take.
+std::optional<toolui::DragData> file_drag(const std::vector<std::string>& keys) {
+    if (keys.empty()) return std::nullopt;
+    toolui::DragData data;
+    data.kind = "asset";
+    data.data = keys.front();
+    data.label = keys.front();
+    return data;
+}
+
+// The files the grid shows, in the order of the query.
+class FileRows : public toolui::ListModel {
+public:
+    const ProjectBrowser* browser = nullptr;
+    std::shared_ptr<const FileKinds> kinds;
+    std::vector<std::uint32_t> shown;  // into the listing's files
+    std::vector<std::uint32_t> row;    // of each file of the listing, or npos
+    std::uint64_t changes = 0;
+
+    static constexpr std::uint32_t kNone = ~std::uint32_t(0);
+
+    const BrowserFile& file(std::size_t i) const { return browser->listing.files[shown[i]]; }
+    std::size_t count() const override { return shown.size(); }
+    std::string key(std::size_t i) const override { return file(i).path; }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        const BrowserFile* f = find_file(browser->listing, key);
+        if (!f) return std::nullopt;
+        const auto at = std::size_t(f - browser->listing.files.data());
+        if (at >= row.size() || row[at] == kNone) return std::nullopt;
+        return std::size_t(row[at]);
+    }
+    std::string text(std::size_t i) const override { return file_name_of(file(i).path); }
+    std::string tip(std::size_t i) const override {
+        const BrowserFile& f = file(i);
+        return file_tip(browser->listing, f, kinds ? kind_of_file(*kinds, f.path) : nullptr);
+    }
+    std::optional<toolui::Icon> icon(std::size_t i) const override {
+        const FileKind* kind = kinds ? kind_of_file(*kinds, file(i).path) : nullptr;
+        return kind ? kind->icon : toolui::Icon::File;
+    }
+    std::string badge(std::size_t i) const override {
+        const BrowserFile& f = file(i);
+        const FileKind* kind = kinds ? kind_of_file(*kinds, f.path) : nullptr;
+        return kind && !kind->badge.empty() ? kind->badge : type_badge(f.path, f.type);
+    }
+    std::string mark(std::size_t i) const override {
+        const AssetRecipeStatus* recipe = recipe_of_file(browser->listing, file(i).path);
+        if (!recipe || (recipe->missing.empty() && !recipe->stale())) return {};
+        return recipe->stale() ? "stale" : "no source";
+    }
+    bool can_rename(std::size_t) const override { return false; }
+    std::uint64_t revision() const override { return changes; }
+};
+
+// The results of "Meaning": ranked, one row each.
+class HitRows : public toolui::ListModel {
+public:
+    const ProjectBrowser* browser = nullptr;
+    std::uint64_t changes = 0;
+
+    const MeaningHit& hit(std::size_t i) const { return browser->meaning.hits[i]; }
+    std::size_t count() const override { return browser->meaningReady ? browser->meaning.hits.size() : 0; }
+    std::string key(std::size_t i) const override { return hit(i).file.path; }
+    std::optional<std::size_t> index_of(std::string_view key) const override {
+        for (std::size_t i = 0; i < count(); ++i)
+            if (hit(i).file.path == key) return i;
+        return std::nullopt;
+    }
+    std::string text(std::size_t i) const override { return hit(i).file.path; }
+    bool can_rename(std::size_t) const override { return false; }
+    bool mixed_heights() const override { return true; }
+    float height(std::size_t) const override { return kRankedRow; }
+    std::uint64_t revision() const override { return changes; }
+};
+
+class FolderRows : public toolui::TreeModel {
+public:
+    const ProjectBrowser* browser = nullptr;
+
+    const FolderNode* node(std::string_view key) const {
+        if (key == kRootFolder) return &browser->tree;
+        const auto at = browser->folders.find(std::string(key));
+        return at == browser->folders.end() ? nullptr : at->second;
+    }
+    std::size_t child_count(std::string_view key) const override {
+        if (key.empty()) return browser->scanned ? 1 : 0;
+        const FolderNode* n = node(key);
+        return n ? n->children.size() : 0;
+    }
+    std::string child(std::string_view key, std::size_t i) const override {
+        if (key.empty()) return kRootFolder;
+        return node(key)->children[i].path;
+    }
+    std::optional<std::string> parent(std::string_view key) const override {
+        if (key == kRootFolder) return std::string();
+        if (!node(key)) return std::nullopt;
+        const std::string up = folder_of(key);
+        return up.empty() ? std::string(kRootFolder) : up;
+    }
+    std::string text(std::string_view key) const override {
+        if (key == kRootFolder) return "Project (all files)";
+        const FolderNode* n = node(key);
+        return n ? n->name : std::string();
+    }
+    std::string tip(std::string_view key) const override {
+        const FolderNode* n = node(key);
+        if (!n) return {};
+        return std::to_string(n->fileCount) + (n->fileCount == 1 ? " file" : " files") + " in it and below";
+    }
+    std::optional<toolui::Icon> icon(std::string_view) const override { return toolui::Icon::Folder; }
+    bool can_rename(std::string_view) const override { return false; }
+    std::uint64_t revision() const override { return browser->revision; }
+};
+
+}  // namespace
+
+// What the toolkit's Files panel remembers between builds.
+struct FilesPanel : toolui::ThumbnailSource {
+    FileThumbnails thumbs;
+    const ProjectBrowser* browser = nullptr;
+    FileRows rows;
+    HitRows hits;
+    FolderRows folders;
+    std::string shownKey;  // what rows.shown answers
+    toolui::Selection view, folderView;
+    toolui::OpenKeys open;
+    std::string project;
+    std::string seenSelected;  // ProjectBrowser::selected as the view shows it
+    std::string reveal;        // a file the grid scrolls to at the next build
+    std::vector<menus::Item> menu;
+    toolui::Overlay menuAt;
+    bool menuKeyboard = false;
+    int side = 128;  // pixels of a tile's picture at the window's scale
+    float treeWidth = 0.0f;  // what the splitter starts at, from the panel's first width
+    std::uint64_t focusSeen = 0;
+    std::string hitsFor;                   // what hits.changes was bumped for
+    std::vector<std::string> rankedShown;  // the pictures the ranked rows asked for at the last build
+    // Sheet preview.
+    std::string sheetShown;  // the picture the preview holds
+    // For the autotest and the agents, filled while one listens: (name, node) of what the last build declared.
+    std::vector<std::pair<std::string, std::string>> nodes;
+    std::vector<std::pair<std::string, std::string>> dialogNodes;
+    std::string deleteDialogFor;
+
+    std::optional<toolui::Thumbnail> thumbnail(const std::string& key) override {
+        const BrowserFile* f = browser ? find_file(browser->listing, key) : nullptr;
+        if (!f || f->type != "texture" || f->size >= kThumbnailBytes) return std::nullopt;
+        const ThumbnailPicture* p = thumbs.get(key, file_stamp(*f), side);
+        if (!p) return std::nullopt;
+        toolui::Thumbnail out;
+        out.view = p->view;
+        out.size = Vec2{float(p->width), float(p->height)};
+        out.nearest = std::max(p->width, p->height) <= side;  // pixel art keeps its pixels
+        return out;
+    }
+    void dropped(const std::string& key) override { thumbs.release(key); }
+};
+
+namespace {
+
+FilesPanel& files_panel(std::shared_ptr<FilesPanel>& slot) {
+    if (!slot) slot = std::make_shared<FilesPanel>();
+    return *slot;
+}
+
+}  // namespace
+
+void Editor::project_files_changed() {
+    projBrowser_.stale = true;
+    projBrowser_.recipesDirty = true;
+    forget_script_check();  // the Export window's check of the scripts reads them again
+}
+
+// Every frame: what the jobs finished is taken and what is due is started. Nothing here reads a file.
+void Editor::poll_files() {
+    ProjectBrowser& pb = projBrowser_;
+    if (!engine_ || projectDir_.empty()) return;
+    FilesPanel& panel = files_panel(files_);
+    if (pb.project != projectDir_ || panel.project != projectDir_) {  // another project, or a new engine
+        pb = ProjectBrowser{};
+        pb.project = projectDir_;
+        panel.project = projectDir_;
+        panel.browser = panel.rows.browser = panel.hits.browser = panel.folders.browser = &pb;
+        panel.thumbs.clear();
+        panel.shownKey.clear();
+        panel.view = {};
+        panel.folderView = {};
+        panel.open.clear();
+        panel.open.set(kRootFolder, true, false);
+        panel.seenSelected.clear();
+        panel.menu.clear();
+        panel.rows.shown.clear();
+        panel.rows.row.clear();
+        FileThumbnails::Textures textures;
+        textures.make = [](const Image& image, std::uint32_t& texture, std::uint32_t& view) {
+            return ui::make_texture(image.width, image.height, image.rgba.data(), texture, view);
+        };
+        textures.drop = [this](std::uint32_t texture, std::uint32_t view) {
+            retiredTextures_.push_back({uiFrame_, texture, view});  // this frame may still draw it
+        };
+        const std::filesystem::path root(projectDir_);
+        panel.thumbs.set_functions(
+            std::move(textures), [root, limits = import_limits()](const std::string& path) {
+                std::error_code ec;
+                const std::filesystem::path file = root / fs::path_from_utf8(path);
+                const auto size = std::filesystem::file_size(file, ec);
+                if (ec || size == 0 || size > kPictureFile) return Image{};
+                std::ifstream in(file, std::ios::binary);
+                std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+                if (!in.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(bytes.size()))) return Image{};
+                Result<Image> image = decode_image(bytes.data(), bytes.size(), limits, path);
+                return image ? std::move(*image) : Image{};
+            });
+    }
+    const bool shown = shell_ && shell_->shown("project");
+    bool changed = false;
+    if (!shown) pb.windowFocused = false;
+    if (panel.focusSeen != focusReturns_) {  // the window is back: the files may have changed meanwhile
+        panel.focusSeen = focusReturns_;
+        pb.stale = true;
+    }
+
+    if (pb.scanJob.ready()) {
+        ProjectSnapshot got = pb.scanJob.take();
+        std::swap(pb.listing, got.listing);
+        std::swap(pb.tree, got.tree);
+        std::swap(pb.folders, got.folders);
+        std::swap(pb.index, got.index);
+        std::swap(pb.staleList, got.stale);
+        pb.inputsStamp = std::move(got.inputsStamp);
+        pb.scanned = true;
+        pb.recipesLoaded = true;
+        ++pb.revision;
+        ++pb.scans;
+        if (!pb.query.folder.empty() && !pb.folders.count(pb.query.folder)) pb.query.folder.clear();
+        // The old read is freed off this thread: tens of thousands of strings.
+        jobs::submit("editor.files.release", [old = std::make_shared<ProjectSnapshot>(std::move(got))] {});
+        changed = true;
+    }
+    if (shown && !pb.scanJob.valid() &&
+        (pb.stale || !pb.scanned || pb.kindsRevision != file_kinds_revision())) {
+        pb.kindsRevision = file_kinds_revision();
+        pb.stale = false;
+        pb.recipesDirty = false;  // the read has the recipes too
+        pb.scanJob.start("files scan", [dir = projectDir_, kinds = file_kinds()](const std::atomic<bool>& cancel) {
+            return read_project(dir, *kinds, cancel);
+        });
+    }
+
+    // Has a recipe input changed on disk (a source .svg or .anim.js saved)? Also while the panel is closed, once a
+    // second at most: a stat per input, the hashes only when one changed.
+    if (pb.watchJob.ready()) {
+        RecipeCheck got = pb.watchJob.take();
+        if (got.changed) {
+            const bool first = !pb.recipesLoaded;
+            pb.listing.recipes = std::move(got.recipes);
+            pb.staleList = std::move(got.stale);
+            pb.inputsStamp = std::move(got.stamp);
+            pb.recipesLoaded = true;
+            if (!first) pb.stale = true;
+            ++pb.revision;
+            changed = true;
+        }
+    }
+    if (!pb.watchJob.valid() && !pb.scanJob.valid() &&
+        files_due(pb.inputsPolled, pb.inputsSeen, 1.0)) {
+        const bool reread = pb.recipesDirty || !pb.recipesLoaded;
+        pb.recipesDirty = false;
+        pb.watchJob.start("files recipes", [dir = projectDir_, known = pb.listing.recipes, stamp = pb.inputsStamp,
+                                            reread](const std::atomic<bool>&) {
+            return check_recipes(dir, known, stamp, reread);
+        });
+    }
+
+    if (shown) changed = poll_files_meaning() || changed;
+    changed = panel.thumbs.pump() || changed;
+    if (changed && shell_) {
+        shell_->ui().invalidate();
+        wake_in(0.0, "files");
+    }
+}
+
+// "Meaning": one search at a time on its own thread, started a moment after the last key and again when the query, the
+// type or the listing changes; the answer shows when it is for what is typed now.
+bool Editor::poll_files_meaning() {
+    ProjectBrowser& pb = projBrowser_;
+    const std::string query(trim(pb.query.search));
+    if (!pb.byMeaning || query.empty()) {
+        if (pb.meaningJob.valid()) pb.meaningJob.cancel();
+        const bool had = !pb.meaningKey.empty();
+        pb.meaningKey.clear();
+        pb.meaningReady = false;
+        return had;
+    }
+    bool changed = false;
+    const std::string key = query + '\x1f' + pb.query.type + '\x1f' + std::to_string(pb.scans);
+    if (key != pb.meaningKey) {
+        pb.meaningKey = key;
+        pb.meaningReady = false;
+        pb.meaningStarted = false;
+        pb.meaningJob.cancel();
+        pb.meaningStart = time_ + 0.2;
+        changed = true;
+    }
+    if (!pb.meaningStarted && time_ >= pb.meaningStart) {
+        pb.meaningStarted = true;
+        pb.meaningJob.start(projectDir_, query, pb.query.type);
+    } else if (!pb.meaningStarted) {
+        wake_in(pb.meaningStart - time_, "search");  // the pause after the last key
+    }
+    if (pb.meaningJob.ready()) {
+        MeaningResult got = pb.meaningJob.take();
+        if (got.query == query && got.type == pb.query.type) {
+            pb.meaning = std::move(got);
+            pb.meaningReady = true;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool Editor::files_busy() const {
+    const ProjectBrowser& pb = projBrowser_;
+    return pb.scanJob.running() || pb.meaningJob.running() || (files_ && files_->thumbs.busy());
+}
+
+void Editor::declare_files_panel() {
+    toolui::Ui& ui = shell_->ui();
+    FilesPanel& panel = files_panel(files_);
+    panel.nodes.clear();
+    ProjectBrowser& pb = projBrowser_;
+    if (!engine_ || panel.project != projectDir_) return;
+    const std::string area = ui.child_id("");  // "<the panel's body>/"
+    const bool focused = ui.focus().starts_with(area);
+    if (focused && !pb.windowFocused) pb.stale = true;  // coming back to the panel: the files may have changed
+    pb.windowFocused = focused;
+    panel.side = std::clamp(int(kTile * ui.scale()), 64, FileThumbnails::kTileSide);
+    BrowserQuery& q = pb.query;
+    const bool recording = at_recording();
+    const auto note = [&](std::string name, std::string node) {
+        if (recording) panel.nodes.emplace_back(std::move(name), std::move(node));
+    };
+
+    // ---- toolbar
+    ui.row("top", toolui::Layout{.gap = toolui::Space::X4,
+                                 .paddingX = toolui::Space::X4,
+                                 .paddingY = toolui::Space::X4,
+                                 .align = toolui::Align::Center,
+                                 .wrap = true});
+    {
+        toolui::ButtonProps refresh;
+        refresh.name = "editor.files.refresh"_k;
+        refresh.icon = toolui::Icon::Refresh;
+        refresh.tooltip = "editor.files.refreshTip"_k;
+        note("proj:refresh", ui.child_id("refresh"));
+        if (toolui::button(ui, "refresh", refresh).clicked) pb.stale = true;
+
+        // Regenerate: the selected made asset, else every stale one (assets.regenerate).
+        const AssetRecipeStatus* sel = recipe_of_file(pb.listing, pb.selected);
+        const bool canSel = sel && sel->missing.empty();
+        toolui::ButtonProps again;
+        again.name = canSel ? toolui::Text("editor.files.regenerate"_k)
+                            : toolui::Text("editor.files.regenerateStale"_k,
+                                           Json::object({{"n", pb.staleList.size()}}));
+        again.enabled = canSel || !pb.staleList.empty();
+        again.tooltip = canSel                 ? "editor.files.regenerateTip"_k
+                        : pb.staleList.empty() ? "editor.files.regenerateNoneTip"_k
+                                               : "editor.files.regenerateStaleTip"_k;
+        again.reason = "editor.files.regenerateNoneTip"_k;
+        note("proj:regenerate", ui.child_id("regenerate"));
+        if (toolui::button(ui, "regenerate", again).clicked)
+            regenerate_assets(canSel ? Json::object({{"path", pb.selected}}) : Json::object({{"stale", true}}));
+
+        std::vector<toolui::DropOption> types;
+        for (const std::string& t : browser_type_filters())
+            types.push_back({.key = t, .name = toolui::literal_text(t)});
+        toolui::DropDownProps type;
+        type.name = "editor.files.type"_k;
+        type.options = types;
+        type.value = q.type;
+        type.tooltip = "editor.files.typeTip"_k;
+        type.layout.width = 110.0f;
+        note("proj:type", ui.child_id("type"));
+        if (recording)
+            for (const toolui::DropOption& t : types)
+                note("proj:type:" + t.key, ui.child_id("type.list") + "/rows/o:" + t.key);
+        if (const toolui::DropDownResult r = toolui::drop_down(ui, "type", type); r.changed) q.type = r.value;
+
+        toolui::TextFieldProps search;
+        search.name = "editor.files.search"_k;
+        search.value = q.search;
+        search.placeholder = pb.byMeaning ? "editor.files.describeHint"_k : "editor.files.searchHint"_k;
+        search.search = true;
+        search.reportsEdits = false;
+        search.tooltip = "editor.files.searchTip"_k;
+        search.layout.grow = 1.0f;
+        search.layout.minWidth = 140.0f;
+        note("proj:search", ui.child_id("search"));
+        const toolui::TextFieldResult typed = toolui::text_field(ui, "search", search);
+        if (typed.changed || typed.value != q.search) q.search = typed.value;
+
+        toolui::CheckboxProps meaning;
+        meaning.name = "editor.files.meaning"_k;
+        meaning.value = pb.byMeaning ? toolui::CheckState::On : toolui::CheckState::Off;
+        meaning.tooltip = "editor.files.meaningTip"_k;
+        note("proj:meaning", ui.child_id("meaning"));
+        if (const toolui::CheckResult r = toolui::checkbox(ui, "meaning", meaning); r.changed)
+            pb.byMeaning = r.checked;
+
+        std::vector<toolui::DropOption> sorts = {{.key = "name", .name = "editor.files.sortName"_k},
+                                                 {.key = "type", .name = "editor.files.sortType"_k},
+                                                 {.key = "size", .name = "editor.files.sortSize"_k}};
+        static constexpr const char* kSorts[] = {"name", "type", "size"};
+        toolui::DropDownProps sort;
+        sort.name = "editor.files.sort"_k;
+        sort.options = sorts;
+        sort.value = kSorts[int(q.sort)];
+        sort.tooltip = "editor.files.sortTip"_k;
+        sort.layout.width = 90.0f;
+        note("proj:sort", ui.child_id("sort"));
+        if (const toolui::DropDownResult r = toolui::drop_down(ui, "sort", sort); r.changed)
+            q.sort = r.value == "type"   ? BrowserSort::Type
+                     : r.value == "size" ? BrowserSort::Size
+                                         : BrowserSort::Name;
+
+        toolui::CheckboxProps desc;
+        desc.name = "editor.files.descending"_k;
+        desc.value = q.descending ? toolui::CheckState::On : toolui::CheckState::Off;
+        desc.tooltip = "editor.files.descendingTip"_k;
+        note("proj:desc", ui.child_id("desc"));
+        if (const toolui::CheckResult r = toolui::checkbox(ui, "desc", desc); r.changed) q.descending = r.checked;
+    }
+    ui.close();
+
+    const std::string meaningQuery(trim(q.search));
+    const bool meaningOn = pb.byMeaning && !meaningQuery.empty();
+
+    // What the grid shows: worked out again only when the read or the question changed.
+    std::string shownKey = std::to_string(pb.revision) + '\x1f' + q.folder + '\x1f' + q.type + '\x1f' + q.search +
+                           '\x1f' + std::to_string(int(q.sort)) + (q.descending ? "d" : "a") + (meaningOn ? "m" : "");
+    if (shownKey != panel.shownKey) {
+        panel.shownKey = std::move(shownKey);
+        panel.rows.kinds = file_kinds();
+        panel.rows.shown.clear();
+        if (!meaningOn && pb.scanned) query_files(pb.listing, pb.index, q, panel.rows.shown);
+        panel.rows.row.assign(pb.listing.files.size(), FileRows::kNone);
+        for (std::size_t i = 0; i < panel.rows.shown.size(); ++i)
+            panel.rows.row[panel.rows.shown[i]] = std::uint32_t(i);
+        ++panel.rows.changes;
+    }
+    std::string hitsFor = pb.meaningKey + (pb.meaningReady ? "+" : "-");
+    if (hitsFor != panel.hitsFor) {
+        panel.hitsFor = std::move(hitsFor);
+        ++panel.hits.changes;
+    }
+
+    // ---- counts
+    ui.row("counts", toolui::Layout{.paddingX = toolui::Space::X4});
+    {
+        toolui::LabelProps count;
+        count.dim = true;
+        if (!meaningOn) {
+            const Json n = Json::object({{"count", panel.rows.shown.size()}, {"limit", kMaxProjectFiles}});
+            count.text = !pb.scanned          ? toolui::Text("editor.files.reading"_k)
+                         : pb.listing.truncated ? toolui::Text("editor.files.countCut"_k, n)
+                                                : toolui::Text("editor.files.count"_k, n);
+        } else if (!pb.meaningReady) {
+            count.text = "editor.files.searching"_k;
+        } else if (!pb.meaning.error.empty()) {
+            count.text = toolui::Text("editor.files.cannotSearch"_k, Json::object({{"why", pb.meaning.error}}));
+        } else {
+            count.text =
+                toolui::Text(pb.meaning.pending > 0 ? "editor.files.matchesPending"_k : "editor.files.matches"_k,
+                             Json::object({{"count", pb.meaning.matches}}));
+        }
+        note("proj:count", ui.child_id("count"));
+        toolui::label(ui, "count", count);
+    }
+    ui.close();
+
+    // ---- folders | files
+    const Rect body = ui.last_rect(area.substr(0, area.size() - 1));
+    const float scale = ui.scale() > 0.0f ? ui.scale() : 1.0f;
+    toolui::SplitterProps split;
+    split.name = "editor.files.split"_k;
+    if (panel.treeWidth <= 0.0f && body.w > 0.0f) panel.treeWidth = std::clamp(body.w / scale * 0.22f, 130.0f, 240.0f);
+    split.size = panel.treeWidth > 0.0f ? panel.treeWidth : 180.0f;  // another width asked for would undo a drag
+    split.min = 100.0f;
+    split.minOther = 160.0f;
+    split.layout.grow = 1.0f;
+
+    std::string treeId, gridId;
+    toolui::ListResult files, folders;
+    std::vector<std::string> ranked;
+    const std::shared_ptr<const assets::Sheet> sheet =
+        !pb.selected.empty() && asset_type_of(pb.selected) == "texture" ? assets::sheet(pb.selected) : nullptr;
+    if (!sheet) {
+        sheetPreviewFrame_ = -1;
+        if (!panel.sheetShown.empty()) panel.thumbs.release(std::exchange(panel.sheetShown, {}), true);
+    }
+
+    const std::string wantedFolder = q.folder.empty() ? std::string(kRootFolder) : q.folder;
+    if (!panel.folderView.contains(wantedFolder)) panel.folderView.select(wantedFolder);
+    if (pb.selected != panel.seenSelected) {  // chosen elsewhere (a command, another panel): the grid shows it
+        panel.seenSelected = pb.selected;
+        if (pb.selected.empty())
+            panel.view.clear();
+        else
+            panel.view.select(pb.selected);
+        panel.reveal = pb.selected;
+    }
+
+    toolui::splitter(
+        ui, "split", split,
+        [&] {
+            toolui::TreeProps tree;
+            tree.name = "editor.files.folders"_k;
+            tree.model = &panel.folders;
+            tree.selection = &panel.folderView;
+            tree.open = &panel.open;
+            tree.multiple = false;
+            tree.content = [&](toolui::Ui& u, const toolui::RowInfo& row) {
+                toolui::LabelProps name;
+                name.text = toolui::literal_text(row.text);
+                name.layout.grow = 1.0f;
+                name.layout.minWidth = 0.0f;
+                note("proj:folder:" + (row.key == kRootFolder ? std::string() : row.key), u.child_id("name"));
+                toolui::label(u, "name", name);
+                if (const FolderNode* n = panel.folders.node(row.key)) {
+                    toolui::LabelProps count;
+                    count.text = toolui::literal_text(std::to_string(n->fileCount));
+                    count.dim = true;
+                    toolui::label(u, "count", count);
+                }
+            };
+            tree.layout.grow = 1.0f;
+            treeId = ui.child_id("folders");
+            folders = toolui::tree(ui, "folders", tree);
+        },
+        [&] {
+            const std::string rightId = ui.child_id("right");
+            ui.column("right", toolui::Layout{.minHeight = 0.0f, .grow = 1.0f});
+            if (meaningOn) {
+                if (!pb.meaningReady || !pb.meaning.error.empty() || pb.meaning.hits.empty()) {
+                    toolui::LabelProps say;
+                    say.wrap = true;
+                    say.dim = true;
+                    say.layout.paddingX = toolui::Space::X4;
+                    say.layout.grow = 1.0f;
+                    if (!pb.meaningReady)
+                        say.text = toolui::Text("editor.files.searchingFor"_k,
+                                                Json::object({{"query", meaningQuery}}));
+                    else if (!pb.meaning.error.empty())
+                        say.text = toolui::literal_text(pb.meaning.error);
+                    else
+                        say.text = toolui::Text("editor.files.noHits"_k, Json::object({{"query", meaningQuery}}));
+                    note("proj:status", ui.child_id("status"));
+                    toolui::label(ui, "status", say);
+                } else {
+                    gridId = ui.child_id("ranked");
+                    toolui::ListProps list;
+                    list.name = "editor.files.results"_k;
+                    list.model = &panel.hits;
+                    list.selection = &panel.view;
+                    list.multiple = false;
+                    list.typeToFind = true;
+                    list.layout.grow = 1.0f;
+                    list.drag = file_drag;
+                    list.content = [&](toolui::Ui& u, const toolui::RowInfo& row) {
+                        const auto i = panel.hits.index_of(row.key);
+                        if (!i) return;
+                        const MeaningHit& hit = panel.hits.hit(*i);
+                        const BrowserFile* f = find_file(pb.listing, row.key);
+                        toolui::PictureProps picture;
+                        picture.name = toolui::literal_text(file_name_of(row.key));
+                        picture.size = Vec2{1.0f, 1.0f};
+                        picture.layout.width = picture.layout.height = kRankedPicture;
+                        picture.layout.shrink = 0.0f;
+                        if (f) {
+                            if (const std::optional<toolui::Thumbnail> t = panel.thumbnail(row.key)) {
+                                picture.view = t->view;
+                                picture.size = t->size;
+                                picture.nearest = t->nearest;
+                                ranked.push_back(row.key);
+                            }
+                        }
+                        toolui::picture(u, "picture", picture);
+                        u.column("text", toolui::Layout{.minWidth = 0.0f, .grow = 1.0f});
+                        note("proj:file:" + row.key, u.child_id("path"));
+                        u.text("path", toolui::literal_text(row.key), toolui::TextLook{.elide = render::UiTextElide::End});
+                        char score[32];
+                        std::snprintf(score, sizeof score, "%.1f  ", hit.score);
+                        toolui::LabelProps why;
+                        why.text = toolui::literal_text(score + hit.why);
+                        why.dim = true;
+                        toolui::label(u, "why", why);
+                        if (!hit.caption.empty()) {
+                            toolui::LabelProps caption;
+                            caption.text = toolui::literal_text(hit.caption);
+                            caption.dim = true;
+                            toolui::label(u, "caption", caption);
+                        }
+                        u.close();
+                    };
+                    files = toolui::list(ui, "ranked", list);
+                }
+            } else {
+                gridId = ui.child_id("grid");
+                toolui::GridProps grid;
+                grid.name = "editor.files.files"_k;
+                grid.model = &panel.rows;
+                grid.selection = &panel.view;
+                grid.tile = kTile;
+                grid.thumbnails = &panel;
+                grid.multiple = false;
+                grid.placeholder = !pb.scanned               ? "editor.files.reading"_k
+                                   : pb.listing.files.empty() ? "editor.files.noFiles"_k
+                                                              : "editor.files.noMatch"_k;
+                grid.drag = file_drag;
+                grid.dropInto = true;
+                grid.accept = [](const toolui::DragData&, const toolui::DropPlace&) { return toolui::drop_refuse(); };
+                grid.layout.grow = 1.0f;
+                if (!panel.reveal.empty() && panel.rows.index_of(panel.reveal))
+                    ui.reveal(gridId, std::exchange(panel.reveal, {}));
+                files = toolui::grid(ui, "grid", grid);
+            }
+            if (sheet) {
+                const float h = std::clamp(ui.last_rect(rightId).h / scale * 0.55f, 96.0f, 150.0f);
+                declare_sheet_preview(pb.selected, *sheet, h);
+            }
+            ui.close();
+        });
+
+    for (const std::string& path : panel.rankedShown)
+        if (std::find(ranked.begin(), ranked.end(), path) == ranked.end()) panel.thumbs.release(path);
+    panel.rankedShown = std::move(ranked);
+
+    if (recording && !meaningOn && !gridId.empty())
+        for (std::size_t i = files.first; i < files.first + files.declared && i < panel.rows.count(); ++i)
+            note("proj:file:" + panel.rows.key(i), toolui::view_row_id(gridId, panel.rows.key(i)));
+
+    if (folders.changed && !panel.folderView.cursor.empty())
+        q.folder = panel.folderView.cursor == kRootFolder ? std::string() : panel.folderView.cursor;
+    if (files.changed) pb.selected = panel.seenSelected = panel.view.cursor;
+    if (files.context && !files.context->empty()) {
+        pb.selected = panel.seenSelected = *files.context;
+        panel.view.select(*files.context);
+    }
+
+    // A press gives the keyboard to what was pressed (the views do not take it by themselves), and so does the panel's
+    // tab picked in the dock.
+    const bool picked = shell_->take_keys("project") && !ui.focus().starts_with(area);
+    if (files.clicked || files.changed || files.activated || files.context || (picked && !gridId.empty()))
+        ui.set_focus(gridId);
+    else if (folders.clicked || folders.changed || folders.context || picked)
+        ui.set_focus(treeId);
+
+    if (files.activated) {
+        if (const BrowserFile* f = find_file(pb.listing, *files.activated))
+            open_project_file(std::string(f->path), std::string(f->type));
+    }
+    if (!files.remove.empty()) pb.deleteAsk = files.remove.front();
+
+    if (files.context && !files.context->empty()) {
+        panel.menu = file_menu_items(*files.context);
+        panel.menuKeyboard = false;
+        panel.menuAt = {};
+        const Rect at = ui.last_rect(toolui::view_row_id(gridId, *files.context));
+        const std::optional<Vec2> pointer = ui.pointer();
+        if (pointer && at.contains(*pointer)) {  // at the pointer, unless the keyboard asked for it
+            panel.menuAt.rect = Rect{pointer->x, pointer->y, 1.0f, 1.0f};
+        } else {
+            panel.menuAt.rect = at;
+            panel.menuKeyboard = true;
+        }
+        ui.invalidate();
+    }
+    if (!panel.menu.empty()) {
+        toolui::PopupMenuProps popup;
+        popup.name = "editor.files.menu"_k;
+        popup.items = panel.menu;
+        popup.where = panel.menuAt;
+        popup.keyboard = panel.menuKeyboard;
+        if (toolui::popup_menu(ui, "menu", popup).closed) {
+            panel.menu.clear();
+            ui.invalidate();
+        }
+    }
+
+    if (ui.focus().starts_with(area)) {
+        // No window of ImGui keeps the keyboard with it, so that its keys (Delete, the gizmo's) are not two panels'.
+        if (filesFocusFrame_ == 0 || filesFocusFrame_ + 1 < uiFrame_) ImGui::SetWindowFocus(nullptr);
+        filesFocusFrame_ = uiFrame_;
+    }
+    if (panel.thumbs.pump()) ui.invalidate();  // what this build asked for is read now, not a frame later
+}
+
+std::vector<menus::Item> Editor::file_menu_items(const std::string& path) {
+    std::vector<menus::Item> out;
+    ProjectBrowser& pb = projBrowser_;
+    const BrowserFile* f = find_file(pb.listing, path);
+    if (!f) return out;
+    out.push_back(files_item("proj:ctx:reveal", std::string("Show in ") + file_manager_name(), [this, path] {
+        const std::string err = reveal_in_file_manager(projectDir_ + "/" + path);
+        if (!err.empty()) notify(err, 1);
+    }));
+    out.push_back(files_item("proj:ctx:copy", "Copy path", [path] { ImGui::SetClipboardText(path.c_str()); }));
+    if (const AssetRecipeStatus* recipe = recipe_of_file(pb.listing, path)) {
+        menus::Item again = files_item("proj:ctx:regenerate", "Regenerate", [this, path] {
+            regenerate_assets(Json::object({{"path", path}}));
+        });
+        again.enabled = recipe->missing.empty();
+        if (!again.enabled)
+            again.reason = "Input '" + recipe->missing.front() + "' no longer exists: restore it, or run " +
+                           recipe->command + " again with the new path.";
+        out.push_back(std::move(again));
+    }
+    // The art actions of this file type (files_actions.cpp): each opens a dialog with the command's options.
+    for (const BrowserAction act : browser_actions(path)) {
+        menus::Item item = files_item("", browser_action_label(act), [this, act, path] {
+            open_browser_action(act, path);
+            shell_->ui().invalidate();
+        });
+        item.key = item.atName = std::string("proj:ctx:") + browser_action_track(act);
+        item.enabled = !browserAct_.running;
+        item.reason = "Another art action is still running.";
+        out.push_back(std::move(item));
+    }
+    if (f->type == "texture")
+        out.push_back(files_item("proj:ctx:checkart", "Check art", [this, path] { open_art_check(path); }));
+    out.push_back(menus::separator());
+    out.push_back(files_item("proj:ctx:delete", "Delete...", [this, path] {
+        projBrowser_.deleteAsk = path;
+        shell_->ui().invalidate();
+    }));
+    out.back().shortcut = "Delete";
+    return out;
+}
+
+// The strip under the files for a selected sprite sheet: a menu of its clips ("(all frames)" first), the clip played the
+// way a SpriteAnimator plays it (same fps, loop and pivot, the padding gutter skipped), the frame number and the pivot.
+void Editor::declare_sheet_preview(const std::string& path, const assets::Sheet& sheet, float height) {
+    toolui::Ui& ui = shell_->ui();
+    FilesPanel& panel = *files_;
+    if (path != sheetPreviewPath_) {  // another sheet: start with its first clip
+        sheetPreviewPath_ = path;
+        const std::vector<std::string> choices = sheet_preview_choices(sheet);
+        sheetPreviewChoice_ = choices.size() > 1 ? choices[1] : std::string(kAllFrames);
+        sheetPreviewStart_ = time_;
+    }
+    if (panel.sheetShown != path) {
+        if (!panel.sheetShown.empty()) panel.thumbs.release(panel.sheetShown, true);
+        panel.sheetShown = path;
+    }
+    const BrowserFile* f = find_file(projBrowser_.listing, path);
+    const ThumbnailPicture* tex = f ? panel.thumbs.get(path, file_stamp(*f), kSheetSide) : nullptr;
+    ui.row("sheet", toolui::Layout{.height = height,
+                                   .gap = toolui::Space::X8,
+                                   .paddingX = toolui::Space::X4,
+                                   .paddingY = toolui::Space::X4});
+    if (!tex || tex->width <= 0 || tex->height <= 0) {
+        if (!f || panel.thumbs.failed(path, true))
+            ui.text("cannot", toolui::Text("editor.files.cannotShow"_k, Json::object({{"path", path}})));
+        sheetPreviewFrame_ = -1;
+        ui.close();
+        return;
+    }
+    const float scale = ui.scale() > 0.0f ? ui.scale() : 1.0f;
+    const float side = height - 12.0f;
+    const SheetPreviewFrame fr =
+        sheet_preview_frame(sheet, sheetPreviewChoice_, time_ - sheetPreviewStart_, tex->width, tex->height);
+    sheetPreviewFrame_ = fr.frame;
+    if (fr.steps > 1 && !fr.ended) preview_in(1.0 / 30.0);
+    const float fit = std::min(side / std::max(1.0f, fr.rect.w), side / std::max(1.0f, fr.rect.h));
+    const Vec2 size{fr.rect.w * fit, fr.rect.h * fit};
+    const Vec2 corner{(side - size.x) * 0.5f, (side - size.y) * 0.5f};
+
+    // The frame on a sunken square, and over it its outline and its pivot.
+    toolui::NodeDesc stage;
+    stage.role = toolui::Role::Image;
+    stage.name = toolui::literal_text(file_name_of(path));
+    stage.layout.width = stage.layout.height = side;
+    stage.layout.shrink = 0.0f;
+    stage.decor.skin = toolui::Skin::Panel;
+    ui.open("stage", stage);
+    toolui::NodeDesc picture;
+    picture.layout.width = size.x;
+    picture.layout.height = size.y;
+    picture.decor.picture = tex->view;
+    picture.decor.pictureSize = Vec2{fr.rect.w, fr.rect.h};
+    picture.decor.uv0 = Vec2{fr.rect.x / float(tex->width), fr.rect.y / float(tex->height)};
+    picture.decor.uv1 = Vec2{(fr.rect.x + fr.rect.w) / float(tex->width), (fr.rect.y + fr.rect.h) / float(tex->height)};
+    picture.decor.nearest = true;
+    picture.placed = toolui::Placed{Vec2{corner.x * scale, corner.y * scale}, 1.0f};
+    ui.leaf("picture", picture);
+    auto marks = std::make_shared<toolui::Canvas>();
+    marks->width = marks->height = std::round(side * scale);
+    const Color outline = ui.theme().colors[std::size_t(toolui::ColorRole::Focus)];
+    const Color cross = ui.theme().colors[std::size_t(toolui::ColorRole::Danger)];
+    const Vec2 a{corner.x * scale, corner.y * scale}, b{(corner.x + size.x) * scale, (corner.y + size.y) * scale};
+    marks->lines.push_back({{a, Vec2{b.x, a.y}, b, Vec2{a.x, b.y}, a}, outline, scale});
+    const Vec2 pivot{a.x + fr.pivot.x * (b.x - a.x), a.y + fr.pivot.y * (b.y - a.y)};
+    marks->lines.push_back({{Vec2{pivot.x - 5 * scale, pivot.y}, Vec2{pivot.x + 5 * scale, pivot.y}}, cross, scale});
+    marks->lines.push_back({{Vec2{pivot.x, pivot.y - 5 * scale}, Vec2{pivot.x, pivot.y + 5 * scale}}, cross, scale});
+    toolui::NodeDesc over;
+    over.layout.width = over.layout.height = side;
+    over.placed = toolui::Placed{Vec2{}, 1.0f};
+    over.canvas = std::move(marks);
+    ui.leaf("marks", over);
+    ui.close();  // the stage
+
+    ui.column("about", toolui::Layout{.minWidth = 0.0f, .grow = 1.0f, .gap = toolui::Space::X2});
+    ui.text("path", toolui::literal_text(path), toolui::TextLook{.elide = render::UiTextElide::End});
+    ui.row("clip-row", toolui::Layout{.gap = toolui::Space::X4, .align = toolui::Align::Center});
+    std::vector<toolui::DropOption> choices;
+    for (const std::string& c : sheet_preview_choices(sheet))
+        choices.push_back({.key = c, .name = toolui::literal_text(c)});
+    toolui::DropDownProps clip;
+    clip.name = "editor.files.clip"_k;
+    clip.options = choices;
+    clip.value = sheetPreviewChoice_;
+    clip.tooltip = "editor.files.clipTip"_k;
+    clip.layout.width = 160.0f;
+    if (at_recording()) {
+        panel.nodes.emplace_back("sheet:clip", ui.child_id("clip"));
+        for (const toolui::DropOption& c : choices)
+            panel.nodes.emplace_back("sheet:choice:" + c.key, ui.child_id("clip.list") + "/rows/o:" + c.key);
+    }
+    if (const toolui::DropDownResult r = toolui::drop_down(ui, "clip", clip); r.changed) {
+        sheetPreviewChoice_ = r.value;
+        sheetPreviewStart_ = time_;
+    }
+    toolui::ButtonProps restart;
+    restart.name = "editor.files.restart"_k;
+    if (at_recording()) panel.nodes.emplace_back("sheet:restart", ui.child_id("restart"));
+    if (toolui::button(ui, "restart", restart).clicked) sheetPreviewStart_ = time_;
+    ui.close();
+    ui.text("frame",
+            toolui::Text(fr.ended ? "editor.files.frameEnded"_k : "editor.files.frame"_k,
+                         Json::object({{"frame", fr.frame}, {"step", fr.step + 1}, {"steps", fr.steps}})),
+            toolui::TextLook{.tabular = true});
+    char info[128];
+    std::snprintf(info, sizeof info, "%dx%d grid, frame %.0fx%.0f px, pivot [%.2f, %.2f] from the top-left",
+                  sheet.columns, sheet.rows, double(fr.rect.w), double(fr.rect.h), double(fr.pivot.x),
+                  double(fr.pivot.y));
+    toolui::LabelProps grid;
+    grid.text = toolui::literal_text(info);
+    grid.dim = true;
+    grid.wrap = true;
+    toolui::label(ui, "grid", grid);
+    ui.close();  // about
+    ui.close();  // the strip
+}
+
+// The dialogs of the panel, declared over the whole window: the Delete confirmation and an art action.
+void Editor::declare_files_dialogs() {
+    if (!shell_ || !files_) return;
+    FilesPanel& panel = *files_;
+    toolui::Ui& ui = shell_->ui();
+    ProjectBrowser& pb = projBrowser_;
+    panel.dialogNodes.clear();
+    if (!panel.menu.empty() && !shell_->shown("project")) panel.menu.clear();
+    declare_browser_action_dialog(panel.dialogNodes);
+    if (pb.deleteAsk.empty()) return;
+
+    // What would point nowhere (project.graph): scanned off the UI thread, shown when it is ready.
+    if (pb.deleteGraphFor != pb.deleteAsk) {  // start() drops the scan of an older file
+        pb.deleteGraphFor = pb.deleteAsk;
+        pb.deleteBreaksReady = false;
+        pb.deleteJob.start(projectDir_, pb.deleteAsk);
+    }
+    if (!pb.deleteBreaksReady && pb.deleteJob.ready()) {
+        DeleteBreaks got = pb.deleteJob.take();
+        if (got.path == pb.deleteAsk) {
+            pb.deleteBreaks = std::move(got);
+            pb.deleteBreaksReady = true;
+        }
+    }
+    if (!pb.deleteBreaksReady) wake_in(0.1, "files");
+
+    toolui::DialogProps props;
+    props.title = "editor.files.deleteTitle"_k;
+    props.message = toolui::Text("editor.files.deleteAsk"_k, Json::object({{"path", pb.deleteAsk}}));
+    props.buttons = {{.key = "cancel", .name = "editor.files.cancel"_k, .cancel = true},
+                     {.key = "delete", .name = "editor.files.delete"_k, .danger = true}};
+    props.layout.width = 440.0f;
+    toolui::DialogResult dialog = toolui::dialog_begin(ui, "editor/files-delete", props);
+    const auto say = [&](std::string_view key, const toolui::Text& text, toolui::ColorRole ink, bool bold = false) {
+        toolui::NodeDesc line;
+        line.text = text;
+        line.look.wrap = true;
+        line.look.bold = bold;
+        line.decor.ink = ink;
+        ui.leaf(key, line);
+    };
+    say("forever", "editor.files.deleteForever"_k, toolui::ColorRole::Danger);
+    if (pb.deleteAsk == scenePath_) say("open", "editor.files.deleteOpenScene"_k, toolui::ColorRole::Text, true);
+    if (!pb.deleteBreaksReady) {
+        say("checking", "editor.files.deleteChecking"_k, toolui::ColorRole::TextDim);
+    } else if (!pb.deleteBreaks.ok) {
+        say("failed", "editor.files.deleteUnknown"_k, toolui::ColorRole::TextDim);
+    } else if (pb.deleteBreaks.lines.empty() && pb.deleteBreaks.weakLines.empty()) {
+        say("free", "editor.files.deleteUnused"_k, toolui::ColorRole::TextDim);
+    } else {
+        // The assets.json lines only describe the file: they go after the references that break.
+        const auto list = [&](const char* key, const toolui::Text& title, const std::vector<std::string>& lines) {
+            if (lines.empty()) return;
+            say(std::string(key) + ":title", title, toolui::ColorRole::Text, true);
+            const std::size_t most = std::min<std::size_t>(lines.size(), 10);
+            for (std::size_t i = 0; i < most; ++i)
+                say(std::string(key) + ":" + std::to_string(i), toolui::literal_text(lines[i]),
+                    toolui::ColorRole::Text);
+            if (lines.size() > most)
+                say(std::string(key) + ":more",
+                    toolui::Text("editor.files.deleteMore"_k, Json::object({{"n", lines.size() - most}})),
+                    toolui::ColorRole::TextDim);
+        };
+        list("broken", "editor.files.deleteBroken"_k, pb.deleteBreaks.lines);
+        list("listed", "editor.files.deleteListed"_k, pb.deleteBreaks.weakLines);
+    }
+    toolui::dialog_end(ui, props, dialog);
+    if (at_recording() && dialog.node != toolui::kNoNode) {
+        const std::string id(ui.node(dialog.node).id);
+        panel.dialogNodes.emplace_back("proj:delete-cancel", id + "/buttons/cancel");
+        panel.dialogNodes.emplace_back("proj:delete-confirm", id + "/buttons/delete");
+    }
+    if (dialog.chosen.empty()) return;
+    if (dialog.chosen == "delete") {
+        std::string err;
+        const CommandResult r =
+            edit_command("proj:delete", "fs.delete", Json::object({{"path", pb.deleteAsk}}), &err);
+        if (!r.ok)
+            notify("Could not delete " + pb.deleteAsk + ": " + err, 2);
+        else
+            notify("Deleted " + pb.deleteAsk);
+        if (pb.selected == pb.deleteAsk) pb.selected.clear();
+        pb.stale = true;
+    }
+    pb.deleteAsk.clear();
+    pb.deleteGraphFor.clear();
+    pb.deleteJob.cancel();
+    ui.invalidate();
+}
+
+// The autotest's and the agents' handles on the panel, once the frame is built.
+void Editor::track_files() {
+    if (!at_recording() || !shell_ || !files_ || shell_->stage()) return;
+    FilesPanel& panel = *files_;
+    toolui::Ui& ui = shell_->ui();
+    for (const auto* list : {&panel.nodes, &panel.dialogNodes})
+        for (const auto& [name, node] : *list) {
+            const toolui::Node* at = ui.find(node);
+            if (!at) continue;
+            // A row is pressed as a whole: what was noted is a label in it.
+            const bool inRow = name.starts_with("proj:folder:") ||
+                               (name.starts_with("proj:file:") && at->role != toolui::Role::ListItem);
+            if (inRow && at->parent != toolui::kNoNode) {
+                at_track_node(name, std::string(ui.node(at->parent).id));
+            } else {
+                at_track_node(name, node);
+            }
+            track_browser_action(name);
+        }
+    at_track_menu(panel.menu);
+}
+
+// A file dragged over the Viewport (viewport.cpp calls this right after the viewport's hit item; `design` is the mouse in
+// design pixels). A prefab dropped here becomes an entity with scene.spawn {prefab, position} and a geometry cache
+// (.fageo) an entity with a GeometryCache that plays it: in 2D at the world point under the mouse on the z = 0 plane, in
+// 3D where the mouse ray meets the ground (y = 0), else 10 units in front of the camera. It is selected. Other file
+// types are refused (the tooltip says so).
+void Editor::viewport_accept_drop(Renderer& r, Vec2 design) {
+    if (!ImGui::BeginDragDropTarget()) return;
+    const ImGuiPayload* live = ImGui::GetDragDropPayload();
+    if (live && live->IsDataType(kAssetPayload) && live->Data) {
+        const std::string path(static_cast<const char*>(live->Data));
+        const std::string type = asset_type_of(path);
+        if (type != "prefab" && type != "geometryCache") {
+            ImGui::SetTooltip(
+                "Only prefabs (.prefab.json) and geometry caches (.fageo) can be dropped on the Viewport");
+        } else if (const ImGuiPayload* got = ImGui::AcceptDragDropPayload(kAssetPayload)) {
+            (void)got;
+            Json pos;
+            if (view_is_flat()) {
+                const Vec3 wp = r.view_screen_to_world(design, 0.0f);
+                pos = Json::array({wp.x, wp.y});
+            } else {
+                Vec3 o, d;
+                r.view_screen_ray(design, o, d);
+                const Vec3 wp = drop_point_3d(o, d);
+                pos = Json::array({wp.x, wp.y, wp.z});
+            }
+            Json args = Json::object({{"prefab", path}, {"position", pos}});
+            if (type == "geometryCache") {
+                const std::size_t slash = path.find_last_of('/');
+                const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
+                args =
+                    Json::object({{"name", file.substr(0, file.find_last_of('.'))},
+                                  {"position", pos},
+                                  {"components", Json::object({{"GeometryCache", Json::object({{"cache", path}})}})}});
+            }
+            std::string err;
+            CommandResult res = edit_command("proj:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
+            if (!res.ok)
+                notify("Could not spawn " + path + ": " + err, 2);
+            else
+                select_id(res.result.value("id", std::string()));
+        }
+    }
+    ImGui::EndDragDropTarget();
+}
+
+// What the registry of kinds says opens a file; false when nothing does.
+bool Editor::open_project_file(const std::string& path, const std::string& type) {
+    if (type == "scene") {
+        if (has_unsaved_scene())
+            pendingScene_ = path;  // the "Unsaved changes" dialog asks first
+        else
+            open_scene(path);
+        return true;
+    }
+    const std::shared_ptr<const FileKinds> kinds = file_kinds();
+    const FileKind* kind = kind_of_file(*kinds, path);
+    if (!kind) return false;
+    if (kind->open) return kind->open(path);
+    const std::string_view with = kind->opensWith;
+    if (with == "image")
+        open_image_document(path);
+    else if (with == "vector")
+        open_vector_document(path);
+    else if (with == "music")
+        open_music_document(path);
+    else if (with == "sound")
+        open_sound_document(path);
+    else if (with == "particles")
+        open_particle_document(path);
+    else if (with == "graph" && graph_file_has_graph(projectDir_, path))
+        open_graph_document(path);
+    else if (with == "timeline")
+        open_timeline_document(path);
+    else if (with == "voxel")
+        open_voxel_document(path);
+    else if (with == "level")
+        open_level_document(path);
+    else if (with == "table")
+        open_table_document(path);
+    else if (with == "dialogue")
+        open_dialogue_document(path);
+    else if (with == "model")
+        open_model_document(path);
+    else if (with == "anim3d" && anim3d_file_is_3d(projectDir_, path))
+        open_anim3d_clip(path);
+    else if (with == "animgraph")
+        open_anim_graph(path, "");
+    else
+        return false;
+    return true;
+}
+
+// ------------------------------------------------------------------------------------- recipes (assets.regenerate)
+// Runs assets.regenerate and says what it did: one toast with the count, or the first failure. The recipes and the
+// files are read again on their jobs.
+void Editor::regenerate_assets(const Json& args) {
+    std::string err;
+    const CommandResult r = edit_command("proj:regen", "assets.regenerate", args, &err);
+    ProjectBrowser& pb = projBrowser_;
+    pb.stale = true;
+    pb.recipesDirty = true;
+    pb.inputsPolled = -100;
+    if (!r.ok) {
+        pb.regenerateError = err;
+        notify("Could not regenerate: " + err, 2);
+        return;
+    }
+    pb.regenerateError.clear();
+    const Json& v = r.result;
+    const std::size_t done = v.contains("regenerated") && v["regenerated"].is_array() ? v["regenerated"].size() : 0;
+    const std::size_t failed = v.contains("failed") && v["failed"].is_array() ? v["failed"].size() : 0;
+    if (failed) {
+        const std::string first = v["failed"][0].is_object() && v["failed"][0].contains("error")
+                                      ? v["failed"][0]["error"].value("message", "")
+                                      : "";
+        pb.regenerateError = first;
+        notify("Regenerated " + std::to_string(done) + ", " + std::to_string(failed) + " failed: " + first, 2);
+    } else {
+        notify(done == 0 ? "Nothing to regenerate."
+                         : "Regenerated " + std::to_string(done) + " asset" + (done == 1 ? "" : "s") + ".");
+    }
+}
+
+// "N assets are out of date  [Regenerate] [Not now]", over the bottom of the window.
+void Editor::declare_recipe_notice() {
+    ProjectBrowser& pb = projBrowser_;
+    if (!engine_ || !shell_ || !files_ || pb.project != projectDir_ || pb.staleList.empty()) return;
+    std::string joined;
+    for (const std::string& p : pb.staleList) joined += p + ";";
+    if (joined == pb.offeredStale) return;
+    toolui::Ui& ui = shell_->ui();
+    const float scale = dpi_ > 0 ? dpi_ : 1.0f;
+    const float lift = disk_update_due() ? 84.0f : 34.0f;
+    toolui::NodeDesc box;
+    box.role = toolui::Role::Group;
+    box.name = "editor.files.noticeName"_k;
+    box.layout.direction = toolui::Direction::Column;
+    box.layout.gap = toolui::Space::X4;
+    box.layout.paddingX = box.layout.paddingY = toolui::Space::X8;
+    box.layout.maxWidth = 580.0f;
+    box.decor.skin = toolui::Skin::Popup;
+    toolui::Overlay where;
+    where.rect = Rect{float(sapp_width()) * 0.5f, float(sapp_height()) - lift * scale, 0.0f, 0.0f};
+    where.side = toolui::Side::Above;
+    where.align = toolui::Align::Center;
+    box.overlay = where;
+    ui.open("recipe-notice", box);
+    const bool recording = at_recording();
+    if (recording) files_->dialogNodes.emplace_back("recipe:notice", ui.child_id("text"));
+    ui.text("text",
+            toolui::Text("editor.files.outOfDate"_k, Json::object({{"count", pb.staleList.size()},
+                                                                   {"first", pb.staleList.front()}})),
+            toolui::TextLook{.wrap = true});
+    ui.row("buttons", toolui::Layout{.gap = toolui::Space::X4});
+    toolui::ButtonProps again;
+    again.name = "editor.files.regenerate"_k;
+    if (recording) files_->dialogNodes.emplace_back("recipe:regenerate", ui.child_id("regenerate"));
+    if (toolui::button(ui, "regenerate", again).clicked) regenerate_assets(Json::object({{"stale", true}}));
+    toolui::ButtonProps later;
+    later.name = "editor.files.notNow"_k;
+    if (recording) files_->dialogNodes.emplace_back("recipe:notnow", ui.child_id("notnow"));
+    if (toolui::button(ui, "notnow", later).clicked) {
+        pb.offeredStale = joined;  // quiet until the list of stale assets changes
+        ui.invalidate();
+    }
+    ui.close();
+    ui.close();
+}
+
+}  // namespace fa::editor

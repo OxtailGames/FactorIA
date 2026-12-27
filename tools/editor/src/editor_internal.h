@@ -57,6 +57,7 @@
 #include "fa/mcp/http_server.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/play_session.h"
+#include "fa/toolui/widgets/menus.h"
 #include "fa/render/billboard.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/bounds.h"
@@ -1582,29 +1583,34 @@ public:
     bool soft_tool_step(Entity e, const std::optional<std::vector<Vec2>>& points, const char* what);
     void soft_tool_delete_point(Entity e);
     SoftBodyUi softTool_;
-    // Project panel (project_browser_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
-    void draw_project_panel();
-    void draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningHit* hit = nullptr);
+    // Files panel (files_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
+    void poll_files();          // every frame: takes what the jobs read and starts what is due; reads no file
+    bool poll_files_meaning();  // its "Meaning" search; true: what it shows changed
+    bool files_busy() const;    // a read, a search or a thumbnail is on its way
+    void declare_files_panel();  // the toolkit's panel, in its room in the dock
+    void declare_files_dialogs();  // "Delete file?" and an art action: over the whole window, after the dock
+    void track_files();            // the autotest's and the agents' handles on it, once the frame is built
+    std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
     void
     regenerate_assets(const Json& args);  // assets.regenerate with a toast for the result; the panel rescans afterwards
-    void poll_recipe_sources();           // every frame (project_browser_panel.cpp): a recipe input saved on disk?
-    // The right-click menu's art actions on a file (project_browser_actions.cpp): a popup with the command's options, Preview
+    // The right-click menu's art actions on a file (files_actions.cpp): a dialog with the command's options, Preview
     // (dryRun) and Run, the command in a child process so the UI never waits for it.
     void open_browser_action(BrowserAction a, const std::string& path);
-    void draw_browser_action_popup();
+    void declare_browser_action_dialog(std::vector<std::pair<std::string, std::string>>& nodes);
+    void track_browser_action(const std::string& name);  // what agents are told besides a widget's place
     void start_browser_action(bool dryRun);
     void poll_browser_action();   // every frame: the child's result
-    void reset_browser_action();  // project switch: stops the child, drops the popup and its result
-    void draw_recipe_notice();    // "N assets out of date  [Regenerate] [Not now]"
-    void draw_sheet_preview(const std::string& path, const assets::Sheet& sheet, float height);
-    // Project panel sheet preview: the clip being played ("" = every frame), when it started, and the frame it shows now.
+    void reset_browser_action();  // project switch: stops the child, drops the dialog and its result
+    void declare_recipe_notice();  // "N assets out of date  [Regenerate] [Not now]"
+    void declare_sheet_preview(const std::string& path, const assets::Sheet& sheet, float height);
+    // Files panel sheet preview: the clip being played ("" = every frame), when it started, and the frame it shows now.
     std::string sheetPreviewPath_, sheetPreviewChoice_;
     double sheetPreviewStart_ = 0.0;
     int sheetPreviewFrame_ = -1;
     void
     viewport_accept_drop(Renderer& r,
                          Vec2 design);  // a prefab dropped on the Viewport: scene.spawn at the point under the mouse
-    void project_files_changed();       // the editor wrote or deleted a file: the Project panel rescans
+    void project_files_changed();       // the editor wrote or deleted a file: the Files panel reads again
     // Hierarchy (hierarchy_panel.cpp) and Inspector (inspector_panel.cpp): hand editing. Every change is a command call
     // (scene.set_component, scene.set_parent, scene.spawn, scene.destroy...) through edit_command(), the Console's path.
     // A command with an inverse builder (undo_inverse.h) becomes one Command undo entry after it succeeded (one per `key`
@@ -2041,6 +2047,7 @@ public:
     ImVec2 vpImageMin_{0, 0}, vpImageSize_{1, 1};
     bool vpHovered_ = false, vpFocused_ = false;
     float vpScale_ = 1.0f;  // the zoom the game view is shown at in the Scene panel
+    std::uint64_t filesFocusFrame_ = 0;  // the uiFrame_ the Files panel last had the keyboard
     std::uint64_t hierFocusFrame_ =
         0;  // the uiFrame_ the Hierarchy window last had the keyboard (the shortcuts run before it is drawn)
     bool vpFocusNext_ = false;  // focus the Viewport window on its next draw (set when Play starts)
@@ -2523,6 +2530,7 @@ public:
     // Hierarchy / Inspector
     bool showHierarchy_ = true, showInspector_ = true;
     std::shared_ptr<struct HierarchyPanel> hierarchy_;  // what the toolkit's Hierarchy remembers (hierarchy_panel.cpp)
+    std::shared_ptr<struct FilesPanel> files_;          // and the Files panel (files_panel.cpp)
     std::string hierRevealId_;  // entity whose ancestors open and which scrolls into view at the next build
     // The rectangle dragged on empty space in the viewport (viewport.cpp): `pending` from the press, `active` once the mouse moved
     // far enough, in panel pixels.

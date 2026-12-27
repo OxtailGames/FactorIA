@@ -1126,6 +1126,10 @@ void View::run() {
 
 }  // namespace lists
 
+std::string view_row_id(std::string_view viewId, std::string_view key) {
+    return lists::row_id(std::string(viewId) + "/view/rows", key);
+}
+
 ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     ListResult out;
     lists::ViewSpec spec;

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <thread>
 
 #include "doctest.h"
@@ -11,6 +12,7 @@
 #include "fa/core/image.h"
 #include "fa/core/math.h"
 #include "file_kinds.h"
+#include "file_thumbnails.h"
 #include "project_browser_model.h"
 #include "sheet_preview_model.h"
 
@@ -744,4 +746,108 @@ TEST_CASE("file kinds: a tool adds a kind of its own and takes it away") {
     CHECK_FALSE(remove_file_kind("note"));
     CHECK(file_type_of(*file_kinds(), "a/b.note.json") == "other");
     CHECK(file_type_filters(*file_kinds()) == browser_type_filters());
+}
+
+namespace {
+
+// Textures that are only numbers, and pictures of the size the path says ("name_<width>x<height>"; "bad": none).
+struct FakePictures {
+    std::uint32_t made = 0;
+    std::set<std::uint32_t> alive;
+    FileThumbnails thumbs;
+
+    FakePictures() {
+        FileThumbnails::Textures textures;
+        textures.make = [this](const Image&, std::uint32_t& texture, std::uint32_t& view) {
+            texture = view = ++made;
+            alive.insert(texture);
+            return true;
+        };
+        textures.drop = [this](std::uint32_t texture, std::uint32_t) { CHECK(alive.erase(texture) == 1); };
+        thumbs.set_functions(std::move(textures), [](const std::string& path) {
+            Image out;
+            const std::size_t at = path.find_last_of('_');
+            if (path.starts_with("bad") || at == std::string::npos) return out;
+            out.width = std::atoi(path.c_str() + at + 1);
+            out.height = std::atoi(path.c_str() + path.find('x', at) + 1);
+            out.rgba.assign(std::size_t(out.width) * std::size_t(out.height) * 4u, 128);
+            return out;
+        });
+    }
+    // Until nothing is on its way; false: it took far too long.
+    bool settle() {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        do {
+            thumbs.pump();
+            if (!thumbs.busy()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (std::chrono::steady_clock::now() < until);
+        return false;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("files panel: pictures are read on their own thread, scaled, kept and read again when the file changes") {
+    FakePictures p;
+    CHECK(p.thumbs.get("a_200x100", 1, 64) == nullptr);  // asking is what reads it
+    CHECK(p.thumbs.busy());
+    CHECK(p.thumbs.get("bad_1x1", 1, 64) == nullptr);
+    REQUIRE(p.settle());
+    const ThumbnailPicture* a = p.thumbs.get("a_200x100", 1, 64);
+    REQUIRE(a != nullptr);
+    CHECK(a->width == 200);  // of the file
+    CHECK(a->height == 100);
+    CHECK(p.thumbs.bytes() == 64u * 32u * 4u);  // of the texture, scaled to the side asked for
+    CHECK(p.thumbs.failed("bad_1x1"));
+    CHECK_FALSE(p.thumbs.failed("a_200x100"));
+    const int reads = p.thumbs.reads();
+    CHECK(p.thumbs.get("a_200x100", 1, 64) != nullptr);
+    CHECK(p.thumbs.get("bad_1x1", 1, 64) == nullptr);
+    CHECK_FALSE(p.thumbs.busy());  // neither is read again
+    CHECK(p.thumbs.reads() == reads);
+
+    // Another stamp: the old picture stays until the new one is made, and the old texture is dropped.
+    const std::uint32_t old = p.thumbs.get("a_200x100", 1, 64)->view;
+    const ThumbnailPicture* meanwhile = p.thumbs.get("a_200x100", 2, 64);
+    REQUIRE(meanwhile != nullptr);
+    CHECK(meanwhile->view == old);
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.get("a_200x100", 2, 64)->view != old);
+    CHECK(p.alive.size() == 1);
+    CHECK(p.thumbs.held() == 1);
+
+    // A large picture of the same file is kept apart from its tile.
+    CHECK(p.thumbs.get("a_200x100", 2, 1024) == nullptr);
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.held() == 2);
+    CHECK(p.thumbs.bytes() == 64u * 32u * 4u + 200u * 100u * 4u);
+    p.thumbs.clear();
+    CHECK(p.alive.empty());
+    CHECK(p.thumbs.bytes() == 0);
+}
+
+TEST_CASE("files panel: pictures not looked at make room, those on screen stay") {
+    FakePictures p;
+    // 256 x 256 x 4 bytes each: the budget holds 192.
+    const int fit = int(FileThumbnails::kBudget / (256u * 256u * 4u));
+    const auto name = [](int i) { return "p" + std::to_string(i) + "_256x256"; };
+    for (int i = 0; i < fit; ++i) p.thumbs.get(name(i), 1, 256);
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.held() == std::size_t(fit));
+    for (int i = 0; i < 10; ++i) p.thumbs.release(name(i));
+    for (int i = fit; i < fit + 4; ++i) p.thumbs.get(name(i), 1, 256);
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.bytes() <= FileThumbnails::kBudget);
+    CHECK(p.thumbs.held() == std::size_t(fit));
+    CHECK(p.thumbs.get(name(fit + 3), 1, 256) != nullptr);
+    CHECK(p.thumbs.get(name(20), 1, 256) != nullptr);  // on screen: kept
+
+    // Released before it was read: it is not read at all.
+    const int reads = p.thumbs.reads();
+    p.thumbs.get("later_8x8", 1, 64);
+    p.thumbs.release("later_8x8");
+    REQUIRE(p.settle());
+    CHECK(p.thumbs.reads() == reads);
+    CHECK(p.alive.size() == p.thumbs.held());
 }

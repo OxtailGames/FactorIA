@@ -100,6 +100,7 @@ void Editor::build_shell() {
     apply_interface();
     shell_->set_view_header([this] { declare_view_header(); });
     shell_->set_panel_body("hierarchy", [this] { declare_hierarchy_panel(); });
+    shell_->set_panel_body("project", [this] { declare_files_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())

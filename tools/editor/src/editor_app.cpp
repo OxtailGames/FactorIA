@@ -784,6 +784,7 @@ bool Editor::boot(const std::string& dirIn) {
     level_ = LevelUi{};        // its document belongs to the old project
     anim_ = AnimUi{};
     hierarchy_.reset();  // its rows are the old project's
+    files_.reset();      // and its pictures: the job that decodes them is told to stop
     undo_.clear();
     redo_.clear();
     selection_.clear();
@@ -1566,6 +1567,7 @@ const char* Editor::running_job() {
         {modelerVariantsJob_.running(), "model variants"},
         {modelerTreeJob_.running(), "model tree"},
         {browserJob_.running(), "project browser"},
+        {files_busy(), "project files"},
         {voxelBakeJob_.running(), "voxel bake"},
         {showGraph_ && graph_.preview && graph_.model && graph_.model->is_open() && graph_.preview->busy(),
          "material preview"},
@@ -1738,7 +1740,7 @@ void Editor::on_frame(double dt) {
     time_ += step.clock;
     wakes_.begin_frame(time_);
     poll_disk_update();
-    poll_recipe_sources();
+    poll_files();
     poll_browser_action();
     poll_voxel_bake();
     // The rate while it draws: the dt after a sleep (draw on demand) says how long nothing happened, not how fast it goes.
@@ -2828,6 +2830,8 @@ void Editor::build_ui() {
             shell_->declare_dock();
             declare_status_bar();
             declare_hierarchy_dialog();
+            declare_files_dialogs();
+            declare_recipe_notice();
         }
         declare_interface_dialog();
         shell_->end(flags);
@@ -2839,6 +2843,7 @@ void Editor::build_ui() {
             at_track_node(std::string("toolbar:gizmo:") + mode, std::string("editor/toolbar/") + mode);
         track_view_header();
         track_hierarchy();
+        track_files();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2860,7 +2865,6 @@ void Editor::build_ui() {
         if (showViewport_) draw_viewport();
         if (showInspector_) draw_inspector_panel();
         if (showConsole_) draw_console();
-        if (showProject_) draw_project_panel();
         if (showAi_) draw_ai_panel();
         if (showFeedback_) {
             draw_feedback_panel();
@@ -2940,7 +2944,6 @@ void Editor::build_ui() {
     draw_share_consent();
     draw_send_window();
     draw_disk_update_notice();
-    draw_recipe_notice();
     if (panelFieldReturning_ > 0) {
         --panelFieldReturning_;
         wake_in(0.0, "panels");

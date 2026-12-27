@@ -210,6 +210,7 @@ struct BrowserActionUi {
     bool previewBad = false;
     std::string message;  // what the last run said when it failed or was cancelled
     bool messageBad = false;
+    int shownSecond = -1;  // of the running command, as the dialog shows it
 };
 
 // What deleting a file would leave pointing nowhere (project.graph's `delete`), computed off the UI thread when the Delete
