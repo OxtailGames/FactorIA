@@ -175,6 +175,40 @@ TEST_CASE("inspector rows: a thousand selected are compared until the answer is 
     CHECK(m.reads() == 1002);
 }
 
+TEST_CASE("inspector rows: a long selection is compared by slices, once per change") {
+    World w;
+    std::vector<std::string> ids;
+    const int count = int(kInspectorMixSlice) + 2000;
+    for (int i = 0; i < count; ++i) {
+        const std::string id = "e" + std::to_string(i);
+        add(w, w.create("Crate", id), "Shape2D");
+        ids.push_back(id);
+    }
+    InspectorModel m;
+    m.sync(w, ids, w.scene_generation());
+    m.begin_build();
+    CHECK(row_of(w, m, "Shape2D", "filled").mix.mixed);  // not known yet: never shown as one value
+    CHECK(m.pending());
+    CHECK(m.reads() <= kInspectorMixSlice + 1);
+    m.begin_build();
+    CHECK_FALSE(row_of(w, m, "Shape2D", "filled").mix.mixed);
+    CHECK_FALSE(m.pending());
+    CHECK(m.reads() == std::uint64_t(count));
+    // While a gesture writes, its changes do not start the comparison again: it does once, when it lets go.
+    m.hold_mixes(true);
+    for (int i = 0; i < 3; ++i) {
+        m.stale();
+        m.begin_build();
+        (void)row_of(w, m, "Shape2D", "filled");
+    }
+    CHECK(m.reads() == std::uint64_t(count) + 3);  // the primary's value, and nobody else's
+    m.hold_mixes(false);
+    m.begin_build();
+    (void)row_of(w, m, "Shape2D", "filled");
+    CHECK(m.pending());
+    CHECK_FALSE(row_of(w, m, "Shape2D", "filled").mix.mixed);  // the last answer stands until the next one
+}
+
 TEST_CASE("inspector rows: long values are summarised") {
     World w;
     const Entity e = w.create("Map", "map");

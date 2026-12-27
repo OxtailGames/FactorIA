@@ -327,6 +327,8 @@ struct InspectorPanel final : InspectorViewHost {
         }
         if (ed.lastEditKey_ == gesture.key) ed.lastEditKey_.clear();
         gesture = {};
+        model.hold_mixes(false);
+        ed.shell_->ui().invalidate();
         ed.inspOvStale_ = true;
     }
 
@@ -353,6 +355,7 @@ struct InspectorPanel final : InspectorViewHost {
         gesture.depth = ed.undo_depth();
         gesture.dirtyBefore = ed.dirty_;
         gesture.edits = ed.sceneEdits_;
+        model.hold_mixes(true);
         for (const std::string& id : model.ids())
             gesture.before.emplace_back(id, element ? element_of(id, component, field, *element)
                                                     : values_of(id, component, field));
@@ -421,6 +424,13 @@ struct InspectorPanel final : InspectorViewHost {
                 break;
             ++done;
         }
+        // Every entity now has what was written: of a vector, the numbers the user changed.
+        std::uint32_t equal = 0;
+        if (value.is_array() && shown.is_array())
+            for (std::size_t i = 0; i < value.size() && i < shown.size() && i < 16; ++i)
+                if ((parts & (1u << i)) != 0 || value[i] != shown[i]) equal |= 1u << i;
+        if (done == model.ids().size() && !value.is_object() && (!value.is_array() || equal != 0))
+            model.written(component, field, equal);
         wrote(path, done, err);
     }
 
@@ -951,6 +961,11 @@ struct InspectorPanel final : InspectorViewHost {
 
 // Before any panel declares: a click that selects another entity in the frame a value is committed (the Hierarchy is
 // declared first) must not take that value away from the entity it was typed for.
+void Editor::check_inspector_layout() {
+    if (inspector_ && shell_ && shell_->shown("inspector") && inspector_rows_moved(shell_->ui(), inspector_->view))
+        shell_->ui().invalidate();
+}
+
 void Editor::sync_inspector() {
     if (!inspector_) inspector_ = std::make_shared<InspectorPanel>(*this);
     if (!engine_ || !shell_ || !shell_->shown("inspector")) return;  // a panel out of sight does no work

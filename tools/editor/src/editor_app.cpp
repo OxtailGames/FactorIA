@@ -1579,6 +1579,7 @@ const char* Editor::running_job() {
 }
 
 FrameRequest Editor::needs_frame() {
+    check_inspector_layout();
     if (!draws_on_demand()) {
         // The toolkit's clock is told the time all the same: a submenu that opens on hover and a tooltip count with it.
         if (shell_) (void)shell_->ui().next_frame(clock_now(), {sapp_width(), sapp_height(), dpi_ > 0 ? dpi_ : 1.0f});

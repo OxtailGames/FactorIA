@@ -209,6 +209,11 @@ struct InspectorRow {
     bool overridden = false;   // differs from the prefab
     std::string prefabValue;   // what the prefab has, as JSON
     std::uint64_t readAt = 0;  // InspectorModel::epoch() when `value` was read
+    // `mix` against the other selected entities: the mix epoch it was worked out in (0: never), and the comparison under
+    // way, which takes several builds for a long selection.
+    std::uint64_t mixAt = 0, comparing = 0;
+    std::size_t compared = 0;
+    FieldMix found;
 };
 
 struct InspectorBlock {
@@ -225,8 +230,11 @@ struct InspectorHeader {
     std::vector<std::string> tags;
     bool active = true;
     bool mixedName = false, mixedActive = false, mixedTags = false;
-    std::uint64_t readAt = 0;
+    std::uint64_t readAt = 0, mixAt = 0;
 };
+
+// How many entities one build compares to find where a selection differs: the rest of a long one waits for the next.
+inline constexpr std::size_t kInspectorMixSlice = 10000;
 
 // JSON values with more entries than this are summarised in InspectorRow::value: their editors read the component.
 inline constexpr std::size_t kInspectorValueElements = 64;
@@ -241,7 +249,10 @@ public:
     bool sync(const World& world, std::span<const std::string> ids, std::uint64_t generation);
     // While the game runs (`live`) the values are read again every tenth of a second.
     void tick(double now, bool live);
-    void stale() { ++epoch_; }
+    void stale() {
+        ++epoch_;
+        changed();
+    }
     void clear();
     // The `overrides` of prefab.overrides, or null outside an instance: marks the rows and the blocks.
     void set_overrides(Json overrides);
@@ -255,8 +266,22 @@ public:
     // Components only some of the selected entities have, with how many of them.
     const std::vector<std::pair<const TypeInfo*, int>>& partial() const { return partial_; }
     const InspectorHeader& header(const World& world);
-    // The row, read now if it is out of date.
+    // The row, read now if it is out of date. Where the selected entities differ is worked out once per change, up to
+    // kInspectorMixSlice entities a build: until the first answer the row counts as differing.
     const InspectorRow& read(const World& world, const InspectorBlock& block, InspectorRow& row);
+    bool fresh(const InspectorRow& row) const {
+        return row.readAt == epoch_ && (entities_.size() < 2 || row.mixAt == mixEpoch_);
+    }
+    void begin_build() {
+        slice_ = kInspectorMixSlice;
+        pending_ = false;
+    }
+    bool pending() const { return pending_; }  // a row asked for is still being compared
+    // While a gesture of the panel writes, what it changes does not make the comparisons start again: they do once, when
+    // it lets go.
+    void hold_mixes(bool hold);
+    // The gesture wrote `parts` (0: all) of a field to every selected entity: they no longer differ there.
+    void written(std::string_view component, std::string_view field, std::uint32_t parts);
 
     std::uint64_t epoch() const { return epoch_; }
     std::uint64_t rebuilds() const { return rebuilds_; }
@@ -264,6 +289,13 @@ public:
 
 private:
     void rebuild(const World& world);
+    void compare(const World& world, const TypeInfo& type, InspectorRow& row);
+    void changed() {
+        if (held_)
+            changedWhileHeld_ = true;
+        else
+            ++mixEpoch_;
+    }
     void mark(InspectorBlock& block) const;
 
     std::vector<std::string> ids_, asked_;
@@ -277,6 +309,9 @@ private:
     std::uint64_t generation_ = 0, revision_ = 0, list_ = 0, seen_ = 0;
     std::uint64_t epoch_ = 1, rebuilds_ = 0, reads_ = 0;
     double tickedAt_ = 0.0;
+    std::uint64_t mixEpoch_ = 1;
+    std::size_t slice_ = kInspectorMixSlice;
+    bool held_ = false, changedWhileHeld_ = false, pending_ = false;
 };
 
 }  // namespace fa::editor

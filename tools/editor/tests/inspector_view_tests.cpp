@@ -108,16 +108,21 @@ struct View {
         }
         return e;
     }
+    int height = 2400;
     void build() {
         host.names.clear();
         model.sync(world, ids, world.scene_generation());
-        ui.begin({width, 2400, 1.0f}, theme);
+        ui.begin({width, height, 1.0f}, theme);
         declare_inspector(ui, model, world, drawers, host, view, {});
         ui.end();
     }
     void settle() {
         build();
-        for (int i = 0; i < 100 && ui.next_frame(now += 1.0, {width, 2400, 1.0f}).build; ++i) build();
+        for (int i = 0; i < 100; ++i) {
+            if (inspector_rows_moved(ui, view)) ui.invalidate();
+            if (!ui.next_frame(now += 1.0, {width, height, 1.0f}).build) break;
+            build();
+        }
     }
     // Events as the window's loop feeds them: the build that follows is the one that reads them.
     void type(const std::string& text) {
@@ -146,7 +151,7 @@ struct View {
     }
     bool still() {
         model.sync(world, ids, world.scene_generation());
-        return !ui.next_frame(now += 1.0, {width, 2400, 1.0f}).build;
+        return !ui.next_frame(now += 1.0, {width, height, 1.0f}).build;
     }
     bool has(const std::string& name) const { return host.names.count(name) == 1; }
     void press(const std::string& name) {
@@ -456,4 +461,43 @@ TEST_CASE("inspector view: a long array is read by the rows on screen, whatever 
     CHECK(read[0] == read[1]);
     CHECK(read[1] == read[2]);
     CHECK(read[2] <= 128);
+}
+
+TEST_CASE("inspector view: only the rows in sight are read, and what comes into sight is") {
+    View p;
+    p.make("e", {"Shape2D", "Sprite", "Light", "Text", "AudioSource", "Collider2D", "Tilemap", "MeshRenderer"});
+    p.select("e");
+    const auto read_again = [&] {
+        const std::uint64_t before = p.model.reads();
+        p.model.stale();
+        p.build();
+        return p.model.reads() - before;
+    };
+    const std::uint64_t all = read_again();
+    p.height = 300;
+    p.settle();
+    (void)read_again();
+    const std::uint64_t some = read_again();
+    CHECK(all > 40);
+    CHECK(some < all / 2);
+    // Folding everything above the last component brings it up: it is read in the build that shows it.
+    InspectorBlock& last = p.model.blocks().back();
+    REQUIRE(!last.rows.empty());
+    CHECK_FALSE(p.model.fresh(last.rows.back()));
+    for (const InspectorBlock& block : p.model.blocks())
+        if (&block != &last) p.view.closed.insert(block.type->name);
+    p.build();
+    p.settle();
+    CHECK(p.model.fresh(last.rows.back()));
+    // A window that grows: what it uncovers is read without anything else happening.
+    p.view.closed.clear();
+    p.build();
+    p.settle();
+    p.model.stale();
+    p.build();
+    CHECK_FALSE(p.model.fresh(p.model.blocks().back().rows.back()));
+    p.height = 9000;
+    p.build();
+    p.settle();
+    CHECK(p.model.fresh(p.model.blocks().back().rows.back()));
 }

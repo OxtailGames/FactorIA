@@ -1632,7 +1632,8 @@ public:
     std::string hierarchy_search_text() const;          // what is typed in its search
     // The toolkit's Inspector (inspector_panel.cpp): its body in the dock, what it asks over the whole window, and the
     // autotest's and the agents' handles on it once the frame is built.
-    void sync_inspector();  // once a frame, before the panels declare
+    void sync_inspector();
+    void check_inspector_layout();  // asks for a build when the last layout brought rows into sight  // once a frame, before the panels declare
     void declare_inspector_panel();
     void declare_inspector_dialogs();
     void track_inspector();

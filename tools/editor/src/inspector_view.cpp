@@ -34,6 +34,13 @@ toolui::Layout row_of(toolui::Space gap) {
     return l;
 }
 
+std::string rows_layout(const toolui::Ui& ui, const InspectorViewState& view) {
+    std::string out = std::format("{} {} {} {}\n{}", ui.scroll_offset(view.bodyId).y, ui.last_rect(view.bodyId).h,
+                                  view.asJson.size(), view.closed.size(), view.filter);
+    for (const std::string& type : view.closed) out += "\n" + type;
+    return out;
+}
+
 struct Pass {
     toolui::Ui& ui;
     InspectorModel& model;
@@ -43,6 +50,7 @@ struct Pass {
     InspectorViewState& view;
     const InspectorViewContext& context;
     std::string needle;  // the search, folded
+    bool moved = true;   // rows may be elsewhere than where they were laid out last
 
     bool multi() const { return model.ids().size() > 1; }
     bool found(const std::string& text) const {
@@ -164,9 +172,17 @@ struct Pass {
         }
     }
 
+    // Whether the row is worth reading: on screen or a view's height from it, as last laid out; every row when what
+    // moves them about has changed since.
+    bool in_sight(const InspectorRow& row) const {
+        if (moved || row.readAt == 0 || model.fresh(row)) return true;
+        const Rect at = ui.last_rect(ui.child_id(row.field->name)), body = ui.last_rect(view.bodyId);
+        return at.h <= 0.0f || body.h <= 0.0f || (at.y < body.y + 2.0f * body.h && at.y + at.h > body.y - body.h);
+    }
+
     // What the row of a field shows: what the world has, but for the field the user is editing.
     void field(InspectorBlock& block, InspectorRow& row) {
-        model.read(world, block, row);
+        if (in_sight(row)) model.read(world, block, row);
         const FieldInfo& info = *row.field;
         const std::string& type = block.type->name;
         const Json& value = view.editPath == row.path ? view.editValue : row.value;
@@ -444,7 +460,12 @@ struct Pass {
         body.gap = toolui::Space::X12;
         body.shrink = 1.0f;
         body.minHeight = 0.0f;
+        view.bodyId = ui.child_id("body");
         ui.scroll("body", body);
+        std::string laidOut = rows_layout(ui, view);
+        moved = laidOut != view.laidOut;
+        view.laidOut = std::move(laidOut);
+        model.begin_build();
         if (view.target != model.target()) {
             view.target = model.target();
             ++view.targets;
@@ -468,14 +489,19 @@ struct Pass {
         }
         ui.close();
         ui.close();
+        if (model.pending()) ui.invalidate();  // the next build goes on comparing
     }
 };
 
 }  // namespace
 
+bool inspector_rows_moved(const toolui::Ui& ui, const InspectorViewState& view) {
+    return !view.bodyId.empty() && rows_layout(ui, view) != view.laidOut;
+}
+
 void declare_inspector(toolui::Ui& ui, InspectorModel& model, const World& world, const InspectorDrawers& drawers,
                        InspectorViewHost& host, InspectorViewState& view, const InspectorViewContext& context) {
-    Pass{ui, model, world, drawers, host, view, context, {}}.run();
+    Pass{ui, model, world, drawers, host, view, context, {}, true}.run();
 }
 
 }  // namespace fa::editor

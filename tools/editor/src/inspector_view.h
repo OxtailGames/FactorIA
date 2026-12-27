@@ -50,12 +50,19 @@ struct InspectorViewState {
     std::vector<toolui::SearchEntry> addable;  // for the search of components, of `addableAt`
     std::uint64_t addableAt = 0;
     std::uint64_t searchReset = 0;
+    // What moves rows about (the scroll, the height, the search, what is folded), as of the last build, and the scroll
+    // area of the rows.
+    std::string laidOut, bodyId;
 };
 
 struct InspectorViewContext {
     bool playing = false;   // the game runs
     bool instance = false;  // the primary is part of a prefab instance
 };
+
+// True when the last layout moved rows about after the build had chosen which to read (the window grew, say): the
+// caller asks for another build. Between builds.
+bool inspector_rows_moved(const toolui::Ui& ui, const InspectorViewState& view);
 
 // `model` is synced to the selection and ticked by the caller.
 void declare_inspector(toolui::Ui& ui, InspectorModel& model, const World& world, const InspectorDrawers& drawers,

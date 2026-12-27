@@ -148,7 +148,7 @@ bool InspectorModel::sync(const World& world, std::span<const std::string> ids, 
     const bool sameEntities = sameAsked && found == entities_;
     if (sameEntities && newest <= seen_) return false;  // somebody else was edited
     seen_ = newest;
-    ++epoch_;
+    stale();
 
     std::vector<std::vector<const TypeInfo*>> types;
     types.reserve(found.size());
@@ -168,7 +168,7 @@ bool InspectorModel::sync(const World& world, std::span<const std::string> ids, 
 void InspectorModel::tick(double now, bool live) {
     if (!live || (now - tickedAt_ < 0.1 && now >= tickedAt_)) return;
     tickedAt_ = now;
-    ++epoch_;
+    stale();
 }
 
 void InspectorModel::rebuild(const World& world) {
@@ -226,36 +226,84 @@ void InspectorModel::rebuild(const World& world) {
 }
 
 const InspectorRow& InspectorModel::read(const World& world, const InspectorBlock& block, InspectorRow& row) {
-    if (row.readAt == epoch_ || entities_.empty()) return row;
-    row.readAt = epoch_;
+    if (entities_.empty()) return row;
     const TypeInfo& type = *block.type;
+    if (row.readAt != epoch_) {
+        row.readAt = epoch_;
+        if (!world.get(entities_.front(), type)) return row;  // gone since the last sync()
+        ++reads_;
+        row.value = inspector_field_value(world, entities_.front(), type, *row.field);
+    }
+    if (entities_.size() > 1 && row.mixAt != mixEpoch_) compare(world, type, row);
+    return row;
+}
+
+void InspectorModel::compare(const World& world, const TypeInfo& type, InspectorRow& row) {
     const FieldInfo& f = *row.field;
     const void* primary = world.get(entities_.front(), type);
-    if (!primary) return row;  // gone since the last sync()
-    ++reads_;
-    row.value = inspector_field_value(world, entities_.front(), type, f);
-    row.mix = {};
-    if (entities_.size() < 2) return row;
-    if (const int parts = float_parts(f.kind); parts > 1) row.mix.parts.assign(std::size_t(parts), false);
-    for (std::size_t i = 1; i < entities_.size(); ++i) {
-        const void* other = world.get(entities_[i], type);
-        ++reads_;
-        if (other && add_to_mix(f, primary, other, row.mix)) break;
+    if (!primary) return;
+    if (row.comparing == 0) {
+        row.comparing = mixEpoch_;
+        row.compared = 1;
+        row.found = {};
+        if (const int parts = float_parts(f.kind); parts > 1) row.found.parts.assign(std::size_t(parts), false);
+        if (row.mixAt == 0) {  // not known yet: never shown as one value
+            row.mix.mixed = true;
+            row.mix.parts.assign(row.found.parts.size(), true);
+        }
     }
-    return row;
+    while (row.compared < entities_.size() && slice_ > 0) {
+        const void* other = world.get(entities_[row.compared], type);
+        ++row.compared;
+        --slice_;
+        ++reads_;
+        if (other && add_to_mix(f, primary, other, row.found)) row.compared = entities_.size();
+    }
+    if (row.compared < entities_.size()) {
+        pending_ = true;
+        return;
+    }
+    row.mix = row.found;
+    row.mixAt = row.comparing;
+    row.comparing = 0;
+    if (row.mixAt != mixEpoch_) pending_ = true;  // edited while it was being compared: once more
+}
+
+void InspectorModel::hold_mixes(bool hold) {
+    held_ = hold;
+    if (!hold && changedWhileHeld_) ++mixEpoch_;
+    if (!hold) changedWhileHeld_ = false;
+}
+
+void InspectorModel::written(std::string_view component, std::string_view field, std::uint32_t parts) {
+    for (InspectorBlock& block : blocks_) {
+        if (block.type->name != component) continue;
+        for (InspectorRow& row : block.rows) {
+            if (row.field->name != field) continue;
+            for (std::size_t i = 0; i < row.mix.parts.size(); ++i)
+                if (parts == 0 || (parts & (1u << i)) != 0) row.mix.parts[i] = false;
+            row.mix.mixed = std::find(row.mix.parts.begin(), row.mix.parts.end(), true) != row.mix.parts.end();
+            row.comparing = 0;
+            row.mixAt = mixEpoch_;
+        }
+    }
 }
 
 const InspectorHeader& InspectorModel::header(const World& world) {
     InspectorHeader& h = header_;
-    if (h.readAt == epoch_ || entities_.empty() || !world.alive(entities_.front())) return h;
-    h.readAt = epoch_;
+    if (entities_.empty() || !world.alive(entities_.front())) return h;
     const EntityInfo& info = world.info(entities_.front());
-    h.id = info.id;
-    h.name = info.name;
-    h.tags = info.tags;
-    h.active = info.active;
-    const Entity parent = world.parent(entities_.front());
-    h.parent = parent.is_null() ? std::string() : std::string(world.id_of(parent));
+    if (h.readAt != epoch_) {
+        h.readAt = epoch_;
+        h.id = info.id;
+        h.name = info.name;
+        h.tags = info.tags;
+        h.active = info.active;
+        const Entity parent = world.parent(entities_.front());
+        h.parent = parent.is_null() ? std::string() : std::string(world.id_of(parent));
+    }
+    if (h.mixAt == mixEpoch_) return h;
+    h.mixAt = mixEpoch_;
     h.mixedName = h.mixedActive = h.mixedTags = false;
     for (std::size_t i = 1; i < entities_.size(); ++i) {
         if (!world.alive(entities_[i])) continue;
