@@ -38,4 +38,22 @@ struct TextureStreamingStats {
     int failed = 0;           // textures whose file could not be read: they keep the levels they have
 };
 
+// Virtual texturing (docs/assets/ASSETS_VIRTUAL_TEXTURES.md), as `render.stats` reports it.
+struct VirtualTextureStats {
+    bool paging = false;    // pages are streamed; false: every virtual texture is a whole copy of at most 4096 pixels
+    int textures = 0;       // loaded virtual textures
+    int building = 0;       // page files being made
+    int residentPages = 0;  // in the atlases
+    int wantedPages = 0;    // what the last frame's feedback asked for
+    int missingPages = 0;   // of them, not resident and not on their way (the set does not fit, or just asked)
+    int loadingPages = 0;
+    int capacityPages = 0;
+    std::uint64_t uploads = 0;    // pages put in the atlases since the start
+    std::uint64_t evictions = 0;  // pages that made room since the start
+    std::uint64_t atlasBytes = 0;
+    std::uint64_t coarseBytes = 0;    // the small whole copies (shadows, clipped shadows and rays read them)
+    int failed = 0;                   // pages that could not be read
+    std::uint64_t feedbackReads = 0;  // feedback images read back since the start
+};
+
 }  // namespace fa::render

@@ -1614,6 +1614,12 @@
           "minimum": 1,
           "default": 536870912,
           "description": "The bytes of a source file an importer reads (assets.import)."
+        },
+        "maxVirtualTexturePixels": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 268435456,
+          "description": "Width x height of a picture, or of one tile of a set, that is cut into pages as a virtual texture (docs/assets/ASSETS_VIRTUAL_TEXTURES.md). Such a picture is never one GPU texture, so this is larger than maxImagePixels: 16384 x 16384 passes. Cutting it takes about 8 bytes of memory per pixel (2 GB at the default); raising this raises what the page builder may unpack with it."
         }
       }
     },

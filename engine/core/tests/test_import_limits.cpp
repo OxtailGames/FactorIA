@@ -18,7 +18,7 @@ bool has(const std::string& text, const std::string& part) { return text.find(pa
 
 TEST_CASE("import limits: the table lists every limit once and the defaults keep what the decoders always read") {
     const auto table = import_limit_table();
-    REQUIRE(table.size() == 7);
+    REQUIRE(table.size() == 8);  // maxVirtualTexturePixels: pictures cut into pages have their own
     for (std::size_t i = 0; i < table.size(); ++i) {
         CHECK(std::size_t(table[i].id) == i);
         CHECK(std::string(table[i].measures).size() > 10);

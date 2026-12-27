@@ -19,6 +19,9 @@ side and `maxImagePixels` in all; a project with PSD files over that raises `max
 - `maxImagePixels` (134217728): width x height of one picture or layer; an RGBA8 copy takes 4 bytes of each (512 MB at the default). An
   Aseprite file's frames become one sprite sheet, so their pixels together count as one picture. A project with pictures over
   this raises BOTH `maxImagePixels` and `maxDecompressedBytes` (below): the bytes a picture unpacks to are checked against the second.
+- `maxVirtualTexturePixels` (268435456): width x height of a picture that is cut into pages as a
+  [virtual texture](ASSETS_VIRTUAL_TEXTURES.md), or of one tile of a set. It stands in for `maxImagePixels` for those
+  (the larger of the two applies) and raises what they may unpack to with it.
 - `maxLayers` (4096): the layers of a PSD or Aseprite file and the frames of an Aseprite file.
 - `maxNodes` (200000): each of the counts of a glTF or GLB file (nodes, meshes, materials, images, skins, animations, textures,
   samplers, scenes, cameras, accessors, buffers and bufferViews), the objects of an OBJ file, and the

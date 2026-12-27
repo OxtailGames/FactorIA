@@ -532,6 +532,7 @@ void Renderer::Impl::probes_plan(World& world) {
         probe_face_frame(fr, world, *rp, world.drawn_matrix(en.entity, true).translation(), wk.face, en.resolution);
         JobPlan plan;
         plan.name = "probe:" + std::to_string(index);
+        plan.coarseTextures = true;
         plan_view_job(world, fr, *vit->second, key, plan);
         ProbeSystem::Job job;
         job.id = wk.id;
@@ -696,6 +697,7 @@ bool Renderer::Impl::probe_sync_capture(World& world, Entity probe, Renderer::Pr
         begin_frame_graph(false);
         JobPlan plan;
         plan.name = "probe-capture";
+        plan.coarseTextures = true;
         plan_view_job(world, fr, *viewTargets[kProbeSyncKey], kProbeSyncKey, plan);
         run_frame_graph();
         graphFromCapture = true;

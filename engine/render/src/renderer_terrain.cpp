@@ -75,16 +75,6 @@ std::vector<TerrainLayerInfo> terrain_layers(const Terrain3D& t) {
     return out;
 }
 
-namespace {
-
-void free_texture(gpu::Device& device, TextureAsset& t) {
-    if (t.view.id) device.destroy_view(t.view);
-    if (t.image.id) device.destroy_image(t.image);
-    t.view = {};
-    t.image = {};
-    t.bytes = 0;
-}
-
 // The image `d` makes, or none (the half-made one destroyed) when the GPU rejects it.
 gpu::Image make_valid_image(gpu::Device& device, const gpu::ImageDesc& d) {
     gpu::Image image = device.make_image(d);
@@ -112,6 +102,16 @@ gpu::View make_texture_view(gpu::Device& device, gpu::Image image, const char* l
     vd.texture.image = image;
     vd.label = label;
     return device.make_view(vd);
+}
+
+namespace {
+
+void free_texture(gpu::Device& device, TextureAsset& t) {
+    if (t.view.id) device.destroy_view(t.view);
+    if (t.image.id) device.destroy_image(t.image);
+    t.view = {};
+    t.image = {};
+    t.bytes = 0;
 }
 
 // Wraps `d` (an array image) in a TextureAsset; false (nothing kept) when the GPU rejects it.

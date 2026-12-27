@@ -71,6 +71,10 @@ std::vector<std::uint8_t> encode_png_gray8(int width, int height, const std::uin
 // light (a texture the GPU decodes as sRGB in a linear scene: small sprites keep their brightness in the mips); alpha always
 // averages as it is. false (default): the plain average of the bytes.
 std::vector<Image> mip_chain(Image base, bool srgb = false);
+// One row of the next level of mip_chain, from two rows of a level `width` pixels wide (`second` is `first` again on a level
+// one row high): `halfWidth` RGBA8 pixels into `out`.
+void downsample_rows(const std::uint8_t* first, const std::uint8_t* second, int width, int halfWidth, bool srgb,
+                     std::uint8_t* out);
 
 // GPU-compressed twin of a texture: an export replaces assets/hero.png by assets/hero.png.ktx2 (KTX2, Basis Universal),
 // and the engine loads the twin when it exists, so nothing that names the texture changes.

@@ -11,6 +11,7 @@
 
 #include "fa/core/background_io.h"
 #include "fa/core/ktx2_file.h"
+#include "fa/core/virtual_texture_file.h"
 #include "render_internal.h"
 #include "texture_streaming.h"
 
@@ -18,8 +19,12 @@ namespace fa::render {
 
 struct StreamedTexture : StreamEntry {
     TextureAsset* asset = nullptr;
-    std::string file;                                   // the KTX2 the levels come from
-    Ktx2Info info;                                      // its level index
+    std::string file;  // the KTX2 the levels come from
+    Ktx2Info info;     // its level index
+    // Or a page file (a virtual texture where the device cannot page): the streamed picture is its level `base`.
+    std::shared_ptr<const VtInfo> pages;
+    int base = 0;
+    bool srgb = false;                                  // how the mips under the pages are averaged
     gpu::PixelFormat format = gpu::PixelFormat::Rgba8;  // what the levels are transcoded to (Basis files)
     IoQueue::Ticket ticket = 0;                         // the read in flight (pending >= 0)
 };
@@ -41,6 +46,15 @@ public:
     bool load(TextureAsset& t, const std::string& path);
     // `t` was uploaded with every level: it streams from here on, when its file allows it.
     void adopt_whole(TextureAsset& t, const std::string& path);
+    // Whether the "streaming" setting of `path` lets it stream.
+    bool may_stream(const std::string& path) {
+        int priority = 0;
+        return import_settings(path, priority);
+    }
+    // `t` holds the smallest levels of level `base` of the page file `file` (a virtual texture where the device cannot
+    // page): the finer ones are read from its pages as they are asked for.
+    bool adopt_pages(TextureAsset& t, const std::string& path, const std::string& file,
+                     std::shared_ptr<const VtInfo> info, int base, bool srgb);
     void forget(TextureAsset& t);  // its image goes
     // `uvPerPixel`: how much of the texture's uv one pixel of the screen covers where it is drawn finest (<= 0: unknown,
     // so every level).
@@ -64,6 +78,8 @@ private:
     static Result<TranscodedTexture> read_levels(const Ktx2Reader& read, const Ktx2Info& info, int first,
                                                  gpu::PixelFormat format, const ImportLimits& limits,
                                                  const std::string& name);
+    static Result<TranscodedTexture> read_pages(const Ktx2Reader& read, const VtInfo& info, int base, int first,
+                                                bool srgb, const ImportLimits& limits, const std::string& name);
     // Streams `t` from `file`, whose note must be `note` (empty: any). `whole`: `t` already holds every level, else its
     // image is replaced by the tail. False, with `t` untouched, when the file is not one to stream from.
     // The file `path` streams from ("" none yet) and the note it must carry.

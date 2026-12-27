@@ -55,6 +55,7 @@
 #include "shaders/upscale_spatial.glsl.h"
 #include "shaders/volumetric.glsl.h"
 #include "shaders/vsm.glsl.h"
+#include "shaders/vt_feedback.glsl.h"
 #include "shaders/water2d.glsl.h"
 #include "shaders/water3d.glsl.h"
 #include "shaders/xmit.glsl.h"
@@ -143,6 +144,7 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &volumetric_glsl300es_pack_texts,
     &volumetric_glsl430_pack_texts,
     &vsm_glsl430_pack_texts,
+    &vt_feedback_glsl430_pack_texts,
     &water2d_glsl300es_pack_texts,
     &water2d_glsl430_pack_texts,
     &water3d_glsl300es_pack_texts,
@@ -313,6 +315,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &vsm_clear_shader_desc,
     &vsm_copy_shader_desc,
     &vsm_mark_shader_desc,
+    &vt_feedback_copy_shader_desc,
     &water2d_copy_shader_desc,
     &water2d_fx_shader_desc,
     &water3d_prepass_shader_desc,

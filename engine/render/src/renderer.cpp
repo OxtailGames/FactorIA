@@ -1,5 +1,6 @@
 #include "material_cost.h"
 #include "renderer_comfort.h"
+#include "assets_virtual.h"
 #include "renderer_impl.h"
 #include "renderer_test_access.h"
 #include "fa/render/compute.h"
@@ -824,6 +825,7 @@ void Renderer::shutdown() {
         im.probes_release();
         im.hiz_release();
         im.vsm_release();
+        im.vtFeedback.release(im.gpu);
         im.release_canvases();
         if (feature_on(player_features(), Feature::RayTracing)) {
             im.rtEffects.release(
@@ -1067,7 +1069,8 @@ void Renderer::begin_frame() {
     // before sokol's frame begins: the copy of the last depth pyramid is queued after the frame that made it (Terrain: the
     // occlusion and the depth pyramid are part of the big-world feature, the slim player has none)
     if (feature_on(player_features(), Feature::Terrain)) impl_->hiz_submit();
-    impl_->vsm_submit();  // the same for the marks of the shadow pages
+    impl_->vsm_submit();      // the same for the marks of the shadow pages
+    impl_->vt_submit(false);  // and for the pages of the virtual textures
     if (feature_on(player_features(), Feature::RayTracing))
         impl_->rt_begin_frame();  // the same: ray tracing on or off, the compaction answers of the frames before
     impl_->gpu.begin_frame();
@@ -1687,6 +1690,9 @@ render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->g
 render::PvCounters RendererTestAccess::probe_volume_counters(const Renderer& r) {
     return r.impl_ ? r.impl_->probes.pv.counters() : render::PvCounters{};
 }
+render::AssetVirtual* RendererTestAccess::virtual_textures(Renderer& r) {
+    return r.impl_ && r.impl_->assets ? &r.impl_->assets->virtual_textures() : nullptr;
+}
 bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
     if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
     const CameraInfo& c = r.impl_->stereoFrame->eyes[std::size_t(eye)];
@@ -1782,6 +1788,7 @@ constexpr DebugViewInfo kDebugViews[] = {
     {DebugView::Cost, "cost", "Shading cost"},
     {DebugView::UvDensity, "uvDensity", "Texel density"},
     {DebugView::ProbeVolumes, "probeVolumes", "Probe volumes"},
+    {DebugView::VirtualPages, "virtualPages", "Virtual texture pages"},
 };
 }  // namespace
 
@@ -2294,6 +2301,19 @@ void Renderer::set_texture_streaming(const render::TextureStreamingSettings& set
 
 render::TextureStreamingStats Renderer::texture_streaming_stats() const {
     return impl_ && impl_->assets ? impl_->assets->streaming_stats() : render::TextureStreamingStats{};
+}
+
+bool Renderer::preload_virtual_area(std::string_view path, const std::array<float, 4>& uv, int level) {
+    return !impl_ || !impl_->assets || impl_->assets->virtual_textures().preload_area(std::string(path), uv, level);
+}
+
+render::VirtualTextureStats Renderer::virtual_texture_stats() const {
+    render::VirtualTextureStats out;
+    if (impl_ && impl_->assets) {
+        out = impl_->assets->virtual_stats();
+        out.feedbackReads = impl_->vtFeedback.reads();
+    }
+    return out;
 }
 
 int Renderer::complete_texture_streaming() { return impl_->assets ? impl_->assets->complete_streaming() : 0; }
@@ -3187,6 +3207,21 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
             const bool srgbMips =
                 !data && impl_ && impl_->gpu.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
             const bool ktx2 = feature_on(player_features(), Feature::KTX2);  // read here, not on the IO thread
+            // A virtual texture reads nothing ahead: its pages are read as the picture wants them.
+            if (impl_ && assets::packed_texture(path).atlas.empty() && impl_->assets->virtual_textures().claims(path)) {
+                w.read = [path]() -> Result<IoFile> { return IoFile{path, {}}; };
+                w.decode = [path, data](IoFile&) {
+                    auto p = std::make_shared<PreparedTexture>();
+                    p->key = path;
+                    p->data = data;
+                    p->virtualTexture = true;
+                    IoResult r;
+                    r.ok = true;
+                    r.value = std::move(p);
+                    return r;
+                };
+                break;
+            }
             w.read = [path, useKtx2 = ktx2]() -> Result<IoFile> {
                 // As Assets::load_texture: an export packed it into an atlas (read the atlas), or made a KTX2 twin.
                 const assets::PackedTexture packed = assets::packed_texture(path);

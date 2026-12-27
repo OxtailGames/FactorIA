@@ -63,6 +63,7 @@ reader:decompress(Codec::GDeflate)      gdeflate
 reader:zlib_decompress                  zlib
 reader:parse_signature_file             signature
 reader:decode_ktx2                      ktx2
+reader:read_vt_info                     vt
 reader:decode_hdr                       hdr
 reader:decode_exr                       exr
 reader:decode_gif                       gif

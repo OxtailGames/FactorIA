@@ -9,6 +9,7 @@
 #include "fa/core/image.h"
 #include "fa/core/json.h"
 #include "fa/core/ktx2_file.h"
+#include "fa/core/virtual_texture_file.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/scaffold.h"
 #include "test_helpers.h"
@@ -386,4 +387,64 @@ TEST_CASE("export textures: with texture streaming a texture ships with its mip 
     auto compressed = f.export_to("linux");
     CHECK_FALSE(has_warning(*compressed, "multiples of 4 pixels"));
     CHECK(stdfs::exists(f.game("linux") / "assets/big.png.ktx2"));
+}
+
+TEST_CASE("export textures: a virtual texture and a tile set ship as page files, the same bytes each time") {
+    TextureFixture f;
+    write_png(stdfs::path(f.proj) / "assets/big.png", gradient(300, 200, 3));
+    write_png(stdfs::path(f.proj) / "assets/plain.png", gradient(64, 64, 1));
+    write_png(stdfs::path(f.proj) / "assets/rock.1001.png", gradient(256, 256, 2));
+    write_png(stdfs::path(f.proj) / "assets/rock.1002.png", gradient(256, 256, 4));
+    // Numbered files are joined only by "virtual": "on" on the 1001 file; a tile that something else names still ships.
+    write_png(stdfs::path(f.proj) / "assets/walk.1001.png", gradient(64, 64, 5));
+    write_png(stdfs::path(f.proj) / "assets/walk.1002.png", gradient(64, 64, 6));
+    write_png(stdfs::path(f.proj) / "assets/moss.1001.png", gradient(256, 256, 7));
+    write_png(stdfs::path(f.proj) / "assets/moss.1002.png", gradient(256, 256, 8));
+    testing::write_all(stdfs::path(f.proj) / "scripts/hud.js", "const icon = \"assets/moss.1002.png\";");
+    f.manifest(R"({"format": "factoria.assets/1", "assets": {"assets/big.png": {"import": {"virtual": "on"}},
+        "assets/rock.1001.png": {"import": {"virtual": "on"}},
+        "assets/moss.1001.png": {"import": {"virtual": "on"}}}})");
+    auto r = f.export_to("linux");
+    const stdfs::path game = f.game("linux");
+    CHECK_FALSE(texture_warnings(*r));
+    CHECK(stdfs::exists(game / "assets/walk.1001.png"));
+    CHECK(stdfs::exists(game / "assets/walk.1002.png"));
+    CHECK_FALSE(stdfs::exists(game / "assets/walk.1001.png.fvt"));
+    CHECK(stdfs::exists(game / "assets/moss.1001.png.fvt"));
+    CHECK(stdfs::exists(game / "assets/moss.1002.png"));
+    CHECK_FALSE(stdfs::exists(game / "assets/big.png"));
+    CHECK_FALSE(stdfs::exists(game / "assets/rock.1001.png"));
+    CHECK_FALSE(stdfs::exists(game / "assets/rock.1002.png"));
+    CHECK(stdfs::exists(game / "assets/plain.png"));
+    REQUIRE(stdfs::exists(game / "assets/big.png.fvt"));
+    REQUIRE(stdfs::exists(game / "assets/rock.1001.png.fvt"));
+
+    const std::string bytes = testing::read_all(game / "assets/rock.1001.png.fvt");
+    const Ktx2Reader read = ktx2_memory_reader(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+    auto info = read_vt_info(read, bytes.size(), "rock");
+    REQUIRE(info.ok());
+    CHECK(info->width == 512);  // two tiles side by side
+    CHECK(info->height == 256);
+    CHECK(info->encoding == VtEncoding::Rgba8Zstd);
+
+    CHECK(f.export_to("linux").ok());
+    CHECK(testing::read_all(game / "assets/rock.1001.png.fvt") == bytes);
+}
+
+TEST_CASE("export textures: a picture over the limit of a whole texture ships as pages within theirs") {
+    TextureFixture f;
+    write_png(stdfs::path(f.proj) / "assets/big.png", gradient(300, 200, 3));
+    f.manifest(R"({"format": "factoria.assets/1", "assets": {"assets/big.png": {"import": {"virtual": "on"}}}})");
+    Json settings = Json::parse(testing::read_all(stdfs::path(f.proj) / "factoria.json"));
+    settings["importLimits"] = {{"maxImagePixels", 50000}};  // 300 x 200 is over it
+    testing::write_all(stdfs::path(f.proj) / "factoria.json", settings.dump());
+    auto r = f.export_to("linux");
+    CHECK_FALSE(texture_warnings(*r));
+    CHECK(stdfs::exists(f.game("linux") / "assets/big.png.fvt"));
+    settings["importLimits"]["maxVirtualTexturePixels"] = 50000;
+    testing::write_all(stdfs::path(f.proj) / "factoria.json", settings.dump());
+    auto over = f.export_to("linux");
+    CHECK(texture_warnings(*over));
+    CHECK(has_warning(*over, "maxVirtualTexturePixels"));
+    CHECK_FALSE(stdfs::exists(f.game("linux") / "assets/big.png.fvt"));
 }

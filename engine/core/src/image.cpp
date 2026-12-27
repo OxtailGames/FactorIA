@@ -209,9 +209,30 @@ const SrgbTables& srgb_tables() {
 
 }  // namespace
 
+void downsample_rows(const std::uint8_t* first, const std::uint8_t* second, int width, int halfWidth, bool srgb,
+                     std::uint8_t* out) {
+    const SrgbTables* tables = srgb ? &srgb_tables() : nullptr;
+    for (int x = 0; x < halfWidth; ++x) {
+        const int x0 = std::min(x * 2, width - 1), x1 = std::min(x * 2 + 1, width - 1);
+        for (int c = 0; c < 4; ++c) {
+            const std::uint8_t p00 = first[std::size_t(x0) * 4 + c], p01 = first[std::size_t(x1) * 4 + c],
+                               p10 = second[std::size_t(x0) * 4 + c], p11 = second[std::size_t(x1) * 4 + c];
+            std::uint8_t& to = out[std::size_t(x) * 4 + c];
+            if (tables && c < 3) {  // the colour of an sRGB texture averages in linear light (alpha is not encoded)
+                const float mean =
+                    (tables->toLinear[p00] + tables->toLinear[p01] + tables->toLinear[p10] + tables->toLinear[p11]) *
+                    0.25f;
+                to = tables->toByte[std::clamp(int(mean * float(SrgbTables::kLinearSteps) + 0.5f), 0,
+                                               SrgbTables::kLinearSteps)];
+            } else {
+                to = std::uint8_t((p00 + p01 + p10 + p11 + 2) / 4);
+            }
+        }
+    }
+}
+
 std::vector<Image> mip_chain(Image base, bool srgb) {
     constexpr int kMaxMipLevels = 16;
-    const SrgbTables* tables = srgb ? &srgb_tables() : nullptr;
     std::vector<Image> chain;
     const bool whole =
         base.width > 0 && base.height > 0 && base.rgba.size() >= std::size_t(base.width) * std::size_t(base.height) * 4;
@@ -224,28 +245,9 @@ std::vector<Image> mip_chain(Image base, bool srgb) {
         next.height = std::max(1, h / 2);
         next.rgba.resize(std::size_t(next.width) * next.height * 4);
         for (int y = 0; y < next.height; ++y) {
-            for (int x = 0; x < next.width; ++x) {
-                const int x0 = std::min(x * 2, w - 1), x1 = std::min(x * 2 + 1, w - 1);
-                const int y0 = std::min(y * 2, h - 1), y1 = std::min(y * 2 + 1, h - 1);
-                for (int c = 0; c < 4; ++c) {
-                    const std::size_t i00 = (std::size_t(y0) * w + x0) * 4 + c,
-                                      i01 = (std::size_t(y0) * w + x1) * 4 + c,
-                                      i10 = (std::size_t(y1) * w + x0) * 4 + c,
-                                      i11 = (std::size_t(y1) * w + x1) * 4 + c;
-                    std::uint8_t& out = next.rgba[(std::size_t(y) * next.width + x) * 4 + c];
-                    if (tables &&
-                        c < 3) {  // the colour of an sRGB texture averages in linear light (alpha is not encoded)
-                        const float mean = (tables->toLinear[prev.rgba[i00]] + tables->toLinear[prev.rgba[i01]] +
-                                            tables->toLinear[prev.rgba[i10]] + tables->toLinear[prev.rgba[i11]]) *
-                                           0.25f;
-                        out = tables->toByte[std::clamp(int(mean * float(SrgbTables::kLinearSteps) + 0.5f), 0,
-                                                        SrgbTables::kLinearSteps)];
-                    } else {
-                        const int sum = prev.rgba[i00] + prev.rgba[i01] + prev.rgba[i10] + prev.rgba[i11];
-                        out = std::uint8_t((sum + 2) / 4);
-                    }
-                }
-            }
+            const int y0 = std::min(y * 2, h - 1), y1 = std::min(y * 2 + 1, h - 1);
+            downsample_rows(prev.rgba.data() + std::size_t(y0) * w * 4, prev.rgba.data() + std::size_t(y1) * w * 4, w,
+                            next.width, srgb, next.rgba.data() + std::size_t(y) * next.width * 4);
         }
         chain.push_back(std::move(next));
     }

@@ -404,6 +404,7 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
     auto cleanup = [&]() {
         restore();
         viewTargets.erase(kKey);
+        vtExact = false;
         if (withCustom) customPost.release_history_of(historyCamera);
         portalGather.valid = false;
     };
@@ -411,6 +412,8 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
         false;  // texture streaming: the first picture says which textures, then it is drawn with them whole
     int pageRounds =
         0;  // virtual shadow maps: drawn again until the pages its pixels ask for are there (at most 4 times)
+    int textureRounds = 0;  // virtual textures: the same for their pages (at most 3 times)
+    vtExact = true;         // their feedback at full size: the picture has every page it shows
     for (int frame = 0; frame < frames; ++frame) {
         ++vsmFrame;
         ramps.begin_frame();
@@ -471,6 +474,7 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
         // Read-back waits for the GPU, and on Metal the work is only submitted by sg_commit (see capture()).
         gpu.commit_frame();
         gpu.note_commit();
+        vt_submit(true);  // before anything loads: the pages this picture asked for
         if (!completed) {
             completed = true;
             // Streamed assets and the probe volumes: a picture asked for by command has all of what it shows.
@@ -483,6 +487,12 @@ bool Renderer::Impl::capture_view(World& world, CameraInfo ci, int w, int h, flo
         if (frame + 1 == frames && vsm && vsm->frame == vsmFrame && pageRounds < 4 &&
             render::vsm_complete(*vsm, gpu) > 0) {
             ++pageRounds;
+            if (withCustom) customPost.reset_history(historyCamera);
+            frame = -1;
+        }
+        if (frame + 1 == frames && textureRounds < 3 && assets->virtual_textures().any() &&
+            assets->virtual_textures().complete() > 0) {
+            ++textureRounds;
             if (withCustom) customPost.reset_history(historyCamera);
             frame = -1;
         }

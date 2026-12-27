@@ -134,6 +134,12 @@
           "maximum": 100,
           "default": 0,
           "description": "Over the streaming budget, textures of a lower priority lose their finest mip levels first. 0 by default: the player's character 10, distant scenery -10."
+        },
+        "virtual": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "Virtual texturing of a mesh's texture (docs/assets/ASSETS_VIRTUAL_TEXTURES.md): the picture is cut in pages of 128 texels and only those the view shows are in memory. auto: a picture with a side over 8192 texels and the other at least 2048 that only meshes use. on: any picture over 128 texels a side. off: never. Files named name.1001.png, name.1002.png ... (the column) and name.1011.png ... (the next row up) are one texture, asked for by the 1001 one, when that one's own setting is on."
         }
       }
     },

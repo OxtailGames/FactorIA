@@ -240,6 +240,7 @@ void Renderer::Impl::gi_plan(World& world, bool atlasRemade) {
                 JobPlan plan;
                 plan.name = "gi:" + std::to_string(index);
                 plan.gi = &fp;
+                plan.coarseTextures = true;
                 plan_view_job(world, fr, *viewTargets.find(key)->second, key, plan);
                 GiSystem::Job job;
                 job.grid = id;

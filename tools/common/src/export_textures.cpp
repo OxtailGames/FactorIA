@@ -29,6 +29,8 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
 #include "fa/core/ktx2_file.h"
+#include "fa/core/virtual_texture_file.h"
+#include "fa/core/virtual_texture_plan.h"
 
 namespace fa::export_detail {
 
@@ -97,6 +99,25 @@ Result<std::string> encode_ktx2(const Image& img, bool uastc) {
         uastc ? basist::basis_tex_format::cUASTC_LDR_4x4 : basist::basis_tex_format::cETC1S, mips, flags, 0.0f, &size);
     if (!out) return err("the Basis Universal encoder failed");
     std::string bytes(static_cast<const char*>(out), size);
+    basisu::basis_free_data(out);
+    return bytes;
+}
+
+// One page of a virtual texture as a small KTX2 file of its own, which the engine transcodes to the GPU's block format.
+Result<std::vector<std::uint8_t>> encode_page_ktx2(const std::vector<std::uint8_t>& rgba, bool uastc) {
+    static std::once_flag once;
+    std::call_once(once, [] { basisu::basisu_encoder_init(); });
+    basisu::vector<basisu::image> mips;
+    mips.push_back(basisu::image(rgba.data(), kVtPageTexels, kVtPageTexels, 4));
+    // (not cFlagThreaded: pages are encoded from several job threads)
+    const std::uint32_t flags = basisu::cFlagKTX2 | basisu::cFlagSRGB |
+                                (uastc ? std::uint32_t(basisu::cPackUASTCLevelDefault) : std::uint32_t(kEtc1sQuality));
+    std::size_t size = 0;
+    void* out = basisu::basis_compress(
+        uastc ? basist::basis_tex_format::cUASTC_LDR_4x4 : basist::basis_tex_format::cETC1S, mips, flags, 0.0f, &size);
+    if (!out) return Error{"the Basis Universal encoder failed", ""};
+    const auto* first = static_cast<const std::uint8_t*>(out);
+    std::vector<std::uint8_t> bytes(first, first + size);
     basisu::basis_free_data(out);
     return bytes;
 }
@@ -201,6 +222,109 @@ struct Shipper {
 
     bool streaming = false;  // textureStreaming.enabled of the project
     bool linear = false;     // any_linear_scene, when textures stream
+
+    std::optional<VtUseIndex> uses;  // who names a picture, among the files that ship
+
+    VtUses uses_of(const std::string& path) {
+        if (!uses) {
+            uses.emplace();
+            uses->refresh(ea.files, [&](const std::string& rel) -> std::optional<std::string> {
+                return read_file(ea.project.dir / fs::path_from_utf8(rel));
+            });
+        }
+        return uses->uses_of(path);
+    }
+
+    // A virtual texture (vt_plan): its page file ships in the place of the picture, and of the tiles of its set that
+    // nothing else names. True when `path` is one; `used` gets the files it replaced.
+    bool ship_pages(const std::string& path, const ImportLimits& limits, std::set<std::string>& used) {
+        if (!vt_source(path)) return false;
+        const auto file = [&](const std::string& rel) { return ea.project.dir / fs::path_from_utf8(rel); };
+        VtQuestion question;
+        question.path = path;
+        question.mode = setting(assets::import_settings(ea.manifest, path), "virtual");
+        if (question.mode.empty()) question.mode = "auto";
+        if (const auto assets = ea.manifest.find("assets"); assets != ea.manifest.end() && assets->is_object())
+            if (const auto entry = assets->find(path); entry != assets->end() && entry->is_object())
+                if (const auto i = entry->find("import"); i != entry->end() && i->is_object())
+                    question.own = setting(*i, "virtual");
+        if (!vt_mode_known(question.mode))
+            ea.report.warnings.push_back("Texture " + path + ": virtual \"" + question.mode +
+                                         "\" is not one of auto, on, off; \"auto\" is used");
+        question.exists = [&](const std::string& rel) {
+            std::error_code ec;
+            return stdfs::exists(os_path(file(rel)), ec);
+        };
+        question.size = [&](const std::string& rel) -> std::optional<std::pair<int, int>> {
+            const auto data = read_file(file(rel));
+            if (!data) return std::nullopt;
+            const auto size = image_size(reinterpret_cast<const std::uint8_t*>(data->data()), data->size());
+            if (!size.ok()) return std::nullopt;
+            return std::pair{size->width, size->height};
+        };
+        question.uses = [&](const std::string& rel) { return uses_of(rel); };
+        const VtPlan plan = vt_plan(question);
+        if (!plan.pages) return false;
+        if (const auto fits = vt_check_size(limits, plan.tileWidth, plan.tileHeight, path); !fits.ok()) {
+            ea.report.warnings.push_back("Texture " + path + " is not cut into pages: " + fits.error().message + " " +
+                                         fits.error().hint);
+            return false;
+        }
+        const auto& tiles = plan.tiles;
+        const bool srgb = linear && !uses_of(path).data;  // a data map is averaged as it is, as a dev run does
+        const std::string mode = mode_of(path);
+        Sha256 key;
+        key.update(std::string(mode) + (srgb ? ":srgb:vt1:" : ":linear:vt1:") + std::to_string(tiles.size()) + "x" +
+                   std::to_string(tiles.front().size()) + ";");
+        for (const auto& row : tiles)
+            for (const std::string& rel : row) {
+                const auto data = rel.empty() ? std::optional<std::string>(std::string()) : read_file(file(rel));
+                if (!data) return false;
+                key.update(sha256_hex(*data) + ";");
+            }
+        const std::string name = "tex-" + key.finish_hex().substr(0, 32) + kVirtualTextureExtension;
+        const stdfs::path cached = ea.cacheDir / name;
+        std::error_code ec;
+        if (!stdfs::exists(os_path(cached), ec)) {
+            VtWriteOptions options;
+            options.srgb = srgb;
+            options.source = "export";
+            if (mode != "none") {
+                options.encoding = VtEncoding::Ktx2;
+                const bool uastc = mode == "uastc";
+                options.encoder = [uastc](const std::vector<std::uint8_t>& rgba) {
+                    return encode_page_ktx2(rgba, uastc);
+                };
+            }
+            std::error_code abs;  // the page file goes to disk as it is made (fs::write_pieces wants no relative path)
+            const std::filesystem::path out = std::filesystem::absolute(cached, abs);
+            const Result<void> written =
+                fs::write_pieces(fs::path_to_utf8(abs ? cached : out), [&](const fs::Append& append) {
+                    return write_virtual_texture_tiles(
+                        tiles,
+                        [&](const std::string& rel) -> Result<Image> {
+                            const auto data = read_file(file(rel));
+                            if (!data) return Error{"cannot read " + rel, ""};
+                            return decode_image(reinterpret_cast<const std::uint8_t*>(data->data()), data->size(),
+                                                vt_import_limits(limits), rel);
+                        },
+                        options,
+                        [&](const std::uint8_t* data, std::size_t size, std::uint64_t) { return append(data, size); });
+                });
+            const std::string why = written.ok() ? std::string() : written.error().message;
+            if (!why.empty()) {
+                ea.report.warnings.push_back("Texture " + path + " could not be cut into pages (" + why +
+                                             "), so it ships as it is and is loaded whole");
+                return false;
+            }
+        }
+        usedCache.insert(name);
+        for (const auto& row : tiles)
+            for (const std::string& rel : row)
+                if (!rel.empty() && (rel == path || !uses_of(rel).named())) used.insert(rel);
+        ea.replace(path, path + kVirtualTextureExtension, cached);
+        return true;
+    }
 
     // True when `path`, a picture of `width` x `height`, is stored so that the engine can stream it: textureStreaming is
     // on, it is larger than the smallest levels (which are always resident) and its `streaming` setting is not "never".
@@ -327,9 +451,22 @@ Result<void> convert_textures(ExportAssets& ea) {
     Shipper shipper{ea};
     if (const auto project = load_project(generic(ea.project.dir)); project.ok())
         shipper.streaming = project->textureStreaming.enabled;
-    if (shipper.streaming) shipper.linear = any_linear_scene(ea);
     // The project's importLimits, read once: a texture over them is not packed or compressed, and the warning says why.
     const ImportLimits limits = assets_detail::project_import_limits_or_default(ea.project.dir);
+
+    // Whether colours are averaged in linear light, for the levels stored below.
+    shipper.linear = any_linear_scene(ea);
+
+    // 0. Virtual textures: the 1001 file of a tile set stands for its tiles.
+    std::set<std::string> paged;
+    for (const std::string& path : textures)
+        if (!paged.contains(path) && setting(assets::import_settings(ea.manifest, path), "atlas").empty())
+            shipper.ship_pages(path, limits, paged);
+    for (const std::string& p : paged) {
+        std::erase(ea.files, p);
+        ea.project.staged.erase(p);
+    }
+    std::erase_if(textures, [&](const std::string& f) { return paged.contains(f); });
 
     // 1. Atlas groups.
     std::map<std::string, std::vector<Member>> groups;

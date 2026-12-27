@@ -402,6 +402,13 @@ enum class TexEncoding : std::uint8_t { Raw, Srgb, Scene, Linear };
 
 struct StreamedTexture;
 class AssetStreaming;
+class AssetVirtual;
+
+// The image `d` makes, a staging buffer of `size` bytes (rewritten every frame, the source of copies) and the sampled
+// view of an image; none when the GPU rejects it.
+gpu::Image make_valid_image(gpu::Device& device, const gpu::ImageDesc& d);
+gpu::Buffer make_staging_buffer(gpu::Device& device, std::size_t size, const char* label);
+gpu::View make_texture_view(gpu::Device& device, gpu::Image image, const char* label);
 
 struct TextureAsset {
     std::string path;
@@ -410,6 +417,7 @@ struct TextureAsset {
     gpu::View view{};
     int width = 0, height = 0;  // pixels of the original file: what regions, sprite sizes and scripts work with
     bool placeholder = false;   // magenta/black checker standing in for a missing/broken file
+    bool pending = false;       // a virtual texture whose pages are being made: a flat picture stands in meanwhile
     // The average colour as the file stores it (the 1x1 end of its mips, made for this when the picture has none; white for
     // data, float images and pictures packed into an atlas): what an emissive map counts for in the grid of lights
     // (light_grid.h).
@@ -703,6 +711,7 @@ struct PreparedTexture {
     bool srgbMips = false;         // !ktx2: the chain was averaged in linear light (see decode_texture_file's srgbMips)
     bool data = false;             // for Assets::data_texture: uploaded as the file holds it (never as sRGB)
     TranscodedTexture transcoded;  // ktx2
+    bool virtualTexture = false;   // a virtual texture: nothing was read
 };
 struct PreparedTextureRef {  // one texture slot of a glTF material
     enum class Kind { None, Path, Image, Missing } kind = Kind::None;
@@ -1173,7 +1182,8 @@ struct MaterialAsset {
     bool full = false;  // mode "full": the file is the whole shader; `passes` say how it is drawn
     bool outline =
         false;  // mesh: "outline": the main pass draws each part again as an inverted hull (the twin's "outline")
-    bool prepass = true;  // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
+    bool prepass = true;     // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
+    bool readsMaps = false;  // its shader samples fa_tex or another of the maps itself (virtual textures: whole)
     bool usesSun =
         false;  // sky: the snippet reads the sun direction (the twin's "usesSun"): only then is the sun part of the environment's key
     bool animated =
@@ -1670,6 +1680,8 @@ public:
     // texture(path) for a caller that says with want_texture(), every frame it draws the picture, how finely: with texture
     // streaming on, only the mip levels asked for are resident. texture(path) is for every other use: it loads them all.
     TextureAsset* streamed_texture(const std::string& path);
+    AssetVirtual& virtual_textures() { return *virtual_; }
+    VirtualTextureStats virtual_stats() const;
     // Texture streaming (docs/assets/ASSETS_STREAMING.md): `settings.enabled` false loads what streams whole and turns it
     // off. `uploadPerFrame`: bytes of new images a frame may take (one always does).
     void set_texture_streaming(const TextureStreamingSettings& settings, std::uint64_t uploadPerFrame);
@@ -1973,7 +1985,10 @@ public:
 private:
     friend class MeshLoader;
     friend class AssetStreaming;
+    friend class AssetVirtual;
     TextureAsset* find_texture(const std::string& path, bool stream);
+    std::unique_ptr<AssetVirtual> virtual_;  // virtual textures (assets_virtual.h); never null
+    std::uint64_t atlasBytes_ = 0;  // atlases and copies of virtual textures, last taken out of the streaming budget
     void apply_streaming_budget();
     std::unique_ptr<AssetStreaming> streaming_;  // null while off
     TextureStreamingSettings streamingSettings_;

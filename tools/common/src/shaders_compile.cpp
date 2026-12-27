@@ -1346,10 +1346,15 @@ std::string sokol_shdc_missing_hint(const SetupContext& context) {
 // A sky material whose snippet reads the game time (SkyInput.time, or fa_time) is "animated" in its twins, and one that reads the sun (sun_dir, fa_sun) has "usesSun": the renderer bakes the environment it lights the
 // meshes with again as time passes, or the sun turns (docs/shaders/SHADERS_LIGHTING.md, "The sky material lights the meshes"). Set on cached twins too: it depends on
 // the snippet text, which the cache key hashes, but not on anything sokol-shdc produces.
+// A mesh material whose snippet samples one of the maps itself has "readsMaps": it gets the whole copy of a virtual texture, not
+// the atlas of its pages (docs/design/ARCHITECTURE_RENDERING_VIRTUAL.md).
 static void mark_animated(ShaderCompileResult& res, const std::string& stripped) {
     // The renderer draws the hull of a material with "outline" as a second draw (FA_OUTLINE in its programs).
     if (!res.material.outline.empty())
         for (auto& [slang, twin] : res.twins) twin["outline"] = true;
+    static const std::regex mapUse(R"(\bfa_(tex|normal_tex|mr_tex|occlusion_tex|emissive_tex)\b)");
+    if (res.generated.kind == "mesh" && std::regex_search(stripped, mapUse))
+        for (auto& [slang, twin] : res.twins) twin["readsMaps"] = true;
     if (res.generated.kind != "sky" && res.generated.kind != "light") return;
     static const std::regex timeUse(R"(\bfa_time\b|\.time\b)");
     static const std::regex sunUse(R"(\bfa_sun\b|\bsun_dir\b)");

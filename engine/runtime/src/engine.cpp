@@ -3784,6 +3784,25 @@ Json Engine::render_stats_now() {
                                               {"pending", ts.pending},
                                               {"failed", ts.failed}});
     }
+    if (const render::VirtualTextureStats vt = I.renderer->virtual_texture_stats(); vt.textures > 0) {
+        const auto mb = [](std::uint64_t bytes) {
+            return std::round(double(bytes) / (1024.0 * 1024.0) * 100.0) / 100.0;
+        };
+        j["virtualTextures"] = Json::object({{"paging", vt.paging},
+                                             {"textures", vt.textures},
+                                             {"building", vt.building},
+                                             {"resident", vt.residentPages},
+                                             {"wanted", vt.wantedPages},
+                                             {"missing", vt.missingPages},
+                                             {"loading", vt.loadingPages},
+                                             {"capacity", vt.capacityPages},
+                                             {"uploads", vt.uploads},
+                                             {"evictions", vt.evictions},
+                                             {"atlasMB", mb(vt.atlasBytes)},
+                                             {"coarseMB", mb(vt.coarseBytes)},
+                                             {"failed", vt.failed},
+                                             {"feedbackReads", vt.feedbackReads}});
+    }
     const double drawnScale =
         I.renderer
             ->render_scale();  // window.renderScale x the upscaler's quality (apply_render_scale); low-resolution rendering: what its size amounts to
