@@ -12,8 +12,12 @@
 #include "fa/core/image.h"
 #include "fa/core/math.h"
 #include "fa/core/strings.h"
+#include "fa/toolui/theme.h"
+#include "fa/toolui/tree.h"
+#include "fa/toolui/widgets/lists.h"
 #include "file_kinds.h"
 #include "file_thumbnails.h"
+#include "files_rows.h"
 #include "project_browser_model.h"
 #include "sheet_preview_model.h"
 
@@ -889,4 +893,95 @@ TEST_CASE("files panel: the prefab an entity dropped on a folder is saved as") {
     const std::string accented = "a" + std::string(reinterpret_cast<const char*>(u8"ññññññññññññññññññññññññññññññ")) +
                                  std::string(reinterpret_cast<const char*>(u8"ññññññññññññññññññññññññññññññ"));
     CHECK(fa::is_valid_utf8(fa::editor::prefab_path_in("", accented + accented)));
+}
+
+TEST_CASE("files panel: 50,000 files: a build reads what is on screen, and a still one asks for no frame") {
+    ProjectBrowser pb;
+    for (int folder = 0; folder < 500; ++folder) {
+        char name[64];
+        std::snprintf(name, sizeof name, "assets/f%03d", folder);
+        pb.listing.folders.push_back(name);
+        for (int i = 0; i < 100; ++i) {
+            char file[96];
+            std::snprintf(file, sizeof file, "%s/p%02d.png", name, i);
+            pb.listing.files.push_back(BrowserFile{file, "texture", 100, 0});
+        }
+    }
+    REQUIRE(pb.listing.files.size() == kMaxProjectFiles);
+    pb.listing.folders.insert(pb.listing.folders.begin(), "assets");
+    pb.tree = build_folder_tree(pb.listing);
+    pb.folders = folder_map(pb.tree);
+    pb.index = index_files(pb.listing);
+    pb.scanned = true;
+
+    // Every read of a row by the grid, counted.
+    struct CountingRows : FileRows {
+        mutable std::size_t reads = 0;
+        std::string key(std::size_t i) const override { return ++reads, FileRows::key(i); }
+        std::string text(std::size_t i) const override { return ++reads, FileRows::text(i); }
+        std::string badge(std::size_t i) const override { return ++reads, FileRows::badge(i); }
+        std::string mark(std::size_t i) const override { return ++reads, FileRows::mark(i); }
+    } rows;
+    rows.browser = &pb;
+    FolderRows folders;
+    folders.browser = &pb;
+    CHECK(rows.answer(false));
+    CHECK_FALSE(rows.answer(false));  // the same question: the list stands
+    REQUIRE(rows.count() == kMaxProjectFiles);
+
+    toolui::Strings strings;
+    toolui::Ui ui{"test", strings};
+    const toolui::Theme theme = toolui::Theme::graphite();
+    toolui::Selection view, folderView;
+    toolui::OpenKeys open;
+    open.set(kRootFolder, true, false);
+    double now = 0.0;
+    std::size_t tiles = 0;
+    const auto build = [&] {
+        ui.begin({800, 600, 1.0f}, theme);
+        toolui::TreeProps tree;
+        tree.name = toolui::literal_text("Folders");
+        tree.model = &folders;
+        tree.selection = &folderView;
+        tree.open = &open;
+        tree.layout.width = 200.0f;
+        tree.layout.height = 250.0f;
+        (void)toolui::tree(ui, "folders", tree);
+        rows.answer(false);
+        toolui::GridProps grid;
+        grid.name = toolui::literal_text("Files");
+        grid.model = &rows;
+        grid.selection = &view;
+        grid.tile = 72.0f;
+        grid.layout.width = 800.0f;
+        grid.layout.height = 300.0f;
+        tiles = toolui::grid(ui, "grid", grid).declared;
+        ui.end();
+    };
+    int builds = 0;
+    while (builds < 100 && ui.next_frame(now += 5.0, {800, 600, 1.0f}).build) {
+        build();
+        ++builds;
+    }
+    CHECK(builds < 20);
+    CHECK(ui.errors().empty());
+    CHECK(tiles > 0);
+    CHECK(tiles < 200);
+    CHECK(ui.find(toolui::Role::TreeItem, "f000").size() <= 1);
+
+    rows.reads = 0;
+    ui.invalidate();
+    build();
+    CHECK(rows.reads < 1000);
+    while (builds < 120 && ui.next_frame(now += 5.0, {800, 600, 1.0f}).build) {
+        build();
+        ++builds;
+    }
+    CHECK_FALSE(ui.next_frame(now += 5.0, {800, 600, 1.0f}).build);  // still: nothing asks for a frame
+
+    // Another question is answered once.
+    pb.query.search = "p07";
+    CHECK(rows.answer(false));
+    CHECK_FALSE(rows.answer(false));
+    CHECK(rows.count() == 500);
 }

@@ -30,6 +30,7 @@
 #include "fa/toolui/widgets/lists.h"
 #include "fa/toolui/widgets/menus.h"
 #include "file_thumbnails.h"
+#include "files_rows.h"
 #include "project_browser_model.h"
 #include "sheet_preview_model.h"
 #include "ui_backend.h"
@@ -41,40 +42,13 @@ using toolui::operator""_k;
 
 namespace {
 
-constexpr const char* kRootFolder = "/";  // the tree's key of the project itself (a TreeModel's "" is above it)
-constexpr float kTile = 72.0f, kRankedRow = 64.0f, kRankedPicture = 56.0f;
+constexpr float kTile = 72.0f, kRankedPicture = 56.0f;
 constexpr std::uint64_t kThumbnailBytes = 16u * 1024u * 1024u;  // a bigger file gets no picture
 constexpr std::uint64_t kPictureFile = 64u * 1024u * 1024u;     // nor is one past this read for the sheet preview
 constexpr int kSheetSide = 1024;
 
 std::uint64_t file_stamp(const BrowserFile& f) {
     return (std::uint64_t(f.modified) * 1099511628211ull) ^ std::uint64_t(f.size);
-}
-
-const BrowserFile* find_file(const ProjectListing& listing, std::string_view path) {
-    const auto at = std::lower_bound(listing.files.begin(), listing.files.end(), path,
-                                     [](const BrowserFile& f, std::string_view p) { return f.path < p; });
-    return at != listing.files.end() && at->path == path ? &*at : nullptr;
-}
-
-std::string file_tip(const ProjectListing& listing, const BrowserFile& f, const FileKind* kind) {
-    std::string out = f.path + "\n" + f.type + ", " + size_text(f.size);
-    const bool opens = f.type == "scene" || (kind && (kind->open || !kind->opensWith.empty()) &&
-                                             kind->opensWith != "graph" && kind->opensWith != "anim3d");
-    if (opens)
-        out += "\nDouble-click to open";
-    else if (f.type == "prefab")
-        out += "\nDrag onto the Viewport to spawn it";
-    if (const AssetRecipeStatus* recipe = recipe_of_file(listing, f.path)) {
-        out += "\nMade by " + recipe->command;
-        if (!recipe->missing.empty())
-            out += ": input '" + recipe->missing.front() + "' is missing, so it cannot be made again";
-        else if (recipe->stale())
-            out += ": out of date ('" + recipe->changed.front() + "' changed). Right-click > Regenerate";
-        else
-            out += ": up to date";
-    }
-    return out;
 }
 
 menus::Item files_item(const char* at, std::string label, std::function<void()> run) {
@@ -93,110 +67,6 @@ std::optional<toolui::DragData> file_drag(const std::vector<std::string>& keys) 
     return data;
 }
 
-// The files the grid shows, in the order of the query.
-class FileRows : public toolui::ListModel {
-public:
-    const ProjectBrowser* browser = nullptr;
-    std::shared_ptr<const FileKinds> kinds;
-    std::vector<std::uint32_t> shown;  // into the listing's files
-    std::vector<std::uint32_t> row;    // of each file of the listing, or npos
-    std::uint64_t changes = 0;
-
-    static constexpr std::uint32_t kNone = ~std::uint32_t(0);
-
-    const BrowserFile& file(std::size_t i) const { return browser->listing.files[shown[i]]; }
-    std::size_t count() const override { return shown.size(); }
-    std::string key(std::size_t i) const override { return file(i).path; }
-    std::optional<std::size_t> index_of(std::string_view key) const override {
-        const BrowserFile* f = find_file(browser->listing, key);
-        if (!f) return std::nullopt;
-        const auto at = std::size_t(f - browser->listing.files.data());
-        if (at >= row.size() || row[at] == kNone) return std::nullopt;
-        return std::size_t(row[at]);
-    }
-    std::string text(std::size_t i) const override { return file_name_of(file(i).path); }
-    std::string tip(std::size_t i) const override {
-        const BrowserFile& f = file(i);
-        return file_tip(browser->listing, f, kinds ? kind_of_file(*kinds, f.path) : nullptr);
-    }
-    std::optional<toolui::Icon> icon(std::size_t i) const override {
-        const FileKind* kind = kinds ? kind_of_file(*kinds, file(i).path) : nullptr;
-        return kind ? kind->icon : toolui::Icon::File;
-    }
-    std::string badge(std::size_t i) const override {
-        const BrowserFile& f = file(i);
-        const FileKind* kind = kinds ? kind_of_file(*kinds, f.path) : nullptr;
-        return kind && !kind->badge.empty() ? kind->badge : type_badge(f.path, f.type);
-    }
-    std::string mark(std::size_t i) const override {
-        const AssetRecipeStatus* recipe = recipe_of_file(browser->listing, file(i).path);
-        if (!recipe || (recipe->missing.empty() && !recipe->stale())) return {};
-        return recipe->stale() ? "stale" : "no source";
-    }
-    bool can_rename(std::size_t) const override { return false; }
-    std::uint64_t revision() const override { return changes; }
-};
-
-// The results of "Meaning": ranked, one row each.
-class HitRows : public toolui::ListModel {
-public:
-    const ProjectBrowser* browser = nullptr;
-    std::uint64_t changes = 0;
-
-    const MeaningHit& hit(std::size_t i) const { return browser->meaning.hits[i]; }
-    std::size_t count() const override { return browser->meaningReady ? browser->meaning.hits.size() : 0; }
-    std::string key(std::size_t i) const override { return hit(i).file.path; }
-    std::optional<std::size_t> index_of(std::string_view key) const override {
-        for (std::size_t i = 0; i < count(); ++i)
-            if (hit(i).file.path == key) return i;
-        return std::nullopt;
-    }
-    std::string text(std::size_t i) const override { return hit(i).file.path; }
-    bool can_rename(std::size_t) const override { return false; }
-    bool mixed_heights() const override { return true; }
-    float height(std::size_t) const override { return kRankedRow; }
-    std::uint64_t revision() const override { return changes; }
-};
-
-class FolderRows : public toolui::TreeModel {
-public:
-    const ProjectBrowser* browser = nullptr;
-
-    const FolderNode* node(std::string_view key) const {
-        if (key == kRootFolder) return &browser->tree;
-        const auto at = browser->folders.find(std::string(key));
-        return at == browser->folders.end() ? nullptr : at->second;
-    }
-    std::size_t child_count(std::string_view key) const override {
-        if (key.empty()) return browser->scanned ? 1 : 0;
-        const FolderNode* n = node(key);
-        return n ? n->children.size() : 0;
-    }
-    std::string child(std::string_view key, std::size_t i) const override {
-        if (key.empty()) return kRootFolder;
-        return node(key)->children[i].path;
-    }
-    std::optional<std::string> parent(std::string_view key) const override {
-        if (key == kRootFolder) return std::string();
-        if (!node(key)) return std::nullopt;
-        const std::string up = folder_of(key);
-        return up.empty() ? std::string(kRootFolder) : up;
-    }
-    std::string text(std::string_view key) const override {
-        if (key == kRootFolder) return "Project (all files)";
-        const FolderNode* n = node(key);
-        return n ? n->name : std::string();
-    }
-    std::string tip(std::string_view key) const override {
-        const FolderNode* n = node(key);
-        if (!n) return {};
-        return std::to_string(n->fileCount) + (n->fileCount == 1 ? " file" : " files") + " in it and below";
-    }
-    std::optional<toolui::Icon> icon(std::string_view) const override { return toolui::Icon::Folder; }
-    bool can_rename(std::string_view) const override { return false; }
-    std::uint64_t revision() const override { return browser->revision; }
-};
-
 }  // namespace
 
 // What the toolkit's Files panel remembers between builds.
@@ -206,7 +76,6 @@ struct FilesPanel : toolui::ThumbnailSource {
     FileRows rows;
     HitRows hits;
     FolderRows folders;
-    std::string shownKey;  // what rows.shown answers
     toolui::Selection view, folderView;
     toolui::OpenKeys open;
     std::string project;
@@ -301,7 +170,7 @@ void Editor::poll_files() {
         panel.project = projectDir_;
         panel.browser = panel.rows.browser = panel.hits.browser = panel.folders.browser = &pb;
         panel.thumbs.clear();
-        panel.shownKey.clear();
+        panel.rows.forget();
         panel.view = {};
         panel.folderView = {};
         panel.open.clear();
@@ -557,19 +426,7 @@ void Editor::declare_files_panel() {
     const std::string meaningQuery(trim(q.search));
     const bool meaningOn = pb.byMeaning && !meaningQuery.empty();
 
-    // What the grid shows: worked out again only when the read or the question changed.
-    std::string shownKey = std::to_string(pb.revision) + '\x1f' + q.folder + '\x1f' + q.type + '\x1f' + q.search +
-                           '\x1f' + std::to_string(int(q.sort)) + (q.descending ? "d" : "a") + (meaningOn ? "m" : "");
-    if (shownKey != panel.shownKey) {
-        panel.shownKey = std::move(shownKey);
-        panel.rows.kinds = file_kinds();
-        panel.rows.shown.clear();
-        if (!meaningOn && pb.scanned) query_files(pb.listing, pb.index, q, panel.rows.shown);
-        panel.rows.row.assign(pb.listing.files.size(), FileRows::kNone);
-        for (std::size_t i = 0; i < panel.rows.shown.size(); ++i)
-            panel.rows.row[panel.rows.shown[i]] = std::uint32_t(i);
-        ++panel.rows.changes;
-    }
+    panel.rows.answer(meaningOn);  // only when the read or the question changed
     std::string hitsFor = pb.meaningKey + (pb.meaningReady ? "+" : "-");
     if (hitsFor != panel.hitsFor) {
         panel.hitsFor = std::move(hitsFor);
