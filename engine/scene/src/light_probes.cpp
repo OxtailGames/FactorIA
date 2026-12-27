@@ -460,7 +460,8 @@ float volume_contribution(const ProbeSet& s, Vec3 p, const std::vector<ProbeVolu
         ProbeVolumeSample sample;
         std::size_t volume = 0;
     };
-    static thread_local std::vector<Found> found;  // kept per thread: a reading fills only the volumes that cover the point
+    static thread_local std::vector<Found>
+        found;  // kept per thread: a reading fills only the volumes that cover the point
     found.clear();
     for (std::size_t i = 0; i < s.volumes.size() && i < reads.size() && found.size() < kMaxProbeVolumes; ++i) {
         if (!reads[i].enabled) continue;

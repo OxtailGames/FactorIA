@@ -139,6 +139,7 @@ Result<std::shared_ptr<const MeshGeometry>> load_gltf_geometry(const std::string
         if (!node.mesh) continue;
         Mat4 world;
         cgltf_node_transform_world(&node, world.m);
+        const auto firstIndex = std::uint32_t(g->indices.size());
         for (cgltf_size pi = 0; pi < node.mesh->primitives_count; ++pi) {
             const cgltf_primitive& prim = node.mesh->primitives[pi];
             if (prim.type != cgltf_primitive_type_triangles) continue;
@@ -162,6 +163,8 @@ Result<std::shared_ptr<const MeshGeometry>> load_gltf_geometry(const std::string
                     for (int k = 0; k < 3; ++k) g->indices.push_back(base + std::uint32_t(i + k));
             }
         }
+        if (mirrors_winding(world) && g->indices.size() > firstIndex)
+            g->mirrored.emplace_back(firstIndex, std::uint32_t(g->indices.size()));
     }
     if (g->indices.empty())
         return make_error(std::format("'{}' contains no triangle meshes, so it has no collision geometry", path),

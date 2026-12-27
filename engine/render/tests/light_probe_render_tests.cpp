@@ -14,6 +14,9 @@
 #include "fa/scene/lightmap_uv.h"
 #include "fa/scene/probe_volume.h"
 #include "fa/scene/probe_volume_world.h"
+#include "render_internal.h"
+#include "render_scene.h"
+#include "renderer_test_access.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -429,13 +432,13 @@ void add_bake_box(BakeScene& scene, ProbePlacement& placement, Vec3 lo, Vec3 hi)
 
 // A dark closed room (x < 0.18) next to open ground under a grey sky (x > 0.28), a 10 cm wall between them, with a ProbeVolume over
 // both baked as `scenes/<name>`. The world holds the volume only: what the tests draw is what they add.
-void write_two_rooms(World& w, const char* name) {
+void write_two_rooms(World& w, const char* name, ProbeSkySource sky = ProbeSkySource::None) {
     Entity gi = make(w, "gi", {0.5f, 1.25f, 0});
     auto& v = w.add<ProbeVolumeComponent>(gi);
     v.fitScene = false;
     v.size = {5, 2.5f, 4};
     v.minSpacing = 0.5f;
-    v.skyOcclusion = false;
+    v.skyOcclusion = sky != ProbeSkySource::None;
     auto specs = collect_probe_volumes(w);
     REQUIRE(specs);
     REQUIRE(specs.value().size() == 1);
@@ -459,6 +462,7 @@ void write_two_rooms(World& w, const char* name) {
     REQUIRE(bake_probe_volume(scene, {}, layout.value(), st, spec.bake, {}, set.volumes[0]));
     set.volumes[0].id = spec.id;
     set.volumes[0].hash = spec.hash;
+    set.volumes[0].skySource = sky;
     const std::vector<std::uint8_t> bytes = encode_probe_set(set);
     const std::string base = std::string("scenes/") + name + ".lightmap";
     REQUIRE(fs::write_bytes(base + ".probes", bytes.data(), bytes.size()));
@@ -495,6 +499,29 @@ TEST_CASE("light probes: a mesh 5 cm from a thin wall gets the light of its side
     CHECK(lit > 0.5f);
     CHECK(farDark < 0.1f);
     CHECK(dark < farDark + 0.015f);  // as dark as in the middle of its room
+}
+
+TEST_CASE("light probes: a still frame of the renderer's scene works out no sky table of a ProbeVolume") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    write_two_rooms(w, "skyrooms", ProbeSkySource::Ambient);
+    w.settings().ambientLight = Color{0.5f, 0.5f, 0.5f, 1};
+    add_mesh(w, "sphere", {1.5f, 0.5f, 0}, Color::white(), {0.1f, 0.1f, 0.1f});
+    render::Assets assets(*render::renderer_gpu(g.renderer));
+    render::RenderScene scene;
+    scene.build(w, assets, kNullEntity, false);
+    REQUIRE(scene.has_probes());
+    CHECK(scene.sky_tables_computed() == 1);
+    for (int i = 0; i < 3; ++i) scene.build(w, assets, kNullEntity, false);
+    CHECK(scene.sky_tables_computed() == 1);
+    w.settings().ambientLight = Color{0.25f, 0.5f, 0.75f, 1};
+    scene.build(w, assets, kNullEntity, false);
+    CHECK(scene.sky_tables_computed() == 2);
+    scene.reset();
+    assets.clear();
 }
 
 TEST_CASE("light probes: equal meshes in even light of a ProbeVolume share draws") {

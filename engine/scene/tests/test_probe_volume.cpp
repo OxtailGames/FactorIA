@@ -774,7 +774,7 @@ std::string triangle_gltf(float height) {
 
 TEST_CASE("probe volume: stale sees what a mesh file holds and whether a mesh casts shadows") {
     const std::filesystem::path dir = fs::make_temp_dir("fa_probe_stale").value();
-    const std::string path = (dir / "wedge.gltf").generic_string();
+    const std::string path = fs::path_to_utf8(dir / "wedge.gltf");
     REQUIRE(fs::write_text(path, triangle_gltf(1)).ok());
     World world;
     world.add<ProbeVolumeComponent>(world.create("gi", "gi"));
@@ -867,15 +867,14 @@ TEST_CASE("probe volume: no step between a brick and just outside it, joints, ed
     v.skySeparate = false;
 
     auto walk = [](const ProbeVolumeData& data) {
-        const float eps = 2e-5f;  // the step either side of the face, small beside what the joints are probed at
+        const float eps = 2e-5f;        // the step either side of the face, small beside what the joints are probed at
         float light = 0, coverage = 0;  // the largest steps found
         std::size_t compared = 0;
         unsigned levels = 0;
         for (const ProbeBrick& b : data.bricks) {
             const float cell = data.spacing(b.level);
             float lo[3];
-            for (int a = 0; a < 3; ++a)
-                lo[a] = (float(b.at[std::size_t(a)]) + kProbeLatticeShift) * data.minSpacing;
+            for (int a = 0; a < 3; ++a) lo[a] = (float(b.at[std::size_t(a)]) + kProbeLatticeShift) * data.minSpacing;
             for (int way = 0; way < 27; ++way) {
                 const int d[3] = {way % 3 - 1, way / 3 % 3 - 1, way / 9 - 1};  // a face, an edge or a corner
                 if (d[0] == 0 && d[1] == 0 && d[2] == 0) continue;

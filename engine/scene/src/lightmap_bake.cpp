@@ -1350,7 +1350,7 @@ ShL2 probe_sky_sh(const BakeSky& sky) {
     const Tracer tracer(none, averaged, settings);
     constexpr int kSize = 32;
     static const float kFwd[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-    static const float kRight[6][3] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {-1, 0, 0}};
+    static const float kFaceRight[6][3] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {-1, 0, 0}};
     static const float kUpOf[6][3] = {{0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0}};
     std::vector<float> rgb(std::size_t(6 * kSize * kSize) * 3);
     std::size_t n = 0;
@@ -1359,8 +1359,9 @@ ShL2 probe_sky_sh(const BakeSky& sky) {
             for (int x = 0; x < kSize; ++x) {
                 const float u = (2.0f * float(x) + 1.0f) / float(kSize) - 1.0f,
                             v = 1.0f - (2.0f * float(y) + 1.0f) / float(kSize);
-                Vec3 d{kFwd[f][0] + u * kRight[f][0] + v * kUpOf[f][0], kFwd[f][1] + u * kRight[f][1] + v * kUpOf[f][1],
-                       kFwd[f][2] + u * kRight[f][2] + v * kUpOf[f][2]};
+                Vec3 d{kFwd[f][0] + u * kFaceRight[f][0] + v * kUpOf[f][0],
+                       kFwd[f][1] + u * kFaceRight[f][1] + v * kUpOf[f][1],
+                       kFwd[f][2] + u * kFaceRight[f][2] + v * kUpOf[f][2]};
                 const Vec3 c = tracer.sky(normalize(d));
                 rgb[n++] = c.x;
                 rgb[n++] = c.y;

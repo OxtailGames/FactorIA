@@ -258,6 +258,9 @@ public:
     const SortKeyTable& sort_table() const { return sortTable_; }
     // True when the scene's lightmap manifest carries baked light probes this frame.
     bool has_probes() const { return hasProbes_; }
+    // Sky tables of the probe volumes worked out since this scene was made: a frame with the same sky adds none. A test
+    // looks at it.
+    std::size_t sky_tables_computed() const { return probeSkies_.computed; }
     // Forgets the meshes (the world they point into may go away) but keeps the hash cache.
     void reset() {
         meshes_.clear();

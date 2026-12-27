@@ -239,6 +239,9 @@ Result<VolumeMeshGeometry> volume_mesh_geometry(const std::string& mesh) {
     if (!plain || plain.value()->indices.size() < 3) return lightmap.error();
     out.geo.positions = plain.value()->positions;
     out.geo.indices = plain.value()->indices;
+    // With no normals the winding says which way a triangle faces: a mirrored node of the file turns it back.
+    for (const auto& [first, end] : plain.value()->mirrored)
+        for (std::size_t i = first; i + 2 < end; i += 3) std::swap(out.geo.indices[i + 1], out.geo.indices[i + 2]);
     out.noLightmap = lightmap.error().message;
     return out;
 }

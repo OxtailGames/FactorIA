@@ -24,6 +24,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/world.h"
 #include "lightmap_bake_helper.h"
 #include "lightmap_probe_volumes.h"
@@ -430,7 +431,7 @@ Result<std::vector<PageSize>> pack_squares(std::vector<Square>& squares, int gap
     return pages;
 }
 
-float round6(double v) { return float(std::llround(v * 1e6) / 1e6); }
+float round6(double v) { return float(double(std::llround(v * 1e6)) / 1e6); }
 
 double world_area(const render::LightmapMeshGeometry& g, const Mat4& m) {
     double area = 0;
@@ -679,6 +680,8 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
             }
         }
         bm.indices = g.indices;
+        if (g.normals.empty() && mirrors_winding(m.world))  // the same for a mirrored entity
+            for (std::size_t i = 0; i + 2 < bm.indices.size(); i += 3) std::swap(bm.indices[i + 1], bm.indices[i + 2]);
         bm.materials.assign(g.indices.size() / 3, material_of(m));
         bm.castsShadow = m.castsShadow;
         if (squareOf[u] == std::size_t(-1)) {

@@ -700,12 +700,14 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                     // The light of a node is a pure function of it, so a mesh on a node an earlier mesh of this chunk
                     // already read gets that result (a field of coins is a few lookups): the same value, whatever the order.
                     const Vec3 at = probe_node(own, !probes->volumes.empty());
-                    const bool cacheable =
-                        std::fabs(at.x) < 1.0e5f && std::fabs(at.y) < 1.0e5f && std::fabs(at.z) < 1.0e5f;
+                    // The key has 21 bits an axis: a node farther than they count is read, not cached.
+                    const float heightStep = probes->volumes.empty() ? kProbeSnap : kProbeHeightSnap;
+                    const bool cacheable = std::fabs(at.x) < 1.0e5f && std::fabs(at.z) < 1.0e5f &&
+                                           std::fabs(at.y) < std::min(1.0e5f, heightStep * float(1 << 20));
                     std::uint64_t key = 0;
                     if (cacheable) {  // llround of a huge value is undefined, so only a point in range is snapped
                         const std::int64_t kx = std::int64_t(std::llround(at.x / kProbeSnap)),
-                                           ky = std::int64_t(std::llround(at.y / kProbeHeightSnap)),
+                                           ky = std::int64_t(std::llround(at.y / heightStep)),
                                            kz = std::int64_t(std::llround(at.z / kProbeSnap));
                         key = (std::uint64_t(kx & 0x1fffff) << 42) | (std::uint64_t(ky & 0x1fffff) << 21) |
                               std::uint64_t(kz & 0x1fffff);

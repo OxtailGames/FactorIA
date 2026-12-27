@@ -1823,7 +1823,12 @@ TEST_CASE("lightmap.bake: a bake that would have no lightmap and no probe is an 
 
 TEST_CASE(
     "lightmap.bake: a mesh over the unwrap's triangle limit still places a ProbeVolume's bricks and stops light") {
-    // A black sheet of 354 x 354 cells, 250,632 triangles: the unwrap takes 250,000.
+    // A black sheet of 354 x 354 cells, 250,632 triangles: the unwrap takes 250,000. It has no normals here, so which way
+    // it faces comes from its winding, which a mirrored transform turns round: the sheet must still face up.
+    std::string nodeScale = "[1, 1, 1]", entityScale = "[1, 1, 1]";
+    SUBCASE("as it is") {}
+    SUBCASE("mirrored by its Transform") { entityScale = "[-1, 1, 1]"; }
+    SUBCASE("mirrored by the node of its glTF") { nodeScale = "[1, 1, -1]"; }
     constexpr std::uint32_t kCells = 354;
     static_assert(2u * kCells * kCells > kLightmapUvMaxTriangles);
     std::vector<float> positions;
@@ -1839,18 +1844,20 @@ TEST_CASE(
         }
     const std::size_t pb = positions.size() * sizeof(float), ib = indices.size() * sizeof(std::uint32_t);
     const std::string gltf = std::format(
-        R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],)"
+        R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"scale":{}}}],)"
         R"("meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"indices":1}}]}}],)"
         R"("buffers":[{{"uri":"sheet.bin","byteLength":{}}}],)"
         R"("bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":{}}},{{"buffer":0,"byteOffset":{},"byteLength":{}}}],)"
         R"("accessors":[{{"bufferView":0,"componentType":5126,"count":{},"type":"VEC3","min":[-4,0,-4],"max":[4,0,4]}},)"
         R"({{"bufferView":1,"componentType":5125,"count":{},"type":"SCALAR"}}]}})",
-        pb + ib, pb, pb, ib, positions.size() / 3, indices.size());
+        nodeScale, pb + ib, pb, pb, ib, positions.size() / 3, indices.size());
     const std::string scene = std::string(R"({
   "format": "factoria.scene/1",
   "settings": { "ambientLight": "#808080" },
   "entities": [
-    { "id": "sheet", "name": "sheet", "components": { "Transform": { "position": [0, 0, 0] }, "MeshRenderer": { "mesh": "assets/sheet.gltf", "color": "#000000" } } })") +
+    { "id": "sheet", "name": "sheet", "components": { "Transform": { "scale": )") +
+                              entityScale +
+                              R"( }, "MeshRenderer": { "mesh": "assets/sheet.gltf", "color": "#000000" } } })" +
                               volume_entity(R"("minSpacing": 1, "maxSpacing": 2, "skyOcclusion": false)") + "\n  ]\n}";
     TempProject p("bigsheet", scene);
     stdfs::create_directories(p.dir / "assets");
