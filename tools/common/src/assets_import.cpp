@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 
+#include "assets_clusters.h"
 #include "assets_internal.h"
 #include "assets_model_views.h"
 #include "fa/tooling/optimize_report.h"
@@ -1180,6 +1181,9 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         }
     }
 
+    // M129.2: the cluster file of a dense model, and the report of why there is none.
+    if (!out.files.empty()) report_imported_clusters(projectDir, out.files[0].path, out.details, out.warnings);
+
     Json result = Json::object({{"importer", route->second.importer},
                                 {"path", out.files.empty() || ext != ".abc" ? request.dest : mainPath},
                                 {"written", written},
@@ -1292,6 +1296,8 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "(kits ship different Textures/colormap.png files: import each kit into its own folder with `path`, "
         "or pass overwrite), and a DIFFERENT buffer is an `exists` error. project.validate reports a model "
         "whose texture or buffer is missing.\n"
+        "A glTF model (also one converted from another format) gets `details.clusters`: the numbers of its cluster "
+        "file, or why it has none and the fix (docs/assets/ASSETS_MESH_CLUSTERS.md).\n"
         "\n"
         "Example: {\"source\":\"C:/art/hero.aseprite\",\"license\":\"CC0\",\"author\":\"Ana\"}." FA_COMMAND_DETAILS
         "- .gif: an animated GIF becomes ONE PNG sprite sheet with a `sheet` entry and one clip (its frames in a "

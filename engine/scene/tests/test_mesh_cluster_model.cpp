@@ -87,7 +87,7 @@ std::string write_model(const std::string& name, const Source& s,
     return path;
 }
 
-ModelClusters clusters_of(const std::string& path, Mode mode, bool make = true) {
+ModelClusters clusters_of(const std::string& path, Mode mode, Make make = Make::File) {
     auto r = cluster_model(path, mode, ImportLimits{}, {}, make);
     if (!r.ok()) FAIL(r.error().message);
     return std::move(*r);
@@ -151,8 +151,13 @@ TEST_CASE("mesh cluster model: auto starts at its triangle count, and on takes a
     CHECK(automatic.why.find("too few triangles (1600)") != std::string::npos);
     CHECK(automatic.fix.find("\"on\"") != std::string::npos);
     CHECK_FALSE(fs::exists(cache_path(small)));
-    CHECK(clusters_of(small, Mode::On, false).why.empty());
+    CHECK(clusters_of(small, Mode::On, Make::Reasons).why.empty());
     CHECK_FALSE(fs::exists(cache_path(small)));  // asked only for reasons
+    const ModelClusters numbers = clusters_of(small, Mode::On, Make::Numbers);
+    CHECK(numbers.clusters > 0);
+    CHECK(numbers.fileBytes > 0);
+    CHECK(numbers.file.empty());
+    CHECK_FALSE(fs::exists(cache_path(small)));
     CHECK(clusters_of(small, Mode::On).built);
 
     const std::string tiny = write_model("tiny", torus(8, 4));
@@ -161,7 +166,7 @@ TEST_CASE("mesh cluster model: auto starts at its triangle count, and on takes a
     CHECK(clusters_of("models/box.obj", Mode::On).why.find("not a glTF") != std::string::npos);
 
     const std::string dense = write_model("dense", torus(280, 180));  // 100'800 triangles
-    CHECK(clusters_of(dense, Mode::Auto, false).why.empty());
+    CHECK(clusters_of(dense, Mode::Auto, Make::Reasons).why.empty());
 }
 
 TEST_CASE("mesh cluster model: what moves or shows what is behind it gets no clusters, and says why") {

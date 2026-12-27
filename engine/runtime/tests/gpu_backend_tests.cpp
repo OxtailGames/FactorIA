@@ -500,3 +500,24 @@ TEST_CASE("gpu backend: a headless engine uses the asked backend and the report 
     CHECK(err.find("FA_GPU_BACKEND") != std::string::npos);
     CHECK(err.find("vulkan") != std::string::npos);
 }
+
+TEST_CASE("mesh clusters: render.meshClusters is off by default, round-trips and teaches when wrong") {
+    TempProject plain("clusters-plain");
+    auto s = load_project(plain.path());
+    REQUIRE(s.ok());
+    CHECK_FALSE(s->renderMeshClusters);
+    CHECK_FALSE(s->to_json().contains("render"));
+
+    TempProject on("clusters-on", R"(, "render": { "meshClusters": true })");
+    auto t = load_project(on.path());
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    CHECK(t->renderMeshClusters);
+    CHECK(t->to_json()["render"]["meshClusters"] == true);
+    t->renderMeshClusters = false;
+    CHECK_FALSE(t->to_json().contains("render"));
+
+    TempProject bad("clusters-bad", R"(, "render": { "meshClusters": "yes" })");
+    auto b = load_project(bad.path());
+    REQUIRE_FALSE(b.ok());
+    CHECK((b.error().message + " " + b.error().hint).find("/render/meshClusters") != std::string::npos);
+}

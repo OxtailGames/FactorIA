@@ -36,10 +36,16 @@ struct ModelClusters {
 // Where a model's file is kept.
 std::string cache_path(std::string_view model);
 
-// `model` is a project-relative path. With `make` false only the reasons are looked for: nothing is loaded, built or
-// written. A model that cannot have clusters is an answer (`why`), not an error. Reads through fa::fs; the build runs
-// on the job workers and the calling thread, so it is not for the main thread of a running game.
+// An export packs a model's file as <model> + this, beside the model itself.
+inline constexpr const char* kClusterExtension = ".fclu";
+
+// How far cluster_model goes. Reasons: only whether the model can have clusters; nothing is loaded, built or written.
+// Numbers: what the file would hold, from the cache when it has it, and nothing is written. File: the cache file.
+enum class Make { Reasons, Numbers, File };
+
+// `model` is a project-relative path. A model that cannot have clusters is an answer (`why`), not an error. Reads through
+// fa::fs; the build runs on the job workers and the calling thread, so it is not for the main thread of a running game.
 Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const ImportLimits& limits,
-                                    const BuildOptions& options = {}, bool make = true);
+                                    const BuildOptions& options = {}, Make make = Make::File);
 
 }  // namespace fa::clusters

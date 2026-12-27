@@ -297,7 +297,7 @@ std::string cache_path(std::string_view model) {
 }
 
 Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const ImportLimits& limits,
-                                    const BuildOptions& options, bool make) {
+                                    const BuildOptions& options, Make make) {
     ModelClusters out;
     if (mode == Mode::Off) {
         out.why = "the import setting \"clusters\" is \"off\"";
@@ -340,7 +340,7 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
         out.fix = std::move(reason.fix);
         return out;
     }
-    if (!make) return out;
+    if (make == Make::Reasons) return out;
 
     if (auto sizes = gltf_check_buffer_sizes(data.get(), model); !sizes) return sizes.error();
     if (cgltf_load_buffers(&opts, data.get(), model.c_str()) != cgltf_result_success)
@@ -360,11 +360,13 @@ Result<ModelClusters> cluster_model(const std::string& model, Mode mode, const I
     source = {};
     auto written = write_cluster_file(*built, key);
     if (!written) return Error{std::format("{}: {}", model, written.error().message), written.error().hint};
-    if (auto saved = fs::write_bytes(file, written->data(), written->size()); !saved) return saved.error();
+    if (make == Make::File) {
+        if (auto saved = fs::write_bytes(file, written->data(), written->size()); !saved) return saved.error();
+    }
     const auto info = read_cluster_info(ktx2_memory_reader(written->data(), written->size()), written->size(), file);
     if (!info) return info.error();
     take_numbers(*info, out);
-    out.file = file;
+    if (make == Make::File) out.file = file;
     out.built = true;
     if (built->droppedTriangles > 0)
         out.warnings.push_back(std::format("{}: {} triangles with two corners in one place were left out", model,
