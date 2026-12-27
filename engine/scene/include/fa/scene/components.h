@@ -1788,6 +1788,30 @@ struct RealtimeGI {
     Json showTags = Json::array();  // culling mask like Camera.showTags
     Json hideTags = Json::array();  // like Camera.hideTags: what is not in the captures (the player, particles...)
 };
+// M126.2: probe volumes that place themselves (docs/rendering/RENDERING_PROBE_VOLUMES.md). One component gives a level its bounce
+// light: probes in bricks of 4x4x4, dense near the static geometry that receives light and sparse in the air, placed and baked by
+// lightmap.bake. The lattice is aligned with the world: the entity's rotation and scale do not turn it.
+enum class ProbeVolumeMode : std::int32_t { Baked };
+struct ProbeVolume {
+    ProbeVolumeMode mode = ProbeVolumeMode::Baked;
+    bool fitScene = true;           // the box is that of the static geometry that receives light, grown by one coarse cell
+    Vec3 size{20.0f, 6.0f, 20.0f};  // metres, the box when fitScene is false
+    Vec3 offset{0.0f, 0.0f, 0.0f};  // metres: the box's centre relative to the entity's world position, fitScene false
+    float minSpacing = 1.0f;        // metres between the probes of the finest bricks, 0.25..100
+    float maxSpacing = 8.0f;        // metres between the probes of the coarsest: minSpacing times 1, 2, 4 ... 64
+    float density = 1.0f;           // 0..8: how near geometry splits a brick, in cells of that brick
+    bool skyOcclusion = true;       // the sky is kept apart, so a sky that changes is followed
+    float intensity = 1.0f;         // 0..16 multiplies the light the volume gives
+    float bounce = 1.0f;            // 0..1 how much of the light beyond the first bounce is kept
+    float backfaceTolerance =
+        0.25f;  // 0.02..0.9: a probe whose rays hit this fraction of back faces first is inside geometry
+    float maxDistance =
+        30.0f;  // metres 1..1000: the farthest surface a probe sees; the depth moments are clamped to it
+    Json showTags = Json::array();  // culling mask like Camera.showTags
+    Json hideTags = Json::array();  // like Camera.hideTags: what the volume does not see (the player, particles...)
+    bool showGizmo = true;          // the editor draws the bricks of this volume
+    Json hours = Json::array();     // hours of the day, 0..24, each baked into its own set of light
+};
 enum class LightType : std::int32_t { Directional, Point, Spot, Area };
 enum class LightShape : std::int32_t { Rectangle, Disc, Tube };
 enum class ShadowFilter : std::int32_t { Pcf, Hard, Pcss };
