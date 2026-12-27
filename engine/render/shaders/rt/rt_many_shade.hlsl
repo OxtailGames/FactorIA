@@ -51,11 +51,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     const bool soft = (g_many.cfg.y & kRtManySoft) != 0u;
     const RtManyReservoir own = rt_many_load(g_reservoirs.Load(int3(id.xy, 0)));
     uint state = rt_many_seed(id.xy, g_params.frame.y ^ 0x5bd1e995u);
-    // The reservoirs joined: the pixel's own and its neighbours' (their pixels, and how many candidates each stands for).
-    uint2 pixels[9];
+    // The reservoirs joined: the pixel's own and its neighbours' (where each is and faces, and how many candidates it
+    // stands for).
+    float3 positions[9];
+    float3 normals[9];
     uint counts[9];
     uint used = 1u;
-    pixels[0] = id.xy;
+    positions[0] = p.shade.position;
+    normals[0] = p.shade.normal;
     counts[0] = own.count;
     int chosen = -1;
     uint chosenSeed = 0u;
@@ -83,7 +86,8 @@ void main(uint3 id : SV_DispatchThreadID) {
         if (dot(other.shade.normal, p.shade.normal) < g_many.reuse.z) continue;
         const RtManyReservoir theirs = rt_many_load(g_reservoirs.Load(int3(q, 0)));
         if (theirs.count == 0u) continue;
-        pixels[used] = uint2(q);
+        positions[used] = other.shade.position;
+        normals[used] = other.shade.normal;
         counts[used] = theirs.count;
         ++used;
         if (theirs.light < 0 || !(theirs.weight > 0.0)) continue;
@@ -103,9 +107,17 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (chosen >= 0 && chosenTarget > 0.0) {
         uint could = 0u;  // the candidates of the pixels that could have kept this sample
         for (uint i = 0u; i < used; ++i) {
-            RtManyPoint at = p;
-            if (i != 0u) at = rt_many_point(pixels[i]);
-            const float target = rt_scene_lum(rt_many_eval(chosen, at.shade, chosenSeed, soft).value);
+            // Whether a light reaches a surface at all is a matter of where it is and faces: the pixel's own material serves,
+            // with a diffuse part so that no neighbour's metal or albedo hides it.
+            RtShadeInput at = p.shade;
+            at.position = positions[i];
+            at.normal = normals[i];
+            at.geomNormal = normals[i];
+            at.view = normals[i];
+            at.diffuse = float3(1.0, 1.0, 1.0);
+            at.roughness = 1.0;
+            at.ndv = 1.0;
+            const float target = rt_scene_lum(rt_many_eval(chosen, at, chosenSeed, soft).value);
             if (target > 0.0) could += counts[i];
         }
         if (could > 0u) {

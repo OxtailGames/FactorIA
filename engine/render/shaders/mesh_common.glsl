@@ -910,7 +910,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
                                 // w = the LOD cross-fade of the draw (fa_lod_dither): 0 = none, +a = the level fading in, -a = the level fading out
     vec4 fa_gi_px;              // x = 1 when view 26 (fa_lightmap) holds the per-pixel ray traced GI of the camera (M79-P4b-1; fa_indirect_diffuse reads it
                                 // at the pixel the fragment's world position projects to, with the fa_ct_vp* rows and size), 0 = not. y = 1
-                                // when view 28 holds the light of every local light for this draw (M125.3b, fa_rt_many); zw = 0
+                                // when view 28 holds the light of every local light for this draw (M125.3b, fa_rt_many), 2 when besides no local light is
+                                // baked (the light loop ends at the directional ones); zw = 0
     vec4 fa_retro;              // the retro 3D look of the draw (M80.4): x = bits per colour channel of the lit colour (0 = off), y = 1 for the 4x4
                                 // ordered dither, z = 1 when the scene is linear (the quantising is done on the sRGB-encoded colour), w = 1 for the
                                 // linear fog (the scene's own fog from fa_retro_b.x to fa_retro_b.y; the exp2 fog of fa_fog.w is not used then)

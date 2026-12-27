@@ -976,7 +976,7 @@ struct Renderer::Impl {
         int raysPerPixel = 0;
     } rtManyFrame;
     bool rtWarnedMany = false;
-    static constexpr std::uint32_t kRtManyCandidates = 16, kRtManyHistoryCap = 128, kRtManyNeighbours = 5;
+    static constexpr std::uint32_t kRtManyCandidates = 16, kRtManyHistoryCap = 128, kRtManyNeighbours = 3;
     static constexpr std::uint32_t kRtManyDiffuseSignalId = 8, kRtManySpecularSignalId = 9;
     static constexpr float kRtManyAntiLag = 1.0f;  // DenoiseSettings::antiLag of those two
     bool rt_many_ready();

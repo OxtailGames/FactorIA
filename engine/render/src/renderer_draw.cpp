@@ -298,6 +298,8 @@ struct Renderer::Impl::DrawContext {
     // declares the passes (rt_many_passes), whose image then stands in rtShadow.img.
     struct {
         bool want = false;
+        bool noBakedLocal =
+            false;  // no point, spot or area light is baked: the lit pass's loop ends at the directional ones
     } rtMany;
     // M79-P3a: ray traced reflections (sharp and glossy). plan_job sets `want` (the setting is on, the scene is this job's, the prepass and the G-buffer are
     // made); build_graph declares the pass, sets `img` and the PostPlan's rtReflectImg for the screen-space reflections' composite.
@@ -4135,6 +4137,8 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
         hist.job == job && hist.sceneKey == sceneKey && hist.originShifts == originShifts)
         before = rtEffects.find_image(job, hist.second ? "many-res-b" : "many-res-a");
     if (before && !(before->ran && before->width == 2 * width && before->height == height)) before = nullptr;
+    ctx.rtMany.noBakedLocal =
+        std::none_of(ctx.lights.begin(), ctx.lights.end(), [](const LightData& l) { return l.rank > 1 && l.baked; });
     const std::uint64_t madeWith = hist.gridSerial;  // the lights the reservoirs of `before` name by their index
     const bool second = !hist.second;
     hist.second = second;
@@ -4263,6 +4267,9 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
         sig.name = k == 0 ? "many-diffuse" : "many-specular";
         sig.enabled = denoise;  // false: the signal's history is freed
         sig.settings.antiLag = kRtManyAntiLag;
+        // The diffuse light changes slowly over a surface: its history and filter run at half the size (a quarter of
+        // the pixels), upsampled along the surfaces. The reflections are too sharp for that.
+        sig.halfRes = k == 0;
         din.noisy.res = raw[k];
         din.noisy.view = images[k]->texture;
         const DenoiseOutput den =
@@ -5099,7 +5106,7 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     // lit pass leaves them out of its loop.
     fu.fa_gi_px[1] = rtImageOk && ctx.rtShadow.img == ctx.rtShadow.many && lightGrid.params().lightCount > 0 &&
                              rt_many_takes(mi, part, ctx.sssOn, linear) && prepass_draws_part(mi, part, d, mbu)
-                         ? 1.0f
+                         ? (ctx.rtMany.noBakedLocal ? 2.0f : 1.0f)
                          : 0.0f;
     rtShadowDraws.many += fu.fa_gi_px[1] > 0.5f ? 1 : 0;
     if (mi.flash.a > 0.0f && !d.error) {

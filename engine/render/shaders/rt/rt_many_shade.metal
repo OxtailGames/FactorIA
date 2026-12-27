@@ -60,11 +60,14 @@ kernel void rt_many_shade(instance_acceleration_structure tlas [[buffer(0)]],
     const bool soft = (many.cfg.y & kRtManySoft) != 0u;
     const RtManyReservoir own = rt_many_load(reservoirs.read(id));
     uint state = rt_many_seed(id, params.frame.y ^ 0x5bd1e995u);
-    // The reservoirs joined: the pixel's own and its neighbours' (their pixels, and how many candidates each stands for).
-    uint2 pixels[9];
+    // The reservoirs joined: the pixel's own and its neighbours' (where each is and faces, and how many candidates it
+    // stands for).
+    float3 positions[9];
+    float3 normals[9];
     uint counts[9];
     uint used = 1u;
-    pixels[0] = id;
+    positions[0] = p.shade.position;
+    normals[0] = p.shade.normal;
     counts[0] = own.count;
     int chosen = -1;
     uint chosenSeed = 0u;
@@ -93,7 +96,8 @@ kernel void rt_many_shade(instance_acceleration_structure tlas [[buffer(0)]],
         if (dot(other.shade.normal, p.shade.normal) < many.reuse.z) continue;
         const RtManyReservoir theirs = rt_many_load(reservoirs.read(uint2(q)));
         if (theirs.count == 0u) continue;
-        pixels[used] = uint2(q);
+        positions[used] = other.shade.position;
+        normals[used] = other.shade.normal;
         counts[used] = theirs.count;
         ++used;
         if (theirs.light < 0 || !(theirs.weight > 0.0)) continue;
@@ -114,9 +118,18 @@ kernel void rt_many_shade(instance_acceleration_structure tlas [[buffer(0)]],
     if (chosen >= 0 && chosenTarget > 0.0) {
         uint could = 0u;  // the candidates of the pixels that could have kept this sample
         for (uint i = 0u; i < used; ++i) {
-            const RtManyPoint at = i == 0u ? p : rt_many_point(params, prepass, albedo, material, pixels[i]);
+            // Whether a light reaches a surface at all is a matter of where it is and faces: the pixel's own material serves,
+            // with a diffuse part so that no neighbour's metal or albedo hides it.
+            RtShadeInput at = p.shade;
+            at.position = positions[i];
+            at.normal = normals[i];
+            at.geomNormal = normals[i];
+            at.view = normals[i];
+            at.diffuse = float3(1.0, 1.0, 1.0);
+            at.roughness = 1.0;
+            at.ndv = 1.0;
             const float target =
-                rt_scene_lum(rt_many_eval(sceneLight, lightAtlas, gridLights, gridTriangles, chosen, at.shade, chosenSeed, soft).value);
+                rt_scene_lum(rt_many_eval(sceneLight, lightAtlas, gridLights, gridTriangles, chosen, at, chosenSeed, soft).value);
             if (target > 0.0) could += counts[i];
         }
         if (could > 0u) {
