@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <queue>
 
 #include "assets_virtual.h"
 #include "color_space.h"
@@ -17,6 +18,7 @@
 #include "renderer_terrain.h"
 #include "shader_cache.h"
 #include "shaders/ground.glsl.h"
+#include "terrain_lod.h"
 
 namespace fa::render {
 
@@ -375,6 +377,8 @@ void GroundTextures::begin_job(std::uint64_t serial, const World* world, std::ui
     if (serial != serial_) {
         serial_ = serial;
         composedFrame_ = 0;
+        lastViews_ = frameViews_;
+        frameViews_ = 0;
         for (auto it = records_.begin(); it != records_.end();) {
             if (it->second.used + kGroundKeepFrames < serial) {
                 release(it->second);
@@ -385,6 +389,7 @@ void GroundTextures::begin_job(std::uint64_t serial, const World* world, std::ui
         }
     }
     ++jobs_;
+    ++frameViews_;
     cache_.begin_frame(serial);
     world_ = world;
     tags_ = cameraTags;
@@ -444,30 +449,79 @@ void GroundTextures::place(Record& r) {
     r.placed = std::move(next);
 }
 
-void GroundTextures::want(Record& r, const GroundView& v, int level, int x, int y) {
-    const VtGeometry& g = r.geometry;
-    const float w = float(g.level_width(level)), h = float(g.level_height(level));
-    const float u0 = float(x * kVtPageSize) / w, u1 = std::min(float((x + 1) * kVtPageSize) / w, 1.0f);
-    const float v0 = float(y * kVtPageSize) / h, v1 = std::min(float((y + 1) * kVtPageSize) / h, 1.0f);
-    const Vec3 lo{(u0 - 0.5f) * r.sizeX, r.source.lowest, (v0 - 0.5f) * r.sizeZ};
-    const Vec3 hi{(u1 - 0.5f) * r.sizeX, r.source.highest, (v1 - 0.5f) * r.sizeZ};
-    if (!box_in_frustum(v.viewProj, v.z01, lo, hi, r.source.model)) return;
-    cache_.want(r.id, level, x, y);
-    if (level == 0) return;
-    float metres = v.pixel;
-    if (!v.ortho) {
-        const Vec3 cam = r.source.model.inverse().transform_point(v.camera);
-        const Vec3 near3{std::clamp(cam.x, lo.x, hi.x), std::clamp(cam.y, lo.y, hi.y), std::clamp(cam.z, lo.z, hi.z)};
-        metres = length(cam - near3) * v.pixel;
+namespace {
+
+// The lowest and highest local height of the terrain over a part of it (in uv), from the tiles of the level of detail that
+// cover it: what a page is culled and measured against.
+std::pair<float, float> height_range(const GroundSource& s, float u0, float v0, float u1, float v1) {
+    const TerrainTileBounds* b = s.bounds;
+    if (!b || !b->built() || b->samples() < 2) return {s.lowest, s.highest};
+    const int cells = b->samples() - 1;
+    auto cell = [&](float u) { return std::clamp(int(u * float(cells)), 0, cells - 1); };
+    const int c0 = cell(u0), c1 = cell(u1), r0 = cell(v0), r1 = cell(v1);
+    int level = 0;
+    while (level + 1 < b->levels() && (32 << level) < std::max(c1 - c0, r1 - r0)) ++level;
+    const int size = 32 << level, last = b->tiles_per_side(level) - 1;
+    std::uint16_t lo = 0xffff, hi = 0;
+    for (int ty = std::min(r0 / size, last); ty <= std::min(r1 / size, last); ++ty)
+        for (int tx = std::min(c0 / size, last); tx <= std::min(c1 / size, last); ++tx) {
+            lo = std::min(lo, b->min_raw(level, tx, ty));
+            hi = std::max(hi, b->max_raw(level, tx, ty));
+        }
+    const float a = s.heightOffset + s.heightScale * float(lo) * (1.0f / kTerrainRawMax);
+    const float z = s.heightOffset + s.heightScale * float(hi) * (1.0f / kTerrainRawMax);
+    return {std::min(a, z), std::max(a, z)};
+}
+
+}  // namespace
+
+// The pages the view needs, best first: a page is split while its texels are bigger than a pixel at its closest point, the
+// one whose texels cover the most pixels first, until the view's share of the atlases is asked for. So a view that needs more
+// than there is room for gets coarser pages evenly, not sharp ones here and blurred ones there.
+void GroundTextures::want_pages() {
+    struct Page {
+        float score;  // pixels a texel of the page covers
+        int record, level, x, y;
+        bool operator<(const Page& o) const {
+            return std::tie(score, level, o.record, o.y, o.x) < std::tie(o.score, o.level, record, y, x);
+        }
+    };
+    const GroundView& v = view_;
+    std::priority_queue<Page> open;
+    int asked = 0;
+    auto ask = [&](int record, int level, int x, int y) {
+        const Record& r = *job_[std::size_t(record)];
+        const VtGeometry& g = r.geometry;
+        const float w = float(g.level_width(level)), h = float(g.level_height(level));
+        const float u0 = float(x * kVtPageSize) / w, u1 = std::min(float((x + 1) * kVtPageSize) / w, 1.0f);
+        const float v0 = float(y * kVtPageSize) / h, v1 = std::min(float((y + 1) * kVtPageSize) / h, 1.0f);
+        const auto [low, high] = height_range(r.source, u0, v0, u1, v1);
+        const Vec3 lo{(u0 - 0.5f) * r.sizeX, low, (v0 - 0.5f) * r.sizeZ};
+        const Vec3 hi{(u1 - 0.5f) * r.sizeX, high, (v1 - 0.5f) * r.sizeZ};
+        if (!box_in_frustum(v.viewProj, v.z01, lo, hi, r.source.model)) return;
+        cache_.want(r.id, level, x, y);
+        ++asked;
+        if (level == 0) return;
+        float metres = v.pixel;
+        if (!v.ortho) {
+            const Vec3 cam = r.source.model.inverse().transform_point(v.camera);
+            const Vec3 closest{std::clamp(cam.x, lo.x, hi.x), std::clamp(cam.y, lo.y, hi.y), std::clamp(cam.z, lo.z, hi.z)};
+            metres = length(cam - closest) * v.pixel;
+        }
+        const float texels = metres * std::max(float(g.width) / r.sizeX, float(g.height) / r.sizeZ);
+        const float score = std::ldexp(1.0f, level) / std::clamp(texels, 1.0e-6f, 1.0e9f);
+        if (score > 1.0f) open.push({score, record, level, x, y});
+    };
+    for (std::size_t i = 0; i < job_.size(); ++i) ask(int(i), job_[i]->geometry.levels() - 1, 0, 0);
+    const int share = side_ * side_ * kGroundWantedShare / 8 / std::max({1, frameViews_, lastViews_});
+    while (!open.empty() && asked + 4 <= share) {
+        const Page p = open.top();
+        open.pop();
+        const VtGeometry& g = job_[std::size_t(p.record)]->geometry;
+        for (int cy = 2 * p.y; cy <= 2 * p.y + 1; ++cy)
+            for (int cx = 2 * p.x; cx <= 2 * p.x + 1; ++cx)
+                if (cx < g.pages_x(p.level - 1) && cy < g.pages_y(p.level - 1)) ask(p.record, p.level - 1, cx, cy);
     }
-    // The level whose texels are the size of a pixel at the closest point of the page: finer ones under it when this one is
-    // coarser than that.
-    const float texels = metres * std::max(float(g.width) / r.sizeX, float(g.height) / r.sizeZ);
-    const int wanted = texels > 1.0f ? int(std::floor(std::log2(std::min(texels, 1.0e9f)))) : 0;
-    if (level <= wanted) return;
-    for (int cy = 2 * y; cy <= 2 * y + 1; ++cy)
-        for (int cx = 2 * x; cx <= 2 * x + 1; ++cx)
-            if (cx < g.pages_x(level - 1) && cy < g.pages_y(level - 1)) want(r, v, level - 1, cx, cy);
 }
 
 void GroundTextures::add(const GroundSource& s, const GroundView& view) {
@@ -536,8 +590,7 @@ void GroundTextures::add(const GroundSource& s, const GroundView& view) {
         r.splatVersion[m] = map.version;
     }
     place(r);
-    const int top = r.geometry.levels() - 1;
-    want(r, view, top, 0, 0);
+    view_ = view;
 }
 
 void GroundTextures::draw_page(Gpu& gpu, const TextureAsset* white, Record& r, int level, int x, int y, int slot, bool surfacePass) {
@@ -683,6 +736,7 @@ void GroundTextures::draw_page(Gpu& gpu, const TextureAsset* white, Record& r, i
 
 void GroundTextures::compose(Gpu& gpu, const TextureAsset* white) {
     if (state_ <= 0 || job_.empty() || gpu.commands().pass_state() != gpu::PassState::None) return;
+    want_pages();
     const int budget = complete_ ? side_ * side_ : std::max(0, kGroundPagesPerFrame - composedFrame_);
     // The coarsest page of every terrain goes in whatever the budget says: there is never a hole.
     int unready = 0;

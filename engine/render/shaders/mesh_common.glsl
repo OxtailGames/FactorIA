@@ -1157,12 +1157,17 @@ vec3 fa_retro_depth(vec3 c) {
 }
 float fa_fix_of(float packed, float scale) { return mod(floor(packed / scale + 0.01), 4.0); }
 
+// Where the standard maps are read. A program whose surface() replaces them defines it (terrain.glsl).
+#ifndef FA_STD_UV
+#define FA_STD_UV(uv) (uv)
+#endif
+
 // What a MeshRenderer without a material draws: texture * color, normal map, metallic/roughness maps, occlusion,
 // emissive. surface() starts from it.
 Surface fa_standard_surface(in SurfaceInput i) {
     Surface s;
     vec4 base_t;
-    FA_VT_READ(base_t, fa_tex, fa_vt[0], i.uv)
+    FA_VT_READ(base_t, fa_tex, fa_vt[0], FA_STD_UV(i.uv))
     base_t.rgb = fa_tex_fix(base_t.rgb, fa_fix_of(fa_maps.w, 1.0));
     vec4 albedo4 = base_t * fa_base_color * i.vertex_color;
     s.albedo = albedo4.rgb;
@@ -1181,7 +1186,7 @@ Surface fa_standard_surface(in SurfaceInput i) {
         }
     }
     vec4 mrt;
-    FA_VT_READ(mrt, fa_mr_tex, fa_vt[2], i.uv)
+    FA_VT_READ(mrt, fa_mr_tex, fa_vt[2], FA_STD_UV(i.uv))
     mrt.rgb = fa_tex_fix(mrt.rgb, fa_fix_of(fa_maps.w, 64.0));
     s.metallic = clamp(fa_pbr.x * mrt.b, 0.0, 1.0);
     s.roughness = clamp(fa_pbr.y * mrt.g, 0.05, 1.0);

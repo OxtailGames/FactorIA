@@ -886,6 +886,7 @@ void Renderer::shutdown() {
         im.destroy_light_resources();
         im.lightAtlas.destroy(im.gpu.device());  // its images are destroyed with the context still open
         im.destroy_decal_atlas();
+        im.grounds.destroy();
         destroy_target(im.gpu.device(), im.shadowTarget);
         im.free_retired_shadow_targets();
         if (im.gpu.has_device()) im.gpu.device().destroy_swapchain();

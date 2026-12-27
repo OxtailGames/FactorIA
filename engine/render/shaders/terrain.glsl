@@ -49,6 +49,9 @@ layout(binding=5) uniform fa_material {
     // metre along z, 1 = linear scene).
     vec4 fa_t_g0; vec4 fa_t_g1; vec4 fa_t_g2; vec4 fa_t_g3;
 };
+// With a ground texture the standard maps' slots hold its atlases: surface() replaces what is read there, so every pixel
+// reads one texel of them, which stays in the cache (the terrain's uv is in metres: it would fetch all over the atlas).
+#define FA_STD_UV(uv) ((uv) * (fa_t_g0.x >= 0.0 ? 0.0 : 1.0))
 layout(binding=6) uniform texture2D fa_t_height;
 layout(binding=2) uniform sampler fa_t_height_smp;
 layout(binding=7) uniform texture2DArray fa_t_albedo;

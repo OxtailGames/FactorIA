@@ -220,6 +220,27 @@ TEST_CASE("ground texture: a still view composes nothing, a paint stroke only it
     CHECK(differences(layered, after).first < 0.03f);
 }
 
+TEST_CASE("ground texture: a view that needs more pages than fit gets them coarser, and settles") {
+    Gfx g(1280, 720);
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_flat.png", false);
+    World w;
+    // Straight down, a pixel 1.9 texels wide: the finest level over 76 x 43 m is some three hundred pages.
+    add_camera(w, {0, 60, 0}, -90.0f, true, 21.4f);
+    add_sun(w);
+    const Entity ground = add_terrain(w, heightmap);
+    set_ground(w, ground, true, 32.0f);
+    const Image composed = settled(g, w);
+    CHECK(g.renderer.stats().groundPages > 100);
+    CHECK(g.renderer.stats().groundPages <= 224);  // seven eighths of the 256 the atlases hold
+    for (int i = 0; i < 5; ++i) {
+        g.render(w);
+        CHECK(g.renderer.stats().groundPagesComposed == 0);
+    }
+    set_ground(w, ground, false);
+    CHECK(differences(settled(g, w), composed).first < 0.03f);
+}
+
 TEST_CASE("ground texture: a road and a ground decal are composed, follow their moves and are not drawn again") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

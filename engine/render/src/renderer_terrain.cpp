@@ -1320,6 +1320,7 @@ int TerrainRenderer::gather(const View& v, std::deque<TerrainDraw>& draws, std::
             s.heightOffset = t.heightOffset;
             s.heightScale = t.heightScale;
             s.heights = en->heights.get();
+            s.bounds = &en->bounds;
         }
         j.draw = &d;
         jobs.push_back(std::move(j));

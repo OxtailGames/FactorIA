@@ -475,6 +475,13 @@ std::vector<FeatureDef> build_table() {
          "heightmap, the holes) or is drawn with neutral grey layers (the layers, the splat maps), and the log says "
          "which.",
          nullptr},
+        {"groundTexture", "",
+         "Ground texture (M128.3, Terrain.groundTexture): the terrain's layers, the roads and the ground decals composed "
+         "once into pages that the terrain reads with one lookup, and MeshRenderer.groundBlend. The pages are drawn (no "
+         "compute) and chosen on the CPU, so every backend with textures of at least 1088 pixels a side has it; "
+         "elsewhere the terrain blends its layers per pixel and the log says so "
+         "(docs/rendering/RENDERING_GROUND.md).",
+         nullptr},
         {"foliage", "",
          "Foliage: thousands of instances of a mesh drawn with instancing from a data file, with wind, LODs and a "
          "fade-out distance (the Foliage component, M75.6). Every backend.",
@@ -823,6 +830,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"occlusionPortals", Feature::Terrain},
     {"occlusionGpu", Feature::Terrain},
     {"terrain", Feature::Terrain},
+    {"groundTexture", Feature::Terrain},
     {"foliage", Feature::Terrain},
     {"water3d", Feature::Mesh3D},
     {"ssao", Feature::PostFx3D},

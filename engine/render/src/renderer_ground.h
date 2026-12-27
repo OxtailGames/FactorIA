@@ -28,9 +28,13 @@ struct TerrainHeights;
 namespace fa::render {
 
 struct TerrainDraw;
+class TerrainTileBounds;
 
 inline constexpr int kGroundAtlasMaxSide = 16;         // pages a side of the two atlases
 inline constexpr int kGroundPagesPerFrame = 16;        // composed in one frame at most (a capture composes all it needs)
+// The pages the views of a frame ask for together at most: less than the atlases hold, so that a camera that moves finds slots
+// while the pages it leaves are still kept (kVtKeepFrames).
+inline constexpr int kGroundWantedShare = 7;           // eighths of the capacity
 inline constexpr int kGroundMaxTexels = 16384;         // a side of a terrain's virtual texture at most
 inline constexpr int kGroundRows = 4;                  // vec4 the terrain's block takes for it (terrain.glsl fa_t_g0..g3)
 inline constexpr std::uint64_t kGroundKeepFrames = 120;  // a terrain nobody draws for this long gives its pages back
@@ -44,6 +48,7 @@ struct GroundSource {
     float lowest = 0.0f, highest = 0.0f;  // the terrain's local heights
     float heightOffset = 0.0f, heightScale = 0.0f;
     const TerrainHeights* heights = nullptr;
+    const TerrainTileBounds* bounds = nullptr;  // the height range of its parts (null: lowest..highest everywhere)
     Color grey;  // scene space: what a layer without a picture shows
     bool linear = false;
 };
@@ -98,9 +103,9 @@ public:
     // `cameraTags` tells apart cameras that draw different things (Camera.showTags / hideTags): each keeps its own pages.
     void begin_job(std::uint64_t serial, const World* world, std::uint64_t cameraTags,
                    std::vector<GroundOverlay> overlays, bool complete);
-    // Registers a terrain of the job: marks what changed since its pages were composed and wants the pages `view` needs.
+    // Registers a terrain of the job, seen by `view`: marks what changed since its pages were composed.
     void add(const GroundSource& source, const GroundView& view);
-    // Draws the job's new and changed pages (outside any pass).
+    // Wants the pages the job's view needs and draws the new and changed ones (outside any pass).
     void compose(Gpu& gpu, const TextureAsset* white);
     // The job's page tables, appended to the light data texture (`texels`, `rows` of kLightTextureWidth), and each draw's
     // block rows set. Draws of a terrain without its coarsest page keep the layers.
@@ -136,7 +141,7 @@ private:
     void place(Record& r);
     void mark(Record& r, const std::array<float, 4>& uv);
     void mark_all(Record& r);
-    void want(Record& r, const GroundView& view, int level, int x, int y);
+    void want_pages();
     void draw_page(Gpu& gpu, const TextureAsset* white, Record& r, int level, int x, int y, int slot, bool surfacePass);
     void release(Record& r);
 
@@ -156,6 +161,8 @@ private:
     const World* world_ = nullptr;
     std::uint64_t tags_ = 0;
     std::uint64_t serial_ = 0, jobs_ = 0;
+    GroundView view_;                        // of the job
+    int frameViews_ = 0, lastViews_ = 0;    // jobs with a ground in this frame and in the one before
     int composedFrame_ = 0;
     std::uint64_t composed_ = 0;
     bool complete_ = false;
