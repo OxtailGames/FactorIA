@@ -48,6 +48,8 @@ struct PvCopy {
     int x = 0, y = 0, width = 0, height = 0;
 };
 
+struct PvBatch;
+
 class PvSystem {
 public:
     // The frame's start: takes a new bake, drops one that is gone and plans what is resident for `eyes` (in the baked world's
@@ -107,6 +109,8 @@ private:
     };
 
     bool ensure_images(gpu::Device& device);
+    void write_blocks(PvBatch& batch);
+    void build_tables(const std::vector<ProbeVolumeData>& volumes);
     void plan_residency();  // for lastEyes_ and captureEye_
     void reset_chunks(const LightmapSetAsset& set, int pool);
     void drop_chunks();
@@ -166,7 +170,7 @@ private:
         float minSpacing = 1.0f, maxDistance = 30.0f;
     };
     std::vector<Shape> shapes_;
-    std::uint64_t tableVersion_ = 0;
+    std::vector<std::uint64_t> built_;  // per table: the version of the residency it was built from
     std::vector<PvResidency::Upload> uploads_;
     std::vector<std::uint8_t> bytes_;  // of one update's uploads, and the rectangles it copies
     std::vector<PvCopy> copies_;

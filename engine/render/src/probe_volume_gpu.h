@@ -171,6 +171,9 @@ public:
     // number.
     int add_part(int table, const ProbeVolumeData* data, std::vector<PvCell> cells, std::vector<float> sight,
                  std::shared_ptr<const void> owner);
+    // A whole volume as a part of table `table`, without a copy of it: `data` must outlive the part. `coarse`: the coarse
+    // level of the set (probe_coarse_level).
+    int add_whole(int table, const ProbeVolumeData& data, int coarse);
     // Gives a part's blocks back and forgets it.
     void remove_part(int part);
     void clear();
@@ -190,6 +193,7 @@ public:
     void step(int budget, std::vector<Upload>& uploads, int coarse = 0);
 
     std::uint64_t version() const { return version_; }  // changes with what is shown
+    std::uint64_t version(int table) const { return shownAt_[std::size_t(table)]; }  // with what that table shows
     bool settled() const;                               // every cell shows what the plan asks
     // The bricks volume `table` shows. Cells of two parts with one box (a coarse cell across a world cell's border) show the
     // fine bricks of both, or one coarse brick with the corners of both: the bricks never overlap.
@@ -230,6 +234,7 @@ private:
     std::vector<int> free_;                   // free slots, the next one last
     int pool_ = 0, used_ = 0;
     std::uint64_t version_ = 1;
+    std::vector<std::uint64_t> shownAt_;  // per table: version_ at its last change
     std::vector<Vec3> plannedFor_;
     bool planned_ = false;
 };

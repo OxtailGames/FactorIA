@@ -16,13 +16,13 @@
 #include "renderer_probes.h"
 #include "shader_cache.h"
 #include "gpu/sokol_shaders.h"
+#include "render_jobs.h"
 #include "shaders/probe.glsl.h"
 
 namespace fa::render {
 namespace {
 
 constexpr int kBytesPerTexel = 8;        // RGBA16F
-constexpr int kBlockRowBytes = 256;      // a block's row in a staging buffer: the alignment every backend accepts
 constexpr int kParamTexels = 1 + 9 * 9;  // the sets and their blend, then the sky transfer (fs_pv_resolve)
 constexpr int kParamRowBytes = (kParamTexels * kBytesPerTexel + 255) / 256 * 256;
 constexpr int kPvReadsInFlight = 4;   // chunk jobs at once
@@ -37,25 +37,35 @@ std::uint16_t half_of(float f) {
 // first fill of a set needs is bigger, and goes with that frame.
 constexpr std::size_t kPvStagingKeep = 1024 * 1024;
 
-// The staging bytes of one update and the copies out of them.
-struct Batch {
-    std::vector<std::uint8_t>& bytes;
-    std::vector<PvCopy>& copies;
-    void add(const float* texels, int width, int height, int rowBytes, int x, int y) {
-        const std::size_t at = bytes.size();
-        bytes.resize(at + std::size_t(rowBytes) * std::size_t(height), 0);
-        for (int row = 0; row < height; ++row) {
-            std::uint8_t* out = bytes.data() + at + std::size_t(row) * std::size_t(rowBytes);
-            for (int i = 0; i < width * 4; ++i) {
-                const std::uint16_t half = half_of(texels[std::size_t(row) * std::size_t(width) * 4 + std::size_t(i)]);
-                std::memcpy(out + std::size_t(i) * 2, &half, 2);
-            }
+// RGBA float texels as the half floats of the source image, `rowBytes` from one row to the next.
+void write_half(const float* texels, int width, int height, std::uint8_t* to, int rowBytes) {
+    for (int row = 0; row < height; ++row) {
+        std::uint8_t* out = to + std::size_t(row) * std::size_t(rowBytes);
+        for (int i = 0; i < width * 4; ++i) {
+            const std::uint16_t half = half_of(texels[std::size_t(row) * std::size_t(width) * 4 + std::size_t(i)]);
+            std::memcpy(out + std::size_t(i) * 2, &half, 2);
         }
-        copies.push_back(PvCopy{at, rowBytes, x, y, width, height});
     }
-};
+}
 
 }  // namespace
+
+// The staging bytes of one update and the copies out of them.
+struct PvBatch {
+    std::vector<std::uint8_t>& bytes;
+    std::vector<PvCopy>& copies;
+    // Room for one copy; returns where its bytes start.
+    std::size_t reserve(int width, int height, int rowBytes, int x, int y) {
+        const std::size_t at = bytes.size();
+        bytes.resize(at + std::size_t(rowBytes) * std::size_t(height), 0);
+        copies.push_back(PvCopy{at, rowBytes, x, y, width, height});
+        return at;
+    }
+    void add(const float* texels, int width, int height, int rowBytes, int x, int y) {
+        const std::size_t at = reserve(width, height, rowBytes, x, y);
+        write_half(texels, width, height, bytes.data() + at, rowBytes);
+    }
+};
 
 int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set, const std::vector<Vec3>& eyes,
                    int presetBlocks, bool asItIs) {
@@ -165,7 +175,7 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     }
     bytes_.clear();
     copies_.clear();
-    Batch batch{bytes_, copies_};
+    PvBatch batch{bytes_, copies_};
     uploads_.clear();
     // The first frame of a set takes the coarse level of everything, so no surface goes without light, and a chunk that
     // comes in later has its coarse level at once too (up to a quarter of the pool a frame, what the coarse level takes at
@@ -174,21 +184,7 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     residency_.step(everyUpload_ ? std::numeric_limits<int>::max() : kPvUploadsPerFrame, uploads_, coarse);
     filling_ = false;
     everyUpload_ = false;
-    std::array<float, kPvBlockFloats> block{};
-    for (const PvResidency::Upload& u : uploads_) {
-        const ProbeVolumeData& v = residency_.data(u.part);
-        probe_volume_block(v, u.probe, block.data());
-        block[4 * ((kGiBlockH - 1) * kGiBlockW + 9) + 3] = float(u.volume + 1);  // the meta texel: whose parameters
-        const GiTexel at = probe_volume_source_origin(u.slot, pool, false);
-        batch.add(block.data(), kGiBlockW, kGiBlockH, kBlockRowBytes, at.x, at.y);
-        if (hours_ && v.sets() > 1) {
-            probe_volume_hour_block(v, u.probe, block.data());
-            const GiTexel more = probe_volume_source_origin(u.slot, pool, true);
-            batch.add(block.data(), kGiBlockW, kGiBlockH, kBlockRowBytes, more.x, more.y);
-        }
-        filled_[std::size_t(u.slot)] = 1;
-        dirty_[std::size_t(u.slot)] = 2;
-    }
+    write_blocks(batch);
     lastUploads_ = int(uploads_.size());
 
     // The hour and the sky of each volume: a row of the source. Compared as the half floats it holds, so what a row says is
@@ -289,17 +285,81 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     lastResolved_ = int(rects_.size());
     if (!rects_.empty()) probes.pv_resolve(gpu, atlasTarget, sourceView_, rects_, regionRows, paramBase, drawCalls);
 
-    if (tableVersion_ != residency_.version() || tables_.size() != volumes.size()) {
-        tableVersion_ = residency_.version();
-        tables_.resize(volumes.size());
-        shapes_.resize(volumes.size());
-        for (std::size_t i = 0; i < volumes.size(); ++i) {
+    build_tables(volumes);
+}
+
+// The blocks of this frame's uploads into the staging bytes. Slots side by side in a row of the source are one copy. Their
+// places are laid out first; the texels are then made on the job system's threads, each block in its own bytes.
+void PvSystem::write_blocks(PvBatch& batch) {
+    const int pool = residency_.pool();
+    struct Place {
+        std::size_t at = 0, hourAt = 0;
+        int rowBytes = 0;
+        bool hours = false;
+    };
+    std::vector<Place> places(uploads_.size());
+    auto with_hours = [&](std::size_t i) { return hours_ && residency_.data(uploads_[i].part).sets() > 1; };
+    for (std::size_t first = 0, end = 0; first < uploads_.size(); first = end) {
+        const GiTexel at = probe_volume_source_origin(uploads_[first].slot, pool, false);
+        const bool hours = with_hours(first);
+        for (end = first + 1; end < uploads_.size() && with_hours(end) == hours; ++end) {
+            const GiTexel next = probe_volume_source_origin(uploads_[end].slot, pool, false);
+            if (next.y != at.y || next.x != at.x + int(end - first) * kGiBlockW) break;
+        }
+        const int width = int(end - first) * kGiBlockW;
+        const int rowBytes = (width * kBytesPerTexel + 255) / 256 * 256;
+        const std::size_t main = batch.reserve(width, kGiBlockH, rowBytes, at.x, at.y);
+        std::size_t more = 0;
+        if (hours) {
+            const GiTexel to = probe_volume_source_origin(uploads_[first].slot, pool, true);
+            more = batch.reserve(width, kGiBlockH, rowBytes, to.x, to.y);
+        }
+        for (std::size_t i = first; i < end; ++i) {
+            const std::size_t x = (i - first) * std::size_t(kGiBlockW * kBytesPerTexel);
+            places[i] = {main + x, more + x, rowBytes, hours};
+        }
+    }
+    rjobs::run("render.probe_blocks", rjobs::split(uploads_.size(), 64, 128), [&](const jobs::Chunk& chunk) {
+        std::array<float, kPvBlockFloats> block{};
+        for (std::size_t i = chunk.begin; i < chunk.end; ++i) {
+            const PvResidency::Upload& u = uploads_[i];
+            const ProbeVolumeData& v = residency_.data(u.part);
+            const Place& p = places[i];
+            probe_volume_block(v, u.probe, block.data());
+            block[4 * ((kGiBlockH - 1) * kGiBlockW + 9) + 3] = float(u.volume + 1);  // the meta texel: whose parameters
+            write_half(block.data(), kGiBlockW, kGiBlockH, batch.bytes.data() + p.at, p.rowBytes);
+            if (p.hours) {
+                probe_volume_hour_block(v, u.probe, block.data());
+                write_half(block.data(), kGiBlockW, kGiBlockH, batch.bytes.data() + p.hourAt, p.rowBytes);
+            }
+        }
+    });
+    for (const PvResidency::Upload& u : uploads_) {
+        filled_[std::size_t(u.slot)] = 1;
+        dirty_[std::size_t(u.slot)] = 2;
+    }
+}
+
+// The table of every volume whose shown bricks changed, each on its own.
+void PvSystem::build_tables(const std::vector<ProbeVolumeData>& volumes) {
+    tables_.resize(volumes.size());
+    shapes_.resize(volumes.size());
+    built_.resize(volumes.size(), 0);
+    std::vector<std::size_t> stale;
+    for (std::size_t i = 0; i < volumes.size(); ++i) {
+        if (built_[i] == residency_.version(int(i))) continue;
+        built_[i] = residency_.version(int(i));
+        stale.push_back(i);
+    }
+    rjobs::run("render.probe_tables", rjobs::split(stale.size(), 1, 2), [&](const jobs::Chunk& chunk) {
+        for (std::size_t n = chunk.begin; n < chunk.end; ++n) {
+            const std::size_t i = stale[n];
             tables_[i] = build_probe_table(residency_.shown(int(i)), volumes[i].maxLevel);
             // Inside out when nothing of the volume is in (a streamed one with every chunk out).
             shapes_[i] = {Vec3{1, 1, 1}, Vec3{}, volumes[i].minSpacing, volumes[i].maxDistance};
             residency_.bounds(int(i), shapes_[i].lo, shapes_[i].hi);
         }
-    }
+    });
 }
 
 int PvSystem::view_region(const Vec3& eye, double originX, double originY, double originZ,
@@ -361,8 +421,7 @@ void PvSystem::reset_chunks(const LightmapSetAsset& set, int pool) {
     for (std::size_t i = 0; i < volumes.size(); ++i) {
         const ProbeVolumeData& v = volumes[i];
         if (v.probe_count() > 0) {  // bricks of no world cell: whole, as in a scene that is not streamed
-            std::shared_ptr<PvPart> part = prepare_probe_part(v, coarseLevel_);
-            residency_.add_part(int(i), &part->data, std::move(part->cells), std::move(part->sight), part);
+            residency_.add_whole(int(i), v, coarseLevel_);
             continue;
         }
         const auto header = std::make_shared<const ProbeVolumeData>(v);
@@ -586,7 +645,7 @@ void PvSystem::release(gpu::Device& device) {
     params_.clear();
     tables_.clear();
     shapes_.clear();
-    tableVersion_ = 0;
+    built_.clear();
     lastUploads_ = lastResolved_ = 0;
 }
 
