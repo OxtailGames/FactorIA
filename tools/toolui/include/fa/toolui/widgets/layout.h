@@ -14,6 +14,8 @@ struct FormRowProps {
     Text name;
     bool changed = false;     // the value is not the one it had: a mark
     bool resettable = false;  // it has a value to go back to: the button that asks for it
+    // The name takes the keyboard, a right click and the menu key: for a context_menu whose target is "<id>/name".
+    bool menu = false;
     Text tooltip;
     bool enabled = true;
     Text reason;

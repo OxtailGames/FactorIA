@@ -179,6 +179,7 @@ struct Pass {
         toolui::FormRowProps props;
         props.name = literal_text(info.name);
         props.changed = row.overridden;
+        props.menu = row.overridden;
         props.tooltip = literal_text(tip);
         const auto control = [&] {
             InspectorField f{ui,
@@ -217,11 +218,8 @@ struct Pass {
             toolui::form_row(ui, info.name, props, control);
         } else {
             // The params of a material are rows of their own: they take the whole width, under their field's name.
-            ui.column(info.name, grow());
-            toolui::LabelProps name;
-            name.text = props.name;
-            name.tooltip = props.tooltip;
-            toolui::label(ui, "name", name);
+            toolui::form_row(ui, info.name, props, [] {});
+            ui.column("params-" + info.name, grow());
             control();
             ui.close();
         }

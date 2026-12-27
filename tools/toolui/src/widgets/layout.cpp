@@ -117,7 +117,11 @@ void form_row_begin(Ui& ui, std::string_view key, const FormRowProps& props) {
     name.decor.ink = ColorRole::TextDim;
     name.decor.tip = true;
     name.tooltip = props.tooltip;
-    name.input.hover = widget::says_something(props);
+    name.input.hover = props.menu || widget::says_something(props);
+    if (props.menu) {
+        name.input.context = name.input.focus = true;
+        name.decor.ring = true;
+    }
     name.layout.width = column.width;
     name.layout.height = ui.theme().size(Size::Control);
     name.layout.shrink = 1.0f;
