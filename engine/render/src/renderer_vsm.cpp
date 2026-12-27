@@ -707,10 +707,10 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
         item(i).vsmBox = int(job.extents.size());
         job.extents.push_back({b.x0, b.y0, b.x1, b.y1});
         if (track)
-            view.casters.add(job.ids[i], job.signatures[i],
-                             {origin.x + lo.x, origin.y + lo.y, origin.z + lo.z, origin.x + hi.x, origin.y + hi.y,
-                              origin.z + hi.z},
-                             job.kinds[i] == 2);
+            view.casters.add(
+                job.ids[i], job.signatures[i],
+                {origin.x + lo.x, origin.y + lo.y, origin.z + lo.z, origin.x + hi.x, origin.y + hi.y, origin.z + hi.z},
+                job.kinds[i] == 2);
     }
     job.localBoxes.resize(packed);
     s.changed.clear();

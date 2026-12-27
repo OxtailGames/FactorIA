@@ -435,7 +435,7 @@ TEST_CASE("virtual shadows of lights: two cameras with different masks each get 
     };
     const Image main = settle(g, r.w);
     r.w.bump_scene_generation();
-    const Image without = capture();                // the masked camera asks first
+    const Image without = capture();              // the masked camera asks first
     CHECK(differing(main, settle(g, r.w)) <= 4);  // ... and the screen still has the pillar's shadow
     CHECK(differing(without, capture(), 0.0f) == 0);
     CHECK(differing(without, main) > 100);

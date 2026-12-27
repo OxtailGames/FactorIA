@@ -226,7 +226,8 @@ private:
         std::uint64_t seen = 0, compared = 0;
         bool always = false, fresh = true;
     };
-    std::unordered_map<std::uint64_t, Caster> casters_;  // its elements never move, so the lists below can point at them
+    std::unordered_map<std::uint64_t, Caster>
+        casters_;  // its elements never move, so the lists below can point at them
     // The ids of add() in its order, this frame and the last: every one of `last_` is still in the map.
     std::vector<std::pair<std::uint64_t, Caster*>> now_, last_;
     std::uint64_t frame_ = 0;
