@@ -807,10 +807,10 @@ TerrainDrop drop_terrain_steps(UndoStack& stack, const std::string& entityId, st
     if (lost == 0) return out;
     stack.erase_if([&](UndoEntry& e) {
         if (e.kind != UndoEntry::Kind::Command) return false;
-        const std::size_t removed = std::erase_if(e.inverse, [&](const UndoCommand& c) {
+        const std::size_t removed = std::erase_if(e.inverse.edit(), [&](const UndoCommand& c) {
             return c.step != 0 && c.step <= lost && names_terrain(c, "terrain.undo", entityId);
         });
-        const std::size_t redone = std::erase_if(e.forward, [&](const UndoCommand& c) {
+        const std::size_t redone = std::erase_if(e.forward.edit(), [&](const UndoCommand& c) {
             return c.step != 0 && c.step <= lost && names_terrain(c, "terrain.redo", entityId);
         });
         if (removed == 0 && redone == 0) return false;
@@ -851,8 +851,8 @@ FoliageDrop drop_foliage_commands(UndoStack& stack, const std::string& entityId,
         if (e.kind != UndoEntry::Kind::Command) return false;
         const std::size_t before = e.inverse.size() + e.forward.size();
         const std::size_t undos = std::size_t(std::count_if(e.inverse.begin(), e.inverse.end(), mine));
-        std::erase_if(e.inverse, mine);
-        std::erase_if(e.forward, mine);
+        std::erase_if(e.inverse.edit(), mine);
+        std::erase_if(e.forward.edit(), mine);
         if (e.inverse.size() + e.forward.size() == before) return false;
         out.steps += undos;
         if (e.inverse.empty()) {

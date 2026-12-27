@@ -209,6 +209,39 @@ TEST_CASE("inspector rows: a long selection is compared by slices, once per chan
     CHECK_FALSE(row_of(w, m, "Shape2D", "filled").mix.mixed);  // the last answer stands until the next one
 }
 
+TEST_CASE("inspector rows: changes that come faster than a round of comparisons still let every row be known") {
+    World w;
+    std::vector<std::string> ids;
+    // One row takes two whole builds: without rounds it would take all of them again after every change.
+    const int count = int(2 * kInspectorMixSlice) + 1;
+    for (int i = 0; i < count; ++i) {
+        const std::string id = "e" + std::to_string(i);
+        add(w, w.create("Crate", id), "Shape2D");
+        ids.push_back(id);
+    }
+    InspectorModel m;
+    m.sync(w, ids, w.scene_generation());
+    const auto build = [&] {
+        m.begin_build();
+        (void)row_of(w, m, "Shape2D", "filled");
+        (void)row_of(w, m, "Shape2D", "thickness");
+    };
+    for (int i = 0; i < 4; ++i) {
+        m.stale();  // a tick of Play before each build
+        build();
+    }
+    CHECK_FALSE(row_of(w, m, "Shape2D", "filled").mix.mixed);
+    CHECK_FALSE(row_of(w, m, "Shape2D", "thickness").mix.mixed);
+    // Paused: the round in hand and one more with the last values, then nothing asks for another build.
+    int builds = 0;
+    do {
+        build();
+        ++builds;
+    } while (m.pending() && builds < 100);
+    CHECK_FALSE(m.pending());
+    CHECK(builds <= 8);
+}
+
 TEST_CASE("inspector rows: long values are summarised") {
     World w;
     const Entity e = w.create("Map", "map");

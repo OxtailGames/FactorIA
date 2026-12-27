@@ -210,7 +210,7 @@ struct InspectorRow {
     std::string prefabValue;   // what the prefab has, as JSON
     std::uint64_t readAt = 0;  // InspectorModel::epoch() when `value` was read
     // `mix` against the other selected entities: the mix epoch it was worked out in (0: never), and the comparison under
-    // way, which takes several builds for a long selection.
+    // way, which takes several builds for a long selection (`comparing`: the round it belongs to).
     std::uint64_t mixAt = 0, comparing = 0;
     std::size_t compared = 0;
     FieldMix found;
@@ -267,14 +267,17 @@ public:
     const std::vector<std::pair<const TypeInfo*, int>>& partial() const { return partial_; }
     const InspectorHeader& header(const World& world);
     // The row, read now if it is out of date. Where the selected entities differ is worked out once per change, up to
-    // kInspectorMixSlice entities a build: until the first answer the row counts as differing.
+    // kInspectorMixSlice entities a build: until the first answer the row counts as differing. The comparisons go in
+    // rounds: the one in hand ends before the changes made during it start the next one, so changes that come faster than
+    // a round takes (a game that runs) do not keep the last rows from ever being compared.
     const InspectorRow& read(const World& world, const InspectorBlock& block, InspectorRow& row);
     bool fresh(const InspectorRow& row) const {
         return row.readAt == epoch_ && (entities_.size() < 2 || row.mixAt == mixEpoch_);
     }
     void begin_build() {
         slice_ = kInspectorMixSlice;
-        pending_ = false;
+        if (!unfinished_) round_ = mixEpoch_;
+        unfinished_ = pending_ = false;
     }
     bool pending() const { return pending_; }  // a row asked for is still being compared
     // While a gesture of the panel writes, what it changes does not make the comparisons start again: they do once, when
@@ -309,9 +312,9 @@ private:
     std::uint64_t generation_ = 0, revision_ = 0, list_ = 0, seen_ = 0;
     std::uint64_t epoch_ = 1, rebuilds_ = 0, reads_ = 0;
     double tickedAt_ = 0.0;
-    std::uint64_t mixEpoch_ = 1;
+    std::uint64_t mixEpoch_ = 1, round_ = 1;  // round_: the mix epoch the comparisons under way are for
     std::size_t slice_ = kInspectorMixSlice;
-    bool held_ = false, changedWhileHeld_ = false, pending_ = false;
+    bool held_ = false, changedWhileHeld_ = false, pending_ = false, unfinished_ = false;
 };
 
 }  // namespace fa::editor

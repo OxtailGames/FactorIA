@@ -658,6 +658,33 @@ TEST_CASE("undo inverse: several destroys chained in one step come back in order
     CHECK(s.scene() == before);
 }
 
+TEST_CASE("undo stack: a merged entry finds each target's command in any order, and a new one goes in once") {
+    UndoStack st;
+    const auto write = [&](const char* target, int value) {
+        const Json args = Json::object({{"id", target}, {"fields", Json::object({{"v", value}})}});
+        st.push_command({UndoCommand{"scene.set_component", args, target}},
+                        {UndoCommand{"scene.set_component", args, target}}, !st.empty(), CoalesceMode::Merge);
+    };
+    const auto targets = [](const UndoCommands& list) {
+        std::string out;
+        for (const UndoCommand& c : list) out += c.target;
+        return out;
+    };
+    for (const char* t : {"a", "b", "c", "a", "c", "b"}) write(t, 1);
+    write("d", 2);
+    write("a", 3);
+    REQUIRE(st.size() == 1);
+    CHECK(targets(st.back().forward) == "cbda");  // the last written goes last
+    CHECK(targets(st.back().inverse) == "dcba");  // the first values seen, newest target first
+    CHECK(st.back().forward[3].args["fields"]["v"] == 3);
+    CHECK(st.back().inverse[3].args["fields"]["v"] == 1);
+    // A copy of an entry is its own.
+    UndoEntry copy = st.back();
+    write("e", 4);
+    CHECK(targets(copy.forward) == "cbda");
+    CHECK(targets(st.back().forward) == "cbdae");
+}
+
 TEST_CASE("undo inverse: bones.create is undone by destroying the chain and redone with the same ids") {
     Session s(kStructScene);
     UndoPlan plan = s.edit_round_trip(

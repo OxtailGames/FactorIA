@@ -234,7 +234,7 @@ const InspectorRow& InspectorModel::read(const World& world, const InspectorBloc
         ++reads_;
         row.value = inspector_field_value(world, entities_.front(), type, *row.field);
     }
-    if (entities_.size() > 1 && row.mixAt != mixEpoch_) compare(world, type, row);
+    if (entities_.size() > 1 && row.mixAt < round_) compare(world, type, row);
     return row;
 }
 
@@ -242,8 +242,8 @@ void InspectorModel::compare(const World& world, const TypeInfo& type, Inspector
     const FieldInfo& f = *row.field;
     const void* primary = world.get(entities_.front(), type);
     if (!primary) return;
-    if (row.comparing == 0) {
-        row.comparing = mixEpoch_;
+    if (row.comparing != round_) {
+        row.comparing = round_;
         row.compared = 1;
         row.found = {};
         if (const int parts = float_parts(f.kind); parts > 1) row.found.parts.assign(std::size_t(parts), false);
@@ -260,13 +260,13 @@ void InspectorModel::compare(const World& world, const TypeInfo& type, Inspector
         if (other && add_to_mix(f, primary, other, row.found)) row.compared = entities_.size();
     }
     if (row.compared < entities_.size()) {
-        pending_ = true;
+        pending_ = unfinished_ = true;
         return;
     }
     row.mix = row.found;
     row.mixAt = row.comparing;
     row.comparing = 0;
-    if (row.mixAt != mixEpoch_) pending_ = true;  // edited while it was being compared: once more
+    if (row.mixAt != mixEpoch_) pending_ = true;  // edited during the round: once more in the next one
 }
 
 void InspectorModel::hold_mixes(bool hold) {
