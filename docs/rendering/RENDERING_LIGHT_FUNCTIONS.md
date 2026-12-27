@@ -112,4 +112,5 @@ runs differ by about 0.3 ms, so smaller differences cannot be told apart.
 | volumetric fog, one spot light | 9.9 ms | 9.7 ms |
 | the same with a cookie (before, the fog ignored it) | 10.2 ms | 10.3 ms |
 
-A scene that uses none of this shows no change, an animated picture costs less than 0.1 ms, and so does the cookie in the fog.
+Eight animated pictures together stay inside that noise, so each costs under 0.1 ms. Neither a scene that uses none of this nor the
+cookie in the fog shows a cost these runs can measure.
