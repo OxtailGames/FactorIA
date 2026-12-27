@@ -555,9 +555,7 @@ TEST_CASE("light probes: equal meshes in even light of a ProbeVolume share draws
 namespace {
 
 // A black sky and clear colour, so a pixel that sees no mesh is black.
-void black_sky(World& w) {
-    w.settings().skyColor = w.settings().horizonColor = Color{0, 0, 0, 1};
-}
+void black_sky(World& w) { w.settings().skyColor = w.settings().horizonColor = Color{0, 0, 0, 1}; }
 
 // The floor and the wall of the two rooms as meshes (the bake's boxes are not drawn).
 void add_two_rooms_meshes(World& w) {
@@ -783,8 +781,8 @@ TEST_CASE("probe volumes on the GPU: no seam where two levels of probes meet on 
     const ProbeVolumeSpec& spec = specs.value()[0];
     BakeScene scene;
     ProbePlacement placement = spec.placement, unplaced = spec.placement;
-    add_bake_box(scene, unplaced, {-9, -0.2f, -7}, {9, 0, 7});             // ground: it lights, but draws no probes
-    add_bake_box(scene, placement, {-4.1f, 0, -3}, {-3.9f, 1.5f, 3});      // a wall: probes are dense beside it
+    add_bake_box(scene, unplaced, {-9, -0.2f, -7}, {9, 0, 7});              // ground: it lights, but draws no probes
+    add_bake_box(scene, placement, {-4.1f, 0, -3}, {-3.9f, 1.5f, 3});       // a wall: probes are dense beside it
     add_bake_box(scene, placement, {5.4f, 0, -2.5f}, {5.5f, 0.1f, -2.4f});  // two pebbles stretch the volume over there
     add_bake_box(scene, placement, {5.4f, 0, 2.4f}, {5.5f, 0.1f, 2.5f});
     scene.sky.zenith = scene.sky.horizon = scene.sky.ground = {1, 1, 1};
@@ -829,7 +827,8 @@ TEST_CASE("probe volumes on the GPU: no seam where two levels of probes meet on 
             hi = std::max(hi, here);
             step = std::max({step, std::abs(here - img.pixel(x + 1, y).r), std::abs(here - img.pixel(x, y + 1).r)});
         }
-    MESSAGE("fine " << fine << ", coarse " << coarse << " pixels; floor " << lo << " to " << hi << ", largest step " << step);
+    MESSAGE("fine " << fine << ", coarse " << coarse << " pixels; floor " << lo << " to " << hi << ", largest step "
+                    << step);
     CHECK(lo > 0.5f);
     CHECK(step <= 5.0f / 255.0f);
 }

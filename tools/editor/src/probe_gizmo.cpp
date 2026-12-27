@@ -49,8 +49,7 @@ void draw_volume_bricks(ImDrawList* dl, World& w, const ProbeSet& baked, Vec3 ey
             std::array<ImVec2, 8> at;
             std::array<bool, 8> ahead{};
             for (int k = 0; k < 8; ++k) {
-                corner[std::size_t(k)] =
-                    lo + Vec3{(k & 1) ? side : 0.0f, (k & 2) ? side : 0.0f, (k & 4) ? side : 0.0f};
+                corner[std::size_t(k)] = lo + Vec3{(k & 1) ? side : 0.0f, (k & 2) ? side : 0.0f, (k & 4) ? side : 0.0f};
                 ahead[std::size_t(k)] = dot(corner[std::size_t(k)] - eye, forward) > 0.01f;
                 if (ahead[std::size_t(k)]) at[std::size_t(k)] = project_world(corner[std::size_t(k)]);
             }

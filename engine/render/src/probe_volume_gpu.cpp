@@ -62,7 +62,8 @@ void probe_volume_block(const ProbeVolumeData& v, std::size_t probe, float* out)
     for (int y = 0; y < kProbeDepthTexels + 2; ++y) {
         for (int x = 0; x < kProbeDepthTexels + 2; ++x) {
             int i = x - 1, j = y - 1;
-            if (i < 0 || i > last) {  // past a side edge: the same edge, mirrored along it (as the CPU reading folds it)
+            if (i < 0 ||
+                i > last) {  // past a side edge: the same edge, mirrored along it (as the CPU reading folds it)
                 i = i < 0 ? 0 : last;
                 j = last - j;
             }
@@ -125,9 +126,9 @@ namespace {
 struct TableBuilder {
     const std::vector<PvBrick>& bricks;
     PvTable& out;
-    std::vector<int> record;                      // texel of each brick's record
-    std::map<std::vector<int>, int> lists;        // the lists written
-    std::vector<std::vector<int>> scratch;        // candidates, one buffer per depth
+    std::vector<int> record;                // texel of each brick's record
+    std::map<std::vector<int>, int> lists;  // the lists written
+    std::vector<std::vector<int>> scratch;  // candidates, one buffer per depth
 
     // The builder measures in HALF lattice units: an empty node may split once below level 0, to cells of one and a half.
     // True when the brick, grown by a cell of its own, reaches the node.
@@ -135,7 +136,8 @@ struct TableBuilder {
         const PvBrick& b = bricks[std::size_t(brick)];
         const std::int32_t reach = std::int32_t(2) << b.level;
         for (std::size_t a = 0; a < 3; ++a) {
-            if (!(2 * b.at[a] - reach < org[a] + size && 2 * (b.at[a] + span_of(b.level)) + reach > org[a])) return false;
+            if (!(2 * b.at[a] - reach < org[a] + size && 2 * (b.at[a] + span_of(b.level)) + reach > org[a]))
+                return false;
         }
         return true;
     }
@@ -155,9 +157,8 @@ struct TableBuilder {
         push(-1.0f, float(cands.size()), 0.0f, 0.0f);
         // Finest first, as sample_probe_volume reads them: of two that pull the same, the first gives the spacing.
         std::vector<int> order = cands;
-        std::stable_sort(order.begin(), order.end(), [this](int a, int b) {
-            return bricks[std::size_t(a)].level < bricks[std::size_t(b)].level;
-        });
+        std::stable_sort(order.begin(), order.end(),
+                         [this](int a, int b) { return bricks[std::size_t(a)].level < bricks[std::size_t(b)].level; });
         float r[kPvMaxNearList] = {};
         for (std::size_t i = 0; i < order.size(); ++i) r[i] = float(record[std::size_t(order[i])]);
         static_assert(kPvMaxNearList == 8);
@@ -280,7 +281,8 @@ PvTable build_probe_table(const std::vector<PvBrick>& bricks, int maxLevel) {
         for (int z = from[2]; z <= to[2]; ++z)
             for (int y = from[1]; y <= to[1]; ++y)
                 for (int x = from[0]; x <= to[0]; ++x)
-                    per[std::size_t(x) + std::size_t(out.dims[0]) * (std::size_t(y) + std::size_t(out.dims[1]) * std::size_t(z))]
+                    per[std::size_t(x) +
+                        std::size_t(out.dims[0]) * (std::size_t(y) + std::size_t(out.dims[1]) * std::size_t(z))]
                         .push_back(int(i));
     }
     for (std::size_t c = 0; c < per.size(); ++c) {
@@ -332,7 +334,8 @@ PvSample probe_table_sample(const PvTable& table, const PvBlocks& blocks, float 
     const float world[3] = {p.x, p.y, p.z};
     double g[3];  // lattice units, from the table's origin
     for (int a = 0; a < 3; ++a)
-        g[a] = double(world[a]) / double(minSpacing) - double(kProbeLatticeShift) - double(table.origin[std::size_t(a)]);
+        g[a] =
+            double(world[a]) / double(minSpacing) - double(kProbeLatticeShift) - double(table.origin[std::size_t(a)]);
     double at[3];  // the same from the lattice's start, which is what the walk takes
     for (int a = 0; a < 3; ++a) at[a] = double(world[a]) / double(minSpacing) - double(kProbeLatticeShift);
     const int rec = probe_table_find(table, at[0], at[1], at[2]);
@@ -547,7 +550,8 @@ void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool) {
             }
             const float m = data.minSpacing;
             c.lo = Vec3{float(key[0]) + kProbeLatticeShift, float(key[1]) + kProbeLatticeShift,
-                        float(key[2]) + kProbeLatticeShift} * m;
+                        float(key[2]) + kProbeLatticeShift} *
+                   m;
             c.hi = c.lo + Vec3{m, m, m} * float(size);
             v.cells.push_back(std::move(c));
         }
@@ -617,7 +621,8 @@ void PvResidency::plan(const std::vector<Vec3>& eyes) {
         return true;
     };
     for (const auto& [vi, ci] : order_) volumes_[std::size_t(vi)].cells[std::size_t(ci)].target = PvDetail::None;
-    for (const auto& [d, i] : byDistance) take(i, PvDetail::Coarse);  // the coarse level first: everything has some light
+    for (const auto& [d, i] : byDistance)
+        take(i, PvDetail::Coarse);  // the coarse level first: everything has some light
     for (const auto& w : wanted) take(std::get<2>(w), PvDetail::Fine);
     std::vector<std::pair<int, int>> nearest;  // the order step() uploads in
     nearest.reserve(order_.size());

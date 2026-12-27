@@ -17,8 +17,8 @@
 namespace fa::render {
 namespace {
 
-constexpr int kBytesPerTexel = 8;       // RGBA16F
-constexpr int kBlockRowBytes = 256;     // a block's row in a staging buffer: the alignment every backend accepts
+constexpr int kBytesPerTexel = 8;        // RGBA16F
+constexpr int kBlockRowBytes = 256;      // a block's row in a staging buffer: the alignment every backend accepts
 constexpr int kParamTexels = 1 + 9 * 9;  // the sets and their blend, then the sky transfer (fs_pv_resolve)
 constexpr int kParamRowBytes = (kParamTexels * kBytesPerTexel + 255) / 256 * 256;
 
@@ -53,8 +53,8 @@ struct Batch {
 
 }  // namespace
 
-int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set,
-                   const std::vector<Vec3>& eyes, int presetBlocks) {
+int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAsset* set, const std::vector<Vec3>& eyes,
+                   int presetBlocks) {
     gpu::Device& device = gpu.device();
     if (set == nullptr || set->probes.volumes.empty() || failed_ || !probes.ready(gpu) || probes.rgba8() ||
         !probes.pv_ready()) {
@@ -63,8 +63,7 @@ int PvSystem::plan(Gpu& gpu, ProbeGpu& probes, World& world, const LightmapSetAs
     }
     const std::vector<ProbeVolumeData>& volumes = set->probes.volumes;
     const int limit = probe_volume_pool_limit(presetBlocks);
-    if (set->serial != serial_ || &world != world_ || world.scene_generation() != sceneGeneration_ ||
-        limit != limit_) {
+    if (set->serial != serial_ || &world != world_ || world.scene_generation() != sceneGeneration_ || limit != limit_) {
         release(device);
         serial_ = set->serial;
         world_ = &world;
@@ -127,7 +126,8 @@ void PvSystem::update(Gpu& gpu, ProbeGpu& probes, World& world, gpu::View atlasT
     const int pool = residency_.pool();
     const int regionRows = probe_volume_source_height(pool, false);
     const int paramBase = sourceHeight_ - int(kMaxProbeVolumes);
-    if (atlasGeneration != atlasGeneration_) {  // the atlas is new and empty: every block is drawn again from the source
+    if (atlasGeneration !=
+        atlasGeneration_) {  // the atlas is new and empty: every block is drawn again from the source
         atlasGeneration_ = atlasGeneration;
         for (std::size_t slot = 0; slot < dirty_.size(); ++slot) dirty_[slot] = filled_[slot] ? 2 : 0;
     }
@@ -283,8 +283,7 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
     std::sort(picks.begin(), picks.end());
     if (picks.size() > std::size_t(kPvMaxViewVolumes)) picks.resize(std::size_t(kPvMaxViewVolumes));
     // In the order of the volumes: of two bricks as fine at a point, the first volume's counts first (probe_light_at).
-    std::sort(picks.begin(), picks.end(),
-              [](const auto& a, const auto& b) { return a.second < b.second; });
+    std::sort(picks.begin(), picks.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
     const std::size_t headers = picks.size() * std::size_t(kPvVolumeTexels);
     std::size_t table = headers;  // texels from the start of the region
     const double origin[3] = {originX, originY, originZ};
@@ -309,8 +308,7 @@ int PvSystem::view_region(const Vec3& eye, double originX, double originY, doubl
         out.push_back(0.0f);
         table += t.texels.size() / 4;
     }
-    for (const auto& [distance, i] : picks)
-        out.insert(out.end(), tables_[i].texels.begin(), tables_[i].texels.end());
+    for (const auto& [distance, i] : picks) out.insert(out.end(), tables_[i].texels.begin(), tables_[i].texels.end());
     return int(picks.size());
 }
 
@@ -366,8 +364,8 @@ bool ProbeGpu::pv_ready() {
     const int at = int(Prog::PvResolve);
     bool ok = format_ == gpu::PixelFormat::Rgba16F;
     if (ok) {
-        shaders_[at] = make_shader(device, gpu::generated_shader_desc(device, probe_pv_resolve_shader_desc),
-                                   "probe_pv_resolve");
+        shaders_[at] =
+            make_shader(device, gpu::generated_shader_desc(device, probe_pv_resolve_shader_desc), "probe_pv_resolve");
         ok = device.state(shaders_[at]) == gpu::ResourceState::Valid;
     }
     if (ok) {
@@ -387,8 +385,9 @@ bool ProbeGpu::pv_ready() {
     }
     pvState_ = ok ? 1 : -1;
     if (!ok)
-        FA_ERROR("render", "The ProbeVolumes cannot be drawn: the program that resolves their probes failed to compile "
-                           "for this graphics backend (see the sokol log lines above). Hint: update the graphics driver");
+        FA_ERROR("render",
+                 "The ProbeVolumes cannot be drawn: the program that resolves their probes failed to compile "
+                 "for this graphics backend (see the sokol log lines above). Hint: update the graphics driver");
     return ok;
 }
 

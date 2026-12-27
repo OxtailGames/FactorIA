@@ -220,8 +220,8 @@ bool Renderer::Impl::pv_frame(World& world, const std::vector<Vec3>& cameras) {
     std::vector<Vec3> eyes;  // in the baked world's coordinates
     eyes.reserve(cameras.size());
     for (const Vec3& c : cameras)
-        eyes.push_back(Vec3{float(double(c.x) + origin.x), float(double(c.y) + origin.y),
-                            float(double(c.z) + origin.z)});
+        eyes.push_back(
+            Vec3{float(double(c.x) + origin.x), float(double(c.y) + origin.y), float(double(c.z) + origin.z)});
     const int height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks);
     if (height == 0) {
         // An atlas as tall as the volumes needed is not kept for what is left.

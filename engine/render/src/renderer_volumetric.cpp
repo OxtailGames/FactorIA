@@ -363,7 +363,8 @@ bool VolumetricFx::can_draw(TransientTargets& targets, gpu::Device& device, cons
 void VolumetricFx::march(Gpu& gpu, const VolPlan& plan, const Target& dst, gpu::View prepass, gpu::View shadowTex,
                          gpu::View lightTex, const VolVolumes& volumes, const mesh_fa_shadows_t& shadows,
                          int* drawCalls) {
-    if (!dst.colorAtt.id || !prepass.id || !shadowTex.id || !lightTex.id || !volumes.atlas.id || !ready(gpu, Prog::March))
+    if (!dst.colorAtt.id || !prepass.id || !shadowTex.id || !lightTex.id || !volumes.atlas.id ||
+        !ready(gpu, Prog::March))
         return;
     PassDesc pd = pass_into(dst, "vol-march");
     pd.colorLoad = gpu::LoadAction::DontCare;

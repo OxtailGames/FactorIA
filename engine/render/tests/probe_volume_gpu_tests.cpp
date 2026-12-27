@@ -60,7 +60,8 @@ ProbeVolumeData made(Vec3 lo, Vec3 hi, float minSpacing, float maxSpacing, std::
     v.bricks = l.bricks;
     v.cells = l.probes;
     v.levels = l.levels;
-    for (std::size_t i = 0; i < 9; ++i) v.bakedSky.c[i] = {dice.range(0, 0.5f), dice.range(0, 0.5f), dice.range(0, 0.5f)};
+    for (std::size_t i = 0; i < 9; ++i)
+        v.bakedSky.c[i] = {dice.range(0, 0.5f), dice.range(0, 0.5f), dice.range(0, 0.5f)};
     const std::size_t n = v.cells.size();
     for (std::size_t p = 0; p < n; ++p) {
         const float s = v.minSpacing * 0.1f;
@@ -68,7 +69,8 @@ ProbeVolumeData made(Vec3 lo, Vec3 hi, float minSpacing, float maxSpacing, std::
         v.valid.push_back(dice.next() < 0.93f ? 1 : 0);
         for (std::size_t set = 0; set < v.hours.size(); ++set) {
             ShL2 sh;
-            for (int k = 0; k < 9; ++k) sh.c[k] = {dice.range(-0.3f, 1.0f), dice.range(-0.3f, 1.0f), dice.range(0, 2.0f)};
+            for (int k = 0; k < 9; ++k)
+                sh.c[k] = {dice.range(-0.3f, 1.0f), dice.range(-0.3f, 1.0f), dice.range(0, 2.0f)};
             v.sh.push_back(sh);
         }
         std::array<float, 9> sky{};
@@ -85,7 +87,9 @@ ProbeVolumeData made(Vec3 lo, Vec3 hi, float minSpacing, float maxSpacing, std::
     return v;
 }
 
-std::vector<ProbeVolumeData> one_volume(bool open = false) { return {made({-6, 0, -6}, {6, 6, 6}, 0.5f, 4.0f, 7, open)}; }
+std::vector<ProbeVolumeData> one_volume(bool open = false) {
+    return {made({-6, 0, -6}, {6, 6, 6}, 0.5f, 4.0f, 7, open)};
+}
 
 float through_half(float v) {
     const float h = half_to_float(float_to_half_bits(std::fabs(v)));
@@ -107,7 +111,8 @@ struct Store : PvBlocks {
             float* block = data.data() + std::size_t(u.slot) * kPvBlockFloats;
             const ProbeVolumeData& v = volumes[std::size_t(u.volume)];
             probe_volume_block(v, u.probe, block);
-            const ShL2 sh = probe_volume_resolve(v, u.probe, hours[std::size_t(u.volume)], &skies[std::size_t(u.volume)]);
+            const ShL2 sh =
+                probe_volume_resolve(v, u.probe, hours[std::size_t(u.volume)], &skies[std::size_t(u.volume)]);
             float* row = block + 4 * std::size_t((kGiBlockH - 1) * kGiBlockW);
             for (std::size_t k = 0; k < 9; ++k) {
                 row[4 * k] = sh.c[k].x;
@@ -186,8 +191,8 @@ std::vector<Vec3> points(const ProbeVolumeData& v, std::size_t count, std::uint3
 float far_apart(const ShL2& a, const ShL2& b) {
     float worst = 0;
     for (int k = 0; k < 9; ++k)
-        worst = std::max({worst, std::fabs(a.c[k].x - b.c[k].x), std::fabs(a.c[k].y - b.c[k].y),
-                          std::fabs(a.c[k].z - b.c[k].z)});
+        worst = std::max(
+            {worst, std::fabs(a.c[k].x - b.c[k].x), std::fabs(a.c[k].y - b.c[k].y), std::fabs(a.c[k].z - b.c[k].z)});
     return worst;
 }
 
@@ -211,8 +216,7 @@ TEST_CASE("Probe volume table: reading through it is sample_probe_volume at 1,00
             CAPTURE(p.y);
             CAPTURE(p.z);
             const ProbeVolumeSample cpu = sample_probe_volume(v, p, w.hours[0], &w.skies[0]);
-            const PvSample gpu =
-                probe_table_sample(table, w.store, v.minSpacing, v.maxDistance, p, nullptr, nullptr);
+            const PvSample gpu = probe_table_sample(table, w.store, v.minSpacing, v.maxDistance, p, nullptr, nullptr);
             // Coverage that fades out under a thousandth may come out as nothing on one side.
             REQUIRE(gpu.coverage == doctest::Approx(cpu.coverage).epsilon(0.001).scale(1.0));
             worstCover = std::max(worstCover, std::fabs(gpu.coverage - cpu.coverage));
@@ -228,8 +232,9 @@ TEST_CASE("Probe volume table: reading through it is sample_probe_volume at 1,00
         CHECK(covered > 600);
         CHECK(edge > 10);
         CHECK(outside > 10);
-        MESSAGE("worst sh " << worst << ", worst coverage " << worstCover << ", table texels " << table.texels.size() / 4
-                            << " for " << table.bricks << " bricks and " << table.lists << " lists");
+        MESSAGE("worst sh " << worst << ", worst coverage " << worstCover << ", table texels "
+                            << table.texels.size() / 4 << " for " << table.bricks << " bricks and " << table.lists
+                            << " lists");
     }
 }
 

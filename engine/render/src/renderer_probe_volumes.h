@@ -59,8 +59,8 @@ private:
     int limit_ = 0;
     bool active_ = false;
     bool filling_ = false;  // nothing uploaded yet since the last reset
-    bool failed_ = false;  // the source image or a buffer was refused (logged once)
-    bool hours_ = false;   // a volume has more than one set of light
+    bool failed_ = false;   // the source image or a buffer was refused (logged once)
+    bool hours_ = false;    // a volume has more than one set of light
     PvResidency residency_;
     ProbeSkyCache skies_;
     std::vector<ProbeVolumeRead> reads_;
@@ -72,13 +72,14 @@ private:
         gpu::Buffer buffer{};
         std::size_t capacity = 0;
     };
-    std::vector<Staging> staging_;  // one per update of a sokol frame: a transient buffer is written once before its copies
+    std::vector<Staging>
+        staging_;  // one per update of a sokol frame: a transient buffer is written once before its copies
     std::uint64_t stagingFrame_ = 0;
     std::size_t stagingUsed_ = 0;
 
-    std::vector<std::uint8_t> filled_;                  // per slot: the source holds a block
-    std::vector<std::uint8_t> dirty_;                   // per slot: 0 clean, 1 its SH row, 2 the whole block
-    std::vector<std::vector<std::uint16_t>> params_;    // per volume: the row last uploaded
+    std::vector<std::uint8_t> filled_;                // per slot: the source holds a block
+    std::vector<std::uint8_t> dirty_;                 // per slot: 0 clean, 1 its SH row, 2 the whole block
+    std::vector<std::vector<std::uint16_t>> params_;  // per volume: the row last uploaded
     std::uint64_t atlasGeneration_ = 0;
     std::vector<PvTable> tables_;
     struct Shape {  // of the volume each table is for: what view_region needs without the set

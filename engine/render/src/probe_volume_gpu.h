@@ -68,12 +68,12 @@ struct PvBrick {
 };
 
 struct PvTable {
-    int rootLevel = 0;               // a root cell is the box of a brick of this level
-    ProbeCell origin{};              // lattice coordinate of root cell [0, 0, 0]
-    std::array<int, 3> dims{};       // root cells per axis, zeros when there is no brick
-    std::vector<float> texels;       // four floats a texel: the root grid, then nodes, bricks and lists
-    ProbeCell lo{}, hi{};            // lattice box of the bricks, grown by the reach of the coarsest one
-    int bricks = 0, lists = 0;       // records written
+    int rootLevel = 0;          // a root cell is the box of a brick of this level
+    ProbeCell origin{};         // lattice coordinate of root cell [0, 0, 0]
+    std::array<int, 3> dims{};  // root cells per axis, zeros when there is no brick
+    std::vector<float> texels;  // four floats a texel: the root grid, then nodes, bricks and lists
+    ProbeCell lo{}, hi{};       // lattice box of the bricks, grown by the reach of the coarsest one
+    int bricks = 0, lists = 0;  // records written
     bool empty() const { return dims[0] == 0; }
 };
 
@@ -154,9 +154,9 @@ public:
 private:
     struct Cell {
         ProbeCell at{};
-        std::vector<std::uint32_t> bricks;  // of the volume
-        std::vector<std::uint32_t> fine;    // their probes, unique and valid
-        std::vector<std::uint32_t> coarse;  // the probes of the coarse brick (valid)
+        std::vector<std::uint32_t> bricks;                     // of the volume
+        std::vector<std::uint32_t> fine;                       // their probes, unique and valid
+        std::vector<std::uint32_t> coarse;                     // the probes of the coarse brick (valid)
         std::array<std::int32_t, kProbeBrickProbes> corner{};  // the coarse brick: probe of each point, -1 = none
         int level = 0;        // of the coarse brick: the cell is one brick of that level across
         bool single = false;  // the cell is one brick of its own level, so coarse and fine are the same
