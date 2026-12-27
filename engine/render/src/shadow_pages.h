@@ -207,11 +207,12 @@ bool update_depth_range(PageDepthRange& range, double casterMin, double casterMa
 
 // What casts, from one frame to the next: each caster has an id, a signature of everything that shapes its shadow, and a box. The
 // boxes whose shadows changed (old and new) are what dirties pages. No allocation while the same casters come with the same
-// signatures.
+// signatures; an id that comes in the same place of the list as the last time is found without a search.
 class CasterTracker {
 public:
     void begin();
-    // `always`: it changes with time (skinned, wind, a vertex shader): its box is changed every frame it is here.
+    // `always`: it changes with time (wind, a geometry animation, a vertex shader): its box is changed every frame it is
+    // here.
     void add(std::uint64_t id, std::uint64_t signature, const LightBox& box, bool always);
     // Appends the boxes of what appeared, changed or went since the last end().
     void end(std::vector<LightBox>& changed);
@@ -222,10 +223,12 @@ private:
     struct Caster {
         std::uint64_t signature = 0, next = 0;
         LightBox box, nextBox;
-        std::uint64_t seen = 0;
+        std::uint64_t seen = 0, compared = 0;
         bool always = false, fresh = true;
     };
-    std::unordered_map<std::uint64_t, Caster> casters_;
+    std::unordered_map<std::uint64_t, Caster> casters_;  // its elements never move, so the lists below can point at them
+    // The ids of add() in its order, this frame and the last: every one of `last_` is still in the map.
+    std::vector<std::pair<std::uint64_t, Caster*>> now_, last_;
     std::uint64_t frame_ = 0;
     std::size_t seen_ = 0;
 };

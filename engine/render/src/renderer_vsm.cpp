@@ -201,31 +201,9 @@ void caster_box(const MeshItem& mi, Vec3& lo, Vec3& hi) {
     hi = centre + e;
 }
 
-// Dirties the pages of the lights under the casters that appeared, changed or went: of every light this camera has pages of,
+// Dirties the pages of the lights under the boxes that changed (s.changedLocal): of every light this camera has pages of,
 // also the ones it does not see this frame.
-void dirty_by_casters(VsmState& s, const VsmJob& job, VsmView& view, std::size_t total) {
-    if (view.lights.empty()) {
-        view.lightCasters.clear();
-        return;
-    }
-    const DVec3 origin = job.worldOrigin;
-    view.lightCasters.begin();
-    std::size_t box = 0;
-    for (std::size_t i = 0; i < total; ++i) {
-        if (!job.kinds[i]) continue;
-        const Vec3 lo = job.localBoxes[box++], hi = job.localBoxes[box++];
-        const LightBox world{origin.x + lo.x, origin.y + lo.y, origin.z + lo.z,
-                             origin.x + hi.x, origin.y + hi.y, origin.z + hi.z};
-        view.lightCasters.add(job.ids[i], job.signatures[i], world, job.kinds[i] == 2);
-    }
-    s.changed.clear();
-    view.lightCasters.end(s.changed);
-    if (s.changed.empty()) return;
-    s.changedLocal.clear();
-    for (const LightBox& b : s.changed) {
-        s.changedLocal.push_back({float(b.x0 - origin.x), float(b.y0 - origin.y), float(b.z0 - origin.z)});
-        s.changedLocal.push_back({float(b.x1 - origin.x), float(b.y1 - origin.y), float(b.z1 - origin.z)});
-    }
+void dirty_lights(VsmState& s, const VsmView& view, const DVec3& origin) {
     for (const VsmViewLight& l : view.lights) {
         const Vec3 position{float(l.shape.position.x - origin.x), float(l.shape.position.y - origin.y),
                             float(l.shape.position.z - origin.z)};
@@ -677,18 +655,12 @@ void vsm_receivers(VsmState& s, VsmJob& job, const CameraInfo& camera, std::span
 void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended, bool wind,
                  std::uint64_t frame) {
     VsmView& view = s.views[std::size_t(job.view)];
-    if (view.castersBasis != s.basisSerial) {
-        view.casters.clear();
-        view.castersBasis = s.basisSerial;
-    }
     const std::size_t total = opaque.size() + blended.size();
     job.boxes.resize(total);
     job.ids.resize(total);
     job.signatures.resize(total);
     job.kinds.assign(total, 0);
-    const bool local = !view.lights.empty();  // the lights compare world boxes: one pair per item, packed below
-    job.localBoxes.clear();
-    if (local) job.localBoxes.resize(total * 2);
+    job.localBoxes.resize(total * 2);  // world minimum and maximum: one pair per item, packed below
     auto item = [&](std::size_t i) -> MeshItem& { return i < opaque.size() ? opaque[i] : blended[i - opaque.size()]; };
     const auto box_of = [&](std::size_t i) {
         MeshItem& mi = item(i);
@@ -697,19 +669,18 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
         Vec3 lo, hi;
         caster_box(mi, lo, hi);
         if (!light_box(job.basis, job.origin, lo, hi, job.boxes[i])) return;
-        if (local) {
-            job.localBoxes[i * 2] = lo;
-            job.localBoxes[i * 2 + 1] = hi;
-        }
+        job.localBoxes[i * 2] = lo;
+        job.localBoxes[i * 2 + 1] = hi;
         job.ids[i] = caster_id(mi, job.origin);
-        job.signatures[i] = caster_signature(mi);
         // What moves by itself: the wind of the plants, a geometry animation, a vertex shader of its own, a cut-out
-        // whose picture something draws into.
+        // whose picture something draws into. Its pages are drawn again every frame, so it needs no signature.
         const bool windy = wind && mi.mesh && mi.mesh->hasWind && !mi.material && !mi.anim && !mi.lm.mesh;
         const bool shaded =
             mi.material && mi.material->ok &&
             (mi.material->programs[kProgShadow].shader.id || mi.material->programs[kProgShadowSkin].shader.id);
-        job.kinds[i] = windy || mi.geoAnim || shaded || (mi.tex && mi.tex->live) ? 2 : 1;
+        const bool always = windy || mi.geoAnim || shaded || (mi.tex && mi.tex->live);
+        job.signatures[i] = always ? 0 : caster_signature(mi);
+        job.kinds[i] = always ? 2 : 1;
     };
     // One reference for the workers: std::function keeps that inside itself, so a still frame allocates nothing here.
     rjobs::run("render.vsm_casters", rjobs::split(total, kMeshGrain, kParallelMeshes),
@@ -717,30 +688,49 @@ void vsm_casters(VsmState& s, VsmJob& job, std::vector<MeshItem>& opaque, std::v
                    for (std::size_t i = ch.begin; i < ch.end; ++i) box_of(i);
                });
     // Without a sun nothing of its pages is compared: the ones it left are drawn anew if it comes back.
-    if (!job.sun && view.casters.size() > 0) {
+    if (!job.sun && view.sunCasters) s.pool.dirty_light(0, view.id, true);
+    view.sunCasters = job.sun;
+    // One list of what casts, in absolute boxes (a floating-origin shift changes nothing), for the sun and the lights.
+    const bool track = job.sun || !view.lights.empty();
+    if (track)
+        view.casters.begin();
+    else
         view.casters.clear();
-        s.pool.dirty_light(0, view.id, true);
-    }
-    if (job.sun) view.casters.begin();
+    const DVec3 origin = job.worldOrigin;
     std::size_t packed = 0;
     for (std::size_t i = 0; i < total; ++i) {
         if (!job.kinds[i]) continue;
         const LightBox& b = job.boxes[i];
-        if (local) {
-            job.localBoxes[packed++] = job.localBoxes[i * 2];
-            job.localBoxes[packed++] = job.localBoxes[i * 2 + 1];
-        }
+        const Vec3 lo = job.localBoxes[i * 2], hi = job.localBoxes[i * 2 + 1];
+        job.localBoxes[packed++] = lo;
+        job.localBoxes[packed++] = hi;
         item(i).vsmBox = int(job.extents.size());
         job.extents.push_back({b.x0, b.y0, b.x1, b.y1});
-        if (job.sun) view.casters.add(job.ids[i], job.signatures[i], b, job.kinds[i] == 2);
+        if (track)
+            view.casters.add(job.ids[i], job.signatures[i],
+                             {origin.x + lo.x, origin.y + lo.y, origin.z + lo.z, origin.x + hi.x, origin.y + hi.y,
+                              origin.z + hi.z},
+                             job.kinds[i] == 2);
     }
-    if (local) job.localBoxes.resize(packed);
-    if (job.sun) {
-        s.changed.clear();
-        view.casters.end(s.changed);
-        dirty_pages(s.pool, 0, s.changed, view.id);
+    job.localBoxes.resize(packed);
+    s.changed.clear();
+    if (track) view.casters.end(s.changed);
+    if (!s.changed.empty()) {
+        s.changedLocal.clear();
+        for (const LightBox& b : s.changed) {
+            s.changedLocal.push_back({float(b.x0 - origin.x), float(b.y0 - origin.y), float(b.z0 - origin.z)});
+            s.changedLocal.push_back({float(b.x1 - origin.x), float(b.y1 - origin.y), float(b.z1 - origin.z)});
+        }
+        if (job.sun) {
+            s.changedSun.clear();
+            LightBox turned;
+            for (std::size_t i = 0; i + 1 < s.changedLocal.size(); i += 2)
+                if (light_box(job.basis, job.origin, s.changedLocal[i], s.changedLocal[i + 1], turned))
+                    s.changedSun.push_back(turned);
+            dirty_pages(s.pool, 0, s.changedSun, view.id);
+        }
+        dirty_lights(s, view, origin);
     }
-    dirty_by_casters(s, job, view, total);
 
     // The bound of pages of a normal frame is shared between the cameras that are drawing.
     int live = 0;

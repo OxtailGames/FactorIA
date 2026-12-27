@@ -541,12 +541,16 @@ bool update_depth_range(PageDepthRange& range, double casterMin, double casterMa
 void CasterTracker::begin() {
     ++frame_;
     seen_ = 0;
+    last_.swap(now_);
+    now_.clear();
 }
 
 void CasterTracker::add(std::uint64_t id, std::uint64_t signature, const LightBox& box, bool always) {
-    const auto [it, inserted] = casters_.try_emplace(id);
-    Caster& c = it->second;
-    if (inserted) c.fresh = true;
+    const std::size_t at = now_.size();
+    Caster* found = at < last_.size() && last_[at].first == id ? last_[at].second : nullptr;
+    if (!found) found = &casters_.try_emplace(id).first->second;
+    now_.emplace_back(id, found);
+    Caster& c = *found;
     if (c.seen == frame_) {  // two casters with one id: one shadow that is both
         c.next = mix(c.next, signature);
         c.nextBox =
@@ -563,14 +567,17 @@ void CasterTracker::add(std::uint64_t id, std::uint64_t signature, const LightBo
 }
 
 void CasterTracker::end(std::vector<LightBox>& changed) {
-    const bool gone = seen_ != casters_.size();
-    for (auto it = casters_.begin(); it != casters_.end();) {
-        Caster& c = it->second;
-        if (gone && c.seen != frame_) {
-            changed.push_back(c.box);
-            it = casters_.erase(it);
-            continue;
-        }
+    // The map is walked only when something left it. `now_` holds what was seen, so none of it goes here.
+    if (seen_ != casters_.size())
+        std::erase_if(casters_, [&](const auto& entry) {
+            if (entry.second.seen == frame_) return false;
+            changed.push_back(entry.second.box);
+            return true;
+        });
+    for (const auto& entry : now_) {  // the order they were made in: close in memory, unlike the order of the map
+        Caster& c = *entry.second;
+        if (c.compared == frame_) continue;  // two casters with one id
+        c.compared = frame_;
         const bool moved = !same_box(c.box, c.nextBox);
         if (c.fresh) {
             changed.push_back(c.nextBox);
@@ -582,12 +589,13 @@ void CasterTracker::end(std::vector<LightBox>& changed) {
         if (c.fresh || moved || c.signature != c.next || c.always) c.box = c.nextBox;
         c.signature = c.next;
         c.fresh = false;
-        ++it;
     }
 }
 
 void CasterTracker::clear() {
     casters_.clear();
+    now_.clear();
+    last_.clear();
     seen_ = 0;
 }
 

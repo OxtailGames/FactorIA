@@ -100,9 +100,8 @@ struct VsmView {
     bool marked = false;   // a mark pass wrote the buffer and no read has been asked for
     bool reading = false;  // the ticket is in flight
     std::vector<ShadowPageKey> asked;
-    CasterTracker casters;
-    std::uint32_t castersBasis = 0;
-    CasterTracker lightCasters;  // the same casters in world boxes: what dirties the pages of the lights
+    CasterTracker casters;    // what casts, in absolute boxes: what dirties the pages of the sun and of the lights
+    bool sunCasters = false;  // pages of the sun are kept for them: lost when the sun goes
     std::vector<VsmViewLight> lights;
     std::vector<std::uint32_t> markLights, readLights;  // the number of the light of each slot of the marks
 };
@@ -195,7 +194,7 @@ struct VsmState {
     std::vector<std::unique_ptr<VsmJob>> jobs;  // kept, so a still frame allocates nothing
     std::size_t jobsUsed = 0;
     std::vector<ShadowPageKey> wanted;
-    std::vector<LightBox> changed;
+    std::vector<LightBox> changed, changedSun;  // the boxes of the casters that changed: absolute, and along the sun
     // For vsm_receivers, kept: world minimum and maximum of each blended mesh that receives, their light boxes, the pages.
     std::vector<Vec3> receiverBoxes;
     std::vector<LightBox> receiverLit;

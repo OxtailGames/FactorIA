@@ -351,6 +351,29 @@ TEST_CASE("shadow pages: only what changed is a changed box") {
     CHECK(changed[0].x1 == 4.0);
 }
 
+TEST_CASE("shadow pages: casters that come in another order, or with one missing, are still the same casters") {
+    CasterTracker t;
+    std::vector<LightBox> changed;
+    const auto frame = [&](std::initializer_list<int> ids) {
+        changed.clear();
+        t.begin();
+        for (const int id : ids) t.add(std::uint64_t(id), 1, box(id, 0, id + 0.5, 1), false);
+        t.end(changed);
+        return changed.size();
+    };
+    CHECK(frame({1, 2, 3, 4}) == 4);
+    CHECK(frame({4, 3, 2, 1}) == 0);
+    CHECK(frame({4, 2, 1}) == 1);  // one gone from the middle, so the places after it shift
+    CHECK(changed[0].x0 == 3.0);
+    CHECK(t.size() == 3);
+    CHECK(frame({4, 2, 1}) == 0);
+    CHECK(frame({5, 4, 2, 1}) == 1);  // one more in front
+    CHECK(changed[0].x0 == 5.0);
+    CHECK(frame({}) == 4);
+    CHECK(t.size() == 0);
+    CHECK(frame({1}) == 1);
+}
+
 TEST_CASE("shadow pages: the table holds the drawn pages of the window, the marks name pages") {
     const ClipmapBasis b = clipmap_basis(Vec3{0, 0, -1});
     const DVec3 camera{100000.3, -20.2, 0};
