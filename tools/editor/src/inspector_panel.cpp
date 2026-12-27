@@ -164,7 +164,8 @@ struct InspectorPanel final : InspectorViewHost {
         generationAt = w.scene_generation();
         model.sync(w, ids, generationAt);
         model.tick(ed.time_, live);
-        if (model.target() != target) {  // other entities or another scene: what was of the last ones does not carry over
+        if (model.target() !=
+            target) {  // other entities or another scene: what was of the last ones does not carry over
             end_gesture();
             target = model.target();
             ed.inspErrors_.clear();
@@ -1027,7 +1028,8 @@ void Editor::track_inspector() {
     InspectorPanel& p = *inspector_;
     toolui::Ui& ui = shell_->ui();
     if (!shell_->shown("inspector")) p.end_gesture();
-    if (engine_ && shell_->shown("inspector") && p.idsAt != selection_peek().revision()) {  // selected while this frame was declared: show it
+    if (engine_ && shell_->shown("inspector") &&
+        p.idsAt != selection_peek().revision()) {  // selected while this frame was declared: show it
         ui.invalidate();
         wake_in(0.0, "inspector");
     }

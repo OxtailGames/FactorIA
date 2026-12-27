@@ -71,7 +71,8 @@ TEST_CASE("scene.set_element: one element is written, checked as the whole array
     CHECK(r.result["previous"] == 4);
     CHECK(r.result["index"] == 4);
     CHECK(s.component("Tilemap")["tiles"] == Json::array({0, 1, 2, 3, 9, 5}));
-    REQUIRE(s.call("scene.set_element", R"({"id":"map","component":"Camera","field":"hideTags","index":1,"value":"c"})").ok);
+    REQUIRE(s.call("scene.set_element", R"({"id":"map","component":"Camera","field":"hideTags","index":1,"value":"c"})")
+                .ok);
     CHECK(s.component("Camera")["hideTags"] == Json::array({"a", "c"}));
 
     const auto refused = [&](const char* args, const std::string& code, const char* says) {
@@ -83,10 +84,13 @@ TEST_CASE("scene.set_element: one element is written, checked as the whole array
         INFO(message);
         CHECK(message.find(says) != std::string::npos);
     };
-    refused(R"({"id":"map","component":"Tilemap","field":"tiles","index":6,"value":1})", "invalid_argument", "past the end");
-    refused(R"({"id":"map","component":"Tilemap","field":"tiles","index":0,"value":1.5})", "invalid_argument", "integer");
+    refused(R"({"id":"map","component":"Tilemap","field":"tiles","index":6,"value":1})", "invalid_argument",
+            "past the end");
+    refused(R"({"id":"map","component":"Tilemap","field":"tiles","index":0,"value":1.5})", "invalid_argument",
+            "integer");
     refused(R"({"id":"map","component":"Tilemap","field":"tile","index":0,"value":1})", "invalid_argument", "tiles");
-    refused(R"({"id":"map","component":"Tilemap","field":"width","index":0,"value":1})", "invalid_argument", "not an array");
+    refused(R"({"id":"map","component":"Tilemap","field":"width","index":0,"value":1})", "invalid_argument",
+            "not an array");
     refused(R"({"id":"bare","component":"Tilemap","field":"tiles","index":0,"value":1})", "not_found",
             "scene.set_component");
     refused(R"({"id":"map","component":"Tilemap","field":"tiles","index":0,"value":1,"expectedRevision":1})",

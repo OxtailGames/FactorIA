@@ -244,8 +244,7 @@ Json set_element(World& world, const Json& a) {
         throw CommandError("not_found", "/component: entity '" + world.id_of(e) + "' has no " + t.name + ".",
                            "Add it first: scene.set_component {\"id\": ..., \"component\": \"" + t.name + "\"}.");
     const std::int64_t index = a["index"].get<std::int64_t>();
-    if (index < 0)
-        throw CommandError("invalid_argument", "/index: must be 0 or more.", "The first element is 0.");
+    if (index < 0) throw CommandError("invalid_argument", "/index: must be 0 or more.", "The first element is 0.");
     const std::size_t at = static_cast<std::size_t>(std::min<std::uint64_t>(std::uint64_t(index), SIZE_MAX));
     void* object = world.get(e, t);
     FieldRange previous = field_range(*f, object, at, 1);
@@ -690,8 +689,10 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
 
     I.commands.add(
         {"scene.set_element", "Set one element of an array field of a component.",
-         "For a long array (Tilemap tiles, MorphWeights weights, a list of points) this writes the one element where it "
-         "is, where scene.set_component takes the whole array again. The value is checked as scene.set_component checks "
+         "For a long array (Tilemap tiles, MorphWeights weights, a list of points) this writes the one element where "
+         "it "
+         "is, where scene.set_component takes the whole array again. The value is checked as scene.set_component "
+         "checks "
          "it, the array keeps its size (an index past the end is refused) and a bad value changes nothing. Example: "
          "scene.set_element "
          "{\"id\":\"level\",\"component\":\"Tilemap\",\"field\":\"tiles\",\"index\":12,\"value\":3}. The result has "

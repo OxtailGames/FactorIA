@@ -6613,7 +6613,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                    "Colour of each series: an array of colours (\"#rrggbb\", a name or [r, g, b, a]). Series beyond "
                    "the list start over "
                    "from its first colour; an empty list uses a built-in palette.")
-        .elements("color")
+            .elements("color")
             .field("min", &Chart::min, "Lowest value of the axis. null (default) = automatic.")
             .field("max", &Chart::max, "Highest value of the axis. null (default) = automatic.")
             .field("baseline", &Chart::baseline,
@@ -6636,7 +6636,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                    "Sample indexes (counted from the first value of the longest series) where a thin vertical rule is "
                    "drawn, e.g. "
                    "the first day of each season: [7, 14]. null = none.")
-        .elements("integer")
+            .elements("integer")
             .field("baselineColor", &Chart::baselineColor, "Colour of the baseline rule.")
             .field("markColor", &Chart::markColor, "Colour of the vertical rules of `marks`.")
             .field("lineWidth", &Chart::lineWidth, "Thickness of a line chart's lines, in UI units.")

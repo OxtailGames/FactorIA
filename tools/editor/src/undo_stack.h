@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -36,14 +37,18 @@ struct UndoCommand {
     std::uint64_t historyId = 0;
 };
 
+// An entry's commands. A deque: a drag over a selection takes the first command out and adds it at the end, once per
+// entity and write.
+using UndoCommands = std::deque<UndoCommand>;
+
 struct UndoEntry {
     enum class Kind { Snapshot, Command, Special };
 
     Kind kind = Kind::Snapshot;
-    Json data;                         // Snapshot: the scene; Special: {"$key": ...}; Command: null
-    std::vector<UndoCommand> forward;  // Command only: what redo runs
-    std::vector<UndoCommand> inverse;  // Command only: what undo runs
-    size_t bytes = 0;                  // approximate memory of the entry (set by the constructors)
+    Json data;             // Snapshot: the scene; Special: {"$key": ...}; Command: null
+    UndoCommands forward;  // Command only: what redo runs
+    UndoCommands inverse;  // Command only: what undo runs
+    size_t bytes = 0;      // approximate memory of the entry (set by the constructors)
 
     UndoEntry() = default;
     // A raw Json is a Special entry when it is an object whose first key starts with '$', a Snapshot otherwise.

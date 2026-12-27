@@ -304,8 +304,9 @@ TEST_CASE("inspector drawers: an overridden texture is declared, and a vector pa
            Json::object({{"bark", "art/b.png"}, {"wind", Json::array({0.5, 0.5})}, {"gone", 1}}));
     d.siblings["material"] = "m.material.json";
     d.host.info = Json::object(
-        {{"params", Json::array({Json::object({{"name", "wind"}, {"type", "vec2"}, {"default", Json::array({0, 0})},
-                                               {"min", 0.0}, {"max", 1.0}})})},
+        {{"params",
+          Json::array({Json::object(
+              {{"name", "wind"}, {"type", "vec2"}, {"default", Json::array({0, 0})}, {"min", 0.0}, {"max", 1.0}})})},
          {"textures", Json::array({Json::object({{"name", "bark"}})})}});
     d.settle();
     std::string shown;

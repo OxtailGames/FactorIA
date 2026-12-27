@@ -198,7 +198,8 @@ struct Pass {
         props.changed = row.overridden;
         props.tooltip = literal_text(tip);
         // A list or a map kept as JSON can always be edited as its text: its menu says so.
-        const bool container = info.kind == FieldKind::Json && (value.is_array() || value.is_object()) && !row.mix.mixed;
+        const bool container =
+            info.kind == FieldKind::Json && (value.is_array() || value.is_object()) && !row.mix.mixed;
         const bool asText = container && view.asJson.contains(row.path);
         props.menu = row.overridden || container;
         const auto control = [&] {
@@ -239,8 +240,8 @@ struct Pass {
             menu.target = rowId + "/name";
             menu.name = literal_text(row.path);
             if (container)
-                menu.items.push_back(item(
-                    "json", asText ? "editor.inspector.editRows"_k : "editor.inspector.editJson"_k));
+                menu.items.push_back(
+                    item("json", asText ? "editor.inspector.editRows"_k : "editor.inspector.editJson"_k));
             if (row.overridden) {
                 menu.items.push_back(item("revert", "editor.inspector.revertField"_k));
                 menu.items.push_back(item("apply", "editor.inspector.applyField"_k, !context.playing,

@@ -230,7 +230,7 @@ struct Collection {
     Json full;                          // the list or map; empty for a list read by parts
     bool windowed = false;              // a long list: `parts` holds what was read of it
     std::map<std::size_t, Json> parts;  // part number -> its elements
-    std::vector<std::string> keys;  // of a map, sorted as the JSON object is
+    std::vector<std::string> keys;      // of a map, sorted as the JSON object is
     Rows rows;
     toolui::Selection selection;
     std::string newKey, newKind;  // of what "Add" makes next; newKind "": as the values there are
@@ -248,10 +248,10 @@ Collection& collection_of(InspectorField& f, const std::string& id, bool map) {
         if (map && c.full.is_object())
             for (const auto& [k, v] : c.full.items()) c.keys.push_back(k);
         c.rows.keys = map ? &c.keys : nullptr;
-        c.rows.length = map                  ? c.keys.size()
-                        : c.windowed         ? f.value["$elements"].get<std::size_t>()
+        c.rows.length = map                 ? c.keys.size()
+                        : c.windowed        ? f.value["$elements"].get<std::size_t>()
                         : c.full.is_array() ? c.full.size()
-                                             : 0;
+                                            : 0;
         c.rows.changes = f.readAt;  // moves with the epoch of the model, over a reset state too
     }
     return c;
@@ -447,8 +447,8 @@ InspectorChange draw_array_field(InspectorField& f) {
     }
     const std::size_t n = c.rows.length;
     const bool typed = is_array_kind(f.field.kind);
-    const bool whole = f.field.kind == FieldKind::ArrayI32 || f.field.kind == FieldKind::ArrayU8 ||
-                       f.field.element == "integer";
+    const bool whole =
+        f.field.kind == FieldKind::ArrayI32 || f.field.kind == FieldKind::ArrayU8 || f.field.element == "integer";
     const bool asksKind = !typed && f.field.element.empty() && n == 0;
     f.host.named("insp:" + f.path, f.ui.child_id("count"), f.enabled);
     f.ui.text("count", literal_text(std::format("{} element{}", n, n == 1 ? "" : "s")), kNote);
@@ -518,7 +518,7 @@ InspectorChange draw_array_field(InspectorField& f) {
         next.insert(next.begin() + std::ptrdiff_t(moved->second), std::move(taken));
     } else if (added) {
         next = c.full;
-        next.push_back(typed                  ? Json(0)
+        next.push_back(typed                      ? Json(0)
                        : !f.field.element.empty() ? value_of_kind(f.field.element)
                        : asksKind                 ? value_of_kind(c.newKind.empty() ? kind_like(c.full) : c.newKind)
                                                   : new_element(c.full));

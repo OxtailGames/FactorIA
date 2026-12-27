@@ -368,7 +368,7 @@ TEST_CASE("inspector view: a new element of a list or a map is of the kind its f
     p.ids = {"a"};
     p.settle();
 
-    p.press("insp:Camera.showTags:add");  // [] of strings
+    p.press("insp:Camera.showTags:add");         // [] of strings
     p.press("insp:LightProbeGroup.points:add");  // [] of [x, y, z]
     REQUIRE(p.host.edits.size() == 2);
     CHECK(p.host.edits[0] == "Camera.showTags=[\"\"]");

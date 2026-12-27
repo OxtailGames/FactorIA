@@ -461,7 +461,7 @@ public:
 private:
     void step_history(bool forward);
     // One undo (forward false) or redo step of a Command entry: all of its commands or none (a failure puts the scene back).
-    bool run_undo_commands(const std::vector<UndoCommand>& cmds, bool forward);
+    bool run_undo_commands(const UndoCommands& cmds, bool forward);
 
 public:
     // ---------------------------------------------------------------- UI helpers
@@ -1633,7 +1633,8 @@ public:
     // The toolkit's Inspector (inspector_panel.cpp): its body in the dock, what it asks over the whole window, and the
     // autotest's and the agents' handles on it once the frame is built.
     void sync_inspector();
-    void check_inspector_layout();  // asks for a build when the last layout brought rows into sight  // once a frame, before the panels declare
+    void
+    check_inspector_layout();  // asks for a build when the last layout brought rows into sight  // once a frame, before the panels declare
     void declare_inspector_panel();
     void declare_inspector_dialogs();
     void track_inspector();

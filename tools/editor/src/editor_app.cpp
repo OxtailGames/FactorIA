@@ -2624,7 +2624,7 @@ void Editor::note_foliage_result(const Json& args, const CommandResult& r) {
 // put to what it was before the first one (a transient snapshot, never stored), so a step is applied whole or not at
 // all, and the error names the command that failed. A list of one command needs no snapshot: a refused command changes
 // nothing.
-bool Editor::run_undo_commands(const std::vector<UndoCommand>& cmds, bool forward) {
+bool Editor::run_undo_commands(const UndoCommands& cmds, bool forward) {
     Json before;
     if (cmds.size() > 1) before = snapshot_state();
     for (const UndoCommand& c : cmds) {
