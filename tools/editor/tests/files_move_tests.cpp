@@ -1,5 +1,6 @@
 // Renaming and moving files in the editor: what the command does there (the open scene follows, one undo step, unsaved
 // documents refuse) and the Files panel's F2, drag and confirmation. No window: the editor's frames are driven by hand.
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,7 @@
 #include <string>
 #include <thread>
 
+#include "ai_runs.h"
 #include "doctest.h"
 #include "editor_internal.h"
 #include "fa/runtime/engine.h"
@@ -190,13 +192,25 @@ TEST_CASE("files move: the open scene follows, one undo step takes it back and r
     Rig r;
     std::string err;
     const Json args{{"from", "assets/a.wav"}, {"to", "art/hero.wav"}};
-    REQUIRE_MESSAGE(r.ed->edit_command("test:move", "assets.move", args, &err).ok, err);
+    const CommandResult done = r.ed->edit_command("test:move", "assets.move", args, &err);
+    REQUIRE_MESSAGE(done.ok, err);
     CHECK(r.exists("art/hero.wav"));
     CHECK_FALSE(r.exists("assets/a.wav"));
     CHECK(r.clip() == "art/hero.wav");
     CHECK(r.read("scenes/main.scene.json").find("art/hero.wav") != std::string::npos);
     CHECK_FALSE(r.ed->dirty());
     CHECK(r.ed->undo_depth() == 1);
+
+    // What a chat's run notes as its own, for its Revert: every file the move wrote or renamed; a dry run, none.
+    const auto noted = [&](const Json& a, const Json& result) {
+        return command_touched_files("assets.move", a, result, false, false, "", r.ed->projectDir_, nullptr);
+    };
+    const std::vector<std::string> files = noted(args, done.result);
+    for (const char* path : {"assets/a.wav", "art/hero.wav", "scenes/main.scene.json", "scripts/play.js"})
+        CHECK_MESSAGE(std::find(files.begin(), files.end(), path) != files.end(), path);
+    Json dry = args;
+    dry["dryRun"] = true;
+    CHECK(noted(dry, Json::object()).empty());
 
     r.ed->undo();
     CHECK(r.exists("assets/a.wav"));

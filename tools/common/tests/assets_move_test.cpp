@@ -10,6 +10,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
 #include "fa/tooling/assets_move.h"
+#include "fa/tooling/checkpoint.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/tooling.h"
 #include "test_helpers.h"
@@ -339,6 +340,26 @@ TEST_CASE("assets.move: a write that fails half way leaves everything as it was"
             CHECK(tree(p.tmp) == before);
         }
     }
+}
+
+TEST_CASE("assets.move: a checkpoint taken before it (what a chat's Revert restores) takes the whole move back") {
+    Project p;
+    make_project(p.tmp);
+    register_checkpoint_commands(p.reg, p.root());
+    const auto files = [&] {
+        std::map<std::string, std::string> out;
+        for (auto& [path, bytes] : tree(p.tmp))
+            if (!path.starts_with(".factoria") && bytes != "<folder>") out[path] = bytes;
+        return out;
+    };
+    const auto before = files();
+    const auto made = p.reg.call("checkpoint.create", Json::object({{"label", "before"}}));
+    REQUIRE_MESSAGE(made.ok, error_text(made));
+    REQUIRE(p.move("assets/hero.png", "art/hero.png").ok);
+    REQUIRE(files() != before);
+    const auto restored = p.reg.call("checkpoint.restore", Json::object({{"id", made.result["id"]}}));
+    REQUIRE_MESSAGE(restored.ok, error_text(restored));
+    CHECK(files() == before);
 }
 
 TEST_CASE("assets.move: a host's check stops it before anything is written") {
