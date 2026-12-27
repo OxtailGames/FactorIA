@@ -77,7 +77,8 @@ using Blocks = std::vector<float>;
 
 float linear_of(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 
-void add_blocks(const Image& img, Blocks& into, float weight) {
+// Of the mean of the three channels, or of one of them.
+void add_blocks(const Image& img, Blocks& into, float weight, int channel = -1) {
     into.resize(std::size_t(kBx * kBy), 0.0f);
     for (int by = 0; by < kBy; ++by)
         for (int bx = 0; bx < kBx; ++bx) {
@@ -86,7 +87,8 @@ void add_blocks(const Image& img, Blocks& into, float weight) {
             for (int y = by * img.height / kBy; y < (by + 1) * img.height / kBy; ++y)
                 for (int x = bx * img.width / kBx; x < (bx + 1) * img.width / kBx; ++x) {
                     const Color c = img.pixel(x, y);
-                    sum += (linear_of(c.r) + linear_of(c.g) + linear_of(c.b)) / 3.0f;
+                    const float rgb[3] = {linear_of(c.r), linear_of(c.g), linear_of(c.b)};
+                    sum += channel < 0 ? (rgb[0] + rgb[1] + rgb[2]) / 3.0f : rgb[channel];
                     ++n;
                 }
             into[std::size_t(by * kBx + bx)] += weight * sum / float(std::max(n, 1));
@@ -412,4 +414,73 @@ TEST_CASE("rt many picture: two levels of detail cross-fading are both lit by th
     for (float& v : fading) v /= float(frames);
     MESSAGE("block difference during a cross-fade: " << difference(fading, settled) << " over " << frames << " frames");
     CHECK(difference(fading, settled) < 0.02f);
+}
+
+TEST_CASE("rt many picture: area lights, emissive surfaces and the colour of glass agree with the path tracer") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Settings restore{g};
+    if (!runs_many(g)) return;
+    for (const int what : {0, 1, 2}) {  // an area light, an emissive cube, a red pane between a point light and the floor
+        CAPTURE(what);
+        ManyScene s;
+        s.lights = 1;
+        World w;
+        fill_world(w, s);
+        Entity light = w.find("light0");
+        const auto box = [&](const char* name, Vec3 at, Vec3 scale) -> MeshRenderer& {
+            Entity e = make(w, name, at);
+            w.get<Transform>(e)->scale = scale;
+            auto& m = w.add<MeshRenderer>(e);
+            m.mesh = "cube";
+            return m;
+        };
+        if (what == 0) {
+            auto& l = *w.get<Light>(light);
+            l.type = LightType::Area;
+            l.size = {2.0f, 2.0f};
+            l.intensity = 4.0f;
+            w.get<Transform>(light)->rotation = {-90, 0, 0};
+        } else if (what == 1) {
+            w.get<Light>(light)->intensity = 0.0f;
+            MeshRenderer& m = box("lamp", {-3.0f, 0.5f, 1.0f}, {1.0f, 1.0f, 1.0f});
+            m.emissive = Color{6.0f, 5.4f, 4.8f, 1};
+        } else {
+            MeshRenderer& m = box("pane", {-1.25f, 1.6f, 0.5f}, {2.5f, 0.05f, 2.5f});
+            m.transmission = 1.0f;
+            m.color = Color{1.0f, 0.3f, 0.3f, 1};
+        }
+        render::PathTracerSettings pt;
+        pt.enabled = true;
+        pt.maxBounces = 1;
+        pt.samplesPerFrame = 32;
+        pt.maxSamples = 2048;
+        render::RayTracingSettings rt = many_settings();
+        rt.localShadows = render::RtLocalShadows::Traced;
+        rt.surfaces = render::RtSurfaceDetail::Full;
+        g.renderer.set_ray_tracing(rt);
+        g.renderer.set_path_tracer(pt);
+        for (int i = 0; i < 66; ++i) one_frame(g, w);
+        const render::PathTracerStatus st = g.renderer.path_tracer_status();
+        REQUIRE_MESSAGE(st.active, st.failure);
+        const Image expected = one_frame(g, w);
+        g.renderer.set_path_tracer(render::PathTracerSettings{});
+        g.renderer.set_ray_tracing(many_settings());
+        for (int i = 0; i < 16; ++i) one_frame(g, w);
+        Blocks reference[3], many[3];
+        for (int c = 0; c < 3; ++c) add_blocks(expected, reference[c], 1.0f, c);
+        for (int i = 0; i < 32; ++i) {
+            const Image img = one_frame(g, w);
+            for (int c = 0; c < 3; ++c) add_blocks(img, many[c], 1.0f / 32.0f, c);
+        }
+        const render::RtManyStatus status = g.renderer.ray_tracing_many_status();
+        CHECK(status.active);
+        CHECK(status.emitters == (what == 1 ? 1 : 0));
+        for (int c = 0; c < 3; ++c) {
+            MESSAGE("case " << what << " channel " << c << ": path tracer mean " << mean_of(reference[c]) << ", many "
+                            << mean_of(many[c]) << ", block difference " << difference(many[c], reference[c]));
+            CHECK(mean_of(reference[c]) > 0.01f);
+            CHECK(difference(many[c], reference[c]) < 0.08f);
+        }
+    }
 }
