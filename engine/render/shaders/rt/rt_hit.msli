@@ -139,6 +139,13 @@ float3 rt_glass_shadow(instance_acceleration_structure tlas, FA_RT_RES_T res, co
 typedef float RtVis;
 #endif
 
+// Never inlined, as rt_scene_direct_found (rt_scene_light_fn.msli): with these rays inlined into a kernel that also lights its
+// hits with the scene's lights, Apple's GPU compiler makes a pipeline whose pictures differ from run to run, whole SIMD groups
+// wrong. The case "ray traced pictures repeat" of furnace_render_tests.cpp watches it.
+// The kernels without those lights keep it inline: there it is the call that goes wrong ("rt pathtrace on Metal").
+#ifdef FA_RT_SCENE_LIGHT
+__attribute__((noinline))
+#endif
 RtVis rt_ray_visibility(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, float3 origin, float3 dir,
                         float tmax, float width) {
     float t;

@@ -1726,6 +1726,12 @@ constexpr const char* kSchemaText =
               "default": 8,
               "description": "The most custom materials (a material with a surface() shader or graph) that reflections and per-pixel GI run where their rays hit, one compute pass each per frame and per set of textures it is used with, the nearest to the camera first; the others, and all of them with 0, show their constants there. Only with surfaces \"full\". A value outside 0 to 32 is clamped. Default 8."
             },
+            "localShadows": {
+              "type": "string",
+              "enum": ["traced", "many"],
+              "default": "traced",
+              "description": "Who makes the shadows of point, spot and area lights while shadows are on (docs/RAY_TRACING_MANY_LIGHTS.md). traced = the rays shadow the 3 most important lights of each camera and the rest keep their shadow maps; many = every point, spot and area light of the scene is lit and shadowed by one or two rays per pixel that choose among them (reservoirs), and no shadow map is drawn for the lights the rays do. Read only while shadows is not off; the graphics presets under ultra keep traced. Default traced."
+            },
             "glassLayers": {
               "type": "integer",
               "minimum": 1,

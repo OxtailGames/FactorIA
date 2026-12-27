@@ -53,6 +53,7 @@ namespace {
 //   bakedAnimationTexels  256 Ki  1 Mi    2 Mi    4 Mi (no limit)
 //   realtimeGiProbes      2       4       8       32
 //   rtShadows             off     off     hard    soft (no limit)
+//   rt localShadows many  no      no      no      yes (only where rtShadows allows soft)
 //   rtAo                  off     off     on      on
 //   rtReflections         off     off     off     on
 //   rtTranslucency        off     off     off     on
@@ -356,6 +357,8 @@ std::vector<double> quality_knob_levels(const QualityLimits& q) {
 RayTracingSettings apply_quality_to_ray_tracing(const RayTracingSettings& s, const QualityLimits& q) {
     RayTracingSettings out = s;
     out.shadows = RtShadows(std::min(int(s.shadows), int(q.rtShadows)));
+    // The reservoirs cost a full-screen trace and two denoisers: a preset that does not allow soft shadows keeps "traced".
+    if (q.rtShadows != RtShadows::Soft) out.localShadows = RtLocalShadows::Traced;
     out.ao = s.ao && q.rtAo;
     out.reflections = s.reflections && q.rtReflections;
     out.translucency = s.translucency && q.rtTranslucency;

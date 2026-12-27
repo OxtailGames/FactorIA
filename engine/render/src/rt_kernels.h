@@ -28,6 +28,10 @@
 #include "shaders/rt/rt_gi_pixel.rt.h"
 #include "shaders/rt/rt_gi_pixel_custom.rt.h"
 #include "shaders/rt/rt_gi_pixel_full.rt.h"
+#include "shaders/rt/rt_many_gather.rt.h"
+#include "shaders/rt/rt_many_pack.rt.h"
+#include "shaders/rt/rt_many_shade.rt.h"
+#include "shaders/rt/rt_many_shade_full.rt.h"
 #include "shaders/rt/rt_pathtrace.rt.h"
 #include "shaders/rt/rt_pathtrace_full.rt.h"
 #include "shaders/rt/rt_probe.rt.h"
@@ -105,6 +109,16 @@ inline std::span<const RtKernel> all_rt_kernels() {
         {"rt_pathtrace", kRtPathtraceDxil, kRtPathtraceSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtPathtraceMsl), sizeof(kRtPathtraceMsl) - 1),
          kRtPathtraceDxcVersion, kRtPathtraceHlslSha256, kRtPathtraceMslSha256},
+        // M125: shadows from hundreds of lights (rayTracing.localShadows "many").
+        {"rt_many_gather", kRtManyGatherDxil, kRtManyGatherSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtManyGatherMsl), sizeof(kRtManyGatherMsl) - 1),
+         kRtManyGatherDxcVersion, kRtManyGatherHlslSha256, kRtManyGatherMslSha256},
+        {"rt_many_shade", kRtManyShadeDxil, kRtManyShadeSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtManyShadeMsl), sizeof(kRtManyShadeMsl) - 1),
+         kRtManyShadeDxcVersion, kRtManyShadeHlslSha256, kRtManyShadeMslSha256},
+        {"rt_many_pack", kRtManyPackDxil, kRtManyPackSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtManyPackMsl), sizeof(kRtManyPackMsl) - 1),
+         kRtManyPackDxcVersion, kRtManyPackHlslSha256, kRtManyPackMslSha256},
         // No effect uses it: the tests read through it what a ray hit sees (M125).
         {"rt_surface_probe", kRtSurfaceProbeDxil, kRtSurfaceProbeSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtSurfaceProbeMsl), sizeof(kRtSurfaceProbeMsl) - 1),
@@ -141,6 +155,9 @@ inline std::span<const RtKernel> all_rt_kernels() {
         {"rt_shadow_local_full", kRtShadowLocalFullDxil, kRtShadowLocalFullSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtShadowLocalFullMsl), sizeof(kRtShadowLocalFullMsl) - 1),
          kRtShadowLocalFullDxcVersion, kRtShadowLocalFullHlslSha256, kRtShadowLocalFullMslSha256},
+        {"rt_many_shade_full", kRtManyShadeFullDxil, kRtManyShadeFullSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtManyShadeFullMsl), sizeof(kRtManyShadeFullMsl) - 1),
+         kRtManyShadeFullDxcVersion, kRtManyShadeFullHlslSha256, kRtManyShadeFullMslSha256},
     };
     return kernels;
 #endif

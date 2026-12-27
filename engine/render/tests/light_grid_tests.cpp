@@ -548,6 +548,89 @@ TEST_CASE("light grid: the constants are those of the last complete upload, and 
     CHECK(scene.params().lightCount == 2000);
 }
 
+TEST_CASE("light grid: the table from the lights of one build to those of the next") {
+    constexpr std::uint32_t kSun = std::uint32_t(GridLightType::Directional),
+                            kPoint = std::uint32_t(GridLightType::Point), kSpot = std::uint32_t(GridLightType::Spot),
+                            kGlow = std::uint32_t(GridLightType::Emitter);
+    std::vector<std::int32_t> out{7, 7, 7, 7};
+    const auto remap = [&out](const std::vector<GridLightKey>& a, const std::vector<GridLightKey>& b) {
+        light_grid_remap(a, b, out);
+        return out;
+    };
+    using Table = std::vector<std::int32_t>;
+    const std::vector<GridLightKey> old{{9, kSun},    {3, kPoint}, {5, kPoint}, {7, kPoint}, {10, kPoint},
+                                        {12, kPoint}, {12, kGlow}, {12, kGlow}, {20, kSpot}};
+    CHECK(remap(old, old) == Table{0, 1, 2, 3, 4, 5, 6, 7, 8});
+    CHECK(remap(old, {}) == Table(old.size(), -1));
+    CHECK(remap({}, old).empty());
+    // Five with lower ids gone at once: every later one is found, however far it moved.
+    std::vector<GridLightKey> many, rest;
+    for (std::uint64_t i = 0; i < 40; ++i) many.push_back({i, kPoint});
+    rest.assign(many.begin() + 5, many.end());
+    Table t = remap(many, rest);
+    for (std::size_t i = 0; i < many.size(); ++i) CHECK(t[i] == (i < 5 ? -1 : std::int32_t(i) - 5));
+    t = remap(rest, many);
+    for (std::size_t i = 0; i < rest.size(); ++i) CHECK(t[i] == std::int32_t(i) + 5);
+    // A new sun, the Light of entity 12 off and one of its glows gone, entity 5 destroyed and its index used again (another
+    // generation), one more spot first.
+    const std::uint64_t again = (std::uint64_t(1) << 32) | 5;
+    const std::vector<GridLightKey> now{{2, kSun},    {9, kSun},   {1, kSpot},  {3, kPoint},    {7, kPoint},
+                                        {10, kPoint}, {12, kGlow}, {20, kSpot}, {again, kPoint}};
+    CHECK(remap(old, now) == Table{1, 3, -1, 4, 5, -1, 6, -1, 7});
+    // A sun and a local light of one id are two lights.
+    CHECK(remap({{4, kSun}, {4, kPoint}}, {{4, kPoint}}) == Table{-1, 0});
+    // The keys of a grid follow its order, whatever the order of the input.
+    LightGrid g;
+    REQUIRE(build(g, {point_light(8, {1, 0, 0}, 2.0f), point_light(2, {2, 0, 0}, 2.0f)}));
+    REQUIRE(g.light_keys().size() == 2);
+    CHECK(g.light_keys()[0] == GridLightKey{2, kPoint});
+    CHECK(g.light_keys()[1] == GridLightKey{8, kPoint});
+}
+
+TEST_CASE("light grid: the serial of the lights the buffers hold") {
+    RecordingRig rig;
+    LightGridScene scene;
+    const auto fill = [&scene](std::uint32_t first, std::uint32_t count, float y = 0.0f) {
+        scene.grid.begin();
+        for (std::uint32_t i = first; i < first + count; ++i)
+            scene.grid.add(point_light(i, {float(i) * 3.0f, y, 0}, 1.0f));
+        scene.update({}, {});
+    };
+    fill(0, 8);
+    REQUIRE(rig.record(scene));
+    const std::uint64_t first = scene.serial();
+    CHECK(scene.remap_count() == 0);
+    // Moved: the same lights in the same places of the list.
+    fill(0, 8, 1.0f);
+    REQUIRE(rig.record(scene));
+    CHECK(scene.serial() == first);
+    // Five gone: one step, and a table of the eight there were, past the lists.
+    fill(5, 3);
+    REQUIRE(rig.record(scene));
+    CHECK(scene.serial() == first + 1);
+    CHECK(scene.remap_count() == 8);
+    CHECK(scene.remap_offset() == scene.grid.entries().size());
+    // Built again in the same frame: the upload waits, and until it is made the buffers and their number are the old ones.
+    fill(0, 8);
+    CHECK_FALSE(rig.record(scene, false));
+    CHECK(scene.serial() == first + 1);
+    CHECK(scene.remap_count() == 8);
+    REQUIRE(rig.record(scene));
+    CHECK(scene.serial() == first + 2);
+    CHECK(scene.remap_count() == 3);
+    // A failed upload and a release leave nothing that was made before matching, not even through the table.
+    fill(0, 2000);
+    rig.device->fail_next_make_buffer("light grid cells", 1);
+    CHECK_FALSE(rig.record(scene));
+    REQUIRE(rig.record(scene));
+    CHECK(scene.serial() > first + 3);
+    const std::uint64_t before = scene.serial();
+    scene.release();
+    fill(0, 8);
+    REQUIRE(rig.record(scene));
+    CHECK(scene.serial() > before + 1);
+}
+
 TEST_CASE("light grid: a frame whose input did not change fills nothing, and the caps are applied before the work") {
     float positions[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
     const std::uint32_t indices[3] = {0, 1, 2};

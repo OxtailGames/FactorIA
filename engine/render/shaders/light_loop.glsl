@@ -318,9 +318,17 @@ vec3 fa_leaf_shadow_normal(int li, vec3 world_pos, vec3 gn) {
 
 @block fa_light_loop
         int count = fa_cl_ndir + fa_cl_local;
+#if !defined(FA_CUSTOM_LIGHT) && !defined(FA_SSS)
+        // M125.3b: with no baked local light the image holds every one of them, and the loop does not walk the cluster.
+        if (fa_gi_px.y > 1.5) { count = fa_cl_ndir; }
+#endif
         for (int ln = 0; ln < count; ln++) {
             int li = fa_cl_light(ln);
             if (fa_baked_keep(li) <= 0.0) { continue; }  // Light.mode Baked on a lightmapped or probe-lit fragment (before any shadow lookup)
+#if !defined(FA_CUSTOM_LIGHT) && !defined(FA_SSS)
+            // M125.3b: the image of fa_rt_many holds the local lights that are not baked.
+            if (fa_gi_px.y > 0.5 && ln >= fa_cl_ndir && !fa_light_baked(li)) { continue; }
+#endif
 #if !defined(FA_CUSTOM_LIGHT) && !defined(FA_SSS)
             // The light through leaves (M111.2): a light behind the surface is shadowed from the near side of the leaf, the one it reaches
             // first (the leaf's own depth in the shadow map would hide the fragment from it otherwise). Only a surface that has

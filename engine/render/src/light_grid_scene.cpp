@@ -122,6 +122,12 @@ void LightGridScene::destroy(Stream& stream) {
     stream = {};
 }
 
+void LightGridScene::forget() {
+    keys_.clear();
+    remap_.clear();
+    serial_ += 2;
+}
+
 void LightGridScene::release() {
     if (!live_) return;
     live_ = false;
@@ -135,6 +141,8 @@ void LightGridScene::release() {
     dirty_ = true;
     stagedFrame_ = ~std::uint64_t(0);
     published_ = {};
+    forget();
+    entriesAndRemap_ = std::vector<RtGridEntry>();
     filled_ = false;
     leftOut_ = 0;
 }
@@ -182,20 +190,38 @@ bool LightGridScene::record(gpu::Device& device, gpu::CommandList& list, std::ui
         for (Stream& s : streams_) destroy(s);
         dirty_ = true;
         published_ = {};
+        forget();
     }
     device_ = &device;
     live_ = true;
     if (!dirty_) return true;
     if (stagedFrame_ == frame) return false;  // a staging buffer is written once per frame
     stagedFrame_ = frame;
+    // Other lights than the buffers hold: the table that takes an index of theirs to one of these.
+    const std::span<const GridLightKey> keys = grid.light_keys();
+    const bool other = !std::equal(keys.begin(), keys.end(), keys_.begin(), keys_.end());
+    if (other) light_grid_remap(keys_, keys, remap_);
+    const std::span<const RtGridEntry> lists = grid.entries();
+    entriesAndRemap_.assign(lists.begin(), lists.end());
+    for (const std::int32_t now : remap_) entriesAndRemap_.push_back({std::uint32_t(now), 0.0f});
+    const std::span<const RtGridEntry> entries = entriesAndRemap_;
     const bool ok =
         upload(list, streams_[0], grid.lights().data(), grid.lights().size_bytes(), "light grid lights") &&
         upload(list, streams_[1], grid.triangles().data(), grid.triangles().size_bytes(), "light grid triangles") &&
         upload(list, streams_[2], grid.table().data(), grid.table().size_bytes(), "light grid cells") &&
-        upload(list, streams_[3], grid.entries().data(), grid.entries().size_bytes(), "light grid entries");
+        upload(list, streams_[3], entries.data(), entries.size_bytes(), "light grid entries");
     dirty_ = !ok;
     // A failed upload may have replaced some buffers and not others: what they hold is no grid.
     published_ = ok ? grid.params() : RtGridParams{};
+    if (!ok) {
+        forget();
+    } else {
+        remapOffset_ = std::uint32_t(lists.size());
+        if (other) {
+            keys_.assign(keys.begin(), keys.end());
+            ++serial_;
+        }
+    }
     if (!ok && !warned_) {
         warned_ = true;
         FA_WARN(

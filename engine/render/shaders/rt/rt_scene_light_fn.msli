@@ -248,6 +248,7 @@ RtLightSample rt_scene_light_eval(constant RtSceneLightParams& sc, texture2d<flo
 
 float rt_scene_lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
+#ifndef FA_RT_LIGHT_EVAL_ONLY  // the reservoir kernels (rt_many) evaluate the lights and trace their own rays
 // What of the sample's light its shadow ray lets arrive.
 RtVis rt_scene_visible(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
                        RtLightSample light, float hitT, float width) {
@@ -263,6 +264,8 @@ RtVis rt_scene_visible(instance_acceleration_structure tlas, FA_RT_RES_T res, co
 // picks and the directional ones), which averages to the sum of all of them. The grid's emitters are not lights here (a
 // surface's glow reaches a hit through the path tracer alone): neither counted nor evaluated. `found[0..cells)`: the cells of
 // the hit (rt_light_grid_cells).
+// Never inlined: see rt_ray_visibility (rt_hit.msli).
+__attribute__((noinline))
 float3 rt_scene_direct_found(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
                              float hitT, float width, const thread RtGridFound (&found)[RT_LIGHT_GRID_FOUND], uint cells,
                              thread uint& state) {
@@ -339,6 +342,7 @@ float3 rt_scene_direct(instance_acceleration_structure tlas, FA_RT_RES_T res, co
     const uint cells = rt_light_grid_cells(res.scene->grid, res.cells, s.position, found);
     return rt_scene_direct_found(tlas, res, hit, s, hitT, width, found, cells, state);
 }
+#endif
 
 // ---- the fog ---------------------------------------------------------------------------------------------------------------------------
 

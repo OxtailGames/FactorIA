@@ -310,6 +310,7 @@ RtLightSample rt_scene_light_eval(RtGridLight light, RtShadeInput s, float2 u) {
 
 float rt_scene_lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
+#ifndef FA_RT_LIGHT_EVAL_ONLY  // the reservoir kernels (rt_many) evaluate the lights and trace their own rays
 // What of the sample's light its shadow ray lets arrive.
 RtVis rt_scene_visible(RtShadeInput s, RtLightSample light, float hitT, float width) {
     if (!light.shadow) return (RtVis)1.0;
@@ -399,6 +400,7 @@ float3 rt_scene_direct(RtShadeInput s, float hitT, float width, inout uint state
     const uint cells = rt_light_grid_cells(g_scene.grid, g_gridCells, s.position, found);
     return rt_scene_direct_found(s, hitT, width, found, cells, state);
 }
+#endif
 
 // ---- the fog ---------------------------------------------------------------------------------------------------------------------------
 

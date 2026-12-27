@@ -61,6 +61,9 @@ struct DenoiseSettings {
     float lumaSigma =
         4.0f;  // 0.5 .. 16: how many standard deviations of the variance two luminances may differ by (the filter)
     float roughness = 0.5f;  // 0 .. 1: the roughness of a specular pixel when no roughness image is given
+    // Anti-lag, 0 (off) .. 16: a history that differs from this frame's samples around by more than this many times its own noise
+    // is shortened (down to two frames at twice that). For a signal whose sources are switched on and off under a still surface.
+    float antiLag = 0.0f;
 };
 DenoiseSettings sanitize_denoise_settings(const DenoiseSettings& s);
 

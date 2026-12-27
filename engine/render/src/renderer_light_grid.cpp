@@ -88,6 +88,8 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
     in.lights.clear();
     in.glows.clear();
     gridAtlas.clear();
+    // Not on a backend without the reservoirs' kernels: nothing there would read what they alone ask for.
+    const bool many = render::rt_many_lights_wanted(rtSettings) && rt_many_ready();
     if (fr.wantWorld && !fr.cam.studio)
         world.each<Light>([&](Entity e, Light& l) {
             if (!entity_active(world, e)) return;
@@ -104,9 +106,9 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
                 g.flags |= render::kGridLightCastsShadow;
             g.axisU = normalize(m.transform_dir(Vec3{1, 0, 0}));
             g.axisV = normalize(m.transform_dir(Vec3{0, 1, 0}));
-            // The tiles of the light atlas, asked for and placed as collect_lights does (only the hits of the full kernels
-            // read them).
-            if (rtSettings.enabled && rtSettings.surfaces == render::RtSurfaceDetail::Full &&
+            // The tiles of the light atlas, asked for and placed as collect_lights does (read by the hits of the full
+            // kernels and by the reservoirs of localShadows "many").
+            if (rtSettings.enabled && (many || rtSettings.surfaces == render::RtSurfaceDetail::Full) &&
                 l.type != LightType::Area) {
                 GridAtlasUse use;
                 use.light = in.lights.size();
@@ -141,8 +143,9 @@ void Renderer::Impl::collect_light_grid(World& world, const Frame& fr, const std
             in.lights.push_back(g);
         });
 
-    // Only the path tracer samples what glows: without it the triangles are not asked for, placed or uploaded.
-    if (ptSettings.enabled) {
+    // Only the path tracer and localShadows "many" without "gi" sample what glows: without them the triangles are not
+    // asked for, placed or uploaded.
+    if (ptSettings.enabled || (many && rtSettings.gi == render::RtGi::Off)) {
         gather_glows(*assets, opaque, fr.cam.position, fr.linear, in.glows);
         gather_glows(*assets, blended, fr.cam.position, fr.linear, in.glows);
     }
