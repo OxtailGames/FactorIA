@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.81.0",
-  "template": "638919a64302724c56abd8260e66c7a4cfdc2e03141818db4924fa53ff0354a9",
+  "template": "ad7ae0e6f593ed060dce672bb334aa493030a07050c92db0b982f4f2100b31ae",
   "slang": "metal_macos",
   "params": [
     "bodyColor",
