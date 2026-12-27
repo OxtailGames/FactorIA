@@ -2363,6 +2363,10 @@ bool Renderer::preload_virtual_area(std::string_view path, const std::array<floa
     return !impl_ || !impl_->assets || impl_->assets->virtual_textures().preload_area(std::string(path), uv, level);
 }
 
+render::SoftwareRaysStats Renderer::software_rays_stats() const {
+    return impl_ ? impl_->softRays.stats() : render::SoftwareRaysStats{};
+}
+
 render::VirtualTextureStats Renderer::virtual_texture_stats() const {
     render::VirtualTextureStats out;
     if (impl_ && impl_->assets) {

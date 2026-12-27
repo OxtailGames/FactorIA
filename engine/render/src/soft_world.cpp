@@ -351,7 +351,7 @@ void ClipWorld::relight() {
     for (Page& p : pages_) {
         if (!p.used) continue;
         p.todo = kCacheUpdates;
-        p.age = std::min(p.age, 3);  // what is there keeps a quarter of the weight at most
+        p.age = std::min(p.age, 1);  // the next update takes half: what is there may be out of date
     }
 }
 
@@ -546,7 +546,7 @@ void ClipWorld::compose(int maxPages) {
         }
         Page& p = pages_[std::size_t(job.slot)];
         p.todo = kCacheUpdates;
-        p.age = std::min(p.age, 3);
+        p.age = std::min(p.age, 1);
         const double size = page_size(job.level), reachNear = double(voxel_of(job.level)) * kNearVoxels;
         const DVec3 lo{double(p.x) * size, double(p.y) * size, double(p.z) * size}, hi = lo + DVec3{size, size, size};
         near_.clear();

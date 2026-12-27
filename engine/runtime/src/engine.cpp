@@ -3803,6 +3803,25 @@ Json Engine::render_stats_now() {
                                              {"failed", vt.failed},
                                              {"feedbackReads", vt.feedbackReads}});
     }
+    if (const render::SoftwareRaysStats sr = I.renderer->software_rays_stats(); sr.on) {
+        const auto mb = [](std::uint64_t bytes) {
+            return std::round(double(bytes) / (1024.0 * 1024.0) * 100.0) / 100.0;
+        };
+        j["softwareRays"] = Json::object({{"instances", sr.instances},
+                                          {"pages", sr.pages},
+                                          {"updated", sr.updated},
+                                          {"pending", sr.pending},
+                                          {"dropped", sr.dropped},
+                                          {"instancesLost", sr.instancesLost},
+                                          {"lightPages", sr.lightPages},
+                                          {"unsettled", sr.unsettled},
+                                          {"fields", sr.fields},
+                                          {"fieldsBuilding", sr.fieldsBuilding},
+                                          {"fieldsLeft", sr.fieldsLeft},
+                                          {"gpuMB", mb(sr.gpuBytes)},
+                                          {"cpuMB", mb(sr.cpuBytes)},
+                                          {"fieldMB", mb(sr.fieldBytes)}});
+    }
     const double drawnScale =
         I.renderer
             ->render_scale();  // window.renderScale x the upscaler's quality (apply_render_scale); low-resolution rendering: what its size amounts to

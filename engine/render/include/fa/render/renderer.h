@@ -53,6 +53,7 @@
 #include "fa/render/texture_streaming_settings.h"
 #include "fa/render/upscaler.h"
 #include "fa/render/view_camera.h"
+#include "fa/render/software_rays.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/text_fit.h"
@@ -844,6 +845,8 @@ public:
     render::TextureStreamingStats texture_streaming_stats() const;
     // Virtual textures (import "virtual", docs/assets/ASSETS_VIRTUAL_TEXTURES.md): their pages and atlases.
     render::VirtualTextureStats virtual_texture_stats() const;
+    // What the software rays (SceneSettings.softwareRays) did.
+    render::SoftwareRaysStats software_rays_stats() const;
     // Reads ahead the pages of the part `uv` = {u0, v0, u1, v1} of the virtual texture at `path`, at mip `level` (below 0:
     // the finest at which that is at most 256 pages), over the next frames. The texture itself is loaded as usual. False
     // when its page file is not made yet (the area waits for it).

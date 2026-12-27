@@ -324,9 +324,19 @@ bool soft_march(vec3 from, vec3 dir, float tmax, bool near_fields, out float t, 
     return true;  // out of steps: taken as a hit, so light never passes what the march could not cross
 }
 
+// A lit point's code: 6 bits of each coordinate of its normal and 4 of the mesh it lies on; 0 is "no lit point here".
 vec3 soft_code_normal(uint code) {
     uint c = code - 1u;
-    return soft_oct_decode(vec2(float(c & 255u), float(c >> 8u)) / 255.0 * 2.0 - 1.0);
+    return soft_oct_decode(vec2(float(c & 63u), float((c >> 6u) & 63u)) / 63.0 * 2.0 - 1.0);
+}
+
+uint soft_code_of(vec3 n, uint id) {
+    vec2 o = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+    if (n.z < 0.0) {
+        o = (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0);
+    }
+    uvec2 q = uvec2(clamp(o * 0.5 + 0.5, vec2(0.0), vec2(1.0)) * 63.0 + 0.5);
+    return min(q.x | (q.y << 6u) | (((id * 2654435761u) >> 28u) << 12u), 65534u) + 1u;
 }
 
 // The light that leaves the surface at p with normal n, from the lit points round it on that side; false where none is.
@@ -493,18 +503,19 @@ void main() {
             }
         }
         vec3 light = albedo * (direct + bounced * 0.25) + emissive;
+        // The new value joins the old ones, except where the surface at the cell is another mesh's now (a lamp that left a
+        // ceiling): what was there says nothing about what is.
+        uint code = soft_code_of(n, id);
         soft_cell old = soft_cache.data[at];
-        if ((old.b >> 16u) != 0u) {
+        uint before_code = old.b >> 16u;
+        if (before_code != 0u && ((before_code - 1u) >> 12u) == ((code - 1u) >> 12u)) {
             vec3 before = vec3(unpackHalf2x16(old.a), unpackHalf2x16(old.b & 0xffffu).x);
-            light = mix(before, light, max(1.0 / float(age + 1u), 0.125));
+            // Each new one takes half while the bounces travel (the light of a bounce is the cache of the update before), and
+            // the last eight of a page's 48 are averaged, which takes the noise of four rays away.
+            float share = age < 40u ? max(1.0 / float(age + 1u), 0.5) : 1.0 / float(age - 37u);
+            light = mix(before, light, share);
         }
         light = min(light, vec3(60000.0));
-        vec2 o = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
-        if (n.z < 0.0) {
-            o = (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0);
-        }
-        uvec2 q = uvec2(clamp(o * 0.5 + 0.5, vec2(0.0), vec2(1.0)) * 255.0 + 0.5);
-        uint code = min(q.x | (q.y << 8u), 65534u) + 1u;
         result = soft_cell(packHalf2x16(light.rg), (packHalf2x16(vec2(light.b, 0.0)) & 0xffffu) | (code << 16u));
     }
     soft_next.data[at] = result;

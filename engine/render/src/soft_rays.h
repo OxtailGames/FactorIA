@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "fa/core/math.h"
+#include "fa/render/software_rays.h"
 #include "fa/scene/mesh_sdf.h"
 #include "frame_graph.h"
 #include "gpu/device.h"
@@ -66,15 +67,7 @@ struct SoftApply {
     int debug = 0;
 };
 
-// What the last frame did (game.render_stats "softwareRays").
-struct SoftStats {
-    bool on = false;
-    int instances = 0, pages = 0, updated = 0, pending = 0, dropped = 0, instancesLost = 0;
-    int lightPages = 0;  // pages whose lit points were computed this frame
-    int unsettled = 0;
-    int fields = 0, fieldsBuilding = 0, fieldsLeft = 0;  // left: not on the GPU (its buffer is full)
-    std::uint64_t gpuBytes = 0, cpuBytes = 0, fieldBytes = 0;
-};
+using SoftStats = SoftwareRaysStats;
 
 class SoftRays {
 public:

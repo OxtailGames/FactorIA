@@ -8017,7 +8017,7 @@ void Renderer::Impl::soft_plan(DrawContext& ctx, const JobPlan& plan, bool draws
                      : debugView == DebugView::SoftwareClipmap ? 2
                      : debugView == DebugView::SoftwareCache   ? 3
                                                                : 0;
-    if (ctx.ss.softwareRays == SoftwareRays::Off && view == 0) return;
+    if (ctx.world.settings().softwareRays == SoftwareRays::Off && view == 0) return;
     if (!draws || !mesh3d_on() || !lighting3d_on() || plan.view || plan.gi || plan.eye >= 0 || fr.cam.studio ||
         !fr.wantWorld || !gpu.has_device())
         return;
@@ -8611,6 +8611,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                 fogDrawn = true;
             }
         }
+        // A debug view of the software rays takes the place of the opaque picture.
+        if (ctx.softApply.valid && ctx.softDebug > 0)
+            softRays.draw_apply(cl, gpu, ctx.softApply, pc, transient_targets(), mp.format, &stats.drawCalls);
         if (rated) cl.set_full_rate(false);
         // Planned with its prepass, but the prepass image or the draw failed: the scene's own fog was already switched off for this
         // camera, so the opaque meshes show none. Said once (a frame later the plan is made again and may succeed).
