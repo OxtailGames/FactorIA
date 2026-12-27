@@ -50,6 +50,19 @@ public:
             state->done.store(true, std::memory_order_release);
         }).detach();
     }
+    // As start(), for a check that runs again and again: the app is woken only when `news(result)` says there is
+    // something to show. Otherwise the result waits for the next frame something else asks for.
+    template <class Work, class News>
+    void start_quiet(const char* owner, Work work, News news) {
+        cancel();
+        state_ = std::make_shared<State>();
+        std::thread([state = state_, work = std::move(work), news = std::move(news), owner]() mutable {
+            state->result = work(std::as_const(state->cancel));
+            const bool wake = news(std::as_const(state->result));
+            state->done.store(true, std::memory_order_release);
+            if (wake) app_wake(owner);
+        }).detach();
+    }
     bool valid() const { return state_ != nullptr; }
     bool running() const { return state_ && !state_->done.load(std::memory_order_acquire); }
     bool ready() const { return state_ && state_->done.load(std::memory_order_acquire); }

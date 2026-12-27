@@ -385,10 +385,12 @@ void Editor::poll_files() {
         files_due(pb.inputsPolled, pb.inputsSeen, 1.0)) {
         const bool reread = pb.recipesDirty || !pb.recipesLoaded;
         pb.recipesDirty = false;
-        pb.watchJob.start("files recipes", [dir = projectDir_, known = pb.listing.recipes, stamp = pb.inputsStamp,
-                                            reread](const std::atomic<bool>&) {
-            return check_recipes(dir, known, stamp, reread);
-        });
+        pb.watchJob.start_quiet(
+            "files recipes",
+            [dir = projectDir_, known = pb.listing.recipes, stamp = pb.inputsStamp, reread](const std::atomic<bool>&) {
+                return check_recipes(dir, known, stamp, reread);
+            },
+            [](const RecipeCheck& got) { return got.changed; });
     }
 
     if (shown) changed = poll_files_meaning() || changed;
