@@ -9,6 +9,7 @@
 #include <tuple>
 #include <vector>
 
+#include "shadow_light_pages.h"
 #include "shadow_pages.h"
 
 using namespace fa;
@@ -477,6 +478,57 @@ TEST_CASE("shadow pages: with more changing pages than a frame draws, every one 
         CHECK(turns[std::size_t(s)] >= 6);
         CHECK(turns[std::size_t(s)] <= 7);
     }
+}
+
+TEST_CASE("shadow pages: more wide pages changing than a frame draws leave no fine page behind") {
+    // Lamps that move dirty the one wide page of each face every frame; the sun's coarse levels do the same when it turns.
+    constexpr int kMost = 8, kCoarsest = 9;
+    ShadowPagePool pool;
+    pool.reset(256);
+    std::vector<ShadowPageKey> keys;
+    for (std::uint32_t light = 1; light <= 20; ++light)  // lamps: the whole face in one page
+        keys.push_back({light, std::uint8_t(kShadowFaceMips - 1), 0, 0, 0});
+    for (int i = 0; i < 4; ++i) keys.push_back({0, std::uint8_t(kCoarsest), 0, i, 0});  // the sun's widest
+    for (int i = 0; i < 5; ++i) keys.push_back({0, 1, 0, i * 2, 0});                    // ... and fine pages of both
+    for (int i = 0; i < 5; ++i) keys.push_back({1, 0, 0, i * 2, 0});
+    std::vector<int> slots;
+    for (const ShadowPageKey& k : keys) slots.push_back(pool.request(k, 1));
+    PageRects rects;
+    build_page_rects(pool, 1, 1000, rects, 0, kCoarsest);
+    for (const int s : rects.slots) pool.set_drawn(s, 1);
+    REQUIRE(rects.slots.size() == keys.size());
+
+    const std::uint64_t within = (keys.size() + kMost - 1) / kMost + 1;
+    std::vector<std::uint64_t> last(256, 1);
+    for (std::uint64_t frame = 2; frame <= 40; ++frame) {
+        for (const ShadowPageKey& k : keys) pool.request(k, frame);
+        for (const int s : slots) pool.set_dirty(s);
+        build_page_rects(pool, frame, kMost, rects, 0, kCoarsest);
+        CHECK(rects.slots.size() == std::size_t(kMost));
+        for (const int s : rects.slots) {
+            last[std::size_t(s)] = frame;
+            pool.set_drawn(s, frame);
+        }
+        for (const int s : slots) CHECK(frame - last[std::size_t(s)] < within);
+    }
+
+    // A page that changed once, among wide ones that change every frame.
+    const int still = slots.back();
+    for (const ShadowPageKey& k : keys) pool.request(k, 41);
+    build_page_rects(pool, 41, 1000, rects, 0, kCoarsest);
+    for (const int s : rects.slots) pool.set_drawn(s, 41);
+    pool.set_dirty(still);
+    bool done = false;
+    for (std::uint64_t frame = 42; frame < 42 + within && !done; ++frame) {
+        for (const ShadowPageKey& k : keys) pool.request(k, frame);
+        for (std::size_t i = 0; i < 24; ++i) pool.set_dirty(slots[i]);
+        build_page_rects(pool, frame, kMost, rects, 0, kCoarsest);
+        for (const int s : rects.slots) {
+            done = done || s == still;
+            pool.set_drawn(s, frame);
+        }
+    }
+    CHECK(done);
 }
 
 TEST_CASE("shadow pages: what is looked up without the prepass asks for the pages under its boxes in the view") {

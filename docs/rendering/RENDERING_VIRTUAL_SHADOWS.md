@@ -65,8 +65,9 @@ not apply. A lamp's `shadowResolution` caps the finest level it draws (rounded u
 - **Budget.** The sun and the lamps share it. When the screen asks for more pages than it holds, shadows get coarser in
   half-level steps, the least important lamp (by brightness, range and distance to the camera) first and the sun last; when
   the need drops to under 40 % of the budget they get sharper again. If even the coarsest pages do not fit, the least
-  important lamps cast no shadow. A normal frame draws at most 196 pages: the coarsest first, then the pages with no picture
-  yet, then the ones drawn longest ago, so with more changing pages than that each one has its turn.
+  important lamps cast no shadow. A normal frame draws at most 196 pages: first the pages with no picture yet (the widest
+  of them before the rest), then the ones drawn longest ago, whatever their size, so with more changing pages than that each
+  one has its turn and its shadow follows every few frames.
 - **Distance.** `shadowDistance` (the light's, else the scene's) is how far the sun casts (0 fits the casters, between 10 m
   and 4 km) and where a lamp's shadow fades out.
 

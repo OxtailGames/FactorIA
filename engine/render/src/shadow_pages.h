@@ -164,10 +164,11 @@ struct PageRects {
     std::vector<int> service;  // ... and places of `order`, in the order they are served
     int rounds = 0;
 };
-// The dirty pages of `view` that were asked for since `since`, at most `maxPages` of them: the sun's levels from `coarsest`
-// up and the coarsest page of a light's face first, then the pages with no picture, then the ones drawn longest ago (ties: page_order), so with more changing pages than
-// the limit every one has its turn. A dirty page of the view that was not asked for since then is released: nothing keeps its
-// old picture.
+// The dirty pages of `view` that were asked for since `since`, at most `maxPages` of them: the pages with no picture first
+// (the wide ones before the rest: the sun's levels from `coarsest` up and the coarsest page of a light's face), then all the
+// others, the ones drawn longest ago first (ties: page_order). So a page that keeps a picture is drawn again within as many
+// calls as it takes to draw all the dirty ones, unless pages with no picture go before it. A dirty page of the view that was
+// not asked for since then is released: nothing keeps its old picture.
 void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, PageRects& out,
                       std::uint32_t view = kShadowAnyView, int coarsest = kShadowSunLevels);
 // Places the rectangles on shelves of a `side` x `side` scratch target (side >= the largest rectangle), round after round.

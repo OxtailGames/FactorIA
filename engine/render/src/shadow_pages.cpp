@@ -315,12 +315,19 @@ void build_page_rects(ShadowPagePool& pool, std::uint64_t since, int maxPages, P
         const auto wide = [coarsest](const ShadowPageKey& k) {
             return int(k.level) >= (k.light == 0 ? coarsest : kShadowFaceMips - 1);
         };
-        const bool pc = wide(p.key), qc = wide(q.key);
-        if (pc != qc) return pc;
-        if (p.drawn != q.drawn) return q.drawn;
+        // Those with no picture first, the wide ones of them before the rest; then by age, whatever their size: a wide page
+        // dirtied every frame waits its turn like any other.
+        const int pc = p.drawn ? 2 : wide(p.key) ? 0 : 1, qc = q.drawn ? 2 : wide(q.key) ? 0 : 1;
+        if (pc != qc) return pc < qc;
         if (p.drawn && p.drawnAt != q.drawnAt) return p.drawnAt < q.drawnAt;
         return a < b;  // `order` is in page_order
     });
+    // Only the first `maxPages` of that line are drawn: a rectangle takes no neighbour from further back, which would be
+    // one page less for those that have waited longer.
+    for (std::size_t j = std::size_t(std::max(maxPages, 0)); j < n; ++j) {
+        int& later = out.order[std::size_t(out.service[j])];
+        later = -1 - later;
+    }
     int left = maxPages;
     for (std::size_t j = 0; j < n && left > 0; ++j) {
         const std::size_t i = std::size_t(out.service[j]);
