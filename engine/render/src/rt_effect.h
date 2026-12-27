@@ -332,6 +332,7 @@ struct RtEffectRequest {
     // ... or the image of another effect (M79-P2a-3: the local shadows' trace image the pack kernel reads when it is
     // not denoised), with its resource. Like `srcImage`, the pass does not run while that image's `ran` is false.
     const RtEffectImage* auxImage = nullptr;
+    bool auxOwnSize = false;  // auxImage may be of another size than the pass: the kernel is told it (user1.zw)
     ResourceId auxRes;
     PrepassRef gbufferAlbedo, gbufferMaterial;  // required when the kernel uses the G-buffer
     // M125: the third input image of a kernel whose spec has usesAux2: a transient, or the image of another effect.

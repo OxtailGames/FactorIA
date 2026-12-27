@@ -92,15 +92,17 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             // The previous camera's view depth of the point: w for a perspective camera, this frame's for an orthographic one.
             const float expected = g_params.camera.w > 0.5 ? p.depth : prevClip.w;
-            const float2 q = uv * g_params.image.xy - 0.5;
+            // The frame before may have had another size (user1.zw): the same uv, its pixels.
+            const float2 lastSize = g_params.user1.zw;
+            const float2 q = uv * lastSize - 0.5;
             const int2 base = int2(clamp(floor(q), -1.0e6, 1.0e6));
             const float2 f = q - floor(q);
             int2 best = int2(-1, -1);
             float bestWeight = -1.0;
             for (int i = 0; i < 4; ++i) {
                 const int2 c = base + int2(i & 1, i >> 1);
-                if (c.x < 0 || c.y < 0 || c.x >= int(width) || c.y >= int(g_params.image.y)) continue;
-                const float4 was = g_history.Load(int3(c.x + int(width), c.y, 0));
+                if (c.x < 0 || c.y < 0 || c.x >= int(lastSize.x) || c.y >= int(lastSize.y)) continue;
+                const float4 was = g_history.Load(int3(c.x + int(lastSize.x), c.y, 0));
                 if (was.a < 0.5) continue;
                 if (abs(was.r - expected) > g_many.reuse.y * expected + 0.02) continue;
                 if (dot(rt_many_unpack_normal(was.g), p.shade.normal) < g_many.reuse.z) continue;

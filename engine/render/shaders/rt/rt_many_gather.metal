@@ -96,15 +96,17 @@ kernel void rt_many_gather(texture2d<float, access::write> out_img [[texture(0)]
             }
             // The previous camera's view depth of the point: w for a perspective camera, this frame's for an orthographic one.
             const float expected = params.camera.w > 0.5 ? p.depth : clip.w;
-            const float2 q = uv * params.image.xy - 0.5;
+            // The frame before may have had another size (user1.zw): the same uv, its pixels.
+            const float2 lastSize = params.user1.zw;
+            const float2 q = uv * lastSize - 0.5;
             const int2 base = int2(clamp(floor(q), -1.0e6, 1.0e6));
             const float2 f = q - floor(q);
             int2 best = int2(-1, -1);
             float bestWeight = -1.0;
             for (int i = 0; i < 4; ++i) {
                 const int2 c = base + int2(i & 1, i >> 1);
-                if (c.x < 0 || c.y < 0 || c.x >= int(width) || c.y >= int(params.image.y)) continue;
-                const float4 was = history.read(uint2(uint(c.x) + width, uint(c.y)));
+                if (c.x < 0 || c.y < 0 || c.x >= int(lastSize.x) || c.y >= int(lastSize.y)) continue;
+                const float4 was = history.read(uint2(uint(c.x) + uint(lastSize.x), uint(c.y)));
                 if (was.a < 0.5) continue;
                 if (abs(was.r - expected) > many.reuse.y * expected + 0.02) continue;
                 if (dot(rt_many_unpack_normal(was.g), p.shade.normal) < many.reuse.z) continue;

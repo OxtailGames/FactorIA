@@ -4130,13 +4130,16 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
     const std::uint64_t sceneKey =
         std::hash<std::string>{}(ctx.world.scene_path()) * 1099511628211ull + ctx.world.scene_generation();
     const int width = ctx.camPx.w, height = ctx.camPx.h;
-    // A camera's history is the reservoir image of the frame just before, of the same size, job, scene and origin.
+    // A camera's history is the reservoir image of the frame just before, of the same job, scene and origin. It may be of
+    // another size (a step of dynamic resolution): the gather reprojects into it with its own.
     RtManyHistory& hist = rtManyHistory[camKey];
     const RtEffectImage* before = nullptr;
-    if (pp.prevValid && hist.postSerial + 1 == postSerial && hist.width == width && hist.height == height &&
-        hist.job == job && hist.sceneKey == sceneKey && hist.originShifts == originShifts)
+    if (pp.prevValid && hist.postSerial + 1 == postSerial && hist.job == job && hist.sceneKey == sceneKey &&
+        hist.originShifts == originShifts)
         before = rtEffects.find_image(job, hist.second ? "many-res-b" : "many-res-a");
-    if (before && !(before->ran && before->width == 2 * width && before->height == height)) before = nullptr;
+    if (before && !(before->ran && before->width == 2 * hist.width && before->height == hist.height)) before = nullptr;
+    const int beforeWidth = hist.width, beforeHeight = hist.height;
+    rtManyFrame.reused = before != nullptr;
     ctx.rtMany.noBakedLocal =
         std::none_of(ctx.lights.begin(), ctx.lights.end(), [](const LightData& l) { return l.rank > 1 && l.baked; });
     const std::uint64_t madeWith = hist.gridSerial;  // the lights the reservoirs of `before` name by their index
@@ -4210,6 +4213,9 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
             why);
     };
     RtEffectRequest shade = req;
+    req.auxOwnSize = true;  // the history may be of another size than this frame
+    req.user1[2] = float(beforeWidth);
+    req.user1[3] = float(beforeHeight);
     // Asked when the pass runs: the grid's buffers are those of this frame's upload only then.
     req.prepare = [this, camKey, madeWith](RtEffectParams& params, const RtEffectImage&) {
         const std::uint64_t now = lightGrid.serial();
@@ -4244,7 +4250,7 @@ void Renderer::Impl::rt_many_passes(DrawContext& ctx, ResourceId& shadowRes, Res
     pack.scene = &rtScene;
     pack.drawCalls = &stats.drawCalls;
     // Who denoises: DLSS Ray Reconstruction takes the raw light with the frame, else the engine's denoiser.
-    const bool denoise = !ctx.rr.many;
+    const bool denoise = !ctx.rr.many && !rtManyRaw;
     const DenoiseCamera dcam =
         make_denoise_camera(fr.cam, camKey, postSerial, sceneKey, originShifts, pp.prevViewProj, pp.prevValid);
     DenoiseInputs din;

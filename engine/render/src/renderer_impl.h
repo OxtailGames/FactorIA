@@ -974,8 +974,10 @@ struct Renderer::Impl {
         std::vector<const RtEffectImage*> imgs;  // the pack images declared
         std::string why, denoiser;
         int raysPerPixel = 0;
+        bool reused = false;  // the gather pass read the frame before's reservoirs (tests)
     } rtManyFrame;
     bool rtWarnedMany = false;
+    bool rtManyRaw = false;  // tests: the light as the reservoirs give it, without the denoiser
     static constexpr std::uint32_t kRtManyCandidates = 16, kRtManyHistoryCap = 128, kRtManyNeighbours = 3;
     static constexpr std::uint32_t kRtManyDiffuseSignalId = 8, kRtManySpecularSignalId = 9;
     static constexpr float kRtManyAntiLag = 1.0f;  // DenoiseSettings::antiLag of those two

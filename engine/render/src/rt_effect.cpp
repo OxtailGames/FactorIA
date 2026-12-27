@@ -602,6 +602,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     const RtLocalParams local = req.local;
     const RtEffectImage* srcImage = req.srcImage;
     const RtEffectImage* auxImage = req.auxImage;
+    const bool auxOwnSize = req.auxOwnSize;
     const PrepassRef aux = req.aux;
     const bool needsSampler = rt_effect_needs_sampler(gpu.device().backend());
     const PrepassRef prepass = req.prepass, albedo = req.gbufferAlbedo, material = req.gbufferMaterial;
@@ -617,7 +618,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
                     usesRecords, usesGbuffer, usesHit, usesTlas, usesAux, usesLocal, usesLights, usesAtlas,
                     usesSurfaces, usesSceneLight, sceneLight, needsSampler, params, hit, local, lights, giTail,
                     atlasView, prepare, key, customShader, materials, cameraPos, name = pass.name, outColumns,
-                    auxColumns, srcWide, usesMany, many, usesAux2, aux2Image, aux2, second](const PassContext& c) {
+                    auxColumns, auxOwnSize, srcWide, usesMany, many, usesAux2, aux2Image, aux2, second](const PassContext& c) {
         out->ran = false;
         if (second) second->ran = false;
         gpu::CommandList* list = c.commands();
@@ -654,7 +655,8 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         gpu::View auxView{};
         if (usesAux && auxImage) {
             // The image of another effect (the local shadows' trace, when it is not denoised): nothing to do when it did not run this frame.
-            if (!auxImage->ran || auxImage->width != screenW * auxColumns || auxImage->height != out->height) return;
+            if (!auxImage->ran) return;
+            if (!auxOwnSize && (auxImage->width != screenW * auxColumns || auxImage->height != out->height)) return;
             auxView = auxImage->texture;
         } else if (usesAux) {
             const Target* a = aux.target(c);

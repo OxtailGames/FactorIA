@@ -314,6 +314,81 @@ TEST_CASE("rt many picture: eight lights that come or go leave what the others l
     }
 }
 
+namespace {
+
+// The root mean square difference of two pictures' pixels, in linear light.
+float pixel_error(const Image& img, const std::vector<float>& reference) {
+    double sum = 0;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x) {
+            const Color c = img.pixel(x, y);
+            const float d = (linear_of(c.r) + linear_of(c.g) + linear_of(c.b)) / 3.0f -
+                            reference[std::size_t(y * img.width + x)];
+            sum += double(d) * double(d);
+        }
+    return float(std::sqrt(sum / double(img.width * img.height)));
+}
+
+}  // namespace
+
+TEST_CASE("rt many picture: a step of the render scale keeps the reservoirs") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Settings restore{g};
+    if (!runs_many(g)) return;
+    // Without the denoiser, which also starts again on a step and would hide what the reservoirs keep.
+    struct Raw {
+        Gfx& g;
+        explicit Raw(Gfx& gfx) : g(gfx) { RendererTestAccess::rt_many_raw(g.renderer, true); }
+        ~Raw() {
+            RendererTestAccess::rt_many_raw(g.renderer, false);
+            g.renderer.set_render_scale(1.0f, 1.0f);
+        }
+    } raw{g};
+    g.renderer.set_ray_tracing(many_settings());
+    ManyScene s;
+    s.lights = 500;
+    World w;
+    fill_world(w, s);
+    // What a picture at the smaller scale converges to.
+    g.renderer.set_render_scale(0.5f, 1.0f);
+    for (int i = 0; i < 16; ++i) one_frame(g, w);
+    std::vector<float> reference;
+    constexpr int kFrames = 64;
+    for (int i = 0; i < kFrames; ++i) {
+        const Image img = one_frame(g, w);
+        reference.resize(std::size_t(img.width * img.height), 0.0f);
+        for (int y = 0; y < img.height; ++y)
+            for (int x = 0; x < img.width; ++x) {
+                const Color c = img.pixel(x, y);
+                reference[std::size_t(y * img.width + x)] +=
+                    (linear_of(c.r) + linear_of(c.g) + linear_of(c.b)) / 3.0f / float(kFrames);
+            }
+    }
+    // The first frame after a step, down and up: the reservoirs of the other size join.
+    g.renderer.set_render_scale(1.0f, 1.0f);
+    for (int i = 0; i < 16; ++i) one_frame(g, w);
+    CHECK(RendererTestAccess::rt_many_reused(g.renderer));
+    g.renderer.set_render_scale(0.5f, 1.0f);
+    const float stepped = pixel_error(one_frame(g, w), reference);
+    CHECK(RendererTestAccess::rt_many_reused(g.renderer));
+    g.renderer.set_render_scale(1.0f, 1.0f);
+    one_frame(g, w);
+    CHECK(RendererTestAccess::rt_many_reused(g.renderer));
+    // The same first frame with no history to join: a frame without the mode in between.
+    g.renderer.set_render_scale(0.5f, 1.0f);
+    render::RayTracingSettings traced = many_settings();
+    traced.localShadows = render::RtLocalShadows::Traced;
+    g.renderer.set_ray_tracing(traced);
+    one_frame(g, w);
+    g.renderer.set_ray_tracing(many_settings());
+    const float fresh = pixel_error(one_frame(g, w), reference);
+    CHECK_FALSE(RendererTestAccess::rt_many_reused(g.renderer));
+    MESSAGE("first frame after a step of the render scale: error " << stepped << " with the reservoirs, " << fresh
+                                                                  << " without any");
+    CHECK(stepped < 0.85f * fresh);
+}
+
 TEST_CASE("rt many picture: a moved box leaves no trail, and a still scene does not boil") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
