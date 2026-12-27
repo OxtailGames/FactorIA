@@ -39,8 +39,10 @@ set(FA_TEMPLATE_FILES_SPRITE color_space.glsl light_cookie.glsl light_shadow.gls
 set(FA_TEMPLATE_FILES_SKY color_space.glsl sky_common.glsl)
 set(FA_TEMPLATE_FILES_POST post_common.glsl)
 set(FA_TEMPLATE_FILES_COMPUTE compute_common.glsl)
+# The light function template (material kind "light", Light.function) @includes color_space.glsl.
+set(FA_TEMPLATE_FILES_LIGHT color_space.glsl light_func_common.glsl)
 set(FA_TEMPLATE_DEFINITIONS "")
-foreach(kind MESH MESH_FULL SPRITE SKY POST COMPUTE)
+foreach(kind MESH MESH_FULL SPRITE SKY POST COMPUTE LIGHT)
     set(list "")
     foreach(n ${FA_TEMPLATE_FILES_${kind}})
         set(f ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${n})

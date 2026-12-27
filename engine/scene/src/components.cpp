@@ -3142,6 +3142,13 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "0..15: the layer of this mesh for decals. A Decal draws on it when bit decalLayer of its `layers` "
                "mask is set (a `layers` of 0 matches every layer). Drawn since M73.5b.")
         .range(0, 15)
+        .field(
+            "lightChannels", &MeshRenderer::lightChannels,
+            "Bit mask of the light channels of this mesh, bits 0..7 (1 = channel 0, 2 = channel 1, 4 = channel 2 ..."
+            "; -1 = every channel): a Light lights the mesh only when its lightChannels share a bit with it. Default "
+            "1, the channel every light is on by default. 0 = no light reaches it (ambient, sky, emissive and "
+            "baked light remain). It does not change shadows: the mesh still casts them (castShadows).")
+        .range(-1, 255)
         .field("weatherResponse", &MeshRenderer::weatherResponse,
                "0..1: how much the Weather's look shows on this mesh (default 1). The engine's lit shader darkens a "
                "porous (not metallic) surface and makes it shinier when it is wet (Weather wetness), and lays snow "
@@ -3316,6 +3323,29 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "centre in the light's forward direction), stored as six faces of 254 texels, so 1024 x 512 or more "
             "is useful. Area lights ignore it (a warning says so once). "
             "Empty = none. Drawn since M73.1b; render.supports lightCookies.")
+        .asset_field(
+            "function", &Light::function, "material",
+            "A light function: a *.material.json of kind \"light\" whose mask() snippet draws the colour of the "
+            "light's picture, and may move over time (caustics, a projector, passing clouds, a lamp that flickers). "
+            "It is a cookie that is drawn: a spot light projects it through its cone, a directional light repeats it "
+            "every `size` metres, a point light reads it all around like a panorama cookie, and it multiplies the "
+            "light's colour. It takes the place of `cookie` (give a picture to the function as a texture param "
+            "instead). The picture is redrawn only when the light can be seen and the function reads the time "
+            "(at most 16 pictures a frame, the oldest first). Area lights ignore it (a warning says so once). "
+            "Empty = none. render.supports lightFunctions. Guide: docs/rendering/RENDERING_LIGHT_FUNCTIONS.md.")
+        .field("functionParams", &Light::functionParams,
+               "Values for the params and textures of `function`, an object keyed by the name declared in the "
+               "material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), "
+               "project-relative paths for textures. Example: {\"speed\": 2.5}. Unnamed params keep the material's "
+               "defaults. Lights with the same function and the same values share one picture. Ignored while "
+               "`function` is empty.")
+        .field("lightChannels", &Light::lightChannels,
+               "Bit mask of the light channels this light shines on, bits 0..7 (1 = channel 0, 2 = channel 1, 4 = "
+               "channel 2 ...; -1 = every channel): it lights a mesh only when the MeshRenderer's (or Terrain's) "
+               "lightChannels share a bit with it. Default 1, so a scene that sets no channels is lit as before. It "
+               "filters light only: shadows are still cast by every mesh that casts them, and the volumetric fog, "
+               "lightmap bakes and ray traced bounces ignore it (docs/rendering/RENDERING_LIGHT_FUNCTIONS.md).")
+        .range(-1, 255)
         .asset_field("ies", &Light::ies, "any",
                      "An IES profile (.ies file, LM-63 photometric type C; import it with assets.import) with the "
                      "measured light distribution of a real lamp, on a point or spot light. The profile's nadir "

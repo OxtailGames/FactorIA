@@ -25,9 +25,10 @@ const LightAtlasRect* LightAtlasLayout::find(const LightAtlasKey& k) const {
 namespace {
 
 LightAtlasRect tile_size(LightAtlasKind kind) {
-    if (kind == LightAtlasKind::CookieCube) return LightAtlasRect{0, 0, kCookieCubeW, kCookieCubeH};
-    return kind == LightAtlasKind::Cookie ? LightAtlasRect{0, 0, kCookieTile, kCookieTile}
-                                          : LightAtlasRect{0, 0, kIesTileW, kIesTileH};
+    if (kind == LightAtlasKind::CookieCube || kind == LightAtlasKind::FunctionCube)
+        return LightAtlasRect{0, 0, kCookieCubeW, kCookieCubeH};
+    return kind == LightAtlasKind::Ies ? LightAtlasRect{0, 0, kIesTileW, kIesTileH}
+                                       : LightAtlasRect{0, 0, kCookieTile, kCookieTile};
 }
 
 int pow2_at_least(int v) {
@@ -387,9 +388,7 @@ void LightAtlas::end_requests() {
     dirty_ = true;
     if (keys_.empty() && !needLtc_ &&
         view_.id) {  // nothing left to show: the image goes (after the frame that used it)
-        retired_.push_back({image_, view_});
-        image_ = {};
-        view_ = {};
+        retire_current();
         layout_ = {};
         dirty_ = false;
     }
@@ -397,7 +396,7 @@ void LightAtlas::end_requests() {
 
 bool LightAtlas::invalidate(const std::string& path) {
     bool hit = false;
-    for (auto kind : {LightAtlasKind::Cookie, LightAtlasKind::Ies, LightAtlasKind::CookieCube}) {
+    for (auto kind : {LightAtlasKind::Cookie, LightAtlasKind::Ies, LightAtlasKind::CookieCube}) {  // not the functions
         LightAtlasKey k{kind, path};
         if (keys_.count(k)) {
             tiles_.erase(k);
@@ -425,13 +424,20 @@ bool LightAtlas::sync(gpu::Device& device, const Loader& load, const FailureFn& 
     if (!device.pixel_format_caps(gpu::PixelFormat::Rgba16F).filter) {
         unsupported_ = true;
         FA_WARN("render", "this GPU cannot filter RGBA16F textures, which the light atlas (area lights, cookies, IES "
-                          "profiles) needs: area "
-                          "lights shine like point lights and cookies and profiles are ignored.");
+                          "profiles, light functions) needs: area lights shine like point lights and the others are "
+                          "ignored.");
         return false;
     }
     // The tiles the layout needs: loaded (and baked) once each, again after invalidate().
+    bool functions = false;
     for (const LightAtlasKey& k : keys_) {
+        functions = functions || is_function_kind(k.kind);
         if (tiles_.count(k)) continue;
+        if (is_function_kind(k.kind)) {  // drawn by the renderer: white until then
+            tiles_[k] = k.kind == LightAtlasKind::Function ? bake_white_tile(kCookieTile, kCookieTile)
+                                                           : bake_white_tile(kCookieCubeW, kCookieCubeH);
+            continue;
+        }
         LightAtlasSource src = load(k);
         if (!src.ok) {
             if (onFailure) onFailure(k, src.error, src.hint);
@@ -447,9 +453,8 @@ bool LightAtlas::sync(gpu::Device& device, const Loader& load, const FailureFn& 
     LightAtlasLayout layout = layout_light_atlas(std::vector<LightAtlasKey>(keys_.begin(), keys_.end()));
     if (layout.dropped > 0)
         FA_WARN("render",
-                "{} light cookies or IES profiles do not fit the light atlas ({} rows of {} texels at most): the "
-                "lights that "
-                "use them are drawn without. Hint: use fewer different cookies and profiles.",
+                "{} light cookies, IES profiles or light functions do not fit the light atlas ({} rows of {} texels at "
+                "most): the lights that use them are drawn without. Hint: use fewer different ones.",
                 layout.dropped, kLightAtlasMaxHeight, kLightAtlasWidth);
     const std::vector<std::uint16_t> pixels = assemble_light_atlas(layout, tiles_);
     gpu::ImageDesc d{};
@@ -472,30 +477,68 @@ bool LightAtlas::sync(gpu::Device& device, const Loader& load, const FailureFn& 
     vd.texture.image = image;
     vd.label = "light-atlas";
     const gpu::View view = device.make_view(vd);
+    Target drawn{};
+    if (functions) {
+        // The baked picture becomes the source of a copy into a render target, which the function tiles are drawn over.
+        TargetDesc td;
+        td.label = "light-atlas";
+        td.width = d.width;
+        td.height = d.height;
+        td.colorFormat = gpu::PixelFormat::Rgba16F;
+        drawn = make_target(device, td);
+        if (!drawn.valid(device)) {
+            destroy_target(device, drawn);
+            drawn = Target{};
+            FA_WARN("render", "the GPU could not make the light atlas a render target: the lights with a "
+                              "Light.function shine without it.");
+        }
+    }
     // The image the earlier views of this frame were recorded with stays alive until the frame has run.
-    if (image_.id) retired_.push_back({image_, view_});
-    image_ = image;
-    view_ = view;
+    retire_current();
+    if (drawn.color.id) {
+        target_ = drawn;
+        view_ = drawn.texView;
+        seedImage_ = image;
+        seedView_ = view;
+    } else {
+        image_ = image;
+        view_ = view;
+    }
     device_ = &device;
     layout_ = std::move(layout);
     ++bakes_;
     return true;
 }
 
+void LightAtlas::retire_current() {
+    if (target_.color.id)
+        retired_.push_back({{}, {}, target_});  // view_ is the target's own view
+    else if (image_.id)
+        retired_.push_back({image_, view_, {}});
+    if (seedImage_.id) retired_.push_back({seedImage_, seedView_, {}});
+    target_ = Target{};
+    image_ = seedImage_ = {};
+    view_ = seedView_ = {};
+}
+
+void LightAtlas::seeded() {
+    if (seedImage_.id) retired_.push_back({seedImage_, seedView_, {}});  // alive until the recorded copy has run
+    seedImage_ = {};
+    seedView_ = {};
+}
+
 void LightAtlas::free_retired(gpu::Device& device) {
     for (Retired& r : retired_) {
         if (r.view.id) device.destroy_view(r.view);
         if (r.image.id) device.destroy_image(r.image);
+        if (r.target.color.id) destroy_target(device, r.target);
     }
     retired_.clear();
 }
 
 void LightAtlas::destroy(gpu::Device& device) {
+    retire_current();
     free_retired(device);
-    if (view_.id) device.destroy_view(view_);
-    if (image_.id) device.destroy_image(image_);
-    view_ = {};
-    image_ = {};
     device_ = nullptr;
     layout_ = {};
     tiles_.clear();

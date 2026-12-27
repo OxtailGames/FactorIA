@@ -67,6 +67,7 @@ Y axes, starting at the world origin. A point light projects it all around: the 
 (longitude across, latitude down, the centre of the picture in the light's forward direction, -Z) and turns with the entity. It is
 stored as a cube of six faces of 254 x 254 texels, so a 1024 x 512 or 2048 x 1024 picture is the size that is useful. An area light
 ignores `cookie` and `ies` (a warning says so once). A cookie that cannot be read is reported once and the light is drawn without it.
+`Light.function` draws the cookie with a material, animated or not: [light functions](RENDERING_LIGHT_FUNCTIONS.md).
 
 **IES profiles.** `ies` is an `.ies` file (the LM-63 photometric format of lamp makers, type C) on a point or a spot light: the light
 then shines with the measured distribution of that lamp instead of the same amount in every direction. Import one with `assets.import`
@@ -97,6 +98,8 @@ invisible next to the 2 % the fit itself has.
 | `shape`, `size` | `rectangle`, `disc`, `tube`; metres | `rectangle`, [1, 1] | drawn (M73.1b): the area light's emitter; a directional cookie's tile |
 | `cookie` | a texture | none | drawn (M73.1b): spot, directional and point lights (a point light's is an equirectangular picture) |
 | `ies` | an `.ies` file | none | drawn (M73.1b): point and spot lights |
+| `function`, `functionParams` | a material of kind `light`; its params | none | a cookie that is drawn: [light functions](RENDERING_LIGHT_FUNCTIONS.md) |
+| `lightChannels` | bit mask -1..255 | 1 | lights only the meshes that share a bit: [light channels](RENDERING_LIGHT_FUNCTIONS.md#light-channels) |
 | `castShadows` | bool | false | drawn: the first directional light that casts is the sun (M73.2a); point and spot lights share a budget (M73.2b) |
 | `shadowResolution` | 0..4096 texels per cascade (sun) or per tile (point, spot) | 0 (the engine picks: sun 2048 for one cascade, 1024 for several; point and spot from the distance) | drawn (M73.2a, M73.2b) |
 | `shadowBias`, `shadowNormalBias` | metres, 0..1 | 0 (the engine's own: 1.5 texels of the map) | drawn (M73.2a, M73.2b) |
@@ -241,6 +244,7 @@ The retro 3D fields (`vertexSnap`, `affine`, `filter`, `colorDepth`, `colorDithe
 | Field | Values | Default | Brought by |
 |---|---|---|---|
 | `lightmapScale` | 0..100 | 1 | M73.4a (0 = never lightmapped); the bake's texel density (`lightmap.bake`) |
+| `lightChannels` | bit mask -1..255 | 1 | [light channels](RENDERING_LIGHT_FUNCTIONS.md#light-channels) |
 | `contributeGI`, `receiveGI` | bool | true, true | `receiveGI`: M73.4a (false = ignores its lightmap entry); `contributeGI`: false = the bake ignores the mesh's shadow and bounces; M73.5 (realtime GI) |
 | `clearcoat`, `clearcoatRoughness` | 0..1 | 0, 0.03 | drawn (M73.6a), see "The material layers" |
 | `sheenColor`, `sheenRoughness` | colour; 0..1 | black, 0.5 | drawn (M73.6a) |

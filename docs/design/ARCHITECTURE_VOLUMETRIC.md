@@ -41,9 +41,10 @@ Part of [FactorIA architecture](ARCHITECTURE.md) (the entry page lists every pag
   samples}, medium {2, 32, 8, 10}, high {2, 48, 16, 16}; the light pick is `pick_volumetric_lights` (directional lights in table order, local by
   `score * volumetric` descending, stable on ties, cut to the quality, dropped ones counted, then back in table order). Precision: GLES3/WebGL2 fragment
   shaders are generated with `highp` for every declaration (`volumetric_tests.cpp` scans the generated source).
-- **Cookie hook (M73.1, `p1b2`).** A cookie or IES profile multiplies the light in `local_atten` (the cone term) of the march; the plan's fourth vector
-  per local light keeps the light's table index in `.x`, which is the key of its record in the light data texture, and `.z`/`.w` are free. The texel 3
-  of that record reserves y/z for the cookie's atlas rect, which this pass does not read yet.
+- **Cookies and light functions.** The march binds the light atlas (view 3, `LinearClamp`). A light with a cookie or a drawn function (`has_cookie`:
+  its extension texels name a tile) is marked in the plan (`dirs[2k+1].w` = 1 + the table index, `loc[4k+3].z` = 1), and the march projects the point
+  as `fa_light_sample` does and multiplies by the tile's rgb. The lookup is written out inside `main`, not in a function of its own (a called function
+  in this loop drew wrong pixels on Metal). Lights without one take no extra fetch. IES profiles and `lightChannels` are not read here.
 - **Stats.** `RenderStats::volumetricCameras`, `volumetricLights`, `volumetricLightsDropped`, summed per frame in `plan_job`; they are in `to_json`
   and in the text of `game.render_stats`. The profiler's pass names come from the frame graph (`<job>/vol-march`, `<job>/vol-apply`).
 - **Tests.** `volumetric_tests.cpp`: the CPU parts (table, phase, jitter, optical depth against numeric integration, pick, plan) and the GPU parts (identity

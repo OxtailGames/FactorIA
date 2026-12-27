@@ -306,8 +306,10 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
                             "fc459034df2bc8ef aa8232fd649c3017 69654648873af5d7 a3a2dc8175e88898");
     CHECK(hex(directAt) == "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "
                            "7f66eaf5063e1651 190eef416c014925 f904181beae155a1 1423c09365f718c1");
-    CHECK(hex(hashAt) == "b7e60d33abd2611c 71822bddfddef74b 0dabdee1ea509638 a0712cf50dc89e1e "
-                         "e71aa40b360ddb50 8f3fdd884ae6088f d00fca0f1b6153a3 c5e2218e0a2b05d6");
+    // Recorded again with MeshRenderer.lightChannels (M127.3): the world state hash covers every field, so a new one
+    // moves it. The bones and events above did not move, and without the field the old digests come back.
+    CHECK(hex(hashAt) == "1f90671c5c6a161c 9613c56ad78ffd73 b27aa97fafb58e6a 1d3eacbe61a63a3a "
+                         "53ed9680ee08b5b3 1b4ab0e5a6b1db34 a8d0f7409561ca50 d97a69cd6da7527a");
 }
 
 TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, layers, events)") {
@@ -425,6 +427,7 @@ TEST_CASE("anim identity: a graph file with a blend gives the recorded bits") {
     CHECK(hex({events.h}) == "c32933a37462ef8b");
     CHECK(hex(poseAt) == "b151aea722acbcdb 512e481f7cac950a 0cd74cbfc97ed33c a21788623434787d "
                          "33ca3ef2e6fd3210 e8fe5ffc4005593c d1572a2cf36535d7 0df1e35c2fcacf1c");
-    CHECK(hex(hashAt) == "a7eefe517a10c7a0 8f298ef1733d59ee 3407604ba6dc3b48 13e538c4c5596621 "
-                         "f66e566bfa2332ac 8f3573f41e00f644 5b662ea3da8f7368 03bc6759c83332fd");
+    // Recorded again with MeshRenderer.lightChannels (M127.3), as above: the poses and events did not move.
+    CHECK(hex(hashAt) == "2954330b1eb3167b be1db4c83b0750a8 f5f5aa2b5911a4cf 986bc5ead33d5070 "
+                         "036e6eb4760e9263 8ddc07cd9047ceb9 000bdaa3af589c7e c566501ab022c481");
 }

@@ -1,0 +1,9 @@
+{
+  "format": "factoria.material/1",
+  "kind": "light",
+  "doc": "Test fixture: a light function whose picture has a red left half, a green right half and a blue top quarter.",
+  "shader": "shaders/lfquad.light.glsl",
+  "params": {
+    "tint": { "type": "color", "default": [1.0, 1.0, 1.0, 1.0], "doc": "Multiplies the picture." }
+  }
+}

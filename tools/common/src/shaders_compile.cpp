@@ -166,6 +166,7 @@ std::string struct_var(const std::string& typeName) {
 bool is_sprite(const MaterialDef& material) { return material.kind == "sprite"; }
 bool is_sky(const MaterialDef& material) { return material.kind == "sky"; }
 bool is_post(const MaterialDef& material) { return material.kind == "post"; }
+bool is_light(const MaterialDef& material) { return material.kind == "light"; }
 
 // The structs of the contract this material uses: LightSample only with lighting "custom" (a pbr material has no light()).
 std::vector<std::pair<std::string, std::vector<std::string>>> contract_of(const MaterialDef& material) {
@@ -227,6 +228,7 @@ std::string field_hint(const std::string& token, const std::string& source, cons
                         : is_post(ctx.material)             ? "PostSurface and PostInput"
                         : is_sprite(ctx.material)           ? "QuadSurface, QuadInput and QuadVertex"
                         : is_sky(ctx.material)              ? "SkySurface and SkyInput"
+                        : is_light(ctx.material)            ? "LightMask and LightInput"
                         : ctx.material.lighting == "custom" ? "Surface, SurfaceInput, VertexData and LightSample"
                                                             : "Surface, SurfaceInput and VertexData";
     if (const auto* f = struct_fields(typeName, structs)) {
@@ -336,6 +338,7 @@ const std::vector<std::string>& engine_names(const MaterialDef& material) {
                                           post = {"fa_scene_color", "fa_depth",         "fa_normal",
                                                   "fa_history",     "fa_history_valid", "fa_scene_rgb",
                                                   "fa_time",        "fa_weather",       "fa_weather2"},
+                                          light = {"fa_time", "fa_scene_rgb", "fa_tile", "fa_cspace"},
                                           full = {"fa_ambient",
                                                   "fa_apply_decals",
                                                   "fa_apply_fog",
@@ -377,6 +380,7 @@ const std::vector<std::string>& engine_names(const MaterialDef& material) {
            : is_post(material)   ? post
            : is_sprite(material) ? sprite
            : is_sky(material)    ? sky
+           : is_light(material)  ? light
                                  : mesh;
 }
 
@@ -396,6 +400,9 @@ std::string prefix_rule(const MaterialDef& material) {
     if (is_sky(material))
         return "Names starting with fa_ belong to the engine: the snippet may use the ones the contract lists "
                "(fa_time, fa_weather, fa_weather2, fa_scene_rgb()) but not declare any. Rename it without the prefix.";
+    if (is_light(material))
+        return "Names starting with fa_ belong to the engine: a light function may use fa_time and fa_scene_rgb() but "
+               "not declare any. Rename it without the prefix.";
     return is_sprite(material)
                ? "Names starting with fa_ belong to the engine: the snippet may use the ones the contract lists "
                  "(fa_time, fa_weather, fa_weather2, fa_sample_main(), fa_scene_rgb()) but not declare any. Rename it "
@@ -468,7 +475,7 @@ std::pair<std::size_t, std::size_t> body_of(const std::string& stripped, const s
 // vertex stage too.
 bool in_fragment_entry(const MapContext& ctx, int line) {
     if (line <= 0) return false;
-    for (const char* name : {"surface", "fragment", "sky", "post", "light", "ambient", "lighting"}) {
+    for (const char* name : {"surface", "fragment", "sky", "post", "mask", "light", "ambient", "lighting"}) {
         const std::regex re(std::string("\\b\\w+\\s+") + name + "\\s*\\(");
         std::smatch m;
         if (!std::regex_search(ctx.stripped, m, re)) continue;
@@ -490,6 +497,8 @@ std::string signatures(const MaterialDef& material) {
         return "void post(in PostInput i, inout PostSurface s) { ... }  (required; a post material has no vertex())";
     if (is_sky(material))
         return "void sky(in SkyInput i, inout SkySurface s) { ... }  (required; a sky has no vertex())";
+    if (is_light(material))
+        return "void mask(in LightInput i, inout LightMask m) { ... }  (required; a light function has no vertex())";
     if (is_sprite(material))
         return "void fragment(in QuadInput i, inout QuadSurface s) { ... }  (required)  and  void "
                "vertex(inout QuadVertex v) { ... }  (optional)";
@@ -500,7 +509,11 @@ std::string signatures(const MaterialDef& material) {
 
 // The entry point of the fragment stage the kind's contract names.
 const char* fragment_entry(const MaterialDef& material) {
-    return is_post(material) ? "post" : is_sprite(material) ? "fragment" : is_sky(material) ? "sky" : "surface";
+    return is_post(material)     ? "post"
+           : is_sprite(material) ? "fragment"
+           : is_sky(material)    ? "sky"
+           : is_light(material)  ? "mask"
+                                 : "surface";
 }
 
 // `line` is where the error is in the snippet (0 when unknown); `callFailed` says the compiler found no overload for a call of
@@ -584,6 +597,8 @@ std::string undeclared_hint(const std::string& token, const MapContext& ctx, int
                                 "fa_scene_color(uv) and fa_world_to_uv(p)."
                           : is_sky(ctx.material)
                               ? "; the ones a snippet may use are fa_time, fa_weather, fa_weather2 and fa_scene_rgb()."
+                          : is_light(ctx.material)
+                              ? "; the ones a light function may use are fa_time and fa_scene_rgb()."
                               : "; the ones a snippet may read are fa_time, fa_weather, fa_weather2, fa_camera_pos and "
                                 "fa_tangent_normal().")
                    : "did you mean " + best + "?";
@@ -693,6 +708,10 @@ std::string hint_for(const std::string& message, const std::string& token, const
             if (t.name == token || t.name + "_smp" == token)
                 return "`" + token + "` is already declared by the texture \"" + t.name +
                        "\" of this material. Rename the local variable.";
+        if (is_light(ctx.material) && template_globals(ctx.material.kind).count(token) > 0)
+            return "`" + token +
+                   "` is a name taken by the engine's light function program (light_func_common.glsl). Rename your "
+                   "variable or function.";
         if (template_globals(ctx.material.kind).count(token) > 0)
             return "`" + token +
                    (is_sky(ctx.material)
@@ -728,6 +747,7 @@ void outside_snippet(ShaderIssue& issue, const std::string& where, const std::st
             "docs/shaders/SHADERS_FULL.md lists what a full shader may use.";
     else if (token == "surface" || token == "fragment" || token == "vertex" ||
              (token == "sky" && is_sky(ctx.material)) || (token == "post" && is_post(ctx.material)) ||
+             (token == "mask" && is_light(ctx.material)) ||
              (ctx.material.lighting == "custom" && (token == "light" || token == "ambient" || token == "lighting")))
         issue.hint = std::string("The engine calls ") + token +
                      "() from its template, so the snippet must define it with exactly this signature: " +
@@ -838,6 +858,12 @@ std::vector<ShaderIssue> precheck_snippet(const MaterialDef& material, const Gen
                      "gradient of "
                      "SceneSettings.skyColor and horizonColor), so change only what you need. Signatures: " +
                      signatures(material) + ".";
+        else if (is_light(material))
+            i.hint =
+                "Define it as `void mask(in LightInput i, inout LightMask m) { m.color = vec3(0.5 + 0.5 * "
+                "sin(i.time * 6.0)); }`. m.color arrives white and multiplies the light's colour; i.uv is where the "
+                "light's picture is being drawn (a cookie's uv). Signatures: " +
+                signatures(material) + ".";
         else if (is_sprite(material))
             i.hint =
                 "Define it as `void fragment(in QuadInput i, inout QuadSurface s) { s.color.rgb *= vec3(1.0, 0.5, "
@@ -886,6 +912,22 @@ std::vector<ShaderIssue> precheck_snippet(const MaterialDef& material, const Gen
             "and i.time. Signatures: " +
             signatures(material) + ".";
         out.push_back(std::move(i));
+    }
+    if (is_light(material)) {
+        static const std::regex entry(R"(\bvoid\s+vertex\s*\()");
+        std::smatch m;
+        if (std::regex_search(stripped, m, entry)) {
+            ShaderIssue i;
+            i.file = material.shader;
+            i.line = line_of(stripped, std::size_t(m.position(0)));
+            i.source = line_text(snippet, i.line);
+            i.column = column_of(stripped, std::size_t(m.position(0))) + 1;
+            i.message = "a light function has no vertex() hook";
+            i.hint = "Remove vertex() and compute the colour of the light in mask(), per texel of its picture (i.uv, "
+                     "i.direction, i.time). Signatures: " +
+                     signatures(material) + ".";
+            out.push_back(std::move(i));
+        }
     }
     if (material.kind == "mesh" && material.lighting == "custom" && !g.hasLight && !g.hasLighting) {
         ShaderIssue i;
@@ -1292,7 +1334,7 @@ static void mark_animated(ShaderCompileResult& res, const std::string& stripped)
     // The renderer draws the hull of a material with "outline" as a second draw (FA_OUTLINE in its programs).
     if (!res.material.outline.empty())
         for (auto& [slang, twin] : res.twins) twin["outline"] = true;
-    if (res.generated.kind != "sky") return;
+    if (res.generated.kind != "sky" && res.generated.kind != "light") return;
     static const std::regex timeUse(R"(\bfa_time\b|\.time\b)");
     static const std::regex sunUse(R"(\bfa_sun\b|\bsun_dir\b)");
     const bool animated = std::regex_search(stripped, timeUse), usesSun = std::regex_search(stripped, sunUse);

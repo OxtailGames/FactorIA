@@ -154,8 +154,8 @@ using ShaderCompiler = std::function<Result<Json>(const std::string& materialPat
 // MeshRenderer's surface (the default), Sprite = the 2D quad path (Sprite, Shape2D, Tilemap, Text, particles, UI
 // images), Sky, Post = a pass of the post-processing stack, Compute. Each kind has its own template files and its own
 // template hash.
-enum class MaterialKind { Mesh, Sprite, Sky, Post, Compute };
-// "mesh", "sprite", "sky", "post", "compute", in the order of MaterialKind.
+enum class MaterialKind { Mesh, Sprite, Sky, Post, Compute, Light };
+// "mesh", "sprite", "sky", "post", "compute", "light", in the order of MaterialKind.
 const std::vector<std::string>& material_kind_names();
 const char* material_kind_name(MaterialKind kind);
 std::optional<MaterialKind> material_kind_from_name(std::string_view name);

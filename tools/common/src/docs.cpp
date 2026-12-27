@@ -500,6 +500,10 @@ const std::vector<DocManifestEntry>& manifest() {
          "Rendering, part: the M73 lighting fields. Lightmaps, decals, probes: rendering-lightmaps, -decals-fog, "
          "-probes.",
          aud({kGameAi})},
+        {"rendering-light-functions",
+         "Rendering, part: light functions (Light.function, a material that draws a light's picture) and light "
+         "channels.",
+         aud({kGameAi})},
         {"rendering-postprocess",
          "Rendering, part: the post-processing stack: bloom, exposure, tonemap, grading, lens effects, LUT, commands.",
          aud({kGameAi})},

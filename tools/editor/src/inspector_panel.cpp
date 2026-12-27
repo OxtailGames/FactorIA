@@ -1040,8 +1040,8 @@ bool Editor::draw_field_widget(const std::string& key, const FieldInfo& f, const
             break;
         }
         case FieldWidget::LayerMask: {
-            // A bit mask of layers: one toggle per layer 0..7 (lit = the layer is in the mask) and the number below it, which
-            // also reaches layers 8..31 and takes -1 for every layer. A click flips ONE bit and keeps the others.
+            // A bit mask of layers or light channels: one toggle per bit 0..7 (lit = it is in the mask) and the number below it,
+            // which also reaches layers 8..31 and takes -1 for every bit. A click flips ONE bit and keeps the others.
             const std::int32_t mask =
                 cur.is_number()
                     ? std::int32_t(std::clamp<long long>(std::llround(cur.get<double>()), INT32_MIN, INT32_MAX))
@@ -1075,7 +1075,8 @@ bool Editor::draw_field_widget(const std::string& key, const FieldInfo& f, const
                 }
                 if (on) ImGui::PopStyleColor();
                 at_track(track + ".bit." + std::to_string(bit), !disabled);
-                tooltip("Layer " + std::to_string(bit) + (on ? " (in the mask)" : " (not in the mask)") + ": " + tip);
+                tooltip(std::string(f.name == "lightChannels" ? "Channel " : "Layer ") + std::to_string(bit) +
+                        (on ? " (in the mask)" : " (not in the mask)") + ": " + tip);
                 ImGui::PopID();
             }
             ImGui::SetNextItemWidth(-FLT_MIN);

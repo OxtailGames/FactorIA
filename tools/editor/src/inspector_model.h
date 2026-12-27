@@ -31,7 +31,7 @@ enum class FieldWidget {
     EnumCombo,
     AssetPicker,
     JsonText,
-    LayerMask  // an int that is a bit mask of layers (the `lightLayers` fields): one toggle per layer 0..7 plus the number
+    LayerMask  // an int that is a bit mask (the `lightLayers` and `lightChannels` fields): one toggle per bit 0..7 plus the number
 };
 
 // Runtime-only fields (serialized == false) are not shown: they are the engine's state, not the scene's.
@@ -54,7 +54,7 @@ inline std::optional<std::size_t> inspector_array_length(const Json& v) {
 }
 FieldWidget widget_for(const FieldInfo& f);
 // A bit-mask field the Inspector draws as layer toggles: an int field named lightLayers (Sprite, Shape2D, Tilemap, Light2D,
-// ShadowCaster2D).
+// ShadowCaster2D) or lightChannels (Light, MeshRenderer, Terrain3D).
 bool is_layer_mask_field(const FieldInfo& f);
 // The layers that have a toggle of their own (the rest are edited through the number next to them).
 inline constexpr int kLayerMaskToggles = 8;

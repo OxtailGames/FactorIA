@@ -178,6 +178,30 @@ profiles, and the light table has eight texels per light when a light uses them 
 whole description (layout of the image, the texels of a light, shading, shadows, approximations, tests) is in
 [ARCHITECTURE_AREA_LIGHTS.md](ARCHITECTURE_AREA_LIGHTS.md), "The light atlas and the area-light shading".
 
+## Light functions
+
+`Light.function` is a cookie that is drawn ([RENDERING_LIGHT_FUNCTIONS.md](../rendering/RENDERING_LIGHT_FUNCTIONS.md)): no shader that
+lights anything knows about it.
+
+- **Material kind `light`** (`MaterialKind::Light`): the snippet contract `mask(in LightInput, inout LightMask)` is compiled into
+  `shaders/light_func_common.glsl` (a full screen triangle; block `light_function_params` at fragment slot 1, the material's own at 5).
+- **The slots** (`src/light_functions.{h,cpp}`, no GPU): one per distinct (material, params, shape, spot angle, colour space), so equal
+  lights share a tile; at most `kMaxLightFunctionTiles` square and `kMaxLightFunctionCubes` cube pictures. `take_due` picks what to draw:
+  every picture that is missing or stale (material generation, atlas rebuild), then animated ones drawn at another time, oldest first, up
+  to `kLightFunctionDrawsPerFrame`.
+- **The atlas** becomes a render target only while a slot exists: the baked image is copied over it once per bake (`seed_view`), and a
+  `<view>/light-functions` pass (`src/renderer_light_functions.cpp`) draws the due tiles with a viewport each, loading the rest. It runs
+  before the passes that read the atlas. A GPU that cannot render RGBA16F keeps the plain image and the lights shine without functions.
+- **The light** reads its slot's tile where it would read its cookie's (`LightAtlas`, key `fn<slot>`); culled lights never ask.
+
+## Light channels
+
+`lightChannels & 255` of a light travels in texel +3 `.y` of its record, and of a mesh in `fa_gi_px.y` of the fragment block (1 + the
+mask; 0 = no test, when every light of the view has channel 0 and the mesh's mask is 1). The test is `fa_light_reaches` (`light_data.glsl`)
+in a full shader's `fa_light`, and written out in `fa_baked_keep` (the engine's loops), behind the same branch as the lightmap and the
+probes, so it costs nothing when unused. No instance data grows: the mask is in the material
+key of the batches, so meshes of different masks are separate draws. Shadow batches ignore it.
+
 ## The feature rows
 
 `render_features.cpp` has one row per feature (docs/design/ARCHITECTURE_POSTPROCESS.md, "What the GPU can do"). M73-P0

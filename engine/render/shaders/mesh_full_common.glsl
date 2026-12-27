@@ -291,6 +291,11 @@ int fa_light_count() { return min(int(fa_counts.x), 32); }
 // shadow, a point or spot light with a shadow map this frame its own); `gn` the geometric normal.
 LightSample fa_light(int li, vec3 world_pos, vec3 gn, vec4 coord) {
     LightSample ls = fa_light_sample_n(li, world_pos, gn);
+    if (!fa_light_reaches(li)) {  // another light channel (M127.3): a light of no colour
+        ls.color = vec3(0.0);
+        ls.attenuation = 0.0;
+        return ls;
+    }
     if (ls.type == 0 && li == 0) {
         ls.shadow = fa_shadow(coord, gn, ls.direction);
         ls.color = ls.color * ls.shadow;

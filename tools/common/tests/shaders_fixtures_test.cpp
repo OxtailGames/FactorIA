@@ -41,7 +41,7 @@ TEST_CASE("real sokol-shdc: the committed twins of the renderer's fixture materi
           "skylit",       "full_sky",     "scale",        "field",        "skyquad",        "skysun",
           "meshbuf_fill", "meshbuf",      "meshbuf2",     "full_meshbuf", "spritebuf",      "spritebuf2",
           "wave",         "mipbias",      "post_data",    "outline",      "outline_screen", "outline_mask",
-          "stock_toon"}) {
+          "stock_toon",   "lfquad",       "lftime",       "lfdir"}) {
         const std::string material = std::string("materials/") + name + ".material.json";
         ShaderCompileOptions options;
         options.setup = context;

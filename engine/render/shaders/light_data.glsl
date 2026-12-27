@@ -63,6 +63,12 @@ vec4 fa_light_texel(int t) {
 vec3 fa_light_rgb(int li) { return fa_light_texel(fa_light_base(li) + 1).rgb; }
 // The type of light li: 0 directional, 1 point, 2 spot, 3 area.
 float fa_light_type(int li) { return fa_light_texel(fa_light_base(li) + 1).w; }
+// The light channels (M127.3): whether light li and the mesh being drawn share a bit (Light.lightChannels, the y of texel +3, and
+// MeshRenderer.lightChannels). fa_gi_px.y is 1 + the mesh's mask, or 0 when every light of the view reaches the mesh.
+bool fa_light_reaches(int li) {
+    if (fa_gi_px.y < 0.5) { return true; }
+    return (int(fa_light_texel(fa_light_base(li) + 3).y + 0.5) & (int(fa_gi_px.y + 0.5) - 1)) != 0;
+}
 // Whether light li is baked (Light.mode Baked): a lightmapped fragment skips it, its direct light is in the lightmap.
 bool fa_light_baked(int li) { return fa_light_texel(fa_light_base(li) + 3).w > 0.5; }
 

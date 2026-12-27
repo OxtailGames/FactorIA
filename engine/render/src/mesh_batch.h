@@ -217,6 +217,10 @@ inline float weather_response_of(const MeshRenderer& mr) {
     return std::isfinite(mr.weatherResponse) ? std::clamp(mr.weatherResponse, 0.0f, 1.0f) : 0.0f;
 }
 
+// The light channels of a mesh (MeshRenderer.lightChannels) and of a light (Light.lightChannels): 8 bits, -1 = every channel.
+// Part of every batch key of the views: a draw has one mask (fill_fs).
+inline int light_channels_of(const MeshRenderer& mr) { return int(mr.lightChannels & 255); }
+
 // What the subsurface pass of the shader reads of a mesh (MeshRenderer.subsurface*, M73.5): strength, radius in metres and the three channel
 // spreads, each finite and clamped; all zero when the strength is 0 (the radius and the colour of a mesh that does not scatter are not part
 // of a batch's key: two such meshes still share a draw). Part of every batch key: two meshes with different values never share a draw.
@@ -316,6 +320,7 @@ private:
         std::array<float, 45> shading;
         bool unlit = false, receiveShadows = true;
         int decalRecv = 1;              // decal_recv()
+        int lightChannels = 1;          // light_channels_of()
         std::array<float, 3> uvNormal;  // uvScale x, y, normalScale
         std::uint64_t skinEntity = 0;   // Entity::bits() of an item that is alone in its batch (alone_in_batch), else 0
         std::uint64_t skinLayout = 0;   // skin_layout_key of the item's Animator (0 = not skinned)
@@ -454,8 +459,9 @@ inline constexpr float kContactShadowFadeEnd = 40.0f;
 
 struct LightData {
     Vec4 pos, color, dir;
-    int rank = 2;     // 0 = shadow-casting directional, 1 = directional, 2 = point/spot
-    float score = 0;  // how relevant the light is to the camera (larger = keep first)
+    int channels = 255;  // Light.lightChannels as 8 bits (M127.3); the studio rig lights every mesh
+    int rank = 2;        // 0 = shadow-casting directional, 1 = directional, 2 = point/spot
+    float score = 0;     // how relevant the light is to the camera (larger = keep first)
     // A spot's cos(innerAngle) (the cone inside which it is at full strength); 2 = Light.innerAngle 0, the default fade of the
     // outer quarter of the cone (shaders/light_data.glsl).
     float cosInner = 2.0f;

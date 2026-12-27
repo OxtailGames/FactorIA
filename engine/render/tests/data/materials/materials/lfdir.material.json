@@ -1,0 +1,6 @@
+{
+  "format": "factoria.material/1",
+  "kind": "light",
+  "doc": "Test fixture: a light function that shows LightInput.direction as a colour (for a point light's cube).",
+  "shader": "shaders/lfdir.light.glsl"
+}

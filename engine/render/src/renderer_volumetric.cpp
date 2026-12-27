@@ -39,7 +39,9 @@ static_assert(VIEW_volumetric_fa_shadow_tex == 1, "the march reads the shadow at
 static_assert(VIEW_volumetric_fa_light_tex == 2, "the march reads the light data at view 2");
 static_assert(VIEW_volumetric_tex_av == 0, "the apply reads the march image at view 0");
 static_assert(VIEW_volumetric_tex_ap == 1, "the apply reads the prepass at view 1");
+static_assert(VIEW_volumetric_fa_light_atlas == 3, "the march reads the light atlas at view 3");
 static_assert(SMP_volumetric_smp_pt == 0, "the march's sampler is 0");
+static_assert(SMP_volumetric_smp_lin == 1, "the march's atlas sampler is 1");
 static_assert(SMP_volumetric_smp_ap == 0, "the apply's sampler is 0");
 static_assert(sizeof(volumetric_fa_shadows_t) == sizeof(mesh_fa_shadows_t) &&
                   UB_volumetric_fa_shadows == UB_mesh_fa_shadows,
@@ -56,6 +58,8 @@ bool shines(const LightData& l) {
 }
 // Area lights (color.w 3) have no shafts: only directional (0), point (1) and spot (2) lights are listed.
 bool is_directional(const LightData& l) { return l.color.w == 0.0f && l.pos.w == 0.0f; }
+// A cookie or a drawn light function (its tile is in the light's extension texels).
+bool has_cookie(const LightData& l) { return l.hasExt && l.ext[2].z > 0.5f; }
 
 }  // namespace
 
@@ -189,6 +193,7 @@ VolPlan make_vol_plan(const SceneSettings& ss, const CameraGeometry& cam, const 
         p.directional[2 * k + 1][0] = l.color.x * l.volumetric;
         p.directional[2 * k + 1][1] = l.color.y * l.volumetric;
         p.directional[2 * k + 1][2] = l.color.z * l.volumetric;
+        p.directional[2 * k + 1][3] = has_cookie(l) ? float(idx + 1) : 0.0f;
     }
     for (int idx : pick.local) {
         const LightData& l = lights[std::size_t(idx)];
@@ -217,6 +222,7 @@ VolPlan make_vol_plan(const SceneSettings& ss, const CameraGeometry& cam, const 
         }
         d[0] = float(idx);
         d[1] = (shadowsDrawn && l.shadow.casts) ? 1.0f : 0.0f;
+        d[2] = has_cookie(l) ? 1.0f : 0.0f;
     }
     p.lightsUsed = p.directionalCount + p.localCount;
     p.lightsDropped = pick.dropped;
@@ -359,8 +365,9 @@ bool VolumetricFx::can_draw(TransientTargets& targets, gpu::Device& device, cons
 }
 
 void VolumetricFx::march(Gpu& gpu, const VolPlan& plan, const Target& dst, gpu::View prepass, gpu::View shadowTex,
-                         gpu::View lightTex, const mesh_fa_shadows_t& shadows, int* drawCalls) {
-    if (!dst.colorAtt.id || !prepass.id || !shadowTex.id || !lightTex.id || !ready(gpu, Prog::March)) return;
+                         gpu::View lightTex, gpu::View lightAtlas, const mesh_fa_shadows_t& shadows, int* drawCalls) {
+    if (!dst.colorAtt.id || !prepass.id || !shadowTex.id || !lightTex.id || !lightAtlas.id || !ready(gpu, Prog::March))
+        return;
     PassDesc pd = pass_into(dst, "vol-march");
     pd.colorLoad = gpu::LoadAction::DontCare;
     gpu::CommandList& list = gpu.commands();
@@ -371,7 +378,9 @@ void VolumetricFx::march(Gpu& gpu, const VolPlan& plan, const Target& dst, gpu::
     b.views[VIEW_volumetric_tex_p] = prepass;
     b.views[VIEW_volumetric_fa_shadow_tex] = shadowTex;
     b.views[VIEW_volumetric_fa_light_tex] = lightTex;
+    b.views[VIEW_volumetric_fa_light_atlas] = lightAtlas;
     b.samplers[SMP_volumetric_smp_pt] = gpu.sampler(SamplerKind::Nearest);
+    b.samplers[SMP_volumetric_smp_lin] = gpu.sampler(SamplerKind::LinearClamp);
     list.set_bindings(b);
 
     const float gl = gpu.is_gl() ? 1.0f : 0.0f;

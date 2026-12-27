@@ -597,13 +597,26 @@ TEST_CASE("template: the generator includes every _common.glsl and the contract 
     CHECK(fixtureTwin["template"] == shader_template_hash("mesh"));
 }
 
+// A light function (M127.3) draws a picture, not a surface.
+TEST_CASE("material kind light: the surface keys are refused at their place, and mask is its hook") {
+    const MaterialParse p = parse(R"({"format":"factoria.material/1","kind":"light","shader":"s.glsl",
+        "lighting":"unlit","alphaMode":"blend","doubleSided":true,"params":{"mask":{"type":"float","default":1}}})");
+    CHECK(has_error(p, "/lighting", "not lit"));
+    CHECK(has_error(p, "/alphaMode", "no alpha"));
+    CHECK(has_error(p, "/doubleSided", "one triangle"));
+    CHECK(has_error(p, "/params/mask", "snippet contract"));
+    const MaterialParse taken = parse(
+        R"({"format":"factoria.material/1","kind":"light","shader":"s.glsl","params":{"fa_tile":{"type":"float"}}})");
+    CHECK_FALSE(taken.ok());
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Kinds (M72)
 // ---------------------------------------------------------------------------------------------------------------
 
 TEST_CASE("material kind: absent means mesh, every kind is read, and a wrong one says what the kinds are") {
     CHECK(parse(R"({"format":"factoria.material/1","shader":"s.glsl"})").material.kind == "mesh");
-    for (const char* kind : {"mesh", "sprite", "sky", "post", "compute"}) {
+    for (const char* kind : {"mesh", "sprite", "sky", "post", "compute", "light"}) {
         const auto ok = parse(
             (std::string(R"({"format":"factoria.material/1","shader":"s.glsl","kind":")") + kind + "\"}").c_str());
         CAPTURE(kind);

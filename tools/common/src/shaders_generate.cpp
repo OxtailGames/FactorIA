@@ -116,7 +116,8 @@ const std::vector<std::string>& template_file_names(const std::string& kind) {
         {"sprite", {"color_space.glsl", "light_cookie.glsl", "light_shadow.glsl", "quad_common.glsl", "quad_fx.glsl"}},
         {"sky", {"color_space.glsl", "sky_common.glsl"}},
         {"post", {"post_common.glsl"}},
-        {"compute", {"compute_common.glsl"}}};
+        {"compute", {"compute_common.glsl"}},
+        {"light", {"color_space.glsl", "light_func_common.glsl"}}};
     static const std::vector<std::string> none;
     auto it = names.find(kind);
     return it == names.end() ? none : it->second;
@@ -141,7 +142,8 @@ const std::vector<std::pair<std::string, std::vector<std::string>>>& contract_st
         {"sprite", {"QuadInput", "QuadSurface", "QuadVertex"}},
         {"sky", {"SkyInput", "SkySurface"}},
         {"post", {"PostInput", "PostSurface"}},
-        {"compute", {"ComputeInput"}}};
+        {"compute", {"ComputeInput"}},
+        {"light", {"LightInput", "LightMask"}}};
     static const std::map<std::string, Structs> byKind = [] {
         std::map<std::string, Structs> result;
         for (const auto& [kindName, wantedList] : wantedByKind) {
@@ -322,11 +324,11 @@ void scan_globals(const std::string& text, NameSet& out) {
 const std::set<std::string, std::less<>>& template_globals(const std::string& kind) {
     // The names the template of a kind declares at the top level of its program, unprefixed (the prefixed ones are covered
     // by the fa_ rule): a param or texture with one of them would redefine it. Derived from the bundled template so the
-    // list cannot drift. Only the sprite, sky and post templates have any: their snippet is spliced into a program whose inputs, varyings and
+    // list cannot drift. Only the sprite, sky, post and light templates have any: their snippet is spliced into a program whose inputs, varyings and
     // helpers are not prefixed (the mesh template keeps its own names out of the snippet's way by other means).
     static const std::map<std::string, NameSet> byKind = [] {
         std::map<std::string, NameSet> result;
-        for (const char* kind : {"sprite", "sky", "post"}) {
+        for (const char* kind : {"sprite", "sky", "post", "light"}) {
             NameSet names;
             for (const auto& [name, content] : template_files(kind)) scan_globals(blank_comments(content), names);
             result[kind] = std::move(names);
@@ -489,7 +491,9 @@ std::string block_members(const std::vector<MaterialParam>& params) {
 namespace shaders_detail {
 
 std::string material_prologue(const MaterialDef& material, std::string& vsUndefs) {
-    const bool sprite = material.kind == "sprite", sky = material.kind == "sky", post = material.kind == "post";
+    const bool sprite = material.kind == "sprite", post = material.kind == "post";
+    // A light function is declared like a sky material: a fragment stage of its own, its textures at views 0.. .
+    const bool sky = material.kind == "sky" || material.kind == "light";
     std::string text;
     auto gen = [&text](const std::string& piece) { text += piece; };
     // The params of the uniform block (one value per draw) and the instanced ones (a value per instance, read from the instance
@@ -592,16 +596,18 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
     GeneratedShader g;
     g.kind = material.kind;
     const bool sprite = material.kind == "sprite", sky = material.kind == "sky", post = material.kind == "post";
+    const bool light = material.kind == "light";
     // A post material has no alpha test and no light(): parse_material refuses the keys that ask for them.
     const bool clip = material.alphaMode == "clip" && !post;
     const std::string src = normalize_snippet(snippetText);
     // Only a mesh has light(): a sprite is lit by the 2D pipeline, a sky and a post pass are not lit.
     const bool custom = material.kind == "mesh" && material.lighting == "custom";
     const std::vector<Function> fns = find_entry_points(blank_comments(src),
-                                                        sprite ? "fragment"
-                                                        : sky  ? "sky"
-                                                        : post ? "post"
-                                                               : "surface",
+                                                        sprite  ? "fragment"
+                                                        : sky   ? "sky"
+                                                        : post  ? "post"
+                                                        : light ? "mask"
+                                                                : "surface",
                                                         custom, material.kind == "mesh");
     for (const Function& f : fns) {
         g.hasVertex = g.hasVertex || f.isVertex;
@@ -632,12 +638,16 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
     t.generated("#ifdef GL_VERTEX_SHADER\n#undef texture\n#undef discard\n" + vsUndefs + "#endif\n");
     t.generated(post     ? "@end\n@include post_common.glsl\n"
                 : sky    ? "@end\n@include sky_common.glsl\n"
+                : light  ? "@end\n@include light_func_common.glsl\n"
                 : sprite ? "@end\n@include quad_common.glsl\n"
                          : "@end\n@include mesh_common.glsl\n@include mesh_morph.glsl\n");
 
     if (post) {
         g.programs = {"post"};
         t.generated("@program post vs fs\n");
+    } else if (light) {
+        g.programs = {"light_function"};
+        t.generated("@program light_function vs fs\n");
     } else if (sky) {
         g.programs = {"sky"};
         t.generated("@program sky vs fs\n");
@@ -676,8 +686,9 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
         t.generated("@program prepass_morph prepass_vs_morph prepass_fs\n"
                     "@program prepass_skin_morph prepass_vs_skin_morph prepass_fs\n");
     }
-    if (g.hasVertex && !sky && !post)
-        g.defines.push_back("FA_HAS_VERTEX");  // a sky and a post pass have no vertex(): the precheck refuses one
+    if (g.hasVertex && !sky && !post && !light)
+        g.defines.push_back(
+            "FA_HAS_VERTEX");  // a sky, a post pass and a light have no vertex(): the precheck refuses one
     if (custom) g.defines.push_back("FA_CUSTOM_LIGHT");
     if (custom && g.hasAmbient) g.defines.push_back("FA_HAS_AMBIENT");
     if (custom && g.hasLighting) g.defines.push_back("FA_HAS_LIGHTING");

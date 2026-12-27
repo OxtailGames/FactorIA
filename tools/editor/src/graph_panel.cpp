@@ -505,13 +505,13 @@ void Editor::draw_graph_toolbar(GraphModel& m) {
     }
     at_track("gr:new");
     hint("material.graph.generate: writes assets/materials/graph.material.json (sprite_graph.material.json for a "
-         "sprite, post_graph.material.json for a post pass) with a graph of "
+         "sprite, post_graph or light_graph for a post pass or a light function) with a graph of "
          "one output node, and opens it.");
     row.next("Sprite ");
     ImGui::SetNextItemWidth(ImGui::CalcTextSize("Sprite").x + ImGui::GetFrameHeight() +
                             ImGui::GetStyle().FramePadding.x * 2.0f);
     static const std::pair<const char*, const char*> kNewKinds[] = {
-        {"mesh", "Mesh"}, {"sprite", "Sprite"}, {"post", "Post"}};
+        {"mesh", "Mesh"}, {"sprite", "Sprite"}, {"post", "Post"}, {"light", "Light"}};
     const char* newLabel = "Mesh";
     for (const auto& [k, label] : kNewKinds)
         if (u.newKind == k) newLabel = label;
@@ -528,7 +528,8 @@ void Editor::draw_graph_toolbar(GraphModel& m) {
          "shape, particle or text (fragment() and vertex()); it has its own nodes (sprite.color, sprite.life...) and "
          "no 3D ones "
          "(normals, fresnel...). Post: a full-screen pass over the picture of a camera (post()); its nodes read the "
-         "picture, the depth, the normals and the last frame (post.scene, post.depth, post.history...).");
+         "picture, the depth, the normals and the last frame (post.scene, post.depth, post.history...). Light: a light "
+         "function, the picture a light draws (mask()), set as Light.function.");
     if (!m.is_open()) return;
 
     row.next("Add node");

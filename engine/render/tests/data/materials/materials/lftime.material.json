@@ -1,0 +1,6 @@
+{
+  "format": "factoria.material/1",
+  "kind": "light",
+  "doc": "Test fixture: a light function whose colour follows the engine clock (LightInput.time).",
+  "shader": "shaders/lftime.light.glsl"
+}
