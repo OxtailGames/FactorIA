@@ -654,7 +654,7 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
         info.readOnly = true;
         info.summary = "Measure a model document's mesh for faults an artist finds by eye: scale, origin, flipped or "
                        "inconsistent triangles, open and non-manifold edges, degenerate triangles, platform budgets. "
-                       "Each finding says where, what and how to fix. Of a .glb it reports the mesh clusters.";
+                       "Each finding says where, what and how to fix.";
         info.description =
             "Builds the document in memory and checks the mesh the game gets (the evaluated mesh, with the "
             "`gameReady` origin and merge applied). Findings, errors first: `inside_out` (a closed piece "
