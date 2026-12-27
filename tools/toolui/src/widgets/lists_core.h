@@ -87,6 +87,7 @@ struct ViewState {
     Stamp seekStamp;
     std::string renaming, renameColumn, renameText;
     bool renameNew = false;
+    std::size_t renameSelect = 0;  // of the name, the bytes selected when its field opens
     Stamp renameStamp;        // of the model when the row being renamed was last declared
     std::string renameValue;  // the name the field was given
     int cuts = 0;             // builds in a row during which the model changed, up to kMostCuts
@@ -120,6 +121,7 @@ struct ViewSpec {
     const std::function<void(Ui&, const RowInfo&)>* content = nullptr;
     const std::function<void(Ui&, const RowInfo&)>* tail = nullptr;
     const std::string* rename = nullptr;  // the row whose rename starts at this build
+    const RenameCheck* renameCheck = nullptr;
     Text tooltip, reason;
     bool enabled = true, shown = true;
     Layout layout;
@@ -209,6 +211,9 @@ protected:
     RowInfo row_desc(std::size_t row, NodeDesc& desc) const;
     // The field in the place of a name while it is renamed; false when it is not.
     bool rename_field(const std::string& key, const std::string& column, const std::string& value);
+    // RenameCheck's answer for a typed name (the name it had is always one).
+    Text rename_problem(const std::string& key, const std::string& column, const std::string& value,
+                        const std::string& typed) const;
     // The icon and the text of a row, or the field, or what the caller's content() declares.
     void row_content(std::size_t row, const RowInfo& info);
     void row_tail(const RowInfo& info);

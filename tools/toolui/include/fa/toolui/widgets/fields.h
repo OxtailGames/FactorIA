@@ -32,6 +32,10 @@ struct TextFieldProps {
     Layout layout;
     bool reportsEdits = true;  // false: what is typed in it is no edit (a search): take_edits() hears nothing
     bool holdsEscape = false;  // Escape is always the field's, not what closes the popup or dialog around it
+    // When the keyboard comes to it, only the first this many bytes are selected (a file's name without its
+    // extension); 0: all of it.
+    std::size_t selectBytes = 0;
+    bool errorFloats = false;  // `error` floats under the field instead of taking room (a field in a row)
 };
 struct TextFieldResult : WidgetResult {
     std::string value;       // what it holds after this build's input

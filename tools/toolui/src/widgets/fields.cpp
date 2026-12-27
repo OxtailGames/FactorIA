@@ -124,7 +124,12 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     if ((response.focused || response.focusGained) && !state.active) {
         state.active = true;
         state.before = edit.text;
-        if (!response.focusResumed) text_edit::select_all(edit);
+        if (!response.focusResumed) {
+            text_edit::select_all(edit);
+            if (props.selectBytes && props.selectBytes < edit.text.size())
+                edit.caret = std::int32_t(std::count_if(
+                    edit.text.begin(), edit.text.begin() + std::ptrdiff_t(props.selectBytes), starts_character));
+        }
         state.keepSelection = response.pressed || response.clicked();
     }
 
@@ -421,6 +426,14 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
         error.look.font = FontStep::Small;
         error.look.wrap = true;
         error.decor.ink = ColorRole::Danger;
+        if (props.errorFloats) {
+            Overlay where;
+            where.anchor = id + "/box";
+            error.overlay = where;
+            error.decor.skin = Skin::Popup;
+            error.layout.paddingX = error.layout.paddingY = Space::X4;
+            error.layout.maxWidth = 320.0f;
+        }
         ui.leaf("error", error);
     }
     ui.close();

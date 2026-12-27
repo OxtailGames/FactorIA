@@ -525,6 +525,7 @@ ListResult tree(Ui& ui, std::string_view key, const TreeProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    spec.renameCheck = &props.renameCheck;
     spec.typeToFind = props.typeToFind;
     if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;

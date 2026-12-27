@@ -962,6 +962,7 @@ TableResult table(Ui& ui, std::string_view key, const TableProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    spec.renameCheck = &props.renameCheck;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;
     spec.name = props.name;

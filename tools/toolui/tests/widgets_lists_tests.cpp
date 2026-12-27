@@ -2907,3 +2907,77 @@ TEST_CASE("list: a click beside the rows with Shift or the command key takes not
         CHECK(l.chosen() == "k1");
     }
 }
+
+// ---- A name with an extension, and a name that is refused -------------------------------------------------------------
+
+namespace {
+
+// Rows whose text is a file's name: F2 selects what comes before the extension.
+class NamedFiles : public VectorModel {
+public:
+    std::size_t edit_select(std::size_t row) const override {
+        const std::size_t dot = items[row].text.rfind('.');
+        return dot == std::string::npos ? 0 : dot;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("list: a rename selects the part the model says, and a refused name stays in the field") {
+    NamedFiles files;
+    files.items = {{"a", "wood.png", {}}, {"b", "stone.png", {}}};
+    Selection selection;
+    ListResult last;
+    Stage s([&](Ui& ui) {
+        ListProps p;
+        p.name = literal_text("Files");
+        p.model = &files;
+        p.selection = &selection;
+        p.renamable = true;
+        p.renameCheck = [](const Rename& r) {
+            return r.value.starts_with("bad") ? literal_text("Not that one.") : Text{};
+        };
+        p.layout = toolui_test::sized(200, 240);
+        const ListResult r = list(ui, "l", p);
+        if (r.renamed) last = r;
+    });
+    s.frame();
+    s.frame();
+    const std::string field = "l/view/rows/a/rename";
+    const auto press = [&](UiKey k) {
+        s.press(k);
+        s.frame();
+    };
+    const fa::Vec2 at = toolui_test::middle(s, "l/view/rows/a");
+    s.drag(at, at);
+    s.frame();
+    press(UiKey::F2);
+    REQUIRE(s.has(field));
+    s.type("oak");  // only the stem is selected: the extension stays
+    CHECK_FALSE(s.has(field + "/error"));
+    press(UiKey::Enter);
+    REQUIRE(last.renamed);
+    CHECK(last.renamed->value == "oak.png");
+
+    last = {};
+    press(UiKey::F2);
+    s.type("bad");
+    s.frame();
+    REQUIRE(s.has(field + "/error"));
+    press(UiKey::Enter);
+    CHECK_FALSE(last.renamed);
+    CHECK(s.has(field));  // still open, to be corrected
+    press(UiKey::Escape);
+    CHECK_FALSE(s.has(field));
+    CHECK_FALSE(last.renamed);
+
+    // The keyboard leaves a field whose name is refused: the rename is given up.
+    press(UiKey::F2);
+    s.type("bad");
+    const fa::Vec2 other = toolui_test::middle(s, "l/view/rows/b");
+    s.drag(other, other);
+    s.frame();
+    s.frame();
+    CHECK_FALSE(s.has(field));
+    CHECK_FALSE(last.renamed);
+}
