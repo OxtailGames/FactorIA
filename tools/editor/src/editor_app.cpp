@@ -19,6 +19,7 @@
 #include "recent_projects.h"
 #include "undo_inverse.h"
 #include "editor_internal.h"
+#include "log_panel.h"
 #include "fa/core/build_info.h"
 #include "fa/core/command.h"
 #include "fa/core/crash.h"
@@ -133,21 +134,11 @@ bool contains_ci(const std::string& hay, const std::string& needle) {
     if (needle.empty()) return true;
     return lower_str(hay).find(lower_str(needle)) != std::string::npos;
 }
+
 std::string editor_window_title(std::string_view version, std::string_view projectName) {
     std::string title = "FactorIA " + std::string(version);
     if (!projectName.empty()) title += " \xE2\x80\x94 " + std::string(projectName);  // U+2014 EM DASH, UTF-8
     return title;
-}
-
-ImVec4 level_color(LogLevel l) {
-    switch (l) {
-        case LogLevel::Trace: return ImVec4(0.5f, 0.5f, 0.55f, 1);
-        case LogLevel::Debug: return ImVec4(0.55f, 0.65f, 0.75f, 1);
-        case LogLevel::Info: return ImVec4(0.85f, 0.87f, 0.9f, 1);
-        case LogLevel::Warn: return ImVec4(1.0f, 0.78f, 0.3f, 1);
-        case LogLevel::Error: return ImVec4(1.0f, 0.4f, 0.38f, 1);
-    }
-    return ImVec4(1, 1, 1, 1);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -366,6 +357,7 @@ void Editor::on_init() {
     // inherit it (fa/tooling/project_trust.h): `factoria editor` dropped it already, the autotest binary drops it here.
     drop_trusted_projects_env();
     set_log_level(LogLevel::Debug);
+    keep_log_history();  // before the project is opened, so that its first lines are there
     logSink_ = add_log_sink([ui = std::this_thread::get_id()](const LogEntry& e) {
         if (e.level >= LogLevel::Info && std::this_thread::get_id() != ui) app_wake("log");
     });
@@ -628,6 +620,7 @@ void Editor::on_init() {
 void Editor::on_cleanup() {
     view_camera_save();
     remove_log_sink(logSink_);
+    set_log_history({});
     diskFile_.reset();
     atWatchdogStop_ = true;
     if (atWatchdog_.joinable()) atWatchdog_.join();
@@ -711,6 +704,8 @@ void Editor::forget_project() {
     hierarchy_.reset();  // its rows are the old project's
     files_.reset();      // and its pictures: the job that decodes them is told to stop
     inspector_.reset();  // its entity and file choices, and what was being edited
+    if (log_) log_->forget_project();
+    views_.reset();  // the validation report is the old project's: the check that runs is told to stop
     undo_.clear();
     redo_.clear();
     selection_.clear();
@@ -1741,7 +1736,8 @@ void Editor::note_motion() {
             if (sprite_fx_moves(fx, windy)) keep_previewing();
         });
     }
-    if (showAudio_ && !engine_->audio().active_voices().empty()) keep_previewing();  // a sound plays in the editor
+    if (audio_view_shown() && !engine_->audio().active_voices().empty())
+        keep_previewing();  // a sound plays in the editor
 }
 
 SceneKey Editor::scene_key() const {
@@ -1845,6 +1841,7 @@ void Editor::on_frame(double dt) {
         }
         ai_drain_events();
         console_poll_device();
+        update_log_panel();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -2926,6 +2923,7 @@ void Editor::build_ui() {
         track_hierarchy();
         track_files();
         track_inspector();
+        track_log();
         at_track_node("ask:field", "editor/status/ask");
         if (at_recording() && showInterface_)
             for (const toolui::Node* node : shell_->ui().find(toolui::Role::Toggle, "Names beside icons"))
@@ -2945,13 +2943,11 @@ void Editor::build_ui() {
         for (std::size_t i = 0; i < kShellPanels; ++i)
             if (!*flags[i]) panel_closed(i);
         if (showViewport_) draw_viewport();
-        if (showConsole_) draw_console();
         if (showAi_) draw_ai_panel();
         if (showFeedback_) {
             draw_feedback_panel();
             draw_feedback_windows();
         }
-        if (showAudio_) draw_audio_panel();
         if (showProfiler_) draw_profiler_panel();
         if (showVehicle_) draw_vehicle_panel();
         draw_devices_panel();
@@ -3006,7 +3002,6 @@ void Editor::build_ui() {
         }
     }
     draw_project_dialog();
-    draw_validation_window();
     draw_export_window();
     draw_phone_window();
     draw_play_sessions_window();

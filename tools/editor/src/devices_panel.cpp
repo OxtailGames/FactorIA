@@ -5,6 +5,8 @@
 #include <filesystem>
 
 #include "editor_internal.h"
+#include "log_panel.h"
+#include "log_views.h"
 
 namespace fa::editor {
 
@@ -189,7 +191,10 @@ void Editor::draw_devices_panel() {
         ImGui::PopID();
     }
     if (ImGui::SmallButton("Device log")) {
-        consoleFilter_ = "device";
+        LogQuery query = log_panel().query();
+        query.category = "device";
+        log_panel().set_query(query);
+        console_views().view = ConsoleView::Log;
         showConsole_ = true;
         pendingFocus_ = "Console";
     }

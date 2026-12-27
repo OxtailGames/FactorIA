@@ -695,7 +695,7 @@ void Editor::at_section_U(AtScript& at) {
                 layout.set_sizes({{column, at_panel_width("Hierarchy") + 200.0f}});
             atLayoutWidth_ = at_panel_width("Hierarchy");
             showFeedback_ = false;  // a panel closed with its X, and one opened from the Panels button
-            showAudio_ = true;
+            showProfiler_ = true;
         });
         step(6, [this, group] {
             at_check(group("console") != 0 && group("console") != group("project"), "the test moved Console away");
@@ -709,11 +709,11 @@ void Editor::at_section_U(AtScript& at) {
         });
         step(2, [reopen_wait] { reopen_wait(false); });
         auto check_changed_layout = [this, group](const std::string& when) {
-            at_check(!showFeedback_ && showAudio_ && showConsole_,
-                     "the closed panel (Engine Feedback) is still closed and the opened one (Audio) still open " +
+            at_check(!showFeedback_ && showProfiler_ && showConsole_,
+                     "the closed panel (Engine Feedback) is still closed and the opened one (Profiler) still open " +
                          when);
             at_check(group("console") != 0 && group("console") != group("inspector") &&
-                         group("console") != group("audio"),
+                         group("console") != group("profiler"),
                      "Console is still in a group of its own " + when);
             at_check(group("project") == group("hierarchy") && group("project") != 0,
                      "Project is still next to the Hierarchy " + when);
@@ -727,7 +727,7 @@ void Editor::at_section_U(AtScript& at) {
         step(2, [check_changed_layout] { check_changed_layout("after a visit to the welcome screen"); });
         step(2, [this] { resetLayout_ = true; });
         step(4, [this] {
-            at_check(showViewport_ && showHierarchy_ && showInspector_ && !showConsole_ && !showAudio_ &&
+            at_check(showViewport_ && showHierarchy_ && showInspector_ && !showConsole_ && !showProfiler_ &&
                          !showProject_,  // closed again: it is in no group at all
                      "Reset layout gives the layout of a first start back");
             showConsole_ = showProject_ = showAi_ = showFeedback_ = true;  // what the next sections start from

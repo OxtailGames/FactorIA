@@ -1,6 +1,6 @@
 // Autotest, second half (FA_EDITOR_AUTOTEST=1): what is left of the editor's UI, driven through the REAL window.
 //
-// The editor has no manual editing tools (the AI edits), so this half covers the Audio panel (Panels > Audio), commands that rebuild
+// The editor has no manual editing tools (the AI edits), so this half covers the Console's Audio and Validation tabs, commands that rebuild
 // the open scene file (the Console and the AI call them), picking and the selection outline against the real renderer, and bloom in
 // the viewport. Widgets publish where they are (Editor::at_track); the script moves, presses and releases the injected mouse over
 // them exactly as a person would. After each action it checks the effect on disk, in the world and in the editor state, and takes
@@ -312,7 +312,7 @@ void Editor::at_build_tools_script() {
             stop();
             select_id("");
             showExport_ = showPlatformSettings_ = platformCloseAsk_ = keystoreOpen_ = false;
-            showSetup_ = setupLicenseOpen_ = showProjectDialog_ = showAudio_ = showProfiler_ = false;
+            showSetup_ = setupLicenseOpen_ = showProjectDialog_ = showProfiler_ = false;
             showProject_ = showHierarchy_ = showInspector_ = true;
             if (showAnimation_ || anim_.posed)
                 anim_unpose();  // sections B2 and C2: the panels, the pose and the tools are not carried over

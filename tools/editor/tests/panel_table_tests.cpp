@@ -73,7 +73,6 @@ const std::map<std::string, std::string> kPanelPlaces = {
     {"lightmap", "right panel, on the level's name"},
     {"graphics", kSettings},
     {"feedback", kHelp},
-    {"audio", "Log"},
     {"modelCompare", "Model"},
 };
 
@@ -95,7 +94,8 @@ const Loose kLoose[] = {
     {"Set Up This Computer", "setup_panel.cpp", "ImGui window", kSettings},
     {"Project Trust", "trust_dialog.cpp", "ImGui dialog", kSettings},
     {"Documentation", "dialogs.cpp", "ImGui window", kHelp},
-    {"Validation report", "dialogs.cpp", "ImGui window", "Log"},
+    {"Audio", "log_views.cpp", "toolkit view", "Log"},
+    {"Validation report", "log_views.cpp", "toolkit view", "Log"},
     {"AI reviews", "ai_review.cpp", "ImGui window", "Play sessions"},
     {"Play on phone", "phone_panel.cpp", "ImGui window", "Devices"},
     {"Art check", "art_check_panel.cpp", "ImGui window", "Image"},
@@ -111,7 +111,7 @@ const std::map<std::string, int> kBegins = {
     {"ai_settings.cpp", 1},
     {"anim3d_panel.cpp", 1},
     {"art_check_panel.cpp", 1},
-    {"dialogs.cpp", 5},  // the project dialog, Validation report, Documentation, toasts, the update notice
+    {"dialogs.cpp", 4},  // the project dialog, Documentation, toasts, the update notice
     {"export_panel.cpp", 1},
     {"feedback_panel.cpp", 1},  // one ticket of Engine Feedback in a window of its own
     {"feedback_share_ui.cpp", 1},

@@ -1050,6 +1050,8 @@ void View::run() {
     if (refresh()) measure();
     ui_.set_virtual_rows(bodyId_, id_, row_check());
     follow();
+    // Rows came in under a view that was at its end: it goes on with them, before what this build's input scrolls.
+    if (spec_.followEnd && mem_.atEnd && measured_ && !scrolled_) mem_.offset = std::max(0.0, total() - view_);
     const double before = mem_.offset;
     wheel_and_bar();
     scrolled_ = scrolled_ || mem_.offset != before;
@@ -1110,6 +1112,8 @@ void View::run() {
     } else {
         mem_.anchorKey.clear();
     }
+    if (measured_) mem_.atEnd = mem_.offset >= total() - view_ - 1.0;
+    out_.atEnd = mem_.atEnd;
     declare();
     mem_.renameStamp = stamp_;
     // A callback changed the model: the rows are read again, and another build shows them. Not for ever: one that
@@ -1154,6 +1158,7 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     spec.renamable = props.renamable;
     spec.renameCheck = &props.renameCheck;
     spec.typeToFind = props.typeToFind;
+    spec.followEnd = props.followEnd;
     if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;
     spec.dropInto = props.dropInto;

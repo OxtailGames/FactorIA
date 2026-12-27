@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -78,8 +79,40 @@ void remove_log_sink(int id);
 // Ring buffer (last 4096 entries). afterSeq lets pollers fetch only new lines.
 std::vector<LogEntry> recent_logs(std::size_t maxCount = 200, LogLevel minLevel = LogLevel::Trace,
                                   std::uint64_t afterSeq = 0);
-void clear_recent_logs();
+void clear_recent_logs();   // empties the ring and the history, and sets error_count() back to 0
 std::size_t error_count();  // errors logged since start / last clear_recent_logs
+
+// ---- The long history ----
+// The ring is what the log.* commands and the reports read. A tool that shows the whole log (the editor's Log panel)
+// asks for a longer history besides; it is off until then, so a game's player keeps the ring alone. Its lines sit in
+// blocks that are never moved nor changed once written: a reader takes references to them without copying a line, and
+// a thread that logs never waits for what the reader does with them.
+struct LogHistoryLimits {
+    std::size_t lines = 0;  // at most this many lines; 0: no history
+    std::size_t bytes = 0;  // and at most about this much memory (text plus records): whichever is reached first
+};
+// Turns the history on or off, or changes its limits. Turned on, it starts with what the ring holds. The oldest lines
+// are dropped a block at a time (1024 lines at most), and the newest block is always kept. A message longer than
+// kLogHistoryLine bytes is cut in the history, which says so at its end.
+void set_log_history(LogHistoryLimits limits);
+LogHistoryLimits log_history_limits();
+inline constexpr std::size_t kLogHistoryLine = std::size_t(1) << 20;
+
+// Lines that follow one another (their seq goes up by one), in a block of the history. `keep` owns them.
+struct LogSpan {
+    std::shared_ptr<const void> keep;
+    const LogEntry* lines = nullptr;
+    std::size_t count = 0;
+};
+struct LogHistory {
+    std::uint64_t first = 0;   // seq of the oldest line kept (0: none); the ones before are gone
+    std::uint64_t last = 0;    // seq of the newest (0: none); every seq from first to last is kept
+    std::uint64_t clears = 0;  // how often clear_recent_logs() ran: another count empties what a reader kept
+    std::size_t bytes = 0;     // what the history holds, as the limit counts it
+    std::size_t errors = 0;    // error_count()
+};
+// Appends to `spans` the kept lines after `afterSeq`, oldest first, a span per block.
+LogHistory read_log_history(std::uint64_t afterSeq, std::vector<LogSpan>& spans);
 
 }  // namespace fa
 

@@ -107,6 +107,7 @@ struct ViewState {
     double hoverSince = 0.0;
     std::optional<std::string> reveal;  // waits until the view has a size and its rows their order
     bool revealed = false;              // the row of `reveal` was shown, and the order is still being made
+    bool atEnd = true;                  // the last build left it scrolled to its end (ViewSpec::followEnd)
 };
 
 struct ViewSpec {
@@ -115,6 +116,7 @@ struct ViewSpec {
     Selection* selection = nullptr;
     bool multiple = true, renamable = false, dropBetween = true, dropInto = false;
     bool typeToFind = true;
+    bool followEnd = false;  // ListProps::followEnd
     Text name, placeholder;
     const DragSource* drag = nullptr;
     const DropCheck* accept = nullptr;

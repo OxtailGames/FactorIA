@@ -9,6 +9,7 @@
 
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "log_panel.h"
 
 namespace fa::editor {
 
@@ -111,8 +112,9 @@ void Editor::at_section_DV(AtScript& at) {
     });
     click("devices:log");
     step(3, [this] {
-        at_check(showConsole_ && consoleFilter_ == "device", "Device log shows the Console filtered to the devices");
-        consoleFilter_.clear();
+        at_check(showConsole_ && log_panel().query().category == "device",
+                 "Device log shows the Console filtered to the devices");
+        log_panel().set_query({});
         pendingFocus_ = "Devices";
     });
     step(3, [] { hold = true; });

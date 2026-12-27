@@ -33,17 +33,17 @@ void Editor::at_section_FR(AtScript& at) {
     };
 
     // ----------------------------------------------------------------------------------- The Panels button
-    step(2, [this] { showAudio_ = false; });
-    open_panel_by_name("Audio");
+    step(2, [this] { showProfiler_ = false; });
+    open_panel_by_name("Profiler");
     step(4, [this] {
-        at_check(showAudio_, "the Panels button: a name typed and Enter opens the panel");
+        at_check(showProfiler_, "the Panels button: a name typed and Enter opens the panel");
         at_check(!toolbar_.panelsOpen, "...and the list closes");
     });
     click("toolbar:panels");
-    type("Audio");
+    type("Profiler");
     snap("editor_frame_panels.png");
     press(SAPP_KEYCODE_W, command);
-    step(4, [this] { at_check(!showAudio_, "Cmd/Ctrl+W on the row of an open panel closes it"); });
+    step(4, [this] { at_check(!showProfiler_, "Cmd/Ctrl+W on the row of an open panel closes it"); });
     press(SAPP_KEYCODE_ESCAPE, 0);
     press(SAPP_KEYCODE_ESCAPE, 0);
     step(4, [this] { at_check(!toolbar_.panelsOpen, "Escape closes the Panels list"); });

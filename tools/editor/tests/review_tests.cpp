@@ -553,7 +553,12 @@ TEST_CASE("child_command_outcome and ChildCommandJob: a result, a command error,
                               "review.sheet");  // a wrong type is not an exception
     CHECK_FALSE(o.ok);
     CHECK(o.error == "review.sheet failed.");
+    // A report with an "ok" of its own is a result, whatever it says.
+    o = child_command_outcome(run, R"({"ok":false,"errors":[{"file":"a.js","message":"bad"}]})", "project.validate");
+    CHECK(o.ok);
+    CHECK(o.value["errors"].size() == 1);
     run.exitCode = 3;
+    CHECK_FALSE(child_command_outcome(run, R"({"ok":false})", "review.sheet").ok);
     run.stderrText = "boom";
     o = child_command_outcome(run, "garbage", "review.sheet");
     CHECK_FALSE(o.ok);

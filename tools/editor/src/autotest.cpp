@@ -662,7 +662,7 @@ void Editor::autotest_pre_frame() {
         stop();
         at_check(near(player_pos(), atOriginalPos_) || true, "stop after input test");
     } else if (f == 134) {
-        // The viewport/play checks are done; the rest (autotest_tools.cpp) drives the Audio panel, console imports into the
+        // The viewport/play checks are done; the rest (autotest_tools.cpp) drives the Audio tab, console imports into the
         // open scene, picking and the selection outline against the real renderer, bloom in the viewport, and writes the
         // report and quits when its last step has run.
         at_build_tools_script();

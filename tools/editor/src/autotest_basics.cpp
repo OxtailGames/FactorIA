@@ -25,6 +25,7 @@
 #include "fa/tooling/net.h"
 #include "fa/tooling/play_auto.h"
 #include "fa/tooling/qr.h"
+#include "log_views.h"
 #include "sokol_app.h"
 #include "imgui_internal.h"
 #include "ui_backend.h"
@@ -61,11 +62,14 @@ void Editor::at_section_T(AtScript& at) {
 
 void Editor::at_section_A(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ----------------------------------------------------------------------------------- A. Audio panel (Panels button)
-    open_panel_by_name("Audio");
+    // ----------------------------------------------------------------------------------- A. The Console's Audio view
+    step(2, [this] {
+        showConsole_ = true;
+        pendingFocus_ = "Console";
+    });
+    click("console:tab:audio");
     step(4, [this] {
-        at_check(showAudio_, "Panels > Audio shows the Audio panel");
-        pendingFocus_ = "Audio";
+        at_check(audio_view_shown(), "the Audio tab of the Console shows the plays");
         play();
     });
     step(12, [this] {
@@ -74,9 +78,17 @@ void Editor::at_section_A(AtScript& at) {
         run_console_line("> audio.play('assets/blip.wav', {bus: 'ui', volume: 0.6})");
         run_console_line("> audio.play('assets/missing.wav')");
     });
+    // The view reads the plays ten times a second at most, however fast the frames come.
+    const auto until_plays = [this](size_t more) {
+        atWaitCount_ = 0;
+        atWaitWhat_ = "the Audio view to list the new plays";
+        atWaitUntil_ = [this, more] { return audioLog_.plays.size() >= atAudioBase_ + more; };
+    };
+    step(1, [until_plays] { until_plays(2); });
     step(6, [this] {
         const size_t n = audioLog_.plays.size();
-        at_check(n == atAudioBase_ + 2, "the Audio panel polled both new plays while the game runs");
+        at_check(n == atAudioBase_ + 2, "the Audio view polled both new plays while the game runs");
+        at_check(console_views().audio.rows().count() == n, "...and lists every one");
         if (n >= 2) {
             const AudioPlay& good = audioLog_.plays[n - 2];
             const AudioPlay& bad = audioLog_.plays[n - 1];
@@ -84,13 +96,13 @@ void Editor::at_section_A(AtScript& at) {
                      "a successful play shows its clip and bus");
             at_check(bad.path == "assets/missing.wav" && !bad.ok, "a clip that failed to load is flagged ok: false");
         }
-        pendingFocus_ = "Audio";
     });
     snap("editor_audio.png");
     step(2, [this] {
         atAudioAfter_ = audioLog_.after;
         run_console_line("> audio.play('assets/blip.wav')");
     });
+    step(1, [until_plays] { until_plays(3); });
     step(6, [this] {
         at_check(audioLog_.plays.size() == atAudioBase_ + 3 && audioLog_.after > atAudioAfter_,
                  "only the new play is added (the poll asks for plays after the last seq)");
@@ -108,15 +120,31 @@ void Editor::at_section_A(AtScript& at) {
         }
         at_check(visible == failed && failed >= 1, "Failed only keeps exactly the failed loads");
         audioLog_.onlyFailed = false;
-        clear_audio_log(audioLog_);
-        at_check(audioLog_.plays.empty(), "Clear empties the list");
     });
+    click("audio:clear");
+    step(2, [this] { at_check(audioLog_.plays.empty(), "Clear empties the list"); });
     step(4, [this] {
         at_check(audioLog_.plays.empty(), "plays seen before Clear do not come back");
+        at_check(console_views().audio.rows().count() == 0, "...and the view shows none");
         stop();
-        showAudio_ = false;
-        pendingFocus_ = "Console";
     });
+    // The Validation view: Validate Project of the menu, run by a child `factoria`.
+    step(2, [this] { validate_now(); });
+    step(1, [this] { console_views().check.wait(); });
+    step(4, [this] {
+        const ValidationView& report = console_views().validation;
+        at_check(console_views().view == ConsoleView::Validation, "Validate Project opens the Validation view");
+        if (report.has_report())
+            at_check(report.rows().count() >= report.issues().size(), "the report's issues are listed by file");
+        else if (!factoria_executable().empty())
+            at_check(false, "the child factoria's validation report is shown");
+        else
+            atLog_.push_back("NOTE A: no factoria next to the editor and no FA_FACTORIA_EXE: the validation report "
+                             "was checked for its message only");
+    });
+    snap("editor_validation.png");
+    click("console:tab:log");
+    step(2, [this] { at_check(console_views().view == ConsoleView::Log, "the Log tab shows the lines again"); });
 }
 
 void Editor::at_section_A2(AtScript& at) {

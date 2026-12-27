@@ -1,12 +1,6 @@
-Part of [EDITOR.md](../EDITOR.md): The audio and profiler views, the level generator, the review window and play sessions.
+Part of [EDITOR.md](../EDITOR.md): The profiler view, the level generator, the review window and play sessions.
 
 # Editor: review
-
-## Panels > Audio
-The Audio panel shows `audio.log`: sequence number, frame, clip path, bus, volume, the entity that played it (`source`) and whether the
-clip loaded. While the game runs it asks only for plays newer than the last one it saw (`after`). **Filter by path**, **Failed only**
-and **Clear** keep it readable; a clip that failed to load (`ok: false`) is highlighted in red, because a wrong path is silent in the
-game itself.
 
 ## Panels > Profiler
 While the game plays (Play), the Profiler panel shows a graph of the last frames, the milliseconds each engine system takes

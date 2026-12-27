@@ -1,6 +1,6 @@
-// The Audio panel's feed (audio.log) and the Profiler panel's numbers.
+// The feed of the Console's Audio view (audio.log) and the Profiler panel's numbers.
 //
-// Everything here is plain logic over a CommandRegistry: no ImGui, no Editor, no window. audio_panel.cpp only draws it, and tests
+// Everything here is plain logic over a CommandRegistry: no ImGui, no Editor, no window. log_views.cpp only draws the plays, and tests
 // call it directly against a headless Engine. The editor never reimplements what the command does; it runs it and keeps the
 // plays it returns.
 #pragma once

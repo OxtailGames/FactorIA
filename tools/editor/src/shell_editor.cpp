@@ -10,6 +10,8 @@
 #include <utility>
 
 #include "editor_internal.h"
+#include "log_panel.h"
+#include "log_views.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/platform/accessibility.h"
@@ -25,14 +27,14 @@ using toolui::operator""_k;
 using toolui::literal_text;
 
 std::array<bool*, kShellPanels> Editor::panel_flags() {
-    return {
-        &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
-        &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
-        &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
-        &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_,
-        &showScenePaint_,  &showSoftTool_,  &showDevices_,       &showVehicle_};
+    return {&showViewport_,   &showHierarchy_,    &showInspector_,   &showConsole_,     &showProject_,
+            &showAi_,         &showFeedback_,     &showProfiler_,    &showAnimation_,   &showBoneTools_,
+            &showImage_,      &showVector_,       &showSound_,       &showMusic_,       &showModeler_,
+            &showParticle_,   &showLevelGen_,     &showPostFx_,      &showGraph_,       &showSceneSettings_,
+            &showLightmap_,   &showTerrainTool_,  &showCells_,       &showFoliageTool_, &showGraphics_,
+            &showTimeline_,   &showModelCompare_, &showTilemapTool_, &showDialogue_,    &showTable_,
+            &showDressup_,    &showSplineTool_,   &showWorldMap_,    &showVoxel_,       &showLevel_,
+            &showScenePaint_, &showSoftTool_,     &showDevices_,     &showVehicle_};
 }
 
 // What a panel leaves behind when it is closed: a preview, a stroke, a sound. Also run on every frame it stays closed,
@@ -99,10 +101,12 @@ void Editor::build_shell() {
     read_person_interface(wrong);
     for (const std::string& line : wrong) FA_WARN("editor", "{}", line);
     apply_interface();
+    keep_log_history();  // as the person's file says
     shell_->set_view_header([this] { declare_view_header(); });
     shell_->set_panel_body("hierarchy", [this] { declare_hierarchy_panel(); });
     shell_->set_panel_body("project", [this] { declare_files_panel(); });
     shell_->set_panel_body("inspector", [this] { declare_inspector_panel(); });
+    shell_->set_panel_body("console", [this] { declare_log_panel(); });
     quick_.emplace();
     if (s.contains("drawOnDemand") && s["drawOnDemand"].is_boolean()) drawOnDemand_ = s["drawOnDemand"].get<bool>();
     if (s.contains("playFullWindow") && s["playFullWindow"].is_boolean())
@@ -243,12 +247,6 @@ std::size_t Editor::ai_note_signature() {
     return at;
 }
 
-void Editor::validate_now() {
-    validation_ = validate_project(projectDir_);
-    showValidation_ = true;
-    FA_INFO("editor", "validate: {} error(s), {} warning(s)", validation_.errors.size(), validation_.warnings.size());
-}
-
 void Editor::take_screenshot() {
     if (!engine_) return;
     const std::string path = ".factoria/screenshots/editor_" + std::to_string(engine_->frame_index()) + ".png";
@@ -342,7 +340,10 @@ void Editor::declare_status_bar() {
         errors.tooltip = "editor.scriptTip"_k;
         errors.layout.height = 20.0f;
         if (toolui::button(ui, "errors", errors).clicked) {
-            consoleLevel_ = 4;
+            LogQuery query = log_panel().query();
+            query.level = LogLevel::Error;
+            log_panel().set_query(query);
+            console_views().view = ConsoleView::Log;
             showConsole_ = true;
             focus_window("Console");
             wake_in(0.0, "panels");  // a closed Console is opened by the next frame

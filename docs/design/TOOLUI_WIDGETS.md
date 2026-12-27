@@ -160,6 +160,9 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
   With `errorFloats` it floats under the box and takes no room (a field in a row).
 - `selectBytes` above 0 makes the keyboard, when it comes, select only that many first bytes (a file's name without its
   extension).
+- `reset` given another number makes the field take `value` again, the caret at its end, even while it is being typed
+  in (a command line that brings back what was typed). With `takesTab` the field keeps Tab for the host, which reads
+  it from `Ui::response` (a completion); Shift+Tab still moves back.
 - `search` adds a magnifier and, when there is text, a button that clears it.
 - `password` shows dots, is neither copied nor cut, and the registry never gives its value (`secret` says so).
 - `maxLength` in code points; 0 is 4,096. What does not fit is cut between whole characters, never inside an emoji.
@@ -286,6 +289,9 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
   view.
 - **A name that is not one**: `renameCheck` in the view's props says why (an empty text: it is one). The reason floats
   under the field while it is typed, Enter keeps the field open, and leaving it gives the rename up.
+- **A list that follows its end** (`followEnd`, a log): it starts at its last row and stays there while rows are
+  added. Scrolled back, the rows seen stay where they are (`ListResult::atEnd` is false); down to the end again, it
+  follows again.
 - **Inside a row** `content` declares what it holds instead of its icon and text, and `tail` small buttons at its right
   end.
 - **A callback may change the model** while the rows are declared (`content`, `tail`, a table's `cell`, a thumbnail): a
