@@ -172,6 +172,11 @@ public:
     bool push_command(std::vector<UndoCommand> forward, std::vector<UndoCommand> inverse, bool coalesce,
                       CoalesceMode mode = CoalesceMode::Replace);
 
+    // True when the newest entry is one command with this (non-empty) target, undone by one command: a later write of the
+    // same drag only has to change that command (replace_newest), and Undo keeps what it had.
+    bool newest_is_only(const std::string& target) const;
+    void replace_newest(UndoCommand forward);
+
     bool empty() const { return v_.empty(); }
     size_t size() const { return v_.size(); }
     size_t bytes() const { return bytes_; }

@@ -165,6 +165,25 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
     const bool joinsSnapshot = lastEditKind_ == UndoEntry::Kind::Snapshot && !undo_.empty() &&
                                undo_.back().kind == UndoEntry::Kind::Snapshot &&
                                edit_coalesces(key, lastEditKey_, time_, lastEditTime_);
+    // A drag over many entities writes them in one call a frame. After the first write only that call changes: what Undo
+    // gives back is in the entry already, and reading it again would cost as much as the write.
+    if (edits && !forceSnapshot && name == "scene.set_components" && !command_runs_on_device(name, args) &&
+        lastEditKind_ == UndoEntry::Kind::Command && edit_coalesces(key, lastEditKey_, time_, lastEditTime_)) {
+        if (std::optional<UndoCommand> forward = set_components_forward(world(), args);
+            forward && undo_.newest_is_only(forward->target)) {
+            r = engine_->commands().call(name, args);
+            after_command(name, args, r);
+            if (r.ok) {
+                lastEditTime_ = time_;
+                note_scene_edit();
+                note_cells_edit();
+                undo_.replace_newest(std::move(*forward));
+            } else if (error) {
+                *error = command_error_text(r.error);
+            }
+            return r;
+        }
+    }
     if (edits && !forceSnapshot && !joinsSnapshot) {
         if (std::optional<UndoPlan> plan = plan_undo(world(), name, args)) {
             r = engine_->commands().call(name, args);

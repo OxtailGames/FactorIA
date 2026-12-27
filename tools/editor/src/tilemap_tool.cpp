@@ -346,7 +346,7 @@ bool tilemap_command_runs_rules(const std::string& command, const Json& args) {
     if (command.rfind("tilemap.", 0) == 0) return true;
     // A Tilemap component set whole or in part (its rules, logic or tiles from the Inspector, the Console or the AI), and the
     // commands that put maps in the scene: the rules must see them in the same frame too.
-    if (command == "scene.set_component" || command == "scene.set_element")
+    if (command == "scene.set_component" || command == "scene.set_components" || command == "scene.set_element")
         return args.is_object() && args.contains("component") && args["component"].is_string() &&
                args["component"].get<std::string>() == "Tilemap";
     if (command == "scene.import_map") return true;

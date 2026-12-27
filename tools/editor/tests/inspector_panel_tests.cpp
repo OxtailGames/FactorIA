@@ -66,3 +66,58 @@ TEST_CASE("inspector panel: a change of project forgets what the Inspector kept 
     ed.forget_project();
     CHECK_FALSE(ed.inspector_);
 }
+
+TEST_CASE("inspector panel: a drag over a selection is one call a frame and one undo step") {
+    namespace stdfs = std::filesystem;
+    const stdfs::path dir = stdfs::temp_directory_path() / "fa_inspector_batch";
+    stdfs::remove_all(dir);
+    stdfs::create_directories(dir / "scenes");
+    std::ofstream(dir / "factoria.json", std::ios::binary)
+        << R"({"format":"factoria.project/1","name":"Batch","id":"com.example.batch","mainScene":"scenes/main.scene.json"})";
+    std::ofstream(dir / "scenes/main.scene.json", std::ios::binary)
+        << R"({"format":"factoria.scene/1","entities":[{"id":"a","components":{"Transform":{"position":[1,0,0]}}},
+              {"id":"b","components":{"Transform":{"position":[2,0,0]}}}]})";
+    {
+        Editor ed{EditorOptions{}};
+        ed.engine_ = std::make_unique<Engine>();
+        EngineConfig c;
+        c.projectDir = dir.generic_string();
+        c.headless = true;
+        c.graphics = false;
+        c.hotReload = false;
+        c.editorMode = true;
+        std::string err;
+        REQUIRE_MESSAGE(ed.engine_->init(c, nullptr, &err), err);
+        const auto x = [&](const char* id) {
+            return ed.world().get<Transform>(ed.world().find(id))->position.x;
+        };
+        const auto write = [&](double first, double second) {
+            const Json args = Json::object(
+                {{"component", "Transform"},
+                 {"entities",
+                  Json::array({Json::object({{"id", "a"}, {"fields", {{"position", Json::array({first, 0, 0})}}}}),
+                               Json::object(
+                                   {{"id", "b"}, {"fields", {{"position", Json::array({second, 0, 0})}}}})})}});
+            std::string error;
+            REQUIRE_MESSAGE(ed.edit_command("insp:a:Transform.position", "scene.set_components", args, &error).ok,
+                            error);
+        };
+        write(10, 20);
+        write(11, 21);
+        write(12, 22);
+        CHECK(x("a") == 12.0f);
+        CHECK(ed.undo_depth() == 1);
+        REQUIRE_FALSE(ed.undo_.empty());
+        CHECK(ed.undo_.back().forward.size() == 1);
+        CHECK(ed.undo_.back().inverse.size() == 1);
+        ed.undo();
+        CHECK(x("a") == 1.0f);
+        CHECK(x("b") == 2.0f);
+        ed.redo();
+        CHECK(x("a") == 12.0f);
+        CHECK(x("b") == 22.0f);
+        ed.engine_->shutdown();
+    }
+    std::error_code ignored;
+    stdfs::remove_all(dir, ignored);
+}

@@ -171,6 +171,23 @@ void UndoStack::push_back(UndoEntry e) {
     trim();
 }
 
+bool UndoStack::newest_is_only(const std::string& target) const {
+    if (target.empty() || v_.empty() || v_.back().kind != UndoEntry::Kind::Command) return false;
+    const UndoEntry& last = v_.back();
+    return last.forward.size() == 1 && last.inverse.size() == 1 && last.forward.front().target == target;
+}
+
+void UndoStack::replace_newest(UndoCommand forward) {
+    UndoEntry& last = v_.back();
+    UndoCommands::List& list = last.forward.merging();
+    const std::size_t removed = command_bytes(list.front()), added = command_bytes(forward);
+    last.forward.move_to_back(list.begin(), std::move(forward));
+    bytes_ -= last.bytes;
+    last.bytes = add_sat(last.bytes - std::min(removed, last.bytes), added);
+    bytes_ = add_sat(bytes_, last.bytes);
+    trim();
+}
+
 bool UndoStack::push_command(std::vector<UndoCommand> forward, std::vector<UndoCommand> inverse, bool coalesce,
                              CoalesceMode mode) {
     if (coalesce && !v_.empty() && v_.back().kind == UndoEntry::Kind::Command) {

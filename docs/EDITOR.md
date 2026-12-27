@@ -338,6 +338,10 @@ holds, or of the kind of the last one; a map, and an empty list of free values, 
 object). The menu of a free-form list or map (`Script.props`...) has **Edit as JSON**: a text box that is applied when you
 leave it and refuses invalid JSON, showing the parse error (a list of more than 512 elements is edited by its rows only).
 
+A row far from the part of the panel in sight is drawn as its name alone, so the panel costs what it shows however
+many components an entity has. The row is whole again when it comes near the view or takes the keyboard, and `editor.ui.*`
+lists it, reads its value, sets it and presses it as any other.
+
 Hover a name for the field's doc string and range. Tab
 and Shift+Tab move through the fields, Enter keeps what was typed and Esc gives back the old value. A drag, a colour picking
 or a text typed until Enter is ONE Undo step, and a value that did not change makes none. Read-only fields (the entity id)
@@ -442,8 +446,10 @@ primary (the removed row stays the anchor of the next Shift click). Copy and pas
   `materialParams` that differ between the entities cannot be edited in this mode. A component only some of the entities have
   is listed as not shared and is not editable. **Add Component** lists the components at least one entity lacks, with
   "(k of N)", and adds the component to every selected entity that lacks it (one Undo step); the x of a header removes the
-  component from all of them. When one entity refuses an edit, the ones before it keep the change (it is still one Undo
-  step) and the message says "Changed k of N entities" (Add Component and the x of a header say it too). In a number that
+  component from all of them. A field is written to all of them by one `scene.set_components` call: when one entity
+  refuses the value none changes, and the message says so. Where the entities are written one at a time (an array element,
+  Add Component, the x of a header, or a field while the Animation panel records), the ones before a refusal keep the
+  change (still one Undo step) and the message says "Changed k of N entities". In a number that
   differs ("—") typing the primary's own value writes it to all the entities once you press Enter, or leave the box (Tab, a
   click outside) after changing its text; Esc leaves every value as it was.
 - **AI Assistant:** "this" and "it" mean the primary; the context names it and lists the ids of the others (the first 20,

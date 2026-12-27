@@ -57,8 +57,8 @@ std::span<const std::string_view> device_commands() {
         "game.state",          "game.state_hash",   "game.step",          "net.info",
         "net.stats",           "play.auto",         "render.frame_graph", "render.output",
         "render.supports",     "scene.destroy",     "scene.get_entity",   "scene.list_entities",
-        "scene.set_component", "scene.set_element", "scene.spawn",        "script.errors",
-        "script.eval",         "ui.state",          "world.stream_status"};
+        "scene.set_component", "scene.set_components", "scene.set_element", "scene.spawn",
+        "script.errors",       "script.eval",          "ui.state",          "world.stream_status"};
     return kCommands;
 }
 

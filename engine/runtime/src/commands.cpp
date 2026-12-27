@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <memory>
+#include <unordered_set>
 
 #include "engine_impl.h"
 #include "fa/core/fs.h"
@@ -221,6 +223,75 @@ Json set_component(World& world, const Json& a) {
                          {"component", t.name},
                          {"value", component_to_json(world, e, t, true, true)},
                          {"revision", world.entity_revision(e)}});
+}
+
+// scene.set_components on `world`: `a` is {component, entities: [{id, fields?, expectedRevision?}], merge?}. One component
+// of several entities, all of them or none.
+Json set_components(World& world, const Json& a) {
+    const TypeInfo& t = need_component_type(a["component"].get<std::string>());
+    if (t.name == "SceneSettings")
+        throw CommandError("invalid_argument", "/component: SceneSettings belongs to the scene, not to entities.",
+                           "Use scene.set_component with no `id`.");
+    const bool merge = a.value("merge", false), info = t.name == "EntityInfo";
+    const Json& list = a["entities"];
+    // What can be told before writing is told first: every entity is there, listed once, and as it was read.
+    std::vector<Entity> targets;
+    targets.reserve(list.size());
+    std::unordered_set<std::uint64_t> seen;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        try {
+            const Entity e = need_entity(world, list[i], "id");
+            if (!seen.insert(e.bits()).second)
+                throw CommandError("invalid_argument", "the entity '" + world.id_of(e) + "' is listed twice.",
+                                   "List each entity once, with all its fields.");
+            if (info && list[i].contains("fields") && list[i]["fields"].contains("id"))
+                throw CommandError("invalid_argument", "fields/id: ids are renamed one at a time.",
+                                   "Use scene.set_component for the entity whose id changes.");
+            check_expected_revision(world, e, list[i], &t);
+            targets.push_back(e);
+        } catch (const CommandError& error) {
+            throw CommandError(error.code, "/entities/" + std::to_string(i) + ": " + error.what(), error.hint,
+                               error.data);
+        }
+    }
+    // What each entity had, to put back when a later one refuses: the component (null: it had none), of EntityInfo the
+    // named values.
+    std::vector<std::unique_ptr<DefaultObject>> had;
+    std::vector<Json> named;
+    had.reserve(targets.size());
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        const Entity e = targets[i];
+        Json fields = list[i].contains("fields") ? list[i]["fields"] : Json::object();
+        const void* current = std::as_const(world).get(e, t);
+        if (merge) fields = merge_fields(current, t, fields);
+        had.emplace_back();
+        if (info) {
+            const Json all = component_to_json(world, e, t, true, false);
+            Json old = Json::object();
+            for (auto it = fields.begin(); it != fields.end(); ++it)
+                if (all.contains(it.key())) old[it.key()] = all[it.key()];
+            named.push_back(std::move(old));
+        } else if (current) {
+            had.back() = std::make_unique<DefaultObject>(t);
+            t.copy_assign(had.back()->get(), current);
+        }
+        if (auto r = patch_component(world, e, t, fields); !r.ok()) {
+            for (std::size_t j = i; j-- > 0;) {
+                if (info)
+                    (void)patch_component(world, targets[j], t, named[j]);
+                else if (had[j])
+                    t.copy_assign(world.get(targets[j], t), had[j]->get());
+                else
+                    world.remove(targets[j], t);
+            }
+            throw CommandError("invalid_argument", "/entities/" + std::to_string(i) + "/fields: " + r.error().message,
+                               r.error().hint.empty() ? "Use api.components to see the fields of " + t.name + "."
+                                                      : r.error().hint);
+        }
+    }
+    Json revisions = Json::array();
+    for (const Entity e : targets) revisions.push_back(world.entity_revision(e));
+    return Json::object({{"component", t.name}, {"count", targets.size()}, {"revisions", std::move(revisions)}});
 }
 
 // scene.set_element on `world`: `a` is {id, component, field, index, value}. One element of an array field is written where
@@ -685,6 +756,29 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          false, "scene"},
         [&I](const Json& a) {
             return scene_run_with_diff(I.world, a, false, [&]() -> Json { return set_component(I.world, a); });
+        });
+
+    I.commands.add(
+        {"scene.set_components", "Set fields of one component on several entities at once, all of them or none.",
+         "What scene.set_component does to one entity, done to each of `entities` in one call: each has its own "
+         "`fields` (a partial object, as there) and, when you read it before, its `expectedRevision`. The component is "
+         "added where it is missing. Everything is checked as scene.set_component checks it; one entity that is not "
+         "there, is listed twice, changed since you read it or refuses a value fails the call with its place in the "
+         "list (/entities/3) and nothing is written. In the editor the call is one undo step. Not for SceneSettings. "
+         "Example: scene.set_components {\"component\":\"Transform\",\"entities\":[{\"id\":\"a\",\"fields\":"
+         "{\"position\":[1,0,0]}},{\"id\":\"b\",\"fields\":{\"position\":[2,0,0]}}]}. The result has `count` and "
+         "the new `revisions`, in the order of the list.",
+         parse_schema(R"({"type":"object","required":["component","entities"],"properties":{
+               "diff":{"type":"boolean","description":"true = the result also carries `diff`: what this call changed, in the shape of scene.diff. Default: no diff."},
+               "component":{"type":"string","description":"Component name, e.g. Transform, Sprite."},
+               "entities":{"type":"array","description":"The entities to write, each once.","items":{"type":"object","required":["id"],"properties":{
+                   "id":{"type":"string","description":"Entity id (or name)."},
+                   "fields":{"type":"object","description":"Field name -> value, for this entity."},
+                   "expectedRevision":{"type":"integer","minimum":0,"description":"This entity's `revision` from scene.get_entity; different now: nothing is written (stale_revision)."}}}},
+               "merge":{"type":"boolean","default":false,"description":"true = read every `fields` as an RFC 7386 JSON merge-patch, as scene.set_component does."}}})"),
+         false, "scene"},
+        [&I](const Json& a) {
+            return scene_run_with_diff(I.world, a, false, [&]() -> Json { return set_components(I.world, a); });
         });
 
     I.commands.add(
@@ -2736,6 +2830,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"scene.destroy", capability_sets::changes_state()},
             {"scene.set_parent", capability_sets::changes_state()},
             {"scene.set_component", capability_sets::changes_state()},
+            {"scene.set_components", capability_sets::changes_state()},
             {"scene.set_element", capability_sets::changes_state()},
             {"scene.remove_component", capability_sets::changes_state()},
             {"scene.load", capability_sets::changes_state()},

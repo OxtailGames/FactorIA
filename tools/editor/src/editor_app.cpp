@@ -2057,10 +2057,21 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
         if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) engine_->update_tile_rules();
     }
     if (play_ == PlayState::Edit && command_edits_scene(name, args)) {
-        if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly)
+        if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) {
+            // Of a call that names its entities in a list, each one (many: every cell is checked, as for a big selection).
+            if (name == "scene.set_components" && args.is_object() && args.contains("entities") &&
+                args["entities"].is_array() && cells_.loaded_count() != 0) {
+                if (args["entities"].size() > 64)
+                    cells_.note_edit(world());
+                else
+                    for (const Json& item : args["entities"])
+                        if (item.is_object() && item.contains("id") && item["id"].is_string())
+                            note_cells_edit(item["id"].get<std::string>());
+            }
             note_cells_edit(args.is_object() && args.contains("id") && args["id"].is_string()
                                 ? args["id"].get<std::string>()
                                 : std::string());
+        }
     }
     // The Review window reads the sheets again (a sheet made, picked or cleaned up by the AI, the Console or the window itself).
     if (name.rfind("review.", 0) == 0 || name == "assets.pick") {

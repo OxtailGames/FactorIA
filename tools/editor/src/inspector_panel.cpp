@@ -352,10 +352,12 @@ struct InspectorPanel final : InspectorViewHost {
     void wrote(const std::string& path, std::size_t done, const std::string& err) {
         if (done == model.ids().size())
             ed.inspErrors_.erase(path);
+        else if (model.ids().size() == 1)
+            ed.inspErrors_[path] = err;
+        else if (done == 0)
+            ed.inspErrors_[path] = err + " Nothing was changed.";
         else  // the entities before the refused one were written (one undo step covers them)
-            ed.inspErrors_[path] = model.ids().size() > 1
-                                       ? std::format("{} Changed {} of {} entities.", err, done, model.ids().size())
-                                       : err;
+            ed.inspErrors_[path] = std::format("{} Changed {} of {} entities.", err, done, model.ids().size());
         gesture.wrote = true;
         gesture.edits = ed.sceneEdits_;
         ed.lastEditTime_ = ed.time_;
@@ -391,6 +393,10 @@ struct InspectorPanel final : InspectorViewHost {
         for (std::uint32_t i = 0; i < 16 && parts != 0; ++i) forced.push_back((parts & (1u << i)) != 0);
         std::string err;
         std::size_t done = 0;
+        // Several entities are written by one call, checked once and undone as one step. While the Animation panel
+        // records, each call becomes a key, one entity at a time.
+        const bool batch = several && !ed.anim_recording();
+        Json list = Json::array();
         for (const std::string& id : model.ids()) {
             Json next = value;
             if (!params && several) {
@@ -400,10 +406,24 @@ struct InspectorPanel final : InspectorViewHost {
                 for (std::size_t i = 0; i < next.size() && i < now.size(); ++i)
                     if (i >= forced.size() || !forced[i]) next[i] = now[i];
             }
+            if (batch) {
+                if (params) {  // the whole value each entity ends with, so later writes of the drag replace it
+                    Json whole = values_of(id, component, field);
+                    if (!whole.is_object()) whole = Json::object();
+                    whole.merge_patch(value);
+                    next = std::move(whole);
+                }
+                list.push_back(Json::object({{"id", id}, {"fields", Json::object({{field, std::move(next)}})}}));
+                continue;
+            }
             if (!ed.edit_command(key, "scene.set_component", field_edit_args(id, component, field, next, params), &err)
                      .ok)
                 break;
             ++done;
+        }
+        if (batch) {
+            const Json args = Json::object({{"component", component}, {"entities", std::move(list)}});
+            if (ed.edit_command(key, "scene.set_components", args, &err).ok) done = model.ids().size();
         }
         // Every entity now has what was written: of a vector, the numbers the user changed.
         std::uint32_t equal = 0;
