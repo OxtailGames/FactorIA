@@ -1791,8 +1791,10 @@ struct RealtimeGI {
 // M126.2: probe volumes that place themselves (docs/rendering/RENDERING_PROBE_VOLUMES.md). One component gives a level its bounce
 // light: probes in bricks of 4x4x4, dense near the static geometry that receives light and sparse in the air, placed and baked by
 // lightmap.bake. The lattice is aligned with the world: the entity's rotation and scale do not turn it.
+// The component is "ProbeVolume"; the struct has a longer name because the renderer has a ProbeVolume of its own (the box of a
+// reflection probe, probe_select.h).
 enum class ProbeVolumeMode : std::int32_t { Baked };
-struct ProbeVolume {
+struct ProbeVolumeComponent {
     ProbeVolumeMode mode = ProbeVolumeMode::Baked;
     bool fitScene = true;           // the box is that of the static geometry that receives light, grown by one coarse cell
     Vec3 size{20.0f, 6.0f, 20.0f};  // metres, the box when fitScene is false

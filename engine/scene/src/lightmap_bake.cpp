@@ -1324,12 +1324,12 @@ Result<std::vector<ShL2>> sample_irradiance_sh(const BakeScene& scene, const std
 
 ShL2 probe_sky_sh(const BakeSky& sky) {
     // A picture is averaged down first: a few thousand directions would alias a small bright sun.
-    BakeSky small = sky;
+    BakeSky averaged = sky;
     const int w = sky.image.width, h = sky.image.height;
     if (w > 128 && h > 64 && sky.image.rgb.size() == std::size_t(w) * std::size_t(h) * 3) {
-        small.image.width = 128;
-        small.image.height = 64;
-        small.image.rgb.assign(128 * 64 * 3, 0.0f);
+        averaged.image.width = 128;
+        averaged.image.height = 64;
+        averaged.image.rgb.assign(128 * 64 * 3, 0.0f);
         for (int y = 0; y < 64; ++y) {
             const int y0 = y * h / 64, y1 = (y + 1) * h / 64;
             for (int x = 0; x < 128; ++x) {
@@ -1341,14 +1341,14 @@ ShL2 probe_sky_sh(const BakeSky& sky) {
                             sum[c] += double(sky.image.rgb[(std::size_t(j) * std::size_t(w) + std::size_t(i)) * 3 +
                                                            std::size_t(c)]);
                 const double n = double(y1 - y0) * double(x1 - x0);
-                for (int c = 0; c < 3; ++c) small.image.rgb[std::size_t(y * 128 + x) * 3 + std::size_t(c)] =
+                for (int c = 0; c < 3; ++c) averaged.image.rgb[std::size_t(y * 128 + x) * 3 + std::size_t(c)] =
                     float(sum[c] / n);
             }
         }
     }
     const Prepared none;
     const BakeSettings settings;
-    const Tracer tracer(none, small, settings);
+    const Tracer tracer(none, averaged, settings);
     constexpr int kSize = 32;
     static const float kFwd[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
     static const float kRight[6][3] = {{0, 0, -1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}, {1, 0, 0}, {-1, 0, 0}};

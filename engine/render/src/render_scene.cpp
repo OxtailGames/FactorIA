@@ -14,6 +14,7 @@
 #include "fa/core/log.h"
 #include "fa/scene/retro3d.h"
 #include "fa/scene/shells.h"
+#include "fa/scene/probe_volume_world.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/world_canvas.h"
 #include "fa/scene/xr_interaction.h"
@@ -528,9 +529,11 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     std::vector<MaterialHashCache::Entry*>& entries = entries_;
     entries.assign(meshes_.size(), nullptr);
     const LightmapSetAsset* lightmaps = assets.lightmaps(world.settings().lightmaps);
-    const ProbeSet* probes =
-        lightmaps && lightmaps->probes.baked() && lightmaps->probes.size() > 0 ? &lightmaps->probes : nullptr;
+    const ProbeSet* probes = lightmaps && lightmaps->probes.any() ? &lightmaps->probes : nullptr;
     hasProbes_ = probes != nullptr;
+    // The ProbeVolumes follow the present hour and sky: read once here, for every mesh.
+    const std::vector<ProbeVolumeRead> volumeReads =
+        probes ? probe_volume_reads(world, probes->volumes) : std::vector<ProbeVolumeRead>{};
     if (probes)
         probeLights_.assign(meshes_.size(), ProbeLight{});
     else
@@ -681,7 +684,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                     if (hit != probeCache.end()) {
                         probeLights_[i] = probeLights_[hit->second];
                     } else {
-                        probeLights_[i] = probe_light_at(*probes, at);
+                        probeLights_[i] = probe_light_at(*probes, at, &volumeReads);
                         if (cacheable && probeCache.size() < kProbeCacheMax) probeCache.emplace(key, i);
                     }
                 } else {

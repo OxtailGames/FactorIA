@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "fa/core/jobs.h"
+#include "fa/scene/components.h"
+#include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_bake.h"
 #include "fa/scene/probe_volume.h"
 
@@ -38,7 +40,7 @@ void add_box_faces(std::vector<Vec3>& out, Vec3 lo, Vec3 hi) {
     add_quad(out, {hi.x, lo.y, lo.z}, {0, d.y, 0}, {0, 0, d.z});
 }
 
-ProbeLayout placed(const ProbePlacement& in) {
+ProbeBrickLayout placed(const ProbePlacement& in) {
     auto r = place_probe_bricks(in);
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().message));
     return std::move(r.value());
@@ -51,7 +53,7 @@ std::string joined(const std::vector<std::string>& lines) {
 }
 
 // Every invariant of a layout: probes unique and shared, bricks in order, no overlap, neighbours at most one level apart.
-void check_layout(const ProbeLayout& l) {
+void check_layout(const ProbeBrickLayout& l) {
     REQUIRE(l.levels.size() == l.probes.size());
     std::set<ProbeCell> seen(l.probes.begin(), l.probes.end());
     CHECK(seen.size() == l.probes.size());
@@ -115,7 +117,7 @@ BakeSettings quick() {
     return st;
 }
 
-ProbeVolumeData baked(const BakeScene& scene, const ProbeLayout& layout, const BakeSettings& st,
+ProbeVolumeData baked(const BakeScene& scene, const ProbeBrickLayout& layout, const BakeSettings& st,
                       const ProbeVolumeBakeSettings& settings = {}, const std::vector<ProbeHourScene>& hours = {}) {
     ProbeVolumeData out;
     auto r = bake_probe_volume(scene, hours, layout, st, settings, {}, out);
@@ -125,7 +127,7 @@ ProbeVolumeData baked(const BakeScene& scene, const ProbeLayout& layout, const B
 }
 
 // The layout of the receivers of a bake scene.
-ProbeLayout layout_of(const BakeScene& scene, float minSpacing, float maxSpacing, float density = 1.0f) {
+ProbeBrickLayout layout_of(const BakeScene& scene, float minSpacing, float maxSpacing, float density = 1.0f) {
     ProbePlacement in;
     in.minSpacing = minSpacing;
     in.maxSpacing = maxSpacing;
@@ -142,16 +144,16 @@ bool inside_box(Vec3 p, Vec3 lo, Vec3 hi) {
 }  // namespace
 
 TEST_CASE("probe volume: spacings are a power of two apart and the error names both neighbours") {
-    CHECK(probe_levels(1, 8).value() == 3);
-    CHECK(probe_levels(0.5f, 0.5f).value() == 0);
-    CHECK(probe_levels(1, 64).value() == 6);
-    auto bad = probe_levels(1, 6);
+    CHECK(probe_volume_levels(1, 8).value() == 3);
+    CHECK(probe_volume_levels(0.5f, 0.5f).value() == 0);
+    CHECK(probe_volume_levels(1, 64).value() == 6);
+    auto bad = probe_volume_levels(1, 6);
     REQUIRE(!bad.ok());
     CHECK(bad.error().hint == "use 4 or 8");
-    CHECK(!probe_levels(2, 1).ok());
-    CHECK(!probe_levels(1, 128).ok());
-    CHECK(!probe_levels(0, 8).ok());
-    CHECK(!probe_levels(std::numeric_limits<float>::quiet_NaN(), 8).ok());
+    CHECK(!probe_volume_levels(2, 1).ok());
+    CHECK(!probe_volume_levels(1, 128).ok());
+    CHECK(!probe_volume_levels(0, 8).ok());
+    CHECK(!probe_volume_levels(std::numeric_limits<float>::quiet_NaN(), 8).ok());
 }
 
 TEST_CASE("probe volume: one flat floor gets fine probes on it, coarse ones only above, and no probe on the floor") {
@@ -159,7 +161,7 @@ TEST_CASE("probe volume: one flat floor gets fine probes on it, coarse ones only
     in.minSpacing = 0.5f;
     in.maxSpacing = 4;
     add_quad(in.triangles, {-12, 0, -12}, {24, 0, 0}, {0, 0, 24});
-    const ProbeLayout l = placed(in);
+    const ProbeBrickLayout l = placed(in);
     check_layout(l);
     REQUIRE(!l.probes.empty());
     CHECK(l.finestLevel == 0);
@@ -190,10 +192,10 @@ TEST_CASE("probe volume: refinement is balanced, and density widens what is fine
     in.maxSpacing = 8;
     add_quad(in.triangles, {-8, 0, -8}, {16, 0, 0}, {0, 0, 16});
     add_box_faces(in.triangles, {0, 8, 0}, {1, 9, 1});  // a small thing in the air above
-    const ProbeLayout narrow = placed(in);
+    const ProbeBrickLayout narrow = placed(in);
     check_layout(narrow);
     in.density = 4;
-    const ProbeLayout wide = placed(in);
+    const ProbeBrickLayout wide = placed(in);
     check_layout(wide);
     CHECK(wide.finestLevel == 0);
     CHECK(wide.probes.size() >= narrow.probes.size());
@@ -213,20 +215,20 @@ TEST_CASE("probe volume: a box larger than the geometry is cut to what the geome
     CHECK(placed(in).probes.size() == fit);
     in.boxMin = {500, 500, 500};
     in.boxMax = {600, 600, 600};
-    const ProbeLayout none = placed(in);
+    const ProbeBrickLayout none = placed(in);
     CHECK(none.probes.empty());
     CHECK(!none.warnings.empty());
 }
 
 TEST_CASE("probe volume: empty, hostile and non-finite input is answered, never crashed on") {
     ProbePlacement in;
-    const ProbeLayout empty = placed(in);
+    const ProbeBrickLayout empty = placed(in);
     CHECK(empty.probes.empty());
     CHECK(joined(empty.warnings).find("receiveGI") != std::string::npos);
 
     const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
     in.triangles = {{nan, 0, 0}, {1, 0, 0}, {0, 0, 1}, {0, 0, 0}, {inf, 0, 0}, {0, 0, 1}};
-    const ProbeLayout bad = placed(in);
+    const ProbeBrickLayout bad = placed(in);
     CHECK(bad.probes.empty());
     CHECK(!bad.warnings.empty());
 
@@ -248,7 +250,7 @@ TEST_CASE("probe volume: over the limits the coarse levels win and the result sa
     in.minSpacing = 0.25f;
     in.maxSpacing = 8;
     add_quad(in.triangles, {-40, 0, -40}, {80, 0, 0}, {0, 0, 80});
-    const ProbeLayout l = placed(in);
+    const ProbeBrickLayout l = placed(in);
     check_layout(l);
     CHECK(l.finestLevel > 0);
     CHECK(l.probes.size() <= std::size_t(kMaxVolumeProbes));
@@ -266,18 +268,18 @@ TEST_CASE("probe volume: the same layout with one and four threads, in any order
         add_box_faces(in.triangles, {float(i * 3 - 9), 0, float(i % 3) * 2}, {float(i * 3 - 8), 2, float(i % 3) * 2 + 1});
     jobs::stop();
     REQUIRE(jobs::start(jobs::Settings::threads(1)).ok());
-    const ProbeLayout one = placed(in);
+    const ProbeBrickLayout one = placed(in);
     jobs::stop();
     REQUIRE(jobs::start(jobs::Settings::threads(4)).ok());
-    const ProbeLayout four = placed(in);
+    const ProbeBrickLayout four = placed(in);
     std::vector<Vec3> backwards;
     for (std::size_t i = in.triangles.size(); i >= 3; i -= 3)
         backwards.insert(backwards.end(), in.triangles.begin() + std::ptrdiff_t(i - 3),
                          in.triangles.begin() + std::ptrdiff_t(i));
     in.triangles = std::move(backwards);
-    const ProbeLayout reversed = placed(in);
+    const ProbeBrickLayout reversed = placed(in);
     jobs::stop();
-    for (const ProbeLayout* other : {&four, &reversed}) {
+    for (const ProbeBrickLayout* other : {&four, &reversed}) {
         CHECK(other->probes == one.probes);
         CHECK(other->levels == one.levels);
         REQUIRE(other->bricks.size() == one.bricks.size());
@@ -297,7 +299,7 @@ TEST_CASE("probe volume: probes inside a closed box are moved out or flagged, ne
     std::vector<Vec3> floor;
     add_quad(floor, {-6, 0, -6}, {0, 0, 12}, {12, 0, 0});
     sc.meshes.push_back(mesh_of(floor));
-    const ProbeLayout layout = layout_of(sc, 0.5f, 2);
+    const ProbeBrickLayout layout = layout_of(sc, 0.5f, 2);
     const ProbeVolumeData v = baked(sc, layout, quick());
     CHECK(v.invalid_count() > 0);
     CHECK(v.moved_count() > 0);
@@ -310,7 +312,7 @@ TEST_CASE("probe volume: a brick wholly inside closed geometry is dropped") {
     BakeScene sc;
     sc.sky.zenith = sc.sky.horizon = sc.sky.ground = {1, 1, 1};
     sc.meshes.push_back(box_mesh({-4, -4, -4}, {4, 4, 4}));
-    const ProbeLayout layout = layout_of(sc, 0.5f, 0.5f);
+    const ProbeBrickLayout layout = layout_of(sc, 0.5f, 0.5f);
     const ProbeVolumeData v = baked(sc, layout, quick());
     CHECK(v.bricks.size() < layout.bricks.size());
     CHECK(v.probe_count() < layout.probes.size());
@@ -363,4 +365,124 @@ TEST_CASE("probe volume: a room inside a room keeps each room's probes, and the 
     const float darkLum = sh_irradiance(dark.sh, {1, 0, 0}).x, litLum = sh_irradiance(lit.sh, {1, 0, 0}).x;
     CHECK(litLum > 0.1f);
     CHECK(darkLum < 0.1f * litLum);
+}
+
+TEST_CASE("probe volume file: a round trip by world cell, one chunk alone, and the same bytes twice") {
+    BakeScene scene;
+    scene.meshes.push_back(box_mesh({-6, 0, -3}, {6, 3, 3}, true));
+    scene.sky.zenith = scene.sky.horizon = scene.sky.ground = {0.5f, 0.6f, 0.7f};
+    const ProbeBrickLayout layout = layout_of(scene, 1, 4);
+    ProbeSet set;
+    ProbeVolumeData volume = baked(scene, layout, quick());
+    volume.id = "volume";
+    volume.intensity = 2.0f;
+    volume.hash = 0x0123456789abcdefull;
+    volume.skySource = ProbeSkySource::Gradient;
+    volume.bakedSky = probe_sky_sh(scene.sky);
+    volume.cellSize = 4.0;
+    set.volumes.push_back(volume);
+
+    const std::vector<std::uint8_t> bytes = encode_probe_set(set);
+    CHECK(encode_probe_set(set) == bytes);
+    REQUIRE(bytes.size() > 24);
+    CHECK(bytes[4] == kProbeVolumeFileVersion);
+    auto decoded = decode_probe_set(bytes.data(), bytes.size(), "test.probes");
+    REQUIRE_MESSAGE(decoded.ok(), (decoded.ok() ? std::string() : decoded.error().message));
+    REQUIRE(decoded->volumes.size() == 1);
+    CHECK(decoded->size() == 0);
+    CHECK(decoded->any());
+    const ProbeVolumeData& back = decoded->volumes[0];
+    CHECK(back.consistent());
+    CHECK(back.id == "volume");
+    CHECK(back.intensity == 2.0f);
+    CHECK(back.hash == volume.hash);
+    CHECK(back.skySource == ProbeSkySource::Gradient);
+    CHECK(back.cellSize == 4.0);
+    CHECK(back.cells == volume.cells);
+    CHECK(back.levels == volume.levels);
+    CHECK(back.valid == volume.valid);
+    REQUIRE(back.bricks.size() == volume.bricks.size());
+    for (std::size_t b = 0; b < back.bricks.size(); ++b) {
+        CHECK(back.bricks[b].at == volume.bricks[b].at);
+        CHECK(back.bricks[b].level == volume.bricks[b].level);
+        CHECK(back.bricks[b].probes == volume.bricks[b].probes);
+    }
+    CHECK(back.chunks.size() > 1);  // 12 m of room in 4 m cells
+    // Half floats: 11 bits of precision.
+    float worstSh = 0, worstDepth = 0;
+    for (std::size_t i = 0; i < back.sh.size(); ++i)
+        for (int k = 0; k < 9; ++k)
+            worstSh = std::max(worstSh, std::fabs(back.sh[i].c[k].y - volume.sh[i].c[k].y) -
+                                            std::fabs(volume.sh[i].c[k].y) / 2000.0f);
+    for (std::size_t i = 0; i < back.depth.size(); ++i)
+        worstDepth = std::max(worstDepth, std::fabs(back.depth[i] - volume.depth[i]));
+    CHECK(worstSh < 1e-4f);
+    CHECK(worstDepth < 1.0f / 2000.0f);
+    // What was read writes the same bytes: nothing drifts.
+    CHECK(encode_probe_set(decoded.value()) == bytes);
+
+    // The size the estimate gives: the file holds the chunks (shared probes twice) and a header.
+    std::uint64_t chunkBytes = 0, expected = 0;
+    for (const ProbeChunkInfo& c : back.chunks) {
+        chunkBytes += c.size;
+        expected += probe_volume_file_bytes(c.bricks, c.probes, 1, true);
+    }
+    CHECK(chunkBytes == expected);
+    CHECK(probe_volume_file_bytes(0, 1, 1, true) == 348);
+    CHECK(probe_volume_file_bytes(0, 1, 6, false) == 600);
+
+    // One chunk alone, as a streamed world reads it.
+    const ProbeChunkInfo& chunk = back.chunks.front();
+    auto part = decode_probe_chunk(back, chunk, bytes.data() + chunk.offset, std::size_t(chunk.size), "test.probes");
+    REQUIRE_MESSAGE(part.ok(), (part.ok() ? std::string() : part.error().message));
+    CHECK(part->consistent());
+    CHECK(part->bricks.size() == chunk.bricks);
+    CHECK(part->probe_count() == chunk.probes);
+    std::vector<std::uint8_t> damaged(bytes.begin() + std::ptrdiff_t(chunk.offset),
+                                      bytes.begin() + std::ptrdiff_t(chunk.offset + chunk.size));
+    damaged[damaged.size() / 2] ^= 1;
+    auto refused = decode_probe_chunk(back, chunk, damaged.data(), damaged.size(), "test.probes");
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().message.find("checksum") != std::string::npos);
+}
+
+TEST_CASE("probe volume file: a set without volumes is still version 1, and damaged version 2 files are refused") {
+    ProbeSet groups;
+    LightProbeGroup component;
+    REQUIRE(add_probe_group(groups, "g", component, {}).ok());
+    groups.sh.resize(groups.size());
+    groups.valid.assign(groups.size(), 1);
+    const std::vector<std::uint8_t> old = encode_probe_set(groups);
+    REQUIRE(old.size() > 8);
+    CHECK(old[4] == kProbeFileVersion);
+
+    BakeScene scene;
+    scene.meshes.push_back(box_mesh({0, 0, 0}, {3, 3, 3}, true));
+    ProbeVolumeData volume = baked(scene, layout_of(scene, 2, 2), quick());
+    volume.id = "v";
+    ProbeSet both = groups;
+    both.volumes.push_back(volume);
+    const std::vector<std::uint8_t> bytes = encode_probe_set(both);
+    auto read = decode_probe_set(bytes.data(), bytes.size(), "both.probes");
+    REQUIRE_MESSAGE(read.ok(), (read.ok() ? std::string() : read.error().message));
+    CHECK(read->size() == groups.size());
+    REQUIRE(read->volumes.size() == 1);
+    CHECK(read->volumes[0].probe_count() == volume.probe_count());
+
+    // Cut at any length: refused. Any byte changed: refused, or still a set whose arrays agree.
+    const std::size_t step = bytes.size() / 400 + 1;
+    for (std::size_t cut = 0; cut < bytes.size(); cut += step) {
+        const std::vector<std::uint8_t> less(bytes.begin(), bytes.begin() + std::ptrdiff_t(cut));
+        CHECK_FALSE(decode_probe_set(less.data(), less.size(), "cut.probes").ok());
+    }
+    for (std::size_t at = 0; at < bytes.size(); at += (at < old.size() + 400 ? 1 : step)) {
+        std::vector<std::uint8_t> other = bytes;
+        other[at] = std::uint8_t(other[at] ^ 0xffu);
+        auto r = decode_probe_set(other.data(), other.size(), "changed.probes");
+        if (r.ok())
+            for (const ProbeVolumeData& v : r->volumes) CHECK(v.consistent());
+    }
+    std::vector<std::uint8_t> longer = bytes;
+    longer.push_back(0);
+    CHECK_FALSE(decode_probe_set(longer.data(), longer.size(), "long.probes").ok());
 }

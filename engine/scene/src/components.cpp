@@ -3641,7 +3641,7 @@ static void register_lighting3d(TypeRegistry& r) {
                "Culling mask, the deny list: an entity with one of these tags (or a parent that has) is not in the "
                "captures (use it for the player or for particles). Default [].");
 
-    r.add<ProbeVolume>(
+    r.add<ProbeVolumeComponent>(
          "ProbeVolume",
          "Probe volume: one component that gives a level its bounce light with no size to think about. lightmap.bake "
          "places probes in bricks of 4x4x4, dense (`minSpacing`) near the static geometry that receives light and "
@@ -3653,60 +3653,60 @@ static void register_lighting3d(TypeRegistry& r) {
          "the one with the finer cells there wins, then the lower entity id. A volume has at most 4096 bricks and 65536 "
          "probes. probes.preview says what a volume places without baking. docs/rendering/RENDERING_PROBE_VOLUMES.md.",
          "3D")
-        .enum_field("mode", &ProbeVolume::mode, {"baked"},
+        .enum_field("mode", &ProbeVolumeComponent::mode, {"baked"},
                     "baked (default): the light is traced by lightmap.bake and stored in a file next to the lightmaps.")
-        .field("fitScene", &ProbeVolume::fitScene,
+        .field("fitScene", &ProbeVolumeComponent::fitScene,
                "true (default): the box of the volume is that of the static geometry that receives light, grown by "
                "one coarse cell (maxSpacing); size and offset are ignored. false: the box is `size` around the entity's "
                "world position + `offset`.")
-        .field("size", &ProbeVolume::size,
+        .field("size", &ProbeVolumeComponent::size,
                "[x, y, z] metres: the box of the volume when fitScene is false. Bricks are placed to cover it, so the "
                "probes can reach a little past it. Default [20, 6, 20].")
-        .field("offset", &ProbeVolume::offset,
+        .field("offset", &ProbeVolumeComponent::offset,
                "[x, y, z] metres: where the box's centre is relative to the entity's world position, when fitScene is "
                "false. Default [0, 0, 0].")
-        .field("minSpacing", &ProbeVolume::minSpacing,
+        .field("minSpacing", &ProbeVolumeComponent::minSpacing,
                "Metres between two probes near geometry, 0.25..100. Default 1. Halving it makes about four times the "
                "probes along walls and floors.")
         .range(0.25f, 100)
-        .field("maxSpacing", &ProbeVolume::maxSpacing,
+        .field("maxSpacing", &ProbeVolumeComponent::maxSpacing,
                "Metres between two probes in open air, default 8. It is minSpacing times a power of two (1, 2, 4, 8, 16, "
                "32 or 64); another value is an error that names the two valid ones next to it.")
         .range(0.25f, 6400)
-        .field("density", &ProbeVolume::density,
+        .field("density", &ProbeVolumeComponent::density,
                "What counts as near geometry, 0..8, in cells: a brick is split in eight while a triangle of a static "
                "receiver lies within `density` of its cells. 0 splits only the bricks geometry crosses. Default 1.")
         .range(0, 8)
-        .field("skyOcclusion", &ProbeVolume::skyOcclusion,
+        .field("skyOcclusion", &ProbeVolumeComponent::skyOcclusion,
                "true (default): the probes keep how much sky they see apart from the rest of their light, and the "
                "current sky is applied when an object is lit, so one bake follows a sky that changes. false: the sky "
                "of the moment of the bake is baked into the light.")
-        .field("intensity", &ProbeVolume::intensity,
+        .field("intensity", &ProbeVolumeComponent::intensity,
                "0..16: multiplies the light the volume gives. Changing it does not need a bake. Default 1.")
         .range(0, 16)
-        .field("bounce", &ProbeVolume::bounce,
+        .field("bounce", &ProbeVolumeComponent::bounce,
                "0..1: how much of the light beyond the first bounce is kept (0 = one bounce off the surfaces, 1 = "
                "every bounce the bake traces). Default 1.")
         .range(0, 1)
-        .field("backfaceTolerance", &ProbeVolume::backfaceTolerance,
+        .field("backfaceTolerance", &ProbeVolumeComponent::backfaceTolerance,
                "0.02..0.9: a probe is inside geometry when more than this fraction of its rays hit the back of a "
                "surface first. The bake moves such a probe out, up to 0.45 of its cell; one that cannot leave is not "
                "used. Default 0.25.")
         .range(0.02f, 0.9f)
-        .field("maxDistance", &ProbeVolume::maxDistance,
+        .field("maxDistance", &ProbeVolumeComponent::maxDistance,
                "Metres, 1..1000: the farthest surface a probe sees; farther counts as this distance in the depth a "
                "probe keeps to stop light leaking through walls. Keep it above twice maxSpacing. Default 30.")
         .range(1, 1000)
-        .field("showTags", &ProbeVolume::showTags,
+        .field("showTags", &ProbeVolumeComponent::showTags,
                "Culling mask, the allow list: an array of tag names, default [] = everything. When it is not empty the "
                "volume places its probes by, and its rays see, only the entities that have one of these tags or a "
                "parent that does.")
-        .field("hideTags", &ProbeVolume::hideTags,
+        .field("hideTags", &ProbeVolumeComponent::hideTags,
                "Culling mask, the deny list: an entity with one of these tags (or a parent that has) is not seen by "
                "this volume. Default [].")
-        .field("showGizmo", &ProbeVolume::showGizmo,
+        .field("showGizmo", &ProbeVolumeComponent::showGizmo,
                "The editor draws the bricks of this volume. Not drawn in the game. Default true.")
-        .field("hours", &ProbeVolume::hours,
+        .field("hours", &ProbeVolumeComponent::hours,
                "Hours of the day, numbers from 0 to under 24, at most 12, for example [6, 9, 12, 17, 20, 0]: the bake "
                "stores one set of light for each, with the scene's TimeOfDay put at that hour. Empty (default): one "
                "set, at the scene's present time. A scene with no TimeOfDay component cannot use it.");

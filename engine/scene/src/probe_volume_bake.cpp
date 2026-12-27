@@ -192,7 +192,7 @@ std::uint64_t saturating_mul(std::uint64_t a, std::uint64_t b) {
 
 }  // namespace
 
-std::uint64_t probe_volume_ray_estimate(const ProbeLayout& layout, const BakeSettings& st, std::size_t lights,
+std::uint64_t probe_volume_ray_estimate(const ProbeBrickLayout& layout, const BakeSettings& st, std::size_t lights,
                                         std::size_t sets) {
     const std::uint64_t fixed = 3 * kSettleRays + std::uint64_t(kProbeDepthTexels * kProbeDepthTexels) *
                                                       std::uint64_t(kDepthSubsamples * kDepthSubsamples);
@@ -203,7 +203,7 @@ std::uint64_t probe_volume_ray_estimate(const ProbeLayout& layout, const BakeSet
                           fixed + saturating_mul(std::uint64_t(std::max<std::size_t>(sets, 1)), set));
 }
 
-Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHourScene>& hours, const ProbeLayout& layout,
+Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHourScene>& hours, const ProbeBrickLayout& layout,
                                const BakeSettings& settings, const ProbeVolumeBakeSettings& volume,
                                const BakeProgressFn& progress, ProbeVolumeData& out) {
     if (!std::isfinite(volume.bounce) || volume.bounce < 0.0f || volume.bounce > 1.0f)

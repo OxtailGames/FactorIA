@@ -203,6 +203,99 @@ BakeLight light_from(Reader& r, const Json& o, const std::string& base) {
     return l;
 }
 
+Json sky_json(const BakeSky& s) {
+    return Json::object({{"zenith", vec3_json(s.zenith)},
+                         {"horizon", vec3_json(s.horizon)},
+                         {"ground", vec3_json(s.ground)},
+                         {"intensity", s.intensity}});
+}
+
+Json volume_json(const ProbeVolumeSpec& v) {
+    Json hours = Json::array();
+    for (float h : v.hours) hours.push_back(h);
+    Json receivers = Json::array();
+    for (const std::string& id : v.receivers) receivers.push_back(id);
+    return Json::object({{"id", v.id},
+                         {"minSpacing", v.placement.minSpacing},
+                         {"maxSpacing", v.placement.maxSpacing},
+                         {"density", v.placement.density},
+                         {"fitScene", v.placement.fitReceivers},
+                         {"boxMin", vec3_json(v.placement.boxMin)},
+                         {"boxMax", vec3_json(v.placement.boxMax)},
+                         {"bounce", v.bake.bounce},
+                         {"backfaceTolerance", v.bake.backfaceTolerance},
+                         {"maxDistance", v.bake.maxDistance},
+                         {"skyOcclusion", v.bake.skySeparate},
+                         {"intensity", v.intensity},
+                         {"hours", hours},
+                         {"receivers", receivers},
+                         {"hash", v.hash}});
+}
+
+void volumes_from(Reader& r, const Json& j, Plan& plan) {
+    if (const Json* vs = r.array(j, "", "volumes"); vs) {
+        if (vs->size() > kMaxProbeVolumes) r.fail("/volumes", "lists more than 64 volumes.");
+        for (std::size_t k = 0; k < vs->size() && r.ok(); ++k) {
+            const Json& o = (*vs)[k];
+            const std::string base = "/volumes/" + std::to_string(k);
+            ProbeVolumeSpec v;
+            v.id = r.s(o, base, "id");
+            v.placement.minSpacing = r.f(o, base, "minSpacing");
+            v.placement.maxSpacing = r.f(o, base, "maxSpacing");
+            v.placement.density = r.f(o, base, "density");
+            v.placement.fitReceivers = r.b(o, base, "fitScene");
+            v.placement.boxMin = r.v3(o, base, "boxMin");
+            v.placement.boxMax = r.v3(o, base, "boxMax");
+            v.bake.bounce = r.f(o, base, "bounce");
+            v.bake.backfaceTolerance = r.f(o, base, "backfaceTolerance");
+            v.bake.maxDistance = r.f(o, base, "maxDistance");
+            v.bake.skySeparate = r.b(o, base, "skyOcclusion");
+            v.intensity = r.f(o, base, "intensity");
+            v.hash = r.u64(o, base, "hash");
+            if (const Json* hs = r.array(o, base, "hours"); hs) {
+                if (hs->size() > kMaxProbeHours) r.fail(base + "/hours", "lists more than 12 hours.");
+                for (std::size_t h = 0; h < hs->size() && r.ok(); ++h) {
+                    const double hour = (*hs)[h].is_number() ? (*hs)[h].get<double>() : -1.0;
+                    if (!(hour >= 0.0 && hour < 24.0))
+                        r.fail(base + "/hours/" + std::to_string(h), "must be an hour from 0 to under 24.");
+                    else
+                        v.hours.push_back(float(hour));
+                }
+            }
+            if (const Json* ids = r.array(o, base, "receivers"); ids)
+                for (std::size_t i = 0; i < ids->size() && r.ok(); ++i) {
+                    if (!(*ids)[i].is_string())
+                        r.fail(base + "/receivers/" + std::to_string(i), "must be a string.");
+                    else
+                        v.receivers.push_back((*ids)[i].get<std::string>());
+                }
+            plan.volumes.push_back(std::move(v));
+        }
+    }
+    if (const Json* hs = r.array(j, "", "hourScenes"); hs) {
+        if (hs->size() > kMaxProbeHours * kMaxProbeVolumes) r.fail("/hourScenes", "lists too many hours.");
+        for (std::size_t k = 0; k < hs->size() && r.ok(); ++k) {
+            const Json& o = (*hs)[k];
+            const std::string base = "/hourScenes/" + std::to_string(k);
+            ProbeHourScene h;
+            h.hour = r.f(o, base, "hour");
+            if (const Json* ls = r.array(o, base, "lights"); ls)
+                for (std::size_t i = 0; i < ls->size() && r.ok(); ++i)
+                    h.lights.push_back(light_from(r, (*ls)[i], base + "/lights/" + std::to_string(i)));
+            h.sky.zenith = r.v3(o, base, "zenith");
+            h.sky.horizon = r.v3(o, base, "horizon");
+            h.sky.ground = r.v3(o, base, "ground");
+            h.sky.intensity = r.f(o, base, "intensity");
+            plan.hourScenes.push_back(std::move(h));
+        }
+    }
+    plan.linearColors = r.b(j, "", "linearColors");
+    plan.cellSize = r.number(j, "", "cellSize");
+    plan.cellOriginX = r.number(j, "", "cellOriginX");
+    plan.cellOriginZ = r.number(j, "", "cellOriginZ");
+    if (r.ok() && !(plan.cellSize >= 0.0)) r.fail("/cellSize", "must be 0 or more.");
+}
+
 }  // namespace
 
 Json plan_to_json(const Plan& plan) {
@@ -237,6 +330,17 @@ Json plan_to_json(const Plan& plan) {
     for (const Vec3& p : plan.probes.positions) positions.push_back(vec3_json(p));
     Json warnings = Json::array();
     for (const std::string& w : plan.warnings) warnings.push_back(w);
+    Json volumes = Json::array();
+    for (const ProbeVolumeSpec& v : plan.volumes) volumes.push_back(volume_json(v));
+    Json hourScenes = Json::array();
+    for (const ProbeHourScene& h : plan.hourScenes) {
+        Json hourLights = Json::array();
+        for (const BakeLight& l : h.lights) hourLights.push_back(light_json(l));
+        Json entry = sky_json(h.sky);
+        entry["hour"] = h.hour;
+        entry["lights"] = hourLights;
+        hourScenes.push_back(std::move(entry));
+    }
     return Json::object({{"options", Json::object({{"texelsPerMeter", o.texelsPerMeter},
                                                    {"maxPageSize", o.maxPageSize},
                                                    {"sky", int(o.sky)},
@@ -249,10 +353,13 @@ Json plan_to_json(const Plan& plan) {
                          {"meshes", meshes},
                          {"lights", lights},
                          {"probes", Json::object({{"groups", groups}, {"positions", positions}})},
-                         {"sky", Json::object({{"zenith", vec3_json(plan.sky.zenith)},
-                                               {"horizon", vec3_json(plan.sky.horizon)},
-                                               {"ground", vec3_json(plan.sky.ground)},
-                                               {"intensity", plan.sky.intensity}})},
+                         {"sky", sky_json(plan.sky)},
+                         {"volumes", volumes},
+                         {"hourScenes", hourScenes},
+                         {"linearColors", plan.linearColors},
+                         {"cellSize", plan.cellSize},
+                         {"cellOriginX", plan.cellOriginX},
+                         {"cellOriginZ", plan.cellOriginZ},
                          {"environmentMap", plan.environmentMap},
                          {"environmentScale", plan.environmentScale},
                          {"environmentRotation", plan.environmentRotation},
@@ -359,6 +466,7 @@ Result<Plan> plan_from_json(const Json& j) {
         plan.sky.ground = r.v3(*s, "/sky", "ground");
         plan.sky.intensity = r.f(*s, "/sky", "intensity");
     }
+    volumes_from(r, j, plan);
     plan.environmentMap = r.s(j, "", "environmentMap");
     plan.environmentScale = r.f(j, "", "environmentScale");
     plan.environmentRotation = r.f(j, "", "environmentRotation");

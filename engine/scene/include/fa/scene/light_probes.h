@@ -14,6 +14,7 @@
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/scene/lightmap_bake.h"
+#include "fa/scene/probe_volume.h"
 
 namespace fa {
 
@@ -26,7 +27,8 @@ inline constexpr int kMaxProbes = 65536;          // probes of a scene
 inline constexpr int kMaxProbeGroups = 4096;
 inline constexpr float kProbePointRadius = 5.0f;               // metres a single probe reaches
 inline constexpr std::uint32_t kProbeFileMagic = 0x52504146u;  // "FAPR"
-inline constexpr std::uint32_t kProbeFileVersion = 1;
+inline constexpr std::uint32_t kProbeFileVersion = 1;        // groups only
+inline constexpr std::uint32_t kProbeVolumeFileVersion = 2;  // groups and ProbeVolumes
 
 enum class ProbeGroupKind : std::int32_t { Grid = 0, Points = 1 };
 
@@ -55,7 +57,9 @@ struct ProbeSet {
     // point. A set built by hand (groups and positions pushed directly) has none and is read without it; call build_bounds()
     // after changing groups or positions.
     std::vector<ProbeBounds> bounds;
-    std::size_t size() const { return positions.size(); }
+    std::vector<ProbeVolumeData> volumes;  // the baked ProbeVolumes (fa/scene/probe_volume.h), sorted by id
+    std::size_t size() const { return positions.size(); }  // of the groups' probes; the volumes count their own
+    bool any() const { return baked() || !volumes.empty(); }  // something here lights objects
     bool baked() const {
         return !positions.empty() && sh.size() == positions.size() && valid.size() == positions.size();
     }
@@ -84,9 +88,12 @@ struct ProbeLight {
         0;  // 0 = no probe reaches the point (use the sky's ambient), 1 = fully inside the probes; in between it blends
     int probesUsed = 0;  // probes that contributed (grid corners and points with a non-zero weight)
 };
-// Trilinear in each grid (corners that are invalid are skipped and the rest renormalised, the coverage falls where too little is left), a
+// ProbeVolumes come first (the finer one where two overlap, and LightProbeGroups fill what they do not cover): `reads` is one
+// entry per set.volumes with their present intensity, hour and sky (probe_volume_reads, fa/scene/probe_volume_world.h); null
+// reads them as baked, which works it out on every call (pass reads when reading many points).
+// In the groups: trilinear in each grid (corners that are invalid are skipped and the rest renormalised, the coverage falls where too little is left), a
 // fade over one spacing outside a grid's box, single points with weight (1 - d / radius)^2. Deterministic and continuous in `p`.
-ProbeLight probe_light_at(const ProbeSet& set, Vec3 p);
+ProbeLight probe_light_at(const ProbeSet& set, Vec3 p, const std::vector<ProbeVolumeRead>* reads = nullptr);
 
 // The group of `in` that `g` (a group of the set `of`) matches: same id and kind and the same layout (a grid: counts, spacing,
 // origin; points: the count and every position within 1 mm). Null when there is none: with `in` the baked set and `of` the scene's

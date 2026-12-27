@@ -46,7 +46,7 @@ inline bool probe_cell_less(const ProbeCell& a, const ProbeCell& b) {
 
 // The number of doublings from minSpacing to maxSpacing (0..6). An error says which spacing is wrong and names the two valid ones
 // next to it.
-Result<int> probe_levels(float minSpacing, float maxSpacing);
+Result<int> probe_volume_levels(float minSpacing, float maxSpacing);
 
 struct ProbeBrick {
     ProbeCell at{};  // lattice coordinate of its first probe
@@ -54,7 +54,7 @@ struct ProbeBrick {
     std::array<std::uint32_t, kProbeBrickProbes> probes{};  // x fastest, then y, then z
 };
 
-struct ProbeLayout {
+struct ProbeBrickLayout {
     float minSpacing = 1.0f;
     int maxLevel = 0;     // the level of the coarsest bricks
     int finestLevel = 0;  // the finest level the limits allow: above 0 when minSpacing did not fit
@@ -82,7 +82,7 @@ struct ProbePlacement {
 // Places the bricks of one volume: pure function of the input (the same result with any thread count and any order of the
 // triangles). A volume that would pass the limits gets coarser finest bricks, with a warning that names the spacing that fits;
 // an error when even the coarsest level does not fit, or the input cannot be used (with a hint).
-Result<ProbeLayout> place_probe_bricks(const ProbePlacement& placement);
+Result<ProbeBrickLayout> place_probe_bricks(const ProbePlacement& placement);
 
 // ---- the baked volume ----------------------------------------------------------------------------------------------------------------
 
@@ -104,7 +104,8 @@ struct ProbeVolumeData {
     int finestLevel = 0;
     float intensity = 1.0f;     // of the component at the bake; a reader with the world uses the present one
     float maxDistance = 30.0f;  // what the depth moments are divided by
-    float cellSize = 0.0f;      // metres of the world cells the chunks follow, 0 = one chunk
+    double cellSize = 0.0;  // metres of the world cells the chunks follow, 0 = one chunk
+    double cellOriginX = 0.0, cellOriginZ = 0.0;  // the corner of cell [0, 0]
     bool skySeparate = true;    // `sky` holds how much sky each probe sees and the light leaves the sky out
     bool linear = true;         // the colour space the scene's colours were converted to
     ProbeSkySource skySource = ProbeSkySource::None;
@@ -160,16 +161,22 @@ struct ProbeHourScene {
 // A probe's random numbers come from its lattice coordinate and BakeSettings.seed: same input, same bytes, with any thread
 // count. Fills the lattice, probes, bricks, hours and light of `out` (the caller sets id, intensity and the sky description).
 // Progress and cancel as sample_probes (BakePhase::Probes, done / total in probe steps).
-Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHourScene>& hours, const ProbeLayout& layout,
+Result<void> bake_probe_volume(const BakeScene& scene, const std::vector<ProbeHourScene>& hours, const ProbeBrickLayout& layout,
                                const BakeSettings& settings, const ProbeVolumeBakeSettings& volume,
                                const BakeProgressFn& progress, ProbeVolumeData& out);
 
 // The rays a bake of this layout may trace at most (BakeSettings.maxRays is checked against it).
-std::uint64_t probe_volume_ray_estimate(const ProbeLayout& layout, const BakeSettings& settings, std::size_t lights,
+std::uint64_t probe_volume_ray_estimate(const ProbeBrickLayout& layout, const BakeSettings& settings, std::size_t lights,
                                         std::size_t sets);
 // The bytes a volume of so many bricks and probes takes in the .probes file (chunks share probes, so a streamed scene takes a
 // little more).
 std::uint64_t probe_volume_file_bytes(std::size_t bricks, std::size_t probes, std::size_t sets, bool skySeparate);
+
+// One chunk of a version 2 .probes file, alone (what a streamed world reads): `header` is the volume without its bricks and
+// probes, `data` the `chunk.size` bytes at `chunk.offset`. Checks the checksum and every count before it allocates; the
+// result's bricks point at its own probes. load_probe_set reads every chunk and puts them together.
+Result<ProbeVolumeData> decode_probe_chunk(const ProbeVolumeData& header, const ProbeChunkInfo& chunk,
+                                           const std::uint8_t* data, std::size_t size, const std::string& file);
 
 // ---- the sky, applied when the light is read ----------------------------------------------------------------------------------------
 
@@ -191,6 +198,17 @@ struct ProbeHourBlend {
     float t = 0.0f;
 };
 ProbeHourBlend probe_hour_blend(const std::vector<float>& hours, float hour);
+
+// The present values of what a bake leaves open, for one volume (probe_volume_reads in probe_volume_world.h takes them from a
+// world).
+struct ProbeVolumeRead {
+    ProbeHourBlend hours;
+    ProbeSkyTransfer sky;  // zeros when the volume does not keep the sky apart
+    float intensity = 1.0f;
+    bool enabled = true;  // false: the volume lights nothing (its component is gone or off)
+};
+// As the volume was baked: its intensity, its first hour, the sky of the bake.
+ProbeVolumeRead probe_volume_read_baked(const ProbeVolumeData& volume);
 
 // What a volume says at a point: the light of the probes of the finest brick there, weighted by where the point is between
 // them and by whether each probe sees it (the depth moments), with the sky added through `sky` when the volume keeps it

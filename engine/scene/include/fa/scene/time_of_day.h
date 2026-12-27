@@ -197,4 +197,17 @@ struct TimeOfDay {
 // fields it writes and before the game events are dispatched.
 void update_time_of_day(World& world, float dt);
 
+// What the day of the world's driving TimeOfDay shows at `hour` (0 to 24), without changing the world or its clock: the values
+// the system would write and where the light of the sun and of the moon would travel (world space). The bake uses it to light
+// other hours than the present one. Nothing when the world has no active TimeOfDay.
+struct TimeOfDayPreview {
+    TimeOfDayValues values;
+    Entity sun = kNullEntity, moon = kNullEntity;  // TimeOfDay.sun / .moon
+    Vec3 sunTravel{0, -1, 0}, moonTravel{0, -1, 0};
+};
+std::optional<TimeOfDayPreview> preview_time_of_day(World& world, double hour);
+
+// The hour the world's driving TimeOfDay is at; nothing when there is none.
+std::optional<float> present_time_of_day(World& world);
+
 }  // namespace fa

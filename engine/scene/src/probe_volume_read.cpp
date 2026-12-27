@@ -113,6 +113,13 @@ ProbeHourBlend probe_hour_blend(const std::vector<float>& hours, float hour) {
     return out;
 }
 
+ProbeVolumeRead probe_volume_read_baked(const ProbeVolumeData& volume) {
+    ProbeVolumeRead out;
+    out.intensity = volume.intensity;
+    if (volume.skySeparate) out.sky = probe_sky_transfer(volume.bakedSky);
+    return out;
+}
+
 ProbeVolumeSample sample_probe_volume(const ProbeVolumeData& v, Vec3 p, const ProbeHourBlend& hours,
                                       const ProbeSkyTransfer* sky) {
     ProbeVolumeSample out;

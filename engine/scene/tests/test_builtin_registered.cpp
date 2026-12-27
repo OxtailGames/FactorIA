@@ -53,7 +53,7 @@ TEST_CASE("components: under the full profile every built-in component type is r
         Face, Foliage, GlobalIllumination2D, Heightfield3D, IK2D, IK3D, Interactable, InteractableVisual, Interpolation,
         Joint2D, Joint3D, Light2D, Light, LightProbeGroup, LipSync, LodGroup, MeshRenderer, MorphWeights, MusicPlayer,
         NavLink3D, NavMesh3D, Occluder, OcclusionArea, OcclusionPortal, Panel, Parallax, ParticleEmitter, PostProcess,
-        ProbeVolume,
+        ProbeVolumeComponent,
         Puppet2D, RealtimeGI, ReflectionProbe, RigidBody2D, RigidBody3D, ScatterRule, SceneSettings, Script, ScrollList,
         ShadowCaster2D, Shape2D, Shells, Slider, SpringBones2D, SpringBones, Sprite, SpriteAnimator, SpriteFx,
         SpriteSkin, StreamedWorld, StreamingAnchor, Terrain3D, Text, TextField, Tilemap, TileMemory, TimeOfDay,

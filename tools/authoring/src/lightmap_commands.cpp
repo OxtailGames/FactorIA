@@ -18,8 +18,10 @@
 #include "fa/core/strings.h"
 #include "fa/render/renderer.h"
 #include "fa/scene/lightmap_manifest.h"
+#include "fa/scene/probe_volume_world.h"
 #include "lightmap_bake_helper.h"
 #include "lightmap_bake_job.h"
+#include "lightmap_probe_volumes.h"
 
 namespace fa {
 
@@ -633,7 +635,42 @@ void register_lightmap_commands(Engine& engine, Engine::Impl& I) {
             return out;
         });
 
-    declare_command_capabilities(I.commands, {{"lightmap.bake", capability_sets::edits_project()},
+    I.commands.add(
+        {"probes.preview",
+         "Where the ProbeVolumes of the scene would put their probes, without baking.",
+         "Places the bricks of every active ProbeVolume as lightmap.bake would, and traces nothing, so fields such as "
+         "minSpacing, maxSpacing and density can be tried in seconds. Reads the mesh files; needs no graphics and writes "
+         "nothing. Result: {volumes: [{id, bricks, probes, levels: [{spacing, bricks}], sets (one per hour), bytes (of "
+         "the .probes file, before compression by anything), maxRays (the most the bake may trace with the default "
+         "samples; most bakes trace far fewer), warnings}], probes, bytes, maxRays, warnings}. A warning names the "
+         "minSpacing that fits when a volume passes " +
+             std::to_string(kMaxVolumeProbes) + " probes or " + std::to_string(kMaxVolumeBricks) +
+             " bricks. A scene without an active ProbeVolume gives an empty list. Errors: `invalid_scene` for a field "
+             "of a ProbeVolume that cannot be used (the message names it). Example: probes.preview {}. "
+             "docs/rendering/RENDERING_PROBE_VOLUMES.md.",
+         parse_schema(R"({"type":"object","properties":{}})"), true, "assets"},
+        [&I](const Json& a) {
+            if (a.is_object() && !a.empty())
+                throw CommandError("invalid_argument", "probes.preview takes no arguments, got '" + a.begin().key() + "'.",
+                                   "Call probes.preview {}: it previews every active ProbeVolume of the scene.");
+            auto volumes = collect_probe_volumes(I.world);
+            if (!volumes) throw CommandError("invalid_scene", volumes.error().message, volumes.error().hint);
+            if (volumes->empty())
+                return Json(Json::object({{"volumes", Json::array()},
+                                          {"probes", 0},
+                                          {"bytes", 0},
+                                          {"maxRays", 0},
+                                          {"warnings", Json::array()}}));
+            auto plan = lightmap_job::make_plan(I.world, I.currentScene, lightmap_job::Options{}, std::string(),
+                                                std::string());
+            if (!plan) throw CommandError("invalid_scene", plan.error().message, plan.error().hint);
+            auto preview = lightmap_job::preview_probe_volumes(*plan);
+            if (!preview) throw CommandError("invalid_scene", preview.error().message, preview.error().hint);
+            return std::move(*preview);
+        });
+
+    declare_command_capabilities(I.commands, {{"probes.preview", capability_sets::reads()},
+                                              {"lightmap.bake", capability_sets::edits_project()},
                                               {"lightmap.bake_start", capability_sets::edits_project()},
                                               {"lightmap.bake_plan_start", capability_sets::edits_project()},
                                               {"lightmap.bake_status", capability_sets::edits_project()},

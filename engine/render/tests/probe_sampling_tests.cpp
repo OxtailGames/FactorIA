@@ -22,7 +22,6 @@
 using namespace fa;
 using namespace fa::test;
 using namespace fa::render;
-using fa::render::ProbeVolume;  // the reflection box, not the ProbeVolume component
 
 namespace {
 

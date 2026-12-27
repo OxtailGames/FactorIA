@@ -14,6 +14,7 @@
 #include "fa/core/features.h"
 #include "fa/core/ktx2_file.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/probe_volume_world.h"
 #include "fa/scene/weather.h"
 #include "gpu/sokol_context.h"
 
@@ -1259,20 +1260,71 @@ Json Renderer::supports_report() const {
 const ProbeSet* Renderer::light_probes(World& world) {
     if (!initialized() || !impl_->assets || world.settings().lightmaps.empty()) return nullptr;
     const LightmapSetAsset* set = impl_->assets->lightmaps(world.settings().lightmaps);
-    return set && set->probes.size() > 0 ? &set->probes : nullptr;
+    return set && set->probes.any() ? &set->probes : nullptr;
 }
 
 namespace {
 const double kRoundTo = 1000.0;
 double rounded(double v) { return std::round(v * kRoundTo) / kRoundTo; }
 Json vec3_json(Vec3 v) { return Json::array({rounded(v.x), rounded(v.y), rounded(v.z)}); }
+
+// The ProbeVolumes part of render.light_probes: what the file holds of each, and whether the scene still asks for that. A scene
+// without volumes adds nothing.
+void report_probe_volumes(World& world, const ProbeSet* set, Json& j) {
+    const auto scene = collect_probe_volumes(world);
+    if (!scene) j["volumesError"] = scene.error().message + " " + scene.error().hint;
+    const bool baked = set != nullptr && !set->volumes.empty();
+    if (!baked && (!scene || scene->empty())) return;
+    Json volumes = Json::array();
+    if (baked) {
+        const std::vector<ProbeVolumeRead> reads = probe_volume_reads(world, set->volumes);
+        for (std::size_t n = 0; n < set->volumes.size(); ++n) {
+            const ProbeVolumeData& v = set->volumes[n];
+            std::vector<std::uint32_t> perLevel(std::size_t(v.maxLevel) + 1, 0);
+            for (const ProbeBrick& b : v.bricks) ++perLevel[std::size_t(b.level)];
+            Json levels = Json::array();
+            for (std::size_t l = 0; l < perLevel.size(); ++l)
+                if (perLevel[l] > 0)
+                    levels.push_back(
+                        Json::object({{"spacing", rounded(v.spacing(int(l)))}, {"bricks", perLevel[l]}}));
+            Json hours = Json::array();
+            for (float h : v.hours) hours.push_back(rounded(h));
+            Json item = Json::object(
+                {{"id", v.id},
+                 {"bricks", v.bricks.size()},
+                 {"probes", v.probe_count()},
+                 {"invalid", v.invalid_count()},
+                 {"moved", v.moved_count()},
+                 {"levels", levels},
+                 {"hours", hours},
+                 {"bytes", probe_volume_file_bytes(v.bricks.size(), v.probe_count(), v.sets(), v.skySeparate)},
+                 {"enabled", reads[n].enabled}});
+            if (scene) {
+                bool same = false;
+                for (const ProbeVolumeSpec& spec : *scene) same = same || (spec.id == v.id && spec.hash == v.hash);
+                item["stale"] = !same;
+            }
+            volumes.push_back(std::move(item));
+        }
+    }
+    j["volumes"] = std::move(volumes);
+    if (scene) {
+        Json unbaked = Json::array();
+        for (const ProbeVolumeSpec& spec : *scene) {
+            bool held = false;
+            for (std::size_t n = 0; set && n < set->volumes.size(); ++n) held = held || set->volumes[n].id == spec.id;
+            if (!held) unbaked.push_back(spec.id);
+        }
+        j["unbakedVolumes"] = std::move(unbaked);
+    }
+}
 }  // namespace
 
 Json Renderer::light_probes_report(World& world, Entity entity) {
     Json j = Json::object();
     j["lightmaps"] = world.settings().lightmaps;
     const ProbeSet* set = light_probes(world);
-    j["baked"] = set != nullptr && set->baked();
+    j["baked"] = set != nullptr && set->any();
     j["probes"] = set ? int(set->size()) : 0;
     j["invalid"] = set ? int(set->invalid_count()) : 0;
     Json groups = Json::array();
@@ -1299,6 +1351,7 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
             if (!find_same_probe_group(*set, scene, g)) unbaked.push_back(g.id);
         j["unbaked"] = std::move(unbaked);
     }
+    report_probe_volumes(world, set, j);
     if (entity == kNullEntity) return j;
     Json e =
         Json::object({{"id", world.id_of(entity)},
@@ -1341,9 +1394,12 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
             if (m && m->ok && m->kind != MaterialKind::Mesh) m = nullptr;
             anyReads = anyReads || reads_probes(m);
         }
-    const bool eligible = set && set->baked() && mr->receiveGI && !mr->unlit && !lm.mesh && anyReads;
+    const bool eligible = set && set->any() && mr->receiveGI && !mr->unlit && !lm.mesh && anyReads;
     ProbeLight light;
-    if (eligible) light = probe_light_at(*set, at);
+    if (eligible) {
+        const std::vector<ProbeVolumeRead> reads = probe_volume_reads(world, set->volumes);
+        light = probe_light_at(*set, at, &reads);
+    }
     e["source"] = lm.mesh ? "lightmap" : (eligible && light.coverage > 0.0f ? "probes" : "sky");
     e["coverage"] = rounded(light.coverage);
     e["probesUsed"] = light.probesUsed;

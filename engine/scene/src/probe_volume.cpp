@@ -131,7 +131,7 @@ struct Builder {
 };
 
 // The bricks of the tree with their probes, shared ones once; false when the probes are more than a volume may have.
-bool number_probes(const Tree& t, int maxLevel, ProbeLayout& out) {
+bool number_probes(const Tree& t, int maxLevel, ProbeBrickLayout& out) {
     for (int level = 0; level <= maxLevel; ++level) {
         for (const ProbeCell& at : t.leaves[level]) {
             ProbeBrick b;
@@ -174,7 +174,7 @@ bool number_probes(const Tree& t, int maxLevel, ProbeLayout& out) {
 
 }  // namespace
 
-Result<int> probe_levels(float minSpacing, float maxSpacing) {
+Result<int> probe_volume_levels(float minSpacing, float maxSpacing) {
     if (!std::isfinite(minSpacing) || minSpacing < 0.25f || minSpacing > 100.0f)
         return make_error("ProbeVolume.minSpacing " + number(minSpacing) + " is not between 0.25 and 100 metres",
                           "set minSpacing to the distance between probes near walls, for example 1");
@@ -196,13 +196,13 @@ Result<int> probe_levels(float minSpacing, float maxSpacing) {
                       use);
 }
 
-Vec3 ProbeLayout::position(const ProbeCell& c) const {
+Vec3 ProbeBrickLayout::position(const ProbeCell& c) const {
     return {float((double(c[0]) + kShift) * double(minSpacing)), float((double(c[1]) + kShift) * double(minSpacing)),
             float((double(c[2]) + kShift) * double(minSpacing))};
 }
 
-Result<ProbeLayout> place_probe_bricks(const ProbePlacement& in) {
-    auto levels = probe_levels(in.minSpacing, in.maxSpacing);
+Result<ProbeBrickLayout> place_probe_bricks(const ProbePlacement& in) {
+    auto levels = probe_volume_levels(in.minSpacing, in.maxSpacing);
     if (!levels) return levels.error();
     if (!std::isfinite(in.density) || in.density < 0.0f || in.density > 8.0f)
         return make_error("ProbeVolume.density " + number(in.density) + " is not between 0 and 8 cells",
@@ -210,7 +210,7 @@ Result<ProbeLayout> place_probe_bricks(const ProbePlacement& in) {
     if (in.triangles.size() % 3 != 0)
         return make_error("the triangles of a probe volume are not three corners each", "pass whole triangles");
     const int maxLevel = levels.value();
-    ProbeLayout out;
+    ProbeBrickLayout out;
     out.minSpacing = in.minSpacing;
     out.maxLevel = maxLevel;
 
@@ -311,7 +311,7 @@ Result<ProbeLayout> place_probe_bricks(const ProbePlacement& in) {
         auto fits = builder.build(finest, roots, tree);
         if (!fits) return fits.error();
         if (!fits.value()) continue;
-        ProbeLayout attempt = out;
+        ProbeBrickLayout attempt = out;
         if (!number_probes(tree, maxLevel, attempt)) continue;
         attempt.finestLevel = finest;
         if (finest > 0)
@@ -328,7 +328,7 @@ Result<ProbeLayout> place_probe_bricks(const ProbePlacement& in) {
 // ---- the baked volume ----------------------------------------------------------------------------------------------------------------
 
 Vec3 ProbeVolumeData::position(std::size_t probe) const {
-    ProbeLayout l;
+    ProbeBrickLayout l;
     l.minSpacing = minSpacing;
     const Vec3 p = l.position(cells[probe]);
     return probe < offsets.size() ? p + offsets[probe] : p;

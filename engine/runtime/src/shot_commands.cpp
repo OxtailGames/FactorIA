@@ -1494,7 +1494,9 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "{lightmaps, baked, probes, invalid, groups: [{id, kind: \"grid\" | \"points\", count, invalid, stale}], "
          "unbaked: [ids]}; `invalid` "
          "probes sit inside geometry and are "
-         "skipped. With `entity` (a MeshRenderer): also {entity: {id, name, source: \"probes\" | \"lightmap\" | "
+         "skipped. A scene with ProbeVolume components adds {volumes: [{id, bricks, probes, invalid, moved, levels: "
+         "[{spacing, bricks}], hours, bytes (in the .probes file), enabled (its component is there and on), stale}], "
+         "unbakedVolumes: [ids]}, `baked` is true for them too, and `probes` counts those of the groups only. With `entity` (a MeshRenderer): also {entity: {id, name, source: \"probes\" | \"lightmap\" | "
          "\"sky\" | \"none\", position, "
          "coverage (0..1: how much of the light comes from the probes, the rest from the sky), probesUsed, sh (nine "
          "[r, g, b] coefficients), "
@@ -1504,7 +1506,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "{\"entity\":\"Player\"}" FA_COMMAND_DETAILS
          "A group is `stale` when its LightProbeGroup was edited (moved, resized, other spacing or points) since the "
          "bake; `unbaked` lists the scene's groups the baked file does not hold (added or edited since): bake again "
-         "for both. Both are left out when the scene has no baked probes. "
+         "for both. Both are left out when the scene has no baked probes. A volume is `stale` when its fields or the "
+         "static geometry of the scene changed since the bake (lights and sky are not compared). "
          "Errors: `invalid_argument` for an `entity` that is not a string; `not_found` for an entity that does not "
          "exist; `unavailable` "
          "without graphics (graphics=false). The same is Renderer::light_probes_report in C++.",
