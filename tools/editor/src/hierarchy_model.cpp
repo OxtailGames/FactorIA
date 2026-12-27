@@ -264,11 +264,22 @@ void hierarchy_take_selection(const toolui::Selection& view, Selection& to,
             if (!to.contains(id)) added.push_back(id);
         if (sort) sort(added);
         std::move(added.begin(), added.end(), std::back_inserter(ids));
-    } else {
-        for (const std::string& id : view.keys) ids.push_back(id);
     }
-    std::string primary = view.keys.contains(view.cursor) ? view.cursor : std::string();
-    if (primary.empty() && view.keys.contains(to.primary())) primary = to.primary();
+    // Many at once: one pass says where the cursor and the old primary are. Asking the set for them would make it index
+    // its hundred thousand keys first.
+    bool hasCursor = false, hasPrimary = false;
+    if (ids.empty())
+        for (const std::string& id : view.keys) {
+            hasCursor = hasCursor || id == view.cursor;
+            hasPrimary = hasPrimary || id == to.primary();
+            ids.push_back(id);
+        }
+    else {
+        hasCursor = view.keys.contains(view.cursor);
+        hasPrimary = view.keys.contains(to.primary());
+    }
+    std::string primary = hasCursor ? view.cursor : std::string();
+    if (primary.empty() && hasPrimary) primary = to.primary();
     if (primary.empty() && !ids.empty()) primary = ids.back();
     to.take(std::move(ids), primary);
 }

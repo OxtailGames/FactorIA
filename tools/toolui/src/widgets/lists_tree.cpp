@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "clip.h"
+#include "fa/core/jobs.h"
 #include "fa/core/strings.h"
 #include "widgets/lists_core.h"
 #include "widgets/widget.h"
@@ -182,13 +183,21 @@ public:
             rows.swap(job.rows);
             index.swap(job.index);
         }
-        if (const std::unique_ptr<Job> was = std::move(job_); was->stale)
-            start(*was->open, was->startOpen, was->filter, false);
+        const std::unique_ptr<Job> was = std::move(job_);
+        if (!was->first) release(std::move(was->rows), std::move(was->index));  // the rows that were shown
+        if (was->stale) start(*was->open, was->startOpen, was->filter, false);
         ++built;
         return true;
     }
 
 private:
+    // A long list is freed on a job: its hundred thousand names take the milliseconds a build has.
+    static void release(std::vector<Row>&& old, Index&& at) {
+        if (old.size() <= kSyncNodes) return;
+        auto held = std::make_shared<std::pair<std::vector<Row>, Index>>(std::move(old), std::move(at));
+        jobs::submit("toolui.tree.release", [held = std::move(held)]() mutable { held.reset(); });
+    }
+
     struct Job {
         explicit Job(const TreeModel& model) : walk(model) {}
         TreeWalk walk;

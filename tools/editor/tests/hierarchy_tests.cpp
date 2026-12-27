@@ -251,6 +251,12 @@ TEST_CASE("hierarchy: thousands selected pass both ways, and the set answers for
     hierarchy_take_selection(view, back);
     CHECK(back.size() == n);
     CHECK(back.primary() == "e7");
+    view.cursor = "gone";  // the cursor names nothing selected: the primary stays
+    hierarchy_take_selection(view, back);
+    CHECK(back.primary() == "e7");
+    view.cursor = "e3";
+    hierarchy_take_selection(view, back);
+    CHECK(back.primary() == "e3");
 }
 
 TEST_CASE("hierarchy: 100,000 entities: a search looks at a fixed number at each step") {

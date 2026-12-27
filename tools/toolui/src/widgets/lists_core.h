@@ -23,8 +23,8 @@ inline constexpr std::size_t kMaxRowKey = 100;    // a longer key is hashed in t
 inline constexpr std::size_t kMaxFind = 128;      // bytes typed to find a row
 inline constexpr std::size_t kManyRows = 4096;    // a range of this many is held as a list, not as a set
 inline constexpr std::size_t kSyncRows = 8192;    // sorted at once; more are sorted a part per build
-inline constexpr std::size_t kSyncNodes = 8192;   // of a tree, read in a build whatever the clock says
-inline constexpr std::size_t kFindRows = 20000;   // looked at in a build for the row that was typed
+inline constexpr std::size_t kSyncNodes = 4096;   // of a tree, read in a build whatever the clock says
+inline constexpr std::size_t kFindRows = 8192;    // looked at in a build for the row that was typed
 inline constexpr std::chrono::microseconds kSliceTime{1500};  // of a slow operation, in a build
 inline constexpr std::size_t kMaxSuggested = 1000;            // rows a "did you mean" is looked for in
 inline constexpr double kFindSeconds = 1.0;                   // after this long, typing starts a new search
