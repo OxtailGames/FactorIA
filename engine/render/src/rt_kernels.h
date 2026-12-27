@@ -42,6 +42,7 @@
 #include "shaders/rt/rt_shadow_local_full.rt.h"
 #include "shaders/rt/rt_shadow_local_pack.rt.h"
 #include "shaders/rt/rt_shadow_pack.rt.h"
+#include "shaders/rt/rt_shadow_tint.rt.h"
 #include "shaders/rt/rt_surface_probe.rt.h"
 #endif
 
@@ -89,6 +90,9 @@ inline std::span<const RtKernel> all_rt_kernels() {
         {"rt_shadow_local_pack", kRtShadowLocalPackDxil, kRtShadowLocalPackSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtShadowLocalPackMsl), sizeof(kRtShadowLocalPackMsl) - 1),
          kRtShadowLocalPackDxcVersion, kRtShadowLocalPackHlslSha256, kRtShadowLocalPackMslSha256},
+        {"rt_shadow_tint", kRtShadowTintDxil, kRtShadowTintSpirv,
+         std::string_view(reinterpret_cast<const char*>(kRtShadowTintMsl), sizeof(kRtShadowTintMsl) - 1),
+         kRtShadowTintDxcVersion, kRtShadowTintHlslSha256, kRtShadowTintMslSha256},
         {"rt_gi", kRtGiDxil, kRtGiSpirv,
          std::string_view(reinterpret_cast<const char*>(kRtGiMsl), sizeof(kRtGiMsl) - 1), kRtGiDxcVersion,
          kRtGiHlslSha256, kRtGiMslSha256},

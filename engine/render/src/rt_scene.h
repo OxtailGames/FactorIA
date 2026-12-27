@@ -71,6 +71,7 @@ struct RtSceneStats {
     // alpha texture). A count of parts, but only whether it is zero matters: the lit pass then takes the cascades' shadow too (min), so none of
     // them loses its shadow (docs/design/ARCHITECTURE_RT_EFFECTS.md, "No caster loses its shadow").
     std::uint32_t untracedCasters = 0;
+    std::uint32_t tintCasters = 0;    // parts that cast a tinted shadow (kRtMaskTint): 0 without glass, or while set_tint_shadows is off
     std::uint32_t blasLive = 0;       // BLASes alive
     std::uint32_t blasBuilt = 0;      // BLASes built by the last record()
     std::uint32_t blasCompacted = 0;  // compaction copies the last record() made
@@ -192,6 +193,9 @@ public:
         surfaces_.configure(device_, on);
     }
     const RtSurfaces& surfaces() const { return surfaces_; }
+    // M125: transmissive casters take kRtMaskTint (the shadow kernels walk through them) instead of casting solid shadows.
+    // Off by default: the renderer turns it on where rt_shadow_tint has code for the backend.
+    void set_tint_shadows(bool on) { tintShadows_ = on; }
     RtSurfaces& surfaces() { return surfaces_; }  // RtSurfaces::bind makes its views on first use
     void set_surface_look(const Retro3dLook& scene) { surfaces_.set_look(scene); }
     void set_surface_budget_for_test(std::uint64_t bytes) { surfaces_.set_budget_for_test(bytes); }
@@ -458,6 +462,7 @@ private:
     gpu::Buffer scratch_{};
     std::uint64_t scratchSize_ = 0;
     RtSceneStats stats_;
+    bool tintShadows_ = false;
     RtSurfaces surfaces_;
     bool wantSurfaces_ = false;
     struct Retired {

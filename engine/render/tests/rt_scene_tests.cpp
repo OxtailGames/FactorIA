@@ -456,7 +456,7 @@ TEST_CASE("rt scene: the records and the instances (transform, mask, customIndex
         CHECK(fi[i].record.blasId == fi[i].blasId);
         CHECK(std::memcmp(fi[i].record.objectToWorld, fi[i].instance.transform, sizeof(float) * 12) == 0);
         CHECK((fi[i].instance.mask & render::kRtMaskSurfaces) != 0);  // every instance is in at least one surface class
-        CHECK((fi[i].instance.mask & render::kRtMaskReserved) == 0);
+        CHECK((fi[i].instance.mask & render::kRtMaskTint) == 0);
     }
     // solid: scale 2 at (1,2,3), opaque, casts shadows, emissive.
     const auto& s = fi[0];

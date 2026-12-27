@@ -9,6 +9,7 @@ using namespace metal;
 using namespace metal::raytracing;
 
 #define FA_RT_GLASS 1  // the hit trace copes with walls millimetres apart
+#define FA_RT_TINT 1   // a shadow ray takes the colour of the glass it goes through
 #include "rt_hit.msli"
 #include "rt_media.msli"
 
@@ -71,13 +72,15 @@ float3 ggx_vndf_reflect(float3 ve, float alpha, float u1, float u2) {
     return reflect(-ve, ne);
 }
 
+// For an emitter: glass in the way blocks, the path that bounces through the glass finds the light behind it. The sun and the
+// lights with no surface take rt_ray_visibility, which lets their light through glass in its colour.
 bool pt_blocked(instance_acceleration_structure tlas, FA_RT_RES_T res, float3 origin, float3 dir, float tmax, float width) {
     float t;
     uint record, prim;
     RtRayCone cone;
     cone.width = width;
     cone.spread = 0.0;
-    return rt_closest_hit(tlas, res, origin, dir, 0.0, tmax, kRtMaskCastsShadow, true, cone, t, record, prim);
+    return rt_closest_hit(tlas, res, origin, dir, 0.0, tmax, kRtMaskAnyCaster, true, cone, t, record, prim);
 }
 
 float3 pt_direct(float3 l, float3 n, float3 v, float ndv, float roughness, float3 diffuseColor, float3 f0) {
@@ -412,13 +415,14 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
         const float dLum = lum(diffuseColor);
         const float pSpec = dLum <= 1.0e-5 ? 1.0 : clamp(sLum / max(sLum + dLum, 1.0e-6), 0.05, 0.95);
         if (hasSun && dot(n, hit.sunDir.xyz) > 0.0 && dot(ng, hit.sunDir.xyz) > 0.0) {
-            if (!pt_blocked(tlas, res, shadowOrigin, hit.sunDir.xyz, hit.limits.z, cone.width)) {
+            const RtVis seen = rt_ray_visibility(tlas, res, hit, shadowOrigin, hit.sunDir.xyz, hit.limits.z, cone.width);
+            if (any(seen > float3(0.0, 0.0, 0.0))) {
                 float3 sun = hit.sunColor.xyz;
 #ifdef FA_RT_SCENE_LIGHT
                 if (res.scene->cfg.w != 0u)
                     sun *= rt_scene_directional_cookie(*res.scene, res.lightAtlas, res.lights[res.scene->cfg.w - 1u], s.position);
 #endif
-                radiance += throughput * pt_direct(hit.sunDir.xyz, n, v, ndv, roughness, diffuseColor, f0) * sun;
+                radiance += throughput * pt_direct(hit.sunDir.xyz, n, v, ndv, roughness, diffuseColor, f0) * sun * seen;
             }
         }
 #ifdef FA_RT_SCENE_LIGHT
@@ -463,9 +467,11 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
                 const float cosAngle = dot(-l, normalize(lights.dir[li].xyz));
                 atten *= smoothstep(cosOuter, cosInner, cosAngle);
             }
-            if (atten > 0.0 && dot(n, l) > 0.0 && dot(ng, l) > 0.0 &&
-                !pt_blocked(tlas, res, shadowOrigin, l, max(dist - off, 0.0), cone.width))
-                radiance += throughput * pt_direct(l, n, v, ndv, roughness, diffuseColor, f0) * lights.color[li].xyz * (atten * float(lightCount));
+            if (atten > 0.0 && dot(n, l) > 0.0 && dot(ng, l) > 0.0) {
+                const RtVis seen = rt_ray_visibility(tlas, res, hit, shadowOrigin, l, max(dist - off, 0.0), cone.width);
+                radiance += throughput * pt_direct(l, n, v, ndv, roughness, diffuseColor, f0) * lights.color[li].xyz * seen *
+                            (atten * float(lightCount));
+            }
         }
 #endif
         if (depth >= maxBounces) break;

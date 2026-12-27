@@ -9,6 +9,7 @@ using namespace metal;
 using namespace metal::raytracing;
 
 #define FA_RT_GLASS 1  // the hit trace copes with walls millimetres apart
+#define FA_RT_TINT 1   // a shadow ray takes the colour of the glass it goes through
 #include "rt_hit.msli"
 #include "rt_media.msli"
 

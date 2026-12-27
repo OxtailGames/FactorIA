@@ -460,7 +460,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     stats_.skippedSkinned = stats_.skippedImpostor = stats_.skippedTerrain = stats_.skippedFading =
         stats_.skippedBaked = 0;
     stats_.skippedGpuDriven = stats_.skippedUntraceable = stats_.skippedNoBlas = 0;
-    stats_.untracedCasters = 0;
+    stats_.untracedCasters = stats_.tintCasters = 0;
     stats_.skinnedInstances = stats_.morphedInstances = 0;
     stats_.cap = cap_;
     if (!device_) return;
@@ -653,13 +653,16 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 for (int c = 0; c < 3; ++c) rec.attenuation[c] = refractive ? pt.attenuationColor[c] : 1.0f;
                 rec.attenuation[3] = 0.0f;
                 if (refractive) flags |= kRtFlagRefractive;
-                if (mr.solidShadow) flags |= kRtFlagSolidShadow;
                 flags |= std::uint32_t(std::clamp(mr.volumePriority, 0, 255)) << kRtPriorityShift;
                 rec.flags = flags;
                 // A closed volume: the camera may be inside it (inside_volume).
                 if (refractive && pt.thickness > 0.0f) volumes_.push_back({mi.model.inverse(), mi.bmin, mi.bmax});
                 std::uint8_t mask = isBlended ? kRtMaskBlended : (cutout ? kRtMaskCutout : kRtMaskOpaque);
-                if (mr.castShadows) mask |= kRtMaskCastsShadow;
+                if (mr.castShadows) {
+                    const bool tinted = refractive && !mr.solidShadow && tintShadows_;
+                    mask |= tinted ? kRtMaskTint : kRtMaskCastsShadow;
+                    if (tinted) ++stats_.tintCasters;
+                }
                 if (mi.foliage) mask |= kRtMaskFoliage;
                 if (em[0] > 0.0f || em[1] > 0.0f || em[2] > 0.0f) mask |= kRtMaskEmissive;
                 if (refractive) mask |= kRtMaskRefractive;
@@ -693,7 +696,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         for (std::uint32_t i = 0; i < cap_; ++i) keep[order[i]] = 1;
         for (std::size_t i = cap_; i < order.size();
              ++i)  // the farthest leave: those that cast keep their cascade shadow
-            if (items_[order[i]].instance.mask & kRtMaskCastsShadow) ++stats_.untracedCasters;
+            if (items_[order[i]].instance.mask & kRtMaskAnyCaster) ++stats_.untracedCasters;
         std::size_t out = 0;
         for (std::size_t i = 0; i < items_.size(); ++i)
             if (keep[i]) {
@@ -781,7 +784,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         }
         if (!id) {
             ++stats_.skippedUntraceable;
-            if (it.instance.mask & kRtMaskCastsShadow) ++stats_.untracedCasters;
+            if (it.instance.mask & kRtMaskAnyCaster) ++stats_.untracedCasters;
             continue;
         }
         it.blasId = id;
@@ -1020,19 +1023,19 @@ void RtScene::record_frame(gpu::CommandList& list) {
                 ++stats_.skinnedInstances;
             } else {
                 ++waiting;
-                waitingCasters += (it.instance.mask & kRtMaskCastsShadow) ? 1 : 0;
+                waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
             }
             continue;
         }
         auto b = blas_.find(it.blasId);
         if (b == blas_.end() || b->second.state == State::Failed) {
             ++waiting;
-            waitingCasters += (it.instance.mask & kRtMaskCastsShadow) ? 1 : 0;
+            waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
             continue;
         }
         if (b->second.state == State::Pending && !is_building(it.blasId)) {
             ++waiting;
-            waitingCasters += (it.instance.mask & kRtMaskCastsShadow) ? 1 : 0;
+            waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
             continue;
         }
         kept.push_back(&it);
@@ -1132,7 +1135,7 @@ void RtScene::record_frame(gpu::CommandList& list) {
                                   const auto b = blas_.find(it->blasId);
                                   const bool failed = b == blas_.end() || b->second.state == State::Failed;
                                   waiting += failed ? 1 : 0;
-                                  waitingCasters += (failed && (it->instance.mask & kRtMaskCastsShadow)) ? 1 : 0;
+                                  waitingCasters += (failed && (it->instance.mask & kRtMaskAnyCaster)) ? 1 : 0;
                                   return failed;
                               }),
                kept.end());

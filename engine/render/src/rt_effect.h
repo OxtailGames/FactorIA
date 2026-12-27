@@ -80,7 +80,7 @@ static_assert(sizeof(kRtEffectParamNames) / sizeof(kRtEffectParamNames[0]) == 25
 // `// END RtHitParams`): 6 float4, 96 bytes, set at uniform slot RtEffectBindings::kUniformHit by a request that
 // carries it (RtEffectRequest::hit).
 struct RtHitParams {
-    float sunDir[4];  // xyz: the unit vector from a surface toward the sun; w: 0
+    float sunDir[4];  // xyz: the unit vector from a surface toward the sun; w: 1 when the scene has tinted casters
     float
         sunColor[4];   // xyz: the sun's radiance (colour * intensity, scene colour space; 0 = no sun that lights); w: 0
     float ambient[4];  // xyz: SceneSettings.ambientLight (the scene's colour space); w: 0
@@ -226,6 +226,9 @@ struct RtEffectKernelSpec {
     // RGBA16F output image (RtGiProbes; RtEffects makes RGBA32F images only, so a kernel it runs does not set outHalf).
     std::uint32_t paramsSize = 0;
     bool outHalf = false;
+    // M125 (rt_shadow_tint): the output is twice as wide as RtEffectRequest::width, which the camera, the inputs and the
+    // dispatch keep.
+    bool outDoubleWide = false;
     // M79-P4b-1 (rt_gi_pixel): the probe atlas as the kernel's texture at kViewAlbedo (t3 / binding 5 / texture(2): not
     // with usesGbuffer) and the constants block RtGiPixelParams (RtEffectRequest::giTail after the common block;
     // paramsSize is its size).
@@ -243,6 +246,8 @@ struct RtEffectKernelSpec {
 // Does every `_full` kernel have code for `backend`? (the DXIL and SPIR-V of a new kernel come after its MSL.) `why`
 // names the first that does not.
 bool rt_surface_kernels_ready(gpu::Backend backend, std::string* why);
+// Does the kernel have code for `backend`?
+bool rt_effect_kernel_ready(gpu::Backend backend, std::string_view kernel);
 
 // The numbers the renderer gives the sun shadow kernel in RtEffectParams::user0 (and the tests too: one place, so a
 // test traces with what the engine does): the normal offset in metres, more of it per metre of view depth (a pixel

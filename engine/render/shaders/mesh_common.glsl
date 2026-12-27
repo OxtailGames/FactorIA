@@ -877,7 +877,8 @@ layout(binding=1) uniform fa_mesh_fs_params {
                                 // the image of the ray traced shadows kernel and the sun's shadow of this draw is read from it (fa_shadow_factor);
                                 // z = 1 when the scene has casters the rays do not see: the sun's shadow is then the darker of the mask and the cascades
                                 // (and the traced lights' shadow the darker of the mask and their map), w = 1 when view 28 holds the ray traced
-                                // visibility of up to three point, spot and area lights (fa_shadow_local_rt; M79-P2a-3)
+                                // visibility of up to three point, spot and area lights (fa_shadow_local_rt; M79-P2a-3); y or w = 2: the image is
+                                // twice as wide and its right half holds what the glass lets through (M125, fa_rt_unpack)
     vec4 fa_ct_vpx;             // row 0 of the view-projection matrix: clip x of a world position
     vec4 fa_ct_vpy;             // row 1: clip y
     vec4 fa_ct_vpw;             // row 3: clip w
@@ -1521,10 +1522,20 @@ float fa_rt_slope = 0.0;
 // ONE call site of fa_shadow_sun, here and in every function below (D3D's compiler inlines each call: a second call site of a big helper
 // costs a full copy and the compile time grows about quadratically with the size, "The shader files of the mesh program" in ARCHITECTURE_RENDERING_LIGHTING.md):
 // the traced visibility is read first, the cascades are asked once afterwards, when they are needed.
+//
+// Glass (M125): the traced rays do not see the casters that let light through; their colour is in the image's right half
+// (rt_shadow_tint.hlsl) and lands in fa_rt_tint, which the caller multiplies into the light. Such a texel never takes the
+// cascades, where the glass is solid.
+vec3 fa_rt_tint = vec3(1.0);  // of the light the last fa_shadow_factor / fa_shadow_local_rt answered for
+vec3 fa_rt_unpack(float v) { return vec3(mod(v, 256.0), mod(floor(v / 256.0), 256.0), floor(v / 65536.0)) / 255.0; }
+
 float fa_shadow_factor(vec3 n, vec3 l) {
     bool rt_hit = false;
+    bool tinted = false;
     float rt_vis = 1.0;
-    if (fa_ct_b.y > 0.5 && fa_pbr.z > 0.5) {
+    fa_rt_tint = vec3(1.0);
+    float mode = fa_ct_b.y;  // 0 no mask, 1 the mask, 2 the mask with the glass's colour beside it
+    if (mode > 0.5 && fa_pbr.z > 0.5) {
         float d = dot(fa_ct_fwd.xyz, fa_world_pos) + fa_ct_fwd.w;
         float slope = fa_rt_slope;
         vec4 pv = vec4(fa_world_pos, 1.0);
@@ -1538,22 +1549,35 @@ float fa_shadow_factor(vec3 n, vec3 l) {
                 if (rt.a > 0.5 && abs(d - rt.r) <= 0.002 * d + 0.01 + slope) {
                     rt_hit = true;
                     rt_vis = rt.g;
+                    if (mode > 1.5) {
+                        float packed = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), px + ivec2(int(fa_ct_a.z), 0), 0).r;
+                        if (packed < 16777214.5) {
+                            tinted = true;
+                            fa_rt_tint = fa_rt_unpack(packed);
+                        }
+                    }
                 }
             }
         }
     }
     float sun = 1.0;
-    if (!rt_hit || fa_ct_b.z > 0.5) { sun = fa_shadow_sun(fa_world_pos, n, l); }  // the cascades: no traced answer, or casters the rays do not see
-    if (rt_hit) { return fa_ct_b.z > 0.5 ? min(rt_vis, sun) : rt_vis; }
+    bool both = fa_ct_b.z > 0.5 && !tinted;  // casters the rays do not see: the darker of the two
+    if (!rt_hit || both) { sun = fa_shadow_sun(fa_world_pos, n, l); }  // the cascades: no traced answer, or those casters
+    if (rt_hit) { return both ? min(rt_vis, sun) : rt_vis; }
     return sun;
 }
 
 // One texel of the 3 x 3 block around the fragment's own, for fa_shadow_local_rt: `best` darkened by this texel's visibility of the light (the byte
 // of the integer in b that `div` selects) when the texel shows the fragment's surface. A function called eight times, not a loop: a `for` over
 // the nine texels with a texelFetch in it made the in-box WARP of Windows Server 2022 (D3D12 10.0.20348) lose the device on its first use.
+ivec2 fa_rt_tap_px = ivec2(0);  // the last texel that showed the surface (the glass's colour is read there)
 float fa_rt_local_tap(ivec2 p, ivec2 size, float d, float tol, float div, float best) {
-    vec4 rt = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), clamp(p, ivec2(0), size - 1), 0);
-    if (rt.a > 0.5 && abs(d - rt.r) <= tol) { best = min(best, mod(floor(rt.b / div), 256.0) / 255.0); }
+    ivec2 at = clamp(p, ivec2(0), size - 1);
+    vec4 rt = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), at, 0);
+    if (rt.a > 0.5 && abs(d - rt.r) <= tol) {
+        best = min(best, mod(floor(rt.b / div), 256.0) / 255.0);
+        fa_rt_tap_px = at;
+    }
     return best;
 }
 
@@ -1569,6 +1593,8 @@ float fa_rt_local_tap(ivec2 p, ivec2 size, float d, float tol, float div, float 
 float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
     bool traced = false;  // the light has a traced slot this frame (its visibility is in view 28, the maps may or may not have been drawn)
     float best = 2.0;     // the darkest visibility among the texels that show this surface (2 = none does)
+    bool tinted = false;
+    fa_rt_tint = vec3(1.0);
     if (fa_ct_b.w > 0.5 && fa_pbr.z > 0.5 && fa_shadow_lcfg.x > 0.5) {
         float slot = fa_light_texel(int(fa_shadow_lcfg.x + 0.5) - 1 + li).z;
         if (slot > 0.5) {
@@ -1588,6 +1614,7 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                     vec4 rt0 = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), px0, 0);
                     if (rt0.a > 0.5 && abs(d - rt0.r) <= tol) {
                         best = mod(floor(rt0.b / div), 256.0) / 255.0;
+                        fa_rt_tap_px = px0;
                     } else {
                         // Else the eight around it, written out (a loop here made the Windows Server 2022 WARP lose the device).
                         best = fa_rt_local_tap(px0 + ivec2(-1, -1), size, d, tol, div, best);
@@ -1599,6 +1626,14 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
                         best = fa_rt_local_tap(px0 + ivec2(0, 1), size, d, tol, div, best);
                         best = fa_rt_local_tap(px0 + ivec2(1, 1), size, d, tol, div, best);
                     }
+                    if (fa_ct_b.w > 1.5 && best <= 1.0) {
+                        vec4 glass = texelFetch(sampler2D(fa_screen_tex, fa_shadow_smp), fa_rt_tap_px + ivec2(size.x, 0), 0);
+                        float packed = slot < 1.5 ? glass.g : (slot < 2.5 ? glass.b : glass.a);
+                        if (packed < 16777214.5) {
+                            tinted = true;
+                            fa_rt_tint = fa_rt_unpack(packed);
+                        }
+                    }
                 }
             }
         }
@@ -1606,7 +1641,7 @@ float fa_shadow_local_rt(int li, vec3 lpos, vec3 world, vec3 n, vec3 l) {
     // ONE call site of fa_shadow_local (see fa_shadow_factor): asked when the light is not traced, or when the scene has casters the rays do
     // not see (fa_ct_b.z = 1: the answer is the darker of the two); a traced light in a scene without those never reads the maps.
     float m = 1.0;
-    if (!traced || fa_ct_b.z > 0.5) { m = fa_shadow_local(li, lpos, world, n, l); }
+    if (!traced || (fa_ct_b.z > 0.5 && !tinted)) { m = fa_shadow_local(li, lpos, world, n, l); }
     if (traced && best <= 1.0) { return min(best, m); }
     return m;
 }

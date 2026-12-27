@@ -115,10 +115,10 @@ LightSample fa_light_shadowed(int li, vec3 world_pos, vec3 gn) {
     LightSample ls = fa_light_sample_n(li, world_pos, gn);
     if (ls.type == 0 && li == 0) {
         ls.shadow = fa_shadow_factor(gn, ls.direction);
-        ls.color = ls.color * ls.shadow;
+        ls.color = ls.color * ls.shadow * fa_rt_tint;
     } else if (ls.type != 0 && ls.attenuation > 0.0) {
         ls.shadow = fa_shadow_local_rt(li, fa_light_texel(fa_light_base(li)).xyz, world_pos, gn, ls.direction);
-        ls.color = ls.color * ls.shadow;
+        ls.color = ls.color * ls.shadow * fa_rt_tint;
     }
     if (fa_ct_a.x > 0.5 && ls.attenuation > 0.0) {  // the contact shadow multiplies into the light's own shadow term
         float c = fa_contact_shadow(li, world_pos, gn, ls.direction, ls.type == 0 ? 1.0e9 : ls.distance);
@@ -164,6 +164,7 @@ float fa_light_shadow(int n, in SurfaceInput i) {
     if (n == 0 && fa_cl_ndir >= 1) {
         l = normalize(fa_light_texel(0).xyz);
         sh = fa_shadow_factor(i.world_normal, l);
+        sh *= dot(fa_rt_tint, vec3(0.2126, 0.7152, 0.0722));  // one number: the brightness the glass lets through
     } else if (li < fa_cl_ndir) {
         l = normalize(fa_light_texel(fa_light_base(li)).xyz);
     } else {
@@ -172,6 +173,7 @@ float fa_light_shadow(int n, in SurfaceInput i) {
         dist = length(d);
         l = d / max(dist, 1e-4);
         sh = fa_shadow_local_rt(li, lpos, i.world_pos, i.world_normal, l);
+        sh *= dot(fa_rt_tint, vec3(0.2126, 0.7152, 0.0722));
     }
     if (fa_ct_a.x > 0.5) { sh *= fa_contact_shadow(li, i.world_pos, i.world_normal, l, dist); }
     return sh;

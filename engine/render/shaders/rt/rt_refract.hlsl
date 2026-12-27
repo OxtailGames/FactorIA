@@ -44,6 +44,7 @@
 //        refraction atlas (shaders/xmit.glsl) reads the picture there, so the refracted image keeps the textures, the lights and the fog of the
 //        picture, and only what the screen cannot show is shaded here.
 #define FA_RT_GLASS 1  // the hit trace copes with walls millimetres apart
+#define FA_RT_TINT 1   // a shadow ray takes the colour of the glass it goes through
 #include "rt_hit.hlsli"
 #include "rt_media.hlsli"
 

@@ -780,6 +780,267 @@ void check_panes(Rig& rig, const char* what, const std::vector<Pane>& panes, int
     }
 }
 
+// What the shadow ray from `from` along `d` keeps of each colour through `panes` as far as the plane z = `zEnd`.
+Vec3 expect_shadow(const std::vector<Pane>& panes, Vec3 from, Vec3 d, float zEnd) {
+    Vec3 through{1, 1, 1};
+    for (const Pane& p : panes) {
+        if (!(p.zNear > from.z) || !(p.zNear < zEnd)) continue;
+        const float f = (1.0f - p.ior) / (1.0f + p.ior);
+        const float keep = 1.0f - f * f;
+        Vec3 c = p.albedo * (p.transmission * keep);
+        if (!p.thin()) {
+            const Vec3 coef = pane_coef(p);
+            const float len = (p.zNear - p.zFar) / std::fabs(d.z);
+            c = {c.x * keep * std::exp(-coef.x * len), c.y * keep * std::exp(-coef.y * len),
+                 c.z * keep * std::exp(-coef.z * len)};
+        }
+        through = {through.x * c.x, through.y * c.y, through.z * c.z};
+    }
+    return through;
+}
+
+Vec3 unpack_tint(float v) {
+    const auto b = std::uint32_t(v);
+    return {float(b & 255u) / 255.0f, float((b >> 8u) & 255u) / 255.0f, float(b >> 16u) / 255.0f};
+}
+
+// One frame of rt_shadow_tint: a wall at z = -8 seen from the origin, `panes` between, the sun behind the camera, one
+// point light at the camera and one between the panes. The finished shadow image is made up (every light reaches the
+// wall), with a band the solid casters already shadow and a band of sky.
+void check_tint(Rig& rig, const char* what, const std::vector<Pane>& panes) {
+    CAPTURE(std::string(what));
+    Device& dev = *rig.dev;
+    Mesh box = make_box({-1, -1, 0}, {1, 1, 1});
+    Mesh quad;
+    quad.vertices = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}};
+    quad.indices = {0, 1, 2, 0, 2, 3};
+    rig.upload(box);
+    rig.upload(quad);
+    AccelBuildFlags flags;
+    for (Mesh* m : {&box, &quad}) {
+        const AccelTriangles g = rig.geometry_of(*m);
+        auto bs = dev.blas_sizes(std::span<const AccelTriangles>(&g, 1), flags);
+        REQUIRE_MESSAGE(bs.ok(), bs.error().message);
+        m->blas = rig.make_as(AccelKind::Blas, bs->structure, "rt tint blas");
+        m->scratch = rig.make_scratch(std::max(bs->buildScratch, bs->updateScratch), "rt tint blas scratch");
+    }
+    std::vector<AccelInstance> instances(panes.size());
+    std::vector<fa::render::RtInstanceRecord> records(panes.size());
+    for (std::size_t i = 0; i < panes.size(); ++i) {
+        const Pane& p = panes[i];
+        const float depth = p.thin() ? 1.0f : p.zNear - p.zFar;
+        AccelInstance& in = instances[i];
+        in.transform[0] = in.transform[5] = kPaneHalf;
+        in.transform[10] = depth;
+        in.transform[3] = kPaneX;
+        in.transform[7] = kPaneY;
+        in.transform[11] = p.zFar;
+        in.blas = p.thin() ? quad.blas : box.blas;
+        in.mask = fa::render::kRtMaskTint;
+        in.customIndex = std::uint32_t(i);
+        in.opaque = true;
+        in.cullDisable = true;
+        fa::render::RtInstanceRecord& r = records[i];
+        std::memset(&r, 0, sizeof r);
+        std::memcpy(r.objectToWorld, in.transform, sizeof r.objectToWorld);
+        r.albedo[0] = p.albedo.x;
+        r.albedo[1] = p.albedo.y;
+        r.albedo[2] = p.albedo.z;
+        r.albedo[3] = 1.0f;
+        r.flags = fa::render::kRtFlagTwoSided | fa::render::kRtFlagRefractive;
+        r.volume[0] = p.ior;
+        r.volume[1] = p.thin() ? 0.0f : depth;
+        r.volume[2] = 1.0f;
+        r.volume[3] = p.transmission;
+        r.attenuation[0] = p.attenuation.x;
+        r.attenuation[1] = p.attenuation.y;
+        r.attenuation[2] = p.attenuation.z;
+    }
+    auto ts = dev.tlas_sizes(std::uint32_t(instances.size()), flags);
+    REQUIRE_MESSAGE(ts.ok(), ts.error().message);
+    const AccelStructure tlas = rig.make_as(AccelKind::Tlas, ts->structure, "rt tint tlas");
+    const Buffer tlasScratch = rig.make_scratch(std::max(ts->buildScratch, ts->updateScratch), "rt tint tlas scratch");
+    BufferDesc rbd;
+    rbd.size = records.size() * sizeof(fa::render::RtInstanceRecord);
+    rbd.usage.storageBuffer = true;
+    rbd.data = Range{records.data(), rbd.size};
+    rbd.label = "rt tint records";
+    const Buffer recordBuffer = dev.make_buffer(rbd);
+    ViewDesc rvd;
+    rvd.storageBuffer.buffer = recordBuffer;
+    rvd.label = "rt tint records view";
+    const View recordsView = dev.make_view(rvd);
+
+    World w;
+    Entity eye = w.create("eye");
+    auto& c = w.add<Camera>(eye);
+    c.projection = Projection::Perspective;
+    c.fov = 60.0f;
+    c.nearPlane = 0.1f;
+    c.farPlane = 200.0f;
+    CameraTarget target;
+    target.width = target.designWidth = kW;
+    target.height = target.designHeight = kH;
+    target.zeroToOne = true;
+    std::string warned;
+    const CameraGeometry cam = camera_geometry(w, eye, target, warned);
+    const std::size_t pixels = std::size_t(kW) * kH;
+    std::vector<float> prepass(pixels * 4, 0.0f), src(pixels * 4, 0.0f);
+    for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+            const std::size_t i = (std::size_t(y) * kW + x) * 4;
+            prepass[i] = 8.0f;  // the wall's view depth; its normal (g, b) = (0, 0) looks at the camera
+            prepass[i + 3] = 1.0f;
+            src[i] = 8.0f;
+            src[i + 1] = y < 8 ? 0.0f : 1.0f;       // the top band: already in solid shadow from the sun
+            src[i + 2] = y < 16 ? 255.0f : 65535.0f;  // the top two bands: the second light does not reach
+            src[i + 3] = y >= kH - 8 ? 0.0f : 1.0f;   // the bottom band: sky
+        }
+    }
+    View prepassView, srcView;
+    const gpu::Image prepassImg = rig.make_texture(prepass, "rt tint prepass", prepassView);
+    const gpu::Image srcImg = rig.make_texture(src, "rt tint source", srcView);
+    ImageDesc od;
+    od.width = 2 * kW;
+    od.height = kH;
+    od.pixelFormat = PixelFormat::Rgba32F;
+    od.usage.storageImage = true;
+    od.label = "rt tint out";
+    const gpu::Image outImg = dev.make_image(od);
+    ViewDesc ov;
+    ov.storageImage.image = outImg;
+    ov.label = "rt tint out view";
+    const View outView = dev.make_view(ov);
+
+    fa::render::RtEffectParams params{};
+    fa::render::fill_rt_effect_camera(params, cam, kW, kH, true);
+    params.lightDir[2] = 1.0f;
+    for (int i = 0; i < 4; ++i) params.user0[i] = fa::render::kRtShadowUser0[i];
+    params.user1[0] = 1.0f;
+    params.user1[1] = 2.0f;
+    const float lightZ[2] = {0.0f, -3.5f};
+    fa::render::RtLocalParams local{};
+    local.header[0] = 2.0f;
+    local.header[1] = fa::render::kRtLocalStopMetres;
+    local.header[2] = fa::render::kRtLocalStopCap;
+    for (int i = 0; i < 2; ++i) {
+        local.lights[i].posReach[2] = lightZ[i];
+        local.lights[i].posReach[3] = 100.0f;
+        local.lights[i].kind[0] = 1.0f;
+    }
+
+    const fa::rt_kernels::RtKernel* k = fa::rt_kernels::find_rt_kernel("rt_shadow_tint");
+    const fa::render::RtEffectKernelSpec* spec = fa::render::find_rt_effect_spec("rt_shadow_tint");
+    REQUIRE(k != nullptr);
+    REQUIRE(spec != nullptr);
+    SamplerDesc sd;
+    sd.label = "rt tint nearest";
+    const Sampler sampler = dev.make_sampler(sd);
+    PipelineDesc pd;
+    pd.compute = true;
+    const Shader shader = dev.make_shader(fa::render::rt_effect_shader_desc(*k, *spec, Backend::Metal));
+    pd.shader = shader;
+    pd.label = "rt_shadow_tint";
+    const Pipeline pipeline = dev.make_pipeline(pd);
+
+    CommandList& cl = dev.begin_commands("rt tint frame");
+    for (Mesh* m : {&box, &quad}) {
+        BlasBuild bb;
+        const AccelTriangles g = rig.geometry_of(*m);
+        bb.dst = m->blas;
+        bb.geometries = std::span<const AccelTriangles>(&g, 1);
+        bb.flags = flags;
+        bb.scratch = m->scratch;
+        auto r = cl.build_blas(bb);
+        REQUIRE_MESSAGE(r.ok(), r.error().message);
+    }
+    TlasBuild tb;
+    tb.dst = tlas;
+    tb.instances = instances;
+    tb.flags = flags;
+    tb.scratch = tlasScratch;
+    auto built = cl.build_tlas(tb);
+    REQUIRE_MESSAGE(built.ok(), built.error().message);
+    cl.begin_compute_pass("rt tint");
+    cl.set_pipeline(pipeline);
+    Bindings b;
+    b.views[fa::render::RtEffectBindings::kViewOut] = outView;
+    b.views[fa::render::RtEffectBindings::kViewPrepass] = srcView;
+    b.views[fa::render::RtEffectBindings::kViewAux] = prepassView;
+    b.views[fa::render::RtEffectBindings::kViewRecords] = recordsView;
+    b.samplers[fa::render::RtEffectBindings::kSampler] = sampler;
+    b.accelStructures[0] = tlas;
+    cl.set_bindings(b);
+    cl.set_uniforms(fa::render::RtEffectBindings::kUniformParams, Range{&params, sizeof params});
+    cl.set_uniforms(fa::render::RtEffectBindings::kUniformHit, Range{&local, sizeof local});
+    cl.dispatch(kW / 8, kH / 8, 1);
+    cl.end_pass();
+    dev.submit(cl);
+    dev.commit();
+    std::vector<std::uint8_t> bytes;
+    auto read = dev.read_storage_image(outImg, PixelFormat::Rgba32F, 0, 0, 2 * kW, kH, bytes);
+    REQUIRE_MESSAGE(read.ok(), read.error().message);
+    REQUIRE(bytes.size() == pixels * 2 * 4 * sizeof(float));
+    std::vector<float> got(pixels * 8);
+    std::memcpy(got.data(), bytes.data(), bytes.size());
+
+    int wrong = 0, copied = 0;
+    float worst = 0.0f;
+    for (int y = 0; y < kH; ++y) {
+        for (int x = 0; x < kW; ++x) {
+            const std::size_t i = std::size_t(y) * kW + x;
+            const float* left = &got[(std::size_t(y) * 2 * kW + x) * 4];
+            const float* right = &got[(std::size_t(y) * 2 * kW + kW + x) * 4];
+            for (int ch = 0; ch < 4; ++ch) copied += left[ch] != src[i * 4 + ch] ? 1 : 0;
+            Vec3 o, d;
+            cam.screen_ray({float(x) + 0.5f, float(y) + 0.5f}, {float(kW), float(kH)}, o, d);
+            d = normalize(d);
+            const Vec3 wallAt = d * (8.0f / -d.z);
+            const Vec3 from{wallAt.x, wallAt.y, wallAt.z + 0.036f};
+            const bool sky = src[i * 4 + 3] < 0.5f;
+            Vec3 want[3] = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
+            if (!sky && src[i * 4 + 1] > 0.0f) want[0] = expect_shadow(panes, from, {0, 0, 1}, 1.0e9f);
+            if (!sky)
+                for (int li = 0; li < 2; ++li) {
+                    if (li == 1 && src[i * 4 + 2] < 256.0f) continue;
+                    want[li + 1] = expect_shadow(panes, from, normalize(Vec3{0, 0, lightZ[li]} - from), lightZ[li]);
+                }
+            for (int s = 0; s < 3; ++s) {
+                const Vec3 g = unpack_tint(right[s]);
+                const float err = std::max(
+                    {std::fabs(g.x - want[s].x), std::fabs(g.y - want[s].y), std::fabs(g.z - want[s].z)});
+                worst = std::max(worst, err);
+                if (err > 0.01f) {
+                    if (wrong++ % 97 == 0)
+                        MESSAGE("px " << x << "," << y << " slot " << s << " got " << g.x << " " << g.y << " " << g.z
+                                      << " want " << want[s].x << " " << want[s].y << " " << want[s].z);
+                }
+            }
+        }
+    }
+    CAPTURE(worst);
+    CHECK(wrong == 0);
+    CHECK(copied == 0);
+
+    dev.destroy_pipeline(pipeline);
+    dev.destroy_shader(shader);
+    dev.destroy_sampler(sampler);
+    dev.destroy_view(recordsView);
+    dev.destroy_view(prepassView);
+    dev.destroy_view(srcView);
+    dev.destroy_view(outView);
+    dev.destroy_image(prepassImg);
+    dev.destroy_image(srcImg);
+    dev.destroy_image(outImg);
+    dev.destroy_buffer(recordBuffer);
+    dev.destroy_buffer(tlasScratch);
+    dev.destroy_accel_structure(tlas);
+    for (Mesh* m : {&box, &quad}) {
+        dev.destroy_accel_structure(m->blas);
+        rig.release(*m);
+    }
+}
+
 }  // namespace
 
 TEST_CASE("rt refract on Metal: panes, nested volumes and a camera inside one follow Beer-Lambert's formula") {
@@ -831,6 +1092,24 @@ TEST_CASE("rt refract on Metal: panes, nested volumes and a camera inside one fo
     check_panes(rig, "the camera inside two volumes", {tank, bubble, blue}, 4);
 
     rig.release_pipeline();
+}
+
+TEST_CASE("rt shadow tint on Metal: the shadow through glass follows Beer-Lambert's formula for every light") {
+    Rig rig;
+    std::string skip;
+    if (!rig.open(skip)) {
+        MESSAGE("skipped: " << skip);
+        return;
+    }
+    const Pane red{-3.0f, -3.0f, 1.5f, 0, {1, 1, 1}, {0.9f, 0.2f, 0.2f}};
+    const Pane cyan{-4.0f, -4.0f, 1.33f, 0, {1, 1, 1}, {0.2f, 0.8f, 0.9f}};
+    const Pane half{-5.0f, -5.0f, 1.0f, 0, {1, 1, 1}, {0.6f, 0.6f, 0.9f}, 0.5f};
+    const Pane green{-4.5f, -5.5f, 1.5f, 0, {0.5f, 0.9f, 0.6f}};
+    check_tint(rig, "one pane", {red});
+    check_tint(rig, "two panes", {red, cyan});
+    check_tint(rig, "three panes", {red, cyan, half});
+    check_tint(rig, "a volume", {green});
+    check_tint(rig, "a volume behind a pane", {red, green});
 }
 
 TEST_CASE(

@@ -7,7 +7,11 @@
 // out of a volume that is not that medium, bends nothing: the ray goes straight on and the stack notes the crossing. So a liquid
 // may reach into the wall of its glass and ice into its water, and every interface is bent once, with the right two indices.
 
+#ifndef FA_RT_MEDIA_HLSLI
+#define FA_RT_MEDIA_HLSLI
+
 static const uint kRtMaxMedia = 4u;
+static const uint kRtMaxShadowLayers = 8u;  // glass surfaces a shadow ray is tinted by; the light passes the rest
 static const uint kRtPriorityShift = 24u;
 static const uint kRtMaxProbeHits = 8u;  // surfaces rt_media_at_origin walks
 
@@ -156,3 +160,51 @@ void rt_media_at_origin(float3 origin, float3 dir, float tmax, RtRayCone cone, i
     // The innermost is left first: pushed last, so it wins among equal priorities.
     for (uint k = found.count; k > 0u; --k) rt_media_push(media, found.m[k - 1u]);
 }
+
+// The share a surface between the two indices of refraction reflects, looked at head on.
+float rt_media_f0(float n1, float n2) {
+    const float k = (n1 - n2) / (n1 + n2);
+    return k * k;
+}
+
+// What the glass along a shadow ray (kRtMaskTint) lets through, in colour: each surface its tint (the base colour times the
+// transmission) and the reflection head on, each volume Beer-Lambert over the distance travelled inside. The ray goes straight
+// on (no caustics). Below 1 once it has met any glass, which is how the lit pass knows a tinted texel.
+float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone) {
+    float3 through = float3(1.0, 1.0, 1.0);
+    RtMedia media = rt_media_none();
+    float3 from = origin;
+    float gone = 0.0;
+    for (uint i = 0u; i < kRtMaxShadowLayers; ++i) {
+        float t;
+        uint record, prim;
+        float2 bary;
+        bool front;
+        if (!(tmax > gone) ||
+            !rt_closest_hit_ff(from, dir, 0.0, tmax - gone, kRtMaskTint, cone, t, record, prim, bary, front))
+            break;
+        const RtInstanceRecord r = g_records[NonUniformResourceIndex(record)];
+        through *= rt_media_transmit(media, t);
+        const float3 tint = saturate(r.albedo.rgb) * (saturate(r.volume.w) * (1.0 - saturate(r.metalness)));
+        if (r.volume.y > 0.0) {
+            const RtMedium x = rt_medium_of(r, record);
+            const RtInterface f = rt_media_interface(media, x, front);
+            if (f.at < 0 && !front) {
+                through *= exp(-x.coef * (gone + t));  // the ray began inside it
+            } else {
+                if (front) through *= tint;
+                if (f.bends) through *= 1.0 - rt_media_f0(f.n1, f.n2);
+                rt_media_cross(media, x, f);
+            }
+        } else {
+            through *= tint * (1.0 - rt_media_f0(1.0, clamp(r.volume.x, 1.0, 3.0)));
+        }
+        through = min(through, float3(254.0 / 255.0, 254.0 / 255.0, 254.0 / 255.0));
+        const float step = t + 0.001 + 0.0001 * t;
+        from += dir * step;
+        gone += step;
+    }
+    return through;
+}
+
+#endif

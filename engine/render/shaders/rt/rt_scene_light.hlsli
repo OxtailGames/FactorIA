@@ -310,24 +310,13 @@ RtLightSample rt_scene_light_eval(RtGridLight light, RtShadeInput s, float2 u) {
 
 float rt_scene_lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
-// Whether the sample's shadow ray reaches it (any hit ends the search, as rt_sun_visibility).
-float rt_scene_visible(RtShadeInput s, RtLightSample light, float hitT, float width) {
-    if (!light.shadow) return 1.0;
+// What of the sample's light its shadow ray lets arrive.
+RtVis rt_scene_visible(RtShadeInput s, RtLightSample light, float hitT, float width) {
+    if (!light.shadow) return (RtVis)1.0;
     const float offset = g_hit.limits.x + g_hit.limits.y * hitT;
     const float reach = light.reach - 2.0 * offset;
-    if (!(reach > 0.0)) return 1.0;
-    RayDesc ray;
-    ray.Origin = s.position + s.geomNormal * offset;
-    ray.TMin = 0.0;
-    ray.Direction = light.dir;
-    ray.TMax = reach;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(g_tlas, RAY_FLAG_NONE, kRtMaskCastsShadow, ray);
-    RtRayCone cone;
-    cone.width = width;
-    cone.spread = 0.0;
-    RT_ALPHA_PROCEED(q, ray.Direction, cone);
-    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+    if (!(reach > 0.0)) return (RtVis)1.0;
+    return rt_ray_visibility(s.position + s.geomNormal * offset, light.dir, reach, width);
 }
 
 // The light of the grid's lights and the directional ones besides the sun at a hit. With no more lights on the point than

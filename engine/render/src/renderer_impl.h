@@ -912,6 +912,7 @@ struct Renderer::Impl {
     std::atomic<int> rtLocalCandidatesShown{0},
         rtLocalTracedShown{0};  // rtLocalFrame of the last whole frame (Renderer::ray_tracing_local_shadows)
     bool rtWarnedLocal = false;
+    bool rtWarnedTint = false;
     // M79-P4a (rt_gi.h, renderer_gi.cpp): the GI probes updated by rays. build_graph keeps the name of the main camera's `rt-accel` pass and the
     // constants of the kernels that shade a hit (both reset by rt_begin_frame): gi_plan, which runs after the cameras' jobs, orders its pass
     // after that one. `rtGiStatus` is what Renderer::ray_tracing_gi_status says (the last whole frame).

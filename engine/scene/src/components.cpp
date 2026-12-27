@@ -3124,6 +3124,10 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "equal numbers the one the ray went into last. Give the liquid of a glass more than the glass, and "
                "overlap them a little, so no gap of air shows between them. Translucency and path tracer only.")
         .range(0, 255)
+        .field("solidShadow", &MeshRenderer::solidShadow,
+               "Ray traced shadows: true makes this transmissive mesh block the light whole, like an opaque one. False "
+               "(default) lets the light through in the colour of the glass (baseColor times transmission, and the "
+               "attenuation of a volume). Nothing changes for a mesh with transmission 0, nor in shadow maps.")
         .field("subsurface", &MeshRenderer::subsurface,
                "Strength 0..1 of the screen-space subsurface scattering (skin, wax, marble): the diffuse light "
                "of the surface is blurred over subsurfaceRadius metres, so light that enters the lit side leaves "

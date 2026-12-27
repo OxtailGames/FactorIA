@@ -270,7 +270,7 @@ void RtScene::prepare_skinned(const Vec3&) {
         for (std::uint32_t i : skinned) {
             keep[i] = 0;
             // Out of the TLAS, so its sun shadow comes from the cascades (the lit pass takes the min when this is not zero).
-            if (items_[i].instance.mask & kRtMaskCastsShadow) ++stats_.untracedCasters;
+            if (items_[i].instance.mask & kRtMaskAnyCaster) ++stats_.untracedCasters;
         }
         dropped = std::uint32_t(skinned.size());
         if (!warnedSkinKernel_) {
@@ -297,7 +297,7 @@ void RtScene::prepare_skinned(const Vec3&) {
             if (next > kMaxSkinnedVertices || count >= kMaxSkinnedInstances) {
                 keep[i] = 0;
                 ++dropped;
-                if (items_[i].instance.mask & kRtMaskCastsShadow) ++stats_.untracedCasters;
+                if (items_[i].instance.mask & kRtMaskAnyCaster) ++stats_.untracedCasters;
                 warn_skin_budget(items_[i].mesh->key, items_[i].vertexCount);
                 continue;
             }
