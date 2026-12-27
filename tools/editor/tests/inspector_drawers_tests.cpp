@@ -25,12 +25,14 @@ struct FakeHost : InspectorHost {
     std::map<std::string, std::string> names;  // autotest name -> node
     std::string shown;
     std::vector<toolui::DropOption> options;
-    std::size_t asked = 0, read = 0;  // lists of files asked for, elements of long arrays read
+    bool keepOptions = false;
+    std::size_t read = 0;  // elements of long arrays read
 
     std::span<const toolui::DropOption> asset_options(const std::string& type, std::uint64_t& revision) override {
-        ++asked;
-        options.assign(1, inspector_no_file_option(type));
-        for (const std::string& file : files) options.push_back({.key = file, .name = toolui::literal_text(file)});
+        if (options.empty() || !keepOptions) {  // as the editor's: built once for the same list
+            options.assign(1, inspector_no_file_option(type));
+            for (const std::string& file : files) options.push_back({.key = file, .name = toolui::literal_text(file)});
+        }
         revision = 1;
         return options;
     }
@@ -274,4 +276,21 @@ TEST_CASE("inspector drawers: a curve, a gradient, an asset and an entity declar
     CHECK(entity.host.shown == "e1");
     CHECK(entity.changes.empty());
     CHECK(entity.no_errors());
+}
+
+TEST_CASE("inspector drawers: a closed file field costs the same with no files and with 50,000") {
+    // What one build of a closed field with a file costs the toolkit once the list has been looked through.
+    const auto cost = [](int files) {
+        Draw d("Sprite", "texture", "art/file-0.png");
+        d.host.files.clear();
+        d.host.keepOptions = true;
+        for (int i = 0; i < files; ++i) d.host.files.push_back("art/file-" + std::to_string(i) + ".png");
+        d.settle();
+        d.build();
+        const std::uint64_t before = d.ui.work();
+        d.build();
+        CHECK(d.no_errors());
+        return d.ui.work() - before;
+    };
+    CHECK(cost(50000) == cost(1));
 }
