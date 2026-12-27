@@ -303,7 +303,8 @@ panel (with size handles in the viewport: [UI in the world](UI_WORLD.md#in-the-e
 Paste (see "Copy, cut, paste and duplicate"), Rename (in the row itself, also F2; Enter keeps the new name, Esc leaves the
 old one), Active, Attach to bone, Move to the top level, Delete (also the Del key). **+** and the right-click menu of the empty space create a
 top-level entity; that menu also makes a geometry cache. The search box keeps the entities whose name or id contains every
-word typed, as a flat list in the order they were made. The keyboard moves through the rows: the arrows (Left and Right
+word typed, as a flat list in the order they were made. While the game plays, the panel reads new, moved and renamed
+entities at most 10 times a second. The keyboard moves through the rows: the arrows (Left and Right
 close and open a row), Shift to select a range, typing the start of a name to jump to it (not while the pointer is over the viewport: W, E and R are the gizmos' there), Shift+F10 for the row menu. Only
 the rows on screen are built, so a scene of 100,000 entities scrolls like a small one; there a search fills in over a few
 frames.
