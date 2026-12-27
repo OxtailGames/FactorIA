@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.81.0",
-  "template": "b1f7f829a157f1275ba36684680c4651e1e37c5638025188756c0a06c0013a5e",
+  "template": "67d056e210e18c82d2558b57fe816011fd0f70c715c6e2f0bea7ab552751cf0b",
   "slang": "metal_macos",
   "params": [
     "base"
