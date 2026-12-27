@@ -38,6 +38,10 @@ the depth of the first caster.
   volumes cast nothing here.
 - Camera views and render targets (`CameraView`, `Camera.renderTarget`), XR eyes and global illumination captures draw
   no colour: the glass casts a solid shadow there.
+- With ray traced shadows on, the rays draw the coloured shadows of the lights they trace and these maps are off for
+  every light: a light the rays leave to its map has a solid shadow of the glass.
+- Glass with a volume (`thickness` above 0 and an `attenuationColor`) absorbs over the way between its front and its back
+  faces, so it needs a closed mesh: an open sheet has no back and takes its tint alone. Use `thickness` 0 for a sheet.
 
 ## Where it does not run
 
@@ -52,8 +56,8 @@ light, six per point light), `shadow-tint` reads it and the depth prepass at the
 few frames after the last caster leaves. `render.stats` gives `translucentShadowCasters` (instances drawn into those
 maps) and `translucentShadowBytes`; `render.frame_graph` gives the time of each pass.
 
-`translucentShadowCasters` counts particles too. The maps are as fine as their view: a sun cascade or a local light's face uses up to 1024 texels a side (512 per face
-with more than six local views). A shadow from a small pane far from the camera is softer than the solid ones.
+`translucentShadowCasters` counts particles too. The maps are as fine as their view: a sun cascade uses up to 1024 texels a side,
+a local light's face up to 512 (256 with more than six local views). A shadow from a small pane far from the camera is softer than the solid ones.
 
 ## Shadows of particles
 
@@ -69,7 +73,10 @@ steam or a flock of leaves darken and colour what is under them.
   blended mesh.
 - One draw per emitter and map. A map holding only particles is at most 512 texels a side for a sun cascade and 256 for a
   local light's face. An emitter with more than 4096 live particles puts every second, third, ... one into the map, each
-  that many times as dense.
+  that many times as dense. All the emitters together put 32,768 particles in at most: past that each gives up the same
+  part of its own.
+- Smoke does not move the solid shadows: with `shadowDistance` 0 the sun's range is what the solid casters need, so smoke
+  farther from the camera than all of them casts nothing until you set `shadowDistance`.
 - Cast nothing: `blend: "additive"` (it adds light), screen-space emitters, trail ribbons, an emitter the camera does not
   see (its layer mask). The look of an emitter's own material is not reproduced.
 - Where the rays trace a light's shadows, particles cast nothing on it.

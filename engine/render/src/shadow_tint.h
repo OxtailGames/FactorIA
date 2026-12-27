@@ -109,9 +109,12 @@ std::uint64_t gather_tint_casters(const MeshItem& item, bool linear, TextureAsse
 
 // The particles of the emitters with castShadow that `frame`'s camera shows, one caster per emitter (and per sub-emitter),
 // appended to `out`. An emitter with more than kTintParticleQuads live particles is drawn with every n-th of them, each
-// n times as dense.
+// n times as dense, and all of them share kTintParticleFrame.
 void gather_tint_particles(World& world, Frame& frame, std::vector<TintCaster>& out);
 inline constexpr int kTintParticleQuads = 4096;
+inline constexpr int kTintParticleFrame = 32768;
+// Every how many of its `live` (> 0) particles an emitter draws one, when all of the frame's ask for `asked` records together.
+int tint_particle_step(int live, long long asked);
 // A map that only particles are in is drawn with at most this many texels a side (half for a point or spot light's).
 inline constexpr int kTintParticleTile = 512;
 

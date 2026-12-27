@@ -278,6 +278,8 @@ struct Renderer::Impl::DrawContext {
     // tint_plan: the views, the lights and the draws (`plan.on`). shadow_bounds keeps the box of the casters for the sun's own maps of a paged sun.
     struct {
         bool candidate = false;
+        bool meshes = false;    // one of the casters is a mesh (tint_mark)
+        bool glassOut = false;  // the pages of the virtual shadow maps leave those meshes out (tint_plan)
         std::vector<render::TintCaster> casters;
         render::ShadowTintPlan plan;
         Vec3 boxMin{}, boxMax{};
@@ -2945,6 +2947,11 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
     if (!any) return;
     const Frame& fr = ctx.fr;
     const SceneSettings& settings = ctx.world.settings();
+    // How far the sun's shadows reach: the light's distance, else the scene's, else what the solid casters need (0: what all of
+    // them need, see plan_cascades). Smoke that spreads must not move the solid shadows' cascades.
+    float shadowDist = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
+    if (shadowDist <= 0.0f && solid && !ctx.tint.casters.empty())
+        shadowDist = render::auto_shadow_far(fr.cam.position, solidMin, solidMax);
     // The sun's tiles: texels per side of a cascade's map: the light's shadowResolution, else 2048 for one cascade and 1024 for several
     // (the atlas stays 2048 x 2048 for four).
     // Pages (SceneSettings.shadowMethod "virtual"): the sun has no cascades and the point, spot and area lights no tiles; all
@@ -3029,11 +3036,9 @@ void Renderer::Impl::shadow_bounds(DrawContext& ctx) {
         tileSizes.push_back(atlas.tiles[tileSizes.size()].size);
     const int count = int(tileSizes.size());
     if (count > 0) {
-        // The camera's slice of the world: from its near plane to the shadow distance (the light's, else the scene's, else what the
-        // casters need, see plan_cascades).
+        // The camera's slice of the world: from its near plane to the shadow distance.
         const render::CameraFrustum cf =
             render::camera_frustum(fr.cam.invViewProj, ctx.z01, fr.cam.position, normalize(fr.cam.forward));
-        const float shadowDist = ctx.sun.distance > 0.0f ? ctx.sun.distance : settings.shadowDistance;
         const render::CascadePlan plan = render::plan_cascades(
             cf, bmin, bmax, normalize(ctx.lightDirForShadow), shadowDist, settings.shadowCascadeSplit,
             settings.shadowCascadeBlend, tileSizes, ctx.z01, ctx.world.origin());
@@ -3264,9 +3269,9 @@ void Renderer::Impl::vsm_pages_pass(DrawContext& ctx) {
                 cl.set_scissor(rect.sx, rect.sy, rect.texels_w(), rect.texels_h(), true);
                 copy_mat(u.fa_light_vp, render::vsm_page_matrix(job, r, ctx.z01, gpu.is_gl()));
                 // M127.2: the pages of a light with a coloured shadow hold only its solid casters.
-                bool tinted = ctx.tint.plan.on && ctx.tint.plan.sun && rect.light == 0;
+                bool tinted = ctx.tint.glassOut && rect.light == 0;
                 for (const render::VsmJobLight& l : job.lights)
-                    if (ctx.tint.plan.on && rect.light == l.number)
+                    if (ctx.tint.glassOut && rect.light == l.number)
                         tinted = ctx.lights[std::size_t(l.index)].rtSlot > 0;
                 for (const render::VsmRun& run : job.runs) {
                     if (run.rect != int(r)) continue;
@@ -3303,7 +3308,9 @@ void Renderer::Impl::tint_mark(DrawContext& ctx) {
     TextureAsset* white = assets->white();  // (ctx.white is set later)
     for (MeshItem& mi : ctx.blended) {
         const std::uint64_t mask = render::gather_tint_casters(mi, fr.linear, white, ctx.tint.casters);
-        if (mask) mi.rtGlass = mask;  // last in its shadow runs, which the solid maps leave out
+        if (!mask) continue;
+        mi.rtGlass = mask;  // last in its shadow runs, which the solid maps leave out
+        ctx.tint.meshes = true;
     }
     if (ctx.tint.casters.empty() || !gpu.prepass_ready() || !shadowTint.ready(gpu.device())) return;
     ctx.tint.candidate = true;
@@ -3311,17 +3318,18 @@ void Renderer::Impl::tint_mark(DrawContext& ctx) {
 }
 
 // Virtual shadow maps keep pages from frame to frame: the pages of a light are drawn again when its casters of a coloured
-// shadow move in or out of them (the next frame: this one's pages were chosen before).
+// shadow move in or out of them (the next frame: this one's pages were chosen before). Particles are in no page, and whether
+// a mesh is in view this frame does not count: neither a puff of smoke nor a turn of the camera draws the pages again.
 void Renderer::Impl::tint_pages(DrawContext& ctx) {
     if (!ctx.vsm || !ctx.vsmJob) return;
     render::VsmView& view = vsm->views[std::size_t(ctx.vsmJob->view)];
-    const bool sun = ctx.tint.plan.on && ctx.tint.plan.sun;
+    const bool sun = ctx.tint.glassOut;
     if (view.sunTinted != sun) {
         vsm->pool.dirty_light(0, view.id, false);
         view.sunTinted = sun;
     }
     for (const render::VsmJobLight& l : ctx.vsmJob->lights) {
-        const bool tinted = ctx.tint.plan.on && ctx.lights[std::size_t(l.index)].rtSlot > 0;
+        const bool tinted = ctx.tint.glassOut && ctx.lights[std::size_t(l.index)].rtSlot > 0;
         for (render::VsmViewLight& drawn : view.lights)
             if (drawn.number == l.number && drawn.tinted != tinted) {
                 vsm->pool.dirty_light(l.number, view.id, false);
@@ -3332,6 +3340,7 @@ void Renderer::Impl::tint_pages(DrawContext& ctx) {
 
 void Renderer::Impl::tint_plan(DrawContext& ctx) {
     ctx.tint.plan = render::ShadowTintPlan{};
+    ctx.tint.glassOut = ctx.tint.candidate && ctx.tint.meshes && ctx.doPrepass && ctx.doShadows;
     if (!ctx.tint.candidate || !ctx.doPrepass || !ctx.doShadows) return tint_pages(ctx);
     const Frame& fr = ctx.fr;
     render::TintViewsIn in;

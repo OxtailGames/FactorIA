@@ -9,6 +9,7 @@
 #include "renderer_test_access.h"
 #include "gpu/device.h"
 #include "rt_effect.h"
+#include "shadow_tint.h"
 using namespace fa;
 using namespace fa::test;
 
@@ -337,4 +338,104 @@ TEST_CASE("shadow tint: smoke alone, with no solid caster in the scene, still da
         INFO("lit " << lit.r << ", smoke " << smoke.r);
         CHECK(smoke.r < 0.85f * lit.r);
     }
+}
+
+TEST_CASE("shadow tint: a glass that comes, goes or turns solid redraws the virtual pages already kept") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    for (LightType light : {LightType::Directional, LightType::Point}) {
+        INFO("light type " << int(light));
+        TintScene s;
+        s.light = light;
+        s.method = ShadowMethod::Virtual;
+        const Color lit = middle(picture(g, s));
+        s.panes = 1;
+        const Color glass = middle(picture(g, s));
+        s.solid = true;
+        const Color solid = middle(picture(g, s));
+
+        // One world from here on: its pages stay from one picture to the next.
+        s.solid = false;
+        World w;
+        build(w, s);
+        Entity pane = w.find("pane0");
+        REQUIRE(w.get<MeshRenderer>(pane) != nullptr);
+        const auto settled = [&] {
+            for (int i = 0; i < 3; ++i) g.draw(w);
+            for (int round = 0; round < 4 && g.renderer.complete_shadow_pages() > 0; ++round) g.draw(w);
+            return middle(g.draw(w));
+        };
+        const auto near_to = [](const Color& a, const Color& b) {
+            return std::fabs(a.r - b.r) < 0.03f && std::fabs(a.g - b.g) < 0.03f && std::fabs(a.b - b.b) < 0.03f;
+        };
+        CHECK(near_to(settled(), glass));
+        w.get<MeshRenderer>(pane)->solidShadow = true;
+        CHECK(near_to(settled(), solid));
+        w.get<MeshRenderer>(pane)->solidShadow = false;
+        CHECK(near_to(settled(), glass));
+        w.set_active(pane, false);
+        CHECK(near_to(settled(), lit));
+        w.set_active(pane, true);
+        CHECK(near_to(settled(), glass));
+    }
+}
+
+TEST_CASE("shadow tint: smoke in or out of the scene draws no virtual page again") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    TintScene s;
+    s.method = ShadowMethod::Virtual;
+    s.smoke = 1;
+    World w;
+    build(w, s);
+    Entity smoke = w.find("smoke0");
+    REQUIRE(w.get<ParticleEmitter>(smoke) != nullptr);
+    g.update(w, 1.0f / 30.0f);
+    for (int i = 0; i < 3; ++i) g.draw(w);
+    for (int round = 0; round < 4 && g.renderer.complete_shadow_pages() > 0; ++round) g.draw(w);
+    g.draw(w);
+    CHECK(g.renderer.stats().translucentShadowCasters > 0);
+    for (bool casts : {false, true}) {
+        w.get<ParticleEmitter>(smoke)->castShadow = casts;
+        for (int i = 0; i < 3; ++i) {
+            g.draw(w);
+            CHECK(g.renderer.stats().shadowPagesDrawn == 0);
+        }
+    }
+}
+
+TEST_CASE("shadow tint: smoke that spreads leaves the solid shadows as they were") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    TintScene s;
+    s.panes = 1;
+    s.solid = true;
+    s.cascades = 4;
+    const Image before = picture(g, s);
+    World w;
+    build(w, s);
+    // Far behind the camera's back: it shades nothing in view, but the box of the casters now reaches it.
+    auto& p = w.add<ParticleEmitter>(make(w, "far smoke", {0, 5, 400}));
+    p.is3D = true;
+    p.emitting = false;
+    p.rate = 0;
+    p.burst = p.maxParticles = 1;
+    p.lifetime = 1000;
+    p.speed = 0;
+    p.gravity = {0, 0, 0};
+    p.castShadow = true;
+    g.update(w, 1.0f / 30.0f);
+    g.draw(w);
+    const Image after = g.draw(w);
+    CHECK(differing(before, after) < before.width * before.height / 200);
+}
+
+TEST_CASE("shadow tint: the emitters share the frame's particles") {
+    CHECK(render::tint_particle_step(1, 1) == 1);
+    CHECK(render::tint_particle_step(4096, 4096) == 1);
+    CHECK(render::tint_particle_step(4097, 4096) == 2);
+    // 256 full emitters: together no more than the frame's.
+    const int step = render::tint_particle_step(4096, 256LL * 4096);
+    CHECK((4096 + step - 1) / step * 256 <= render::kTintParticleFrame);
+    CHECK(render::tint_particle_step(3, 1LL << 40) == 3);  // the least an emitter draws is one
 }

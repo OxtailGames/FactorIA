@@ -2,9 +2,11 @@
 #include "shadow_tint.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <tuple>
 
 #include "fa/core/det_math.h"
 #include "fa/core/log.h"
@@ -123,28 +125,53 @@ std::uint64_t gather_tint_casters(const MeshItem& mi, bool linear, TextureAsset*
     return mask;
 }
 
+int tint_particle_step(int live, long long asked) {
+    long long most = std::min(live, kTintParticleQuads);
+    if (asked > kTintParticleFrame) most = most * kTintParticleFrame / asked;
+    most = std::max(most, 1LL);
+    return int((live + most - 1) / most);
+}
+
 void gather_tint_particles(World& world, Frame& f, std::vector<TintCaster>& out) {
     auto& all = world.particles();
     TextureAsset* white = f.assets->white();
-    world.each<ParticleEmitter>([&](Entity e, ParticleEmitter& em) {
+    // The state of an emitter that is drawn, or null.
+    const auto drawn = [&](Entity e, const ParticleEmitter& em) -> const ParticleEmitterState* {
         const ParticleEmitterState* st = all.find(e);
-        if (!st || st->sim.empty() || particle_screen_space(em) || !entity_active(world, f, e) ||
-            !f.mask.draws(world, e))
-            return;
+        const bool shown = st && !st->sim.empty() && !particle_screen_space(em) && entity_active(world, f, e) &&
+                           f.mask.draws(world, e);
+        return shown ? st : nullptr;
+    };
+    const auto casts = [](const ParticleEmitter& c, int live) {
+        return c.castShadow && c.blend != BlendMode::Additive && live > 0;
+    };
+    // Many emitters share the frame's records: each gives up the same part of its own.
+    long long asked = 0;
+    world.each<ParticleEmitter>([&](Entity e, ParticleEmitter& em) {
+        const ParticleEmitterState* st = drawn(e, em);
+        for (int g = 0; st && g < st->sim.group_count(); ++g) {
+            const int live = st->sim.live(g);
+            if (casts(st->sim.group_emitter(g, em), live)) asked += std::min(live, kTintParticleQuads);
+        }
+    });
+    if (asked == 0) return;
+    world.each<ParticleEmitter>([&](Entity e, ParticleEmitter& em) {
+        const ParticleEmitterState* st = drawn(e, em);
+        if (!st) return;
         const ParticleSim& sim = st->sim;
         const Mat4 m = world.world_matrix(e);
         const Color tint = inherited_tint(world, f, e, true);
         for (int g = 0; g < sim.group_count(); ++g) {
             const ParticleEmitter& c = sim.group_emitter(g, em);
             const int live = sim.live(g);
-            if (!c.castShadow || c.blend == BlendMode::Additive || live <= 0) continue;
+            if (!casts(c, live)) continue;
             const ParticleStyle& style = sim.group_style(g);
             const bool soft = c.texture.empty() && !c.pixelMode;
             TextureAsset* tex = c.texture.empty() || c.pixelMode ? white : f.assets->texture(c.texture);
             const bool flipbook = !soft && !c.pixelMode && flipbook_frame_count(c) > 1;
             const float cw = float(tex->width) / float(std::max(1, c.flipbookColumns));
             const float ch = float(tex->height) / float(std::max(1, c.flipbookRows));
-            const int step = (live + kTintParticleQuads - 1) / kTintParticleQuads;
+            const int step = tint_particle_step(live, asked);
             TintCaster caster;
             caster.quads.reserve(std::size_t((live + step - 1) / step));
             caster.texture = tex->gpu_view();
@@ -194,22 +221,38 @@ void gather_tint_particles(World& world, Frame& f, std::vector<TintCaster>& out)
 static void build_tint_draws(ShadowTintPlan& plan, const std::vector<TintCaster>& casters, bool zeroToOne) {
     plan.draws.clear();
     plan.instanceData.clear();
-    // Casters that differ only in where they stand (and in their tint) share a draw.
-    auto same = [](const TintCaster& a, const TintCaster& b) {
-        return a.quads.empty() && b.quads.empty() && a.vertices.id == b.vertices.id && a.indices.id == b.indices.id &&
-               a.indexOffset == b.indexOffset && a.indexCount == b.indexCount && a.texture.id == b.texture.id &&
-               a.textureFix == b.textureFix && a.uvScale[0] == b.uvScale[0] && a.uvScale[1] == b.uvScale[1] &&
-               std::memcmp(&a.terms, &b.terms, sizeof a.terms) == 0;
+    // Casters that differ only in where they stand (and in their tint) share a draw: sorted by all the rest, the casters of a
+    // group are neighbours, in the order they were gathered. An emitter is a group of its own.
+    const auto order = [&](std::size_t x, std::size_t y) {
+        const TintCaster &a = casters[x], &b = casters[y];
+        const auto key = [](const TintCaster& c) {
+            return std::make_tuple(c.quads.empty(), c.vertices.id, c.indices.id, c.indexOffset, c.indexCount,
+                                   c.texture.id, c.textureFix, std::bit_cast<std::uint32_t>(c.uvScale[0]),
+                                   std::bit_cast<std::uint32_t>(c.uvScale[1]));
+        };
+        const auto ka = key(a), kb = key(b);
+        if (ka != kb) return ka < kb ? -1 : 1;
+        return std::memcmp(&a.terms, &b.terms, sizeof a.terms);
     };
-    std::vector<std::size_t> group(casters.size());  // the first caster each one is drawn with
-    for (std::size_t i = 0; i < casters.size(); ++i) {
-        group[i] = i;
-        for (std::size_t k = 0; k < i; ++k)
-            if (group[k] == k && same(casters[k], casters[i])) {
-                group[i] = k;
-                break;
-            }
+    std::vector<std::size_t> sorted(casters.size());
+    for (std::size_t i = 0; i < casters.size(); ++i) sorted[i] = i;
+    std::sort(sorted.begin(), sorted.end(), [&](std::size_t x, std::size_t y) {
+        const int c = order(x, y);
+        return c != 0 ? c < 0 : x < y;
+    });
+    struct Group {
+        std::size_t begin, end;  // of `sorted`
+    };
+    std::vector<Group> groups;
+    for (std::size_t i = 0; i < sorted.size(); ++i) {
+        const bool joins = !groups.empty() && casters[sorted[i]].quads.empty() && order(sorted[i - 1], sorted[i]) == 0;
+        if (joins)
+            groups.back().end = i + 1;
+        else
+            groups.push_back({i, i + 1});
     }
+    std::sort(groups.begin(), groups.end(),
+              [&](const Group& a, const Group& b) { return sorted[a.begin] < sorted[b.begin]; });
     // The particles' records are uploaded once, whatever the number of views that draw them.
     std::vector<int> recordsAt(casters.size(), 0);
     for (std::size_t i = 0; i < casters.size(); ++i) {
@@ -217,25 +260,24 @@ static void build_tint_draws(ShadowTintPlan& plan, const std::vector<TintCaster>
         plan.instanceData.insert(plan.instanceData.end(), casters[i].quads.begin(), casters[i].quads.end());
     }
     for (std::size_t v = 0; v < plan.views.size(); ++v) {
-        std::vector<char> seen(casters.size(), 0);
-        for (std::size_t i = 0; i < casters.size(); ++i) {
-            const TintCaster& c = casters[i];
-            seen[i] = c.noCull || box_in_frustum(plan.views[v].viewProj, zeroToOne, c.bmin, c.bmax, c.model);
-        }
-        for (std::size_t first = 0; first < casters.size(); ++first) {
-            if (group[first] != first) continue;
+        const auto seen = [&](const TintCaster& c) {
+            return c.noCull || box_in_frustum(plan.views[v].viewProj, zeroToOne, c.bmin, c.bmax, c.model);
+        };
+        for (const Group& group : groups) {
+            const std::size_t first = sorted[group.begin];
             const TintCaster& c = casters[first];
             TintDraw d;
             d.instanceOffset = int(plan.instanceData.size() * sizeof(Mat4));
-            if (!c.quads.empty() && seen[first]) {
+            if (!c.quads.empty() && seen(c)) {
                 d.particles = true;
                 d.instanceOffset = recordsAt[first];
                 d.instances = int(c.quads.size());
             }
-            for (std::size_t i = first; c.quads.empty() && i < casters.size(); ++i) {
-                if (group[i] != first || !seen[i]) continue;
-                Mat4 m = casters[i].model;
-                set_instance_extra(m, -1, -1, casters[i].tint);
+            for (std::size_t i = group.begin; c.quads.empty() && i < group.end; ++i) {
+                const TintCaster& one = casters[sorted[i]];
+                if (!seen(one)) continue;
+                Mat4 m = one.model;
+                set_instance_extra(m, -1, -1, one.tint);
                 plan.instanceData.push_back(m);
                 ++d.instances;
             }
