@@ -65,7 +65,7 @@ private:
 };
 
 // The elements of the page to add for a mesh of `count` elements of `stride` bytes, when `reservedBytes` are reserved
-// already: a page grows with the pool (a sixteenth of it, in steps of 64 KiB, from `minBytes` to 8 MiB), which keeps the
+// already: a page grows with the pool (a thirty-second of it, in steps of 64 KiB, from `minBytes` to 8 MiB), which keeps the
 // half-empty last page small beside what is in use. A mesh of more than a quarter of that gets a page of its own size.
 std::uint32_t pool_page_capacity(std::uint64_t reservedBytes, std::uint32_t count, std::size_t stride,
                                  std::size_t minBytes);

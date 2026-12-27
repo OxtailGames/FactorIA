@@ -92,7 +92,7 @@ std::uint32_t PageRanges::largest_free() const { return bySize_.empty() ? 0u : s
 std::uint32_t pool_page_capacity(std::uint64_t reservedBytes, std::uint32_t count, std::size_t stride,
                                  std::size_t minBytes) {
     constexpr std::uint64_t kStep = 64 * 1024, kMost = 8 * 1024 * 1024;
-    const std::uint64_t grown = (reservedBytes / 16 + kStep - 1) / kStep * kStep;
+    const std::uint64_t grown = (reservedBytes / 32 + kStep - 1) / kStep * kStep;
     const std::uint64_t page = std::min(std::max<std::uint64_t>(grown, minBytes), kMost);
     const std::uint64_t request = std::uint64_t(count) * stride;
     if (request > page / 4) return count;

@@ -153,7 +153,7 @@ TEST_CASE("geometry pool: a page grows with the pool and a large mesh has its ow
     constexpr std::uint32_t kSmall = 128 * 1024 / kStride;
     CHECK(pool_page_capacity(0, 100, kStride, 128 * 1024) == kSmall);
     CHECK(pool_page_capacity(0, 1000, kStride, 128 * 1024) == 1000);  // more than a quarter of the page
-    CHECK(pool_page_capacity(100 * 1024 * 1024, 1000, kStride, 128 * 1024) == 6400 * 1024 / kStride);
+    CHECK(pool_page_capacity(100 * 1024 * 1024, 1000, kStride, 128 * 1024) == 3200 * 1024 / kStride);
     CHECK(pool_page_capacity(std::uint64_t(1) << 40, 1000, kStride, 128 * 1024) == 8 * 1024 * 1024 / kStride);
     CHECK(pool_page_capacity(0, 1000000, kStride, 128 * 1024) == 1000000);  // larger than any page
 }
