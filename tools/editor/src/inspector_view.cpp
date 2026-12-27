@@ -68,8 +68,8 @@ struct Pass {
     InspectorViewHost& host;
     InspectorViewState& view;
     const InspectorViewContext& context;
-    std::string needle;   // the search, folded
-    float nextY = 0.0f;   // where the next row is likely to be, for one that was never laid out
+    std::string needle;     // the search, folded
+    float nextY = 0.0f;     // where the next row is likely to be, for one that was never laid out
     float scrolled = 0.0f;  // the rows' scroll offset of this build
 
     bool multi() const { return model.ids().size() > 1; }
@@ -238,8 +238,8 @@ struct Pass {
         // Two words captured: the function allocates nothing.
         node.valueOnRequest = [at = &view, which = view.light.size()] { return light_value(*at, which); };
         const toolui::NodeIndex index = ui.open(row.field->name, node);
-        view.light.push_back({index, std::uint32_t(&block - model.blocks().data()),
-                              std::uint32_t(&row - block.rows.data()), row.field});
+        view.light.push_back(
+            {index, std::uint32_t(&block - model.blocks().data()), std::uint32_t(&row - block.rows.data()), row.field});
         toolui::NodeDesc name;
         name.kind = "text";
         name.role = toolui::Role::Text;
@@ -277,7 +277,8 @@ struct Pass {
             return;
         }
         const FieldWidget widget = widget_for(info);
-        if (ui.focus() == rowId) ui.set_focus(rowId + std::string(row_entry(widget)));  // it was light: into its control
+        if (ui.focus() == rowId)
+            ui.set_focus(rowId + std::string(row_entry(widget)));  // it was light: into its control
         // A list, a map or a text of JSON keeps what is being done with it (a draft, a page): once whole, it stays.
         // Only once somebody can have seen it: the first builds declare more than is on screen.
         if ((widget == FieldWidget::JsonText || view.asJson.contains(row.path)) &&

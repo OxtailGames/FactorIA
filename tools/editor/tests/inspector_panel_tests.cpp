@@ -88,16 +88,14 @@ TEST_CASE("inspector panel: a drag over a selection is one call a frame and one 
         c.editorMode = true;
         std::string err;
         REQUIRE_MESSAGE(ed.engine_->init(c, nullptr, &err), err);
-        const auto x = [&](const char* id) {
-            return ed.world().get<Transform>(ed.world().find(id))->position.x;
-        };
+        const auto x = [&](const char* id) { return ed.world().get<Transform>(ed.world().find(id))->position.x; };
         const auto write = [&](double first, double second) {
             const Json args = Json::object(
                 {{"component", "Transform"},
                  {"entities",
-                  Json::array({Json::object({{"id", "a"}, {"fields", {{"position", Json::array({first, 0, 0})}}}}),
-                               Json::object(
-                                   {{"id", "b"}, {"fields", {{"position", Json::array({second, 0, 0})}}}})})}});
+                  Json::array(
+                      {Json::object({{"id", "a"}, {"fields", {{"position", Json::array({first, 0, 0})}}}}),
+                       Json::object({{"id", "b"}, {"fields", {{"position", Json::array({second, 0, 0})}}}})})}});
             std::string error;
             REQUIRE_MESSAGE(ed.edit_command("insp:a:Transform.position", "scene.set_components", args, &error).ok,
                             error);

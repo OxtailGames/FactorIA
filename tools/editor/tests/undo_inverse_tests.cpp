@@ -358,8 +358,10 @@ TEST_CASE("undo inverse: set_components is one call each way, and removes what i
     Session s;
     const Json two = Json::object(
         {{"component", "Transform"},
-         {"entities", Json::array({Json::object({{"id", "Hero"}, {"fields", Json::object({{"rotation", Json::array({0, 0, 30})}})}}),
-                                   Json::object({{"id", "target"}, {"fields", Json::object({{"rotation", Json::array({0, 0, 60})}})}})})}});
+         {"entities",
+          Json::array(
+              {Json::object({{"id", "Hero"}, {"fields", Json::object({{"rotation", Json::array({0, 0, 30})}})}}),
+               Json::object({{"id", "target"}, {"fields", Json::object({{"rotation", Json::array({0, 0, 60})}})}})})}});
     const UndoPlan plan = s.edit_round_trip("scene.set_components", two);
     REQUIRE(plan.forward.size() == 1);
     REQUIRE(plan.inverse.size() == 1);

@@ -50,7 +50,7 @@ struct InspectorViewState {
     std::vector<toolui::SearchEntry> addable;  // for the search of components, of `addableAt`
     std::uint64_t addableAt = 0;
     std::uint64_t searchReset = 0;
-    std::string bodyId;  // the scroll area of the rows
+    std::string bodyId;   // the scroll area of the rows
     float scroll = 0.0f;  // how far it was scrolled when the last build chose which rows to declare whole
     // The rows that build declared light (name, place and value on request), and its number (Ui::builds()).
     struct Light {

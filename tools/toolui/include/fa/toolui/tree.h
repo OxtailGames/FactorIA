@@ -146,7 +146,7 @@ struct Node {
     std::string text;  // drawn inside, in the language in use
     Json value;
     std::function<Json()> valueOnRequest;  // NodeDesc::valueOnRequest
-    std::string reason;  // why it is disabled
+    std::string reason;                    // why it is disabled
     std::string tooltip;
     bool secret = false;  // NodeDesc::secret
     Decor decor;
