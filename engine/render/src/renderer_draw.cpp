@@ -2042,6 +2042,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             }
             mi.lodFade = groupFade;
         }
+        mi.lodChild = sm->chainCount != 0;
         if (sm->chainCount != 0 && lodsOn) {
             const std::vector<std::uint32_t>& chains = renderScene.lod_chains();
             bool drop = false;

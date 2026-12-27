@@ -184,7 +184,9 @@ void main() {
     gl_Position = vec4(ndc, 0.0, 1.0);
     uv = texcoord0 * uv_scale.xy;
     mat3 m = mat3(to_local[0].xyz, to_local[1].xyz, to_local[2].xyz);
-    n_local = m * normal;
+    // A normal goes by the inverse transpose, which is this up to its length and sign.
+    mat3 c = mat3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1]));
+    n_local = c * normal * (dot(m[0], c[0]) < 0.0 ? -1.0 : 1.0);
     t_local = vec4(m * tangent.xyz, tangent.w);
     vcolor = color0;
 }

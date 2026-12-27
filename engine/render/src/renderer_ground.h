@@ -55,7 +55,9 @@ struct GroundSource {
 
 // One thing composed over the layers: a part of a road, or a ground decal.
 struct GroundOverlay {
-    std::uint64_t key = 0;  // tells it from the others from one frame to the next
+    std::uint64_t key = 0;     // tells it from the others from one frame to the next
+    std::uint64_t entity = 0;  // whose it is: what is on top where two cross
+    std::uint32_t index = 0;   // which part of its mesh
     bool decal = false;
     Mat4 world;   // the mesh's model matrix, or the decal's box
     Vec3 lo, hi;  // its local box
@@ -68,7 +70,7 @@ struct GroundOverlay {
     float roughness = 0.6f, metallic = 0.0f, normalScale = 1.0f, occlusionStrength = 1.0f, alphaCutoff = 0.0f;
     float opacity = 1.0f, angleScale = 1.0f;
     Vec2 uvScale{1, 1};
-    std::uint64_t contents = 0;  // the mesh's geometry version
+    std::uint64_t contents = 0;  // the mesh's geometry version; a decal's place in the order
 };
 
 // The camera whose pages are wanted.
@@ -120,14 +122,15 @@ private:
     struct Placed {
         std::uint64_t hash = 0;
         std::array<float, 4> rect{};  // uv on the terrain
+        std::uint64_t seen = 0;       // the job that last had it
     };
     struct Record {
         std::uint32_t id = 0;
         VtGeometry geometry;
         float sizeX = 0.0f, sizeZ = 0.0f;
         bool linear = false;
-        const TerrainHeights* heights = nullptr;
-        std::uint64_t heightsVersion = 0, splatVersion[2] = {0, 0}, pictures = 0;
+        std::uint64_t heights = 0;  // TerrainHeights::id
+        std::uint64_t heightsVersion = 0, splatVersion[2] = {0, 0}, splatSerial[2] = {0, 0}, pictures = 0;
         std::uint64_t used = 0;  // the serial of the last job that had it
         std::unordered_map<std::uint64_t, Placed> placed;
         std::vector<std::uint8_t> dirty;  // by page index

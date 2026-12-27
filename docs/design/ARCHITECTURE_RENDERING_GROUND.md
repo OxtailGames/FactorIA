@@ -57,7 +57,7 @@ standard surface has its albedo and metallic/roughness maps (`FA_STD_UV` reads o
 would fetch all over an atlas), and the page table is in the light data texture, which the program reads anyway. The
 layer arrays stay bound for the close view.
 
-The level is picked from the shorter side of the pixel's footprint (at most 16 times anisotropy) and two levels are
+The level is picked from the shorter side of the pixel's footprint (at most 4 times anisotropy) and two levels are
 blended. Where the finest level is magnified, the layers are blended per pixel again and faded in over one level. Where a
 road or a decal covers the point the pages stay: the layers must not show through.
 

@@ -386,3 +386,111 @@ TEST_CASE("ground texture: a mesh with groundBlend fades into the ground at its 
     w.get<MeshRenderer>(rock)->groundBlend = 0.0f;
     CHECK(white(at(settled(g, w), 10.1f)));
 }
+
+TEST_CASE("ground texture: another splat map in the same place is composed again, whatever its version") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_flat_swap.png", false);
+    World w;
+    add_camera(w, {0, 60, 0}, -90.0f, true, 30.0f);
+    add_sun(w);
+    const Entity ground = add_terrain(w, heightmap);
+    set_ground(w, ground, true);
+    const Image before = settled(g, w);
+    CHECK(before.pixel(160, 90).r > before.pixel(160, 90).b);  // the red band
+    std::string problem;
+    auto heights = w.terrain().heights(w, ground, &problem);
+    REQUIRE(heights);
+    TerrainSplat other;  // all of the blue layer
+    other.size = 64;
+    other.rgba.assign(std::size_t(64) * 64 * 4, 0);
+    for (std::size_t i = 0; i < std::size_t(64) * 64; ++i) other.rgba[i * 4 + 2] = 255;
+    while (other.version < heights->splat[0].version) other.mark_dirty({0, 0, 0, 0});
+    REQUIRE(other.version == heights->splat[0].version);
+    heights->splat[0] = other;
+    const Image after = settled(g, w);
+    CHECK(after.pixel(160, 90).b > after.pixel(160, 90).r);
+    CHECK(after.pixel(20, 90).b > after.pixel(20, 90).g);
+}
+
+TEST_CASE("ground texture: decals that cross follow their sortOrder when it changes") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_flat_order.png", false);
+    World w;
+    add_camera(w, {0, 60, 0}, -90.0f, true, 30.0f);
+    add_sun(w);
+    const Entity ground = add_terrain(w, heightmap);
+    set_ground(w, ground, true);
+    auto paint = [&](const char* name, const Color& color, int order) {
+        const Entity e = make(w, name, {0, 10.0f, 0});
+        auto& d = w.add<Decal>(e);
+        d.color = color;
+        d.sortOrder = order;
+        d.inGroundTexture = true;
+        w.get<Transform>(e)->rotation = {-90.0f, 0, 0};
+        w.get<Transform>(e)->scale = {8.0f, 8.0f, 4.0f};
+        return e;
+    };
+    const Entity cyan = paint("cyan", {0.05f, 0.9f, 0.9f, 1}, 0);
+    const Entity yellow = paint("yellow", {0.9f, 0.9f, 0.05f, 1}, 1);
+    Color c = settled(g, w).pixel(160, 90);
+    CHECK(c.r > c.b);
+    w.get<Decal>(cyan)->sortOrder = 2;
+    c = settled(g, w).pixel(160, 90);
+    CHECK(c.b > c.r);
+    // Level: the later entity is on top, and stays there.
+    w.get<Decal>(cyan)->sortOrder = 1;
+    c = settled(g, w).pixel(160, 90);
+    CHECK((c.r > c.b) == (yellow.bits() > cyan.bits()));
+    g.render(w);
+    CHECK(g.renderer.stats().groundPagesComposed == 0);
+}
+
+TEST_CASE("ground texture: normal maps light the composed ground as they light the layers") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_wavy_normal.png", true);
+    // Squares that lean to one side and the other, in x and in y: a flipped or forgotten axis changes the light.
+    const std::string normals = write_checks("gt_lean.png", 64, 32, {0.8f, 0.7f, 0.85f, 1}, {0.2f, 0.4f, 0.85f, 1});
+    World w;
+    add_camera(w, {0, 30, 55}, -28.0f, false);
+    add_sun(w);
+    w.get<Transform>(w.find("sun"))->rotation = {-20, 60, 0};  // grazing
+    const Entity ground = add_terrain(w, heightmap);
+    const Image smooth = settled(g, w);
+    for (Json& layer : w.get<Terrain3D>(ground)->layers) layer["normal"] = normals;
+    const Image layered = settled(g, w);
+    REQUIRE(differences(smooth, layered).first > 0.03f);  // the maps do something here
+    set_ground(w, ground, true);
+    const Image composed = settled(g, w);
+    CHECK(g.renderer.stats().groundPages > 0);
+    const auto [mean, apart] = differences(layered, composed);
+    CAPTURE(mean);
+    CAPTURE(apart);
+    CHECK(mean < 0.03f);
+    CHECK(apart < 0.12f);
+}
+
+TEST_CASE("ground texture: the children of a LodGroup are drawn by themselves") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string heightmap = write_heights("gt_flat_lod.png", false);
+    World w;
+    add_camera(w, {0, 60, 0}, -90.0f, true, 30.0f);
+    add_sun(w);
+    const Entity ground = add_terrain(w, heightmap);
+    set_ground(w, ground, true);
+    const Entity group = make(w, "group", {0, 10.0f, 0});
+    w.add<LodGroup>(group).thresholds = ArrayF32{1000.0f};
+    for (const char* name : {"near", "away"}) {
+        const Entity child = make(w, name, {0, 0, 0});
+        w.set_parent(child, group);
+        auto& m = w.add<MeshRenderer>(child);
+        m.mesh = "cube";
+        m.inGroundTexture = true;
+        w.get<Transform>(child)->scale = {8.0f, 0.05f, 8.0f};
+    }
+    settled(g, w);
+    CHECK(g.renderer.stats().meshes == 1);  // the child this camera shows, not one painted into the ground
+}

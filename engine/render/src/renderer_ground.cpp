@@ -104,7 +104,7 @@ bool composable(const MeshItem& mi, bool blended, AssetVirtual& virtuals) {
     const MeshRenderer& mr = *mi.mr;
     // Unlit ones have their own look, and levels of detail differ from camera to camera, which would compose the pages
     // under them again for each.
-    if (mr.unlit || (mr.lods.is_array() && !mr.lods.empty())) return false;
+    if (mr.unlit || mi.lodChild || (mr.lods.is_array() && !mr.lods.empty())) return false;
     const bool glows = mr.emissiveStrength > 0.0f;
     if (glows && (mr.emissive.r > 0.0f || mr.emissive.g > 0.0f || mr.emissive.b > 0.0f)) return false;
     for (const SubMesh& part : mi.mesh->parts) {
@@ -119,10 +119,12 @@ bool composable(const MeshItem& mi, bool blended, AssetVirtual& virtuals) {
 
 void overlays_of(const MeshItem& mi, bool linear, std::vector<GroundOverlay>& out) {
     const MeshRenderer& mr = *mi.mr;
-    std::uint64_t index = 0;
+    std::uint32_t index = 0;
     for (const SubMesh& part : mi.mesh->parts) {
         GroundOverlay o;
-        o.key = mix_hash(mi.entity.bits(), index++);
+        o.entity = mi.entity.bits();
+        o.index = index++;
+        o.key = mix_hash(o.entity, o.index);
         o.world = mi.model;
         o.lo = mi.mesh->bmin;
         o.hi = mi.mesh->bmax;
@@ -192,8 +194,9 @@ bool gather_ground(const GroundGather& in, std::deque<TerrainDraw>& terrains, st
     }
     meshes.resize(kept);
     blended.resize(kept);
-    std::stable_sort(overlays.begin(), overlays.end(),
-                     [](const GroundOverlay& a, const GroundOverlay& b) { return a.key < b.key; });
+    std::stable_sort(overlays.begin(), overlays.end(), [](const GroundOverlay& a, const GroundOverlay& b) {
+        return a.entity != b.entity ? a.entity < b.entity : a.index < b.index;
+    });
 
     // The ground decals, on top, in their order.
     std::vector<std::pair<std::int32_t, GroundOverlay>> decals;
@@ -206,7 +209,9 @@ bool gather_ground(const GroundGather& in, std::deque<TerrainDraw>& terrains, st
         if (stands_on(grounds, toLocal, box.transform_point(Vec3{0.0f, 0.0f, 0.0f})) < 0) return;
         composed.push_back(e.bits());
         GroundOverlay o;
-        o.key = mix_hash(e.bits(), 0xdecaull);
+        o.entity = e.bits();
+        o.key = mix_hash(o.entity, 0xdecaull);
+        o.contents = std::uint32_t(d.sortOrder);
         o.decal = true;
         o.world = box;
         o.lo = Vec3{-0.5f, -0.5f, -0.5f};
@@ -220,7 +225,9 @@ bool gather_ground(const GroundGather& in, std::deque<TerrainDraw>& terrains, st
         o.angleScale = 1.0f / std::max(std::cos(radians(std::clamp(d.angleFade, 0.0f, 90.0f))), 1e-3f);
         decals.emplace_back(d.sortOrder, o);
     });
-    std::stable_sort(decals.begin(), decals.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::stable_sort(decals.begin(), decals.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first < b.first : a.second.entity < b.second.entity;
+    });
     for (auto& d : decals) overlays.push_back(d.second);
     std::sort(composed.begin(), composed.end());
 
@@ -428,7 +435,6 @@ void GroundTextures::mark_all(Record& r) {
 void GroundTextures::place(Record& r) {
     const Mat4 toLocal = r.source.model.inverse();
     const std::array<float, 4> whole{0.0f, 0.0f, 1.0f, 1.0f};
-    std::unordered_map<std::uint64_t, Placed> next;
     r.overlays.clear();
     for (std::size_t i = 0; i < overlays_.size(); ++i) {
         const GroundOverlay& o = overlays_[i];
@@ -437,18 +443,21 @@ void GroundTextures::place(Record& r) {
         if (!overlaps(p.rect, whole)) continue;
         p.hash = overlay_hash(o, toLocal);
         r.overlays.push_back(i);
-        const auto was = r.placed.find(o.key);
-        if (was == r.placed.end()) {
+        const auto [was, added] = r.placed.try_emplace(o.key);
+        if (added) {
             mark(r, p.rect);
         } else if (was->second.hash != p.hash) {
             mark(r, p.rect);
             mark(r, was->second.rect);
         }
-        next.emplace(o.key, p);
+        p.seen = jobs_;
+        was->second = p;
     }
-    for (const auto& [key, p] : r.placed)
-        if (!next.contains(key)) mark(r, p.rect);
-    r.placed = std::move(next);
+    std::erase_if(r.placed, [&](const auto& entry) {
+        if (entry.second.seen == jobs_) return false;
+        mark(r, entry.second.rect);
+        return true;
+    });
 }
 
 namespace {
@@ -539,16 +548,19 @@ void GroundTextures::add(const GroundSource& s, const GroundView& view) {
     geometry.height = texels(s.sizeZ * fit);
     const TerrainHeights& th = *s.heights;
     if (!r.id || geometry.width != r.geometry.width || geometry.height != r.geometry.height || s.sizeX != r.sizeX ||
-        s.sizeZ != r.sizeZ || s.linear != r.linear || s.heights != r.heights) {
+        s.sizeZ != r.sizeZ || s.linear != r.linear || th.id != r.heights) {
         release(r);
         r = Record{};
         r.geometry = geometry;
         r.sizeX = s.sizeX;
         r.sizeZ = s.sizeZ;
         r.linear = s.linear;
-        r.heights = s.heights;
+        r.heights = th.id;
         r.heightsVersion = th.version;
-        for (int m = 0; m < 2; ++m) r.splatVersion[m] = th.splat[std::size_t(m)].version;
+        for (int m = 0; m < 2; ++m) {
+            r.splatVersion[m] = th.splat[std::size_t(m)].version;
+            r.splatSerial[m] = th.splat[std::size_t(m)].serial;
+        }
         r.id = cache_.add_texture(geometry, pool_);
         r.dirty.assign(std::size_t(geometry.page_count()), 0);
     }
@@ -580,6 +592,12 @@ void GroundTextures::add(const GroundSource& s, const GroundView& view) {
     }
     for (int m = 0; m < 2; ++m) {
         const TerrainSplat& map = th.splat[std::size_t(m)];
+        if (map.serial != r.splatSerial[m]) {  // another map (Terrain.splatMaps changed): its versions start over
+            r.splatSerial[m] = map.serial;
+            r.splatVersion[m] = map.version;
+            mark_all(r);
+            continue;
+        }
         if (map.version == r.splatVersion[m]) continue;
         TerrainRect rect;
         const float size = float(std::max(1, map.size));
