@@ -90,6 +90,8 @@ public:
 
     VirtualCache& cache() { return cache_; }
     const VirtualCache& cache() const { return cache_; }
+    // Nothing is being made or read, and the last feedback that was read asked for nothing that is not there.
+    bool idle() const { return !missing_ && builds_.empty() && loading_.empty() && ready_.empty(); }
     // Once a frame, outside any pass, after the feedback of earlier frames was given to cache(): uploads the pages that
     // are read and starts reading the wanted ones.
     void update();
@@ -160,7 +162,11 @@ private:
     bool replace_picture(TextureAsset& t, const std::vector<Image>& chain, bool data);
     void collect(bool wait);
     void want_areas();
-    int pool_of(gpu::PixelFormat format);  // -1: the GPU said no
+    int pool_of(gpu::PixelFormat format);           // -1: the GPU said no
+    int atlas_side(gpu::PixelFormat format) const;  // of the budget, in pages
+    bool make_atlas(Pool& pool, int side);          // false: the GPU said no, and `pool` is as it was
+    // A budget that changed sizes the atlases again: a new image each, and the pages come back as they are asked for.
+    void resize_atlases();
     void start_loads(int max);
     int upload(std::vector<std::pair<VtLoad, std::shared_ptr<void>>>& pages);
     void failed(const std::string& name, const std::string& message, const std::string& hint);
@@ -191,7 +197,8 @@ private:
     std::uint64_t budget_ = 0;
     std::uint64_t frame_ = 2;
     std::uint64_t uploads_ = 0;
-    VtCacheStats last_;  // as of the last plan
+    VtCacheStats last_;     // as of the last plan
+    bool missing_ = false;  // of the last plan that had feedback
     std::uint64_t coarseBytes_ = 0;
     int failed_ = 0;
     std::uint64_t manifestVersion_ = 0;

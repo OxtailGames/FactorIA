@@ -16,10 +16,12 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <unordered_set>
 
 #include "fa/core/fs.h"
@@ -1026,7 +1028,11 @@ struct Renderer::Impl {
     void vt_feedback_pass(DrawContext& ctx, const Target& t, render::VtFeedback::Copy& copy);
     void vt_submit(bool wait);  // the feedback written since the last call is asked for, and what came back wanted
     render::VtFeedback vtFeedback;
-    bool vtExact = false;  // a capture: the feedback at full size and not jittered
+    std::deque<std::vector<render::VtUse>> vtLists;  // one a job of the frame (DrawContext::vtUse)
+    std::size_t vtListsUsed = 0;
+    std::uint64_t vtListsFrame = ~std::uint64_t(0);
+    LightTexture lightScratch;  // upload_lights: the light data of the job being packed
+    bool vtExact = false;       // a capture: the feedback at full size and not jittered
     // One instanced run of casters into a shadow view (a cascade, a tile of a local light, a rectangle of pages).
     void draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mesh_fa_mesh_vs_params_t& u,
                          const std::vector<MeshItem>& items, const render::MeshBatch& batch, std::uint32_t first,

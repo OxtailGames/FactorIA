@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "assets_virtual.h"
@@ -20,6 +21,7 @@ inline constexpr int kVtMaps = 5;              // base colour, normal, metallic-
 inline constexpr int kVtMaxSets = 2047;        // what the half float of the image counts exactly
 inline constexpr int kVtFeedbackDiv = 8;       // the image is this much smaller than the view, each way
 inline constexpr int kVtFeedbackExact = 1920;  // the longer side of a capture's image, which is not jittered
+inline constexpr int kVtStillEvery = 4;        // a still view with nothing missing is looked at this often
 
 // A virtual texture a view draws this frame: where its pages are, and where its table went in the light data texture.
 struct VtUse {
@@ -35,7 +37,7 @@ struct VtSet {
 };
 
 // Appends the page tables of `uses` after what the light data texture holds and says where each went.
-void append_vt_tables(std::vector<VtUse>& uses, const VirtualCache& cache, LightTexture& tex);
+void append_vt_tables(std::span<VtUse> uses, const VirtualCache& cache, LightTexture& tex);
 
 // Wants the pages the `count` texels of a feedback image name (4 floats each). `bias` is added to a level: the frame's
 // mip bias, less log2 of how much smaller than the view the image was.
@@ -51,10 +53,15 @@ public:
         std::size_t capacity = 0;  // texels
         int w = 0, h = 0;
         float bias = 0.0f;
+        int phase = 0;  // of the jitter
         bool written = false;
         std::vector<VtSet> sets;
     };
 
+    // Whether the view that looks like `signature` (camera, size, what it draws and where) is looked at in frame `serial`:
+    // always when it was not seen or something is missing (`idle` false), else every kVtStillEvery frames. `phase` is that
+    // of the jitter: it advances with each look, not with the frames, so a still view sees all of them.
+    bool due(std::uint64_t signature, std::uint64_t serial, bool idle, int& phase);
     // The copy of one view, `w` x `h` texels: fill its sets and bias, then copy(). Null when the buffer cannot be made.
     Copy* begin(gpu::Device& device, int w, int h);
     // The compute pass from the feedback image into `c`.
@@ -75,6 +82,12 @@ private:
     };
     std::vector<std::unique_ptr<Copy>> copies_;
     std::size_t used_ = 0;
+    struct Seen {
+        std::uint64_t signature = 0, frame = 0, looked = 0;  // the last frame it was drawn, and looked at
+        int phase = 0;
+    };
+    std::array<Seen, 16> seen_{};
+    int nextPhase_ = 0;
     std::array<Flight, 8> flights_;
     std::vector<std::uint8_t> bytes_;
     gpu::Shader shader_{};

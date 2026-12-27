@@ -3763,7 +3763,8 @@ Json Engine::render_stats_now() {
                                              {"evictions", vt.evictions},
                                              {"atlasMB", mb(vt.atlasBytes)},
                                              {"coarseMB", mb(vt.coarseBytes)},
-                                             {"failed", vt.failed}});
+                                             {"failed", vt.failed},
+                                             {"feedbackReads", vt.feedbackReads}});
     }
     const double drawnScale =
         I.renderer

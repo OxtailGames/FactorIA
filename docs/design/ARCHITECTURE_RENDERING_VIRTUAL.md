@@ -49,6 +49,13 @@ level of the footprint and the set of maps. A compute pass copies the image to a
 waiting, 1 to 3 frames late. Captures (screenshots) draw it at full resolution, wait, load and draw again until nothing
 is missing; so do headless runs for the wait.
 
+While the last feedback read asked for nothing that is missing, nothing is being read and the view is the same (camera,
+virtual meshes, their textures), the pass runs every fourth frame only; a change of any of them looks at once.
+
+What the program cannot draw as the main pass does is approximated. A glTF `MASK` surface is cut by the alpha of its
+whole copy; a blended one, or a custom material with `alphaMode` "clip", covers every other pixel, so what is behind it
+is asked for too. A mesh placed by GPU buffers is not asked for, and reads its whole copy.
+
 The free channel of the G-buffer has 8 bits, which cannot name a texture, a level and a page.
 
 ## The cache
@@ -57,11 +64,12 @@ The free channel of the G-buffer has 8 bits, which cannot name a texture, a leve
 loads (32 in flight), coarsest first, into free or least recently wanted slots. A page wanted in the last 8 frames is not
 evicted, so a set that does not fit stays put and the coarser pages stand in; without that it would churn. The coarsest
 page of each texture is asked for by the cache itself and pinned, up to half of its atlas (in the order the textures
-came): past that a texture is drawn from its whole copy. A still frame allocates nothing: the request list, the
-plan and the read-back buffer keep their capacity.
+came): past that a texture is drawn from its whole copy. A still frame allocates nothing for virtual textures: the
+request list, the plan, the lists of a view and the light data keep their capacity.
 
 One atlas per pixel format, `sqrt(budget / 4 / page bytes)` slots a side, clamped to 4..30. The budget is texture
 streaming's (platform and preset), used with streaming off too; what the atlases take comes off the streamed textures.
+A budget that changes makes each atlas again at its new size, and the pages come back as they are asked for.
 Uploads are at most 16 pages a frame (1.2 MB of RGBA8) through one staging buffer; reading and decompressing are on the
 IO threads.
 
@@ -82,10 +90,11 @@ binds once its coarsest page is there.
 ## Cost
 
 - Memory, 8 textures of 16384 x 16384: whole, 1.33 GB each uncompressed (10.7 GB in all) or 341 MB in BC7; paged, one
-  atlas (67 MB, or 17 MB in BC7) and eight copies of 1024 (45 MB, or 11 MB).
-- Main thread, a frame: reading a 240 x 135 feedback image (1080p) takes about 0.6 ms on an Apple M5; an upload batch
-  copies 1.2 MB at most.
-- The page tables of the textures a view draws go up with the light data texture each frame: 87 KB for a 16384 texture.
+  atlas (67 MB, or 17 MB in BC7) and eight copies of 1024, which are RGBA8 whatever the pages hold (45 MB).
+- Main thread: reading a 240 x 135 feedback image (1080p) takes about 0.6 ms on an Apple M5, in every frame while the
+  view moves or pages are missing and every fourth frame once it is still; an upload batch copies 1.2 MB at most.
+- The page tables of the textures a view draws ride in the light data texture (87 KB for a 16384 texture); only the rows
+  that changed are uploaded, so a still view uploads none.
 
 ## Tests
 

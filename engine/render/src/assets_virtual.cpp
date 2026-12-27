@@ -66,8 +66,12 @@ bool AssetVirtual::device_can_page(gpu::Device& device) {
 
 void AssetVirtual::configure(bool paging, std::uint64_t budget) {
     const bool on = paging && device_can_page(assets_.gpu_.device());
+    const bool resize = budget != budget_;
     budget_ = budget;
-    if (on == paging_) return;
+    if (on == paging_) {
+        if (on && resize) resize_atlases();
+        return;
+    }
     paging_ = on;
     // The loaded ones take the copy and the pages of the new way.
     for (auto& [t, e] : entries_) {
@@ -324,30 +328,68 @@ bool AssetVirtual::attach(TextureAsset& t, Entry& e) {
     return true;
 }
 
-int AssetVirtual::pool_of(gpu::PixelFormat format) {
-    for (std::size_t i = 0; i < pools_.size(); ++i)
-        if (pools_[i].format == format) return int(i);
-    const std::size_t perPage = page_bytes(format);
-    const int side = std::clamp(int(std::sqrt(double(budget_ / 4) / double(perPage))), 4, 4096 / kVtPageTexels);
+int AssetVirtual::atlas_side(gpu::PixelFormat format) const {
+    return std::clamp(int(std::sqrt(double(budget_ / 4) / double(page_bytes(format)))), 4, 4096 / kVtPageTexels);
+}
+
+bool AssetVirtual::make_atlas(Pool& pool, int side) {
     gpu::Device& device = assets_.gpu_.device();
     gpu::ImageDesc d;
     d.width = d.height = side * kVtPageTexels;
-    d.pixelFormat = format;
+    d.pixelFormat = pool.format;
     d.usage.copyDst = true;
     d.label = "virtual-texture-atlas";
-    Pool pool;
-    pool.format = format;
-    pool.image = make_valid_image(device, d);
-    if (!pool.image.id) {
+    const gpu::Image image = make_valid_image(device, d);
+    if (!image.id) {
         FA_WARN("render", "virtual texturing: the GPU refused an atlas of {} x {} pixels; those textures stay coarse",
                 d.width, d.height);
-        return -1;
+        return false;
     }
+    if (pool.view.id) device.destroy_view(pool.view);
+    if (pool.image.id) device.destroy_image(pool.image);
+    pool.image = image;
     pool.view = make_texture_view(device, pool.image, "virtual-texture-atlas");
-    pool.bytes = std::size_t(side) * std::size_t(side) * perPage;
+    pool.bytes = std::size_t(side) * std::size_t(side) * page_bytes(pool.format);
+    return true;
+}
+
+int AssetVirtual::pool_of(gpu::PixelFormat format) {
+    for (std::size_t i = 0; i < pools_.size(); ++i)
+        if (pools_[i].format == format) return int(i);
+    Pool pool;
+    pool.format = format;
+    const int side = atlas_side(format);
+    if (!make_atlas(pool, side)) return -1;
     pools_.push_back(pool);
     cache_.add_pool(side);
     return int(pools_.size()) - 1;
+}
+
+void AssetVirtual::resize_atlases() {
+    for (std::size_t i = 0; i < pools_.size(); ++i) {
+        const int side = atlas_side(pools_[i].format), index = int(i);
+        if (side == cache_.pool_side(index) || !make_atlas(pools_[i], side)) continue;
+        // What was on its way was planned for the old slots.
+        for (auto it = loading_.begin(); it != loading_.end();) {
+            if (it->page.pool != index) {
+                ++it;
+                continue;
+            }
+            io_.cancel(it->ticket);
+            it = loading_.erase(it);
+        }
+        std::erase_if(ready_, [index](const auto& page) { return page.first.pool == index; });
+        cache_.resize_pool(index, side);
+        const auto repoint = [&](VtView& view) {
+            const auto source = sources_.find(view.id);
+            if (source == sources_.end() || source->second.pool != index) return;
+            view.atlas = pools_[std::size_t(index)].view;
+            view.atlasTexels = side * kVtPageTexels;
+        };
+        for (auto& [t, e] : entries_) repoint(e.view);
+        for (auto& [id, view] : generated_) repoint(view);
+        missing_ = true;
+    }
 }
 
 const VtView* AssetVirtual::view(TextureAsset& t) {
@@ -635,6 +677,7 @@ void AssetVirtual::update() {
     want_areas();
     start_loads(std::min(kVtUploadsPerFrame, kVtMaxInFlight - int(loading_.size())));
     last_ = cache_.stats();
+    if (last_.wanted > 0) missing_ = last_.missing > 0;  // a frame without feedback says nothing
     cache_.begin_frame(++frame_);
 }
 

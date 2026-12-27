@@ -51,8 +51,9 @@ struct VirtualTextureStats {
     std::uint64_t uploads = 0;    // pages put in the atlases since the start
     std::uint64_t evictions = 0;  // pages that made room since the start
     std::uint64_t atlasBytes = 0;
-    std::uint64_t coarseBytes = 0;  // the small whole copies (shadows, clipped shadows and rays read them)
-    int failed = 0;                 // pages that could not be read
+    std::uint64_t coarseBytes = 0;    // the small whole copies (shadows, clipped shadows and rays read them)
+    int failed = 0;                   // pages that could not be read
+    std::uint64_t feedbackReads = 0;  // feedback images read back since the start
 };
 
 }  // namespace fa::render

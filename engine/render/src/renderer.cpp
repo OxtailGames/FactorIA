@@ -2284,7 +2284,12 @@ void Renderer::preload_virtual_area(std::string_view path, const std::array<floa
 }
 
 render::VirtualTextureStats Renderer::virtual_texture_stats() const {
-    return impl_ && impl_->assets ? impl_->assets->virtual_stats() : render::VirtualTextureStats{};
+    render::VirtualTextureStats out;
+    if (impl_ && impl_->assets) {
+        out = impl_->assets->virtual_stats();
+        out.feedbackReads = impl_->vtFeedback.reads();
+    }
+    return out;
 }
 
 int Renderer::complete_texture_streaming() { return impl_->assets ? impl_->assets->complete_streaming() : 0; }

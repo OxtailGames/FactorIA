@@ -200,7 +200,8 @@ struct Renderer::Impl::DrawContext {
     std::vector<render::ShadowRun> shadowRuns;  // the runs of every batch (MeshBatch::runFirst)
     long long localShadowBase = -1;             // upload_lights: the shadow region in the light data texture
     long long pageTableBase = -1;               // upload_lights: the first texel of the sun's page table there
-    std::vector<render::VtUse> vtUse;           // upload_lights: the virtual textures the job draws (renderer_vt.h)
+    std::span<render::VtUse> vtUse;             // upload_lights: the virtual textures the job draws (Impl::vtLists)
+    std::uint64_t vtSignature = 0;              // ... and a hash of where it draws them
     Target shadowTgt;
     mesh_fa_shadows_t shadowU{};
     // The sun in pages (SceneSettings.shadowMethod "virtual"; shadow_bounds): no cascades, its maps are vsmJob->atlas.
@@ -4282,7 +4283,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
             records.push_back(std::move(rec));
         }
     }
-    LightTexture tex;
+    LightTexture& tex = lightScratch;  // its texels are kept: nothing is allocated for them in a still frame
     pack_light_texture(lights, directional, cam, clustered ? &lists : nullptr, tex,
                        records.empty() ? nullptr : &records, haveDecals ? &decalPack : nullptr,
                        giCount > 0 ? gis.records.data() : nullptr, giCount, haveCover ? fr.cover : nullptr);
@@ -4767,10 +4768,26 @@ bool Renderer::Impl::vt_maps(const PartDraw& d, std::array<const render::VtView*
 }
 
 void Renderer::Impl::vt_plan_job(DrawContext& ctx) {
-    ctx.vtUse.clear();
+    ctx.vtUse = {};
     const render::AssetVirtual& virtuals = assets->virtual_textures();
     if (!virtuals.any() || !virtuals.paging() || ctx.plan.coarseTextures || !mesh3d_on()) return;
+    // The job's list is one of the renderer's, kept from frame to frame so that a still one allocates nothing.
+    if (vtListsFrame != frameSerial) {
+        vtListsFrame = frameSerial;
+        vtListsUsed = 0;
+    }
+    if (vtListsUsed == vtLists.size()) vtLists.emplace_back();
+    std::vector<render::VtUse>& uses = vtLists[vtListsUsed++];
+    uses.clear();
     std::array<const render::VtView*, render::kVtMaps> views;
+    std::uint64_t hash = 0xcbf29ce484222325ull;  // FNV-1a over words
+    const auto mix = [&hash](const void* data, std::size_t bytes) {
+        for (std::size_t at = 0; at + sizeof(std::uint64_t) <= bytes; at += sizeof(std::uint64_t)) {
+            std::uint64_t word;
+            std::memcpy(&word, static_cast<const char*>(data) + at, sizeof(word));
+            hash = (hash ^ word) * 0x100000001b3ull;
+        }
+    };
     for (int phase = 0; phase < 2; ++phase) {
         const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
         const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
@@ -4778,15 +4795,37 @@ void Renderer::Impl::vt_plan_job(DrawContext& ctx) {
             if (batch.mainCount == 0) continue;
             const MeshItem& mi = items[batch.rep];
             if (mi.terrain || mi.impostor || mi.water || mi.shell || !mi.mesh) continue;
+            bool virtualBatch = false;
             for (const SubMesh& part : mi.mesh->parts) {
                 if (!vt_maps(part_draw(ctx, mi, part), views)) continue;
+                virtualBatch = true;
                 for (const render::VtView* v : views)
-                    if (v && std::none_of(ctx.vtUse.begin(), ctx.vtUse.end(),
+                    if (v && std::none_of(uses.begin(), uses.end(),
                                           [v](const render::VtUse& u) { return u.view.id == v->id; }))
-                        ctx.vtUse.push_back({*v, -1});
+                        uses.push_back({*v, -1});
+            }
+            if (!virtualBatch) continue;
+            const float uv[2] = {mi.mr->uvScale.x, mi.mr->uvScale.y};
+            mix(uv, sizeof(uv));
+            const std::size_t end =
+                std::min<std::size_t>(std::size_t(batch.mainFirst) + batch.mainCount, ctx.mainMats.size());
+            for (std::size_t i = batch.mainFirst; i < end; ++i) {
+                // The 3 x 4 of the transform: the fourth row carries what else an instance needs.
+                const Mat4& m = ctx.mainMats[i];
+                for (int column = 0; column < 4; ++column) mix(&m.m[column * 4], 2 * sizeof(float));
+                const float z[2] = {m.m[2], m.m[6]}, w[2] = {m.m[10], m.m[14]};
+                mix(z, sizeof(z));
+                mix(w, sizeof(w));
             }
         }
     }
+    if (uses.empty()) return;
+    ctx.vtUse = uses;
+    mix(&ctx.fr.cam.viewProj, sizeof(ctx.fr.cam.viewProj));
+    const int size[2] = {ctx.camPx.w, ctx.camPx.h};
+    mix(size, sizeof(size));
+    for (const render::VtUse& u : ctx.vtUse) hash = (hash ^ u.view.id) * 0x100000001b3ull;
+    ctx.vtSignature = hash;
 }
 
 void Renderer::Impl::vt_bind(const DrawContext& ctx, PartDraw& d) {
@@ -6563,7 +6602,7 @@ void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render:
         // Halton (2, 3): where in its texel the sample of this frame is.
         constexpr float kJitter[8][2] = {{0.0f, -0.167f},  {-0.25f, 0.167f},   {0.25f, -0.389f}, {-0.375f, -0.056f},
                                          {0.125f, 0.278f}, {-0.125f, -0.278f}, {0.375f, 0.056f}, {-0.438f, 0.389f}};
-        const auto& j = kJitter[frameSerial % 8];
+        const auto& j = kJitter[copy.phase % 8];
         const float dx = 2.0f * j[0] / float(t.w), dy = 2.0f * j[1] / float(t.h);
         for (int c = 0; c < 4; ++c) {
             (&vu.fa_view_proj[0])[c * 4 + 0] += dx * (&vu.fa_view_proj[0])[c * 4 + 3];
@@ -6572,6 +6611,7 @@ void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render:
     }
     const mesh_fa_vel_params_t velU{};
     std::array<const render::VtView*, render::kVtMaps> views;
+    int seeThrough = copy.phase;  // of the next one: two layers of glass do not take the same half
     for (int phase = 0; phase < 2; ++phase) {
         const std::vector<MeshBatch>& batches = phase == 0 ? ctx.opaqueBatches : ctx.blendedBatches;
         const std::vector<MeshItem>& items = phase == 0 ? ctx.opaque : ctx.blended;
@@ -6640,7 +6680,11 @@ void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render:
                     apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
                 if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
                 mesh_fa_debug_params_t du{};
-                du.fa_dbg[0] = 4.0f;
+                // The bits of view 4 (mesh.glsl debug_fs): a cut of the engine's own is made again; what blends, or a
+                // material of its own that cuts by what only its code knows, lets half the pixels through.
+                const bool cut = pd0.clip;
+                const bool through = phase == 1 || (pd0.mat && !pd0.clip && pd0.mat->alphaMode == "clip");
+                du.fa_dbg[0] = 4.0f + (cut ? 1.0f : 0.0f) + (through ? 2.0f + float((seeThrough++ & 1) * 4) : 0.0f);
                 du.fa_dbg[1] = float(first->width) / float(std::max(first->width, first->height));
                 du.fa_dbg[2] = float(first->height) / float(std::max(first->width, first->height));
                 du.fa_dbg[3] = float(index + 1);
@@ -7559,7 +7603,8 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                 for (const SubMesh& part : drawParts) {
                     const bool skinned = mi.anim && part.skinVb.id;
                     PartDraw pd = part_draw(ctx, mi, part);
-                    vt_bind(ctx, pd);
+                    // The feedback pass cannot place what GPU buffers place: it asks for no page of theirs.
+                    if (!mbu.active) vt_bind(ctx, pd);
                     // Morph targets (M108.1): a part with a header in the palette image is drawn with the morph variant of the engine's
                     // program, or of its material's (the clip material for alphaMode "clip", glTF MASK; a material of the tooling, mesh
                     // buffers included). A material without the variant (mode "full", a twin without it) keeps the base shape.
@@ -9187,8 +9232,10 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             });
         }
         // Virtual textures: which pages the view needs, a small image copied into a buffer the CPU reads a frame later.
+        int vtPhase = 0;
         if (!ctx.vtUse.empty() && ctx.camPx.w > 0 && ctx.camPx.h > 0 && gpu.debug_view_float_counts() &&
-            gpu.debug_view_ready()) {
+            gpu.debug_view_ready() &&
+            (vtExact || vtFeedback.due(ctx.vtSignature, frameSerial, assets->virtual_textures().idle(), vtPhase))) {
             const int longest = std::max(ctx.camPx.w, ctx.camPx.h);
             const int div =
                 vtExact ? (longest + render::kVtFeedbackExact - 1) / render::kVtFeedbackExact : render::kVtFeedbackDiv;
@@ -9198,6 +9245,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             dd.format = gpu.debug_view_target_format();
             dd.label = plan.name + "/vt-feedback";
             if (render::VtFeedback::Copy* copy = vtFeedback.begin(gpu.device(), dd.width, dd.height)) {
+                copy->phase = vtPhase;
                 copy->bias = ctx.fuScene.fa_env_horizon[3] - std::log2(float(ctx.camPx.w) / float(dd.width));
                 const ResourceId vtRes = graph.create_transient(dd);
                 add("vt-feedback", {}, {vtRes}, [this, &ctx, vtRes, copy](const PassContext& c) {

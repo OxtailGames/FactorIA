@@ -69,14 +69,17 @@ settings give the same bytes.
 The pages live in one **atlas** per pixel format, a square of at most 30 x 30 pages (4080 x 4080 texels: about 64 MB
 uncompressed, 16 MB in BC7). Its size comes out of the texture budget: a quarter of
 `render.textureStreaming.budgetMB` (or the mobile or web one, and never more than the quality preset's cap) per atlas,
-with streaming on or off. With streaming on, the streamed textures get what the atlases leave.
+with streaming on or off. With streaming on, the streamed textures get what the atlases leave. A smaller budget or preset
+set while the game runs shrinks the atlases, and their pages are read again.
 
 Beside its pages each virtual texture keeps a **coarse copy** as an ordinary texture: at most 1024 x 1024 pixels, and at
 most 256 x 256 for the textures loaded once those copies fill a quarter of the budget. That copy is what shadows, rays,
 probes and every use that is not a mesh's surface read. Atlases and copies count in `textureMB`.
 
 The coarsest page of a virtual texture stays resident, up to half of an atlas's slots; with more virtual textures than
-that, the ones loaded last are drawn from their coarse copy. So the budget holds with any number of textures.
+that, the ones loaded last are drawn from their coarse copy. The atlases hold their size with any number of textures;
+the coarse copies do not: each one past the first quarter of the budget still takes about 350 KB, and one already loaded
+keeps its size when the budget shrinks.
 
 A still camera stops loading: the pages it needs are resident and `uploads` in `render.stats` stops growing. When a view
 needs more pages than the atlas holds, what is resident stays and the rest is shown from coarser pages (`missing` above
@@ -104,7 +107,8 @@ when texture streaming is on. An export for those platforms still ships the whol
 ## Looking at it
 
 - `render.stats` has `virtualTextures`: `resident`, `wanted`, `missing`, `loading`, `capacity` (pages), `uploads`,
-  `evictions`, `atlasMB`, `coarseMB`, `failed`.
+  `evictions`, `atlasMB`, `coarseMB`, `failed`, `feedbackReads` (images read back to learn which pages the view needs:
+  one a frame while something moves or is missing, one every four frames of a still view).
 - `render.debug_view {"view":"virtualPages"}` colours each mesh's base colour by the mip level it is read at, with black
   lines between pages. A page that is still coarse shows the colour of its coarser level.
 - `assets.preload` with `area` reads the pages of a part of a virtual texture before the camera gets there:

@@ -5,6 +5,8 @@
 #include "fa/core/virtual_texture_file.h"
 #include "../src/assets_virtual.h"
 #include "../src/renderer_test_access.h"
+#include "../../audio/tests/alloc_counter.h"
+#include "fa/render/compute.h"
 #include "test_util.h"
 
 #include <algorithm>
@@ -42,6 +44,15 @@ std::string put_picture(Gfx& g, const std::string& name, int side, const char* m
     const Image img = picture(side);
     REQUIRE(save_png(img, fs::path_to_utf8(g.projectDir / fs::path_from_utf8(path))).ok());
     REQUIRE(assets::update_manifest([&](Json& doc) { doc["assets"][path]["import"]["virtual"] = mode; }).ok());
+    return path;
+}
+
+// The same with every pixel transparent.
+std::string put_clear(Gfx& g, const std::string& name, int side) {
+    const std::string path = put_picture(g, name, side, "on");
+    Image img = picture(side);
+    for (std::size_t i = 3; i < img.rgba.size(); i += 4) img.rgba[i] = 0;
+    REQUIRE(save_png(img, fs::path_to_utf8(g.projectDir / fs::path_from_utf8(path))).ok());
     return path;
 }
 
@@ -419,4 +430,163 @@ TEST_CASE("virtual texture: a preloaded one is paged like one loaded on first us
     CHECK(g.renderer.virtual_texture_stats().textures == 1);
     CHECK(g.renderer.virtual_texture_stats().failed == 0);
     CHECK(g.renderer.virtual_texture_stats().residentPages > 1);
+}
+
+TEST_CASE("virtual texture: a still view is looked at every fourth frame and allocates what whole textures do") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    Floor whole(put_picture(g, "still_whole", 512, "off"));
+    Floor paged(put_picture(g, "still_paged", 1024, "on"));
+    const auto frames = [&](Floor& f, int n) {
+        for (int i = 0; i < n; ++i) {
+            g.renderer.begin_frame();
+            g.renderer.render_world(f.w, 0.0f);
+            g.renderer.end_frame();
+            g.gpu.end_frame();
+        }
+    };
+    // What one still frame allocates on this thread, the lowest of eight (a look at the feedback costs more).
+    const auto allocations = [&](Floor& f) {
+        std::size_t least = static_cast<std::size_t>(-1);
+        for (int i = 0; i < 8; ++i) {
+            const audio_test::AllocCounter::Scope scope;
+            frames(f, 1);
+            least = std::min(least, scope.count());
+        }
+        return least;
+    };
+    settle(g, whole.w, 20);
+    frames(whole, 8);
+    const std::size_t plain = allocations(whole);
+    settle(g, paged.w, 30);
+    CHECK(g.renderer.virtual_texture_stats().missingPages == 0);
+    frames(paged, 8);
+    const std::uint64_t reads = g.renderer.virtual_texture_stats().feedbackReads;
+    frames(paged, 40);
+    // Every fourth of 40 frames (a read is counted when its pixels are back, so one either way).
+    const std::uint64_t still40 = g.renderer.virtual_texture_stats().feedbackReads - reads;
+    CHECK(still40 >= 9);
+    CHECK(still40 <= 11);
+    const std::size_t still = allocations(paged);
+    MESSAGE("allocations of a still frame: whole textures ", plain, ", virtual ", still);
+    if (audio_test::AllocCounter::available) CHECK(still <= plain);
+    // The camera moves: the next frame looks at once, every frame.
+    const auto move = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            paged.w.get<Transform>(paged.cam)->position.x += 0.01f;
+            frames(paged, 1);
+        }
+    };
+    move(2);
+    const std::uint64_t before = g.renderer.virtual_texture_stats().feedbackReads;
+    move(8);
+    CHECK(g.renderer.virtual_texture_stats().feedbackReads - before >= 7);
+}
+
+TEST_CASE("virtual texture: what is seen through does not hide the pages behind it from the feedback") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    const std::string under = put_picture(g, "behind", 4096, "on");
+    // Close over the floor, where its fine pages are read: the coarsest one alone would show at once.
+    const auto close = [](Floor& f) {
+        f.w.get<Transform>(f.cam)->position = {0, 0.7f, 2.0f};
+        f.w.get<Transform>(f.cam)->rotation = {-35, 0, 0};
+    };
+    Floor alone(under);
+    close(alone);
+    const Image expected = settle(g, alone.w, 40);
+    // A sheet between the camera and the floor that shows nothing: cut away (glTF MASK), then blended away.
+    for (const bool clip : {true, false}) {
+        CAPTURE(clip);
+        g.renderer.clear_asset_cache();
+        const std::string clear = put_clear(g, clip ? "cut_sheet" : "blend_sheet", 256);
+        Floor behind(under);
+        close(behind);
+        MeshMaterial m;
+        m.name = "sheet";
+        m.texture = clear;
+        m.clip = clip;
+        m.blend = !clip;
+        m.doubleSided = true;
+        MeshInput in;
+        in.positions = {-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0};
+        in.uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+        in.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        in.indices = {0, 1, 2, 0, 2, 3};
+        in.hasIndices = true;
+        in.submeshes = {{m, 0, 6}};
+        auto id = behind.w.meshes().create(in);
+        REQUIRE(id.ok());
+        const Entity sheet = make(behind.w, "sheet", {0, 0.5f, 1.75f});  // every ray to the floor goes through it
+        auto& mr = behind.w.add<MeshRenderer>(sheet);
+        mr.mesh = *id;
+        const Image got = settle(g, behind.w, 40);
+        CHECK(g.renderer.virtual_texture_stats().textures == 2);
+        const Difference d = difference(expected, got);
+        CHECK(d.mean < 0.01);
+        CHECK(d.off < 0.01);
+    }
+}
+
+TEST_CASE("virtual texture: a mesh placed by GPU buffers reads the whole copy") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    install_materials();
+    std::string why;
+    if (!g.renderer.compute().available(&why)) return;
+    g.renderer.set_shader_compiler({});  // the buffer materials run from their twins
+    const char* const fill = "materials/meshbuf_fill.material.json";
+    auto buffer = g.renderer.compute().create_buffer(fill, "points", 8);
+    REQUIRE_MESSAGE(buffer.ok(), buffer.error().to_string());
+    // One white instance at the origin that adds no light of its own: the picture is the texture.
+    const auto written = g.renderer.compute().write_buffer(
+        *buffer, 0, Json::array({Json::object({{"pos", {0, 0, 0, 1}}, {"tint", {1, 1, 1, 0}}})}));
+    REQUIRE_MESSAGE(written.ok(), written.error().to_string());
+    const auto draw = [&](const std::string& texture) {
+        World w;
+        const Entity cam = make(w, "cam", {0, 0, 4});
+        auto& c = w.add<Camera>(cam);
+        c.projection = Projection::Perspective;
+        c.fov = 60;
+        w.settings().ambientLight = Color{1, 1, 1, 1};
+        const Entity e = make(w, "points", {0, 0, 0});
+        w.get<Transform>(e)->scale = {6, 6, 6};
+        auto& m = w.add<MeshRenderer>(e);
+        m.mesh = "cube";
+        m.texture = texture;
+        m.material = "materials/meshbuf.material.json";
+        m.materialParams = Json::object({{"points", *buffer}});
+        m.instances = 1;
+        return settle(g, w, 20);
+    };
+    const Image expected = draw(put_picture(g, "placed_off", 1024, "off"));
+    REQUIRE(ready(g));  // a dev run again: it makes the page file
+    const Image got = draw(put_picture(g, "placed_on", 1024, "on"));
+    CHECK(g.renderer.stats().materialFallbacks.empty());
+    CHECK(g.renderer.virtual_texture_stats().textures == 1);
+    const Difference d = difference(expected, got);
+    CHECK(d.mean < 0.01);
+    CHECK(d.off < 0.01);
+    REQUIRE(g.renderer.compute().destroy_buffer(*buffer).ok());
+}
+
+TEST_CASE("virtual texture: a smaller budget makes the atlas smaller, and the pages come back") {
+    Gfx g(320, 180);
+    if (!ready(g)) return;
+    Floor f(put_picture(g, "shrink", 1024, "on"));
+    const Image expected = settle(g, f.w, 40);
+    const render::VirtualTextureStats big = g.renderer.virtual_texture_stats();
+    render::TextureStreamingSettings settings;
+    settings.budgetMB = settings.mobileBudgetMB = settings.webBudgetMB = 64;
+    g.renderer.set_texture_streaming(settings, 16.0);
+    const Image got = settle(g, f.w, 40);
+    const render::VirtualTextureStats small = g.renderer.virtual_texture_stats();
+    INFO("atlas " << big.atlasBytes << " then " << small.atlasBytes);
+    CHECK(small.atlasBytes < big.atlasBytes);
+    CHECK(small.atlasBytes <= 16u * 1024 * 1024);
+    CHECK(small.capacityPages < big.capacityPages);
+    CHECK(small.residentPages > 1);
+    const Difference d = difference(expected, got);
+    CHECK(d.mean < 0.01);
+    CHECK(d.off < 0.01);
 }

@@ -10,7 +10,7 @@
 
 namespace fa::render {
 
-void append_vt_tables(std::vector<VtUse>& uses, const VirtualCache& cache, LightTexture& tex) {
+void append_vt_tables(std::span<VtUse> uses, const VirtualCache& cache, LightTexture& tex) {
     for (VtUse& use : uses) {
         const std::vector<float>& table = cache.table(use.view.id);
         if (table.empty()) continue;
@@ -63,6 +63,23 @@ void want_from_feedback(const float* texels, std::size_t count, const std::vecto
             cache.want(m.id, level, x, y);
         }
     }
+}
+
+bool VtFeedback::due(std::uint64_t signature, std::uint64_t serial, bool idle, int& phase) {
+    Seen* oldest = &seen_[0];
+    for (Seen& s : seen_) {
+        if (s.signature == signature) {
+            s.frame = serial;
+            if (idle && serial < s.looked + kVtStillEvery) return false;
+            s.looked = serial;
+            phase = ++s.phase;
+            return true;
+        }
+        if (s.frame < oldest->frame) oldest = &s;
+    }
+    phase = ++nextPhase_;
+    *oldest = Seen{signature, serial, serial, phase};
+    return true;
 }
 
 VtFeedback::Copy* VtFeedback::begin(gpu::Device& device, int w, int h) {

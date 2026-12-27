@@ -156,3 +156,29 @@ TEST_CASE("virtual texture cache: the level follows the shorter axis up to the a
     CHECK(vt_level_of(8, 0, 0, 2, 4) == doctest::Approx(1.0f));
     CHECK(vt_level_of(32, 0, 0, 1, 4) == doctest::Approx(3.0f));
 }
+
+TEST_CASE("virtual texture cache: a full atlas is looked through once a plan, and a resized one starts again") {
+    VirtualCache cache;
+    const int pool = cache.add_pool(3);  // 9 slots
+    const std::uint32_t id = cache.add_texture({2048, 2048}, pool);
+    auto everything = [&](std::uint64_t frame) {
+        cache.begin_frame(frame);
+        for (int y = 0; y < 16; ++y)
+            for (int x = 0; x < 16; ++x) cache.want(id, 0, x, y);
+        run(cache, 1000);
+    };
+    everything(2);
+    CHECK(cache.stats().resident == 9);
+    CHECK(cache.stats().scans == 10);  // nine that found a slot and the one that did not
+    everything(3);
+    CHECK(cache.stats().scans == 11);
+    cache.resize_pool(pool, 2);
+    CHECK_FALSE(cache.ready(id));
+    CHECK(cache.stats().resident == 0);
+    CHECK(cache.stats().capacity == 4);
+    check_table(cache, id);
+    everything(4);
+    CHECK(cache.stats().resident == 4);
+    CHECK(cache.ready(id));
+    check_table(cache, id);
+}

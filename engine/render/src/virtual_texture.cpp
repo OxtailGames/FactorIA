@@ -230,15 +230,22 @@ const std::vector<VtLoad>& VirtualCache::plan(int max) {
         if (a.texture != b.texture) return a.texture < b.texture;
         return a.y != b.y ? a.y < b.y : a.x < b.x;
     });
+    // A pool with no slot to give has none for the rest of this plan: nothing leaves while it runs.
+    full_.assign(pools_.size(), 0);
     for (const Request& r : requests_) {
         if (int(plan_.size()) >= max) break;
         Texture* t = find(r.texture);
         if (!t) continue;
         Page& p = t->pages[std::size_t(t->levelFirst[std::size_t(r.level)] + r.y * t->geometry.pages_x(r.level) + r.x)];
         if (p.slot >= 0) continue;
+        if (full_[std::size_t(t->pool)]) continue;
         Pool& pool = pools_[std::size_t(t->pool)];
+        ++scans_;
         const int slot = take_slot(pool);
-        if (slot < 0) continue;
+        if (slot < 0) {
+            full_[std::size_t(t->pool)] = 1;
+            continue;
+        }
         p.slot = slot;
         Slot& s = pool.slots[std::size_t(slot)];
         s = Slot{r.texture, r.level, r.x, r.y, ++serial_, true};
@@ -279,6 +286,14 @@ void VirtualCache::clear() {
     requests_.clear();
 }
 
+void VirtualCache::resize_pool(int pool, int side) {
+    Pool& p = pools_[std::size_t(pool)];
+    for (std::size_t i = 0; i < p.slots.size(); ++i)
+        if (p.slots[i].texture) evict(p, int(i));
+    p.side = std::clamp(side, 1, kVtMaxAtlasSlots);
+    p.slots.assign(std::size_t(p.side) * p.side, Slot{});
+}
+
 const std::vector<float>& VirtualCache::table(std::uint32_t id) const {
     static const std::vector<float> kNone;
     const Texture* t = find(id);
@@ -292,6 +307,7 @@ std::uint64_t VirtualCache::table_version(std::uint32_t id) const {
 
 VtCacheStats VirtualCache::stats() const {
     VtCacheStats out;
+    out.scans = scans_;
     for (const auto& t : textures_)
         if (t) ++out.textures;
     for (const Pool& pool : pools_) {

@@ -36,6 +36,7 @@ struct VtCacheStats {
     int capacity = 0;                        // slots of all atlases
     int wanted = 0;                          // pages the last frame asked for
     int missing = 0;                         // of them, not resident and not on their way
+    std::uint64_t scans = 0;                 // times plan() looked through an atlas for a slot
     std::uint64_t evictions = 0, loads = 0;  // since the start
 };
 
@@ -67,6 +68,9 @@ public:
     void failed(const VtLoad& load);
     // Every resident page but the coarsest ones leaves (a budget or a device change).
     void clear();
+    // Gives the atlas `side` x `side` slots: every page of it leaves, the coarsest ones and those on their way too, so
+    // nothing planned before may be told as loaded() or failed() after it.
+    void resize_pool(int pool, int side);
 
     // The table of a texture as the shader reads it: kVtTableHeader texels, then one value a page (level 0 first,
     // row-major): 1 + slot x + 64 * slot y + 4096 * level of the finest resident page over it, 0 before the coarsest. Always a whole number of texels.
@@ -118,6 +122,8 @@ private:
     std::vector<Request> requests_;  // of this frame, not resident
     std::vector<VtLoad> plan_;
     std::vector<int> pinned_;  // coarsest pages asked for, a pool
+    std::vector<char> full_;   // the pools with no slot to give, in this plan()
+    std::uint64_t scans_ = 0;
     std::uint64_t frame_ = 1, serial_ = 0, evictions_ = 0, loads_ = 0;
     int wanted_ = 0;
 };
