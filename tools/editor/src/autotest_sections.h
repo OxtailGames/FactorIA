@@ -22,7 +22,7 @@ struct AutotestSection {
 inline constexpr AutotestSection kAutotestSections[] = {
     {"S", "Start: select, edit, undo, play, AI marshaling, feedback, viewport click and keys"},
     {"T", "Toolbar Screenshot button"},
-    {"A", "Audio panel"},
+    {"A", "Audio and Validation"},
     {"A2", "Profiler panel"},
     {"A3", "Paid asset calls wait for the user's yes: the card under the chat (what, how many, provider, estimate), Approve, Approve all for this run, Cancel, Stop while it waits"},
     {"B", "Commands that rebuild the open scene file"},

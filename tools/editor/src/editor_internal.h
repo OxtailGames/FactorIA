@@ -630,6 +630,11 @@ public:
     void declare_log_panel();
     void update_log_panel();
     void track_log();
+    // The Console panel's Audio and Validation views (log_views.cpp).
+    struct ConsoleViews& console_views();
+    bool audio_view_shown();
+    void start_validation();  // project.validate in the background
+    void take_validation();
     void draw_ai_panel();
     void draw_ai_roles_tab(const ai::AiConfig& cfg, const std::vector<ai::ProviderStatus>& status);
     std::string ai_roles_summary();  // the current roles, one per line (tooltip of the AI menu's Roles...)
@@ -735,7 +740,6 @@ public:
     std::shared_ptr<ShareAutotestNet> atShareNet_;
     std::unique_ptr<ScopedShareEnv>
         atShareEnv_;  // the autotest: a fake transport and a config folder of its own, no network
-    void draw_audio_panel();
     // Post-processing panel (postfx_panel.cpp; Panels > Post-processing): the stack a camera draws in the order the effects run, with
     // each effect's switch, fields, the source of each value (the camera's own PostProcess, a volume),
     // and what this renderer draws (render.supports); edits and the preset buttons are postprocess.set / postprocess.apply_preset
@@ -1748,7 +1752,6 @@ public:
     // transcript message as a selectable read-only box (ai_panel.cpp)
     void text_menu(const std::string& text, bool readOnly);
     void message_text(const char* id, std::string& text, const ImVec4* color = nullptr);
-    void draw_validation_window();
     void draw_docs_window();
     void draw_toasts();
     void draw_update_popup();  // dialogs.cpp
@@ -2266,7 +2269,7 @@ public:
 
     // panel visibility
     bool showViewport_ = true;
-    bool showConsole_ = false, showAi_ = false, showFeedback_ = false, showAudio_ = false, showProfiler_ = false,
+    bool showConsole_ = false, showAi_ = false, showFeedback_ = false, showProfiler_ = false,
          showProject_ = false;
     bool showTimeline_ = false;
     bool showTable_ = false;
@@ -2296,7 +2299,7 @@ public:
     ChildCommandJob browserJob_;
     ChildCommandJob voxelBakeJob_;                  // the Voxel panel's Bake (voxel_panel.cpp)
     std::string voxelBakePath_, voxelBakeProject_;  // the document and the project that bake was started for
-    bool showProjectDialog_ = false, showValidation_ = false, showDocs_ = false;
+    bool showProjectDialog_ = false, showDocs_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;
     std::string switchSaveFailed_;  // "Unsaved changes##project": what "Save and open" could not write
     // What was unsaved before the edit that is running a command (begin_edit marks the scene dirty ahead of the call):
@@ -2515,7 +2518,7 @@ public:
     std::shared_ptr<class LogPanel> log_;  // what the toolkit's Log remembers (log_panel.cpp)
 
     // validation / docs
-    ValidationReport validation_;
+    std::shared_ptr<struct ConsoleViews> views_;  // the Console's tabs, the plays' view and the validation report
     std::string docsText_, docsTitle_;
 
     // project dialog
@@ -2624,10 +2627,8 @@ public:
     std::map<std::string, std::pair<double, std::vector<std::string>>>
         assetFiles_;  // asset type -> files, refreshed every 2 s
 
-    // Audio panel (Panels > Audio): the live audio.log
+    // The plays of audio.log (the Console's Audio view)
     AudioLogState audioLog_;
-    double audioPolled_ = -10;
-    void poll_audio(bool force = false);
 
     // Profiler panel (Panels > Profiler) and the `profile` section of play sessions (fa/core/profiler.h). The profiler runs only while
     // a play session records or the panel is open; profile_tick() runs once per UI frame after the engine frame.

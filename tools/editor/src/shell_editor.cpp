@@ -28,7 +28,7 @@ using toolui::literal_text;
 std::array<bool*, kShellPanels> Editor::panel_flags() {
     return {
         &showViewport_,    &showHierarchy_, &showInspector_,     &showConsole_,      &showProject_,     &showAi_,
-        &showFeedback_,    &showAudio_,     &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
+        &showFeedback_,    &showProfiler_,      &showAnimation_,    &showBoneTools_,   &showImage_,
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
@@ -244,12 +244,6 @@ std::size_t Editor::ai_note_signature() {
         at = at * 1000003u + (chat ? hash(chat->title) : 0u);
     }
     return at;
-}
-
-void Editor::validate_now() {
-    validation_ = validate_project(projectDir_);
-    showValidation_ = true;
-    FA_INFO("editor", "validate: {} error(s), {} warning(s)", validation_.errors.size(), validation_.warnings.size());
 }
 
 void Editor::take_screenshot() {

@@ -67,6 +67,10 @@ constexpr Rule kRules[] = {
     {"log:command", kCommandLine},
     {"log:offer:*", kCommandLine},
     {"log:show", kProgram},
+    {"console:tab:*", nullptr},
+    {"audio:**", nullptr},
+    {"validation:**", nullptr},
+    {"validation:show", kProgram},
 
     // The menus' items, one by one: a new one is nobody's until it is here.
     {"menu:ai", nullptr},

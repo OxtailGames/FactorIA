@@ -14,6 +14,7 @@
 #include "fa/toolui/text_editor.h"
 #include "fa/toolui/tree.h"
 #include "fa/toolui/widgets/menus.h"
+#include "code_place.h"
 #include "log_command.h"
 #include "log_model.h"
 
@@ -52,6 +53,8 @@ public:
     const LogQuery& query() const { return query_; }
     void set_query(const LogQuery& query);
     void focus_input() { wantsInput_ = true; }
+    // Another project: the line selected and the file it pointed at are let go.
+    void forget_project();
     const std::string& input() const { return input_; }
     void set_input(std::string line);
     const std::vector<std::string>& history() const { return typed_; }
@@ -70,9 +73,6 @@ private:
         std::uint64_t seq = 0;
         LogLocation at;
         std::string suggestion;
-        std::optional<std::filesystem::path> file;
-        bool code = false;  // `code_` holds the file, at its line
-        int line = 0;
     };
 
     void take(toolui::Ui& ui, const LogHost& host);
@@ -101,7 +101,8 @@ private:
     std::uint64_t categoriesKey_ = 1;
 
     Detail detail_;
-    toolui::TextEditor message_, code_;
+    toolui::TextEditor message_;
+    CodePlace place_;
 
     std::vector<toolui::menus::Item> menu_;
     toolui::Overlay menuAt_;

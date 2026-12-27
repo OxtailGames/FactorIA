@@ -312,7 +312,7 @@ void Editor::at_build_tools_script() {
             stop();
             select_id("");
             showExport_ = showPlatformSettings_ = platformCloseAsk_ = keystoreOpen_ = false;
-            showSetup_ = setupLicenseOpen_ = showProjectDialog_ = showAudio_ = showProfiler_ = false;
+            showSetup_ = setupLicenseOpen_ = showProjectDialog_ = showProfiler_ = false;
             showProject_ = showHierarchy_ = showInspector_ = true;
             if (showAnimation_ || anim_.posed)
                 anim_unpose();  // sections B2 and C2: the panels, the pose and the tools are not carried over

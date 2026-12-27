@@ -19,6 +19,7 @@
 #include "recent_projects.h"
 #include "undo_inverse.h"
 #include "editor_internal.h"
+#include "log_panel.h"
 #include "fa/core/build_info.h"
 #include "fa/core/command.h"
 #include "fa/core/crash.h"
@@ -704,6 +705,8 @@ void Editor::forget_project() {
     hierarchy_.reset();  // its rows are the old project's
     files_.reset();      // and its pictures: the job that decodes them is told to stop
     inspector_.reset();  // its entity and file choices, and what was being edited
+    if (log_) log_->forget_project();
+    views_.reset();  // the validation report is the old project's: the check that runs is told to stop
     undo_.clear();
     redo_.clear();
     selection_.clear();
@@ -1734,7 +1737,7 @@ void Editor::note_motion() {
             if (sprite_fx_moves(fx, windy)) keep_previewing();
         });
     }
-    if (showAudio_ && !engine_->audio().active_voices().empty()) keep_previewing();  // a sound plays in the editor
+    if (audio_view_shown() && !engine_->audio().active_voices().empty()) keep_previewing();  // a sound plays in the editor
 }
 
 SceneKey Editor::scene_key() const {
@@ -2945,7 +2948,6 @@ void Editor::build_ui() {
             draw_feedback_panel();
             draw_feedback_windows();
         }
-        if (showAudio_) draw_audio_panel();
         if (showProfiler_) draw_profiler_panel();
         if (showVehicle_) draw_vehicle_panel();
         draw_devices_panel();
@@ -3000,7 +3002,6 @@ void Editor::build_ui() {
         }
     }
     draw_project_dialog();
-    draw_validation_window();
     draw_export_window();
     draw_phone_window();
     draw_play_sessions_window();

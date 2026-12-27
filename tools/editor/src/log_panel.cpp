@@ -24,7 +24,6 @@ constexpr double kPlayingEvery = 0.1;           // how often a game that plays i
 constexpr std::size_t kTyped = 200;             // lines of the command line kept
 constexpr std::size_t kCopyBytes = 8u << 20;    // of a copy of the selection
 constexpr std::size_t kAskBytes = 4000;         // of a message handed to the AI
-constexpr std::uintmax_t kCodeBytes = 2u << 20;  // a file shown beside the line that names it
 
 // The first `bytes` of `text` at most, cut between two characters.
 std::string clipped(const std::string& text, std::size_t bytes) {
@@ -142,8 +141,17 @@ void LogPanel::idle(const LogHost& host) {
     rows_.release();
     detail_ = {};
     message_.set_text({});
-    code_.set_text({});
+    place_.clear();
     readTo_ = 0;
+}
+
+void LogPanel::forget_project() {
+    selection_.clear();
+    detail_ = {};
+    message_.set_text({});
+    place_.clear();
+    commands_.clear();
+    menu_.clear();
 }
 
 void LogPanel::declare_toolbar(toolui::Ui& ui, const LogHost& host) {
@@ -349,12 +357,12 @@ void LogPanel::declare_list(toolui::Ui& ui, const LogHost& host) {
                 !entity.empty() && host.hasEntity && host.selectEntity && host.hasEntity(entity))
                 menu_.push_back(menu_item("log:entity", say("editor.log.selectEntity"_k),
                                           [select = host.selectEntity, entity] { select(entity); }));
-            if (detail_.file && host.open && host.canOpen && host.canOpen(*detail_.file))
+            if (place_.file && host.open && host.canOpen && host.canOpen(*place_.file))
                 menu_.push_back(menu_item("log:open", say("editor.log.open"_k),
-                                          [open = host.open, file = *detail_.file] { open(file); }));
-            if (detail_.file && host.showInFolder)
+                                          [open = host.open, file = *place_.file] { open(file); }));
+            if (place_.file && host.showInFolder)
                 menu_.push_back(menu_item("log:show", say("editor.log.showInFolder"_k),
-                                          [show = host.showInFolder, file = *detail_.file] { show(file); }));
+                                          [show = host.showInFolder, file = *place_.file] { show(file); }));
             menu_.push_back(toolui::menus::separator());
         }
         menu_.push_back(menu_item("log:clearMenu", say("editor.log.clear"_k), [this, clear = host.clear] {
@@ -382,19 +390,7 @@ void LogPanel::look_at(const LogHost& host, const LogEntry& line) {
     detail_.at = log_location(line.message);
     detail_.suggestion = log_suggestion(line.message);
     message_.set_text(line.message);
-    if (detail_.at.file.empty()) return;
-    detail_.file = log_project_file(host.root, detail_.at.file);
-    std::error_code ec;
-    if (!detail_.file || std::filesystem::file_size(*detail_.file, ec) > kCodeBytes || ec) return;
-    const Result<std::string> text = fs::read_text(fs::path_to_utf8(*detail_.file));
-    if (!text) return;
-    detail_.line = detail_.at.line > 0              ? detail_.at.line
-                   : !detail_.at.pointer.empty() ? json_pointer_line(text.value(), detail_.at.pointer)
-                                                 : 0;
-    detail_.code = code_.set_text(text.value());
-    if (detail_.code && detail_.line > 0)
-        code_.go_to_line(static_cast<std::size_t>(detail_.line - 1),
-                         static_cast<std::size_t>(std::max(0, detail_.at.column - 1)));
+    place_.show(host.root, detail_.at.file, detail_.at.pointer, detail_.at.line, detail_.at.column);
 }
 
 void LogPanel::declare_detail(toolui::Ui& ui, const LogHost& host, float height) {
@@ -438,12 +434,12 @@ void LogPanel::declare_detail(toolui::Ui& ui, const LogHost& host, float height)
     if (host.askAi && line.level >= LogLevel::Warn &&
         button("log:fix", "fix", "editor.log.fix"_k, "editor.log.fixTip"_k))
         ask_ai(host.askAi);
-    if (detail_.file && host.open && host.canOpen && host.canOpen(*detail_.file) &&
+    if (place_.file && host.open && host.canOpen && host.canOpen(*place_.file) &&
         button("log:open", "open", "editor.log.open"_k, "editor.log.openTip"_k))
-        host.open(*detail_.file);
-    if (detail_.file && host.showInFolder &&
+        host.open(*place_.file);
+    if (place_.file && host.showInFolder &&
         button("log:show", "show", "editor.log.showInFolder"_k, "editor.log.showInFolderTip"_k))
-        host.showInFolder(*detail_.file);
+        host.showInFolder(*place_.file);
     const std::string& entity = detail_.at.entity;
     if (!entity.empty() && host.hasEntity && host.selectEntity && host.hasEntity(entity) &&
         button("log:entity", "entity", "editor.log.selectEntity"_k, "editor.log.selectEntityTip"_k))
@@ -474,7 +470,7 @@ void LogPanel::declare_detail(toolui::Ui& ui, const LogHost& host, float height)
     message.layout.minHeight = 0.0f;
     node("log:message", boxes + "message");
     toolui::text_editor(ui, "message", message_, message);
-    if (detail_.code) {
+    if (place_.shown) {
         toolui::TextEditorProps code;
         code.name = toolui::Text("editor.log.code"_k, Json{{"file", detail_.at.file}});
         code.readOnly = true;
@@ -483,7 +479,7 @@ void LogPanel::declare_detail(toolui::Ui& ui, const LogHost& host, float height)
         code.layout.minWidth = 0.0f;
         code.layout.minHeight = 0.0f;
         node("log:code", boxes + "code");
-        toolui::text_editor(ui, "code", code_, code);
+        toolui::text_editor(ui, "code", place_.code, code);
     }
     ui.close();
     ui.close();

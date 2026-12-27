@@ -45,8 +45,6 @@ constexpr PanelAbout kAbout[kShellPanels] = {
              "The project's files: filter, search, drag onto the Inspector or the Viewport, open scenes"),
     FA_ABOUT("ai", kAlways, "Ask the AI to build or change the game"),
     FA_ABOUT("feedback", kHelp, "What the engine could not do, kept for its makers"),
-    FA_ABOUT("audio", kAlways,
-             "The live audio.log: every sound played, with its bus, volume, source entity and whether the clip loaded"),
     FA_ABOUT("profiler", kPublish,
              "Where the time goes while the game plays: each engine system and script class, GPU time, memory"),
     FA_ABOUT("animation", kFile,
@@ -135,7 +133,6 @@ const std::array<ShellPanel, kShellPanels>& shell_panels() {
         {"project", "Project", "Project", "editor.panel.project"_k, Icon::Folder, kBottom, 720, 240},
         {"ai", "AI Assistant", "AI Assistant", "editor.panel.ai"_k, Icon::Assistant, kLeft, 420, 600},
         {"feedback", "Engine Feedback", "Engine Feedback", "editor.panel.feedback"_k, Icon::Info, kBottom, 720, 240},
-        {"audio", "Audio", "Audio", "editor.panel.audio"_k, Icon::Sound, kBottom, 640, 240},
         {"profiler", "Profiler", "Profiler", "editor.panel.profiler"_k, Icon::Warning, kBottom, 640, 300},
         {"animation", "Animation", "Animation", "editor.panel.animation"_k, Icon::Step, kBottom, 980, 340},
         {"boneTools", "Bone tools", "Bone tools", "editor.panel.boneTools"_k, Icon::Move, kLower, 360, 520},
@@ -225,6 +222,11 @@ Shell::Shell(const std::filesystem::path& layoutFile, const std::filesystem::pat
     store_ = std::make_unique<toolui::LayoutStore>(panels_, layoutFile);
     const toolui::LayoutLoad load = store_->load(imguiIni);
     if (!load.message.empty()) FA_WARN("editor", "{}", load.message);
+    // Audio was a panel of its own: a saved layout that has it gets the Console, which has it as a view.
+    if (layout().contains("audio")) {
+        layout().close(panels_, "audio", {}, true);
+        layout().open(panels_, "console");
+    }
 }
 
 void Shell::sync(std::span<bool* const> flags) {

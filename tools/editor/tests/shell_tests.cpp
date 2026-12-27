@@ -496,13 +496,42 @@ TEST_CASE("the editor's panels: Play gives the scene the whole window and the la
     stdfs::remove_all(dir);
 }
 
+TEST_CASE("the editor's panels: a layout saved with the Audio panel gets the Console, which shows the plays now") {
+    const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_audio";
+    stdfs::remove_all(dir);
+    stdfs::create_directories(dir);
+    {
+        fa::editor::Shell shell(dir / "layout.json", dir / "missing.ini", {});
+        CHECK(shell.layout().open(shell.panels(), "console"));
+        CHECK(shell.store().flush());
+    }
+    std::string text;
+    {
+        std::ifstream in(dir / "layout.json", std::ios::binary);
+        text.assign(std::istreambuf_iterator<char>(in), {});
+    }
+    const std::size_t at = text.find("\"console\"");
+    REQUIRE(at != std::string::npos);
+    text.replace(at, 9, "\"audio\"");
+    {
+        std::ofstream out(dir / "layout.json", std::ios::binary);
+        out << text;
+    }
+    {
+        fa::editor::Shell shell(dir / "layout.json", dir / "missing.ini", {});
+        CHECK(shell.layout().contains("console"));
+        CHECK_FALSE(shell.layout().contains("audio"));
+    }
+    stdfs::remove_all(dir);
+}
+
 TEST_CASE("the editor's panels: what was open in the ImGui editor is taken over once, and its file is left alone") {
     const stdfs::path dir = stdfs::temp_directory_path() / "fa_shell_migration";
     stdfs::remove_all(dir);
     stdfs::create_directories(dir);
-    const std::size_t console = fa::editor::shell_panel_index("console");
-    const std::size_t vehicle = fa::editor::shell_panel_index("vehicle");
-    REQUIRE(vehicle == fa::editor::kShellPanels - 1);  // the last bit of the old mask
+    // The bits of the old mask are the ImGui editor's own list of panels (toolui's layout store), which still had Audio.
+    const unsigned console = 3, vehicle = 39;
+    REQUIRE(fa::editor::shell_panel_index("vehicle") == fa::editor::kShellPanels - 1);
     const unsigned long long mask = 1ull | (1ull << console) | (1ull << vehicle);
     const std::string ini = "[FactorIAEditor][Panels]\nOpen=" + std::to_string(mask) + "\nDrawOnDemand=0\n";
     {

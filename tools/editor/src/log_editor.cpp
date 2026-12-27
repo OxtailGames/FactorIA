@@ -2,6 +2,7 @@
 // of the project, and what wakes an editor that draws on demand when the log grows.
 #include "editor_internal.h"
 #include "log_panel.h"
+#include "log_views.h"
 
 namespace fa::editor {
 
@@ -60,17 +61,84 @@ LogHost Editor::log_host() {
     return host;
 }
 
+ConsoleViews& Editor::console_views() {
+    if (!views_) views_ = std::make_shared<ConsoleViews>();
+    return *views_;
+}
+
+bool Editor::audio_view_shown() {
+    return views_ && views_->view == ConsoleView::Audio && shell_ && shell_->shown("console");
+}
+
+void Editor::start_validation() {
+    ConsoleViews& views = console_views();
+    if (!engine_ || views.check.running()) return;
+    // In a child process: the check loads every scene and sets the process's project root while it works.
+    views.check.start(fs::path_from_utf8(projectDir_), "project.validate", Json::object(), 600.0);
+    wake_in(0.0, "panels");
+}
+
+void Editor::validate_now() {
+    console_views().view = ConsoleView::Validation;
+    open_panel("console");
+    start_validation();
+}
+
+void Editor::take_validation() {
+    if (!views_) return;
+    std::optional<ChildCommandOutcome> done = views_->check.take_result();
+    if (!done || done->cancelled) return;
+    if (done->ok) {
+        views_->validation.set_report(done->value);
+        FA_INFO("editor", "validate: {} error(s), {} warning(s)", views_->validation.errors(),
+                views_->validation.warnings());
+    } else {
+        views_->validation.set_failure(done->error, done->hint);
+        FA_WARN("editor", "validate: {}", done->error);
+    }
+    wake_in(0.0, "panels");
+}
+
 void Editor::declare_log_panel() {
     toolui::Ui& ui = shell_->ui();
+    ConsoleViews& views = console_views();
     LogPanel& panel = log_panel();
-    if (shell_->take_keys("console") && !ui.focus().starts_with(ui.child_id(""))) panel.focus_input();
-    panel.declare(ui, log_host());
+    if (shell_->take_keys("console") && views.view == ConsoleView::Log && !ui.focus().starts_with(ui.child_id("")))
+        panel.focus_input();
+    views.tabs = ui.child_id("views");
+    if (const ConsoleView now = console_tabs(ui, views.view); now != views.view) {
+        views.view = now;
+        ui.invalidate();
+    }
+    if (views.view == ConsoleView::Log) {
+        panel.declare(ui, log_host());
+    } else if (views.view == ConsoleView::Audio) {
+        AudioHost audio;
+        audio.live = play_ != PlayState::Edit;
+        audio.poll = [this] {
+            if (engine_) poll_audio_log(engine_->commands(), audioLog_);
+        };
+        views.audio.declare(ui, audioLog_, audio);
+    } else {
+        const LogHost log = log_host();
+        ValidationHost check;
+        check.running = views.check.running();
+        check.root = log.root;
+        check.run = [this] { start_validation(); };
+        check.canOpen = log.canOpen;
+        check.open = log.open;
+        check.showInFolder = log.showInFolder;
+        check.hasEntity = log.hasEntity;
+        check.selectEntity = log.selectEntity;
+        views.validation.declare(ui, check);
+    }
 }
 
 // Once a frame, whether or not the panel is in front.
 void Editor::update_log_panel() {
+    take_validation();
     if (!log_ || !shell_) return;
-    if (!shell_->shown("console")) {
+    if (!shell_->shown("console") || console_views().view != ConsoleView::Log) {
         log_->menu().clear();
         log_->idle(log_host());
         return;
@@ -80,11 +148,17 @@ void Editor::update_log_panel() {
 }
 
 void Editor::track_log() {
-    if (!at_recording() || !shell_ || !log_ || shell_->stage()) return;
+    if (!at_recording() || !shell_ || !log_ || !views_ || shell_->stage()) return;
     toolui::Ui& ui = shell_->ui();
-    for (const auto& [name, node] : log_->nodes())
+    for (const char* view : {"log", "audio", "validation"})
+        if (const std::string id = views_->tabs + "/strip/tab:" + view; ui.find(id))
+            at_track_node(std::string("console:tab:") + view, id);
+    const auto& nodes = views_->view == ConsoleView::Log     ? log_->nodes()
+                        : views_->view == ConsoleView::Audio ? views_->audio.nodes()
+                                                             : views_->validation.nodes();
+    for (const auto& [name, node] : nodes)
         if (ui.find(node)) at_track_node(name, node);
-    at_track_menu(log_->menu());
+    if (views_->view == ConsoleView::Log) at_track_menu(log_->menu());
 }
 
 }  // namespace fa::editor
