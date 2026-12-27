@@ -174,6 +174,21 @@ TEST_CASE("the Log panel: still, it asks for no frame") {
     CHECK(need.wakeIn < 0.0);
 }
 
+TEST_CASE("the Log panel: lines cleared before it read them do not ask for more frames") {
+    Window window("fa_log_panel_cleared");
+    window.host.history = nullptr;  // the process's own log
+    window.host.clear = nullptr;
+    FA_INFO("game", "read by the panel");
+    CHECK(window.panel.behind(fa::log_last_seq()));
+    window.settle();
+    CHECK_FALSE(window.panel.behind(fa::log_last_seq()));
+    FA_INFO("game", "cleared before the panel saw it");
+    fa::clear_recent_logs();
+    CHECK(window.panel.behind(fa::log_last_seq()));  // one more look...
+    window.settle();
+    CHECK_FALSE(window.panel.behind(fa::log_last_seq()));  // ...and no more
+}
+
 TEST_CASE("the Log panel: 50,000 lines make the nodes and the work of 100") {
     std::array<std::size_t, 2> nodes{};
     const std::array<int, 2> counts{100, 50'000};

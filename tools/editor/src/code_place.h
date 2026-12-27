@@ -16,7 +16,7 @@ struct CodePlace {
     bool shown = false;                         // `code` holds it
     int line = 0;                               // from 1; 0: none
 
-    // `name` as the message writes it; nothing outside `root` and nothing over 2 MB is read.
+    // `name` as the message writes it; nothing outside `root` and nothing over 1 MB is read.
     void show(const std::filesystem::path& root, const std::string& name, const std::string& pointer, int at,
               int column);
     void clear();

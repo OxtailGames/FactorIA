@@ -3,6 +3,7 @@
 // no editor: tools/editor/tests/log_panel_tests.cpp covers it.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -48,7 +49,8 @@ public:
     // Not shown: the lines it holds are let go of once the history has dropped them.
     void idle(const LogHost& host);
     // Lines the history has and the panel has not taken yet (what wakes an editor that draws on demand).
-    bool behind(std::uint64_t lastSeq) const { return lastSeq > rows_.seen(); }
+    // A line logged and cleared before the panel read it is in no history: `checked_` counts it as read.
+    bool behind(std::uint64_t lastSeq) const { return lastSeq > std::max(rows_.seen(), checked_); }
 
     const LogQuery& query() const { return query_; }
     void set_query(const LogQuery& query);
@@ -94,9 +96,11 @@ private:
     LogQuery query_;
     toolui::Selection selection_;
     double takenAt_ = -1.0;
+    std::uint64_t checked_ = 0;  // the newest line there was when the history was last read
     bool atEnd_ = true, toEnd_ = false;
     std::uint64_t readTo_ = 0;  // LogRows::appended() when the end of the list was last in sight
     std::string listId_, cursorShown_;
+    std::uint64_t tipFrom_ = ~std::uint64_t{0};  // Strings::generation() when rows_.tipFormat was made
     std::vector<toolui::DropOption> categories_;
     std::uint64_t categoriesKey_ = 1;
 

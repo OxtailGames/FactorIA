@@ -124,10 +124,15 @@ void LogPanel::take(toolui::Ui& ui, const LogHost& host) {
         ui.wake_in(kPlayingEvery - (now - takenAt_));
     } else {
         std::vector<LogSpan> spans;
+        // Asked before the read: a line another thread logs meanwhile is read now or is still to be read.
+        const std::uint64_t newest = host.history ? 0 : log_last_seq();
         const LogHistory read =
             host.history ? host.history(rows_.seen(), spans) : read_log_history(rows_.seen(), spans);
         rows_.take(read, std::move(spans));
+        checked_ = newest;
         takenAt_ = now;
+        // The history began again (another project, a clear from outside): nothing of it has been read.
+        if (rows_.appended() < readTo_) readTo_ = 0;
     }
     if (!rows_.work(kWorkPerBuild)) ui.invalidate();
 }
@@ -139,6 +144,7 @@ void LogPanel::idle(const LogHost& host) {
     const LogHistory read = host.history ? host.history(kAll, none) : read_log_history(kAll, none);
     if (read.first != 0 && read.first <= rows_.oldest()) return;
     rows_.release();
+    checked_ = 0;
     detail_ = {};
     message_.set_text({});
     place_.clear();
@@ -163,15 +169,18 @@ void LogPanel::declare_toolbar(toolui::Ui& ui, const LogHost& host) {
     static const std::vector<toolui::DropOption> joins = {
         {"row", "editor.log.join.row"_k}, {"all", "editor.log.join.all"_k}, {"off", "editor.log.join.off"_k}};
     // The categories seen, and the one asked for though the log no longer has it.
-    std::vector<std::string_view> names(rows_.categories().begin(), rows_.categories().end());
-    if (!query_.category.empty() && !rows_.categories().count(query_.category)) names.push_back(query_.category);
-    bool same = categories_.size() == names.size() + 1;
-    for (std::size_t i = 0; same && i < names.size(); ++i) same = categories_[i + 1].key == names[i];
+    const auto& seen = rows_.categories();
+    const bool extra = !query_.category.empty() && !seen.count(query_.category);
+    bool same = categories_.size() == seen.size() + (extra ? 2 : 1);
+    std::size_t at = 1;
+    for (auto it = seen.begin(); same && it != seen.end(); ++it) same = categories_[at++].key == *it;
+    if (same && extra) same = categories_[at].key == query_.category;
     if (!same) {
+        std::vector<std::string> names(seen.begin(), seen.end());
+        if (extra) names.push_back(query_.category);
         categories_.clear();
         categories_.push_back({"", "editor.log.allCategories"_k});
-        for (const std::string_view name : names)
-            categories_.push_back({std::string(name), literal_text(std::string(name))});
+        for (const std::string& name : names) categories_.push_back({name, literal_text(name)});
         ++categoriesKey_;
     }
 
@@ -301,8 +310,11 @@ void LogPanel::row_content(toolui::Ui& ui, const toolui::RowInfo& row) {
 
 void LogPanel::declare_list(toolui::Ui& ui, const LogHost& host) {
     // The row fills these in itself (LogRows::when), so each stands for itself here.
-    rows_.tipFormat = ui.strings().resolve(
-        toolui::Text("editor.log.tip"_k, Json{{"date", "{date}"}, {"frame", "{frame}"}, {"seconds", "{seconds}"}}));
+    if (tipFrom_ != ui.strings().generation()) {
+        tipFrom_ = ui.strings().generation();
+        rows_.tipFormat = ui.strings().resolve(
+            toolui::Text("editor.log.tip"_k, Json{{"date", "{date}"}, {"frame", "{frame}"}, {"seconds", "{seconds}"}}));
+    }
     listId_ = ui.child_id("lines");
     node("log:list", listId_);
     toolui::ListProps list;

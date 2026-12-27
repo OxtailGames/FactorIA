@@ -87,8 +87,10 @@ void Editor::validate_now() {
 void Editor::take_validation() {
     if (!views_) return;
     std::optional<ChildCommandOutcome> done = views_->check.take_result();
-    if (!done || done->cancelled) return;
-    if (done->ok) {
+    if (!done) return;
+    if (done->cancelled) {
+        FA_INFO("editor", "validate: stopped");
+    } else if (done->ok) {
         views_->validation.set_report(done->value);
         FA_INFO("editor", "validate: {} error(s), {} warning(s)", views_->validation.errors(),
                 views_->validation.warnings());
@@ -125,6 +127,7 @@ void Editor::declare_log_panel() {
         check.running = views.check.running();
         check.root = log.root;
         check.run = [this] { start_validation(); };
+        check.cancel = [this] { console_views().check.cancel(); };
         check.canOpen = log.canOpen;
         check.open = log.open;
         check.showInFolder = log.showInFolder;
@@ -140,7 +143,8 @@ void Editor::update_log_panel() {
     if (!log_ || !shell_) return;
     if (!shell_->shown("console") || console_views().view != ConsoleView::Log) {
         log_->menu().clear();
-        log_->idle(log_host());
+        static const LogHost none;  // idle() asks only for the history, the process's here
+        log_->idle(none);
         return;
     }
     // Lines logged by this thread during the frame ask for the next one (other threads wake the loop themselves).

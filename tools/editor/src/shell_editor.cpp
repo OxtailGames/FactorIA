@@ -11,6 +11,7 @@
 
 #include "editor_internal.h"
 #include "log_panel.h"
+#include "log_views.h"
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/platform/accessibility.h"
@@ -342,6 +343,7 @@ void Editor::declare_status_bar() {
             LogQuery query = log_panel().query();
             query.level = LogLevel::Error;
             log_panel().set_query(query);
+            console_views().view = ConsoleView::Log;
             showConsole_ = true;
             focus_window("Console");
             wake_in(0.0, "panels");  // a closed Console is opened by the next frame

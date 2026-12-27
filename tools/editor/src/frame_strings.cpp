@@ -365,6 +365,7 @@ Json frame_strings() {
             {"invalid", "Project has errors"},
             {"run", "Check the project"},
             {"again", "Run again"},
+            {"cancel", "Stop"},
             {"runTip", "Run factoria validate on the whole project, as saved on disk"},
             {"noProject", "No project is open"},
             {"busy", "The check is running"},

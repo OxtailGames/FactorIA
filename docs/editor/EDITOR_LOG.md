@@ -22,7 +22,7 @@ line of the message. The tooltip has the date, the frame and the seconds since s
 A selected line shows whole below the list, with what its message points at:
 
 - The first `file.ext:line[:column]` or `file.json#/pointer` in it: the code of that file of the project at that line (read
-  only, files up to 2 MB). **Open** opens a scene (the editor has no window for other kinds) and **Show in folder** reveals
+  only, files up to 1 MB). **Open** opens a scene (the editor has no window for other kinds) and **Show in folder** reveals
   the file.
 - `entity 'id'`: **Select entity**, also Enter or a double click on the row.
 - A "Did you mean ...?" is on a line of its own.
@@ -57,7 +57,7 @@ failed loads, the sounds playing now and the plays dropped from the engine's lis
 
 The report of `project.validate`. **File > Validate Project** opens this tab and runs it; so does the button at the top.
 It runs in a second `factoria` process (the one next to the editor, or `FA_FACTORIA_EXE`), so the editor keeps answering,
-and what it checks is what the files on disk have: save first.
+and what it checks is what the files on disk have: save first. **Stop** ends a check that runs; the report before it stays.
 
 Errors, warnings and notes are listed under their file. A selected one shows its whole message and hint with the code at the
 line the message names, or else at the value its JSON pointer names; **Open**, **Show in folder** and **Select entity** work

@@ -136,6 +136,8 @@ void Editor::at_section_A(AtScript& at) {
         at_check(console_views().view == ConsoleView::Validation, "Validate Project opens the Validation view");
         if (report.has_report())
             at_check(report.rows().count() >= report.issues().size(), "the report's issues are listed by file");
+        else if (!factoria_executable().empty())
+            at_check(false, "the child factoria's validation report is shown");
         else
             atLog_.push_back("NOTE A: no factoria next to the editor and no FA_FACTORIA_EXE: the validation report "
                              "was checked for its message only");

@@ -10,7 +10,7 @@
 namespace fa::editor {
 
 namespace {
-constexpr std::uintmax_t kCodeBytes = 2 << 20;
+constexpr std::uintmax_t kCodeBytes = 1 << 20;
 }  // namespace
 
 void CodePlace::clear() {

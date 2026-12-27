@@ -55,6 +55,7 @@ private:
         std::uint64_t changed = 0;
         std::string tipFormat;  // with {time}, {pitch} and {pan}
         std::string failedTip;
+        std::uint64_t tipFrom = ~std::uint64_t{0};  // Strings::generation() when both were made
 
         std::size_t count() const override { return shown.size(); }
         std::string key(std::size_t row) const override;
@@ -83,7 +84,8 @@ private:
 // ---- Validation ------------------------------------------------------------------------------------------------------
 
 struct ValidationHost {
-    std::function<void()> run;  // starts project.validate in the background
+    std::function<void()> run;     // starts project.validate in the background
+    std::function<void()> cancel;  // stops it; the last report stays
     bool running = false;
     std::filesystem::path root;  // the project's folder ("": none open)
     std::function<bool(const std::filesystem::path& file)> canOpen;

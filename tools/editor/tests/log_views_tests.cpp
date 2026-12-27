@@ -37,7 +37,7 @@ struct Window {
     AudioHost audioHost;
     ValidationView report;
     ValidationHost reportHost;
-    int polls = 0, runs = 0;
+    int polls = 0, runs = 0, cancels = 0;
     std::vector<std::string> opened, selected;
     std::string tabs;
     double time = 0.0;
@@ -50,6 +50,7 @@ struct Window {
         for (std::size_t i = 0; i < flags.size(); ++i) flags[i] = &on[i];
         audioHost.poll = [this] { ++polls; };
         reportHost.run = [this] { ++runs; };
+        reportHost.cancel = [this] { ++cancels; };
         reportHost.root = dir;
         reportHost.canOpen = [](const stdfs::path&) { return true; };
         reportHost.open = [this](const stdfs::path& file) { opened.push_back(file.filename().string()); };
@@ -226,10 +227,13 @@ TEST_CASE("the Validation view: run it, the report by file and kind, and the way
     CHECK_FALSE(window.report.has_report());
     window.click_on("validation:run");
     CHECK(window.runs == 1);
+    CHECK(window.node("validation:cancel") == nullptr);
     window.reportHost.running = true;
     window.settle();
     window.click_on("validation:run");
     CHECK(window.runs == 1);  // disabled while it runs
+    window.click_on("validation:cancel");
+    CHECK(window.cancels == 1);
     window.reportHost.running = false;
 
     window.report.set_report(Json::parse(R"({"ok": false, "scenesChecked": 1, "scriptsChecked": 2,

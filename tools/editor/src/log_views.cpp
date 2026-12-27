@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <map>
 
 #include "fa/toolui/widgets/basic.h"
@@ -247,9 +248,12 @@ void AudioView::declare(toolui::Ui& ui, AudioLogState& state, const AudioHost& h
     cell(ui, "result", "editor.audio.column.result"_k, kResult, kHead);
     ui.close();
 
-    rows_.tipFormat = ui.strings().resolve(
-        toolui::Text("editor.audio.tip"_k, Json{{"time", "{time}"}, {"pitch", "{pitch}"}, {"pan", "{pan}"}}));
-    rows_.failedTip = ui.strings().resolve("editor.audio.failedTip"_k);
+    if (rows_.tipFrom != ui.strings().generation()) {
+        rows_.tipFrom = ui.strings().generation();
+        rows_.tipFormat = ui.strings().resolve(
+            toolui::Text("editor.audio.tip"_k, Json{{"time", "{time}"}, {"pitch", "{pitch}"}, {"pan", "{pan}"}}));
+        rows_.failedTip = ui.strings().resolve("editor.audio.failedTip"_k);
+    }
     toolui::ListProps list;
     list.name = "editor.audio.plays"_k;
     list.model = &rows_;
@@ -552,6 +556,16 @@ void ValidationView::declare(toolui::Ui& ui, const ValidationHost& host) {
               ink);
     node("validation:status", top + "status");
     stretch_cell(ui, "status", status, ink);
+    if (host.running && host.cancel) {
+        // Beside the other button, not in its place: a double click on that one must not stop what it started.
+        toolui::ButtonProps cancel;
+        cancel.name = toolui::Text("editor.validation.cancel"_k);
+        node("validation:cancel", top + "cancel");
+        if (toolui::button(ui, "cancel", cancel).clicked) {
+            host.cancel();
+            ui.invalidate();
+        }
+    }
     toolui::ButtonProps run;
     run.name = hasReport_ || !error_.empty() ? toolui::Text("editor.validation.again"_k)
                                              : toolui::Text("editor.validation.run"_k);
