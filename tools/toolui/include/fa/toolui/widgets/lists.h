@@ -52,6 +52,8 @@ public:
     virtual std::string text(std::size_t row) const = 0;  // what the row is called: shown, searched by typing
     // What a rename starts with, when that is not all of text(): a file without its folder, a name without its id.
     virtual std::string edit_text(std::size_t row) const { return text(row); }
+    // Of edit_text(), how many bytes are selected when a rename starts (a name without its extension); 0: all of it.
+    virtual std::size_t edit_select(std::size_t) const { return 0; }
     // What the pointer resting on the row says ("": nothing). A tooltip on a row's content would take its clicks.
     virtual std::string tip(std::size_t) const { return {}; }
     virtual std::optional<Icon> icon(std::size_t) const { return std::nullopt; }
@@ -282,6 +284,8 @@ struct Rename {
     std::string key, value;
     std::string column;  // of a table whose cells are renamed
 };
+// Why a typed name is not one (an empty text: it is). The field stays open and says it under itself.
+using RenameCheck = std::function<Text(const Rename&)>;
 
 // The rows that are dragged, the selected ones in their order: what they are as data, or none.
 using DragSource = std::function<std::optional<DragData>(const std::vector<std::string>& keys)>;
@@ -310,6 +314,7 @@ struct ListProps {
     Selection* selection = nullptr;     // null: the list keeps it
     bool multiple = true;               // Shift and Cmd/Ctrl select more than one
     bool renamable = false;             // F2 renames the row of the cursor
+    RenameCheck renameCheck;            // none: every name is one
     bool typeToFind = true;             // typing goes to the next row that starts with it
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;                   // shown while there are no rows
@@ -341,6 +346,7 @@ struct TreeProps {
     std::string filter;        // only the nodes whose text holds it, and their parents, opened
     bool multiple = true;
     bool renamable = false;
+    RenameCheck renameCheck;            // none: every name is one
     bool typeToFind = true;             // typing goes to the next row that starts with it
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;
@@ -402,6 +408,7 @@ struct TableProps {
     std::function<void(Ui&, const CellInfo&)> cell;  // what a cell holds; else its text
     bool multiple = true;
     bool renamable = false;
+    RenameCheck renameCheck;  // none: every name is one
     Text placeholder;
     DragSource drag;
     DropCheck accept;
@@ -453,6 +460,7 @@ struct GridProps {
     ThumbnailSource* thumbnails = nullptr;
     bool multiple = true;
     bool renamable = false;
+    RenameCheck renameCheck;            // none: every name is one
     std::optional<std::string> rename;  // the rename of this row starts now: given for one build, to the row's key
     Text placeholder;
     DragSource drag;

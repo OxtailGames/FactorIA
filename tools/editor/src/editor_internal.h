@@ -40,6 +40,7 @@
 #include "project_wall.h"
 #include "shell.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/tooling/assets_move.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/project_trust.h"
 #include "level_gen_model.h"
@@ -1593,10 +1594,44 @@ public:
     // deletes the file again.
     toolui::DropVerdict prefab_verdict(const toolui::DragData& data, const std::string& folder) const;
     void save_prefab_into(const toolui::DragData& data, const std::string& folder);
-    void declare_files_panel();    // the toolkit's panel, in its room in the dock
-    void declare_files_dialogs();  // "Delete file?" and an art action: over the whole window, after the dock
-    void track_files();            // the autotest's and the agents' handles on it, once the frame is built
+    void files_panel_follow(const AssetMove& move);  // the panel's selection and open folders after a move
+    // The folders a lock check took for a command that answers in a later frame (sliced game.step, project.test, a move):
+    // handed to the job when it is queued, given back when it fails.
+    struct AiLockRecord {
+        std::string chat;
+        std::vector<std::string> folders;
+    };
+    // Renaming and moving files (files_move.cpp): assets.move with the editor's checks, what follows it and its undo
+    // step. All but a script's call plan and write on a job.
+    void check_asset_move(const AssetMove& move);  // throws CommandError: nothing may be written
+    void follow_moved_documents(const AssetMove& move);
+    void push_asset_move_undo(const Json& args, const Json& result);
+    Json run_editor_asset_move(const Json& args);  // the whole command at once, for a script's fa.call
+    void begin_files_move(Json args);              // the plan, on a job; throws CommandError
+    void start_files_move(Json args);              // the Files panel's: asks first, and says how it went
+    // The command for a caller that can wait: `answer` gets its result when it ends, or now when it is refused. `record`:
+    // a new undo step.
+    void defer_asset_move(const Json& args, std::function<void(const CommandResult&)> answer, AiLockRecord locks,
+                          std::shared_ptr<std::atomic<bool>> abandoned, bool record);
+    void step_asset_move(UndoEntry entry, bool forward);  // undo or redo of a move
+    void write_files_move();
+    void end_files_move(const CommandResult& r);
+    void drop_files_move();           // the project is closing
+    void poll_files_move();           // every frame
+    bool files_move_running() const;  // a move is under way (and not waiting for an answer)
+    bool files_move_writing()
+        const;  // ... and nothing may edit or save: it writes, the scene follows it, or it is an undo or a redo
+    std::size_t files_move_question() const;  // > 0: it waits for an answer; how many other files it rewrites
+    void answer_files_move(bool move);
+    std::shared_ptr<struct FilesMove> filesMove_;
+    bool deferMove_ = false;         // the assets.move being called only starts its job
+    bool replayingHistory_ = false;  // undo or redo is running commands
+    void declare_files_panel();      // the toolkit's panel, in its room in the dock
+    void declare_files_dialogs();    // "Delete file?" and an art action: over the whole window, after the dock
+    void track_files();              // the autotest's and the agents' handles on it, once the frame is built
     std::vector<toolui::menus::Item> file_menu_items(const std::string& path);  // the right-click menu of a file
+    toolui::menus::Item rename_menu_item(const std::string& key, bool folder);
+    toolui::DropVerdict move_verdict(const toolui::DragData& data, const std::string& folder) const;
     void
     regenerate_assets(const Json& args);  // assets.regenerate with a toast for the result; the panel rescans afterwards
     // The right-click menu's art actions on a file (files_actions.cpp): a dialog with the command's options, Preview
@@ -1916,12 +1951,6 @@ public:
     // the folder of each file it writes; the refusal (code folder_locked) when another live run holds one. nullopt = go ahead.
     std::optional<CommandResult> ai_folder_lock_check(const std::string& chatId, const std::string& name,
                                                       const Json& args);
-    // The folders a lock check took for a command that answers in a later frame (sliced game.step, project.test): handed to the job
-    // when it is queued, given back when it fails.
-    struct AiLockRecord {
-        std::string chat;
-        std::vector<std::string> folders;
-    };
     AiLockRecord ai_take_lock_record();
     void ai_give_back_locks(const AiLockRecord& record, const CommandResult& result);
     void

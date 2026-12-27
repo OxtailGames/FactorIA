@@ -606,6 +606,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "animator.state",
                                                    "assets.disclosure",
                                                    "assets.list",
+                                                   "assets.move",
                                                    "assets.provenance",
                                                    "assets.review",
                                                    "assets.search",

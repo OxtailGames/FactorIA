@@ -19,6 +19,7 @@ namespace stdfs = std::filesystem;
 using tooling_detail::arg_bool;
 using tooling_detail::arg_int;
 using tooling_detail::arg_string;
+using tooling_detail::file_change_mutex;
 
 namespace {
 
@@ -27,13 +28,6 @@ constexpr std::uintmax_t kMaxWriteBytes = 8u << 20;  // 8 MiB per fs.write
 constexpr std::uintmax_t kMaxSearchFileBytes = 2u << 20;
 
 bool is_binary(const std::string& s) { return s.find('\0') != std::string::npos; }
-
-// fs.write, fs.edit and fs.delete read the file, check its revision and change it under this one lock, so two threads of
-// this process (two MCP calls, two chats) cannot both pass the check and then overwrite each other.
-std::mutex& file_change_mutex() {
-    static std::mutex m;
-    return m;
-}
 
 // fs.list and fs.search skip the tools' folders (.factoria and the version-control folder), except the scratch folder
 // `.factoria/tmp` (fa::fs::kScratchDir), whose files commands may create and delete, so they can be listed there.

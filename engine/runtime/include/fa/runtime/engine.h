@@ -370,6 +370,13 @@ public:
     // models and materials of the renderer, and the CPU mesh surfaces of .glb/.gltf files. For editor tools; a running
     // game is not told anything else.
     void reload_assets(const std::vector<std::string>& paths);
+    // The host renamed files of the project (assets.move). `movedTo` answers where a project-relative path went, "" when
+    // it stayed; `rewritten` holds the files (by their new paths) whose content changed. The watch of the files follows,
+    // so hot reload sees no file gone and no new one; the current scene keeps its world and takes its new path; the
+    // rewritten assets and factoria.json are read again. The host rewrites the world's own references itself, before the next
+    // frame or over several.
+    void files_moved(const std::function<std::string(const std::string&)>& movedTo,
+                     const std::vector<std::string>& rewritten);
     std::uint64_t frame_index() const;
     std::uint64_t fixed_step_index() const;  // fixed simulation steps run so far (frame(dt) runs 0..5 of them)
     bool quit_requested() const;

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "fa/core/strings.h"
+#include "fa/tooling/assets_move.h"
 
 namespace fa::editor {
 
@@ -127,6 +128,56 @@ std::string FolderRows::tip(std::string_view key) const {
     const FolderNode* n = node(key);
     if (!n) return {};
     return std::to_string(n->fileCount) + (n->fileCount == 1 ? " file" : " files") + " in it and below";
+}
+
+// ------------------------------------------------------------------------------------------------- rename and move
+
+std::size_t stem_bytes(const std::string& name) {
+    const std::string suffix = asset_kind_suffix(name);
+    return suffix.empty() || suffix.size() >= name.size() ? 0 : name.size() - suffix.size();
+}
+
+bool FolderRows::can_rename(std::string_view key) const {
+    return key != kRootFolder && !asset_folder_fixed(std::string(key));
+}
+
+toolui::Text rename_problem(const ProjectBrowser& browser, const std::string& path, bool folder,
+                            const std::string& value) {
+    using toolui::operator""_k;
+    const std::string old = file_name_of(path);
+    if (value == old) return {};
+    if (value.empty()) return "editor.files.renameEmpty"_k;
+    const bool control = std::any_of(value.begin(), value.end(), [](char c) { return std::uint8_t(c) < 32; });
+    if (control || value.find_first_of("/\\:*?\"<>|") != std::string::npos) return "editor.files.renameSlash"_k;
+    if (value.front() == '.' || value.back() == '.' || value.back() == ' ') return "editor.files.renameDot"_k;
+    if (!folder && to_lower(asset_kind_suffix(value)) != to_lower(asset_kind_suffix(old)))
+        return toolui::Text("editor.files.renameKind"_k, Json::object({{"ext", asset_kind_suffix(old)}}));
+    if (to_lower(value) == to_lower(old)) return {};  // only the case of its letters
+    const std::string up = folder_of(path), wanted = to_lower(up.empty() ? value : up + "/" + value);
+    // A name that differs only in case is the same one on Windows and macOS.
+    if (browser.names.count(wanted) != 0)
+        return toolui::Text("editor.files.renameExists"_k, Json::object({{"name", value}}));
+    return {};
+}
+
+Json rename_args(const std::string& path, const std::string& value) {
+    const std::string up = folder_of(path);
+    return Json::object({{"from", path}, {"to", up.empty() ? value : up + "/" + value}});
+}
+
+std::optional<Json> move_into_args(const std::vector<std::string>& sources, const std::string& folder) {
+    Json from = Json::array(), to = Json::array();
+    for (const std::string& source : sources) {
+        if (source.empty() || source == kRootFolder) return std::nullopt;
+        if (folder == source || folder.starts_with(source + "/")) return std::nullopt;
+        if (folder_of(source) == folder) continue;
+        const std::string name = file_name_of(source);
+        from.push_back(source);
+        to.push_back(folder.empty() ? name : folder + "/" + name);
+    }
+    if (from.empty()) return std::nullopt;
+    if (from.size() == 1) return Json::object({{"from", from[0]}, {"to", to[0]}});
+    return Json::object({{"from", std::move(from)}, {"to", std::move(to)}});
 }
 
 }  // namespace fa::editor

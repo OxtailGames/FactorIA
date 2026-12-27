@@ -515,6 +515,7 @@ void View::begin_rename(std::size_t row) {
     mem_.renaming = model_->key(row);
     mem_.renameColumn = rename_column();
     mem_.renameValue = mem_.renameText = rename_value(row, mem_.renameColumn);
+    mem_.renameSelect = mem_.renameColumn.empty() ? model_->edit_select(row) : 0;
     mem_.renameNew = true;
     mem_.renameStamp = source_stamp();
     show(row);
@@ -745,22 +746,34 @@ RowInfo View::row_desc(std::size_t row, NodeDesc& desc) const {
     return info;
 }
 
+Text View::rename_problem(const std::string& key, const std::string& column, const std::string& value,
+                          const std::string& typed) const {
+    if (!spec_.renameCheck || !*spec_.renameCheck || typed == value) return {};
+    return (*spec_.renameCheck)(Rename{key, typed, column});
+}
+
 bool View::rename_field(const std::string& key, const std::string& column, const std::string& value) {
     if (mem_.renaming != key || mem_.renameColumn != column) return false;
     TextFieldProps props;
     props.name = "toolui.lists.rename"_k;
     props.value = value;
+    props.selectBytes = mem_.renameSelect;
+    props.error = rename_problem(key, column, value, mem_.renameText);
+    props.errorFloats = true;
     props.layout.grow = 1.0f;
     props.layout.minWidth = 0.0f;
     const std::string field = ui_.child_id("rename");
     const TextFieldResult r = text_field(ui_, "rename", props);
     fieldSeen_ = true;
     mem_.renameValue = value;
+    if (spec_.renameCheck && r.value != mem_.renameText) ui_.invalidate();  // why not shows at the next build
     mem_.renameText = r.value;
     const bool left = !mem_.renameNew && ui_.focus() != field;
     mem_.renameNew = false;
     if (r.submitted || r.cancelled || left) {
-        if (!r.cancelled && r.value != value) out_.renamed = Rename{key, r.value, column};
+        const bool wrong = !r.cancelled && !rename_problem(key, column, value, r.value).empty();
+        if (wrong && !left) return true;  // Enter on a name that is not one: the field stays, with the reason
+        if (!r.cancelled && !wrong && r.value != value) out_.renamed = Rename{key, r.value, column};
         if (r.submitted || r.cancelled) ui_.set_focus(id_);
         end_rename();
     }
@@ -1113,7 +1126,9 @@ void View::run() {
     // change of the model left undeclared: the Ui commits the edit of a field that is not there.)
     if (!mem_.renaming.empty() && !fieldSeen_) {
         if (const auto i = model_->index_of(mem_.renaming))
-            if (mem_.renameText != rename_value(*i, mem_.renameColumn))
+            if (mem_.renameText != rename_value(*i, mem_.renameColumn) &&
+                rename_problem(mem_.renaming, mem_.renameColumn, rename_value(*i, mem_.renameColumn), mem_.renameText)
+                    .empty())
                 out_.renamed = Rename{mem_.renaming, mem_.renameText, mem_.renameColumn};
         if (ui_.focus() == rename_id()) ui_.set_focus(id_);
         end_rename();
@@ -1137,6 +1152,7 @@ ListResult list(Ui& ui, std::string_view key, const ListProps& props) {
     spec.selection = props.selection;
     spec.multiple = props.multiple;
     spec.renamable = props.renamable;
+    spec.renameCheck = &props.renameCheck;
     spec.typeToFind = props.typeToFind;
     if (props.rename) spec.rename = &*props.rename;
     spec.dropBetween = props.dropBetween;

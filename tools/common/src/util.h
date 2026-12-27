@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <initializer_list>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,6 +29,13 @@ bool dev_only_path(std::string_view rel);
 std::string_view temp_write_target(std::string_view name);
 std::string today_utc();  // YYYY-MM-DD
 std::optional<std::string> read_file(const std::filesystem::path& p);
+
+// fs.write, fs.edit, fs.delete and assets.move read a file, check it and change it under this one lock, so two threads of
+// this process (two MCP calls, two chats) cannot both pass the check and then overwrite each other.
+inline std::mutex& file_change_mutex() {
+    static std::mutex m;
+    return m;
+}
 // The first `limit` bytes of a file (all of it when it is shorter), without reading the rest: a picture's size is in its header.
 std::optional<std::string> read_prefix(const std::filesystem::path& p, std::size_t limit);
 bool write_file(const std::filesystem::path& p, std::string_view data, std::string* err = nullptr);  // creates dirs

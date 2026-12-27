@@ -958,11 +958,24 @@ bool Editor::boot(const std::string& dirIn) {
 // editor's own state (dirty flag, undo history) in sync.
 void Editor::install_command_overrides() {
     CommandRegistry& reg = engine_->commands();
+    if (const CommandInfo* ci = reg.info("assets.move")) {
+        CommandInfo info = *ci;
+        reg.add(info, [this, plain = reg.handler("assets.move")](const Json& a) -> Json {
+            if (testsRunning_) return plain(a);
+            if (std::exchange(deferMove_, false)) {  // defer_asset_move: the answer comes when the job ends
+                begin_files_move(a);
+                return Json::object();
+            }
+            return run_editor_asset_move(a);
+        });
+    }
     if (const CommandInfo* ci = reg.info("scene.save")) {
         CommandInfo info = *ci;
         reg.add(info, [this, save = reg.handler("scene.save")](const Json& a) -> Json {
             // A test's own save is the engine's: the world is the test's.
             if (testsRunning_) return save(a);
+            if (files_move_writing())  // the file it saves may be the one being rewritten
+                throw CommandError("busy", "A move is still writing files.", "Save again when it has finished.");
             sync_scene_path();  // a scene loaded since the last frame is the one a save without `path` means
             // While the game runs the world is the game's, and so is the default file: the scene the game is in.
             const std::string current = command_scene_path();
@@ -1224,7 +1237,8 @@ void Editor::install_command_overrides() {
 // ------------------------------------------------------------------------------------------
 void Editor::on_event(const sapp_event* e) {
     if (e->type == SAPP_EVENTTYPE_QUIT_REQUESTED) {
-        if (updateStage_ == UpdateStage::Installing) {  // the files are being replaced: wait for it
+        // Files being replaced (an update, a move): wait for it.
+        if (updateStage_ == UpdateStage::Installing || files_move_writing()) {
             sapp_cancel_quit();
             return;
         }
@@ -1244,6 +1258,12 @@ void Editor::on_event(const sapp_event* e) {
         typedAt_ = std::chrono::steady_clock::now();
     }
     if (!uiUp_) return;
+    // While a move writes, the open scene follows it or one is undone nothing else may edit or save: presses, typing and drops are
+    // left out (releases pass, so nothing stays held).
+    if (files_move_writing() && (e->type == SAPP_EVENTTYPE_KEY_DOWN || e->type == SAPP_EVENTTYPE_CHAR ||
+                                 e->type == SAPP_EVENTTYPE_MOUSE_DOWN || e->type == SAPP_EVENTTYPE_TOUCHES_BEGAN ||
+                                 e->type == SAPP_EVENTTYPE_FILES_DROPPED || e->type == SAPP_EVENTTYPE_CLIPBOARD_PASTED))
+        return;
     // A pointer that only passes over the panels leaves the scene's picture as it is.
     const bool passing = e->type == SAPP_EVENTTYPE_MOUSE_MOVE || e->type == SAPP_EVENTTYPE_MOUSE_ENTER ||
                          e->type == SAPP_EVENTTYPE_MOUSE_LEAVE || e->type == SAPP_EVENTTYPE_MOUSE_SCROLL;
@@ -1325,6 +1345,7 @@ void Editor::drop_sliced_job() {
     slicedTests_ = false;
     if (const std::function<void()> abort = std::exchange(slicedAbort_, nullptr)) abort();
     agent_abort("the editor closed the project");
+    drop_files_move();
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1484,6 +1505,22 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
             };
             return std::nullopt;
         }
+    }
+
+    // A move plans and writes on a job; the queue waits for it (frame()), and the caller for its answer.
+    if (name == "assets.move" && !testsRunning_) {
+        const std::string tag = queue_.current_tag();
+        std::shared_ptr<std::atomic<bool>> abandoned = queue_.current_abandoned();
+        auto promise = queue_.take_current();
+        defer_asset_move(
+            args,
+            [this, promise, tag, name, args](const CommandResult& r) {
+                after_command(name, args, r);
+                if (!tag.empty()) ai_note_command(tag, name, args, r);  // what a chat's Revert undoes
+                promise->set_value(r);
+            },
+            ai_take_lock_record(), std::move(abandoned), true);
+        return std::nullopt;
     }
 
     fx_preview_before_command(
@@ -1755,7 +1792,8 @@ void Editor::on_frame(double dt) {
         skippedTurns_ = skipped;
     else if (dt > 0)
         fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
-    if ((!pendingOpen_.empty() || pendingWelcome_) && !has_unsaved_work()) {  // else draw_project_switch_ask() asks
+    if ((!pendingOpen_.empty() || pendingWelcome_) && !has_unsaved_work() &&
+        !files_move_writing()) {  // else draw_project_switch_ask() asks
         std::string dir = std::move(pendingOpen_);
         pendingOpen_.clear();
         pendingWelcome_ = false;
@@ -1788,7 +1826,8 @@ void Editor::on_frame(double dt) {
                 slicedAbort_ = nullptr;
                 slicedTests_ = false;
             }
-        } else if (queue_.pump([this](const std::string& name, const Json& args) { return run_queued(name, args); },
+        } else if (!files_move_running() &&  // what a move rewrites is written by no one else meanwhile
+                   queue_.pump([this](const std::string& name, const Json& args) { return run_queued(name, args); },
                                10.0) > 0) {
             scenePicture_.touch();
         }
@@ -1989,7 +2028,8 @@ void Editor::reset_feel_choices() {
 
 bool Editor::command_edits_scene(const std::string& name, const Json& args) const {
     if (command_runs_on_device(name, args)) return false;  // a linked game changes; nothing here
-    if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete")
+    if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete" ||
+        name == "assets.move")
         return false;                               // files only
     if (name == "project.test") return false;       // puts the edited scene back (install_command_overrides)
     if (name == "vehicle.telemetry") return false;  // records what the game does; the scene is not written
@@ -2270,6 +2310,10 @@ bool Editor::save_scene_now() {
         notify("Stop the game before saving (play-mode changes are temporary).", 1);
         return false;
     }
+    if (files_move_writing()) {
+        notify("A move is still writing files: save when it has finished.", 1);
+        return false;
+    }
     fx_preview_stop();
     timeline_unpose();  // the file holds rest values, never a scrub preview
     tod_unpose();       // nor a Time of day preview
@@ -2351,6 +2395,10 @@ bool Editor::typing() const {
 void Editor::play() {
     if (!engine_ || play_ == PlayState::Playing) return;
     if (ai_blocks_play()) return;
+    if (files_move_writing()) {
+        notify("A move is still writing files: press Play when it has finished.", 1);
+        return;
+    }
     if (play_ == PlayState::Edit) {
         sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
         fx_preview_stop();
@@ -2662,6 +2710,10 @@ void Editor::step_history(bool forward) {
     UndoStack& from = forward ? redo_ : undo_;
     UndoStack& to = forward ? undo_ : redo_;
     if (play_ != PlayState::Edit || from.empty() || !engine_) return;
+    if (filesMove_) {
+        notify("A move is still running: try again when it has finished.", 1);
+        return;
+    }
     levelGenSampleStale_ = true;    // the Level generator window reads its sample again
     tilemap_.rulesChecked = false;  // tile writes do not move entity_revision: the panel checks the rules again
     // A step of a document panel (clip file, image, drawing, sound, effect, song, model): the panel undoes it and pushes
@@ -2715,6 +2767,8 @@ void Editor::step_history(bool forward) {
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
         // A step that only wrote a file (a prefab saved from the Project panel) leaves the scene as saved as it was.
         const bool fileOnly = entry.forward.size() == 1 && entry.forward[0].cmd == "prefab.save";
+        if (entry.forward.size() == 1 && entry.forward[0].cmd == "assets.move")  // on a job, like every move
+            return step_asset_move(std::move(entry), forward);
         const bool ok = run_undo_commands(forward ? entry.forward : entry.inverse, forward);
         if (ok) to.push_back(std::move(entry));
         if (fileOnly) {

@@ -370,6 +370,9 @@ bool is_scratch_path(std::string_view relativePath);  // ".factoria/tmp" or anyt
 bool is_ai_config_path(std::string_view relativePath);
 // True when a disk that ignores case takes the two names (UTF-8) for one: compared with the full case fold, not to_lower.
 bool same_name_ignoring_case(std::string_view a, std::string_view b);
+// What same_name_ignoring_case compares, for a set or a map of many names: equal keys, one name on such a disk. A path
+// works too ('/' stays as it is).
+std::u32string ignore_case_key(std::string_view utf8);
 // What commands do not write: the VCS folder, ".factoria" or below (except the scratch folder) and is_ai_config_path.
 bool is_managed_path(std::string_view relativePath);
 // Ok when a command may write or delete `path` (project-relative, or absolute: then only paths inside the project root

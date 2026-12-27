@@ -416,6 +416,15 @@ ProjectSnapshot read_project(const std::string& projectDir, const FileKinds& kin
     out.index = index_files(out.listing);
     out.stale = stale_assets(out.listing);
     out.inputsStamp = recipe_inputs_stamp(projectDir, out.listing);
+    out.names = path_names(out.listing, out.folders);
+    return out;
+}
+
+std::unordered_set<std::string> path_names(const ProjectListing& listing, const FolderMap& folders) {
+    std::unordered_set<std::string> out;
+    out.reserve(listing.files.size() + folders.size());
+    for (const BrowserFile& f : listing.files) out.insert(to_lower(f.path));
+    for (const auto& [path, node] : folders) out.insert(to_lower(path));
     return out;
 }
 

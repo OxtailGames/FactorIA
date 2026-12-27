@@ -157,6 +157,9 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
   password field's when the keyboard leaves it. `TextHistory` (`fa/toolui/text_history.h`) is the stack, at most 100
   steps and 64 KiB, for another editor to use.
 - `placeholder` shows while it is empty; `error` is under it, with its border marked, and in the registry as an `alert`.
+  With `errorFloats` it floats under the box and takes no room (a field in a row).
+- `selectBytes` above 0 makes the keyboard, when it comes, select only that many first bytes (a file's name without its
+  extension).
 - `search` adds a magnifier and, when there is text, a button that clears it.
 - `password` shows dots, is neither copied nor cut, and the registry never gives its value (`secret` says so).
 - `maxLength` in code points; 0 is 4,096. What does not fit is cut between whole characters, never inside an emoji.
@@ -277,9 +280,12 @@ can declare a `list` of texts; `tree`, `table` and `grid` need a model and are d
   Delete (on a Mac also Backspace) asks the host to remove the selected rows. The view changes no model: `activated`,
   `renamed`, `remove` and `context` say what was asked.
 - **A rename** starts from the model's `edit_text()` of the row (its text, unless it says otherwise) each time; the owner
-  may ask for one (`rename` in the view's props). Enter, leaving the field or scrolling the row out of sight
-  confirms; Escape, or the row leaving the model, gives it up and its edit ends in `cancel`. Rows added, removed or
-  reordered meanwhile keep the renamed one in view.
+  may ask for one (`rename` in the view's props), and the model says how much of it is selected (`edit_select()`,
+  bytes; 0: all). Enter, leaving the field or scrolling the row out of sight confirms; Escape, or the row leaving the
+  model, gives it up and its edit ends in `cancel`. Rows added, removed or reordered meanwhile keep the renamed one in
+  view.
+- **A name that is not one**: `renameCheck` in the view's props says why (an empty text: it is one). The reason floats
+  under the field while it is typed, Enter keeps the field open, and leaving it gives the rename up.
 - **Inside a row** `content` declares what it holds instead of its icon and text, and `tail` small buttons at its right
   end.
 - **A callback may change the model** while the rows are declared (`content`, `tail`, a table's `cell`, a thumbnail): a

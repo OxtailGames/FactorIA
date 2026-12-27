@@ -9,6 +9,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,7 @@ struct GraphEdge {
     bool relative =
         false;  // a script path written relative to the script ("./lib/x.js", "../assets/a.png"): it breaks when the script moves
     std::string
-        spec;  // when `relative`: the path exactly as the script wrote it ("../assets/a.png"; `written` is where it lands)
+        spec;  // script imports and literals: the path exactly as the script wrote it (`written` is where it lands)
 };
 
 struct ProjectGraph {
@@ -41,15 +42,18 @@ struct ProjectGraph {
     std::vector<GraphEdge> edges;
     std::vector<std::string> skipped;  // files too big to read, with the reason
     bool truncated = false;            // more than kMaxGraphFiles files: the rest are not in the graph
+    std::string cut;  // the first file with more references than the limit: the rest of its references are missing
 };
 
 inline constexpr std::size_t kMaxGraphFiles = 200000;
+inline constexpr std::size_t kMaxGraphEdgesPerFile = 20000;
 
 // Reads every file of the project that can name another (JSON documents up to 32 MiB, scripts up to 1 MiB, .gltf, .obj and .mtl
 // models). A JSON document over 4 MiB is read as text for its quoted strings, with no document tree in memory. Never writes.
 // `cancel`, when given, is checked between files: once it is true the scan stops and returns an error (the editor's Delete
 // dialog sets it when the project changes or the editor closes, so nobody waits for the scan).
-Result<ProjectGraph> build_project_graph(const std::string& projectDir, const std::atomic<bool>* cancel = nullptr);
+Result<ProjectGraph> build_project_graph(const std::string& projectDir, const std::atomic<bool>* cancel = nullptr,
+                                         std::size_t maxEdgesPerFile = kMaxGraphEdgesPerFile);
 
 // What counts as a root for `unused` (human text, also returned by project.graph).
 std::vector<std::string> graph_root_descriptions();
