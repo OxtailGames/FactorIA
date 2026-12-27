@@ -248,20 +248,14 @@ RtLightSample rt_scene_light_eval(constant RtSceneLightParams& sc, texture2d<flo
 
 float rt_scene_lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
-// Whether the sample's shadow ray reaches it.
-float rt_scene_visible(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
+// What of the sample's light its shadow ray lets arrive.
+RtVis rt_scene_visible(instance_acceleration_structure tlas, FA_RT_RES_T res, constant RtHitParams& hit, RtShadeInput s,
                        RtLightSample light, float hitT, float width) {
-    if (!light.shadow) return 1.0;
+    if (!light.shadow) return RtVis(1.0);
     const float offset = hit.limits.x + hit.limits.y * hitT;
-    const float3 origin = s.position + s.geomNormal * offset;
     const float reach = light.reach - 2.0 * offset;
-    if (!(reach > 0.0)) return 1.0;
-    float t;
-    uint record, prim;
-    RtRayCone cone;
-    cone.width = width;
-    cone.spread = 0.0;
-    return rt_closest_hit(tlas, res, origin, light.dir, 0.0, reach, kRtMaskCastsShadow, true, cone, t, record, prim) ? 0.0 : 1.0;
+    if (!(reach > 0.0)) return RtVis(1.0);
+    return rt_ray_visibility(tlas, res, hit, s.position + s.geomNormal * offset, light.dir, reach, width);
 }
 
 // The light of the grid's lights and the directional ones besides the sun at a hit. With no more lights on the point than

@@ -8,7 +8,10 @@
 using namespace metal;
 using namespace metal::raytracing;
 
+#define FA_RT_GLASS 1  // the hit trace copes with walls millimetres apart
+#define FA_RT_TINT 1   // a shadow ray takes the colour of the glass it goes through
 #include "rt_hit.msli"
+#include "rt_media.msli"
 
 // BEGIN RtEffectParams
 struct RtEffectParams {
@@ -24,7 +27,8 @@ struct RtEffectParams {
 };
 // END RtEffectParams
 
-constant uint kMaxSegments = 6u;
+constant uint kDefaultLayers = 4u;  // render.rayTracing.glassLayers when user1.x is 0
+constant uint kMaxSurfaces = 64u;
 constant float kInv24 = 1.0 / 16777216.0;
 constant float kTwoPi = 6.28318530717958647692;
 
@@ -62,68 +66,96 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
     }
     uint state = pcg(id.x + pcg(id.y + pcg(params.frame.y)));
     float3 throughput = float3(1.0, 1.0, 1.0);
-    float3 coefInside = float3(0.0, 0.0, 0.0);
-    bool inside = false;
-    bool spread = false;
+    float3 gathered = float3(0.0, 0.0, 0.0);  // the light of panes that let only part of it through
     float3 radiance = float3(0.0, 0.0, 0.0);
     bool ended = false;
     bool onSurface = false;
     float3 endPosition = float3(0.0, 0.0, 0.0);
+    // Glass in layers: user1.x panes and volumes a ray may go into; past them glass lets it through untouched. The way out of a
+    // volume is not counted, so a ray meets at most a few surfaces for each of them.
+    const uint layers = params.user1.x >= 1.0 ? uint(min(params.user1.x, 16.0)) : kDefaultLayers;
+    const uint maxSurfaces = min(4u * layers + 4u, kMaxSurfaces);
+    uint entered = 0u;
+    RtMedia media;
+    media.count = 0u;
+    if (params.user1.y > 0.5) rt_media_at_origin(tlas, res, records, origin0, dir, params.user0.w, kRtMaskRefractive, cone, media);
+    float3 last = origin0;  // where the ray was last: Beer-Lambert takes the distance travelled
 #ifdef FA_RT_SCENE_LIGHT
     // What crosses the fog behind the first surface (the camera's part is on the glass' own colour), and the path's length so far.
     float clear = 1.0;
     float travelled = rt_scene_fog_distance(*res.scene, cur.position);
 #endif
-    for (uint seg = 0; seg < kMaxSegments && !ended; ++seg) {
-        if (inside) throughput *= exp(-coefInside * cur.t);
+    for (uint seg = 0u; seg < maxSurfaces && !ended; ++seg) {
+        throughput *= rt_media_transmit(media, length(cur.position - last));
+        last = cur.position;
         const device RtInstanceRecord& r = records[cur.record];
-        if ((r.flags & kRtFlagRefractive) == 0) {
-            radiance = rt_shade_hit(tlas, res, hit, cur, -dir, cone);
-#ifdef FA_RT_SCENE_LIGHT
-            radiance = mix(res.scene->fog.rgb, radiance, clear);
-#endif
-            endPosition = cur.position;
-            onSurface = true;
-            ended = true;
-        } else {
-            const float ior = clamp(r.volume.x, 1.0, 3.0);
-            float3 next = dir;
-            float widen = 0.0;
-            if (r.volume.y > 0.0) {
-                if (!inside) {
-                    const float3 rd = refract(dir, cur.normal, 1.0 / ior);
-                    if (dot(rd, rd) > 0.5) next = normalize(rd);
-                    inside = true;
-                    const float3 att = clamp(r.attenuation.rgb, float3(0.0001, 0.0001, 0.0001), float3(1.0, 1.0, 1.0));
-                    coefInside = r.volume.z > 0.0 ? -log(att) / r.volume.z : float3(0.0, 0.0, 0.0);
-                } else {
-                    const float3 rd = refract(dir, cur.normal, ior);
+        const bool opaque = (r.flags & kRtFlagRefractive) == 0;
+        float share = opaque ? 1.0 : 0.0;  // of the surface's own shading in the picture
+        float3 tint = float3(1.0, 1.0, 1.0);
+        float3 next = dir;
+        float widen = 0.0;
+        if (!opaque) {
+            const bool thin = !(r.volume.y > 0.0);
+            const RtMedium x = rt_medium_of(r, cur.record);
+            RtInterface f;
+            f.at = -1;
+            f.bends = false;
+            if (!thin) f = rt_media_interface(media, x, cur.front);
+            const bool wayIn = thin || f.at < 0;
+            if (!wayIn || entered < layers) {
+                if (wayIn) entered += 1u;
+                bool reflected = false;
+                if (!thin && f.bends) {
+                    const float3 rd = refract(dir, cur.normal, f.n1 / f.n2);
                     if (dot(rd, rd) > 0.5) {
                         next = normalize(rd);
-                        inside = false;
                     } else {
                         next = reflect(dir, cur.normal);
+                        reflected = true;
+                    }
+                }
+                if (!thin && !reflected) rt_media_cross(media, x, f);
+                if (wayIn && (thin || f.bends)) {
+                    // The first surface's colour and transmission are the raster's: it draws that glass over this picture.
+                    if (seg > 0u && !reflected) {
+                        const float tr = saturate(r.volume.w) * (1.0 - saturate(cur.metalness));
+                        share = 1.0 - tr;
+                        tint = cur.albedo * tr;
+                    }
+                    const float rough = saturate(r.roughness);
+                    if (rough > 0.0) {
+                        const float3 up = abs(next.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+                        const float3 t1 = normalize(cross(up, next));
+                        const float3 t2 = cross(next, t1);
+                        state = pcg(state);
+                        const float u1 = unit(state);
+                        state = pcg(state);
+                        const float u2 = unit(state);
+                        const float tanSpread = rough * params.user0.z * saturate(2.0 * x.ior - 2.0);
+                        const float rr = sqrt(u1) * tanSpread;
+                        const float phi = kTwoPi * u2;
+                        next = normalize(next + (t1 * cos(phi) + t2 * sin(phi)) * rr);
+                        widen = tanSpread;
                     }
                 }
             }
-            if (!spread) {
-                spread = true;
-                const float rough = saturate(r.roughness);
-                if (rough > 0.0) {
-                    const float3 up = abs(next.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-                    const float3 t1 = normalize(cross(up, next));
-                    const float3 t2 = cross(next, t1);
-                    state = pcg(state);
-                    const float u1 = unit(state);
-                    state = pcg(state);
-                    const float u2 = unit(state);
-                    const float tanSpread = rough * params.user0.z * saturate(2.0 * ior - 2.0);
-                    const float rr = sqrt(u1) * tanSpread;
-                    const float phi = kTwoPi * u2;
-                    next = normalize(next + (t1 * cos(phi) + t2 * sin(phi)) * rr);
-                    widen = tanSpread;
-                }
+        }
+        if (share > 0.0) {
+            float3 color = rt_shade_hit(tlas, res, hit, cur, -dir, cone);
+#ifdef FA_RT_SCENE_LIGHT
+            color = mix(res.scene->fog.rgb, color, clear);
+#endif
+            if (opaque) {
+                radiance = color;
+                endPosition = cur.position;
+                onSurface = true;
+                ended = true;
+            } else {
+                gathered += throughput * color * share;
             }
+        }
+        throughput *= tint;
+        if (!ended) {
 #ifdef FA_RT_SURFACES
             // Off the triangle, not along the bent ray: a smooth normal may bend it close to the face.
             const float3 away = dot(next, cur.geomNormal) >= 0.0 ? cur.geomNormal : -cur.geomNormal;
@@ -146,7 +178,8 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
         }
     }
     if (!ended) radiance = rt_miss_color(res, hit, dir);
-    if (onSurface) {
+    // Where the ray ended on a surface the picture already shows, the lit pass reads the picture there (its own light and shadows).
+    if (onSurface && all(gathered == float3(0.0, 0.0, 0.0))) {
         const float4 p4 = float4(endPosition, 1.0);
         const float w = dot(params.viewProj3, p4);
         if (w > 1.0e-4) {
@@ -165,5 +198,5 @@ kernel void rt_refract(instance_acceleration_structure tlas [[buffer(0)]],
             }
         }
     }
-    out_img.write(float4(radiance * throughput, 1.0), id);
+    out_img.write(float4(gathered + radiance * throughput, 1.0), id);
 }

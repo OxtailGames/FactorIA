@@ -71,6 +71,10 @@ struct RtSceneStats {
     // alpha texture). A count of parts, but only whether it is zero matters: the lit pass then takes the cascades' shadow too (min), so none of
     // them loses its shadow (docs/design/ARCHITECTURE_RT_EFFECTS.md, "No caster loses its shadow").
     std::uint32_t untracedCasters = 0;
+    std::uint32_t tintCasters =
+        0;  // parts that cast a tinted shadow (kRtMaskTint): 0 without glass, or while set_tint_shadows is off
+    std::uint32_t tintVolumes = 0;    // those that are volumes (a thickness above 0): a shadow ray may start inside one
+    std::uint32_t solidGlass = 0;     // parts that would be tintCasters but for set_tint_shadows(false)
     std::uint32_t blasLive = 0;       // BLASes alive
     std::uint32_t blasBuilt = 0;      // BLASes built by the last record()
     std::uint32_t blasCompacted = 0;  // compaction copies the last record() made
@@ -147,6 +151,9 @@ public:
     void begin_graph() { collected_ = false; }
     void collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
                  bool linear);
+    // Whether `p` (world) is in the box of a closed glass volume of the last collect(): the kernels then have to find out which
+    // volumes hold the camera before their rays start. A box is larger than its mesh, so true only says "perhaps".
+    bool inside_volume(const Vec3& p) const;
     // Writes into the records of the items that glow which lights of the grid they are (emissive w: the first + 1,
     // attenuation w: how many; kRtFlagGridEmitter). An item left as 0 is never taken as a light of the grid by a ray, so what
     // the grid cannot sample whole is only found by the path. After collect() and the grid's submit(), before record().
@@ -189,6 +196,12 @@ public:
         surfaces_.configure(device_, on);
     }
     const RtSurfaces& surfaces() const { return surfaces_; }
+    // M125: transmissive casters take kRtMaskTint (the shadow kernels walk through them) instead of casting solid shadows.
+    // Off by default: the renderer turns it on where rt_shadow_tint has code for the backend.
+    void set_tint_shadows(bool on) { tintShadows_ = on; }
+    // M125: after collect(), on the lists it was given and before anything moves or drops an item: sets MeshItem::rtGlass on
+    // the parts whose coloured shadow the rays make this frame (transmissive casters the structure holds).
+    void mark_glass(std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended) const;
     RtSurfaces& surfaces() { return surfaces_; }  // RtSurfaces::bind makes its views on first use
     void set_surface_look(const Retro3dLook& scene) { surfaces_.set_look(scene); }
     void set_surface_budget_for_test(std::uint64_t bytes) { surfaces_.set_budget_for_test(bytes); }
@@ -319,6 +332,8 @@ private:
         float morphGrow = 0.0f;   // sum(|weight|) * the longest delta: how far a vertex may be from the base shape
         float morphMaxDelta = 0.0f;
         std::uint64_t entity = 0;
+        std::uint32_t source = 0;  // its MeshItem: the index in the list collect() was given (mark_glass)
+        bool sourceBlended = false;
         const std::vector<Mat4>* palette =
             nullptr;  // skinned: the Animator's palette of the part's skin (valid during collect() only)
         std::uint32_t vertexCount = 0;
@@ -436,6 +451,11 @@ private:
     std::vector<Reading> reading_;  // the BLASes the ticket (or the next synchronous read) answers
     // The frame.
     std::vector<Item> items_;
+    struct VolumeBox {
+        Mat4 toLocal;
+        Vec3 lo, hi;  // the mesh's box, in its own space
+    };
+    std::vector<VolumeBox> volumes_;
     std::vector<FrameInstance> frame_;
     std::vector<RtInstanceRecord> previous_;
     bool trackChanges_ = false;
@@ -450,6 +470,7 @@ private:
     gpu::Buffer scratch_{};
     std::uint64_t scratchSize_ = 0;
     RtSceneStats stats_;
+    bool tintShadows_ = false;
     RtSurfaces surfaces_;
     bool wantSurfaces_ = false;
     struct Retired {

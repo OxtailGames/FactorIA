@@ -1039,6 +1039,223 @@ TEST_CASE("rt effect: a second camera draws no rays of its own, and a render sca
     CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);
 }
 
+TEST_CASE("rt effect: glass gets the coloured shadow pass and an image twice as wide; no glass, solidShadow and a "
+          "caster that lets nothing through cost nothing") {
+    for (render::RtShadows mode : {render::RtShadows::Hard, render::RtShadows::Soft}) {
+        INFO("mode " << int(mode));
+        const std::size_t plain = mode == render::RtShadows::Hard ? 1u : 2u;  // the trace (and the pack)
+        Rig r;
+        r.rays(mode);
+        World w;
+        make_scene(w);
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(r.compute_passes().size() == plain);
+        CHECK(count_of(r.lines(), "dispatch 20 12 1") == int(plain));
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
+
+        Entity pane = make(w, "pane", {0, 3, 2});
+        auto& mr = w.add<MeshRenderer>(pane);
+        mr.mesh = "cube";
+        mr.transmission = 1.0f;
+        mr.color = Color{1.0f, 0.2f, 0.2f, 1.0f};
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        INFO(r.errors());
+        CHECK(r.errors().empty());
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 1);
+        CHECK(RendererTestAccess::rt_effect_failure(r.renderer).empty());
+        std::size_t tint = 0;
+        for (const std::string& pass : r.compute_passes())
+            if (pass.find("rt-shadows-tint") != std::string::npos) ++tint;
+        CHECK(tint == 1);
+        // The walk runs at the camera's size, whatever the width of its output.
+        CHECK(count_of(r.lines(), "dispatch 20 12 1") == int(plain + 1));
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).withCascades == 0);  // the glass is walked, not mapped
+
+        // A cut-out receiver takes the mask under glass too: its programs read no colour, so it is lit there as if the
+        // glass were not there, and keeps the traced shadow of everything else.
+        const int masked = RendererTestAccess::rt_shadow_draws(r.renderer).mask;
+        MeshInput leaf;
+        leaf.positions = {-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0, -0.5f, 0.5f, 0};
+        leaf.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+        leaf.uvs = {0, 1, 1, 1, 1, 0, 0, 0};
+        leaf.indices = {0, 1, 2, 0, 2, 3};
+        leaf.hasIndices = true;
+        MeshMaterial cut;
+        cut.name = "leaf";
+        cut.clip = true;
+        leaf.submeshes = {{cut, 0, 6}};
+        const auto leafMesh = w.meshes().create(leaf);
+        REQUIRE(leafMesh.ok());
+        auto& leafRenderer = w.add<MeshRenderer>(make(w, "leaf", {0, 1.5f, 3}));
+        leafRenderer.mesh = *leafMesh;
+        leafRenderer.castShadows = false;
+        warm(r, w, 5);
+        r.frame(w);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked + 1);
+
+        w.get<MeshRenderer>(pane)->solidShadow = true;
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
+        for (const std::string& pass : r.compute_passes()) CHECK(pass.find("rt-shadows-tint") == std::string::npos);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask == masked + 1);
+
+        w.get<MeshRenderer>(pane)->solidShadow = false;
+        w.get<MeshRenderer>(pane)->castShadows = false;
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
+        for (const std::string& pass : r.compute_passes()) CHECK(pass.find("rt-shadows-tint") == std::string::npos);
+        CHECK(r.errors().empty());
+    }
+}
+
+TEST_CASE("rt effect: the traced glass leaves the maps of the camera that has the coloured image, and no other's") {
+    // The instances each shadow pass draws, pass by pass.
+    const auto casters = [](Rig& r) {
+        std::vector<int> out;
+        bool in = false;
+        for (const std::string& line : r.lines()) {
+            if (line.find("begin_pass 'shadow") != std::string::npos) {
+                in = true;
+                out.push_back(0);
+            } else if (line.find("end_pass") != std::string::npos) {
+                in = false;
+            } else if (in && line.find(": draw ") != std::string::npos) {
+                out.back() += std::atoi(line.c_str() + line.rfind(' ') + 1);
+            }
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    Rig r;
+    r.rays(render::RtShadows::Hard);
+    World w;
+    make_scene(w, true);
+    Entity second = make(w, "second", {0, 3, 12});
+    auto& c2 = w.add<Camera>(second);
+    c2.projection = Projection::Perspective;
+    c2.renderTarget = "second-view";
+    c2.renderTargetSize = {64, 48};
+    Entity pane = make(w, "pane", {0, 1, 2});
+    auto& mr = w.add<MeshRenderer>(pane);
+    mr.mesh = "cube";
+    mr.transmission = 1.0f;
+    mr.solidShadow = true;
+    warm(r, w, 5);
+    r.dev->clear_commands();
+    r.frame(w);
+    const std::vector<int> solid = casters(r);
+    REQUIRE(solid.size() == 2);
+    w.get<MeshRenderer>(pane)->solidShadow = false;
+    warm(r, w, 5);
+    r.dev->clear_commands();
+    r.frame(w);
+    INFO(r.errors());
+    CHECK(r.errors().empty());
+    CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 1);
+    const std::vector<int> tinted = casters(r);
+    REQUIRE(tinted.size() == 2);
+    // The second camera's maps keep the pane (one of the two passes is as before); the main camera's lose it in every
+    // cascade.
+    CHECK(tinted[1] == solid[1]);
+    CHECK(tinted[0] < solid[0]);
+}
+
+TEST_CASE("rt effect: coloured shadows with no kernel, or a refused one, leave the glass solid and say so once") {
+    const auto add_pane = [](World& w, bool solid) {
+        Entity pane = make(w, "pane", {0, 1, 2});
+        auto& mr = w.add<MeshRenderer>(pane);
+        mr.mesh = "cube";
+        mr.transmission = 1.0f;
+        mr.solidShadow = solid;
+    };
+    // The instances of the frame's shadow passes: the same as with a pane that asks for a solid shadow.
+    const auto casters = [](Rig& r) {
+        int n = 0;
+        bool in = false;
+        for (const std::string& line : r.lines()) {
+            if (line.find("begin_pass 'shadow") != std::string::npos) {
+                in = true;
+            } else if (line.find("end_pass") != std::string::npos) {
+                in = false;
+            } else if (in && line.find(": draw ") != std::string::npos) {
+                n += std::atoi(line.c_str() + line.rfind(' ') + 1);
+            }
+        }
+        return n;
+    };
+    int solid = 0;
+    {
+        Rig r;
+        r.rays(render::RtShadows::Hard);
+        World w;
+        make_scene(w);
+        add_pane(w, true);
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        solid = casters(r);
+        REQUIRE(solid > 0);
+    }
+    SUBCASE("no code for the backend") {
+        Logs log;
+        Rig r;
+        RendererTestAccess::withhold_rt_tint_kernel(r.renderer);
+        r.rays(render::RtShadows::Hard);
+        World w;
+        make_scene(w);
+        add_pane(w, false);
+        warm(r, w, 5);
+        r.dev->clear_commands();
+        r.frame(w);
+        CHECK(casters(r) == solid);
+        CHECK(RendererTestAccess::rt_scene(r.renderer)->stats().tintCasters == 0);
+        CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);  // the traced shadows stay
+        for (int i = 0; i < 3; ++i) r.frame(w);
+        CHECK(log.count("take the colour of the glass") == 1);
+        CHECK(r.errors().empty());
+    }
+    SUBCASE("the driver refuses the pipeline") {
+        // Some size of the pipeline pool holds exactly the pipelines of the frame with a solid pane: the one the coloured
+        // shadows add, rt_shadow_tint's, is then refused.
+        bool found = false;
+        for (int pool = 1; pool <= 40 && !found; ++pool) {
+            Logs log;
+            Rig r(true, pool);
+            if (!r.ok) continue;
+            r.rays(render::RtShadows::Hard);
+            World w;
+            make_scene(w);
+            add_pane(w, true);
+            for (int i = 0; i < 5; ++i) r.frame(w);
+            if (!r.errors().empty() || log.count("could not run") != 0) continue;
+            w.get<MeshRenderer>(w.find("pane"))->solidShadow = false;
+            for (int i = 0; i < 2; ++i) r.frame(w);
+            const std::string failure = RendererTestAccess::rt_effect_failure(r.renderer);
+            if (failure.find("shadows-tint") == std::string::npos) continue;
+            found = true;
+            INFO("pool " << pool << ": " << failure);
+            r.dev->clear_commands();
+            r.frame(w);
+            const std::size_t errors = r.dev->errors().size();
+            CHECK(casters(r) == solid);                                       // the glass is in the maps
+            CHECK(RendererTestAccess::rt_shadow_draws(r.renderer).mask > 0);  // the traced shadows stay
+            for (int i = 0; i < 3; ++i) r.frame(w);
+            CHECK(log.count("could not run") == 1);
+            CHECK(r.dev->errors().size() == errors);
+        }
+        CHECK(found);
+    }
+}
+
 TEST_CASE("rt effect: no caster loses its shadow, the lit pass takes the cascades too wherever the rays do not see a "
           "caster") {
     for (render::RtShadows mode : {render::RtShadows::Hard, render::RtShadows::Soft}) {

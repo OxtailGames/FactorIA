@@ -8,7 +8,10 @@
 using namespace metal;
 using namespace metal::raytracing;
 
+#define FA_RT_GLASS 1  // the hit trace copes with walls millimetres apart
+#define FA_RT_TINT 1   // a shadow ray takes the colour of the glass it goes through
 #include "rt_hit.msli"
+#include "rt_media.msli"
 
 // BEGIN RtEffectParams
 struct RtEffectParams {
@@ -38,7 +41,7 @@ constant float kInv24 = 1.0 / 16777216.0;
 constant float kTwoPi = 6.28318530717958647692;
 constant float kFar = 10000.0;
 constant uint kMaxSegments = 64u;
-constant uint kMaxGlass = 8u;
+constant uint kMaxGlass = 32u;
 
 uint pcg(uint v) {
     const uint s = v * 747796405u + 2891336453u;
@@ -69,13 +72,15 @@ float3 ggx_vndf_reflect(float3 ve, float alpha, float u1, float u2) {
     return reflect(-ve, ne);
 }
 
+// For an emitter: glass in the way blocks, the path that bounces through the glass finds the light behind it. The sun and the
+// lights with no surface take rt_ray_visibility, which lets their light through glass in its colour.
 bool pt_blocked(instance_acceleration_structure tlas, FA_RT_RES_T res, float3 origin, float3 dir, float tmax, float width) {
     float t;
     uint record, prim;
     RtRayCone cone;
     cone.width = width;
     cone.spread = 0.0;
-    return rt_closest_hit(tlas, res, origin, dir, 0.0, tmax, kRtMaskCastsShadow, true, cone, t, record, prim);
+    return rt_closest_hit(tlas, res, origin, dir, 0.0, tmax, kRtMaskAnyCaster, true, cone, t, record, prim);
 }
 
 float3 pt_direct(float3 l, float3 n, float3 v, float ndv, float roughness, float3 diffuseColor, float3 f0) {
@@ -275,11 +280,13 @@ __attribute__((noinline)) float3 pt_emitters(instance_acceleration_structure tla
 
 float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const device RtInstanceRecord* records,
                  constant RtHitParams& hit, constant RtLightParams& lights, float3 origin, float3 dir, float primaryLimit,
-                 uint maxBounces, bool useLights, RtRayCone cone, thread uint& rng) {
+                 uint maxBounces, bool useLights, bool probe, RtRayCone cone, thread uint& rng) {
     float3 throughput = float3(1.0, 1.0, 1.0);
     float3 radiance = float3(0.0, 0.0, 0.0);
-    float3 coefInside = float3(0.0, 0.0, 0.0);
-    bool inside = false;
+    RtMedia media;
+    media.count = 0u;
+    if (probe) rt_media_at_origin(tlas, res, records, origin, dir, kFar, kRtMaskRefractive, cone, media);
+    float3 last = origin;  // where the path was last: Beer-Lambert takes the distance travelled
     uint depth = 0u;
     uint glass = 0u;
     const bool hasSun = max(hit.sunColor.x, max(hit.sunColor.y, hit.sunColor.z)) > 0.0;
@@ -305,7 +312,8 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
             break;
         }
         if (seg == 0u && s.t > primaryLimit) return float4(0.0, 0.0, 0.0, 0.0);
-        if (inside) throughput *= exp(-coefInside * s.t);
+        throughput *= rt_media_transmit(media, length(s.position - last));
+        last = s.position;
         const device RtInstanceRecord& r = records[s.record];
         const float off = hit.limits.x + hit.limits.y * s.t;
 #ifdef FA_RT_SCENE_LIGHT
@@ -323,38 +331,53 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
         if ((r.flags & kRtFlagRefractive) != 0u) {
             ++glass;
             if (glass > kMaxGlass) break;
-            float3 next = dir;
-            if (r.volume.y > 0.0) {
-                const float ior = clamp(r.volume.x, 1.0, 3.0);
-                const float eta = inside ? ior : 1.0 / ior;
-                const float cosi = saturate(dot(-dir, s.normal));
-                const float3 rd = refract(dir, s.normal, eta);
-                const bool tir = dot(rd, rd) < 0.5;
-                const float f0g = (ior - 1.0) / (ior + 1.0);
-                const float cost = sqrt(max(1.0 - eta * eta * (1.0 - cosi * cosi), 0.0));
-                const float cosx = inside ? cost : cosi;
-                const float fres = tir ? 1.0 : f0g * f0g + (1.0 - f0g * f0g) * pow(1.0 - cosx, 5.0);
-                if (rnd(rng) < fres) {
-                    next = reflect(dir, s.normal);
-                } else {
-                    next = normalize(rd);
-                    if (!inside) {
-                        const float3 att = clamp(r.attenuation.rgb, float3(0.0001, 0.0001, 0.0001), float3(1.0, 1.0, 1.0));
-                        coefInside = r.volume.z > 0.0 ? -log(att) / r.volume.z : float3(0.0, 0.0, 0.0);
+            const bool thin = !(r.volume.y > 0.0);
+            const RtMedium x = rt_medium_of(r, s.record);
+            RtInterface f;
+            f.at = -1;
+            f.bends = false;
+            f.n1 = 1.0;
+            f.n2 = 1.0;
+            if (!thin) f = rt_media_interface(media, x, s.front);
+            // A pane or a volume gone into: its colour and transmission count here (a surface the ray does not bend at is not seen).
+            const bool seen = (thin || f.at < 0) && (thin || f.bends);
+            const float tr = saturate(r.volume.w) * (1.0 - saturate(s.metalness));
+            // The share it does not let through is a surface like any other (no draw for glass that lets everything through).
+            bool solid = false;
+            if (seen && tr < 1.0) solid = rnd(rng) >= tr;
+            if (!solid) {
+                float3 next = dir;
+                bool reflected = false;
+                if (!thin && f.bends && f.n1 != f.n2) {
+                    const float eta = f.n1 / f.n2;
+                    const float cosi = saturate(dot(-dir, s.normal));
+                    const float3 rd = refract(dir, s.normal, eta);
+                    const bool tir = dot(rd, rd) < 0.5;
+                    const float f0g = (f.n1 - f.n2) / (f.n1 + f.n2);
+                    const float cost = sqrt(max(1.0 - eta * eta * (1.0 - cosi * cosi), 0.0));
+                    const float cosx = f.n1 > f.n2 ? cost : cosi;
+                    const float fres = tir ? 1.0 : f0g * f0g + (1.0 - f0g * f0g) * pow(1.0 - cosx, 5.0);
+                    if (rnd(rng) < fres) {
+                        next = reflect(dir, s.normal);
+                        reflected = true;
+                    } else {
+                        next = normalize(rd);
                     }
-                    inside = !inside;
                 }
-            }
+                if (!thin && !reflected) rt_media_cross(media, x, f);
+                if (seen && !reflected) throughput *= s.albedo;
+                const float glassOff = 0.001 + 0.0001 * s.t;  // small: the next surface of nested volumes may be millimetres away
 #ifdef FA_RT_SURFACES
-            origin = s.position + (dot(next, s.geomNormal) >= 0.0 ? s.geomNormal : -s.geomNormal) * off;
+                origin = s.position + (dot(next, s.geomNormal) >= 0.0 ? s.geomNormal : -s.geomNormal) * glassOff;
 #else
-            origin = s.position + next * off;
+                origin = s.position + next * glassOff;
 #endif
-            dir = next;
+                dir = next;
 #ifdef FA_RT_SCENE_LIGHT
-            bsdfPdf = 0.0;
+                bsdfPdf = 0.0;
 #endif
-            continue;
+                continue;
+            }
         }
 #ifdef FA_RT_SCENE_LIGHT
         float found = 1.0;  // the weight of an emission the bounce found, against pt_emitters sampling it
@@ -392,13 +415,14 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
         const float dLum = lum(diffuseColor);
         const float pSpec = dLum <= 1.0e-5 ? 1.0 : clamp(sLum / max(sLum + dLum, 1.0e-6), 0.05, 0.95);
         if (hasSun && dot(n, hit.sunDir.xyz) > 0.0 && dot(ng, hit.sunDir.xyz) > 0.0) {
-            if (!pt_blocked(tlas, res, shadowOrigin, hit.sunDir.xyz, hit.limits.z, cone.width)) {
+            const RtVis seen = rt_ray_visibility(tlas, res, hit, shadowOrigin, hit.sunDir.xyz, hit.limits.z, cone.width);
+            if (any(seen > float3(0.0, 0.0, 0.0))) {
                 float3 sun = hit.sunColor.xyz;
 #ifdef FA_RT_SCENE_LIGHT
                 if (res.scene->cfg.w != 0u)
                     sun *= rt_scene_directional_cookie(*res.scene, res.lightAtlas, res.lights[res.scene->cfg.w - 1u], s.position);
 #endif
-                radiance += throughput * pt_direct(hit.sunDir.xyz, n, v, ndv, roughness, diffuseColor, f0) * sun;
+                radiance += throughput * pt_direct(hit.sunDir.xyz, n, v, ndv, roughness, diffuseColor, f0) * sun * seen;
             }
         }
 #ifdef FA_RT_SCENE_LIGHT
@@ -443,9 +467,11 @@ float4 pt_sample(instance_acceleration_structure tlas, FA_RT_RES_T res, const de
                 const float cosAngle = dot(-l, normalize(lights.dir[li].xyz));
                 atten *= smoothstep(cosOuter, cosInner, cosAngle);
             }
-            if (atten > 0.0 && dot(n, l) > 0.0 && dot(ng, l) > 0.0 &&
-                !pt_blocked(tlas, res, shadowOrigin, l, max(dist - off, 0.0), cone.width))
-                radiance += throughput * pt_direct(l, n, v, ndv, roughness, diffuseColor, f0) * lights.color[li].xyz * (atten * float(lightCount));
+            if (atten > 0.0 && dot(n, l) > 0.0 && dot(ng, l) > 0.0) {
+                const RtVis seen = rt_ray_visibility(tlas, res, hit, shadowOrigin, l, max(dist - off, 0.0), cone.width);
+                radiance += throughput * pt_direct(l, n, v, ndv, roughness, diffuseColor, f0) * lights.color[li].xyz * seen *
+                            (atten * float(lightCount));
+            }
         }
 #endif
         if (depth >= maxBounces) break;
@@ -534,7 +560,7 @@ kernel void rt_pathtrace(instance_acceleration_structure tlas [[buffer(0)]],
         RtRayCone cone = rt_pixel_cone(params.uRayOY.xyz, params.uRayDY.xyz, 0.0, params.image.w);
         cone.spread /= dirLength;  // per metre of the ray, not per metre of view depth
         float4 c = pt_sample(tlas, res, records, hit, lights, origin, dirPerDepth / dirLength, primaryLimit, maxBounces, useLights,
-                             cone, rng);
+                             params.user1.y > 0.5, cone, rng);
         // A NaN or an infinity never enters the running mean. A bit test, not isnan/isinf: the driver compiles with fast-math, which may assume
         // neither exists.
         if (any((as_type<uint4>(c) & 0x7F800000u) == 0x7F800000u)) c = float4(0.0, 0.0, 0.0, 0.0);

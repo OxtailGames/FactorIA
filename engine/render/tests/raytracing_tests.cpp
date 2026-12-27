@@ -780,7 +780,8 @@ TEST_CASE("render.rayTracing: the defaults are off and free, and nothing asks fo
     on.gi = render::RtGi::Probes;
     CHECK(render::rt_any_effect(on));
     const Json j = render::ray_tracing_to_json(s);
-    CHECK(j.size() == 11);
+    CHECK(j.size() == 12);
+    CHECK(j["glassLayers"] == 4);
     CHECK(j["surfaces"] == "full");
     CHECK(j["enabled"] == false);
     CHECK(j["shadows"] == "off");

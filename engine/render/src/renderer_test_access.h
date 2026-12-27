@@ -358,6 +358,7 @@ struct RendererTestAccess {
     static bool mfx_read_prep(Renderer& r, int x, int y, float out[3], std::string* error);
     static void set_post_history_budget(Renderer& r, std::uint64_t bytes);
     static void refuse_post_history(Renderer& r, bool refuse);
+    static void withhold_rt_tint_kernel(Renderer& r);  // the frames after it run as with no code for rt_shadow_tint
     static int post_history_attempts(Renderer& r);
     static void force_post_effects(Renderer& r, std::uint32_t effects);
     static void force_output(Renderer& r, const HdrOutputInfo* info);

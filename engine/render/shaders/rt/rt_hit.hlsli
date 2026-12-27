@@ -52,7 +52,7 @@
 
 // BEGIN RtHitParams
 struct RtHitParams {
-    float4 sunDir;    // xyz: the unit vector from a surface toward the sun; w: 0
+    float4 sunDir;    // xyz: the unit vector from a surface toward the sun; w: 1 when the scene has tinted casters
     float4 sunColor;  // xyz: the sun's radiance (colour * intensity; 0 = no sun that lights); w: 0
     float4 ambient;   // xyz: SceneSettings.ambientLight; w: 0
     float4 sky;       // xyz: SceneSettings.skyColor; w: 1 when the scene's environment is a texture this kernel cannot read
@@ -62,7 +62,12 @@ struct RtHitParams {
     float4 limits;
 };
 // END RtHitParams
+// A kernel that traces only (rt_shadow_tint: b1 is its lights') moves the block, which it never reads, out of the way.
+#ifdef FA_RT_HIT_REGISTER
+[[vk::binding(FA_RT_HIT_BINDING, 0)]] ConstantBuffer<RtHitParams> g_hit : register(FA_RT_HIT_REGISTER);
+#else
 [[vk::binding(7, 0)]] ConstantBuffer<RtHitParams> g_hit : register(b1);
+#endif
 
 static const float kRtHitPi = 3.14159265358979;
 
@@ -126,26 +131,47 @@ bool rt_closest_hit(float3 origin, float3 dir, float tmin, float tmax, uint mask
     return rt_closest_hit_ff(origin, dir, tmin, tmax, mask, cone, t, record, prim, bary, front);
 }
 
-// Is there something that casts a shadow between `p` and the sun? (any hit ends the search) `ng` is the surface's geometric
-// normal, `width` the ray's footprint.
-float rt_sun_visibility(float3 p, float3 ng, float rayLength, float width) {
-    const float offset = g_hit.limits.x + g_hit.limits.y * rayLength;
+// What of a light arrives along a shadow ray: a number, or a colour where the glass in the way tints it (FA_RT_TINT: the
+// refraction and path tracer kernels; the walk is rt_media.hlsli's). Without it glass is as solid as anything else.
+#ifdef FA_RT_TINT
+#define RtVis float3
+float3 rt_glass_shadow(float3 origin, float3 dir, float tmax, RtRayCone cone, bool volumes);
+#else
+#define RtVis float
+#endif
+
+RtVis rt_ray_visibility(float3 origin, float3 dir, float tmax, float width) {
     RayDesc ray;
-    ray.Origin = p + ng * offset;
+    ray.Origin = origin;
     ray.TMin = 0.0;
-    ray.Direction = g_hit.sunDir.xyz;
-    ray.TMax = g_hit.limits.z;
-    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(g_tlas, RAY_FLAG_NONE, kRtMaskCastsShadow, ray);
-#ifdef FA_RT_SURFACES
+    ray.Direction = dir;
+    ray.TMax = tmax;
     RtRayCone cone;
     cone.width = width;
     cone.spread = 0.0;
+#ifdef FA_RT_TINT
+    const uint casters = kRtMaskCastsShadow;
+#else
+    const uint casters = kRtMaskAnyCaster;
+#endif
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;  // the first hit answers
+    q.TraceRayInline(g_tlas, RAY_FLAG_NONE, casters, ray);
+#ifdef FA_RT_SURFACES
     RT_ALPHA_PROCEED(q, ray.Direction, cone);
 #else
     while (q.Proceed()) {}
 #endif
-    return q.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? 0.0 : 1.0;
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return (RtVis)0.0;
+#ifdef FA_RT_TINT
+    if (g_hit.sunDir.w > 0.5) return rt_glass_shadow(origin, dir, tmax, cone, g_hit.sunDir.w > 1.5);
+#endif
+    return (RtVis)1.0;
+}
+
+// What of the sun arrives at `p`. `ng` is the surface's geometric normal, `width` the ray's footprint.
+RtVis rt_sun_visibility(float3 p, float3 ng, float rayLength, float width) {
+    const float offset = g_hit.limits.x + g_hit.limits.y * rayLength;
+    return rt_ray_visibility(p + ng * offset, g_hit.sunDir.xyz, g_hit.limits.z, width);
 }
 
 #ifdef FA_RT_SCENE_LIGHT
@@ -225,11 +251,19 @@ bool rt_trace_surface_mask(float3 origin, float3 dir, float tmin, float tmax, ui
     const float3 up = abs(dir.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     const float3 u = normalize(cross(up, dir));
     const float3 v = cross(dir, u);
+#ifdef FA_RT_GLASS
+    // A ray that has just gone through a wall starts millimetres past it, and a neighbour's origin may be on the near side:
+    // the neighbours look only from halfway on.
+    const float eps = max(g_hit.limits.w * t0, clamp(0.25 * t0, 0.0001, 0.001));
+    const float tside = max(tmin, 0.5 * t0);
+#else
     const float eps = max(g_hit.limits.w * t0, 0.001);
+    const float tside = tmin;
+#endif
     float t1, t2;
     uint rec1, rec2, prim1, prim2;
-    const bool h1 = rt_closest_hit(origin + u * eps, dir, tmin, tmax, mask, cone, t1, rec1, prim1);
-    const bool h2 = rt_closest_hit(origin + v * eps, dir, tmin, tmax, mask, cone, t2, rec2, prim2);
+    const bool h1 = rt_closest_hit(origin + u * eps, dir, tside, tmax, mask, cone, t1, rec1, prim1);
+    const bool h2 = rt_closest_hit(origin + v * eps, dir, tside, tmax, mask, cone, t2, rec2, prim2);
     if (h1 && h2 && rec1 == rec0 && rec2 == rec0 && prim1 == prim0 && prim2 == prim0) {
         const float3 e1 = u * eps + dir * (t1 - t0);
         const float3 e2 = v * eps + dir * (t2 - t0);
@@ -307,7 +341,12 @@ float3 rt_shade_hit(RtSurface s, float3 toViewer, RtRayCone cone) {
     const float3 l = g_hit.sunDir.xyz;
     const float ndl = dot(n, l);
     if (ndl > 0.0 && dot(s.geomNormal, l) > 0.0 && max(g_hit.sunColor.x, max(g_hit.sunColor.y, g_hit.sunColor.z)) > 0.0) {
-        if (rt_sun_visibility(s.position, s.geomNormal, s.t, cone.width + cone.spread * s.t) > 0.5) {
+        const RtVis seen = rt_sun_visibility(s.position, s.geomNormal, s.t, cone.width + cone.spread * s.t);
+#ifdef FA_RT_TINT
+        if (any(seen > float3(0.0, 0.0, 0.0))) {
+#else
+        if (seen > 0.5) {
+#endif
             const float alpha = roughness * roughness;
             const float a2 = alpha * alpha;
             const float3 h = normalize(l + v);
@@ -321,7 +360,7 @@ float3 rt_shade_hit(RtSurface s, float3 toViewer, RtRayCone cone) {
 #ifdef FA_RT_SCENE_LIGHT
             if (g_scene.cfg.w != 0u) sun *= rt_scene_directional_cookie(g_gridLights[g_scene.cfg.w - 1u], s.position);
 #endif
-            color += (diffuseColor + d * vis * f) * sun * ndl;
+            color += (diffuseColor + d * vis * f) * sun * ndl * seen;
         }
     }
 #ifdef FA_RT_SCENE_LIGHT

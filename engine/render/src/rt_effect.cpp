@@ -25,6 +25,8 @@ const RtEffectKernelSpec kSpecs[] = {
     {.kernel = "rt_shadow_local", .usesLocal = true},
     {.kernel = "rt_shadow_local_pack", .usesTlas = false, .usesAux = true},
     {.kernel = "rt_refract", .usesRecords = true, .usesHit = true},
+    // M125: what the glass casters let through toward the traced lights, beside a copy of the finished shadow image.
+    {.kernel = "rt_shadow_tint", .usesRecords = true, .usesAux = true, .usesLocal = true, .outDoubleWide = true},
     // M79-P4a: the GI probes updated by rays (rt_gi.h): its own constants block, an RGBA16F band image, the atlas in the prepass slot.
     {.kernel = "rt_gi",
      .usesRecords = true,
@@ -242,13 +244,21 @@ gpu::ShaderDesc rt_effect_shader_desc(const rt_kernels::RtKernel& kernel, const 
     return d;
 }
 
+static bool kernel_has_code(gpu::Backend backend, const rt_kernels::RtKernel& k) {
+    return backend == gpu::Backend::D3d12    ? !k.dxil.empty()
+           : backend == gpu::Backend::Vulkan ? !k.spirv.empty()
+                                             : !k.msl.empty();
+}
+
+bool rt_effect_kernel_ready(gpu::Backend backend, std::string_view kernel) {
+    const rt_kernels::RtKernel* k = rt_kernels::find_rt_kernel(kernel);
+    return k && kernel_has_code(backend, *k);
+}
+
 bool rt_surface_kernels_ready(gpu::Backend backend, std::string* why) {
     for (const rt_kernels::RtKernel& k : rt_kernels::all_rt_kernels()) {
         if (!k.name.ends_with("_full")) continue;
-        const bool code = backend == gpu::Backend::D3d12    ? !k.dxil.empty()
-                          : backend == gpu::Backend::Vulkan ? !k.spirv.empty()
-                                                            : !k.msl.empty();
-        if (!code) {
+        if (!kernel_has_code(backend, k)) {
             if (why) *why = "the kernel " + std::string(k.name) + " has no code for this graphics backend";
             return false;
         }
@@ -399,10 +409,11 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
 
     // The output image: one per effect and camera, made again when the camera's rectangle changes size.
     const std::string key = req.job + "/" + req.effect;
+    const int outWidth = spec->outDoubleWide ? req.width * 2 : req.width;
     std::unique_ptr<RtEffectImage>& slot = images_[key];
     if (!slot) slot = std::make_unique<RtEffectImage>();
     RtEffectImage& img = *slot;
-    if (img.image.id && (img.width != req.width || img.height != req.height)) {
+    if (img.image.id && (img.width != outWidth || img.height != req.height)) {
         device.destroy_view(img.storage);
         device.destroy_view(img.texture);
         device.destroy_image(img.image);
@@ -423,7 +434,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         }
         gpu::ImageDesc id{};
         id.type = gpu::ImageType::Tex2d;
-        id.width = req.width;
+        id.width = outWidth;
         id.height = req.height;
         id.numMipmaps = 1;
         id.sampleCount = 1;
@@ -448,11 +459,11 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             if (img.texture.id) device.destroy_view(img.texture);
             if (img.image.id) device.destroy_image(img.image);
             images_.erase(key);
-            result.why = "this device could not make the " + std::to_string(req.width) + " x " +
+            result.why = "this device could not make the " + std::to_string(outWidth) + " x " +
                          std::to_string(req.height) + " image of the effect";
             return result;
         }
-        img.width = req.width;
+        img.width = outWidth;
         img.height = req.height;
         img.serial = ++imageSerial_;
     }
@@ -472,7 +483,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     }
 
     TransientDesc imp;
-    imp.width = req.width;
+    imp.width = outWidth;
     imp.height = req.height;
     imp.format = TargetFormat{gpu::PixelFormat::Rgba32F, gpu::PixelFormat::None, 1};
     imp.label = req.job + "/rt-" + req.effect + "-image";
@@ -493,7 +504,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     const RtHitParams hit = req.hit;
     const RtLightParams lights = req.lights;
     const bool usesLights = spec->usesLights, usesAtlas = spec->usesAtlas, usesSurfaces = spec->usesSurfaces;
-    const bool usesSceneLight = spec->usesSceneLight;
+    const bool usesSceneLight = spec->usesSceneLight, doubleWide = spec->outDoubleWide;
     const std::function<void(RtSceneLightFrame&)> sceneLight = req.sceneLight;
     const RtGiPixelTail giTail = req.giTail;
     const std::function<gpu::View()> atlasView = req.atlas;
@@ -515,8 +526,8 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
     pass.execute = [this, gpuPtr, scene, drawCalls, shader, out, prepass, albedo, material, aux, srcImage, auxImage,
                     usesRecords, usesGbuffer, usesHit, usesTlas, usesAux, usesLocal, usesLights, usesAtlas,
                     usesSurfaces, usesSceneLight, sceneLight, needsSampler, params, hit, local, lights, giTail,
-                    atlasView, prepare, key, customShader, materials, cameraPos,
-                    name = pass.name](const PassContext& c) {
+                    atlasView, prepare, key, customShader, materials, cameraPos, name = pass.name,
+                    doubleWide](const PassContext& c) {
         out->ran = false;
         gpu::CommandList* list = c.commands();
         if (!list) return;
@@ -525,15 +536,17 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             tlas = scene->tlas();  // none while the scene has no instance: the lit pass keeps its own shadows
             if (!tlas.valid()) return;
         }
+        // The screen's width: the inputs have it, and the kernel runs over it.
+        const int screenW = doubleWide ? out->width / 2 : out->width;
         gpu::View inView{};
         if (srcImage) {
             // The image of another effect: nothing to do when that one did not run this frame (it says why itself).
-            if (!srcImage->ran || srcImage->width != out->width || srcImage->height != out->height) return;
+            if (!srcImage->ran || srcImage->width != screenW || srcImage->height != out->height) return;
             inView = srcImage->texture;
         } else {
             const Target* pre = prepass.target(c);
             if (!pre || !pre->texView.id) return;
-            if (pre->w != out->width || pre->h != out->height) {
+            if (pre->w != screenW || pre->h != out->height) {
                 // The prepass has another size than the image this pass was declared for (a resize between the plan and the frame): the
                 // next frame makes the image again; say so once so a mismatch that lasts is not silent.
                 // Said once per effect, not once per pair of sizes: under dynamic resolution the sizes change often.
@@ -549,7 +562,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
         gpu::View auxView{};
         if (usesAux && auxImage) {
             // The image of another effect (the local shadows' trace, when it is not denoised): nothing to do when it did not run this frame.
-            if (!auxImage->ran || auxImage->width != out->width || auxImage->height != out->height) return;
+            if (!auxImage->ran || auxImage->width != screenW || auxImage->height != out->height) return;
             auxView = auxImage->texture;
         } else if (usesAux) {
             const Target* a = aux.target(c);
@@ -643,7 +656,7 @@ RtEffectOutput RtEffects::add_pass(FrameGraph& graph, Gpu& gpu, const RtEffectRe
             else if (band && band->phase == 2)
                 list->dispatch(1, 1, 1);
             else
-                list->dispatch((out->width + 7) / 8, (rows + 7) / 8, 1);
+                list->dispatch((screenW + 7) / 8, (rows + 7) / 8, 1);
             list->end_pass();
             if (drawCalls) ++*drawCalls;
         };
@@ -684,10 +697,12 @@ void RtEffects::note_failure(const std::string& key, const std::string& why, con
     }
     if (say)
         FA_WARN("render",
-                "A ray traced effect ({}) could not run: {}. The raster version of the effect is drawn instead. Hint: "
+                "A ray traced effect ({}) could not run: {}. The frame is drawn without it ({}). Hint: "
                 "`factoria call "
                 "render.ray_tracing` shows the reason; set render.rayTracing.shadows to \"off\" to silence this.",
-                key, why);
+                key, why,
+                key.find("shadows-tint") != std::string::npos ? "glass keeps a solid shadow"
+                                                              : "its raster version stays");
 }
 
 void RtEffects::clear_failure(const std::string& key) {

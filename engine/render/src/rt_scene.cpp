@@ -440,9 +440,19 @@ std::uint32_t RtScene::blas_for(const MeshAsset& mesh, std::size_t part, const s
     return id;
 }
 
+bool RtScene::inside_volume(const Vec3& p) const {
+    for (const VolumeBox& v : volumes_) {
+        const Vec3 q = v.toLocal.transform_point(p);
+        if (q.x >= v.lo.x && q.y >= v.lo.y && q.z >= v.lo.z && q.x <= v.hi.x && q.y <= v.hi.y && q.z <= v.hi.z)
+            return true;
+    }
+    return false;
+}
+
 void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<MeshItem>& blended, const Vec3& camera,
                       bool linear) {
     items_.clear();
+    volumes_.clear();
     collected_ = true;
     customPasses_ = 0;
     customValues_.clear();
@@ -450,7 +460,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     stats_.skippedSkinned = stats_.skippedImpostor = stats_.skippedTerrain = stats_.skippedFading =
         stats_.skippedBaked = 0;
     stats_.skippedGpuDriven = stats_.skippedUntraceable = stats_.skippedNoBlas = 0;
-    stats_.untracedCasters = 0;
+    stats_.untracedCasters = stats_.tintCasters = stats_.tintVolumes = stats_.solidGlass = 0;
     stats_.skinnedInstances = stats_.morphedInstances = 0;
     stats_.cap = cap_;
     if (!device_) return;
@@ -578,6 +588,8 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 it.mesh = mi.mesh;
                 it.part = std::uint32_t(p);
                 it.entity = mi.entity.bits();
+                it.source = std::uint32_t(&mi - (isBlended ? blended : opaque).data());
+                it.sourceBlended = isBlended;
                 if (skinnedPart) {
                     it.skinned = true;
                     it.joints = joints;
@@ -643,9 +655,18 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 for (int c = 0; c < 3; ++c) rec.attenuation[c] = refractive ? pt.attenuationColor[c] : 1.0f;
                 rec.attenuation[3] = 0.0f;
                 if (refractive) flags |= kRtFlagRefractive;
+                flags |= std::uint32_t(std::clamp(mr.volumePriority, 0, 255)) << kRtPriorityShift;
                 rec.flags = flags;
+                // A closed volume: the camera may be inside it (inside_volume).
+                if (refractive && pt.thickness > 0.0f) volumes_.push_back({mi.model.inverse(), mi.bmin, mi.bmax});
                 std::uint8_t mask = isBlended ? kRtMaskBlended : (cutout ? kRtMaskCutout : kRtMaskOpaque);
-                if (mr.castShadows) mask |= kRtMaskCastsShadow;
+                if (mr.castShadows) {
+                    const bool tinted = refractive && !mr.solidShadow && tintShadows_;
+                    mask |= tinted ? kRtMaskTint : kRtMaskCastsShadow;
+                    if (tinted) ++stats_.tintCasters;
+                    if (refractive && !mr.solidShadow && !tintShadows_) ++stats_.solidGlass;
+                    if (tinted && pt.thickness > 0.0f) ++stats_.tintVolumes;
+                }
                 if (mi.foliage) mask |= kRtMaskFoliage;
                 if (em[0] > 0.0f || em[1] > 0.0f || em[2] > 0.0f) mask |= kRtMaskEmissive;
                 if (refractive) mask |= kRtMaskRefractive;
@@ -679,7 +700,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         for (std::uint32_t i = 0; i < cap_; ++i) keep[order[i]] = 1;
         for (std::size_t i = cap_; i < order.size();
              ++i)  // the farthest leave: those that cast keep their cascade shadow
-            if (items_[order[i]].instance.mask & kRtMaskCastsShadow) ++stats_.untracedCasters;
+            if (items_[order[i]].instance.mask & kRtMaskAnyCaster) ++stats_.untracedCasters;
         std::size_t out = 0;
         for (std::size_t i = 0; i < items_.size(); ++i)
             if (keep[i]) {
@@ -767,7 +788,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
         }
         if (!id) {
             ++stats_.skippedUntraceable;
-            if (it.instance.mask & kRtMaskCastsShadow) ++stats_.untracedCasters;
+            if (it.instance.mask & kRtMaskAnyCaster) ++stats_.untracedCasters;
             continue;
         }
         it.blasId = id;
@@ -782,6 +803,21 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     lastTraceable_ = std::uint32_t(items_.size());  // items_ is final for the frame (the skin trim ran)
     untracedCollected_ = stats_.untracedCasters;    // record_frame adds the instances whose BLAS is not ready
     stats_.blasLive = std::uint32_t(blas_.size());
+}
+
+void RtScene::mark_glass(std::vector<MeshItem>& opaque, std::vector<MeshItem>& blended) const {
+    if (stats_.tintCasters == 0) return;
+    // record_frame() builds the first of pending_ (in id order); an instance of a BLAS that waits longer is not traced yet.
+    const auto now = pending_.begin() + std::ptrdiff_t(std::min<std::size_t>(pending_.size(), buildsPerFrame_));
+    for (const Item& it : items_) {
+        if (!(it.instance.mask & kRtMaskTint) || it.part >= 64) continue;
+        const auto b = blas_.find(it.blasId);
+        if (b == blas_.end() || b->second.state == State::Failed) continue;
+        // A skinned BLAS that waits is built by its own plan: the maps keep the part for that frame.
+        if (b->second.state == State::Pending && (it.skinned || !std::binary_search(pending_.begin(), now, it.blasId)))
+            continue;
+        (it.sourceBlended ? blended : opaque)[it.source].rtGlass |= std::uint64_t(1) << it.part;
+    }
 }
 
 // ---- the custom materials (rt_custom_passes.h) -------------------------------------------------------------------------------
@@ -1006,19 +1042,19 @@ void RtScene::record_frame(gpu::CommandList& list) {
                 ++stats_.skinnedInstances;
             } else {
                 ++waiting;
-                waitingCasters += (it.instance.mask & kRtMaskCastsShadow) ? 1 : 0;
+                waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
             }
             continue;
         }
         auto b = blas_.find(it.blasId);
         if (b == blas_.end() || b->second.state == State::Failed) {
             ++waiting;
-            waitingCasters += (it.instance.mask & kRtMaskCastsShadow) ? 1 : 0;
+            waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
             continue;
         }
         if (b->second.state == State::Pending && !is_building(it.blasId)) {
             ++waiting;
-            waitingCasters += (it.instance.mask & kRtMaskCastsShadow) ? 1 : 0;
+            waitingCasters += (it.instance.mask & kRtMaskAnyCaster) ? 1 : 0;
             continue;
         }
         kept.push_back(&it);
@@ -1118,7 +1154,7 @@ void RtScene::record_frame(gpu::CommandList& list) {
                                   const auto b = blas_.find(it->blasId);
                                   const bool failed = b == blas_.end() || b->second.state == State::Failed;
                                   waiting += failed ? 1 : 0;
-                                  waitingCasters += (failed && (it->instance.mask & kRtMaskCastsShadow)) ? 1 : 0;
+                                  waitingCasters += (failed && (it->instance.mask & kRtMaskAnyCaster)) ? 1 : 0;
                                   return failed;
                               }),
                kept.end());

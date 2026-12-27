@@ -384,6 +384,43 @@ TEST_CASE("rt scene: one BLAS per submesh, built once, compacted, and freed when
     CHECK(rig.dev->errors().empty());  // nothing destroyed twice, nothing built from a freed structure
 }
 
+TEST_CASE("rt scene: mark_glass marks only the glass the structure holds this frame") {
+    Rig rig;
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.scene.set_tint_shadows(true);
+    rig.scene.set_builds_per_frame(1);
+    render::MeshAsset* a = rig.mesh("a", 1);
+    render::MeshAsset* b = rig.mesh("b", 1);
+    const std::vector<render::MeshItem> solid = {rig.item(a, {0, 0, 0}, 1)};
+    std::vector<render::MeshItem> glass = {rig.item(a, {1, 0, 0}, 2), rig.item(b, {2, 0, 0}, 3)};
+    rig.renderers[1].transmission = 1.0f;
+    rig.renderers[2].transmission = 1.0f;
+    const auto marks = [&] {
+        std::vector<render::MeshItem> opaque = solid, blended = glass;
+        rig.scene.begin_frame(rig.headless, [&] { rig.dev->commit(); });
+        rig.scene.collect(opaque, blended, {0, 0, 0}, true);
+        rig.scene.mark_glass(opaque, blended);
+        gpu::CommandList& cl = rig.dev->begin_commands("rt");
+        rig.scene.record(cl);
+        rig.dev->submit(cl);
+        rig.dev->commit();
+        CHECK(opaque[0].rtGlass == 0);  // solid: the maps keep it
+        return std::vector<std::uint64_t>{blended[0].rtGlass, blended[1].rtGlass};
+    };
+    // One BLAS per frame: the second glass mesh waits, so the maps keep it.
+    CHECK(marks() == std::vector<std::uint64_t>{1, 0});
+    CHECK(marks() == std::vector<std::uint64_t>{1, 1});
+    CHECK(marks() == std::vector<std::uint64_t>{1, 1});
+    // Past the instance limit the farthest is not in the structure.
+    REQUIRE(rig.scene.configure(rig.dev, true, 2));
+    CHECK(marks() == std::vector<std::uint64_t>{1, 0});
+    // solidShadow: no colour, so it stays in the maps.
+    REQUIRE(rig.scene.configure(rig.dev, true, 1000));
+    rig.renderers[1].solidShadow = true;
+    CHECK(marks() == std::vector<std::uint64_t>{0, 1});
+    rig.scene.release();
+}
+
 TEST_CASE("rt scene: traceable_items counts the last collect for a job planned before this frame's collect") {
     Rig rig;
     REQUIRE(rig.scene.configure(rig.dev, true, 1000));
@@ -456,7 +493,7 @@ TEST_CASE("rt scene: the records and the instances (transform, mask, customIndex
         CHECK(fi[i].record.blasId == fi[i].blasId);
         CHECK(std::memcmp(fi[i].record.objectToWorld, fi[i].instance.transform, sizeof(float) * 12) == 0);
         CHECK((fi[i].instance.mask & render::kRtMaskSurfaces) != 0);  // every instance is in at least one surface class
-        CHECK((fi[i].instance.mask & render::kRtMaskReserved) == 0);
+        CHECK((fi[i].instance.mask & render::kRtMaskTint) == 0);
     }
     // solid: scale 2 at (1,2,3), opaque, casts shadows, emissive.
     const auto& s = fi[0];

@@ -40,19 +40,24 @@ inline constexpr std::uint32_t kRtFlagGridEmitter =
 
 inline constexpr std::uint32_t kRtFlagCustomPass =
     1u << 11;  // its material's surface() runs at the hits of this frame (rt_custom.hlsli)
+// Bits 24 to 31 of the flags: MeshRenderer.volumePriority (rt_media.hlsli).
+inline constexpr std::uint32_t kRtPriorityShift = 24;
 
 // The instance mask bits of the TLAS (AccelInstance::mask): a ray hits an instance when (ray mask & instance mask) != 0. Every instance
-// has at least one of the first three. 0x80 is reserved for the effects of later packages: a kernel never sets or tests it.
+// has at least one of the first three. A caster has one of kRtMaskCastsShadow (solid) and kRtMaskTint (lets light through in a colour).
 inline constexpr std::uint8_t kRtMaskOpaque = 0x01;   // an opaque lit surface
 inline constexpr std::uint8_t kRtMaskCutout = 0x02;   // an alpha-tested surface (the instance is not forced opaque)
 inline constexpr std::uint8_t kRtMaskBlended = 0x04;  // a blended or transmissive surface
 inline constexpr std::uint8_t kRtMaskCastsShadow =
-    0x08;  // the surface casts shadows (MeshRenderer.castShadows): shadow rays use this bit
+    0x08;  // the surface casts solid shadows (MeshRenderer.castShadows): every shadow ray stops at it
 inline constexpr std::uint8_t kRtMaskFoliage = 0x10;   // an instance of a Foliage
 inline constexpr std::uint8_t kRtMaskEmissive = 0x20;  // the surface emits light (emissive colour * strength above 0)
 inline constexpr std::uint8_t kRtMaskRefractive =
     0x40;  // a transmissive surface a ray refracts through (M79-P3b: MeshRenderer.transmission above 0, drawn with the refraction); also 0x04
-inline constexpr std::uint8_t kRtMaskReserved = 0x80;
+// A transmissive surface that casts a tinted shadow (M125: castShadows, not solidShadow, and rt_shadow_tint runs on this backend).
+// The shadow kernels and the refraction and path tracer walk through it; the other hit kernels stop at it (kRtMaskAnyCaster).
+inline constexpr std::uint8_t kRtMaskTint = 0x80;
+inline constexpr std::uint8_t kRtMaskAnyCaster = kRtMaskCastsShadow | kRtMaskTint;
 // What a ray that wants "every visible surface" (reflections, GI) uses.
 inline constexpr std::uint8_t kRtMaskSurfaces = kRtMaskOpaque | kRtMaskCutout | kRtMaskBlended;
 

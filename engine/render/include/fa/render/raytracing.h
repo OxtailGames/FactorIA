@@ -40,6 +40,8 @@ inline constexpr std::array<std::string_view, kRtSurfaceDetailCount> kRtSurfaceD
 
 // The default and the limits of the numbers (a value outside is clamped, never an error).
 inline constexpr int kRtDefaultRaysPerPixel = 1;
+inline constexpr int kRtDefaultGlassLayers = 4;
+inline constexpr int kRtMaxGlassLayers = 16;
 inline constexpr int kRtMinRaysPerPixel = 1;
 inline constexpr int kRtMaxRaysPerPixel = 16;
 inline constexpr int kRtDefaultMaxInstances = 65536;
@@ -72,6 +74,9 @@ struct RayTracingSettings {
     // Custom materials whose surface() runs where reflection and per-pixel GI rays hit, a compute pass each per frame
     // (0 to 32, 0 = none); the rest show their constants. Surfaces full only.
     int maxCustomMaterials = kRtDefaultMaxCustomMaterials;
+    // Panes and closed glass volumes a ray traced translucency ray goes into, one behind another (1 to 16); the glass
+    // past them is passed straight and untinted. The path tracer does not read it.
+    int glassLayers = kRtDefaultGlassLayers;
     bool operator==(const RayTracingSettings&) const = default;
 };
 
@@ -126,12 +131,12 @@ constexpr bool rt_any_effect(const RayTracingSettings& s) {
 }
 
 // {"enabled", "shadows", "ao", "reflections", "translucency", "gi", "surfaces", "raysPerPixel", "maxInstances", "lightRays",
-// "maxCustomMaterials"} (every key always present).
+// "maxCustomMaterials", "glassLayers"} (every key always present).
 Json ray_tracing_to_json(const RayTracingSettings& s);
 // Reads the keys of `j` that are present over `base`. An error names the place (`where` + "/key", e.g.
 // "factoria.json#/render/rayTracing/shadows"), what is wrong, the valid values and a "did you mean" for a misspelt name or key. A whole
-// number outside its range is clamped (raysPerPixel 1 to 16, maxInstances 1 to 1048576, maxCustomMaterials 0 to 32),
-// never wrapped. Nothing is stored.
+// number outside its range is clamped (raysPerPixel 1 to 16, maxInstances 1 to 1048576, maxCustomMaterials 0 to 32,
+// glassLayers 1 to 16), never wrapped. Nothing is stored.
 Result<RayTracingSettings> parse_ray_tracing_settings(const Json& j, std::string_view where,
                                                       const RayTracingSettings& base);
 

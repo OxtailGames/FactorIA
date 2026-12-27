@@ -113,13 +113,16 @@ LightSample fa_light_shadowed(int li, vec3 world_pos, vec3 gn) {
         return none;
     }
     LightSample ls = fa_light_sample_n(li, world_pos, gn);
+    fa_rt_tint = vec3(1.0);  // a light with no shadow lookup takes no glass's colour, whatever the one before it left
     if (ls.type == 0 && li == 0) {
         ls.shadow = fa_shadow_factor(gn, ls.direction);
-        ls.color = ls.color * ls.shadow;
+        ls.color = ls.color * ls.shadow * fa_rt_tint;
     } else if (ls.type != 0 && ls.attenuation > 0.0) {
         ls.shadow = fa_shadow_local_rt(li, fa_light_texel(fa_light_base(li)).xyz, world_pos, gn, ls.direction);
-        ls.color = ls.color * ls.shadow;
+        ls.color = ls.color * ls.shadow * fa_rt_tint;
     }
+    // The standard loop takes a light's colour from the table, not from ls.color: the glass's colour goes with the cookie's factor.
+    fa_light_tint = fa_light_tint * fa_rt_tint;
     if (fa_ct_a.x > 0.5 && ls.attenuation > 0.0) {  // the contact shadow multiplies into the light's own shadow term
         float c = fa_contact_shadow(li, world_pos, gn, ls.direction, ls.type == 0 ? 1.0e9 : ls.distance);
         ls.shadow *= c;
@@ -164,6 +167,7 @@ float fa_light_shadow(int n, in SurfaceInput i) {
     if (n == 0 && fa_cl_ndir >= 1) {
         l = normalize(fa_light_texel(0).xyz);
         sh = fa_shadow_factor(i.world_normal, l);
+        sh *= dot(fa_rt_tint, vec3(0.2126, 0.7152, 0.0722));  // one number: the brightness the glass lets through
     } else if (li < fa_cl_ndir) {
         l = normalize(fa_light_texel(fa_light_base(li)).xyz);
     } else {
@@ -172,6 +176,7 @@ float fa_light_shadow(int n, in SurfaceInput i) {
         dist = length(d);
         l = d / max(dist, 1e-4);
         sh = fa_shadow_local_rt(li, lpos, i.world_pos, i.world_normal, l);
+        sh *= dot(fa_rt_tint, vec3(0.2126, 0.7152, 0.0722));
     }
     if (fa_ct_a.x > 0.5) { sh *= fa_contact_shadow(li, i.world_pos, i.world_normal, l, dist); }
     return sh;
@@ -347,7 +352,7 @@ vec3 fa_leaf_shadow_normal(int li, vec3 world_pos, vec3 gn) {
                 // call of fa_area_shade for both (D3D's compiler inlines every call: fa_area_forms).
                 vec3 area = fa_area_shade(li, i.world_pos, n, v, diffuse_color, f0, lay.on ? lay.f90 : 1.0, roughness, ndv, atten);
                 if (lay.on) { area = fa_area_layers(lay, area, li, n, v, l, ndv, atten); }
-                lit += area;
+                lit += area * fa_rt_tint;  // the LTC terms read the colour themselves
             } else if (lay.on) {
                 // A material layer is set (clear coat, sheen, anisotropy, specular, ior): brdf_layers.glsl.
                 lit += fa_layers_light(lay, diffuse_color, f0, n, v, l, h, ndl, ndv, ndh, vdh, alpha, a2) *

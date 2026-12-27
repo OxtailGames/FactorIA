@@ -269,7 +269,17 @@ struct Renderer::Impl::DrawContext {
     // packed in b when rtLocal.traced; `sunTraced`: the sun's visibility in its g is the kernel's.
     struct {
         bool want = false, sunTraced = false;
+        bool tinted = false;  // M125: img is twice as wide, with what the glass lets through in its right half
         const RtEffectImage* img = nullptr;
+        std::vector<char> glassOut;  // per shadow view, set by shadow_pass: drawn without the glass the rays colour
+        const RtEffectImage* plain = nullptr;  // while tinted: the image the tint pass reads, without the colour
+        // A driver may refuse the tint kernel only when its pass runs: the frame then keeps its traced shadows, with solid glass.
+        void settle() {
+            if (tinted && img && !img->ran && plain && plain->ran) {
+                img = plain;
+                tinted = false;
+            }
+        }
     } rtShadow;
     // M79-P2a-3: ray traced shadows of point, spot and area lights (rt_local_shadows.h, ARCHITECTURE_RT_SHADOWS.md). plan_job sets `want` and picks the lights
     // (`pick`, their LightData::rtSlot, `params` for the kernel); build_graph declares the passes and sets `traced`; shadow_pass leaves the maps of
@@ -1091,6 +1101,8 @@ static void fill_rt_hit_request(Renderer::Impl& r, const Renderer::Impl::DrawCon
     } else {
         hp.sunDir[1] = 1.0f;
     }
+    // The kernels with FA_RT_TINT walk the glass (1), from the volumes that hold the ray's origin where there are any (2).
+    hp.sunDir[3] = r.rtScene.stats().tintVolumes > 0 ? 2.0f : (r.rtScene.stats().tintCasters > 0 ? 1.0f : 0.0f);
     hp.ambient[0] = ctx.ss.ambientLight.r;
     hp.ambient[1] = ctx.ss.ambientLight.g;
     hp.ambient[2] = ctx.ss.ambientLight.b;
@@ -2297,6 +2309,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         frame.linear = fr.linear;
         rtCustom.set_frame(frame);
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
+        rtScene.mark_glass(opaque, blended);
         stats.rtCustomMaterials = rtScene.custom_passes();
         stats.rtCustomMaterialsDropped = rtScene.planCustom ? rtCustom.dropped() : 0;
         stats.rtCustomMaterialsFailed = rtScene.planCustom ? rtCustom.failed() : 0;
@@ -4736,13 +4749,17 @@ mesh_fa_mesh_fs_params_t Renderer::Impl::fill_fs(DrawContext& ctx, const MeshIte
     const bool rtImageOk = ctx.rtShadow.img && ctx.rtShadow.img->ran &&
                            ctx.screenView.id == ctx.rtShadow.img->texture.id && !blended && mr.receiveShadows &&
                            !(d.mat && d.mat->full);
-    fu.fa_ct_b[1] = rtImageOk && ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
+    // 2: the image also holds the colour the glass lets through (rt_shadow_tint).
+    const float traced = ctx.rtShadow.tinted ? 2.0f : 1.0f;
+    fu.fa_ct_b[1] = rtImageOk && ctx.rtShadow.sunTraced ? traced : 0.0f;
     // M79-P2a-3: the point, spot and area lights of the image's slots take their shadow from it too (fa_shadow_local_rt).
-    fu.fa_ct_b[3] = rtImageOk && ctx.rtLocal.traced ? 1.0f : 0.0f;
+    fu.fa_ct_b[3] = rtImageOk && ctx.rtLocal.traced ? traced : 0.0f;
     // When the scene has casters the rays do not see (terrain, impostors, GPU-driven meshes, cutouts, instances over the cap, BLASes not built yet) the
     // lit pass takes the darker of the mask and the cascades, so those casters keep their shadow (mesh_common.glsl fa_shadow_factor).
-    fu.fa_ct_b[2] =
-        ((fu.fa_ct_b[1] > 0.5f || fu.fa_ct_b[3] > 0.5f) && (rtScene.stats().untracedCasters > 0)) ? 1.0f : 0.0f;
+    // Glass the rays do not walk (no coloured image this frame) is such a caster too.
+    const bool unseen =
+        rtScene.stats().untracedCasters > 0 || (rtScene.stats().tintCasters > 0 && !ctx.rtShadow.tinted);
+    fu.fa_ct_b[2] = ((fu.fa_ct_b[1] > 0.5f || fu.fa_ct_b[3] > 0.5f) && unseen) ? 1.0f : 0.0f;
     rtShadowDraws.mask += fu.fa_ct_b[1] > 0.5f ? 1 : 0;
     rtShadowDraws.withCascades += fu.fa_ct_b[2] > 0.5f ? 1 : 0;
     rtShadowDraws.local += fu.fa_ct_b[3] > 0.5f ? 1 : 0;
@@ -5207,6 +5224,7 @@ constexpr int kShadowRecordGroups = 4;
 }  // namespace
 
 void Renderer::Impl::shadow_pass(DrawContext& ctx) {
+    ctx.rtShadow.settle();
     auto pass_desc = [&](bool first) {
         PassDesc sp = pass_into(ctx.shadowTgt, "shadow");
         sp.colorLoad = first ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
@@ -5223,8 +5241,9 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
     // draws read the map). The atlas is still allocated and cleared (the sun's cascades and the lights beyond the cap use it).
     ctx.rtLocal.skipView.clear();
     if (ctx.rtLocal.traced && ctx.rtShadow.img && ctx.rtShadow.img->ran && rtScene.tlas().valid() &&
-        rtScene.stats().untracedCasters == 0 && rtEffects.failure().empty() && ctx.blended.empty() &&
-        ctx.decals.empty() && ctx.terrainDraws.empty() && !ctx.xmit.want && !ctx.sssOn) {
+        rtScene.stats().untracedCasters == 0 && (rtScene.stats().tintCasters == 0 || ctx.rtShadow.tinted) &&
+        rtEffects.failure().empty() && ctx.blended.empty() && ctx.decals.empty() && ctx.terrainDraws.empty() &&
+        !ctx.xmit.want && !ctx.sssOn) {
         bool onlyEngineMaterials = true;
         for (const MeshItem& it : ctx.opaque)
             onlyEngineMaterials = onlyEngineMaterials && !(it.material && it.material->ok && it.material->full);
@@ -5239,6 +5258,21 @@ void Renderer::Impl::shadow_pass(DrawContext& ctx) {
                     for (int f = 0; f < l.tiles; ++f) ctx.rtLocal.skipView[std::size_t(l.firstTile + f)] = 1;
             }
         }
+    }
+    // M125: while the coloured shadows run, the glass the rays colour is not drawn into the maps of the lights whose shadow
+    // they make. A receiver takes the darker of its rays and its map, times the glass's colour (mesh_common.glsl), and one
+    // that reads no colour is lit as if the glass were not there. A view without the image (another camera's job, a pass
+    // that did not run) draws the glass as ever.
+    ctx.rtShadow.glassOut.clear();
+    if (ctx.rtShadow.tinted && ctx.rtShadow.img && ctx.rtShadow.img->ran) {
+        ctx.rtShadow.glassOut.assign(ctx.viewProj.size(), 0);
+        if (ctx.rtShadow.sunTraced)
+            for (int view = 0; view < ctx.sunViews && view < int(ctx.viewProj.size()); ++view)
+                ctx.rtShadow.glassOut[std::size_t(view)] = 1;
+        if (ctx.rtLocal.traced)
+            for (const render::LocalShadowLight& l : ctx.localPlan.lights)
+                if (ctx.lights[std::size_t(l.light)].rtSlot > 0)
+                    for (int f = 0; f < l.tiles; ++f) ctx.rtShadow.glassOut[std::size_t(l.firstTile + f)] = 1;
     }
     std::vector<int> placed;  // the views shadow_views draws
     for (int view = 0; view < int(ctx.viewProj.size()); ++view) {
@@ -5333,6 +5367,13 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                 const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, rep);  // mesh_buffer_draw.h
                 if (mbu.skip) continue;
                 for (auto& p : rep.mesh->parts) {
+                    // M125: the run's last `glass` casters cast this part's shadow through the rays (shadow_pass).
+                    const std::size_t index = std::size_t(&p - rep.mesh->parts.data());
+                    int casters = mbu.active ? mbu.instances : int(count);
+                    if (run.glass > 0 && index < 64 && (run.glassParts >> index & 1u) &&
+                        std::size_t(view) < ctx.rtShadow.glassOut.size() && ctx.rtShadow.glassOut[std::size_t(view)])
+                        casters -= int(run.glass);
+                    if (casters <= 0) continue;
                     const bool skinned = rep.anim && p.skinVb.id;
                     const PartDraw pd = part_draw(ctx, rep, p);
                     const int slot = skinned ? kProgShadowSkin : kProgShadow;
@@ -5392,7 +5433,7 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                         if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
                         apply_material_params(cl, *prog, inputs);
                     }
-                    cl.draw(0, p.indexCount, mbu.active ? mbu.instances : int(count));
+                    cl.draw(0, p.indexCount, casters);
                     ++stats.drawCalls;
                 }
             }
@@ -6875,6 +6916,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         ctx.screenView = preT ? preT->texView : gpu::View{};
         // The ray traced shadow image has the prepass's depth in r and its mesh flag in a: it stands in for the prepass at the screen slot
         // (the contact shadows read the same two), and holds the sun's visibility in g.
+        ctx.rtShadow.settle();
         if (ctx.rtShadow.img && ctx.rtShadow.img->ran && ctx.rtShadow.img->texture.id)
             ctx.screenView = ctx.rtShadow.img->texture;
         // The per-pixel GI image (M79-P4b-1), only when its kernel ran this frame (it had a TLAS): the denoised transient, else the kernel's own image.
@@ -8035,6 +8077,61 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 why);
         }
     }
+    // Coloured shadows through glass (M125, rt_shadow_tint.hlsl): the kernels above do not see the casters that transmit, so a
+    // frame with some walks them toward the same lights and writes what they let through beside the shadow image, which grows
+    // to twice the width. A scene without glass declares nothing and keeps the image as it is.
+    ctx.rtShadow.tinted = false;
+    ctx.rtShadow.plain = nullptr;
+    ResourceId rtShadowPlainRes;
+    if (ctx.rtShadow.img && rtShadowRes.valid() && rtScene.stats().tintCasters > 0) {
+        RtEffectRequest req;
+        req.kernel = "rt_shadow_tint";
+        req.effect = "shadows-tint";
+        req.job = plan.name;
+        req.after = plan.name + "/rt-accel";
+        req.width = ctx.camPx.w;
+        req.height = ctx.camPx.h;
+        req.srcImage = ctx.rtShadow.img;
+        req.srcRes = rtShadowRes;
+        req.aux = ctx.postPlan.prepass;
+        req.camera = &fr.cam;
+        req.zeroToOne = ctx.z01;
+        req.frameSerial = frameSerial;
+        const Vec3 toLight = normalize(-ctx.lightDirForShadow);
+        req.lightDir[0] = toLight.x;
+        req.lightDir[1] = toLight.y;
+        req.lightDir[2] = toLight.z;
+        for (int i = 0; i < 4; ++i) req.user0[i] = kRtShadowUser0[i];
+        req.user1[0] = ctx.rtShadow.sunTraced ? 1.0f : 0.0f;
+        req.user1[2] = rtScene.stats().tintVolumes > 0 ? 1.0f : 0.0f;  // rays may start inside one
+        if (ctx.rtLocal.traced) {
+            req.user1[1] = float(ctx.rtLocal.pick.count);
+            req.local = ctx.rtLocal.params;
+        }
+        req.scene = &rtScene;
+        req.drawCalls = &stats.drawCalls;
+        const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
+        if (out.valid) {
+            ctx.rtShadow.plain = ctx.rtShadow.img;
+            rtShadowPlainRes = rtShadowRes;
+            ctx.rtShadow.img = out.out;
+            rtShadowRes = out.res;
+            ctx.rtShadow.tinted = true;
+            graph.add_after(plan.name + "/shadow", plan.name + "/rt-shadows-tint");  // it asks whether this ran
+        } else if (!rtWarnedTint) {
+            rtWarnedTint = true;
+            FA_WARN("render",
+                    "the ray traced shadows cannot take the colour of the glass on this device ({}): glass keeps the "
+                    "shadow of the shadow maps.",
+                    out.why);
+        }
+    } else if (ctx.rtShadow.img && rtScene.stats().solidGlass > 0 && !rtWarnedTint) {
+        rtWarnedTint = true;
+        FA_WARN(
+            "render",
+            "the ray traced shadows cannot take the colour of the glass on this graphics backend (it has no code for "
+            "the kernel rt_shadow_tint): glass keeps a solid shadow.");
+    }
     // Ray traced reflections (M79-P3a-1/2, rt_reflect.hlsl): one compute pass after the TLAS, the prepass and the G-buffer (a mirror ray under the sharp
     // cutoff, raysPerPixel glossy rays up to the limit, then the denoiser); the screen-space
     // reflections' trace pass (planned in plan_job, declared with the post stack) composites the images. A device that refuses the kernel or the
@@ -8420,11 +8517,15 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         req.frameSerial = frameSerial;
         req.raysPerPixel = 1;
         fill_rt_hit_request(*this, ctx, req);
-        // user0: the offset after an interface in metres and per metre of the segment, the widest cone's tangent, the rays' TMax.
-        req.user0[0] = 0.02f;
-        req.user0[1] = 0.002f;
+        // user0: the offset after an interface in metres and per metre of the segment (small: the walls of nested volumes
+        // are millimetres apart), the widest cone's tangent, the rays' TMax. user1: MeshRenderer glass the ray goes into,
+        // one behind another, and whether the camera may be inside a volume.
+        req.user0[0] = 0.001f;
+        req.user0[1] = 0.0001f;
         req.user0[2] = 0.35f;
         req.user0[3] = 10000.0f;
+        req.user1[0] = float(rtSettings.glassLayers);
+        req.user1[1] = rtScene.inside_volume(fr.cam.position) ? 1.0f : 0.0f;
         req.scene = &rtScene;
         req.drawCalls = &stats.drawCalls;
         const RtEffectOutput out = rtEffects.add_pass(graph, gpu, req);
@@ -8467,6 +8568,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         fill_path_trace_lights(req.lights, ctx.lights);
         req.scene = &rtScene;
         req.drawCalls = &stats.drawCalls;
+        req.user1[1] = rtScene.inside_volume(fr.cam.position) ? 1.0f : 0.0f;  // the camera may be inside a glass volume
         const render::PathTracerSettings cfg = ptSettings;
         const bool lightsUsed = cfg.lights && req.lights.count[0] > 0;
         const std::uint64_t settingsHash = path_trace_settings_hash(cfg, req.hit, req.lights);
@@ -8535,6 +8637,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         std::vector<ResourceId> reads;
         if (ctx.postPlan.prepass.valid()) reads.push_back(ctx.postPlan.prepass.res);
         if (rtShadowRes.valid()) reads.push_back(rtShadowRes);
+        if (rtShadowPlainRes.valid()) reads.push_back(rtShadowPlainRes);
         if (ctx.rtTranslucency.res.valid()) reads.push_back(ctx.rtTranslucency.res);
         if (ctx.waterRt.res.valid()) reads.push_back(ctx.waterRt.res);  // M109-W2e: the water's traced mirror
         if (ctx.pathTrace.res.valid()) reads.push_back(ctx.pathTrace.res);

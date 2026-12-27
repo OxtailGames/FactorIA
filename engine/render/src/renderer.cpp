@@ -1979,6 +1979,9 @@ void RendererTestAccess::set_post_history_budget(Renderer& r, std::uint64_t byte
 void RendererTestAccess::refuse_post_history(Renderer& r, bool refuse) {
     if (r.impl_) r.impl_->customPost.set_history_refused(refuse);
 }
+void RendererTestAccess::withhold_rt_tint_kernel(Renderer& r) {
+    if (r.impl_) r.impl_->rtTintWithheld = true;
+}
 int RendererTestAccess::post_history_attempts(Renderer& r) {
     return r.impl_ ? r.impl_->customPost.history_attempts() : 0;
 }
