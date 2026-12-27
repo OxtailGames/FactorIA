@@ -41,6 +41,7 @@ struct InspectorViewState {
     // over the next.
     std::string target;
     std::uint64_t targets = 0;
+    std::set<std::string, std::less<>> asJson;  // paths of the lists and maps of `target` shown as their JSON text
     std::vector<std::string> recent;            // components added, the newest first
     // The field being edited and what the user has in it: what the world says (a running game) does not reach it.
     std::string editPath;

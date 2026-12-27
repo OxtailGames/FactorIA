@@ -180,8 +180,11 @@ struct Pass {
         toolui::FormRowProps props;
         props.name = literal_text(info.name);
         props.changed = row.overridden;
-        props.menu = row.overridden;
         props.tooltip = literal_text(tip);
+        // A list or a map kept as JSON can always be edited as its text: its menu says so.
+        const bool container = info.kind == FieldKind::Json && (value.is_array() || value.is_object()) && !row.mix.mixed;
+        const bool asText = container && view.asJson.contains(row.path);
+        props.menu = row.overridden || container;
         const auto control = [&] {
             InspectorField f{ui,           host, row.path,  *block.type, info, value, row.mix, row.readOnly.empty(),
                              row.readOnly, tip,  row.readAt};
@@ -190,7 +193,7 @@ struct Pass {
                     if (other.field->name == name) return &model.read(world, block, other).value;
                 return nullptr;
             };
-            InspectorChange change = draw_inspector_field(drawers, f);
+            InspectorChange change = asText ? draw_json_field(f) : draw_inspector_field(drawers, f);
             if (change.value && row.readOnly.empty()) {
                 Json next = *change.value;
                 if (change.parts != 0 && next.is_array() && value.is_array() && value.size() == next.size())
@@ -215,19 +218,29 @@ struct Pass {
             control();
             ui.close();
         }
-        if (row.overridden) {
+        if (row.overridden || container) {
             toolui::ContextMenuProps menu;
             menu.target = rowId + "/name";
             menu.name = literal_text(row.path);
-            menu.items.push_back(item("revert", "editor.inspector.revertField"_k));
-            menu.items.push_back(item("apply", "editor.inspector.applyField"_k, !context.playing,
-                                      "editor.inspector.applyWhilePlaying"_k));
+            if (container)
+                menu.items.push_back(item(
+                    "json", asText ? "editor.inspector.editRows"_k : "editor.inspector.editJson"_k));
+            if (row.overridden) {
+                menu.items.push_back(item("revert", "editor.inspector.revertField"_k));
+                menu.items.push_back(item("apply", "editor.inspector.applyField"_k, !context.playing,
+                                          "editor.inspector.applyWhilePlaying"_k));
+            }
             // "apply" is written whole: the rules of what only the person presses name it (agent_ui_person.cpp).
             for (toolui::menus::Item& i : menu.items)
                 i.atName = i.key == "apply" ? std::string("insp:ctx:apply") : "insp:ctx:" + i.key;
             host.menu_declared(menu.items);
             const auto chosen = toolui::context_menu(ui, menu_key("menu-" + info.name), menu);
-            if (!chosen.chosen.empty()) host.field_action(type, info.name, chosen.chosen);
+            if (chosen.chosen == "json") {
+                if (!view.asJson.erase(row.path)) view.asJson.insert(row.path);
+                ui.invalidate();
+            } else if (!chosen.chosen.empty()) {
+                host.field_action(type, info.name, chosen.chosen);
+            }
         }
         error_of(row.path);
     }
@@ -435,6 +448,7 @@ struct Pass {
         if (view.target != model.target()) {
             view.target = model.target();
             ++view.targets;
+            view.asJson.clear();
             view.editPath.clear();
         }
         ui.edit_target(view.target);  // up to the close() of the body: the header, the components and the sections

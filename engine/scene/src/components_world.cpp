@@ -768,6 +768,7 @@ static void register_terrain_components(TypeRegistry& r) {
                "(r, g, b, a) of map m weights layers[4 * m + c]. [] (default) = no painting, layer 0 covers the whole "
                "terrain. Drawn: the weights of the 8 channels are normalised to add up to 1 at every pixel and blended "
                "bilinearly.")
+        .elements("string")
         .field("layers", &Terrain3D::layers,
                "Array of at most 8 material layers: {\"albedo\": \"terrain/grass.png\", \"normal\": "
                "\"terrain/grass_n.png\", \"tileSize\": 4, \"roughness\": 0.9, \"metallic\": 0, \"normalScale\": 1}. "
@@ -782,6 +783,7 @@ static void register_terrain_components(TypeRegistry& r) {
                "layer's is an error naming both sizes (\"/layers/3/albedo\"); a texture that is missing or unreadable "
                "is said once and that layer stays a neutral grey (albedo) or flat (normal). Mipmaps are made. "
                "[] (default) = a plain grey terrain.")
+        .elements("object")
         .asset_field(
             "holes", &Terrain3D::holes, "texture",
             "Project-relative greyscale PNG with one pixel per CELL of the terrain (the heightmap's samples - 1 a "
@@ -831,6 +833,7 @@ static void register_terrain_components(TypeRegistry& r) {
                "instance shows; an index past the end makes the file invalid. `foliage.scatter` writes "
                "all "
                "the meshes of its rule here. Default [\"cube\"].")
+        .elements("string")
         .asset_field(
             "instances", &Foliage::instances, "any",
             "Project-relative data file with the instances (position, yaw, scale, mesh index and up direction of each; "
@@ -942,6 +945,7 @@ static void register_terrain_components(TypeRegistry& r) {
                "Array of at most 16 {\"mesh\": path, \"weight\": number}: the meshes to scatter and their relative "
                "chances (weight above 0, default 1). The path is a primitive name or a model path. [] (default) = "
                "nothing to scatter.")
+        .elements("object")
         .field("density", &ScatterRule::density,
                "Instances per square metre of ground, 0..100. Default 0.1 (one per 10 square metres).")
         .range(0, 100)

@@ -118,12 +118,14 @@ void register_character_appearance_components(TypeRegistry& r) {
                "that hides another slot (a helmet hides the hair) makes it disappear while it is worn. Writing a new "
                "value "
                "rebuilds only the layers that change.")
+        .elements("string")
         .field(
             "ramps", &CharacterAppearance::ramps,
             "The colour ramp of each slot's item: an object {slot: ramp name}, e.g. {\"hair\": \"brown\"}; the names "
             "are the "
             "`ramps` of the item in the kit. A slot without an entry is drawn as the art is. The picture is recoloured "
             "once per (picture, ramp) and shared by every entity that wears it.")
+        .elements("string")
         .field("seed", &CharacterAppearance::seed,
                "When `items` is empty and `seed` is not 0, the character is the random one of this seed (the kit's "
                "kit_random: the same "

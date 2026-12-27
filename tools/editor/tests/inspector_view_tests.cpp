@@ -311,8 +311,7 @@ TEST_CASE("inspector view: a JSON box with an error, a map key and an open menu 
     CHECK(p.ui.find(points)->value != "[[1,");
 
     p.select("a");
-    const std::string add = p.host.names["insp:Script.props"];
-    const std::string newKey = add.substr(0, add.rfind('/')) + "/adding/new";
+    const std::string newKey = p.host.names["insp:Script.props"];
     REQUIRE(p.ui.find(newKey));
     p.ui.set_focus(newKey);
     p.build();
@@ -328,5 +327,70 @@ TEST_CASE("inspector view: a JSON box with an error, a map key and an open menu 
     CHECK(p.ui.find(toolui::Role::MenuItem, "Reset to defaults").empty());
     CHECK(p.host.edits.empty());
     CHECK(p.host.actions.empty());
+    CHECK(p.ui.error_count() == 0);
+}
+
+TEST_CASE("inspector view: a new element of a list or a map is of the kind its field documents, or the one asked") {
+    View p;
+    const Entity e = p.make("a", {"Camera", "LightProbeGroup", "Script"});
+    p.world.get<Script>(e)->props = Json::object({{"speed", 1}});
+    p.ids = {"a"};
+    p.settle();
+
+    p.press("insp:Camera.showTags:add");  // [] of strings
+    p.press("insp:LightProbeGroup.points:add");  // [] of [x, y, z]
+    REQUIRE(p.host.edits.size() == 2);
+    CHECK(p.host.edits[0] == "Camera.showTags=[\"\"]");
+    CHECK(p.host.edits[1] == "LightProbeGroup.points=[[0,0,0]]");
+    CHECK_FALSE(p.has("insp:Camera.showTags:kind"));  // the field says what they are
+    p.host.edits.clear();
+
+    // A map that says nothing about its values asks, and starts from what is there.
+    REQUIRE(p.has("insp:Script.props:kind"));
+    CHECK(p.ui.find(p.host.names["insp:Script.props:kind"])->value == "number");
+    p.focus("insp:Script.props:kind");
+    p.key(toolui::UiKey::Down);
+    p.settle();
+    p.ui.set_focus(p.host.names["insp:Script.props"]);
+    p.build();
+    p.type("label");
+    p.settle();
+    p.press("insp:Script.props:add");
+    REQUIRE(p.host.edits.size() == 1);
+    CHECK(p.host.edits[0] == "Script.props={\"speed\":1,\"label\":\"\"}");
+    p.host.edits.clear();
+
+    // A whole number of a map that takes any number is given decimals.
+    p.focus("insp:Script.props.speed");
+    p.key(toolui::UiKey::Enter);
+    p.key(toolui::UiKey::End);
+    p.type(".5");
+    p.key(toolui::UiKey::Enter);
+    p.settle();
+    REQUIRE_FALSE(p.host.edits.empty());
+    CHECK(p.host.edits.back() == "Script.props={\"speed\":1.5}");
+}
+
+TEST_CASE("inspector view: every JSON list or map has Edit as JSON in its menu") {
+    View p;
+    p.make("a", {"Camera", "Script"});
+    p.ids = {"a"};
+    p.settle();
+    for (const char* field : {"Camera.showTags", "Script.props"}) {
+        INFO(field);
+        const std::string label = p.host.names[std::string("insp:label:") + field];
+        REQUIRE(p.ui.find(label));
+        p.ui.set_focus(label);
+        p.build();
+        p.key(toolui::UiKey::Menu);
+        p.settle();
+        const auto items = p.ui.find(toolui::Role::MenuItem, "Edit as JSON");
+        REQUIRE(items.size() == 1);
+        REQUIRE(toolui::registry_press(p.ui, items.front()->id));
+        p.settle();
+        const std::string box = p.host.names[std::string("insp:") + field];
+        REQUIRE(p.ui.find(box));
+        CHECK(p.ui.find(box)->role == toolui::Role::TextField);
+    }
     CHECK(p.ui.error_count() == 0);
 }

@@ -596,6 +596,7 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                 "Array of at most 64 local offsets [x, y, z] (metres, rotated and scaled with the entity) where the "
                 "body samples the water: a boat wants 4 to 8 around the hull, at the bottom of it. [] (default) = the "
                 "four bottom corners of the Collider3D's bounding box (a sphere: its bottom pole).")
+        .elements("vec3")
             .field("volume", &Buoyancy::volume,
                    "Cubic metres the body displaces when fully under, 0..100000. 0 (default) = the volume of the "
                    "Collider3D.")

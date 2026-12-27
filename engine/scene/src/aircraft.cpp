@@ -345,6 +345,7 @@ void register_aircraft_components(TypeRegistry& r, FeatureSet fs) {
                "Names of the project's input actions that fly it, all optional: {\"pitchUp\", \"pitchDown\", "
                "\"rollLeft\", \"rollRight\", \"flapsUp\", \"flapsDown\", \"climbUp\", \"climbDown\"}, and \"player\" "
                "(0..3). Throttle and rudder are Vehicle.inputActions.")
+        .elements("string")
         .field("aid", &Aircraft::aid,
                "Flying aid, 0 raw to 1. An aeroplane: sticks ask a climb angle and a bank, and hands off flies level. "
                "Rotors: sticks ask a tilt, hands off hovers, `climb` asks a climb rate.")

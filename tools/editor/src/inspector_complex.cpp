@@ -81,7 +81,9 @@ Edit draw_element(toolui::Ui& ui, std::string_view key, const std::string& name,
         p.reason = literal_text(reason);
         p.layout = grow();
         const auto r = toolui::number_field(ui, key, p);
-        if (r.changed || r.cancelled) out.value = inspector_number(r.value, whole);
+        // A number that was written whole stays whole while it is given whole numbers; it takes decimals all the same.
+        const bool stays = v.is_number_integer() && r.value == std::floor(r.value) && std::fabs(r.value) < 2147483647.0;
+        if (r.changed || r.cancelled) out.value = inspector_number(r.value, whole || stays);
         out.done = r.committed || r.cancelled;
     } else if (v.is_string()) {
         const std::string now = v.get<std::string>();
@@ -134,9 +136,50 @@ Edit draw_element(toolui::Ui& ui, std::string_view key, const std::string& name,
     return out;
 }
 
-// What a new element of a list is, by what is in it.
-Json new_element(const Json& list, FieldKind kind) {
-    if (is_array_kind(kind) || list.empty()) return 0;
+// A new value of a kind a field documents (FieldInfo::element) or the user picked.
+Json value_of_kind(std::string_view kind) {
+    if (kind == "bool") return false;
+    if (kind == "integer") return 0;
+    if (kind == "number") return 0.0;
+    if (kind == "string") return "";
+    if (kind == "color") return "#ffffff";
+    if (kind == "vec2") return Json::array({0, 0});
+    if (kind == "vec3") return Json::array({0, 0, 0});
+    if (kind == "list") return Json::array();
+    return Json::object();
+}
+
+// What the values of a list or map that says nothing about them are like: the last one; "number" while it is empty.
+std::string kind_like(const Json& held) {
+    if (held.empty()) return "number";
+    const Json& last = held.is_object() ? std::prev(held.end()).value() : held.back();
+    if (last.is_boolean()) return "bool";
+    if (last.is_string()) return "string";
+    if (last.is_array()) return "list";
+    if (last.is_object()) return "object";
+    return "number";
+}
+
+// The box that asks what the next value of a map or an empty list of free values is.
+void kind_box(toolui::Ui& ui, std::string& kind, const Json& held, bool enabled, const std::string& reason) {
+    static const std::vector<toolui::DropOption> kKinds{{.key = "number", .name = "editor.inspector.kindNumber"_k},
+                                                        {.key = "string", .name = "editor.inspector.kindText"_k},
+                                                        {.key = "bool", .name = "editor.inspector.kindBool"_k},
+                                                        {.key = "list", .name = "editor.inspector.kindList"_k},
+                                                        {.key = "object", .name = "editor.inspector.kindObject"_k}};
+    toolui::DropDownProps p;
+    p.name = "editor.inspector.kind"_k;
+    p.tooltip = "editor.inspector.kind"_k;
+    p.options = kKinds;
+    p.value = kind.empty() ? kind_like(held) : kind;
+    p.enabled = enabled;
+    p.reason = literal_text(reason);
+    const auto r = toolui::drop_down(ui, "kind", p);
+    if (r.changed) kind = r.value;
+}
+
+// What a new element of a list is, when the field does not say: like the last one.
+Json new_element(const Json& list) {
     const Json& last = list.back();
     if (last.is_number()) return last.is_number_float() ? Json(0.0) : Json(0);
     if (last.is_string()) return "";
@@ -176,7 +219,7 @@ struct Collection {
     std::vector<std::string> keys;  // of a map, sorted as the JSON object is
     Rows rows;
     toolui::Selection selection;
-    std::string newKey;
+    std::string newKey, newKind;  // of what "Add" makes next; newKind "": as the values there are
 };
 
 Collection& collection_of(InspectorField& f, const std::string& id, bool map) {
@@ -369,7 +412,10 @@ InspectorChange draw_array_field(InspectorField& f) {
         return draw_json_field(f);
     }
     const std::size_t n = c.rows.length;
-    const bool whole = f.field.kind == FieldKind::ArrayI32 || f.field.kind == FieldKind::ArrayU8;
+    const bool typed = is_array_kind(f.field.kind);
+    const bool whole = f.field.kind == FieldKind::ArrayI32 || f.field.kind == FieldKind::ArrayU8 ||
+                       f.field.element == "integer";
+    const bool asksKind = !typed && f.field.element.empty() && n == 0;
     f.host.named("insp:" + f.path, f.ui.child_id("count"), f.enabled);
     f.ui.text("count", literal_text(std::format("{} element{}", n, n == 1 ? "" : "s")), kNote);
     std::optional<std::pair<std::size_t, Edit>> changed;
@@ -398,12 +444,18 @@ InspectorChange draw_array_field(InspectorField& f) {
                 if (to > *from) --to;
                 if (to != *from) moved.emplace(*from, to);
             }
+    f.ui.row("adding", row_of(toolui::Space::X4));
+    if (asksKind) {
+        f.host.named("insp:" + f.path + ":kind", f.ui.child_id("kind"), f.enabled);
+        kind_box(f.ui, c.newKind, c.full, f.enabled, f.reason);
+    }
     toolui::ButtonProps add;
     add.name = "editor.inspector.addElement"_k;
     add.enabled = f.enabled;
     add.reason = literal_text(f.reason);
-    f.host.named("insp:" + f.path + ":add", id, f.enabled);
+    f.host.named("insp:" + f.path + ":add", f.ui.child_id("add"), f.enabled);
     const bool added = toolui::button(f.ui, "add", add).clicked;
+    f.ui.close();
     f.ui.close();
 
     if (changed) {
@@ -424,7 +476,10 @@ InspectorChange draw_array_field(InspectorField& f) {
         next.insert(next.begin() + std::ptrdiff_t(moved->second), std::move(taken));
     } else if (added) {
         next = c.full;
-        next.push_back(new_element(c.full, f.field.kind));
+        next.push_back(typed                  ? Json(0)
+                       : !f.field.element.empty() ? value_of_kind(f.field.element)
+                       : asksKind                 ? value_of_kind(c.newKind.empty() ? kind_like(c.full) : c.newKind)
+                                                  : new_element(c.full));
     }
     if (!next.is_null()) {
         out.value = std::move(next);
@@ -443,7 +498,6 @@ InspectorChange draw_map_field(InspectorField& f, const std::function<const Insp
         f.ui.close();
         return draw_json_field(f);
     }
-    f.host.named("insp:" + f.path, id, f.enabled);
     std::optional<std::pair<std::string, Edit>> changed;
     std::optional<std::string> removed;
     draw_rows(f, c, {}, [&](std::size_t i) {
@@ -466,7 +520,7 @@ InspectorChange draw_map_field(InspectorField& f, const std::function<const Insp
             e = {std::move(inner.value), inner.done};
         } else {
             f.host.named("insp:" + f.path + "." + k, f.ui.child_id("v"), f.enabled);
-            e = draw_element(f.ui, "v", k, v, v.is_number_integer(), f.enabled, f.reason);
+            e = draw_element(f.ui, "v", k, v, f.field.element == "integer", f.enabled, f.reason);
         }
         if (e.value || e.done) changed.emplace(k, std::move(e));
         if (row_button(f.ui, "remove", "editor.inspector.removeKey"_k, toolui::Icon::Close, f.enabled)) removed = k;
@@ -479,16 +533,22 @@ InspectorChange draw_map_field(InspectorField& f, const std::function<const Insp
     key.enabled = f.enabled;
     key.reason = literal_text(f.reason);
     key.layout = grow();
+    f.host.named("insp:" + f.path, f.ui.child_id("new"), f.enabled);
     const auto typed = toolui::text_field(f.ui, "new", key);
     if (typed.changed || typed.committed) c.newKey = typed.value;
     if (typed.cancelled) c.newKey.clear();
     const bool taken = c.full.contains(c.newKey);
+    if (f.field.element.empty()) {
+        f.host.named("insp:" + f.path + ":kind", f.ui.child_id("kind"), f.enabled);
+        kind_box(f.ui, c.newKind, c.full, f.enabled, f.reason);
+    }
     toolui::ButtonProps add;
     add.name = "editor.inspector.addElement"_k;
     add.enabled = f.enabled && !c.newKey.empty() && !taken;
     add.reason = !f.enabled ? literal_text(f.reason)
                  : taken    ? toolui::Text("editor.inspector.keyTaken"_k)
                             : toolui::Text("editor.inspector.keyEmpty"_k);
+    f.host.named("insp:" + f.path + ":add", f.ui.child_id("add"), add.enabled);
     const bool added = (toolui::button(f.ui, "add", add).clicked || typed.submitted) && add.enabled;
     f.ui.close();
     f.ui.close();
@@ -503,7 +563,10 @@ InspectorChange draw_map_field(InspectorField& f, const std::function<const Insp
     if (removed || added) {
         Json next = c.full;
         if (removed) next.erase(*removed);
-        if (added) next[c.newKey] = 0;
+        if (added)
+            next[c.newKey] = value_of_kind(!f.field.element.empty() ? std::string_view(f.field.element)
+                                           : c.newKind.empty()      ? std::string_view(kind_like(c.full))
+                                                                    : std::string_view(c.newKind));
         if (added) c.newKey.clear();
         out.value = std::move(next);
         out.done = true;

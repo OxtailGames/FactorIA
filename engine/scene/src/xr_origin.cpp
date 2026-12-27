@@ -283,7 +283,8 @@ void register_xr_origin_components(TypeRegistry& r) {
         .field("bones", &XRHand::bones,
                "For a model whose bone names the engine does not know: an object from joint name (palm, wrist, "
                "thumbMetacarpal, thumbProximal, thumbDistal, thumbTip, and Metacarpal, Proximal, Intermediate, Distal, "
-               "Tip of index, middle, ring, little) to the name of the model's bone. Only the ones that differ.");
+               "Tip of index, middle, ring, little) to the name of the model's bone. Only the ones that differ.")
+        .elements("string");
 }
 
 }  // namespace fa
