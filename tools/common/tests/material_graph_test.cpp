@@ -2062,7 +2062,7 @@ Vec3 albedo_of(EvalProject& p, const char* node, const char* output, const Graph
 }  // namespace
 
 TEST_CASE("graph eval: every node of the library evaluates on the CPU or is refused by name, with what to do") {
-    // what a painted texture cannot have: the camera, the clock, a sprite or a post pass
+    // what a painted texture cannot have: the camera, the clock, a sprite, a post pass or a light's picture
     const std::set<std::string> refused = {"time", "position.view", "view.dir", "fresnel", "parallax", "flow"};
     EvalProject p;
     std::size_t painted = 0;
@@ -2076,8 +2076,8 @@ TEST_CASE("graph eval: every node of the library evaluates on the CPU or is refu
             graph_of(Json::array({node, {{"id", "s"}, {"type", "math.split"}}, {{"id", "out"}, {"type", "output"}}}),
                      {{"n." + type.outputs.front().name, "s.value"}, {"s.x", "out.roughness"}});
         auto g = p.load(graph);
-        const bool must_fail =
-            refused.contains(type.type) || type.type.starts_with("sprite.") || type.type.starts_with("post.");
+        const bool must_fail = refused.contains(type.type) || type.type.starts_with("sprite.") ||
+                               type.type.starts_with("post.") || type.type.starts_with("light.");
         INFO(error_of(g));
         CHECK(g.ok() != must_fail);
         if (must_fail) {

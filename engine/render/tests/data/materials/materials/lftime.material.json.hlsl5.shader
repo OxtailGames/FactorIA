@@ -3,7 +3,6 @@
   "engine": "0.81.0",
   "template": "85060a6c96c3a326e6e51e6582d97816184e460b1b173c18940e76f5c56372ee",
   "slang": "hlsl5",
-  "animated": true,
   "params": [],
   "textures": [],
   "kind": "light",
@@ -41,5 +40,6 @@
         ]
       }
     }
-  }
+  },
+  "animated": true
 }

@@ -2229,7 +2229,9 @@ TEST_CASE("materials: the template hash is per kind and the mesh one is unchange
     CHECK(material_template_hash(MaterialKind::Sky) != material_template_hash(MaterialKind::Post));
     CHECK(material_template_hash(MaterialKind::Compute).size() == 64);  // compute_common.glsl (M72.4)
     CHECK(material_template_hash(MaterialKind::Compute) != mesh_template_hash());
-    CHECK(material_kind_names().size() == 5);
+    CHECK(material_kind_names().size() == 6);  // mesh, sprite, sky, post, compute and light (M127.3)
+    CHECK(material_kind_from_name("light") == MaterialKind::Light);
+    CHECK(material_template_hash(MaterialKind::Light) != mesh_template_hash());
     CHECK(std::string(material_kind_name(MaterialKind::Post)) == "post");
     CHECK(material_kind_from_name("sky") == MaterialKind::Sky);
     CHECK_FALSE(material_kind_from_name("mesh2").has_value());
