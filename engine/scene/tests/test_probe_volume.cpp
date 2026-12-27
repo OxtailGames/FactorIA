@@ -845,3 +845,103 @@ TEST_CASE("probe volume: the light fades over one cell past the faces of the vol
               sample_probe_volume(unboxed, p, ProbeHourBlend{}, nullptr).coverage);
     }
 }
+
+TEST_CASE("probe volume: no step between a brick and just outside it, joints, edges and corners included") {
+    BakeScene sc;
+    sc.meshes.push_back(box_mesh({-3, -0.5f, -3}, {3, 0, 3}));
+    sc.sky.zenith = sc.sky.horizon = sc.sky.ground = {0.5f, 0.5f, 0.5f};
+    ProbeVolumeData v = baked(sc, layout_of(sc, 1, 4), quick());
+    // The light put into the probes changes along every face: linear in the lattice position, so every brick of every
+    // level reads the same value at the same point, and every probe sees everything around it.
+    for (std::size_t i = 0; i < v.probe_count(); ++i) {
+        const ProbeCell& c = v.cells[i];
+        const float x = float(c[0]) * v.minSpacing, y = float(c[1]) * v.minSpacing, z = float(c[2]) * v.minSpacing;
+        for (std::size_t h = 0; h < v.sets(); ++h) {
+            v.sh[i * v.sets() + h] = ShL2{};
+            v.sh[i * v.sets() + h].c[0] = {x + 2 * y + 3 * z, 1, 0};
+        }
+        v.valid[i] = 1;
+        v.offsets[i] = {};
+    }
+    std::fill(v.depth.begin(), v.depth.end(), 1.0f);
+    v.skySeparate = false;
+
+    auto walk = [](const ProbeVolumeData& data) {
+        const float eps = 2e-5f;  // the step either side of the face, small beside what the joints are probed at
+        float light = 0, coverage = 0;  // the largest steps found
+        std::size_t compared = 0;
+        unsigned levels = 0;
+        for (const ProbeBrick& b : data.bricks) {
+            const float cell = data.spacing(b.level);
+            float lo[3];
+            for (int a = 0; a < 3; ++a)
+                lo[a] = (float(b.at[std::size_t(a)]) + kProbeLatticeShift) * data.minSpacing;
+            for (int way = 0; way < 27; ++way) {
+                const int d[3] = {way % 3 - 1, way / 3 % 3 - 1, way / 9 - 1};  // a face, an edge or a corner
+                if (d[0] == 0 && d[1] == 0 && d[2] == 0) continue;
+                for (float s : {0.001f, 0.17f, 0.5f, 0.83f, 0.999f}) {
+                    for (float t : {0.001f, 0.33f, 0.999f}) {
+                        float in[3], out[3];
+                        int free = 0;
+                        for (int a = 0; a < 3; ++a) {
+                            const float along = d[a] > 0 ? 1.0f : d[a] < 0 ? 0.0f : (free++ == 0 ? s : t);
+                            const float q = lo[a] + along * cell * float(kProbeBrickCells);
+                            in[a] = q - float(d[a]) * eps;
+                            out[a] = q + float(d[a]) * eps;
+                        }
+                        const Vec3 inside{in[0], in[1], in[2]}, outside{out[0], out[1], out[2]};
+                        if (data.brick_at(outside) >= 0 || data.brick_at(inside) < 0) continue;
+                        // Across a joint: one axis alone leads into another brick, which inside may read otherwise (a
+                        // level beside another, probes left out). That step is the other brick's to make.
+                        bool joint = false;
+                        for (int a = 0; a < 3; ++a) {
+                            float one[3] = {in[0], in[1], in[2]};
+                            one[a] = out[a];
+                            const std::int32_t there = data.brick_at({one[0], one[1], one[2]});
+                            joint = joint || (there >= 0 && there != data.brick_at(inside));
+                        }
+                        if (joint) continue;
+                        const ProbeVolumeSample a = sample_probe_volume(data, inside, ProbeHourBlend{}, nullptr);
+                        const ProbeVolumeSample z = sample_probe_volume(data, outside, ProbeHourBlend{}, nullptr);
+                        coverage = std::max(coverage, std::fabs(a.coverage - z.coverage));
+                        if (a.coverage > 0.05f && z.coverage > 0.05f)
+                            light = std::max(light, std::fabs(a.sh.c[0].x - z.sh.c[0].x));
+                        levels |= 1u << b.level;
+                        ++compared;
+                    }
+                }
+            }
+        }
+        CHECK(compared > 500);
+        CHECK((levels & (levels - 1)) != 0);  // faces of more than one level
+        CHECK(light < 0.01f);
+        CHECK(coverage < 0.01f);
+    };
+
+    SUBCASE("every outer face") { walk(v); }
+    SUBCASE("a brick missing") {
+        v.bricks.erase(v.bricks.begin() + std::ptrdiff_t(v.bricks.size() / 2));
+        walk(v);
+    }
+    SUBCASE("a brick whose probes see nothing") {
+        for (std::uint32_t probe : v.bricks.front().probes) v.valid[probe] = 0;
+        walk(v);
+    }
+    SUBCASE("a brick coming into or leaving reach makes no step") {
+        float largest = 0;
+        for (float away : {0.05f, 0.3f, 0.7f, 1.4f, 2.9f}) {
+            ShL2 last{};
+            float covered = -1;
+            for (float x = -12; x < 12; x += 0.005f) {
+                const Vec3 p{x, 0.9f + 0.1f * x, v.boundsHi.z + away};
+                const ProbeVolumeSample s = sample_probe_volume(v, p, ProbeHourBlend{}, nullptr);
+                if (covered >= 0) CHECK(std::fabs(s.coverage - covered) < 0.03f);
+                if (s.coverage > 0.05f && covered > 0.05f)
+                    largest = std::max(largest, std::fabs(s.sh.c[0].x - last.c[0].x));
+                last = s.sh;
+                covered = s.coverage;
+            }
+        }
+        CHECK(largest < 0.2f);
+    }
+}

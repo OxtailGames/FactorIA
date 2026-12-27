@@ -228,7 +228,8 @@ ProbeVolumeRead probe_volume_read_baked(const ProbeVolumeData& volume);
 // What a volume says at a point: the light of the probes of the finest brick there, weighted by where the point is between
 // them and by whether each probe sees it (the depth moments), with the sky added through `sky` when the volume keeps it
 // apart. `coverage` is 0 when no probe of the brick sees the point. Where no brick holds the point, the bricks within one cell
-// of it are read at their nearest point and the coverage falls to 0 over that cell, so the light has no step at a face.
+// of it are read at their nearest point, each with a weight that grows without limit toward the brick (so next to one only
+// that one counts), and the coverage falls to 0 over that cell: the light has no step at a face.
 struct ProbeVolumeSample {
     ShL2 sh;
     float coverage = 0.0f;

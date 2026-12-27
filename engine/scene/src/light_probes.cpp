@@ -460,20 +460,19 @@ float volume_contribution(const ProbeSet& s, Vec3 p, const std::vector<ProbeVolu
         ProbeVolumeSample sample;
         std::size_t volume = 0;
     };
-    std::array<Found, kMaxProbeVolumes> found;
-    std::array<std::pair<float, std::size_t>, kMaxProbeVolumes> order{};  // spacing there, index into found
-    std::size_t count = 0;
-    for (std::size_t i = 0; i < s.volumes.size() && i < reads.size() && count < found.size(); ++i) {
+    static thread_local std::vector<Found> found;  // kept per thread: a reading fills only the volumes that cover the point
+    found.clear();
+    for (std::size_t i = 0; i < s.volumes.size() && i < reads.size() && found.size() < kMaxProbeVolumes; ++i) {
         if (!reads[i].enabled) continue;
         const ProbeVolumeSample sample = sample_probe_volume(s.volumes[i], p, reads[i].hours, &reads[i].sky);
-        if (!(sample.coverage > 0.0f)) continue;
-        order[count] = {sample.spacing, count};
-        found[count++] = {sample, i};
+        if (sample.coverage > 0.0f) found.push_back({sample, i});
     }
-    std::sort(order.begin(), order.begin() + std::ptrdiff_t(count));
+    std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) {
+        return a.sample.spacing != b.sample.spacing ? a.sample.spacing < b.sample.spacing : a.volume < b.volume;
+    });
     float left = 1.0f;
-    for (std::size_t n = 0; n < count && left > 1e-3f; ++n) {
-        const Found& f = found[order[n].second];
+    for (std::size_t n = 0; n < found.size() && left > 1e-3f; ++n) {
+        const Found& f = found[n];
         const float w = left * f.sample.coverage;
         if (!(w > 0.0f)) continue;
         for (int k = 0; k < 9; ++k) sum.c[k] += f.sample.sh.c[k] * (reads[f.volume].intensity * w);

@@ -181,11 +181,14 @@ ProbeVolumeSample sample_probe_volume(const ProbeVolumeData& v, Vec3 p, const Pr
     ProbeVolumeSample out;
     ShL2 sum;
     std::array<float, 9> seen{};
-    float weights = 0, strongest = 0;
-    auto add = [&](const ProbeBrick& b, Vec3 at, float share) {
+    // Over the bricks read: `pulls` is the sum of their pull, `weights` of pull * what they see, `reach` the largest reach.
+    float weights = 0, pulls = 0, reach = 0, strongest = 0;
+    auto add = [&](const ProbeBrick& b, Vec3 at, float within, float pull) {
+        reach = std::max(reach, within);
+        pulls += pull;  // a brick no probe of which sees the point still counts against the coverage
         const BrickSum s = brick_sum(v, b, at, p, hours);
         if (!(s.total > 1e-5f)) return;
-        const float here = share * ramp(0.02f, s.total);
+        const float here = pull * ramp(0.02f, s.total);
         if (!(here > 0.0f)) return;
         const float k = here / s.total;
         for (int n = 0; n < 9; ++n) sum.c[n] += s.sh.c[n] * k;
@@ -199,13 +202,18 @@ ProbeVolumeSample sample_probe_volume(const ProbeVolumeData& v, Vec3 p, const Pr
     };
     if (const std::int32_t found = v.brick_at(p); found >= 0) {
         const ProbeBrick& b = v.bricks[std::size_t(found)];
-        add(b, p, 1.0f);
+        add(b, p, 1.0f, 1.0f);
         out.spacing = v.spacing(b.level);  // also where no probe of it sees the point
     } else {
-        std::array<ProbeNearBrick, kMaxNearBricks> nearby;
+        // Per thread, not per call: bricks_near writes the entries it returns.
+        static thread_local std::array<ProbeNearBrick, kMaxNearBricks> nearby;
         const std::size_t count = v.bricks_near(p, nearby);
-        for (std::size_t i = 0; i < count; ++i)
-            add(v.bricks[std::size_t(nearby[i].brick)], nearby[i].nearest, nearby[i].weight);
+        for (std::size_t i = 0; i < count; ++i) {
+            // The pull grows without limit toward a brick, so the one the point is leaving is the one that is read.
+            const float within = nearby[i].weight, away = 1.0f - within;  // away: cells of that brick
+            add(v.bricks[std::size_t(nearby[i].brick)], nearby[i].nearest, within,
+                within / std::max(away * away, 1e-10f));
+        }
     }
     if (!(weights > 0.0f)) return out;
     for (int n = 0; n < 9; ++n) out.sh.c[n] = sum.c[n] * (1.0f / weights);
@@ -214,7 +222,7 @@ ProbeVolumeSample sample_probe_volume(const ProbeVolumeData& v, Vec3 p, const Pr
         const ShL2 open = sky->apply(seen);
         for (int n = 0; n < 9; ++n) out.sh.c[n] += open.c[n];
     }
-    out.coverage = strongest;
+    out.coverage = reach * (weights / pulls);
     return out;
 }
 
