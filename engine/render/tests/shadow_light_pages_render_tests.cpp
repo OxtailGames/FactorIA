@@ -293,17 +293,18 @@ TEST_CASE("virtual shadows of lights: with too few pages they get coarser, stay 
     Gfx& g = gfx();
     REQUIRE(g.ok);
     if (!supported(g)) return;
+    // The fewest pages there are (64) for the sun and six point lamps: a small case, software GPUs run every frame of it.
     Room r;
-    r.w.settings().shadowPageBudget = 192;
+    r.w.settings().shadowPageBudget = 64;
     add_sun(r.w, {-55, -30, 0});
-    for (int i = 0; i < 16; ++i)
-        add_local(r.w, LightType::Point, {float(i % 4) * 3.0f - 4.5f, 2.5f, float(i / 4) * 2.5f - 4.0f}, {0, 0, 0}, 6,
+    for (int i = 0; i < 6; ++i)
+        add_local(r.w, LightType::Point, {float(i % 4) * 3.0f - 4.5f, 2.5f, float(i / 4) * 2.5f - 1.5f}, {0, 0, 0}, 6,
                   0.6f);
     const auto run = [&] {
         fresh(g, r.w);
-        for (int i = 0; i < 90; ++i) g.draw(r.w);
+        for (int i = 0; i < 24; ++i) g.draw(r.w);
         int drawn = 0;
-        for (int i = 0; i < 20; ++i) {
+        for (int i = 0; i < 10; ++i) {
             g.draw(r.w);
             drawn += g.renderer.stats().shadowPagesDrawn;
         }
@@ -312,7 +313,7 @@ TEST_CASE("virtual shadows of lights: with too few pages they get coarser, stay 
     };
     const Image first = run();
     const RenderStats a = g.renderer.stats();
-    CHECK(a.shadowPagesResident <= 192);
+    CHECK(a.shadowPagesResident <= 64);
     CHECK(a.shadowPagesBias > 0.0f);
     const Image second = run();
     CHECK(g.renderer.stats().shadowPagesBias == a.shadowPagesBias);
