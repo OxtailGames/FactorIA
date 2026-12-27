@@ -100,18 +100,20 @@ they are drawn in before they are copied into it (27 MB), and about 190 KB of pa
 when it changes. A renderer that has drawn no pages for 120 frames frees them. The atlas of the same scene with tiles is
 usually smaller: 4 MB with 8 lamps, 64 MB with 100.
 
-Pages are not the cheaper choice for every scene. Measured on an Apple M5 at 1920 x 1080 with 2,000 boxes, spot lights of one
-map each (70 degrees) and ten capsules walking or still (frame times of a loaded machine: read the differences, not the last
-digit):
+Pages are not the cheaper choice for every scene. Measured on an Apple M5 at 1920 x 1080 with 2,000 boxes and ten capsules
+standing or walking, spot lights of one map each (70 degrees) or point lights of six. Every pair is tiles / pages. The machine
+was busy: read the differences, not the last digit. The CPU times leave out the wait for the page marks that a headless
+renderer adds and a window does not.
 
-| Lamps with shadows | Draw calls, still (tiles / pages) | Shadow time on the GPU (tiles / pages) | CPU, still (tiles / pages) |
+| Lamps that ask for a shadow | Draw calls, still; walking | Shadow time on the GPU, still; walking (ms) | CPU frame, still; walking (ms) |
 |---|---|---|---|
-| 8 | 24 / 7 | about 2 / 2.7 ms | 2.7..2.9 / 3.9..4.0 ms |
-| 32 | 76 / 7 | 6..10 / 13 ms | 3.6..4.5 / 4.9..5.2 ms |
-| 100 (tiles shadow only 64) | 172 / 7 | 13 / 25 ms | 4.8..5.0 / 5.4..5.8 ms |
+| 8 spots | 24 / 7; 23 / 33 | 0 to 2 in both | 0.9 / 1.0; 0.8 / 1.0 |
+| 32 spots | 76 / 7; 79 / 132 | 3 / 8; 3 / 8 | 1.4 / 1.6; 0.9 / 1.3 |
+| 100 spots (tiles shadow 64 of them) | 172 / 7; 170 / 212 | 15 / 26; 14 / 22 | 1.3 / 1.0; 3.1 / 2.1 |
+| 32 points (tiles shadow 10 of them) | 112 / 7; 112 / 215 | 4 / 11; 2 / 8 | 1.9 / 1.4; 1.9 / 1.7 |
 
-A still picture draws no shadow with pages, but a lit pixel pays more to read them (their texels are about the size of a
-pixel, far finer than a small tile's), and the CPU compares every caster with the last frame. With the capsules walking, pages
-drew 26 to 144 pages a frame (33 to 212 draw calls, against 23 to 170 with tiles) and took 2 to 4 ms more CPU than tiles at
-these counts. Use pages for sharpness and for more lamps than the atlas holds; use tiles where few lamps are enough and the
-frame time matters most.
+The GPU time is the frame less the same frame with no lamp shadow (the middle of six runs), the CPU time the whole frame of the
+lowest run. A still picture draws no shadow with pages, but a lit pixel pays more to read them (their texels are about the size
+of a pixel, far finer than a small tile's), and more lamps have a shadow to read. With the capsules walking, pages drew 26 to
+144 pages a frame. Use pages for sharpness and for more lamps than the atlas holds; use tiles where few lamps are enough and
+the frame time matters most.
