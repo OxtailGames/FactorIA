@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,9 @@ std::uint64_t baked_probe_blocks(const World& world);
 // Advice about the Light, ProbeVolume, RealtimeGI and TimeOfDay components of `world`, in a fixed order. `maxBlocks`: the
 // probe blocks the GPU holds (the graphics preset's probeVolumeBlocks, or kProbeVolumeMostBlocks). A scene with nothing
 // wrong, or with none of these components, gives an empty list. Fields a volume cannot be used with give one item.
-std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks = kProbeVolumeMostBlocks);
+// `placedProbes`: the probes the volumes hold, for a caller that already placed them (the renderer); without it a volume
+// captured while the game runs is placed here, which walks the scene's geometry.
+std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks = kProbeVolumeMostBlocks,
+                                      std::optional<std::uint64_t> placedProbes = std::nullopt);
 
 }  // namespace fa

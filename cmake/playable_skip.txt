@@ -128,6 +128,7 @@ case: floating origin: the world points components hold move with a rebase
 case: floating origin: an additive load places what it loads at its absolute position
 # light_advice_tests.cpp: all its cases put a ProbeVolume in a World
 case: light advice: nothing about a right scene, never baked and older than the scene
+case: light advice: the small pool advice counts the volumes captured while the game runs
 case: light advice: a baked light with nothing to hold it, and two kinds of probes over one box
 case: light advice: hours without a TimeOfDay, and a TimeOfDay the volume cannot follow
 # test_probe_volume.cpp: the cases that put a ProbeVolume in a World (Feature::Lighting3D; the other cases bake plain triangles)
@@ -135,6 +136,7 @@ case: probe volume: probe_light_at prefers a volume, leaves the rest to the grou
 case: probe volume: the box of fitScene off is `size` around position plus `offset`, whatever the rotation and scale
 case: probe volume: the sky tables are kept: a still frame computes none, a changed sky computes its one
 case: probe volume: stale sees what a mesh file holds and whether a mesh casts shadows
+case: probe volume: the geometry gathered for a volume captured at run time keeps the drawn front faces
 # test_gltf_check.cpp: 1 of 16 cases
 case: gltf limits: an Animator resolves its skeleton again when the limits change, in both directions
 # test_heightfield3d_scene.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type

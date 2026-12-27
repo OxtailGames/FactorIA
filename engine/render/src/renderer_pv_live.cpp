@@ -3,7 +3,10 @@
 #include "renderer_pv_live.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <functional>
+#include <initializer_list>
 
 #include "fa/core/log.h"
 #include "fa/scene/components.h"
@@ -40,6 +43,21 @@ struct Hash {
 
 Vec3 baked(Vec3 p, const DVec3& origin) {
     return Vec3{float(double(p.x) + origin.x), float(double(p.y) + origin.y), float(double(p.z) + origin.z)};
+}
+
+// The fields of a MeshRenderer that change what a capture draws. Raw bits: a change too small for the cause's hash costs
+// one walk. Cheap, and it allocates nothing: it runs for thousands of meshes a frame.
+std::uint64_t mesh_fields(const MeshRenderer& r) {
+    const std::hash<std::string> text;
+    std::uint64_t h = text(r.mesh);
+    auto mix = [&](std::uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
+    mix(text(r.material));
+    mix(text(r.texture));
+    for (const float v : {r.color.r, r.color.g, r.color.b, r.color.a, r.tint.r, r.tint.g, r.tint.b, r.emissive.r,
+                          r.emissive.g, r.emissive.b, r.emissiveStrength})
+        mix(std::bit_cast<std::uint32_t>(v));
+    mix(r.castShadows ? 1u : 0u);
+    return h;
 }
 
 PvCause box_cause(const Hash& h, Vec3 at, float reach, bool global) {
@@ -101,7 +119,9 @@ const PvSet& PvLive::volumes(World& world, const LightmapSetAsset* file, bool ca
         lights_.clear();
         sky_.clear();
         meshes_.clear();
+        look_.clear();
         meshStamp_ = 0;
+        fields_.clear();
     } else {
         scene.u(reinterpret_cast<std::uintptr_t>(&world));
         scene.u(world.scene_generation());
@@ -278,7 +298,18 @@ void PvLive::take() {
     pending_.reset();
 }
 
-void PvLive::changes(World& world, PvChanges& out) {
+bool PvLive::fields_moved(const World& world, bool exact) {
+    const std::size_t count = fields_.size();
+    for (std::size_t n = exact ? count : std::min(count, kMeshSlice); n > 0; --n) {
+        if (cursor_ >= count) cursor_ = 0;
+        const auto& [entity, hash] = fields_[cursor_++];
+        const MeshRenderer* r = world.get<MeshRenderer>(entity);
+        if (!r || mesh_fields(*r) != hash) return true;
+    }
+    return false;
+}
+
+void PvLive::changes(World& world, PvChanges& out, bool exact) {
     const DVec3& origin = world.origin();
     lightNow_.clear();
     world.each<Light>([&](Entity e, Light& l) {
@@ -318,23 +349,42 @@ void PvLive::changes(World& world, PvChanges& out) {
     skyNow_.emplace_back(0, PvCause{sky.h, {}, {}, true});
     sky_.update(skyNow_, out);
 
-    // The meshes are walked only when something of the world was written since the last time.
+    // The intensity is not here: it scales the light as it is read, captured or not.
+    Hash look;
+    for (std::size_t i = 0; i < settings_.size() && i < set_.live.size(); ++i) {
+        if (!set_.live[i]) continue;
+        look.f(double(settings_[i].bounce));
+        look.u(std::uint64_t(settings_[i].resolution));
+    }
+    lookNow_.clear();
+    lookNow_.emplace_back(0, PvCause{look.h, {}, {}, true});
+    look_.update(lookNow_, out);
+
+    // The meshes are walked only when something of the world was written since the last time, or a field of one moved.
     Hash stamp;
     stamp.u(world.revision());
     stamp.u(world.hierarchy_version());
     stamp.u(world.entity_count());
-    if (stamp.h == meshStamp_) return;
+    if (stamp.h == meshStamp_ && !fields_moved(world, exact)) return;
     meshStamp_ = stamp.h;
     meshNow_.clear();
+    fields_.clear();
     world.each<MeshRenderer>([&](Entity e, MeshRenderer& r) {
         if (!world.active_in_hierarchy(e)) return;
+        // Filled, so that the next mutable access to a Transform above it moves hierarchy_version(): a drawn pose is
+        // worked out without the cache.
+        (void)world.world_matrix(e);
+        fields_.emplace_back(e, mesh_fields(r));
         const Mat4 m = world.drawn_matrix(e, true);
         Hash h;
         h.at(m, origin);
         h.u(world.entity_revision(e));
         h.s(r.mesh);
         h.s(r.material);
+        h.s(r.texture);
         h.c(r.color);
+        h.f(double(r.color.a));
+        h.c(r.tint);
         h.c(r.emissive);
         h.f(double(r.emissiveStrength));
         h.u(r.castShadows ? 1 : 0);
@@ -359,7 +409,10 @@ void PvLive::clear() {
     lights_.clear();
     sky_.clear();
     meshes_.clear();
+    look_.clear();
     meshStamp_ = 0;
+    fields_.clear();
+    cursor_ = 0;
 }
 
 }  // namespace fa::render

@@ -11,6 +11,7 @@
 
 #include "fa/core/jobs.h"
 #include "fa/core/json.h"
+#include "fa/core/types.h"
 #include "fa/scene/probe_volume_world.h"
 #include "probe_volume_live.h"
 #include "render_internal.h"
@@ -50,8 +51,11 @@ public:
     bool placing() const { return pending_ != nullptr; }
     // Waits for the placement under way: the next volumes() takes it.
     void finish();
-    // What changed since the last call in the lights, the sky and the meshes, in the baked world's coordinates.
-    void changes(World& world, PvChanges& out);
+    // What changed since the last call in the lights, the sky, the meshes (in the baked world's coordinates) and what the
+    // captures are made with: a live volume's bounce and resolution, which reach everywhere. The meshes are walked when the world says something was written. A write of a MeshRenderer field through a mutable
+    // reference says nothing: each other call compares the fields of the next kMeshSlice meshes (`exact`: of all).
+    void changes(World& world, PvChanges& out, bool exact);
+    static constexpr std::size_t kMeshSlice = 4096;
     void clear();
 
 private:
@@ -70,6 +74,7 @@ private:
 
     void restart(World& world, const LightmapSetAsset* file);
     void take();
+    bool fields_moved(const World& world, bool exact);
 
     PvSet set_;
     std::vector<PvLiveVolume> settings_;  // one per volume of set_, default for a baked one
@@ -83,9 +88,11 @@ private:
     std::uint64_t key_ = 0;    // of what set_ holds
     std::uint64_t serial_ = 0;
 
-    PvCauses lights_, sky_, meshes_;
-    PvCauses::List lightNow_, skyNow_, meshNow_;  // kept, so a frame allocates nothing
-    std::uint64_t meshStamp_ = 0;                 // of the world's state the meshes were last read in
+    PvCauses lights_, sky_, meshes_, look_;
+    PvCauses::List lightNow_, skyNow_, meshNow_, lookNow_;  // kept, so a frame allocates nothing
+    std::uint64_t meshStamp_ = 0;                           // of the world's state the meshes were last read in
+    std::vector<std::pair<Entity, std::uint64_t>> fields_;  // each mesh of that walk and the hash of its fields
+    std::size_t cursor_ = 0;                                // the next of fields_ to compare
 };
 
 }  // namespace fa::render

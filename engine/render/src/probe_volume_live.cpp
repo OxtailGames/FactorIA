@@ -19,6 +19,7 @@ void PvCaptureQueue::reset(int pool) {
     slots_.assign(std::size_t(std::max(pool, 0)), Slot{});
     serial_ = 0;
     pending_ = fresh_ = 0;
+    turn_ = 0;
 }
 
 void PvCaptureQueue::put(int slot, Vec3 at, int settle) {
@@ -86,7 +87,15 @@ void PvCaptureQueue::pick(const std::vector<PvEye>& eyes, const std::vector<int>
         order.emplace_back(tier, s.serial, distance, int(i));
     }
     const std::size_t n = std::min(order.size(), std::size_t(budget));
-    std::partial_sort(order.begin(), order.begin() + std::ptrdiff_t(n), order.end());
+    const int share = budget >= 4 ? budget / 4 : ++turn_ % 4u == 0 ? 1 : 0;
+    std::ptrdiff_t oldest = 0;  // the picks at the front that went to whoever has waited longest
+    if (order.size() > n) {
+        oldest = share;
+        std::partial_sort(order.begin(), order.begin() + oldest, order.end(), [](const auto& a, const auto& b) {
+            return std::tie(std::get<1>(a), std::get<3>(a)) < std::tie(std::get<1>(b), std::get<3>(b));
+        });
+    }
+    std::partial_sort(order.begin() + oldest, order.begin() + std::ptrdiff_t(n), order.end());
     out.reserve(n);
     for (std::size_t i = 0; i < n; ++i) {
         const int slot = std::get<3>(order[i]);

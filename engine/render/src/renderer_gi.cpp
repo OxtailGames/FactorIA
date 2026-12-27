@@ -169,7 +169,8 @@ void Renderer::Impl::gi_plan(World& world, bool atlasRemade) {
         for (auto& [id, gr] : g.grids) gr.rtMode = false;
 
     // The probes captured this frame, grid by grid in entity order, each as six face jobs.
-    int left = kGiMaxFrameProbes;
+    // Probe volumes are captured after the grids, out of the same budget: with probes pending, one is theirs.
+    int left = kGiMaxFrameProbes - (ps.pv.capturing() ? 1 : 0);
     int insuredTaken = 0;
     int index = 0;
     for (auto& [id, gr] : g.grids) {

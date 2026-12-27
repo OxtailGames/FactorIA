@@ -1669,6 +1669,82 @@ TEST_CASE("probe volumes in real time: a mesh that moves out of the way lets the
     CHECK(centre(open) > centre(closed) + 0.1f);
 }
 
+TEST_CASE("probe volumes in real time: a MeshRenderer written by code wakes a settled volume") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    live_scene(w);
+    const Entity lamp = add_mesh(w, "cube", {1.4f, 0.5f, 0}, Color::white(), {0.5f, 0.5f, 0.5f});
+    w.get<MeshRenderer>(lamp)->emissive = Color::white();
+    w.get<MeshRenderer>(lamp)->emissiveStrength = 0.0f;
+    const Image off = until_settled(g, w, 16);
+    for (int i = 0; i < 3; ++i) g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending == 0);
+
+    w.get<MeshRenderer>(lamp)->emissiveStrength = 5.0f;  // no command, no Transform: nothing else says so
+    g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending > 0);
+    const Image on = until_settled(g, w, 16);
+    MESSAGE("underside with the lamp off " << centre(off) << ", on " << centre(on));
+    CHECK(centre(on) > centre(off) + 0.02f);
+}
+
+TEST_CASE("probe volumes in real time: intensity applies at once, bounce and resolution capture again") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    const Entity gi = live_scene(w);
+    const Entity sun = add_light(w, LightMode::Realtime, 0.6f);
+    w.get<Transform>(sun)->rotation = {-90, 0, 0};
+    const Image lit = until_settled(g, w, 16);
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(g.renderer); };
+    const std::uint64_t captures = counters().captures;
+
+    w.get<ProbeVolumeComponent>(gi)->intensity = 0.0f;
+    const Image none = g.render(w);
+    CHECK(centre(none) < 0.02f);
+    w.get<ProbeVolumeComponent>(gi)->intensity = 1.0f;
+    CHECK(centre(g.render(w)) == doctest::Approx(centre(lit)).epsilon(0.02));
+    CHECK(counters().capturePending == 0);
+    CHECK(counters().captures == captures);
+
+    w.get<ProbeVolumeComponent>(gi)->bounce = 0.0f;
+    g.render(w);
+    CHECK(counters().capturePending > 0);
+    until_settled(g, w, 16);
+    w.get<ProbeVolumeComponent>(gi)->resolution = 32;
+    g.render(w);
+    CHECK(counters().capturePending > 0);
+    until_settled(g, w, 16);
+}
+
+TEST_CASE("probe volumes in real time: grids that take the whole frame leave the volumes a probe") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    live_scene(w);
+    auto& grid = w.add<RealtimeGI>(make(w, "grid", {0, 1, 0}));
+    grid.size = {8, 4, 8};
+    grid.spacing = 2.0f;
+    grid.probesPerFrame = 32;  // kGiMaxFrameProbes
+    const render::QualityLimits before = g.renderer.quality();
+    render::QualityLimits all = before;
+    all.realtimeGiProbesPerFrame = 32;
+    g.renderer.set_quality(all);
+    render::PvCounters c;
+    for (int i = 0; i < 40 && c.captures < 4; ++i) {
+        g.render(w);
+        c = RendererTestAccess::probe_volume_counters(g.renderer);
+        if (c.captureBlocks == 0) g.renderer.complete_probe_volumes();
+    }
+    g.renderer.set_quality(before);
+    CHECK(c.captureBlocks > 0);
+    CHECK(c.captures >= 4);
+}
+
 TEST_CASE("probe volumes in real time: the preset caps the captures, and a GPU that cannot capture shows the bake") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
@@ -1706,6 +1782,119 @@ TEST_CASE("probe volumes in real time: the preset caps the captures, and a GPU t
     RendererTestAccess::deny_probe_captures(g.renderer, false);
     CHECK(centre(baked) > 0.3f);
     CHECK(centre(fallback) == doctest::Approx(centre(baked)).epsilon(0.02));
+}
+
+TEST_CASE("probe volumes in real time: a volume or a cell that goes with captures pending leaves nothing behind") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto counters = [&] { return RendererTestAccess::probe_volume_counters(g.renderer); };
+    // Frames until some probes are captured and others still wait.
+    auto half_way = [&](World& w, const WorldCellSet* cells) {
+        for (int i = 0; i < 3000; ++i) {
+            if (cells) g.renderer.set_streamed_cells(w, cells);
+            g.render(w);
+            const render::PvCounters c = counters();
+            if (c.captures > 0 && c.capturePending > 0) return;
+            if (c.captureBlocks == 0) g.renderer.complete_probe_volumes();
+        }
+        FAIL("no capture was made");
+    };
+    // Every block with a capture to make is one the pool holds.
+    auto nothing_left = [&] {
+        const render::PvCounters c = counters();
+        CHECK(c.captureBlocks == c.used);
+        CHECK(c.capturePending <= c.captureBlocks);
+        CHECK(c.captureFresh <= c.capturePending);
+    };
+
+    {
+        g.renderer.clear_asset_cache();
+        World w;
+        live_scene(w);
+        add_mesh(w, "cube", {9, -0.1f, 0}, Color::white(), {4, 0.2f, 3});
+        const Entity other = make(w, "other", {9, 1.25f, 0});
+        auto& v = w.add<ProbeVolumeComponent>(other);
+        v.mode = ProbeVolumeMode::Realtime;
+        v.fitScene = false;
+        v.size = {4, 2.5f, 3};
+        v.minSpacing = v.maxSpacing = 1.0f;
+        v.probesPerFrame = 2;
+        v.hysteresis = 0.5f;
+        half_way(w, nullptr);
+        const int both = counters().captureBlocks;
+        w.remove<ProbeVolumeComponent>(other);
+        g.render(w);
+        nothing_left();
+        until_settled(g, w, 16);
+        nothing_left();
+        CHECK(counters().captureBlocks < both);
+    }
+
+    // A streamed world: the bricks are the file's, and they come and go with their cells.
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    const Entity gi = live_scene(w);
+    w.get<ProbeVolumeComponent>(gi)->probesPerFrame = 4;
+    const auto specs = collect_probe_volumes(w);
+    REQUIRE(specs);
+    const ProbeVolumeSpec& spec = specs.value()[0];
+    BakeScene scene;
+    ProbePlacement placement = spec.placement;
+    add_bake_box(scene, placement, {-3, -0.2f, -2}, {3, 0, 2});
+    const auto layout = place_probe_bricks(placement);
+    REQUIRE(layout);
+    BakeSettings st;
+    st.samples = 8;
+    st.bounces = 0;
+    ProbeSet set;
+    set.volumes.resize(1);
+    REQUIRE(bake_probe_volume(scene, {}, layout.value(), st, spec.bake, {}, set.volumes[0]));
+    set.volumes[0].id = spec.id;
+    set.volumes[0].hash = spec.hash;
+    set.volumes[0].cellSize = 2.0;
+    write_probe_bake(w, "live-cells", set);
+    WorldCellSet all, half, none;
+    for (std::int32_t j = -3; j <= 3; ++j)
+        for (std::int32_t i = -3; i <= 3; ++i) {
+            all.all.push_back({i, j});
+            if (i >= 0) half.in.push_back({i, j});
+        }
+    all.in = half.all = none.all = all.all;
+    all.version = 1;
+    half.version = 2;
+    none.version = 3;
+    auto settle = [&](const WorldCellSet& cells) {
+        for (int i = 0; i < 3000; ++i) {
+            g.renderer.set_streamed_cells(w, &cells);
+            g.render(w);
+            const render::PvCounters c = counters();
+            if (c.pending == 0 && c.queued == 0 && c.settled && c.frameCaptures == 0) return;
+        }
+        FAIL("the captures never settled");
+    };
+
+    half_way(w, &all);
+    const int whole = counters().used;
+    g.renderer.set_streamed_cells(w, &half);
+    g.render(w);
+    nothing_left();
+    CHECK(counters().used < whole);
+    settle(half);
+    nothing_left();
+    all.version = 4;
+    half_way(w, &all);
+    g.renderer.set_streamed_cells(w, &none);
+    g.render(w);
+    CHECK(counters().used == 0);
+    CHECK(counters().captureBlocks == 0);
+    CHECK(counters().capturePending == 0);
+    CHECK(counters().captureFresh == 0);
+    all.version = 5;
+    settle(all);
+    nothing_left();
+    CHECK(counters().used == whole);
+    g.renderer.set_streamed_cells(w, nullptr);
 }
 
 TEST_CASE("light probes: the sets of a ProbeVolume baked by hours follow TimeOfDay, in a streamed world too") {

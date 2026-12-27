@@ -390,6 +390,22 @@ TEST_CASE("render.light_probes: a test by commands reads it until a realtime Pro
     REQUIRE_MESSAGE(e.init(headless_cfg(p), nullptr, &err), err);
     auto& c = e.commands();
     World& w = e.world();
+    // The captures need what a RealtimeGI grid needs: without a renderer, or on a GPU that cannot blend into RGBA16F,
+    // nothing is captured and there is nothing to wait for.
+    const Entity room = w.create("room");
+    w.add<RealtimeGI>(room).size = {2, 0, 2};
+    e.step(1);
+    auto grid = c.call("render.gi_grid", Json::object());
+    if (!grid.ok) {
+        CHECK(grid.error.dump().find("renderer") != std::string::npos);
+        return;
+    }
+    REQUIRE(grid.result["grids"].size() == 1);
+    if (grid.result["grids"][0]["state"] == "unsupported") {
+        MESSAGE("render.light_probes: this GPU cannot capture probes: ", grid.result["grids"][0]["message"].dump());
+        return;
+    }
+    w.destroy(room);
     const Entity floor = w.create("floor");
     w.add<MeshRenderer>(floor).mesh = "plane";
     const Entity volume = w.create("probes");

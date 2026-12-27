@@ -8,12 +8,15 @@
 #include <string>
 #include <vector>
 
+#include "fa/scene/components.h"
 #include "fa/scene/light_probes.h"
 #include "fa/scene/probe_volume.h"
+#include "fa/scene/world.h"
 #include "hdr_encode.h"
 #include "probe_volume_gpu.h"
 #include "probe_volume_live.h"
 #include "render_internal.h"
+#include "renderer_pv_live.h"
 
 using namespace fa;
 using namespace fa::render;
@@ -530,6 +533,123 @@ TEST_CASE(
     CHECK(q.pending() == 3);
     q.put(0, {1, 0, 0}, 2);  // the block holds another probe: counted once
     CHECK(q.pending() == 3);
+}
+
+TEST_CASE("Probe volume capture queue: a change every frame does not starve the probes out of sight") {
+    const std::vector<PvEye> eyes{PvEye{Vec3{0, 0, 0}, Vec3{0, 0, -1}}};
+    // A budget of 8 keeps 2 picks for the oldest; a budget of 2 keeps one of every 4th call.
+    for (const auto& [budget, bound] : {std::pair<int, int>{8, 50}, std::pair<int, int>{2, 400}}) {
+        CAPTURE(budget);
+        PvCaptureQueue q;
+        q.reset(100);
+        for (int i = 0; i < 80; ++i) q.put(i, {0, 0, -5.0f - float(i) * 0.01f}, 40);  // seen and near
+        for (int i = 80; i < 100; ++i) q.put(i, {0, 0, 100.0f + float(i)}, 40);       // behind and far
+        std::vector<PvPick> picks;
+        q.pick(eyes, {}, 100, picks);
+        for (const PvPick& p : picks) q.done(p.slot);
+        for (int round = 0; round < 3; ++round) {
+            std::vector<int> captured(100, 0);
+            for (int call = 0; call < bound; ++call) {
+                q.changed_everywhere();  // a running clock: every probe is pending again
+                q.pick(eyes, {}, budget, picks);
+                REQUIRE(int(picks.size()) == budget);
+                for (const PvPick& p : picks) {
+                    q.done(p.slot);
+                    ++captured[std::size_t(p.slot)];
+                }
+            }
+            for (int i = 0; i < 100; ++i) {
+                CAPTURE(i);
+                CHECK(captured[std::size_t(i)] > 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("Probe volume capture queue: one change reaches a far probe while the seen ones still settle") {
+    const std::vector<PvEye> eyes{PvEye{Vec3{0, 0, 0}, Vec3{0, 0, -1}}};
+    PvCaptureQueue q;
+    q.reset(501);
+    for (int i = 0; i < 500; ++i) q.put(i, {0, 0, -5.0f - float(i) * 0.01f}, 40);  // seen and near
+    q.put(500, {0, 0, 300}, 40);                                                   // behind and far
+    std::vector<PvPick> picks;
+    q.pick(eyes, {}, 501, picks);
+    for (const PvPick& p : picks) q.done(p.slot);
+    for (int c = 1; c < 40; ++c)
+        for (int i = 0; i < 501; ++i) q.done(i);
+    CHECK(q.pending() == 0);
+    q.changed_everywhere();
+    int calls = 0;
+    bool far_probe = false;
+    while (!far_probe && calls < 3000) {
+        ++calls;
+        q.pick(eyes, {}, 8, picks);
+        for (const PvPick& p : picks) {
+            q.done(p.slot);
+            far_probe = far_probe || p.slot == 500;
+        }
+    }
+    CHECK(calls <= 251);  // ceil(501 / 2): the seen ones alone take 2500 calls
+}
+
+TEST_CASE("Probe volume changes: a MeshRenderer written through a mutable reference is seen with nothing else moving") {
+    World w;
+    std::vector<Entity> meshes;
+    for (int i = 0; i < 10000; ++i) {
+        meshes.push_back(w.create());
+        w.add<MeshRenderer>(meshes.back());
+    }
+    PvLive live;
+    auto reports = [&](bool exact) {
+        PvChanges out;
+        live.changes(w, out, exact);
+        return out.any();
+    };
+    // The calls until a change is reported (0: none in eight): 10000 meshes are three slices.
+    auto calls_to_see = [&] {
+        for (int c = 1; c <= 8; ++c)
+            if (reports(false)) return c;
+        return 0;
+    };
+    reports(true);  // the first walk only remembers
+    CHECK(calls_to_see() == 0);
+    const std::vector<void (*)(MeshRenderer&)> writes{
+        [](MeshRenderer& r) { r.emissive = Color{1, 0, 0, 1}; },
+        [](MeshRenderer& r) { r.emissiveStrength = 5.0f; },
+        [](MeshRenderer& r) { r.color = Color{0.2f, 1, 1, 1}; },
+        [](MeshRenderer& r) { r.color.a = 0.5f; },
+        [](MeshRenderer& r) { r.tint = Color{1, 0.2f, 1, 1}; },
+        [](MeshRenderer& r) { r.texture = "other.png"; },
+        [](MeshRenderer& r) { r.material = "other.material.json"; },
+        [](MeshRenderer& r) { r.mesh = "sphere"; },
+        [](MeshRenderer& r) { r.castShadows = false; },
+    };
+    for (std::size_t n = 0; n < writes.size(); ++n) {
+        CAPTURE(n);
+        writes[n](*w.get<MeshRenderer>(meshes[9000 - n * 7]));
+        const int seen = calls_to_see();
+        CHECK(seen >= 1);
+        CHECK(seen <= 3);
+        CHECK(calls_to_see() == 0);  // taken once
+    }
+    w.get<MeshRenderer>(meshes[9999])->emissiveStrength = 7.0f;
+    CHECK(reports(true));  // exact: every mesh, at once
+}
+
+TEST_CASE("Probe volume changes: a Transform written under a drawn pose is seen") {
+    World w;
+    const Entity parent = w.create(), child = w.create();
+    w.set_parent(child, parent);
+    w.add<MeshRenderer>(child);
+    w.set_drawn_pose(parent, {0, 1, 0}, {0, 0, 0});  // drawn_matrix of the child is then worked out, never cached
+    PvLive live;
+    PvChanges out;
+    live.changes(w, out, false);
+    live.changes(w, out, false);
+    CHECK_FALSE(out.any());
+    w.get<Transform>(child)->position = {3, 0, 0};
+    live.changes(w, out, false);
+    CHECK(out.any());
 }
 
 TEST_CASE("Probe volume causes: what is new, gone or different gives its box, a still scene gives none") {

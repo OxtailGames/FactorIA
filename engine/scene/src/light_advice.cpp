@@ -27,12 +27,15 @@ std::optional<ProbeSet> probe_directory(const World& world) {
     return std::move(set.value());
 }
 
+std::uint64_t probes_of(const ProbeVolumeData& v) {
+    std::uint64_t n = v.chunks.empty() ? std::uint64_t(v.probe_count()) : 0u;
+    for (const ProbeChunkInfo& chunk : v.chunks) n += chunk.probes;
+    return n;
+}
+
 std::uint64_t blocks_of(const ProbeSet& set) {
     std::uint64_t n = 0;
-    for (const ProbeVolumeData& v : set.volumes) {
-        if (v.chunks.empty()) n += v.probe_count();
-        for (const ProbeChunkInfo& chunk : v.chunks) n += chunk.probes;
-    }
+    for (const ProbeVolumeData& v : set.volumes) n += probes_of(v);
     return n;
 }
 
@@ -63,6 +66,41 @@ struct Volume {
     const ProbeVolumeComponent* c = nullptr;
 };
 
+// The probes the volumes of the scene put in the pool: those of the file, and for a volume captured while the game runs
+// that the file does not give (no entry, or a stale one in a world that is not streamed) those its placement gives now.
+std::uint64_t volume_probes(World& world, const std::vector<Volume>& volumes, const std::optional<ProbeSet>& file) {
+    std::uint64_t n = file ? blocks_of(*file) : 0;
+    const auto realtime = [&](const std::string& id) {
+        return std::any_of(volumes.begin(), volumes.end(),
+                           [&](const Volume& v) { return v.id == id && v.c->mode == ProbeVolumeMode::Realtime; });
+    };
+    if (std::none_of(volumes.begin(), volumes.end(), [&](const Volume& v) { return realtime(v.id); })) return n;
+    const auto specs = collect_probe_volumes(world);
+    if (!specs) return n;
+    const bool streamed = world.any<StreamedWorld>();
+    std::vector<ProbeVolumeSpec> place;
+    for (const ProbeVolumeSpec& spec : *specs) {
+        if (!realtime(spec.id)) continue;
+        const ProbeVolumeData* held = nullptr;
+        if (file)
+            for (const ProbeVolumeData& d : file->volumes)
+                if (d.id == spec.id) held = &d;
+        if (held && (streamed || held->hash == spec.hash)) continue;
+        if (held) n -= probes_of(*held);
+        place.push_back(spec);
+    }
+    if (place.empty()) return n;
+    BakeScene scene;
+    std::vector<std::vector<Vec3>> triangles;
+    gather_probe_geometry(world, place, scene, triangles);
+    for (std::size_t i = 0; i < place.size() && i < triangles.size(); ++i) {
+        ProbePlacement placement = place[i].placement;
+        placement.triangles = std::move(triangles[i]);
+        if (const auto layout = place_probe_bricks(placement)) n += layout->probes.size();
+    }
+    return n;
+}
+
 }  // namespace
 
 std::uint64_t baked_probe_blocks(const World& world) {
@@ -70,7 +108,8 @@ std::uint64_t baked_probe_blocks(const World& world) {
     return set ? blocks_of(*set) : 0;
 }
 
-std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
+std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks,
+                                      std::optional<std::uint64_t> placedProbes) {
     std::vector<LightAdvice> out;
     std::vector<Volume> volumes;
     if (world.any<ProbeVolumeComponent>())
@@ -184,13 +223,14 @@ std::vector<LightAdvice> light_advice(World& world, std::uint64_t maxBlocks) {
         }
     }
 
-    const std::uint64_t blocks = file ? blocks_of(*file) : 0;
-    if (blocks > maxBlocks)
-        out.push_back({volumes.front().id,
-                       "the baked ProbeVolumes hold " + std::to_string(blocks) + " probes and the GPU holds at most " +
-                           std::to_string(maxBlocks) + " at once: the far parts keep coarser probes",
-                       "bake with a larger /ProbeVolume/minSpacing (scene.set_component, then lightmap.bake), or raise "
-                       "probeVolumeBlocks of the graphics preset"});
+    const std::uint64_t probes = placedProbes ? *placedProbes : volume_probes(world, volumes, file);
+    if (probes > maxBlocks)
+        out.push_back(
+            {volumes.front().id,
+             "the ProbeVolumes of the scene hold " + std::to_string(probes) + " probes and the GPU holds at most " +
+                 std::to_string(maxBlocks) + " at once: the far parts keep coarser probes",
+             "set a larger /ProbeVolume/minSpacing (scene.set_component; then lightmap.bake for a baked volume), "
+             "or raise probeVolumeBlocks of the graphics preset"});
     return out;
 }
 
