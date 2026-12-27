@@ -373,7 +373,8 @@ void PvSystem::drop_chunks() {
     cellsVersion_ = 0;
 }
 
-void PvSystem::set_cells(const WorldCellSet* cells) {
+void PvSystem::set_cells(const WorldCellSet* cells, bool exact) {
+    exact_ = exact;
     hasCells_ = cells != nullptr;
     if (cells && cells->version != cells_.version) cells_ = *cells;
 }
@@ -439,11 +440,14 @@ void PvSystem::stream(const World& world) {
         return;
     }
     want_chunks();
-    // What the jobs have read, in the order of the chunks. Without job threads take() reads here, one chunk a frame.
+    // What the jobs have read, in the order of the chunks. Without job threads take() reads here, one chunk a frame. An
+    // exact run takes the same count whether or not they are done, with or without threads: take() waits or reads here.
+    const bool poll = !exact_ && io_->threaded();
+    const int most = exact_ || io_->threaded() ? kPvChunksPerFrame : 1;
     int reading = 0, taken = 0;
     for (Chunk& c : chunks_) {
         if (c.state != Chunk::State::Reading) continue;
-        if (taken < (io_->threaded() ? kPvChunksPerFrame : 1) && (!io_->threaded() || io_->ready(c.ticket))) {
+        if (taken < most && (!poll || io_->ready(c.ticket))) {
             take_chunk(c);
             ++taken;
         } else {

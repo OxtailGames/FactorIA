@@ -64,11 +64,13 @@ public:
     // returns the number of volumes, 0 when there is none. `eye` is the camera in the world being drawn, `origin` what that world
     // was moved by (World::origin).
     int view_region(const Vec3& eye, double originX, double originY, double originZ, std::vector<float>& out) const;
-    // The cells the chunks of a streamed set follow (copied when they change); null: every chunk is wanted.
-    void set_cells(const WorldCellSet* cells);
+    // The cells the chunks of a streamed set follow (copied when they change); null: every chunk is wanted. `exact` (a
+    // replay, a headless run): stream() takes chunks by count and waits for their reads, so the same calls leave the same
+    // chunks in on every machine.
+    void set_cells(const WorldCellSet* cells, bool exact);
     // Once a frame, drawn or not, with no GPU work: the chunks whose cell left give their blocks back (their read is
-    // cancelled), the ones whose cell came in are read on a job, and what the jobs have read is taken. Another scene than the
-    // one planned for cancels everything.
+    // cancelled), the ones whose cell came in are read on a job, and what the jobs have read is taken (in an exact run, what
+    // they were given by an earlier call, waiting for it). Another scene than the one planned for cancels everything.
     void stream(const World& world);
     // For a picture that is asked for: reads every wanted chunk now, waiting for the jobs, and has the next update() upload all
     // the plan asks. Returns how much was missing (0: the next picture would be the same).
@@ -129,6 +131,7 @@ private:
     int coarseLevel_ = 0;
     WorldCellSet cells_;
     bool hasCells_ = false;
+    bool exact_ = false;              // set_cells
     std::uint64_t cellsVersion_ = 0;  // of the cells the chunks' `wanted` answer
     bool everyUpload_ = false;        // the next update() has no budget (complete())
     bool mainPlanned_ = false;        // the set was planned for a picture's cameras: a capture reads the pool as it is

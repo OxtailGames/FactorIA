@@ -35,7 +35,7 @@ inline constexpr int kPvMaxViewVolumes = 8;         // volumes a view's shader k
 inline constexpr int kPvMaxNearList = 8;            // bricks a leaf outside every brick lists
 inline constexpr int kPvMaxRootCells = 4096;        // of the table's root grid
 inline constexpr int kPvBlockFloats = kGiBlockW * kGiBlockH * 4;
-inline constexpr int kPvShTexels = 7;                              // of an atlas block's SH row (probe_volume_pack_sh)
+inline constexpr int kPvShTexels = 7;                             // of an atlas block's SH row (probe_volume_pack_sh)
 inline constexpr int kPvBrickTexels = 1 + kProbeBrickProbes / 4;  // header, then the blocks of the 64 probes
 inline constexpr int kPvVolumeTexels = 5;                         // of a volume's header in a view's light data
 inline constexpr int kPvSourceWidth = kGiBlocksPerRow * kGiBlockW;
@@ -76,7 +76,7 @@ inline constexpr int kPvBrickStill = 32;  // no probe of it was moved by the bak
 struct PvBrick {
     ProbeCell at{};  // lattice coordinate of its first probe
     int level = 0;
-    int flags = 0;  // kPvBrickOpen, kPvBrickStill
+    int flags = 0;                                         // kPvBrickOpen, kPvBrickStill
     std::array<std::int32_t, kProbeBrickProbes> blocks{};  // atlas block of each probe, -1 = none
 };
 

@@ -234,16 +234,19 @@ void register_world_commands(Engine& engine, Engine::Impl& I) {
          "of a "
          "loaded cell are still coming in)}. A game or a test waits until the cells "
          "around the player are in "
-         "(pending empty, cellsUnloading 0 and probesReady). Read-only. Example: world.stream_status {}",
+         "(pending empty and cellsUnloading 0). probesReady is about the picture, not the world: a test or a loading "
+         "screen waits for it before showing or comparing a frame, and the simulation must not decide anything by it, "
+         "since it depends on what is drawn and, in a timed run, on the machine. Read-only. Example: "
+         "world.stream_status {}",
          parse_schema(R"({"type":"object","properties":{}})"), true, "world"},
         [&I](const Json&) -> Json {
             if (!I.streamer)
                 throw CommandError("not_running", "world.stream_status needs a running engine.",
                                    "Start the engine (Engine::init) first.");
             Json out = I.streamer->status();
-            const bool exact = I.replaying || !((I.windowed && !I.cfg.editorMode) || I.cfg.timedLoads);
-            out["budget"] = exact ? Json::object({{"mode", "units"}, {"units", BackgroundLoader::kFixedUnitsPerFrame}})
-                                  : Json::object({{"mode", "timed"}, {"ms", I.project.loadBudgetMs}});
+            out["budget"] = I.exact_loading()
+                                ? Json::object({{"mode", "units"}, {"units", BackgroundLoader::kFixedUnitsPerFrame}})
+                                : Json::object({{"mode", "timed"}, {"ms", I.project.loadBudgetMs}});
             const bool drawn = !(I.cfg.renderMode == RenderMode::OnDemand && !I.windowed);
             out["probesReady"] = !I.renderer || I.renderer->probe_volumes_ready(I.world, drawn);
             return out;

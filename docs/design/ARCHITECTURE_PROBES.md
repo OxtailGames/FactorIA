@@ -408,6 +408,8 @@ The baked data and its CPU reading are in [ARCHITECTURE_BAKING.md](ARCHITECTURE_
   `prepare_probe_part` on the job). A chunk is one **part** of the residency: `add_part` when it is taken, `remove_part` when its
   cell leaves; a table merges the cells that two parts share. The coarse level comes from the directory's probe counts, so it
   does not depend on what is in. A chunk is wanted when its cell is in the world or on its way in, or the world index has no
-  such cell. Four reads in flight, two taken a frame (one without job threads, on the main thread). Another scene cancels
+  such cell. Four reads in flight, two taken a frame of those that are done (one without job threads, on the main thread).
+  An exact run (a replay, headless, the editor, as for the loader's budget) takes two a frame whether or not they are done,
+  waiting for the read, so the same frames leave the same chunks in. Another scene cancels
   everything; `probe_volumes_ready` is the `probesReady` of `world.stream_status`. `Renderer::light_probes` (reports, the
   editor's bricks) reads the whole file on its own the first time it is asked.

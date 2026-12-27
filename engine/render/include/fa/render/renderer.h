@@ -1184,8 +1184,9 @@ public:
     const ProbeSet* light_probes(World& world);
     // The probes of a streamed world (M126.2b): the renderer reads the chunks of the .probes file cell by cell, following the
     // cells the world streaming has, on jobs, and gives the blocks of a cell that left back. Null: nothing streams them, every
-    // probe is read with the scene. Once a frame, drawn or not.
-    void set_streamed_cells(World& world, const WorldCellSet* cells);
+    // probe is read with the scene. Once a frame, drawn or not. `exact` (a replay, a headless run): the chunks are taken by
+    // count, waiting for the jobs, so the same calls leave the same cells ready on every machine.
+    void set_streamed_cells(World& world, const WorldCellSet* cells, bool exact = false);
     // For a picture that is asked for: reads every chunk of a loaded cell now and has the next frame upload every block its
     // views ask. Above 0, draw again.
     int complete_probe_volumes();

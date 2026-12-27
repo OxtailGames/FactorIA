@@ -129,9 +129,11 @@ In a streamed world (`StreamedWorld`) the probes follow the cells. The renderer 
 `.probes` file with the scene, then the chunk of each world cell on a job when the cell loads, and gives its blocks back
 when the cell unloads; a read still in flight is cancelled. A brick belongs to the cell that holds its centre; one outside
 every cell of the world index is always read. The nearest cells are read first, four at a time, and two are taken in a
-frame. A loaded cell has no probe light until its chunk is in: `world.stream_status` `probesReady` says when everything of
-the loaded cells is there, and a screenshot waits for it. Without world streaming (the editor outside Play, a
-`cellSize` of 0 in the bake), and on a GPU that cannot light the pixels by volumes, the whole file is read with the scene.
+frame (a replay, a headless run and the editor wait for those two, so the same frames give the same state). A loaded cell
+has no probe light until its chunk is in: `world.stream_status` `probesReady` says when everything of the loaded cells is
+there, and a screenshot waits for it. It is about the picture: decide nothing of the simulation by it. Without world
+streaming (the editor outside Play, a `cellSize` of 0 in the bake), and on a GPU that cannot light the pixels by volumes,
+the whole file is read with the scene.
 
 `render.debug_view {"view":"probeVolumes"}` paints each mesh by the brick its pixels read: green, yellow, orange or red by level (finest
 first), a checker of the probe cells, magenta where probes are not used (inside geometry, or not loaded), dark where no volume answers.

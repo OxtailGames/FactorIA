@@ -2284,7 +2284,7 @@ bool Renderer::shadow_pages_cut() const {
     return impl_ && impl_->vsm && impl_->vsm->cut && impl_->vsm->frame == impl_->vsmFrame;
 }
 
-void Renderer::set_streamed_cells(World& world, const WorldCellSet* cells) {
+void Renderer::set_streamed_cells(World& world, const WorldCellSet* cells, bool exact) {
     if (!impl_ || !impl_->assets) return;
     Impl& im = *impl_;
     // Cell by cell only where the pixels read the volumes: the per-object fallback reads whole sets.
@@ -2292,7 +2292,7 @@ void Renderer::set_streamed_cells(World& world, const WorldCellSet* cells) {
                         feature_on(player_features(), Feature::Mesh3D) && !im.probes.gpu.pv_unusable() &&
                         !im.probes.pv.failed();
     im.assets->set_probe_streaming(pixels);
-    im.probes.pv.set_cells(cells);
+    im.probes.pv.set_cells(cells, exact);
     im.probes.pv.stream(world);
 }
 

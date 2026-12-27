@@ -1044,6 +1044,15 @@ TEST_CASE("probe volumes on the GPU: cells of a streamed world come and go, memo
     CHECK(counters().pending == 0);
     CHECK(diff_images(asked, streamed, 0.0f).maxError <= 2.0 / 255.0);
 
+    // An exact run (a replay, headless) takes two chunks a frame whether or not the jobs are done with them.
+    use(none);
+    until_ready();
+    use(all);
+    for (int n = 1; n <= full.chunks / 2 + 2; ++n) {
+        g.renderer.set_streamed_cells(w, cells, true);
+        CHECK(counters().chunksIn == std::min(2 * (n - 1), full.chunks));
+    }
+
     // No world streaming: the whole file again.
     cells = nullptr;
     frame();

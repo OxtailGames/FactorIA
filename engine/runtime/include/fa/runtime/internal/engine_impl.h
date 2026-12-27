@@ -451,6 +451,9 @@ struct Engine::Impl {
     // scene load replaces a scene change asked for before it in this frame.
     Result<int> start_background_load(BackgroundLoader::Kind kind, const std::vector<std::string>& paths,
                                       std::optional<Json> props, BackgroundLoader::Origin origin);
+    // Work that arrives from jobs is taken by count, waiting for it: a replay, a headless run and the editor, unless timed
+    // loads were asked for. A game window takes what is done.
+    bool exact_loading() const { return replaying || !((windowed && !cfg.editorMode) || cfg.timedLoads); }
     BackgroundLoader::Budget load_budget();
     void tick_background_loads();
     void cancel_background_scene_loads();  // a scene change was asked for: the async scene loads before it stop
