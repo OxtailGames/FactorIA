@@ -1675,3 +1675,138 @@ kill -9 $$
     e.shutdown();
 }
 #endif
+
+namespace {
+
+// A ProbeVolume beside the scene of scene_text(), with the fields given.
+std::string volume_entity(const std::string& fields = R"("minSpacing": 2, "maxSpacing": 4)") {
+    return R"(, { "id": "gi", "name": "gi", "components": { "ProbeVolume": { )" + fields + " } } }";
+}
+
+}  // namespace
+
+TEST_CASE("lightmap.bake: a ProbeVolume is baked into the probe file, as probes.preview placed it, the same bytes again") {
+    TempProject p("volume", scene_text(volume_entity()));
+    std::string firstFile, firstBytes;
+    {
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(cfg(p, "1"), nullptr, &err), err);
+        auto preview = e.commands().call("probes.preview", Json::object());
+        REQUIRE_MESSAGE(preview.ok, preview.error.dump());
+        REQUIRE(preview.result["volumes"].size() == 1);
+        CHECK(preview.result["volumes"][0]["id"] == "gi");
+        CHECK(preview.result["probes"].get<int>() >= 64);
+        CHECK(preview.result["bytes"].get<double>() > 64 * 300);
+        CHECK(p.files().size() == 2);  // a preview writes nothing
+
+        auto r = e.commands().call("lightmap.bake", small());
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        const Json& pr = r.result["probes"];
+        REQUIRE(pr["volumes"].size() == 1);
+        CHECK(pr["volumes"][0]["probes"] == preview.result["probes"]);
+        CHECK(pr["volumes"][0]["bricks"] == preview.result["volumes"][0]["bricks"]);
+        CHECK(pr["count"] == 0);  // the probes of the LightProbeGroups: there is none
+        firstFile = pr["file"].get<std::string>();
+        firstBytes = p.read(firstFile);
+        auto set = load_probe_set(firstFile);
+        REQUIRE_MESSAGE(set.ok(), set.error().message);
+        REQUIRE(set->volumes.size() == 1);
+        CHECK(set->volumes[0].id == "gi");
+        CHECK(set->volumes[0].probe_count() == std::size_t(preview.result["probes"].get<int>()));
+        CHECK(set->any());
+        auto manifest = load_lightmap_manifest("scenes/main.lightmap.json");
+        REQUIRE_MESSAGE(manifest.ok(), manifest.error().message);
+        CHECK(manifest->probes.file == firstFile);
+        CHECK(manifest->probes.count == 0);
+        e.shutdown();
+    }
+    // Another engine, four threads, the files gone: the same bytes.
+    for (const std::string& f : p.files())
+        if (f.find(".lightmap") != std::string::npos) stdfs::remove(p.dir / "scenes" / f);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p, "4"), nullptr, &err), err);
+    auto r = e.commands().call("lightmap.bake", small());
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["probes"]["file"] == firstFile);
+    CHECK(p.read(firstFile) == firstBytes);
+    e.shutdown();
+}
+
+TEST_CASE("lightmap.bake: a ProbeVolume with no mesh to lightmap is a bake, and its plan survives its JSON") {
+    // Every mesh out of the atlases; hours, so the plan carries a scene per hour.
+    const std::string scene = R"({
+  "format": "factoria.scene/1",
+  "entities": [
+    { "id": "floor", "name": "floor", "components": { "Transform": { "position": [0, -0.1, 0], "scale": [6, 0.2, 6] }, "MeshRenderer": { "mesh": "cube", "lightmapScale": 0 } } },
+    { "id": "sun", "name": "sun", "components": { "Transform": { "rotation": [-50, 30, 0] }, "Light": { "type": "directional", "intensity": 2, "mode": "baked" } } },
+    { "id": "day", "name": "day", "components": { "TimeOfDay": { "sun": "sun" } } })" +
+                              volume_entity(R"("minSpacing": 2, "maxSpacing": 4, "hours": [22, 12])") + "\n  ]\n}";
+    TempProject p("volumeonly", scene);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto plan = plan_of(e, p);
+    REQUIRE_MESSAGE(plan.ok(), plan.error().message);
+    REQUIRE(plan->volumes.size() == 1);
+    CHECK(plan->hourScenes.size() == 2);  // one scene per hour of any volume
+    const Json text = lightmap_job::plan_to_json(*plan);
+    auto parsed = parse_json(text.dump(), "<plan>");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error().message);
+    auto back = lightmap_job::plan_from_json(*parsed);
+    REQUIRE_MESSAGE(back.ok(), back.error().message);
+    CHECK(lightmap_job::plan_to_json(*back).dump() == text.dump());
+    auto direct = lightmap_job::execute_here(*plan, {});
+    REQUIRE_MESSAGE(direct.ok(), direct.error().message);
+    const std::string file = (*direct)["probes"]["file"].get<std::string>();
+    auto viaJson = lightmap_job::execute_here(*back, {});
+    REQUIRE_MESSAGE(viaJson.ok(), viaJson.error().message);
+    CHECK((*viaJson)["probes"]["file"] == file);
+    auto set = load_probe_set(file);
+    REQUIRE_MESSAGE(set.ok(), set.error().message);
+    REQUIRE(set->volumes.size() == 1);
+    CHECK(set->volumes[0].hours == std::vector<float>{12.0f, 22.0f});
+    // Noon and night differ: the sun is up at one of them.
+    const ProbeVolumeData& v = set->volumes[0];
+    float noon = 0, night = 0;
+    for (std::size_t i = 0; i < v.probe_count(); ++i) {
+        noon += v.sh[i * 2].c[0].x;
+        night += v.sh[i * 2 + 1].c[0].x;
+    }
+    CHECK(noon > night + 0.1f);
+    e.shutdown();
+}
+
+TEST_CASE("lightmap.bake and probes.preview: a ProbeVolume with a mistake is refused with its field and a hint") {
+    const std::pair<const char*, const char*> cases[] = {
+        {R"("hours": [12])", "/ProbeVolume/hours needs a day"},
+        {R"("hours": [25])", "/ProbeVolume/hours/0"},
+        {R"("maxSpacing": 3)", "maxSpacing"},
+        {R"("showTags": 4)", "/ProbeVolume/showTags"},
+    };
+    for (const auto& [fields, expected] : cases) {
+        CAPTURE(fields);
+        TempProject p("volumebad", scene_text(volume_entity(fields)));
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+        for (const char* command : {"probes.preview", "lightmap.bake"}) {
+            auto r = e.commands().call(command, std::string(command) == "lightmap.bake" ? small() : Json::object());
+            CHECK_FALSE(r.ok);
+            CHECK_MESSAGE(r.error.dump().find(expected) != std::string::npos, r.error.dump());
+        }
+        CHECK(p.files().size() == 2);
+        e.shutdown();
+    }
+    TempProject none("volumenone");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(none), nullptr, &err), err);
+    auto r = e.commands().call("probes.preview", Json::object());
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["volumes"].empty());
+    CHECK(r.result["probes"] == 0);
+    CHECK_FALSE(e.commands().call("probes.preview", Json::object({{"volume", "gi"}})).ok);
+    e.shutdown();
+}

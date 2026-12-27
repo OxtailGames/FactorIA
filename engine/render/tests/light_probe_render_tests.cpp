@@ -12,6 +12,8 @@
 #include "fa/scene/light_probes.h"
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/lightmap_uv.h"
+#include "fa/scene/probe_volume.h"
+#include "fa/scene/probe_volume_world.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -332,4 +334,71 @@ TEST_CASE(
     CHECK(r["groups"][0]["stale"].get<bool>() == false);
     REQUIRE(r["unbaked"].size() == 1);
     CHECK(r["unbaked"][0].get<std::string>() == w.id_of(extra));
+}
+
+TEST_CASE("light probes: render.light_probes lists a ProbeVolume, tells when it is stale and lights a mesh with it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    World w;
+    Entity floor = add_mesh(w, "cube", {0, -0.25f, 0}, {1, 1, 1, 1}, {6, 0.5f, 6});
+    w.get<MeshRenderer>(floor)->lightmapScale = 0;
+    Entity ball = add_mesh(w, "sphere", {0.2f, 1, 0.3f}, {1, 1, 1, 1});
+    Entity gi = make(w, "gi", {0, 0, 0});
+    w.add<ProbeVolumeComponent>(gi).minSpacing = 1.0f;
+
+    auto specs = collect_probe_volumes(w);
+    REQUIRE(specs.ok());
+    REQUIRE(specs->size() == 1);
+    // The volume as a bake would write it: a floor under an open sky.
+    BakeScene scene;
+    BakeMesh quad;
+    quad.name = "floor";
+    quad.positions = {{-3, 0, -3}, {3, 0, -3}, {3, 0, 3}, {-3, 0, 3}};
+    quad.indices = {0, 2, 1, 0, 3, 2};
+    quad.atlas = -1;
+    scene.meshes = {quad};
+    scene.sky.zenith = scene.sky.horizon = scene.sky.ground = {0.5f, 0.5f, 0.5f};
+    ProbePlacement placement = (*specs)[0].placement;
+    placement.triangles = {{-3, 0, -3}, {3, 0, 3}, {3, 0, -3}, {-3, 0, -3}, {-3, 0, 3}, {3, 0, 3}};
+    auto layout = place_probe_bricks(placement);
+    REQUIRE(layout.ok());
+    BakeSettings st;
+    st.samples = 16;
+    st.bounces = 0;
+    ProbeSet set;
+    set.volumes.resize(1);
+    REQUIRE(bake_probe_volume(scene, {}, *layout, st, (*specs)[0].bake, {}, set.volumes[0]).ok());
+    set.volumes[0].id = (*specs)[0].id;
+    set.volumes[0].hash = (*specs)[0].hash;
+    set.volumes[0].bakedSky = probe_sky_sh(scene.sky);
+    const std::vector<std::uint8_t> bytes = encode_probe_set(set);
+    REQUIRE(fs::write_bytes("scenes/volume.lightmap.probes", bytes.data(), bytes.size()).ok());
+    LightmapManifest m;
+    m.uvVersion = kLightmapUvVersion;
+    m.settingsHash = "0123456789abcdef";
+    m.probes.file = "scenes/volume.lightmap.probes";
+    m.probes.count = 0;
+    REQUIRE(fs::write_text("scenes/volume.lightmap.json", lightmap_manifest_to_json(m).dump(2)).ok());
+    w.settings().lightmaps = "scenes/volume.lightmap.json";
+
+    Json r = g.renderer.light_probes_report(w, ball);
+    CHECK(r["baked"] == true);
+    REQUIRE(r["volumes"].size() == 1);
+    CHECK(r["volumes"][0]["id"] == w.id_of(gi));
+    CHECK(r["volumes"][0]["stale"] == false);
+    CHECK(r["volumes"][0]["enabled"] == true);
+    CHECK(r["volumes"][0]["probes"].get<std::size_t>() == set.volumes[0].probe_count());
+    CHECK(r["unbakedVolumes"].size() == 0);
+    CHECK(r["entity"]["source"] == "probes");
+    CHECK(r["entity"]["coverage"].get<double>() > 0.9);
+
+    w.get<ProbeVolumeComponent>(gi)->density = 2.0f;
+    Entity extra = make(w, "extra", {0, 0, 0});
+    w.add<ProbeVolumeComponent>(extra);
+    r = g.renderer.light_probes_report(w, kNullEntity);
+    CHECK(r["volumes"][0]["stale"] == true);
+    REQUIRE(r["unbakedVolumes"].size() == 1);
+    CHECK(r["unbakedVolumes"][0] == w.id_of(extra));
 }

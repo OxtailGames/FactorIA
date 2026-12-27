@@ -64,6 +64,7 @@ Result<void> plan_probe_volumes(World& world, Plan& plan,
     for (const ProbeVolumeSpec& v : plan.volumes) hours.insert(hours.end(), v.hours.begin(), v.hours.end());
     std::sort(hours.begin(), hours.end());
     hours.erase(std::unique(hours.begin(), hours.end()), hours.end());
+    bool driven = false;  // a light of the bake is the sun or the moon of the day
     for (float hour : hours) {
         auto day = preview_time_of_day(world, double(hour));
         if (!day)
@@ -77,6 +78,7 @@ Result<void> plan_probe_volumes(World& world, Plan& plan,
             if (e.is_null()) return;
             const auto it = lightIndex.find(e.bits());
             if (it == lightIndex.end()) return;
+            driven = true;
             BakeLight& l = h.lights[it->second];
             l.direction = travel;
             l.color = hour_rgb(color, plan.linearColors);
@@ -88,6 +90,10 @@ Result<void> plan_probe_volumes(World& world, Plan& plan,
             h.sky.zenith = h.sky.horizon = h.sky.ground = hour_rgb(day->values.ambientLight, plan.linearColors);
         plan.hourScenes.push_back(std::move(h));
     }
+    if (!hours.empty() && !driven)
+        plan.warnings.push_back("no baked or mixed Light is the sun or the moon of the TimeOfDay, so ProbeVolume.hours "
+                                "differ only in the ambient light: set TimeOfDay.sun to a directional Light with mode "
+                                "mixed or baked");
     return {};
 }
 

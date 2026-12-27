@@ -9,6 +9,9 @@ point where the bake stored the light that reaches it from every direction (nine
 "SH"). The renderer blends the probes around a moving object and uses that as its ambient and sky-diffuse light, so a sphere next to a red
 wall gets red light on its red side.
 
+For a whole level, [`ProbeVolume`](RENDERING_PROBE_VOLUMES.md) places the probes itself, tests occlusion and follows the sky and the hour; where
+one covers a point it takes precedence over the groups.
+
 ## What you set
 
 1. Add a `LightProbeGroup` component to an entity (an empty one is fine). By default it is a grid of probes: `size` metres (10 x 4 x 10),
@@ -120,6 +123,6 @@ says `updatedBy: "rays"`. Without a device that traces, the captures above keep 
 
 ## Not done yet
 
-Baked probes are not updated at run time (a moving light or a destroyed wall does not change them: bake again, or use a `RealtimeGI` grid), there is no occlusion of the
-probe by geometry between the probe and the object (a probe on the other side of a thin wall still counts: put the grid where the object
-is, or add points; a `RealtimeGI` grid does test it), and no reflection from a realtime grid (reflections come from the sky and the reflection probes).
+Baked probes are not updated at run time (a moving light or a destroyed wall does not change them: bake again, or use a `RealtimeGI` grid), a
+`LightProbeGroup` has no occlusion of the probe by geometry between the probe and the object (a probe on the other side of a thin wall still
+counts: put the grid where the object is, or add points; a `ProbeVolume` or a `RealtimeGI` grid does test it), and no reflection from a realtime grid (reflections come from the sky and the reflection probes).

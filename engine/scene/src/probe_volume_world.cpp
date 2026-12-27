@@ -139,7 +139,8 @@ Result<std::vector<ProbeVolumeSpec>> collect_probe_volumes(World& world) {
                                           std::pair<const Json&, const char*>{v.hideTags, "hideTags"}}) {
             if (tags.is_null()) continue;
             if (const std::string problem = camera_tags_problem(tags, field); !problem.empty())
-                return at(id, make_error("/ProbeVolume/" + problem, "a list of entity tags, for example [\"level\"]"));
+                return at(id, make_error("/ProbeVolume/" + problem.substr(problem.find(field)),  // the helper names Camera
+                                        "a list of entity tags, for example [\"level\"]"));
         }
         auto hours = hours_of(v.hours);
         if (!hours) return at(id, hours.error());
