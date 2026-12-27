@@ -25,11 +25,22 @@ std::optional<std::size_t> VectorModel::index_of(std::string_view key) const {
 }
 
 bool KeySet::Rows::holds(std::string_view key) const {
-    if (index.empty() && !keys.empty()) {
-        index.reserve(keys.size());
-        for (const std::string& k : keys) index.insert(k);
+    if (keys.empty()) return false;
+    const std::hash<std::string_view> hash;
+    if (index.empty()) {
+        std::size_t slots = 16;
+        while (slots < keys.size() * 2) slots *= 2;
+        index.assign(slots, 0);
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            std::size_t at = hash(keys[i]) & (slots - 1);
+            while (index[at] != 0) at = (at + 1) & (slots - 1);
+            index[at] = static_cast<std::uint32_t>(i + 1);
+        }
     }
-    return index.find(key) != index.end();
+    for (std::size_t at = hash(key) & (index.size() - 1); index[at] != 0; at = (at + 1) & (index.size() - 1)) {
+        if (keys[index[at] - 1] == key) return true;
+    }
+    return false;
 }
 
 bool KeySet::insert(const std::string& key) {
