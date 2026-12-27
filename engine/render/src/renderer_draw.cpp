@@ -4922,7 +4922,7 @@ void Renderer::Impl::fill_probe_fs(const DrawContext& ctx, const MeshItem& mi, b
 // does. A part with a layer (coat, sheen, anisotropy, hair, leaf light, a changed specular term), with a material of its
 // own, with subsurface scattering, an impostor card or water keeps the raster's lights and their maps.
 bool Renderer::Impl::rt_many_takes(const MeshItem& mi, const SubMesh& part, bool sssOn, bool linear) const {
-    if (mi.impostor || mi.water || (mi.material && mi.material->ok) || (sssOn && sss_scatters(mi))) return false;
+    if (mi.impostor || mi.water || mi.shell || (mi.material && mi.material->ok) || (sssOn && sss_scatters(mi))) return false;
     mesh_fa_mesh_fs_params_t fu{};
     fill_layers(fu, *mi.mr, part, mi.material != nullptr, linear,
                 !qualityOn || quality.vegetationQuality == render::VegetationQuality::Full);

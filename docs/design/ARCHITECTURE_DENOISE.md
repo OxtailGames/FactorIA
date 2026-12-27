@@ -99,7 +99,10 @@ history is two more) plus the camera's two guide images.
 4. Variance: the temporal variance `m2 - m1^2`; while the history is shorter than 4 frames the spatial variance of the 5x5
    pixels that show the same surface stands in for it and hands over as the history grows. The variance of the estimate is that
    divided by the history length.
-5. Bounds for 16-bit images: the luminance the moments take is capped at 250 (its square fits a 16-bit moment image, the path of a GPU
+5. Anti-lag (`antiLag` above 0, a history longer than 2 frames): the mean luminance of nine taps of this frame, 3 pixels apart and on the
+   same surface, is compared with the mean the history holds there. Past `antiLag` times the noise of those two means (from the history's
+   variance, plus 2% of the level), the history length falls towards 2, so a light switched off or a shadow that moved does not trail.
+6. Bounds for 16-bit images: the luminance the moments take is capped at 250 (its square fits a 16-bit moment image, the path of a GPU
    without Rgba32F), and every variance written (the `a` of the colour images) is capped at 60000 (a 16-bit float holds 65504: an
    infinity there would meet a filter weight of exactly 0 and make a NaN that grows with every iteration). The cost: above a
    luminance deviation of about 250 the filter sees the variance of 250, so the luminance weight is looser there.
@@ -192,7 +195,7 @@ size, which is why only two kinds may ask for it.
 
 `DenoiseSettings` (all clamped by `sanitize_denoise_settings`; a number that is not finite takes its default): `iterations` 5
 (2 to 6), `maxHistory` 32 (1 to 255), `fireflyClamp` 8 (0 to 64), `depthTolerance` 0.02 (0.001 to 0.5), `normalPower` 64
-(1 to 256), `lumaSigma` 4 (0.5 to 16), `roughness` 0.5 (0 to 1). The guide's world normals are Rgba16F, so a normal is a unit vector to
+(1 to 256), `lumaSigma` 4 (0.5 to 16), `roughness` 0.5 (0 to 1), `antiLag` 0 (0 to 16; only the two signals of `localShadows` `many` set it). The guide's world normals are Rgba16F, so a normal is a unit vector to
 about one part in a thousand: the filter takes the pixel's own length out (`normalize`) but not every tap's, so at a high `normalPower`
 the cosine's power can be off by about `normalPower` times that (the weight of a tap of the same plane, 6% at the default 64, up to 25% at 256,
 the same for every tap of a flat surface, so it changes the weights between planes more than within one). Keep `normalPower` at or under 64

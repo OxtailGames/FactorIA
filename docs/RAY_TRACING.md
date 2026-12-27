@@ -33,6 +33,7 @@ default) writes nothing to `factoria.json`.
 |---|---|---|---|
 | `enabled` | `true`, `false` | `false` | The master switch. `false`: nothing below is read, no acceleration structure is made, no pass is added to the frame, no memory is held. |
 | `shadows` | `off`, `hard`, `soft` | `off` | `off` = the shadow maps of the lighting. `hard` = one ray per pixel towards the sun, the shadow of the directional light that has `castShadows`, and of up to three point, spot and area lights (a sharp edge; "Shadows", below). `soft` = `raysPerPixel` rays towards points of the sun's disc, denoised (the edge softens with the distance to the caster; "Soft shadows", below). |
+| `localShadows` | `traced`, `many` | `traced` | Rays for three point, spot and area lights, or all ([RAY_TRACING_MANY_LIGHTS.md](RAY_TRACING_MANY_LIGHTS.md)). |
 | `ao` | `true`, `false` | `false` | Ambient occlusion traced with rays, instead of the screen-space one ("Ambient occlusion", below). |
 | `reflections` | `true`, `false` | `false` | Reflections traced with rays: a surface smoother than roughness 0.25 gets one mirror ray per pixel; one from 0.25 to 0.65 gets `raysPerPixel` rays spread by its roughness, denoised, and fades into the screen-space reflections and the probes towards 0.65 ("Reflections" below). Rougher surfaces keep the old reflections. |
 | `translucency` | `true`, `false` | `false` | Refraction through glass and liquids traced with rays: a ray bent at every interface of the closed mesh, tinted by the volume, instead of the screen-space refraction ("Translucency", below). |
@@ -100,7 +101,7 @@ It returns the settings plus:
 | `supported` | what `render.supports {"feature":"raytracing"}` answers on this device (false without a renderer, for example with `--no-graphics`). |
 | `active` | whether an effect that draws with rays is on and the device traces: in this version `enabled` with `shadows` other than `off`, or `ao`, `reflections`, `translucency` or `gi` = `probes` or `perPixel` on, on a device that can trace. It does not look at the scene: a scene with no directional light that casts shadows has nothing to trace (see "Shadows"). |
 | `reason` | empty while `enabled` is false; otherwise what is traced, or why nothing is (the device's reason, or that no effect that draws with rays is on). |
-| `localShadows` | `{cap, candidates, traced}`: the most point, spot and area lights traced per camera and frame (3), how many asked for a shadow in the last frame, and how many of them were traced (the rest keep their maps). 0 and 0 while `shadows` is `off` or nothing is active. |
+| `localShadows` | `{mode, cap, candidates, traced}`: the local lights of the last frame; [RAY_TRACING_MANY_LIGHTS.md](RAY_TRACING_MANY_LIGHTS.md) has the rest. |
 | `giProbes` | `{active, wanted, reason, grids, probesPerFrame, budget}` for `gi` = `probes`: `wanted` is whether the setting, after the graphics preset's caps (`presetCap.effective.gi`), asks for the probes (a preset below ultra caps `gi` to `off`: `wanted` is false and `reason` names the preset); whether rays updated at least one probe in the last frame, why not when they did not (no `RealtimeGI` in the scene, no probe due, the device refused the kernel, no traced scene yet), the grids updated, the probes updated and the most the settings allow per frame. All zero and empty while `gi` is not `probes`. |
 | `giPixel` | `{active, wanted, reason}` for `gi` = `perPixel`: `wanted` is whether the setting, after the graphics preset's caps (`presetCap.effective.gi`), asks for it (a preset below ultra caps `gi` to `off`: `wanted` is false and `reason` names the preset); whether the last frame's lit meshes read the traced bounce, and why not when they did not (the device refused the kernel, no traced scene or prepass, no image the lit shader can read on this device, the fallback is running, no camera drew the scene). Inactive and empty while `gi` is not `perPixel`. |
 | `denoiser` | `{reflections, gi, reason}`: who denoises the traced reflections and the per-pixel GI in the last frame: `"rayReconstruction"` (DLSS Ray Reconstruction, which draws the frame with their noisy images), `"engine"` (the engine's denoiser) or `"off"` (the effect is not drawn, or no camera traced it in the last frame). The ambient occlusion and the shadows always keep the engine's denoiser. `reason` is empty unless `render.upscaler` `rayReconstruction` is on and does not take them (docs/UPSCALING_VENDORS.md, "DLSS Ray Reconstruction"). |
@@ -144,7 +145,7 @@ factoria call --no-graphics --project my_game render.ray_tracing '{"enabled":tru
 
 What the renderer does each frame, for the main camera:
 
-1. The camera's prepass (depth and normals) is drawn as usual.
+1. The camera's prepass (depth and normals) is drawn.
 2. One compute pass, `rt-shadows`, casts **one ray per pixel** from the surface the pixel sees toward the sun and stops at the first
    triangle it finds. The ray starts a little in front of the surface (along the normal, more far away from the camera, so a distant
    pixel that covers more of the world does not shadow itself). It writes one image of the camera's size: the sun's visibility, 1 lit and 0 in shadow.
@@ -188,13 +189,13 @@ edge. The price of the rule is that in
 such a frame the soft edge of every ray traced shadow is cut where the cascade is darker; to keep the full softness, avoid those casters or turn
 their `castShadows` off.
 
-**Point, spot and area lights.** With `shadows` on, the point, spot and area lights that have `castShadows` are traced too, **up to three per
+**Point, spot and area lights.** With `localShadows` `traced`, those with `castShadows` are traced too, **up to three per
 camera and frame**: the most important ones (brightness, range and distance from the camera; a light keeps its slot while it stays among the
 best, so the shadows do not flicker). The lights beyond the three keep their shadow maps, and a map no traced light needs is not drawn. In
 `hard` every ray goes to the light's centre; in `soft` a point or spot light's rays spread over a cone as wide as the penumbra of its shadow
 map (`shadowSoftness`) and an area light's rays go to points of its emitter, so its penumbra is the real one; a light with no softness is hard
 in both. The result is denoised like the sun's. A caster the rays do not see (the list above) keeps its shadow from the map, as for the sun.
-`render.ray_tracing` answers `localShadows` (`cap`, `candidates`, `traced`: the last frame) and its `reason` says it. A light with a full-shader
+`render.ray_tracing`'s `reason` says it. A light with a full-shader
 material, or a frame with a blended mesh, a decal, terrain, a transmissive or a subsurface draw still draws its maps (those draws read them), and so does
 a traced light with `Light.volumetric` above 0 in a camera that draws the volumetric fog (the light shafts march through the maps); with the fog off or
 `volumetric` 0 the map is skipped.

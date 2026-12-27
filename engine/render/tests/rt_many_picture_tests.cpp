@@ -13,6 +13,7 @@
 
 #include "fa/render/raytracing.h"
 #include "fa/render/renderer.h"
+#include "fa/scene/terrain.h"
 #include "renderer_test_access.h"
 #include "gpu/device.h"
 #include "rt_effect.h"
@@ -28,6 +29,7 @@ struct ManyScene {
     float boxX = 0.0f;       // the box's place
     float cameraX = 0.0f;    // the camera's
     bool shadows = true;     // Light.castShadows
+    bool terrain = false;    // the floor is a flat Terrain3D
 };
 
 void fill_world(World& w, const ManyScene& s) {
@@ -47,7 +49,10 @@ void fill_world(World& w, const ManyScene& s) {
         m.mesh = "cube";
         m.color = Color{0.8f, 0.8f, 0.8f, 1};
     };
-    box("floor", {0, -0.1f, 0}, {16, 0.2f, 16});
+    if (s.terrain)
+        w.add<Terrain3D>(make(w, "floor", {0, 0, 0})).size = {16, 16};
+    else
+        box("floor", {0, -0.1f, 0}, {16, 0.2f, 16});
     box("box", {s.boxX, 0.75f, 0}, {1.5f, 1.5f, 1.5f});
     // A square grid over 10 x 10 m, 3 m up; the whole set's intensity does not depend on how many there are.
     const int side = std::max(1, int(std::ceil(std::sqrt(double(s.lights)))));
@@ -483,4 +488,26 @@ TEST_CASE("rt many picture: area lights, emissive surfaces and the colour of gla
             CHECK(difference(many[c], reference[c]) < 0.08f);
         }
     }
+}
+
+TEST_CASE("rt many picture: a terrain is lit by the reservoirs like a mesh") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const Settings restore{g};
+    if (!runs_many(g)) return;
+    ManyScene s;
+    s.lights = 10;
+    s.shadows = false;  // nothing casts: the raster's own light loop is the reference
+    s.terrain = true;
+    World w;
+    fill_world(w, s);
+    g.renderer.set_ray_tracing(render::RayTracingSettings{});
+    const Blocks raster = average(g, w, 16, 1);
+    g.renderer.set_ray_tracing(many_settings());
+    const Blocks many = average(g, w, 16, 32);
+    CHECK(g.renderer.ray_tracing_many_status().active);
+    MESSAGE("terrain: raster mean " << mean_of(raster) << ", many " << mean_of(many) << ", block difference "
+                                    << difference(many, raster));
+    CHECK(mean_of(raster) > 0.02f);
+    CHECK(difference(many, raster) < 0.04f);
 }
