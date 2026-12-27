@@ -6,8 +6,9 @@
 //
 // Actions, all through the commands the AI uses: dragging a file onto an Inspector asset field sets that field and a
 // prefab onto the Viewport spawns it (shell_editor.cpp hands the drag to the ImGui panels); a double click opens it;
-// the right-click menu reveals it, copies its path, regenerates it, runs an art action on it (files_actions.cpp) or
-// deletes it (fs.delete, after a confirmation).
+// the right-click menu reveals it, copies its path, renames it, regenerates it, runs an art action on it
+// (files_actions.cpp) or deletes it (fs.delete, after a confirmation). F2 and "Rename" edit a name in place, and files
+// and folders dragged onto a folder of the tree move there: both are assets.move (files_move.cpp).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -23,6 +24,7 @@
 #include "fa/core/jobs.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
+#include "fa/tooling/assets_move.h"
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/feedback.h"
 #include "fa/toolui/widgets/fields.h"
@@ -57,14 +59,40 @@ menus::Item files_item(const char* at, std::string label, std::function<void()> 
     return item;
 }
 
-// A file picked up in the grid or in the results: what the Inspector, the Viewport and the other fields take.
+// Files picked up in the grid or in the results. One is what the Inspector, the Viewport and the other fields take;
+// several can only be moved.
 std::optional<toolui::DragData> file_drag(const std::vector<std::string>& keys) {
     if (keys.empty()) return std::nullopt;
     toolui::DragData data;
     data.kind = "asset";
     data.data = keys.front();
     data.label = keys.front();
+    if (keys.size() > 1) {
+        data.kind = "assets";
+        data.data = Json(keys);
+        data.label += " +" + std::to_string(keys.size() - 1);
+    }
     return data;
+}
+
+std::optional<toolui::DragData> folder_drag(const std::vector<std::string>& keys) {
+    if (keys.size() != 1 || keys.front() == kRootFolder || asset_folder_fixed(keys.front())) return std::nullopt;
+    toolui::DragData data;
+    data.kind = "folder";
+    data.data = keys.front();
+    data.label = keys.front();
+    return data;
+}
+
+// The paths a drag of the panel's own holds; none: something else is being dragged.
+std::vector<std::string> drag_sources(const toolui::DragData& data) {
+    std::vector<std::string> out;
+    if (data.kind != "asset" && data.kind != "assets" && data.kind != "folder") return out;
+    if (data.data.is_string()) out.push_back(data.data.get<std::string>());
+    if (data.data.is_array())
+        for (const Json& path : data.data)
+            if (path.is_string()) out.push_back(path.get<std::string>());
+    return out;
 }
 
 }  // namespace
@@ -81,6 +109,8 @@ struct FilesPanel : toolui::ThumbnailSource {
     std::string project;
     std::string seenSelected;  // ProjectBrowser::selected as the view shows it
     std::string reveal;        // a file the grid scrolls to at the next build
+    std::string renameAsk;  // the row whose rename the menu asked for, and whether it is a folder
+    bool renameFolder = false;
     std::vector<menus::Item> menu;
     toolui::Overlay menuAt;
     bool menuKeyboard = false;
@@ -125,6 +155,43 @@ void Editor::project_files_changed() {
     forget_script_check();  // the Export window's check of the scripts reads them again
 }
 
+void Editor::files_panel_follow(const AssetMove& move) {
+    ProjectBrowser& pb = projBrowser_;
+    FilesPanel& panel = files_panel(files_);
+    const auto to = [&](const std::string& path) {
+        const std::string now = path.empty() ? std::string() : move.moved_to(path);
+        return now.empty() ? path : now;
+    };
+    // The same files stay selected, under their new names, and the panel shows the one the cursor is on.
+    toolui::KeySet::Set keys;
+    for (const std::string& key : panel.view.keys) keys.insert(to(key));
+    const std::string cursor = to(panel.view.cursor);
+    const bool followed = cursor != panel.view.cursor;
+    panel.view.keys = toolui::KeySet(std::move(keys));
+    panel.view.cursor = panel.view.anchor = cursor;
+    pb.selected = to(pb.selected);
+    panel.seenSelected = to(panel.seenSelected);
+    if (followed) panel.reveal = cursor;
+
+    pb.query.folder = to(pb.query.folder);
+    if (followed && !pb.query.folder.empty() && !cursor.starts_with(pb.query.folder + "/"))
+        pb.query.folder = folder_of(cursor);
+    std::set<std::string, std::less<>> open;
+    for (const std::string& key : panel.open.flipped()) open.insert(key == kRootFolder ? key : to(key));
+    panel.open.restore(std::move(open));
+    for (std::string up = folder_of(pb.query.folder); !up.empty(); up = folder_of(up)) panel.open.set(up, true, false);
+    panel.folderView.clear();
+    pb.scanJob.cancel();  // one that started before the move would not know the new folders
+}
+
+toolui::DropVerdict Editor::move_verdict(const toolui::DragData& data, const std::string& folder) const {
+    using toolui::operator""_k;
+    if (!move_into_args(drag_sources(data), folder)) return toolui::drop_refuse();  // there already, or into itself
+    if (play_ != PlayState::Edit) return toolui::drop_refuse("editor.files.movePlaying"_k);
+    if (filesMove_) return toolui::drop_refuse("editor.files.moveBusy"_k);
+    return toolui::drop_accept();
+}
+
 toolui::DropVerdict Editor::prefab_verdict(const toolui::DragData& data, const std::string& folder) const {
     using toolui::operator""_k;
     if (data.kind != "entity" || !data.data.is_string()) return toolui::drop_refuse();
@@ -163,6 +230,7 @@ void Editor::save_prefab_into(const toolui::DragData& data, const std::string& f
 void Editor::poll_files() {
     ProjectBrowser& pb = projBrowser_;
     if (!engine_ || projectDir_.empty()) return;
+    poll_files_move();
     FilesPanel& panel = files_panel(files_);
     if (pb.project != projectDir_ || panel.project != projectDir_) {  // another project, or a new engine
         pb = ProjectBrowser{};
@@ -177,6 +245,7 @@ void Editor::poll_files() {
         panel.open.set(kRootFolder, true, false);
         panel.seenSelected.clear();
         panel.menu.clear();
+        panel.renameAsk.clear();
         panel.rows.shown.clear();
         panel.rows.row.clear();
         FileThumbnails::Textures textures;
@@ -310,7 +379,7 @@ bool Editor::poll_files_meaning() {
 
 bool Editor::files_busy() const {
     const ProjectBrowser& pb = projBrowser_;
-    return pb.scanJob.running() || pb.meaningJob.running() || (files_ && files_->thumbs.busy());
+    return pb.scanJob.running() || pb.meaningJob.running() || files_move_running() || (files_ && files_->thumbs.busy());
 }
 
 void Editor::declare_files_panel() {
@@ -513,9 +582,14 @@ void Editor::declare_files_panel() {
             };
             tree.layout.grow = 1.0f;
             tree.dropBetween = false;
+            tree.drag = folder_drag;
             tree.accept = [&](const toolui::DragData& data, const toolui::DropPlace& place) {
-                return prefab_verdict(data, place.key == kRootFolder ? std::string() : place.key);
+                const std::string folder = place.key == kRootFolder ? std::string() : place.key;
+                return data.kind == "entity" ? prefab_verdict(data, folder) : move_verdict(data, folder);
             };
+            tree.renamable = true;
+            tree.renameCheck = [&](const toolui::Rename& r) { return rename_problem(pb, r.key, true, r.value); };
+            if (!panel.renameAsk.empty() && panel.renameFolder) tree.rename = std::exchange(panel.renameAsk, {});
             treeId = ui.child_id("folders");
             folders = toolui::tree(ui, "folders", tree);
         },
@@ -593,7 +667,10 @@ void Editor::declare_files_panel() {
                 grid.selection = &panel.view;
                 grid.tile = kTile;
                 grid.thumbnails = &panel;
-                grid.multiple = false;
+                grid.multiple = true;
+                grid.renamable = true;
+                grid.renameCheck = [&](const toolui::Rename& r) { return rename_problem(pb, r.key, false, r.value); };
+                if (!panel.renameAsk.empty() && !panel.renameFolder) grid.rename = std::exchange(panel.renameAsk, {});
                 grid.placeholder = !pb.scanned                ? "editor.files.reading"_k
                                    : pb.listing.files.empty() ? "editor.files.noFiles"_k
                                                               : "editor.files.noMatch"_k;
@@ -620,23 +697,40 @@ void Editor::declare_files_panel() {
 
     if (folders.dropped) {
         const std::string& key = folders.dropped->place.key;
-        save_prefab_into(folders.dropped->data, key == kRootFolder ? std::string() : key);
+        const std::string folder = key == kRootFolder ? std::string() : key;
+        const toolui::DragData& data = folders.dropped->data;
+        if (data.kind == "entity")
+            save_prefab_into(data, folder);
+        else if (std::optional<Json> args = move_into_args(drag_sources(data), folder))
+            start_files_move(std::move(*args));
     }
     if (files.dropped) save_prefab_into(files.dropped->data, q.folder);
+    for (const std::optional<toolui::Rename>* renamed : {&folders.renamed, &files.renamed})
+        if (*renamed && (*renamed)->value != file_name_of((*renamed)->key))
+            start_files_move(rename_args((*renamed)->key, (*renamed)->value));
     if (folders.changed && !panel.folderView.cursor.empty())
         q.folder = panel.folderView.cursor == kRootFolder ? std::string() : panel.folderView.cursor;
-    if (files.changed) pb.selected = panel.seenSelected = panel.view.cursor;
+    if (files.changed) {
+        const toolui::KeySet& chosen = panel.view.keys;  // the cursor may sit on a row that was just let go
+        pb.selected = panel.seenSelected = chosen.contains(panel.view.cursor) ? panel.view.cursor
+                                           : chosen.empty()                  ? std::string()
+                                                                             : *chosen.begin();
+    }
     if (files.context && !files.context->empty()) {
         pb.selected = panel.seenSelected = *files.context;
-        panel.view.select(*files.context);
+        if (panel.view.contains(*files.context))
+            panel.view.cursor = *files.context;  // one of several: they stay, to be dragged together
+        else
+            panel.view.select(*files.context);
     }
 
     // A press gives the keyboard to what was pressed (the views do not take it by themselves), and so does the panel's
     // tab picked in the dock.
     const bool picked = shell_->take_keys("project") && !ui.focus().starts_with(area);
-    if (files.clicked || files.changed || files.activated || files.context || (picked && !gridId.empty()))
+    const bool typing = !files.renameField.empty() || !folders.renameField.empty();  // the field has the keys
+    if (!typing && (files.clicked || files.changed || files.activated || files.context || (picked && !gridId.empty())))
         ui.set_focus(gridId);
-    else if (folders.clicked || folders.changed || folders.context || picked)
+    else if (!typing && (folders.clicked || folders.changed || folders.context || picked))
         ui.set_focus(treeId);
 
     if (files.activated) {
@@ -646,13 +740,15 @@ void Editor::declare_files_panel() {
         else if (meaningOn)
             open_project_file(*files.activated, file_type_of(*file_kinds(), *files.activated));
     }
-    if (!files.remove.empty()) pb.deleteAsk = files.remove.front();
+    if (files.remove.size() > 1)
+        notify("Delete removes one file at a time: select one.", 1);
+    else if (!files.remove.empty())
+        pb.deleteAsk = files.remove.front();
 
-    if (files.context && !files.context->empty()) {
-        panel.menu = file_menu_items(*files.context);
+    const auto open_menu = [&](const std::string& viewId, const std::string& key) {
         panel.menuKeyboard = false;
         panel.menuAt = {};
-        const Rect at = ui.last_rect(toolui::view_row_id(gridId, *files.context));
+        const Rect at = ui.last_rect(toolui::view_row_id(viewId, key));
         const std::optional<Vec2> pointer = ui.pointer();
         if (pointer && at.contains(*pointer)) {  // at the pointer, unless the keyboard asked for it
             panel.menuAt.rect = Rect{pointer->x, pointer->y, 1.0f, 1.0f};
@@ -661,6 +757,13 @@ void Editor::declare_files_panel() {
             panel.menuKeyboard = true;
         }
         ui.invalidate();
+    };
+    if (files.context && !files.context->empty()) {
+        panel.menu = file_menu_items(*files.context);
+        open_menu(gridId, *files.context);
+    } else if (folders.context && !folders.context->empty() && panel.folders.can_rename(*folders.context)) {
+        panel.menu = {rename_menu_item(*folders.context, true)};
+        open_menu(treeId, *folders.context);
     }
     if (!panel.menu.empty()) {
         toolui::PopupMenuProps popup;
@@ -683,6 +786,17 @@ void Editor::declare_files_panel() {
     if (panel.thumbs.pump()) ui.invalidate();  // what this build asked for is read now, not a frame later
 }
 
+menus::Item Editor::rename_menu_item(const std::string& key, bool folder) {
+    menus::Item item = files_item("proj:ctx:rename", "Rename", [this, key, folder] {
+        FilesPanel& panel = files_panel(files_);
+        panel.renameAsk = key;
+        panel.renameFolder = folder;
+        shell_->ui().invalidate();
+    });
+    item.shortcut = "F2";
+    return item;
+}
+
 std::vector<menus::Item> Editor::file_menu_items(const std::string& path) {
     std::vector<menus::Item> out;
     ProjectBrowser& pb = projBrowser_;
@@ -693,6 +807,7 @@ std::vector<menus::Item> Editor::file_menu_items(const std::string& path) {
         if (!err.empty()) notify(err, 1);
     }));
     out.push_back(files_item("proj:ctx:copy", "Copy path", [path] { ImGui::SetClipboardText(path.c_str()); }));
+    if (f && !(pb.byMeaning && !trim(pb.query.search).empty())) out.push_back(rename_menu_item(path, false));
     if (const AssetRecipeStatus* recipe = recipe_of_file(pb.listing, path)) {
         menus::Item again = files_item("proj:ctx:regenerate", "Regenerate",
                                        [this, path] { regenerate_assets(Json::object({{"path", path}})); });
@@ -848,6 +963,26 @@ void Editor::declare_files_dialogs() {
     panel.dialogNodes.clear();
     if (!panel.menu.empty() && !shell_->shown("project")) panel.menu.clear();
     declare_browser_action_dialog(panel.dialogNodes);
+    if (const std::size_t others = files_move_question()) {
+        toolui::DialogProps move;
+        move.title = "editor.files.moveTitle"_k;
+        move.message = toolui::Text("editor.files.moveAsk"_k, Json::object({{"count", others}}));
+        move.buttons = {{.key = "cancel", .name = "editor.files.cancel"_k, .cancel = true},
+                        {.key = "move", .name = "editor.files.move"_k}};
+        move.layout.width = 440.0f;
+        toolui::DialogResult answer = toolui::dialog_begin(ui, "editor/files-move", move);
+        toolui::dialog_end(ui, move, answer);
+        if (at_recording() && answer.node != toolui::kNoNode) {
+            const std::string id(ui.node(answer.node).id);
+            panel.dialogNodes.emplace_back("proj:move-cancel", id + "/buttons/cancel");
+            panel.dialogNodes.emplace_back("proj:move-confirm", id + "/buttons/move");
+        }
+        if (!answer.chosen.empty()) {
+            answer_files_move(answer.chosen == "move");
+            ui.invalidate();
+        }
+        return;
+    }
     if (pb.deleteAsk.empty()) return;
 
     // What would point nowhere (project.graph): scanned off the UI thread, shown when it is ready.

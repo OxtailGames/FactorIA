@@ -958,11 +958,20 @@ bool Editor::boot(const std::string& dirIn) {
 // editor's own state (dirty flag, undo history) in sync.
 void Editor::install_command_overrides() {
     CommandRegistry& reg = engine_->commands();
+    if (const CommandInfo* ci = reg.info("assets.move")) {
+        CommandInfo info = *ci;
+        reg.add(info, [this, plain = reg.handler("assets.move")](const Json& a) -> Json {
+            if (testsRunning_) return plain(a);
+            return run_editor_asset_move(a);
+        });
+    }
     if (const CommandInfo* ci = reg.info("scene.save")) {
         CommandInfo info = *ci;
         reg.add(info, [this, save = reg.handler("scene.save")](const Json& a) -> Json {
             // A test's own save is the engine's: the world is the test's.
             if (testsRunning_) return save(a);
+            if (files_move_writing())  // the file it saves may be the one being rewritten
+                throw CommandError("busy", "A move is still writing files.", "Save again when it has finished.");
             sync_scene_path();  // a scene loaded since the last frame is the one a save without `path` means
             // While the game runs the world is the game's, and so is the default file: the scene the game is in.
             const std::string current = command_scene_path();
@@ -1989,7 +1998,8 @@ void Editor::reset_feel_choices() {
 
 bool Editor::command_edits_scene(const std::string& name, const Json& args) const {
     if (command_runs_on_device(name, args)) return false;  // a linked game changes; nothing here
-    if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete")
+    if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete" ||
+        name == "assets.move")
         return false;                               // files only
     if (name == "project.test") return false;       // puts the edited scene back (install_command_overrides)
     if (name == "vehicle.telemetry") return false;  // records what the game does; the scene is not written
@@ -2351,6 +2361,10 @@ bool Editor::typing() const {
 void Editor::play() {
     if (!engine_ || play_ == PlayState::Playing) return;
     if (ai_blocks_play()) return;
+    if (files_move_writing()) {
+        notify("A move is still writing files: press Play when it has finished.", 1);
+        return;
+    }
     if (play_ == PlayState::Edit) {
         sync_scene_path();  // a scene the edit view has just loaded is the one the game starts from, and Stop returns to
         fx_preview_stop();
@@ -2645,7 +2659,9 @@ bool Editor::run_undo_commands(const UndoCommands& cmds, bool forward) {
     Json before;
     if (cmds.size() > 1) before = snapshot_state();
     for (const UndoCommand& c : cmds) {
+        replayingHistory_ = true;
         const CommandResult r = engine_->commands().call(c.cmd, c.args);
+        replayingHistory_ = false;
         after_command(c.cmd, c.args, r);
         if (r.ok) continue;
         if (!before.is_null()) restore_scene(before);
@@ -2714,7 +2730,8 @@ void Editor::step_history(bool forward) {
         tod_unpose();
         // An entry that cannot be applied is dropped (after the scene was put back): it would block every older step.
         // A step that only wrote a file (a prefab saved from the Project panel) leaves the scene as saved as it was.
-        const bool fileOnly = entry.forward.size() == 1 && entry.forward[0].cmd == "prefab.save";
+        const bool fileOnly = entry.forward.size() == 1 &&
+                              (entry.forward[0].cmd == "prefab.save" || entry.forward[0].cmd == "assets.move");
         const bool ok = run_undo_commands(forward ? entry.forward : entry.inverse, forward);
         if (ok) to.push_back(std::move(entry));
         if (fileOnly) {

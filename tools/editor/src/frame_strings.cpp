@@ -371,6 +371,18 @@ Json frame_strings() {
             {"prefabPlaying", "Stop the game to save a prefab"},
             {"prefabOne", "A prefab is made from one entity"},
             {"prefabExists", "{path} already exists"},
+            {"renameEmpty", "Type a name"},
+            {"renameSlash", "A name cannot contain / \\ : * ? \" < > |"},
+            {"renameDot", "A name cannot start with a dot, or end with a dot or a space"},
+            {"renameExists", "{name} already exists"},
+            {"renameKind", "Keep the extension {ext}: another one changes what kind of file it is"},
+            {"moveTitle", "Move files?"},
+            {"moveAsk",
+             {{"one", "{count} other file names what moves. It is rewritten to match."},
+              {"other", "{count} other files name what moves. They are rewritten to match."}}},
+            {"move", "Move"},
+            {"movePlaying", "Stop the game to move files"},
+            {"moveBusy", "A move is still running"},
             {"notNow", "Not now"}}}}}};
 }
 

@@ -21,6 +21,22 @@ inline constexpr const char* kRootFolder = "/";  // the tree's key of the projec
 // The file of the listing with this path, or nullptr.
 const BrowserFile* find_file(const ProjectListing& listing, std::string_view path);
 
+// How many bytes of a file's name a rename selects: what comes before its extension ("hero.anim.json": "hero"). 0:
+// there is none, and the whole name is selected.
+std::size_t stem_bytes(const std::string& name);
+
+// Why `value` is not a new name for the file or folder `path` (an empty text: it is). The command checks again; this
+// says it under the field while the name is typed.
+toolui::Text rename_problem(const ProjectBrowser& browser, const std::string& path, bool folder,
+                            const std::string& value);
+
+// The arguments of assets.move that rename `path` to `value` in its folder.
+Json rename_args(const std::string& path, const std::string& value);
+
+// The arguments of assets.move that put `sources` into `folder` ("" = the project). Those already there stay out.
+// Nothing: there is nothing to move, or one of them is the folder itself or holds it.
+std::optional<Json> move_into_args(const std::vector<std::string>& sources, const std::string& folder);
+
 // The files the grid shows, in the order of the query.
 class FileRows : public toolui::ListModel {
 public:
@@ -46,7 +62,8 @@ public:
     std::optional<toolui::Icon> icon(std::size_t i) const override;
     std::string badge(std::size_t i) const override;
     std::string mark(std::size_t i) const override;
-    bool can_rename(std::size_t) const override { return false; }
+    bool can_rename(std::size_t) const override { return true; }
+    std::size_t edit_select(std::size_t i) const override { return stem_bytes(text(i)); }
     std::uint64_t revision() const override { return changes; }
 
 private:
@@ -81,7 +98,8 @@ public:
     std::string text(std::string_view key) const override;
     std::string tip(std::string_view key) const override;
     std::optional<toolui::Icon> icon(std::string_view) const override { return toolui::Icon::Folder; }
-    bool can_rename(std::string_view) const override { return false; }
+    // Not the project itself, nor a folder the engine looks for by its name.
+    bool can_rename(std::string_view key) const override;
     std::uint64_t revision() const override { return browser->revision; }
 };
 

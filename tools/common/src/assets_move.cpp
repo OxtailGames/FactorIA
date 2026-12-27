@@ -298,6 +298,10 @@ Json moved_fields(const TypeInfo& type, const void* object, const AssetMove& mov
 
 }  // namespace
 
+std::string asset_kind_suffix(const std::string& path) { return kind_suffix(path); }
+
+bool asset_folder_fixed(const std::string& path) { return convention_folder(path); }
+
 struct AssetMove::Data {
     std::string project;  // UTF-8
     stdfs::path root;

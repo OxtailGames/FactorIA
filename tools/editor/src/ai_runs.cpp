@@ -216,6 +216,8 @@ std::string project_relative(const std::string& path, const std::string& project
 std::vector<std::string> command_touched_files(const std::string& name, const Json& args, const Json& result,
                                                bool readOnly, bool editsScene, const std::string& openScene,
                                                const std::string& projectDir, const Json* inputSchema) {
+    // A dry run names the files and writes none of them.
+    if (name == "assets.move" && args.is_object() && args.contains("dryRun") && args["dryRun"] == true) return {};
     if (readOnly) return {};
     // With `device` the command ran on a linked game: of this project it wrote at most the picture it was asked for, and
     // what else its answer names is the device's word, never a file the run changed (and may be asked to revert).

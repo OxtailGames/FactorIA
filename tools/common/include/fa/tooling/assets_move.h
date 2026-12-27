@@ -57,6 +57,11 @@ struct AssetMoveHooks {
     AssetMoveFault fault;
 };
 
+// The extension that says what a file is (".png", ".scene.json"): a rename keeps it.
+std::string asset_kind_suffix(const std::string& path);
+// A folder the engine looks for by its name ("scenes"): it does not move.
+bool asset_folder_fixed(const std::string& path);
+
 // The command: plan, check, commit, applied.
 Json run_asset_move(const std::string& projectDir, const Json& args, const AssetMoveHooks& hooks = {});
 
