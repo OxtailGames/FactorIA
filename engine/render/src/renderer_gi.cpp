@@ -13,9 +13,6 @@ namespace fa {
 
 namespace {
 
-constexpr std::uint64_t kGiViewKeyBit =
-    (1ull << 61) | (1ull << 41);  // the view_image keys of the GI's faces (bit 61 is the probes')
-
 Json vec_json(Vec3 v) { return Json::array({Json(double(v.x)), Json(double(v.y)), Json(double(v.z))}); }
 double round3(double v) { return std::round(v * 1000.0) / 1000.0; }
 

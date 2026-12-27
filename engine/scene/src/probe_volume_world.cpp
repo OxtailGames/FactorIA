@@ -258,6 +258,13 @@ void gather_probe_geometry(World& world, const std::vector<ProbeVolumeSpec>& vol
 
 std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<ProbeVolumeData>& volumes,
                                                 ProbeSkyCache* cache) {
+    std::vector<const ProbeVolumeData*> refs(volumes.size());
+    for (std::size_t i = 0; i < volumes.size(); ++i) refs[i] = &volumes[i];
+    return probe_volume_reads(world, refs, cache);
+}
+
+std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<const ProbeVolumeData*>& volumes,
+                                                ProbeSkyCache* cache) {
     std::vector<ProbeVolumeRead> out(volumes.size());
     if (volumes.empty()) return out;
     const SceneSettings& ss = world.settings();
@@ -270,7 +277,7 @@ std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<
     ProbeSkyCache& skies = cache ? *cache : once;
     std::vector<ProbeSkyCache::Entry> used;  // the next contents of the cache
     for (std::size_t i = 0; i < volumes.size(); ++i) {
-        const ProbeVolumeData& v = volumes[i];
+        const ProbeVolumeData& v = *volumes[i];
         ProbeVolumeRead& read = out[i];
         const auto it = present.find(v.id);
         if (it == present.end()) {

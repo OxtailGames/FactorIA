@@ -4,8 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
-#include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/math.h"
@@ -13,7 +12,7 @@
 namespace fa::render {
 
 // The captures after which a probe counts as settled: what a change leaves of the old value is then under 1/64
-// (hysteresis 0.9: 40). Between 1 and 200.
+// (hysteresis 0.9: 40). The last of them replaces the old value, so nothing of it stays. Between 1 and 200.
 int probe_settle_captures(float hysteresis);
 
 struct PvEye {
@@ -22,7 +21,7 @@ struct PvEye {
 
 struct PvPick {
     int slot = 0;
-    bool first = false;  // never captured: the capture replaces the block instead of blending with it
+    bool replace = false;  // never captured, or its last capture: it replaces the block instead of blending with it
 };
 
 // One entry per block of the pool. A probe is pending while it has captures left; with none pending nothing is picked.
@@ -40,6 +39,7 @@ public:
     void pick(const std::vector<PvEye>& eyes, const std::vector<int>& urgent, int budget, std::vector<PvPick>& out);
     void done(int slot);  // a capture of this block was drawn
     int pending() const { return pending_; }
+    int fresh() const { return fresh_; }  // blocks never captured
     std::uint64_t captures() const { return serial_; }
     bool used(int slot) const { return slot >= 0 && std::size_t(slot) < slots_.size() && slots_[std::size_t(slot)].used; }
     Vec3 at(int slot) const { return slots_[std::size_t(slot)].at; }
@@ -52,12 +52,12 @@ private:
         Vec3 at;
         std::uint64_t serial = 0;  // of its last capture, 0 = never
         std::int16_t left = 0, settle = 1;
-        bool used = false, near = false;
+        bool used = false, nearChange = false;
     };
     void again(Slot& s);
     std::vector<Slot> slots_;
     std::uint64_t serial_ = 0;
-    int pending_ = 0;
+    int pending_ = 0, fresh_ = 0;
 };
 
 // Something whose change makes probes capture again. `global`: it reaches everywhere (a directional light).
@@ -73,15 +73,17 @@ struct PvChanges {
     bool any() const { return everywhere || !boxes.empty(); }
 };
 
-// Remembers the causes of one kind (lights, meshes) by id and says what changed since the last call: a new, gone or
+// Remembers the causes of one kind (lights, meshes) by key and says what changed since the last call: a new, gone or
 // different one gives its box, old and new. The first call remembers and reports nothing.
 class PvCauses {
 public:
-    void update(const std::map<std::string, PvCause>& now, PvChanges& out);
+    using List = std::vector<std::pair<std::uint64_t, PvCause>>;  // key and cause, keys unique, any order
+    // Sorts `now`, keeps it and leaves the list of the call before in it, so a caller that keeps one allocates nothing.
+    void update(List& now, PvChanges& out);
     void clear();
 
 private:
-    std::map<std::string, PvCause> last_;
+    List last_;
     bool started_ = false;
 };
 

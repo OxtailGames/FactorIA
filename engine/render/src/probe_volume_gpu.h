@@ -158,6 +158,10 @@ std::shared_ptr<PvPart> prepare_probe_part(ProbeVolumeData data, int coarseLevel
 // whose probes are a quarter of the pool at most, a level holding an eighth of the one below. It depends on the file and the
 // pool alone, never on which chunks happen to be in.
 int probe_coarse_level(const std::vector<ProbeVolumeData>& volumes, int pool);
+int probe_coarse_level(const std::vector<const ProbeVolumeData*>& volumes, int pool);
+
+// One pointer per volume, in order.
+std::vector<const ProbeVolumeData*> probe_volume_refs(const std::vector<ProbeVolumeData>& volumes);
 
 // Which cells of the loaded volumes hold blocks, and which block each probe has. A volume is one TABLE and one or more PARTS:
 // the whole volume, or one for each chunk of its file that is in.
@@ -166,6 +170,7 @@ public:
     // Every volume of a set as one whole part each (part i is volume i), nothing resident. The volumes must outlive this.
     // `live` (one per volume, or empty): the volumes whose blocks are captured while the game runs, not uploaded.
     void reset(const std::vector<ProbeVolumeData>& volumes, int pool, const std::vector<std::uint8_t>& live = {});
+    void reset(const std::vector<const ProbeVolumeData*>& volumes, int pool, const std::vector<std::uint8_t>& live = {});
     // `tables` volumes and no part yet (add_part).
     void reset_streamed(int tables, int pool);
     // A part of volume `table`: `data`, `cells` and `sight` (prepare_probe_part), which `owner` keeps alive. Returns the part's

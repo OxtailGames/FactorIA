@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -502,7 +501,7 @@ TEST_CASE("Probe volume capture queue: never captured, then seen and near, then 
     q.pick(eyes, {3}, 3, picks);
     REQUIRE(picks.size() == 3);
     CHECK(picks[0].slot == 3);  // urgent before all
-    CHECK(picks[0].first);
+    CHECK(picks[0].replace);  // never captured
     CHECK(picks[1].slot == 0);
     CHECK(picks[2].slot == 1);  // never captured: by distance
     for (int s : {0, 1, 2, 3}) q.done(s);
@@ -513,10 +512,13 @@ TEST_CASE("Probe volume capture queue: never captured, then seen and near, then 
     CHECK(picks[1].slot == 2);  // by the change
     CHECK(picks[2].slot == 1);  // then the one waiting longest
     CHECK(picks[3].slot == 3);
-    CHECK_FALSE(picks[0].first);
-    // Each change wants `settle` captures of each, and then there is nothing to do.
-    for (int pass = 0; pass < 2; ++pass)
-        for (int s : {0, 1, 2, 3}) q.done(s);
+    CHECK_FALSE(picks[0].replace);  // the first of two: blended with what the block holds
+    // Each change wants `settle` captures of each, and then there is nothing to do; the last replaces the block.
+    for (int s : {0, 1, 2, 3}) q.done(s);
+    q.pick(eyes, {}, 8, picks);
+    REQUIRE(picks.size() == 4);
+    CHECK(picks[0].replace);
+    for (int s : {0, 1, 2, 3}) q.done(s);
     CHECK(q.pending() == 0);
     q.pick(eyes, {}, 8, picks);
     CHECK(picks.empty());
@@ -530,22 +532,24 @@ TEST_CASE("Probe volume capture queue: never captured, then seen and near, then 
 
 TEST_CASE("Probe volume causes: what is new, gone or different gives its box, a still scene gives none") {
     PvCauses causes;
-    std::map<std::string, PvCause> now;
-    now["a"] = PvCause{1, {0, 0, 0}, {1, 1, 1}, false};
-    now["sun"] = PvCause{2, {}, {}, true};
+    const std::pair<std::uint64_t, PvCause> mesh{7, {1, {0, 0, 0}, {1, 1, 1}, false}};
+    const std::pair<std::uint64_t, PvCause> sun{3, {2, {}, {}, true}};
     PvChanges out;
+    PvCauses::List now{mesh, sun};
     causes.update(now, out);
     CHECK_FALSE(out.any());  // the first call only remembers
+    now = {sun, mesh};       // the order it comes in says nothing
     causes.update(now, out);
     CHECK_FALSE(out.any());
-    now["a"] = PvCause{3, {5, 0, 0}, {6, 1, 1}, false};
+    now = {{7, {3, {5, 0, 0}, {6, 1, 1}, false}}, sun};
     causes.update(now, out);
     CHECK(out.boxes.size() == 2);  // where it was and where it is
     CHECK_FALSE(out.everywhere);
     out = {};
-    now.erase("sun");
+    now = {{7, {3, {5, 0, 0}, {6, 1, 1}, false}}};
     causes.update(now, out);
     CHECK(out.everywhere);
+    CHECK(out.boxes.empty());
     out = {};
     causes.clear();
     now.clear();

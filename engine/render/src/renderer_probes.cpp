@@ -129,6 +129,12 @@ void Renderer::Impl::probes_release() {
     ProbeSystem& ps = probes;
     ps.gpu.destroy_atlas(ps.atlas);
     ps.gpu.destroy_atlas(ps.syncAtlas);
+    ps.gpu.destroy_atlas(ps.pvCaptured);
+    ps.pvLive.clear();
+    ps.pvJobs.clear();
+    ps.pvPlans.clear();
+    ps.pvFrames.clear();
+    ps.pvPicks.clear();
     ps.gpu.release();
     ps.allocator = ProbeAtlasAllocator();
     ps.entries.clear();
@@ -240,15 +246,21 @@ bool Renderer::Impl::probe_atlas_ensure(int height, bool replace) {
     return made;
 }
 
-bool Renderer::Impl::pv_frame(World& world, const std::vector<Vec3>& cameras, bool capture) {
+bool Renderer::Impl::pv_frame(World& world, const std::vector<PvEye>& cameras, bool capture) {
     ProbeSystem& ps = probes;
-    const LightmapSetAsset* set = assets->lightmaps(world.settings().lightmaps);
+    const LightmapSetAsset* file = assets->lightmaps(world.settings().lightmaps);
     const DVec3& origin = world.origin();
     std::vector<Vec3>& eyes = ps.eyes;  // in the baked world's coordinates
     eyes.clear();
-    for (const Vec3& c : cameras)
-        eyes.push_back(
-            Vec3{float(double(c.x) + origin.x), float(double(c.y) + origin.y), float(double(c.z) + origin.z)});
+    if (!capture) ps.pvViews.clear();
+    for (const PvEye& c : cameras) {
+        eyes.push_back(Vec3{float(double(c.at.x) + origin.x), float(double(c.at.y) + origin.y),
+                            float(double(c.at.z) + origin.z)});
+        if (!capture) ps.pvViews.push_back({eyes.back(), c.forward});
+    }
+    const bool capable = world.any<ProbeVolumeComponent>() && ps.gpu.ready(gpu) && !ps.gpu.rgba8() &&
+                         ps.gpu.gi_ready() && ps.gpu.pv_ready();
+    const PvSet& set = ps.pvLive.volumes(world, file, capable, ps.pv.exact());
     int height = ps.pv.plan(gpu, ps.gpu, world, set, eyes, quality.probeVolumeBlocks, capture);
     // An atlas the GPU refuses: a smaller pool, this frame and until the bake or the preset's blocks change.
     while (height > 0 && !probe_atlas_ensure(height, ps.pv.smallest())) {
@@ -259,10 +271,11 @@ bool Renderer::Impl::pv_frame(World& world, const std::vector<Vec3>& cameras, bo
         // An atlas as tall as the volumes needed is not kept for what is left.
         if (ps.atlasForVolumes && ps.atlas.valid()) ps.gpu.destroy_atlas(ps.atlas);
         ps.atlasForVolumes = false;
+        if (ps.pvCaptured.valid()) ps.gpu.destroy_atlas(ps.pvCaptured);
         return false;
     }
     ps.atlasForVolumes = true;
-    ps.pv.update(gpu, ps.gpu, world, ps.atlas.att, ps.atlasMade, &ps.drawCalls);
+    ps.pv.update(gpu, ps.gpu, world, ps.atlas.att, ps.atlasMade, ps.pvCaptured.tex, &ps.drawCalls);
     return ps.pv.active();
 }
 
@@ -271,6 +284,7 @@ void Renderer::Impl::probes_plan(World& world) {
     ps.jobs.clear();
     ps.frames.clear();
     ps.uploads.clear();
+    ps.pvJobs.clear();
     gi_collect(world);  // cheap when the world has no RealtimeGI
     // Entity ids repeat from one scene to the next: another world, or another scene loaded into this one, makes every entry of the
     // last scene a stranger (an on-demand probe would keep showing the old scene). The atlas and the sky's tile stay.
@@ -318,6 +332,7 @@ void Renderer::Impl::probes_plan(World& world) {
                  !ps.gi.grids.empty())
             probes_release();
         probeVolumes.clear();
+        pv_capture_plan(world);
         return;
     }
     // The most important first (so a probe that matters takes a tile before one that does not), then the smaller id: the same order on
@@ -549,11 +564,13 @@ void Renderer::Impl::probes_plan(World& world) {
         ps.scheduler.abandon(id, ps.frame, failed ? kProbeRetryFrames : 0);
     }
     gi_plan(world, atlasRemade);
+    pv_capture_plan(world);
 }
 
 void Renderer::Impl::probes_finish() {
     ProbeSystem& ps = probes;
     gi_finish();
+    pv_capture_finish();
     if (ps.jobs.empty() && ps.uploads.empty()) {
         ps.frames.clear();
         // The states that follow the scheduler.

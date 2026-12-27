@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <tuple>
 
 namespace fa::render {
@@ -17,13 +18,15 @@ int probe_settle_captures(float hysteresis) {
 void PvCaptureQueue::reset(int pool) {
     slots_.assign(std::size_t(std::max(pool, 0)), Slot{});
     serial_ = 0;
-    pending_ = 0;
+    pending_ = fresh_ = 0;
 }
 
 void PvCaptureQueue::put(int slot, Vec3 at, int settle) {
     if (slot < 0 || std::size_t(slot) >= slots_.size()) return;
     Slot& s = slots_[std::size_t(slot)];
     if (s.used && s.left > 0) --pending_;
+    if (s.used && s.serial == 0) --fresh_;
+    ++fresh_;
     s = Slot{};
     s.used = true;
     s.at = at;
@@ -36,6 +39,7 @@ void PvCaptureQueue::drop(int slot) {
     if (slot < 0 || std::size_t(slot) >= slots_.size()) return;
     Slot& s = slots_[std::size_t(slot)];
     if (s.used && s.left > 0) --pending_;
+    if (s.used && s.serial == 0) --fresh_;
     s = Slot{};
 }
 
@@ -48,8 +52,8 @@ void PvCaptureQueue::changed(Vec3 lo, Vec3 hi) {
     for (Slot& s : slots_) {
         if (!s.used) continue;
         again(s);
-        s.near = s.near || (s.at.x >= lo.x && s.at.x <= hi.x && s.at.y >= lo.y && s.at.y <= hi.y && s.at.z >= lo.z &&
-                            s.at.z <= hi.z);
+        s.nearChange = s.nearChange || (s.at.x >= lo.x && s.at.x <= hi.x && s.at.y >= lo.y && s.at.y <= hi.y &&
+                                        s.at.z >= lo.z && s.at.z <= hi.z);
     }
 }
 
@@ -78,28 +82,32 @@ void PvCaptureQueue::pick(const std::vector<PvEye>& eyes, const std::vector<int>
             distance = std::min(distance, d);
             seen = seen || d <= kBeside || (d <= kNear && dot(to, e.forward) > 0.0f);
         }
-        const int tier = s.serial == 0 ? (!first.empty() && first[i] ? 0 : 1) : seen ? 2 : s.near ? 3 : 4;
+        const int tier = s.serial == 0 ? (!first.empty() && first[i] ? 0 : 1) : seen ? 2 : s.nearChange ? 3 : 4;
         order.emplace_back(tier, s.serial, distance, int(i));
     }
     const std::size_t n = std::min(order.size(), std::size_t(budget));
     std::partial_sort(order.begin(), order.begin() + std::ptrdiff_t(n), order.end());
     out.reserve(n);
-    for (std::size_t i = 0; i < n; ++i)
-        out.push_back(PvPick{std::get<3>(order[i]), std::get<1>(order[i]) == 0});
+    for (std::size_t i = 0; i < n; ++i) {
+        const int slot = std::get<3>(order[i]);
+        out.push_back(PvPick{slot, std::get<1>(order[i]) == 0 || slots_[std::size_t(slot)].left == 1});
+    }
 }
 
 void PvCaptureQueue::done(int slot) {
     if (slot < 0 || std::size_t(slot) >= slots_.size()) return;
     Slot& s = slots_[std::size_t(slot)];
     if (!s.used) return;
+    if (s.serial == 0) --fresh_;
     s.serial = ++serial_;
     if (s.left > 0 && --s.left == 0) {
         --pending_;
-        s.near = false;
+        s.nearChange = false;
     }
 }
 
-void PvCauses::update(const std::map<std::string, PvCause>& now, PvChanges& out) {
+void PvCauses::update(List& now, PvChanges& out) {
+    std::sort(now.begin(), now.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     if (started_) {
         auto add = [&](const PvCause& c) {
             if (c.global)
@@ -107,19 +115,23 @@ void PvCauses::update(const std::map<std::string, PvCause>& now, PvChanges& out)
             else
                 out.boxes.emplace_back(c.lo, c.hi);
         };
-        for (const auto& [id, c] : now) {
-            const auto was = last_.find(id);
-            if (was == last_.end()) {
-                add(c);
-            } else if (was->second.hash != c.hash) {
-                add(was->second);
-                add(c);
+        std::size_t i = 0, j = 0;
+        while (i < now.size() || j < last_.size()) {
+            if (j == last_.size() || (i < now.size() && now[i].first < last_[j].first)) {
+                add(now[i++].second);
+            } else if (i == now.size() || last_[j].first < now[i].first) {
+                add(last_[j++].second);
+            } else {
+                if (now[i].second.hash != last_[j].second.hash) {
+                    add(last_[j].second);
+                    add(now[i].second);
+                }
+                ++i;
+                ++j;
             }
         }
-        for (const auto& [id, c] : last_)
-            if (now.find(id) == now.end()) add(c);
     }
-    last_ = now;
+    last_.swap(now);
     started_ = true;
 }
 

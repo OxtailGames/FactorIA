@@ -573,11 +573,22 @@ std::shared_ptr<PvPart> prepare_probe_part(ProbeVolumeData data, int coarseLevel
     return part;
 }
 
+std::vector<const ProbeVolumeData*> probe_volume_refs(const std::vector<ProbeVolumeData>& volumes) {
+    std::vector<const ProbeVolumeData*> out(volumes.size());
+    for (std::size_t i = 0; i < volumes.size(); ++i) out[i] = &volumes[i];
+    return out;
+}
+
 int probe_coarse_level(const std::vector<ProbeVolumeData>& volumes, int pool) {
+    return probe_coarse_level(probe_volume_refs(volumes), pool);
+}
+
+int probe_coarse_level(const std::vector<const ProbeVolumeData*>& volumes, int pool) {
     int level = 0;
     for (; level < kMaxProbeLevel; ++level) {
         std::uint64_t n = 0;
-        for (const ProbeVolumeData& v : volumes) {
+        for (const ProbeVolumeData* ref : volumes) {
+            const ProbeVolumeData& v = *ref;
             std::uint64_t probes = v.probe_count();
             for (const ProbeChunkInfo& c : v.chunks) probes += v.probe_count() == 0 ? c.probes : 0;
             n += probes >> std::min(3 * std::max(0, level - v.finestLevel), 63);
@@ -609,6 +620,11 @@ void PvResidency::reset_streamed(int tables, int pool) {
 }
 
 void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool, const std::vector<std::uint8_t>& live) {
+    reset(probe_volume_refs(volumes), pool, live);
+}
+
+void PvResidency::reset(const std::vector<const ProbeVolumeData*>& volumes, int pool,
+                        const std::vector<std::uint8_t>& live) {
     reset_streamed(int(volumes.size()), pool);
     // The coarse level: the finest whose lattice points hold a quarter of the pool at most, so all of it can stay resident
     // with room for the fine one; the volumes' coarsest where none is that small.
@@ -616,7 +632,8 @@ void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool, c
     for (; coarse < kMaxProbeLevel; ++coarse) {
         const std::int32_t mask = (std::int32_t(1) << coarse) - 1;
         std::uint64_t n = 0;
-        for (const ProbeVolumeData& data : volumes) {
+        for (const ProbeVolumeData* ref : volumes) {
+            const ProbeVolumeData& data = *ref;
             if (!data.consistent()) continue;
             for (std::size_t i = 0; i < data.probe_count(); ++i)
                 n += data.valid[i] && ((data.cells[i][0] | data.cells[i][1] | data.cells[i][2]) & mask) == 0 ? 1 : 0;
@@ -624,7 +641,7 @@ void PvResidency::reset(const std::vector<ProbeVolumeData>& volumes, int pool, c
         if (n <= std::uint64_t(pool_ / 4)) break;
     }
     for (std::size_t vi = 0; vi < volumes.size(); ++vi)
-        add_whole(int(vi), volumes[vi], coarse, vi < live.size() && live[vi] != 0);
+        add_whole(int(vi), *volumes[vi], coarse, vi < live.size() && live[vi] != 0);
 }
 
 int PvResidency::add_whole(int table, const ProbeVolumeData& data, int coarse, bool live) {

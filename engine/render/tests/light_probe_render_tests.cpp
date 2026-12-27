@@ -1567,3 +1567,94 @@ TEST_CASE("probe volumes on the GPU: no seam where two levels of probes meet on 
     CHECK(lo > 0.5f);
     CHECK(step <= 5.0f / 255.0f);
 }
+
+namespace {
+
+// A white floor under a board the camera sees from below, in a ProbeVolume captured while the game runs: nothing but its
+// probes lights the underside (the ambient light is black).
+Entity live_scene(World& w) {
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+    black_sky(w);
+    add_camera(w, {0, 0.4f, 2.2f}, {0, 1.5f, 0});
+    add_mesh(w, "cube", {0, -0.1f, 0}, Color::white(), {6, 0.2f, 5});
+    add_mesh(w, "cube", {0, 1.6f, 0}, Color::white(), {1.2f, 0.2f, 1.2f});
+    const Entity gi = make(w, "gi", {0, 1.25f, 0});
+    auto& v = w.add<ProbeVolumeComponent>(gi);
+    v.mode = ProbeVolumeMode::Realtime;
+    v.fitScene = false;
+    v.size = {4, 2.5f, 3};
+    v.minSpacing = v.maxSpacing = 1.0f;
+    v.probesPerFrame = 16;
+    v.hysteresis = 0.5f;  // settled after a few captures
+    return gi;
+}
+
+// Frames until every probe of the volumes is settled and a frame captures nothing. Returns the last picture.
+Image until_settled(Gfx& g, World& w, int most) {
+    Image img;
+    for (int i = 0; i < 3000; ++i) {
+        img = g.render(w);
+        const render::PvCounters c = RendererTestAccess::probe_volume_counters(g.renderer);
+        CHECK(c.frameCaptures <= most);
+        if (c.captureBlocks > 0 && c.settled && c.frameCaptures == 0) return img;
+        if (c.captureBlocks == 0) g.renderer.complete_probe_volumes();  // the placement is a job
+    }
+    FAIL("the captures never settled");
+    return img;
+}
+
+float centre(const Image& img) { return img.pixel(img.width / 2, img.height / 2).r; }
+
+}  // namespace
+
+TEST_CASE("probe volumes in real time: a light that goes off and on is followed, and a still scene does no work") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    live_scene(w);
+    const Entity sun = add_light(w, LightMode::Realtime, 0.6f);
+    w.get<Transform>(sun)->rotation = {-90, 0, 0};  // straight down on the floor
+    const Image lit = until_settled(g, w, 16);
+    MESSAGE("underside lit by the floor " << centre(lit));
+    CHECK(centre(lit) > 0.08f);
+
+    // Still: no capture, no upload, no resolve.
+    for (int i = 0; i < 3; ++i) g.render(w);
+    const render::PvCounters still = RendererTestAccess::probe_volume_counters(g.renderer);
+    CHECK(still.settled);
+    CHECK(still.frameCaptures == 0);
+    CHECK(still.uploads == 0);
+    CHECK(still.resolved == 0);
+    CHECK(still.capturePending == 0);
+
+    w.get<Light>(sun)->intensity = 0.0f;
+    g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending > 0);
+    const Image dark = until_settled(g, w, 16);
+    MESSAGE("underside with the light off " << centre(dark));
+    CHECK(centre(dark) < 0.02f);
+
+    w.get<Light>(sun)->intensity = 0.6f;
+    g.render(w);
+    const Image again = until_settled(g, w, 16);
+    CHECK(centre(again) == doctest::Approx(centre(lit)).epsilon(0.05));
+}
+
+TEST_CASE("probe volumes in real time: a mesh that moves out of the way lets the sky in, within the frame's budget") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    World w;
+    const Entity gi = live_scene(w);
+    w.get<ProbeVolumeComponent>(gi)->probesPerFrame = 3;
+    w.settings().skyColor = w.settings().horizonColor = Color::white();
+    const Entity lid = add_mesh(w, "cube", {0, 3.0f, 0}, Color{0.05f, 0.05f, 0.05f, 1}, {14, 0.2f, 12});
+    const Image closed = until_settled(g, w, 3);
+    w.get<Transform>(lid)->position = {40, 3.0f, 0};
+    g.render(w);
+    CHECK(RendererTestAccess::probe_volume_counters(g.renderer).capturePending > 0);
+    const Image open = until_settled(g, w, 3);
+    MESSAGE("under the lid " << centre(closed) << ", open " << centre(open));
+    CHECK(centre(open) > centre(closed) + 0.1f);
+}

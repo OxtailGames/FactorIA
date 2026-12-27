@@ -58,5 +58,7 @@ struct ProbeSkyCache {
 // frame; without one, each call works the sky tables out again.
 std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<ProbeVolumeData>& volumes,
                                                 ProbeSkyCache* cache = nullptr);
+std::vector<ProbeVolumeRead> probe_volume_reads(World& world, const std::vector<const ProbeVolumeData*>& volumes,
+                                                ProbeSkyCache* cache = nullptr);
 
 }  // namespace fa

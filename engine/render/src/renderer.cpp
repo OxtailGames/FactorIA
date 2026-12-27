@@ -1685,7 +1685,11 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
 render::PvCounters RendererTestAccess::probe_volume_counters(const Renderer& r) {
-    return r.impl_ ? r.impl_->probes.pv.counters() : render::PvCounters{};
+    if (!r.impl_) return render::PvCounters{};
+    render::PvCounters c = r.impl_->probes.pv.counters();
+    c.settled = c.settled && !r.impl_->probes.pvLive.placing();
+    c.frameCaptures = r.impl_->probes.pvFrameCaptures;
+    return c;
 }
 bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
     if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
@@ -2314,10 +2318,20 @@ void Renderer::set_streamed_cells(World& world, const WorldCellSet* cells, bool 
     im.probes.pv.stream(world);
 }
 
-int Renderer::complete_probe_volumes() { return impl_ && initialized() ? impl_->probes.pv.complete() : 0; }
+int Renderer::complete_probe_volumes() {
+    if (!impl_ || !initialized()) return 0;
+    int missing = impl_->probes.pv.complete();
+    // A realtime volume being placed is waited for: the next picture has its bricks (their light is captured over frames).
+    if (impl_->probes.pvLive.placing()) {
+        impl_->probes.pvLive.finish();
+        ++missing;
+    }
+    return missing;
+}
 
 bool Renderer::probe_volumes_ready(const World& world, bool drawn) const {
-    return !impl_ || impl_->probes.pv.ready(world, drawn);
+    // A realtime volume being placed shows nothing yet, and a picture of it would change.
+    return !impl_ || (impl_->probes.pv.ready(world, drawn) && !(drawn && impl_->probes.pvLive.placing()));
 }
 
 int Renderer::complete_shadow_pages() {
@@ -2789,10 +2803,10 @@ void Renderer::Impl::render(World& world, float dt) {
     // The ProbeVolumes, before the scene's meshes are gathered: where they light the pixels, no mesh reads them for itself.
     bool volumesOnGpu = false;
     if (lighting3d && feature_on(player_features(), Feature::Mesh3D)) {
-        std::vector<Vec3>& cameras = probes.pvCameras;
+        std::vector<PvEye>& cameras = probes.pvCameras;
         cameras.clear();
         for (const Frame& f : frames)
-            if (f.wantWorld) cameras.push_back(f.cam.position);
+            if (f.wantWorld) cameras.push_back({f.cam.position, f.cam.forward});
         volumesOnGpu = pv_frame(world, cameras);
     }
     renderScene.set_volumes_on_gpu(volumesOnGpu);
