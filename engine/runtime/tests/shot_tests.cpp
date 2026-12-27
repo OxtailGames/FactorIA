@@ -646,7 +646,7 @@ TEST_CASE("render.debug_view: the schema's enum turns a wrong view into an error
     CHECK(info->inputSchema.dump().find(
               "\"enum\":[\"none\",\"depth\",\"normals\",\"ao\",\"cascades\",\"shadowPages\",\"occlusion\","
               "\"motionVectors\",\"albedo\",\"material\",\"overdraw\",\"cost\","
-              "\"uvDensity\"]") != std::string::npos);
+              "\"uvDensity\",\"virtualPages\"]") != std::string::npos);
     auto r = e.commands().call("render.debug_view", Json::parse(R"({"view":"normal"})"));
     REQUIRE_FALSE(r.ok);
     CHECK(r.error["code"] == "invalid_arguments");  // the schema's own error, not a check of the handler
