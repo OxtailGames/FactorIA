@@ -355,8 +355,8 @@ PvSample probe_table_sample(const PvTable& table, const PvBlocks& blocks, float 
     ShL2 sum;
     float weights = 0, pulls = 0, reach = 0, strongest = 0;
     for (int i = 0; i < count; ++i) {
-        const int at = list ? int(head[4 + i]) : rec;
-        const float* brick = table.texels.data() + std::size_t(at) * 4;
+        const int brickRec = list ? int(head[4 + i]) : rec;
+        const float* brick = table.texels.data() + std::size_t(brickRec) * 4;
         const int level = int(brick[0]);
         const float cell = float(1 << level);
         float spot[3] = {float(g[0]), float(g[1]), float(g[2])};

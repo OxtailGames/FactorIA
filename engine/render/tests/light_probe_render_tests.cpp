@@ -633,6 +633,113 @@ TEST_CASE("probe volumes on the GPU: no light comes through a 10 cm wall, on the
     CHECK(mean_red(litFog, 140, 60, 180, 100) > 0.1f);
 }
 
+TEST_CASE("probe volumes on the GPU: a RealtimeGI or a ReflectionProbe that goes stops lighting, the volume stays") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    std::filesystem::create_directories(g.projectDir / "scenes");
+    g.renderer.clear_asset_cache();
+    World w;
+    write_two_rooms(w, "leftovers");
+    black_sky(w);
+    add_camera(w, {1.6f, 1.4f, 0}, {0.6f, 0, 0});
+    add_two_rooms_meshes(w);
+    const std::string bake = w.settings().lightmaps;
+    const Entity gi = make(w, "gi", {0, 1.5f, 0});
+    auto add_grid = [&] {
+        auto& c = w.add<RealtimeGI>(gi);
+        c.size = {4, 2, 4};
+        c.spacing = 2.0f;
+        c.resolution = 16;
+    };
+    const Entity probe = make(w, "probe", {1.6f, 1.4f, 0});
+    auto add_probe = [&] {
+        auto& c = w.add<ReflectionProbe>(probe);
+        c.mode = ProbeMode::Realtime;
+        c.resolution = 64;
+    };
+    auto frames = [&](int n) {
+        Image img;
+        for (int i = 0; i < n; ++i) img = g.render(w);
+        return img;
+    };
+    const Image alone = frames(3);
+    REQUIRE(g.renderer.gi_report().empty());
+    REQUIRE(g.renderer.probe_report().empty());
+    const int used = RendererTestAccess::probe_volume_counters(g.renderer).used;
+    REQUIRE(used > 0);
+
+    // Each goes (removed, or its entity disabled) in one frame, with nothing else left but the volume, and comes back.
+    for (const bool disable : {false, true}) {
+        INFO("disable " << disable);
+        add_grid();
+        frames(3);
+        const Json grids = g.renderer.gi_report();
+        if (!grids.empty()) REQUIRE(grids["grids"].size() == 1);  // empty: this GPU keeps no report of it
+        if (disable)
+            w.set_active(gi, false);
+        else
+            w.remove<RealtimeGI>(gi);
+        frames(1);
+        CHECK(g.renderer.gi_report().empty());
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).used == used);
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).uploads == 0);  // the volume's pool stayed
+        if (disable) {
+            w.set_active(gi, true);
+            frames(3);
+            CHECK(g.renderer.gi_report().empty() == grids.empty());
+            w.remove<RealtimeGI>(gi);
+        }
+
+        add_probe();
+        frames(8);
+        REQUIRE(g.renderer.probe_report()["probes"].size() == 1);
+        if (disable)
+            w.set_active(probe, false);
+        else
+            w.remove<ReflectionProbe>(probe);
+        frames(1);
+        CHECK(g.renderer.probe_report().empty());
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).uploads == 0);
+        if (disable) {
+            w.set_active(probe, true);
+            frames(8);
+            CHECK(g.renderer.probe_report()["probes"].size() == 1);
+            w.remove<ReflectionProbe>(probe);
+        }
+        const Image after = frames(2);
+        CHECK(diff_images(after, alone, 0.0f).maxError <= 2.0 / 255.0);
+    }
+
+    // The volume goes (the scene names no bake) with each of the two there, and comes back: the atlas is made again both
+    // times and they capture again.
+    for (const bool grid : {true, false}) {
+        INFO("grid " << grid);
+        grid ? add_grid() : add_probe();
+        auto ready = [&] {
+            const char* list = grid ? "grids" : "probes";
+            Json report;
+            for (int i = 0; i < 120; ++i) {
+                frames(1);
+                report = grid ? g.renderer.gi_report() : g.renderer.probe_report();
+                if (grid && report.empty()) return;  // this GPU keeps no grid
+                if (!report.empty() && report[list][0]["state"] == "ready") break;
+            }
+            INFO("report " << report.dump(2));
+            REQUIRE(!report.empty());
+            CHECK(report[list][0]["state"] == "ready");
+        };
+        ready();
+        w.settings().lightmaps.clear();
+        ready();
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).used == 0);
+        w.settings().lightmaps = bake;
+        ready();
+        CHECK(RendererTestAccess::probe_volume_counters(g.renderer).used == used);
+        grid ? w.remove<RealtimeGI>(gi) : w.remove<ReflectionProbe>(probe);
+        frames(1);
+    }
+}
+
 TEST_CASE("probe volumes on the GPU: a change of the sky uses the same bake and uploads nothing") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

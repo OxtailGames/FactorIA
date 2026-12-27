@@ -111,6 +111,20 @@ void Renderer::Impl::probe_face_frame(Frame& fr, World& world, const ReflectionP
 
 // ---- the frame --------------------------------------------------------------------------------------------------------------------
 
+void Renderer::Impl::probes_release_captures() {
+    ProbeSystem& ps = probes;
+    if (ps.entries.empty() && !ps.syncAtlas.valid() && ps.gi.grids.empty()) return;  // the usual frame: nothing
+    ps.gpu.destroy_atlas(ps.syncAtlas);
+    for (const auto& [id, en] : ps.entries) ps.allocator.release(id);
+    ps.entries.clear();
+    ps.scheduler.set_probes({});
+    ps.jobs.clear();
+    ps.frames.clear();
+    ps.uploads.clear();
+    ps.overLimit = 0;
+    gi_release();  // also the records this frame's meshes would have read
+}
+
 void Renderer::Impl::probes_release() {
     ProbeSystem& ps = probes;
     ps.gpu.destroy_atlas(ps.atlas);
@@ -283,8 +297,11 @@ void Renderer::Impl::probes_plan(World& world) {
     // probe in it. The cameras were planned before this call, so envJobs says whether this frame's meshes sample the sky.
     const bool skyWanted = envFrame == frameSerial && !envJobs.empty();
     if (wants.empty() && !skyWanted && ps.gi.wants.empty()) {
-        if (!ps.pv.active() &&
-            (!ps.entries.empty() || ps.atlas.valid() || ps.syncAtlas.valid() || ps.skyPlaced || !ps.gi.grids.empty()))
+        // With ProbeVolumes lighting the scene the atlas stays for them: what probes and grids had in it goes alone.
+        if (ps.pv.active())
+            probes_release_captures();
+        else if (!ps.entries.empty() || ps.atlas.valid() || ps.syncAtlas.valid() || ps.skyPlaced ||
+                 !ps.gi.grids.empty())
             probes_release();
         probeVolumes.clear();
         return;

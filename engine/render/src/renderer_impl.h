@@ -1464,6 +1464,8 @@ struct Renderer::Impl {
     void probe_face_frame(Frame& fr, World& world, const ReflectionProbe& rp, Vec3 position, int face, int resolution);
     void
     probes_release();  // the atlas, the scratch cubes and the programs (shutdown, and when the world has no probe left)
+    // What ReflectionProbes and RealtimeGI grids keep, when they are gone and the atlas stays for the ProbeVolumes.
+    void probes_release_captures();
     bool probe_sync_capture(World& world, Entity probe, Renderer::ProbePage& out, std::string* error);
     bool probe_read_atlas(int x, int y, int w, int h, std::vector<float>& out, std::string* error);
     // The drawing of Renderer::capture_world and capture_camera: `frames` frames (the passes that keep a history see
