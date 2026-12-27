@@ -28,7 +28,7 @@ std::string count_text(std::size_t n) { return std::to_string(n) + (n == 1 ? " e
 }  // namespace
 
 bool Editor::entity_clipboard_keys_active() const {
-    if (!engine_ || play_ != PlayState::Edit || ImGui::GetIO().WantTextInput) return false;
+    if (!engine_ || play_ != PlayState::Edit || typing()) return false;
     return vpFocused_ || (hierFocusFrame_ != 0 && hierFocusFrame_ + 1 >= uiFrame_);
 }
 

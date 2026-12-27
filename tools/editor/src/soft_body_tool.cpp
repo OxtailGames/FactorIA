@@ -162,7 +162,7 @@ void Editor::soft_tool_keys() {
     const Entity e = selected();
     if (e.is_null() || !world().has<SoftBody2D>(e)) return;
     ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_) || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
+    if (!(vpHovered_ || vpFocused_) || typing() || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
     if (ImGui::IsKeyPressed(ImGuiKey_P, false)) {
         soft_tool_end_drag(true);
         softTool_.editing = !softTool_.editing;
@@ -203,7 +203,8 @@ bool Editor::soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hover
     const Vec2 mouse{io.MousePos.x, io.MousePos.y};
     if (!d.active && hovered) u.hover = soft_tool_hit(screen, mouse, kHitPx);
 
-    const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper;
+    const bool keys = (vpHovered_ || vpFocused_) && !typing() && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper;
+    if (u.selected >= 0) u.pickedFrame = uiFrame_;
     if (keys && !d.active && u.selected >= 0) {
         if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
             soft_tool_delete_point(e);

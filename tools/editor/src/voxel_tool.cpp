@@ -52,7 +52,7 @@ void Editor::voxel_tool_keys() {
     VoxelUi& u = voxel_;
     if (!voxel_tool_available() || u.tool.active()) return;
     ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_) || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
+    if (!(vpHovered_ || vpFocused_) || typing() || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
     static const ImGuiKey modeKeys[] = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5};
     for (int i = 0; i < 5; ++i)
         if (ImGui::IsKeyPressed(modeKeys[i], false)) {
@@ -182,7 +182,7 @@ bool Editor::voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
     const ViewMap map{&r, imgMin, size};
 
     // Esc takes a stroke back (the mode keys are voxel_tool_keys, which also runs while the mode is Off).
-    const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput;
+    const bool keys = (vpHovered_ || vpFocused_) && !typing();
     if (keys) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && u.tool.active()) {
             voxel_tool_cancel();

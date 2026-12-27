@@ -1618,6 +1618,7 @@ public:
     void declare_hierarchy_dialog();  // "Attach to bone...": declared over the whole window, after the dock
     void track_hierarchy();           // the autotest's and the agents' handles on it, once the frame is built
     bool hierarchy_shows(const std::string& id) const;  // it has a row for this entity, on screen or not
+    std::string hierarchy_search_text() const;          // what is typed in its search
     void draw_inspector_panel();
     void hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components = Json::object());
     void create_world_panel(const std::string& parentId);  // "Create world panel" (docs/UI_WORLD.md)
@@ -1636,6 +1637,8 @@ public:
     // True when Ctrl+C, X and V (Cmd on macOS) are the entity clipboard's: in Edit mode, with the Hierarchy or the Viewport holding
     // the keyboard (the Animation, Image... panels use those keys for their own) and no text box.
     bool entity_clipboard_keys_active() const;
+    // True while a text field has the keyboard, ImGui's or the toolkit's: no shortcut of the editor or of a tool acts.
+    bool typing() const;
     void hierarchy_destroy_selection();  // every selected entity, one undo step
     // Moves `dragged` under `parentId` ("" = the top level); when `dragged` is selected the whole selection moves, in tree order,
     // as one undo step.
@@ -3197,6 +3200,8 @@ std::vector<std::uint8_t> system_clipboard_image_png();
 // Whether the system clipboard holds text (what Ctrl+V pastes into a text box); always true for the private clipboard.
 bool clipboard_has_text();
 bool system_clipboard_has_text();
+// The same clipboard, as the toolkit's text fields reach it.
+Clipboard& toolkit_clipboard();
 // The editor's text clipboard (clipboard.cpp): the system clipboard, except under the editor autotest, which switches
 // to a clipboard that lives in this process (clipboard_use_private) so that other programs cannot change what it copies
 // and pastes. Every copy and paste of the editor, ImGui's included, goes through these two.

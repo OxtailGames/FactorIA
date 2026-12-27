@@ -154,7 +154,7 @@ void Editor::level_tool_keys() {
     }
     if (!level_tool_available() || u.gesture.active) return;
     ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_) || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
+    if (!(vpHovered_ || vpFocused_) || typing() || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
     if (u.toolMode != LevelToolMode::Off &&
         (ImGui::IsKeyPressed(ImGuiKey_W, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ||
          ImGui::IsKeyPressed(ImGuiKey_R, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false))) {
@@ -709,7 +709,7 @@ bool Editor::level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
         ray(ImVec2(imgMin.x + size.x * 0.5f, imgMin.y + size.y * 0.5f), co, cd);
         u.camForward = unit(cd, Vec3{0, 0, -1});
     }
-    const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput;
+    const bool keys = (vpHovered_ || vpFocused_) && !typing();
     u.modShift = io.KeyShift;
     u.modAlt = io.KeyAlt;
     u.modCtrl = io.KeyCtrl;

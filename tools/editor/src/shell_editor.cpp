@@ -89,6 +89,8 @@ void Editor::build_shell() {
     const std::array<bool*, kShellPanels> flags = panel_flags();
     for (std::size_t i = 0; i < kShellPanels; ++i) *flags[i] = shell_->layout().contains(shell_panels()[i].id);
     shell_->sync(flags);
+    // The text fields of the toolkit's copy and paste through the system's clipboard, as ImGui's do.
+    shell_->ui().set_clipboard(&toolkit_clipboard());
     // The switches the layout file keeps.
     const Json& s = shell_->store().settings();
     std::vector<std::string> wrong;
@@ -524,9 +526,9 @@ std::optional<toolui::InputEvent> to_toolkit(const sapp_event& e, double time) {
 
 void Editor::note_panel_field() {
     const ImGuiContext& g = *ImGui::GetCurrentContext();
-    const bool typing = ImGui::GetIO().WantTextInput && g.ActiveId != 0;
-    panelField_ = typing ? g.ActiveId : 0;
-    panelFieldNumber_ = typing && g.TempInputId == g.ActiveId;
+    const bool inField = ImGui::GetIO().WantTextInput && g.ActiveId != 0;
+    panelField_ = inField ? g.ActiveId : 0;
+    panelFieldNumber_ = inField && g.TempInputId == g.ActiveId;
 }
 
 void Editor::return_panel_field() {
@@ -573,6 +575,13 @@ bool Editor::route_event(const sapp_event& e) {
     PanelSide side;
     side.popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
     side.textActive = ImGui::GetIO().WantTextInput || panelFieldReturning_ > 0;
+    const bool chorded = (e.modifiers & (SAPP_MODIFIER_CTRL | SAPP_MODIFIER_ALT | SAPP_MODIFIER_SUPER)) != 0;
+    if (e.type == SAPP_EVENTTYPE_KEY_DOWN && vpHovered_ && !chorded) {
+        const auto drawn = [this](std::uint64_t frame) { return frame != 0 && frame + 1 >= uiFrame_; };
+        side.toolDelete = drawn(spline_.pickedFrame) || drawn(softTool_.pickedFrame);
+        side.toolBackspace =
+            side.toolDelete || (level_.gesture.active && level_.gesture.mode == LevelToolMode::Polygon);
+    }
     if (e.type == SAPP_EVENTTYPE_MOUSE_MOVE || e.type == SAPP_EVENTTYPE_MOUSE_DOWN ||
         e.type == SAPP_EVENTTYPE_MOUSE_SCROLL) {
         ImGuiWindow *hovered = nullptr, *under = nullptr;

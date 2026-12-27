@@ -320,8 +320,7 @@ void Editor::draw_main_menu() {
     }
     const menu::MainMenu m = build_main_menu(nativeMenu_ != nullptr);
     if (nativeMenu_) {
-        const bool typing = ImGui::GetIO().WantTextInput || (shell_ && shell_->ui().text_input().wanted);
-        nativeMenu_->update(m, typing);
+        nativeMenu_->update(m, typing());
         if (nativeMenu_->drain() > 0) scenePicture_.touch();  // what the user picked in the system menu
         return;
     }

@@ -2344,6 +2344,53 @@ void Editor::at_section_M5(AtScript& at) {
             at_check(selection_peek().size() == 2 && selected_id() == "coin_2", "...and keeps the selection");
         });
 
+        // 1b. In a text field of the toolkit's the same chord pastes text and no entities: sokol_app sends the key and
+        // CLIPBOARD_PASTED, which reaches Dear ImGui.
+        auto right_click = [this, &step](const std::string& name) {
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
+            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
+            step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
+        };
+        auto press_enter = [this, &step] {
+            step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ENTER); });
+            step(4, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ENTER); });
+        };
+        auto system_paste = [this, &step, hold_ctrl, paste_key] {
+            hold_ctrl(true);
+            step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_V); });
+            paste_key();
+            step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_V); });
+            hold_ctrl(false);
+        };
+        click("tree:filter");
+        system_paste();
+        step(4, [this, m] {
+            at_check(hierarchy_search_text().find("factoria.entities") != std::string::npos,
+                     "Ctrl+V in the search of the Hierarchy puts the text in the field");
+            at_check(world().entities().size() == m->entities && undo_depth() == m->undo, "...and pastes no entity");
+        });
+        chord(SAPP_KEYCODE_A);
+        step(3, [this] {
+            inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_BACKSPACE);
+            inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_BACKSPACE);
+        });
+        right_click("tree:coin_1");
+        step(3, [] {});
+        click("tree:ctx:rename");
+        step(4, [this] { at_check(at_visible("tree:rename:text"), "a row's name is being typed"); });
+        system_paste();
+        step(4, [this, m] {
+            at_check(world().entities().size() == m->entities && undo_depth() == m->undo,
+                     "Ctrl+V while a name is typed pastes no entity");
+        });
+        press_enter();
+        step(4, [this, m] {
+            at_check(world().info(world().find_by_id("coin_1")).name.find("factoria.entities") != std::string::npos,
+                     "...and the text arrives in the name");
+            undo();
+            at_check(undo_depth() == m->undo, "Undo takes the name back");
+        });
+
         // 2. Select the player and paste: two copies next to it, one undo step, the copy of coin_2 is the primary.
         click("tree:player");
         paste_key();
@@ -2467,11 +2514,6 @@ void Editor::at_section_M5(AtScript& at) {
         step(4, [] {});
 
         // 6. The context menu has Copy and Paste too.
-        auto right_click = [this, &step](const std::string& name) {
-            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
-            step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
-            step(4, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
-        };
         click("tree:coin_2");
         right_click("tree:coin_2");
         step(3, [this] {

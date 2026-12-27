@@ -18,6 +18,10 @@ struct PanelSide {
     bool popupOpen = false;   // a popup, a menu or a modal of ImGui is open
     bool textActive = false;  // an ImGui text field has the keyboard
     bool over = false;        // an ImGui window that is not a docked panel, or the menu bar, is under the pointer
+    // A tool of the viewport has something picked and the pointer is over its picture: these keys are the tool's even
+    // with the keyboard in a list of the toolkit's, which would take them too.
+    bool toolDelete = false;
+    bool toolBackspace = false;
 };
 
 struct Routed {

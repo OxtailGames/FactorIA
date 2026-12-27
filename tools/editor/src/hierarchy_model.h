@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,7 +59,11 @@ public:
     // since the last pass is gone through again; what was found stays shown until that pass is done.
     // `hold`: no new pass over the same scene starts yet; one under way goes on.
     bool step(const World& world, std::size_t budget = kPerStep, bool hold = false);
+    // The rows of these words are whole: a pass is over and none is under way.
+    bool done() const { return active() && !running_ && !first_; }
     void forget();  // the World read is another, or gone
+    // Puts ids in the order of the rows; one that has none goes last.
+    void sort_as_shown(std::vector<std::string>& ids) const;
 
     std::size_t count() const override { return found_.ids.size(); }
     std::string key(std::size_t row) const override { return found_.ids[row]; }
@@ -95,14 +100,19 @@ private:
     std::uint64_t revision_ = 0;
 };
 
+// Puts ids in the order the tree shows them (each entity, then its children); one that is not there goes last.
+void hierarchy_sort_as_shown(const World& world, std::vector<std::string>& ids);
+
 // At this many and more the view is given its keys as one list, which it takes without sorting them.
 inline constexpr std::size_t kHierarchyManyKeys = 4096;
 
 // The editor's selection as the view's: its keys, with the cursor and the anchor on the primary.
 void hierarchy_show_selection(const Selection& from, toolui::Selection& view);
 // The view's selection as the editor's, after the user changed it. Those that stay selected keep their order and the new
-// ones follow (a selection of kHierarchyManyKeys and more takes the view's order). The primary is the row of the cursor,
+// ones follow, in the order `sort` puts them in (the view holds them sorted by id; a selection of kHierarchyManyKeys and
+// more takes the view's order). The primary is the row of the cursor,
 // else the one before when it is still selected, else the last.
-void hierarchy_take_selection(const toolui::Selection& view, Selection& to);
+void hierarchy_take_selection(const toolui::Selection& view, Selection& to,
+                              const std::function<void(std::vector<std::string>&)>& sort = {});
 
 }  // namespace fa::editor

@@ -313,7 +313,7 @@ bool Editor::terrain_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     const ViewMap map{&r, imgMin, size};
 
     // Keys while the viewport has the keyboard: [ and ] the radius, Shift+[ and Shift+] the strength, Esc takes a stroke back.
-    const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput;
+    const bool keys = (vpHovered_ || vpFocused_) && !typing();
     if (keys) {
         const Terrain3D* tc = w.get<Terrain3D>(e);
         const std::shared_ptr<TerrainHeights> known = w.terrain().find(e);

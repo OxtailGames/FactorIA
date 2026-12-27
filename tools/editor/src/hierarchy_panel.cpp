@@ -39,11 +39,18 @@ struct HierarchyPanel {
     bool menuKeyboard = false;
     std::string treeId;  // the node that holds the keyboard: the tree, or the list of what was found
     std::string renameFieldId, filterId, addId;
-    std::vector<std::pair<std::string, std::string>> rows;  // (entity id, its label's node) declared by the last build
+    // (entity id, its label's node) declared by the last build: every row while an autotest or an agent records, else
+    // the cursor's (the keyboard's menu opens under it).
+    std::vector<std::pair<std::string, std::string>> rows;
     std::vector<std::pair<std::string, std::string>> dialogNodes;  // (autotest's name, node) of the dialog
     // "Attach to bone...": the thing and the character it is offered.
     std::string attachId, attachHost, attachFilter;
     bool attaching = false;
+    // Who the thing can hang from, worked out again when the entities or the thing change (and when the dialog opens).
+    std::vector<Entity> hosts;
+    std::vector<toolui::DropOption> hostOptions;
+    std::string hostsFor;
+    std::uint64_t hostsGeneration = 0, hostsList = 0, hostsRevision = 0;
     double readAt = 0.0;  // when the rows were last read from the world (the toolkit's clock)
 };
 
@@ -398,6 +405,8 @@ bool Editor::hierarchy_shows(const std::string& id) const {
     return hierarchy_ && hierarchy_->tree.parent(id).has_value();
 }
 
+std::string Editor::hierarchy_search_text() const { return hierarchy_ ? hierarchy_->filter : std::string(); }
+
 namespace {
 
 menus::Item menu_item(const char* at, std::string label, std::function<void()> run) {
@@ -421,11 +430,15 @@ void Editor::declare_hierarchy_panel() {
     h.treeId = ui.child_id(h.filter.empty() ? "tree" : "found");
 
     if (play_ != PlayState::Edit) {
+        ui.column(
+            "playing",
+            toolui::Layout{.gap = toolui::Space::X2, .paddingX = toolui::Space::X4, .paddingY = toolui::Space::X4});
         toolui::BadgeProps banner;
         banner.text = "editor.hierarchy.playBanner"_k;
         banner.tone = toolui::Tone::Warning;
-        banner.tooltip = "editor.hierarchy.playBannerTip"_k;
         toolui::badge(ui, "play", banner);
+        ui.text("lost", "editor.hierarchy.playBannerTip"_k, toolui::TextLook{.wrap = true});
+        ui.close();
     }
 
     ui.row("top", toolui::Layout{.gap = toolui::Space::X4,
@@ -482,7 +495,7 @@ void Editor::declare_hierarchy_panel() {
         label.bold = row.key == primary;  // of several, the one the Inspector and the gizmo follow
         label.layout.grow = 1.0f;
         label.layout.minWidth = 0.0f;
-        h.rows.emplace_back(row.key, u.child_id("label"));
+        if (row.cursor || at_recording()) h.rows.emplace_back(row.key, u.child_id("label"));
         toolui::label(u, "label", label);
     };
     const auto drag = [&](const std::vector<std::string>& keys) -> std::optional<toolui::DragData> {
@@ -533,8 +546,13 @@ void Editor::declare_hierarchy_panel() {
         list.dropBetween = false;
         list.dropInto = true;
         list.layout.grow = 1.0f;
-        if (!hierRevealId_.empty() && h.search.index_of(hierRevealId_))
-            ui.reveal(h.treeId, std::exchange(hierRevealId_, {}));
+        // What the words leave out is not waited for: while something is, a running game is read at every build.
+        if (!hierRevealId_.empty()) {
+            if (h.search.index_of(hierRevealId_))
+                ui.reveal(h.treeId, std::exchange(hierRevealId_, {}));
+            else if (h.search.done())
+                hierRevealId_.clear();
+        }
         r = toolui::list(ui, "found", list);
     }
     h.renameFieldId = r.renameField;
@@ -567,7 +585,12 @@ void Editor::declare_hierarchy_panel() {
     }
 
     if (r.changed) {
-        hierarchy_take_selection(h.view, selection_);
+        hierarchy_take_selection(h.view, selection_, [&](std::vector<std::string>& added) {
+            if (h.filter.empty())
+                hierarchy_sort_as_shown(w, added);
+            else
+                h.search.sort_as_shown(added);
+        });
         h.seenSelection = selection_.revision();
         h.shownPrimary = selection_.primary();
     }
@@ -682,6 +705,7 @@ std::vector<menus::Item> Editor::entity_menu_items(const std::string& id) {
         hierarchy_->attachHost.clear();
         hierarchy_->attachFilter.clear();
         hierarchy_->attaching = true;
+        hierarchy_->hostsFor.clear();
         shell_->ui().invalidate();
     }));
     if (!w.parent(e).is_null()) {
@@ -712,16 +736,29 @@ void Editor::declare_hierarchy_dialog() {
         return;
     }
     // Who it can hang from: every entity with a glTF model that does not hang from the thing itself.
-    std::vector<Entity> hosts;
-    const auto offer = [&](Entity host) {
-        for (Entity p = host; !p.is_null(); p = w.parent(p))
-            if (p == e) return;
-        if (!skinned_model_path(w, host).empty()) hosts.push_back(host);
-    };
-    w.each<Animator>([&](Entity host, Animator&) { offer(host); });
-    w.each<MeshRenderer>([&](Entity host, MeshRenderer&) {
-        if (!w.has<Animator>(host)) offer(host);
-    });
+    std::vector<Entity>& hosts = h.hosts;
+    if (h.hostsFor != h.attachId || h.hostsGeneration != w.scene_generation() || h.hostsList != w.list_revision()) {
+        h.hostsFor = h.attachId;
+        h.hostsGeneration = w.scene_generation();
+        h.hostsList = w.list_revision();
+        ++h.hostsRevision;
+        hosts.clear();
+        const auto offer = [&](Entity host) {
+            for (Entity p = host; !p.is_null(); p = w.parent(p))
+                if (p == e) return;
+            if (!skinned_model_path(w, host).empty()) hosts.push_back(host);
+        };
+        w.each<Animator>([&](Entity host, Animator&) { offer(host); });
+        w.each<MeshRenderer>([&](Entity host, MeshRenderer&) {
+            if (!w.has<Animator>(host)) offer(host);
+        });
+        h.hostOptions.clear();
+        for (const Entity each : hosts) {
+            const std::string& name = std::as_const(w).info(each).name;
+            h.hostOptions.push_back(
+                {.key = w.id_of(each), .name = toolui::literal_text(name.empty() ? w.id_of(each) : name)});
+        }
+    }
 
     toolui::DialogProps props;
     props.title = "editor.hierarchy.attachTitle"_k;
@@ -744,17 +781,17 @@ void Editor::declare_hierarchy_dialog() {
                 }
             h.attachHost = w.id_of(host);
         }
-        std::vector<toolui::DropOption> options;
-        for (const Entity each : hosts) {
-            const std::string& name = std::as_const(w).info(each).name;
-            options.push_back(
-                {.key = w.id_of(each), .name = toolui::literal_text(name.empty() ? w.id_of(each) : name)});
-        }
         toolui::DropDownProps character;
         character.name = "editor.hierarchy.character"_k;
-        character.options = options;
+        character.options = h.hostOptions;
+        character.revision = h.hostsRevision;
         character.value = h.attachHost;
         tracked.emplace_back("tree:attach:host", ui.child_id("host"));
+        if (at_recording()) {  // its options while the list is open: the rows of drop_down's popup
+            const std::string rows = ui.child_id("host.list") + "/rows/o:";
+            for (const toolui::DropOption& option : h.hostOptions)
+                tracked.emplace_back("tree:attach:host:" + option.key, rows + option.key);
+        }
         const toolui::DropDownResult chosen = toolui::drop_down(ui, "host", character);
         if (chosen.changed) h.attachHost = chosen.value;
 

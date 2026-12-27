@@ -1396,7 +1396,7 @@ void Editor::draw_table_panel() {
     if (u.model.loaded() && u.valuesVersion != u.version) table_read_values();
     table_validate_edit_state();
     // Ctrl+A selects every shown row while the panel has the keyboard and no text is being typed.
-    if (u.model.loaded() && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !ImGui::GetIO().WantTextInput &&
+    if (u.model.loaded() && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && !typing() &&
         (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeySuper) && ImGui::IsKeyPressed(ImGuiKey_A, false))
         u.model.select_all_visible();
 

@@ -262,7 +262,7 @@ bool Editor::foliage_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
     const ViewMap map{&r, imgMin, size};
 
     // Keys while the viewport has the keyboard: [ and ] the radius, Esc takes a stroke back.
-    const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput;
+    const bool keys = (vpHovered_ || vpFocused_) && !typing();
     if (keys) {
         const Terrain3D* tc = w.get<Terrain3D>(ground);
         const float maxR = std::min(0.5f * std::min(tc->size.x, tc->size.y), kBrushMaxRadius);

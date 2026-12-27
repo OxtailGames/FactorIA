@@ -124,10 +124,13 @@ TEST_CASE("hierarchy: the search takes every word of name or id, a part of the w
     CHECK_FALSE(search.step(w));
     search.query("COIN _1");
     CHECK(search.active());
-    CHECK(search.step(w, 10));  // more to look at
+    CHECK_FALSE(search.done());
+    CHECK(search.step(w, 10));   // more to look at
+    CHECK_FALSE(search.done());  // a row that is not there yet may still come
     CHECK(rows_of(search) == Ids{"item_1"});
     CHECK(search.step(w, 10));
     CHECK_FALSE(search.step(w, 10));
+    CHECK(search.done());
     CHECK(rows_of(search) == Ids{"item_1", "item_11", "item_13", "item_15", "item_17", "item_19"});
     CHECK(search.index_of("item_13") == std::size_t(2));
     CHECK_FALSE(search.index_of("item_2"));
@@ -190,6 +193,32 @@ TEST_CASE("hierarchy: the editor's selection and the tree's stay the same, with 
     view.cursor.clear();
     hierarchy_take_selection(view, editor);
     CHECK(editor.empty());
+}
+
+TEST_CASE("hierarchy: a range enters the selection in the order shown, not by id") {
+    World w;
+    const Entity box = w.create("Box", "box");
+    const Entity two = w.create("Two", "item_2");
+    w.create("Ten", "item_10");
+    w.set_parent(two, box);  // shown right after the box, before item_10, which sorts before it by id
+
+    Selection editor;
+    toolui::Selection view;
+    view.keys = toolui::KeySet({"box", "item_10", "item_2"});  // as a set holds them
+    view.cursor = "item_10";
+    hierarchy_take_selection(view, editor, [&](Ids& added) { hierarchy_sort_as_shown(w, added); });
+    CHECK(editor.ids() == Ids{"box", "item_2", "item_10"});
+
+    Ids ids{"item_10", "gone", "item_2"};
+    hierarchy_sort_as_shown(w, ids);
+    CHECK(ids == Ids{"item_2", "item_10", "gone"});
+
+    HierarchySearch found;
+    found.query("item_");
+    CHECK_FALSE(found.step(w));
+    ids = {"item_10", "gone", "item_2"};
+    found.sort_as_shown(ids);
+    CHECK(ids == Ids{"item_2", "item_10", "gone"});  // the order they were made
 }
 
 TEST_CASE("hierarchy: thousands selected pass both ways, and the set answers for each") {

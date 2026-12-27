@@ -966,7 +966,7 @@ bool Editor::draw_field_widget(const std::string& key, const FieldInfo& f, const
                         // shown one, so the commit is Enter on the box being typed into, or leaving the box (Tab, a click
                         // outside) after the user changed its text; Esc cancels.
                         const ImGuiID pid = ImGui::GetItemID();
-                        const bool typing = ImGui::TempInputIsActive(pid);
+                        const bool inBox = ImGui::TempInputIsActive(pid);
                         const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
                                            ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
                         const bool left = ImGui::IsItemDeactivated() && !ImGui::IsKeyPressed(ImGuiKey_Escape, false);
@@ -976,7 +976,7 @@ bool Editor::draw_field_widget(const std::string& key, const FieldInfo& f, const
                             (*forced)[size_t(i)] = true;
                             edited = true;
                         }
-                        if (typing) {
+                        if (inBox) {
                             if (inspTypingId_ != pid) inspTypingEdited_ = false;
                             inspTypingId_ = pid;
                             const ImGuiInputTextState* st = ImGui::GetInputTextState(pid);

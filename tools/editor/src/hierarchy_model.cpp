@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <memory>
 #include <utility>
 
@@ -204,7 +205,40 @@ std::string HierarchySearch::edit_text(std::size_t row) const {
 
 std::string HierarchySearch::tip(std::size_t row) const { return id_tip(world_, found_.ids[row]); }
 
+void HierarchySearch::sort_as_shown(std::vector<std::string>& ids) const {
+    std::stable_sort(ids.begin(), ids.end(), [&](const std::string& a, const std::string& b) {
+        return index_of(a).value_or(found_.ids.size()) < index_of(b).value_or(found_.ids.size());
+    });
+}
+
 // ----------------------------------------------------------------------------------------------------- the selection
+
+void hierarchy_sort_as_shown(const World& world, std::vector<std::string>& ids) {
+    if (ids.size() < 2) return;
+    std::unordered_map<std::string_view, std::size_t> wanted;
+    for (std::size_t i = 0; i < ids.size(); ++i) wanted.emplace(ids[i], i);
+    std::vector<std::size_t> order;
+    order.reserve(ids.size());
+    std::vector<Entity> stack = world.roots();
+    std::reverse(stack.begin(), stack.end());
+    while (!stack.empty() && order.size() < wanted.size()) {
+        const Entity e = stack.back();
+        stack.pop_back();
+        if (!hierarchy_lists(world, e)) continue;
+        if (const auto it = wanted.find(world.id_of(e)); it != wanted.end()) order.push_back(it->second);
+        const std::vector<Entity>& kids = world.children(e);
+        stack.insert(stack.end(), kids.rbegin(), kids.rend());
+    }
+    std::vector<std::string> sorted;
+    sorted.reserve(ids.size());
+    std::vector<bool> taken(ids.size());
+    for (const std::size_t i : order) taken[i] = true;
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        if (!taken[i]) order.push_back(i);
+    wanted.clear();  // its keys point into ids
+    for (const std::size_t i : order) sorted.push_back(std::move(ids[i]));
+    ids = std::move(sorted);
+}
 
 void hierarchy_show_selection(const Selection& from, toolui::Selection& view) {
     const std::vector<std::string>& ids = from.ids();
@@ -218,14 +252,18 @@ void hierarchy_show_selection(const Selection& from, toolui::Selection& view) {
     view.cursor = view.anchor = from.primary();
 }
 
-void hierarchy_take_selection(const toolui::Selection& view, Selection& to) {
+void hierarchy_take_selection(const toolui::Selection& view, Selection& to,
+                              const std::function<void(std::vector<std::string>&)>& sort) {
     std::vector<std::string> ids;
     ids.reserve(view.keys.size());
     if (view.keys.size() < kHierarchyManyKeys && to.size() < kHierarchyManyKeys) {
         for (const std::string& id : to.ids())
             if (view.keys.contains(id)) ids.push_back(id);
+        std::vector<std::string> added;
         for (const std::string& id : view.keys)
-            if (!to.contains(id)) ids.push_back(id);
+            if (!to.contains(id)) added.push_back(id);
+        if (sort) sort(added);
+        std::move(added.begin(), added.end(), std::back_inserter(ids));
     } else {
         for (const std::string& id : view.keys) ids.push_back(id);
     }

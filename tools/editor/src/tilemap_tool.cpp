@@ -594,7 +594,7 @@ bool Editor::tilemap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool ho
 
     // Keys while the viewport has the keyboard: R turns, X and Y mirror (the stamp in stamp mode, the current tile otherwise), [ and ]
     // the brush size, Esc drops a stroke.
-    const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput;
+    const bool keys = (vpHovered_ || vpFocused_) && !typing();
     if (keys && ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
         t.stroke.active) {  // Esc drops a stroke whatever modifier is held
         tilemap_stroke_cancel();

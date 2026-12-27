@@ -402,8 +402,7 @@ void Editor::draw_animation_panel_3d() {
     }
     u.playhead = std::clamp(u.playhead, 0.0, std::max(dur, 0.0));
 
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
-        u.drag == Anim3DUi::Drag::None) {
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !typing() && u.drag == Anim3DUi::Drag::None) {
         if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) u.playing = !u.playing;
         if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
             if (!u.selection.empty()) {

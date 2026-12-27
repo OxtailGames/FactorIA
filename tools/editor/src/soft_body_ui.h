@@ -29,9 +29,10 @@ struct SoftToolStart {
 struct SoftBodyUi {
     bool editing =
         true;  // the tool owns the viewport clicks while the panel is open and a SoftBody2D is selected (P gives them back)
-    int selected = -1;       // the picked point of the body `selectedId` (-1: none)
-    std::string selectedId;  // the entity id `selected` belongs to
-    SoftToolHit hover;       // what the mouse is over (this frame)
+    int selected = -1;              // the picked point of the body `selectedId` (-1: none)
+    std::string selectedId;         // the entity id `selected` belongs to
+    std::uint64_t pickedFrame = 0;  // Editor::uiFrame_ of the last frame the tool showed a picked point
+    SoftToolHit hover;              // what the mouse is over (this frame)
 
     // The picked point index belongs to one body: another entity (or none) has no picked point until one is picked.
     void select_owner(const std::string& id) {

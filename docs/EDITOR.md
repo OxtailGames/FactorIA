@@ -305,7 +305,11 @@ old one), Active, Attach to bone, Move to the top level, Delete (also the Del ke
 top-level entity; that menu also makes a geometry cache. The search box keeps the entities whose name or id contains every
 word typed, as a flat list in the order they were made. While the game plays, the panel reads new, moved and renamed
 entities at most 10 times a second. The keyboard moves through the rows: the arrows (Left and Right
-close and open a row), Shift to select a range, typing the start of a name to jump to it (not while the pointer is over the viewport: W, E and R are the gizmos' there), Shift+F10 for the row menu. Only
+close and open a row), Shift to select a range, typing the start of a name to jump to it (not while the pointer is over the viewport: W, E and R are the gizmos' there), Shift+F10 for the row menu. A
+press on a floating window takes the keyboard from the tree. Del (Backspace on macOS) deletes the selected entities,
+except while a viewport tool holds something and the pointer is over the viewport: with a spline point or a soft body
+point picked, the key removes that point and the entities stay, and while a level polygon is being drawn Backspace takes
+back its last corner. While a text field has the keyboard, no shortcut of the editor or of a tool acts. Only
 the rows on screen are built, so a scene of 100,000 entities scrolls like a small one; there a search fills in over a few
 frames.
 

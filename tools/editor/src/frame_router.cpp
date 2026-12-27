@@ -52,6 +52,8 @@ Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSi
             if ((panels.popupOpen || panels.over) && at != Under::Overlay && !ui.pointer_down()) {
                 // ImGui's popup closes and nothing under it is pressed; a menu of the toolkit's closes too.
                 if (!ui.closed_by_press(toolui::kNoNode).empty()) (void)ui.feed(event);
+                // The keyboard goes with the press: a list of the toolkit's must not keep taking Delete from there.
+                ui.set_focus({});
                 held_ |= bit;
                 out.toPanels = true;
                 return out;
@@ -103,7 +105,11 @@ Routed FrameRouter::route(toolui::Ui& ui, const InputEvent& event, const PanelSi
             // group; Shift+F6 still goes round them all.
             const bool playPause =
                 event.type == EventType::KeyDown && event.key == toolui::UiKey::F6 && event.modifiers == 0;
-            if (panels.popupOpen || panels.textActive || playPause) {
+            // What a tool of the viewport takes is not the toolkit's as well, unless a text is being typed there.
+            const bool tool = event.type == EventType::KeyDown && !ui.text_input().wanted &&
+                              ((panels.toolDelete && event.key == toolui::UiKey::Delete) ||
+                               (panels.toolBackspace && event.key == toolui::UiKey::Backspace));
+            if (panels.popupOpen || panels.textActive || playPause || tool) {
                 out.toPanels = true;
             } else {
                 const InputResult r = ui.feed(event);

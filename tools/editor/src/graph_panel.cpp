@@ -977,7 +977,7 @@ void Editor::draw_graph_canvas(GraphModel& m) {
     }
 
     // ---- keys
-    if (u.focused && hovered && !io.WantTextInput && u.drag == GraphUi::Drag::None && !popupOpen) {
+    if (u.focused && hovered && !typing() && u.drag == GraphUi::Drag::None && !popupOpen) {
         const bool cmd = io.KeyCtrl || io.KeySuper;
         if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
             if (u.selectedLink >= 0) {

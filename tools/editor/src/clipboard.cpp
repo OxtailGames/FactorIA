@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "editor_internal.h"
+#include "fa/platform/clipboard.h"
 #include "sokol_app.h"
 
 namespace fa::editor {
@@ -39,6 +40,20 @@ const char* clipboard_get_text() {
 
 // A private clipboard holds text only: a picture on the system clipboard is none of its business.
 bool clipboard_has_text() { return g_private || system_clipboard_has_text(); }
+
+namespace {
+class ToolkitClipboard final : public Clipboard {
+public:
+    bool supported() const override { return true; }
+    std::string get() override { return clipboard_has_text() ? clipboard_get_text() : ""; }
+    void set(const std::string& text) override { clipboard_set_text(text.c_str()); }
+};
+}  // namespace
+
+Clipboard& toolkit_clipboard() {
+    static ToolkitClipboard clipboard;
+    return clipboard;
+}
 
 std::vector<std::uint8_t> clipboard_image_png() {
     return g_private ? std::vector<std::uint8_t>{} : system_clipboard_image_png();

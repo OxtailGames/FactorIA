@@ -169,7 +169,7 @@ void Editor::spline_tool_keys() {
     const Entity e = selected();
     if (e.is_null() || !world().has<Spline>(e)) return;
     ImGuiIO& io = ImGui::GetIO();
-    if (!(vpHovered_ || vpFocused_) || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
+    if (!(vpHovered_ || vpFocused_) || typing() || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
     if (ImGui::IsKeyPressed(ImGuiKey_P, false)) {
         spline_end_drag(true);
         spline_.editing = !spline_.editing;
@@ -224,9 +224,11 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     for (const SplineScreen::Tangent& t : scr.tangents)
         at_track_at(std::string("spline:tangent:") + (t.out ? "out:" : "in:") + std::to_string(t.point), t.at, t.ok);
 
-    const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper;
+    const bool keys = (vpHovered_ || vpFocused_) && !typing() && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper;
     if (!d.active && hovered) u.hover = spline_hit(scr, mouse, kHitPx);
     if (d.active && !d.wrote && !io.MouseDown[0]) spline_end_drag(false);
+
+    if (u.selected >= 0 && u.selected < int(n)) u.pickedFrame = uiFrame_;
 
     // ---- keys: Delete removes the picked point, M changes its mode, Esc lets go of the point
     if (keys && !d.active && u.selected >= 0 && u.selected < int(n)) {

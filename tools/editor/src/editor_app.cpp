@@ -1243,7 +1243,6 @@ void Editor::on_event(const sapp_event* e) {
     if (!passing || vpHovered_) scenePicture_.touch();
     const bool forPanels = route_event(*e);
     if (!engine_) return;
-    ImGuiIO& io = ImGui::GetIO();
     const bool gameActive = play_ == PlayState::Playing;
     const float dpi = dpi_ > 0 ? dpi_ : 1.0f;
     auto to_design = [&](float mx, float my) {
@@ -1256,7 +1255,7 @@ void Editor::on_event(const sapp_event* e) {
     switch (e->type) {
         case SAPP_EVENTTYPE_KEY_DOWN:
         case SAPP_EVENTTYPE_KEY_UP:
-            if (gameActive && vpFocused_ && !io.WantTextInput &&
+            if (gameActive && vpFocused_ && !typing() &&
                 forPanels &&  // a key the toolbar took does not reach the game, its press or its release
                 !(e->type == SAPP_EVENTTYPE_KEY_DOWN && e->key_repeat) &&
                 e->key_code != SAPP_KEYCODE_F9) {  // F9 marks a problem (build_ui): the game does not see it
@@ -1264,7 +1263,7 @@ void Editor::on_event(const sapp_event* e) {
             }
             break;
         case SAPP_EVENTTYPE_CHAR:
-            if (gameActive && forPanels && vpFocused_ && !io.WantTextInput && e->char_code >= 32 && e->char_code != 127)
+            if (gameActive && forPanels && vpFocused_ && !typing() && e->char_code >= 32 && e->char_code != 127)
                 engine_->input().on_text(e->char_code);
             break;
         case SAPP_EVENTTYPE_MOUSE_MOVE:
@@ -2325,6 +2324,10 @@ bool Editor::ai_blocks_play() {
     return true;
 }
 
+bool Editor::typing() const {
+    return (ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput) || (shell_ && shell_->ui().text_input().wanted);
+}
+
 void Editor::play() {
     if (!engine_ || play_ == PlayState::Playing) return;
     if (ai_blocks_play()) return;
@@ -2351,8 +2354,7 @@ void Editor::play() {
     engine_->set_paused(false);
     play_ = PlayState::Playing;
     // Keys reach the game only while the viewport is focused: focus it now (draw_viewport), unless the user types elsewhere.
-    vpFocusNext_ =
-        !(ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput) && !(shell_ && shell_->ui().text_input().wanted);
+    vpFocusNext_ = !typing();
     if (vpFocusNext_ && shell_) shell_->keys_to_view();
 }
 
@@ -2763,7 +2765,7 @@ void Editor::build_ui() {
     draw_main_menu();
 
     // Keyboard shortcuts (not while typing).
-    if (engine_ && !io.WantTextInput && panelFieldReturning_ == 0) {
+    if (engine_ && !typing() && panelFieldReturning_ == 0) {
         // With the system menu bar (macOS) Cmd+S, Z and Shift+Z are key equivalents of its Save, Undo and Redo items: the menu takes
         // the key, and handling it here too would act twice.
         const bool ctrl = io.KeyCtrl && !nativeMenu_;

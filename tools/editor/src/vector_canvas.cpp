@@ -411,7 +411,7 @@ void Editor::vector_canvas_input(VectorModel& m, bool hovered, bool editable) {
     const VecRect cv = m.scene().canvas;
     u.mouse = f;
     u.mouseInside = hovered && f.x >= cv.x0 && f.y >= cv.y0 && f.x <= cv.x1 && f.y <= cv.y1;
-    const bool keys = (u.focused || hovered) && !io.WantTextInput;
+    const bool keys = (u.focused || hovered) && !typing();
     const bool mod = io.KeyCtrl || io.KeySuper;
     const double z = std::max(double(u.zoom), 1e-6);
     const double tol = double(kHit) / z;  // a hit, in drawing units
