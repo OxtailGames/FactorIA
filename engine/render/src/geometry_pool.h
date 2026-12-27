@@ -21,7 +21,7 @@ class CommandList;
 class Device;
 }  // namespace fa::gpu
 
-namespace fa {
+namespace fa::render {
 
 // Ranges of elements (vertices, or indices) in pages: the smallest free piece that fits, over every page; what is freed
 // joins its free neighbours. A live range never moves.
@@ -81,12 +81,12 @@ public:
         std::uint32_t firstIndex = 0;
     };
     struct Stats {
-        std::uint32_t meshes = 0;  // live
-        std::uint32_t pages = 0;   // vertex and index pages
-        std::uint64_t usedBytes = 0;          // of the live meshes
-        std::uint64_t pendingBytes = 0;       // released, still waiting for the frames in flight
-        std::uint64_t reservedBytes = 0;      // of every page
-        std::uint64_t largestFreeBytes = 0;   // the largest free piece of any page
+        std::uint32_t meshes = 0;            // live
+        std::uint32_t pages = 0;             // vertex and index pages
+        std::uint64_t usedBytes = 0;         // of the live meshes
+        std::uint64_t pendingBytes = 0;      // released, still waiting for the frames in flight
+        std::uint64_t reservedBytes = 0;     // of every page
+        std::uint64_t largestFreeBytes = 0;  // the largest free piece of any page
     };
 
     GeometryPool(gpu::Device& device, std::size_t vertexStride);
@@ -135,4 +135,4 @@ private:
     std::uint32_t nextId_ = 0;
 };
 
-}  // namespace fa
+}  // namespace fa::render

@@ -1165,6 +1165,13 @@ void Renderer::set_geometry_cache_wait(bool wait) {
     if (impl_ && impl_->assets) impl_->assets->set_geometry_cache_wait(wait);
 }
 bool Renderer::geometry_cache_wait() const { return !impl_ || !impl_->assets || impl_->assets->geometry_cache_wait(); }
+void Renderer::set_geometry_pool(bool on) {
+    if (impl_ && impl_->assets) impl_->assets->set_geometry_pool(on);
+}
+bool Renderer::geometry_pool() const { return impl_ && impl_->assets && impl_->assets->geometry_pool(); }
+GeometryPoolStats Renderer::geometry_pool_stats() const {
+    return impl_ && impl_->assets ? impl_->assets->geometry_pool_stats() : GeometryPoolStats{};
+}
 bool Renderer::geometry_caches_behind() const {
     const GeoCacheMeshes* geo = impl_ && impl_->assets ? impl_->assets->geo_caches_if_made() : nullptr;
     return geo && geo->behind();

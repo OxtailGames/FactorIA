@@ -1325,7 +1325,8 @@ bool SokolCommandList::indirect_ready(Buffer args, std::size_t offset, int drawC
     if (!bound_ || !bindings_.indexBuffer.valid())
         return wrong("no index buffer is bound since set_pipeline (Bindings::indexBuffer)");
     if (bindings_.indexBufferOffset != 0)
-        return wrong("Bindings::indexBufferOffset must be 0 (say where the indices start in the arguments' firstIndex)");
+        return wrong(
+            "Bindings::indexBufferOffset must be 0 (say where the indices start in the arguments' firstIndex)");
     if (!device_.indirectBuffers_.count(args.id)) return wrong("`args` was not made with BufferUsage::indirect");
     if (const char* problem =
             draw_indirect_problem(sg_query_buffer_size(sg_buffer{args.id}), offset, drawCount, stride))

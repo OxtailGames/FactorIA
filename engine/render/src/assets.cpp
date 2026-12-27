@@ -25,6 +25,7 @@
 #include "fa/scene/world_canvas.h"
 #include "decal_atlas.h"
 #include "geo_cache_draw.h"
+#include "geometry_pool.h"
 #include "assets_streaming.h"
 #include "assets_virtual.h"
 #include "streaming_wants.h"
@@ -228,11 +229,23 @@ gpu::Buffer make_data_buffer(gpu::Device& device, const void* data, std::size_t 
     return device.make_buffer(d);
 }
 
+// `pool` and `list` (both or neither): the part goes to the shared buffers when they take it.
 SubMesh upload_submesh(gpu::Device& device, const std::vector<MeshVertex>& v, const std::vector<std::uint32_t>& idx,
-                       const char* label, bool accel = false, bool storage = false) {
+                       const char* label, bool accel = false, bool storage = false, GeometryPool* pool = nullptr,
+                       gpu::CommandList* list = nullptr) {
     SubMesh m;
-    m.vb = make_data_buffer(device, v.data(), v.size() * sizeof(MeshVertex), label, false, accel, storage);
-    m.ib = make_data_buffer(device, idx.data(), idx.size() * sizeof(std::uint32_t), label, true, accel);
+    std::optional<GeometryPool::Mesh> pooled;
+    if (pool && list) pooled = pool->add(*list, v.data(), v.size(), idx.data(), idx.size(), device.frame_index());
+    if (pooled) {
+        m.vb = pooled->vb;
+        m.ib = pooled->ib;
+        m.baseVertex = int(pooled->baseVertex);
+        m.ibOffset = int(std::size_t(pooled->firstIndex) * sizeof(std::uint32_t));
+        m.poolMesh = pooled->id;
+    } else {
+        m.vb = make_data_buffer(device, v.data(), v.size() * sizeof(MeshVertex), label, false, accel, storage);
+        m.ib = make_data_buffer(device, idx.data(), idx.size() * sizeof(std::uint32_t), label, true, accel);
+    }
     m.vertexCount = int(v.size());
     m.indexCount = int(idx.size());
     compute_bounds(v, m.bmin, m.bmax);
@@ -805,8 +818,11 @@ public:
             // A part with morph targets is read by it too (the morph blend of the ray tracing scene, M108.1): its vertices only.
             const bool vbStorage = skinStorage || (assets_.accelInput_ && part.morph && part.morph->targets > 0 &&
                                                    assets_.gpu_.device().features().compute);
+            const bool fixedShape =
+                !part.skinned() && !(part.morph && part.morph->targets > 0) && !part.material.blended;
+            GeometryPool* const pool = fixedShape ? assets_.upload_pool() : nullptr;
             SubMesh sm = upload_submesh(assets_.gpu_.device(), part.verts, part.idx, path.c_str(), assets_.accelInput_,
-                                        vbStorage);
+                                        vbStorage, pool, pool ? &assets_.gpu_.commands() : nullptr);
             bytes += part.verts.size() * sizeof(MeshVertex) + part.idx.size() * sizeof(std::uint32_t);
             const SubMesh& m = part.material;
             sm.materialName = m.materialName;
@@ -992,13 +1008,9 @@ void Assets::set_accel_input(bool on) {
     if (on == accelInput_) return;
     accelInput_ = on;
     if (!on) return;  // the buffers made so far keep their usage; the next ones are made without it
-    // The meshes uploaded before the switch were made without accelBuildInput and cannot be read by a build: load them again in place (a
-    // placeholder shares the buffers of the missing-mesh cube, which are made without it too and are never traced).
-    std::vector<std::string> keys;
-    for (const auto& [k, m] : meshes_)
-        if (!m->placeholder) keys.push_back(k);
-    std::sort(keys.begin(), keys.end());  // meshes_ is unordered: the same order on every platform
-    for (const std::string& k : keys) load_mesh(k);
+    // The meshes uploaded before the switch were made without accelBuildInput (and may sit in the shared buffers) and cannot be
+    // read by a build.
+    reload_meshes();
     for (auto& [id, pm] : procedural_) {
         destroy_procedural(pm);
         if (pm.asset) {
@@ -1019,13 +1031,52 @@ void Assets::set_accel_input(bool on) {
     }
 }
 
+// A placeholder shares the buffers of the missing-mesh cube, which keeps its own (and is never traced).
+void Assets::reload_meshes() {
+    std::vector<std::string> keys;
+    for (const auto& [k, m] : meshes_)
+        if (!m->placeholder) keys.push_back(k);
+    std::sort(keys.begin(), keys.end());  // meshes_ is unordered: the same order on every platform
+    for (const std::string& k : keys) load_mesh(k);
+}
+
+void Assets::set_geometry_pool(bool on) {
+    if (on == geometryPool_) return;
+    geometryPool_ = on;
+    if (on && !pool_) pool_ = std::make_unique<GeometryPool>(gpu_.device(), sizeof(MeshVertex));
+    reload_meshes();
+}
+
+GeometryPoolStats Assets::geometry_pool_stats() const {
+    GeometryPoolStats out;
+    if (!pool_) return out;
+    const GeometryPool::Stats s = pool_->stats();
+    out.meshes = s.meshes;
+    out.pages = s.pages;
+    out.usedBytes = s.usedBytes;
+    out.pendingBytes = s.pendingBytes;
+    out.reservedBytes = s.reservedBytes;
+    out.largestFreeBytes = s.largestFreeBytes;
+    return out;
+}
+
+GeometryPool* Assets::upload_pool() {
+    // The copy into a page is a command outside a pass: a mesh first asked for inside one has its own buffers.
+    if (!geometryPool_ || accelInput_ || gpu_.commands().pass_state() != gpu::PassState::None) return nullptr;
+    return pool_.get();
+}
+
 void Assets::destroy_mesh(MeshAsset& m) {
     if (meshRelease_) meshRelease_(&m);
     drop_subsets(m);
     destroy_mesh_lightmap(m);
     for (auto& p : m.parts) {
-        gpu_.device().destroy_buffer(p.vb);
-        gpu_.device().destroy_buffer(p.ib);
+        if (p.poolMesh) {  // ranges of shared buffers: free once the frames in flight are done with them
+            pool_->release(p.poolMesh, gpu_.device().frame_index());
+        } else {
+            gpu_.device().destroy_buffer(p.vb);
+            gpu_.device().destroy_buffer(p.ib);
+        }
         if (p.skinVb.id) gpu_.device().destroy_buffer(p.skinVb);
         if (p.uv1Vb.id) gpu_.device().destroy_buffer(p.uv1Vb);
         if (p.color1Vb.id) gpu_.device().destroy_buffer(p.color1Vb);
@@ -2287,6 +2338,7 @@ void Assets::update_streaming() {
     virtual_->update();
     if (virtual_->budget_bytes() != atlasBytes_) apply_streaming_budget();
     if (streaming_) streaming_->update();
+    if (pool_) pool_->collect(gpu_.device().frame_index());
 }
 
 void Assets::want_texture(const TextureAsset* t, float uvPerPixel) {
@@ -2413,7 +2465,9 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
     std::vector<MeshVertex> v;
     std::vector<std::uint32_t> idx;
     if (build_primitive(name, v, idx)) {
-        SubMesh sm = upload_submesh(gpu_.device(), v, idx, name.c_str(), accelInput_);
+        GeometryPool* const pool = upload_pool();
+        SubMesh sm = upload_submesh(gpu_.device(), v, idx, name.c_str(), accelInput_, false, pool,
+                                    pool ? &gpu_.commands() : nullptr);
         if (texture_streaming()) sm.uvDensity = mesh_uv_density(v, idx);
         m.bmin = sm.bmin;
         m.bmax = sm.bmax;
@@ -2920,6 +2974,8 @@ bool Assets::lightmap_use(const LightmapSetAsset& set, const std::string& entity
                     SubMesh& p = lm.parts[i];
                     p.vb = lm.vb;
                     p.ib = lm.ib;
+                    p.baseVertex = 0;  // buffers of its own
+                    p.poolMesh = 0;
                     p.uv1Vb = lm.uv;
                     p.color1Vb = lm.color1;
                     p.windVb = {};  // a lightmapped part is drawn still

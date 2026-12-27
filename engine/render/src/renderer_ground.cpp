@@ -80,7 +80,8 @@ std::uint64_t overlay_hash(const GroundOverlay& o, const Mat4& toLocal) {
                     o.occlusionStrength, o.alphaCutoff, o.opacity, o.angleScale, o.uvScale.x, o.uvScale.y, o.lo.x,
                     o.lo.y, o.lo.z, o.hi.x, o.hi.y, o.hi.z})
         h = mix_float(h, f);
-    if (o.part) h = mix_hash(mix_hash(h, o.part->vb.id), std::uint64_t(o.part->ibOffset));
+    if (o.part)  // a part of the shared buffers may come back at the same place: its pool id tells
+        h = mix_hash(mix_hash(mix_hash(h, o.part->vb.id), std::uint64_t(o.part->ibOffset)), o.part->poolMesh);
     return h;
 }
 
@@ -676,6 +677,7 @@ void GroundTextures::draw_page(Gpu& gpu, const TextureAsset* white, Record& r, i
                 list.set_pipeline(mesh_[section]);
                 gpu::Bindings b;
                 b.vertexBuffers[0] = o.part->vb;
+                b.vertexBufferOffsets[0] = o.part->vertex_offset();
                 b.indexBuffer = o.part->ib;
                 b.indexBufferOffset = o.part->ibOffset;
                 const TextureAsset* maps[4] = {o.albedo, o.normal, o.mr, o.occlusion};

@@ -584,6 +584,12 @@ struct SubMesh {
     int ibOffset = 0;  // byte offset of this part's first index in `ib` (a procedural mesh's submeshes share one pair)
     int vertexCount = 0;
     int indexCount = 0;
+    // A part whose vertices and indices are ranges of the shared buffers (geometry_pool.h; Assets::set_geometry_pool): where
+    // its vertices start in `vb`, and its id in the pool (0 = `vb` and `ib` are its own). Indices count from the part's first
+    // vertex, so `vb` is bound at vertex_offset(); the other vertex streams of a part are its own and start at 0.
+    int baseVertex = 0;
+    std::uint32_t poolMesh = 0;
+    int vertex_offset() const { return baseVertex * int(sizeof(MeshVertex)); }
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};
     std::string materialName;  // glTF material name ("" = none): the key of MeshRenderer.materialColors
     Color baseColor{1, 1, 1, 1};
@@ -850,6 +856,7 @@ struct PipelineKey {
 // Custom materials (MeshRenderer.material, docs/design/CUSTOM_SHADERS.md)
 // ---------------------------------------------------------------------------
 class Assets;
+class GeometryPool;
 constexpr int kMaxMaterialParams = 16,
               kMaxMaterialTextures =
                   4;  // each a vec4 of the fa_material block (fa/tooling/shaders.h kMaterialMaxParams)
@@ -1872,6 +1879,13 @@ public:
     // and drops the buffers of the procedural ones, which the next use uploads again; the meshes of the next uploads are made with it.
     void set_accel_input(bool on);
     bool accel_input() const { return accelInput_; }
+    // Shared geometry buffers (Renderer::set_geometry_pool): while on, the static opaque parts of models and primitives are
+    // ranges of a few large vertex and index buffers. Skinned, morphed and blended parts, meshes made at run time and every
+    // mesh while ray tracing is on (a BLAS is built from a buffer of its own) keep their own. A change loads the uploaded
+    // meshes again, in place.
+    void set_geometry_pool(bool on);
+    bool geometry_pool() const { return geometryPool_; }
+    GeometryPoolStats geometry_pool_stats() const;
     // The triangles of a part of `mesh` as the light grid takes an emissive one. A file's are made when it is loaded; a mesh
     // made at run time has them made here, on the first ask after each change, so one that never glows costs nothing. Null
     // without set_accel_input(true) and for a mesh with no data to make them from.
@@ -2022,7 +2036,12 @@ private:
     std::unique_ptr<LightmapSetAsset> lightmapSet_;
     std::string
         lightmapSetPath_;  // the path lightmapSet_ was asked for (kept when it failed, so a bad manifest is read once)
-    bool accelInput_ = false;                            // set_accel_input
+    bool accelInput_ = false;             // set_accel_input
+    bool geometryPool_ = false;           // set_geometry_pool
+    std::unique_ptr<GeometryPool> pool_;  // made when it is first switched on
+    // Where a static part uploaded now goes: the pool, or null for buffers of its own.
+    GeometryPool* upload_pool();
+    void reload_meshes();                                // every uploaded model and primitive, in place
     bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
     std::function<void()> clipPartHook_;                 // set_clip_part_hook

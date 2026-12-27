@@ -6463,6 +6463,7 @@ void Renderer::Impl::draw_shadow_run(DrawContext& ctx, gpu::CommandList& cl, mes
                              : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
         gpu::Bindings b;
         b.vertexBuffers[0] = p.vb;
+        b.vertexBufferOffsets[0] = p.vertex_offset();
         b.vertexBuffers[1] = inst;
         b.vertexBufferOffsets[1] = int(first * kMeshInstanceBytes);
         if (skinned) b.vertexBuffers[2] = p.skinVb;
@@ -6982,6 +6983,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                     wind));  // the engine's program of a fading draw: with the dither
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
+                b.vertexBufferOffsets[0] = part.vertex_offset();
                 b.vertexBuffers[1] = ctx.mainInst;
                 b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
                 if (skinned) b.vertexBuffers[2] = part.skinVb;
@@ -7103,6 +7105,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             cl.set_pipeline(pipe);
             gpu::Bindings b;
             b.vertexBuffers[0] = part.vb;
+            b.vertexBufferOffsets[0] = part.vertex_offset();
             b.vertexBuffers[1] = ctx.mainInst;
             b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
             if (skinned) b.vertexBuffers[2] = part.skinVb;
@@ -7223,6 +7226,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 cl.set_pipeline(pipe);
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
+                b.vertexBufferOffsets[0] = part.vertex_offset();
                 b.vertexBuffers[1] = ctx.mainInst;
                 b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
                 if (skinned) b.vertexBuffers[2] = part.skinVb;
@@ -7362,6 +7366,7 @@ void Renderer::Impl::vt_feedback_pass(DrawContext& ctx, const Target& t, render:
                 cl.set_pipeline(pipe);
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
+                b.vertexBufferOffsets[0] = part.vertex_offset();
                 b.vertexBuffers[1] = ctx.mainInst;
                 b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
                 if (skinned) b.vertexBuffers[2] = part.skinVb;
@@ -7478,6 +7483,7 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             cl.set_pipeline(pipe);
             gpu::Bindings bind;
             bind.vertexBuffers[0] = part.vb;
+            bind.vertexBufferOffsets[0] = part.vertex_offset();
             bind.vertexBuffers[1] = ctx.mainInst;
             bind.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
             if (skinned)
@@ -8415,6 +8421,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc, int phas
                                 pd.clip && gpu.scene_a2c(isBlend), morphed, hull));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
+                        b.vertexBufferOffsets[0] = part.vertex_offset();
                         b.vertexBuffers[1] = doubled ? ctx.stereoInst : mainInst;
                         b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes) * (doubled ? 2 : 1);
                         if (skinned) b.vertexBuffers[2] = part.skinVb;

@@ -1093,10 +1093,10 @@ std::shared_ptr<TrackedResource> D3d12CommandList::indirect_args(const char* wha
 }
 
 bool D3d12CommandList::require_indirect(const std::shared_ptr<TrackedResource>& t) {
-    constexpr StateBits reads = StateBits(
-        D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER |
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
-        D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE);
+    constexpr StateBits reads =
+        StateBits(D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER |
+                  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+                  D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE);
     StateBits want = StateBits(D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     if (const auto it = useIndex_.find(t.get()); it != useIndex_.end()) {
         const StateBits current = uses_[it->second].current[0];
@@ -1133,8 +1133,8 @@ void D3d12CommandList::draw_indexed_indirect(Buffer args, std::size_t offset, in
     } else {
         // The signature's stride is the arguments' own: arguments spaced wider run one at a time.
         for (int i = 0; i < drawCount; ++i)
-            list_->ExecuteIndirect(signature, 1, tracked->resource.get(),
-                                   UINT64(offset) + UINT64(i) * UINT64(stride), nullptr, 0);
+            list_->ExecuteIndirect(signature, 1, tracked->resource.get(), UINT64(offset) + UINT64(i) * UINT64(stride),
+                                   nullptr, 0);
     }
     uavsWritten_ = !boundUavs_.empty();
     empty_ = false;

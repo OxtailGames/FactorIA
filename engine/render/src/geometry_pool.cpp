@@ -6,7 +6,7 @@
 
 #include "gpu/device.h"
 
-namespace fa {
+namespace fa::render {
 
 std::uint32_t PageRanges::add_page(std::uint32_t capacity) {
     std::uint32_t at = 0;
@@ -174,8 +174,7 @@ std::optional<GeometryPool::Mesh> GeometryPool::add(gpu::CommandList& list, cons
     const auto v = take(vertices_, e.vertexCount);
     if (!v) return std::nullopt;
     const auto i = take(indices_, e.indexCount);
-    if (!i || !fill(list, vertices_, *v, vertices, e.vertexCount) ||
-        !fill(list, indices_, *i, indices, e.indexCount)) {
+    if (!i || !fill(list, vertices_, *v, vertices, e.vertexCount) || !fill(list, indices_, *i, indices, e.indexCount)) {
         vertices_.ranges.release(*v, e.vertexCount);
         if (i) indices_.ranges.release(*i, e.indexCount);
         drop_empty_pages(vertices_);
@@ -237,10 +236,10 @@ GeometryPool::Stats GeometryPool::stats() const {
         s.largestFreeBytes = std::max(s.largestFreeBytes, std::uint64_t(p->ranges.largest_free()) * p->stride);
     }
     for (const Pending& p : pending_)
-        s.pendingBytes += std::uint64_t(p.entry.vertexCount) * vertices_.stride +
-                          std::uint64_t(p.entry.indexCount) * indices_.stride;
+        s.pendingBytes +=
+            std::uint64_t(p.entry.vertexCount) * vertices_.stride + std::uint64_t(p.entry.indexCount) * indices_.stride;
     s.usedBytes -= s.pendingBytes;
     return s;
 }
 
-}  // namespace fa
+}  // namespace fa::render

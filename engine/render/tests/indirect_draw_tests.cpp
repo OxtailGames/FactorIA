@@ -52,21 +52,21 @@ struct Probe {
     std::vector<View> views;
 
     explicit Probe(Device& d, bool pipelines = true) : dev(d) {
-        const float corners[] = {-1, -1, 1, -1, 1,  1,  -1, 1,              // square
-                                 -1, -1, 1, -1, 0,  1,                      // triangle
-                                 0,  -1, 1, 0,  0,  1,  -1, 0,              // diamond
-                                 -1, 0,  -0.5f, -1, 0.5f, -1, 1, 0, 0.5f, 1, -0.5f, 1};  // hexagon
-        const std::uint32_t order[] = {0, 1, 2, 0, 2, 3,                    //
-                                       0, 1, 2,                             //
-                                       0, 1, 2, 0, 2, 3,                    //
+        const float corners[] = {-1, -1, 1,     -1, 1,    1,  -1, 1,                      // square
+                                 -1, -1, 1,     -1, 0,    1,                              // triangle
+                                 0,  -1, 1,     0,  0,    1,  -1, 0,                      // diamond
+                                 -1, 0,  -0.5f, -1, 0.5f, -1, 1,  0, 0.5f, 1, -0.5f, 1};  // hexagon
+        const std::uint32_t order[] = {0, 1, 2, 0, 2, 3,                                  //
+                                       0, 1, 2,                                           //
+                                       0, 1, 2, 0, 2, 3,                                  //
                                        0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5};
         const Shape shapes[4] = {{6, 0, 0}, {3, 6, 4}, {6, 9, 7}, {12, 15, 11}};
         std::vector<float> perInstance;
         for (int i = 0; i < kDraws; ++i) {
             const float x = (float(i % kColumns) + 0.5f) / float(kColumns) * 2.0f - 1.0f;
             const float y = (float(i / kColumns) + 0.5f) / float(kRows) * 2.0f - 1.0f;
-            const float row[8] = {x, y, 0.021f, 0.0f, float(i % 8) / 7.0f, float(i / 8 % 8) / 7.0f,
-                                  float(i / 64) / 15.0f, 1.0f};
+            const float row[8] = {
+                x, y, 0.021f, 0.0f, float(i % 8) / 7.0f, float(i / 8 % 8) / 7.0f, float(i / 64) / 15.0f, 1.0f};
             perInstance.insert(perInstance.end(), row, row + 8);
             const Shape& s = shapes[(i * 7 + i / kColumns) % 4];
             // Every 11th draw has no instance: it draws nothing.
@@ -74,8 +74,8 @@ struct Probe {
         }
         vertices = buffer(corners, sizeof corners, {.vertexBuffer = true}, "probe vertices");
         indices = buffer(order, sizeof order, {.indexBuffer = true}, "probe indices");
-        instances = buffer(perInstance.data(), perInstance.size() * sizeof(float), {.vertexBuffer = true},
-                           "probe instances");
+        instances =
+            buffer(perInstance.data(), perInstance.size() * sizeof(float), {.vertexBuffer = true}, "probe instances");
 
         draw = dev.make_shader(generated_shader_desc(dev, &indirect_probe_draw_shader_desc));
         PipelineDesc pd;

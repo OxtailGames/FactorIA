@@ -13,6 +13,7 @@
 
 using namespace fa;
 using namespace fa::gpu;
+using namespace fa::render;
 
 namespace {
 

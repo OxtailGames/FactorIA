@@ -371,7 +371,7 @@ struct PixelFormatCaps {
 
 // Optional features of the device (sg_features).
 struct Features {
-    bool originTopLeft = false;             // framebuffer y goes down (D3D, Metal, Vulkan)
+    bool originTopLeft = false;  // framebuffer y goes down (D3D, Metal, Vulkan)
     // CommandList::dispatch_indirect (Metal, Vulkan, Direct3D 11 and 12, OpenGL 4.3)
     bool dispatchIndirect = false;
     bool clipDistance = false;              // the vertex stage's gl_ClipDistance clips (two eyes in one pass, M124)
@@ -389,8 +389,8 @@ struct Features {
     // streams are read from it. A shader's instance index includes it on Metal and Vulkan and does NOT on Direct3D and
     // GL: what must work everywhere takes the instance from a per-instance vertex attribute.
     bool drawIndirectFirstInstance = false;
-    bool dualSourceBlending = false;        // the Src1 blend factors work
-    bool vertexFormatInt10N2 = false;       // VertexFormat::Int10N2 works
+    bool dualSourceBlending = false;                   // the Src1 blend factors work
+    bool vertexFormatInt10N2 = false;                  // VertexFormat::Int10N2 works
     bool copyBufferToImageRelaxedBufferType = false;   // any buffer can be the source of copy_buffer_to_image
     bool copyBufferToImageRelaxedBytesPerRow = false;  // copy_buffer_to_image accepts any row pitch
     bool glTextureViews = false;                       // GL: views can name a mip/slice range of an image
@@ -540,7 +540,7 @@ bool pixel_format_signed_normalized(PixelFormat f);
 struct BufferUsage {
     bool vertexBuffer = false;
     bool indexBuffer = false;
-    bool storageBuffer = false;       // a compute or vertex shader reads (or writes) it through a storage view
+    bool storageBuffer = false;  // a compute or vertex shader reads (or writes) it through a storage view
     // The GPU reads arguments from it: dispatch_indirect, draw_indexed_indirect. Direct3D 11: not with writeTransient.
     bool indirect = false;
     bool stagingBuffer = false;       // only a copy source (written with write_buffer)

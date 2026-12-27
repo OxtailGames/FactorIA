@@ -538,6 +538,15 @@ struct StereoView {
 };
 }  // namespace render
 
+// The shared geometry buffers (Renderer::set_geometry_pool). All zero while they were never switched on.
+struct GeometryPoolStats {
+    std::uint32_t meshes = 0, pages = 0;
+    std::uint64_t usedBytes = 0;         // of the parts in the buffers
+    std::uint64_t pendingBytes = 0;      // released, kept until the frames in flight are done with them
+    std::uint64_t reservedBytes = 0;     // of every buffer
+    std::uint64_t largestFreeBytes = 0;  // the longest free run of one buffer
+};
+
 class Renderer {
 public:
     Renderer();
@@ -1060,6 +1069,11 @@ public:
     // cache frame a worker has read, and Engine waits again for the pictures that are asked for.
     void set_geometry_cache_wait(bool wait);
     bool geometry_cache_wait() const;
+    // Shared geometry buffers: the static opaque parts of models and primitives become ranges of a few large vertex and
+    // index buffers. Off by default, and nothing on screen differs. A change loads the uploaded meshes again; after init().
+    void set_geometry_pool(bool on);
+    bool geometry_pool() const;
+    GeometryPoolStats geometry_pool_stats() const;
     // Something on screen shows an older cache frame than the one of its `time`: drawn again with wait, it would not.
     bool geometry_caches_behind() const;
     Json asset_report() const;  // loaded assets + failures (missing files with hints)
