@@ -917,8 +917,9 @@ TEST_CASE("xr msaa: glass, water, Water2D and the underwater view with four samp
             return;
         }
         CHECK(error_count() == 0);
+        // The smoothed pixels of the edges are no longer red (4 to 6 % of them, by device); an eye without its card is 50 %.
         CHECK(red(four.left).pixels + red(four.right).pixels ==
-              doctest::Approx(red(one.left).pixels + red(one.right).pixels).epsilon(0.05));
+              doctest::Approx(red(one.left).pixels + red(one.right).pixels).epsilon(0.1));
         INFO("left " << differing(one.left, four.left) << ", right " << differing(one.right, four.right));
         CHECK(differing(one.left, four.left) < 1500);  // the edges, smoothed
         CHECK(differing(one.right, four.right) < 1500);
