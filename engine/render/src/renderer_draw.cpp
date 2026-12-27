@@ -8138,7 +8138,11 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
                 shadows.fa_vsm_sel[2] = 0.0f;
                 shadows.fa_shadow_cfg[1] = 0.0f;  // no blend towards a second level
             }
-            volFx.march(gpu, ctx.postPlan.vol, *vt, pt->texView, shadowTex, ctx.lightView, shadows, &stats.drawCalls);
+            VolVolumes volumes{ctx.white->view};
+            if (ctx.fuScene.fa_gi_px[2] > 0.5f && probes.atlas.valid())
+                volumes = {probes.atlas.tex, int(ctx.fuScene.fa_gi_px[1]), int(ctx.fuScene.fa_gi_px[2])};
+            volFx.march(gpu, ctx.postPlan.vol, *vt, pt->texView, shadowTex, ctx.lightView, volumes, shadows,
+                        &stats.drawCalls);
         });
     }
     // The subsurface draw (M73.5): in this camera's own job, after its shadow and prepass passes (it reads this job's shadow atlas); the blur and the pass that

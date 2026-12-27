@@ -1765,6 +1765,7 @@ vec3 fa_gi_light(vec3 n, vec3 acc, inout float left) {
     return acc;
 }
 
+@include_block fa_pv_find
 @include_block fa_pv_read
 
 // The diffuse light of a fragment no mesh's baked data reaches: the ProbeVolumes where they cover it (fa_pv_apply), the realtime GI

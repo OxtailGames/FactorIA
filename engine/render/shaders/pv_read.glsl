@@ -1,6 +1,6 @@
 // The ProbeVolumes, read by the lit pixel (M126.2b; docs/design/ARCHITECTURE_PROBES.md, "Probe volumes on the GPU").
 // Included by mesh_common.glsl: fa_pv_globals before the light hooks (fa_baked_keep reads the cover), fa_pv_read after the helpers it
-// uses (fa_light_texel, fa_gi_fetch, fa_oct_encode).
+// uses (fa_light_texel, fa_gi_fetch, fa_oct_encode). fa_pv_find needs fa_light_texel alone: volumetric.glsl reads the tables too.
 //
 // fa_gi_px.y = the first texel of the view's volume region in the light data texture, .z = how many volumes it has (0 = none: nothing
 // here runs), .w = 1 for the probeVolumes debug view. The region is three texels a volume, then their tables (probe_volume_gpu.h):
@@ -15,7 +15,7 @@ float fa_pv_cover = 0.0;       // the part of the fragment the volumes answer fo
 vec3 fa_pv_info = vec3(0.0);   // of the finest volume there, for the debug view: level, the share of its 8 probes in use, checker
 @end
 
-@block fa_pv_read
+@block fa_pv_find
 // The record texel of the table leaf that holds `rel` (lattice units from the table's origin), 0 = nothing there.
 int fa_pv_find(int base, vec3 rel, vec3 dims, int rootLevel) {
     float span = float(3 << rootLevel);  // a brick is 3 cells a side
@@ -34,7 +34,9 @@ int fa_pv_find(int base, vec3 rel, vec3 dims, int rootLevel) {
     }
     return code < 0 ? -code : 0;
 }
+@end
 
+@block fa_pv_read
 // One volume toward n: rgb = its light (irradiance / pi), a = how much of the fragment it answers for. v: toward the camera.
 vec4 fa_pv_volume(int region, int vol, vec3 n, vec3 v, out float spacing, out vec3 info) {
     spacing = 0.0;

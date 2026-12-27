@@ -26,6 +26,7 @@
 // of that name, the same selection as the mesh shaders). It takes the light's position as an argument, so it never assumes the stride of a
 // light's texels; vol_shadow_local does the same (`lp`, from the uniform array, and only the index of the shadow region: lcfg + li).
 @include shadow_common.glsl
+@include pv_read.glsl
 
 @vs vs
 layout(binding=0) uniform vol_vs_params {
@@ -45,7 +46,9 @@ void main() {
 layout(binding=0) uniform texture2D tex_p;      // the prepass
 layout(binding=1) uniform texture2D fa_shadow_tex;
 layout(binding=2) uniform texture2D fa_light_tex;
+layout(binding=3) uniform texture2D tex_atlas;    // the probe atlas: the ProbeVolumes' blocks (any image without them)
 layout(binding=0) uniform sampler smp_pt;
+layout(binding=1) uniform sampler smp_atlas;
 @image_sample_type tex_p unfilterable_float
 @image_sample_type fa_shadow_tex unfilterable_float
 @image_sample_type fa_light_tex unfilterable_float
@@ -67,6 +70,7 @@ layout(binding=1) uniform vol_params {
     vec4 m;         // x = density at and below the base (per metre), y = height base (world y), z = height falloff (per metre), w = anisotropy g
     vec4 albedo;    // rgb = the colour of the medium (SceneSettings.fogColor in the scene's colour space)
     vec4 amb;       // rgb = SceneSettings.ambientLight * volumetricAmbient (before the albedo)
+    vec4 pvv;       // the ProbeVolumes: x = first texel of the view's volume region in the light data, y = how many (0 = none), z = volumetricAmbient
 };
 layout(binding=2) uniform vol_lights {
     vec4 dirs[8];   // directional light k: [2k] xyz = the direction TO the light, w = 1 when the sun's shadow applies (cascaded atlas); [2k+1] rgb = colour * intensity * strength
@@ -92,6 +96,75 @@ float sane(float x) {
     return clamp(x, 0.0, 60000.0);
 }
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+@include_block fa_pv_find
+
+vec4 vol_atlas(vec2 texel) { return textureLod(sampler2D(tex_atlas, smp_atlas), texel / vec2(textureSize(sampler2D(tex_atlas, smp_atlas), 0)), 0.0); }
+
+vec2 vol_oct(vec3 d) {
+    vec3 p = d / max(abs(d.x) + abs(d.y) + abs(d.z), 1.0e-12);
+    if (p.y >= 0.0) { return p.xz; }
+    return vec2((1.0 - abs(p.z)) * (p.x < 0.0 ? -1.0 : 1.0), (1.0 - abs(p.x)) * (p.z < 0.0 ? -1.0 : 1.0));
+}
+
+// The light the ProbeVolumes give the medium at p (the mean of what arrives from all sides): rgb, and in a how much of the
+// point they answer for. The same tables and blocks as the lit pixel reads (pv_read.glsl), cheaper: the finest volume there,
+// one brick of it, the probes that see the point by their depth moments.
+vec4 vol_pv(vec3 p) {
+    int region = int(pvv.x + 0.5);
+    int count = int(pvv.y + 0.5);
+    vec4 found = vec4(0.0);
+    float finest = 1.0e30;
+    for (int vol = 0; vol < 8; ++vol) {
+        if (vol >= count) { break; }
+        vec4 h0 = fa_light_texel(region + 3 * vol);
+        vec4 h1 = fa_light_texel(region + 3 * vol + 1);
+        vec4 h2 = fa_light_texel(region + 3 * vol + 2);
+        float minSpacing = max(h0.w, 1.0e-4);
+        vec3 g = (p - h0.xyz) / minSpacing;
+        int base = region + int(h2.x + 0.5);
+        int rec = fa_pv_find(base, g, h1.xyz, int(h1.w + 0.5));
+        if (rec == 0) { continue; }
+        int at = fa_light_texel(base + rec).x < 0.0 ? int(fa_light_texel(base + rec + 1).x) : rec;
+        vec4 brick = fa_light_texel(base + at);
+        float cell = float(1 << int(brick.x + 0.5));
+        if (!(minSpacing * cell < finest)) { continue; }
+        vec3 spot = clamp(g, brick.yzw, brick.yzw + vec3(3.0 * cell));
+        float within = 1.0 - length(g - spot) / cell;
+        if (!(within > 0.0)) { continue; }
+        vec3 local = (spot - brick.yzw) / cell;
+        vec3 i0 = clamp(floor(local), vec3(0.0), vec3(2.0));
+        vec3 f = clamp(local - i0, vec3(0.0), vec3(1.0));
+        vec3 sum = vec3(0.0);
+        float total = 0.0;
+        for (int k = 0; k < 8; ++k) {
+            vec3 d = vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1));
+            float w = (d.x > 0.5 ? f.x : 1.0 - f.x) * (d.y > 0.5 ? f.y : 1.0 - f.y) * (d.z > 0.5 ? f.z : 1.0 - f.z);
+            vec3 q = i0 + d;
+            int idx = int(q.x + 4.0 * q.y + 16.0 * q.z + 0.5);
+            int blk = int(fa_light_texel(base + at + 1 + idx / 4)[idx & 3]);
+            if (!(w > 0.0) || blk < 0) { continue; }
+            vec2 org = vec2(float(blk % 102) * 10.0, 1024.0 + float(blk / 102) * 11.0);  // gi_block_origin
+            vec3 toPoint = (g - (brick.yzw + q * cell)) * minSpacing - vol_atlas(org + vec2(9.5, 10.5)).rgb;
+            float dist = length(toPoint);
+            if (dist > 1.0e-4) {
+                vec2 mom = vol_atlas(org + vec2(1.0) + (vol_oct(toPoint / dist) * 0.5 + vec2(0.5)) * 8.0).rg;
+                float dn = min(dist / h2.y, 1.0);
+                if (dn > mom.x) {
+                    float variance = max(mom.y - mom.x * mom.x, 0.0);
+                    float cheb = variance / max(variance + (dn - mom.x) * (dn - mom.x), 1.0e-12);
+                    w *= cheb * cheb * cheb;
+                }
+            }
+            sum += vol_atlas(org + vec2(0.5, 10.5)).rgb * w;
+            total += w;
+        }
+        if (!(total > 1.0e-5)) { continue; }
+        finest = minSpacing * cell;
+        found = vec4(max(sum / total, vec3(0.0)) * (0.282094792 * h2.z), within * smoothstep(0.0, 0.02, total));
+    }
+    return found;
+}
 
 // The Henyey-Greenstein phase function times 4 pi: 1 for g = 0 (the same in every direction), so the light colours keep their meaning.
 // `c` is the cosine of the angle between the direction to the light and the direction the camera looks along the ray.
@@ -225,6 +298,14 @@ void main() {
 
     // Ambient light and the directional lights: `steps` samples along the whole ray, each the part of the medium it stands for.
     float dt = len / float(max(steps, 1));
+    // With ProbeVolumes the ambient part follows them: read at four points of the ray and taken linearly between them.
+    vec3 around[4] = vec3[4](amb.rgb, amb.rgb, amb.rgb, amb.rgb);
+    if (pvv.y > 0.5) {
+        for (int k = 0; k < 4; k++) {
+            vec4 inside = vol_pv(eye.xyz + r * (len * (float(k) + 0.5) * 0.25));
+            around[k] = mix(amb.rgb, inside.rgb * pvv.z, clamp(inside.a, 0.0, 1.0));
+        }
+    }
     for (int i = 0; i < 64; i++) {
         if (i >= steps) { break; }
         float t = (float(i) + j) * dt;
@@ -235,7 +316,9 @@ void main() {
         float tr_a = exp(-tau_at(t_a, r.y));
         float absorb = tr_a - exp(-tau_at(t_a + dt, r.y));
         if (absorb < 1e-6) { continue; }
-        vec3 lit = amb.rgb;
+        float along = clamp(t / max(len, 1.0e-4) * 4.0 - 0.5, 0.0, 3.0);
+        int seg = int(min(along, 2.0));
+        vec3 lit = mix(around[seg], around[seg + 1], along - float(seg));
         for (int k = 0; k < 4; k++) {
             if (k >= nd) { break; }
             vec4 d0 = dirs[2 * k];
